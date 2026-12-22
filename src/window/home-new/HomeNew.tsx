@@ -261,7 +261,8 @@ function useLines(scroller: React.RefObject<HTMLElement | null>, box: React.RefO
         const first = x?.firstElementChild as HTMLElement | null | undefined;
         return x && first && last ? Math.max(LEAST, Math.floor((room - (last.offsetTop + last.offsetHeight - first.offsetTop)) / 2)) : LEAST;
       };
-      fixed.current = { of, top: middle(col), out: middle(came) };
+      const over = cards.length ? middle(col) : LEAST;
+      fixed.current = { of, top: over, out: cards.length && over === LEAST ? LEAST : middle(came) };
     }
     const { top, out } = fixed.current;
     const y = (x: HTMLElement) => x.getBoundingClientRect().top - all.top;
