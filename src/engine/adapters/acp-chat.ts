@@ -650,7 +650,8 @@ export class AcpChat implements ChatProcess {
     const extras = this.toolExtras.get(u.toolCallId);
     this.toolExtras.delete(u.toolCallId);
     let text = contentText(u.content) || (typeof u.rawOutput === 'string' ? u.rawOutput : u.rawOutput != null ? JSON.stringify(u.rawOutput) : '');
-    const ok = u.status === 'completed' && !this.program.exitCode?.(u, text);
+    const exitCode = this.program.exitCode?.(u, text);
+    const ok = u.status === 'completed' && !exitCode;
     if (extras?.notes.length) text = [text, ...extras.notes].filter(Boolean).join('\n');
     this.item({
       type: 'tool_result',
@@ -659,6 +660,7 @@ export class AcpChat implements ChatProcess {
       text,
       ...(extras?.images.length ? { images: extras.images } : {}),
       ...(extras?.diffs.length ? { diffs: extras.diffs } : {}),
+      ...(exitCode ? { exitCode } : {}),
     });
     this.aside?.answered(u.toolCallId, text, ok);
   }
