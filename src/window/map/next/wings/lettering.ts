@@ -4,7 +4,7 @@
 // words of all other talks take a free place beside their line (beside.ts) in a fixed order. A place is looked for only when all
 // stands still and something changed, never because he moves or zooms the map, and is kept while it is free. paint.ts draws it.
 import { ground } from '../hands/places';
-import { KEPT, along, boxAt, isAlone, lineOf, meets, over, placeOf, stands, type Box, type Line, type Side, type Size } from './beside';
+import { KEPT, along, boxAt, fromEdge, isAlone, lineOf, meets, over, placeOf, stands, type Box, type Line, type Side, type Size, type Spot } from './beside';
 import { wanted } from './camera';
 import { closes, isClear, rests } from './edge';
 import { foldedWords } from './layout';
@@ -68,6 +68,7 @@ export interface Known {
   looked: { at: ReturnType<typeof numbers>; k: number; news: number[]; fits: boolean; window: string; outs: string } | null; // what stood there when places were looked for
   places: Map<string, Place>;
   outs: ReadonlySet<string>; // chats that lay outside a map that is cut, when places were looked for: their talks name them
+  titles: Map<string, Spot & { form: number }>; // beside lines that come from one of these: where only from whom and when stands
   gone: Set<string>; // something came too near while the map moved: these come back when it stands
   tried: string; // for which of the passing lines a place was looked for
   lines: Map<string, Line>;
@@ -245,6 +246,13 @@ function formsOf(m: Model, text: string, weight: number, about: string, above: b
     count ? { size: [small(m, count), 17 * Z], rows: [{ s: count, y: 13 * Z, size: less, weight: 400, colour: 'ink3' }] } : null,
   ];
 }
+const titleOf = (m: Model, who: string, at: string, room: number): string[] => {
+  const title = [...wrap(m, `${who},`, one(m, 'type-small'), 500, room / 1.09, 2)];
+  if (small(m, `${title.at(-1)} ${at}`, 500) <= room) title.push(`${title.pop()} ${at}`);
+  else title.push(at);
+  return title;
+};
+const isAll = (title: readonly string[], who: string, at: string): boolean => title.length < 3 && title.join(' ') === `${who}, ${at}`;
 const oneRow = (m: Model, s: string, colour: Colour = 'ink3', weight = 400, y = 13): Row => ({ s, y, size: one(m, 'type-small'), weight, colour });
 
 // One of the two lies outside the window: who, as one says it beside the time of a message.
@@ -389,12 +397,9 @@ function alongLead(m: Model, known: Known, t: Talk, p: Chat, last: Msg, count: s
     const who = known.outs.has(p.id) ? (lies(known, msg) ?? its) : its;
     // Whom and when, both whole: in two rows where one has no room, and never broken inside the time. Without its time an old answer
     // below a new order reads as the answer to that one.
-    const at = since(m, t, msg);
-    const title = [...wrap(m, `${who},`, one(m, 'type-small'), 500, w / 1.09, 2)];
-    if (small(m, `${title.at(-1)} ${at}`, 500) <= w) title.push(`${title.pop()} ${at}`);
-    else title.push(at);
+    const title = titleOf(m, who, since(m, t, msg), w);
     const long = Math.max(...title.map((s) => small(m, s, 500)));
-    const fits = title.length < 3 && long <= w && title.join(' ') === `${who}, ${at}`;
+    const fits = isAll(title, who, since(m, t, msg)) && long <= w;
     const more = (title.length - 1) * 17 * Z;
     const head = (colour: Colour, weight: number) => title.map((s, i) => oneRow(m, s, colour, weight, 13 + i * 17 * Z));
     for (const [form, room] of [w, 140].entries()) {
@@ -454,7 +459,7 @@ const farthest = (a: readonly number[], b: readonly number[]): number => {
   for (let i = 0; i < a.length; i++) most = Math.max(most, Math.abs(a[i]! - b[i]!));
   return most;
 };
-const begin = (): Known => ({ now: null, is: [], at: { cards: [], wings: [], lines: [] }, looked: null, places: new Map(), outs: new Set(), gone: new Set(), tried: '', lines: new Map(), forms: new Map(), reads: false, came: false });
+const begin = (): Known => ({ now: null, is: [], at: { cards: [], wings: [], lines: [] }, looked: null, places: new Map(), outs: new Set(), titles: new Map(), gone: new Set(), tried: '', lines: new Map(), forms: new Map(), reads: false, came: false });
 
 // Called once in each frame, before anything is drawn. By hand he slides along the left edge while the map moves: the words stand beside
 // his lines as they are without that, and paint.ts leaves out those that a line of his meets then.
@@ -486,7 +491,7 @@ function letters(m: Model): Lettering {
   const look = still && reads && (!looked || known.gone.size > 0 || (rests(m) && (!looked.fits || looked.window !== window || looked.outs !== lie || farthest(at.lines, looked.at.lines) > CHANGED)) || farthest(news, looked.news) > 0 || farthest(at.cards, looked.at.cards) > CHANGED || (m.k === looked.k && farthest(at.wings, looked.at.wings) > CHANGED));
   const passing = talks.filter((l) => l.passing).map((l) => l.t.key).join();
   const tries = !look && still && reads && known.tried !== passing;
-  const is = [m.now, reads ? 1 : 0, came ? 1 : 0, ...news];
+  const is = [m.now, rests(m) ? 1 : 0, reads ? 1 : 0, came ? 1 : 0, ...news];
   if (known.now && !look && !tries && by === 0 && farthest(is, known.is) === 0 && known.tried === passing && known.now.lines.every((l, i) => l.t === talks[i]!.t && l.hot === talks[i]!.hot)) return known.now;
   known.is = is;
   if (known.came) m.moving = true;
@@ -586,6 +591,28 @@ function placed(m: Model, known: Known, talks: TalkLine[], look: boolean, tries:
     taken.push(box);
     const { rows, key } = o.forms[place!.form]!;
     show(o, [{ id: `${o.id}:by`, key: `${key}|${place!.form}|${place!.u}|${place!.side}`, of: o.of, who: o.who, box, right: place!.side === 'left', rows, whole: place!.form < COUNT, newest: true }], place!.form === COUNT);
+  }
+
+  // An arrow from nobody: one of the two is outside, and nothing of what they said has its place in sight.
+  if (!rests(m)) known.titles.clear();
+  else for (const { t, from, lead, hot } of talks) {
+    const line = wires.get(t.key);
+    const last = latest(t);
+    const who = last && lies(known, last);
+    const had = known.titles.get(t.key);
+    known.titles.delete(t.key);
+    if (!line || !who || (lead && !t.now && !hot) || blocks.some((b) => b.of === t.key && inSight(m, b.box, goal))) continue;
+    const at = since(m, t, last);
+    const forms = [Infinity, 150].map((room) => titleOf(m, who, at, room)).filter((s) => isAll(s, who, at)).map((s) => ({ s, size: [Math.max(...s.map((l) => small(m, l, 500))), s.length * 17 * m.Z] as const }));
+    const there = { boxes: taken, lines: lasting.filter((l) => l.id !== t.key) };
+    const holds = had && forms[had.form] && stands(boxAt(line, had, forms[had.form]!.size), there, line) && inSight(m, boxAt(line, had, forms[had.form]!.size), goal);
+    const spot = holds ? had : look ? fromEdge(line, !known.outs.has((from ?? t.a).id), forms.map((f) => f.size), there, seen) : null;
+    if (!spot) continue;
+    known.titles.set(t.key, spot);
+    const { s, size } = forms[spot.form]!;
+    const box = boxAt(line, spot, size);
+    taken.push(box);
+    blocks.push({ id: `${t.key}:edge`, key: `${last.at}|${who}|${spot.u}|${spot.side}|${spot.form}`, of: t.key, who: [t.a, t.b], box, right: spot.side === 'left', rows: s.map((l, i) => oneRow(m, l, 'ink3', 400, (13 + i * 17) * m.Z)), whole: false, newest: true });
   }
 
   // He points at the line itself as well.

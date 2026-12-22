@@ -1713,7 +1713,7 @@ it('beyond the left edge he is drawn at it on a line where no card is in his way
   const card = m.roots.find((c) => !c.kids.length)!;
   put(m, day, { [card.id]: { x: 0, y: 3000 } });
   const place = { x: m.him.x, y: m.him.y };
-  [m.k, m.tx, m.ty] = [0.5, -m.him.x / 2 - 60, 450 - m.him.y / 2];
+  [m.k, m.tx, m.ty] = [0.5, -m.him.x / 2 - 40, 450 - m.him.y / 2];
   const you = () => drawn(m).words.filter((q) => q.s === 'You').map((q) => Math.round((q.x0 + q.x1) / 2));
   const { y, on } = seat(m)!;
   expect([y, you()]).toEqual([on!.y, [20 + 17]]);
@@ -2078,6 +2078,38 @@ const film = (m: Model, frames: number): string[][] =>
   });
 const TALKS: Said[] = [['user', 'a', 46, TOLD[0]!], ['user', 'b', 20, TOLD[3]!], ['s', 'a', 13, 'Shelf 14 is empty, so that order has to wait'], ['d', 'a', 42, 'The new header fits on small screens'], ['d', 'p', 300, 'Crop the winter coat a little tighter at the top']];
 const theWords = (m: Model, text: string) => m.lettering!.now!.blocks.find((b) => b.whole && text.startsWith(b.rows[0]!.s))?.box;
+
+it('a line that comes from a chat outside says from whom and when where one sees it, if its words have no place in sight; by hand nothing is added', () => {
+  const r = random(23);
+  let [mute, titles] = [0, 0];
+  const bad: string[] = [];
+  for (let n = 0; n < 160; n++) {
+    const { m } = invented(r, n, WINDOWS, n % 3 === 0 ? 'ghijkl' : '');
+    m.auto = true;
+    m.all = false;
+    settle(m);
+    const d = drawn(m);
+    if (!closes(m)) continue;
+    bad.push(...edgeFaults(m).map((s) => `${n}: ${s}`));
+    const seen = (w: Word) => w.y0 > m.top.bottom + 12 && w.y1 < m.VH - 86;
+    for (const { t, lead } of m.lettering!.now!.lines) {
+      const out = [t.a, t.b].filter((c) => c.inside < 0.5);
+      if (out.length !== 1 || (lead && !t.now)) continue;
+      const its = [...m.sayings.values()].filter(({ block: b }) => b.of === t.key && b.rows.every((q) => d.words.some((w) => w.s === q.s && seen(w))));
+      const title = its.find(({ block: b }) => b.id === `${t.key}:edge`)?.block;
+      if (title) {
+        titles++;
+        const last = latest(t)!;
+        if (!title.rows.map((q) => q.s).join(' ').startsWith(`${last.from === out[0] ? 'from' : 'to'} ${short(out[0]!)}, `) || its.length > 1 || title.whole) bad.push(`${n}: ${its.map(({ block: b }) => b.rows.map((q) => q.s).join(' '))}`);
+      } else if (!its.length) mute++;
+    }
+    byHand(m);
+    drawn(m);
+    if ([...m.sayings.keys()].some((id) => id.endsWith(':edge'))) bad.push(`${n}: by hand`);
+  }
+  expect(bad).toEqual([]);
+  expect([titles > 3, mute < titles]).toEqual([true, true]);
+});
 
 it('after a drop the words of a talk stand beside its line as it is drawn, also when the way back is another one', () => {
   const day = spoken('ab', 'dsp', TALKS);
