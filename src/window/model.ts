@@ -855,8 +855,9 @@ export class Model {
     if (!c.warmUntil || this.account(c.accountId).provider !== 'claude') return null;
     return Date.parse(c.warmUntil) > this.now ? 'warm' : 'cold';
   }
+  // When its limit resets, if anybody has said so.
   limitReset(c: Chat): string | null {
-    if (c.limitResetsAt) return c.limitResetsAt;
+    if (c.limitResetsAt && !c.limitGuess) return c.limitResetsAt;
     const l = this.limits(this.accountOf(c).id);
     if (c.limitModel) return modelResetsAt(l?.models?.[c.limitModel], this.now);
     const full = [l?.fiveHour, l?.weekly].filter((w) => w && w.usedPct >= 100 && w.resetsAt);

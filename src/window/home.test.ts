@@ -3,6 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import type { Account, AccountLimits, Chat, ChatAgent, ChatState, TranscriptItem } from '../shared/protocol';
 import { leftWords, paceWords } from './accountWords';
+import { warningOf } from './calm/dialogs/limits';
+import { useWords } from './calm/settings/use';
+import { alertsOf } from './chatNow';
 import { StatusBar } from './components/chrome';
 import { Home } from './components/Home';
 import { makeDemo } from './demo/data';
@@ -10,6 +13,7 @@ import { withDay, type Day } from './demo/days';
 import { withMapDay } from './demo/map-day';
 import { withQuietDay } from './demo/quiet-day';
 import { withSwarm } from './demo/swarm';
+import { homeNow, piecesOf } from './home-new/brought';
 import { counted, foldedText, holdRows, homeOf, mergeAsks, needCards, needYou, nextMerge, placeCards, share, type Merges, type NeedCard, type Slots } from './home';
 import { areasOf } from './map/scene';
 import { Model, clock, resetTime, tellTimesAs, troubleOf } from './model';
@@ -408,6 +412,29 @@ it('names the day of what is not today: until when an account is used up, and wh
   const at = (days: number) => new Date(2026, 11, 22 - days, 14, 5).toISOString();
   expect([0, 1, 6, 7].map((days) => clock(at(days), new Date(2026, 11, 22, 15).getTime()))).toEqual(['14:05', 'Mon 14:05', 'Wed 14:05', '15 Dec, 14:05']);
   tellTimesAs();
+});
+
+it('no page names the next try of the app as the end of a limit, and each says when that try is where there is one', () => {
+  const { state } = day('calm');
+  const soon = ago(-5);
+  const rule = (accounts: string[]) => ({ scope: { level: 'app' as const }, allowedAccounts: null, allowedProviders: null, mayPublish: null, maxChatAgeMinutes: null, text: '', defaults: { accountId: null, model: null, effort: null }, handover: { mode: 'order' as const, accounts } });
+  const says = (accounts: string[], key?: string) => {
+    const block = { blockedUntil: soon, blockedAt: ago(0), blockedGuess: true as const };
+    const limits: AccountLimits = { accountId: 'acc-work', fiveHour: { usedPct: 20, resetsAt: ago(-60) }, weekly: null, updatedAt: ago(5), reported: true, ...(key ? { models: { [key]: { resetsAt: null, ...block } } } : block) };
+    const c = { ...state.app!.chats.find((x) => x.accountId === 'acc-work' && !x.removedAt && !x.found)!, state: 'account_limit' as const, limitModel: key ?? null, limitResetsAt: soon, limitGuess: true as const };
+    const app = { ...state.app!, rules: [rule(accounts)], limits: [limits], chats: [c] };
+    const m = new Model(app, {}, new Set(), NOW);
+    const [a, home] = [m.account('acc-work'), homeOf(m, none, ago(0))];
+    const model = key && a.models.find((x) => x.label.toLowerCase().includes(key))?.id;
+    return { card: home.needs.map((n) => n.text).join() || alertsOf(m, c)[0]!.text, left: home.left.find((x) => x.id === a.id)!.note, warns: warningOf(m, a, model)!.text, ...(key ? {} : { line: home.line, brought: homeNow(m, piecesOf(m, none, new Set()), ago(0)).lines.join(' '), settings: useWords(m, a).join('. ') }) };
+  };
+  const tries = `The app tries again ${resetTime(soon, NOW)}`;
+  for (const key of [undefined, 'sonnet']) {
+    const [alone, not] = [says(['acc-work'], key), says([], key)];
+    for (const text of [...Object.values(alone), ...Object.values(not)]) expect(text).toMatch(/used up(?! until)/i);
+    for (const [page, text] of Object.entries(alone)) if (page !== 'line') expect(text, page).toContain(tries);
+    for (const text of Object.values(not)) expect(text).not.toContain('tries again');
+  }
 });
 
 it('says at an account when it will be used up at this pace, and nothing once that is old', () => {

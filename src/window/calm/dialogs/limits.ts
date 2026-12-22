@@ -1,6 +1,6 @@
 // What is left of an account, in a few words, where one is chosen for a chat. The limit of which the least is left counts: the
 // others stand in `all`.
-import { accountWords, leftWords, modelUsedUp, nextThere, paceWords, usedUpNow } from '../../accountWords';
+import { accountWords, leftWords, modelUsedUp, nextThere, paceWords, triesAgain, usedUpNow } from '../../accountWords';
 import { fullUntil } from '../../home';
 import { LOW_LEFT, Model, clock, limitsText, modelLimitLabel, resetTime } from '../../model';
 import { claudeModelKey } from '../../../shared/models';
@@ -40,7 +40,7 @@ export function roomiest(model: Model, accounts: readonly Account[], not?: strin
 export function warningOf(model: Model, a: Account, modelId?: string, at: { projectId: Id | null; taskId?: Id | null } = { projectId: null }): { text: string; full: boolean } | null {
   const l = leftOf(model, a);
   const out = usedUpNow(model, a);
-  if (out) return { text: `${a.name} is ${out}. ${nextThere(model, !!fullUntil(model, a), at)}`, full: true };
+  if (out) return { text: `${a.name} is ${out}. ${nextThere(model, !!fullUntil(model, a), at, triesAgain(model, a, null, at))}`, full: true };
   const key = modelId && a.provider === 'claude' ? claudeModelKey(modelId, a.models) : null;
   const own = key ? model.limits(a.id)?.models?.[key] : undefined;
   if (own && (!own.resetsAt || Date.parse(own.resetsAt) > model.now)) {
@@ -48,7 +48,7 @@ export function warningOf(model: Model, a: Account, modelId?: string, at: { proj
     const ends = own.resetsAt ? ` until ${until(own.resetsAt, model.now)}` : '';
     if (left <= 0) {
       const { says, until: ends } = modelUsedUp(model, a, key!);
-      return { text: `${says} ${nextThere(model, !!ends, at)}`, full: true };
+      return { text: `${says} ${nextThere(model, !!ends, at, triesAgain(model, a, key, at))}`, full: true };
     }
     if (left < LOW_LEFT) return { text: `${modelLimitLabel(key!)} has ${left}% left on ${a.name}${ends}.`, full: false };
   }

@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 58;
+export const PROTOCOL_VERSION = 60;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -144,6 +144,7 @@ export interface ModelLimit {
   resetsAt: IsoTime | null;
   blockedUntil?: IsoTime | null;
   blockedAt?: IsoTime | null;
+  blockedGuess?: true; // as in AccountLimits
 }
 
 // The last limits an account's CLI reported, kept across restarts: updatedAt says as of when.
@@ -157,6 +158,7 @@ export interface AccountLimits {
   // Set when an account actually rejected a turn at its limit (from resetsAt, or a retry fallback if unknown).
   blockedUntil?: IsoTime | null;
   blockedAt?: IsoTime | null; // when that rejection happened: only a newer reading with room clears blockedUntil
+  blockedGuess?: true; // nobody said when it resets: blockedUntil is only when the app tries again, and no text may name it as the end
   // Per-model limits keyed by normalized family (e.g. 'fable', 'opus', 'sonnet'); never marks the whole account full.
   models?: Record<string, ModelLimit>;
   pace?: LimitPace[]; // the limits that will be full before they reset, the first one in front. Missing: none, or nobody can say
@@ -515,6 +517,7 @@ export interface Chat {
   // to or from the app, the user or a chat of the app.
   leftAt?: IsoTime | null;
   limitResetsAt: IsoTime | null; // while state is 'account_limit': when the account or model limit resets, if known
+  limitGuess?: true; // limitResetsAt is only when the app tries again: nobody said when it resets
   limitModel?: string | null; // while state is 'account_limit': model family (e.g. 'fable') when only that model is full, not the whole account
   unread: boolean;
   lookedAt?: IsoTime; // when the user last had it open in the window. Missing: never (isNew in says.ts)

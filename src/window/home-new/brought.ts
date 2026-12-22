@@ -7,7 +7,7 @@ import { teams, type Team } from '../../shared/map-data';
 import { chatSays, isNew, lineOf, nameOf, taskSays, type Says } from '../../shared/says';
 import { LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking, limitsText, resetTime, shortPath } from '../model';
 import { foundFolders, fullUntil, needCards, readyTasks, type FoundFolder, type Merges, type NeedCard, type ReadyTask } from '../home';
-import { nextThere, usedUpNow } from '../accountWords';
+import { nextThere, triesAgain, usedUpNow } from '../accountWords';
 import { dayOf } from '../projects/columns';
 import type { Thing } from '../side/thing';
 import { endedOf, type Ended } from './Ended';
@@ -394,7 +394,7 @@ function accountLines(model: Model): string[] {
     const out = usedUpNow(model, a);
     if (out) {
       const held = model.chats.some((c) => c.state === 'account_limit' && c.accountId === a.id && model.live(c));
-      return [`${a.name} is ${out}.${held ? ` ${nextThere(model, !!fullUntil(model, a))}` : ''}`];
+      return [`${a.name} is ${out}.${held ? ` ${nextThere(model, !!fullUntil(model, a), undefined, triesAgain(model, a))}` : ''}`];
     }
     const low = limitsText(a, model.limits(a.id), model.now).parts.filter((w) => w.left < LOW_LEFT && (!w.resetsAt || Date.parse(w.resetsAt) > model.now)).sort((x, y) => x.left - y.left)[0];
     return low ? [`${a.name} has ${low.left}% left of its ${low.label === 'week' ? 'week' : '5 hours'}${low.resetsAt ? `, until ${resetTime(low.resetsAt, model.now).replace(/^at /, '')}` : ''}.`] : [];

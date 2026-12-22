@@ -1259,6 +1259,57 @@ it('names the reset of another account as that, not as the reset of its own', as
   expect(await tell('Other', 'A', 'some news')).toContain(`A's model (Sonnet) on Work is at its limit; the first account that it may use has room again at ${personal}`);
 });
 
+it('names no reset of an account that may never take the chat, and goes on when one that may has room', async () => {
+  await h.close();
+  const [work, gem] = [soon(1_500), soon(500)];
+  await start({
+    accounts: [...ACCOUNTS, { name: 'Gem', provider: 'gemini', configDir: null, look: { color: 'green', icon: 'star' } }],
+    geminiLimits: async () => ({ fiveHour: { usedPct: 100, resetsAt: gem }, weekly: { usedPct: 5, resetsAt: FAR } }),
+  });
+  looked.open();
+  await h.setup({ A: 'Work' });
+  await rule('order', ['Work', 'Gem']); // for a limit of Sonnet only an account with Sonnet will do
+  await read('Gem');
+  h.scripts.set('A', (_p, ctx) => (Date.now() < Date.parse(work) ? (ctx.emit({ type: 'works' }), ctx.emit({ type: 'account_limit', resetsAt: work, model: 'sonnet' }), '') : 'done'));
+  await send('A', 'the job');
+  await h.waitFor(() => h.chat('A').state === 'account_limit', 'it waits');
+  expect(h.chat('A').limitResetsAt).toBe(work);
+  expect(told().at(-1)).toContain(`(earliest reset ${dayClock(Date.parse(work))})`);
+  await h.waitFor(() => done('A') === 1, 'it goes on');
+  expect([at('A'), prompts('A').length]).toEqual(['Work', 2]);
+});
+
+it('waits for the model that it would have on another account, when only that is full there', async () => {
+  looked.open();
+  const there = soon(1_000);
+  reads({ Work: { fiveHour: 100 }, Personal: { sonnetUntil: there } });
+  await Promise.all(['Work', 'Personal'].map(read));
+  expect(await failure(send('A', 'the job'))).toBe(`No allowed account has limit left (earliest reset ${dayClock(Date.parse(there))}).`);
+  expect(h.chat('A').limitResetsAt).toBe(there);
+});
+
+it('marks a time that is only its own next try, as nobody has named the reset, also after a restart', async () => {
+  looked.open();
+  h.claude.readLimits = async () => null;
+  await rule('order', ['Work']);
+  const of = (name: string) => h.engine.snapshot().limits.find((l) => l.accountId === h.account(name).id)!;
+  h.proc('Other').emit({ type: 'account_limit', resetsAt: FAR });
+  expect(of('Personal')).not.toHaveProperty('blockedGuess');
+  full = { Work: null };
+  limited('A');
+  await send('A', 'the job');
+  await h.waitFor(() => h.chat('A').state === 'account_limit', 'it waits');
+  h.proc('B').emit({ type: 'account_limit', resetsAt: null, model: 'sonnet' });
+  h.proc('B').emit({ type: 'limits', fiveHour: { usedPct: 100, resetsAt: null }, weekly: null }); // it is full, and does not say until when
+  const marked = () => expect([of('Work').blockedGuess, of('Work').models?.sonnet?.blockedGuess, h.chat('A').limitGuess]).toEqual([true, true, true]);
+  marked();
+  const { dataDir } = h;
+  await h.close(true);
+  h = await startHarness({ accounts: ACCOUNTS, askWaitMs: 100, dataDir });
+  marked();
+  expect(await tell('Other', 'A', 'some news')).toMatch(/^(?!.*(until|earliest)).*(limit)/);
+});
+
 it.each(['its model, and the account is full by now', 'the 5 hours, and the week is full too'])('without the rules: a reset gives no word that it can work again while something else there is still full (%s)', async (which) => {
   await rule('off');
   const [reset, later] = [soon(500), soon(HOUR)];
