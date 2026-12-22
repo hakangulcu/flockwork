@@ -129,6 +129,8 @@ function Page({ model, at, from, guard, onBack, onGo, place, lead, sub, cards, d
   now.current = dirty;
   useEffect(() => {
     if (!dirty) setPending(null);
+    window.orchestrator?.setUnsaved(dirty); // a quit asks first
+    return () => window.orchestrator?.setUnsaved(false);
   }, [dirty]);
   useEffect(() => {
     if (pending) save.current?.focus();
