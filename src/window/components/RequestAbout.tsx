@@ -6,6 +6,18 @@ import { literal } from '../literal';
 
 export const factsOf = ({ facts, tellsAll }: RequestAbout): string[] => [...facts, ...(tellsAll ? [] : [NOT_ALL])];
 
+// By this an Allow knows that something else stands beside it now: git may answer while it is open.
+export const knownOf = (about: RequestAbout | undefined): string => (about ? [about.place, ...factsOf(about)].join(' ') : '');
+
+// Where it runs and what it does: with its command, all that one must have seen before Allow.
+export const Known = ({ about }: { about: RequestAbout | undefined }) =>
+  about && (
+    <div className="about">
+      <Place about={about} />
+      <Facts about={about} />
+    </div>
+  );
+
 export function Place({ about: { place, folder, branch } }: { about: RequestAbout }) {
   return (
     <p className="literal" title={literal(folder)}>

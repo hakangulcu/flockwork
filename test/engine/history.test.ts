@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readPart } from '../../src/engine/history.js';
 import { Store } from '../../src/engine/store.js';
-import type { Chat, PartOf, TranscriptItem } from '../../src/shared/protocol.js';
+import type { Chat, PartOf, RequestAbout, TranscriptItem } from '../../src/shared/protocol.js';
 
 let dir: string;
 let store: Store;
@@ -66,12 +66,12 @@ describe('the parts of a transcript', () => {
     const own = { requestId: 'own', question: 'Let it?' };
     put(user('old'), { type: 'permission_request', requestId: 'own', tool: 'orch:give-work', input: {} }, { type: 'permission_request', requestId: 'over', tool: 'Bash', input: {} }, end);
     const [order] = put(user('the order'), says('I look.'), call('top', null, 'Agent'), agent('top', 'started'), call('under', 'top', 'Agent'), agent('under', 'started'));
-    put({ type: 'permission_request', requestId: 'cli', tool: 'Bash', input: {} }, { type: 'question', requestId: 'q', questions: [] }, ...steps(300, 'deep', 'under'));
+    put({ type: 'permission_request', requestId: 'cli', tool: 'Bash', input: {} }, { type: 'permission_about', requestId: 'cli', about: {} as RequestAbout }, { type: 'question', requestId: 'q', questions: [] }, ...steps(300, 'deep', 'under'));
     const got = await part({ before: null }, { state: 'needs_permission', openRequests: [own] });
     expect(got.events.every((e) => e.seq > order! + 8)).toBe(true);
     expect(got.asked).toBe(2);
     const lead = got.lead.map(({ item }) => ('requestId' in item ? item.requestId : 'callId' in item ? `${item.type} ${item.callId}` : 'text' in item ? item.text : item.type));
-    expect(lead).toEqual(['own', 'turn_end', 'the order', 'I look.', 'tool_call top', 'subagent top', 'tool_call under', 'subagent under', 'cli', 'q']);
+    expect(lead).toEqual(['own', 'turn_end', 'the order', 'I look.', 'tool_call top', 'subagent top', 'tool_call under', 'subagent under', 'cli', 'cli', 'q']);
   });
 
   it('give all that one agent did, how agents ended, and what the user wrote', async () => {

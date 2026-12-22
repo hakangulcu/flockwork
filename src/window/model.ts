@@ -26,7 +26,7 @@ import { claudeModelKey, modelLimitLabel } from '../shared/models';
 import { workingAgents } from './agents';
 
 export { modelLimitLabel };
-import { GIVE_WORK, GO_ON, OUTSIDE_WORK, OWN_REQUESTS, accountProblem, usedAccount } from '../shared/protocol';
+import { GIVE_WORK, GO_ON, NO_PLACE, OUTSIDE_WORK, OWN_REQUESTS, accountProblem, usedAccount } from '../shared/protocol';
 import { exchanges, type Exchange } from './exchanges';
 import { preview } from './markdown';
 import { asSettings } from './settingsName';
@@ -212,6 +212,10 @@ export interface Pending {
   input: unknown;
   about?: RequestAbout; // where, why, for whom, and what it does; the app's own requests have none
 }
+
+// Whether the app knows more of a request than its text tells: what it does, or that it runs elsewhere than the chat works.
+// Where that has no room, nobody can allow it.
+export const saysMore = ({ about }: Pending, cwd: string): boolean => !!about && (about.facts.length > 0 || about.folder !== cwd || about.place === NO_PLACE);
 
 export interface OpenQuestion {
   requestId: string;

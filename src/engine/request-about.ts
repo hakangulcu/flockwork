@@ -3,7 +3,7 @@
 // says so.
 import { opendirSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
-import type { Chat, Message, Project, RequestAbout, Task, TranscriptEvent } from '../shared/protocol.js';
+import { NO_PLACE, type Chat, type Message, type Project, type RequestAbout, type Task, type TranscriptEvent } from '../shared/protocol.js';
 import type { RequestCall } from './adapters/types.js';
 import { PRIVATE_FOLDERS } from './repos.js';
 import { commandOf, folderAfter, requestFacts, shown, type Disk, type Ground } from './request-facts.js';
@@ -81,7 +81,7 @@ function folderNow({ chat, tool, input, call, events, home }: Asked, disk: Looks
 // Where it runs. Only one folder, when that is certain; else where it starts, and that it goes on somewhere else.
 function placeOf(folders: (string | null)[], start: string | null, a: Asked, disk: Looks): Pick<RequestAbout, 'place' | 'folder' | 'branch'> {
   const [first, ...rest] = !folders.length ? [start] : folders[0] === null && start !== null ? [start, ...folders] : folders;
-  if (!first) return { place: 'The app cannot tell in which folder: an earlier command changed it', folder: a.chat.cwd, branch: null };
+  if (!first) return { place: NO_PLACE, folder: a.chat.cwd, branch: null };
   const name = nameOf(first, a, disk);
   if (!rest.length) return { place: name, folder: first, branch: disk.checkout(first)?.branch ?? null };
   const on = rest.includes(null) ? 'the app cannot tell in which folder it goes on' : rest.length > 1 ? 'goes on in other folders' : `goes on in ${nameOf(rest[0]!, a, disk)}`;

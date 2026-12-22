@@ -19,7 +19,7 @@ import { Icon, accColor } from './icons';
 import { ALLOW_HOLD_MS } from '../allowGuard';
 import { AllowButton, RequestButton } from './AllowButton';
 import { Markdown } from './Markdown';
-import { Facts, ForWhom, Place, Why, factsOf } from './RequestAbout';
+import { Facts, ForWhom, Known, Place, Why, factsOf, knownOf } from './RequestAbout';
 import { ToolInput } from './writePreview';
 import { useCut } from './useCut';
 import { Actions, Button, Chip, IconButton, Input, MessageBar, Textarea } from './parts';
@@ -556,7 +556,7 @@ function Permission({ requestId, tool, input, of = 1, model, about, onAnswer }: 
   const [box, cut] = useCut<HTMLDivElement>(`${tool} ${inputText(tool, input)}`);
   // Where it runs and what it does count as much as the command: what of it is cut off was not read.
   const facts = about ? factsOf(about) : [];
-  const known = `${about?.place} ${facts.join(' ')}`;
+  const known = knownOf(about);
   const [placeBox, placeCut] = useCut<HTMLDivElement>(known);
   const [factsBox, factsCut] = useCut<HTMLDivElement>(known);
   const whole = !cut && !(about && placeCut) && !(facts.length && factsCut) && !writePreview(tool, input)?.rest.length;
@@ -603,12 +603,7 @@ function Permission({ requestId, tool, input, of = 1, model, about, onAnswer }: 
         tabIndex={all ? 0 : undefined}
         onScroll={all ? look : undefined}
       >
-        {about && all && (
-          <div className="about">
-            <Place about={about} />
-            <Facts about={about} />
-          </div>
-        )}
+        {all && <Known about={about} />}
         <ToolInput tool={tool} input={input} all={all} />
       </div>
       {about && !all && facts.length > 0 && (

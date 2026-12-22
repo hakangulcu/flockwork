@@ -20,7 +20,7 @@ export function Wants({ model, c, act }: { model: Model; c: Chat; act: MapActs }
   );
   const look = button(want === 'question' && !c.found && !c.openElsewhere ? 'Answer' : 'Look', () => act.open(c));
   const p = want === 'permission' && model.infoOf(c).open[0];
-  if (p) return <Asks key={p.requestId} id={c.id} p={p} of={model.infoOf(c).open.length} onMore={onMore} onAnswer={(allow) => act.answer(c, p.requestId, allow)} />;
+  if (p) return <Asks key={p.requestId} id={c.id} cwd={c.cwd} p={p} of={model.infoOf(c).open.length} onMore={onMore} onAnswer={(allow) => act.answer(c, p.requestId, allow)} />;
   const buttons = [look];
   let says = '';
   if (want === 'stuck' && !c.found && !c.openElsewhere) buttons.push(button('Stop', () => act.stop(c), 'Ends its turn. It keeps what it knew: write to it to go on.'));

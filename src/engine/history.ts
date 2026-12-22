@@ -22,7 +22,7 @@ const TYPE = "json_extract(item, '$.type')";
 const CALL = "json_extract(item, '$.callId')";
 // As the indexes in store.ts have them, or SQLite does not use them.
 const TURNS = `${TYPE} IN ('user_text', 'turn_end')`;
-const REQUESTS = `${TYPE} IN ('permission_request', 'permission_closed', 'question', 'question_answered')`;
+const REQUESTS = `${TYPE} IN ('permission_request', 'permission_about', 'permission_closed', 'question', 'question_answered')`;
 
 // Rows are made from the lines before these with those before them; from these on, never.
 const BEGINS = new Set<TranscriptItem['type']>(['user_text', 'assistant_text', 'turn_end', 'error', 'note']);

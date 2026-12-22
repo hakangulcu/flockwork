@@ -633,6 +633,7 @@ export interface RequestAbout {
   tellsAll: boolean; // false: it does more, or may, than `facts` can say. Shown as NOT_ALL
 }
 export const NOT_ALL = 'The app cannot tell all that this does.';
+export const NO_PLACE = 'The app cannot tell in which folder: an earlier command changed it'; // a `place`
 
 // The tool name of a permission request by the app itself: may this Ask first chat give an Auto chat work? Its input is
 // { question }.

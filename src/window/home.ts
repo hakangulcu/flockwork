@@ -4,7 +4,7 @@ import type { Account, Chat, Id, MergeState, Project, Task, UserQuestion } from 
 import { accountProblem, usedAccount } from '../shared/protocol';
 import { agentsAtWork } from '../shared/describe';
 import { workingAgents } from './agents';
-import { LOW_LEFT, Model, accountIsFull, asksThere, clock, failedAgents, fileOf, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, modelIsFull, modelLimitLabel, resetTime, span, stepText, wantsTo, type Shape } from './model';
+import { LOW_LEFT, Model, accountIsFull, asksThere, clock, failedAgents, fileOf, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, modelIsFull, modelLimitLabel, resetTime, saysMore, span, stepText, wantsTo, type Pending, type Shape } from './model';
 import { literal, textIsAll } from './literal';
 import { paceWords } from './accountWords';
 import { asSettings } from './settingsName';
@@ -47,7 +47,7 @@ export interface NeedCard {
   account: Pick<Account, 'name' | 'look'>;
   text: string; // the reason itself: the command, the question, since when nothing came
   waits: string; // what else it has for the user, and who else is held up
-  pending: { requestId: string; tool: string; input: unknown; short: boolean } | null; // short: the text is all of it, and shows it if there is room
+  pending: (Pending & { short: boolean }) | null; // short: the text is all of it, and shows it if there is room
   ask: { requestId: string; questions: UserQuestion[]; raw: string | null } | null;
   can: 'stop' | 'restart' | null;
   move: { id: Id; name: string } | null; // an account with room, for a chat at its limit
@@ -128,7 +128,7 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
       const said = literal(inputText(p.tool, p.input));
       const file = fileOf(p.tool, p.input);
       const wants = p.tool === 'run_command' ? 'run a command' : file ? `change ${literal(file.split('/').at(-1)!)}` : wantsTo(p.tool);
-      return { ...card, word: `Wants to ${wants}`, text: file ? literal(file.startsWith(`${c.cwd}/`) ? file.slice(c.cwd.length + 1) : file) : said, pending: { requestId: p.requestId, tool: p.tool, input: p.input, short: textIsAll(p.tool) && said.length <= SHORT } };
+      return { ...card, word: `Wants to ${wants}`, text: file ? literal(file.startsWith(`${c.cwd}/`) ? file.slice(c.cwd.length + 1) : file) : said, pending: { ...p, short: textIsAll(p.tool) && !saysMore(p, c.cwd) && said.length <= SHORT } };
     }
     case 'question': {
       const ask = info.asks[0];
