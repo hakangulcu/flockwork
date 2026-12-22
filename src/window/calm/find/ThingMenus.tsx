@@ -18,7 +18,7 @@ export function AgentMenu({ c, a, onGo }: { c: Chat; a: ChatAgent; onGo(t: Thing
     'line',
     ...(own.length ? [{ label: `Its own ${many(own.length)}`, onPick: to(`Agents of ${a.name}`, own) }] : []),
     ...(team.length > 1 ? [{ label: `Its team, ${many(team.length)}`, title: a.run!.name, onPick: to(a.run!.name, team) }] : []),
-    { label: `All ${many(all.length)} of the chat`, onPick: to('All its agents', all) },
+    { label: `All ${many(all.length + (c.agentsMore ?? 0))} of the chat`, onPick: to('All its agents', all) },
   ];
   return <MenuButton icon="more" label={`More of ${a.name}`} title="Where it belongs" items={items} />;
 }

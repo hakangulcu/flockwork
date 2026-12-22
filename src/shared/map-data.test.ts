@@ -126,6 +126,11 @@ describe('teams', () => {
     expect(teams(chat('x', { agents: [agent('a', 'Job', { lastAt: undefined, startedAt: ago(90) })] }), NOW)[0]!.late).toBe(0); // not known
   });
 
+  it('does not call odd what failed for an earlier order, but counts it', () => {
+    const agents = [agent('a', 'Job', { state: 'failed', endedAt: ago(90) }), agent('b', 'Other job', { state: 'failed', endedAt: ago(9) })];
+    expect(teams(chat('x', { agentsFrom: ago(60), agents }), NOW).map((t) => [t.failed, t.odd.length])).toEqual([[1, 0], [1, 1]]);
+  });
+
   it('calls agents that went with a chat he stopped stopped, not failed', () => {
     const agents = [agent('a', 'Job', { state: 'failed', endedAt: ago(2) }), agent('b', 'Other job', { state: 'failed', endedAt: ago(9) })];
     expect(teams(chat('x', { state: 'stopped', stoppedAt: ago(3), agents }), NOW).map((t) => [t.stopped, t.failed])).toEqual([[1, 0], [0, 1]]);

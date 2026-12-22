@@ -2,7 +2,7 @@
 // tells something, what it asks, what the user asked it for. Worked out once per line, as the line comes, whoever wrote it:
 // the app's own chats, and those that are found in terminals and in the Claude app. What the rules are stands in shared/says.ts.
 import { appError } from '../shared/clean.js';
-import type { Chat, Id, TranscriptEvent } from '../shared/protocol.js';
+import type { Chat, ChatWords, Id, TranscriptEvent } from '../shared/protocol.js';
 import { hasTags, ownWords } from '../shared/own-words.js';
 import { heard, skipped } from '../shared/says.js';
 import { orderOf } from '../shared/sentence.js';
@@ -11,10 +11,12 @@ import type { Store } from './store.js';
 
 const AT_ONCE = 50; // lines of a chat in one go; of more, as when a long session comes in, only the end is read
 const LOOKED = 'lookedFrom';
+const ENDS = 'endsKept'; // since when the question at the end of a message is kept
 
 export interface WordsDeps {
   store: Store;
   getChat(id: Id): Chat | undefined;
+  forUser(chat: Chat): boolean | undefined; // whether what it says now is for the user; undefined: it is in no turn that the app runs
   save(chat: Chat): void; // and tells the window
   iso(): string;
   closing(): boolean;
@@ -23,6 +25,7 @@ export interface WordsDeps {
 
 export class Words {
   private readonly behind = new Set<Id>(); // their lines are read from the store at the next chance
+  private readonly older = new Set<Id>(); // whose last message was read by a version that did not keep the question at its end
   private readonly changed = new Set<Id>();
   private readonly came = new Map<Id, number>(); // lines since the last flush
   private timer: NodeJS.Immediate | null = null;
@@ -35,10 +38,16 @@ export class Words {
     const { store } = this.deps;
     let from = store.setting(LOOKED);
     if (!from) store.putSetting(LOOKED, (from = this.deps.iso()));
+    const older = !store.setting(ENDS);
+    if (older) store.putSetting(ENDS, this.deps.iso());
     for (const c of chats) {
       if (c.createdAt < from) c.lookedAt ??= from; // goes to the disk with whatever is kept of the chat next
       if (hasTags(`${c.words?.asked?.text} ${c.words?.said?.text}`)) delete c.words;
       if ((c.words?.seq ?? 0) < store.lastSeq(c.id)) this.catchUp(c);
+      else if (older && c.words && !c.removedAt && !c.leftAt) {
+        this.older.add(c.id);
+        this.catchUp(c);
+      }
     }
   }
 
@@ -54,7 +63,7 @@ export class Words {
     const n = (this.came.get(chatId) ?? 0) + 1;
     this.came.set(chatId, n);
     if (this.behind.has(chatId) || n > AT_ONCE || (chat.words?.seq ?? 0) !== seq - 1) return this.catchUp(chat);
-    const next = heard(chat.words, item, at, seq, chat.found === 'command');
+    const next = heard(chat.words, item, at, seq, chat.found === 'command', item.type === 'assistant_text' ? this.deps.forUser(chat) : undefined);
     if (next !== chat.words) this.changed.add(chatId);
     chat.words = next;
     if (item.type === 'user_text') this.nameOf(chat);
@@ -97,6 +106,10 @@ export class Words {
         chat.words = heard(chat.words, item, at, seq, chat.found === 'command');
       }
       const last = this.deps.store.lastSeq(chat.id);
+      if (this.older.delete(chat.id)) {
+        const { ends } = this.deps.store.saidSince(chat.id, 0).reduce<ChatWords | undefined>((w, e) => heard(w, e.item, e.at, e.seq, chat.found === 'command'), undefined) ?? {};
+        if (ends) chat.words = { ...chat.words!, ends };
+      }
       if (!last) return false;
       chat.words = { ...chat.words, seq: last };
       this.nameOf(chat);
