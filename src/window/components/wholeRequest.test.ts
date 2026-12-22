@@ -1,14 +1,14 @@
 // Allow and Deny wherever the new look shows a whole request: Home, a card of the map, the foot of a chat. React draws them for
 // real on a page made of plain objects, so the effects run; a press calls what React keeps for that button.
 import { act, createElement, type ReactNode } from 'react';
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { TranscriptItem } from '../../shared/protocol';
 import { ALLOW_HOLD_MS, markAllowAt } from '../allowGuard';
 import { stateDay } from '../demo/map-states';
 import { Model } from '../model';
 
-// Every box is as high as the window; `full` is how high all of what it holds is.
-const page = { full: 0 };
+// Every box is as high as the window; `full` is how high all of what it holds is, `top` where the box begins.
+const page = { full: 0, top: 0 };
 class El {
   nodeType = 1;
   namespaceURI = 'http://www.w3.org/1999/xhtml';
@@ -20,16 +20,16 @@ class El {
   scrollTop = 0;
   offsetTop = 0;
   offsetLeft = 0;
-  offsetHeight = 40;
+  offsetHeight = 800;
   clientWidth = 1440;
   clientHeight = 800;
   constructor(public nodeName: string, public ownerDocument: unknown) {}
   get tagName() { return this.nodeName; }
   get scrollHeight() { return page.full; }
-  get firstChild() { return this.childNodes[0] ?? null; }
-  get lastChild() { return this.childNodes.at(-1) ?? null; }
-  get firstElementChild() { return this.firstChild; }
-  get nextSibling() { return this.parentNode?.childNodes[this.parentNode.childNodes.indexOf(this) + 1] ?? null; }
+  get firstChild(): El | null { return this.childNodes[0] ?? null; }
+  get lastChild(): El | null { return this.childNodes.at(-1) ?? null; }
+  get firstElementChild(): El | null { return this.firstChild; }
+  get nextSibling(): El | null { return this.parentNode?.childNodes[this.parentNode.childNodes.indexOf(this) + 1] ?? null; }
   get textContent(): string { return this.nodeValue + this.childNodes.map((x) => x.textContent).join(''); }
   set textContent(text: string) {
     this.childNodes = [];
@@ -48,7 +48,7 @@ class El {
   all(): El[] { return [this, ...this.childNodes.flatMap((x) => x.all())]; }
   get props() { return (this as unknown as Record<string, Record<string, (e?: object) => void>>)[Object.keys(this).find((k) => k.startsWith('__reactProps'))!]!; }
   checkVisibility() { return true; }
-  getBoundingClientRect() { return { left: 0, top: 0, right: 80, bottom: 24 }; }
+  getBoundingClientRect() { return { left: 0, top: page.top, right: 80, bottom: page.top + 800, height: 800 }; }
   querySelector() { return null; }
   querySelectorAll() { return []; }
   setAttribute() {}
@@ -71,28 +71,31 @@ beforeAll(async () => {
   Object.assign(doc, { body, activeElement: body, documentElement: new El('HTML', doc), defaultView: globalThis });
   const store = { getItem: () => null, setItem() {}, removeItem() {}, length: 0, key: () => null };
   const none = class { observe() {} unobserve() {} disconnect() {} };
-  for (const [k, v] of Object.entries({ window: globalThis, document: doc, HTMLIFrameElement: none, ResizeObserver: none, localStorage: store, sessionStorage: store, innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1, addEventListener() {}, removeEventListener() {}, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, CSS: { escape: String }, IS_REACT_ACT_ENVIRONMENT: true })) vi.stubGlobal(k, v);
+  const globals: Record<string, unknown> = { window: globalThis, document: doc, HTMLIFrameElement: none, ResizeObserver: none, localStorage: store, sessionStorage: store, innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1, addEventListener() {}, removeEventListener() {}, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, CSS: { escape: String }, IS_REACT_ACT_ENVIRONMENT: true };
+  for (const [k, v] of Object.entries(globals)) vi.stubGlobal(k, v);
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: Date.parse('2026-12-22T14:00:00Z') });
 });
 beforeEach(async () => {
   const { createRoot } = await import('react-dom/client');
   root = createRoot(body as unknown as HTMLElement);
   markAllowAt(0);
+  sent.length = 0;
 });
+afterEach(() => act(async () => root.unmount()));
 afterAll(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 // The chat "Receipts" asks for one thing.
-const modelOf = (requestId: string, command: string) => {
+const modelOf = (requestId: string, command: string, facts: string[] = []) => {
   const now = Date.now();
   const day = stateDay('long', now);
-  const item = { type: 'permission_request', requestId, tool: 'Bash', input: { command } } as TranscriptItem;
+  const item = { type: 'permission_request', requestId, tool: 'Bash', input: { command }, about: { place: 'Shop', branch: null, facts, tellsAll: true } } as TranscriptItem;
   day.transcripts.u = [...day.transcripts.u!.filter((e) => e.item.type !== 'permission_request'), { chatId: 'u', seq: 99, at: new Date(now).toISOString(), item }];
   return new Model(day.app, day.transcripts, new Set(), now);
 };
-type Draw = (requestId: string, command: string, sent: (requestId: string, allow: boolean) => Promise<boolean>) => Promise<ReactNode>;
+type Draw = (requestId: string, command: string, sent: (requestId: string, allow: boolean) => Promise<boolean>, facts?: string[]) => Promise<ReactNode>;
 const places: Record<string, Draw> = {
   Home: async (id, command, sent) => {
     const { HomeNew } = await import('../home-new/HomeNew');
@@ -100,9 +103,9 @@ const places: Record<string, Draw> = {
     const none = () => {};
     return createElement(HomeNew, { model: modelOf(id, command), conn: { send: async () => null } as never, since: '2026-12-22T09:00:00Z', noAccount: null, opened: null, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: on, onMerges: none });
   },
-  'a card of the map': async (id, command, sent) => {
+  'a card of the map': async (id, command, sent, facts) => {
     const { overChat } = await import('../map/next/over/Over');
-    return overChat({ model: modelOf(id, command), onAnswer: (_: string, requestId: string, allow: boolean) => sent(requestId, allow) } as never, 'u');
+    return overChat({ model: modelOf(id, command, facts), onAnswer: (_: string, requestId: string, allow: boolean) => sent(requestId, allow) } as never, 'u');
   },
   'the foot of a chat': async (id, command, sent) => {
     const { PermissionCard } = await import('./chat');
@@ -110,32 +113,38 @@ const places: Record<string, Draw> = {
   },
 };
 
-it.each(Object.keys(places))('%s: Allow allows once all was in sight, Deny denies, and no press counts for another request', async (place) => {
-  const sent: [string, boolean][] = [];
-  // The engine takes none of them, so the request stays and can be answered again.
-  const ask = async (id: string, command: string) => {
-    const drawn = await places[place]!(id, command, async (...x) => (sent.push(x), false));
-    await act(async () => root.render(drawn));
-  };
-  const button = (name: string) => body.all().find((x) => x.nodeName === 'BUTTON' && x.textContent === name)!;
-  const click = (x: El, detail = 1) => act(async () => void (x.props.disabled || x.props.onClick!({ detail, preventDefault() {}, stopPropagation() {} })));
-  const press = async (name: string, detail = 1) => {
-    if (!button(name).props.disabled) button(name).props.onPointerDown!();
-    await click(button(name), detail);
-  };
-  const later = () => act(async () => void vi.advanceTimersByTime(ALLOW_HOLD_MS + 100));
-  const toEnd = async () => {
-    const box = body.all().find((x) => x.props?.['aria-label'] === ('All that it asks for' as never))!;
-    box.scrollTop = page.full - box.clientHeight;
-    await act(async () => box.props.onScroll!());
-  };
+const sent: [string, boolean][] = [];
+// The engine takes none of the answers, so the request stays and can be answered again.
+const ask = async (place: string, id: string, command: string, facts?: string[]) => {
+  const drawn = await places[place]!(id, command, async (...x) => (sent.push(x), false), facts);
+  await act(async () => root.render(drawn));
+  const folded = body.all().find((x) => x.props?.title === ('Answer it here' as never)); // Home opens another one only at a press
+  if (folded) await click(folded);
+};
+const button = (name: string) => body.all().find((x) => x.nodeName === 'BUTTON' && x.textContent === name)!;
+const click = (x: El, detail = 1) => act(async () => void (x.props.disabled || x.props.onClick!({ detail, preventDefault() {}, stopPropagation() {} })));
+const press = async (name: string, detail = 1) => {
+  if (!button(name).props.disabled) button(name).props.onPointerDown!();
+  await click(button(name), detail);
+};
+const later = () => act(async () => void vi.advanceTimersByTime(ALLOW_HOLD_MS + 100));
+const toEnd = async () => {
+  const box = body.all().find((x) => x.props?.['aria-label'] === ('All that it asks for' as never))!;
+  box.scrollTop = page.full - box.clientHeight;
+  await act(async () => box.props.onScroll!());
+  await later();
+};
 
-  page.full = 2000;
-  await ask('r1', 'a long command');
+it.each(Object.keys(places))('%s: Allow allows once all was in sight, Deny denies, and no press counts for another request', async (place) => {
+  Object.assign(page, { full: 100, top: -60 });
+  await ask(place, 'r0', 'ls');
+  await later();
+  await press('Allow'); // its first lines are over the edge of the window
+  Object.assign(page, { full: 2000, top: 0 });
+  await ask(place, 'r1', 'a long command');
   await later();
   await press('Allow'); // its end was not in sight
   await toEnd();
-  await later();
   await press('Allow', 2);
   const held = { key: 'Enter', repeat: true, preventDefault: vi.fn(), stopPropagation() {} };
   button('Allow').props.onKeyDown!(held);
@@ -145,9 +154,7 @@ it.each(Object.keys(places))('%s: Allow allows once all was in sight, Deny denie
   // While the button is down another request takes the place of the first, and all of it is in sight at once.
   for (const name of ['Allow', 'Deny']) button(name).props.onPointerDown!();
   page.full = 100;
-  await ask('r2', 'rm -r build');
-  const folded = body.all().find((x) => x.props?.title === ('Answer it here' as never)); // Home opens another one only at a press
-  if (folded) await click(folded);
+  await ask(place, 'r2', 'rm -r build');
   for (const name of ['Allow', 'Deny']) await click(button(name));
   await press('Allow');
   expect(sent).toEqual([]);
@@ -157,5 +164,17 @@ it.each(Object.keys(places))('%s: Allow allows once all was in sight, Deny denie
   await later();
   await press('Allow');
   expect(sent).toEqual([['r2', false], ['r2', true]]);
-  await act(async () => root.unmount());
+});
+
+it('a card of the map: what the app learns of a request after it was read shuts Allow again', async () => {
+  page.full = 2000;
+  await ask('a card of the map', 'r1', 'a long command');
+  await toEnd();
+  await ask('a card of the map', 'r1', 'a long command', ['Deletes dist']);
+  await later();
+  await press('Allow');
+  expect(sent).toEqual([]);
+  await toEnd();
+  await press('Allow');
+  expect(sent).toEqual([['r1', true]]);
 });
