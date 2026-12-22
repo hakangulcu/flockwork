@@ -16,6 +16,7 @@ export class Played {
   counts = new Map(); // chat -> how many agents it had, each time that changed: { at, working, done }; done null: its turn was cut
   tickets = new Map(); // "<asker> <ticket>" -> message id
   events = []; // the trouble: { at, what }
+  glued = null; // the line that nobody can read, as the test cut the end off its file (truth.mjs, gluedLine)
 
   message(from, to, kind, text) {
     const id = this.messages.size + 1;

@@ -1,5 +1,6 @@
 // The numbers of a run against their targets.
 import { load } from './app.mjs';
+import { orderUnread } from './truth.mjs';
 
 const TARGETS = { delay95: 1_000, kind95: 2_000, pause: 100, block: 100, idle: 5 };
 const KINDS = { app: ['chats of the app', 'their agents', 'how many agents these have'], terminal: ['chats in terminals', 'the agents of those', 'how many agents those have'], command: ['chats that a command started', 'the agents of those too', 'how many agents those too have'] };
@@ -77,20 +78,22 @@ class Shown {
   // How long each change of the number of agents of a chat took to the map: until the map says that number, or a newer one.
   counts() {
     const out = [];
-    for (const [chat, list] of this.played.counts)
+    for (const [chat, list] of this.played.counts) {
+      const before = list.findLast((c) => c.at < this.played.glued?.at)?.done?.[0]; // of the turn before an order that nobody can read
       for (const [i, { at, done }] of list.entries()) {
         const front = done && this.front(chat, at);
         if (!front) continue;
         const cut = list.findIndex((x, j) => j > i && !x.done);
         const until = Math.min(front.to, this.cutAfter(chat, at), list[cut]?.at ?? Infinity);
         const was = list.slice(i, cut < 0 ? undefined : cut).filter((c) => c.at < until);
-        const same = (is, c) => is && !is.failed && c.working === is.working && (is.done === null || c.done.includes(is.done));
+        const same = (is, c) => is && !is.failed && c.working === is.working && (is.done === null || c.done.includes(is.done) || (orderUnread(this.played, chat, c.at) && c.done.includes(is.done - before)));
         const facts = this.since(chat, at, front, until);
         const right = facts.flatMap((f, k) => was.filter((c) => c.at < (facts[k + 1]?.at ?? until) && same(f.is, c)).map((c) => Math.max(f.at, c.at)));
         const ms = Math.min(...right) - at;
         if (ms === Infinity && until - at < NO_VIEW) continue;
         out.push({ source: chat, count: true, at, until, ms, now: was.at(-1), is: facts.at(-1).is });
       }
+    }
     return out;
   }
   // What stood on the map for five seconds or more although it was not so: an agent under the wrong chat or parent, in a state

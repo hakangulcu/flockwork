@@ -1,7 +1,31 @@
 // Compares what the app has with what the test played (played.mjs). Every fault names the chat, the message and the time.
+import fs from 'node:fs';
 import path from 'node:path';
 
 const fault = (what, chat, at, message = null) => ({ what, chat, message, at });
+
+// The test cut the end off the session file of this chat, so its next line went onto the half one that was left: nobody can
+// read it. When that was an order, nobody can know of the new turn until the next one: the agents of the turn before stay.
+export function gluedLine(chat) {
+  const read = (l) => {
+    try {
+      return JSON.parse(l);
+    } catch {
+      return null;
+    }
+  };
+  const isOrder = (l) => l?.type === 'user' && typeof l.message.content === 'string';
+  const lines = fs.readFileSync(chat.file, 'utf8').split('\n');
+  for (const [i, l] of lines.entries()) {
+    const line = !read(l) && read(l.slice(l.lastIndexOf('{"isSidechain"')));
+    if (!line) continue;
+    const next = lines.slice(i + 1).map(read).find(isOrder);
+    return { chat: chat.name, order: isOrder(line), at: Date.parse(line.timestamp), until: next ? Date.parse(next.timestamp) : Infinity };
+  }
+  return null;
+}
+// Had this chat then an order that nobody can read?
+export const orderUnread = ({ glued }, chat, at) => !!glued?.order && glued.chat === chat && at >= glued.at && at < glued.until;
 
 // Every message is in the app's log once, was read once, and got its answer or a word that it failed.
 export function messagesAreRight(played, app, log, result) {
@@ -148,7 +172,7 @@ export function mapIsRight(played, app, tasks, project, map, again = false) {
     for (const [name, state, parent] of agents.named) {
       const a = played.agents.get(name);
       if (a && a.chat !== c.name) bad(`agent ${name} of ${a.chat} stands under it`, c.name);
-      else if (!a || a.turn < c.from) bad(`agent ${name} is not of its last turn`, c.name);
+      else if (!a || (a.turn < c.from && !(a.turn === c.turn - 1 && a.end === 'done' && orderUnread(played, c.name, Date.now())))) bad(`agent ${name} is not of its last turn`, c.name);
       else if (last.get(name)?.end === 'done' ? state !== 'done' : state === 'working') bad(`agent ${name} is "${state}" and ended (${a.end})`, c.name);
       if (a?.chat === c.name && parent !== a.parent) bad(`agent ${name} stands under ${parent ?? 'the chat itself'}, not under ${a.parent ?? 'the chat itself'}`, c.name);
     }

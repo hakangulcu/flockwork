@@ -14,7 +14,7 @@ import { claude } from './claude.mjs';
 import { Gone, serve, sleep } from './clis.mjs';
 import { Played, random } from './played.mjs';
 import { print, results } from './report.mjs';
-import { allIsRight, chatsAreRight, mapIsRight, messagesAreRight } from './truth.mjs';
+import { allIsRight, chatsAreRight, gluedLine, mapIsRight, messagesAreRight } from './truth.mjs';
 import { Chat } from './work.mjs';
 
 const { values: o } = parseArgs({
@@ -133,6 +133,7 @@ async function until(what, ms, ready) {
   }
   return true;
 }
+let cutFile = null; // the chat whose session file lost its end
 const event = (what) => (played.event(what), say(what));
 
 const cannot = (what, where) => wrong.push({ what: `the window ${what}`, chat: where, message: null, at: Date.now() });
@@ -273,6 +274,7 @@ const trouble = [
     if (!a) return;
     fs.appendFileSync(a.file, '{"type":"assistant","message":"half a li\n');
     fs.truncateSync(b.file, Math.max(0, fs.statSync(b.file).size - 1_500));
+    cutFile = b;
   }],
   [0.7, 'The engine is killed', async () => {
     await take();
@@ -421,6 +423,12 @@ async function play() {
 
   say('Comparing the app with what was played');
   result.wrong = wrong;
+  const glued = (played.glued = cutFile && gluedLine(cutFile));
+  if (glued) {
+    say(`  Nobody can read the ${glued.order ? 'order' : 'line'} that ${glued.chat} got at ${new Date(glued.at).toTimeString().slice(0, 8)}: it follows the cut`);
+    const lines = await app.command({ type: 'get_transcript', chatId: app.chatNamed(glued.chat)[0].id, afterSeq: 0 });
+    if (!lines.some(({ item }) => item.type === 'note' && item.text.startsWith('The app could not read part of what'))) wrong.push({ what: 'does not say that a part could not be read', chat: glued.chat, message: null, at: glued.at });
+  }
   wrong.push(...messagesAreRight(played, app, await app.allMessages(), result));
   wrong.push(...chatsAreRight(played, app, tasks));
   const maps = [];

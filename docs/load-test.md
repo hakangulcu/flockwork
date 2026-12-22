@@ -41,3 +41,5 @@ Close other heavy programs first: on a busy Mac the delays are not the app's own
 ## What it cannot say
 
 The window is never shown, so what the screen itself costs is not in the numbers. It reads the cards of the project in front, also those one has to scroll to, but not whether a text is cut off or one thing covers another. How fast the signs in **All projects**, the map from far, Home and the chat panel follow is not measured, only how smooth the window stays there. Chats on Gemini's own screen are not played: Gemini chats of the app run without one here. The CLIs only write what the test knows of the real ones.
+
+The line that a chat writes right after its session file was cut goes onto the half line that is left, so nobody can read it. When it was an order, the done agents of the turn before may stand there until the next order. The app has to say that it could not read a part.
