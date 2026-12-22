@@ -25,5 +25,5 @@ it.each<[string, Partial<Chat>, [waits: number, chats: number, agents: number]]>
 });
 
 it('says them in one way', () => {
-  expect([atWorkWords({ chats: 1, agents: 2 }), atWorkWords({ chats: 0, agents: 1 }), atWorkWords({ chats: 0, agents: 0 })]).toEqual(['1 chat and 2 agents at work', '1 agent at work', 'Nobody is at work']);
+  expect([atWorkWords({ chats: 1, agents: 2 }), atWorkWords({ chats: 0, agents: 1 }), atWorkWords({ chats: 0, agents: 0 })]).toEqual(['1 chat and 2 agents at work', '1 agent at work', '']);
 });

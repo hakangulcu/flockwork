@@ -5,6 +5,7 @@
 //   layout.ts  where each stands       paths.ts   the curves             text.ts   words and lines of words
 //   camera.ts  how one looks at it     paint.ts   draws all of it        values.css   every size, distance and time by name
 // It draws while something moves, and rests otherwise.
+import { NOBODY_WAITS } from '../../../counts';
 import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type Ref } from 'react';
 import { events, type MapState } from '../../../../shared/map-data';
 import type { Id, TranscriptEvent } from '../../../../shared/protocol';
@@ -27,6 +28,7 @@ export interface WingsProps {
   app: MapState;
   transcripts: Readonly<Record<Id, readonly TranscriptEvent[]>>;
   project: Id;
+  counts?: { chats: number; agents: number }; // who is at work, as all pages count it; else the map counts
   offline?: boolean; // the state is old
   opened: Thing | null; // it stays lit with all it is joined to, the rest steps back
   sideWidth?: number; // px at the right that the side covers
@@ -75,7 +77,7 @@ function coloursOf(el: HTMLElement): Palette {
   return { ...all, dark: r + g + b < 384 };
 }
 
-function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0, onOpen, onBlank, wants, children }: WingsProps) {
+function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, onOpen, onBlank, wants, children }: WingsProps) {
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -366,7 +368,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
   /* ---------- what is HTML ---------- */
 
   const m = model.current;
-  const say = m ? topOf(m) : null;
+  const say = m ? topOf(m, counts) : null;
   const many = (list: readonly { id: string }[], all: string) => () => open(list.length === 1 ? list[0]!.id : all);
   const asking: [Chat, ReactNode][] = m && wants ? m.chats.map((c): [Chat, ReactNode] => [c, wants(c.id)]).filter(([, x]) => x) : [];
   if (m) for (const c of m.chats) if (c.askH && !asking.some(([x]) => x === c)) c.askH = 0;
@@ -388,7 +390,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
                 {say.asks.text}
               </button>
             ) : (
-              !offline && !say.failed && !say.limits && <span>No question is open</span>
+              !offline && !say.failed && !say.limits && <span>{NOBODY_WAITS}</span>
             )}
             {say.failed > 0 && (
               <button className="c-link" data-is="failed" onClick={many([...failedOnes(m), ...m.chats.filter((c) => c.now.state === 'crashed')], 'failed')}>

@@ -5,13 +5,13 @@ import type { Id, Project } from '../../shared/protocol';
 import { Card, Said, Sign, Time, lasted } from '../calm/parts';
 import { Icon } from '../components/icons';
 import { Menu } from '../components/parts';
-import { needYou } from '../home';
+import { atWorkWords, countOf, NOBODY_WAITS } from '../counts';
 import { clock, type Model } from '../model';
 import { sameThing, type Thing } from '../side/thing';
 import { kept as same } from '../state/same';
 import { useSession } from '../state/session';
 import { moved } from '../state/tabs';
-import { columnsOf, dayOf, fitted, flat, goesOn, type Column, type Piece, type Rest, type TalkRow } from './columns';
+import { columnsOf, dayOf, fitted, flat, type Column, type Piece, type Rest, type TalkRow } from './columns';
 import { openOf, type Act, type Kept } from './kept';
 import { wingOf, type Dot } from './wing';
 import './projects.css';
@@ -186,7 +186,8 @@ export function ProjectsPage(props: ProjectsPageProps) {
   /* ---------- the page ---------- */
 
   // Who needs him, as Home and the foot of the window count it: a crash that he has seen does not.
-  const needing = needYou(model);
+  const total = countOf(model);
+  const needing = total.waits;
   const need = new Set(needing.map((c) => c.id));
   const notesOf = (c: Column): Note[] => [
     ...c.asks.map((a) => ({ id: a.chatId, tone: 'asks' as const, says: `${a.name} waits for you`, text: a.text || `${a.name} waits for you` })),
@@ -202,7 +203,6 @@ export function ProjectsPage(props: ProjectsPageProps) {
     return first ? [{ c, first, more: more.length }] : [];
   });
   const calm = !needing.length && !notes.length && !through.length;
-  const total = { chats: all.reduce((n, c) => n + c.chats, 0), agents: all.reduce((n, c) => n + c.agents, 0) };
   const atWork = all.filter((c) => c.chats + c.agents > 0);
   const lastOne = shown.reduce<Column | null>((a, c) => (c.last && c.last.at > (a?.last?.at ?? '') ? c : a), null);
   const most = Math.max(4, Math.floor((room.height - OVER) / PIECE));
@@ -212,7 +212,7 @@ export function ProjectsPage(props: ProjectsPageProps) {
         <header className="pj-top">
           {!model.offline && (
             <h1>
-              {goesOn(total) || 'Nobody is at work'}
+              {atWorkWords(total) || 'Nobody is at work'}
               {atWork.length > 0 && atWork.length < all.length && ` in ${atWork.length === 1 ? atWork[0]!.name : `${atWork.length} of ${all.length} projects`}`}
             </h1>
           )}
@@ -227,7 +227,7 @@ export function ProjectsPage(props: ProjectsPageProps) {
             </p>
           )}
           {calm && !model.offline && (
-            <p>{goesOn(total) || !lastOne?.last ? 'Nothing waits for you' : `Nothing waits for you. Last answer ${whenOf(lastOne.last.at, model.now)}, in ${lastOne.name}.`}</p>
+            <p>{atWorkWords(total) || !lastOne?.last ? NOBODY_WAITS : `${NOBODY_WAITS}. Last answer ${whenOf(lastOne.last.at, model.now)}, in ${lastOne.name}.`}</p>
           )}
           {through.map(({ c, first, more }) => (
             <p key={c.id}>
@@ -329,7 +329,7 @@ const sinceOf = (at: string, now: number) => dayOf(at, now, clock).replace('Yest
 function Head({ c, now, folded, offline, act }: { c: Column; now: number; folded?: boolean; offline: boolean; act: Doing }) {
   const all = flat(c.pieces);
   const limits = all.filter((x) => x.is === 'limit').length;
-  const says = offline ? 'Not known' : goesOn(c) || (limits && !c.asks.length ? `${limits === 1 ? '1 chat' : `${limits} chats`} at ${limits === 1 ? 'its' : 'their'} limit` : '');
+  const says = offline ? 'Not known' : atWorkWords(c) || (limits && !c.asks.length ? `${limits === 1 ? '1 chat' : `${limits} chats`} at ${limits === 1 ? 'its' : 'their'} limit` : '');
   return (
     <header
       className="pj-head"
@@ -375,7 +375,7 @@ function Head({ c, now, folded, offline, act }: { c: Column; now: number; folded
 // Of one that is only a head: its question, else what goes on there, else the last word.
 function HeadSays({ c, now, offline, act }: { c: Column; now: number; offline: boolean; act: Doing }) {
   const ask = c.asks[0];
-  const works = goesOn(c);
+  const works = atWorkWords(c);
   const last = c.last;
   const failed = c.failed > 0 && <b>{c.failed} failed</b>;
   if (ask)

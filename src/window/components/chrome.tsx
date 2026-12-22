@@ -1,4 +1,5 @@
 // The parts around the map: the chat tree and the status bar.
+import { countOf } from '../counts';
 import { useEffect, useRef, useState } from 'react';
 import type { NewBuild, NotesOff, OrchestratorBridge } from '../../main/bridge';
 import { usedAccount, type Account, type Chat, type Id } from '../../shared/protocol';
@@ -450,7 +451,7 @@ export function StatusBar({ model, needs, status, engineNote, hidden, onNeeds, o
   onSetup(): void;
   children: React.ReactNode; // the messages
 }) {
-  const works = model.chats.filter((c) => model.live(c) && isWorking(c) && !model.needsYou(c)).length;
+  const works = countOf(model).chats;
   return (
     <footer className="status" hidden={hidden}>
       {model.offline ? (

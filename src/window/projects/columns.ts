@@ -1,5 +1,6 @@
 // What All projects shows, from the state of the app: a column for each project. At its top, on one line, those who work, wait
 // or ask, each under the one that started it; on its ground those that rest. No look, no sizes. Pure. ProjectsPage.tsx draws it.
+import { countOf } from '../counts';
 import { atWork, asksHim, steady, talks, teams, works, type MapAgent, type MapState, type Talk } from '../../shared/map-data';
 import type { Chat, Id, IsoTime, Provider } from '../../shared/protocol';
 import { chatSays, isNew, nameOf } from '../../shared/says';
@@ -129,11 +130,11 @@ function columnOf(model: Model, app: MapState, p: Model['projects'][number], { r
       placed.set(c.id, piece);
       ((m.by && placed.get(m.by)?.kids) || pieces).push(piece);
       if (is === 'asks') asking.push({ id: c.id, piece });
-      out.chats += Number(is === 'works' && !model.offline);
-      out.agents += piece.agents.working;
       out.failed += Number(is === 'failed');
     }
   }
+  const { chats, agents } = countOf(model, model.chats.filter((c) => c.projectId === p.id));
+  Object.assign(out, { chats, agents });
   const all = flat(pieces);
   join(model, p.id, all, spoken);
   for (const { id } of all) {
@@ -172,8 +173,8 @@ function join(model: Model, project: Id, all: readonly Piece[], spoken: Around['
 
 function isOf(model: Model, c: Chat): Is {
   if (model.offline) return atWork(c) ? 'works' : 'rests'; // so it was; nobody is said to ask
-  if (asksHim(c) || model.waitsForYou(c)) return 'asks';
   if (c.state === 'account_limit') return 'limit';
+  if (asksHim(c) || model.waitsForYou(c)) return 'asks';
   if (c.state === 'crashed') return model.needsYou(c) || model.now - Date.parse(c.lastTurnAt ?? c.createdAt) < DAY ? 'failed' : 'rests';
   if (c.state === 'waiting_for_chat') return 'waits';
   return !atWork(c) ? 'rests' : c.quietSince ? 'quiet' : 'works';
@@ -268,11 +269,6 @@ export function fitted(pieces: readonly Piece[], room: number): { pieces: readon
 
 /* ---------- in words ---------- */
 
-const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
-export function goesOn({ chats, agents }: { chats: number; agents: number }): string {
-  const who = [chats && many(chats, 'chat'), agents && many(agents, 'agent')].filter(Boolean).join(' and ');
-  return who && `${who} at work`;
-}
 
 // 14:05 today, else the day.
 export function dayOf(at: IsoTime, now: number, clock: (at: IsoTime) => string): string {

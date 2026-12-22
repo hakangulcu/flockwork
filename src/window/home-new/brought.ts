@@ -1,5 +1,6 @@
 // What stands on the new Home, worked out from the model alone: each piece of work that he gave (a task, or a chat with those it
 // started), who of it waits for him, what it does or brought, and what stands under his name. Home.tsx draws it. Pure.
+import { atWorkWords, countOf, NOBODY_WAITS } from '../counts';
 import type { Chat, ChatAgent, Id, IsoTime, Provider, TranscriptItem, UserQuestion } from '../../shared/protocol';
 import { toolArgs } from '../../shared/describe';
 import { teams, type Team } from '../../shared/map-data';
@@ -337,29 +338,22 @@ export const whenOf = (at: string | number, now: number): string => dayOf(new Da
 export function homeNow(model: Model, pieces: Piece[], lookedAt: string): HomeNow {
   const from = Math.min(model.now, Math.max(Date.parse(lookedAt), ...model.chats.map((c) => (c.words?.userAt ? Date.parse(c.words.userAt) : 0))));
   const news = pieces.flatMap((p) => [...p.inside, ...(p.out ? [p.out] : [])]).filter((x) => x.isNew);
-  const waiting = pieces.flatMap((p) => p.waits);
-  const busy = model.chats.filter((c) => model.live(c) && isWorking(c));
+  const count = countOf(model);
+  const waiting = pieces.flatMap((p) => p.waits).filter((w) => count.waits.some((c) => c.id === w.card.id));
   return {
     offline: model.offline,
-    title: model.offline ? 'Not connected' : titleOf(waiting),
-    asks: !model.offline && waiting.length > 0,
-    lines: model.offline ? ['What stands here is from before. What the chats do now is not known.'] : [`${newsLine(news, from, model.now)} · ${workLine(busy, waiting.length > 0)}`, ...accountLines(model)],
+    title: model.offline ? 'Not connected' : titleOf(count.waits.length, waiting[0]),
+    asks: count.waits.length > 0,
+    lines: model.offline ? ['What stands here is from before. What the chats do now is not known.'] : [`${newsLine(news, from, model.now)} · ${atWorkWords(count) || (count.waits.length ? 'Nobody else is at work' : 'Nobody is at work')}`, ...accountLines(model)],
     pieces,
     folders: model.ownProjects.length ? null : foundFolders(model),
   };
 }
 
-function titleOf(waiting: readonly Waiting[]): string {
-  const [first] = waiting;
-  if (!first) return 'No question is open';
-  if (waiting.length > 1) return `${inWords(waiting.length)} wait for you`;
-  return first.failed ? 'One chat does not go on' : first.card.kind === 'question' ? 'One question for you' : 'One chat waits for you';
-}
-
-function workLine(busy: readonly Chat[], waits: boolean): string {
-  if (!busy.length) return waits ? 'Nobody else is at work' : 'Nobody is at work';
-  const agents = busy.flatMap((c) => c.agents ?? []).filter((a) => a.state === 'working').length;
-  return `${busy.length} ${busy.length === 1 ? 'chat' : 'chats'}${agents ? ` and ${agents} ${agents === 1 ? 'agent' : 'agents'}` : ''} at work`;
+function titleOf(n: number, first: Waiting | undefined): string {
+  if (!n) return NOBODY_WAITS;
+  if (n > 1) return `${inWords(n)} wait for you`;
+  return first?.failed ? 'One chat does not go on' : first?.card.kind === 'question' ? 'One question for you' : 'One chat waits for you';
 }
 
 function newsLine(news: readonly Out[], from: number, now: number): string {

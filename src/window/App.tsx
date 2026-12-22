@@ -31,7 +31,8 @@ import { useSide } from './side/useSide';
 import { Find } from './calm/find/Find';
 import { Tips } from './calm/find/Tips';
 import { asSettings } from './settingsName';
-import { needYou, readyTasks, type Merges } from './home';
+import { countOf } from './counts';
+import { readyTasks, type Merges } from './home';
 import { beneath, whatShuts, type Spot } from './state/back';
 import { useLookedAt } from './state/look-back';
 import { preview } from './markdown';
@@ -363,7 +364,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   useEffect(() => bridge?.setRunningCount(demo ? 0 : running), [bridge, running, demo]);
 
   const since = useLookedAt(model?.now ?? Date.now(), lookedAt); // here, not in Home: the user looks at the map too
-  const needing = model ? needYou(model).map((c) => c.id) : [];
+  const needing = model ? countOf(model).waits.map((c) => c.id) : [];
   const needs = demo ? '' : model && !offline ? needing.join(' ') : null; // null: not known, so the Dock keeps its badge
   useEffect(() => {
     if (needs !== null) bridge?.setNeedsYou(needs ? needs.split(' ') : []);
@@ -1207,6 +1208,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             app={mapApp!}
             transcripts={client.transcripts}
             project={shown}
+            counts={countOf(model, model.chats.filter((c) => c.projectId === shown))}
             offline={offline}
             opened={page === 'map' ? side.shown : null}
             sideWidth={side.covers}
