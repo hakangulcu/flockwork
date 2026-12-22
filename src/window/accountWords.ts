@@ -1,7 +1,7 @@
 // An account in the words of Settings: how it stands, in a few of them.
 import { accountProblem, type Account } from '../shared/protocol';
 import { fullUntil } from './home';
-import { Model, resetTime, until } from './model';
+import { LOW_LEFT, Model, clock, limitsText, resetTime, until } from './model';
 import { asSettings } from './settingsName';
 
 export function problemOf(a: Parameters<typeof accountProblem>[0]): { what: string; fix: string } | null {
@@ -18,6 +18,8 @@ export const signInExpired = (a: Account, now: number): boolean => a.provider !=
 export const canSignIn = (a: Account, now: number): boolean =>
   a.provider !== 'local' && a.installed !== false && !a.auth && (a.signedIn !== true || signInExpired(a, now));
 
+const fullWords = (until: string, now: number) => (until ? `Full until ${resetTime(until, now).replace(/^at /, '')}` : 'Full');
+
 // tone: it cannot be used as it is (stuck), or there is something to look at (needs).
 export function accountWords(model: Model, a: Account): { text: string; tone?: 'needs' | 'stuck' } {
   if (a.auth) return { text: a.auth.kind === 'signing_in' ? 'Signing in…' : 'Signing out…' };
@@ -32,7 +34,7 @@ export function accountWords(model: Model, a: Account): { text: string; tone?: '
   if (sharing?.needsReview) return { text: 'Choose what it shares', tone: 'needs' };
   if (sharing?.unansweredCapabilities.length) return { text: 'There is a new sharing option', tone: 'needs' };
   const full = fullUntil(model, a);
-  if (full !== null) return { text: full ? `Full until ${resetTime(full, model.now).replace(/^at /, '')}` : 'Full', tone: 'stuck' };
+  if (full !== null) return { text: fullWords(full, model.now), tone: 'stuck' };
   if (local) return { text: a.localStatus?.activeTurns ? `Ready, ${a.localStatus.activeTurns} of ${a.local?.maxConcurrent ?? 1} turns at work` : 'Ready' };
   const left = a.loginExpiresAt ? Date.parse(a.loginExpiresAt) - model.now : null;
   if (left !== null && left > 0 && left <= EXPIRY_WARN_MS) return { text: `Sign-in expires in ${until(a.loginExpiresAt!, model.now)}`, tone: 'needs' };
@@ -48,4 +50,25 @@ export function accountWords(model: Model, a: Account): { text: string; tone?: '
   }
   if (a.configDir === null && model.accounts.some((x) => x.provider === a.provider && shares(x))) return { text: 'Signed in, shares its settings' };
   return { text: 'Signed in' };
+}
+
+// What is left of one limit, as the bottom line says it. tone: the class of its colour.
+export const howMuch = (left: number): { says: string; tone?: 'low' | 'out' } =>
+  left === 0 ? { says: 'full', tone: 'out' } : left < LOW_LEFT ? { says: `${left}% left`, tone: 'low' } : { says: `${left}%` };
+
+// The same for all of an account, where one is chosen: the limit of which the least is left first. Until when it is full
+// stands in place of the limits that are used up.
+export function leftWords(model: Model, a: Account): { text: string; tone?: 'low' | 'out' }[] {
+  if (a.provider === 'local') return [{ text: accountWords(model, a).text }];
+  const { parts, asOf, none } = limitsText(a, model.limits(a.id), model.now);
+  const full = fullUntil(model, a);
+  return [
+    ...(full !== null ? [{ text: fullWords(full, model.now), tone: 'out' as const }] : []),
+    ...parts
+      .filter((x) => full === null || x.left > 0)
+      .sort((x, y) => x.left - y.left)
+      .map((x) => ({ text: `${x.label} ${howMuch(x.left).says}`, tone: howMuch(x.left).tone })),
+    ...(none && full === null ? [{ text: none }] : []),
+    ...(asOf ? [{ text: `as of ${clock(asOf)}` }] : []),
+  ];
 }

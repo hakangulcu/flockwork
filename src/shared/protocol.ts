@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 37;
+export const PROTOCOL_VERSION = 38;
 
 /* ---------- basics ---------- */
 
@@ -169,6 +169,22 @@ export interface Project {
   // The app made it for found chats: the folder of their repository, or the one they run in. It can have no tasks, and it
   // leaves with its last chat. create_project on its folder, or take_over_chat in it, makes it the user's own.
   found?: boolean;
+  // How the user arranged its map. Neither field: not yet, so the app orders all of it.
+  groups?: TaskGroup[]; // in the order they were made
+  places?: Record<string, Place>; // by area: a task's id, lone:<project id> (Shared chats) or term:<project id> (In your terminals)
+}
+
+// Where something stands on a project's map: its top left corner. In rem, so that it holds at every size of the text.
+export interface Place {
+  x: number;
+  y: number;
+}
+
+// Tasks that the user put together under a name (Task.groupId).
+export interface TaskGroup {
+  id: Id;
+  name: string;
+  at: Place | null; // where its frame stands while no task is in it; null: it stands around its tasks, or where the app puts it
 }
 
 // A git repository on this Mac that a project can be made from.
@@ -214,6 +230,7 @@ export interface Task {
   // Its work is in the base branch: up to `head`, the last commit of its own. Null or missing: not, or not any more as it went on.
   merged?: { head: string; at: IsoTime } | null;
   toldMerge?: string; // the last `head` whose merge the chats heard of: it is told once, also when the mark comes back
+  groupId?: Id | null; // the group it is in on the map (Project.groups)
 }
 
 // One thing that keeps a task's worktree, and so the task open.
@@ -782,6 +799,15 @@ export type WindowCommandBody =
   // Takes a project out of the app with its tasks and chats, and stops them; its folder, worktrees, branches and
   // sessions stay. create_project on the same folder brings it back as it was, with the name and base branch given there.
   | { type: 'remove_project'; projectId: Id }
+  // The user's own order of a project's map: no chat can change it, and none is told.
+  // All that one act changes, in one message: where areas stand, where the frames of empty groups do, and the group each
+  // task is in. null: the app orders that area or frame again; the task is in no group. What is not named stays as it is,
+  // and when one part of it cannot be, nothing changes. names: of groups. One that had gone comes back by it, with its id.
+  | { type: 'arrange_map'; projectId: Id; places?: Record<string, Place | null>; groups?: Record<Id, Place | null>; tasks?: Record<Id, Id | null>; names?: Record<Id, string> }
+  | { type: 'make_group'; projectId: Id; name: string; place: Place | null } // an empty one. Reply data: TaskGroup
+  | { type: 'rename_group'; projectId: Id; groupId: Id; name: string }
+  | { type: 'remove_group'; projectId: Id; groupId: Id } // its tasks stay where they are
+  | { type: 'tidy_map'; projectId: Id } // forgets all places; the groups and what is in them stay
   // The repositories found on this Mac, the one used last first. Reply data: RepoEntry[]. Can take a few seconds.
   | { type: 'list_repos' }
   // The branches of a project's repository, or of a folder that may become one. Reply data: BranchList.

@@ -10,7 +10,7 @@ import { Long } from './chat';
 import { Icon, accColor } from './icons';
 import { Markdown } from './Markdown';
 import { Splitter } from './Splitter';
-import { AccountIcon, Actions, Button, IconButton, Sign, useDrop } from './parts';
+import { AccountIcon, Actions, Button, IconButton, Sign, Word, useDrop } from './parts';
 import { TrailButton } from './TrailButton';
 
 type Side = Id | 'user' | 'app';
@@ -75,8 +75,8 @@ function saidIn(model: Model, view: string): Exchange[] {
 /* ---------- the ones that wait ---------- */
 
 // A question between two chats that has no answer yet, the oldest first. One whose chat has left the app gets none any more.
-export const waitingIn = (model: Model, view: string): Exchange[] =>
-  model.offline ? [] : saidIn(model, view).filter((e) => e.state === 'waiting' && !!model.chat(e.ask!.to) && !!model.chat(e.ask!.from)).reverse();
+export const waiting = (model: Model): Exchange[] =>
+  model.offline ? [] : saidIn(model, 'all').filter((e) => e.state === 'waiting' && !!model.chat(e.ask!.to) && !!model.chat(e.ask!.from)).reverse();
 
 // "Coder in Refund flow", or a chat outside tasks by its name alone.
 const inTask = (model: Model, id: Side): string => {
@@ -85,10 +85,11 @@ const inTask = (model: Model, id: Side): string => {
   return c ? (task ? `${c.name} in ${task.name}` : c.name) : 'a closed chat';
 };
 
-// In the bottom line: how many wait, and under it a list of only those. log: the list of all messages shows.
-export function Waiting({ model, view, log, onPick, onLog }: { model: Model; view: string; log: boolean; onPick(id: Id): void; onLog(on: boolean): void }) {
+// In the bottom line: how many wait in all projects, and under it a list of only those, each with what the chat that is
+// asked does now; a click opens that chat. log: the list of all messages shows.
+export function Waiting({ model, log, onOpenChat, onLog }: { model: Model; log: boolean; onOpenChat(id: Id): void; onLog(on: boolean): void }) {
   const { ref, open, setOpen } = useDrop();
-  const list = waitingIn(model, view);
+  const list = waiting(model);
   const toLog = (
     <Button
       small
@@ -122,10 +123,10 @@ export function Waiting({ model, view, log, onPick, onLog }: { model: Model; vie
                 <li key={e.id}>
                   <button
                     type="button"
-                    title={gist(m)}
+                    title={`Open ${to.name}`}
                     onClick={() => {
                       setOpen(false);
-                      onPick(e.id);
+                      onOpenChat(to.id);
                     }}
                   >
                     <AccountIcon account={model.account(from.accountId)} tile />
@@ -133,7 +134,10 @@ export function Waiting({ model, view, log, onPick, onLog }: { model: Model; vie
                       <b>{gist(m)}</b>
                       <small>
                         {inTask(model, m.from)} asks {inTask(model, m.to)}
-                        {there !== here ? ` in ${there}` : ''}
+                        {there !== here ? ` in ${there}` : ''}{' '}
+                        <span>
+                          <Sign is={model.dot(to)} title={model.label(to)} /> <Word is={model.dot(to)}>{model.word(to)}</Word>
+                        </span>
                       </small>
                       <small>
                         {here}, {ago(m.at, model.now) === 'now' ? 'just now' : `for ${ago(m.at, model.now)}`}

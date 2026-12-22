@@ -38,3 +38,6 @@ export const workingAgents = (c: Chat): ChatAgent[] => (c.agents ?? []).filter((
 export const agentState = (a: ChatAgent): string => ({ working: 'working', done: 'finished', failed: 'did not finish' })[a.state];
 // The dot of an agent, as chats have them.
 export const agentDot = (a: ChatAgent): Shape => ({ working: 'working', done: 'done', failed: 'crashed' } as const)[a.state];
+
+// Who started it: another agent, or the chat itself.
+export const startedBy = (c: Chat, a: ChatAgent): ChatAgent | Chat => c.agents?.find((x) => x.id === a.parentId) ?? c;

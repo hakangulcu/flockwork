@@ -1,11 +1,12 @@
 // What stands around the map: the tabs, the page of all projects and the messages that wait.
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Chat, Message } from '../shared/protocol';
 import { boxOf, foldOf } from './allProjects';
 import { TopBar, tabsOf, type ProjectTab } from './components/TopBar';
-import { waitingIn } from './components/messages';
+import { Tree } from './components/chrome';
+import { waiting } from './components/messages';
 import { makeDemo } from './demo/data';
 import { withMapDay } from './demo/map-day';
 import { Model } from './model';
@@ -56,6 +57,43 @@ describe('the tabs', () => {
   });
 });
 
+describe('the chats list', () => {
+  const app = day().app!;
+  const project = app.projects[0]!;
+  const task = { ...app.tasks[0]!, id: 't1', projectId: project.id, status: 'open' as const };
+  const chat = (id: string, more: Partial<Chat> = {}): Chat => ({ ...app.chats[0]!, id, name: id, projectId: project.id, taskId: null, parentId: null, found: null, closedAt: null, openElsewhere: false, ...more });
+  const model = modelOf({
+    ...app,
+    tasks: [task],
+    chats: [
+      chat('lead', { taskId: 't1' }),
+      chat('run', { parentId: 'lead', found: 'command' }),
+      chat('alone'),
+      chat('mine', { found: 'terminal' }),
+      chat('sub', { parentId: 'mine', found: 'command' }),
+      chat('far', { projectId: app.projects[1]!.id }),
+      chat('helper', { parentId: 'far' }),
+    ],
+  });
+  const nothing = () => {};
+  const list = (view: string) =>
+    [
+      ...renderToStaticMarkup(
+        createElement(Tree, { model, view, sel: null, only: null, needsOnly: false, folded: new Set<string>(), history: false, onOpen: nothing, onFull: nothing, onGo: nothing, onGoTask: nothing, onTask: nothing, onToggleFold: nothing, onOnly: nothing, onNeedsOnly: nothing, onHistory: nothing, onClose: nothing }),
+      ).matchAll(/<(?:h3|p class="note in")>([^<]+)|data-tree-id="[ct]:([^"]+)"/g),
+    ].map((m) => m[1] ?? m[2]);
+
+  it('has each chat where the map has it: those in the terminals of the user are not among the shared ones', () => {
+    expect(list(project.id)).toEqual(['Tasks', 't1', 'lead', 'run', 'Shared chats', 'alone', 'helper', 'In your terminals', 'mine', 'sub', 'Accounts']);
+  });
+
+  it('says so in the list of all projects too', () => {
+    vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k === 'tree:openProjs' ? JSON.stringify([project.id]) : null) });
+    expect(list('all')).toEqual(['Projects', 't1', 'lead', 'run', 'Shared chats', 'alone', 'helper', 'In your terminals', 'mine', 'sub', 'Accounts']);
+    vi.unstubAllGlobals();
+  });
+});
+
 describe('all projects', () => {
   it('has each chat once: in the card of its task, as a card of its own, or counted as quiet; what needs the user first', () => {
     const s = day();
@@ -97,12 +135,10 @@ describe('all projects', () => {
   });
 });
 
-it('the messages that wait are the questions without an answer, of the project that shows, and none to a chat that is gone', () => {
+it('the messages that wait are the questions without an answer in all projects, and none to a chat that is gone', () => {
   const app = day().app!;
   const [a, b] = app.projects.map((p) => app.chats.filter((c) => c.projectId === p.id)) as [Chat[], Chat[]];
   const msg = (id: string, from: Chat, to: string, x: Partial<Message> = {}): Message => ({ id, from: from.id, to, kind: 'ask', text: id, replyTo: null, status: 'delivered', reason: null, at: new Date(NOW - Number(id.slice(1)) * 60_000).toISOString(), ...x });
   const messages = [msg('m9', a[0]!, a[1]!.id), msg('m7', b[0]!, b[1]!.id), msg('m5', a[0]!, 'c-gone'), msg('m4', a[0]!, a[1]!.id, { status: 'answered' }), msg('m3', a[1]!, a[0]!.id, { kind: 'tell' }), msg('m2', b[0]!, a[1]!.id)];
-  const waits = (view: string) => waitingIn(modelOf({ ...app, messages }), view).map((e) => e.id);
-  expect(waits('all')).toEqual(['m9', 'm7', 'm2']);
-  expect(waits(app.projects[0]!.id)).toEqual(['m9', 'm2']);
+  expect(waiting(modelOf({ ...app, messages })).map((e) => e.id)).toEqual(['m9', 'm7', 'm2']);
 });

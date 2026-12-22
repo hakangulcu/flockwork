@@ -1,0 +1,105 @@
+import { beforeEach, expect, it } from 'vitest';
+import { arrange, removeGroup, renameGroup, tidy } from '../../shared/arranged';
+import type { Project, Task, WindowCommandBody } from '../../shared/protocol';
+import { Desk, type Before } from './desk';
+import type { Kept } from './layout';
+
+// An engine that keeps what it is told, or refuses it, once `answer` is called.
+let project: Project;
+let tasks: Task[];
+let away: boolean;
+let waiting: (() => void)[];
+const kept = (name: string) => ({ order: [name] }) as unknown as Kept;
+const view = { scale: 1, tx: 0, ty: 0 };
+let backs: Before[];
+let desk: Desk;
+const shows = () => desk.now(project, tasks);
+const answer = async () => {
+  for (const f of waiting.splice(0)) f();
+  await new Promise((r) => setTimeout(r));
+};
+const engine = (body: WindowCommandBody) => {
+  if (body.type === 'arrange_map') arrange(project, tasks, body);
+  else if (body.type === 'rename_group') renameGroup(project, body.groupId, body.name);
+  else if (body.type === 'remove_group') removeGroup(project, tasks, body.groupId);
+  else if (body.type === 'tidy_map') tidy(project);
+};
+const at = (x: number, y = 0) => ({ x, y });
+const placed = () => shows().project.places;
+
+beforeEach(() => {
+  project = { id: 'p', name: 'P', groups: [{ id: 'g', name: 'Paying', at: null }] } as unknown as Project;
+  tasks = [{ id: 'a', groupId: 'g' }, { id: 'b' }, { id: 'c' }] as unknown as Task[];
+  [away, waiting, backs] = [false, [], []];
+  desk = new Desk(
+    (body) =>
+      new Promise((ok, no) =>
+        waiting.push(() => {
+          if (away) return no(new Error('Not connected to the engine.'));
+          engine(structuredClone(body));
+          ok(null);
+        }),
+      ),
+    () => {},
+    (to) => backs.push(to),
+  );
+});
+
+it('undo gives back only what is still as the act left it', async () => {
+  void desk.put(shows(), { places: { a: at(1), b: at(2), c: at(3) } }, kept('first'));
+  await answer();
+  engine({ type: 'arrange_map', projectId: 'p', places: { b: at(20, -30) }, tasks: { c: 'g' } }); // another window
+  void desk.undo(shows(), { kept: kept('now') });
+  await answer();
+  expect(project.places).toEqual({ b: at(20, -30) });
+  expect(tasks[2]!.groupId).toBe('g');
+  expect(desk.undo(shows(), { kept: kept('now') })).toBeNull();
+});
+
+it('Tidy up is taken back with all that came after it', async () => {
+  void desk.put(shows(), { places: { a: at(1), b: at(2) } }, kept('1'));
+  void desk.tidy(shows(), kept('2'), view);
+  const act = desk.last('p')!;
+  void desk.put(shows(), { places: { b: at(9) } }, kept('3'));
+  await answer();
+  expect(desk.undo(shows(), { kept: kept('4') }, act)!.to).toMatchObject({ kept: kept('2'), view });
+  await answer();
+  expect(project.places).toEqual({ a: at(1), b: at(2) });
+});
+
+it('a group that was removed comes back with its name, its place and its tasks, and a name too', async () => {
+  void desk.put(shows(), { groups: { g: at(5) }, tasks: { a: null, b: 'g' } }, kept('1'));
+  void desk.rename(shows(), 'g', 'Money', kept('2'));
+  void desk.remove(shows(), 'g', kept('3'), '');
+  await answer();
+  expect([project.groups, tasks[1]!.groupId]).toEqual([[], null]);
+  void desk.undo(shows(), { kept: kept('4') });
+  await answer();
+  expect(project.groups).toEqual([{ id: 'g', name: 'Money', at: null }]);
+  expect(tasks[1]!.groupId).toBe('g');
+  void desk.undo(shows(), { kept: kept('4') });
+  await answer();
+  expect(project.groups![0]!.name).toBe('Paying');
+});
+
+it('what is refused stands as before, and an undo that was refused can be tried again', async () => {
+  void desk.put(shows(), { places: { a: at(1) } }, kept('1'));
+  await answer();
+  away = true;
+  const [one, two] = [desk.put(shows(), { places: { a: at(7), b: at(8) } }, kept('2')), desk.remove(shows(), 'g', kept('3'), '')];
+  expect(placed()).toEqual({ a: at(7), b: at(8) });
+  await answer();
+  expect(await Promise.all([one, two])).toEqual([false, false]);
+  expect([placed(), shows().project.groups!.length]).toEqual([{ a: at(1) }, 1]);
+  expect(backs).toEqual([{ projectId: 'p', kept: kept('2') }]); // as it stood before the first of them
+
+  const undo = desk.undo(shows(), { kept: kept('4') })!;
+  expect(placed()).toEqual({});
+  await answer();
+  expect(await undo.done).toBe(false);
+  expect([placed(), backs.at(-1)]).toEqual([{ a: at(1) }, { projectId: 'p', kept: kept('4') }]);
+  away = false;
+  void desk.undo(shows(), { kept: kept('4') });
+  await answer();
+  expect(project.places).toEqual({});
+});

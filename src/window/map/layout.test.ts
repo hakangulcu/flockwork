@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { fitsIn } from './card';
 import { CARD_W, GAP, betweenOf, columnsIn, frameOf, middles, placeMap, sceneOf, type AreaBox, type Arranged, type Board, type MapArea, type MapChat, type MapGroup, type Pt, type Rect } from './layout';
 import { crosses, labels, route, type Scene } from './lines';
-import { START, fit, outside, reveal, within as inside } from './view';
+import { START, fit, reveal } from './view';
 
 const WIDE = 1440;
 const ROOM = { width: 1440, height: 780 };
@@ -328,7 +328,7 @@ describe('a map laid out before', () => {
       }
   });
 
-  it('draws a frame around the tasks of a group, also around none, and lets one in without moving the others', () => {
+  it('draws a frame around the tasks of a group, also around none, and moves no task when one comes in or the group goes', () => {
     const areas = ['a', 'b', 'c', 'd', 'e', 'f'].map((k) => task(k));
     const groups = [{ id: 'g', name: 'Checkout', tasks: ['b', 'e'] }, { id: 'none', name: 'Later', tasks: [] }];
     const b = placeMap(areas, ROOM, { groups });
@@ -339,6 +339,7 @@ describe('a map laid out before', () => {
     const after = placeMap(areas, ROOM, { groups: more }, b.kept, true);
     expectClean(after, areas, more);
     for (const key of ['b', 'e']) expect(wheres(after)[key]).toEqual(wheres(b)[key]);
+    expect(wheres(placeMap(areas, ROOM, { groups: [groups[1]!] }, b.kept, true))).toEqual(wheres(b));
   });
 });
 
@@ -363,15 +364,5 @@ describe('the view', () => {
     expect(fit({ w: 300, h: 200 }, room).scale).toBe(1);
     const v = fit({ w: 1360, h: 1800 }, room);
     expect(1800 * v.scale + v.ty).toBeLessThanOrEqual(600);
-  });
-  it('leaves what stands on the map where it is when some of it goes or comes, and the next step of the user goes on from there', () => {
-    const map = { w: 500, h: 300 };
-    const v = fit(map, room);
-    for (const now of [{ w: 200, h: 100 }, { w: 1500, h: 900 }]) {
-      expect(inside(v, now, room, outside(v, now, room))).toEqual(v);
-      const moved = { ...v, tx: v.tx - 10 };
-      expect(inside(moved, now, room, outside(v, now, room))).toEqual(moved);
-    }
-    expect(inside({ ...v, tx: 5000 }, map, room).tx).toBe(800 - 500 - 24); // it never leaves the window
   });
 });

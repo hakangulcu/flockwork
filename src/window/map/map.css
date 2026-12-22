@@ -102,7 +102,3 @@
 /* a folded one: how far it is stands beside its name, or below it */
 .far-area.slim .same-size{display:flex;align-items:center;padding:0 var(--s12)}.far-area.slim .how{flex:1;display:grid;gap:0 var(--s8);grid-template-columns:auto auto minmax(0,1fr);height:auto;line-height:20px}.far-area.slim .how>span{margin-left:var(--s4)}.far-area.slim strong{display:block;color:var(--text);text-overflow:ellipsis}
 .far-area.slim .two{grid-template-columns:auto minmax(0,1fr)}.far-area.slim .two strong{line-height:19px}.far-area.slim .two>span{grid-column:2;margin:0;line-height:17px}
-
-/* ---------- under the map ---------- */
-.map-bar{display:flex;align-items:center;gap:var(--s16);flex:none;height:40px;padding:0 var(--s32);color:var(--second)}.map-bar>.zoom{display:flex;align-items:center;margin-left:auto}
-@media (max-width:860px){.map-bar>.to-tree{display:none}}

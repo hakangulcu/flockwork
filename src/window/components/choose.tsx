@@ -61,7 +61,7 @@ export function Drop({ shown, label, title, start, quiet, disabled, arrows, chil
 export interface Option<T> {
   value: T;
   label: string;
-  note?: string; // at the right: what it means
+  note?: ReactNode; // at the right: what it means
   lead?: ReactNode;
   line?: boolean; // a line above it
 }
@@ -98,7 +98,7 @@ export function Choose<T extends string | number | boolean | null>({ value, opti
         if (options.length > MANY)
           return (
             <div className="pick-find">
-              <FilterList items={[...options]} idOf={(o) => String(o.value)} textOf={(o) => `${o.label} ${o.note ?? ''}`} label={menu} placeholder="Find" selected={String(value)} onChoose={pick} row={row} />
+              <FilterList items={[...options]} idOf={(o) => String(o.value)} textOf={(o) => (typeof o.note === 'string' ? `${o.label} ${o.note}` : o.label)} label={menu} placeholder="Find" selected={String(value)} onChoose={pick} row={row} />
             </div>
           );
         return <Options label={menu} chosen={value} options={options} row={row} onPick={pick} onLeave={close} />;
