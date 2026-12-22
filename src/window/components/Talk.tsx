@@ -94,7 +94,7 @@ export function Talk({ model, c, run, place: from, mem, writes, onOpenChat }: { 
           </div>
         );
       case 'shell':
-        return <ShellRow c={c} row={row} />;
+        return <ShellRow c={c} row={row} run={run} />;
       case 'gap':
         return <Gap gap={row} fill={fill} onBegin={begin} />;
       case 'error':

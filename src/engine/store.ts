@@ -10,6 +10,7 @@ import { isLong, packed, unpacked } from './packed.js';
 import {
   NOT_FOUND,
   type Account,
+  type ChatAgent,
   type AccountLimits,
   type Chat,
   type Id,
@@ -212,6 +213,7 @@ const WAL_BYTES = 8 * 1024 * 1024; // the file of the newest writes is cut to th
 // The ids of what a command of one chat asked another begin so (started.ts).
 export const RUN_ID = 'run-';
 const AHEAD = 'ahead:'; // and the id of a chat that is not there yet, whose lines are
+const ENDED_AGENT = 'agent-ended:'; // and the ids of its chat and of the agent
 const AHEAD_MS = 8; // of writing before the engine may do something else
 export const pastKey = (chatId: Id): string => `past-messages:${chatId}`; // setting: what a chat wrote before the app had it is read
 const FROM = "json_extract(data, '$.from')";
@@ -423,6 +425,27 @@ export class Store {
     return (this.db.prepare('SELECT key, value FROM settings WHERE key >= ? AND key < ?').all(prefix, `${prefix}\uffff`) as Row[]).map((r) => ({ key: String(r.key), value: String(r.value) }));
   }
 
+  // The agents that ended (ended-agents.ts), each under its chat; a time alone: its list had no room for that one.
+  endedAgents(): { chatId: Id; id: Id; kept: ChatAgent | IsoTime }[] {
+    return this.settingsFrom(ENDED_AGENT).flatMap(({ value }) => {
+      try {
+        const { chatId, kept, id } = JSON.parse(value) as { chatId: Id; id: Id; kept: ChatAgent | IsoTime };
+        const end = typeof kept === 'string' ? kept : kept.endedAt;
+        return typeof chatId === 'string' && typeof id === 'string' && typeof end === 'string' ? [{ chatId, id, kept }] : [];
+      } catch {
+        return []; // a damaged one is left out
+      }
+    });
+  }
+
+  putEndedAgent(chatId: Id, id: Id, kept: ChatAgent | IsoTime): void {
+    this.putSetting(`${ENDED_AGENT}${chatId}:${id}`, JSON.stringify({ chatId, id, kept }));
+  }
+
+  dropEndedAgent(chatId: Id, id: Id): void {
+    this.every('DELETE FROM settings WHERE key = ?').run(`${ENDED_AGENT}${chatId}:${id}`);
+  }
+
   /* projects, tasks, chats: in the order they came into the app, so a write keeps the row (no REPLACE) */
 
   listProjects(): Project[] {
@@ -452,7 +475,7 @@ export class Store {
   }
 
   putChat(chat: Chat): void {
-    const { agents: _, ...kept } = chat; // they end with the engine
+    const { agents: _, agentsFrom: _from, agentsMore: _more, ...kept } = chat; // ended-agents.ts keeps those that ended
     this.every('INSERT INTO chats (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data').run(chat.id, JSON.stringify(kept));
   }
 
@@ -463,6 +486,7 @@ export class Store {
       this.db.prepare('DELETE FROM transcript WHERE chat_id = ?').run(id);
       this.db.prepare("DELETE FROM messages WHERE to_id = ? OR json_extract(data, '$.from') = ?").run(id, id);
       this.db.prepare('DELETE FROM settings WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?)').run(`follow:${id}`, `follow-agents:${id}`, `untitled:${id}`, `titled:${id}`, `held:${id}`, `ran-outside:${id}`, `from:${id}`, pastKey(id));
+      this.db.prepare('DELETE FROM settings WHERE key >= ? AND key < ?').run(`${ENDED_AGENT}${id}:`, `${ENDED_AGENT}${id};`);
       this.db.prepare('DELETE FROM chats WHERE id = ?').run(id);
     });
   }

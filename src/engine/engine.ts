@@ -71,6 +71,7 @@ import {
   type Effort,
 } from '../shared/protocol.js';
 import { AgentTree } from './agents.js';
+import { EndedAgents } from './ended-agents.js';
 import { LastCommand } from './last-command.js';
 import { Stricter } from './stricter.js';
 import { agentsAtWork, describeTool, span } from '../shared/describe.js';
@@ -258,6 +259,7 @@ const MERGE_LOOK = { firstMs: 15_000, waitingMs: 60_000, usualMs: 5 * 60_000 };
 const MERGE_LOOK_MAX_MS = 60 * 60_000;
 const WARM_MS = 60 * 60_000; // Claude keeps a main chat's cache one hour
 const GIVEN_BEFORE = '[From the app] You may have read this message already: the turn it came into was cut, and no reply to it went out.';
+const PAST_AGAIN_MS = 60_000; // after they could not be read
 const TITLE_LOOK_MS = 60_000; // how often the session of a chat called by its first words is asked for a title of its own
 const LEFT_LOOK_MS = 3_000; // the CLIs that a dead engine left wait at most this long for their end
 
@@ -746,6 +748,7 @@ export class Engine {
       },
       { authTimeoutMs: options.authTimeoutMs },
     );
+    this.endedAgents = new EndedAgents(this.store, () => this.now());
     this.ownScreen = { claude: this.store.setting('claudeScreen') !== 'off', gemini: this.store.setting('geminiScreen') !== 'off', local: false, grok: false, codex: false };
     this.loopBrake = this.store.setting('loopBrake') !== 'off';
     this.opener = options.programs ? new Opener(options.programs, this.store) : null;
@@ -814,6 +817,9 @@ export class Engine {
         chats: () => [...this.chats.values()].filter((c) => this.accounts.get(c.accountId)?.provider === 'claude'),
         left: () => this.leftChats(),
         bring,
+        bringLate: async () => {
+          for (const sessionId of closed.late()) await bring(sessionId);
+        },
         chat: (id) => this.chats.get(id) ?? this.removed.get(id),
         chatWith: (sessionId) => [...this.chats.values()].find((c) => c.sessionId === sessionId) ?? leftChat(sessionId),
         saveChat: (chat) => this.saveChat(chat),
@@ -870,6 +876,14 @@ export class Engine {
     this.words = new Words({
       store: this.store,
       getChat: (id) => this.chats.get(id),
+      forUser: (chat) => {
+        const r = this.runtimes.get(chat.id);
+        if (!r?.inTurn) return undefined;
+        if (r.turnFor === 'user') return true;
+        // What it says goes back to a chat that told it something; one of its own only reported.
+        const replies = [...r.toldBy].some(([id, state]) => state === 'owed' && this.chats.get(this.store.getMessage(id)?.from ?? '')?.parentId !== chat.id);
+        return !replies && this.isForUser(chat, r);
+      },
       save: (chat) => this.saveChat(chat),
       iso: () => this.iso(),
       closing: () => this.closing,
@@ -877,6 +891,8 @@ export class Engine {
     });
     this.outside = new OutsideFollower(
       {
+        tellAgents: (chat, tree) => this.tellAgents(chat, tree),
+        endedAgents: (tree, chatId, since) => this.endedAgents.into(tree, chatId, since),
         now: () => this.now(),
         closing: () => this.closing,
         store: this.store,
@@ -995,7 +1011,7 @@ export class Engine {
           this.links.dropped(chat.id);
           return true;
         },
-        pastMessages: (chat) => this.pastMessages(chat),
+        pastMessages: () => this.pastOfFound(),
         log: (line) => this.log(line),
       },
       options.openElsewhereCheckMs,
@@ -1162,7 +1178,7 @@ export class Engine {
         chat.limitModel = null;
       }
       chat.step = null;
-      delete chat.agents;
+      this.endedAgents.show(chat);
       chat.quietSince = null;
       chat.stopping = false;
       chat.runs = chat.screenWaits = null;
@@ -1308,6 +1324,13 @@ export class Engine {
 
   // An event as the windows get it. A line of a transcript can be a megabyte long, and was made into JSON to be stored.
   textOf(event: EngineEvent): string {
+    if (event.type === 'agents') this.toldAgents.set(event.chatId, this.chats.get(event.chatId)?.agents);
+    if (event.type === 'chat') {
+      // A chat is told at each step, and its agents can be three hundred: only when they are not the ones told last.
+      const { agents, ...chat } = event.chat;
+      if (agents && this.toldAgents.get(chat.id) === agents) return JSON.stringify({ type: 'chat', chat, sameAgents: true });
+      this.toldAgents.set(chat.id, agents);
+    }
     if (event.type !== 'transcript') return JSON.stringify(event);
     const { chatId, seq, at, item } = event.event;
     return `{"type":"transcript","event":{"chatId":${JSON.stringify(chatId)},"seq":${seq},"at":${JSON.stringify(at)},"item":${this.store.itemText(item)}}}`;
@@ -1324,6 +1347,9 @@ export class Engine {
     const chat = this.chats.get(id) ?? this.removed.get(id);
     return chat ? { type: 'chat', chat } : event;
   }
+
+  private readonly endedAgents: EndedAgents;
+  private readonly toldAgents = new Map<Id, Chat['agents']>(); // the list of each chat as the windows have it
 
   private emit(event: EngineEvent): void {
     if (event.type === 'snapshot') return [event, ...this.liveNow()].forEach((e) => this.emitNow(e)); // it begins the window anew
@@ -2534,7 +2560,7 @@ export class Engine {
         turnEnded: null,
         killed: Promise.resolve(),
         calls: new Map(),
-        agents: new AgentTree(() => this.iso()),
+        agents: this.treeOf(chatId),
         lastCommand: new LastCommand(),
         over: null,
         aside: false,
@@ -3565,6 +3591,10 @@ export class Engine {
     }
   }
 
+  private isForUser(chat: Chat, r: Runtime): boolean {
+    return r.turnFor === 'user' || (r.turnFor === 'own' && (!chat.parentId || !!(this.chats.get(chat.parentId) ?? this.removed.get(chat.parentId))?.found));
+  }
+
   private onTurnEnd(chat: Chat, r: Runtime, { resultText, earlierText, error, open = [], usage }: Extract<ChatProcessEvent, { type: 'turn_end' }>): void {
     this.settleFork(chat);
     const { contextTokens, contextWindow } = usage;
@@ -3621,7 +3651,7 @@ export class Engine {
       r.contextWarned75 = false;
     }
     // Only a turn for the user (or a chat that no other one manages, going on with its own job) is news for the user.
-    const forUser = r.turnFor === 'user' || (r.turnFor === 'own' && (!chat.parentId || !!(this.chats.get(chat.parentId) ?? this.removed.get(chat.parentId))?.found));
+    const forUser = this.isForUser(chat, r);
     const limited = this.atLimit.turnEnded(chat, !error);
     // A turn that ended on a ticket has not finished the job: it waits for that answer and wakes with it.
     const waiting = r.outgoing.filter((a) => !a.done && !a.parked).at(-1)?.to ?? null;
@@ -3960,9 +3990,42 @@ export class Engine {
   }
 
   private showAgents(chat: Chat, r: Runtime): void {
-    chat.agents = r.agents.shown;
-    this.emit(r.agents.news(chat));
+    this.tellAgents(chat, r.agents);
     if (!r.inTurn) this.betweenTurns(chat, r);
+  }
+
+  private treeOf(chatId: Id): AgentTree {
+    const tree = new AgentTree(() => this.iso());
+    this.endedAgents.into(tree, chatId);
+    return tree;
+  }
+
+  private tellAgents(chat: Chat, tree: AgentTree): void {
+    const { agentsFrom } = chat;
+    tree.on(chat);
+    const news = tree.news(chat);
+    this.endedAgents.keep(chat.id, news.type === 'agents' ? news.agents : (chat.agents ?? []), tree.gone);
+    this.emit(news);
+    if (news.type === 'agents' && chat.agentsFrom !== agentsFrom) this.emit({ type: 'chat', chat: { ...chat } });
+  }
+
+  // Those that ended more than a day ago leave, also in a chat that gets no message.
+  private agentsDayOver(): void {
+    try {
+      this.store.atomic(() => {
+        for (const id of this.endedAgents.dayOver()) {
+          const chat = this.chats.get(id);
+          if (!chat) continue;
+          const tree = this.outside.treeOf(id) ?? this.runtimes.get(id)?.agents;
+          if (tree) this.endedAgents.into(tree, id); // it may lack those that ended elsewhere
+          if (tree?.shown) tree.on(chat);
+          else this.endedAgents.show(chat);
+          this.emit({ type: 'chat', chat: { ...chat } });
+        }
+      });
+    } catch (err) {
+      this.log(`could not let old agents go: ${appError(err)}`);
+    }
   }
 
   private atWork(r: Runtime): boolean {
@@ -4051,6 +4114,7 @@ export class Engine {
     const now = this.now();
     const slept = now - this.quietChecked - this.quietCheckMs;
     this.quietChecked = now;
+    this.agentsDayOver();
     for (const [id, r] of this.runtimes) {
       const chat = this.chats.get(id);
       if (!chat) continue;
@@ -5082,11 +5146,13 @@ export class Engine {
     r.lastSign = this.now();
     r.calls.clear();
     // A turn the CLI starts by itself goes on with what an agent of its brought back: the list stays.
+    this.endedAgents.into(r.agents, chat.id); // it may have been open elsewhere since
     if (!typed || d.text) {
       r.agents.nextMessage();
       r.lastCommand.nextMessage();
     }
-    chat.agents = r.agents.shown;
+    r.agents.on(chat);
+    this.endedAgents.keep(chat.id, [], r.agents.gone);
     chat.failedCommand = null;
     chat.step = this.stepNow(chat, r);
     // The CLI gets all of it as one prompt; the transcript keeps each with its own sender.
@@ -7973,7 +8039,7 @@ export class Engine {
       this.chats.delete(chat.id);
       this.removed.set(chat.id, chat);
       Object.assign(chat, { state: 'idle', step: null, quietSince: null, openElsewhere: false, closedAt: chat.closedAt ?? at, leftAt: at });
-      delete chat.agents;
+      for (const key of ['agents', 'agentsFrom', 'agentsMore'] as const) delete chat[key];
       this.saveChat(chat);
     }
     this.tidyFound();
@@ -8004,21 +8070,41 @@ export class Engine {
   private async pastMessages(chat: Chat, since: IsoTime | null = null): Promise<void> {
     const account = this.accounts.get(chat.accountId);
     if (!account || !chat.sessionId || account.provider === 'local') return;
+    this.pastLook.set(chat.id, Infinity);
     try {
       if (since) this.store.putSetting(pastKey(chat.id), ''); // it may close before all is read
       this.peers.seen(chat, (await this.adapters[account.provider]?.peerLines?.(account, chat.sessionId, Math.max(this.now() - PAST_MESSAGES_MS, Date.parse(since ?? '') || 0))) ?? []);
       await this.peers.settled();
       if (!this.closing) this.store.putSetting(pastKey(chat.id), 'read');
     } catch (err) {
+      this.pastLook.set(chat.id, this.now() + PAST_AGAIN_MS);
       this.log(`reading the past messages of ${this.who(chat.id, chat)} failed: ${appError(err)}`);
     }
+  }
+
+  // A chat comes in as an open one, by a command that names it, by a message or by who started it: whichever way, its past is
+  // read once, in the running app. A message that waits for it gets its other side then.
+  private async pastOfFound(): Promise<void> {
+    for (const chat of [...this.chats.values(), ...this.leftChats()]) {
+      if (this.closing || !this.showOpenChats) return;
+      if (chat.found && this.pastUnread(chat)) await this.pastMessages(chat);
+    }
+  }
+
+  private readonly pastLook = new Map<Id, number>(); // when to look at it again: never once it is read, or while it is
+
+  private pastUnread(chat: Chat): boolean {
+    if ((this.pastLook.get(chat.id) ?? 0) > this.now()) return false;
+    if (!this.store.setting(pastKey(chat.id))) return true;
+    this.pastLook.set(chat.id, Infinity);
+    return false;
   }
 
   // For the chats that were in the app before it read them all, and those for which it closed in the middle of that.
   private async pastOfEarlierImports(): Promise<void> {
     for (const chat of [...this.chats.values(), ...this.leftChats()]) {
       if (this.closing) return;
-      if (!this.store.setting(pastKey(chat.id))) await this.pastMessages(chat);
+      if (this.pastUnread(chat)) await this.pastMessages(chat);
     }
   }
 
@@ -8158,8 +8244,7 @@ export class Engine {
   // any continued chat, unless the place names its parent, and not as a task's coder.
   private bringBack(chat: Chat, place: Pick<Chat, 'projectId' | 'taskId' | 'cwd' | 'openElsewhere' | 'name'> & Partial<Pick<Chat, 'parentId'>>, from?: IsoTime): Chat {
     this.outside.stopWatching(chat.id);
-    // Nor what it did where it was open.
-    delete chat.agents;
+    this.endedAgents.show(chat);
     this.intoTask(chat, place, from);
     Object.assign(chat, { parentId: null, ...place, isCoder: false, openReason: null, state: 'idle', step: null, quietSince: null, removedAt: null, found: null, runsOn: undefined, closedAt: null, leftAt: null });
     this.removed.delete(chat.id);
@@ -8964,7 +9049,10 @@ export class Engine {
       }
       case 'close_need': {
         const chat = this.chat(cmd.chatId);
+        // He has seen what the chat wants: a question at the end of the same message does not come up behind it.
+        const seen = chat.words?.ends && [chat.words.ends.id, ...(chat.needs ?? []).map((n) => n.id)].includes(cmd.needId);
         chat.needs = chat.needs?.filter((n) => n.id !== cmd.needId);
+        if (seen && chat.words) chat.words = { ...chat.words, ends: undefined };
         this.saveChat(chat);
         return null;
       }

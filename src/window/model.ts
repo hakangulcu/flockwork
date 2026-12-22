@@ -22,6 +22,7 @@ import type {
 import { cutOf } from '../shared/cuts';
 import { WAITS_FOR_USER, agentsAtWork, describeTool as describe, span } from '../shared/describe';
 import { claudeModelKey, modelLimitLabel, modelResetsAt } from '../shared/models';
+import { presentAgents } from '../shared/says';
 import { workingAgents } from './agents';
 
 export { modelLimitLabel };
@@ -101,8 +102,8 @@ export const isRunning = (c: Chat) =>
 // none: the engine keeps that chat unread until it is opened.
 export const troubleOf = (c: Chat): string | null => (c.state === 'crashed' ? `${c.id} crashed` : isQuiet(c) ? `${c.id} ${c.quietSince}` : null);
 
-// The same for the agents of a chat that failed: another one makes it news again.
-const agentsFailed = (c: Chat) => (c.agents ?? []).filter((a) => a.state === 'failed');
+// The same for the agents of a chat that failed in its present work: another one makes it news again.
+const agentsFailed = (c: Chat) => presentAgents(c).filter((a) => a.state === 'failed');
 export const failedAgents = (chats: readonly Chat[]): number => chats.reduce((n, c) => n + agentsFailed(c).length, 0);
 const failedOf = (c: Chat): string | null => (agentsFailed(c).length ? `${c.id} ${agentsFailed(c).map((a) => a.id).join()}` : null);
 

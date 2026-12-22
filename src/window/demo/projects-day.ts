@@ -1,19 +1,21 @@
 // Days to look at All projects with (?projects=three, five, one, hidden, agents, eleven, idle): every name and word here is made up.
+// 'full' is the size of a real one, and it runs (full-day.ts).
 import type { AppState, Chat, ChatAgent, Id, Message, Project } from '../../shared/protocol';
 import type { DemoData } from './data';
+import { FULL, MANY, runs } from './full-day';
 
-export const DAYS = ['three', 'five', 'one', 'hidden', 'agents', 'eleven', 'idle'] as const;
+export const DAYS = ['three', 'five', 'one', 'hidden', 'agents', 'eleven', 'idle', 'full'] as const;
 export type ProjectsDay = (typeof DAYS)[number];
 
 const MIN = 60_000;
 const NAMES = ['harbor', 'atlas', 'little-shop', 'field-notes', 'tooling', 'docs-site', 'phone-app', 'billing', 'playground', 'school', 'website'];
 const OLD = ['Tidy the release script', 'Eski kayıtları temizle', 'Yazdırma görünümü', 'Why is the build slow', 'Retry on a lost network', 'Cut the bundle in two', 'Sepet toplamı yanlış', 'Email texts in German', 'Fix the flaky date test', 'Rename the env vars', 'Which cache do we need?', 'Ask about the licence', 'Compare the two queues', 'Test data for refunds', 'First look at the API', 'Icons for dark mode'];
 const SAID = ['All 14 have the new names, in the code and in the docs.', 'The cause is found: the cache was read before it was written.', 'Üç dosyadan ikisi hazır, sonuncusu testte.', 'Two prices were rounded twice, both are mended.', 'Every example runs again.'];
-const JOBS = ['Read the error log of last night', 'Check the currency table', 'Find every caller of parseDate', 'Write the failing test first', 'Compare the two exports', 'Try the upgrade on a copy', 'Test on a slow network', 'Rename the settings keys', 'Read the docs of the API'];
+const JOBS = ['Read the error log of last night', 'Check the time zones', 'Find every caller of parseDate', 'Write the failing test first', 'Compare the two exports', 'Try the upgrade on a copy', 'Test on a slow network', 'Rename the settings keys', 'Read the docs of the API'];
 
 const ORDERS: Record<string, string> = { harbor: 'Work without a network by Friday. Nothing may get lost.', atlas: 'Filtreler bugün bitsin, import gece çalışsın.', 'little-shop': 'Every screen in dark, and the costs of each day.', tooling: 'Bring payments to version 5 this week. Nothing may change on old receipts.' };
 
-interface Who {
+export interface Who {
   n: string;
   a?: 'w' | 'p' | 'g';
   by?: string;
@@ -66,7 +68,7 @@ export function withProjects(data: DemoData, day: ProjectsDay, now = Date.now())
   if (snap?.type !== 'snapshot') return data;
   const { state } = snap;
   const ago = (min: number) => new Date(now - min * MIN).toISOString();
-  const names = NAMES.slice(0, { three: 3, five: 5, one: 1, hidden: 4, agents: 2, eleven: 11, idle: 3 }[day]);
+  const names = NAMES.slice(0, { three: 3, five: 5, one: 1, hidden: 4, agents: 2, eleven: 11, idle: 3, full: 6 }[day]);
   const projects: Project[] = names.map((name) => ({ id: name, name, repoPath: `/Users/demo/code/${name}`, baseBranch: 'main', setupCommand: null, copyFiles: [] }));
   const accounts = { w: 'acc-work', p: 'acc-personal', g: 'acc-gemini' };
   const like = state.chats[0]!;
@@ -80,7 +82,7 @@ export function withProjects(data: DemoData, day: ProjectsDay, now = Date.now())
   const messages: Message[] = [];
   const idOf = (name: string) => chats.find((c) => c.name === name)!.id;
   // Two projects of 'three' work, the third is quiet.
-  const busy = (name: string): Who[] => (day === 'idle' ? [] : day === 'agents' && name === 'harbor' ? SWARM : day === 'three' && name === 'little-shop' ? [] : (BUSY[name]?.who ?? []));
+  const busy = (name: string): Who[] => (day === 'idle' ? [] : day === 'full' ? (FULL[name] ?? []) : day === 'agents' && name === 'harbor' ? SWARM : day === 'three' && name === 'little-shop' ? [] : (BUSY[name]?.who ?? []));
   for (const p of projects) {
     for (const w of busy(p.name)) {
       const min = w.min ?? 1;
@@ -101,7 +103,7 @@ export function withProjects(data: DemoData, day: ProjectsDay, now = Date.now())
   }
   for (const p of projects) for (const [from, to, text, min] of busy(p.name).length ? (BUSY[p.name]?.talks ?? []) : [])
     if (chats.some((c) => c.name === from) && chats.some((c) => c.name === to)) messages.push({ id: `m${messages.length}`, from: idOf(from), to: idOf(to), kind: 'tell', text, summary: text, replyTo: null, status: 'delivered', reason: null, at: ago(min) } as Message);
-  const many = { three: [31, 24, 18], five: [96, 71, 58, 41, 24], one: [12], hidden: [31, 24, 18, 9], agents: [22, 14], idle: [31, 24, 18], eleven: [31, 58, 62, 112, 24, 9, 7, 5, 3, 2, 1] }[day];
+  const many = { three: [31, 24, 18], five: [96, 71, 58, 41, 24], one: [12], hidden: [31, 24, 18, 9], agents: [22, 14], idle: [31, 24, 18], eleven: [31, 58, 62, 112, 24, 9, 7, 5, 3, 2, 1], full: MANY }[day];
   projects.forEach((p, k) => {
     for (let i = 0; i < many[k]!; i++) {
       const min = k * 700 + 60 + i * i * 47 + i * 300;
@@ -110,5 +112,5 @@ export function withProjects(data: DemoData, day: ProjectsDay, now = Date.now())
     }
   });
   const next: AppState = { ...state, projects, tasks: [], chats, messages, removedChats: [], messagesHidden: 0, pairs: [] };
-  return { ...data, events: [{ type: 'snapshot', state: next }], live: [[]], tick: undefined };
+  return { ...data, events: [{ type: 'snapshot', state: next }], live: [[]], tick: undefined, ...(day === 'full' && runs(chats, messages, now)) };
 }

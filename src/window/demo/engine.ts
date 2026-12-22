@@ -63,7 +63,8 @@ export class DemoEngine implements Connection {
       listener({ type: 'snapshot', state: this.state.app! });
       for (const list of Object.values(this.state.transcripts)) for (const event of list) listener({ type: 'transcript', event });
     });
-    if (!this.timer && this.stepMs > 0) this.timer = setInterval(() => this.play(), this.stepMs);
+    const { stream } = this.data;
+    if (!this.timer && this.stepMs > 0) this.timer = setInterval(() => (stream ? this.emit(stream.next(this.app, this.step++)) : this.play()), stream?.everyMs ?? this.stepMs);
     return () => {
       this.listeners.delete(listener);
       if (!this.listeners.size && this.timer) {
@@ -319,9 +320,11 @@ export class DemoEngine implements Connection {
       case 'ignore_called':
         this.updateChat(body.chatId, { called: this.chat(body.chatId)?.called?.filter((x) => x.sessionId !== body.sessionId) });
         return null;
-      case 'close_need':
-        this.updateChat(body.chatId, { needs: this.chat(body.chatId)?.needs?.filter((n) => n.id !== body.needId) });
+      case 'close_need': {
+        const { needs, words } = this.chat(body.chatId) ?? {};
+        this.updateChat(body.chatId, { needs: needs?.filter((n) => n.id !== body.needId), ...(words?.ends?.id === body.needId ? { words: { ...words, ends: undefined } } : {}) });
         return null;
+      }
       case 'remove_chat': {
         const c = this.chat(body.chatId) ?? this.app.removedChats.find((x) => x.id === body.chatId);
         if (!c) throw new Error('No such chat.');
