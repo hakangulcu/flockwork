@@ -11,7 +11,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { Account } from '../../shared/protocol.js';
 import { gitCommand } from '../git-command.js';
-import { chatEnv, dropClaudeCodeVars, expandHome, realPath } from './common.js';
+import { chatEnv, dropClaudeCodeVars, expandHome, pastProxy, realPath } from './common.js';
 
 type Json = Record<string, any>;
 
@@ -254,11 +254,11 @@ export interface GeminiEnvOptions {
 }
 
 // Builds the environment for ANY `agy` invocation for `account`.
-// Default account (configDir === null): unchanged chatEnv() (never sets AGY_CLI_FORCE_FILE_TOKEN_STORAGE).
+// Default account (configDir === null): chatEnv() past the user's proxy (never sets AGY_CLI_FORCE_FILE_TOKEN_STORAGE).
 // Secondary account: sets HOME=<configDir> and AGY_CLI_FORCE_FILE_TOKEN_STORAGE=true (avoids macOS Keychain Not Found dialog);
 // for chat processes also sets ZDOTDIR=<configDir> so <configDir>/.zshenv restores real HOME and unsets AGY_CLI_FORCE_FILE_TOKEN_STORAGE outside --sandbox.
 export function geminiEnv(account: Pick<Account, 'configDir'>, realHome: string, opts: GeminiEnvOptions = {}): NodeJS.ProcessEnv {
-  const env = opts.baseEnv ? dropClaudeCodeVars({ ...opts.baseEnv }) : chatEnv();
+  const env = pastProxy(opts.baseEnv ? dropClaudeCodeVars({ ...opts.baseEnv }) : chatEnv());
   if (!isSecondaryGemini(account, realHome)) return env;
   const agyHome = geminiHome(account, realHome);
   env.HOME = agyHome;
