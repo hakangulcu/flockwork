@@ -74,13 +74,25 @@ it('says what an agent brought back in one line, when it last did something, and
   expect(say(1, { ...done, text: '{"findings":[{"title":"x"},{"title":"y"}],"notes":[]}' }).result).toBe('2 findings, no notes');
   say(5, started('c2', 'a'));
   expect(say(1, { ...done, status: 'failed', stopped: true })).toMatchObject({ state: 'stopped', step: null });
+  // An answer that only looks like fields.
+  say(5, started('c2', 'a'));
+  expect(say(1, { ...done, text: String.raw`{"pattern": "matches \d{4}-\d{2} in all of the files"}` })).toMatchObject({ state: 'done', result: String.raw`matches \d{4}-\d{2} in all of the files` });
+  // Esc while a call waits for it: the call has failed, but the agent was stopped, whichever of the two comes first.
+  for (const text of ['[Request interrupted by user for tool use]', 'Cancelled']) {
+    say(5, started('c1', 'a'));
+    say(1, { type: 'tool_result', callId: 'c1', ok: false, text });
+    const cut = say(0, { ...done, status: 'failed', stopped: true });
+    expect(cut.state).toBe('stopped');
+    expect(cut.result).toBeUndefined();
+  }
 });
 
 it('tells the windows only of the agents that changed, however many there are, and of the whole chat when some left', () => {
   const t = new AgentTree(() => '2026-12-19T00:00:00.000Z');
   const chat = { id: 'chat' } as Chat;
   for (let i = 0; i < 1_000; i++) t.follow(started(`c${i}`, `a${i}`));
-  expect(t.news(chat)).toMatchObject({ type: 'agents', agents: { length: 1_000 } });
+  // The first of a new list, for example after /clear: those of the one before go.
+  expect(t.news(chat).type).toBe('chat');
   t.follow(call('x', 'Bash', { command: 'ls' }, 'c7'));
   expect(t.news(chat)).toEqual({ type: 'agents', chatId: 'chat', agents: [t.shown![7]] });
   t.follow({ type: 'subagent', callId: 'c7', status: 'done', description: '' });
@@ -259,6 +271,28 @@ describe('an agent is at work only while its CLI says so', () => {
     expect(end(o, 'p')!.endedAt).toBe(iso(10));
   });
 
+  it('Claude outside the app: Esc while the chat waits for its agent stops the agent, and one that waits for its own says so', async () => {
+    const { iso, user, uses, says, does, about, chat, first, end } = outside();
+    chat(30, user('Go'));
+    chat(29, uses('c1', 'Agent', { description: 'p' }));
+    does('p', 28, user('look'));
+    does('p', 10, user([{ type: 'text', text: '[Request interrupted by user]' }]));
+    about('p', 10, { toolUseId: 'c1' });
+    chat(9.99, user([{ type: 'tool_result', tool_use_id: 'c1', is_error: true, content: '[Request interrupted by user for tool use]' }]));
+    does('lead', 20, user('ask others'));
+    does('lead', 19, uses('c3', 'Agent', { description: 'k', run_in_background: true }));
+    does('lead', 19, user([{ type: 'tool_result', tool_use_id: 'c3', content: 'Async agent launched' }]));
+    does('lead', 18, says('I wait for it.'));
+    about('lead', 20, { toolUseId: 'c2' });
+    does('k', 1, user('dig'));
+    about('k', 19, { toolUseId: 'c3', parentAgentId: 'lead', spawnDepth: 2 });
+    const o = first();
+    await o.look(0, undefined, null);
+    expect(end(o, 'p')).toMatchObject({ state: 'stopped', endedAt: iso(10) });
+    expect(end(o, 'p')!.result).toBeUndefined();
+    expect(end(o, 'lead')).toMatchObject({ state: 'working', step: '1 agent at work' });
+  });
+
   it('Claude outside the app: after a restart those that ended since the work began are there again, as the app knew them', async () => {
     const { T, user, does, about, chat, first } = outside();
     chat(60, user('Go'));
@@ -275,9 +309,12 @@ describe('an agent is at work only while its CLI says so', () => {
   });
 
   it('Claude outside the app: each agent of a workflow ended when it last wrote, not when the last of them did', async () => {
-    const { iso, put, line, user, does, about, chat, first, end } = outside();
+    const { iso, put, line, user, gave, does, about, chat, first, end } = outside();
     const run = 'workflows/wf_1/';
     chat(30, user('Go'));
+    // It read a file that names the tool for reports, which it does not have, and left a server on.
+    does('early', 25, gave('g', "const TOOL = 'SubagentHandback';"), run);
+    does('early', 24, gave('b', 'Command running in background with ID: b1. Output is being written to: /tmp/b1.output'), run);
     for (const [id, min] of [['early', 20], ['late', 8]] as const) {
       does(id, min, user('look'), run);
       about(id, 29, { workflowPhase: 'Find' }, run);
@@ -286,6 +323,7 @@ describe('an agent is at work only while its CLI says so', () => {
     const o = first();
     await o.look(0, undefined, null);
     expect(['early', 'late'].map((id) => end(o, id)?.endedAt)).toEqual([iso(20), iso(8)]);
+    expect(end(o, 'early')).toMatchObject({ state: 'done' });
     chat(12, user('And now the docs'));
     const again = first();
     await again.look(0, undefined, null);
@@ -296,7 +334,8 @@ describe('an agent is at work only while its CLI says so', () => {
     const { user, uses, gave, says, over, does, about, chat, first, end } = outside();
     chat(30, user('Go'));
     about('p', 29, { toolUseId: 'c1' });
-    does('p', 29, user('look, and report with SubagentHandback'));
+    does('p', 29, user('look'));
+    does('p', 29, { type: 'attachment', attachment: { type: 'prompt_snapshot', tools: [{ name: 'Bash' }, { name: 'SubagentHandback' }] } });
     does('p', 20, uses('b', 'Bash', { command: 'npm test', run_in_background: true }));
     does('p', 20, gave('b', 'Command running in background with ID: b1. Output is being written to: /tmp/b1.output'));
     does('p', 19, says('I wait for the tests.'));

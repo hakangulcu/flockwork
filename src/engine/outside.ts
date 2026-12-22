@@ -12,7 +12,7 @@ import path from 'node:path';
 import { appError } from '../shared/clean.js';
 import { agentsAtWork, WAITS_FOR_USER } from '../shared/describe.js';
 import type { Account, Chat, EngineEvent, Id, IsoTime, Provider, TranscriptItem } from '../shared/protocol.js';
-import { parseClaudeLines, TRANSCRIPT_MAX_BYTES } from './adapters/claude-history.js';
+import { isOrder, parseClaudeLines, TRANSCRIPT_MAX_BYTES } from './adapters/claude-history.js';
 import { parseClaudePast, readPast } from './adapters/claude-past.js';
 import { ClaudeOutsideAgents, type ToldAgents } from './adapters/claude-outside-agents.js';
 import { FAILED_MS, GeminiAgents } from './adapters/gemini-agents.js';
@@ -74,8 +74,9 @@ export function loadFollowCursor(store: Store, chatId: Id): FollowCursor | null 
   try {
     const parsed = JSON.parse(raw) as Partial<FollowCursor>;
     if (!parsed || typeof parsed.file !== 'string' || typeof parsed.offset !== 'number') return null;
-    const agents = store.setting(`${AGENTS_KEY_PREFIX}${chatId}`);
-    if (agents !== undefined) parsed.agents = (JSON.parse(agents) as FollowCursor['agents'] | null) ?? undefined; // before it was kept apart it stood in the rest
+    // An older version of the app writes them only into the rest: the larger one of each file is where the app is.
+    const apart = JSON.parse(store.setting(`${AGENTS_KEY_PREFIX}${chatId}`) ?? 'null') as FollowCursor['agents'] | null;
+    for (const [name, to] of Object.entries(apart ?? {})) parsed.agents = { ...parsed.agents, [name]: Math.max(to, parsed.agents?.[name] ?? 0) };
     return {
       file: parsed.file,
       dev: Number(parsed.dev ?? 0),
@@ -115,9 +116,8 @@ function floorOf(store: Store, chatId: Id): string | null {
 
 export function saveFollowCursor(store: Store, chatId: Id, cursor: FollowCursor): void {
   floors.get(store)?.set(chatId, cursor.floor ?? null);
-  const { agents, ...rest } = cursor;
-  store.putSetting(`${FOLLOW_KEY_PREFIX}${chatId}`, JSON.stringify(rest));
-  saveAgentOffsets(store, chatId, agents);
+  store.putSetting(`${FOLLOW_KEY_PREFIX}${chatId}`, JSON.stringify(cursor));
+  saveAgentOffsets(store, chatId, cursor.agents);
 }
 
 // Apart from the rest: while agents work it changes every second, and the rest is ten times as long.
@@ -965,6 +965,7 @@ export class OutsideFollower {
     if (!follows()) return;
     const blank = { lastAt: at, inTurn: false, step: null, calls: [], tasks: [], seenKeys: [] };
     for (const e of parseGeminiLines(lines, chat.sessionId!, blank, 'replace').entries) {
+      if (isOrder(e)) tree.nextMessage();
       if (e.item.type !== 'tool_call' && e.item.type !== 'tool_result') continue;
       ({ at } = e);
       this.agyItem(chat, agy, e.item);
@@ -976,14 +977,15 @@ export class OutsideFollower {
     agents.past();
     const { past } = agy;
     agy.past = null;
-    tree.nextMessage(); // what ended leaves
-    if (past!.length) this.agyPast(chat, past!);
+    // One that was done before the app ever saw it is history. What the app knew stays while the others work, and what was stopped.
+    const told = this.deps.store.agentLines(chat.id);
+    tree.nextMessage((a) => a.state !== 'done' || told.states.has(a.callId));
+    if (past!.length) this.agyPast(chat, past!, told);
     if (tree.shown) this.showAgents(chat, tree);
     this.agyStarts(chat, entry, entry.agyLater.splice(0));
   }
 
-  private agyPast(chat: Chat, past: readonly ImportedTranscriptEntry[]): void {
-    const { steps, states } = this.deps.store.agentLines(chat.id);
+  private agyPast(chat: Chat, past: readonly ImportedTranscriptEntry[], { steps, states }: ReturnType<Store['agentLines']>): void {
     const ends = new Map(past.flatMap((e) => (e.item.type === 'subagent' ? [[e.item.callId, e] as const] : [])));
     const by = new Map(past.flatMap(({ item }) => (item.type === 'tool_call' ? [[item.callId, item.subagentOf!] as const] : [])));
     this.deps.store.atomic(() => {

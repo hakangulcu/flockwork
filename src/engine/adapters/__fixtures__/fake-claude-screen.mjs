@@ -67,8 +67,8 @@ async function screen() {
   record({ kind: 'start', args, pid: process.pid, settings, secret: JSON.stringify(process.env).includes('Bearer') });
 
   // Encode cwd under <root>/projects/ the same way Claude Code and prepareFork do.
-  const folder = fs.realpathSync(process.cwd()).replace(/[^a-zA-Z0-9]/g, '-');
-  const transcript = () => path.join(root, 'projects', folder, `${session}.jsonl`);
+  const inProjects = fs.realpathSync(process.cwd()).replace(/[^a-zA-Z0-9]/g, '-');
+  const transcript = () => path.join(root, 'projects', inProjects, `${session}.jsonl`);
   const flushFork = () => {
     if (!pendingForkLines) return;
     const lines = pendingForkLines;

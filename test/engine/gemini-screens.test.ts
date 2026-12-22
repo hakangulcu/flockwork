@@ -457,7 +457,7 @@ it('an idle agy is ended after a while, but not with something half typed, and g
 it('an idle agy stays in another mode than the app would start it in, and once a permission was answered on its screen', async () => {
   let clock = Date.now();
   await begin(['A', 'B'], {}, {}, { now: () => clock });
-  h.gemini.onSessionFile = createGeminiAdapter({ home, command: 'false' }).sessionFile;
+  h.gemini.onSessionFile = createGeminiAdapter({ home: home(), command: 'false' }).sessionFile;
   await Promise.all([send('one'), send('ASK rm x', 'B')]);
   await answered('done: one');
   await keys('\x1b[Z'); // from auto to plan

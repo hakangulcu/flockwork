@@ -196,6 +196,7 @@ export interface ChatPid {
 }
 
 type Row = Record<string, unknown>;
+const PACK_MS = 5; // a transaction with more to pack leaves the rest for after it
 const WAL_BYTES = 8 * 1024 * 1024; // the file of the newest writes is cut to this after a burst; by itself it never gets smaller
 // The ids of what a command of one chat asked another begin so (started.ts).
 export const RUN_ID = 'run-';
@@ -213,6 +214,7 @@ export class Store {
   private keepNow = false; // this transaction holds something that must not be lost
   private readonly hot = new Map<string, StatementSync>(); // to compile one costs as much as to run it
   private lastItem: { item: TranscriptItem; text: string } | null = null; // the line that was written last
+  private packedMs = 0; // spent on packing in this transaction
   private readonly seqs = new Map<Id, number>(); // the last line of each transcript: only this process writes them
 
   // NORMAL: a write does not wait for the disk, so the engine does not stand still while the disk is busy. An end of the
@@ -271,6 +273,7 @@ export class Store {
   atomic<T>(write: () => T): T {
     if (this.inAtomic) return write();
     this.every('BEGIN').run();
+    this.packedMs = 0;
     this.inAtomic = true;
     try {
       return write();
@@ -550,7 +553,9 @@ export class Store {
 
   // Every line goes in here, a long result packed.
   private writeLine(chatId: Id, seq: number, at: string, item: TranscriptItem): { text: string; plain: boolean } {
-    const { text, plain, later } = packed(item);
+    const since = performance.now();
+    const { text, plain, later } = packed(item, !this.inAtomic || this.packedMs < PACK_MS);
+    this.packedMs += performance.now() - since;
     this.every('INSERT INTO transcript (chat_id, seq, at, item) VALUES (?, ?, ?, ?)').run(chatId, seq, at, text);
     // An engine that dies before that has it unpacked.
     void later?.then((short) => this.db.isOpen && this.every('UPDATE transcript SET item = ? WHERE chat_id = ? AND seq = ?').run(short, chatId, seq)).catch(() => {});
