@@ -98,7 +98,7 @@ describe('asks between chats', () => {
     ]);
   });
 
-  it.each(['answers its question back', 'asks it back by its name', 'tells it news by its name', 'tells it news by its name after a stop'])('a chat that %s reaches the chat that asked, never its namesake in its own project', async (what) => {
+  it.each(['answers its question back', 'asks it back by its name', 'tells it news by its name', 'tells it news by its name after a stop', 'tells it news by its name after a limit'])('a chat that %s reaches the chat that asked, never its namesake in its own project', async (what) => {
     h = await startHarness({ askWaitMs: 1500 });
     const asker = (await h.setup({ Lead: 'Claude Work' })) && h.chat('Lead');
     const repoPath = path.join(h.dataDir, 'other');
@@ -133,12 +133,19 @@ describe('asks between chats', () => {
       if (stopped) {
         await say('Worker', 'long');
         await h.holdForUser('Worker');
+      } else if (what.endsWith('after a limit')) {
+        h.proc('Worker').emit({ type: 'account_limit', resetsAt: null });
+        await h.waitFor(() => h.chat('Worker').state === 'account_limit', 'its limit');
       }
       h.scripts.set('Lead', async (p, ctx) => (p === 'go' ? (await ctx.call(tool === 'ask' ? 'ask' : 'tell', { chat: 'Worker', message: 'drop the table' })).text : 'read'));
       await h.cmd({ type: 'send', chatId: asker.id, text: 'go' });
       if (stopped) {
         await h.waitFor(() => h.turns.find((t) => t.chat === 'Lead')?.result, 'told'); // its message waits, and it hears so
         await h.cmd({ type: 'stop_chat', chatId: worker });
+        await say('Worker', 'go on');
+      } else if (what.endsWith('after a limit')) {
+        await h.waitFor(() => h.turns.find((t) => t.chat === 'Lead')?.result, 'told');
+        expect([h.chat('Worker').state, read]).toEqual(['account_limit', undefined]);
         await say('Worker', 'go on');
       }
       expect(await h.waitFor(() => read, 'Worker hears')).toMatchObject({ isError: true, text: expect.stringMatching(new RegExp(`${asker.id}[^]*${namesake.id}`)) });
