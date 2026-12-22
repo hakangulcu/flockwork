@@ -241,7 +241,8 @@ describe('what Finish also finds', () => {
 
   it('what only its submodules hold is named, and no command is given that would delete it', async () => {
     const allow = ['-c', 'protocol.file.allow=always'];
-    git(repo, ...allow, 'submodule', '--quiet', 'add', origin, 'lib');
+    git(root, 'clone', '-q', '--bare', origin, 'lib.git');
+    git(repo, ...allow, 'submodule', '--quiet', 'add', path.join(root, 'lib.git'), 'lib');
     git(repo, 'commit', '-q', '-m', 'sub');
     git(repo, 'push', '-q');
     const t = await make('x');

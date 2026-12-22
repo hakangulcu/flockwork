@@ -296,7 +296,8 @@ describe('without a remote', () => {
     git(inTask, 'config', 'remote.origin.fetch', '+refs/heads/main:refs/remotes/origin/main');
     bump('one.txt');
     git(inTask, 'push', '-q', 'origin', 'HEAD:refs/heads/fix');
-    expect([(await mergeState(t)).step, await unsureSubmodules(t, (await mergeState(t)).at)]).toEqual(['ready', null]);
+    expect((await mergeState(t)).step).toBe('ready');
+    expect(await unsureSubmodules(t, (await mergeState(t)).at)).toBeNull();
     bump('two.txt');
     expect((await mergeState(t)).step).toBe('blocked');
     bump('three.txt');
