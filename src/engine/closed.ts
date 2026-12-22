@@ -6,6 +6,7 @@ import { realPath } from './adapters/common.js';
 import type { Adapter, DescribedSession, OpenSession } from './adapters/types.js';
 
 const AGAIN_MS = 60_000; // one that cannot be shown is looked for again after this
+const TRIES = 5; // by itself. Its CLI may have been killed a moment ago, and still count as open
 
 export interface ClosedDeps {
   now(): number;
@@ -20,8 +21,16 @@ export interface ClosedDeps {
 
 export class ClosedChats {
   private readonly none = new Map<string, number>(); // session -> when to look for it again
+  private readonly tries = new Map<string, number>();
 
   constructor(private readonly deps: ClosedDeps) {}
+
+  // Those that did not come when they were asked for, and may now: what named them is not read again.
+  late(): string[] {
+    const due = [...this.none].filter(([id, at]) => at <= this.deps.now() && (this.tries.get(id) ?? 0) < TRIES && !this.deps.holds(id)).map(([id]) => id);
+    for (const id of due) this.tries.set(id, (this.tries.get(id) ?? 0) + 1);
+    return due;
+  }
 
   // The new chat. Null: it is there already, it cannot be shown, or it is open and shows by itself.
   async bring(sessionId: string): Promise<Chat | null> {

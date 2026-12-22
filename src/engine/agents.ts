@@ -11,7 +11,8 @@ import { resultLine } from '../shared/result.js';
 const STARTS = new Set(['Agent', 'Task', 'invoke_subagent']);
 const WAITED = new Set(['Agent', 'Task']); // of these the result is the agent's answer, when the call waited for it
 const EARLY_MS = 60_000; // an end that came too early: within this it goes on, later it was called again
-export const KEPT = 100; // so many that ended stay
+export const KEPT = 300; // so many that ended stay
+export const DAY_MS = 24 * 60 * 60_000; // so long after their end
 const SIGN_MS = 10_000; // a sign without a new step shows no more often than this
 
 export class AgentTree {
@@ -23,6 +24,8 @@ export class AgentTree {
   private readonly said = new Map<string, string>(); // what an agent handed back before its end
   private readonly changed = new Set<string>();
   private left = true; // some of them left since the last news, or those of a list before this one
+  private since: string | undefined; // those that ended up to here were for an earlier order
+  private readonly noRoom = new Map<string, string>(); // ended today, but more than stay: when each did
   private atWork = 0;
   private list: ChatAgent[] | undefined;
 
@@ -35,6 +38,31 @@ export class AgentTree {
 
   get working(): number {
     return this.atWork;
+  }
+
+  // Those that left the list before their day was over.
+  get gone(): ReadonlyMap<string, string> {
+    return this.noRoom;
+  }
+
+  on(chat: Chat): void {
+    chat.agents = this.shown;
+    chat.agentsFrom = this.agents.size ? this.since : undefined;
+    chat.agentsMore = this.noRoom.size || undefined;
+  }
+
+  // Those that ended before this tree began, as the app kept them. One that it has already stays as it is here.
+  restore(ended: readonly ChatAgent[], gone: ReadonlyMap<string, string>, since?: string): void {
+    const fresh = ended.filter((a) => !this.agents.has(a.id));
+    for (const [id, at] of gone) if (!this.agents.has(id)) this.noRoom.set(id, at);
+    if (!fresh.length) return;
+    const all = [...this.agents.values(), ...fresh].sort((a, b) => (a.startedAt < b.startedAt ? -1 : Number(a.startedAt > b.startedAt)));
+    this.agents.clear();
+    for (const a of all) this.agents.set(a.id, a);
+    for (const a of fresh) if (!this.byCall.has(a.callId)) this.byCall.set(a.callId, a.id);
+    this.since ??= since ?? fresh.map((a) => a.endedAt!).sort().at(-1);
+    this.list = undefined;
+    this.left = true;
   }
 
   // What the windows have to hear since the last time: only the agents that changed.
@@ -117,6 +145,7 @@ export class AgentTree {
       ...(item.run ? { run: item.run } : {}),
     };
     this.atWork++;
+    this.noRoom.delete(agent.id);
     this.byCall.set(item.callId, agent.id);
     this.describe(this.set(agent, {}), item.description);
     return true;
@@ -138,16 +167,30 @@ export class AgentTree {
     return true;
   }
 
-  // The chat got its next message. As long as one of them works all stay, with what came out: of those that ended the last
-  // hundred, and the ones that others still work under. Once none works, that work is over, and they leave.
+  // The chat got its next message. Those that ended stay for the day, but once none works, that work is over: they are of an
+  // earlier order then. Returns those of the present work.
   // stays: which of those that ended.
-  nextMessage(stays: (a: ChatAgent) => boolean = () => true): void {
-    const keep = new Set<string>();
-    for (const a of this.agents.values())
-      if (a.state === 'working') for (let at: ChatAgent | undefined = a; at && !keep.has(at.id); at = this.agents.get(at.parentId ?? '')) keep.add(at.id);
-    if (this.atWork) {
-      const ended = [...this.agents.values()].filter((a) => a.endedAt && stays(a)).sort((a, b) => b.endedAt!.localeCompare(a.endedAt!));
-      for (const a of ended.slice(0, KEPT)) keep.add(a.id);
+  nextMessage(at = this.now(), stays: (a: ChatAgent) => boolean = () => true): ReadonlySet<string> {
+    if (!this.atWork && at > (this.since ?? '')) this.since = at;
+    const keep = this.tidy(at, stays);
+    const present = this.busy();
+    if (this.atWork) for (const id of keep) if (this.agents.get(id)!.endedAt! > (this.since ?? '')) present.add(id);
+    for (const [callId, { by }] of this.starts) {
+      // An agent that works on may have just called another, which has not started yet.
+      if (!present.has(this.byCall.get(callId) ?? '') && !(by && present.has(this.byCall.get(by) ?? ''))) this.starts.delete(callId);
+    }
+    return present;
+  }
+
+  // Lets those go that ended more than a day before, and the oldest of too many; never one that another still works under.
+  tidy(at = this.now(), stays: (a: ChatAgent) => boolean = () => true): ReadonlySet<string> {
+    const keep = this.busy();
+    const day = new Date(Date.parse(at) - DAY_MS).toISOString();
+    for (const [id, end] of this.noRoom) if (end < day) this.noRoom.delete(id);
+    const ended = [...this.agents.values()].filter((a) => a.endedAt && a.endedAt >= day && !keep.has(a.id) && stays(a)).sort((a, b) => b.endedAt!.localeCompare(a.endedAt!));
+    for (const [i, a] of ended.entries()) {
+      if (i < KEPT) keep.add(a.id);
+      else this.noRoom.set(a.id, a.endedAt!);
     }
     for (const id of [...this.agents.keys()]) {
       if (keep.has(id)) continue;
@@ -155,11 +198,10 @@ export class AgentTree {
       this.steps.delete(id);
       this.said.delete(id);
       this.left = true;
+      this.list = undefined;
     }
-    this.list = undefined;
     for (const [callId, id] of this.byCall) if (!keep.has(id)) this.byCall.delete(callId);
-    // An agent that works on may have just called another, which has not started yet.
-    for (const [callId, { by }] of this.starts) if (!this.of(callId) && !(by && this.of(by))) this.starts.delete(callId);
+    return keep;
   }
 
   // Their CLI ended, or says that none of them runs; true when one was still working. byUser: the user stopped the chat.
@@ -168,6 +210,14 @@ export class AgentTree {
     for (const a of working) this.ended(a, byUser ? 'stopped' : 'failed');
     this.starts.clear();
     return working.length > 0;
+  }
+
+  // Those that work, and the ones they work under.
+  private busy(): Set<string> {
+    const busy = new Set<string>();
+    if (!this.atWork) return busy;
+    for (const a of this.agents.values()) if (a.state === 'working') for (let at: ChatAgent | undefined = a; at && !busy.has(at.id); at = this.agents.get(at.parentId ?? '')) busy.add(at.id);
+    return busy;
   }
 
   private of(callId: string): ChatAgent | undefined {
