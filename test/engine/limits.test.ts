@@ -342,7 +342,7 @@ it('while it looks for an account for a message: another one shares the move, an
   expect(prompts('B')).toEqual([]);
   looked.open();
   await Promise.all(sent);
-  await h.waitFor(() => /one[^]*two[^]*three/.test([...prompts('B'), ...h.proc('B').sentNow].join()), 'all of it');
+  await h.waitFor(() => /one[^]*two[^]*three/.test([...prompts('B'), ...(h.proc('B')?.sentNow ?? [])].join()), 'all of it');
   await wait();
   const got = [...prompts('B'), ...h.proc('B').sentNow].join('\n');
   for (const text of ['one', 'two', 'three']) expect(got.split(text)).toHaveLength(2);

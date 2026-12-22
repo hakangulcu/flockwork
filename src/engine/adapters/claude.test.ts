@@ -375,6 +375,7 @@ describe('claude adapter', () => {
         usage: { inputTokens: 6, outputTokens: 8, cacheReadTokens: 6, costUsd: 0.75, sessionCostUsd: 0.75, contextTokens: null, contextWindow: 1_000_000 },
       },
     ]);
+    expect(events.filter((e) => e.type === 'answered')).toEqual([{ type: 'answered', waits: ['Second'] }]);
     expect(events.filter((e) => e.type === 'state').map((e) => (e as { state: string }).state)).toEqual(['working', 'idle']);
   });
 

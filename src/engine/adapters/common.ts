@@ -349,16 +349,43 @@ export async function killTree(child: Root, graceMs = 1_000): Promise<void> {
   await tree.gone(KILLED_WAIT_MS);
 }
 
+interface Asked {
+  pids: Set<number>;
+  times: Promise<Map<number, string>>;
+}
+let nextPs: Asked | null = null; // it has not begun
+let lastPs: Promise<unknown> = Promise.resolve();
+
 // When a process started, as ps prints it: with the pid it names one process, as pids are used again. The same text
 // whatever the user's language and time zone. Null when there is no such process.
-export function processStart(pid: number): Promise<string | null> {
+// One ps at a time, and one for all who ask while it runs: many CLIs can start or end at once.
+export async function processStart(pid: number): Promise<string | null> {
+  const next = (nextPs ??= askPs());
+  next.pids.add(pid);
+  return (await next.times).get(pid) ?? null;
+}
+
+function askPs(): Asked {
+  const pids = new Set<number>();
+  const times = lastPs.then(() => {
+    nextPs = null;
+    return startTimes([...pids]);
+  });
+  lastPs = times;
+  return { pids, times };
+}
+
+function startTimes(pids: number[]): Promise<Map<number, string>> {
   return new Promise((resolve) => {
     try {
-      execFile('ps', ['-o', 'lstart=', '-p', String(pid)], { env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } }, (err, stdout) =>
-        resolve(err ? null : stdout.trim() || null),
+      execFile('ps', ['-o', 'pid=,lstart=', '-p', pids.join(',')], { env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } }, (_err, stdout) =>
+        resolve(new Map(String(stdout ?? '').split('\n').flatMap((line) => {
+          const m = /^\s*(\d+)\s+(.*\S)/.exec(line);
+          return m ? [[Number(m[1]), m[2]!]] : [];
+        }))),
       );
     } catch {
-      resolve(null);
+      resolve(new Map());
     }
   });
 }

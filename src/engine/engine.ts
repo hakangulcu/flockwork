@@ -201,6 +201,7 @@ const folderOfFound = (id: Id, cwds: string[]): string | null => {
   return null;
 };
 const foundWhere = (s: OpenSession): NonNullable<Chat['found']> => (s.headless ? 'command' : s.where);
+const NO_ROOM = /\b(?:EBADF|EMFILE|ENFILE|EAGAIN)\b/; // too many files or programs are open
 const LIVE_MS = 100; // how often text that is being written goes to the window, at most
 const NEED_CHARS = 300;
 // How often the remote is asked whether a task's branch was merged: the timer, and so a project where a chat waits for a
@@ -254,8 +255,9 @@ export interface AskRec {
 }
 
 // A message on its way to a chat. The one rule: its stored message is 'queued' until the chat's own model has said or done
-// something after it was handed over (tookUp), or the turn it was sent into ended without an error (onTurnEnd). Everything
-// else that ends a turn, the chat or the engine puts it in front of the next turn (restore). Twice, rather than never.
+// something after it was handed over (tookUp), or the turn it was sent into, or the CLI's own part of that which read it,
+// ended without an error (tellsRead). Everything else that ends a turn, the chat or the engine puts it in front of the next
+// turn (restore). Twice, rather than never.
 export interface Delivery {
   text: string;
   from: Id | 'user';
@@ -503,6 +505,7 @@ export class Engine {
   private readonly removedAccounts = new Map<Id, RemovedAccount>();
   private readonly probeGen = new Map<Id, number>(); // per-account probe counter: older probes are dropped
   private readonly accountsFile: string | null;
+  private line: (() => void)[] | null = null; // who waits in inLine(); null: nobody went in this round
   readonly screens = new Screens();
   readonly auth: AccountAuth;
   readonly outside: OutsideFollower;
@@ -2237,6 +2240,9 @@ export class Engine {
     const started = Promise.all([setup, r.killed, probe]).then(async () => {
       if (r.startGen !== gen) throw new Error('Stopped before it started.');
       if (chat.sessionId && (await this.outside.stillOpenElsewhere(chat, true))) throw new OpenElsewhere();
+      const turn = this.inLine();
+      if (turn) await turn;
+      if (r.startGen !== gen) throw new Error('Stopped before it started.');
       const blocked = this.cannotRun(account);
       if (blocked) throw new Error(blocked);
       this.settleFork(chat);
@@ -2378,7 +2384,8 @@ export class Engine {
           this.saveChat(chat);
           return;
         }
-        const msg = err instanceof Error ? err.message : String(err);
+        const cause = err instanceof Error ? err.message : String(err);
+        const msg = NO_ROOM.test(cause) ? `the Mac could not start one more program just now (${cause}). Write to it to try again: what waits for it is kept and goes with your message.` : cause;
         if (!this.closing && isSessionLoadError(err) && this.fallbackGeminiCopy(chat, r)) {
           this.ensureProcess(chat);
           return;
@@ -2449,6 +2456,9 @@ export class Engine {
         return;
       case 'works':
         this.tookUp(chat, r);
+        return;
+      case 'answered':
+        this.tellsRead(r, event.waits);
         return;
       case 'compacted':
         this.setTold(chat, RULES_UNSURE);
@@ -3105,9 +3115,13 @@ export class Engine {
     return r.inTurn && r.turn === turn && !r.stopping && !r.interrupting;
   }
 
-  // The turn ended without an error, or the CLI said which of these the model has seen: the rest counts as delivered.
-  private tellsRead(r: Runtime): void {
-    for (const d of r.sentNow.splice(0)) this.setMessageStatus(d.messageId, 'delivered');
+  // The turn ended without an error, or the CLI said which of these the model has seen: the rest counts as delivered. Not
+  // what still waits in the CLI.
+  private tellsRead(r: Runtime, waits: readonly string[] = []): void {
+    const there = new Set(waits.map((t) => t.trim()));
+    const read = r.sentNow.filter((d) => !there.has(d.text.trim()));
+    r.sentNow = r.sentNow.filter((d) => !read.includes(d));
+    for (const d of read) this.setMessageStatus(d.messageId, 'delivered');
   }
 
   private noReplyText(chat: Chat, r: Runtime): string {
@@ -3569,6 +3583,8 @@ export class Engine {
         r.killed = Promise.all([r.killed, started.then((p) => p && this.end(chat.id, p))]);
       }
       await r.killed;
+      const turn = this.inLine();
+      if (turn) await turn;
 
       // Re-check invariants after awaiting process exit.
       if (this.closing) throw new Error('The app is closing.');
@@ -4177,6 +4193,21 @@ export class Engine {
     if (fileCost === null) return stored;
     if (fork?.stagedPath) return fileCost;
     return stored !== undefined ? Math.max(stored, fileCost) : fileCost;
+  }
+
+  // Many chats can start or move at the same moment: one after the other, each in a round of the event loop of its own, so that
+  // the engine answers in between. null: it is its turn now.
+  private inLine(): Promise<void> | null {
+    if (this.line) return new Promise((resolve) => this.line!.push(resolve));
+    this.line = [];
+    const next = () => {
+      const first = this.line!.shift();
+      if (!first) return void (this.line = null);
+      first();
+      setImmediate(next);
+    };
+    setImmediate(next);
+    return null;
   }
 
   // Goes on with what is queued: in its CLI, or in one that starts now.

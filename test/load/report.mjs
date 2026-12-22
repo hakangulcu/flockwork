@@ -11,8 +11,9 @@ const LEAST_FRAMES = 10; // a second: with fewer the pauses of the window were n
 /* ---------- from the CLI to the map ---------- */
 
 // How long each step took from the CLI to `seen`. counts: when the step had to show, until when; null: not at all. A step
-// that a newer one replaced before it showed took until that one: the newest is what the user sees.
-function delays(steps, seen, counts) {
+// that a newer one replaced before it showed took until that one: the newest is what the user sees. called: when an agent
+// started one of its own after this step: then that call is its newest.
+function delays(steps, seen, counts, called = () => Infinity) {
   const by = Map.groupBy(
     seen.toSorted((a, b) => a[2] - b[2]),
     ([source]) => source,
@@ -26,7 +27,7 @@ function delays(steps, seen, counts) {
       const until = counts(source, at);
       if (until === null) continue;
       const ms = shown[next] && shown[next][2] <= until ? Math.max(0, shown[next][2] - at) : Infinity;
-      if (ms === Infinity && until - at < NO_VIEW) continue;
+      if (ms === Infinity && Math.min(until, called(source, at)) - at < NO_VIEW) continue;
       out.push({ source, step: i + 1, at, until, ms });
     }
   }
@@ -36,8 +37,8 @@ function delays(steps, seen, counts) {
 // What the map showed of each chat (page.js, shown), and when a chat stood in front, near enough to be read.
 class Shown {
   onlyCounted = 0; // steps of agents that had no line or dot of their own then
-  constructor({ played, views, to, window }) {
-    Object.assign(this, { played, to });
+  constructor({ played, app, views, to, window }) {
+    Object.assign(this, { played, to, starts: app.starts });
     const near = window.layers.flatMap(({ at, is }, i) => (is === 'near' ? [{ from: at, to: window.layers[i + 1]?.at ?? Infinity }] : []));
     this.fronts = views.flatMap(({ at, project }, i) =>
       typeof project !== 'number' ? [] : near.map((n) => ({ project, stands: n.from, from: Math.max(at, n.from), to: Math.min(views[i + 1]?.at ?? to, n.to, to) })).filter((f) => f.from < f.to),
@@ -75,6 +76,20 @@ class Shown {
     if (counted === 0) this.onlyCounted++;
     return counted === 0 ? null : (facts[counted]?.at ?? until);
   };
+  called = (source, at) => Math.min(...[...this.played.agents.values()].filter((a) => a.parent === source && a.at >= at).map((a) => a.at));
+  // Of a Gemini chat in a terminal the app shows after its start only the agents that still work when it takes the chat up.
+  // How many of those that this change counts may be gone so: those that ended before the start, or in the five seconds after
+  // it, until the map shows agents of the chat again.
+  goneAtStart(chat, list, at) {
+    const { kind, account } = this.played.chats.get(chat);
+    const start = this.starts.findLast((s) => s.from <= at);
+    const order = list.findLast((c) => c.at <= at && !c.working && c.done?.length === 1 && !c.done[0]);
+    if (kind !== 'terminal' || account !== 'gemini' || !start || !order || order.at > start.ready + NO_VIEW) return [0];
+    const ended = (to) => list.findLast((c) => c.at >= order.at && c.at <= Math.min(at, to))?.done?.at(0) ?? 0;
+    const again = this.facts.get(chat)?.find((f) => f.at > start.ready && f.is?.working)?.at ?? Infinity;
+    const [least, most] = [ended(start.from), ended(Math.min(start.ready + NO_VIEW, again))];
+    return Array.from({ length: most - least + 1 }, (_, i) => least + i);
+  }
   // How long each change of the number of agents of a chat took to the map: until the map says that number, or a newer one.
   counts() {
     const out = [];
@@ -86,7 +101,7 @@ class Shown {
         const cut = list.findIndex((x, j) => j > i && !x.done);
         const until = Math.min(front.to, this.cutAfter(chat, at), list[cut]?.at ?? Infinity);
         const was = list.slice(i, cut < 0 ? undefined : cut).filter((c) => c.at < until);
-        const same = (is, c) => is && !is.failed && c.working === is.working && (is.done === null || c.done.includes(is.done) || (orderUnread(this.played, chat, c.at) && c.done.includes(is.done - before)));
+        const same = (is, c) => is && !is.failed && c.working === is.working && (is.done === null || this.goneAtStart(chat, list, c.at).some((n) => c.done.includes(is.done + n)) || (orderUnread(this.played, chat, c.at) && c.done.includes(is.done - before)));
         const facts = this.since(chat, at, front, until);
         const right = facts.flatMap((f, k) => was.filter((c) => c.at < (facts[k + 1]?.at ?? until) && same(f.is, c)).map((c) => Math.max(f.at, c.at)));
         const ms = Math.min(...right) - at;
@@ -151,7 +166,7 @@ export function results(r) {
   const { played, app, views, samples, from, to, window } = r;
   const map = new Shown(r);
   const kindOf = (d) => KINDS[played.chats.get(d.source.split('.')[0]).kind][d.count ? 2 : d.source.includes('.') ? 1 : 0];
-  const kinds = Object.groupBy([...delays(played.steps, window.seen, map.due), ...map.counts()].sort((a, b) => a.ms - b.ms), kindOf);
+  const kinds = Object.groupBy([...delays(played.steps, window.seen, map.due, map.called), ...map.counts()].sort((a, b) => a.ms - b.ms), kindOf);
   const all = Object.values(kinds).flat().sort((a, b) => a.ms - b.ms);
   const wrong = [...r.wrong, ...map.wrong(), ...neverCame(all.filter((d) => d.ms === Infinity))];
   // What happened just before it: the trouble first, then what the user did in the window.

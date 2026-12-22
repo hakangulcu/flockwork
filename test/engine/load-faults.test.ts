@@ -1,18 +1,22 @@
 // What the load test (docs/load-test.md) found, each in a run of its own.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, promises, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, promises, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import WebSocket from 'ws';
 import { encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { processStart, type Process } from '../../src/engine/adapters/common.js';
+import { GeminiAgents } from '../../src/engine/adapters/gemini-agents.js';
 import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf } from '../../src/engine/adapters/gemini-log.js';
+import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import type { Adapter } from '../../src/engine/adapters/types.js';
+import { startServer } from '../../src/engine/server.js';
 import { StartedChats } from '../../src/engine/started.js';
 import { Store } from '../../src/engine/store.js';
-import type { TranscriptEvent } from '../../src/shared/protocol.js';
+import type { Account, TranscriptEvent, TranscriptItem } from '../../src/shared/protocol.js';
 import { FakeAdapter, gate, git, startHarness, type Harness } from './harness.js';
 
 let h: Harness;
@@ -643,5 +647,123 @@ describe('an ask that was on its way when a question came', () => {
     await userSaysYes('Middle');
     await h.waitFor(() => answersTo('which month?').length, 'the answer');
     expect(answersTo('which month?')).toEqual(['May']);
+  });
+});
+
+describe('many chats that start at once', () => {
+  it('read the records of the open sessions together, and one that asks later sees what is new', async () => {
+    const home = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orch-many-')));
+    made.push(home);
+    const dir = path.join(home, '.claude/sessions');
+    mkdirSync(dir, { recursive: true });
+    const record = (n: number) => writeFileSync(path.join(dir, `${n}.json`), JSON.stringify({ pid: process.pid, sessionId: `s${n}`, cwd: home }));
+    const RECORDS = 30;
+    for (let n = 0; n < RECORDS; n++) record(n);
+    let open = 0;
+    let most = 0;
+    const { readFile } = promises;
+    vi.spyOn(promises, 'readFile').mockImplementation((async (...args: Parameters<typeof readFile>) => {
+      most = Math.max(most, ++open);
+      return readFile(...args).finally(() => open--);
+    }) as typeof readFile);
+    try {
+      const adapter = createClaudeAdapter({ command: process.execPath, home });
+      const account = { id: 'a', provider: 'claude', configDir: null } as Account;
+      const asks = Array.from({ length: 40 }, () => adapter.openElsewhereIds!(account, ['s1', 'new']));
+      await vi.waitFor(() => expect(most).toBeGreaterThan(0));
+      writeFileSync(path.join(dir, 'new.json'), JSON.stringify({ pid: process.pid, sessionId: 'new', cwd: home }));
+      expect([...(await adapter.openElsewhereIds!(account, ['s1', 'new']))].sort()).toEqual(['new', 's1']);
+      for (const ids of await Promise.all(asks)) expect(ids.has('s1')).toBe(true);
+      expect(most).toBeLessThanOrEqual(RECORDS + 1);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('leave the engine free between two of them, also when a window asks for all their transcripts', async () => {
+    h = await startHarness();
+    const names = Array.from({ length: 12 }, (_, n) => `Worker ${n}`);
+    await h.setup(Object.fromEntries(names.map((n) => [n, 'Claude Work'])));
+    const ids = names.map((n) => h.chat(n).id);
+    for (const chatId of ids) await h.cmd({ type: 'stop_chat', chatId });
+    let round = 0;
+    let counts = true;
+    const next = () => (round++, counts && setImmediate(next));
+    next();
+    const rounds: Record<string, number[]> = { starts: [], requests: [] };
+    const start = h.claude.start.bind(h.claude);
+    vi.spyOn(h.claude, 'start').mockImplementation((o) => (rounds.starts!.push(round), start(o)));
+    const handle = h.engine.handleCommand.bind(h.engine);
+    vi.spyOn(h.engine, 'handleCommand').mockImplementation((...args) => (rounds.requests!.push(round), handle(...args)));
+    const server = await startServer({ engine: h.engine, token: 't', allowedOrigins: [], log: () => {} });
+    const ws = new WebSocket(`ws://127.0.0.1:${server.port}/?token=t`);
+    try {
+      await new Promise((resolve) => ws.once('open', resolve));
+      for (const chatId of ids) ws.send(JSON.stringify({ id: chatId, type: 'get_transcript', chatId, afterSeq: 0 }));
+      await h.waitFor(() => rounds.requests!.length === ids.length, 'the requests');
+      await Promise.all(ids.map((chatId) => h.cmd({ type: 'send', chatId, text: 'go' })));
+      await h.waitFor(() => rounds.starts!.length === ids.length, 'the starts');
+      expect(new Set(rounds.requests!.slice(0, ids.length)).size).toBe(ids.length);
+      expect(new Set(rounds.starts).size).toBe(ids.length);
+    } finally {
+      counts = false;
+      ws.terminate();
+      await server.close();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('says what to do when the Mac cannot start one more program', async () => {
+    h = await startHarness();
+    await h.setup({ Worker: 'Claude Work' });
+    const chatId = h.chat('Worker').id;
+    await h.cmd({ type: 'stop_chat', chatId });
+    const start = vi.spyOn(h.claude, 'start').mockRejectedValueOnce(Object.assign(new Error('spawn EBADF'), { code: 'EBADF', syscall: 'spawn' }));
+    await h.cmd({ type: 'send', chatId, text: 'go on' });
+    await h.waitFor(() => h.chat('Worker').state === 'crashed', 'the failed start');
+    const events = await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId, afterSeq: 0 });
+    expect(events.at(-1)!.item).toMatchObject({ type: 'error', text: 'Could not start: the Mac could not start one more program just now (spawn EBADF). Write to it to try again: what waits for it is kept and goes with your message.' });
+    start.mockRestore();
+    await h.cmd({ type: 'send', chatId, text: 'now' });
+    expect((await h.waitFor(() => h.turns.find((t) => t.chat === 'Worker'), 'the next turn')).prompt).toBe('go on\n\nnow');
+  });
+});
+
+describe('the agents of an agy chat that have ended', () => {
+  it('keep no file open, and one that is woken shows again', () => {
+    const brain = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orch-ended-')));
+    made.push(brain);
+    const items: TranscriptItem[] = [];
+    let signs = 0;
+    const agents = new GeminiAgents(brain, 'orchestrator', (item) => items.push(item), () => {}, () => signs++);
+    const log = (id: string, line: object) => {
+      mkdirSync(path.dirname(logOf(brain, id)), { recursive: true });
+      appendFileSync(logOf(brain, id), `${JSON.stringify({ status: 'DONE', created_at: new Date().toISOString(), ...line })}\n`);
+    };
+    const files = () => readdirSync('/dev/fd').length;
+    const before = files();
+    const ids = Array.from({ length: 50 }, (_, n) => `agent-${n}`);
+    for (const id of ids) {
+      log(id, { type: 'USER_INPUT', content: 'look' });
+      agents.started('chat', { callId: id, name: 'invoke_subagent', args: { Role: id } } as never, JSON.stringify({ conversationId: id }));
+      log(id, { type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'send_message', args: { Recipient: 'chat', Message: 'found' } }] });
+      log(id, { type: 'GENERIC', content: 'Message sent.' });
+      log(id, { type: 'PLANNER_RESPONSE', content: 'found' });
+    }
+    try {
+      agents.look();
+      expect(items.filter((i) => i.type === 'subagent' && i.status === 'done')).toHaveLength(ids.length);
+      expect(files() - before).toBeLessThan(5);
+
+      const until = signs;
+      agents.look();
+      expect(signs).toBe(until); // none wrote
+      log(ids[0]!, { type: 'USER_INPUT', content: 'once more' });
+      agents.look();
+      expect(signs).toBe(until + 1);
+      expect(items.at(-1)).toMatchObject({ type: 'subagent', status: 'started', callId: ids[0] });
+    } finally {
+      agents.close();
+    }
   });
 });
