@@ -65,7 +65,7 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
   const again = useRef(undo);
   again.current = undo;
   const tidy = () => {
-    map.current?.fit();
+    map.current?.stay();
     void mine.tidy(KEPT, VIEW).then((act) => act && onUndoable('Put in the order of the app', () => again.current(act)));
   };
   const make = (ids: readonly Id[]) => {
