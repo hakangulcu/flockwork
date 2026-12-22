@@ -19,6 +19,7 @@ import type {
   TranscriptItem,
 } from '../shared/protocol.js';
 import type { AsideItem, GeminiSessionFingerprint } from './adapters/gemini-common.js';
+import type { CodeFacts } from './handover-facts.js';
 
 // Each entry moves the schema one version up. Append only; never edit a shipped migration.
 const MIGRATIONS: string[] = [
@@ -133,6 +134,7 @@ export interface BriefSource {
   srcAccountId: Id; // whose session file holds the full history
   srcSessionId: string | null;
   why: 'user' | 'limit';
+  code?: CodeFacts; // what git said of the chat's worktree when it moved
 }
 
 export interface GeminiCopyHandoff {

@@ -7,6 +7,7 @@ import type { Adapter, ChatProcess, ChatProcessEvent, StartOptions } from './ada
 import { Engine } from './engine.js';
 import { asMaterial } from './ranks.js';
 import { STALE_LIMIT_MS, buildHandoverBrief, isAccountFull, mapModelAndEffort, pickHandoverAccount, weeklyLeftPct } from './handover.js';
+import { CHATS, NAMES } from './__fixtures__/handover-chats.js';
 import { emptyRuleSet, mergeRules } from './rules.js';
 import { Store } from './store.js';
 
@@ -194,9 +195,9 @@ describe('buildHandoverBrief', () => {
       transcript,
       historyPath: '/home/u/.claude/projects/-wt-fix-auth/s1.jsonl',
       why: 'user',
-      maxBytes: 4_000,
+      maxBytes: 6_000,
     });
-    expect(Buffer.byteLength(withPath, 'utf8')).toBeLessThanOrEqual(4_000);
+    expect(Buffer.byteLength(withPath, 'utf8')).toBeLessThanOrEqual(6_000);
     expect(withPath).toContain('Summary made by Orchestrator');
     expect(withPath).toContain('auth middleware');
     expect(withPath).toContain('task/fix-auth');
@@ -236,6 +237,24 @@ describe('buildHandoverBrief', () => {
       transcript: [{ chatId: 'c1', seq: 1, at: '2026-12-20T10:01:00Z', item: { type: 'user_text', from: 'c2', text: asMaterial('Qwen', 'x'.repeat(2_000)) } }],
     });
     expect(long).toMatch(/…\n\[End of output (\w+)\]$/);
+  });
+});
+
+// What the summaries of three made-up chats say, word for word (__fixtures__/<name>.txt). Read them as the new model does: what
+// is asked, what is done, what is next?
+describe('the summary of a long and messy chat', () => {
+  it.each(Object.entries(CHATS))('%s', async (name, make) => {
+    const input = make();
+    const brief = buildHandoverBrief(input, (id) => NAMES[id] ?? id);
+    expect(Buffer.byteLength(brief, 'utf8')).toBeLessThanOrEqual(input.maxBytes ?? 20_000);
+    await expect(brief).toMatchFileSnapshot(`./__fixtures__/${name}.txt`);
+  });
+
+  it('keeps the newest order, the cut turn and the rules in a fifth of the room, and says what it left out', () => {
+    const brief = buildHandoverBrief({ ...CHATS['cut-coder'](), maxBytes: 4_000 }, (id) => NAMES[id] ?? id);
+    expect(Buffer.byteLength(brief, 'utf8')).toBeLessThanOrEqual(4_000);
+    for (const kept of ['kupon satırı toplamın ÜSTÜNDE', 'Running git push origin task/coupons', 'Do nothing twice', 'Asks user first: pushing to main', 'Never add a dependency']) expect(brief).toContain(kept);
+    expect(brief).toMatch(/\(\d+ more left out for length\.\)/);
   });
 });
 

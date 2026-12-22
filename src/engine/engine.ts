@@ -5,6 +5,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   DEFAULT_LOCAL_CONTEXT_WINDOW,
   LOCAL_CONTEXT_BLOCK_PCT,
@@ -58,6 +59,7 @@ import {
   type TaskLogEntry,
   type UserNeed,
   type UserQuestion,
+  type TranscriptEvent,
   type TranscriptItem,
   type WindowCommand,
   type WindowCommandBody,
@@ -105,6 +107,7 @@ import { logOf } from './adapters/gemini-log.js';
 import { EFFORTS, isPidAlive, killTree, listProcesses, nearest, processStart, realPath, slashName, type Process } from './adapters/common.js';
 import { appError, factsIn, isAuthError } from '../shared/clean.js';
 import { buildHandoverBrief, mapModelAndEffort, modelLimitLabel, pickHandoverAccount } from './handover.js';
+import { briefRecords, hasReply, readCode, sentUnread, type CodeFacts } from './handover-facts.js';
 import { AtLimit, type Refusal } from './limits.js';
 import { LimitReadings, type LIMITS_POLL } from './limit-readings.js';
 import { paceLine, paceNews } from './pace.js';
@@ -207,6 +210,7 @@ const folderOfFound = (id: Id, cwds: string[]): string | null => {
 };
 const foundWhere = (s: OpenSession): NonNullable<Chat['found']> => (s.headless ? 'command' : s.where);
 const NO_ROOM = /\b(?:EBADF|EMFILE|ENFILE|EAGAIN)\b/; // too many files or programs are open
+const CODE_WAIT_MS = 5_000; // a move waits at most this long for a look at where the code is
 const LIVE_MS = 100; // how often text that is being written goes to the window, at most
 const NEED_CHARS = 300;
 // How often the remote is asked whether a task's branch was merged: the timer, and so a project where a chat waits for a
@@ -3690,6 +3694,7 @@ export class Engine {
         r.killed = Promise.all([r.killed, started.then((p) => p && this.end(chat.id, p))]);
       }
       await r.killed;
+      const code = await this.codeFacts(chat);
       const turn = this.inLine();
       if (turn) await turn;
 
@@ -3732,7 +3737,7 @@ export class Engine {
 
       let nextLeft = [...(prevHandoff?.geminiLeft ?? [])];
 
-      const briefSource: BriefSource = { fromAccountId: fromAccount.id, srcAccountId: srcAccount.id, srcSessionId, why: opts.why };
+      const briefSource: BriefSource = { fromAccountId: fromAccount.id, srcAccountId: srcAccount.id, srcSessionId, why: opts.why, code };
       const buildFallbackBrief = (): { hasHistory: boolean; brief: string } =>
         this.buildSafeBrief(
           chat,
@@ -3743,6 +3748,7 @@ export class Engine {
           opts.why,
           r,
           !!prevHandoff?.brief || !!prevHandoff?.geminiCopy?.fallbackBrief,
+          code,
         );
 
       let mode: 'fork' | 'brief' = 'brief';
@@ -3948,12 +3954,14 @@ export class Engine {
     why: 'user' | 'limit',
     r: Runtime,
     hasExtraHistory = false,
+    code?: CodeFacts,
   ): { hasHistory: boolean; brief: string } {
     const viewerAccountId = toAccount.id;
     const wall = this.hasWall(viewerAccountId);
     const unread = this.store.queuedTo(chat.id);
     const ownCalls = new Set<string>();
-    const transcript = this.store.lastTranscriptEvents(chat.id, 120).filter(({ item }) => {
+    const records = briefRecords(this.store, chat.id);
+    const maySee = ({ item }: TranscriptEvent): boolean => {
       if (item.type === 'user_text') {
         // What it has not read yet comes to it by itself.
         if (unread.some((m) => m.from === item.from && (item.from === 'user' ? item.text === m.text : item.text.includes(m.text)))) return false;
@@ -3968,8 +3976,11 @@ export class Engine {
         return own;
       }
       if (item.type === 'tool_result') return ownCalls.has(item.callId);
-      return item.type !== 'note' && item.type !== 'error' && !(item.type === 'user_text' && item.from === 'app');
-    });
+      return !['note', 'error', 'subagent', 'permission_request'].includes(item.type) && !(item.type === 'user_text' && item.from === 'app');
+    };
+    const transcript = records.events.filter(maySee);
+    const [first] = records.orders.events;
+    const orders = { ...records.orders, events: records.orders.events.filter(maySee), fromStart: records.orders.fromStart && !!first && maySee(first) };
     const historyPath = this.historyFileOf(srcAccount, srcSessionId, chat.cwd);
     // A CLI on a screen names its session before any turn; notes and errors of the app are no history either.
     const anyHistory =
@@ -3995,8 +4006,9 @@ export class Engine {
       const m = this.store.getMessage(a.messageId);
       openAsks.push({ direction: 'incoming', peerName: peer.name, text: m?.text ?? '' });
     }
-    const recentMessages = this.store
-      .recentMessagesOf(chat.id, 12)
+    // Its last words with others, and all that is still on its way to them. The user's own words stand in the orders.
+    const recent = this.store.recentMessagesOf(chat.id, 12).filter((m) => m.from !== 'user');
+    const recentMessages = [...sentUnread(this.store, chat.id).filter((m) => !recent.some((x) => x.id === m.id)), ...recent]
       .filter((m) => !(m.to === chat.id && m.status === 'queued') && !(m.parts && m.status === 'failed')) // a failed one lives on in parts
       .filter((m) => !(wall && m.from === 'app' && !m.parts && !m.replyTo) && this.visibleMessage(viewerAccountId, m))
       .map((m) => ({
@@ -4005,7 +4017,10 @@ export class Engine {
         text: m.parts ? this.visibleParts(viewerAccountId, m.parts).map((p) => p.text).join('') : m.text,
         at: m.at,
         byLocal: m.byLocal,
+        ...(m.from === chat.id ? { to: nameOf(m.to) } : {}),
+        ...(m.from !== chat.id ? {} : m.status === 'queued' ? { state: 'not read yet' } : m.status === 'failed' ? { state: 'not delivered' } : m.kind === 'tell' && !hasReply(this.store, m.id) ? { state: 'delivered, no reply so far' } : {}),
       }));
+    const rules = this.rulesFor(chat.projectId, chat.taskId);
     const brief = buildHandoverBrief(
       {
         chat,
@@ -4018,7 +4033,12 @@ export class Engine {
         openAsks,
         recentMessages,
         ranLocal: this.ranLocal(chat),
+        waiting: unread.filter((m) => m.from === 'user' || (m.from !== 'app' && !!this.visiblePeer(viewerAccountId, m.from))).length,
         transcript,
+        partial: records.partial,
+        orders,
+        code,
+        rules: { text: rules.text, mayPublish: rules.mayPublish },
         historyPath,
         why,
       },
@@ -4036,7 +4056,17 @@ export class Engine {
     const account = this.accountOf(chat);
     const from = (src && this.accounts.get(src.fromAccountId)) ?? account;
     const read = (src && this.accountConfig(src.srcAccountId)) ?? from;
-    return this.buildSafeBrief(chat, from, account, read, src?.srcSessionId ?? null, src?.why ?? 'user', r, true).brief;
+    return this.buildSafeBrief(chat, from, account, read, src?.srcSessionId ?? null, src?.why ?? 'user', r, true, src?.code).brief;
+  }
+
+  // What git says of a coder's worktree, once the app has settled where its code is.
+  private async codeFacts(chat: Chat): Promise<CodeFacts | undefined> {
+    if (!chat.isCoder || !chat.taskId) return undefined;
+    const check = this.codeChecks.get(chat.taskId);
+    if (check) await Promise.race([check, delay(CODE_WAIT_MS, undefined, { ref: false })]);
+    const task = this.tasks.get(chat.taskId);
+    const folder = task?.codeWorktreePath ?? task?.worktreePath;
+    return task && folder ? readCode(folder, task.baseBranch, this.iso()) : undefined;
   }
 
   // Where a previous session's full history lives on disk, only if the file actually exists.
@@ -4074,10 +4104,11 @@ export class Engine {
         r.killed = Promise.all([r.killed, started.then((p) => p && this.end(chat.id, p))]);
       }
       await r.killed;
-      const built = this.buildSafeBrief(chat, account, account, account, chat.sessionId, 'user', r);
+      const code = await this.codeFacts(chat);
+      const built = this.buildSafeBrief(chat, account, account, account, chat.sessionId, 'user', r, false, code);
       const hasHistory = built.hasHistory;
       const brief = built.brief;
-      const briefSource: BriefSource = { fromAccountId: account.id, srcAccountId: account.id, srcSessionId: chat.sessionId, why: 'user' };
+      const briefSource: BriefSource = { fromAccountId: account.id, srcAccountId: account.id, srcSessionId: chat.sessionId, why: 'user', code };
       const defaultCtx =
         account.models.find((m) => m.id === chat.model)?.contextWindow ??
         (account.provider === 'local' ? account.local?.contextWindow ?? DEFAULT_LOCAL_CONTEXT_WINDOW : null);
