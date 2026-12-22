@@ -105,7 +105,7 @@ import { logOf } from './adapters/gemini-log.js';
 import { EFFORTS, isPidAlive, killTree, listProcesses, nearest, processStart, realPath, slashName, type Process } from './adapters/common.js';
 import { appError, factsIn, isAuthError } from '../shared/clean.js';
 import { buildHandoverBrief, mapModelAndEffort, modelLimitLabel, pickHandoverAccount } from './handover.js';
-import { AtLimit } from './limits.js';
+import { AtLimit, type Refusal } from './limits.js';
 import { LimitReadings, type LIMITS_POLL } from './limit-readings.js';
 import { paceLine, paceNews } from './pace.js';
 import { Tally } from './tally.js';
@@ -343,7 +343,9 @@ export interface Runtime {
   jobs: Job[]; // what it still owes other chats after a turn that ended too early
   during: { rec: AskRec; d: Delivery }[]; // asks it read in the middle of this turn: answered with tell, else its next turn
   sentNow: Delivery[]; // what was given to the CLI during this turn
-  toldBy: Map<Id, 'owed' | 'waits'>; // the tells its turns got, until their tellers have a reply; 'waits': a turn that got it did nothing with it, and the teller knows
+  // The tells its turns got, until their tellers have a reply, also over a restart (keepTold). 'waits': a turn that got it did
+  // nothing with it, and the teller knows. 'limit': it waits for the end of a limit, and the teller knows that.
+  toldBy: Map<Id, 'owed' | 'waits' | 'limit'>;
   given: Id[] | null; // what this turn's prompt and the results of its calls carried; null once the model went on with it
   failed: Set<Id | null>; // messages put back by a turn that ended in an error: they start no other turn before the user writes
   shown: Set<Id>; // messages given to a turn that did nothing with them: the transcript has them already
@@ -473,6 +475,7 @@ export class Engine {
   private readonly probeRuns = new Map<Id, Promise<void>>(); // every in-flight probe (including forced), awaited before starting with no models
   private readonly atLimit: AtLimit;
   private readonly sleep: Sleep;
+  private toldKept = ''; // what the store has of toldBy
   private readonly projects = new Map<Id, Project>();
   private readonly tasks = new Map<Id, Task>();
   private readonly chats = new Map<Id, Chat>(); // the chats in the app; a removed one is only in `removed`
@@ -1029,6 +1032,16 @@ export class Engine {
       emit: (event) => this.emit(event),
     });
     this.onEvent((e) => this.tally.hears(e));
+    // A tell that still waits, or that a turn read which a limit cut, gets its reply later. Nothing comes of any other one.
+    for (const [id, state] of JSON.parse(this.store.setting('owedTells') ?? '[]') as [Id, 'owed' | 'waits' | 'limit'][]) {
+      const m = this.store.getMessage(id);
+      const chat = m && this.chats.get(m.to);
+      if (!chat || !['queued', 'delivered'].includes(m.status)) continue;
+      const r = this.runtime(chat.id);
+      if (m.status === 'queued' || this.atLimit.goesOnAlone(chat, r)) r.toldBy.set(id, state);
+      else if (this.chats.has(m.from)) note(m, `The app closed before "${chat.name}" had replied to your message, so no reply comes: ask it where things stand if you still need one. It said: ${m.text.slice(0, 300)}`);
+    }
+    this.keepTold();
     for (const p of this.emptyFound()) this.dropProject(p);
     this.finder.start(); // first: what it read serves the follower's look too
     // What a CLI started ends with it, so the app looks once before that.
@@ -4423,6 +4436,7 @@ export class Engine {
     r.turnWaiters = [d, ...restored, ...also].flatMap((q) => q.waiter ?? []);
     r.given = all.flatMap((q) => q.messageId ?? []);
     for (const id of r.given) if (!r.toldBy.has(id) && this.store.getMessage(id)?.kind === 'tell') r.toldBy.set(id, 'owed');
+    this.keepTold();
     if (typed) r.sentNow = [...restored];
     // again: it may have been given to a turn before, which was cut.
     const shown = (id: Id | null, again = false) => !!id && (r.shown.has(id) || !r.shown.add(id) || (again && this.store.showsMessage(chat.id, id)));
@@ -4459,7 +4473,7 @@ export class Engine {
       r.sendingBrief = true;
       text = `[Note from the app] ${brief}\n\n${text}`;
     }
-    for (const q of all) if (q.text && !q.shell && !q.shown && !shown(q.messageId, q.restored)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.byApp ? 'app' : q.from, ...(q.images ? { images: q.images.refs } : {}), ...withId(q.messageId) });
+    for (const q of all) if (q.text && !q.shell && !q.shown && !shown(q.messageId, q.restored !== undefined)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.byApp ? 'app' : q.from, ...(q.images ? { images: q.images.refs } : {}), ...withId(q.messageId) });
     this.updateWaiting(chat.id); // it works on something else now than the answer of a ticket
     if (!chat.waitingFor && !r.needsPermission) chat.state = this.begun(r) ? 'working' : 'starting';
     this.saveChat(chat);
@@ -4828,9 +4842,11 @@ export class Engine {
     this.replyToTells(chat, r, { why: reason }, new Set(recs.map((a) => a.from)));
   }
 
-  // Asks and tells that their target cannot take (whyNot) are answered at once and recorded as failed.
-  private refuse(caller: Chat, target: Chat, kind: 'ask' | 'tell', args: { message: string; reason: string; summary?: string | null }, why: string | null): ToolResult | null {
-    if (!why) return null;
+  // Asks and tells that their target cannot take (whyNot) are answered at once and recorded as failed; not a tell to a chat
+  // at its limit, which waits there.
+  private refuse(caller: Chat, target: Chat, kind: 'ask' | 'tell', args: { message: string; reason: string; summary?: string | null }, refusal: Refusal | null): ToolResult | null {
+    if (!refusal) return null;
+    const { why } = refusal;
     this.newMessage({ from: caller.id, to: target.id, kind, text: args.message, reason: args.reason, summary: args.summary, status: 'failed', statusReason: why });
     return { text: why, isError: true };
   }
@@ -5623,7 +5639,8 @@ export class Engine {
       const list = open.map(({ rec }) => `- ticket ${short(rec.id)}: ${(this.store.getMessage(rec.messageId)?.text ?? '').slice(0, 300)}`);
       return { text: `Not sent. Say with ticket which question of "${target.name}" you answer; open are:\n${list.join('\n')}`, isError: true };
     }
-    const refused = this.refuse(caller, target, 'tell', args, await this.atLimit.whyNot(target, caller));
+    const no = await this.atLimit.whyNot(target, caller);
+    const refused = no?.full ? null : this.refuse(caller, target, 'tell', args, no);
     if (refused) return refused;
     this.liftStop(target);
     // The turn answers the target's ask: its reply goes back as the answer, so a tell would only wake the target for
@@ -5652,8 +5669,15 @@ export class Engine {
     const message = this.newMessage({ from: caller.id, to: target.id, kind: 'tell', text: args.message, status: 'queued', reason: args.reason, summary: args.summary });
     this.countLoop(caller, target);
     const d: Delivery = { text: this.letter(caller, args.message, args.summary), from: caller.id, waiter: null, messageId: message.id };
+    const waits = no && this.atLimit.keepTell(target, d);
+    if (waits) {
+      this.runtime(target.id).toldBy.set(message.id, 'limit');
+      this.keepTold();
+      return { text: waits };
+    }
     if (this.sendInto(target, d)) {
       this.runtime(target.id).toldBy.set(message.id, 'owed');
+      this.keepTold();
       return { text: `Delivered to "${target.name}": it is in a turn and reads your message at its next step.` };
     }
     const how = this.deliver(target, d);
@@ -5689,8 +5713,9 @@ export class Engine {
   // What a chat was told is over: its reply goes back to each teller once, as the answer to the last tell it read from it,
   // and wakes it as the answer to an ask would; a teller in a turn reads it at its next step. `why`: there is no reply (an
   // error, a stop, a crash, a limit, an interrupt), and the teller reads why, once also for a tell that the chat did nothing
-  // with: that one waits, and the turn that reads it replies. Not to `knows`, who got this end in another way. A tell that a
-  // turn held back has a replyTo, and a reply is an answer: neither gets a reply.
+  // with: that one waits, and the turn that reads it replies. Not to `knows`, who got this end in another way, nor of a limit
+  // to who knows that the tell waits for its end. A tell that a turn held back has a replyTo, and a reply is an answer:
+  // neither gets a reply.
   private replyToTells(chat: Chat, r: Runtime, end: { text: string } | { why: string }, knows: ReadonlySet<Id>): void {
     const last = new Map<Id, Message>();
     const goesOn = 'why' in end && this.atLimit.goesOnAlone(chat, r); // the turn that ends what a limit cut replies
@@ -5698,7 +5723,7 @@ export class Engine {
       const m = this.store.getMessage(id);
       const waits = m?.status === 'queued' || (goesOn && m?.status === 'delivered');
       if (!waits) r.toldBy.delete(id);
-      else if ('text' in end || state === 'waits') continue;
+      else if ('text' in end || state === 'waits' || (state === 'limit' && chat.state === 'account_limit')) continue;
       else r.toldBy.set(id, 'waits');
       if (m && (waits || m.status === 'delivered') && !m.replyTo && !knows.has(m.from)) last.set(m.from, m);
     }
@@ -5719,6 +5744,12 @@ export class Engine {
       const d: Delivery = { text, from: chat.id, waiter: null, messageId: m.id };
       if (!this.sendInto(teller, d)) this.deliver(teller, d);
     }
+    this.keepTold();
+  }
+
+  private keepTold(): void {
+    const told = JSON.stringify([...this.runtimes.values()].flatMap((r) => [...r.toldBy]));
+    if (told !== this.toldKept) this.store.putSetting('owedTells', (this.toldKept = told));
   }
 
   // The target's ask that the end of this chat's turn answers.
@@ -6619,7 +6650,7 @@ export class Engine {
     return (look || chat.openElsewhere) && this.outside.stillOpenElsewhere(chat);
   }
 
-  // It is closed there: the chat is as it was, and what waited for it goes.
+  // It is closed there: the chat is as it was, and what waited for it goes. (Of what waited at a limit only a tell.)
   private freed(chat: Chat): void {
     if (chat.found) {
       Object.assign(chat, { state: 'idle', closedAt: this.iso() });
@@ -6629,7 +6660,7 @@ export class Engine {
     const stopped = this.stoppedOutside.delete(chat.id);
     chat.state = stopped ? 'stopped' : r.needsPermission ? 'needs_permission' : chat.waitingFor ? 'waiting_for_chat' : chat.unread ? 'finished_unread' : 'idle';
     this.saveChat(chat);
-    if (!stopped && r.queue.some((d) => !d.restored)) this.ensureProcess(chat);
+    if (!stopped && (this.atLimit.tellGoesIn(chat) || r.queue.some((d) => !d.restored))) this.ensureProcess(chat);
   }
 
   // A rule holds for the chat wherever it lives: the rules of its own project and task, whoever opens or writes to it
@@ -6666,8 +6697,8 @@ export class Engine {
     }
     // Answering it, like answering a permission request, is always allowed; new work is not.
     const waited = this.atLimit.inMove(chat.id);
-    const why = await this.atLimit.whyNot(chat, null);
-    if (why) throw new Error(why);
+    const refusal = await this.atLimit.whyNot(chat, null);
+    if (refusal) throw new Error(refusal.why);
     this.assertAllowed(chat.projectId, chat.taskId, this.accountOf(chat));
     if (!r.proc && !existsSync(chat.cwd)) {
       throw new Error(`"${chat.name}" cannot start: its folder ${chat.cwd} is gone${chat.taskId ? ' (Finish removed the task worktree)' : ''}.`);
@@ -7387,6 +7418,7 @@ export class Engine {
       if (d.messageId) {
         const m = this.store.getMessage(d.messageId);
         if (m) this.saveMessage({ ...m, to: to.id });
+        fr.toldBy.delete(d.messageId); // the heir replies to it
       }
       this.atLimit.givenAgain([d.messageId]);
       this.deliver(to, { ...d, restored: false }); // work for the heir now, also what waited through a restart
