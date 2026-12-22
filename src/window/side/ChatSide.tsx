@@ -4,7 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Chat } from '../../shared/protocol';
 import { nameOf } from '../../shared/says';
 import { ChatFoot } from '../components/ChatFoot';
-import { ChatMenu } from '../components/ChatMenu';
+import { ChatMenu } from '../calm/find/ChatMenu';
 import { Know } from '../components/ChatView';
 import { Screen, hasScreen, useFollowed } from '../components/Screen';
 import { Talk } from '../components/Talk';
@@ -79,7 +79,7 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
       }
       ways={
         <>
-          <ChatMenu small model={model} c={c} run={run} onMerge={s.onMerge} onRemove={s.onRemove} />
+          <ChatMenu model={model} c={c} run={run} onMerge={s.onMerge} onRemove={s.onRemove} />
           <IconButton icon="full" aria-pressed={s.whole} label={s.whole ? 'Beside the page' : 'Whole window'} title={s.whole ? 'Beside the page (Esc)' : 'Whole window'} onClick={() => s.onWhole(!s.whole)} />
         </>
       }
