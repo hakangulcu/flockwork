@@ -642,7 +642,7 @@ export class AcpChat implements ChatProcess {
 
   // MCP tools get the same name shape as in Claude (mcp__<server>__<tool>), so the app's tools read alike.
   private toolName(tool: Json): string {
-    const mcp = tool.rawInput ? this.program.mcpTool(tool.rawInput) : null;
+    const mcp = tool.rawInput ? this.program.mcpTool(typeof tool.name === 'string' && tool.name ? tool.name : null, tool.rawInput) : null;
     return mcp ? `mcp__${mcp.server}__${mcp.tool}` : String(tool.name ?? tool.title ?? 'tool');
   }
 

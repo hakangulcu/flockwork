@@ -351,7 +351,7 @@ function agyAcp(o: StartOptions, home: string, onTier: (tier: string) => void): 
     mode: (mode, readOnly) => (mode === 'auto' && !readOnly ? 'auto' : 'default'),
     steer: 'prompt', // checked live, see above
     isLimit: (error) => /quota|rate.?limit|resource.?exhausted|429|limit remaining/i.test(error),
-    mcpTool: (input) => (typeof input.ServerName === 'string' && typeof input.ToolName === 'string' ? { server: input.ServerName, tool: input.ToolName } : null),
+    mcpTool: (_name, input) => (typeof input.ServerName === 'string' && typeof input.ToolName === 'string' ? { server: input.ServerName, tool: input.ToolName } : null),
     exitCode: exitCodeOf,
     limits: { command: 'usage', read: parseAgyUsage },
     opened(answer) {

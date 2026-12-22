@@ -31,7 +31,8 @@ export interface AcpProgram {
   isLimit(error: string): boolean;
   // The MCP server and tool behind a tool call, from what it was given (rawInput). Null: another tool. Without it the app does not
   // know its own tools: each call of them asks the user, and a chat that reads only cannot use them.
-  mcpTool(input: Json): { server: string; tool: string } | null;
+  // name: of the tool that is called; null: the program never named it, as a title is no name.
+  mcpTool(name: string | null, input: Json): { server: string; tool: string } | null;
   // The name under which the program gets the app's MCP server, where the app's own could belong to another server there too. mcpTool()
   // must then give the app's name back for it, and for no other server.
   mcpName?: string;
