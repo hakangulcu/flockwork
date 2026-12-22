@@ -35,7 +35,7 @@ const CASES: [string, Chat, string | null][] = [
   ['no answer for long', chat({ state: 'working', quietSince: ago(12) }, [20, ORDER]), 'No answer for 12 min.'],
   ['an error', chat({ state: 'crashed' }, [9, ORDER], [8, DONE], [6, { type: 'error', text: 'The connection was lost. Try again.' }]), 'Stopped by an error: The connection was lost. Try again.'],
   ['an error that it got over', chat({}, [9, ORDER], [8, { type: 'error', text: 'The connection was lost.' }], [6, DONE]), 'The price list is sorted by name, and the filter still works as before.'],
-  ['a limit', chat({ state: 'account_limit', limitResetsAt: ago(-60) }, [9, ORDER]), 'Claude Work is used up until today at 13:00.'],
+  ['a limit', chat({ state: 'account_limit', limitResetsAt: ago(-60) }, [9, ORDER]), 'Claude Work is full until today at 13:00.'],
   ['its last command failed', chat({ failedCommand: 'npm test' }, [9, ORDER], [6, DONE]), 'The command “npm test” failed.'],
   ['no, after an older answer', chat({}, [40, ORDER], [20, DONE], [9, order('Is the branch merged?')], [8, answer('No.')]), 'Its answer to “Is the branch merged?”: No.'],
   ['not yet', chat({}, [40, ORDER], [20, DONE], [9, order('Is the branch merged?')], [8, answer('Henüz değil.')]), 'Its answer to “Is the branch merged?”: Henüz değil.'],

@@ -84,7 +84,7 @@ export function TalkSide({ s, thing }: { s: SideProps; thing: Extract<Thing, { k
           </>
         }
       >
-        {short(nameOf(a))} and {short(nameOf(b))} work on their own; you can write to either.
+        You can write to either.
       </Foot>
     </Frame>
   );

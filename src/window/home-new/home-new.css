@@ -1,6 +1,6 @@
 /* The new Home. Colours, type and corners: calm/values.css; the parts that all pages share: calm/parts.css. */
 .hn-box{position:relative;flex:1;display:flex;min-height:0;background:var(--c-ground)}
-.hn{flex:1;overflow:hidden auto}
+.hn{flex:1;overflow:hidden auto;scrollbar-gutter:stable} /* a bar that comes makes no new places */
 .hn p,.hn h1,.hn h2{margin:0}
 .hn .c-said{overflow-wrap:anywhere}
 .hn ul{margin:0;padding:0;list-style:none}

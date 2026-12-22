@@ -71,6 +71,7 @@ export interface LimitsHost {
   cannotRun(account: Account): string | null;
   separate(accountId: Id): boolean;
   canMove(from: Id, to: Id): boolean; // no wall between the two accounts
+  companyForbids(from: Id, to: Id): string | null; // why, where nothing but the company's rules stands between them
   assertMayWrite(by: Chat, chat: Chat): void;
   who(chatId: Id): string; // for the log
   log(line: string): void;
@@ -911,7 +912,7 @@ export class AtLimit {
   }
 
   // The account the rules would move this chat to now, by what is known of the limits.
-  private pickAccount(chat: Chat, triedAccounts: ReadonlySet<Id>, limitModel: string | null): Account | null {
+  private pickAccount(chat: Chat, triedAccounts: ReadonlySet<Id>, limitModel: string | null, pastCompany = false): Account | null {
     const { host } = this;
     if (host.separate(chat.accountId)) return null;
     return pickHandoverAccount({
@@ -922,7 +923,7 @@ export class AtLimit {
       limits: host.limits,
       triedAccounts,
       cannotRun: (a) => (onlyAnswers(a) && host.manages(chat) ? noManager(chat) : host.cannotRun(a)),
-      isWalled: (fromId, toId) => !host.canMove(fromId, toId),
+      isWalled: (fromId, toId) => !host.canMove(fromId, toId) && !(pastCompany && host.companyForbids(fromId, toId)),
       now: host.now(),
       requiredModel: limitModel,
       currentModel: chat.model,
@@ -965,6 +966,13 @@ export class AtLimit {
     return body;
   }
 
+  // The company's rules, where only they keep the work from an account with room: a sentence without its full stop.
+  private companyStops(chat: Chat, limitModel: string | null): string | null {
+    const to = this.pickAccount(chat, new Set(), limitModel, true);
+    const why = to && this.host.companyForbids(chat.accountId, to.id);
+    return why ? why[0]!.toUpperCase() + why.slice(1) : null;
+  }
+
   private noRoomText(chat: Chat, reset: string | null, limitModel: string | null): string {
     const named = this.named(reset);
     const when = named ? clock(Date.parse(named)) : null;
@@ -973,6 +981,8 @@ export class AtLimit {
       // An account seems to have room: only the wait after the app's own start holds it. (A stopped chat is not tried again.)
       return `${limitModel ? `${modelLimitLabel(limitModel)} on ${account}` : account} hit its limit again. The app tries again at ${clock(this.nextTry(chat, reset, limitModel))}.`;
     }
+    const company = this.companyStops(chat, limitModel);
+    if (company) return `${company}${when ? `; ${account} resets ${when}` : ''}.`;
     if (limitModel) {
       return `No allowed account has room for ${modelLimitLabel(limitModel)} (${account} resets${when ? ` ${when}` : ' at an unknown time'}). Switch to another model on ${account} to continue.`;
     }
@@ -1021,7 +1031,7 @@ export class AtLimit {
       if (!target) {
         const { told } = c;
         const msg = this.stopAtNoLimit(chat, r, held.cut, held.resetsAt, held.model);
-        const noteText = c.brake.holds()
+        const noteText = c.brake.holds() || this.companyStops(chat, held.model)
           ? msg
           : held.model
             ? `No allowed account has room for ${modelLimitLabel(held.model)}; waiting for it to reset, or switch to another model on ${held.fromAccountName}.`
