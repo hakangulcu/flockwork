@@ -16,7 +16,7 @@ const SLICE_MS = 12; // of work before the engine may do something else
 const NEWER = '\n… (the rest needs a newer version of the app)';
 const HOW = { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } };
 
-const isLong = (item: TranscriptItem): item is Result => item.type === 'tool_result' && item.text.length > LONG;
+export const isLong = (item: TranscriptItem): item is Result => item.type === 'tool_result' && item.text.length > LONG;
 // As JSON, or half a letter (texts are cut anywhere) would not come back.
 const restOf = (item: Result): string => JSON.stringify(item.text.slice(CLEAR));
 const line = (item: Result, z: Buffer): string => JSON.stringify({ ...item, text: item.text.slice(0, CLEAR) + NEWER, z: z.toString('base64') });
@@ -54,6 +54,9 @@ function unpack(z: string): string {
     return '\n… (the rest could not be read)'; // one damaged line must not take the others of the chat with it
   }
 }
+
+// How long a line is as whoever reads it gets it, and not as it is stored.
+export const lengthOf = (text: string, item: TranscriptItem): number => Math.max(text.length, item.type === 'tool_result' ? item.text.length : 0);
 
 // The first letters of a result, for one who looks through many.
 export const beginningOf = (item: Result): string => beginnings.get(item) ?? item.text;

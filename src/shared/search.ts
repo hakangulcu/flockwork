@@ -24,14 +24,22 @@ export const fold = (text: string): string =>
     })
     .toLowerCase();
 
+const WORDS = 12;
+const TYPED = 400; // characters: the beginning of a long text that was pasted
+
 // What the user typed: each word, and what stands in quotes as one. Signs around a word do not count, those in a file name do.
-export function wordsOf(typed: string): string[] {
+export const wordsOf = (typed: string): string[] => allWords(typed).slice(0, WORDS);
+// Whether there is a word to look for, and whether some do not count.
+export const canFind = (words: readonly string[]): boolean => words.some((w) => [...w].length > 2);
+export const someLeftOut = (typed: string): boolean => typed.trim().length > TYPED || allWords(typed).length > WORDS;
+
+function allWords(typed: string): string[] {
   const words: string[] = [];
-  for (const m of fold(tidy(typed.replace(/[“”„«»]/g, '"'))).matchAll(/"([^"]*)"?|[^\s"]+/g)) {
+  for (const m of fold(tidy(typed.trim().slice(0, TYPED).replace(/[“”„«»]/g, '"'))).matchAll(/"([^"]*)"?|[^\s"]+/g)) {
     const word = m[1]?.trim() ?? m[0].replace(/^[([{<'`]+|[)\]}>'`.,;:!?]+$/g, '');
     if (word && !words.includes(word)) words.push(word);
   }
-  return words.slice(0, 12);
+  return words;
 }
 
 export interface Line {
@@ -162,6 +170,9 @@ export class Findings {
   full(chatId: Id): boolean {
     const have = this.chats.get(chatId);
     return have?.length === PLACES && have.every((p) => !p.grade);
+  }
+  get any(): boolean {
+    return this.chats.size > 0;
   }
   get done(): boolean {
     return this.chats.size > CHATS && [...this.chats.values()].filter((x) => !x[0]!.grade).length > CHATS;

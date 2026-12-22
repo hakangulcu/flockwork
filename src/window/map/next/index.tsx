@@ -1,11 +1,11 @@
 // The new map, running, without a look. Nobody sees it: App.tsx shows it only in a build with VITE_MAP_NEXT=1.
 //
 // To give it its look, in this order:
-//  1. looks.tsx and looks.css are yours: one component per kind of thing, line, word and movement. Props in, markup out. The
-//     top of looks.tsx says how sizes, text from far, pointing and carrying work. Change no other file for a look.
+//  1. Make a MapLook (looks.tsx) in look/index.ts and hand it over as `look`: one component per kind of thing, line, word and
+//     movement. Props in, markup out. The top of looks.tsx says how sizes, text from far, pointing and carrying work.
 //  2. The CSS width of a thing at `near` and what it holds give its box. Boxes are measured and laid out by themselves.
-//  3. Left to right or top to bottom, how much air, how near lines come: FORM in ground.ts. Corners: RADIUS in looks.tsx.
-//  4. From which zoom on `middle` and `near` show: `steps`, below. What tools and panels cover: `pad`.
+//  3. Left to right or top to bottom, how much air, how near lines come: FORM in ground.ts. Another arrangement: MapLook.lay.
+//  4. How a line goes through its points: MapLook.way. When `middle` and `near` show, what tools cover: steps, pad.
 //  5. A field that a look needs and a thing does not have: add it in scene.ts, where the state of the app becomes things.
 //  6. Colours of claude, gemini: ChatThing.provider. Yellow: is === 'asks'. Red: is === 'failed', or team.failed.
 //  7. Look at it: npx vite, then /?map-next=swarm (alone, four, many, stress, empty), and &play to see things happen.
@@ -13,19 +13,18 @@
 //
 // How it runs: scene.ts says what is there, Measure (below) how large each is, ground.ts where it stands and how the lines go,
 // the stage draws, pans and zooms. Each step gives back what it gave before when nothing changed for it.
-import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type Ref } from 'react';
+import { memo, use, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type Ref } from 'react';
 import { events, type MapState } from '../../../shared/map-data';
 import type { Id, TranscriptEvent } from '../../../shared/protocol';
-import { resultLine } from '../../../shared/result';
 import type { Drawn, Size as Box, Spot } from '../geometry/types';
-import { wayOf, type Way } from '../geometry/travel';
+import type { Way } from '../geometry/travel';
 import type { Size } from '../stage/sight';
 import { Stage, type Body, type Link, type StageHandle } from '../stage/Stage';
 import { reveal, type View } from '../view';
-import { boxOf, lay, roomFor, type Laid, type Own } from './ground';
+import { boxOf, roomFor, type Laid, type Own } from './ground';
 import { Acts, readStand, writeStand } from './kept';
-import { LineLookOf, LookOf, RADIUS, ToolsLook, WordsLook } from './looks';
-import { OLDER, YOU, movesOf, neighbours, sceneOf, type Scene, type Thing, type Tie } from './scene';
+import { LookContext, PLAIN, type MapLook } from './looks';
+import { OLDER, YOU, lastSaid, movesOf, neighbours, sceneOf, type Scene, type Thing, type Tie } from './scene';
 import { Touch, TouchContext, useTouched } from './touch';
 import { Trips, type TripsHandle } from './Trips';
 import './next.css';
@@ -34,6 +33,7 @@ export type Opened = { is: 'chat'; chat: Id } | { is: 'agent'; chat: Id; agent: 
 
 export interface MapNextProps {
   ref?: Ref<MapNextHandle>;
+  look?: MapLook;
   app: MapState;
   transcripts: Readonly<Record<Id, readonly TranscriptEvent[]>>;
   project: Id;
@@ -66,11 +66,11 @@ interface Joined extends Link {
 }
 
 const KEEP_MS = 500;
-const steps = { middle: 0.35, near: 0.6 };
 const draw = (b: Standing, size: Size) => <Frame thing={b.thing} size={size} />;
 const drawLink = (l: Joined, size: Size) => <LineFrame link={l} size={size} />;
 
-function OneMap({ ref, app, transcripts, project, offline = false, sel, overlay = 0, onOpen, onBlank, children }: MapNextProps) {
+function OneMap({ ref, look = PLAIN, app, transcripts, project, offline = false, sel, overlay = 0, onOpen, onBlank, children }: MapNextProps) {
+  const { lay } = look;
   const room = useRef<HTMLDivElement>(null);
   const stage = useRef<StageHandle>(null);
   const trips = useRef<TripsHandle>(null);
@@ -220,7 +220,7 @@ function OneMap({ ref, app, transcripts, project, offline = false, sel, overlay 
       if (!drawn) return [];
       const o = old.get(tie.id);
       if (o?.drawn === drawn) return [o.tie === tie ? o : { ...o, tie }];
-      return [{ id: tie.id, tie, drawn, way: wayOf(drawn.pts, RADIUS), box: boxOf(drawn.pts) }];
+      return [{ id: tie.id, tie, drawn, way: look.way(drawn, tie), box: boxOf(drawn.pts) }];
     });
     const old2 = drawnLinks.current;
     return (drawnLinks.current = next.length === old2.length && next.every((l, i) => l === old2[i]) ? old2 : next);
@@ -310,39 +310,41 @@ function OneMap({ ref, app, transcripts, project, offline = false, sel, overlay 
   const tools = useMemo(() => ({ fit: () => void stage.current?.fit(), zoom: (by: number) => stage.current?.zoom(by), tidy }), [tidy]);
   useImperativeHandle(ref, () => ({ ...tools, undo }), [tools, undo]);
 
-  const pad = useMemo(() => ({ left: 24, top: 16, right: 24 + overlay, bottom: 56 }), [overlay]);
+  const pad = useMemo(() => ({ ...look.pad, right: look.pad.right + overlay }), [look, overlay]);
   // The stage is not asked again when nothing that it shows has changed.
   const picture = useMemo(
     () => (
-      <Stage<Standing, Joined> ref={stage} label="Live map" bodies={bodies} draw={draw} links={links} drawLink={drawLink} pad={pad} steps={steps} onOpen={openIt} onPlace={onPlace} over={<ToolsLook {...tools} />}>
+      <Stage<Standing, Joined> ref={stage} label="Live map" bodies={bodies} draw={draw} links={links} drawLink={drawLink} pad={pad} steps={look.steps} onOpen={openIt} onPlace={onPlace} over={<look.Tools {...tools} />}>
         {links.map((l) => l.drawn.words && <Words key={l.id} link={l} onOpen={openIt} />)}
         <Trips ref={trips} ways={ways} />
       </Stage>
     ),
-    [bodies, links, ways, pad, onPlace, openIt, tools],
+    [bodies, links, ways, pad, onPlace, openIt, tools, look],
   );
 
   return (
-    <TouchContext value={touch}>
-      <div
-        ref={room}
-        className="nx"
-        data-offline={offline || undefined}
-        onKeyDown={onKeyDown}
-        onClick={onClick}
-        onPointerOver={(e) => e.pointerType !== 'touch' && !e.buttons && touch.point(idAt(e))}
-        onPointerLeave={() => touch.point(null)}
-        onFocus={(e) => e.target.matches(':focus-visible') && touch.point(idAt(e), true)}
-        onBlur={() => touch.point(null)}
-      >
-        {picture}
-        {children}
-        <div ref={layer} className="nx-measure" aria-hidden="true" inert>
-          {open.map((x) => ('from' in x ? <Near key={x.id}>{x.words || x.kind === 'talks' ? <WordsLook tie={x} short={false} /> : null}</Near> : <Near key={x.id}>{<LookOf thing={x} size="near" />}</Near>))}
+    <LookContext value={look}>
+      <TouchContext value={touch}>
+        <div
+          ref={room}
+          className="nx"
+          data-offline={offline || undefined}
+          onKeyDown={onKeyDown}
+          onClick={onClick}
+          onPointerOver={(e) => e.pointerType !== 'touch' && !e.buttons && touch.point(idAt(e))}
+          onPointerLeave={() => touch.point(null)}
+          onFocus={(e) => e.target.matches(':focus-visible') && touch.point(idAt(e), true)}
+          onBlur={() => touch.point(null)}
+        >
+          {picture}
+          {children}
+          <div ref={layer} className="nx-measure" aria-hidden="true" inert>
+            {open.map((x) => ('from' in x ? <Near key={x.id}>{x.words || x.kind === 'talks' ? <look.Words tie={x} short={false} /> : null}</Near> : <Near key={x.id}><look.Thing thing={x} size="near" /></Near>))}
+          </div>
+          <span ref={probe} className="nx-measure" style={{ width: '10em', height: '1lh' }} aria-hidden="true" />
         </div>
-        <span ref={probe} className="nx-measure" style={{ width: '10em', height: '1lh' }} aria-hidden="true" />
-      </div>
-    </TouchContext>
+      </TouchContext>
+    </LookContext>
   );
 }
 
@@ -351,7 +353,8 @@ const Near = ({ children }: { children: ReactNode }) => <div className="nx-frame
 /* ---------- what stands around each look ---------- */
 
 const Frame = memo(function Frame({ thing, size }: { thing: Thing; size: Size }) {
-  const look = useMemo(() => <LookOf thing={thing} size={size} />, [thing, size]);
+  const { Thing } = use(LookContext);
+  const look = useMemo(() => <Thing thing={thing} size={size} />, [Thing, thing, size]);
   return (
     <div className="nx-frame" data-kind={thing.kind} data-touch={useTouched(thing.id)}>
       {look}
@@ -360,7 +363,8 @@ const Frame = memo(function Frame({ thing, size }: { thing: Thing; size: Size })
 });
 
 const LineFrame = memo(function LineFrame({ link: { tie, way }, size }: { link: Joined; size: Size }) {
-  const look = useMemo(() => <LineLookOf tie={tie} way={way} size={size} />, [tie, way, size]);
+  const { Line } = use(LookContext);
+  const look = useMemo(() => <Line tie={tie} way={way} size={size} />, [Line, tie, way, size]);
   return (
     <g className="nx-frame" data-kind={tie.kind} data-touch={useTouched(tie.id)}>
       {look}
@@ -372,7 +376,8 @@ const Words = memo(function Words({ link: { tie, drawn }, onOpen }: { link: Join
   const w = drawn.words!;
   const touched = useTouched(tie.id);
   const all = { className: 'nx-line-words nx-frame', 'data-line': tie.id, 'data-kind': tie.kind, 'data-touch': touched, style: { transform: `translate(${w.x}px,${w.y}px)`, width: w.w, height: w.h } };
-  const look = <WordsLook tie={tie} short={!w.whole} />;
+  const { Words: Look } = use(LookContext);
+  const look = <Look tie={tie} short={!w.whole} />;
   if (tie.kind === 'leads') return <div {...all}>{look}</div>;
   return (
     <button {...all} aria-label={tie.name} title={tie.words} onClick={() => onOpen(tie.id)}>
@@ -380,21 +385,3 @@ const Words = memo(function Words({ link: { tie, drawn }, onOpen }: { link: Join
     </button>
   );
 });
-
-/* ---------- what a chat said last ---------- */
-
-const sentences = new WeakMap<readonly TranscriptEvent[], string>();
-// The same object while nobody said anything new: then nothing at all is worked out again for a new line of a transcript.
-export function lastSaid(all: Readonly<Record<Id, readonly TranscriptEvent[]>>, was: Record<Id, string>): Record<Id, string> {
-  const out: Record<Id, string> = {};
-  for (const [id, lines] of Object.entries(all)) {
-    let text = sentences.get(lines);
-    if (text === undefined) {
-      const item = lines.findLast((e) => e.item.type === 'assistant_text')?.item;
-      sentences.set(lines, (text = item?.type === 'assistant_text' ? resultLine(item.text) : ''));
-    }
-    if (text) out[id] = text;
-  }
-  const keys = Object.keys(out);
-  return keys.length === Object.keys(was).length && keys.every((k) => out[k] === was[k]) ? was : out;
-}
