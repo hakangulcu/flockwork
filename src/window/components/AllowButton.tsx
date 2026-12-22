@@ -56,6 +56,22 @@ export function RequestButton({ requestKey, place, small, kind, title, wait, dis
     }
   });
 
+  // And whenever it comes back: Home and the map stay as they are behind each other, so nothing is drawn again then.
+  useEffect(() => {
+    const el = ref.current!;
+    let hidden = false;
+    const ro = new ResizeObserver(() => {
+      if (hidden && el.offsetWidth) {
+        shownAt.current = Date.now();
+        setArmed(false);
+        setArmTick((n) => n + 1);
+      }
+      hidden = !el.offsetWidth;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   // Purely visual cue: the actual synchronous gate lives in mayAllow() at press time.
   useEffect(() => {
     const wait = Math.max(0, ALLOW_HOLD_MS - (Date.now() - shownAt.current));

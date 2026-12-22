@@ -249,6 +249,11 @@ const Needs = memo(function Needs({ cards, room, act }: { cards: NeedCard[]; roo
 
 const Need = memo(function Need({ card: c, place, wide, onWide, act }: { card: NeedCard; place: number; wide: boolean; onWide(id: Id | null): void; act: Act }) {
   const open = () => act({ do: 'chat', chatId: c.id });
+  const card = useRef<HTMLElement>(null);
+  const widen = (on: boolean) => {
+    card.current?.focus({ preventScroll: true }); // the button that was pressed goes: Escape still finds the card
+    onWide(on ? c.id : null);
+  };
   const p = c.pending;
   // Allow only for what can be read: all of it stands on this card, or the user opened it.
   const [text, cut] = useCut<HTMLParagraphElement>(`${c.text} ${c.code} ${c.waits}`);
@@ -256,6 +261,7 @@ const Need = memo(function Need({ card: c, place, wide, onWide, act }: { card: N
   const key = p && `${c.id}:${p.requestId}`;
   return (
     <article
+      ref={card}
       className={wide ? 'hm-card hm-wide' : 'hm-card'}
       tabIndex={0}
       data-item={c.id}
@@ -300,7 +306,7 @@ const Need = memo(function Need({ card: c, place, wide, onWide, act }: { card: N
       )}
       <Actions>
         {c.ask && !wide && (
-          <Button aria-expanded={false} onClick={() => onWide(c.id)}>
+          <Button aria-expanded={false} onClick={() => widen(true)}>
             Answer
           </Button>
         )}
@@ -313,7 +319,7 @@ const Need = memo(function Need({ card: c, place, wide, onWide, act }: { card: N
           </>
         )}
         {p && !answers && (
-          <Button aria-expanded={false} title="All that it asks for, and Allow or Deny" onClick={() => onWide(c.id)}>
+          <Button aria-expanded={false} title="All that it asks for, and Allow or Deny" onClick={() => widen(true)}>
             See what
           </Button>
         )}
@@ -332,7 +338,7 @@ const Need = memo(function Need({ card: c, place, wide, onWide, act }: { card: N
             Move to {c.move.name}
           </Button>
         )}
-        {wide ? <Button onClick={() => onWide(null)}>Less</Button> : !c.ask && !answers && <Button onClick={open}>{c.open}</Button>}
+        {wide ? <Button onClick={() => widen(false)}>Less</Button> : !c.ask && !answers && <Button onClick={open}>{c.open}</Button>}
       </Actions>
     </article>
   );
