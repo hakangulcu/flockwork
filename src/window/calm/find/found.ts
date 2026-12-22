@@ -2,7 +2,7 @@
 // from the engine and stands under it (Find.tsx). Nothing here answers a request: a chat that waits is only opened. Pure.
 import type { Chat, ChatAgent, Id, IsoTime } from '../../../shared/protocol';
 import { chatSays, nameOf } from '../../../shared/says';
-import { clock, isWorking, resetTime, type Model } from '../../model';
+import { clock, isQuiet, isWorking, resetTime, type Model } from '../../model';
 import { buildPaletteItems, type PaletteAction, type PaletteContext } from '../../palette';
 import { isSilent, lastSign, standsOf } from '../../side/around';
 import type { Thing } from '../../side/thing';
@@ -10,15 +10,16 @@ import type { Vendor } from '../parts';
 
 export type Kind = 'chat' | 'agent' | 'task' | 'project' | 'do';
 export type GroupIs = 'waits' | 'work' | 'lately' | Kind;
-export const TITLES: Record<GroupIs, string> = { waits: 'Waits for you', work: 'At work', lately: 'Lately', chat: 'Chats', agent: 'Agents', task: 'Tasks', project: 'Projects', do: 'Do' };
+export const TITLES: Record<GroupIs, string> = { waits: 'Waits for you', work: 'At work', lately: 'Recent', chat: 'Chats', agent: 'Agents', task: 'Tasks', project: 'Projects', do: 'Actions' };
 
 export interface Found {
   id: string;
   kind: Kind;
   name: string;
-  where: string; // its project; of what the app does, what that is for
+  where: string; // its task and its project; of what the app does, what that is for
   vendor: Vendor;
   is: 'waits' | 'failed' | 'silent' | 'works' | 'over' | null;
+  needs?: boolean; // of a chat: it waits for him, or does not go on without him
   at: IsoTime | null; // its last sign
   weight: number; // of two that fit as well, the lighter one comes first
   says(): string; // the line under its name, made only when it shows
@@ -79,12 +80,13 @@ export function allOf(ctx: PaletteContext): Found[] {
     const name = nameOf(c);
     const [project, task] = [model.project(c.projectId)?.name ?? '', model.task(c.taskId)?.name ?? ''];
     const live = !left && !c.closedAt && model.live(c);
-    const is: Found['is'] = !live ? 'over' : model.needsYou(c) ? 'waits' : c.state === 'crashed' ? 'failed' : !model.offline && isWorking(c) ? 'works' : null;
+    const needs = live && model.needsYou(c);
+    const is: Found['is'] = !live ? 'over' : c.state === 'crashed' || c.state === 'account_limit' || isQuiet(c) ? 'failed' : needs ? 'waits' : !model.offline && isWorking(c) ? 'works' : null;
     const at = signAt(c);
     const vendor: Vendor = 'provider' in a ? a.provider : null;
     all.push({
-      id: `chat ${c.id}`, kind: 'chat', name, where: project, vendor, is, at,
-      weight: (is === 'waits' ? 0 : is === 'works' ? 1 : live ? 2 : 4) + (c.projectId === ctx.view ? 0 : 0.5) + age(at, model.now) / 2,
+      id: `chat ${c.id}`, kind: 'chat', name, where: [task, project].filter(Boolean).join(' · '), vendor, is, needs, at,
+      weight: (needs ? 0 : is === 'works' ? 1 : live ? 2 : 4) + (c.projectId === ctx.view ? 0 : 0.5) + age(at, model.now) / 2,
       says: () => {
         const s = model.offline ? null : chatSays(c, around);
         const text = s?.text ?? (c.createdAt === at ? 'Nothing was said in it yet.' : '');
@@ -92,18 +94,18 @@ export function allOf(ctx: PaletteContext): Found[] {
       },
       ...(left ? { left: c.id } : { thing: { kind: 'chat', id: c.id } }),
       own: fold(name),
-      rest: fold(`${c.name} ${project} ${task} ${a.name} ${vendor ?? ''} chat ${is === 'waits' ? 'waits needs you asks' : is === 'failed' ? 'failed crashed' : is === 'works' ? 'at work working' : left || c.closedAt ? 'closed history' : ''}`),
+      rest: fold(`${c.name} ${project} ${task} ${a.name} ${vendor ?? ''} chat ${needs ? 'waits needs you asks' : ''} ${is === 'failed' ? 'failed crashed limit' : is === 'works' ? 'at work working' : left || c.closedAt ? 'closed history' : ''}`),
     });
     if (left) return;
     for (const g of c.agents ?? []) agent(c, g, name, project, vendor);
   };
   const agent = (c: Chat, g: ChatAgent, chatName: string, project: string, vendor: Vendor) => {
-    const silent = isSilent(g, model.now);
+    const silent = isSilent(g, model.now, c.agents);
     const is = g.state === 'failed' ? 'failed' : silent ? 'silent' : g.state === 'working' ? 'works' : 'over';
     all.push({
-      id: `agent ${c.id} ${g.id}`, kind: 'agent', name: g.name, where: project, vendor, is, at: g.endedAt ?? lastSign(g),
-      weight: (is === 'failed' ? 1 : is === 'over' ? 3 : 2) + (c.projectId === ctx.view ? 0 : 0.5) + age(g.endedAt ?? lastSign(g), model.now) / 2,
-      says: () => `Agent of ${chatName}. ${(g.state === 'done' && g.result) || (g.state === 'working' && !silent && g.step) || standsOf(g, model.now)}`,
+      id: `agent ${c.id} ${g.id}`, kind: 'agent', name: g.name, where: project, vendor, is, at: g.endedAt ?? lastSign(g, c.agents),
+      weight: (is === 'failed' ? 1 : is === 'over' ? 3 : 2) + (c.projectId === ctx.view ? 0 : 0.5) + age(g.endedAt ?? lastSign(g, c.agents), model.now) / 2,
+      says: () => `Agent of ${chatName}. ${(g.state === 'done' && g.result) || (g.state === 'working' && !silent && g.step) || standsOf(g, model.now, c.agents)}`,
       thing: { kind: 'agent', chatId: c.id, agentId: g.id },
       own: fold(g.name),
       rest: fold(`${g.run?.name ?? ''} ${g.kind ?? ''} ${chatName} ${project} agent ${is === 'failed' ? 'failed' : is === 'over' ? 'finished' : silent ? 'silent at work' : 'at work working'}`),
@@ -159,9 +161,9 @@ export function find(all: readonly Found[], typed: string, whole: ReadonlySet<Gr
   };
   if (!words.length) {
     const chats = all.filter((x) => x.kind === 'chat');
-    const by = (is: Found['is']) => chats.filter((x) => x.is === is).sort((a, b) => a.weight - b.weight);
-    const lately = chats.filter((x) => x.is === null || x.is === 'failed').sort((a, b) => b.at!.localeCompare(a.at!));
-    return [group('waits', by('waits'), 6), group('work', by('works'), 6), group('lately', lately, 5), group('project', all.filter((x) => x.kind === 'project'), 9), group('do', all.filter((x) => x.kind === 'do'), Infinity)].filter((g) => g.rows.length);
+    const light = (of: Found[]) => of.sort((a, b) => a.weight - b.weight);
+    const lately = chats.filter((x) => !x.needs && (x.is === null || x.is === 'failed')).sort((a, b) => b.at!.localeCompare(a.at!));
+    return [group('waits', light(chats.filter((x) => x.needs)), 6), group('work', light(chats.filter((x) => !x.needs && x.is === 'works')), 6), group('lately', lately, 5), group('project', all.filter((x) => x.kind === 'project'), 9), group('do', all.filter((x) => x.kind === 'do'), Infinity)].filter((g) => g.rows.length);
   }
   const fits = all.flatMap((x) => {
     const n = fit(x, words);

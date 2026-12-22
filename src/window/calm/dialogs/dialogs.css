@@ -5,7 +5,7 @@
 @media (prefers-reduced-motion:reduce){[data-pages=new] dialog.ui-dialog{animation:none}}
 [data-pages=new] dialog.ui-dialog:is(.wide,.ask,.q-new,.q-hand){width:min(640px,calc(100vw - 32px));padding:24px var(--c-side-pad) 22px}
 [data-pages=new] dialog.ui-dialog:is(.q-new,.q-hand){width:min(680px,calc(100vw - 32px))}
-[data-pages=new] dialog.ui-dialog::backdrop{background:light-dark(rgb(30 36 44/.28),rgb(6 7 8/.55))}
+[data-pages=new] dialog.ui-dialog::backdrop{background:var(--c-veil)}
 [data-pages=new] .ui-dialog>header{margin-bottom:16px}[data-pages=new] .ui-dialog>header h2{font:var(--c-top);overflow-wrap:anywhere}
 [data-pages=new] .ui-dialog>header .ui-icon-button{align-self:flex-start;margin:-3px -9px 0 0}
 

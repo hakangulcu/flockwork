@@ -6,7 +6,7 @@ import { HALVES, MIN, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, one, 
 import { agentCurve, at, half, leadCurves, part, talkCurves, tripCurves, winged, type Curve } from './paths';
 import { clean, font, grown, width, widthAt, wrap, wrapAt } from './text';
 import { foldedWords } from './layout';
-import { around, clock, doing, lastOf, lasted, leadOf, plural, short, why } from './world';
+import { around, doing, lastOf, lasted, leadOf, plural, short, when, why } from './world';
 
 export type Palette = Record<Colour, string> & { dark: boolean };
 type Align = 'left' | 'right' | 'center';
@@ -54,6 +54,12 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.beginPath();
     trace(l);
     g.stroke();
+  }
+  function clear(x: number, y: number, w: number, h: number): void {
+    if (near < 0.5) return;
+    g.globalAlpha = 1;
+    g.fillStyle = C.ground;
+    g.fillRect(X(x - 4), Y(y), (w + 8) * k, h * k);
   }
   function box(x: number, y: number, w: number, h: number, r: number): void {
     g.beginPath();
@@ -137,8 +143,15 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
 
   /* ---------- 3. who talks with whom: the loudest line. Its one head points to who got the last word ---------- */
 
-  function arrow(way: readonly Curve[], colour: string, alpha: number, wide: number): void {
+  // Without a head when nobody knows who spoke last.
+  function arrow(way: readonly Curve[], colour: string, alpha: number, wide: number, head: boolean): void {
     const w = Math.max(wide, 1.4 / k);
+    if (!head) {
+      g.globalAlpha = alpha;
+      g.strokeStyle = colour;
+      g.lineWidth = w * k;
+      return stroke(way);
+    }
     const e = way.at(-1)!;
     const [dx, dy] = [e[6] - e[4], e[7] - e[5]];
     const d = Math.hypot(dx, dy) || 1;
@@ -186,7 +199,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
 
   // The room of the chats with all that is around them, and of words between two that stand apart.
   const full = m.chats.map((c): [number, number, number, number] => [c.x - c.ext.L, c.y - c.U, c.x + c.ext.R, c.y + c.D]);
-  function talk(t: Talk): void {
+  function talkLine(t: Talk): void {
     const last = t.list.at(-1);
     const { now } = t;
     const alpha = lit(t.key) * Math.min(t.a.vis, t.b.vis);
@@ -195,10 +208,25 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     // While the last word is on its way the line still shows the one before.
     const shown = last?.sent !== undefined && m.clock - last.sent < 950 ? (t.list.at(-2) ?? last) : last;
     const [a, b] = shown ? [shown.from, shown.to] : [t.a, t.b];
-    if (now || hot || !lead) arrow(talkCurves(m, a, b), now && shown ? vendor(a) : C.ink, alpha * (now || hot ? 1 : inkLead), (now ? one(m, 'line-talk') + Math.min(2.2, t.count * 0.06) : one(m, 'line-talk', 1)) * (hot ? 1.25 : 1));
+    const way = talkCurves(m, a, b);
+    if (now || hot || !lead) arrow(way, now && shown ? vendor(a) : C.ink, alpha * (now || hot ? 1 : m.chats.length > one(m, 'many') && way.length === 1 && Math.abs(way[0]![0] - way[0]![2]) > 1 ? inkLead / 2 : inkLead), (now ? one(m, 'line-talk') + Math.min(2.2, t.count * 0.06) : one(m, 'line-talk', 1)) * (hot ? 1.25 : 1), !!shown);
+    if (!lead) {
+      const p = at(way[0]!, 0.5);
+      hit(t.key, p[0] - 12, p[1] - 24, 24, 48);
+    }
+  }
+  // The words stand on the ground: a line that comes by from elsewhere stops at them.
+  function talk(t: Talk): void {
+    const last = t.list.at(-1);
     if (!last) return;
-    const large = m.newest.get(around(t)) === last;
-    const put = (o: Saying, x: number, y: number) => o.lines.forEach((l, i) => text(l, x, y + i * o.lh, o.size, o.weight, o.large || (now && o.msg === last) ? C.ink : C.ink2, 'left', alpha * near * o.a));
+    const { now } = t;
+    const alpha = lit(t.key) * Math.min(t.a.vis, t.b.vis);
+    const lead = leadOf(t);
+    const large = m.newest.get(around(t)) === last && m.chats.length <= one(m, 'many'); // among many no letter is louder than a name
+    const put = (o: Saying, x: number, y: number) => {
+      if (o.lines.length) clear(x, y - o.size, Math.max(...o.lines.map((l) => width(m, l, o.size, o.weight))), (o.lines.length - 1) * o.lh + o.size * 1.25);
+      o.lines.forEach((l, i) => text(l, x, y + i * o.lh, o.size, o.weight, o.large || (now && o.msg === last) ? C.ink : C.ink2, 'left', alpha * near * o.a));
+    };
     if (lead) return onSpine(t, lead, last, large, alpha, put);
 
     const way = talkCurves(m, t.a, t.b);
@@ -213,6 +241,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const [y0, y1] = [y - 20, y + lines.length * 20 * Z];
       if (X(x0) < 8 || X(x0 + 200) > m.VW - 8 || full.some(([a, b, c, d]) => x0 < c && x0 + 200 > a && y0 < d && y1 > b)) return;
       full.push([x0, y0, x0 + 200, y1]);
+      clear(x0, y0 + 5, 200, y1 - y0 - 10);
       lines.forEach((l, i) => text(l, p[0] + (right ? 16 : -16), y + i * 20 * Z, words, now ? 500 : 400, now ? C.ink : C.ink2, right ? 'left' : 'right', alpha * near));
       hit(t.key, p[0] - (right ? 10 : 210), p[1] - 22, 220, 48);
       return;
@@ -231,7 +260,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const y = c === upper ? top + (20 + o.size) * Z : bottom - 40 * Z - (n - 1) * o.lh;
       const under = y + (n - 1) * o.lh + 20 * Z;
       put(o, x, y);
-      text(clock(o.msg.at), x, under, small, 400, C.ink3, 'left', alpha * near * o.a);
+      text(when(m, o.msg.at), x, under, small, 400, C.ink3, 'left', alpha * near * o.a);
       if (c === upper) from = under;
       else to = y - o.size * Z;
     }
@@ -241,7 +270,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const h = (middle.lines.length - 1) * middle.lh;
       const y = (top + bottom) / 2 - (h + 20 * Z - middle.size * 0.7) / 2;
       put(middle, x, y);
-      text(`${all}, the last at ${clock(last.at)}`, x, y + h + 20 * Z, small, 400, C.ink3, 'left', alpha * near * middle.a);
+      text(`${all}, the last at ${when(m, last.at)}`, x, y + h + 20 * Z, small, 400, C.ink3, 'left', alpha * near * middle.a);
     }
     hit(t.key, s[0] - 14, top + 4, 2 * H - 20, bottom - top - 8);
   }
@@ -262,10 +291,13 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const n = o.lines.length;
       const y = above ? p.y - 16 * Z - (n - 1) * o.lh : p.y + 44 * Z + o.size * 0.2;
       const who = said.from === p ? `to ${short(said.to)}` : `from ${short(said.from)}`;
-      const whole = `${who}, ${clock(said.at)}`;
+      const whole = `${who}, ${when(m, said.at)}`;
       const newer = t.now && said === last;
+      const title = width(m, whole, small, 500) <= w ? whole : wrap(m, who, small, 500, w, 1)[0]!;
       put(o, x, y);
-      text(width(m, whole, small, 500) <= w ? whole : wrap(m, who, small, 500, w, 1)[0], x, above ? y - o.lh - (o.size > words ? 1 : 0) : p.y + 22 * Z, small, newer ? 500 : 400, newer ? vendor(said.from) : C.ink3, 'left', alpha * near * o.a);
+      const yt = above ? y - o.lh - (o.size > words ? 1 : 0) : p.y + 22 * Z;
+      clear(x, yt - 13, width(m, title, small, 500), 17);
+      text(title, x, yt, small, newer ? 500 : 400, newer ? vendor(said.from) : C.ink3, 'left', alpha * near * o.a);
       hit(t.key, x, y - o.lh - 14, w, n * o.lh + 26);
     };
     if (wing) return say(last, true);
@@ -333,10 +365,12 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const w = Math.min(wing ? mix(m, 228, 290) : mix(m, 240, 330), c.x - (wing ? c.bow.L + 14 : H + 26) - m.him.x - r - (m.roots.length > 3 ? 58 : Math.abs(c.y - m.him.y) < 1 ? 40 : wide(m, 'fork') + 14));
       if (w < 100) continue;
       const x0 = (wing ? c.x - c.bow.L - 14 : c.x - H - 26) - w;
-      const lines = wrap(m, c.order.text, words, 400, w, level(m, 'order'));
+        const lines = wrap(m, c.order.text, words, 400, w, level(m, 'order'));
       const [alpha, y1, lh] = [c.vis * near * both(c.id, 'you'), c.y - 14, 20 * Z];
+      const long = Math.max(...lines.map((l) => width(m, l, words)));
+      if (alpha > 0.5) clear(x0, y1 - lines.length * lh - 14, long, lines.length * lh + 17);
       lines.forEach((l, i) => text(l, x0, y1 - (lines.length - 1 - i) * lh, words, 400, C.ink, 'left', alpha));
-      text(`You, ${clock(c.order.at)}`, x0, y1 - lines.length * lh - 1, small, 400, C.ink3, 'left', alpha);
+      text(`You, ${when(m, c.order.at)}`, x0, y1 - lines.length * lh - 1, small, 400, C.ink3, 'left', alpha);
       hit('you', x0, y1 - lines.length * lh - 14, w, lines.length * lh + 20);
     }
   }
@@ -407,9 +441,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   // From far away: its name, and how many work for it.
   const drawnAt = Math.round(k * 50) / 50;
   const farName = (c: Chat, p: number, n: number) => {
-    const [f, f2, h] = [Math.min(40, p / k), Math.min(28, 12.5 / k), c.h!];
+    const [f, f2, h] = [p / k, 12.5 / k, c.h!];
     const top = n ? f2 * 1.35 : 0;
-    const lines = wrapAt(m, c.name.split(': ')[0]!, f, 600, 2 * H - 32, Math.max(1, Math.floor((h - 4 / k - top) / (f * 1.22))), drawnAt);
+    const lines = wrapAt(m, c.name.split(': ')[0]!, f, 600, 2 * H - Math.min(32, 10 / k), Math.max(1, Math.floor((h - 4 / k - top) / (f * 1.22))), drawnAt);
     const high = lines.length * f * 1.22 + top;
     return { f, f2, lines, high, fits: high <= h - (lines.length > 2 ? 3 : 6) / k && !lines.at(-1)?.endsWith('…') };
   };
@@ -419,7 +453,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     let n = c.t.n.work;
     if (n && !farName(c, farSize, n).fits) n = 0;
     const { f, f2, lines, high } = farName(c, farSize, n);
-    const [x, y] = [c.x - H + 18, c.y - high / 2];
+    if (c.h! * k < 14) return; // no room for a word one can read
+    const [x, y] = [c.x - H + Math.min(18, 5 / k), c.y - high / 2];
     g.textAlign = 'left';
     g.globalAlpha = alpha;
     g.fillStyle = C.ink;
@@ -439,7 +474,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       for (const s of c.says.slice(0, -1).slice(-4).reverse()) {
         const lines = wrap(m, s.text, words, 400, 2 * H - 100, 3);
         lines.forEach((l, i) => text(l, L, y + i * 20 * Z, words, 400, C.ink2, 'left', alpha));
-        text(clock(s.at), R, y, small, 400, C.ink3, 'right', alpha);
+        text(when(m, s.at), R, y, small, 400, C.ink3, 'right', alpha);
         y += lines.length * 20 * Z + 16;
       }
       return;
@@ -447,7 +482,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     if (!c.listOn || c.listH! < 20) return;
     const lh = 27 * Z;
     const top = c.y + c.h! / 2 + 38;
-    text(`${c.done.length} finished${c.t.n.stopped ? `, ${c.t.n.stopped} stopped` : ''}`, L, top, small, 600, C.ink2, 'left', alpha * lit(c.id));
+    text(`${c.t.n.done} finished${c.t.n.stopped ? `, ${c.t.n.stopped} stopped` : ''}`, L, top, small, 600, C.ink2, 'left', alpha * lit(c.id));
     const seen = new Set<string>();
     for (const { id, agent: a, lines, under, result, y: to, h } of c.list) {
       seen.add(id);
@@ -463,7 +498,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       hit(id, c.x - H, y - 19, 2 * H, h);
     }
     for (const id of c.rows.keys()) if (!seen.has(id)) c.rows.delete(id);
-    const more = c.done.length - c.listN;
+    const more = c.t.n.done - c.listN;
     if (more <= 0) return;
     const last = c.list.at(-1);
     const [id, y] = [`done:${c.id}`, top + lh + (last ? last.y + last.h : 0)];
@@ -490,7 +525,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   // Folded: the dots, and how many they are.
   function folded(c: Chat): void {
     const alpha = c.vis * near * (1 - c.open);
-    const list = foldedWords(c);
+    const list = foldedWords(m, c);
     list.forEach((s, i) => {
       const colour = s.endsWith('failed') ? C.failed : s.endsWith('finished') ? C.ink3 : C.ink2;
       const lines = c.kids.length ? c.foldH + 20 : 5 - (list.length - 1) * 9;
@@ -543,8 +578,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     let [fact, more, colour] = ['', '', C.ink3];
     if (quiet) [fact, more, colour] = [`Silent for ${lasted(m.now - a.last!)}`, why(a), C.ink2];
     else if (a.st === 'work') more = !c.big || c.brief[sd] || k > 1.35 ? doing(a) : '';
-    else if (a.st === 'done') fact = c.big || a.end === null ? '' : clock(a.end);
-    else [fact, colour] = [`${a.st === 'failed' ? 'Failed' : 'Stopped'}${a.end === null ? '' : ` ${clock(a.end)}`}`, a.st === 'failed' ? C.failed : C.ink3];
+    else if (a.st === 'done') fact = c.big || a.end === null ? '' : when(m, a.end);
+    else [fact, colour] = [`${a.st === 'failed' ? 'Failed' : 'Stopped'}${a.end === null ? '' : ` ${when(m, a.end)}`}`, a.st === 'failed' ? C.failed : C.ink3];
     const u = live ? a.u! : 0;
     const weight = quiet ? 600 : 400;
     const lines = wrap(m, a.name, words, weight, a.nw, a.nl ?? 1);
@@ -603,7 +638,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   function heads(c: Chat): void {
     // As much as there is room for, what matters first.
     const counts = (l: readonly Agent[], room: number) => {
-      const n = countOf(l);
+      const n = countOf(m, l);
       const all = [n.work && `${n.work} at work`, n.failed && `${n.failed} failed`, n.done && `${n.done} finished`, n.stopped && `${n.stopped} stopped`].filter(Boolean);
       while (all.length > 1 && width(m, all.join(', '), small) > room) all.pop();
       return all.join(', ');
@@ -615,8 +650,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const alpha = near * lit(...own.map((a) => a.id));
       const w = width(m, s, small);
       text(s, x, y, small, 400, C.ink3, 'right', alpha);
-      text('Single tasks', x - w - (k < 1 ? 16 : 12), y, words, 600, C.ink, 'right', alpha);
-      c.headW = w + 16 + width(m, 'Single tasks', words, 600);
+      text('Single agents', x - w - (k < 1 ? 16 : 12), y, words, 600, C.ink, 'right', alpha);
+      c.headW = w + 16 + width(m, 'Single agents', words, 600);
     }
     for (const q of c.groups) {
       const l = q.list.filter((a) => a.app > 0.05);
@@ -678,10 +713,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const lh = Math.max(20 * q, 16 / k);
       const y = c.y + (up ? -(p.head + 34 * Z) : p.head + 22 * Z);
       const x = c.x + sg * (c.bow.L - bend(m, up ? p.head : p.head + 30) + 16);
-      const n = countOf(p.squad.list);
-      const how = p.squad.flow
-        ? [`${n.done} of ${p.squad.list.length} finished`, n.failed && `${n.failed} failed`]
-        : [n.work && `${n.work} at work`, n.failed && `${n.failed} failed`, n.done && `${n.done} finished`, n.stopped && `${n.stopped} stopped`];
+      const n = countOf(m, p.squad.list, p.squad.past);
+      // Not "18 of 24": the engine forgets those that ended long ago, so nobody knows how many there were.
+      const how = [n.work && `${n.work} at work`, n.failed && `${n.failed} failed`, n.done && `${n.done} finished`, n.stopped && `${n.stopped} stopped`];
       note(p.squad.key, x, y - (up ? lh - 20 * q : 0), one(m, 'type-team'), 600, C.ink, align, alpha);
       note(how.filter(Boolean).join(', '), x, y + (up ? 20 * q : lh), words, 400, C.ink2, align, alpha);
     }
@@ -693,7 +727,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const a = m.hov ? m.byId.get(m.hov) : undefined;
     if (a?.is !== 'agent' || a.app < 0.5 || dragged || hidden(a)) return;
     const result = a.now.result ? clean(a.now.result) : '';
-    const over = `${{ done: 'Finished', failed: 'Failed', stopped: 'Stopped', work: '' }[a.st]}${a.end === null ? '' : ` ${clock(a.end)}`}`;
+    const over = `${{ done: 'Finished', failed: 'Failed', stopped: 'Stopped', work: '' }[a.st]}${a.end === null ? '' : ` ${when(m, a.end)}`}`;
     const s = a.st !== 'work' ? `${over}${result ? `. ${result}` : ''}` : isSilent(m, a) ? `Silent for ${lasted(m.now - a.last!)}${why(a) ? `. ${why(a)}` : ''}` : doing(a) || a.now.step || `At work for ${lasted(m.now - a.born)}`;
     const name = wrapAt(m, a.full, 14, 500, 340, 3);
     const lines = wrapAt(m, s, 13, 400, 340, 3);
@@ -729,6 +763,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   g.lineCap = 'round';
   leads();
   for (const a of m.agents) agentLine(a);
+  for (const t of m.talks.values()) talkLine(t);
   for (const t of m.talks.values()) talk(t);
   trips();
   for (const c of m.chats) card(c);

@@ -1,11 +1,12 @@
 /* The states of the map, over its canvas. Colours, type and corners: calm/values.css. The box is as wide as the card has room
    and is drawn as large as the words of the canvas around it (wings/index.tsx). */
-.wings{overflow:clip} /* the keyboard may go to a button out of sight: the page must not scroll for it */
+.wings.wings{overflow:clip} /* the keyboard may go to a button out of sight: the page must not scroll for it */
 .wings-ask{pointer-events:none}
-.ov{--well:transparent;--text:var(--c-ink);--second:var(--c-ink2);--faint:var(--c-ink3);--line:var(--c-edge);--fill:var(--c-ink);--on-fill:var(--c-ground);--hover:var(--c-line);--pick:var(--c-waits-tint);--link:var(--c-ink1);--r-card:var(--c-r-control);display:flex;flex-direction:column;gap:6px;padding-bottom:6px;color:var(--c-ink);font:var(--c-words)}
-.ov p{margin:0;overflow-wrap:anywhere}
+.ov{--well:transparent;--text:var(--c-ink);--second:var(--c-ink2);--faint:var(--c-ink3);--line:var(--c-edge);--fill:var(--c-ink);--on-fill:var(--c-ground);--hover:var(--c-line);--pick:var(--c-waits-tint);--link:var(--c-ink1);--r-card:var(--c-r-control);display:flex;flex-direction:column;gap:6px;margin-top:-8px;padding-bottom:6px;color:var(--c-ink);font:var(--c-words)}
+
+.ov{position:relative}.ov p{margin:0;overflow-wrap:anywhere}
 .ov-word{font-weight:500}
-.ov-text{white-space:pre-line}.ov[data-is=asks] .ov-text{font-weight:500}.ov[data-is=failed]>.ov-word{color:var(--c-failed)}
+.ov-text{white-space:pre-line}.ov[data-is=asks] .ov-text{font-weight:500}.ov[data-is=failed]>:is(.ov-word,.ov-text){color:var(--c-failed);font-weight:500}.ov[data-is=failed]>.ov-word+.ov-text{color:var(--c-ink);font-weight:400}
 .ov-note{font:var(--c-small);color:var(--c-ink2)}
 .ov :is(button,input,a,summary),.ov-whole{pointer-events:auto}
 .ov-whole{max-height:246px;overflow:auto;overscroll-behavior:contain;margin-top:2px;padding:10px 12px;border:1px solid var(--c-line);border-radius:var(--c-r-control);background:var(--c-ground)}
@@ -13,7 +14,16 @@
 .ov-whole:focus-visible{outline:2px solid var(--c-ink2);outline-offset:2px}
 .ov-acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:6px;font:var(--c-small);color:var(--c-ink2)}
 .ov-acts .ui-button{height:30px;padding:0 10px;font-size:14px}.ov-acts .ui-button.filled{padding:0 16px}
-/* a question with its answers */
+.ov-acts>.ui-button.text:first-child,.ov-answers .ui-button{padding:0 12px;border:1px solid var(--c-edge);background:var(--c-card);color:var(--c-ink)}:is(.ov-acts>.ui-button.text:first-child,.ov-answers .ui-button):hover{border-color:var(--c-ink3);background:var(--c-card)}
+/* one question with its answers */
+.ov-asks{font:600 16px/22px var(--c-font)}
+.ov-answers{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.ov-answers .ui-button{height:auto;min-height:32px;padding:5px 12px;text-align:left;white-space:normal;font:var(--c-words);font-weight:500}.ov-answers small{display:block;font:var(--c-small);color:var(--c-ink2)}
+.ov-own{display:flex;align-items:center;gap:6px;margin-top:2px;font:var(--c-small);color:var(--c-ink2)}
+.ov-own input{flex:1;min-width:0;height:32px;padding:0 12px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);background:none;color:var(--c-ink);font:var(--c-words)}.ov-own input::placeholder{color:var(--c-ink3)}
+.ov-own input:focus-visible{outline:2px solid var(--c-ink2);outline-offset:1px}.ov-own .ui-button{height:30px;padding:0 6px;font:var(--c-small)}
+/* several questions, or several answers to one */
+.ov .permit+.ov-acts{position:absolute;right:0;bottom:11px;margin:0}
 .ov .permit{gap:12px;margin:0;padding:0;background:none}.ov .ask-top{display:none}.ov .q h3{margin:0;font:var(--c-words);font-weight:500}.ov .ask-all{gap:16px}
 .ov .opts{grid-template-columns:1fr;gap:6px;margin:10px 0 8px}
 .ov .opt{padding:7px 12px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);background:none;font:var(--c-words);text-align:left}.ov .opt:hover{background:var(--c-line)}
@@ -24,11 +34,3 @@
 
 /* nobody at work: what came out last */
 .ov-last{max-width:390px}.ov-last>span{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-
-/* no chat yet */
-.ov-none{--text:var(--c-ink);--fill:var(--c-ink);--on-fill:var(--c-ground);--hover:var(--c-line);--link:var(--c-ink);--r-card:var(--c-r-control);position:absolute;z-index:2;left:50%;top:50%;transform:translate(-50%,-28px);display:flex;align-items:flex-start;width:min(760px,calc(100% - 64px));color:var(--c-ink);font:var(--c-words)}
-.ov-none>i{flex:none;display:grid;place-items:center;width:52px;height:52px;border-radius:50%;background:var(--c-ink);color:var(--c-ground);font:600 15px/1 var(--c-font)}
-.ov-none::before{content:"";flex:none;order:1;width:120px;height:2px;margin-top:25px;background:var(--c-ink);opacity:.33}
-.ov-none>div{order:2;padding:15px 0 0 24px}
-.ov-none p{margin:0}
-.ov-none .ov-acts{margin-top:14px}.ov-none .ui-button.text{border:1px solid var(--c-edge);padding:0 15px}

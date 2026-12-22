@@ -2,17 +2,20 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { HandOver } from '../calm/dialogs/HandOver';
+import type { Chat } from '../../shared/protocol';
 import { DemoEngine } from '../demo/engine';
 import { Model } from '../model';
 import { PermissionCard } from './chat';
+import { ContinueHere } from './Found';
 import { ImportDialog, NewChatDialog, initialImportScope } from './dialogs';
 import { spanOf } from './Record';
 
 afterEach(() => vi.unstubAllGlobals());
 
 it('a request offers no Allow until it is known that all of it can be read', () => {
-  const buttons = (input: unknown) => [...renderToStaticMarkup(createElement(PermissionCard, { requestId: 'c:1', tool: 'Bash', input, onAnswer() {} })).matchAll(/<button[^>]*>([^<]*)</g)].map((m) => m[1]);
-  expect(buttons({ command: 'npm test' })).toEqual(['See what', 'Deny']);
+  const buttons = (whole?: boolean) => [...renderToStaticMarkup(createElement(PermissionCard, { requestId: 'c:1', tool: 'Bash', input: { command: 'npm test' }, whole, onAnswer() {} })).matchAll(/<button([^>]*)>([^<]*)</g)].map((m) => (/ disabled=/.test(m[1]!) ? `(${m[2]})` : m[2]));
+  expect(buttons()).toEqual(['See what', 'Deny']);
+  expect(buttons(true)).toEqual(['(Allow)', 'Deny']); // all of it shows at once: until its end was in sight
 });
 
 it('New task keeps the branch picked in a project over a reload, and never offers it in another project', () => {
@@ -148,4 +151,28 @@ it('Handing over a chat of a full account offers the one with room, and says wha
   c.state = 'working';
   expect(html()).toContain('Wait for its turn to end');
   expect(html()).toMatch(/<button[^>]*disabled=""[^>]*>Move<\/button>/);
+});
+
+it('New chat, Import and Continue here say that the chat will run in Auto, and New chat only while it will', () => {
+  const saved = new Map<string, string>();
+  vi.stubGlobal('sessionStorage', { getItem: (k: string) => saved.get(k) ?? null });
+  const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
+  const [model, projectId, run] = [new Model(app, {}), app.projects[0]!.id, () => new Promise<never>(() => {})];
+  const c = { ...app.chats[0]!, found: 'terminal', closedAt: new Date().toISOString() } as Chat;
+  const says = (html: string) => html.split('in Auto, so it does not ask you before each command.').length - 1;
+  const newChat = () => says(renderToStaticMarkup(createElement(NewChatDialog, { model, projectId, run, onClose() {}, onOpened() {}, onSetup() {} })));
+  expect(newChat()).toBe(1);
+  saved.set('newchat:mode', '"manual"');
+  expect(newChat()).toBe(0);
+  expect(says(renderToStaticMarkup(createElement(ImportDialog, { model, projectId, run, onClose() {}, onOpened() {} })))).toBe(1);
+  expect(says(renderToStaticMarkup(createElement(ContinueHere, { model, c, goOn: { busy: false, waits: false, onWait() {}, onContinue() {} } })))).toBe(1);
+  // The company's rules forbid it: then none of them promises it.
+  app.policy = { file: '', problem: null, weak: false, note: null, lines: [], noAuto: true };
+  saved.clear();
+  const forbidden = new Model(app, {});
+  expect([
+    says(renderToStaticMarkup(createElement(NewChatDialog, { model: forbidden, projectId, run, onClose() {}, onOpened() {}, onSetup() {} }))),
+    says(renderToStaticMarkup(createElement(ImportDialog, { model: forbidden, projectId, run, onClose() {}, onOpened() {} }))),
+    says(renderToStaticMarkup(createElement(ContinueHere, { model: forbidden, c, goOn: { busy: false, waits: false, onWait() {}, onContinue() {} } }))),
+  ]).toEqual([0, 0, 0]);
 });

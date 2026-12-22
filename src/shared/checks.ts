@@ -402,10 +402,13 @@ function sums(output: string): number {
 const plain = (output: string) => output.replace(/\x1b\[[\d;]*[A-Za-z]/g, '');
 
 // All that this file reads in an output, wherever it stands: for who keeps only some of a long one.
-const TELLS = [WENT_ON, OUTPUT_CUT, HOOKED, NOTHING, GO_RAN, ...RAN.map((re) => new RegExp(re.source.replace('\\s+OK', '(?=)'))), ...Object.values(FAILS), /^\s*(?:Test (?:Files|Suites)|Tests):?\s+.*\d|[#ℹ] fail 0|^OK\b|cwd (?:was reset|remains)|exit|status|code|^.{0,80}\b\d{1,3}\s*$/i];
+const TELLS = [WENT_ON, OUTPUT_CUT, HOOKED, NOTHING, ...Object.values(FAILS), /^\s*(?:Test (?:Files|Suites)|Tests):?\s+.*\d|[#ℹ] fail 0|^OK\b|cwd (?:was reset|remains)|exit|status|code|^.{0,80}\b\d{1,3}\s*$/i];
+const RAN_LINES = [GO_RAN, ...RAN.map((re) => new RegExp(re.source.replace('\\s+OK', '(?=)')))];
+const MAY_BE_RAN = /\d.*(?:pass|test|example|runs,)|(?:pass|test|run:|ok|Ran|Executed)\b.*\d/i; // most lines are none: that is quicker to see
+const tells = (line: string): boolean => TELLS.some((re) => re.test(line)) || (MAY_BE_RAN.test(line) && RAN_LINES.some((re) => re.test(line)));
 export function tellingLines(output: string, max = 60): string {
   const out: string[] = [];
-  for (const line of plain(output).split('\n').map((l) => l.slice(0, 400))) if (TELLS.some((re) => re.test(line)) && out.push(line) > max) {
+  for (const line of plain(output).split('\n').map((l) => l.slice(0, 400))) if (tells(line) && out.push(line) > max) {
     out.push('[more lines truncated]'); // OUTPUT_CUT
     break;
   }
@@ -460,7 +463,7 @@ export function endsOf(reading: Reading, ok: boolean, output: string): End[] {
   const checks = steps.filter((s) => s.kind);
   const tests = checks.filter((s) => s.kind === 'test');
   // Did tests run and pass? The output has to show it, and that it is of this one: with several, only when each of them summed up.
-  const shows = tests.length === 1 ? someRan(text) : tests.every((s) => s.sums) && sums(text) === tests.length;
+  const shows = tests.length === 1 ? someRan(text) : tests.length > 1 && tests.every((s) => s.sums) && sums(text) === tests.length;
   const killed = !ok && KILLED.has(Number(/^\s*Exit code (\d+)/.exec(text)?.[1]));
   for (let i = steps.length - 1; i >= 0; i--) {
     const s = steps[i]!;

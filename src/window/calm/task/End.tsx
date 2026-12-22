@@ -1,0 +1,337 @@
+// The end of a task, in the foot of its side: where it stands, the claim about its tests, the one button that is next, and a
+// field to send it back with a sentence. All of it stays in one place while what is above it scrolls.
+import { useState, type ReactNode } from 'react';
+import type { Chat, CoderJob, Task, TrailSummary } from '../../../shared/protocol';
+import { RequestButton } from '../../components/AllowButton';
+import type { Run } from '../../components/chat';
+import { useCopy } from '../../components/Markdown';
+import { ASK } from '../../components/MergeBox';
+import { Button } from '../../components/parts';
+import type { Model } from '../../model';
+import { sameWorkOf } from '../../sameWork';
+import { useSession } from '../../state/session';
+import { Mark } from './Mark';
+import type { Finishing } from './useFinish';
+import type { Merging } from './useMerge';
+import { takerOf, testsOf } from './words';
+
+export interface EndProps {
+  model: Model;
+  run: Run;
+  t: Task;
+  coder: Chat | undefined; // who writes the code
+  lead: Chat | undefined; // takes it back when nobody writes the code
+  merging: Merging;
+  finishing: Finishing;
+  summary: TrailSummary | null;
+  onStep(step: string): void;
+}
+
+export function End(p: EndProps) {
+  const { t, finishing: f } = p;
+  if (t.status === 'done') return <Done {...p} />;
+  if (f.kept) return <Kept {...p} />;
+  if (f.asking) return <AskFinish {...p} />;
+  return (
+    <>
+      {t.worktreePath && t.branch ? (
+        <Merge {...p} />
+      ) : (
+        <Say name="It has no branch" text="There is nothing to merge. Finish it when you are done.">
+          <FinishButton {...p} />
+        </Say>
+      )}
+      <SendBack {...p} />
+    </>
+  );
+}
+
+const Files = ({ files }: { files: readonly string[] }) =>
+  files.length > 0 && (
+    <ul>
+      {files.map((x) => (
+        <li key={x}>
+          <code>{x}</code>
+        </li>
+      ))}
+    </ul>
+  );
+
+// waits: he has to do something before it can go on.
+function Say({ name, text, files = [], note, waits, below, children }: { name: ReactNode; text?: ReactNode; files?: string[]; note?: ReactNode; waits?: boolean; below?: ReactNode; children?: ReactNode }) {
+  return (
+    <section className="t-end" data-waits={waits || undefined} role="status">
+      <div className="t-where">
+        <p className="t-name">{name}</p>
+        {text && <div>{text}</div>}
+        <Files files={files} />
+        {note && <p className="t-quiet">{note}</p>}
+        {below}
+      </div>
+      {children && <div className="t-do">{children}</div>}
+    </section>
+  );
+}
+
+const FinishButton = ({ finishing, filled }: EndProps & { filled?: boolean }) => (
+  <Button kind={filled ? 'filled' : 'text'} title="Asks first, and checks that nothing would be lost" onClick={() => finishing.setAsking(true)}>
+    Finish task
+  </Button>
+);
+
+function Merge(p: EndProps) {
+  const { model, t, coder, summary, merging, onStep } = p;
+  const { m, error, doing, cancelling, changed, act, cancel } = merging;
+  if (!m) return <Say name={error ? 'The app cannot say where its branch stands' : 'Reading its branch…'} text={error || undefined} />;
+  const running = doing === 'merge' || doing === 'push' ? doing : m.running;
+  const push = m.way === 'push';
+  if (running)
+    return (
+      <Say name={running === 'merge' ? `Merging into ${m.base}…` : 'Pushing…'} text={m.branch}>
+        <RequestButton key="cancel" requestKey={`${t.id}:cancel`} disabled={cancelling} onPress={cancel}>
+          {cancelling ? 'Cancelling…' : 'Cancel'}
+        </RequestButton>
+      </Say>
+    );
+  const ask = (job: CoderJob, label = ASK[job], second = false) => (
+    <RequestButton key={`ask ${job}`} requestKey={`${t.id}:ask:${job}`} kind={second ? 'text' : 'filled'} disabled={!!doing || !coder} title={coder ? `Sends "${coder.name}" a message from you` : 'Open a coder chat in this task first'} onPress={() => act('ask', { type: 'ask_coder', taskId: t.id, job }, `Asked ${coder?.name}`)}>
+      {label}
+    </RequestButton>
+  );
+  const same = sameWorkOf(model, t).map((x) => (
+    <p key={x.key} className="t-quiet" title={x.files || undefined}>
+      {x.text}
+    </p>
+  ));
+  const tests = summary && testsOf(summary);
+  const claim = tests && (
+    <button className="t-tests" data-is={tests.is} disabled={!tests.step} title={tests.step ? 'See the step' : undefined} onClick={() => tests.step && onStep(tests.step)}>
+      <Mark is={tests.is} />
+      <span>{tests.text}</span>
+    </button>
+  );
+  const commits = `${m.commits} commit${m.commits === 1 ? '' : 's'}`;
+  switch (m.step) {
+    case 'empty':
+      return <Say name={`Nothing to ${m.way} yet`} text={`${m.branch} has no work of its own.`} below={same} />;
+    case 'blocked':
+      return (
+        <Say waits={!coder || !['working', 'starting'].includes(coder.state)} name={`Cannot ${m.way} yet`} text={`${m.blocker!.text.replace(/^the /, 'The ')}${m.blocker!.items.length ? ':' : '.'}`} files={m.blocker!.items} note={m.blocker!.fix} below={same}>
+          <Button disabled={!!doing} onClick={() => act('look', { type: 'get_merge', taskId: t.id })}>
+            {doing === 'look' ? 'Checking…' : 'Check again'}
+          </Button>
+          {m.blocker!.ask && ask(m.blocker!.ask)}
+        </Say>
+      );
+    case 'conflict':
+      return (
+        <Say
+          waits
+          name={m.unfinished ? `A merge of ${m.base} is not finished` : `It conflicts with ${m.base}`}
+          text={m.conflicts.length ? 'Both changed the same lines in:' : 'Its conflicts are resolved, but it is not committed.'}
+          files={m.conflicts}
+          note={`The coder merges ${m.base} into the task and resolves it. ${m.way === 'merge' ? `${m.base} itself is not touched; then press Merge.` : 'Then push again.'}`}
+          below={same}
+        >
+          {m.unfinished && (
+            <RequestButton key="drop" requestKey={`${t.id}:drop`} disabled={!!doing} title="Drops the merge in the task's worktree, with what was resolved in it" onPress={() => act('ask', { type: 'cancel_merge', taskId: t.id })}>
+              Cancel the merge
+            </RequestButton>
+          )}
+          {ask('merge', m.unfinished && !m.conflicts.length ? 'Let the coder finish it' : undefined)}
+        </Say>
+      );
+    case 'landed':
+      return (
+        <Say name={`It is in ${m.base}`} text="Finish stops its chats and removes its own copy of the code. The branch stays." below={same}>
+          <FinishButton {...p} filled />
+        </Say>
+      );
+    case 'ready':
+    case 'pushed': {
+      const conflicts = push && m.conflicts.length > 0;
+      const page = push && m.step === 'pushed';
+      const says = page
+        ? 'All of it is on the remote. Its chats stay for changes; push again after them.'
+        : push
+          ? `${m.commits ? `${commits} to push` : 'Its branch is not on the remote yet'}. Only this branch is pushed, never by force.`
+          : `${commits}.${m.behind ? ` ${m.base} went on since: a merge commit joins both, and no check here has seen that.` : ''}`;
+      return (
+        <Say
+          name={page ? 'Pushed, in review' : `Ready to ${m.way}`}
+          text={
+            <>
+              {claim}
+              <p className="t-quiet">{says}</p>
+              {conflicts && <p>It conflicts with {m.base} in:</p>}
+            </>
+          }
+          files={conflicts ? m.conflicts : []}
+          note={changed ? `Nothing was ${push ? 'pushed' : 'merged'}: it changed after you looked. This is how it is now.` : undefined}
+          below={
+            <>
+              {page && !m.link && <CopyBranch name={m.branch} />}
+              {same}
+            </>
+          }
+        >
+          {conflicts && ask('merge', undefined, true)}
+          {page && <FinishButton {...p} />}
+          {page && m.link && (
+            <Button kind="filled" title={m.link} onClick={() => void p.run({ type: 'open_in', of: { taskId: t.id }, what: 'github' }).catch(() => {})}>
+              Open the pull request
+            </Button>
+          )}
+          {!page && (
+            <RequestButton key={m.way} requestKey={`${t.id}:${m.way}:${m.at.head}:${m.at.base}`} kind={tests?.is === 'bad' ? 'text' : 'filled'} disabled={!!doing} onPress={() => act(m.way, { type: push ? 'push_task' : 'merge_task', taskId: t.id, at: m.at })}>
+              {push ? 'Push branch' : `Merge into ${m.base}`}
+            </RequestButton>
+          )}
+        </Say>
+      );
+    }
+  }
+}
+
+function CopyBranch({ name }: { name: string }) {
+  const { said, click } = useCopy(name);
+  return (
+    <p>
+      Start the pull request from <code>{name}</code>{' '}
+      <button className="s-link" onClick={click}>
+        {said || 'Copy'}
+      </button>
+    </p>
+  );
+}
+
+// One sentence, and the one who wrote the code goes on.
+function SendBack({ model, run, t, coder, lead, summary, merging }: EndProps) {
+  const [text, setText] = useSession(`task:back:${t.id}`, '');
+  const [sending, setSending] = useState(false);
+  const c = coder ?? lead;
+  const who = takerOf(c, c ? model.infoOf(c) : null);
+  if (!who.to) return who.why ? <p className="t-back t-quiet">{who.why}</p> : null;
+  const { to } = who;
+  const name = to.name.length > 24 ? 'its chat' : to.name;
+  const fresh = !summary && merging.m?.step === 'empty'; // nothing to send back yet
+  const off = !text.trim() || sending || model.offline;
+  const send = () => {
+    if (off) return;
+    setSending(true);
+    run({ type: 'send', chatId: to.id, text: text.trim() }, `Sent to ${to.name}`)
+      .then(() => setText(''))
+      .catch(() => {}) // said by run; the words stay
+      .finally(() => setSending(false));
+  };
+  return (
+    <form
+      className="t-back"
+      onSubmit={(e) => {
+        e.preventDefault();
+        send();
+      }}
+    >
+      <textarea
+        rows={1}
+        value={text}
+        aria-label={`What ${to.name} should ${fresh ? 'do' : 'change'}`}
+        placeholder={fresh ? `Tell ${name} what to do` : `Not right yet? Tell ${name} what to change`}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
+          e.preventDefault();
+          if (!e.repeat) send();
+        }}
+      />
+      <Button type="submit" disabled={off}>
+        {sending ? 'Sending…' : fresh ? 'Send' : 'Send back'}
+      </Button>
+    </form>
+  );
+}
+
+function AskFinish({ t, finishing: f }: EndProps) {
+  return (
+    <Say name="Finish this task?" text="First the app checks that nothing would be lost. Then it stops the chats of this task and removes its worktree. If something is uncommitted, or not pushed or merged, the task stays open and you see what. Branches are never deleted.">
+      <Button disabled={f.busy} onClick={() => f.setAsking(false)}>
+        Cancel
+      </Button>
+      <RequestButton requestKey={`${t.id}:finish`} kind="filled" disabled={f.busy} onPress={() => f.finish()}>
+        {f.busy ? 'Checking…' : 'Finish task'}
+      </RequestButton>
+    </Say>
+  );
+}
+
+function Blockers({ t, finishing: { kept, busy, finish } }: EndProps) {
+  if (!kept) return null;
+  return (
+    <>
+      {kept.blockers.map((b, i) => (
+        <div key={i}>
+          <p>
+            {b.text.replace(/^the /, 'The ')}
+            {b.items.length ? ':' : '.'}
+          </p>
+          <Files files={b.items} />
+          <p className="t-quiet">{b.fix}</p>
+        </div>
+      ))}
+      {kept.ignored.length > 0 && (
+        <RequestButton requestKey={`${t.id}:delete:${kept.checkedAt}`} kind="danger" disabled={busy} onPress={() => finish({ deleteIgnored: { entries: kept.ignored, listedAt: kept.checkedAt } })}>
+          {busy ? 'Deleting…' : 'Delete these and finish'}
+        </RequestButton>
+      )}
+    </>
+  );
+}
+
+function Kept(p: EndProps) {
+  const { t, finishing: f } = p;
+  return (
+    <Say
+      waits
+      name="Not finished: the task stays open"
+      below={
+        <>
+          <Blockers {...p} />
+          <p className="t-quiet">Finish anyway stops its chats and closes the task. The worktree and its branch stay on this Mac, and you can reopen it.</p>
+        </>
+      }
+    >
+      <RequestButton requestKey={`${t.id}:anyway`} disabled={f.busy} onPress={() => f.finish({ anyway: true })}>
+        Finish anyway
+      </RequestButton>
+      <RequestButton requestKey={`${t.id}:check`} disabled={f.busy} onPress={() => f.finish()}>
+        {f.busy ? 'Checking…' : 'Check again'}
+      </RequestButton>
+    </Say>
+  );
+}
+
+// The last entry of a done task is what Finish did with its worktree.
+function Done(p: EndProps) {
+  const { t, finishing: f } = p;
+  const last = t.log.at(-1)?.text;
+  if (!t.worktreePath) return <Say name="Finished" text={last} />;
+  return (
+    <Say
+      name="Finished, its worktree is still there"
+      text={f.kept ? undefined : last}
+      below={
+        <>
+          <Blockers {...p} />
+          <p className="t-quiet">Finish again removes the kept worktree once nothing in it would be lost.</p>
+        </>
+      }
+    >
+      <RequestButton requestKey={`${t.id}:reopen`} disabled={f.busy} onPress={f.reopen}>
+        Reopen task
+      </RequestButton>
+      <RequestButton requestKey={`${t.id}:finish-again`} disabled={f.busy} title="Checks the worktree again and removes it if nothing in it would be lost" onPress={() => f.finish()}>
+        {f.busy ? 'Checking…' : 'Finish again'}
+      </RequestButton>
+    </Say>
+  );
+}
