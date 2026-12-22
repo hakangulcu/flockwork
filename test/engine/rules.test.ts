@@ -2631,16 +2631,20 @@ describe('moving a chat to another account', () => {
     });
 
     it("a cut turn goes on in front of what another chat's message brings, and the reply to a tell comes from the turn that ends it", async () => {
-      h = await startHarness({ accounts: [...TWO_CLAUDES, { ...TWO_CLAUDES[1]!, name: 'Third', configDir: '~/.claude-third' }], limitRetryMs: 60_000 });
+      h = await startHarness({ accounts: [...TWO_CLAUDES, { ...TWO_CLAUDES[1]!, name: 'Third', configDir: '~/.claude-third' }], limitRetryMs: 60_000, now: stillClock() });
       await h.setup({ Boss: 'Third', Told: 'Claude Work' });
-      full = { 'Claude Work': soon(700), 'Claude Personal': FAR };
+      full = { 'Claude Work': inClock(700), 'Claude Personal': FAR };
       after = new Set(['Told']);
       limited('Told');
       await h.cmd({ type: 'set_rules', rules: rules({ scope: { level: 'app' }, handover: { mode: 'order', accounts: [h.account('Claude Work').id] } }) });
       h.scripts.set('Boss', async (p, ctx) => (p === 'go' ? (await ctx.call('tell', { chat: 'Told', message: 'do the job' })).text : 'read'));
+      // The reset passes once Told waits for it, and never before, however slow the machine is.
+      const waits = h.engine.onEvent((e) => {
+        if (e.type !== 'chat' || e.chat.name !== 'Told' || e.chat.state !== 'account_limit') return;
+        waits();
+        queueMicrotask(() => ((full = {}), (clock += 1_700)));
+      });
       await h.cmd({ type: 'send', chatId: h.chat('Boss').id, text: 'go' });
-      await h.waitFor(() => h.chat('Told').state === 'account_limit', 'cut');
-      full = {};
       const boss = () => [...turnsOf('Boss').map((t) => t.prompt), ...h.proc('Boss').sentNow].join('\n');
       await h.waitFor(() => /\[Reply to your message\][^]*done on Claude Work/.test(boss()), 'the reply');
       expect(boss()).toMatch(/\[No reply yet to your message to "Told"\][^]*goes on by itself/);

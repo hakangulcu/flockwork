@@ -140,11 +140,11 @@ describe('the branches to pick a base from', () => {
     git(repo, 'remote', 'set-url', 'origin', 'ssh://example.invalid/x.git');
     vi.stubEnv('GIT_SSH_COMMAND', path.join(root, 'ssh'));
     try {
-      expect(await remoteBranches(repo, 'origin', 500)).toEqual([]);
+      // On a busy Mac git may not have come to ssh by then: only a try in which it has says something.
+      for (let ms = 500; !existsSync(pid); ms *= 2) expect(await remoteBranches(repo, 'origin', ms)).toEqual([]);
     } finally {
       vi.unstubAllEnvs();
     }
-    expect(existsSync(pid)).toBe(true);
     expect(() => process.kill(Number(readFileSync(pid, 'utf8')), 0)).toThrow('ESRCH');
   });
 });

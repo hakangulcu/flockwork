@@ -392,7 +392,7 @@ process.stdin.on('data', (data) => {
   if (pending.lastIndexOf('\x1b[200~') > pending.lastIndexOf('\x1b[201~')) return; // the rest of the paste follows
   const all = pending;
   pending = '';
-  record({ kind: 'keys', data: all });
+  record({ kind: 'keys', data: all, pid: process.pid });
   for (const k of all.match(/\x1b\[200~[\s\S]*?\x1b\[201~|\x1bm|\x1b\[Z|[\s\S]/gu) ?? []) press(k);
 });
 process.stdout.write(`\x1b[?2004hagy ${process.stdout.columns}x${process.stdout.rows}\r\n${signal('blocked', 'auth', 'Sign in required')}`);

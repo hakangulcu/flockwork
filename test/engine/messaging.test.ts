@@ -1128,7 +1128,8 @@ describe('a turn that ends while an ask of its own is still open', () => {
     ['during another turn of the waiting chat', /final reply\]\nother job done\n\n\[From the app\] "Worker" has given no sign since/],
     ['at the end of a chain', /^\[Before it had[^]*final: [^]*no Worker\n\n> \[From the app\] "Worker" has given no sign since[^\n]*goes to "Mid"\.$/],
   ])('a chat that hangs holds no asker: it goes quiet %s', async (when, expected) => {
-    h = await startHarness({ askWaitMs: 5_000, geminiAskWaitMs: when === 'in the turn that asked it' ? 5_000 : 20, quietMs: 120, quietCheckMs: 10 });
+    let clock = Date.now();
+    h = await startHarness({ askWaitMs: 5_000, geminiAskWaitMs: when === 'in the turn that asked it' ? 5_000 : 20, quietMs: 120, quietCheckMs: 10, now: () => clock });
     await h.setup({ Top: 'Claude Work', Lead: 'Gemini', Mid: 'Gemini', Worker: 'Claude Personal', Other: 'Claude Personal' });
     const asksWorker: Parameters<typeof h.scripts.set>[1] = async (p, ctx) => {
       if (p.startsWith('[From the app]')) return 'no Worker';
@@ -1148,8 +1149,11 @@ describe('a turn that ends while an ask of its own is still open', () => {
       await ctx.call('ask', { chat: 'Mid', message: 'count' });
       return 'still waiting for Mid';
     });
-    // The other chats' CLIs give signs.
-    const alive = setInterval(() => ['Lead', 'Mid'].forEach((n) => h.proc(n)?.emit({ type: 'alive' })), 20);
+    // The other chats' CLIs give signs. Time only passes with them, so that a slow machine makes no other chat quiet.
+    const alive = setInterval(() => {
+      clock += 20;
+      ['Lead', 'Mid'].forEach((n) => h.proc(n)?.emit({ type: 'alive' }));
+    }, 20);
     try {
       await user('Top');
       if (when.startsWith('during')) {
@@ -2971,8 +2975,7 @@ describe('a message that waits', () => {
   it('at a limit that resets while the app is closed, the next start says so', async () => {
     h = await startHarness();
     await h.setup({ Lead: 'Claude Work' });
-    const resetsAt = new Date(Date.now() + 300).toISOString();
-    h.scripts.set('Lead', (_p, ctx) => (ctx.emit({ type: 'account_limit', resetsAt }), ''));
+    h.scripts.set('Lead', (_p, ctx) => (ctx.emit({ type: 'account_limit', resetsAt: new Date(Date.now() + 300).toISOString() }), ''));
     await send('Lead', 'do it');
     await h.waitFor(() => h.chat('Lead').state === 'account_limit', 'the limit');
     await end('a quit', 'Lead');
@@ -3031,22 +3034,25 @@ describe('a message that waits', () => {
     await h.setup({ Lead: 'Claude Work', Idle: 'Claude Work', Worker: 'Claude Personal' });
     const [work, hit] = [gate(), gate()];
     h.scripts.set('Worker', () => work.promise.then(() => 'RESULT-42'));
-    const resetsAt = new Date(Date.now() + 300).toISOString();
+    const FAR = '2099-01-01T00:00:00Z';
     h.scripts.set('Lead', async (p, ctx) => {
       if (p !== 'go') return 'went on';
       await ctx.call('ask', { chat: 'Worker', message: 'long job' });
       await hit.promise;
-      ctx.emit({ type: 'account_limit', resetsAt });
+      ctx.emit({ type: 'account_limit', resetsAt: FAR });
       return '';
     });
     await send('Lead');
     await h.waitFor(() => row('long job') && h.chat('Lead').state === 'working', 'ticket');
-    h.proc('Idle').emit({ type: 'account_limit', resetsAt });
+    h.proc('Idle').emit({ type: 'account_limit', resetsAt: FAR });
     hit.open();
     await h.waitFor(resultOf('Lead') && (() => h.chat('Lead').state === 'account_limit'), 'Lead at its limit');
     work.open();
     await h.waitFor(() => row('RESULT-42'), 'the answer');
     expect(status('RESULT-42')).toEqual(['queued']);
+    // Only now the reset comes near: a slow machine would else reach it before the answer.
+    const resetsAt = new Date(Date.now() + 100).toISOString();
+    for (const n of ['Lead', 'Idle']) h.proc(n).emit({ type: 'account_limit', resetsAt });
     h.events.length = 0;
     await h.waitFor(() => h.chat('Lead').state !== 'account_limit' && h.chat('Idle').state !== 'account_limit', 'the limit is over');
     await settle();
