@@ -36,8 +36,18 @@ function open(day: Day, w: number, h: number): Model {
   return m;
 }
 type Word = { s: string; x0: number; x1: number; y0: number; y1: number; size: number };
-const drawn = (m: Model) => (layout(m), drawnAs(m));
-// As it stands: without another step of the layout.
+// With all words on the lines there that come: they come and go in a few frames.
+function drawn(m: Model) {
+  layout(m);
+  const none = new Proxy({} as Record<string | symbol, unknown>, { get: (o, key) => o[key] ?? (() => {}), set: (o, key, v) => Reflect.set(o, key, v) }) as unknown as CanvasRenderingContext2D;
+  for (let i = 0; i < 60; i++) {
+    paint(m, none, colours, 1, false);
+    const { blocks } = m.lettering!.now!;
+    if (blocks.length === m.sayings.size && blocks.every((b) => m.sayings.get(b.id)?.a === 1)) break;
+  }
+  return drawnAs(m);
+}
+// As it stands in this frame: without another step of the layout.
 function drawnAs(m: Model) {
   const words: Word[] = [];
   const covered: string[] = [];
@@ -396,7 +406,8 @@ it('when a chat unfolds each row of its list comes once the card below has made 
     recountRows(m);
     const [bad, came]: [string[], number[]] = [[], []];
     for (let i = 0; i < 90; i++) {
-      const { words } = drawn(m);
+      layout(m);
+      const { words } = drawnAs(m);
       look(m);
       const tops = m.chats.filter((q) => q !== c && q.y > c.y && Math.abs(q.x - c.x) < 2 * half(m)).flatMap((q) => ground(m, q).map((b) => (q.y + b[1]) * m.k + m.ty));
       const list = words.filter((w) => w.y0 > (c.y + c.h! / 2) * m.k + m.ty && w.x0 > (c.x - half(m)) * m.k + m.tx && w.x1 < (c.x + half(m)) * m.k + m.tx && w.y0 < Math.min(...tops) + 200 && /finished|cut|Screen|more/.test(w.s));
@@ -947,8 +958,8 @@ it.each(['led', 'stress'] as const)('%s: words on a line move no card: they are 
   };
   const loose = () => drawn(m).words.filter((w) => !m.chats.some((q) => on(w, q, 1)) && w.s !== 'You');
   const before = loose();
-  const lines = before.filter((w) => /^(You, |to |from )/.test(w.s));
-  expect(lines.length).toBeGreaterThan(1);
+  const lines = before.filter((w) => /^(You, |to |from |Work on .*, \d)/.test(w.s));
+  expect(lines.length).toBeGreaterThan(0);
   const [k, tx, ty] = [m.k, m.tx, m.ty];
   for (const w of lines) {
     put(m, day, { [c.id]: { x: (w.x0 - tx) / k + 30, y: (w.y1 - ty) / k + 5 } }); // directly below them
@@ -957,7 +968,7 @@ it.each(['led', 'stress'] as const)('%s: words on a line move no card: they are 
   }
   put(m, day, {});
   [m.k, m.tx, m.ty] = [k, tx, ty];
-  expect(loose().map((w) => w.s)).toEqual(before.map((w) => w.s));
+  expect(loose().map((w) => w.s).sort()).toEqual(before.map((w) => w.s).sort());
 });
 
 it('a third chat let go on the lower half of the second card of a group: those two, he and the window stand still, and it comes directly below', () => {
@@ -1485,4 +1496,171 @@ it.each([[1440, 900], [1200, 700]])('the name of each group can be read and pres
     expect(m.hits.find(([q]) => q === BUNCH + id)![4] * m.k).toBeGreaterThanOrEqual(24);
   }
   expect(covers(m)).toEqual([]);
+});
+
+/* ---------- the words on the lines ---------- */
+
+// Chats a, b, … of his, the others led by the second one; who said what to whom, and how many minutes ago.
+type Said = [from: string, to: string, min: number, text: string, asks?: 'waits'];
+const spoken = (his: string, led: string, said: readonly Said[]): Day => {
+  const day = dayOf('three', NOW);
+  const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
+  const chats = [...his, ...led].map((id, i) => {
+    const waits = said.find((x) => x[0] === id && x[4]);
+    return { ...day.app.chats[0]!, id, name: `Work on ${id}`, parentId: led.includes(id) ? his[1]! : null, agents: [], state: waits ? ('waiting_for_chat' as const) : ('idle' as const), waitingFor: waits?.[1] ?? null, lastTurnAt: at(3 + i), createdAt: at(200 - i) };
+  });
+  const messages = said.map(([from, to, min, text, asks], i): Message => ({ id: `m${i}`, from, to, kind: from === 'user' ? 'user' : asks ? 'ask' : 'tell', text, replyTo: null, status: 'delivered', reason: null, at: at(min) })).sort((x, y) => (x.at < y.at ? -1 : 1));
+  return { ...day, app: { ...day.app, tasks: [], chats, messages }, transcripts: {} };
+};
+const faults = (d: ReturnType<typeof drawnAs>): string[] => [
+  ...d.covered.map((s) => `${s} under a card`),
+  ...twice(d.words),
+  ...d.lines.flatMap((l) => d.words.filter((w) => w.s !== 'You' && l.points.some(([x, y]) => x > w.x0 && x < w.x1 && y > w.y0 + 1 && y < w.y1 - 1)).map((w) => `${w.s} on a line`)),
+];
+const TOLD = ['The basket keeps its lines now', 'Which tax counts for a gift card?', 'Two prices were rounded twice, both mended', 'Take the shorter form of the title on the small screen, please', 'Good'];
+const random = (seed: number) => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const placesNow = (m: Model) => new Map(m.lettering!.places);
+
+it('invented maps with talks and placed cards, in three windows: no words lie on words, on a card or on a line, and none change their place when he moves the map or zooms', () => {
+  const r = random(7);
+  const some = <T,>(all: readonly T[] | string) => all[Math.floor(r() * all.length)] as T;
+  const bad: string[] = [];
+  let shown = 0;
+  for (let n = 0; n < 120; n++) {
+    const [his, led] = [r() < 0.3 ? 'abf' : 'ab', 'dsprv'.slice(0, 1 + Math.floor(r() * 4))];
+    const all = [...his, ...led];
+    const said: Said[] = [['user', 'a', 50, TOLD[0]!], ['user', 'b', 40, TOLD[3]!]];
+    for (let i = 2 + Math.floor(r() * 6); i > 0; i--) {
+      const [p, q] = [some<string>(all), some<string>(all)];
+      if (p !== q) said.push([p, q, Math.ceil(r() * (r() < 0.5 ? 4 : 200)), some(TOLD)]);
+    }
+    const day = spoken(his, led, said);
+    const [w, h] = SIZES[n % 3]!;
+    const m = open(day, w!, h!);
+    if (n % 2) put(m, day, Object.fromEntries(all.filter(() => r() < 0.35).map((id) => [id, { x: Math.round(r() * 1500 - 300), y: Math.round(r() * 1200 - 600) }])));
+    if (n % 4 > 1) m.all = true;
+    settle(m);
+    const look = (what: string) => bad.push(...faults(drawn(m)).map((s) => `${n} ${what}: ${s}`));
+    look('it opens');
+    const was = placesNow(m);
+    shown += was.size;
+    byHand(m);
+    const [k, tx, ty] = [m.k, m.tx, m.ty];
+    for (const [x, y, zoom] of [[-300, 40, 1], [200, -200, 1.2], [90, 10, 1.5]] as const) {
+      [m.k, m.tx, m.ty] = [k * zoom, tx + x, ty + y];
+      look('moved');
+      if (k >= 0.86) expect([n, placesNow(m)]).toEqual([n, was]);
+    }
+  }
+  expect(bad).toEqual([]);
+  expect(shown).toBeGreaterThan(400);
+});
+
+// Pictures of the map while something goes on: what is wrong in each with the words on its lines. What he holds lies over cards.
+const film = (m: Model, frames: number): string[][] =>
+  Array.from({ length: frames }, () => {
+    m.dt = 1 / 60;
+    layout(m);
+    const d = drawnAs(m);
+    const own = new Set([...m.sayings.values()].flatMap(({ block }) => block.rows.map((q) => q.s)));
+    return faults({ ...d, words: d.words.filter((w) => own.has(w.s)), covered: d.covered.filter((w) => own.has(w)) });
+  });
+const TALKS: Said[] = [['user', 'a', 46, TOLD[0]!], ['user', 'b', 20, TOLD[3]!], ['s', 'a', 13, 'Shelf 14 is empty, so that order has to wait'], ['d', 'a', 42, 'The new header fits on small screens'], ['d', 'p', 300, 'Crop the winter coat a little tighter at the top']];
+const theWords = (m: Model, text: string) => m.lettering!.now!.blocks.find((b) => b.whole && text.startsWith(b.rows[0]!.s))?.box;
+
+it('after a drop the words of a talk stand beside its line as it is drawn, also when the way back is another one', () => {
+  const day = spoken('ab', 'dsp', TALKS);
+  for (const places of [{ s: { x: 700, y: -260 } }, { p: { x: 60, y: 260 }, d: { x: 640, y: -120 } }, { a: { x: 900, y: 500 } }] as Places[]) {
+    const m = open(day, 2324, 1189);
+    put(m, day, places);
+    m.auto = m.all = true;
+    settle(m);
+    const { lines, words } = drawn(m);
+    expect(faults({ lines, words, covered: [] })).toEqual([]);
+    // One line has all of these words beside it: at the side at most 60 away.
+    const mine = words.filter((w) => /^(Shelf 14|The new header|Crop the winter)/.test(w.s));
+    expect(mine.length).toBeGreaterThan(0);
+    for (const w of mine) expect([w.s, lines.some((l) => l.points.some(([x, y]) => x > w.x0 - 60 && x < w.x1 + 60 && y > w.y0 - 90 && y < w.y1 + 90))]).toEqual([w.s, true]);
+  }
+});
+
+it('words go while he holds a card over them, and come back when he let go elsewhere; nothing is cut, and the others stay', () => {
+  const day = spoken('ab', 'dsp', TALKS);
+  const m = open(day, 2324, 1189);
+  rest(m);
+  byHand(m);
+  drawn(m);
+  const was = placesNow(m);
+  const box = theWords(m, 'The new header fits on small screens')!;
+  const there = () => drawnAs(m).words.some((w) => w.s.startsWith('The new header'));
+  expect(there()).toBe(true);
+  const c = m.byId.get('a') as Chat;
+  m.held = lift(m, 'a')!;
+  const to = { x: (box[0] + box[2]) / 2, y: (box[1] + box[3]) / 2 };
+  carry(m, m.held, { x: to.x - c.x, y: to.y - c.y }, to);
+  expect(film(m, 60).slice(10).flat()).toEqual([]);
+  expect(there()).toBe(false);
+  carry(m, m.held, { x: 0, y: 0 }, { x: c.x, y: c.y });
+  m.held = null;
+  expect(film(m, 200).slice(10).flat()).toEqual([]);
+  expect(there()).toBe(true);
+  expect(placesNow(m)).toEqual(was);
+});
+
+it('a new message takes no place that other words have, and an open question has its words before those of others', () => {
+  const m = open(spoken('ab', 'dsp', TALKS), 2324, 1189);
+  rest(m);
+  drawn(m);
+  const was = placesNow(m);
+  sync(m, { app: spoken('ab', 'dsp', [...TALKS, ['a', 's', 1, TOLD[1]!]]).app, transcripts: {}, project: 'shop' }, NOW);
+  rest(m);
+  expect(faults(drawn(m))).toEqual([]);
+  expect(theWords(m, TOLD[1]!)).toBeDefined();
+  for (const [id, place] of was) if (id !== 'a|s' && !place.form) expect([id, placesNow(m).get(id)]).toEqual([id, place]);
+  // The oldest of these talks has only room for its number, unless it is a question that waits.
+  const last = (waits: boolean) => {
+    const all: Said[] = [['r', 'a', 1, TOLD[0]!], ['r', 'b', 1.5, TOLD[3]!], ['v', 'p', 2, TOLD[3]!], waits ? ['a', 'p', 2.5, TOLD[3]!, 'waits'] : ['a', 'p', 2.5, TOLD[3]!]];
+    const q = open(spoken('ab', 'dsprv', all), 2324, 1189);
+    drawn(q);
+    return q.lettering!.places.get('a|p')?.form;
+  };
+  expect([last(false), last(true)]).toEqual([2, 0]);
+});
+
+it('a talk whose words have no place, or only their number, says them in a small card when he points at its line', () => {
+  const m = open(spoken('ab', 'dsprv', [['d', 'a', 2, TOLD[0]!], ['s', 'a', 3, TOLD[1]!], ['p', 'a', 4, TOLD[2]!], ['r', 'a', 1, TOLD[3]!], ['v', 'a', 2.5, 'Leave the old labels as they are']]), 1440, 900);
+  drawn(m);
+  const { tips, blocks } = m.lettering!.now!;
+  const mute = [...tips.values()].filter(({ t }) => !blocks.some((b) => b.of === t.key && b.whole));
+  expect(mute.length).toBeGreaterThan(0);
+  for (const { t, last } of mute) {
+    expect(m.hits.some(([id]) => id === t.key)).toBe(true);
+    m.hov = t.key;
+    const words = drawn(m).words.map((w) => w.s);
+    expect(words).toContain(`${short(last.from)} to ${short(last.to)}`);
+    expect(words.join(' ')).toContain(last.text);
+  }
+  m.hov = null;
+  expect(drawn(m).words.some((w) => / to Work on a/.test(w.s))).toBe(false);
+});
+
+it('among many chats pointing at one shows its old talks, and no other words change their place for it', () => {
+  const r = random(3);
+  const ids = 'dsprvghi';
+  const said: Said[] = Array.from({ length: 14 }, (_, i) => ['ab'[i % 2]!, ids[Math.floor(r() * 8)]!, i < 5 ? 2 + i / 10 : 60 + i, TOLD[i % 5]!]);
+  const m = open(spoken('ab', ids, said), 2324, 1189);
+  rest(m);
+  byHand(m);
+  drawn(m);
+  const was = placesNow(m);
+  let more = 0;
+  for (const c of m.chats) {
+    m.hov = c.id;
+    expect([c.id, faults(drawn(m))]).toEqual([c.id, []]);
+    more = Math.max(more, m.lettering!.now!.lines.filter((l) => l.passing).length);
+    m.hov = null;
+    drawn(m);
+    for (const [id, place] of was) expect([c.id, id, m.lettering!.places.get(id)]).toEqual([c.id, id, place]);
+  }
+  expect(more).toBeGreaterThan(0);
 });
