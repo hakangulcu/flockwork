@@ -435,7 +435,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
                 {say.failed} failed
               </button>
             )}
-            {say.limits > 0 && <span>{say.limits === 1 ? '1 chat at its limit' : `${say.limits} chats at their limit`}</span>}
+            {say.limits && <span>{say.limits}</span>}
             {say.silent && (
               <button className="c-link" onClick={many(silentOnes(m), 'silent')}>
                 {say.silent}
