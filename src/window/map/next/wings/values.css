@@ -20,7 +20,7 @@
   --m-row:40 38 26;--m-order:3 2 2;--m-lane:112 98 90;--m-list:6 5 4;--m-mark:7 6 5;
   /* a chat with many agents: a few teams of dots, and names only for those with news. Steps between two dots, room for the head of a
      team, how wide the words may be, how many have words in one part of a wing (levels), how long one is new, in minutes */
-  --m-dots:14 12 10.5 9.5 8.5 7.5;--m-head:60;--m-note-w:200 330;--m-notes:6 5 4;--m-new:2;--m-type-team:16;
+  --m-dots:14 12 10.5 9.5 8.5 7.5;--m-head:60;--m-note-w:200 330 180;--m-notes:6 5 4;--m-new:2;--m-type-team:16;
   /* the wings with all names. Steps between two of many agents; how far out they stand; how far the ends bend in; how wide a name may be */
   --m-steps:31 27 24 21.5 20;--m-wing:84 118;--m-wing-many:112 190;--m-bend:76 122;--m-name-w:300;--m-name-w-many:320;
   /* A third number: when it is closer. From him to the first chats: they have a wing at his side, a bare one, several bare ones; from a chat to those it leads */
@@ -33,7 +33,7 @@
 .wings-top{position:absolute;left:32px;top:26px;z-index:3;max-width:560px;pointer-events:none}
 .wings-top h1{font:var(--c-top);letter-spacing:-.01em}
 .wings-top p{margin-top:3px;color:var(--c-ink2)}
-.wings-top p{display:flex;flex-wrap:wrap;column-gap:22px}
+.wings-top p{overflow:clip;overflow-clip-margin:1px;display:flex;flex-wrap:wrap;column-gap:22px}
 .wings-top p>*{position:relative}.wings-top p>*+*::before{content:"·";position:absolute;left:-13px;color:var(--c-ink2)}
 .wings-top button{pointer-events:auto}
 .wings-tools{position:absolute;right:28px;bottom:20px;z-index:4;display:flex;gap:2px;height:32px;color:var(--c-ink2)}
@@ -44,6 +44,8 @@
 /* names may lie under these, so they stand on the ground */
 :is(.wings-top,.wings-tools)::before{content:"";position:absolute;inset:-8px -14px;z-index:-1;border-radius:14px;background:var(--c-ground);opacity:0;transition:opacity .2s}
 .wings[data-free] :is(.wings-top,.wings-tools)::before{opacity:1}
+/* a map larger than the window ends above its tools */
+.wings[data-free]::after{content:"";position:absolute;left:0;right:0;bottom:0;height:60px;z-index:3;pointer-events:none;background:linear-gradient(transparent,var(--c-ground) 10px)}
 /* the buttons of a card that waits for him. They have no colour: blue is Gemini here */
 .wings-ask{--fill:var(--c-ink);--on-fill:var(--c-ground);--link:var(--c-ink2);position:absolute;left:0;top:0;z-index:2;transform-origin:0 0;font:var(--c-words)}.wings-ask:has(.ask-pop){z-index:7}
 .wings-ask :is(.request,.acts){margin-left:0;margin-right:0}.wings-ask .request{width:100%;margin-top:0;background:var(--c-ground);color:var(--c-ink)}.wings-ask .acts{height:28px;font:var(--c-small)}

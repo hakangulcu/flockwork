@@ -105,6 +105,7 @@ export interface Card {
   name: string[];
   about: string[];
   say: string[];
+  end: string; // a line on who else it wrote with
   foot: { text: string; is: 'work' | 'over' | 'failed' }[];
 }
 
@@ -120,6 +121,7 @@ export interface Chat {
   his: boolean; // he started it
   kids: Chat[];
   born: number;
+  ends: { at: number; text: string }[]; // who it wrote with that is not on this map: in another project, or not found
   says: Say[]; // the last ones, the newest last
   order: Say | null; // what he told it last
   asks: string | null; // what it asks him
