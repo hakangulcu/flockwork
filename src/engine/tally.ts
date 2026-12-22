@@ -3,15 +3,20 @@
 // the engine's own events. Nothing here reads a transcript.
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
+import { setImmediate as breath } from 'node:timers/promises';
+import type { StatementSync } from 'node:sqlite';
 import type { Chat, EngineEvent, Id, Provider, Task, TaskProgress, UseState } from '../shared/protocol.js';
 import type { ImportedTranscriptEntry, TurnUsage, Used } from './adapters/types.js';
+import { agentNews } from './agent-files.js';
 import { Progress, progressOf, type Kept, type Stall } from './progress.js';
 import type { Store } from './store.js';
-import { KEPT_MS, SLOT_MS, UseBook, type Mark, type UseRow } from './use.js';
+import { KEPT_MS, SLOT_MS, UseBook, type Cell, type Mark, type UseRow } from './use.js';
 import { git } from './worktrees.js';
 
 const SEND_MS = 3_000;
 const TICK_MS = 60_000;
+const AGENTS_MS = 15_000; // between two looks at the files of the agents
+const AGENTS_FOR_MS = 30 * 60_000; // for so long after the last sign of a chat or its agents
 const ASK_GIT_MS = 5 * 60_000; // whether a task that looks stalled changed a file after all
 const MAX_FILES = 500; // of one worktree that are looked at
 
@@ -22,7 +27,19 @@ export interface TallyDeps {
   chats(): Iterable<Chat>;
   tasks: ReadonlyMap<Id, Task>;
   provider(accountId: Id): Provider | undefined;
+  sessionFile(accountId: Id, sessionId: string, cwd: string): string | null; // of a chat, where its CLI keeps it
   emit(event: EngineEvent): void;
+}
+
+// A session whose agents may still write. A chat that moved has two for a while: what they use is of the account it ran on.
+interface Source {
+  chat: Chat;
+  accountId: Id;
+  sessionId: string;
+  cwd: string;
+  until: number;
+  file: string | null; // null: not found yet
+  findAt: number;
 }
 
 type Row = Record<string, unknown>;
@@ -38,7 +55,21 @@ const rowOf = (r: Row): UseRow => ({
   cached: orNull(r.cached),
   cost: orNull(r.cost),
   fixed: !!r.fixed,
+  agent: r.agent === null ? null : String(r.agent),
 });
+
+// What was kept, by the slots of use.ts. A reply that a turn has claimed says nothing of its own.
+function* cellsOf({ db }: Store): Generator<{ chatId: Id; accountId: Id; slot: number; used: Partial<Cell> }> {
+  const of = (r: Row) => ({ chatId: String(r.chat_id), accountId: String(r.account_id), slot: Number(r.slot) });
+  const none = 'input IS NULL AND output IS NULL';
+  const used = db.prepare(`SELECT chat_id, account_id, at / ${SLOT_MS} AS slot, sum(input) AS input, sum(output) AS output, sum(cached) AS cached, total(cost) AS cost,
+    max(NOT (${none})) AS told, max(${none}) AS gaps, max(cost IS NULL AND NOT (${none})) AS unpriced, group_concat(DISTINCT agent) AS agents
+    FROM used WHERE NOT (fixed = 1 AND input IS 0 AND output IS 0) GROUP BY 1, 2, 3`);
+  for (const r of used.iterate() as Iterable<Row>) {
+    yield { ...of(r), used: { told: !!r.told, input: Number(r.input ?? 0), output: Number(r.output ?? 0), cached: orNull(r.cached), cost: Number(r.cost), gaps: !!r.gaps, unpriced: !!r.unpriced, agents: r.agents ? new Set(String(r.agents).split(',')) : null } };
+  }
+  for (const r of db.prepare('SELECT * FROM worked').iterate() as Iterable<Row>) yield { ...of(r), used: { ms: Number(r.ms) } };
+}
 
 export class Tally {
   private readonly use: UseBook;
@@ -49,15 +80,22 @@ export class Tally {
   private readonly ticker: NodeJS.Timeout;
   private sender: NodeJS.Timeout | null = null;
   private closed = false;
-  private readonly keepLast;
+  private readonly keepLast: StatementSync;
+  private readonly sources = new Map<string, Source>();
+  private readonly looker: NodeJS.Timeout;
+  private looking = false;
+  private readonly began: number; // counting: what the app's own chats used before is not known, so neither is their agents' part told
+  private readonly readTo: StatementSync;
+  private readonly keepRead: StatementSync;
 
   constructor(private readonly deps: TallyDeps) {
     const { db } = deps.store;
     const now = deps.now();
     db.prepare('DELETE FROM used WHERE at < ?').run(now - KEPT_MS);
+    db.prepare('DELETE FROM agent_files WHERE at < ?').run(now - KEPT_MS);
     db.prepare('DELETE FROM worked WHERE slot < ?').run(Math.floor((now - KEPT_MS) / SLOT_MS));
     const get = db.prepare('SELECT * FROM used WHERE id = ?');
-    const put = db.prepare('INSERT OR REPLACE INTO used (id, chat_id, account_id, at, input, output, cached, cost, fixed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+    const put = db.prepare('INSERT OR REPLACE INTO used (id, chat_id, account_id, at, input, output, cached, cost, fixed, agent) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
     const mark = db.prepare('INSERT OR REPLACE INTO limit_marks (account_id, period, data) VALUES (?, ?, ?)');
     const work = db.prepare('INSERT INTO worked (chat_id, account_id, slot, ms) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET ms = ms + excluded.ms');
     this.keepLast = db.prepare('INSERT OR REPLACE INTO task_progress (task_id, data) VALUES (?, ?)');
@@ -67,24 +105,24 @@ export class Tally {
           const r = get.get(id);
           return r && rowOf(r);
         },
-        put: (r) => void put.run(r.id, r.chatId, r.accountId, r.at, r.input, r.output, r.cached, r.cost, r.fixed ? 1 : 0),
+        put: (r) => void put.run(r.id, r.chatId, r.accountId, r.at, r.input, r.output, r.cached, r.cost, r.fixed ? 1 : 0, r.agent ?? null),
         mark: (m) => void mark.run(m.accountId, m.window, JSON.stringify(m)),
         work: (chatId, accountId, slot, ms) => void work.run(chatId, accountId, slot, ms),
       },
       now,
     );
-    const worked = (db.prepare('SELECT * FROM worked').all() as Row[]).map((r) => ({ chatId: String(r.chat_id), accountId: String(r.account_id), slot: Number(r.slot), ms: Number(r.ms) }));
     const marks = (db.prepare('SELECT data FROM limit_marks').all() as Row[]).map((r) => JSON.parse(String(r.data)) as Mark);
-    const rows = db.prepare('SELECT * FROM used').iterate() as Iterable<Row>;
-    this.use.load(
-      (function* () {
-        for (const r of rows) yield rowOf(r);
-      })(),
-      worked,
-      marks,
-    );
+    this.use.load(cellsOf(deps.store), marks);
     const kept = (db.prepare('SELECT task_id, data FROM task_progress').all() as Row[]).map((r) => [String(r.task_id), JSON.parse(String(r.data)) as Kept] as const);
     this.progress = new Progress((id) => deps.chat(id), kept.filter(([id]) => deps.tasks.has(id)) as [Id, Kept][]);
+    this.readTo = db.prepare('SELECT read_to FROM agent_files WHERE file = ?');
+    this.keepRead = db.prepare('INSERT OR REPLACE INTO agent_files (file, read_to, at) VALUES (?, ?, ?)');
+    this.began = Number(deps.store.setting('useSince') ?? now);
+    if (this.began === now) deps.store.putSetting('useSince', String(now));
+    // What agents outside wrote while the app was closed.
+    for (const c of deps.chats()) if (Date.parse(c.lastTurnAt ?? c.createdAt) > now - KEPT_MS) this.watch(c, now + 2 * AGENTS_MS);
+    this.looker = setInterval(() => void this.look(), AGENTS_MS);
+    this.looker.unref();
     this.ticker = setInterval(() => this.tick(), TICK_MS);
     this.ticker.unref();
   }
@@ -97,19 +135,15 @@ export class Tally {
     if (none && !spoke) return;
     const at = this.deps.now();
     const of = { chatId: chat.id, accountId: chat.accountId, at };
-    this.use.add({ ...of, id: `turn ${chat.id} ${at}`, input: u.inputTokens, output: u.outputTokens, cached: u.cacheReadTokens, cost: u.costUsd, fixed: true }, at);
-    this.use.claim(u.replies ?? [], of);
+    this.deps.store.atomic(() => {
+      this.use.add({ ...of, id: `turn ${chat.id} ${at}`, input: u.inputTokens, output: u.outputTokens, cached: u.cacheReadTokens, cost: u.costUsd, fixed: true }, at);
+      this.use.claim(u.replies ?? [], of);
+    });
     this.soon();
   }
 
-  // By the agents of a chat that the app runs. What they cost is in the cost of its turns, where the CLI reports one.
+  // By the agents of a Gemini chat, in the app or outside.
   used(chat: Chat, by: readonly Used[]): void {
-    const cost = this.deps.provider(chat.accountId) === 'claude' ? 0 : null;
-    this.add(chat, chat.accountId, by.map((u) => ({ ...u, at: Date.parse(u.at), cost, fixed: false })));
-  }
-
-  // By the agents of a chat outside the app.
-  outside(chat: Chat, by: readonly Used[]): void {
     this.add(chat, chat.accountId, by.map((u) => ({ ...u, at: Date.parse(u.at), cost: null, fixed: false })));
   }
 
@@ -137,6 +171,50 @@ export class Tally {
     if (news) this.soon();
   }
 
+  /* ---------- the agents of Claude chats ---------- */
+
+  private watch(chat: Chat, until: number): void {
+    const { id, accountId, sessionId, cwd } = chat;
+    if (!sessionId || this.deps.provider(accountId) === 'gemini') return;
+    const key = `${id} ${accountId} ${sessionId}`;
+    const known = this.sources.get(key);
+    if (known) known.until = Math.max(known.until, until);
+    else this.sources.set(key, { chat, accountId, sessionId, cwd, until, file: null, findAt: 0 });
+  }
+
+  private async look(): Promise<void> {
+    if (this.looking) return;
+    this.looking = true;
+    for (const [key, s] of this.sources) {
+      if (this.closed) break;
+      const now = this.deps.now();
+      const chat = this.deps.chat(s.chat.id) ?? s.chat;
+      if (!s.file && now >= s.findAt) {
+        s.file = this.deps.sessionFile(s.accountId, s.sessionId, s.cwd);
+        s.findAt = now + TICK_MS;
+      }
+      if (s.file) await this.readAgents(s, chat, s.file).catch(() => {}); // a file that went away under it: again at the next look
+      if (now > s.until && !(chat.state === 'working' && chat.sessionId === s.sessionId)) this.sources.delete(key);
+      await breath();
+    }
+    this.looking = false;
+  }
+
+  private async readAgents(s: Source, chat: Chat, file: string): Promise<void> {
+    const outside = !!chat.found || chat.openElsewhere;
+    const from = outside || chat.outside?.length ? 0 : this.began;
+    for await (const news of agentNews(file, (f) => Number(this.readTo.get(f)?.read_to ?? 0), Math.max(from, this.deps.now() - KEPT_MS))) {
+      if (this.closed) return;
+      s.until = Math.max(s.until, this.deps.now() + AGENTS_FOR_MS);
+      // What they cost is in the cost of the chat's turns, where the app gets one.
+      const rows = news.by.map((u) => ({ ...u, at: Date.parse(u.at), cost: outside ? null : 0, fixed: false })).filter((r) => r.at >= from);
+      this.deps.store.atomic(() => {
+        this.add(chat, s.accountId, rows);
+        this.keepRead.run(news.file, news.to, this.deps.now());
+      });
+    }
+  }
+
   /* ---------- the engine's events ---------- */
 
   hears(e: EngineEvent): void {
@@ -145,6 +223,7 @@ export class Tally {
     if (e.type === 'chat') {
       const { id, accountId, state, removedAt, leftAt } = e.chat;
       if (removedAt || leftAt) this.progress.forget(id);
+      if (state === 'working') this.watch(e.chat, now + AGENTS_FOR_MS);
       if (this.use.sees(id, accountId, state === 'working' && !removedAt && !leftAt, now)) this.soon();
     } else if (e.type === 'limits') {
       this.use.limits(e.limits, now);
@@ -252,6 +331,7 @@ export class Tally {
     this.keep(this.state().progress);
     this.closed = true;
     clearInterval(this.ticker);
+    clearInterval(this.looker);
     if (this.sender) clearTimeout(this.sender);
   }
 }

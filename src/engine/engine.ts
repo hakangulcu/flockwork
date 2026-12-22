@@ -714,7 +714,7 @@ export class Engine {
           this.freed(chat);
         },
         unreadable: (chat, lines) => this.unreadable.got(chat, lines, 'outside'),
-        used: (chat, by) => this.tally.outside(chat, by),
+        used: (chat, by) => this.tally.used(chat, by),
         wrote: (chat, entries, model) => {
           this.tally.read(chat, entries);
           const other = !!chat.found && !!model && this.setFoundModel(chat, model);
@@ -1001,6 +1001,10 @@ export class Engine {
       chats: () => this.chats.values(),
       tasks: this.tasks,
       provider: (id) => this.accounts.get(id)?.provider,
+      sessionFile: (id, sessionId, cwd) => {
+        const account = this.accounts.get(id);
+        return (account && this.adapters[account.provider]?.sessionFile?.(account, sessionId, cwd)) ?? null;
+      },
       emit: (event) => this.emit(event),
     });
     this.onEvent((e) => this.tally.hears(e));

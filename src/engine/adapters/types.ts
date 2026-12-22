@@ -131,6 +131,7 @@ export interface Used {
   input: number; // with what went into the cache
   output: number;
   cached: number | null; // read from the cache
+  agent?: string; // the agent of the chat that it is of
 }
 
 export interface TurnUsage {
@@ -153,7 +154,7 @@ export type ChatProcessEvent =
   | { type: 'state'; state: 'working' | 'needs_permission' | 'idle' }
   // earlierText: final texts the turn had already when a message sent during it made it go on; resultText is the last.
   | { type: 'turn_end'; resultText: string; earlierText?: string; error?: string; usage: TurnUsage } // error: the turn broke off with it
-  | { type: 'used'; by: Used[] } // by the chat's agents: no turn_end has it
+  | { type: 'used'; by: Used[] } // Gemini: by the chat's agents, as no turn_end has it; of Claude's their files tell (agent-files.ts)
   | { type: 'works' } // the chat's main model wrote, thought or called a tool: not a subagent, a tool's result, an error or a limit
   // The CLI ended a prompt without an error and goes on in the same turn with what `waits` there: the model has read and
   // answered what else was sent into this turn.

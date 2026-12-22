@@ -12,11 +12,11 @@ const model = (x: Partial<AppState>, offline = false) => new Model({ ...demo.app
 const none = { tokens: null, workMs: 0 };
 
 it('says what a task used: a share is an estimate, and what a CLI does not report is no zero', () => {
-  const sum = { tokens: { input: 1_200_000, output: 800, cached: 14_000_000 }, workMs: 72 * 60_000 };
+  const sum = { tokens: { input: 1_200_000, output: 800, cached: 14_000_000 }, agents: 3, workMs: 72 * 60_000 };
   const text = (today: object, shares: { accountId: string; week: number | null; fiveHours: number | null }[]) =>
     useText(model({ use: { chats: [], accounts: [], tasks: [{ taskId: 't-dark', today: today as typeof sum, week: sum, shares }] } }), 't-dark')!;
   const share = { accountId: 'acc-work', week: 12.4, fiveHours: 0.3 };
-  expect(text(sum, [share]).text).toBe('Today 1.2M tokens in, 800 out, 1 h 12 min at work; about 12% of the week of Claude Work');
+  expect(text(sum, [share]).text).toBe('Today 1.2M tokens in, 800 out with 3 agents, 1 h 12 min at work; about 12% of the week of Claude Work');
   expect(text(sum, [share]).more).toContain('14.0M read from the cache');
   expect(text(sum, [share]).more).toContain('Took under 1% of the 5 hours of Claude Work');
   expect(text({ ...none, gaps: true }, []).text).toBe('Today tokens not reported');

@@ -142,7 +142,7 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
         )}
         {started && (use || progress) && (
           <p className="tk-other" title={[progress?.more, use?.more].filter(Boolean).join('\n')}>
-            {progress?.stalled && <Sign is="waiting" />}
+            {progress?.stalled && <Sign is="waiting" />}{' '}
             {[progress?.text, use?.text].filter(Boolean).join('. ')}.
           </p>
         )}

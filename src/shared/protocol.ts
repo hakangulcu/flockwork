@@ -161,6 +161,7 @@ export interface AccountLimits {
 // Of one chat, task or account, its agents too.
 export interface UseSum {
   tokens: { input: number; output: number; cached: number | null } | null; // null: the CLI does not report them. cached: read from the cache
+  agents?: number; // so many agents are in it. Missing: none
   gaps?: true; // some turns were not reported: it is more than this
   workMs: number; // how long chats were at work, side by side ones added up
 }

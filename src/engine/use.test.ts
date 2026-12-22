@@ -31,12 +31,12 @@ function world(now = NOW) {
 describe('what a task used', () => {
   it('is that of all its chats on all their accounts, for today and since Monday', () => {
     const w = world();
-    w.add('m1', 'lead', { cached: 5000 });
-    w.add('m2', 'coder', { accountId: 'b', at: dayStart(NOW) - HOUR });
+    w.add('m1', 'lead', { cached: 5000, agent: 'x' });
+    w.add('m2', 'coder', { accountId: 'b', at: dayStart(NOW) - HOUR, agent: 'y' });
     w.add('m3', 'coder', { at: weekStart(NOW) - HOUR });
     w.add('m4', 'other');
     expect(new Date(weekStart(NOW)).getDay()).toBe(1);
-    expect(w.task('t1')).toMatchObject({ today: { tokens: { input: 100, output: 10, cached: 5000 } }, week: { tokens: { input: 200, output: 20, cached: 5000 } } });
+    expect(w.task('t1')).toMatchObject({ today: { tokens: { input: 100, output: 10, cached: 5000 }, agents: 1 }, week: { tokens: { input: 200, output: 20, cached: 5000 }, agents: 2 } });
     expect(w.state().accounts.map((a) => [a.accountId, a.week.tokens?.input])).toEqual([['a', 200], ['b', 100]]);
   });
 
@@ -46,13 +46,11 @@ describe('what a task used', () => {
     w.add('m1', 'coder', { output: 40 }); // the last line of the same reply
     w.add('m1', 'other', { output: 40, accountId: 'b' }); // a copy of the session
     w.add('turn 1', 'coder', { input: 1000, output: 100, cost: 1, fixed: true });
+    w.add('m3', 'coder', { output: 7, agent: 'x' }); // an agent has a copy of what the chat said, and was read first
     w.book.claim(['m2', 'm3'], { chatId: 'coder', accountId: 'a', at: NOW });
     w.add('m2', 'coder', { output: 400 }); // the session file of a turn that the app ran
     expect(w.task('t1')!.today.tokens).toEqual({ input: 1100, output: 140, cached: null });
     expect(w.task('t2')).toBeUndefined();
-    const again = new UseBook(w.rows, NOW);
-    again.load(w.disk.values(), [], []);
-    expect(w.state(NOW, again).tasks).toEqual(w.state().tasks);
   });
 
   it('that a CLI does not report is not zero', () => {
@@ -119,7 +117,7 @@ describe('time at work', () => {
     const at = NOW + 8 * HOUR + MIN;
     expect(w.state(at).accounts.map((a) => [a.accountId, a.today.workMs / MIN])).toEqual([['a', 2], ['b', 2]]);
     const again = new UseBook(w.rows, at);
-    again.load([], w.work, []);
+    again.load(w.work.map(({ ms, ...x }) => ({ ...x, used: { ms } })), []);
     expect(w.state(at, again).tasks[0]!.today).toEqual({ tokens: null, workMs: 4 * MIN });
   });
 });

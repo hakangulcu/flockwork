@@ -13,6 +13,7 @@ const HOUR_MS = 3_600_000;
 const LENGTHS = { week: 7 * 24 * HOUR_MS, fiveHours: 5 * HOUR_MS };
 const SAME_RESET_MS = 30 * 60_000; // a CLI does not give the end of one window to the second each time
 const SLEPT_MS = 150_000; // no tick for so long: the Mac slept, and nobody worked
+const MANY_SUMS = 20; // of one chat
 // About how much more a written token takes from a limit than a read one, and how much less one read from the cache.
 const OUTPUT = 5;
 const CACHED = 0.1;
@@ -29,6 +30,7 @@ export interface UseRow {
   cached: number | null; // read from the cache
   cost: number | null; // 0: another row has it
   fixed: boolean; // whatever is read of it later is in here already
+  agent?: string | null; // the agent of the chat that used it
 }
 
 // How full an account was when the app began to look at this window of its limits, and how full it is now.
@@ -49,7 +51,8 @@ export interface UseRows {
   work(chatId: Id, accountId: Id, slot: number, ms: number): void; // more of it
 }
 
-interface Cell {
+// What one chat used on one account, in one slot or in a longer time.
+export interface Cell {
   told: boolean; // some tokens were reported
   input: number;
   output: number;
@@ -57,10 +60,11 @@ interface Cell {
   cost: number;
   unpriced: boolean; // some of it has no cost
   gaps: boolean; // some turns were not reported
+  agents: ReadonlySet<string> | null;
   ms: number;
 }
 
-const cell = (): Cell => ({ told: false, input: 0, output: 0, cached: null, cost: 0, unpriced: false, gaps: false, ms: 0 });
+const cell = (): Cell => ({ told: false, input: 0, output: 0, cached: null, cost: 0, unpriced: false, gaps: false, agents: null, ms: 0 });
 const plus = (a: number | null, b: number | null): number | null => (b === null ? a : (a ?? 0) + b);
 const slotOf = (at: number): number => Math.floor(at / SLOT_MS);
 
@@ -72,10 +76,11 @@ function add(to: Cell, c: Cell): void {
   to.cost += c.cost;
   to.unpriced ||= c.unpriced;
   to.gaps ||= c.gaps;
+  if (c.agents && c.agents !== to.agents) to.agents = to.agents ? new Set([...to.agents, ...c.agents]) : c.agents;
   to.ms += c.ms;
 }
 
-const sumOf = (c: Cell): UseSum => ({ tokens: c.told ? { input: c.input, output: c.output, cached: c.cached } : null, ...(c.gaps ? { gaps: true as const } : {}), workMs: c.ms });
+const sumOf = (c: Cell): UseSum => ({ tokens: c.told ? { input: c.input, output: c.output, cached: c.cached } : null, ...(c.agents ? { agents: c.agents.size } : {}), ...(c.gaps ? { gaps: true as const } : {}), workMs: c.ms });
 
 export function dayStart(now: number): number {
   return new Date(now).setHours(0, 0, 0, 0);
@@ -88,7 +93,7 @@ export function weekStart(now: number): number {
 
 export class UseBook {
   private readonly cells = new Map<Id, Map<Id, Map<number, Cell>>>(); // chat, account, slot
-  private readonly sums = new Map<Id, Map<string, Cell>>(); // of these, until the chat uses more
+  private readonly sums = new Map<Id, Map<string, { accountId: Id | null; first: number; sum: Cell }>>(); // of these, since a time: they grow with them
   private readonly marks = new Map<string, Mark>();
   private readonly working = new Map<Id, { accountId: Id; at: number }>();
   private ticked: number;
@@ -101,9 +106,8 @@ export class UseBook {
   }
 
   // As it was kept.
-  load(rows: Iterable<UseRow>, work: Iterable<{ chatId: Id; accountId: Id; slot: number; ms: number }>, marks: Iterable<Mark>): void {
-    for (const r of rows) if (!(r.fixed && r.input === 0 && r.output === 0)) this.count(r); // a claimed one says nothing
-    for (const w of work) this.cell(w.chatId, w.accountId, w.slot).ms += w.ms;
+  load(cells: Iterable<{ chatId: Id; accountId: Id; slot: number; used: Partial<Cell> }>, marks: Iterable<Mark>): void {
+    for (const { chatId, accountId, slot, used } of cells) this.grow(chatId, accountId, slot, used);
     for (const m of marks) this.marks.set(`${m.accountId} ${m.window}`, m);
   }
 
@@ -126,29 +130,32 @@ export class UseBook {
     return true;
   }
 
-  // These replies are in a turn that counts already.
+  // These replies are in a turn that counts already. An agent that began with a copy of the chat has them in its file too.
   claim(ids: readonly string[], of: Pick<UseRow, 'chatId' | 'accountId' | 'at'>): void {
-    for (const id of ids) if (!this.rows.get(id)) this.rows.put({ ...of, id, input: 0, output: 0, cached: null, cost: 0, fixed: true });
+    for (const id of ids) {
+      const old = this.rows.get(id);
+      if (old && (old.fixed || old.chatId !== of.chatId)) continue;
+      const less = (n: number | null) => (n === null ? null : -n);
+      if (old) this.count({ ...old, input: less(old.input), output: less(old.output), cached: less(old.cached), agent: null });
+      this.rows.put({ ...of, id, input: 0, output: 0, cached: null, cost: 0, fixed: true });
+    }
   }
 
   private count(r: UseRow): void {
-    const c = this.cell(r.chatId, r.accountId, slotOf(r.at));
-    if (r.input === null && r.output === null) {
-      c.gaps = true;
-      return;
-    }
-    c.told = true;
-    c.input += r.input ?? 0;
-    c.output += r.output ?? 0;
-    c.cached = plus(c.cached, r.cached);
-    c.cost += r.cost ?? 0;
-    c.unpriced ||= r.cost === null;
+    const none = r.input === null && r.output === null;
+    this.grow(r.chatId, r.accountId, slotOf(r.at), none ? { gaps: true } : { told: true, input: r.input ?? 0, output: r.output ?? 0, cached: r.cached, cost: r.cost ?? 0, unpriced: r.cost === null, agents: r.agent ? new Set([r.agent]) : null });
   }
 
-  private cell(chatId: Id, accountId: Id, slot: number): Cell {
-    this.sums.delete(chatId);
-    const get = <K, V>(m: Map<K, V>, k: K, make: () => V): V => m.get(k) ?? (m.set(k, make()), m.get(k)!);
-    return get(get(get(this.cells, chatId, () => new Map()), accountId, () => new Map<number, Cell>()), slot, cell);
+  private grow(chatId: Id, accountId: Id, slot: number, by: Partial<Cell>): void {
+    const more = { ...cell(), ...by };
+    const accounts = this.cells.get(chatId) ?? new Map<Id, Map<number, Cell>>();
+    this.cells.set(chatId, accounts);
+    const slots = accounts.get(accountId) ?? new Map<number, Cell>();
+    accounts.set(accountId, slots);
+    const was = slots.get(slot);
+    if (was) add(was, more);
+    else slots.set(slot, more);
+    for (const s of this.sums.get(chatId)?.values() ?? []) if (slot >= s.first && (!s.accountId || s.accountId === accountId)) add(s.sum, more);
   }
 
   /* ---------- time at work ---------- */
@@ -170,7 +177,6 @@ export class UseBook {
       w.at = now;
     }
     if (slotOf(now) !== slotOf(this.ticked)) {
-      this.sums.clear();
       const first = slotOf(now - KEPT_MS);
       for (const accounts of this.cells.values()) for (const slots of accounts.values()) for (const slot of slots.keys()) if (slot < first) slots.delete(slot);
     }
@@ -182,7 +188,7 @@ export class UseBook {
     for (let from = at; from < to; ) {
       const slot = slotOf(from);
       const ms = Math.min(to, (slot + 1) * SLOT_MS) - from;
-      this.cell(chatId, accountId, slot).ms += ms;
+      this.grow(chatId, accountId, slot, { ms });
       this.rows.work(chatId, accountId, slot, ms);
       from += ms;
     }
@@ -220,11 +226,12 @@ export class UseBook {
     if (!sums) this.sums.set(chatId, (sums = new Map()));
     const key = `${accountId ?? ''} ${from}`;
     const known = sums.get(key);
-    if (known) return known;
+    if (known) return known.sum;
+    if (sums.size > MANY_SUMS) sums.clear(); // of days and windows that are over
     const out = cell();
     const first = slotOf(from);
     for (const [account, slots] of this.cells.get(chatId) ?? []) if (!accountId || account === accountId) for (const [slot, c] of slots) if (slot >= first) add(out, c);
-    sums.set(key, out);
+    sums.set(key, { accountId, first, sum: out });
     return out;
   }
 

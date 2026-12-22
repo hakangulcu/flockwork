@@ -1,15 +1,10 @@
 // The agents of one Claude chat on a screen, as its hooks report them: which call started which agent, at any depth.
 import { readFileSync } from 'node:fs';
-import { stat } from 'node:fs/promises';
 import path from 'node:path';
-import { setImmediate as breath } from 'node:timers/promises';
 import type { TranscriptItem } from '../../shared/protocol.js';
-import { usedBy, type Json } from './claude-common.js';
-import { linesIn } from './claude-outside-agents.js';
-import type { Used } from './types.js';
+import type { Json } from './claude-common.js';
 
 const LATE_MS = 1_000; // a call that was on its way when Esc ended its agent
-const USED_MS = 500; // its file has its last lines within this
 const META_MS = 30_000; // the CLI writes an agent's file about 30 ms after it says that it started; a busy disk takes seconds
 
 interface Agent {
@@ -21,8 +16,6 @@ interface Agent {
   working: boolean;
   cut: number; // when the turn that waited for it ended without it; 0: it did not
   held: ((callId: string) => TranscriptItem)[] | null; // what it did while its call is not known yet
-  file: string; // its own transcript
-  counted: number; // up to where what it used was told
 }
 
 export class ClaudeAgents {
@@ -30,10 +23,7 @@ export class ClaudeAgents {
   private readonly calls = new Map<string, { kind: string; description: string; by: string | null }>(); // whose agent has not started yet
   private readonly timers = new Set<NodeJS.Timeout>();
 
-  constructor(
-    private readonly item: (item: TranscriptItem) => void,
-    private readonly used: (by: Used[]) => void = () => {},
-  ) {}
+  constructor(private readonly item: (item: TranscriptItem) => void) {}
 
   // PreToolUse of the Agent tool, of the chat (`by` null) or of one of its agents.
   called(callId: string, input: Json | undefined, by: string | null): void {
@@ -61,10 +51,9 @@ export class ClaudeAgents {
       again.cut = 0;
       return this.report(id, (callId) => startedItem(id, again, callId));
     }
-    const name = path.join(String(body.transcript_path ?? '').replace(/\.jsonl$/, ''), 'subagents', `agent-${id}`);
-    const a: Agent = { callId: id, by: null, kind, description: kind, returned: false, working: true, cut: 0, held: [], file: `${name}.jsonl`, counted: 0 };
+    const a: Agent = { callId: id, by: null, kind, description: kind, returned: false, working: true, cut: 0, held: [] };
     this.agents.set(id, a);
-    const file = `${name}.meta.json`;
+    const file = path.join(String(body.transcript_path ?? '').replace(/\.jsonl$/, ''), 'subagents', `agent-${id}.meta.json`);
     const until = Date.now() + META_MS;
     const look = () => {
       if (!a.held) return;
@@ -86,7 +75,6 @@ export class ClaudeAgents {
     const a = this.agents.get(id);
     if (!a) return; // the CLI also runs some of its own, e.g. to suggest what to write next
     a.working = false;
-    this.countSoon(a);
     const text = String(body.last_assistant_message ?? '');
     this.report(id, (callId) => ({ type: 'subagent', callId, status: 'done', description: '', ...(text ? { text } : {}) }));
   }
@@ -108,7 +96,6 @@ export class ClaudeAgents {
     const over = [...this.agents].filter(([id, a]) => a.working && !this.goesOn(id, running));
     for (const [, a] of over) {
       a.cut = Date.now();
-      this.countSoon(a);
       if (a.held) continue; // not known yet who waits for it: see known()
       a.working = false;
       this.item(failed(a.callId));
@@ -123,35 +110,6 @@ export class ClaudeAgents {
     if (running?.includes(id)) return true;
     if (a.held) return !!running?.length;
     return a.returned ? !running : a.by !== null && this.goesOn(a.by, running);
-  }
-
-  // Its hooks say nothing of what it used; its file does.
-  private countSoon(a: Agent): void {
-    const timer = setTimeout(() => {
-      this.timers.delete(timer);
-      void this.count(a);
-    }, USED_MS);
-    this.timers.add(timer);
-  }
-
-  private async count(a: Agent): Promise<void> {
-    const size = await stat(a.file).then((s) => s.size, () => 0);
-    if (size <= a.counted) return;
-    const { lines, end } = await linesIn(a.file, a.counted, size);
-    a.counted = end;
-    const by = new Map<string, Used>();
-    for (const [i, line] of lines.entries()) {
-      if (i % 50 === 49) await breath(); // a long file, and the engine has other things to do
-      if (!line.includes('"usage"')) continue;
-      try {
-        const { message, timestamp } = JSON.parse(line) as Json;
-        const used = usedBy(message, String(timestamp ?? new Date().toISOString()));
-        if (used) by.set(used.id, used);
-      } catch {
-        // Its other lines still count.
-      }
-    }
-    if (by.size) this.used([...by.values()]);
   }
 
   close(): void {

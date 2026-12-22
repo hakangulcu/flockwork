@@ -90,26 +90,6 @@ describe('an agent is at work only while its CLI says so', () => {
     expect(states(t)).toEqual(['- > x (c1): done']);
   });
 
-  it('Claude: what an agent used comes from its own file once it stops, and only what is new when it stops again', async () => {
-    const session = path.join(tempDir(), 's.jsonl');
-    const file = path.join(session.replace('.jsonl', ''), 'subagents', 'agent-x.jsonl');
-    const reply = (id: string, output: number) => fs.appendFileSync(file, `${JSON.stringify({ timestamp: '2026-12-19T00:00:00.000Z', message: { id, content: [], usage: { input_tokens: 5, cache_creation_input_tokens: 10, cache_read_input_tokens: 700, output_tokens: output } } })}\n`);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const told: unknown[] = [];
-    const a = new ClaudeAgents(() => {}, (by) => void told.push(...by.map((u) => [u.id, u.input, u.cached, u.output])));
-    const hook = { agent_id: 'x', agent_type: 'Plan', transcript_path: session };
-    a.started(hook);
-    reply('m1', 1);
-    reply('m1', 40);
-    a.stopped(hook);
-    await vi.waitFor(() => expect(told).toEqual([['m1', 15, 700, 40]]), 3_000);
-    reply('m2', 9);
-    a.started(hook);
-    a.stopped(hook);
-    await vi.waitFor(() => expect(told).toEqual([['m1', 15, 700, 40], ['m2', 15, 700, 9]]), 3_000);
-    a.close();
-  });
-
   it('Claude: Esc, or the word that nothing runs, comes before the files that name their calls', async () => {
     for (const end of [null, []]) {
       const { t, a, hook, calls, file } = claude();

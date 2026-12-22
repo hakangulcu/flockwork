@@ -161,7 +161,7 @@ export class GeminiAgents {
       child.failed = l.status === 'ERROR';
       if (child.failed) return;
       const used = usedIn(l, child.id);
-      if (used) this.used([used]);
+      if (used) this.used([{ ...used, agent: child.id }]);
       this.wakes(child); // its own retry went through after all, for example
       child.words = String(l.content ?? '').trim() || child.words;
       const calls = callsIn(l, child.id, this.server);

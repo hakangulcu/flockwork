@@ -13,7 +13,7 @@ import { AgentTree } from '../agents.js';
 import { INTERRUPTED_THERE } from '../../shared/cuts.js';
 import { BLANK, claudeSinceOrder, isOrder, parseClaudeLines, TRANSCRIPT_MAX_BYTES, type ClaudeParseState } from './claude-history.js';
 import { capText } from './common.js';
-import type { ImportedTranscriptEntry, Used } from './types.js';
+import type { ImportedTranscriptEntry } from './types.js';
 import type { UnreadableLine } from './unreadable.js';
 
 type Json = Record<string, any>;
@@ -63,7 +63,6 @@ export interface AgentNews {
   unreadable: UnreadableLine[];
   offsets: Record<string, number>;
   changed: boolean; // the tree
-  used: Used[];
 }
 
 export class ClaudeOutsideAgents {
@@ -81,7 +80,7 @@ export class ClaudeOutsideAgents {
   private takenUp = false;
   private hasRuns = false; // of workflows
   private at = 0;
-  private news: AgentNews = { entries: [], unreadable: [], offsets: {}, changed: false, used: [] };
+  private news: AgentNews = { entries: [], unreadable: [], offsets: {}, changed: false };
 
   constructor(
     readonly file: string, // of the chat
@@ -105,7 +104,7 @@ export class ClaudeOutsideAgents {
   // Missing: the chat is new here. What stands in those files up to `floor` the app wrote itself, and the agents that ended
   // before the last order are history.
   async look(since: number, offsets: Record<string, number> | undefined, floor: string | null): Promise<AgentNews> {
-    this.news = { entries: [], unreadable: [], offsets: { ...offsets }, changed: false, used: [] };
+    this.news = { entries: [], unreadable: [], offsets: { ...offsets }, changed: false };
     const changed = await this.scan();
     const over = this.takenUp ? await this.goOn(changed, since) : await this.takeUp(since, offsets, floor);
     this.takenUp = true;
@@ -252,7 +251,6 @@ export class ClaudeOutsideAgents {
     a.last = Math.max(a.last, Date.parse(state.lastAt));
     this.news.unreadable.push(...unreadable.map((u) => u.line));
     this.results(entries);
-    this.news.used.push(...entries.flatMap((e) => (e.use ? [e.use] : [])));
     const steps: Entry[] = [];
     for (const { at, item } of entries) {
       if (item.type === 'assistant_text') a.words = item.text;
@@ -394,7 +392,7 @@ function json(line: string): Json | null {
 }
 
 // The whole lines in a part of a file, and where the last one ends. cut: the part begins within one.
-export async function linesIn(file: string, from: number, to: number, cut = false): Promise<{ lines: string[]; end: number }> {
+async function linesIn(file: string, from: number, to: number, cut = false): Promise<{ lines: string[]; end: number }> {
   const handle = await fs.open(file, 'r').catch(() => null);
   if (!handle) return { lines: [], end: from };
   try {

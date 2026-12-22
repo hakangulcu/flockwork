@@ -93,8 +93,9 @@ const MIGRATIONS: string[] = [
   `
   CREATE TABLE IF NOT EXISTS used (
     id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, account_id TEXT NOT NULL, at INTEGER NOT NULL,
-    input INTEGER, output INTEGER, cached INTEGER, cost REAL, fixed INTEGER NOT NULL
+    input INTEGER, output INTEGER, cached INTEGER, cost REAL, fixed INTEGER NOT NULL, agent TEXT
   ) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS agent_files (file TEXT PRIMARY KEY, read_to INTEGER NOT NULL, at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS worked (
     chat_id TEXT NOT NULL, account_id TEXT NOT NULL, slot INTEGER NOT NULL, ms INTEGER NOT NULL, PRIMARY KEY (chat_id, account_id, slot)
   ) WITHOUT ROWID;

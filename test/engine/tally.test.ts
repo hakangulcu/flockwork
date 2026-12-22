@@ -1,5 +1,5 @@
 // What the engine tells of the use and the progress of a task, with real git and a real store.
-import { mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import type { AppState, Chat, EngineEvent, Task } from '../../src/shared/protocol.js';
@@ -17,7 +17,7 @@ it('counts the turns and the agents of the chats of a task, once, also after a m
   h = await startHarness();
   const task = (await h.setup({ Coder: 'Claude Work', Helper: 'Claude Personal' }, { task: true })).taskId!;
   h.claude.turnUsage = { inputTokens: 100, outputTokens: 10, cacheReadTokens: 1000, costUsd: 0.1, replies: ['msg_1'] };
-  const reply = { id: 'msg_agent', at: new Date().toISOString(), input: 7, output: 3, cached: null };
+  const reply = { id: 'msg_agent', at: new Date().toISOString(), input: 7, output: 3, cached: null, agent: 'x' };
   h.scripts.set('Coder', (_, ctx) => {
     for (let i = 0; i < 2; i++) ctx.emit({ type: 'used', by: [reply] });
     return 'done';
@@ -51,7 +51,7 @@ it('takes a session file that is read again, or copied, only once', async () => 
   const store = new Store(path.join(h.dataDir, 'own'));
   const at = new Date().toISOString();
   const chat = (id: string) => ({ id, name: id, taskId: 't', accountId: 'a', sessionId: `s-${id}` }) as Chat;
-  const tally = new Tally({ store, now: Date.now, chat, chats: () => [], tasks: new Map(), provider: () => 'claude', emit: () => {} });
+  const tally = new Tally({ store, now: Date.now, chat, chats: () => [], tasks: new Map(), provider: () => 'claude', sessionFile: () => null, emit: () => {} });
   const line = (id: string, output: number): ImportedTranscriptEntry => ({ at, key: `u:${id}${output}`, item: { type: 'assistant_text', text: 'x' }, use: { id, at, input: 5, output, cached: 50 } });
   tally.read(chat('one'), [line('m1', 1), line('m1', 30), line('m2', 4)]);
   tally.read(chat('one'), [line('m1', 1), line('m1', 30), line('m2', 4)]);
@@ -65,6 +65,44 @@ it('takes a session file that is read again, or copied, only once', async () => 
   store.close();
 });
 
+it('counts the agents of a chat from their own files while they still work, also those of a workflow, each request once', async () => {
+  h = await startHarness();
+  await h.setup({});
+  const session = path.join(h.dataDir, 'claude/s-1.jsonl');
+  const file = (name: string) => path.join(session.replace('.jsonl', ''), 'subagents', name);
+  mkdirSync(file('workflows/wf_1'), { recursive: true });
+  const reply = (name: string, id: string, output: number, at = Date.now()) =>
+    appendFileSync(file(name), `${JSON.stringify({ type: 'assistant', isSidechain: true, timestamp: new Date(at).toISOString(), message: { id, model: 'claude-opus-5-6', content: [], usage: { input_tokens: 2, cache_creation_input_tokens: 8, cache_read_input_tokens: 500, output_tokens: output } } })}\n`);
+  let chat = { id: 'c', name: 'Lead', taskId: 't', accountId: 'a', sessionId: 's-1', cwd: '/', state: 'working' } as Chat;
+  const open = (store: Store) => new Tally({ store, now: Date.now, chat: () => chat, chats: () => [chat], tasks: new Map(), provider: () => 'claude', sessionFile: (_, id) => (id === 's-1' ? session : null), emit: () => {} });
+  const look = (t: Tally) => (t as unknown as { look(): Promise<void> }).look();
+  let store = new Store(path.join(h.dataDir, 'own'));
+  let tally = open(store);
+  tally.hears({ type: 'chat', chat });
+  reply('agent-x.jsonl', 'before', 9_000, Date.now() - 3_600_000); // before the app counted: it does not know what its lead used then
+  reply('agent-x.jsonl', 'm1', 3);
+  reply('agent-x.jsonl', 'm1', 3);
+  reply('workflows/wf_1/agent-y.jsonl', 'm2', 400);
+  await look(tally);
+  reply('agent-x.jsonl', 'm1', 1_000); // the same request goes on
+  appendFileSync(file('agent-x.jsonl'), '{"type":"assistant","half');
+  chat = { ...chat, accountId: 'b', sessionId: 's-2' }; // it moved, and its agents wrote their last on the old account
+  tally.hears({ type: 'chat', chat });
+  reply('workflows/wf_1/agent-y.jsonl', 'm3', 50);
+  await look(tally);
+  const all = { tokens: { input: 30, output: 1_450, cached: 1_500 }, agents: 2, workMs: 0 };
+  expect(tally.state().use.tasks[0]!.week).toMatchObject({ ...all, workMs: expect.any(Number) });
+  expect(tally.state().use.accounts.find((a) => a.accountId === 'a')!.week.tokens).toEqual(all.tokens);
+  tally.shutdown();
+  store.close();
+  chat = { ...chat, accountId: 'a', sessionId: 's-1' };
+  tally = open((store = new Store(path.join(h.dataDir, 'own'))));
+  await look(tally);
+  expect(tally.state().use.tasks[0]!.week).toMatchObject({ tokens: all.tokens, agents: 2 });
+  tally.shutdown();
+  store.close();
+});
+
 it('asks git before it says that a task is stalled: a command can change a file too', async () => {
   h = await startHarness();
   await h.setup({});
@@ -74,7 +112,7 @@ it('asks git before it says that a task is stalled: a command can change a file 
   const store = new Store(path.join(h.dataDir, 'own'));
   const chat = { id: 'c', name: 'Coder', taskId: 't', accountId: 'a', isCoder: true, state: 'working', step: null, cwd: repo } as unknown as Chat;
   const events: EngineEvent[] = [];
-  const tally = new Tally({ store, now: () => now, chat: () => chat, chats: () => [chat], tasks: new Map([['t', { id: 't', status: 'open', worktreePath: repo, codeWorktreePath: null } as unknown as Task]]), provider: () => 'claude', emit: (e) => void events.push(e) });
+  const tally = new Tally({ store, now: () => now, chat: () => chat, chats: () => [chat], tasks: new Map([['t', { id: 't', status: 'open', worktreePath: repo, codeWorktreePath: null } as unknown as Task]]), provider: () => 'claude', sessionFile: () => null, emit: (e) => void events.push(e) });
   const minutes = (n: number) => {
     for (let i = 0; i < n; i++) {
       now += 60_000;

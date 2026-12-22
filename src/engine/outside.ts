@@ -226,7 +226,7 @@ export interface OutsideDeps {
   markCompacted(chatId: Id): void;
   wrote(chat: Chat, entries: readonly ImportedTranscriptEntry[], model: string | null): void; // new lines of an outside run, and the model they name
   unreadable(chat: Chat, lines: readonly UnreadableLine[]): void; // of what an outside CLI wrote
-  used(chat: Chat, by: readonly Used[]): void; // by its agents
+  used(chat: Chat, by: readonly Used[]): void; // by its agents (Gemini)
   log(line: string): void;
 }
 
@@ -956,9 +956,8 @@ export class OutsideFollower {
     if (since === null && Date.now() - entry.followedAt < UNSURE_MS) return;
     if (entry.claude?.file !== cursor.file) entry.claude = new ClaudeOutsideAgents(cursor.file, () => this.toldAgents(chat.id));
     const { claude } = entry;
-    const { entries, unreadable, offsets, changed, used } = await claude.look(since ?? 0, cursor.agents, cursor.floor ?? null);
+    const { entries, unreadable, offsets, changed } = await claude.look(since ?? 0, cursor.agents, cursor.floor ?? null);
     if (this.deps.closing() || this.watched.get(chat.id) !== entry) return;
-    if (used.length) this.deps.used(chat, used);
     const known = cursor.agents;
     if (entries.length || unreadable.length || !known || Object.keys(offsets).some((name) => offsets[name] !== known[name])) {
       const next = { ...cursor, agents: offsets };

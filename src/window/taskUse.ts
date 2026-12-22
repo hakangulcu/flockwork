@@ -12,7 +12,7 @@ const worked = (ms: number) => (ms < 60 * MIN ? `${Math.round(ms / MIN)} min` : 
 function sumText(s: UseSum, cache = false): string {
   const t = s.tokens;
   const used = !t ? 'tokens not reported' : `${s.gaps ? 'at least ' : ''}${tokens(t.input)} tokens in, ${tokens(t.output)} out${cache && t.cached !== null ? `, ${tokens(t.cached)} read from the cache` : ''}`;
-  return `${used}${s.workMs >= MIN ? `, ${worked(s.workMs)} at work` : ''}`;
+  return `${used}${s.agents ? ` with ${s.agents} ${s.agents === 1 ? 'agent' : 'agents'}` : ''}${s.workMs >= MIN ? `, ${worked(s.workMs)} at work` : ''}`;
 }
 
 // Always an estimate, and it says so.

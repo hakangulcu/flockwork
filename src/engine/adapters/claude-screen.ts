@@ -126,7 +126,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private readonly tools = new Map<HookCall, Json | undefined>();
   private toolAt = 0; // when the last one was let go
   private readonly edits = new Map<string, { name: string; input: Json }>(); // edit tool calls waiting for their result
-  private readonly agents = new ClaudeAgents((item) => this.item(item), (by) => this.emit({ type: 'used', by }));
+  private readonly agents = new ClaudeAgents((item) => this.item(item));
   private background = 0; // tasks that run on after the turn
 
   private cost: number | null = null;
