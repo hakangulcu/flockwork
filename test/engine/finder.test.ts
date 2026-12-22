@@ -6,12 +6,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
+import { claudeRunningSessions } from '../../src/engine/adapters/claude-history.js';
 import { processStart, type Process } from '../../src/engine/adapters/common.js';
 import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import type { OpenSession } from '../../src/engine/adapters/types.js';
-import type { RepoEntry, TakenOver, Trail, TranscriptEvent } from '../../src/shared/protocol.js';
+import type { Account, RepoEntry, TakenOver, Trail, TranscriptEvent } from '../../src/shared/protocol.js';
 import { Store } from '../../src/engine/store.js';
 import { ACCOUNTS, git, startHarness, type Harness, type ToolReply } from './harness.js';
 
@@ -86,6 +87,7 @@ const projectOf = (name: string) => h.engine.snapshot().projects.find((p) => p.i
 let lookedAt = 0; // how often the app has asked what runs
 // The app looks at least twice from beginning to end, also at the files that it follows.
 const looks = async () => {
+  await claudeRunningSessions({ configDir: null } as Account, home, new Set(), new Set()); // reads the records now: the app's looks share a read for half a second
   const [from, since] = [lookedAt, Date.now()];
   await new Promise((r) => setTimeout(r, 100));
   await h.waitFor(() => lookedAt >= from + 4 || (lookedAt === from && Date.now() - since > 250), 'some looks'); // none when open chats do not show
@@ -103,7 +105,7 @@ it('shows what is open in terminals by itself, on its account and in the place o
   const other = repo('code/other');
   git(other, 'worktree', 'add', '--quiet', '-b', 'side', path.join(home, 'code/other-side'));
   const notes = folder('notes');
-  const temp = fs.mkdtempSync('/tmp/orch-finder-');
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-finder-'));
   session('s-mine', mine, 'Fix the login', '.claude-personal');
   session('s-side', path.join(home, 'code/other-side'), 'Side work');
   write(fileOf('s-notes', notes), said(notes, 'c1', 'Plan the week'), { ...answered('c2', 'Done.'), message: { ...answered('c2', 'Done.').message, model: 'claude-sonnet-5-5', usage: { input_tokens: 300, output_tokens: 200 } } });
@@ -863,7 +865,7 @@ it('shows a chat that another one started through scripts under it, with one ask
   await start();
   const { taskId } = await h.setup({}, { task: true });
   const tree = h.engine.snapshot().tasks[0]!.worktreePath!;
-  const temp = fs.mkdtempSync('/tmp/orch-started-');
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-started-'));
   session('s-a', tree, 'Alpha');
   const alpha = await open('s-a', tree);
   await h.waitFor(() => h.chat('Alpha'), 'the caller');
@@ -1013,7 +1015,7 @@ it('names a Gemini chat that a script runs in a temporary folder by the first li
   await start();
   useAgy();
   await h.waitFor(() => h.chat('Caller'), 'the caller');
-  const temp = fs.mkdtempSync('/tmp/orch-started-');
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-started-'));
   const prompt = (line: string) => ({ type: 'USER_INPUT', content: `<USER_REQUEST>\n${line}\n\nRead all of it first, then say in ten lines or fewer what is wrong with it.\n</USER_REQUEST>` });
   const nameOf = async (id: string, cwd: string, line: string) => {
     agyLogOf(id, prompt(line), { type: 'PLANNER_RESPONSE', content: 'ok' });
@@ -1110,7 +1112,7 @@ it('adds a chat that only a command names under its caller, and says so when it 
 
 it('goes on here with a chat that a command started: under its caller, never as a project of its temporary folder, and read only while the caller runs it again', async () => {
   const dir = repo('code/app');
-  const temp = fs.mkdtempSync('/tmp/orch-started-');
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-started-'));
   session('s-a', dir, 'Alpha');
   const alpha = await open('s-a', dir);
   await start();
@@ -1177,7 +1179,7 @@ it('goes on here with a chat that a command started: under its caller, never as 
 
 it('goes on from the history with a chat that a command started, in the project of its caller, which is gone from the map too', async () => {
   const dir = repo('code/app');
-  const temp = fs.mkdtempSync('/tmp/orch-started-');
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-started-'));
   session('s-a', dir, 'Alpha');
   const alpha = await open('s-a', dir);
   await start();

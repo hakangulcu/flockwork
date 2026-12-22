@@ -545,7 +545,11 @@ export async function startHarness(
           firstMessage: null,
         });
       }
-      await h.waitFor(() => Object.keys(chats).every((n) => h.chat(n).state === 'idle' || h.chat(n).runs === 'screen'), 'chats started'); // a CLI on a screen may ask something first
+      await h.waitFor(() => {
+        const crashed = Object.keys(chats).find((n) => h.chat(n).state === 'crashed');
+        if (crashed) throw new Error(`"${crashed}" could not start`);
+        return Object.keys(chats).every((n) => h.chat(n).state === 'idle' || h.chat(n).runs === 'screen'); // a CLI on a screen may ask something first
+      }, 'chats started');
       return { projectId: project.id, taskId: task?.id ?? null };
     },
     async holdForUser(name) {

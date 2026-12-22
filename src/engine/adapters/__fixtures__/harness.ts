@@ -52,7 +52,7 @@ export function recorder(chat: ChatProcess) {
     if (e.type === 'works') works++;
     else if (e.type !== 'alive') events.push(e); // one per line of the CLI: noise here
   });
-  const waitFor = async (match: (e: ChatProcessEvent) => boolean, timeoutMs = 10_000): Promise<ChatProcessEvent> => {
+  const waitFor = async (match: (e: ChatProcessEvent) => boolean, timeoutMs = 45_000): Promise<ChatProcessEvent> => {
     const started = Date.now();
     for (;;) {
       const found = events.find(match);

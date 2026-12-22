@@ -1,6 +1,6 @@
 // What a run of the tests has around it: a temp folder of its own, whose processes and files end with it, and shards that take about as long as each other.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdirSync, readdirSync, realpathSync, rmSync } from 'node:fs';
+import { mkdirSync, readdirSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { BaseSequencer, type TestSpecification } from 'vitest/node';
@@ -41,18 +41,22 @@ function endRun(dir: string): string[] {
       process.kill(pid, 'SIGKILL');
     } catch {} // it has just ended
   }
-  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  } catch (err) {
+    console.error(`The tests' folder is still there: ${(err as Error).message}`);
+  }
   return [...left.values()];
 }
 
 export default function setup(): () => void {
-  const temp = realpathSync(os.tmpdir());
+  const temp = os.tmpdir(); // not its real path, which only lsof says: that ends with this one
   // Runs that were killed could not tidy up.
   for (const name of readdirSync(temp)) {
     const pid = Number(NAME.exec(name)?.[1]);
-    if (pid && !alive(pid)) endRun(path.join(temp, name));
+    if (pid && (pid === process.pid || !alive(pid))) endRun(path.join(temp, name)); // or one that had this pid
   }
-  const dir = path.join(os.tmpdir(), `ot-${process.pid}`);
+  const dir = path.join(temp, `ot-${process.pid}`);
   mkdirSync(dir);
   process.env.TMPDIR = dir; // of the workers, and of all that they start
   realGit();

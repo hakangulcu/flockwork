@@ -1,10 +1,9 @@
 // The map as the user arranged it: places and groups, kept by the engine.
 import path from 'node:path';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it } from 'vitest';
 import type { Id, Project, Task, TaskGroup } from '../../src/shared/protocol.js';
 import { git, startHarness, type Harness } from './harness.js';
 
-vi.setConfig({ testTimeout: 30_000 }); // makes worktrees
 
 let h: Harness;
 afterEach(async () => {

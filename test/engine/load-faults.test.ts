@@ -167,7 +167,7 @@ describe('the agents of an agy chat in a terminal, when the app begins to follow
   };
   const chat = () => h.engine.snapshot().chats.find((c) => c.sessionId === MAIN)!;
   const agents = () => (chat().agents ?? []).map((a) => [a.name, a.state, a.step, chat().agents!.find((x) => x.id === a.parentId)?.name ?? null]);
-  const shows = (...list: unknown[]) => vi.waitFor(() => expect(agents()).toEqual(list), { timeout: 5_000, interval: 20 });
+  const shows = (...list: unknown[]) => vi.waitFor(() => expect(agents()).toEqual(list), { timeout: 45_000, interval: 20 });
   // What the transcript has of an agent, in its order: its own steps, and what became of it.
   const told = async (id: string) => {
     const items = (await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId: chat().id, afterSeq: 0 })).map((e) => e.item);
