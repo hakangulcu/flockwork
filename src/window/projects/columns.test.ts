@@ -21,6 +21,15 @@ const change = (name: string, x: Partial<Chat>) => (state = { ...state, chats: s
 const col = (id: string, was?: Column[]) => columns(was).find((c) => c.id === id)!;
 const names = (c: Column) => flat(c.pieces).map((x) => x.name);
 
+it('does not show as a result of a task that it is ready', () => {
+  const said = { text: 'It is ready for you.', at: ago(1) };
+  const before = col('harbor');
+  change('Tidy the release script', { taskId: makeTask.id, words: { seq: 9, said, answeredAt: said.at } });
+  const rest = col('harbor').rests.find((r) => r.id === before.rests[0]!.id)!;
+  expect(rest.text).toBe('');
+  expect(col('harbor').last?.text).not.toBe(said.text);
+});
+
 it('hangs what goes on under the one that started it, and lays what rests on the ground', () => {
   const harbor = col('harbor');
   expect(harbor.pieces.map((x) => [x.name, x.kids.map((k) => k.name)])).toEqual([['Offline sync', ['Sign-in flow']], ['Crash on resume', []]]);
@@ -81,6 +90,14 @@ it('gives each of the largest teams its own dots, and says how many are at work 
   expect(sync.teams.map((t) => [t.says, t.dots.map((d) => d.is).join()])).toEqual(Array(6).fill(['3 at work, 1 finished', 'done,working,working,working']));
   expect([sync.agents.working, sync.others]).toEqual([24, '6 more in 2 teams']);
   expect(sync.place).toBe('in your terminal');
+});
+
+it('says of a chat that rests that it ended with a question', () => {
+  const rest = col('harbor').rests[0]!;
+  const ends = { id: 'e', text: 'Shall I also rename the old ones?', at: ago(4) };
+  state = { ...state, chats: state.chats.map((c) => (c.id === rest.id ? { ...c, state: 'idle', closedAt: null, words: { ...c.words!, ends, answeredAt: ends.at, orderAt: ago(20) } } : c)) };
+  expect(col('harbor').rests.find((r) => r.id === rest.id)!.text).toBe('Ended with a question: Shall I also rename the old ones?');
+  expect(col('harbor').asks).toEqual([]); // nothing stands still for it
 });
 
 it('says what he answered until the chat speaks again', () => {
