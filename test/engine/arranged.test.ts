@@ -93,9 +93,17 @@ it('refuses what cannot be, and then moves nothing at all', async () => {
     await expect(arrange({ places: { [`term:${projectId}`]: bad } }), JSON.stringify(bad)).rejects.toThrow('a place on the map is two numbers');
     await expect(h.cmd({ type: 'make_group', projectId, name: 'New', place: bad as never })).rejects.toThrow('two numbers');
   }
+  for (const far of [100_001, -1e300]) {
+    await expect(arrange({ places: { [pay.id]: { x: far, y: 0 } } })).rejects.toThrow('too far out');
+    await expect(arrange({ groups: { [own.id]: { x: 0, y: far } } })).rejects.toThrow('too far out');
+  }
   for (const id of [foreign.id, `lone:${other.id}`, 'gone']) await expect(arrange({ places: { ...good, [id]: { x: 1, y: 1 } } }), id).rejects.toThrow('Nothing was moved: there is no task');
   await expect(arrange({ places: good, tasks: { [foreign.id]: own.id } })).rejects.toThrow('there is no task');
   for (const what of [{ tasks: { [pay.id]: theirs.id } }, { groups: { [theirs.id]: { x: 1, y: 1 } } }]) await expect(arrange({ places: good, ...what })).rejects.toThrow('That group is not on the map of "Demo" any more.');
   for (const name of [' ', 'a\nb']) await expect(h.cmd({ type: 'rename_group', projectId, groupId: own.id, name })).rejects.toThrow(/name/);
   expect(map(projectId)).toEqual(before);
+
+  for (let n = 1; n < 200; n++) await group(projectId, `Group ${n}`);
+  await expect(group(projectId, 'One more')).rejects.toThrow('has 200 groups');
+  expect(project(projectId).groups).toHaveLength(200);
 });

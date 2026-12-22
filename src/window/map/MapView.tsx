@@ -12,14 +12,15 @@ import { FarAreas, FarCard, farChat, farOf, type FarZoom } from './FarView';
 import { Group } from './GroupView';
 import { MapTools } from './MapTools';
 import { Chips, Legend, Lines, type Drawn } from './TalkLines';
-import { keepInSight, putDown, wayInto, wayOut, type Spot } from './arrange';
+import { keepInSight, putDown, stillOn, wayInto, wayOut, type Spot } from './arrange';
+import type { Act, Before, Run } from './desk';
 import { glide, listen, pickUp, type InHand } from './hand';
 import { betweenOf, middles, placeMap, sceneOf, type Board, type GroupBox, type Rect } from './layout';
 import { round, route, type Scene } from './lines';
 import { isFresh, keepLook, keepOrder, keepPlace, lookOf, orderOf, placeOf, readUnfolded, toggled } from './places';
 import { farScene, placeFar, type FarBoard } from './projects';
 import { areasOf, farBand, linksOf, mapAreas, pairOf, ranked, signOf, stateOf, talksOf, wantOf, type AreaData, type Link, type Talk } from './scene';
-import { useArranged, type Run, type Undo } from './useArranged';
+import { useArranged } from './useArranged';
 import { EDGE, MARGIN, START, fit, near, reveal, step, within, type Dir, type Room, type View } from './view';
 import './map.css';
 import './arrange.css';
@@ -42,7 +43,7 @@ export interface MapProps {
   liveMessageId: Id | null;
   toast: React.ReactNode;
   run: Run;
-  onUndoable(text: string, undo: () => void): void; // says what was done, with a button that takes it back
+  onUndoable(text: string, undo: () => Promise<boolean>): void; // says what was done, with a button that takes it back; false: it could not
   list: boolean; // the list of all chats is open beside it
   onList(): void;
   onTree(shut: (() => void) | null): void; // all the agents of a chat were unfolded: how to fold them again
@@ -165,12 +166,12 @@ export function MapView(props: MapProps) {
   // The map is put in order for this window; a list that opens under it changes nothing.
   const seq = `${turn} ${props.foldEvent.all} ${Math.round(room / 100)} ${Math.round(innerHeight / 100)}`;
   const holds = last.current.view === view ? last.current.seq === seq : isFresh(view);
-  const mine = useArranged(model, project, props.run);
+  const mine = useArranged(model, project, props.run, (to) => hands.current.standAs(to));
   const { arranged } = mine;
   const arrangedKey = JSON.stringify(arranged);
   const measured = box.height > 0;
   const board = useMemo(() => {
-    if (inHand.current && last.current.board && last.current.view === view) return last.current.board;
+    if (inHand.current && last.current.board && last.current.view === view) return stillOn(last.current.board, input);
     const b = keepSame(last.current.view === view ? last.current.board : undefined, placeMap(input, { width: room, height: box.height || innerHeight }, arranged, placeOf(view).kept ?? { ...EMPTY, order: orderOf(view) }, holds));
     if (!measured) return b; // nobody sees this one: how high the map is comes right after it
     last.current = { view, seq, board: b };
@@ -344,7 +345,7 @@ export function MapView(props: MapProps) {
   useEffect(() => {
     if (!props.zoomCmd) return;
     if (props.zoomCmd.dir === 'fit') fitAll();
-    else if (props.zoomCmd.dir === 'undo') undo();
+    else if (props.zoomCmd.dir === 'undo') void undo();
     else zoom(props.zoomCmd.dir === 'in' ? 1.25 : 1 / 1.25);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.zoomCmd?.seq]);
@@ -352,30 +353,38 @@ export function MapView(props: MapProps) {
   /* ---------- arranging it ---------- */
 
   // Puts an area or a group down, by hand or from a menu; what is in the way steps aside. False: it left meanwhile.
-  const place = (id: string, to: Spot, group: string | null): boolean => {
+  const place = (id: string, to: Spot, into: string | null): boolean => {
+    const group = board.groups.some((g) => g.id === into) ? into : null;
     const act = putDown(board, arranged.placed, id, to, group);
     if (!act || !worldRef.current || !(areas.some((a) => a.key === id) || arranged.groups.some((g) => g.id === id))) return false;
     const name = areas.find((a) => a.key === id)?.name;
     const said = id in act.tasks! && (group ? `${name} is now in ${board.groups.find((g) => g.id === group)?.name}` : `${name} is in no group now`);
     glide(worldRef.current);
-    mine.act(act, board.kept, said || undefined);
+    mine.put(act, board.kept, said || undefined);
     return true;
   };
-  const undo = (which?: Undo) => {
-    if (inHand.current) return;
-    const was = mine.undo(which);
-    if (!was) return;
-    keepPlace(was.projectId, { kept: was.kept }); // also what the app had placed stands there again
-    if (was.view) keepLook(was.projectId, { ...was.view, fitted: false }, area);
-    if (was.projectId !== view || !worldRef.current) return;
+  // As it stood before something: also what the app itself had put somewhere.
+  const standAs = (to: Before) => {
+    keepPlace(to.projectId, { kept: to.kept });
+    if (to.view) keepLook(to.projectId, { ...to.view, fitted: false }, area);
+    if (to.projectId !== view || !worldRef.current) return;
     glide(worldRef.current);
-    if (was.view) put(was.view, true);
+    if (to.view) put(to.view, true);
+  };
+  const undo = (which?: Act): Promise<boolean> => {
+    if (inHand.current) return Promise.resolve(false);
+    const { scale, tx, ty } = t.current;
+    const elsewhere = which && which.projectId !== view;
+    const was = mine.undo((elsewhere ? placeOf(which.projectId).kept : board.kept) ?? EMPTY, elsewhere ? undefined : { scale, tx, ty }, which);
+    if (!was) return Promise.resolve(true);
+    standAs(was.to);
+    return was.done;
   };
   const tidyUp = () => {
     const { scale, tx, ty } = t.current;
-    const was = mine.tidy(board.kept, { scale, tx, ty });
+    const done = mine.tidy(board.kept, { scale, tx, ty });
     fitAll();
-    if (was) props.onUndoable('Put in the order of the app', () => hands.current.undo(was));
+    void done.then((act) => act && props.onUndoable('Put in the order of the app', () => hands.current.undo(act)));
   };
   // An empty one, or one around a task where it stands.
   const newGroup = (task?: string) => void mine.make().then((g) => setMade({ id: g.id, task }), () => {});
@@ -397,7 +406,7 @@ export function MapView(props: MapProps) {
     else fitAll();
     setTimeout(() => setNaming(g.id), GLIDE + 50); // a field that goes out of sight on the way would lose the keys
   }, [made, board]); // eslint-disable-line react-hooks/exhaustive-deps
-  const latest = { put, zoom, place, undo, newGroup, rename: mine.rename, removeGroup: mine.remove, board, area };
+  const latest = { put, zoom, place, undo, standAs, newGroup, rename: (id: Id, name: string) => mine.rename(id, name, board.kept), removeGroup: (id: Id) => mine.remove(id, board.kept), board, area };
   const hands = useRef(latest);
   hands.current = latest;
 
@@ -418,7 +427,7 @@ export function MapView(props: MapProps) {
           const { to, group } = end();
           inHand.current = null;
           setDrops((n) => n + 1); // what came meanwhile shows now
-          if (back || !hands.current.place(id, to, group)) for (const el of worldRef.current!.querySelectorAll('.held')) el.classList.remove('held');
+          if (back || !hands.current.place(id, to, group)) for (const el of worldRef.current?.querySelectorAll('.held') ?? []) el.classList.remove('held');
         },
       }),
     [], // eslint-disable-line react-hooks/exhaustive-deps

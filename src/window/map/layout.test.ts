@@ -322,7 +322,7 @@ describe('a map laid out before', () => {
       }
   });
 
-  it('draws a frame around the tasks of a group, also around none, and lets one in without moving the others', () => {
+  it('draws a frame around the tasks of a group, also around none, and moves no task when one comes in or the group goes', () => {
     const areas = ['a', 'b', 'c', 'd', 'e', 'f'].map((k) => task(k));
     const groups = [{ id: 'g', name: 'Checkout', tasks: ['b', 'e'] }, { id: 'none', name: 'Later', tasks: [] }];
     const b = placeMap(areas, ROOM, { groups });
@@ -333,6 +333,7 @@ describe('a map laid out before', () => {
     const after = placeMap(areas, ROOM, { groups: more }, b.kept, true);
     expectClean(after, areas, more);
     for (const key of ['b', 'e']) expect(wheres(after)[key]).toEqual(wheres(b)[key]);
+    expect(wheres(placeMap(areas, ROOM, { groups: [groups[1]!] }, b.kept, true))).toEqual(wheres(b));
   });
 });
 

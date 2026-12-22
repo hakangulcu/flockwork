@@ -5,6 +5,7 @@ import { ImportDialog, NewChatDialog, NewProjectDialog, RemoveProjectDialog } fr
 import { AllProjects } from './components/AllProjects';
 import { StatusBar, Tree, runningCount } from './components/chrome';
 import { Home, type HomeAct } from './components/Home';
+import { Mended } from './components/Mended';
 import { Bare, TopBar, tabsOf, type Page } from './components/TopBar';
 import { ThemeSwitch } from './components/ThemeSwitch';
 import { ChatView } from './components/ChatView';
@@ -98,6 +99,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const toastId = useRef(0);
   const loaded = useRef(new Set<Id>());
   const mid = useRef<React.ReactNode>(null);
+  const broken = useRef(false); // the middle of the page could not be drawn
   const transcriptsRef = useRef(client.transcripts);
   transcriptsRef.current = client.transcripts;
   // The chat open in the panel now: its notifications are not shown while the window has focus.
@@ -655,12 +657,19 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     else openSettings(c && decides({ level: 'project', projectId: c.projectId }) ? 'p:' + c.projectId : '', 'limits');
   };
 
-  // Something is done already, and Undo takes it back.
-  const sayUndoable = (text: string, undo: () => void) => {
+  // Something is done already, and Undo takes it back. When that is refused, it stays to be tried again.
+  const sayUndoable = (text: string, undo: () => Promise<boolean>) => {
     const id = ++toastId.current;
     const close = () => setUndos((all) => all.filter((t) => t.id !== id));
-    setTimeout(close, TOAST_MS);
-    setUndos((all) => [{ id, text, undo: () => (close(), undo()) }, ...all]);
+    let timer: ReturnType<typeof setTimeout> | null = setTimeout(close, TOAST_MS);
+    const press = async () => {
+      if (!timer) return; // the first press is still on its way
+      clearTimeout(timer);
+      timer = null;
+      if (await undo()) close();
+      else timer = setTimeout(close, TOAST_MS);
+    };
+    setUndos((all) => [{ id, text, undo: () => void press() }, ...all]);
   };
 
   // Hides a chat or a project at once and sends its command when the undo time is over, so Undo has nothing to restore.
@@ -998,8 +1007,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     </main>
   );
   // Once seen, the map keeps its place and its zoom behind the other pages and a full-size chat. It is not drawn again there: it
-  // stays the same element.
-  if (shown !== 'all' && !fullChat)
+  // stays the same element. One that could not be drawn does not stay there: it would take the other pages with it.
+  if (broken.current && (shown === 'all' || fullChat || settings)) mid.current = null;
+  else if (shown !== 'all' && !fullChat && (mid.current || !settings))
     mid.current = (
       <>
           <MapView
@@ -1106,134 +1116,136 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         onSettings={() => openSettings()}
       />
       <div className="body" ref={bodyRef}>
-        {page === 'map' && treeOpen && <Tree
-          model={model}
-          view={view}
-          sel={sel}
-          only={only}
-          needsOnly={needsOnly}
-          folded={folded}
-          filterRef={filterRef}
-          onOpen={open}
-          onFull={openFull}
-          onGo={go}
-          onGoTask={goTask}
-          onTask={openTask}
-          onToggleFold={toggleFold}
-          onOnly={setOnly}
-          onNeedsOnly={setNeedsOnly}
-          history={panel === 'history'}
-          onHistory={() => (panel === 'history' ? shutAll() : openHistory())}
-          onClose={() => setTreeOpen(false)}
-        />}
-        {fullChat && (
-          <ChatView
-            key={fullChat.id}
+        <Mended at={`${page} ${view} ${!!settings} ${!!trailOf} ${fullChat?.id}`} onBroken={(is) => (broken.current = is)}>
+          {page === 'map' && treeOpen && <Tree
             model={model}
-            c={fullChat}
+            view={view}
+            sel={sel}
+            only={only}
+            needsOnly={needsOnly}
+            folded={folded}
+            filterRef={filterRef}
+            onOpen={open}
+            onFull={openFull}
+            onGo={go}
+            onGoTask={goTask}
+            onTask={openTask}
+            onToggleFold={toggleFold}
+            onOnly={setOnly}
+            onNeedsOnly={setNeedsOnly}
+            history={panel === 'history'}
+            onHistory={() => (panel === 'history' ? shutAll() : openHistory())}
+            onClose={() => setTreeOpen(false)}
+          />}
+          {fullChat && (
+            <ChatView
+              key={fullChat.id}
+              model={model}
+              c={fullChat}
+              run={run}
+              full
+              onFull={leaveFull}
+              onClose={leaveFull}
+              place={placed?.seq}
+              onOpenChat={open}
+              onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
+              onMerge={merge}
+              onRemove={remove}
+              goOn={goOn}
+              conn={conn}
+              {...tabs}
+              tab={placed ? 'chat' : tabs.tab}
+              onApp={onApp}
+              draft={draftFor && draftFor.chatId === fullChat.id ? draftFor.text : ''}
+              onDrafted={() => setDraftFor(null)}
+              onUnfoldTask={fullChat.taskId && folded.has(fullChat.taskId) && model.task(fullChat.taskId)?.status === 'open' ? () => toggleFold(fullChat.taskId!) : undefined}
+              toast={
+                <>
+                  {offbar}
+                  {toastBox}
+                </>
+              }
+            />
+          )}
+          <div className="mid" hidden={!!fullChat}>
+            {page === 'home' && (
+              <Home model={model} conn={conn} since={since} noAccount={noAccount} onAct={onHome} onMerges={setMerges}>
+                {offbar}
+                {toastBox}
+              </Home>
+            )}
+            {page === 'map' && shown === 'all' && !model.projects.length && nothing}
+            {page === 'map' && shown === 'all' && model.projects.length > 0 && (
+              <AllProjects model={model} projects={projects} ready={ready} onOpenChat={open} onTask={goTask} onMap={go}>
+                {offbar}
+                {toastBox}
+              </AllProjects>
+            )}
+            {/* The map stays mounted under the full view and behind the other pages, so coming back finds it as it was. */}
+            {mid.current && (
+              <div className="mid" hidden={shown === 'all'}>
+                {mid.current}
+              </div>
+            )}
+            {logOpen && <Log
+              model={model}
+              view={shown}
+              picked={exchange?.id ?? null}
+              height={logHeight}
+              limits={logRoom}
+              onHeight={setLogSize}
+              loadingOlder={olderBusy}
+              onPick={pickMessage}
+              onToggle={() => setLogOpen(false)}
+              onOlder={older}
+            />}
+          </div>
+          <SidePanel
+            model={model}
+            panel={fullChat ? '' : panel}
+            sel={sel}
+            view={shown}
+            width={sideWidth}
+            limits={sideRoom}
+            onWidth={setSideSize}
             run={run}
-            full
-            onFull={leaveFull}
-            onClose={leaveFull}
-            place={placed?.seq}
-            onOpenChat={open}
-            onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
+            draft={draftFor && draftFor.chatId === sel ? draftFor.text : ''}
+            onDrafted={() => setDraftFor(null)}
+            onClose={shutAll}
             onMerge={merge}
             onRemove={remove}
             goOn={goOn}
+            onImport={() => setDialog('existing')}
             conn={conn}
             {...tabs}
-            tab={placed ? 'chat' : tabs.tab}
             onApp={onApp}
-            draft={draftFor && draftFor.chatId === fullChat.id ? draftFor.text : ''}
-            onDrafted={() => setDraftFor(null)}
-            onUnfoldTask={fullChat.taskId && folded.has(fullChat.taskId) && model.task(fullChat.taskId)?.status === 'open' ? () => toggleFold(fullChat.taskId!) : undefined}
-            toast={
-              <>
-                {offbar}
-                {toastBox}
-              </>
-            }
+            onFull={openFull}
+            onOpenChat={open}
+            onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
+            folded={folded}
+            onToggleFold={toggleFold}
+            starting={startingTasks}
+            onStartTask={startSuggested}
+            onNewChatIn={newChatIn}
           />
-        )}
-        <div className="mid" hidden={!!fullChat}>
-          {page === 'home' && (
-            <Home model={model} conn={conn} since={since} noAccount={noAccount} onAct={onHome} onMerges={setMerges}>
+          {trailOf && <TrailView key={JSON.stringify(trailOf)} model={model} conn={conn} run={run} of={trailOf} at={trail!.at} onBack={closeTrail} onHistory={openHistory} onOpenChat={openFromTrail} onFrom={(of, at) => setTrail({ of, here, from: { ...trail!, at } })} />}
+          {settings && (
+            <Settings
+              model={model}
+              run={run}
+              at={settings.at}
+              from={settings.path.at(-1) ?? null}
+              guard={settingsGuard}
+              onGo={openSettings}
+              onBack={backInSettings}
+              onNewProject={() => setDialog('project')}
+              onRemoveProject={askRemoveProject}
+            >
               {offbar}
               {toastBox}
-            </Home>
+            </Settings>
           )}
-          {page === 'map' && shown === 'all' && !model.projects.length && nothing}
-          {page === 'map' && shown === 'all' && model.projects.length > 0 && (
-            <AllProjects model={model} projects={projects} ready={ready} onOpenChat={open} onTask={goTask} onMap={go}>
-              {offbar}
-              {toastBox}
-            </AllProjects>
-          )}
-          {/* The map stays mounted under the full view and behind the other pages, so coming back finds it as it was. */}
-          {mid.current && (
-            <div className="mid" hidden={shown === 'all'}>
-              {mid.current}
-            </div>
-          )}
-          {logOpen && <Log
-            model={model}
-            view={shown}
-            picked={exchange?.id ?? null}
-            height={logHeight}
-            limits={logRoom}
-            onHeight={setLogSize}
-            loadingOlder={olderBusy}
-            onPick={pickMessage}
-            onToggle={() => setLogOpen(false)}
-            onOlder={older}
-          />}
-        </div>
-        <SidePanel
-          model={model}
-          panel={fullChat ? '' : panel}
-          sel={sel}
-          view={shown}
-          width={sideWidth}
-          limits={sideRoom}
-          onWidth={setSideSize}
-          run={run}
-          draft={draftFor && draftFor.chatId === sel ? draftFor.text : ''}
-          onDrafted={() => setDraftFor(null)}
-          onClose={shutAll}
-          onMerge={merge}
-          onRemove={remove}
-          goOn={goOn}
-          onImport={() => setDialog('existing')}
-          conn={conn}
-          {...tabs}
-          onApp={onApp}
-          onFull={openFull}
-          onOpenChat={open}
-          onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
-          folded={folded}
-          onToggleFold={toggleFold}
-          starting={startingTasks}
-          onStartTask={startSuggested}
-          onNewChatIn={newChatIn}
-        />
-        {trailOf && <TrailView key={JSON.stringify(trailOf)} model={model} conn={conn} run={run} of={trailOf} at={trail!.at} onBack={closeTrail} onHistory={openHistory} onOpenChat={openFromTrail} onFrom={(of, at) => setTrail({ of, here, from: { ...trail!, at } })} />}
-        {settings && (
-          <Settings
-            model={model}
-            run={run}
-            at={settings.at}
-            from={settings.path.at(-1) ?? null}
-            guard={settingsGuard}
-            onGo={openSettings}
-            onBack={backInSettings}
-            onNewProject={() => setDialog('project')}
-            onRemoveProject={askRemoveProject}
-          >
-            {offbar}
-            {toastBox}
-          </Settings>
-        )}
+        </Mended>
       </div>
       <StatusBar hidden={!!settings} model={model} view={shown} needs={needingHere.length} status={status} engineNote={engineNote} onNeeds={() => nextNeeding(needingHere)} onSetup={openSetup}>
         <Waiting model={model} view={shown} log={logShows} onPick={pickMessage} onLog={showLog} />

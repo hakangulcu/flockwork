@@ -7603,7 +7603,8 @@ export class Engine {
       }
       case 'arrange_map': {
         const project = this.project(cmd.projectId);
-        this.saveMap(project, arrange(project, this.onMap(project), cmd));
+        const names = Object.fromEntries(Object.entries(cmd.names ?? {}).map(([id, name]) => [id, this.groupName(name)]));
+        this.saveMap(project, arrange(project, this.onMap(project), { ...cmd, names }));
         return null;
       }
       case 'make_group': {

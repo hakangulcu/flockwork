@@ -3,15 +3,15 @@
 //
 // What the user puts down stays there, and what is in its way steps aside, by the shortest way and no further than it must;
 // a group does so as a whole. With the first act all of the map becomes the user's: everything stays where they saw it.
-import type { Place, Project, Task, WindowCommandBody } from '../../shared/protocol';
-import { CLOSE, GAP, GROUP, LANE, PAD, bounds, frameOf, type Arranged, type Board, type Rect } from './layout';
+import type { Arrange } from '../../shared/arranged';
+import type { Id, Place, Project, Task } from '../../shared/protocol';
+import { CLOSE, GAP, GROUP, LANE, PAD, bounds, frameOf, type Arranged, type Board, type MapArea, type Rect } from './layout';
 import type { Room, View } from './view';
 
 export interface Spot {
   x: number;
   y: number;
 }
-export type Arrange = Omit<Extract<WindowCommandBody, { type: 'arrange_map' }>, 'type' | 'projectId'>;
 
 const REM = 14; // px: the map is laid out for text of this size
 const SIGHT = 112; // px on the screen: so much of the work stays in sight
@@ -103,15 +103,57 @@ export function putDown(b: Board, placed: Readonly<Record<string, Spot>>, id: st
   };
 }
 
-// What takes an act back. What came or went since is left out.
-export function undoOf(project: Project, tasks: readonly Task[], act: Arrange): Arrange {
-  const of = <T>(keys: object | undefined, was: (k: string) => T) => Object.fromEntries(Object.keys(keys ?? {}).map((k) => [k, was(k)]));
-  return {
-    places: of(act.places, (k) => project.places?.[k] ?? null),
-    groups: Object.fromEntries((project.groups ?? []).map((g) => [g.id, g.at])),
-    tasks: of(act.tasks, (k) => tasks.find((t) => t.id === k)?.groupId ?? null),
-  };
+/* ---------- taking it back ---------- */
+
+// How the user has the map: what an act changes of it, and only that, is taken back.
+export interface Stand {
+  places: Record<string, Place | null>;
+  tasks: Record<Id, Id | null>; // the group each is in
+  groups: Record<Id, { name: string; at: Place | null } | null>;
 }
+export const standOf = (project: Project, tasks: readonly Task[]): Stand => ({
+  places: { ...project.places },
+  tasks: Object.fromEntries(tasks.map((t) => [t.id, t.groupId ?? null])),
+  groups: Object.fromEntries((project.groups ?? []).map((g) => [g.id, { name: g.name, at: g.at }])),
+});
+export interface Change {
+  was: Stand;
+  is: Stand;
+}
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+// Takes changes back, the newest first, on the map as it is now. What something else changed since stays as it is: a place, a
+// group or its name is only given back while it is the one that the act left. Null: nothing of them is left.
+export function takeBack(changes: readonly Change[], project: Project, tasks: readonly Task[]): Arrange | null {
+  const from = standOf(project, tasks);
+  const to = structuredClone(from);
+  for (const { was, is } of changes.toReversed()) {
+    for (const [k, p] of changed(was.places, is.places)) if (same(to.places[k] ?? null, is.places[k] ?? null)) to.places[k] = p;
+    for (const [k, g] of changed(was.groups, is.groups)) {
+      const [now, old] = [to.groups[k] ?? null, is.groups[k] ?? null];
+      if (!g || !now) {
+        if (g && !old) to.groups[k] = { ...g }; // it had gone
+      } else if (old) to.groups[k] = { name: now.name === old.name ? g.name : now.name, at: same(now.at, old.at) ? g.at : now.at };
+    }
+    for (const [k, g] of changed(was.tasks, is.tasks)) if (k in to.tasks && to.tasks[k] === is.tasks[k] && (!g || to.groups[g])) to.tasks[k] = g;
+  }
+  const known = (k: string) => k in from.tasks || k.endsWith(`:${project.id}`);
+  const groups = changed(to.groups, from.groups).flatMap(([k, g]) => (g ? [[k, g] as const] : []));
+  const left = changed(to.tasks, from.tasks).flatMap(([k]) => (from.tasks[k] && to.groups[from.tasks[k]!] ? [from.tasks[k]!] : [])); // their frames go back, too
+  const act: Arrange = {
+    places: Object.fromEntries(changed(to.places, from.places).filter(([k]) => known(k))),
+    tasks: Object.fromEntries(changed(to.tasks, from.tasks)),
+    groups: Object.fromEntries([...left.map((k) => [k, to.groups[k]!.at] as const), ...groups.map(([k, g]) => [k, g.at] as const)]),
+    names: Object.fromEntries(groups.filter(([k, g]) => g.name !== from.groups[k]?.name).map(([k, g]) => [k, g.name])),
+  };
+  return Object.values(act).some((x) => Object.keys(x).length) ? act : null;
+}
+// What is another one there than here, as it is there.
+function changed<T>(there: Record<string, T>, here: Record<string, T>): [string, T | null][] {
+  return [...new Set([...Object.keys(there), ...Object.keys(here)])].filter((k) => !same(there[k] ?? null, here[k] ?? null)).map((k) => [k, there[k] ?? null]);
+}
+
+// An act without what has left the map since it was made up.
 export function stillThere(project: Project, tasks: readonly Task[], act: Arrange): Arrange {
   const task = new Set(tasks.map((t) => t.id));
   const group = new Set(project.groups?.map((g) => g.id));
@@ -120,6 +162,26 @@ export function stillThere(project: Project, tasks: readonly Task[], act: Arrang
     places: only(act.places, (k) => k.endsWith(`:${project.id}`) || task.has(k)),
     groups: only(act.groups, (k) => group.has(k)),
     tasks: only(act.tasks, (k, g) => task.has(k) && (g === null || group.has(g))),
+  };
+}
+
+/* ---------- while something is held ---------- */
+
+// The map stands still then, but only its places do: what has left it since, or has no agents any more, is not drawn.
+export function stillOn(b: Board, areas: readonly MapArea[]): Board {
+  const now = new Map(areas.map((a) => [a.key, a]));
+  const only = <T>(all: Record<string, T>, ids: ReadonlySet<string>) => Object.fromEntries(Object.entries(all).filter(([k]) => ids.has(k)));
+  const everyone = new Set(areas.flatMap((a) => a.chats.map((c) => c.id)));
+  return {
+    ...b,
+    areas: b.areas.flatMap((box) => {
+      const a = now.get(box.key);
+      if (!a) return [];
+      const chats = new Set(a.chats.map((c) => c.id));
+      return [{ ...box, cards: only(box.cards, chats), trees: only(box.trees, new Set(a.trees?.map((t) => t.id))), hidden: box.hidden.filter((id) => chats.has(id)), boss: box.boss.filter((l) => chats.has(l.from) && chats.has(l.to)) }];
+    }),
+    groups: b.groups.map((g) => ({ ...g, tasks: g.tasks.filter((k) => now.has(k)) })),
+    links: b.links.filter((l) => everyone.has(l.from) && everyone.has(l.to)),
   };
 }
 

@@ -798,8 +798,8 @@ export type WindowCommandBody =
   // The user's own order of a project's map: no chat can change it, and none is told.
   // All that one act changes, in one message: where areas stand, where the frames of empty groups do, and the group each
   // task is in. null: the app orders that area or frame again; the task is in no group. What is not named stays as it is,
-  // and when one part of it cannot be, nothing changes.
-  | { type: 'arrange_map'; projectId: Id; places?: Record<string, Place | null>; groups?: Record<Id, Place | null>; tasks?: Record<Id, Id | null> }
+  // and when one part of it cannot be, nothing changes. names: of groups. One that had gone comes back by it, with its id.
+  | { type: 'arrange_map'; projectId: Id; places?: Record<string, Place | null>; groups?: Record<Id, Place | null>; tasks?: Record<Id, Id | null>; names?: Record<Id, string> }
   | { type: 'make_group'; projectId: Id; name: string; place: Place | null } // an empty one. Reply data: TaskGroup
   | { type: 'rename_group'; projectId: Id; groupId: Id; name: string }
   | { type: 'remove_group'; projectId: Id; groupId: Id } // its tasks stay where they are

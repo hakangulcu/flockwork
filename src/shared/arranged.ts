@@ -3,20 +3,28 @@
 // `tasks` are those that the map shows: the open and the suggested ones of the project.
 import type { Id, Place, Project, Task, TaskGroup, WindowCommandBody } from './protocol.js';
 
-type Arrange = Omit<Extract<WindowCommandBody, { type: 'arrange_map' }>, 'type' | 'projectId'>;
+export type Arrange = Omit<Extract<WindowCommandBody, { type: 'arrange_map' }>, 'type' | 'projectId'>;
+
+const FAR = 100_000; // rem, any way: nobody gets there by hand
+const GROUPS = 200; // in a project
 
 // Returns the tasks that came into a group or left one.
 export function arrange(project: Project, tasks: readonly Task[], what: Arrange): Task[] {
-  const { places, groups, tasks: into } = { places: what.places ?? {}, groups: what.groups ?? {}, tasks: what.tasks ?? {} };
+  const { places, groups, tasks: into, names } = { places: what.places ?? {}, groups: what.groups ?? {}, tasks: what.tasks ?? {}, names: what.names ?? {} };
   const known = new Map(tasks.map((t) => [t.id, t]));
   const loose = [`lone:${project.id}`, `term:${project.id}`];
   for (const id of [...Object.keys(places).filter((k) => !loose.includes(k)), ...Object.keys(into)]) {
     if (!known.has(id)) throw new Error(`Nothing was moved: there is no task ${id} on the map of "${project.name}".`);
   }
-  for (const id of [...Object.keys(groups), ...Object.values(into)]) if (id !== null) groupOf(project, id);
+  // Of groups: one that had gone comes back by its name, and any other one gets a new one.
+  const all = (project.groups ?? []).map((g) => (g.id in names ? { ...g, name: names[g.id]! } : g));
+  for (const [id, name] of Object.entries(names)) if (!all.some((g) => g.id === id)) all.push({ id, name, at: null });
+  roomFor(project, all.length);
+  for (const id of [...Object.keys(groups), ...Object.values(into)]) if (id !== null) groupOf({ ...project, groups: all }, id);
   const at = Object.fromEntries(Object.entries(places).map(([id, p]) => [id, placeOf(p)]));
   const frames = Object.fromEntries(Object.entries(groups).map(([id, p]) => [id, placeOf(p)]));
 
+  if (Object.keys(names).length) project.groups = all;
   const moved = tasks.filter((t) => t.id in into && (t.groupId ?? null) !== into[t.id]);
   regroup(project, tasks, frames, () => {
     for (const t of moved) t.groupId = into[t.id]!;
@@ -27,6 +35,7 @@ export function arrange(project: Project, tasks: readonly Task[], what: Arrange)
 
 export function makeGroup(project: Project, id: Id, name: string, at: Place | null): TaskGroup {
   const group: TaskGroup = { id, name, at: placeOf(at) };
+  roomFor(project, (project.groups?.length ?? 0) + 1);
   project.groups = [...(project.groups ?? []), group];
   return group;
 }
@@ -75,8 +84,13 @@ function groupOf(project: Project, id: Id): TaskGroup {
   return group;
 }
 
+function roomFor(project: Project, groups: number): void {
+  if (groups > GROUPS) throw new Error(`"${project.name}" has ${GROUPS} groups already: remove one first.`);
+}
+
 function placeOf(p: Place | null): Place | null {
   if (p === null) return null;
   if (!Number.isFinite(p?.x) || !Number.isFinite(p?.y)) throw new Error('Nothing was moved: a place on the map is two numbers.');
+  if (Math.abs(p.x) > FAR || Math.abs(p.y) > FAR) throw new Error('Nothing was moved: that place is too far out.');
   return { x: p.x, y: p.y };
 }

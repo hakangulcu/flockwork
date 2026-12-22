@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { arrange } from '../../shared/arranged';
 import type { Project, Task } from '../../shared/protocol';
-import { arrangedOf, groupUnder, keepInSight, putDown, stillThere, undoOf, wayInto, wayOut, type Spot } from './arrange';
+import { arrangedOf, groupUnder, keepInSight, putDown, standOf, stillOn, stillThere, takeBack, wayInto, wayOut, type Spot } from './arrange';
 import { frameOf, placeMap, type AreaBox, type Board, type Kept, type MapArea, type Rect } from './layout';
 
 const ROOM = { width: 1440, height: 780 };
@@ -83,13 +83,14 @@ it('shows each thing where it was put, nothing over anything else, and as before
       const id = whole ? ['g', 'h'][random(2)]! : tasks[random(tasks.length)]!.id;
       const to = { x: random(2400) - 400, y: random(1600) - 400 };
       const act = putDown(b, arrangedOf(project, tasks).placed, id, to, whole ? null : [null, 'g', 'h'][random(3)]!)!;
-      const back = undoOf(project, tasks, act);
-      const was = now();
-      undo.push(() => {
-        arrange(project, tasks, back);
-        expect(now(), `seed ${seed}, act ${i} undone`).toEqual(was);
-      });
+      const before = now();
+      const was = standOf(project, tasks);
       arrange(project, tasks, act);
+      const is = standOf(project, tasks);
+      undo.push(() => {
+        arrange(project, tasks, takeBack([{ was, is }], project, tasks)!);
+        expect(now(), `seed ${seed}, act ${i} undone`).toEqual(before);
+      });
       b = show(b.kept);
       const what = `seed ${seed}, act ${i}: ${id}`;
       const at = [...b.areas, ...b.groups].find((x) => ('key' in x ? x.key : x.id) === id)!;
@@ -101,6 +102,19 @@ it('shows each thing where it was put, nothing over anything else, and as before
     for (const back of undo.reverse()) back();
     expect(show(first.kept).areas.map((a) => [a.key, a.x, a.y]), `seed ${seed}`).toEqual(first.areas.map((a) => [a.key, a.x, a.y]));
   }
+});
+
+it('draws of a map that stands still only who is still there', () => {
+  const chat = (id: string) => ({ id, parent: ['a2', 'a3'].includes(id) ? 'a1' : null, heights: [92], quiet: id === 'a4' });
+  const area = (key: string, ids: string[], trees: string[] = []): MapArea => ({ key, name: key, kind: key === 'a' ? 'loose' : 'task', slim: false, chats: ids.map(chat), trees: trees.map((id) => ({ id, name: id, depths: [0, 1] })) });
+  const groups = [{ id: 'g', name: 'G', tasks: ['b'] }];
+  const b = placeMap([area('a', ['a1', 'a2', 'a3', 'a4'], ['a2', 'a3']), area('b', ['b1'])], ROOM, { groups });
+  const [box] = b.areas;
+  expect([Object.keys(box!.cards), Object.keys(box!.trees), box!.hidden]).toEqual([['a1', 'a2', 'a3'], ['a2', 'a3'], ['a4']]);
+  // a2 has no agents any more, a3 and a4 have left, and so has the task b.
+  const after = stillOn(b, [area('a', ['a1', 'a2'])]);
+  expect(after.areas).toEqual([{ ...box, cards: { a1: box!.cards.a1, a2: box!.cards.a2 }, trees: {}, hidden: [], boss: box!.boss.filter((l) => l.to === 'a2') }]);
+  expect(after.groups).toEqual([{ ...b.groups[0], tasks: [] }]);
 });
 
 it('leaves out of an act what came or went since', () => {

@@ -503,8 +503,9 @@ export function placeMap(areas: readonly MapArea[], room: Room, { groups = [], p
   groups.forEach(group);
 
   // What the user placed, and with `hold` all that was there, stands where it was: `units`. The rest is `free`. One that came
-  // into a group or left it has no place yet, unless the user gave it one.
-  const at = (key: string) => placed[key] ?? (was?.groupOf[key] === groupOf[key] ? was?.places[key] : undefined);
+  // into a group or left it has no place yet, unless the user gave it one, or the group itself has gone.
+  const isGroup = new Set(groups.map((g) => g.id));
+  const at = (key: string) => placed[key] ?? (was?.groupOf[key] === groupOf[key] || (!groupOf[key] && !isGroup.has(was!.groupOf[key]!)) ? was?.places[key] : undefined);
   const stand = (b: Box, to: { x: number; y: number }) => (shift(b, to.x - b.x, to.y - b.y), b);
   const units: Box[] = [];
   let free: Box[] = [];
