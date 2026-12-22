@@ -6,10 +6,10 @@ import { createPortal } from 'react-dom';
 import { Said } from '../../../calm/parts';
 import type { Chat, Id } from '../../../../shared/protocol';
 import { RequestButton } from '../../../components/AllowButton';
-import { QuestionCard } from '../../../components/chat';
 import { IconButton, Menu, type MenuItem } from '../../../components/parts';
 import { useOpenTrail } from '../../../components/TrailButton';
-import { AllowRead, WholeRequest, useRead } from '../../../components/WholeRequest';
+import { useCut } from '../../../components/useCut';
+import { AllowRead, WholeRequest, fits, useRead } from '../../../components/WholeRequest';
 import { chatItems } from '../../chatItems';
 import { nameIn } from '../../../../shared/says';
 import { overOf, stillTold, type Over, type OverActs, type Press, type Told as Answered } from './state';
@@ -42,9 +42,11 @@ const Note = ({ children }: { children: string }) => <p className="ov-note">{chi
 const SAYS = { asks: 'asks you', limit: 'is at its limit', failed: 'has a problem', stopped: 'was stopped' };
 
 function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
-  const { tone, word, said, text, place, pending, facts, ask, of, notes, presses } = over;
+  const { tone, word, said, text, place, pending, facts, ask, of, notes, presses, cut } = over;
   const about = { place, facts };
   const reading = useRead(pending && { ...pending, about });
+  const [question, unread] = useCut<HTMLParagraphElement>(text);
+  const all = pending ? fits(reading) : !ask || !unread; // whether all that he answers can be read here
   const [answer, setAnswer] = useState<string | null>(null);
   useEffect(() => {
     if (answer === null) return;
@@ -62,25 +64,27 @@ function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
     });
   };
   const key = `${c.id}:${over.key}`;
-  const reply = (answers: Record<string, string> | null) => says(answers ? Object.values(answers).join(', ') : 'Go on without an answer', () => acts.onReply(c.id, ask!.requestId, answers));
   if (answer !== null) return <Told>{answer}</Told>;
   return (
     <div className="ov" data-is={tone} role="group" aria-label={`${nameIn(c, acts.model.task(c.taskId))} ${SAYS[tone]}`}>
       {said && <Said old>{said}</Said>}
       {word && <p className="ov-word">{word}</p>}
-      {text && <p className="ov-text">{text}</p>}
-      {pending && <WholeRequest className="ov-whole" reading={reading} tool={pending.tool} input={pending.input} about={about} />}
+      {text && (
+        <p className={ask ? 'ov-text ov-question' : 'ov-text'} ref={question} title={unread ? text : undefined}>
+          {text}
+        </p>
+      )}
+      {pending && <WholeRequest first className="ov-whole" reading={reading} tool={pending.tool} input={pending.input} about={about} />}
       {notes.map((n) => (
         <Note key={n}>{n}</Note>
       ))}
-      {ask && <QuestionCard id={key} questions={ask.questions} raw={ask.raw} of={of} onAnswer={reply} />}
-      {(ask || presses.length > 0) && (
-        <div className="ov-acts">
-          {presses.map((p) =>
+      {presses.length > 0 && (
+        <div className="ov-acts" data-answers={(ask && all) || undefined}>
+          {(all || !cut.length ? presses : cut).map((p) =>
             p.is === 'allow' ? (
               <AllowRead key={p.label} reading={reading} requestKey={key} onAllow={() => says(p.label, p.go)} />
             ) : (
-              <RequestButton key={p.label} requestKey={`${key}:${p.label}`} title={p.title} onPress={pending ? () => says(p.label, p.go) : p.go}>
+              <RequestButton key={p.label} requestKey={`${key}:${p.label}`} title={p.title} onPress={p.is === 'other' && (pending || ask) ? () => says(p.label, p.go) : p.go}>
                 {p.label}
               </RequestButton>
             ),
@@ -90,7 +94,7 @@ function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
               1 of {of}
             </span>
           )}
-          <More acts={acts} c={c} />
+          {!pending && !ask && <More acts={acts} c={c} />}
         </div>
       )}
     </div>

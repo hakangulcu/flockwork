@@ -249,6 +249,15 @@ const saysOf = (model: Model, c: Chat) => chatSays(c.quietSince ? { ...c, quietS
 // The app quit in the middle of its turn: what it said then is no question to him.
 const wasCut = (model: Model, c: Chat): boolean => c.state === 'finished_unread' && !asksHim(c) && model.waitsForYou(c);
 
+// The engine closes a question in these words when nobody answered it here.
+const NO_ANSWER = ['Skipped.', 'Closed on its screen.', 'Closed: the chat waits for no answer any more.'];
+// What he answered to its last question, as long as nothing newer was said.
+function answerOf(model: Model, c: Chat): { text: string; at: IsoTime } | null {
+  const e = model.linesOf(c.id).findLast((e) => e.item.type === 'question_answered');
+  if (e?.item.type !== 'question_answered' || NO_ANSWER.includes(e.item.text)) return null;
+  return [c.words?.said?.at, c.words?.orderAt].some((at) => at && at >= e.at) ? null : { text: e.item.text, at: e.at };
+}
+
 function pieceOf(model: Model, c: Chat, is: Is): Piece {
   const says = saysOf(model, c);
   const account = model.accountOf(c);
@@ -264,6 +273,7 @@ function pieceOf(model: Model, c: Chat, is: Is): Piece {
   const [name, about] = model.task(c.taskId) ? [nameOf(model, c), ''] : nameParts(nameOf(model, c));
   const limit = is === 'limit' ? limitWords(model, c) : null;
   const waitsFor = is === 'waits' ? model.named(c.waitingFor) : undefined;
+  const told = ['asks', 'failed', 'limit'].includes(is) ? null : answerOf(model, c);
   const dotOf = (id: Id): Dot => {
     const { state } = agents.get(id)!;
     return { id, is: state !== 'working' ? state : model.offline ? 'stopped' : late.has(id) ? 'late' : 'working' };
@@ -276,9 +286,9 @@ function pieceOf(model: Model, c: Chat, is: Is): Piece {
     account: account.name,
     place: c.found || c.openElsewhere ? `in ${foundPlace(c, 'your')}` : '',
     is,
-    text: limit ? limit.says : wants ? `Wants to ${wantsTo(wants.tool)}` : wasCut(model, c) ? 'The app quit in the middle of its turn.' : !says ? (is === 'works' ? (c.step?.text ?? '') : '') : says.kind === 'you-asked' ? `${says.byChat ? 'It was asked' : 'You asked'}: ${says.text}` : says.text,
+    text: told ? `You said: ${told.text}` : limit ? limit.says : wants ? `Wants to ${wantsTo(wants.tool)}` : wasCut(model, c) ? 'The app quit in the middle of its turn.' : !says ? (is === 'works' ? (c.step?.text ?? '') : '') : says.kind === 'you-asked' ? `${says.byChat ? 'It was asked' : 'You asked'}: ${says.text}` : says.text,
     command: wants ? (inputText(wants.tool, wants.input).trim().split('\n')[0] ?? '') : '',
-    at: says?.at ?? null,
+    at: told?.at ?? says?.at ?? null,
     since: is === 'quiet' ? c.quietSince : null,
     does: (is === 'quiet' && stepText(c)) || '',
     next: limit?.next ?? '',

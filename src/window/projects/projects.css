@@ -85,7 +85,7 @@
 .pj-talk[data-fresh]::before{border-color:var(--c-ink2)}.pj-talk[data-fresh]{color:var(--c-ink)}
 .pj-talk svg{position:absolute;left:17px;top:50%;margin-top:-6px;padding:1px;box-sizing:content-box;background:var(--c-ground);fill:none;stroke:var(--c-ink2);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;margin-left:-1px}
 .pj-talk[data-is=beyond]{margin:0;padding:10px 0 0 var(--c-pad)}li:not(:has(>.pj-line))>.pj-talk[data-is=beyond]::before{display:none}
-.pj-talk[data-is=under]{margin:0;padding:14px 0 0 var(--c-pad)}.pj-talk[data-is=under]::before{display:none}
+.pj-talk[data-is=under]{margin:0;padding:14px 0 0 var(--c-pad)}.pj-talk[data-short]>span>span{-webkit-line-clamp:1}.pj-talk[data-is=under]::before{display:none}.pj-talk[data-is=under] small{white-space:normal}
 .pj-talk:hover>span>span,.pj-talk[data-lit]>span>span{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--c-edge)}
 
 /* two that talk just now: the line leaves the upper card, goes round their words, and into the lower one */
@@ -109,7 +109,7 @@
 :is(.pj-team,.pj-talk[data-is=beyond])+.pj-line>li:first-child>.pj-letters::after,li:has(>.pj-talk:is([data-is=beyond],[data-is=under]):last-child)+li>.pj-letters::after{top:-10px}
 
 /* he answers in the card: over.css, with the room of this one */
-.pj .ov{margin-top:4px;padding-bottom:0}.pj .ov+.pj-small{margin-top:10px}.pj .ov .permit+.ov-acts{bottom:0}.pj .ov .q h3{font:500 15px/22px var(--c-font)}
+.pj .ov{margin-top:4px;padding-bottom:0}.pj .ov+.pj-small{margin-top:10px}.pj .ov .ov-question{font:500 15px/22px var(--c-font)}
 button.pj-name{width:100%;font:inherit}button.pj-name:hover .c-name{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--c-edge)}
 
 /* the agents of a team, each a dot */

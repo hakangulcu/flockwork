@@ -8,7 +8,7 @@ import { HALVES, MIN, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, one, 
 import { agentCurve, at, half, leadCurves, part, talkCurves, tripCurves, winged, type Curve } from './paths';
 import { clean, font, grown, width, widthAt, wrap, wrapAt } from './text';
 import { foldedWords } from './layout';
-import { around, cap, doing, lastOf, lasted, latest, leadOf, plural, short, since, when, why } from './world';
+import { around, calls, cap, doing, lastOf, lasted, latest, leadOf, plural, short, since, when, why } from './world';
 
 export type Palette = Record<Colour, string> & { dark: boolean };
 type Align = 'left' | 'right' | 'center';
@@ -25,7 +25,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const Z = m.Z;
   const H = half(m);
   const vendor = (c: Pick<Chat, 'vendor'>) => (C as unknown as Record<string, string>)[c.vendor ?? ''] ?? C.ink2;
-  const lit = (...ids: string[]) => (m.joined && !ids.some((i) => m.joined!.has(i)) ? one(m, 'dim') : 1);
+  const lit = (...ids: string[]) => (m.joined && !ids.some((i) => m.joined!.has(i) || calls(m.byId.get(i))) ? one(m, 'dim') : 1);
   const both = (a: string, b: string) => Math.min(lit(a), lit(b));
   const isOn = (id: string) => id === m.hov || id === m.sel;
   const speed = (rate: number) => (m.alive ? 1 - Math.exp(-m.dt * rate) : 1);
@@ -492,8 +492,14 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     }
     g.restore();
   }
-  // From far away: its name, and how many work for it.
-  const farName = (c: Chat, p: number, n: number) => {
+  // From far away: its name, and one word: that it asks, failed or has no room, else how many work for it.
+  const farWord = (c: Chat): [string, string] => {
+    const { k: is, text: says } = c.t.st;
+    if (is === 'asks' || is === 'failed') return [says.toLowerCase(), is === 'asks' ? C.waits : C.failed];
+    if (is === 'limit') return [says[0]!.toLowerCase() + says.slice(1), C.ink1];
+    return c.t.n.work ? [`${c.t.n.work} at work`, vendor(c)] : ['', ''];
+  };
+  const farName = (c: Chat, p: number, n: boolean) => {
     const [f, f2, h] = [p / k, 12.5 / k, c.h!];
     const top = n ? f2 * 1.35 : 0;
     // In px of the screen, because the letters are as large as they are whatever the map is.
@@ -512,9 +518,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   };
   let farSize = 0; // one size for all of them, so that no name is louder than another
   function far(c: Chat, alpha: number): void {
-    farSize ||= [16, 14.5, 13].find((p) => m.chats.every((q) => q.h === undefined || farName(q, p, 0).fits)) ?? 12;
-    let n = c.t.n.work;
-    if (n && !farName(c, farSize, n).fits) n = 0;
+    farSize ||= [16, 14.5, 13].find((p) => m.chats.every((q) => q.h === undefined || farName(q, p, !!farWord(q)[0]).fits)) ?? 12;
+    const [word, colour] = farWord(c);
+    const n = !!word && farName(c, farSize, true).high <= c.h!;
     const { f, f2, lines, high } = farName(c, farSize, n);
     if (c.h! * k < 14) return; // no room for a word one can read
     const [x, y] = [c.x - H + 12, c.y - high / 2];
@@ -524,9 +530,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.font = font(f * k, 600);
     lines.forEach((s, i) => g.fillText(s, X(x), Y(y + f * (0.94 + i * 1.22))));
     if (!n) return;
-    g.fillStyle = vendor(c);
+    g.fillStyle = colour;
     g.font = font(f2 * k, 600);
-    g.fillText(`${n} at work`, X(x), Y(y + high - f2 * 0.3));
+    g.fillText(wrapAt(m, word, 12.5, 600, Math.floor((2 * H - 24) * k), 1)[0]!, X(x), Y(y + high - f2 * 0.3));
   }
 
   // What came out, under the one it came back to. One chat alone shows what it said before instead.

@@ -35,7 +35,7 @@ const BUSY: Record<string, { who: Who[]; talks?: [from: string, to: string, text
       { n: 'Sign-in flow', a: 'g', by: 'Offline sync', says: 'Owner, admin and member can sign in now.', agents: [2, 1], min: 2 },
       { n: 'Crash on resume', a: 'p', says: 'Tests pass. I write the summary now.', min: 14 },
     ],
-    talks: [['Offline sync', 'Sign-in flow', 'Which roles are there?', 9], ['Sign-in flow', 'Offline sync', 'Owner, admin and member', 1]],
+    talks: [['Offline sync', 'Sign-in flow', 'Which roles are there?', 9], ['Sign-in flow', 'Offline sync', 'Owner, admin and member can sign in.', 1]],
   },
   atlas: {
     who: [
@@ -114,7 +114,7 @@ export function withProjects(data: DemoData, day: ProjectsDay, now = Date.now())
   const next: AppState = { ...state, projects, tasks: [], chats, messages, removedChats: [], messagesHidden: 0, pairs: [] };
   // Its question has answers to pick.
   const asker = chats.find((c) => c.state === 'asked_you');
-  const question = asker && { type: 'question' as const, requestId: 'q', questions: [{ header: 'Old tokens', question: asker.words!.asks!.text, multiSelect: false, options: [{ label: 'Yes, for one release', description: '' }, { label: 'No, delete it now', description: '' }] }] };
+  const question = asker && { type: 'question' as const, requestId: 'q', questions: [{ header: 'Old tokens', question: asker.words!.asks!.text, multiSelect: false, options: [{ label: 'Yes, for one release', description: '' }, { label: 'No', description: '' }] }] };
   const lines = chats.flatMap((c): TranscriptEvent[] => (c.state === 'needs_permission' ? [{ chatId: c.id, seq: 1, at: ago(3), item: { type: 'permission_request', requestId: 'r', tool: 'Bash', input: { command: BUSY['docs-site']!.who[0]!.runs } } }] : c === asker ? [{ chatId: c.id, seq: 1, at: ago(6), item: question! }] : c.state === 'crashed' ? [{ chatId: c.id, seq: 1, at: ago(40), item: { type: 'error' as const, text: 'The CLI ended with code 1.' } }] : []));
   return { ...data, events: [{ type: 'snapshot', state: next }, ...lines.map((event) => ({ type: 'transcript' as const, event }))], live: [[]], tick: undefined };
 }

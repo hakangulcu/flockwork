@@ -44,11 +44,12 @@ export const AllowButton = ({ onAllow, ...rest }: AllowButtonProps) => (
   </RequestButton>
 );
 
-export function RequestButton({ requestKey, place, small, kind, title, wait, disabled, onPress, children }: {
+export function RequestButton({ requestKey, place, small, kind, className, title, wait, disabled, onPress, children }: {
   requestKey: string;
   place?: string | number;
   small?: boolean;
   kind?: ButtonKind;
+  className?: string;
   title?: string;
   wait?: string; // its title while it does not take a press yet
   disabled?: boolean;
@@ -84,7 +85,7 @@ export function RequestButton({ requestKey, place, small, kind, title, wait, dis
       kind={kind}
       small={small}
       disabled={disabled}
-      className={armed ? undefined : 'cooling'}
+      className={[className, !armed && 'cooling'].filter(Boolean).join(' ') || undefined}
       aria-disabled={!armed || undefined}
       title={armed ? title : (wait ?? title)}
       onKeyDown={(e) => {

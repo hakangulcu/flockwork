@@ -59,7 +59,7 @@ it('leaves everybody in place while he is on the page', () => {
 it('joins two that talk where they stand one below the other, and names the other one elsewhere', () => {
   const [sync, flow] = flat(col('harbor').pieces);
   expect(sync!.talk).toBeNull();
-  expect(flow!.talk).toMatchObject({ text: 'Owner, admin and member', down: false, count: 2, by: { name: 'Sign-in flow' }, open: true, before: { name: 'Offline sync', text: 'Which roles are there?' } });
+  expect(flow!.talk).toMatchObject({ text: 'Owner, admin and member can sign in.', down: false, count: 2, by: { name: 'Sign-in flow' }, open: true, before: { name: 'Offline sync', text: 'Which roles are there?' } });
   expect(flat(col('little-shop').pieces).find((x) => x.name === 'Cost report')!.beyond).toMatchObject({ who: 'to Nightly import, in atlas', text: 'Does the importer keep the payer?' });
   // Nothing stands between the two: the letter from the other project comes below them, with both names.
   const [upper, lower] = flat(col('atlas').pieces);
@@ -81,6 +81,20 @@ it('gives each of the largest teams its own dots, and says how many are at work 
   expect(sync.teams.map((t) => [t.says, t.dots.map((d) => d.is).join()])).toEqual(Array(6).fill(['3 at work, 1 finished', 'done,working,working,working']));
   expect([sync.agents.working, sync.others]).toEqual([24, '6 more in 2 teams']);
   expect(sync.place).toBe('in your terminal');
+});
+
+it('says what he answered until the chat speaks again', () => {
+  change('Search filters', { state: 'working' });
+  const c = state.chats.find((c) => c.name === 'Search filters')!;
+  const textAfter = (text: string, words: Partial<NonNullable<Chat['words']>> = {}) => {
+    state = { ...state, chats: state.chats.map((x) => (x.id === c.id ? { ...x, words: { ...x.words, ...words } as Chat['words'] } : x)) };
+    const model = new Model(state, { [c.id]: [{ chatId: c.id, seq: 1, at: ago(3), item: { type: 'question_answered', requestId: 'q', text } }] }, new Set(), NOW);
+    return flat(columnsOf(model, new Map()).find((x) => x.id === 'atlas')!.pieces).find((x) => x.id === c.id)!.text;
+  };
+  const before = flat(col('atlas').pieces).find((x) => x.id === c.id)!.text;
+  expect(textAfter('Yes, for one release')).toBe('You said: Yes, for one release');
+  expect(textAfter('Closed: the chat waits for no answer any more.')).toBe(before); // nobody answered
+  expect(textAfter('Yes, for one release', { said: { text: 'The old table stays.', at: ago(2) } })).toBe('The old table stays.');
 });
 
 it('says of a command what it wants, and its first line', () => {
