@@ -901,6 +901,7 @@ export class Engine {
         this.log(`${this.who(chat.id, chat)} was cut off in its turn when the app or its engine ended`);
       } else if ((chat.state === 'account_limit' && !chat.limitResetsAt) || chat.state === 'starting') {
         // Without a reset time the next turn finds out again. A start had no turn yet.
+        if (chat.state === 'account_limit') this.atLimit.drop(chat);
         chat.state = 'idle';
       }
       chat.waitingFor = null;

@@ -49,7 +49,7 @@
 //                      no limit, starts nothing, and the user hears what waits. With no reset time and no news of room, messages
 //                      are tried each limitRetryMs; a cut turn is not: after that time the user hears once that it waits.
 //   restart            With a reset time it waits on; one that passed meanwhile starts nothing, and the user hears what waits.
-//                      Without one it is at no limit, and what waited is as after a stop.
+//                      Without one it is at no limit, starts nothing, and the user hears once what waits.
 //   the account goes   Signed out in the app while the chat's CLI lives: it is stopped, and the user hears what is not done.
 //                      Else it waits on, and may go on elsewhere; here only once the account is signed in again.
 //

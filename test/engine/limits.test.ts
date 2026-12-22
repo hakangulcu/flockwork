@@ -365,19 +365,38 @@ it('a move by the user takes the chat off its limit and starts nothing: what wai
   expect(prompts('A')).toHaveLength(n + 1);
 });
 
-it('while it waits: a limit without a reset time is forgotten by a quit, and its messages wait for the next one', async () => {
+it('while it waits: a limit without a reset time is forgotten by a quit: the user hears once what waits, nothing starts, and messages go in front of the next one', async () => {
+  await h.close();
+  await start();
+  h.claude.readLimits = async () => null; // nothing says when
+  await h.setup({ A: 'Work', B: 'Work', C: 'Work', D: 'Work' });
   await rule('off');
-  full = { Work: null };
   h.claude.silent = true;
-  h.scripts.set('A', (_p, ctx) => (ctx.emit({ type: 'account_limit', resetsAt: null }), ''));
-  await send('A', 'the job');
-  await h.waitFor(() => h.chat('A').state === 'account_limit' && h.turns[0]?.result === '', 'it waits');
+  full = { Work: null };
+  for (const name of ['A', 'D']) limited(name); // cut after some work
+  h.scripts.set('B', (_p, ctx) => (ctx.emit({ type: 'account_limit', resetsAt: null }), ''));
+  h.scripts.set('C', (_p, ctx) => (ctx.emit({ type: 'works' }), ctx.emit({ type: 'account_limit', resetsAt: null, model: 'sonnet' }), ''));
+  const held = ['A', 'B', 'C', 'D'];
+  for (const name of held) {
+    await send(name, 'the job');
+    await h.waitFor(() => h.chat(name).state === 'account_limit' && h.turns.at(-1)!.result === '', 'it waits');
+  }
   await again();
+  expect(held.map((n) => h.chat(n).state)).toEqual(held.map(() => 'idle'));
+  await send('D', 'go on'); // so the user need not hear of it
+  await h.waitFor(() => told().some((t) => t.startsWith('C ')), 'the word');
   await wait();
-  expect([h.chat('A').state, h.turns.length]).toEqual(['idle', 0]);
-  await send('A', 'go on');
-  await h.waitFor(() => prompts('A').length, 'its turn');
-  expect(prompts('A')).toEqual([expect.stringMatching(/^the job\n\ngo on$/)]);
+  expect(told().filter((t) => !t.startsWith('D '))).toEqual([
+    '2 chats wait at their limit | Work does not say when it can work again. Work waits in A (cut off in its turn), B (1 message). Write to them to go on.',
+    'C waits at its limit | Sonnet on Work does not say when it can work again. Work waits in C (cut off in its turn). Write to it to go on.',
+  ]);
+  expect(h.turns.map((t) => t.chat)).toEqual(['D']);
+  await again();
+  await wait(1_200);
+  expect([told(), h.turns]).toEqual([[], []]);
+  await send('B', 'go on');
+  await h.waitFor(() => prompts('B').length, 'its turn');
+  expect(prompts('B')).toEqual([expect.stringMatching(/^the job\n\ngo on$/)]);
 });
 
 // Without the rules, on accounts that say nothing by themselves: A's turn is cut after some work, B's before any.

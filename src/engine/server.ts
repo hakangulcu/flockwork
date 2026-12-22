@@ -101,7 +101,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   const send = (ws: WebSocket, event: EngineEvent): void => {
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(event));
   };
+  // What the user is to hear, from before the first window is there: the engine says at its start what waits.
+  let early: EngineEvent[] | null = [];
   const unsubscribe = engine.onEvent((event) => {
+    if (event.type === 'notify') early?.push(event);
     for (const ws of windows) send(ws, event);
   });
 
@@ -129,6 +132,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
         ws.on('error', (err) => log(`window connection error: ${appError(err)}`));
         ws.on('message', (data) => void onCommand(ws, viewer, String(data)));
         send(ws, { type: 'snapshot', state: engine.snapshot() });
+        for (const event of early ?? []) send(ws, event);
+        early = null;
       });
     } catch (err) {
       log(`upgrade failed: ${appError(err)}`);

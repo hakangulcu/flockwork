@@ -19,8 +19,9 @@ const first = Number(process.env.LIMITS_SEED ?? 1);
 const old = process.env.LIMITS_OLD;
 const seeds = Array.from({ length: Number(process.env.LIMITS_RUNS ?? (old ? 200 : 15)) }, (_, i) => first + i);
 
-// Work waits in a chat that starts nothing by itself: room came to light, nothing says when it does, or its account is signed out.
-const NEWS = /"type":"notify",.*"title":"([^"]* can work again|[^"]* waits at its limit|Signing out of [^"]*)"/;
+// Work waits in a chat that starts nothing by itself: room came to light, nothing says when it does (also after a restart), or
+// its account is signed out.
+const NEWS = /"type":"notify",.*"title":"([^"]* can work again|[^"]* waits at its limit|\d+ chats wait at their limit|Signing out of [^"]*)"/;
 
 // The first line of `now` that `then` does not have there, or null. Only NEWS may come in addition.
 function difference(then: string[], now: string[]): number | null {

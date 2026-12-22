@@ -78,6 +78,7 @@ export interface LimitsHost {
 export class AtLimit {
   private readonly all = new Map<Id, ChatAtLimit>();
   private readonly cutChats: Set<Id>; // chats held at a limit in the middle of a turn, kept for the next start
+  private readonly dropped = new Map<Id, { cut: boolean; who: string }>(); // the start of the app took them off their limit (drop)
 
   constructor(private readonly host: LimitsHost) {
     this.cutChats = new Set(JSON.parse(host.store.setting('limitCuts') ?? '[]') as Id[]);
@@ -164,10 +165,29 @@ export class AtLimit {
 
   /* ---------- what the engine tells ---------- */
 
-  // The app starts. A limit without a reset time is not kept: the next turn finds out again.
+  // The app starts.
   load(chat: Chat): void {
     const { limitResetsAt: resetsAt } = chat;
     if (resetsAt) this.holdAtLimit(chat, resetsAt, this.cutChats.has(chat.id), chat.limitModel ?? null, { missed: Date.parse(resetsAt) <= this.host.now() });
+  }
+
+  // The same, for a chat at a limit without a reset time. That is not kept: the next turn finds out again. What waits in the
+  // chat starts nothing, and the user hears so, once: it is stored as at no limit from here on.
+  drop(chat: Chat): void {
+    if (!this.dropped.size) setTimeout(() => this.tellDropped(), 1_000).unref(); // all of them are loaded by then
+    this.dropped.set(chat.id, { cut: this.cutChats.has(chat.id), who: this.whatIsFull(chat, chat.limitModel ?? null) });
+    this.keepCut(chat.id, false);
+  }
+
+  private tellDropped(): void {
+    const waits = new Map<string, Chat[]>();
+    for (const [id, { cut, who }] of this.dropped) {
+      const chat = this.host.chats.get(id);
+      if (chat?.state !== 'idle' || this.of(id).state.kind !== 'none' || chat.openElsewhere || this.host.doneText(chat)) continue; // it has gone on, or may not
+      if (cut || this.hasWork(null, this.host.runtime(id))) waits.set(who, [...(waits.get(who) ?? []), chat]);
+    }
+    this.dropped.clear();
+    if (!this.host.closing()) for (const [who, chats] of waits) this.tellNoReset(who, chats);
   }
 
   closes(chatId: Id): void {
@@ -644,6 +664,18 @@ export class AtLimit {
     return `${chat.name} (${n ? `${n} message${n > 1 ? 's' : ''}` : 'cut off in its turn'})`;
   }
 
+  private whatIsFull(chat: Chat, model: string | null): string {
+    const account = this.accountName(chat, 'Its account');
+    return model ? `${modelLimitLabel(model)} on ${account}` : account;
+  }
+
+  // Work waits at a limit that does not say its end, and nothing starts it but the user.
+  private tellNoReset(who: string, chats: Chat[]): void {
+    const title = chats.length > 1 ? `${chats.length} chats wait at their limit` : `${chats[0]!.name} waits at its limit`;
+    const what = chats.map((c) => this.waitsIn(c, this.host.runtime(c.id)));
+    this.host.notify(chats[0]!, title, `${who} does not say when it can work again. ${writeTo(what)}`);
+  }
+
   // One notification for all that an account's room did: who goes on by itself and where, and whose work waits for the user.
   private async tellRoom(on: GoesOn[], waits: WaitsOn[]): Promise<void> {
     const went: typeof waits = [];
@@ -675,11 +707,7 @@ export class AtLimit {
     if (!wait || host.closing()) return;
     if (!wait.resetsAt && !this.goesOnAlone(chat, r)) {
       const last = r.queue.findLast((d) => !d.shell);
-      if (chat.state === 'account_limit' && !last && wait.cut) {
-        const account = this.accountName(chat, 'Its account');
-        const who = wait.model ? `${modelLimitLabel(wait.model)} on ${account}` : account;
-        this.host.notify(chat, `${chat.name} waits at its limit`, `${who} does not say when it can work again. ${writeTo([this.waitsIn(chat, r)])}`);
-      }
+      if (chat.state === 'account_limit' && !last && wait.cut) this.tellNoReset(this.whatIsFull(chat, wait.model), [chat]);
       if (chat.state !== 'account_limit' || !last) return;
       this.clearLimit(chat, r);
       last.restored = false;

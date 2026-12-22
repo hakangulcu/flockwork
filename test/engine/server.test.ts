@@ -63,6 +63,24 @@ describe('the window connection', () => {
     const first = await connect(`token=${h.token}`, 'file://');
     expect(first.type).toBe('snapshot');
   });
+
+  it('brings what the user was to hear before the first window was there, once', async () => {
+    h = await startHarness();
+    await h.setup({ A: 'Claude Work' });
+    await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'the job' });
+    await h.waitFor(() => h.events.some((e) => e.type === 'notify'), 'its end');
+    const window = async () => {
+      const ws = new WebSocket(`ws://127.0.0.1:${h.server.port}/?token=${h.token}`);
+      const got: EngineEvent[] = [];
+      ws.on('message', (data) => got.push(JSON.parse(String(data)) as EngineEvent));
+      await h.waitFor(() => got.length, 'the snapshot');
+      await new Promise((r) => setTimeout(r, 50));
+      ws.close();
+      return got.map((e) => (e.type === 'notify' ? e.title : e.type));
+    };
+    expect(await window()).toEqual(['snapshot', 'A finished']);
+    expect(await window()).toEqual(['snapshot']);
+  });
 });
 
 // A raw request, so odd paths reach the server as written.
