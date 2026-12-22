@@ -1254,6 +1254,10 @@ it('the order of his chats and who stands above whom are settled when the map op
   expect(m.roots.map((c) => c.id).filter((id) => id !== 'new')).toEqual(order);
   expect(m.mid!.id).toBe('r');
   expect(above().filter((id) => id !== 'new')).toEqual(was);
+  // Nobody is left of those that it knew: it is another map, and settled anew.
+  const other = with1(['f', 'g', 'h', 'i', 'j', 'g1'], { g1: 'g' });
+  later(other, {}, 40);
+  expect(m.roots.map((c) => c.id)).toEqual(open(other, 1440, 900).roots.map((c) => c.id));
 });
 
 it('Tidy up keeps the zoom, and the chat in the middle of the window stays there', () => {

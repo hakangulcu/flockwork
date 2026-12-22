@@ -258,12 +258,12 @@ function stand(m: Model): void {
 
 // His chats: who leads most stands in the middle (4 for each chat, 1 for each agent). Around it, by turns below and above, two who
 // lead others, two who lead nobody, and so on, each by the time of its start. Settled by the first state that knows them
-// and kept while the map is open; who is new comes outermost, on the side with fewer.
+// and kept while the map is open and one of them is left; who is new comes outermost, on the side with fewer.
 function inOrder(m: Model): void {
   const leads = (c: Chat) => c.kids.length * 4 + c.agents.length + c.past.length;
   const born = [...m.roots].sort((a, b) => a.born - b.born);
   const all = new Map(m.roots.map((c) => [c.id, c]));
-  if (!m.mid) {
+  if (!m.mid || !m.order.some((id) => all.has(id))) {
     const most = born.reduce<Chat | null>((a, b) => (leads(b) > (a ? leads(a) : 0) ? b : a), null);
     m.roots = born;
     if (born.length < 3 || !most) m.mid = born.length ? { id: born[(born.length - 1) >> 1]!.id, y: 0 } : null;
