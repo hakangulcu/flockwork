@@ -222,7 +222,7 @@ class Reader {
         if (/^<\d*-\d*>/.test(this.src.slice(this.i, this.i + 50))) throw new Unsure(); // a pattern of zsh
         this.i += redirect.length;
         // zsh writes over the file; bash writes to one whose name begins with "!".
-        const over = redirect.endsWith('>') && this.src[this.i] === '!';
+        const over = />&?$/.test(redirect) && this.src[this.i] === '!';
         if (over) {
           this.i++;
           this.hidden();
@@ -255,7 +255,7 @@ class Reader {
       const name = /^\w+/.exec(word.raw)![0];
       if (CHANGES_READING.test(name)) throw new Unsure();
       if (word.text === null) this.hidden();
-      sets.push([name, word.text === null || word.glob || /^(?:\+|=~)/.test(word.raw.slice(name.length)) ? null : word.text.slice(name.length + 1)]);
+      sets.push([name, word.text === null || word.glob || /^(?:\+|=[~=])|:[~=]/.test(word.raw.slice(name.length)) ? null : word.text.slice(name.length + 1)]);
     }
     if (words.length || writes.length || sets.length) this.out.push({ words, sets: sets.map(([n]) => n), writes, input, piped: this.piped, cwd: here });
     if (!words.length) return this.change(sets);
@@ -338,6 +338,7 @@ class Reader {
         if (c === '~' && this.i === from) add(/^~(?:[/ \t\n;&|)<>]|$)/.test(this.src.slice(from, from + 2)) && !this.names.has('HOME') ? this.place.home : null);
         else if (c === '{' && this.src[this.i + 1] !== '}') add(null); // may stand for several words
         else if (/\s/.test(c)) add(null); // some shells may split here
+        else if (c === '=' && this.i === from && /[^=\s;&|()<>]/.test(this.src[this.i + 1] ?? '')) add(null); // zsh: where that program lies
         else if ('*?['.includes(c)) {
           text += c;
           glob = true;
