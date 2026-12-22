@@ -7,6 +7,7 @@ import { keysOf } from '../../engine/adapters/screen-keys';
 import { OWN_REQUESTS, type Chat, type Id } from '../../shared/protocol';
 import { startsOnScreen } from '../../shared/screen';
 import { setWidths } from '../../shared/widths';
+import { forReader, screenKeys } from '../focus';
 import { Model } from '../model';
 import { CONTRAST, THEMES, USUAL, fontOf, lookNow, onLook, setLook, useLook } from '../state/look';
 import { onScreen } from '../state/screens';
@@ -241,9 +242,8 @@ function Live({ c, run, takesKeys, draft, onDrafted }: { c: Chat; run: Run; take
       if (keys) type.current(keys);
     });
     term.onBinary((data) => replaying || type.current(data));
-    // The app's own shortcuts do not see the keys that go to the CLI.
-    const keys = (e: KeyboardEvent) => e.stopPropagation();
-    el.addEventListener('keydown', keys);
+    const offKeys = screenKeys(el);
+    const offReader = forReader(term);
     const insert = (text: string) => term.paste(text.replaceAll('\x1b', '')); // no text can end its own paste
     // An image has no text to paste: Ctrl+V makes the CLI take it from the clipboard itself.
     const paste = (e: ClipboardEvent) => {
@@ -290,8 +290,9 @@ function Live({ c, run, takesKeys, draft, onDrafted }: { c: Chat; run: Run; take
       clearTimeout(timer);
       clearTimeout(hint);
       seen.disconnect();
+      offKeys();
+      offReader();
       el.removeEventListener('focusin', arrives);
-      el.removeEventListener('keydown', keys);
       el.removeEventListener('paste', paste, true);
       el.removeEventListener('dragover', over);
       el.removeEventListener('drop', drop);

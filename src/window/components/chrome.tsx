@@ -6,7 +6,7 @@ import { usedAccount, type Account, type Chat, type Id } from '../../shared/prot
 import { holds } from '../../shared/text';
 import type { ConnectionStatus } from '../state/client';
 import { useSession } from '../state/session';
-import { clock, isRunning, isWorking, limitsText, Model, resetTime, STILL_READING } from '../model';
+import { clock, isRunning, isWorking, limitsText, Model, resetTime, SIGNS, STILL_READING, type Shape } from '../model';
 import { fullUntil } from '../home';
 import { fullWords, howMuch, paceWords } from '../accountWords';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
@@ -136,11 +136,12 @@ export function Tree(props: {
             title={`${t.name}: ${chatsTitle(tChats, 'in this task')}${t.merged ? `, merged into ${t.baseBranch}` : ''}`}
             onClick={pickTask}
           >
-            {isFolded ? <Sign is={sum.dot} /> : <Icon name="branch" />}
+            {isFolded ? <Sign says is={sum.dot} title={sum.needCount || sum.badCount ? undefined : shapeWord(sum.dot)} /> : <Icon name="branch" />}
             <span className="n">{t.name}</span>
             {isFolded && sum.needCount > 0 && (
               <Chip
                 small
+                says
                 tone={sum.border === 'bad' ? 'stuck' : 'needs'}
                 title={sum.border === 'bad' ? 'Crashed or at limit' : `${sum.needCount} ${sum.needCount === 1 ? 'chat needs' : 'chats need'} you`}
               >
@@ -148,7 +149,7 @@ export function Tree(props: {
               </Chip>
             )}
             {isFolded && !sum.needCount && sum.badCount > 0 && (
-              <Chip small tone="stuck" title="Crashed or at limit">
+              <Chip small says tone="stuck" title="Crashed or at limit">
                 !
               </Chip>
             )}
@@ -312,7 +313,7 @@ export function Tree(props: {
                     title={chatsTitle(l, `in ${p.name}`)}
                     onClick={() => props.onGo(p.id)}
                   >
-                    <Sign is={l.some((c) => model.needsYou(c)) ? 'waiting' : taskSummary(model, l).dot} />
+                    <Sign says {...projectSign(model, l)} />
                     <span className="n">{p.name}</span>
                     <span className="q">{chatsText(l.length)}</span>
                   </button>
@@ -564,3 +565,11 @@ function Left({ a, model, onSetup }: { a: Account; model: Model; onSetup(): void
 
 // The chats in which a quit stops something: their own work, or a command that the user runs there.
 export const runningCount = (chats: Chat[]) => chats.filter((c) => isRunning(c) || !!c.shell).length;
+
+// The state of a task or a project, where no word stands beside its sign.
+const shapeWord = (is: Shape): string | undefined => Object.values(SIGNS).find((s) => s.dot === is)?.word;
+function projectSign(model: Model, l: Chat[]): { is: Shape; title?: string } {
+  const need = l.filter((c) => model.needsYou(c)).length;
+  const is = need ? 'waiting' : taskSummary(model, l).dot;
+  return { is, title: need ? `${need} ${need === 1 ? 'needs' : 'need'} you` : is === 'new' ? undefined : shapeWord(is) };
+}

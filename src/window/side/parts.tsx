@@ -88,8 +88,16 @@ export function Words({ words, onGo }: { words: readonly Word[]; onGo(t: Thing):
 
 // thing: what it is about. who: over the name. ways: what one can do with it, in front of the buttons of the side itself.
 export function Frame({ s, thing, name, who, about, ways, below, children }: { s: SideProps; thing: Thing; name: string; who?: ReactNode; about?: ReactNode; ways?: ReactNode; below?: ReactNode; children: ReactNode }) {
+  // Nothing in it took the keys as it opened, as a chat that waits for an answer has no field: what it asks has them, else its name.
+  const box = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (box.current!.contains(document.activeElement) || document.activeElement?.matches('input, textarea, select, [contenteditable]')) return;
+    const to = box.current!.querySelector<HTMLElement>('.k-ask, .permit') ?? box.current!.querySelector<HTMLElement>('h2')!;
+    to.tabIndex = -1;
+    to.focus({ preventScroll: true });
+  }, []);
   return (
-    <aside className="c-side" data-kind={thing.kind} data-whole={s.whole || undefined} style={s.whole ? undefined : { width: s.width }} aria-label={name}>
+    <aside ref={box} className="c-side" data-kind={thing.kind} data-whole={s.whole || undefined} style={s.whole ? undefined : { width: s.width }} aria-label={name}>
       {!s.whole && <Splitter edge="left" label="Width of what is open" size={s.width} limits={s.room} onSize={s.onWidth} />}
       <header>
         <div className="s-top">
