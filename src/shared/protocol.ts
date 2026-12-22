@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 41;
+export const PROTOCOL_VERSION = 42;
 
 /* ---------- basics ---------- */
 
@@ -477,10 +477,22 @@ export interface ChatAgent {
   callId: string; // the tool call that started it; its own calls name this one in `subagentOf`
   name: string; // its job in a few words
   kind: string; // its type, e.g. "Explore"; '' when the CLI does not say
-  state: 'working' | 'done' | 'failed'; // failed: also when something ended it before it was done
+  state: 'working' | 'done' | 'failed' | 'stopped'; // failed: also when its CLI went away; stopped: somebody ended it before it was done
   step: string | null; // what it does now ("Reading auth.ts"); null once it ended
   startedAt: IsoTime;
   endedAt: IsoTime | null;
+  wokenAt?: IsoTime; // it was called again after its end, and works since then
+  lastAt?: IsoTime; // when it last gave a sign
+  model?: string; // the CLI's id of it. Missing: the CLI does not say
+  result?: string; // what came out, in one line, once it ended
+  run?: AgentRun; // the workflow that started it
+}
+
+// One run of a workflow: a script in a chat's CLI that starts many agents, phase by phase.
+export interface AgentRun {
+  id: Id;
+  name: string;
+  phase: string; // '' when the CLI gives none
 }
 
 export interface SlashCommand {
@@ -553,8 +565,9 @@ export type TranscriptItem =
   // refused: the session file says that the user refused it in the CLI
   // exitCode: a command ran and ended with this, which is not 0. Missing: it went well, never ran, or the CLI did not say
   | { type: 'tool_result'; callId: string; ok: boolean; text: string; images?: ImageRef[]; diffs?: FileDiff[]; refused?: true; exitCode?: number }
-  // agentId, kind: with 'started', as the CLI gives them; text: with 'done', its answer. An agent that ended can start again.
-  | { type: 'subagent'; callId: string; status: 'started' | 'progress' | 'done' | 'failed'; description: string; agentId?: string; kind?: string; text?: string }
+  // agentId, kind, model, run: with 'started', as the CLI gives them; text: with 'done', its answer; stopped: with 'failed',
+  // somebody ended it. An agent that ended can start again.
+  | { type: 'subagent'; callId: string; status: 'started' | 'progress' | 'done' | 'failed'; description: string; agentId?: string; kind?: string; model?: string; run?: AgentRun; text?: string; stopped?: true }
   | { type: 'permission_request'; requestId: string; tool: string; input: unknown }
   | { type: 'permission_closed'; requestId: string; allow?: boolean } // allow: the user's answer in the app; else it was answered on the chat's own screen, or withdrawn by its CLI
   // the chat asked the user (Claude: AskUserQuestion); raw is the tool input when it could not be read as questions
@@ -827,6 +840,8 @@ export type EngineEvent =
   | { type: 'project'; project: Project }
   | { type: 'task'; task: Task }
   | { type: 'chat'; chat: Chat } // with removedAt or leftAt set: it left the app
+  // Agents of a chat that are new or changed, each as a whole; the others are as they were. When some leave, the chat is sent.
+  | { type: 'agents'; chatId: Id; agents: ChatAgent[] }
   | { type: 'message'; message: Message }
   | { type: 'pair'; pair: PairCount }
   | { type: 'rules'; rules: RuleSet }

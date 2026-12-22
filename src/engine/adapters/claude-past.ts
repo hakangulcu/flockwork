@@ -134,7 +134,7 @@ export async function withPastAgents(file: string, lines: readonly string[], ent
       const l = json(line);
       const end = l?.operation === 'enqueue' ? notified(l.content) : null;
       const callId = end && (runs.has(end.callId) ? end.callId : callOf.get(end.id));
-      if (callId) add(Date.parse(l!.timestamp), { type: 'subagent', callId, status: end.status, description: '', ...(end.text ? { text: end.text } : {}) });
+      if (callId) add(Date.parse(l!.timestamp), endOf(callId, end));
     } else if (line.includes('"toolUseResult":{') && /"(?:a|resumedA)gentId":"/.test(line)) {
       const l = json(line);
       const r = l?.toolUseResult;
@@ -208,12 +208,22 @@ async function agentsIn(dir: string): Promise<PastAgent[]> {
 }
 
 // What the session file says of an agent, a workflow or a command that ended behind the turn.
-export function notified(content: unknown): { id: string; callId: string; status: 'done' | 'failed'; text: string } | null {
+export function notified(content: unknown): { id: string; callId: string; status: 'done' | 'failed' | 'stopped'; text: string } | null {
   if (typeof content !== 'string' || !content.startsWith('<task-notification>')) return null;
   const word = (tag: string) => new RegExp(`<${tag}>([^<]+)</${tag}>`).exec(content)?.[1] ?? '';
   const status = word('status');
-  return status ? { id: word('task-id'), callId: word('tool-use-id'), status: status === 'completed' ? 'done' : 'failed', text: capText(/<result>([^]*)<\/result>/.exec(content)?.[1] ?? '', TEXT_MAX) } : null;
+  return status ? { id: word('task-id'), callId: word('tool-use-id'), status: status === 'completed' ? 'done' : /^(killed|stopped)$/.test(status) ? 'stopped' : 'failed', text: capText(/<result>([^]*)<\/result>/.exec(content)?.[1] ?? '', TEXT_MAX) } : null;
 }
+
+// How the agent of a call ended, as its line in the transcript.
+export const endLine = (callId: string, { status, text }: { status: 'done' | 'failed' | 'stopped'; text: string }): TranscriptItem => ({
+  type: 'subagent',
+  callId,
+  status: status === 'done' ? 'done' : 'failed',
+  description: '',
+  ...(text ? { text } : {}),
+  ...(status === 'stopped' ? { stopped: true as const } : {}),
+});
 
 // The others at their time. In the same millisecond a report comes before what it wakes the chat to do, and a start behind the
 // line that says it.

@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { TranscriptItem } from '../shared/protocol.js';
+import type { Chat, ChatAgent, TranscriptItem } from '../shared/protocol.js';
 import { tempDir } from './adapters/__fixtures__/harness.js';
 import { ClaudeAgents } from './adapters/claude-agents.js';
-import { ClaudeOutsideAgents } from './adapters/claude-outside-agents.js';
+import { ClaudeOutsideAgents, type End } from './adapters/claude-outside-agents.js';
 import { GeminiAgents } from './adapters/gemini-agents.js';
 import { logOf } from './adapters/gemini-log.js';
 import { AgentTree } from './agents.js';
@@ -19,7 +19,7 @@ function tree(...items: TranscriptItem[]) {
 }
 const states = (t: AgentTree) => (t.shown ?? []).map((a) => `${a.parentId ?? '-'} > ${a.id} (${a.name}): ${a.state}`);
 
-it('keeps an agent that ended past the next message while others still work under it', () => {
+it('keeps the agents that ended, with what came out, past the next message as long as one of them works, and then lets all go', () => {
   const t = tree(
     started('c1', 'a'), // the CLI can tell of an agent before its call
     call('c1', 'Agent', { description: 'top', subagent_type: 'Plan' }),
@@ -31,7 +31,7 @@ it('keeps an agent that ended past the next message while others still work unde
     { type: 'subagent', callId: 'c3', status: 'done', description: '' },
   );
   t.nextMessage();
-  expect(states(t)).toEqual(['- > a (top): done', 'a > b (under): working']);
+  expect(states(t)).toEqual(['- > a (top): done', 'a > b (under): working', '- > c (other): done']);
   t.follow({ type: 'subagent', callId: 'c2', status: 'done', description: '' });
   t.nextMessage();
   expect(t.shown).toBeUndefined();
@@ -52,6 +52,42 @@ it('one agent is one entry, also when the CLI wakes it under another call', () =
   expect(t.shown).toMatchObject([{ id: 'a', callId: 'c1', name: 'top', state: 'working', step: 'Running ls' }]);
   t.follow({ type: 'subagent', callId: 'c2', status: 'done', description: '' });
   expect(states(t)).toEqual(['- > a (top): done']);
+});
+
+it('says what an agent brought back in one line, when it last did something, and since when it works when it was called again', () => {
+  let min = 0;
+  const at = () => new Date(Date.parse('2026-12-19T00:00:00Z') + min * 60_000).toISOString();
+  const t = new AgentTree(at);
+  const say = (after: number, item: TranscriptItem) => ((min += after), t.follow(item), t.shown?.[0] as ChatAgent);
+  say(0, call('c1', 'Agent', { description: 'top', model: 'opus' }));
+  say(0, started('c1', 'a'));
+  expect(say(3, call('x', 'Bash', { command: 'npm test' }, 'c1'))).toMatchObject({ step: 'Running npm test', model: 'opus', startedAt: '2026-12-19T00:00:00.000Z', lastAt: '2026-12-19T00:03:00.000Z' });
+  const done = { type: 'subagent', callId: 'c1', status: 'done', description: '' } as const;
+  expect(say(1, { ...done, text: '## Result\n\n**Three** places read it, e.g. `a.ts`. The rest is fine.' })).toMatchObject({ state: 'done', result: 'Three places read it, e.g. a.ts.' });
+  // An end that came too early: it goes on. Long after its end it was called again.
+  expect(say(0, call('y', 'Bash', { command: 'ls' }, 'c1'))).not.toHaveProperty('wokenAt');
+  say(0, done);
+  const again = say(30, { ...started('c2', 'a') });
+  expect(again).toMatchObject({ state: 'working', wokenAt: '2026-12-19T00:34:00.000Z', startedAt: '2026-12-19T00:00:00.000Z', endedAt: null });
+  expect(again.result).toBeUndefined();
+  // Of a workflow the answer has fields; one that somebody ended has none.
+  expect(say(1, { ...done, text: '{"findings":[{"title":"x"},{"title":"y"}],"notes":[]}' }).result).toBe('2 findings, no notes');
+  say(5, started('c2', 'a'));
+  expect(say(1, { ...done, status: 'failed', stopped: true })).toMatchObject({ state: 'stopped', step: null });
+});
+
+it('tells the windows only of the agents that changed, however many there are, and of the whole chat when some left', () => {
+  const t = new AgentTree(() => '2026-12-19T00:00:00.000Z');
+  const chat = { id: 'chat' } as Chat;
+  for (let i = 0; i < 1_000; i++) t.follow(started(`c${i}`, `a${i}`));
+  expect(t.news(chat)).toMatchObject({ type: 'agents', agents: { length: 1_000 } });
+  t.follow(call('x', 'Bash', { command: 'ls' }, 'c7'));
+  expect(t.news(chat)).toEqual({ type: 'agents', chatId: 'chat', agents: [t.shown![7]] });
+  t.follow({ type: 'subagent', callId: 'c7', status: 'done', description: '' });
+  expect(t.working).toBe(999);
+  t.stop();
+  t.nextMessage();
+  expect(t.news(chat).type).toBe('chat');
 });
 
 // An end that came too early, then more work, then the real end: the tree hears of all three.
@@ -88,6 +124,19 @@ describe('an agent is at work only while its CLI says so', () => {
     expect(states(t)).toEqual(['- > x (c1): working']);
     a.stopped(hook('x'));
     expect(states(t)).toEqual(['- > x (c1): done']);
+  });
+
+  it('Claude: those of a workflow come without a call, with its name and phase, and work on past the turn until their task ends', () => {
+    const { t, a, hook } = claude();
+    const session = hook('w').transcript_path.replace('.jsonl', '');
+    const put = (file: string, text: string) => (fs.mkdirSync(path.dirname(path.join(session, file)), { recursive: true }), fs.writeFileSync(path.join(session, file), text));
+    put('workflows/scripts/hunt-faults-wf_1.js', '');
+    put('subagents/workflows/wf_1/agent-w.meta.json', JSON.stringify({ agentType: 'workflow-subagent', description: 'find:limits', workflowPhase: 'Find', model: 'claude-opus-5-5' }));
+    a.started({ ...hook('w'), agent_type: 'workflow-subagent' });
+    a.promptEnded(['task-of-the-workflow']);
+    expect(t.shown).toMatchObject([{ id: 'w', name: 'find:limits', state: 'working', model: 'claude-opus-5-5', run: { id: 'wf_1', name: 'hunt-faults', phase: 'Find' } }]);
+    a.promptEnded([]);
+    expect(states(t)).toEqual(['- > w (find:limits): failed']);
   });
 
   it('Claude: Esc, or the word that nothing runs, comes before the files that name their calls', async () => {
@@ -132,7 +181,7 @@ describe('an agent is at work only while its CLI says so', () => {
       fs.writeFileSync(path.join(dir, `agent-${id}.meta.json`), JSON.stringify({ agentType: 'Plan', spawnDepth: 1, ...about }));
     };
     fs.writeFileSync(session, '');
-    const o = new ClaudeOutsideAgents(session, () => ({ calls: new Set(), agents: new Map() }));
+    const o = new ClaudeOutsideAgents(session, () => ({ calls: new Set(), agents: new Map(), ends: new Map() }));
     let { offsets } = await o.look(0, {}, null);
     starts('p', { toolUseId: 'c1', description: 'top' });
     fs.appendFileSync(path.join(dir, 'agent-p.jsonl'), line({ type: 'assistant', isSidechain: true, message: { role: 'assistant', content: [{ type: 'tool_use', id: 'c2', name: 'Agent', input: { description: 'under', subagent_type: 'Plan' } }] } }));
@@ -142,6 +191,131 @@ describe('an agent is at work only while its CLI says so', () => {
     starts('k', { toolUseId: 'c2', parentAgentId: 'p', description: 'under', spawnDepth: 2 });
     await o.look(0, offsets, null);
     expect(states(o.tree)).toEqual(['- > p (top): working', 'p > k (under): working']);
+  });
+
+  it('Claude outside the app: one that somebody stopped stays so when the CLI writes its file about it again a moment later', async () => {
+    const session = path.join(tempDir(), 's.jsonl');
+    const base = path.join(session.replace('.jsonl', ''), 'subagents/agent-p');
+    fs.mkdirSync(path.dirname(base), { recursive: true });
+    const about = (at: number) => {
+      fs.writeFileSync(`${base}.meta.tmp`, JSON.stringify({ agentType: 'Plan', description: 'top', spawnDepth: 1, toolUseId: 'c1' }));
+      fs.utimesSync(`${base}.meta.tmp`, at / 1000, at / 1000);
+      fs.renameSync(`${base}.meta.tmp`, `${base}.meta.json`);
+    };
+    const [began, cut] = [Date.now() - 600_000, Date.now() - 60_000];
+    fs.writeFileSync(session, '');
+    fs.writeFileSync(`${base}.jsonl`, `${JSON.stringify({ timestamp: new Date(began).toISOString(), type: 'user', isSidechain: true, message: { role: 'user', content: 'look' } })}\n`);
+    about(began);
+    const o = new ClaudeOutsideAgents(session, () => ({ calls: new Set(), agents: new Map(), ends: new Map() }));
+    let { offsets } = await o.look(0, {}, null);
+    const { startedAt } = o.tree.shown![0]!;
+    o.heard([JSON.stringify({ type: 'queue-operation', operation: 'enqueue', timestamp: new Date(cut).toISOString(), content: '<task-notification><task-id>p</task-id><status>killed</status></task-notification>' })], []);
+    ({ offsets } = await o.look(0, offsets, null));
+    about(cut + 1_360);
+    for (let i = 0; i < 2; i++) ({ offsets } = await o.look(0, offsets, null));
+    expect(o.tree.shown).toMatchObject([{ state: 'stopped', startedAt, endedAt: new Date(cut).toISOString() }]);
+  });
+
+  // The files of a chat that runs outside, with times of their own: minutes ago.
+  const outside = () => {
+    const session = path.join(tempDir(), 's.jsonl');
+    const T = Date.now();
+    const at = (min: number) => new Date(T - min * 60_000);
+    const iso = (min: number) => at(min).toISOString();
+    const put = (file: string, min: number, text: string, more = false) => {
+      const to = file ? path.join(session.replace('.jsonl', ''), file) : session;
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      fs[more ? 'appendFileSync' : 'writeFileSync'](to, text);
+      fs.utimesSync(to, at(min), at(min));
+    };
+    const line = (min: number, l: object) => `${JSON.stringify({ timestamp: iso(min), uuid: `${min}-${JSON.stringify(l).length}`, ...l })}\n`;
+    const user = (content: unknown) => ({ type: 'user', message: { role: 'user', content } });
+    const uses = (id: string, name: string, input: object) => ({ type: 'assistant', message: { role: 'assistant', stop_reason: 'tool_use', content: [{ type: 'tool_use', id, name, input }] } });
+    const gave = (id: string, content: string) => user([{ type: 'tool_result', tool_use_id: id, content }]);
+    const says = (text: string) => ({ type: 'assistant', message: { role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text }] } });
+    const over = (id: string, status: string) => ({ type: 'queue-operation', operation: 'enqueue', content: `<task-notification><task-id>${id}</task-id><status>${status}</status><result>Fine.</result></task-notification>` });
+    const does = (id: string, min: number, l: object, sub = '') => put(`subagents/${sub}agent-${id}.jsonl`, min, line(min, { isSidechain: true, ...l }), true);
+    const about = (id: string, min: number, x: object, sub = '') => put(`subagents/${sub}agent-${id}.meta.json`, min, JSON.stringify({ agentType: 'Plan', description: id, spawnDepth: 1, ...x }));
+    const chat = (min: number, l: object) => put('', min, line(min, l), true);
+    const first = (ends: Record<string, End> = {}) => new ClaudeOutsideAgents(session, () => ({ calls: new Set(), agents: new Map(), ends: new Map(Object.entries(ends)) }));
+    const end = (o: ClaudeOutsideAgents, id: string) => o.tree.shown?.find((x) => x.id === id);
+    return { T, iso, put, line, user, uses, gave, says, over, does, about, chat, first, end };
+  };
+
+  it('Claude outside the app: one that somebody stopped is no ghost at the first look after a restart', async () => {
+    const { iso, user, uses, over, does, about, chat, first, end } = outside();
+    chat(30, user('Go'));
+    does('p', 20, user('look'));
+    does('p', 19, uses('c2', 'Agent', { description: 'k' }));
+    does('p', 10, user([{ type: 'text', text: '[Request interrupted by user]' }]));
+    about('p', 10 - 1.4 / 60, { toolUseId: 'c1' });
+    does('k', 1, user('dig')); // one that it started works on, so it stays in the list
+    about('k', 18, { toolUseId: 'c2', parentAgentId: 'p', spawnDepth: 2 });
+    chat(9.9, over('p', 'killed'));
+    chat(5, user('And now the docs'));
+    const o = first();
+    await o.look(0, undefined, null);
+    expect(states(o.tree)).toEqual(['- > p (p): stopped', 'p > k (k): working']);
+    expect(end(o, 'p')!.endedAt).toBe(iso(10));
+  });
+
+  it('Claude outside the app: after a restart those that ended since the work began are there again, as the app knew them', async () => {
+    const { T, user, does, about, chat, first } = outside();
+    chat(60, user('Go'));
+    for (const [id, min, x] of [['before', 50, { finished: true }], ['works', 40, {}], ['broke', 30, { finished: true }], ['told', 20, { finished: true }]] as const) {
+      does(id, min, user('look'));
+      about(id, min, { toolUseId: `c-${id}`, ...x });
+    }
+    does('works', 1, user('go on'));
+    chat(5, user('And now the docs'));
+    const o = first({ 'c-broke': { at: T - 30 * 60_000, status: 'failed', text: 'No network.' } });
+    await o.look(0, undefined, null);
+    expect(states(o.tree)).toEqual(['- > works (works): working', '- > broke (broke): failed', '- > told (told): done']);
+    expect(o.tree.shown![1]).toMatchObject({ result: 'No network.' });
+  });
+
+  it('Claude outside the app: each agent of a workflow ended when it last wrote, not when the last of them did', async () => {
+    const { iso, put, line, user, does, about, chat, first, end } = outside();
+    const run = 'workflows/wf_1/';
+    chat(30, user('Go'));
+    for (const [id, min] of [['early', 20], ['late', 8]] as const) {
+      does(id, min, user('look'), run);
+      about(id, 29, { workflowPhase: 'Find' }, run);
+    }
+    put(`subagents/${run}journal.jsonl`, 8, ['early', 'late'].map((agentId) => line(8, { type: 'result', agentId, result: 'Fine.' })).join(''));
+    const o = first();
+    await o.look(0, undefined, null);
+    expect(['early', 'late'].map((id) => end(o, id)?.endedAt)).toEqual([iso(20), iso(8)]);
+    chat(12, user('And now the docs'));
+    const again = first();
+    await again.look(0, undefined, null);
+    expect(states(again.tree)).toEqual(['- > late (late): done']);
+  });
+
+  it('Claude outside the app: one that ends its turn to wait for its own command works on, until it hands over', async () => {
+    const { user, uses, gave, says, over, does, about, chat, first, end } = outside();
+    chat(30, user('Go'));
+    about('p', 29, { toolUseId: 'c1' });
+    does('p', 29, user('look, and report with SubagentHandback'));
+    does('p', 20, uses('b', 'Bash', { command: 'npm test', run_in_background: true }));
+    does('p', 20, gave('b', 'Command running in background with ID: b1. Output is being written to: /tmp/b1.output'));
+    does('p', 19, says('I wait for the tests.'));
+    about('p', 19, { toolUseId: 'c1', finished: true });
+    chat(19, over('p', 'completed'));
+    const o = first();
+    let { offsets } = await o.look(0, undefined, null);
+    expect(end(o, 'p')).toMatchObject({ state: 'working', step: 'Waiting for its own command' });
+    chat(10, user('And now the docs'));
+    const again = first();
+    await again.look(0, undefined, null);
+    expect(end(again, 'p')).toMatchObject({ state: 'working', step: 'Waiting for its own command' });
+    does('p', 5, user('<task-notification><task-id>b1</task-id><status>completed</status></task-notification>'));
+    about('p', 5, { toolUseId: 'c1' });
+    does('p', 4, uses('h', 'SubagentHandback', { message: 'All tests pass.' }));
+    about('p', 4, { toolUseId: 'c1', finished: true });
+    chat(4, over('p', 'completed'));
+    ({ offsets } = await o.look(0, offsets, null));
+    expect(end(o, 'p')).toMatchObject({ state: 'done', result: 'All tests pass.' });
   });
 
   const agy = () => {
@@ -203,7 +377,7 @@ describe('an agent is at work only while its CLI says so', () => {
     log({ type: 'USER_INPUT', content: 'do it' });
     after(0);
     expect(g.told('me', '[Message] timestamp=now sender=system priority=MESSAGE_PRIORITY_LOW content=Subagent "kid" has been explicitly canceled by the user and will be idle')).toBe(true);
-    expect(states(t)).toEqual(['- > kid (Kid): failed']);
+    expect(states(t)).toEqual(['- > kid (Kid): stopped']);
     g.close();
   });
 

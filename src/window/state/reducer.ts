@@ -127,6 +127,15 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
       }
       return { ...state, app: { ...app, chats: upsert(app.chats, chat, (a, b) => a.id === b.id), removedChats: others(app.removedChats) }, held };
     }
+    case 'agents': {
+      const more = (c: Chat): Chat => {
+        const next = new Map(action.agents.map((a) => [a.id, a]));
+        const had = (c.agents ?? []).map((a) => next.get(a.id) ?? a);
+        for (const a of c.agents ?? []) next.delete(a.id);
+        return { ...c, agents: [...had, ...next.values()] };
+      };
+      return { ...state, app: { ...app, chats: app.chats.map((c) => (c.id === action.chatId ? more(c) : c)) } };
+    }
     case 'start_settled': {
       if (!state.held[action.chatId]) return state;
       const held = { ...state.held };

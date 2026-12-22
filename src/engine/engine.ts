@@ -742,6 +742,7 @@ export class Engine {
         },
         saveChat: (chat) => this.saveChat(chat),
         emitChat: (chat) => this.emit({ type: 'chat', chat: { ...chat } }),
+        emit: (event) => this.emit(event),
         appendTranscriptAt: (chatId, at, item) => this.transcriptAt(chatId, at, item),
         markCompacted: (chatId) => {
           const chat = this.chats.get(chatId);
@@ -2826,7 +2827,7 @@ export class Engine {
     r.aside = false;
     if (chat.step?.text.startsWith('Waiting for ')) this.showStep(chat, null);
     this.releaseLocalSlot(chat.id);
-    if (r.agents.stop()) this.showAgents(chat, r);
+    if (r.agents.stop(r.stopping)) this.showAgents(chat, r);
     if (r.over) this.settleSoon(chat, r);
   }
 
@@ -3396,7 +3397,7 @@ export class Engine {
 
   private showAgents(chat: Chat, r: Runtime): void {
     chat.agents = r.agents.shown;
-    this.emit({ type: 'chat', chat: { ...chat } });
+    this.emit(r.agents.news(chat));
     if (!r.inTurn) this.betweenTurns(chat, r);
   }
 

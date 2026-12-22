@@ -11,6 +11,7 @@ import type {
   AccountLimits,
   Chat,
   Id,
+  IsoTime,
   Message,
   PairCount,
   Project,
@@ -583,11 +584,16 @@ export class Store {
   }
 
   // The calls of a chat that started agents, and all that its transcript says of these since, oldest first.
-  agentsTold(chatId: Id): { calls: Set<string>; states: { callId: string; status: string; agentId: string | null }[] } {
-    const at = (key: string) => `json_extract(item, '$.${key}')`;
-    const calls = this.db.prepare(`SELECT ${at('callId')} AS id FROM transcript WHERE chat_id = ? AND ${at('type')} = 'tool_call' AND ${at('name')} IN ('Agent', 'Task')`).all(chatId) as Row[];
-    const states = this.db.prepare(`SELECT ${at('callId')} AS callId, ${at('status')} AS status, ${at('agentId')} AS agentId FROM transcript WHERE chat_id = ? AND ${at('type')} = 'subagent' ORDER BY seq`).all(chatId) as Row[];
-    return { calls: new Set(calls.map((r) => String(r.id))), states: states.map((r) => ({ callId: String(r.callId), status: String(r.status), agentId: r.agentId === null ? null : String(r.agentId) })) };
+  agentsTold(chatId: Id): { calls: Set<string>; states: { callId: string; status: string; agentId: string | null; at: IsoTime; stopped: boolean; text: string }[] } {
+    const of = (key: string) => `json_extract(item, '$.${key}')`;
+    const calls = this.db.prepare(`SELECT ${of('callId')} AS id FROM transcript WHERE chat_id = ? AND ${of('type')} = 'tool_call' AND ${of('name')} IN ('Agent', 'Task')`).all(chatId) as Row[];
+    const states = this.db
+      .prepare(`SELECT at, ${of('callId')} AS callId, ${of('status')} AS status, ${of('agentId')} AS agentId, ${of('stopped')} AS stopped, ${of('text')} AS text FROM transcript WHERE chat_id = ? AND ${of('type')} = 'subagent' ORDER BY seq`)
+      .all(chatId) as Row[];
+    return {
+      calls: new Set(calls.map((r) => String(r.id))),
+      states: states.map((r) => ({ callId: String(r.callId), status: String(r.status), agentId: r.agentId === null ? null : String(r.agentId), at: String(r.at), stopped: !!r.stopped, text: String(r.text ?? '') })),
+    };
   }
 
   // The newest `limit` transcript events of a chat, oldest first.

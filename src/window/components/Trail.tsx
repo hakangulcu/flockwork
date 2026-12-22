@@ -60,7 +60,7 @@ function useTrail(conn: Connection, of: TrailOf, onRead?: (trail: Trail) => void
       if (!busy) timer ??= setTimeout(load, wait);
     };
     const off = conn.subscribe((e: EngineEvent) => {
-      const id = e.type === 'transcript' ? e.event.chatId : e.type === 'chat' ? e.chat.id : e.type === 'message' ? e.message.from : null;
+      const id = e.type === 'transcript' ? e.event.chatId : e.type === 'chat' ? e.chat.id : e.type === 'agents' ? e.chatId : e.type === 'message' ? e.message.from : null;
       if (e.type === 'snapshot' || (id && chats.current.has(id))) soon();
     });
     const seen = () => dirty && soon();

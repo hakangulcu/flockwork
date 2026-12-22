@@ -9,7 +9,7 @@
 // - A turn of the app has an end, which says how it ended. Only for what ran outside is that taken from its last line.
 import type { Chat, FileDiff, Id, IsoTime, Message, Trail, TrailDetail, TrailKind, TrailOf, TrailRows, TrailState, TrailStep, TrailTag, TranscriptEvent, TranscriptItem } from './protocol.js';
 import { cutOf, type TurnCut } from './cuts.js';
-import { describeTool, toolArgs } from './describe.js';
+import { bareCommand, describeTool, toolArgs } from './describe.js';
 
 export interface TrailSource {
   chat(id: Id): Chat | undefined; // also one that is not in the app any more
@@ -64,7 +64,6 @@ const QUIET = /^(?:ToolSearch|Todo\w*|Task[A-Z]\w*|AskUserQuestion|ask_question|
 const APP_TOOL = /__(ask|ask_many|tell|open_chat|new_task|interrupt|need_user|list_chats)$/;
 const LOOK_COMMANDS = new Set(['cat', 'cd', 'cut', 'date', 'diff', 'du', 'echo', 'file', 'find', 'grep', 'head', 'jq', 'less', 'ls', 'nl', 'pwd', 'rg', 'sed', 'sort', 'stat', 'tail', 'test', 'tr', 'tree', 'true', 'uniq', 'wc', 'which']);
 const LOOK_GIT = /^git(?: -C \S+)? (?:status|log|diff|show|blame|grep|ls-files|rev-parse|branch(?: -[avr]+| --\S+)*$|remote -v|fetch)/;
-const GOES_THERE = /^(?:cd\s+(?:"[^"]*"|\S+?)\s*(?:;|&&|\n)\s*)+/; // where a command runs: the step in full says it
 const COMMITS = /\bgit\b[^|;&\n]*\s(?:commit|merge|push|rebase|cherry-pick|revert|am)(?![-\w])|\bgh pr (?:create|merge)\b/;
 const RUNS_CLI = /(?:^|[\s/;&|("'])(?:claude|agy)(?:\s|$)/;
 const REFUSED = /^(?:Refused|Not sent)\b/; // the app's own words in the reply of its own tools
@@ -220,7 +219,7 @@ interface Agent {
   last: number;
   at: IsoTime;
   endAt: IsoTime | null;
-  status: 'started' | 'done' | 'failed' | null;
+  status: 'started' | 'done' | 'failed' | 'stopped' | null;
   input: Record<string, unknown>;
   name: string;
   kind: string;
@@ -1169,7 +1168,7 @@ class Builder {
         a.kind ||= item.kind ?? '';
         a.last = e.seq;
         if (item.status === 'progress') continue;
-        a.status = item.status;
+        a.status = item.stopped ? 'stopped' : item.status;
         a.begun ||= item.status === 'started';
         a.endAt = item.status === 'started' ? null : e.at;
       } else if (item.type === 'tool_result') {
@@ -1242,7 +1241,7 @@ class Builder {
     const background = a.status === 'started'; // its call can have its result while it works on
     const state: TrailState =
       a.status === 'done' ? 'done'
-      : a.status === 'failed' ? 'failed'
+      : a.status === 'failed' || a.status === 'stopped' ? a.status
       : a.result && !a.result.ok ? 'failed'
       : a.result && !background ? 'done'
       : shown?.state === 'working' || (live && !chat?.agents && !a.result) ? 'working'
@@ -1265,7 +1264,7 @@ class Builder {
     a.name = s.name!;
     if (state === 'working' && shown?.step) s.now = shown.step;
     if (state === 'failed') tag(s, 'problem');
-    if (state === 'stopped') note(s, 'The app did not see it end.');
+    if (state === 'stopped') note(s, a.status === 'stopped' ? CUT_WORDS.stopped : 'The app did not see it end.');
     return s;
   }
 
@@ -1392,7 +1391,7 @@ class Builder {
         const [, server, tool] = /^mcp__(.+?)__(.+)$/.exec(first.name) ?? [];
         this.leaf(first, 'tool', tool ? `${tool} (${server})` : first.name, x);
       } else {
-        const text = commandOf(first.input).replace(GOES_THERE, '');
+        const text = bareCommand(commandOf(first.input));
         this.leaf(first, first.kind === 'commit' ? 'commit' : 'command', first.kind === 'commit' ? text : script(text), x);
       }
     }

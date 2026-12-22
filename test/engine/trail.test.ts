@@ -375,6 +375,15 @@ it('tells the user\'s next order from what a CLI goes on with by itself after th
   expect(drawn(await read({ chatId: 'Lead', seq: three }))).toEqual(['order Lead: Three [done]']);
 });
 
+it('says of an agent that somebody stopped that it was stopped, and calls it no failure', async () => {
+  chat('Lead');
+  const order = lines('Lead', user('One'), call('a1', 'Agent', { description: 'Hunt', prompt: 'Go' }), { type: 'subagent', callId: 'a1', status: 'started', description: '', agentId: 'a1' }, back('a1', 'Async agent launched'), { type: 'subagent', callId: 'a1', status: 'failed', stopped: true, description: '' }, says('ok'), end);
+  const agent = (await read({ chatId: 'Lead', seq: order })).steps.find((s) => s.kind === 'agent')!;
+  expect(agent).toMatchObject({ state: 'stopped', notes: expect.arrayContaining(['It was stopped before it was done.']) });
+  expect(agent.tags ?? []).not.toContain('problem');
+  expect(agent.ms).not.toBeNull();
+});
+
 it('knows from an older line without an id, and from the news of an ask or tell that failed, what it was about', async () => {
   for (const id of ['Lead', 'B']) chat(id);
   lines('Lead', user('One'));

@@ -11,7 +11,7 @@ import fs, { type FSWatcher } from 'node:fs';
 import path from 'node:path';
 import { appError } from '../shared/clean.js';
 import { agentsAtWork, WAITS_FOR_USER } from '../shared/describe.js';
-import type { Account, Chat, Id, IsoTime, Provider, TranscriptItem } from '../shared/protocol.js';
+import type { Account, Chat, EngineEvent, Id, IsoTime, Provider, TranscriptItem } from '../shared/protocol.js';
 import { parseClaudeLines, TRANSCRIPT_MAX_BYTES } from './adapters/claude-history.js';
 import { parseClaudePast, readPast } from './adapters/claude-past.js';
 import { ClaudeOutsideAgents, type ToldAgents } from './adapters/claude-outside-agents.js';
@@ -232,6 +232,7 @@ export interface OutsideDeps {
   freed(chat: Chat): void; // it is not any more: what waited may go
   saveChat(chat: Chat): void;
   emitChat(chat: Chat): void;
+  emit(event: EngineEvent): void;
   appendTranscriptAt(chatId: Id, at: IsoTime, item: TranscriptItem): void;
   markCompacted(chatId: Id): void;
   wrote(chat: Chat, entries: readonly ImportedTranscriptEntry[], model: string | null): void; // new lines of an outside run, and the model they name
@@ -957,7 +958,7 @@ export class OutsideFollower {
 
   private showAgents(chat: Chat, tree: AgentTree): void {
     chat.agents = tree.shown;
-    this.deps.emitChat(chat);
+    this.deps.emit(tree.news(chat));
   }
 
   // Claude keeps files of its own about each subagent, beside the session file.
@@ -991,10 +992,16 @@ export class OutsideFollower {
 
   private toldAgents(chatId: Id): ToldAgents {
     const { calls, states } = this.deps.store.agentsTold(chatId);
+    const ends: ToldAgents['ends'] = new Map();
+    for (const { callId, status, at, stopped, text } of states) {
+      if (status === 'started') ends.delete(callId);
+      else if (status !== 'progress') ends.set(callId, { at: Date.parse(at), status: stopped ? 'stopped' : (status as 'done' | 'failed'), text });
+    }
     return {
       calls,
       agents: new Map(states.map((s) => [s.callId, s.status])),
       runs: new Map(states.flatMap((s) => (s.agentId?.startsWith('wf_') ? [[s.agentId, s.callId] as const] : []))),
+      ends,
     };
   }
 

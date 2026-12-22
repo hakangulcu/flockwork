@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AppState, ChatState, EngineEvent, Message } from '../../shared/protocol';
+import type { AppState, ChatAgent, ChatState, EngineEvent, Message } from '../../shared/protocol';
 import { makeDemo } from '../demo/data';
 import { MESSAGE_CAP, initialState, reduce, type ClientAction, type ClientState } from './reducer';
 
@@ -50,6 +50,14 @@ describe('reduce', () => {
     expect(b.pairs).toHaveLength(a.pairs.length);
     expect(b.rules.find((r) => r.scope.level === 'app')!.text).toBe('New text');
     expect(b.rules).toHaveLength(a.rules.length + 1);
+  });
+
+  it('takes over the agents that changed, each in its place, and leaves the others and the chat as they are', () => {
+    const agent = (id: string, step: string): ChatAgent => ({ id, parentId: null, callId: id, name: id, kind: '', state: 'working', step, startedAt: '2026-12-17T12:00:00Z', endedAt: null });
+    const s0 = start();
+    const chat = { ...app(s0).chats[0]!, agents: [agent('a', 'Thinking'), agent('b', 'Thinking')] };
+    const s = apply(s0, { type: 'chat', chat }, { type: 'agents', chatId: chat.id, agents: [agent('a', 'Running ls'), agent('c', 'Thinking')] });
+    expect(app(s).chats.find((c) => c.id === chat.id)).toEqual({ ...chat, agents: [agent('a', 'Running ls'), agent('b', 'Thinking'), agent('c', 'Thinking')] });
   });
 
   it('appends new messages, updates known ones, and counts what falls off as hidden', () => {

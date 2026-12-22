@@ -353,21 +353,32 @@ it('shows the agents of a chat in a terminal, those that ran before it was found
   slow.does({ type: 'user', uuid: 'cut', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } });
   chat(over('slow', 'killed', ''));
   // One of a workflow: only the journal of its run says that it has ended.
+  const runDir = path.join(fileOf('s-1', dir).replace('.jsonl', ''), 'workflows');
+  fs.mkdirSync(path.join(runDir, 'scripts'), { recursive: true });
+  fs.writeFileSync(path.join(runDir, 'scripts/hunt-faults-wf_1.js'), '');
   const w = agentOf('s-1', dir, 'w', { workflowPhase: 'Test' }, 'workflows/wf_1');
-  await saw(name, ['- > slow: failed', '- > a: working, Thinking', '- > bad: failed', 'a > b: done', '- > w: working, Thinking']);
+  await saw(name, ['- > slow: stopped', '- > a: working, Thinking', '- > bad: failed', 'a > b: done', '- > w: working, Thinking']);
   w.does(runs('w-1', 'ls'));
+  expect(h.chat(name).agents!.at(-1)).toMatchObject({ name: 'job of w', run: { id: 'wf_1', name: 'hunt-faults', phase: 'Test' } });
   write(path.join(fileOf('s-1', dir).replace('.jsonl', ''), 'subagents/workflows/wf_1/journal.jsonl'), { type: 'started', agentId: 'w' }, { type: 'result', agentId: 'w', result: 'fine' });
-  await saw(name, ['- > slow: failed', '- > a: working, Thinking', '- > bad: failed', 'a > b: done', '- > w: done']);
+  await saw(name, ['- > slow: stopped', '- > a: working, Thinking', '- > bad: failed', 'a > b: done', '- > w: done']);
+  expect(h.chat(name).agents!.find((x) => x.id === 'b')).toMatchObject({ result: 'All of <b> is fine' });
+  // Another one of it has no end of its own: somebody stopped the whole run.
+  const k = agentOf('s-1', dir, 'k', { workflowPhase: 'Test' }, 'workflows/wf_1');
+  k.does(runs('k-1', 'ls'));
+  await saw(name, ['- > slow: stopped', '- > a: working, Thinking', '- > bad: failed', 'a > b: done', '- > w: done', '- > k: working, Running ls']);
+  fs.writeFileSync(path.join(runDir, 'wf_1.json'), JSON.stringify({ runId: 'wf_1', status: 'killed' }));
+  await saw(name, ['- > slow: stopped', '- > a: working, Thinking', '- > bad: failed', 'a > b: done', '- > w: done', '- > k: stopped']);
   b.is(); // written to again
   b.does(runs('b-3', 'git diff'));
-  await saw(name, ['- > slow: failed', '- > a: working, Thinking', '- > bad: failed', 'a > b: working, Running git diff', '- > w: done']);
+  await saw(name, ['- > slow: stopped', '- > a: working, Thinking', '- > bad: failed', 'a > b: working, Running git diff', '- > w: done', '- > k: stopped']);
 
-  // The next order: what has ended leaves, but for the one that another still works under.
+  // The next order: what has ended stays as long as one of them works.
   a.is({ finished: true });
   chat(over('a', 'completed', 'Lint is clean'));
   await h.waitFor(() => agents(name).includes('- > a: done'), 'the end of a');
   chat(said(dir, 'u5', 'Now the docs'), answered('u6', 'Fine.'));
-  await saw(name, ['- > a: done', 'a > b: working, Running git diff']);
+  await saw(name, ['- > slow: stopped', '- > a: done', '- > bad: failed', 'a > b: working, Running git diff', '- > w: done', '- > k: stopped']);
 
   const all = await steps(name);
   expect([...all].sort()).toEqual([...new Set(all), 'c-b started'].sort()); // the one that was woken
@@ -378,7 +389,9 @@ it('shows the agents of a chat in a terminal, those that ran before it was found
   await h.close(true);
   b.does(gave('b-3', 'ok'), runs('b-4', 'npm run docs'));
   await start();
-  await saw(name, ['- > a: done', 'a > b: working, Running npm run docs']);
+  await h.waitFor(() => agents(name).includes('a > b: working, Running npm run docs'), 'the agents again');
+  expect(agents(name).sort()).toEqual(['- > a: done', '- > bad: failed', '- > k: stopped', '- > slow: stopped', '- > w: done', 'a > b: working, Running npm run docs']);
+  expect(h.chat(name).agents!.find((x) => x.id === 'bad')).toMatchObject({ result: 'no network' });
   await until(async () => (await steps(name)).includes('c-b calls b-4'), 'its steps');
   await looks();
   expect(await steps(name)).toEqual([...all, 'b-3 gave', 'c-b calls b-4']);
