@@ -164,8 +164,10 @@ const parse = <T>(row: Row | undefined): T | undefined => (row ? (JSON.parse(Str
 
 export class Store {
   readonly db: DatabaseSync;
+  onLost: (err: unknown) => void = () => {}; // a transaction was not kept: the disk is full, for example
   private inAtomic = false;
   private keepNow = false; // this transaction holds something that must not be lost
+  private readonly seqs = new Map<Id, number>(); // the last line of each transcript, also one that was not kept: the window has it
 
   // NORMAL: a write does not wait for the disk, so the engine does not stand still while the disk is busy. An end of the
   // app, also a kill, loses nothing. A power cut or a crash of macOS can take the last writes, always the newest ones and
@@ -214,13 +216,34 @@ export class Store {
     if (this.inAtomic) return write();
     this.db.exec('BEGIN');
     this.inAtomic = true;
+    let result: T;
     try {
-      return write();
-    } finally {
-      this.inAtomic = false;
-      this.db.exec('COMMIT');
-      if (this.keepNow) this.keep();
+      result = write();
+    } catch (err) {
+      try {
+        this.commit(err);
+      } catch {
+        // the first error says what went wrong
+      }
+      throw err;
     }
+    this.commit();
+    return result;
+  }
+
+  // On a full disk the commit is what fails. SQLite may have taken the whole transaction back before it, for `first`.
+  private commit(first?: unknown): void {
+    this.inAtomic = false;
+    try {
+      if (!this.db.isTransaction) throw first ?? new Error('SQLite took the transaction back.');
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.keepNow = false;
+      if (this.db.isTransaction) this.db.exec('ROLLBACK'); // else no other could begin
+      this.onLost(err);
+      throw err;
+    }
+    if (this.keepNow) this.keep();
   }
 
   /* accounts: the key (provider + config folder) keeps an account's id stable when the user renames it */
@@ -280,6 +303,7 @@ export class Store {
 
   // The app's copy of a chat, with all that it wrote and got.
   deleteChat(id: Id): void {
+    this.seqs.delete(id);
     this.atomic(() => {
       this.db.prepare('DELETE FROM transcript WHERE chat_id = ?').run(id);
       this.db.prepare("DELETE FROM messages WHERE to_id = ? OR json_extract(data, '$.from') = ?").run(id, id);
@@ -471,11 +495,17 @@ export class Store {
   appendTranscript(chatId: Id, at: string, item: TranscriptItem): TranscriptEvent {
     const seq = this.lastSeq(chatId) + 1;
     this.db.prepare('INSERT INTO transcript (chat_id, seq, at, item) VALUES (?, ?, ?, ?)').run(chatId, seq, at, JSON.stringify(item));
+    this.seqs.set(chatId, seq);
     return { chatId, seq, at, item };
   }
 
   lastSeq(chatId: Id): number {
-    return Number((this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS s FROM transcript WHERE chat_id = ?').get(chatId) as Row).s);
+    let seq = this.seqs.get(chatId);
+    if (seq === undefined) {
+      seq = Number((this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS s FROM transcript WHERE chat_id = ?').get(chatId) as Row).s);
+      this.seqs.set(chatId, seq);
+    }
+    return seq;
   }
 
   // The chat's newest transcript item, or its newest of one type. The user's shell commands are no part of its turns.
