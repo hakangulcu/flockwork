@@ -1,542 +1,90 @@
-// Captures all README pictures in parallel from three hidden offscreen Electron windows:
-//   1. docs/many-at-once.png, docs/what-it-does.png, docs/chat-or-subagent.png from scripts/readme-pictures.html (2x, transparent corners)
-//   2. docs/home.png from dist/window/index.html (2x, Home on a heavy day, without the line of the demo)
-//   3. /tmp/orchestrator-readme-frames/frame-*.png + args.txt for docs/map-live.webp (AI agent, dark, sidebar hidden, Messages shut)
-//
-// Run from the repository root:
+// Takes the pictures of README.md and docs/interface.md from the built window with its demo data, in a hidden Electron window
+// (dark, 2x). Every name in them is made up. Run from the repository root, after "npm run build":
 //   node_modules/.bin/electron scripts/readme-pictures.cjs
-//   img2webp /tmp/orchestrator-readme-frames/args.txt
-//
-// Uses 2x-sized offscreen windows with setZoomFactor(2) so captures are 2x sharp even when offscreen
-// ignores deviceScaleFactor. A window that fails is named with its picture and the
-// reason, its old picture stays, and the others are written; stops after 60 s.
+// All are taken before any is written: if one fails, the old ones stay.
 
-const { app, BrowserWindow, nativeImage } = require('electron');
+const { app, BrowserWindow } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
 const ROOT = path.resolve(__dirname, '..');
 const INDEX = path.join(ROOT, 'dist', 'window', 'index.html');
-const PICTURES = path.join(ROOT, 'scripts', 'readme-pictures.html');
-const DOCS = path.join(ROOT, 'docs');
-const FRAMES_DIR = '/tmp/orchestrator-readme-frames';
-const WEBP_REL = 'docs/map-live.webp';
-const MAX_BYTES = 1.5 * 1024 * 1024;
-const TIMEOUT_MS = 60_000;
-const SCALE = 2;
+const TIMEOUT_MS = 120_000;
 
-// Busy AI agent project: fits both tasks + both shared chats (Trace guide & Code guide) in two compact rows
-// with sidebar hidden and Messages shut (~0.84x scale, 1660 px wide output frames).
-const HERO_W = 1380;
-const HERO_H = 760;
-const HERO_OUT_W = 1660;
-const HOME_W = 1280;
-const HOME_H = 800;
-const STILLS_W = 1600;
-const STILLS_H = 1400;
+const tab = (n) => ({ key: String(n), mod: ['meta'] });
+const press = (name) => ({ js: `(() => { const b = [...document.querySelectorAll('.wings button')].find((x) => (x.ariaLabel || x.textContent).startsWith(${JSON.stringify(name)})); if (!b) throw new Error('Not on the map: ' + ${JSON.stringify(name)}); b.click(); })()` });
+const type = (text) => ({ js: `(() => { const i = document.activeElement; if (i.tagName !== 'INPUT') throw new Error('The search did not open'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(i, ${JSON.stringify(text)}); i.dispatchEvent(new Event('input', { bubbles: true })); })()` });
 
-for (const req of [INDEX, PICTURES]) {
-  if (!fs.existsSync(req)) {
-    console.error(`Missing ${req}.${req === INDEX ? ' Run "npm run build:window" first.' : ''}`);
-    process.exit(1);
+// day: the demo's day, as in the address of the window; see: words that must be on the page.
+const PICTURES = [
+  { file: 'look-map.png', day: '', size: [1728, 1440], steps: [tab(4)], see: 'chats and' },
+  { file: 'home.png', day: '', steps: [], see: 'need you' },
+  { file: 'look-chat.png', day: '', steps: [tab(4), press('Cut token cost · Coder')], see: 'Add prompt caching' },
+  { file: 'look-agents.png', day: 'projects=agents', steps: [tab(3)], see: '85 agents' },
+  { file: 'look-projects.png', day: '', steps: [tab(2)], see: 'Update quickstart' },
+  { file: 'look-task.png', day: '', steps: [{ key: 'k', mod: ['meta'] }, type('dark mode'), { key: 'Enter' }], see: 'Add dark mode' },
+];
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function take({ file, day, size: [width, height] = [1440, 900], steps, see }) {
+  const w = new BrowserWindow({
+    show: false,
+    width,
+    height,
+    useContentSize: true,
+    enableLargerThanScreen: true,
+    webPreferences: { offscreen: { deviceScaleFactor: 2 }, sandbox: true, backgroundThrottling: false, partition: file },
+  });
+  try {
+    const page = w.webContents;
+    const load = () => page.loadFile(INDEX, { search: day });
+    await load();
+    await page.executeJavaScript(`localStorage.setItem('look:theme', JSON.stringify('dark'))`);
+    await load();
+    await sleep(1500);
+    for (const s of steps) {
+      if (s.js) await page.executeJavaScript(s.js, true);
+      else for (const kind of ['keyDown', 'keyUp']) page.sendInputEvent({ type: kind, keyCode: s.key, modifiers: s.mod ?? [] });
+      await sleep(1500);
+    }
+    const seen = await page.executeJavaScript(`document.body.innerText.includes(${JSON.stringify(see)})`);
+    if (!seen) throw new Error(`"${see}" is not on the page`);
+    return { file, png: (await page.capturePage()).toPNG() };
+  } catch (e) {
+    throw new Error(`${file}: ${e.message}`);
+  } finally {
+    w.destroy();
   }
 }
 
-const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-readme-ud-'));
-app.setPath('userData', userDataDir);
+if (!fs.existsSync(INDEX)) {
+  console.error('Run "npm run build" first.');
+  process.exit(1);
+}
+const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-pictures-'));
+app.setPath('userData', userData);
 app.dock?.hide();
+app.on('window-all-closed', () => {});
 
-const cleanup = () => {
+const end = (code, why) => {
+  if (why) console.error(why);
   try {
-    fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 3 });
+    fs.rmSync(userData, { recursive: true, force: true, maxRetries: 3 });
   } catch {
     // Chromium still writes there: the system clears its temporary folder.
   }
+  app.exit(code);
 };
-
-function clampRect(r, maxW, maxH) {
-  const x = Math.max(0, Math.floor(r.x));
-  const y = Math.max(0, Math.floor(r.y));
-  const right = Math.min(maxW, Math.ceil(r.x + r.width));
-  const bottom = Math.min(maxH, Math.ceil(r.y + r.height));
-  const width = right - x;
-  const height = bottom - y;
-  if (width <= 0 || height <= 0) {
-    throw new Error(`Invalid crop rect ${JSON.stringify(r)} clamped to ${width}x${height}`);
-  }
-  return { x, y, width, height };
-}
-
-function makeWindow(cssW, cssH, extraOpts, partition) {
-  const w = new BrowserWindow({
-    show: false,
-    width: cssW * SCALE,
-    height: cssH * SCALE,
-    useContentSize: true,
-    enableLargerThanScreen: true,
-    ...extraOpts,
-    webPreferences: {
-      offscreen: true,
-      sandbox: true,
-      contextIsolation: true,
-      backgroundThrottling: false,
-      partition,
-    },
-  });
-  w.webContents.setFrameRate(30);
-  const errors = [];
-  w.webContents.on('console-message', (_e, level, msg) => {
-    if (level >= 3) errors.push(msg);
-  });
-  w.webContents.on('render-process-gone', (_e, details) => {
-    errors.push(`Renderer gone: ${details.reason}`);
-  });
-
-  const js = (code) => w.webContents.executeJavaScript(code, true);
-
-  const nextPaint = () =>
-    js(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`);
-
-  const waitFor = async (label, expr, timeoutMs = 15_000) =>
-    js(`new Promise((resolve, reject) => {
-      const deadline = performance.now() + ${timeoutMs};
-      const check = () => {
-        try {
-          const val = (${expr});
-          if (val) return resolve(val);
-        } catch (err) {
-          return reject(err);
-        }
-        if (performance.now() >= deadline) return reject(new Error(${JSON.stringify(`Timed out waiting for: ${label}`)}));
-        requestAnimationFrame(check);
-      };
-      check();
-    })`);
-
-  const loadAt2x = async (file, expectedCssW, search = '') => {
-    await w.loadFile(file, { search });
-    w.webContents.setZoomFactor(SCALE);
-    await waitFor('2x zoom applied', `Math.abs(window.innerWidth - ${expectedCssW}) <= 2`, 5_000);
-    await nextPaint();
-  };
-
-  const waitSettled = async (label, measureExpr, timeoutMs = 4_000) => {
-    await js(`new Promise((resolve, reject) => {
-      const deadline = performance.now() + ${timeoutMs};
-      let prev = '';
-      let same = 0;
-      const check = () => {
-        const anims = document.querySelector('.world')?.getAnimations?.() ?? [];
-        const busy = anims.some((a) => a.playState === 'running');
-        const cur = JSON.stringify(${measureExpr});
-        if (!busy && cur && cur === prev) {
-          if (++same >= 4) return resolve(true);
-        } else {
-          prev = cur;
-          same = 0;
-        }
-        if (performance.now() >= deadline) return reject(new Error(${JSON.stringify(`Layout did not settle: ${label}`)}));
-        requestAnimationFrame(check);
-      };
-      requestAnimationFrame(check);
-    })`);
-  };
-
-  const clickButton = async (label, { scope = 'document', exact = false, regex = null } = {}) => {
-    const ok = await js(`(() => {
-      const root = ${scope};
-      if (!root) return false;
-      const re = ${regex ? `new RegExp(${JSON.stringify(regex)})` : 'null'};
-      const wanted = ${JSON.stringify(label)};
-      const el = [...root.querySelectorAll('button')].find((b) => {
-        if (b.offsetParent === null || b.disabled) return false;
-        const txt = b.textContent.replace(/\\s+/g, ' ').trim();
-        if (re) return re.test(txt);
-        return ${exact ? 'true' : 'false'} ? txt === wanted : txt.startsWith(wanted);
-      });
-      if (!el) return false;
-      el.click();
-      return true;
-    })()`);
-    if (!ok) {
-      throw new Error(`Button not found or disabled: ${regex ? `/${regex}/` : JSON.stringify(label)} in ${scope}`);
-    }
-  };
-
-  // Captures a CSS-pixel rect at 2x by mapping CSS coordinates to the 2x zoomed offscreen DIP surface.
-  const captureCssRect = async (cssRect, { resizeWidth = null, roundRadius = 0 } = {}) => {
-    const [winW, winH] = w.getContentSize();
-    const dipRect = clampRect(
-      {
-        x: cssRect.x * SCALE,
-        y: cssRect.y * SCALE,
-        width: cssRect.width * SCALE,
-        height: cssRect.height * SCALE,
-      },
-      winW,
-      winH,
-    );
-    let img = await w.webContents.capturePage(dipRect);
-    const sz = img.getSize();
-    if (sz.width < dipRect.width || sz.height < dipRect.height) {
-      throw new Error(`capturePage returned ${sz.width}x${sz.height}, smaller than 2x target ${dipRect.width}x${dipRect.height}`);
-    }
-    const targetW = resizeWidth ?? (sz.width > dipRect.width ? dipRect.width : null);
-    if (targetW && targetW !== sz.width) {
-      img = img.resize({ width: targetW, quality: 'best' });
-    }
-    const finalSz = img.getSize();
-    if (roundRadius > 0) img = roundTransparentCorners(img, roundRadius);
-    return { buf: img.toPNG(), width: finalSz.width, height: finalSz.height };
-  };
-
-  const assertNoErrors = (tag) => {
-    if (errors.length) throw new Error(`${tag} errors:\n- ${errors.join('\n- ')}`);
-  };
-
-  return { w, js, nextPaint, loadAt2x, waitFor, waitSettled, clickButton, captureCssRect, assertNoErrors };
-}
-
-function roundTransparentCorners(img, radius) {
-  const { width, height } = img.getSize();
-  const bmp = Buffer.from(img.toBitmap());
-  const r = Math.min(radius, Math.floor(Math.min(width, height) / 2));
-  for (let y = 0; y < height; y++) {
-    const dy = y < r ? r - 0.5 - y : y >= height - r ? y - (height - r) + 0.5 : 0;
-    if (!dy) continue;
-    for (let x = 0; x < width; x++) {
-      const dx = x < r ? r - 0.5 - x : x >= width - r ? x - (width - r) + 0.5 : 0;
-      if (!dx) continue;
-      const dist = Math.hypot(dx, dy);
-      if (dist <= r - 0.5) continue;
-      const off = (y * width + x) * 4;
-      if (dist >= r + 0.5) {
-        bmp[off] = bmp[off + 1] = bmp[off + 2] = bmp[off + 3] = 0;
-      } else {
-        const f = r + 0.5 - dist;
-        bmp[off] = Math.round(bmp[off] * f);
-        bmp[off + 1] = Math.round(bmp[off + 1] * f);
-        bmp[off + 2] = Math.round(bmp[off + 2] * f);
-        bmp[off + 3] = Math.round(bmp[off + 3] * f);
-      }
-    }
-  }
-  return nativeImage.createFromBitmap(bmp, { width, height });
-}
-
-function writeAtomic(filePath, buf) {
-  const tmp = `${filePath}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, buf);
-  fs.renameSync(tmp, filePath);
-}
-
-function logShot(file, width, height, bytes) {
-  const kb = (bytes / 1024).toFixed(1);
-  const warn = bytes > MAX_BYTES ? ' [WARNING: > 1.5 MB]' : '';
-  console.log(`Saved ${path.relative(ROOT, file)} (${width}x${height}px, ${kb} KB)${warn}`);
-}
-
-// ---------------------------------------------------------------------------
-// Window 1: static stills from scripts/readme-pictures.html (2x, transparent corners, both sizes read from page)
-// ---------------------------------------------------------------------------
-async function captureDesignStills() {
-  const win = makeWindow(STILLS_W, STILLS_H, { transparent: true, frame: false, hasShadow: false }, 'stills');
-  try {
-    await win.loadAt2x(PICTURES, STILLS_W);
-    await win.waitFor('readme-pictures.html scene helper', `typeof window.scene === 'function'`);
-
-    const scenes = [
-      { name: 'many-at-once', out: path.join(DOCS, 'many-at-once.png') },
-      { name: 'what-it-does', out: path.join(DOCS, 'what-it-does.png') },
-      { name: 'chat-or-subagent', out: path.join(DOCS, 'chat-or-subagent.png') },
-    ];
-    const outputs = [];
-    for (const s of scenes) {
-      const rect = await win.js(`(async () => {
-        const el = window.scene(${JSON.stringify(s.name)});
-        if (!el) return null;
-        await document.fonts.ready;
-        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
-        const r = el.getBoundingClientRect();
-        return { x: r.left, y: r.top, width: r.width, height: r.height };
-      })()`);
-      if (!rect || rect.width < 200 || rect.height < 100) {
-        throw new Error(`Scene ${s.name} missing or invalid size: ${JSON.stringify(rect)}`);
-      }
-      let curRect = rect;
-      const needCssW = Math.ceil(curRect.x + curRect.width);
-      const needCssH = Math.ceil(curRect.y + curRect.height);
-      const [curW, curH] = win.w.getContentSize();
-      if (needCssW * SCALE > curW || needCssH * SCALE > curH) {
-        win.w.setContentSize(Math.max(curW, needCssW * SCALE), Math.max(curH, needCssH * SCALE));
-        win.w.webContents.setZoomFactor(SCALE);
-        await win.waitFor(`stills window fit ${s.name}`, `window.innerWidth >= ${needCssW} && window.innerHeight >= ${needCssH}`);
-        await win.nextPaint();
-        curRect = await win.js(`(() => {
-          const el = window.scene(${JSON.stringify(s.name)});
-          const r = el.getBoundingClientRect();
-          return { x: r.left, y: r.top, width: r.width, height: r.height };
-        })()`);
-      }
-      const shot = await win.captureCssRect(curRect);
-      const expectedW = Math.round(curRect.width) * SCALE;
-      const expectedH = Math.round(curRect.height) * SCALE;
-      if (shot.width !== expectedW || shot.height !== expectedH) {
-        throw new Error(`Expected 2x output ${expectedW}x${expectedH} for ${s.name}, got ${shot.width}x${shot.height}`);
-      }
-      outputs.push({ out: s.out, ...shot });
-    }
-    win.assertNoErrors('readme-pictures.html');
-    return outputs;
-  } finally {
-    if (!win.w.isDestroyed()) win.w.destroy();
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Window 2: Home on a heavy day (2x, the window with rounded corners)
-// ---------------------------------------------------------------------------
-async function captureHome() {
-  const win = makeWindow(HOME_W, HOME_H, { backgroundColor: '#16181d' }, 'home');
-  try {
-    await win.loadAt2x(INDEX, HOME_W, 'swarm');
-    await win.waitFor('Home with its lines', `!!document.querySelector('.hm-need') && !!document.querySelector('.proto button')`);
-    await win.clickButton('Dark', { scope: "document.querySelector('.proto')", exact: true });
-    await win.waitFor('Home dark theme', `document.documentElement.dataset.theme === 'dark'`);
-    await win.w.webContents.insertCSS('.proto{display:none!important}');
-    await win.js(`document.fonts.ready`);
-    await win.nextPaint();
-    const shot = await win.captureCssRect({ x: 0, y: 0, width: HOME_W, height: HOME_H }, { roundRadius: 12 * SCALE });
-    win.assertNoErrors('home');
-    return { out: path.join(DOCS, 'home.png'), ...shot };
-  } finally {
-    if (!win.w.isDestroyed()) win.w.destroy();
-  }
-}
-
-// ---------------------------------------------------------------------------
-// Window 3: live map motion frames for docs/map-live.webp (AI agent, dark, sidebar hidden, Messages shut)
-// ---------------------------------------------------------------------------
-async function captureLiveMapFrames() {
-  const win = makeWindow(HERO_W, HERO_H, { backgroundColor: '#1f1f1f' }, 'map');
-  try {
-    const prepare = async () => {
-      await win.loadAt2x(INDEX, HERO_W);
-      await win.w.webContents.insertCSS('.tree{display:none!important}');
-      await win.waitFor('top bar', `!!document.querySelector('.tb')`);
-      await win.waitFor('demo ready', `!!document.querySelector('.tb-tabs') && !!document.querySelector('.proto button')`);
-      if (await win.js(`document.hidden`)) {
-        throw new Error('Offscreen map window reports document.hidden === true; demo loop would pause.');
-      }
-      await win.clickButton('Dark', { scope: "document.querySelector('.proto')", exact: true });
-      await win.waitFor('map dark theme', `document.documentElement.dataset.theme === 'dark'`);
-
-      // Switch to the busy AI agent project (two parallel tasks, nested subagents, two shared chats, pending permission).
-      await win.clickButton('AI agent', { scope: "document.querySelector('.tb-tabs')" });
-      await win.waitFor(
-        'AI agent active with both shared chats',
-        `document.querySelector('.tb-tabs [aria-selected=true]')?.textContent?.trim().startsWith('AI agent') &&
-         [...document.querySelectorAll('.chat strong')].some((el) => el.textContent.trim() === 'Trace guide')`,
-      );
-      // The quiet shared chat shows only when asked for.
-      await win.js(`document.querySelector('.area .quiet.lnk')?.click()`);
-      await win.waitFor('Code guide on the map', `[...document.querySelectorAll('.chat strong')].some((el) => el.textContent.trim() === 'Code guide')`);
-
-      await win.waitFor(
-        'map resized to full width and shut height',
-        `(() => {
-          const r = document.querySelector('.map')?.getBoundingClientRect();
-          return !!r && r.width >= ${HERO_W - 4} && r.height >= ${HERO_H - 180};
-        })()`,
-      );
-      await win.nextPaint();
-      await win.nextPaint();
-
-      const fitAndSettle = async () => {
-        await win.clickButton('Fit', { scope: "document.querySelector('.map-bar')", exact: true });
-        await win.waitSettled(
-          'map Fit animation',
-          `[...document.querySelectorAll('.area, .chat')].map((el) => { const r = el.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)]; })`,
-        );
-      };
-      await fitAndSettle();
-      const minCardW = await win.js(`Math.min(...[...document.querySelectorAll('.chat')].map((n) => n.getBoundingClientRect().width))`);
-      if (minCardW < 150) {
-        await win.nextPaint();
-        await fitAndSettle();
-      }
-      await win.js(`document.fonts.ready`);
-      await win.nextPaint();
-    };
-
-    // The line between two chats says what was asked, also after the answer.
-    const hasLine = (needle) => `[...document.querySelectorAll('.near .talks title')].some((x) => x.textContent.includes(${JSON.stringify(needle)}))`;
-
-    await prepare();
-    // If live[2] already ran during a slow boot, reload once.
-    if (await win.js(hasLine('Do tool timeouts'))) {
-      await prepare();
-    }
-
-    await win.waitFor('buttons that take a press', `!document.querySelector('.acts .cooling')`);
-
-    // Verify all tasks, cards, shared chats and status-bar limits fit unclipped with minimal wasted space.
-    const heroCheck = await win.js(`(() => {
-      const map = document.querySelector('.map')?.getBoundingClientRect();
-      const st = document.querySelector('.status')?.getBoundingClientRect();
-      const bar = document.querySelector('.map-bar')?.getBoundingClientRect();
-      if (!map || !st || !bar) return { ok: false, why: 'Missing .map, .status, or .map-bar' };
-      const nodes = [...document.querySelectorAll('.chat')];
-      if (nodes.length < 9) return { ok: false, why: 'Expected 9 cards in AI agent, got ' + nodes.length };
-      for (const n of nodes) {
-        const name = n.querySelector('strong')?.textContent?.trim() ?? '?';
-        const r = n.getBoundingClientRect();
-        if (r.width < 150) return { ok: false, why: 'Card too small (' + Math.round(r.width) + 'px < 150px): ' + name };
-        if (r.left < map.left - 1 || r.right > map.right + 1 || r.top < map.top - 1 || r.bottom > map.bottom + 1) {
-          return { ok: false, why: 'Card clipped: ' + name + ' ' + JSON.stringify(r) };
-        }
-      }
-      const regs = [...document.querySelectorAll('.area')];
-      if (regs.length < 2) return { ok: false, why: 'Expected 2 task regions in AI agent' };
-      const minTop = Math.min(...regs.map((el) => el.getBoundingClientRect().top));
-      if (minTop - map.top > 40) return { ok: false, why: 'Too much empty map at top (' + Math.round(minTop - map.top) + 'px)' };
-      for (const el of regs) {
-        const r = el.getBoundingClientRect();
-        if (r.left < map.left - 1 || r.right > map.right + 1) return { ok: false, why: 'Task region clipped: ' + JSON.stringify(r) };
-      }
-      const maxBot = Math.max(...regs.map((el) => el.getBoundingClientRect().bottom));
-      if (maxBot > bar.top + 1) return { ok: false, why: 'Task clipped at the bottom' };
-      if (bar.top - maxBot > 100) return { ok: false, why: 'Too much empty map at bottom (' + Math.round(bar.top - maxBot) + 'px)' };
-      const lims = [...document.querySelectorAll('.status .lim')].map((el) => el.getBoundingClientRect());
-      if (lims.length < 3 || lims.some((r) => r.top >= st.bottom - 2 || r.right > window.innerWidth + 1)) {
-        return { ok: false, why: 'Account limits wrapped or clipped on status bar' };
-      }
-      return { ok: true, rect: { x: 0, y: 0, width: window.innerWidth, height: st.bottom } };
-    })()`);
-    if (!heroCheck?.ok) throw new Error(`Hero framing check failed: ${heroCheck?.why ?? 'unknown'}`);
-    const heroRect = heroCheck.rect;
-
-    const frames = [];
-    let frameIdx = 0;
-    const snapFrame = async (durationMs) => {
-      const name = `frame-${String(frameIdx++).padStart(3, '0')}.png`;
-      const shot = await win.captureCssRect(heroRect, { resizeWidth: HERO_OUT_W });
-      frames.push({ name, durationMs, ...shot });
-    };
-
-    const reducedMotion = await win.js(`matchMedia('(prefers-reduced-motion:reduce)').matches`);
-    if (reducedMotion) {
-      console.warn('Note: macOS Reduce Motion is active; message flight dot is disabled, capturing state changes only.');
-    }
-
-    const captureFlight = async (label) => {
-      let lastPos = '';
-      for (let i = 0; i < 14; i++) {
-        const pos = await win.js(`(() => {
-          const c = document.querySelector('.near svg.lines circle');
-          if (!c) return null;
-          if (!c.hasAttribute('cx') || !c.hasAttribute('cy')) return 'pending';
-          return Math.round(Number(c.getAttribute('cx'))) + ',' + Math.round(Number(c.getAttribute('cy')));
-        })()`);
-        if (pos === null) break;
-        if (pos === 'pending') {
-          await win.js(`new Promise((r) => requestAnimationFrame(() => r(true)))`);
-          continue;
-        }
-        if (pos !== lastPos) {
-          lastPos = pos;
-          await snapFrame(110);
-        }
-        await win.js(`new Promise((resolve) => {
-          const start = performance.now();
-          const tick = () => {
-            const c = document.querySelector('.near svg.lines circle');
-            if (!c) return resolve(true);
-            const cur = c.hasAttribute('cx') ? Math.round(Number(c.getAttribute('cx'))) + ',' + Math.round(Number(c.getAttribute('cy'))) : 'pending';
-            if ((cur !== 'pending' && cur !== ${JSON.stringify(pos)} && performance.now() - start >= 105) || performance.now() - start >= 200) return resolve(true);
-            requestAnimationFrame(tick);
-          };
-          requestAnimationFrame(tick);
-        })`);
-      }
-      await win.waitFor(`${label} dot finished`, `!document.querySelector('.near svg.lines circle')`, 5_000);
-    };
-
-    const steps = [
-      { label: 'Eval lead -> Trace guide', needle: 'Do tool timeouts', holdMs: 700, waitMs: 20_000 },
-      { label: 'Trace guide -> Eval lead', needle: 'Do tool timeouts', holdMs: 800, waitMs: 12_000 },
-      { label: 'Lead -> Code guide', needle: 'Does any tool mutate', holdMs: 700, waitMs: 12_000 },
-      { label: 'Code guide -> Lead', needle: 'Does any tool mutate', holdMs: 800, waitMs: 12_000 },
-      { label: 'Lead -> Eval lead', needle: 'Does sorting tool names', holdMs: 1500, waitMs: 12_000 },
-    ];
-
-    // Capture resting frame right before the first AI agent live message fires, then record ~10 s across all 5 flights.
-    await snapFrame(650);
-    for (const s of steps) {
-      await win.waitFor(
-        `AI agent live step (${s.label})`,
-        `!!document.querySelector('.near svg.lines circle')${reducedMotion ? ` || ${hasLine(s.needle)}` : ''}`,
-        s.waitMs,
-      );
-      if (!reducedMotion) await captureFlight(s.label);
-      await win.waitFor(`line of ${s.label}`, hasLine(s.needle), 5_000);
-      await win.nextPaint();
-      await snapFrame(s.holdMs);
-    }
-
-    win.assertNoErrors('live map');
-    return { frames, heroRect };
-  } finally {
-    if (!win.w.isDestroyed()) win.w.destroy();
-  }
-}
+setTimeout(() => end(1, 'Timed out'), TIMEOUT_MS);
 
 app.whenReady().then(async () => {
-  const watchdog = setTimeout(() => {
-    console.error(`FAILED: Timed out after ${TIMEOUT_MS / 1000}s`);
-    cleanup();
-    app.exit(1);
-  }, TIMEOUT_MS);
-
-  try {
-    const pictures = ['docs/many-at-once.png, docs/what-it-does.png, docs/chat-or-subagent.png', 'docs/home.png', WEBP_REL];
-    const got = await Promise.allSettled([captureDesignStills(), captureHome(), captureLiveMapFrames()]);
-    const [stills, home, liveMap] = got.map((x) => (x.status === 'fulfilled' ? x.value : null));
-    const failed = got.flatMap((x, i) => (x.status === 'rejected' ? [`CANNOT MAKE ${pictures[i]}: ${x.reason?.message ?? x.reason}`] : []));
-
-    fs.mkdirSync(DOCS, { recursive: true });
-    for (const s of [...(stills ?? []), ...(home ? [home] : [])]) {
-      writeAtomic(s.out, s.buf);
-      logShot(s.out, s.width, s.height, s.buf.length);
-    }
-
-    if (liveMap) {
-      fs.rmSync(FRAMES_DIR, { recursive: true, force: true });
-      fs.mkdirSync(FRAMES_DIR, { recursive: true });
-      const argsLines = ['-min_size', '-mixed', '-q', '80', '-loop', '0'];
-      for (const f of liveMap.frames) {
-        const file = path.join(FRAMES_DIR, f.name);
-        fs.writeFileSync(file, f.buf);
-        argsLines.push('-d', String(f.durationMs), file);
-      }
-      argsLines.push('-o', WEBP_REL);
-      const argsPath = path.join(FRAMES_DIR, 'args.txt');
-      fs.writeFileSync(argsPath, argsLines.join('\n') + '\n');
-      const f0 = liveMap.frames[0];
-      const totalSec = (liveMap.frames.reduce((s, f) => s + f.durationMs, 0) / 1000).toFixed(1);
-      console.log(`Captured ${liveMap.frames.length} motion frames (${f0.width}x${f0.height}px, ${totalSec}s) in ${FRAMES_DIR}`);
-      console.log('Next run:\n  img2webp ' + argsPath);
-    }
-
-    clearTimeout(watchdog);
-    cleanup();
-    for (const line of failed) console.error(line);
-    app.exit(failed.length ? 1 : 0);
-  } catch (err) {
-    clearTimeout(watchdog);
-    console.error('FAILED:', err instanceof Error ? err.stack || err.message : String(err));
-    cleanup();
-    app.exit(1);
+  const taken = [];
+  for (const p of PICTURES) taken.push(await take(p));
+  for (const { file, png } of taken) {
+    fs.writeFileSync(path.join(ROOT, 'docs', file), png);
+    console.log(`docs/${file}  ${Math.round(png.length / 1024)} KB`);
   }
-});
+  end(0);
+}).catch((e) => end(1, e.message));

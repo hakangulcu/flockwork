@@ -6,6 +6,7 @@ import type { ClaudeApp } from './claude-app.js';
 import type { Store } from './store.js';
 
 const LOOK_MS = 2_000;
+const LEFT_MS = 60_000; // between two looks at one that left the map, until its starter is known
 
 export interface LinksDeps {
   store: Store;
@@ -14,6 +15,7 @@ export interface LinksDeps {
   chats(): Chat[]; // the Claude chats on the map
   left(): Chat[]; // found ones that left it
   bring(sessionId: string): Promise<void>; // a closed chat comes in, if there is one (closed.ts)
+  bringLate(): Promise<void>; // those that did not come at first
   chat(id: Id): Chat | undefined; // on the map or not
   chatWith(sessionId: string): Chat | undefined; // on the map, else a found one that left it
   saveChat(chat: Chat): void;
@@ -26,11 +28,12 @@ export class Links {
   private timer: NodeJS.Timeout | null = null;
   private looking = false;
   private failed = false;
-  private readonly done = new Set<Id>(); // of those that left the map: looked at once
+  private readonly again = new Map<Id, number>(); // of those that left the map: when to look at it again
 
   constructor(
     private readonly deps: LinksDeps,
     private readonly lookMs = LOOK_MS,
+    private readonly leftMs = (lookMs / LOOK_MS) * LEFT_MS,
   ) {}
 
   start(): void {
@@ -95,10 +98,12 @@ export class Links {
     this.looking = true;
     try {
       const { app } = this.deps;
-      const left = this.deps.left().filter((c) => !this.done.has(c.id));
+      await this.deps.bringLate();
+      const now = Date.now();
+      const left = this.deps.left().filter((c) => (this.again.get(c.id) ?? 0) <= now);
       const chats = [...this.deps.chats(), ...left];
       await app.look(chats.flatMap((c) => c.sessionId ?? []));
-      for (const c of left) this.done.add(c.id);
+      for (const c of left) this.again.set(c.id, now + this.leftMs);
       for (const chat of chats) {
         const at = chat.sessionId && app.starterOf(chat.sessionId);
         if (!at) continue;
@@ -110,7 +115,9 @@ export class Links {
         const sure = said.filter((id) => app.starterOf(this.deps.chat(id)?.sessionId ?? ''));
         const before = chat.startedBy?.chatId;
         // The chat it is in now: a session that was cleared goes on in another one.
-        const by = [cli && this.deps.chatWith(cli)?.id, ...sure, ...said, before].find((id) => id && id !== chat.id && this.deps.chat(id)) ?? null;
+        const named = cli ? this.deps.chatWith(cli)?.id : undefined;
+        const by = [named, ...sure, ...said, before].find((id) => id && id !== chat.id && this.deps.chat(id)) ?? null;
+        if (by && (!at.by || by === named) && this.again.has(chat.id)) this.again.set(chat.id, Infinity);
         if (!by && !at.by) continue;
         const name = at.by?.title ?? null;
         if (chat.startedBy && chat.startedBy.chatId === by && chat.startedBy.name === name) continue;
