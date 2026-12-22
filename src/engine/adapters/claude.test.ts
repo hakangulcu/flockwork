@@ -1001,9 +1001,10 @@ describe('claude adapter', () => {
     const proxy = http.createServer((req, res) => (atProxy.push(req.headers.authorization), res.writeHead(502).end()));
     await new Promise<void>((r) => proxy.listen(0, '127.0.0.1', r));
     const keep = { ...process.env };
-    process.env.http_proxy = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
-    delete process.env.no_proxy;
+    for (const name of Object.keys(process.env)) if (/_proxy$/i.test(name)) delete process.env[name];
     try {
+      expect(Object.keys(claudeEnv(account('claude'), '/home/u')).filter((name) => /_proxy$/i.test(name))).toEqual([]); // no proxy: nothing to say
+      process.env.http_proxy = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
       // For the calls that the CLI makes itself. The user's own list stays, under both names.
       for (const [own, both] of [[undefined, '127.0.0.1,localhost'], ['.corp.example', '.corp.example,127.0.0.1,localhost'], ['*', '*']] as const) {
         if (own === undefined) delete process.env.NO_PROXY;
