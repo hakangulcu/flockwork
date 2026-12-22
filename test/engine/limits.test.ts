@@ -775,3 +775,29 @@ it('while it waits: a clock that is set back does not leave it at its limit afte
   await h.waitFor(() => told().some((t) => t.startsWith('Work can work again')), 'the word');
   expect(h.chat('A').state).not.toBe('account_limit');
 });
+
+it('while chats work on an account, the limits of its models are read as often as else, and count as old until then', async () => {
+  await h.close();
+  let shift = 0;
+  await start({ now: () => Date.now() + shift });
+  await h.setup({ A: 'Work', Busy: 'Personal' });
+  const says = (sonnet: number) => (h.claude.readLimits = async () => ({ fiveHour: { usedPct: 5, resetsAt: FAR }, weekly: { usedPct: 5, resetsAt: FAR }, models: { sonnet: { usedPct: sonnet, resetsAt: FAR } } }));
+  const sonnet = () => h.engine.snapshot().limits.find((l) => l.accountId === h.account('Personal').id)!.models!.sonnet!.usedPct;
+  const turn = () => h.proc('Busy').emit({ type: 'limits', fiveHour: { usedPct: 6, resetsAt: FAR }, weekly: { usedPct: 6, resetsAt: FAR } });
+  says(10);
+  await read('Personal');
+  shift = 120_000;
+  turn();
+  await wait();
+  expect(sonnet()).toBe(10); // not yet
+  says(100);
+  await rule('order');
+  h.scripts.set('A', (_p, ctx) => (ctx.emit({ type: 'account_limit', resetsAt: FAR, model: 'sonnet' }), ''));
+  await send('A', 'the job');
+  await h.waitFor(() => h.chat('A').state === 'account_limit', 'it waits');
+  expect([at('A'), prompts('A').length]).toEqual(['Work', 1]); // it asked Personal before it moved there
+  says(20);
+  shift += 5 * 60_000;
+  turn();
+  await h.waitFor(() => sonnet() === 20, 'the reading that is due');
+});

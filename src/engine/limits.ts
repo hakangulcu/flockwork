@@ -875,7 +875,8 @@ export class AtLimit {
         if (limitModel && a.provider !== fromAccount.provider) return false;
         if (!host.adapterOf(a)?.readLimits || accountRefusal(rules, a) || host.cannotRun(a)) return false;
         const l = host.limits.get(a.id);
-        return !l || host.now() - Date.parse(l.updatedAt) > staleMs;
+        // What comes with a turn there says nothing of a model.
+        return !l || host.now() - Date.parse(l.updatedAt) > staleMs || (!!limitModel && host.now() - host.readings.askedAt(a.id) > staleMs);
       });
     if (toRefresh.length) {
       // Messages wait for this: a reading that fails or never comes leaves what is known.
