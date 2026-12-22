@@ -121,7 +121,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     if (event.type === 'notify') early?.push(event);
     if (!windows.size) return;
     const text = engine.textOf(event);
-    const whole = old.size ? engine.textOf(engine.forOldWindow(event)) : text;
+    const other = old.size ? engine.forOldWindow(event) : event;
+    const whole = other === event ? text : engine.textOf(other);
     for (const ws of windows.keys()) send(ws, event, old.has(ws) ? whole : text);
   });
 

@@ -126,7 +126,7 @@ export class App extends EventEmitter {
   listenTo(engine) {
     this.engine = engine;
     this.starts.at(-1).ready = Date.now();
-    const ws = (this.ws = new WebSocket(`ws://127.0.0.1:${engine.port}/?token=${engine.token}`, { maxPayload: 1 << 30 }));
+    const ws = (this.ws = new WebSocket(`ws://127.0.0.1:${engine.port}/?token=${engine.token}&protocol=62`, { maxPayload: 1 << 30 }));
     ws.on('error', () => {});
     ws.on('close', () => {
       if (this.ws !== ws) return;
