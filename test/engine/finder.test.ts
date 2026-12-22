@@ -1767,7 +1767,7 @@ it('adds a chat that only a command names under its caller, and says so when it 
   expect(messages()).toHaveLength(4);
 });
 
-it('puts no chat under one whose command only named it, and takes one out that an earlier version put there', async () => {
+it('puts no chat under one whose command only named it', async () => {
   const [dir, other] = [repo('code/app'), repo('code/other')];
   const [before, during] = ['11111111-2222-4333-8444-555555555555', '66666666-2222-4333-8444-555555555555'];
   const at = (ms: number) => ({ timestamp: new Date(clock + ms).toISOString() });
@@ -1788,28 +1788,43 @@ it('puts no chat under one whose command only named it, and takes one out that a
   await h.waitFor(() => h.chat('There before'), 'the one that was there');
   await looks();
   expect(h.chat('There before').parentId ?? null).toBeNull();
+});
 
-  // As an earlier version left it.
-  const [{ id }, caller, right] = [h.chat('There before'), h.chat('Caller').id, h.chat('Started by the script').id];
-  const { projectId } = h.chat('There before');
-  const { dataDir } = h;
-  await h.close(true);
-  const store = new Store(dataDir);
-  store.putSetting('calledTrue', '');
-  store.putChat({ ...store.listChats().find((c) => c.id === id)!, parentId: caller, projectId: store.listChats().find((c) => c.id === caller)!.projectId });
-  const note = 'Probably started by "Caller": a command of that chat names this one.';
-  store.appendTranscript(id, at(0).timestamp, { type: 'note', text: note });
-  const message = { from: caller, to: id, replyTo: null, reason: note, status: 'answered' as const, ...{ at: at(0).timestamp } };
-  store.putMessage({ ...message, id: `run-${id}-1`, kind: 'ask', text: 'There before' });
-  store.putMessage({ ...message, id: `run-${id}-1-answer`, kind: 'answer', from: id, to: caller, text: 'Done.', reason: null, replyTo: `run-${id}-1` });
-  store.close();
+it('knows a CLI that runs inside another command, or behind it, and waits for the time of a session that does not say it yet', async () => {
+  const dir = repo('code/app');
+  const at = (ms: number) => ({ timestamp: new Date(clock + ms).toISOString() });
+  const id = (n: number) => `${String(n).repeat(8)}-2222-4333-8444-555555555555`;
+  session('s-c', dir, 'Caller');
+  let ms = -20 * MINUTE;
+  // Each command, what it printed, and when after its result the session began.
+  const ran = (n: number, command: string, printed: string, after = -5_000) => {
+    ms += MINUTE;
+    write(fileOf('s-c', dir), { ...commands(`k${n}`, command), ...at(ms) }, { ...result(`k${n}`, printed), ...at(ms + 20_000) });
+    write(fileOf(id(n), dir), { ...said(dir, `u${n}`, `Session ${n}`), ...at(ms + 20_000 + after) }, { ...answered(`a${n}`, 'Done.'), ...at(ms + 40_000) });
+  };
+  const own = (n: number) => JSON.stringify({ type: 'result', session_id: id(n) });
+  ran(1, `echo "$(claude -p 'Say it' --output-format json)"`, own(1));
+  ran(2, "cat notes.txt | claude -p 'Sum it up' --output-format json", own(2));
+  ran(3, "cd web && time env A=1 nohup claude -p 'Go' --output-format json 2>&1", own(3));
+  ran(4, "for f in a b; do head -1 $f; echo `claude -p 'Read' --output-format json`; done", own(4));
+  ran(5, 'python3 ~/agy/work.py & echo started', `started ${id(5)}`, 6_000);
+  // These start nothing, whatever began meanwhile.
+  ran(6, 'while true; do ps -axo command | grep -E "claude|agy"; sleep 5; done', `claude --session-id ${id(6)}`);
+  ran(7, 'echo "$(pgrep -fl claude)"', id(7));
+  ran(8, 'python3 ~/agy/list.py 2>&1', id(8), 6_000);
+  ran(9, 'python3 ~/agy/work.py', id(9));
+  const late = fileOf(id(9), dir);
+  const whole = fs.readFileSync(late, 'utf8');
+  fs.writeFileSync(late, whole.replaceAll('"timestamp"', '"none"'));
+  await open('s-c', dir);
   await start();
-  await h.waitFor(() => h.chat('There before') && !h.chat('There before').parentId, 'it stands for itself');
+  const under = () => chats().filter((c) => c.parentId && c.parentId === h.chat('Caller')?.id).map((c) => c.name).sort();
+  await h.waitFor(() => under().length >= 5, 'those that a command started').catch(() => {});
   await looks();
-  expect(h.chat('There before')).toMatchObject({ id, parentId: null, projectId });
-  expect(messages().filter((m) => m.from === id || m.to === id)).toEqual([]);
-  expect((await lines('There before')).at(-1)).toBe('Not started by "Caller": a command of it only named this one.');
-  expect(h.chat('Started by the script')).toMatchObject({ id: right, parentId: caller });
+  expect(under()).toEqual([1, 2, 3, 4, 5].map((n) => `Session ${n}`));
+  fs.writeFileSync(late, whole);
+  await h.waitFor(() => under().includes('Session 9'), 'the one that says now when it began');
+  expect(chats().map((c) => c.name).sort()).toEqual(['Caller', ...[1, 2, 3, 4, 5, 9].map((n) => `Session ${n}`)]);
 });
 
 it('goes on here with a chat that a command started: under its caller, never as a project of its temporary folder, and read only while the caller runs it again', async () => {

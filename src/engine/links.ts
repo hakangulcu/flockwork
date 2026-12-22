@@ -65,11 +65,6 @@ export class Links {
     for (const m of [was, is]) if (between(m)) this.deps.changed({ ...this.pair(m.from, m.to) });
   }
 
-  // Messages between chats were taken back.
-  recount(): void {
-    this.pairs = null;
-  }
-
   roundTrip(x: Id, y: Id): void {
     const p = this.pair(x, y);
     p.roundTrips = this.deps.store.addRoundTrip(x, y).roundTrips;

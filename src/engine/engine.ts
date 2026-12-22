@@ -165,7 +165,7 @@ import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
 import { defaultBranch, findRepos, gitPlace, inTempFolder, listBranches } from './repos.js';
 import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatName, defaultImportedCard, fromFirstWords, modelKey, prepareImportTarget, resolveImportedModel } from './import.js';
 import { CalledChats } from './called.js';
-import { isRunAsk, PROBABLY, probably, StartedChats } from './started.js';
+import { isRunAsk, probably, StartedChats } from './started.js';
 import { readPart } from './history.js';
 import { inside as liesIn, readTrail, timesIn } from './trail.js';
 import { RAN_OUTSIDE, recordEnds, TITLED, writeRecord } from './record.js';
@@ -770,8 +770,6 @@ export class Engine {
       {
         started: this.started,
         show: (by, account, sessionId, listed, doubt) => this.showCalled(by, account, sessionId, listed, doubt),
-        notStarted: (chat, by) => this.notStarted(chat, by),
-        found: () => [...this.chats.values(), ...this.leftChats()].filter((c) => c.found),
         now: () => this.now(),
         closing: () => this.closing,
         store: this.store,
@@ -1272,7 +1270,7 @@ export class Engine {
     this.outside.start();
     this.called.start();
     this.sameWork.start();
-    void seen.then(() => this.called.cut()).then(() => this.called.correct());
+    void seen.then(() => this.called.cut());
     this.links.start();
     this.peers.resume();
     void this.pastOfEarlierImports();
@@ -7830,28 +7828,6 @@ export class Engine {
     const chat = e ? await this.showFound(s, e, by) : null;
     if (chat && doubt) this.transcript(chat.id, { type: 'note', text: probably(by.name) });
     return chat;
-  }
-
-  // It stood under a chat whose command only named it: it goes to the place of its own folder, and what looked like asks of
-  // that command were the user's words to it.
-  private async notStarted(chat: Chat, by: Id): Promise<void> {
-    const name = (this.chats.get(by) ?? this.removed.get(by))?.name;
-    this.started.forget(chat.id, by);
-    this.store.deleteRunAsks(chat.id, by, PROBABLY);
-    this.links.recount();
-    chat.parentId = null;
-    this.transcript(chat.id, { type: 'note', text: `Not started by ${name ? `"${name}"` : 'that chat'}: a command of it only named this one.` });
-    this.saveChat(chat);
-    const account = this.accounts.get(chat.accountId);
-    const s = { pid: 0, sessionId: chat.sessionId!, accountId: chat.accountId, cwd: chat.cwd, name: null, where: chat.found === 'command' ? 'other_app' : chat.found!, runsOn: chat.runsOn, headless: false } as const;
-    const listed = this.chats.has(chat.id) && account && (await this.adapters[account.provider]?.describeSession?.(account, s).catch(() => null));
-    const folder = listed && (await this.finder.folderOf(listed.cwd));
-    if (this.closing) return;
-    const { closedAt } = chat;
-    if (folder && this.chats.get(chat.id) === chat && (await this.showFound(s, listed, folder, closedAt)) && closedAt) this.saveChat(Object.assign(chat, { closedAt }));
-    if (this.closing) return;
-    this.tidyFound();
-    this.emit({ type: 'snapshot', state: this.snapshot() });
   }
 
   // The folder of the project that a chat started by a command shows in: its caller's, wherever the command ran. Null: no

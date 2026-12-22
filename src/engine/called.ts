@@ -13,11 +13,10 @@
 //   Only its session file is left. It counts as called when it is the only session that began since the command that was
 //   cut and whose first prompt stands in it. Each command is looked for once, for good.
 import fs from 'node:fs';
-import { setImmediate as breath } from 'node:timers/promises';
 import { appError } from '../shared/clean.js';
 import type { Account, Chat, ExistingChat, Id } from '../shared/protocol.js';
 import type { Adapter, ImportedTranscriptEntry } from './adapters/types.js';
-import { commandOf, plain, PROBABLY, runsBehind, type Call, type StartedChats } from './started.js';
+import { plain, runsBehind, type Call, type StartedChats } from './started.js';
 import type { Store } from './store.js';
 
 // Also a script or an alias that has the name in it (~/agy-gemini/ask.py, claude-work), but not a folder of the CLI:
@@ -29,9 +28,8 @@ const CHECK_MS = 2_000;
 const LOOK_MS = 30 * 60_000; // a call that started longer ago is history
 const LOOKED = 'cut-commands-looked'; // setting: up to when the commands that a kill cut were looked for
 const HEAD_BYTES = 64 * 1024;
-const LINES = 500; // of a chat read at once
 const BEGAN_SLACK_MS = 1_000; // a session file can give its times to the second
-const TRUE_KEY = 'calledTrue'; // setting: the chats that an earlier version put under a chat were looked at
+const BEHIND_MS = 15_000; // a CLI that a command left running begins this soon after it
 const PROMPT_SAYS = 10; // so many letters of a prompt say which command it stood in
 
 export interface CalledDeps {
@@ -47,20 +45,8 @@ export interface CalledDeps {
   started: StartedChats;
   // Shows it under the chat that called it. False: the switch for open chats is off. Null: it cannot be shown.
   show(by: Chat, account: Account, sessionId: string, listed: ExistingChat | undefined, doubt: boolean): Promise<Chat | null | false>;
-  // It stands under a chat that did not start it.
-  notStarted(chat: Chat, by: Id): Promise<void>;
-  found(): Chat[]; // on the map or not
   log(line: string): void;
 }
-
-// A command without its parts that only look at something: what they are asked for, a CLI or a session, does not run.
-const PART = /(?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^|;&\n"'\\])+/g;
-const LOOKS = /^[\s({]*(?:sudo\s+)?(?:\S*\/)?(?:ps|pgrep|pkill|kill|lsof|e?grep|rg|ag|find|fd|ls|cat|head|tail|less|wc|stat|file|which|type|echo|printf|sed|awk|jq|sqlite3|sort|cut|diff|git|cd)(?=\s|$)/;
-const running = (command: string): string => (command.match(PART) ?? []).filter((part) => !LOOKS.test(part)).join(' ; ');
-
-// Did this command name the session as the one that it runs?
-const resumes = (command: string, id: string): boolean => new RegExp(`(?:-r|--resume|--conversation|--session-id)[ =]["']?${id}`, 'i').test(command);
-const printsOwn = (command: string, id: string, result: string): boolean => RUNS_PROMPT.test(command) && new RegExp(`"(?:session|conversation)_id"\\s*:\\s*"${id}"`, 'i').test(result);
 
 // When its first line was written; NaN when it does not say so.
 async function begun(file: string | null | undefined): Promise<number> {
@@ -74,8 +60,26 @@ async function begun(file: string | null | undefined): Promise<number> {
   }
 }
 
-// Can a command that ran from `at` to `to` have started a session that began then? to null: it runs on.
-const startedBy = (began: number, at: number, to: number | null): boolean => began >= at - BEGAN_SLACK_MS && (to === null || began <= to + BEGAN_SLACK_MS);
+// The parts of a command, and those that only look at something: a CLI or a session that they are asked for does not run. One
+// that runs inside such a part does.
+const PART = /(?:"(?:\\[^]|[^"\\])*"|'[^']*'|\\[^]|[^|;&\n"'\\])+/g;
+const LOOKS = /^[\s({!]*(?:(?:do|then|else|if|while|until|time|env|nohup|sudo|command|\w+=\S*)\s+)*(?:\S*\/)?(?:ps|pgrep|pkill|kill|lsof|[ef]?grep|rg|find|ls|cat|head|tail|less|wc|stat|file|which|type|echo|printf|sed|awk|jq|sort|cut|diff)(?=\s|$)/;
+const INSIDE = /\$\(|[<>]\(|`|\s-exec(?:dir)?\s/;
+function running(command: string, deep = 0): string {
+  return (command.match(PART) ?? [])
+    .map((part) => {
+      if (deep > 20 || !LOOKS.test(part)) return part;
+      const inside = INSIDE.exec(part);
+      return inside ? running(part.slice(inside.index + inside[0].length), deep + 1) : '';
+    })
+    .filter(Boolean)
+    .join(' ; ');
+}
+const LEFT_BEHIND = /(?:^|[^&>|])&(?![&>\d])/; // `&` behind a command, not `&&`, `2>&1` or `&>`
+
+// Can this call have started a session that began then?
+const canHaveStarted = (began: number, call: Call & { command?: string }): boolean =>
+  began >= call.at - BEGAN_SLACK_MS && (call.to === null || began <= call.to + (LEFT_BEHIND.test(call.command ?? '') ? BEHIND_MS : BEGAN_SLACK_MS));
 
 const ignoredKey = (sessionId: string) => `not-called:${sessionId}`;
 
@@ -107,19 +111,19 @@ export class CalledChats {
     for (const { at, item } of entries) {
       if (item.type === 'tool_call') {
         const input = item.input as Record<string, unknown> | null;
-        const text = input?.command ?? input?.CommandLine;
-        const command = typeof text === 'string' ? running(text) : '';
-        if (!RUNS_CLI.test(command) || now - Date.parse(at) > LOOK_MS) continue;
+        const command = input?.command ?? input?.CommandLine;
+        const runs = typeof command === 'string' ? running(command) : '';
+        if (typeof command !== 'string' || !RUNS_CLI.test(runs) || now - Date.parse(at) > LOOK_MS) continue;
         const call = { command, callId: item.callId, at: Date.parse(at), to: null };
         this.calls.set(`${chat.id} ${item.callId}`, call);
-        this.found(chat, command, call, (id) => !resumes(command, id));
+        this.found(chat, runs, call, (id) => !new RegExp(`(?:-r|--resume|--conversation|--session-id)[ =]["']?${id}`, 'i').test(runs));
       } else if (item.type === 'tool_result') {
         const call = this.calls.get(`${chat.id} ${item.callId}`);
         const behind = runsBehind(item.text);
         if (call && behind) call.behind = true;
         else if (call) call.to = Date.parse(at);
         this.deps.started.callOver(chat, item.callId, Date.parse(at), behind);
-        if (call) this.found(chat, item.text, call, (id) => !printsOwn(call.command, id, item.text));
+        if (call) this.found(chat, item.text, call, (id) => !RUNS_PROMPT.test(running(call.command)) || !new RegExp(`"(?:session|conversation)_id"\\s*:\\s*"${id}"`, 'i').test(item.text));
       }
     }
     for (const [key, call] of this.calls) if (now - call.at > LOOK_MS) this.calls.delete(key);
@@ -196,55 +200,6 @@ export class CalledChats {
     }
   }
 
-  // Once: an earlier version put a chat under another one also when a command of that one only printed its id. A chat stays
-  // where a command stands that can have started it, or that is not known any more.
-  async correct(): Promise<void> {
-    const { store } = this.deps;
-    if (this.deps.closing() || store.setting(TRUE_KEY)) return;
-    try {
-      for (const chat of this.deps.found()) {
-        const { parentId: by, sessionId } = chat;
-        if (!by || !sessionId || !store.hasNote(chat.id, PROBABLY)) continue;
-        const account = this.deps.accounts().find((a) => a.id === chat.accountId);
-        const began = account ? await begun(this.deps.adapterOf(account)?.sessionFile?.(account, sessionId, chat.cwd)) : NaN;
-        const calls = await this.naming(by, sessionId);
-        if (this.deps.closing()) return;
-        if (Number.isNaN(began) || !calls.length || calls.some((c) => c.sure || (c.runs && startedBy(began, c.at, c.to)))) continue;
-        await this.deps.notStarted(chat, by);
-        if (this.deps.closing()) return;
-      }
-      store.putSetting(TRUE_KEY, 'looked');
-    } catch (err) {
-      this.deps.log(`looking who started the chats of an earlier version failed: ${appError(err)}`);
-    }
-  }
-
-  // The commands of a chat that have this session's id in them or in what they printed.
-  private async naming(by: Id, sessionId: string): Promise<{ at: number; to: number | null; runs: boolean; sure: boolean }[]> {
-    const calls = new Map<string, { command: string; at: number }>();
-    const out: Awaited<ReturnType<CalledChats['naming']>> = [];
-    for (let seq = 0; ; ) {
-      const events = this.deps.store.transcriptAfter(by, seq, LINES);
-      if (!events.length || this.deps.closing()) break;
-      for (const { at, item } of events) {
-        if (item.type === 'tool_call') {
-          const text = commandOf(item.input);
-          if (text) calls.set(item.callId, { command: running(text), at: Date.parse(at) });
-        } else if (item.type === 'tool_result') {
-          const call = calls.get(item.callId);
-          calls.delete(item.callId);
-          const named = call && resumes(call.command, sessionId);
-          if (!call || !(named || call.command.toLowerCase().includes(sessionId) || item.text.toLowerCase().includes(sessionId))) continue;
-          out.push({ at: call.at, to: runsBehind(item.text) ? null : Date.parse(at), runs: RUNS_CLI.test(call.command), sure: named || printsOwn(call.command, sessionId, item.text) });
-        }
-      }
-      seq = events.at(-1)!.seq;
-      await breath();
-    }
-    for (const { command, at } of calls.values()) if (command.toLowerCase().includes(sessionId)) out.push({ at, to: null, runs: RUNS_CLI.test(command), sure: resumes(command, sessionId) });
-    return out;
-  }
-
   private drop(chat: Chat, sessionId: string | undefined): void {
     if (!chat.called?.some((x) => x.sessionId === sessionId)) return;
     chat.called = chat.called.filter((x) => x.sessionId !== sessionId);
@@ -291,9 +246,10 @@ export class CalledChats {
           continue;
         }
         const [owner] = owners;
-        if (p.doubt) {
+        if (p.doubt && p.call) {
           const began = await begun(this.deps.adapterOf(owner!)?.sessionFile?.(owner!, p.sessionId, p.chat.cwd));
-          if (!startedBy(began, p.at, p.call?.to ?? null)) {
+          if (Number.isNaN(began)) continue; // it does not say so yet
+          if (!canHaveStarted(began, p.call)) {
             this.pending.delete(key);
             continue;
           }
