@@ -70,6 +70,6 @@ dialog.ui-dialog.cf::backdrop{background:var(--c-veil)}
 [data-pages=new] .waits{padding:14px 14px 10px}[data-pages=new] .waits>h2{font:var(--c-words);font-weight:600}[data-pages=new] .waits b{font-weight:500}[data-pages=new] .waits small{color:var(--c-ink2)}
 
 /* ---------- a terminal: its frame. What stands in it is drawn by the CLI ---------- */
-.s-term>.screen-box{padding:4px 0 0 12px;border:0;border-radius:0}
+.s-term>.screen-box{padding:4px 0 0 24px;border:0;border-radius:0}
 .s-term .screen>p{color:var(--c-ink2);font:var(--c-words)}
 [data-pages=new] .ui-bar.screen-hint{left:auto;right:14px;bottom:14px;width:auto;border:1px solid var(--c-edge);border-radius:var(--c-r-tip);background:var(--c-float);box-shadow:var(--c-float-lift);color:var(--c-ink2);font:var(--c-small)}

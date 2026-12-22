@@ -114,6 +114,7 @@ export function Find({ first, conn, onDo, onOpen, onMap, onPlace, onClose, ...ct
           {g.more > 0 && row({ id: `more ${g.is}`, does: 'Show them', stays: true, run: () => (setWhole(new Set([...whole, g.is])), setPicked(g.rows.at(-1)!.id)) }, <span className="cf-more">{g.more} more</span>, 'more')}
         </section>
       ))}
+      {!said && words.length > 0 && !groups.length && <p className="cf-none">Nothing is called “{typed.trim()}”{got.found && got.typed === typed && !few.length ? ', and no chat has it in one message' : ''}.</p>}
       {!said && words.length > 0 && (
         <section role="group" aria-label="Said in the chats">
           <h3>Said in the chats</h3>
