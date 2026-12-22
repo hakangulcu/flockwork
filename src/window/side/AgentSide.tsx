@@ -18,6 +18,7 @@ import type { Thing } from './thing';
 
 const FIRST = 12;
 const MORE = 60;
+const LATE_MS = 3 * 60_000; // an agent does something sooner: then what came before is missing, a long one is read from near its end
 
 export function AgentSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, { kind: 'agent' }>; c: Chat }) {
   const { model } = s;
@@ -68,6 +69,7 @@ function Did({ s, thing, c, a, by }: { s: SideProps; thing: Thing; c: Chat; a: C
   const at = useMemo(() => timesOf(events ?? []), [events]);
   const said = did.find((r) => r.kind === 'text');
   const works = a.state === 'working';
+  const began = events?.find((e) => 'subagentOf' in e.item && e.item.subagentOf === a.callId)?.at; // its first step that is held
   const list = did.filter((r) => !works || r !== said);
   return (
     <Body thing={thing}>
@@ -109,6 +111,7 @@ function Did({ s, thing, c, a, by }: { s: SideProps; thing: Thing; c: Chat; a: C
             <DidRow row={r} run={run} />
           </Row>
         ))}
+        {before === undefined && list.length <= shown && began && Date.parse(began) - Date.parse(a.startedAt) > LATE_MS && <p className="s-none">What it did before {clockOf(began)} was not read.</p>}
         {(list.length > shown || before !== undefined) && (
           <button
             className="s-link s-more"
