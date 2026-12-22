@@ -430,7 +430,11 @@ export class OutsideFollower {
     }
     const at = new Date(this.deps.now()).toISOString();
     const cursor: FollowCursor = { ...this.blankCursor(), ...(st && file ? { file, dev: st.dev, ino: st.ino, offset: st.size } : {}), lastAt: at, floor: at, gate: true };
-    saveFollowCursor(this.deps.store, chat.id, cursor);
+    try {
+      saveFollowCursor(this.deps.store, chat.id, cursor);
+    } catch (err) {
+      this.deps.log(`keeping where a turn of a chat ended failed: ${appError(err)}`); // a full disk: the look for the others goes on
+    }
   }
 
   // Asked right before the app starts this chat's CLI or writes to it: two programs must never write one session. Follows

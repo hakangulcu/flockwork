@@ -5,7 +5,7 @@ Reference for running Orchestrator, managing accounts and limits, checking where
 ## Requirements
 
 - macOS.
-- Node.js 22.13 or newer, and npm.
+- Node.js 22.16 or newer, and npm.
 - git, for tasks (each task has its own git branch and worktree).
 - Claude Code (`claude`), installed and signed in. Install it as Anthropic's "Set up Claude Code" page says, then run `claude` in a terminal and type `/login`. Tested with Claude Code `2.1.352` to `2.1.354`; other versions usually work, and Settings tells you when yours is not a tested one.
 - Optional: the Antigravity CLI (`agy`) for Gemini chats, from Google's Antigravity page, signed in with `agy`. Tested with `agy` `1.6.0`, `1.6.1` and `1.6.2`.

@@ -310,6 +310,9 @@ const clip = (text: string, max: number): string => {
 };
 const byteLen = (text: string): number => Buffer.byteLength(text, 'utf8');
 
+// Enough of an output to show its beginning, without a last word that may be half a key.
+const startOf = (text: string): string => (text.length > 2_000 ? text.slice(0, 2_000).replace(/\S*$/, '') : text);
+
 function summarizeToolInput(input: unknown): string {
   if (!input || typeof input !== 'object') return '';
   const o = toolArgs(input);
@@ -338,7 +341,7 @@ function formatTranscriptItem(item: TranscriptItem, nameOf: (id: string) => stri
     }
     case 'tool_result': {
       const files = item.diffs?.map((d) => d.path).join(', ');
-      const detail = files ? `edited ${files}` : trim(clean(oneLine(item.text.slice(0, 4_000))), 240);
+      const detail = files ? `edited ${files}` : trim(oneLine(clean(startOf(item.text))), 240);
       if (!detail && item.ok) return null;
       return `[Result ${item.ok ? 'ok' : 'error'}${detail ? `: ${detail}` : ''}]`;
     }
@@ -351,7 +354,7 @@ function formatTranscriptItem(item: TranscriptItem, nameOf: (id: string) => stri
     case 'shell':
       return `[User shell] !${trim(clean(oneLine(item.command)), 160)}`;
     case 'shell_end': {
-      const out = trim(clean(oneLine(item.text.slice(0, 4_000))), 240);
+      const out = trim(oneLine(clean(startOf(item.text))), 240);
       return `[Shell ended${item.exitCode !== null ? ` (code ${item.exitCode})` : ''}${item.ended ? ` (${item.ended})` : ''}${out ? `: ${out}` : ''}]`;
     }
     case 'note':
@@ -409,8 +412,8 @@ function goalSection(input: HandoverBriefInput, nameOf: (id: string) => string, 
   const orders = input.orders ?? { events: transcript.filter((e) => e.item.type === 'user_text'), fromStart: false, gap: false };
   const told = orders.events.flatMap((e) => (e.item.type === 'user_text' && e.item.text && !SMALL_COMMANDS.has(slashName(e.item.text) ?? '') ? [{ ...e, item: e.item }] : []));
   // Answers and news are no orders; the first words of the app can be the job itself.
-  const first = told.find((e, i) => givesWork(e, orders.kinds) || (i === 0 && e.item.from === 'app'));
-  const kept = told.filter((e, i) => (e === first || givesWork(e, orders.kinds)) && !(i > 0 && told[i - 1]!.item.text === e.item.text));
+  const first = told.find((e, i) => givesWork(e, orders.sent) || (i === 0 && e.item.from === 'app'));
+  const kept = told.filter((e, i) => (e === first || givesWork(e, orders.sent)) && !(i > 0 && told[i - 1]!.item.text === e.item.text));
   const title = "What is asked, in the words of who asked (oldest first; the user's later word corrects an earlier one, and counts more than a chat's):";
   if (!first) return { title, lines: [{ text: '- The app has no order to this chat in its records.', rank: FIXED }] };
   const lines = kept.map((e, i): Line => {
@@ -418,7 +421,8 @@ function goalSection(input: HandoverBriefInput, nameOf: (id: string) => string, 
     const newest = i === kept.length - 1;
     const usersLast = e === kept.findLast((x) => x.item.from === 'user');
     const long = Math.max(160, (newest || usersLast || i === 0 ? 2_500 : 700) * scale);
-    const who = from === 'user' ? 'User' : from === 'app' ? 'App' : `Chat "${nameOf(from)}"${orders.kinds?.get(e.seq) === 'tell' ? ' (told, not asked)' : ''}`;
+    const m = orders.sent?.get(e.seq);
+    const who = from === 'user' ? 'User' : from === 'app' ? 'App' : `Chat "${nameOf(from)}"${m?.kind === 'tell' ? ' (told, not asked)' : ''}${m?.status === 'answered' ? ' (answered already)' : ''}`;
     // A short word answers what the chat said just before.
     const before = from === 'user' && text.trim().length <= 60 ? transcript.findLast((x) => x.seq < e.seq && x.item.type === 'assistant_text')?.item : undefined;
     const said = before?.type === 'assistant_text' ? oneLine(before.text) : '';
@@ -488,12 +492,13 @@ function commandsSection({ commands }: WorkFacts): Section {
   const picked = new Set([...lastRun.filter((c) => c.check).slice(-CHECKS), ...lastRun.filter((c) => !c.check).slice(-COMMANDS)]);
   const shown = lastRun.filter((c) => picked.has(c));
   const line = (c: CommandFact) => {
+    const said = c.said();
     const by = c.by === 'chat' ? '' : c.by === 'agent' ? ' (by an agent of the chat)' : ' (by the user)';
     const stale = c.check && c.stale ? '; files were changed after it began, so it says nothing about them' : '';
-    return `- \`${trim(c.command, 200)}\`${by}: ${c.end}${stale}${c.said ? `. It printed last: "${trim(c.said, 240)}"` : ''}`;
+    return `- \`${trim(clean(c.command), 200)}\`${by}: ${c.end}${stale}${said ? `. It printed last: "${trim(said, 240)}"` : ''}`;
   };
   const lines = shown.map((c, i): Line => ({ text: line(c), rank: (c.check ? NEEDED : USEFUL) + (shown.length - 1 - i) / 1_000 }));
-  if (shown.some((c) => /\[(?:value|secret)\]/.test(c.command + c.said))) lines.push({ text: '- [value] and [secret] stand for what the app keeps out of this summary: values of variables, keys and passwords.', rank: USEFUL });
+  if (lines.some((l) => /\[(?:value|secret)\]/.test(l.text))) lines.push({ text: '- [value] and [secret] stand for what the app keeps out of this summary: values of variables, keys and passwords.', rank: USEFUL });
   if (!lines.length) lines.push({ text: '- The app saw none that did more than look.', rank: USEFUL });
   else if (!shown.some((c) => c.check)) lines.unshift({ text: '- The app saw no test, build or other check.', rank: NEEDED });
   return { title: 'Last commands and how they ended (the last run of each, oldest first):', lines };
@@ -521,7 +526,7 @@ function openSection(input: HandoverBriefInput, { last, todo, asked }: WorkFacts
         const { item } = e;
         if (item.type !== 'user_text') continue;
         const who = item.from === 'user' ? 'the user' : item.from === 'app' ? 'the app' : `chat "${nameOf(item.from)}"`;
-        const what = givesWork(e, input.orders?.kinds) ? 'It was at work on this, from' : 'It was at work after this news, which is no order, from';
+        const what = givesWork(e, input.orders?.sent) ? 'It was at work on this, from' : 'It was at work after this news, which is no order, from';
         add(`${what} ${who}: "${clip(withoutKeys(oneLine(item.text)), Math.max(160, 500 * scale))}"`, BINDING);
       }
       if (last.steps.length) add(`Its last steps, with their results: ${last.steps.map((s) => trim(s, 160)).join('; ')}`, NEEDED);

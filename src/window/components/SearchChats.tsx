@@ -126,9 +126,9 @@ export function SearchChats({ model, conn, first, onOpen, onClose }: {
         {chats.map(({ chat, places }) => (
           <div key={chat.id} role="group" aria-label={chat.name}>
             <p className="pal-group">
-              <AccountIcon account={model.account(chat.accountId)} />
+              <AccountIcon account={model.accountOf(chat)} />
               <b>{chat.name}</b>
-              <span>{[model.project(chat.projectId)?.name ?? chat.cwd.split('/').at(-1), model.account(chat.accountId).name, chat.closedAt || chat.leftAt ? 'closed' : ''].filter(Boolean).join(' · ')}</span>
+              <span>{[model.project(chat.projectId)?.name ?? chat.cwd.split('/').at(-1), model.accountOf(chat).name, chat.closedAt || chat.leftAt ? 'closed' : ''].filter(Boolean).join(' · ')}</span>
             </p>
             {places.map((p) => (
               <button
