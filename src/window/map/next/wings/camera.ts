@@ -240,7 +240,6 @@ function follow(m: Model): void {
   const far = m.beyond.find((f) => farKey(f) === id);
   if (far) reveal(m, far.here.X, farY(far), half(m), covered);
 }
-const roomOf = (m: Model) => `${m.VW} ${m.VH}`;
 // wide, high: half of its width and height on the map.
 function reveal(m: Model, x: number, y: number, wide: number, covered: number, high = 0): void {
   const room = m.VW - covered;
@@ -253,19 +252,18 @@ function reveal(m: Model, x: number, y: number, wide: number, covered: number, h
   const least = high * k + (sx + dx - w < m.top.right + 14 ? m.top.bottom + 14 : 20);
   const dy = sy < Math.max(80, least) ? Math.max(80, least) - sy : Math.min(0, Math.max(least, m.VH - Math.max(90, high * k + 72)) - sy);
   if (Math.abs(dx) + Math.abs(dy) < 0.5) return;
-  m.back ??= { auto: m.auto, look: [k, tx, ty], room: roomOf(m) };
+  m.back ??= { auto: m.auto, look: [k, tx, ty] };
   m.auto = false;
   m.aim = [k, tx + dx, ty + dy];
 }
 export function unreveal(m: Model): void {
   m.shows = null;
   if (!m.back) return;
-  const { auto, look, room } = m.back;
+  const { auto, look } = m.back;
   m.back = null;
   m.swift = 0.9;
   m.auto = auto;
   m.aim = auto ? null : look;
-  if (auto && room !== roomOf(m)) settle(m, true); // in a window of another size it fits anew
 }
 
 // The chats that lie outside the window, and where to look for them.
