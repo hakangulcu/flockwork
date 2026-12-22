@@ -58,7 +58,7 @@ import { AGY_UPDATES, NOT_JSON, TurnLines, failedOn, type UnreadableLine } from 
 // What a tool call's content holds so far; kept: each image seen in the call (by its bytes) to its file or note.
 type ToolExtras = { diffs: FileDiff[]; images: ImageRef[]; notes: string[]; kept: Map<string, ImageRef | string> };
 
-export const TESTED_AGY_VERSIONS = ['1.6.0', '1.6.1'];
+export const TESTED_AGY_VERSIONS = ['1.6.0', '1.6.1', '1.6.2'];
 // What agy prints when no one is signed in; matched loosely, as no agy version's exact text is pinned here. Anything
 // else that fails says nothing about the sign-in.
 const SIGNED_OUT = /not (signed|logged) in|please (sign|log) ?in|unauthenticated|not authenticated/i;
