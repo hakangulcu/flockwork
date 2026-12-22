@@ -503,3 +503,18 @@ it('says the day of a time from yesterday once midnight has passed', () => {
     vi.useRealTimers();
   }
 });
+
+it('a talk between two leads stops at the words beside one that stands between them', () => {
+  const day = dayOf('stress', NOW);
+  const m0 = open(day, 1720, 1300);
+  rest(m0);
+  const i = m0.roots.findIndex((c, n) => n > 0 && n < m0.roots.length - 1 && c.kids.length > 0 && c.agents.length > 0 && c.open < 0.02);
+  const said: Message = { id: 'arc', from: m0.roots[i - 1]!.id, to: m0.roots[i + 1]!.id, kind: 'tell', text: 'Use the new names.', replyTo: null, status: 'delivered', reason: null, at: new Date(NOW - 3 * 60_000).toISOString() };
+  const m = open({ ...day, app: { ...day.app, messages: [...day.app.messages, said] } }, 1720, 1300);
+  rest(m);
+  byHand(m);
+  const c = m.roots[i]!;
+  [m.k, m.tx, m.ty] = [1, 860 - c.x, 650 - c.y];
+  expect(drawn(m).words.some((w) => /at work|finished/.test(w.s) && w.x0 > c.x + half(m) + m.tx && Math.abs(w.y1 - 650) < 200)).toBe(true);
+  read(m);
+});

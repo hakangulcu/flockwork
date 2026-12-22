@@ -118,7 +118,6 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
 
   const step = useCallback((now: number) => {
     const [m, r, el] = [model.current!, run.current, canvas.current];
-    (window as any).__m = m; (window as any).__n = ((window as any).__n ?? 0) + 1; const __t0 = performance.now(); queueMicrotask(() => ((window as any).__cost ??= []).push(performance.now() - __t0));
     r.frame = 0;
     if (!el || !m.VW) return;
     m.dt = r.last ? Math.min(0.05, (now - r.last) / 1000) : 1 / 60;

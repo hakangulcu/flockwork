@@ -676,7 +676,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     list.forEach((s, i) => {
       const colour = s.endsWith('failed') ? C.failed : s.endsWith('finished') ? C.ink3 : C.ink2;
       const lines = c.kids.length ? c.foldH + 20 : 5 - (list.length - 1) * 9;
-      text(s, c.x + H + (c.kids.length ? 34 : c.foldW + 14), c.y + lines + i * 18 * Z, small, 400, colour, 'left', alpha * lit(c.id));
+      const [x, y] = [c.x + H + (c.kids.length ? 34 : c.foldW + 14), c.y + lines + i * 18 * Z];
+      if (alpha > 0.5) clear(x, y - 12, width(m, s, small), 16); // a talk between others may come by
+      text(s, x, y, small, 400, colour, 'left', alpha * lit(c.id));
     });
   }
   function wings(c: Chat): void {

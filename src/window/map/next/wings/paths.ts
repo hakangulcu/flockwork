@@ -56,7 +56,11 @@ const straight = (x0: number, y0: number, x1: number, y1: number): Curve => [x0,
 type Pt = [x: number, y: number];
 type Box = readonly [x0: number, y0: number, x1: number, y1: number];
 const boxOf = (m: Model, q: Chat, more: number): Box => [q.x - half(m) - more, q.y - q.h! / 2 - more, q.x + half(m) + more, q.y + q.h! / 2 + more];
-const wingsOf = (q: Chat): Box => [q.x - q.ext.L - 4, q.y - q.U - 4, q.x + q.ext.R + 4, q.y + q.D + 4]; // with its agents
+// With its agents, and what each team is for above them and below: from far away those words are larger than the rest.
+const wingsOf = (m: Model, q: Chat): Box => {
+  const words = q.agents.length ? (m.near < 0.5 ? 130 : 76) : 4;
+  return [q.x - q.ext.L - 4, q.y - q.U - words, q.x + q.ext.R + 4, q.y + q.D + words];
+};
 
 // Straight lines from point to point, with round corners.
 function bent(all: readonly Pt[]): Curve[] {
@@ -89,7 +93,7 @@ function around(m: Model, x0: number, y0: number, c: Chat, from: Chat | null): C
   const a = from ? from.x + s * H : x0;
   const b = beside ? c.x + H : c.x - s * H;
   const side = beside ? 1 : -s; // of the chat where it comes in
-  const others = [...m.chats.filter((q) => q !== c && q !== from && q.vis > 0.3).map((q) => (q.open > 0.5 ? wingsOf(q) : boxOf(m, q, 4))), ...m.bunches.map((g): Box => [g.frame.x, g.frame.y + 6, g.frame.x + 2 * H, g.frame.y + 24])];
+  const others = [...m.chats.filter((q) => q !== c && q !== from && q.vis > 0.3).map((q) => (q.open > 0.5 ? wingsOf(m, q) : boxOf(m, q, 4))), ...m.bunches.map((g): Box => [g.frame.x, g.frame.y + 6, g.frame.x + 2 * H, g.frame.y + 24])];
   const all = [...others, boxOf(m, c, -1), ...(from ? [boxOf(m, from, -1)] : [])];
   const meets = ([p, q]: Pt, [u, v]: Pt): Box[] => {
     const [x1, x2, y1, y2] = [Math.min(p, u), Math.max(p, u), Math.min(q, v), Math.max(q, v)];
@@ -136,7 +140,7 @@ function past(m: Model, way: Curve[], c: Chat, from: Chat | null, any = false): 
 const known = new WeakMap<Model, { at: string; ways: Map<string, Curve[]> }>();
 export function moved(m: Model): void {
   if (!m.places.size && !m.bunches.length) return;
-  const at = [m.him, ...m.chats].map((c) => ('ext' in c ? `${c.x},${c.y},${c.h},${c.ext.L},${c.ext.R},${c.U},${c.D},${c.open > 0.5},${c.vis > 0.3},${c.away},${c.broken}` : `${c.x},${c.y}`)).join() + m.bunches.map((g) => `${g.frame.x},${g.frame.y}`).join();
+  const at = [m.him, ...m.chats].map((c) => ('ext' in c ? `${c.x},${c.y},${c.h},${c.ext.L},${c.ext.R},${c.U},${c.D},${c.open > 0.5},${c.vis > 0.3},${c.away},${c.broken}` : `${c.x},${c.y}`)).join() + m.bunches.map((g) => `${g.frame.x},${g.frame.y}`).join() + (m.near < 0.5);
   if (known.get(m)?.at !== at) known.set(m, { at, ways: new Map() });
 }
 function kept(m: Model, id: string, find: () => Curve[]): Curve[] {
