@@ -2,6 +2,7 @@
 import { useRef, useState } from 'react';
 import type { Account } from '../../shared/protocol';
 import { AccountIcon, Actions, Area, Button, Card, Check, Chip, Dialog, Dots, Empty, Field, IconButton, Input, MenuButton, MessageBar, Row, Segments, Select, Sign, Textarea, Word, type Dot } from '../components/parts';
+import { Choose, Switch } from '../components/choose';
 import { COLORS, COLOR_WORDS, SIGNS, type Shape } from '../model';
 import './parts-page.css';
 
@@ -72,6 +73,27 @@ function Parts() {
           <MenuButton label="More actions" icon="more" items={[{ label: 'Rules', onPick() {} }]} />
         </Actions>
         <Segments label="Show as" value={tab} onChoose={setTab} options={[{ value: 'chat', label: 'Chat' }, { value: 'terminal', label: 'Terminal' }, { value: 'agents', label: 'Agents', disabled: true }]} />
+      </Area>
+
+      <Area title="Sentences that end in a choice">
+        <Actions>
+          Small jobs try a model on this Mac first <Switch label="On" on={wide} onSwitch={setWide} /> <Switch label="Off" on={!wide} onSwitch={(on) => setWide(!on)} /> <Switch label="Not now" on disabled onSwitch={() => {}} />
+        </Actions>
+        <Actions>
+          Works on{' '}
+          <Choose
+            start
+            menu="Accounts"
+            label="Account"
+            value={tab}
+            shown={tab === 'terminal' ? 'Claude Work' : 'Gemini'}
+            options={[
+              { value: 'terminal', label: 'Claude Work', lead: <AccountIcon account={WORK} />, note: 'Full until 00:10' },
+              { value: 'messages', label: 'Gemini', lead: <AccountIcon account={GEMINI} />, line: true },
+            ]}
+            onChoose={setTab}
+          />
+        </Actions>
       </Area>
 
       <Area title="Fields">

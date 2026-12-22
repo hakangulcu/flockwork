@@ -11,7 +11,7 @@ export function problemOf(a: Parameters<typeof accountProblem>[0]): { what: stri
   return p && { what: p.what, fix: asSettings(p.fix) };
 }
 
-const EXPIRY_WARN_MS = 24 * 60 * 60_000;
+export const EXPIRY_WARN_MS = 24 * 60 * 60_000;
 const capital = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 
 export const signInExpired = (a: Account, now: number): boolean => a.provider !== 'local' && !!(a.signedIn && a.loginExpiresAt && Date.parse(a.loginExpiresAt) <= now);

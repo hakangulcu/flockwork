@@ -13,7 +13,7 @@ import {
 } from '../../shared/local';
 import { type Account, type Id, type LocalAccountConfig, type LocalProbeResult, type Provider, type RemovedAccount } from '../../shared/protocol';
 import { claudeAccountSlug, geminiAccountSlug, localAccountSlug } from '../../shared/slug';
-import { accountWords, canSignIn, problemOf, signInExpired } from '../accountWords';
+import { EXPIRY_WARN_MS, accountWords, canSignIn, problemOf, signInExpired } from '../accountWords';
 import { COLORS, COLOR_WORDS, Model, clock, isRunning, limitsText, resetTime, shortPath, until } from '../model';
 import { handoverRulesForNewAccount, handoverRulesMissing, scopeLabel, withAccountInHandover } from '../rulesHelper';
 import { THEMES } from '../state/look';
@@ -26,7 +26,6 @@ import { AccountIcon, Actions, Button, Check, Dialog, Field, IconButton, Input, 
 
 const COLOR_NAMES = Object.keys(COLORS) as Account['look']['color'][];
 const ICON_NAMES: Account['look']['icon'][] = ['briefcase', 'person', 'star', 'diamond', 'circle', 'server'];
-const EXPIRY_WARN_MS = 24 * 60 * 60_000;
 
 function accountFolder(a: Pick<Account, 'provider' | 'configDir'>): string {
   if (a.provider === 'local') return shortPath(a.configDir ?? '~/.claude-local');

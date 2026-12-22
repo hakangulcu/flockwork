@@ -61,6 +61,7 @@ export function Settings(props: SettingsProps) {
     for (const x of below) x.inert = true;
     return () => {
       for (const x of below) x.inert = false;
+      ledOn.clear();
     };
   }, []);
   const name = placeName(model, at.place);
@@ -140,8 +141,9 @@ function Page({ model, at, from, guard, onBack, onGo, place, lead, sub, cards, d
   };
   // Where the user came back to is where they left; else the card that was asked for.
   useLayoutEffect(() => {
-    const back = left && left.place === place ? scroll.current?.querySelector<HTMLElement>(`[data-goes="${CSS.escape(left.to)}"]`) : null;
-    left = null;
+    const to = ledOn.get(place);
+    ledOn.delete(place);
+    const back = to && scroll.current?.querySelector<HTMLElement>(`[data-goes="${CSS.escape(to)}"]`);
     if (back) {
       back.scrollIntoView({ block: 'center' });
       back.focus({ preventScroll: true });
@@ -187,9 +189,14 @@ function Page({ model, at, from, guard, onBack, onGo, place, lead, sub, cards, d
       ref={scroll}
       aria-label={place ? `Settings: ${title}` : 'Settings'}
       onScroll={passed}
+      onKeyDown={(e) => {
+        if (e.key !== 'Escape' || !pending) return;
+        e.stopPropagation(); // stay here
+        setPending(null);
+      }}
       onClickCapture={(e) => {
         const to = (e.target as Element).closest<HTMLElement>('[data-goes]')?.dataset.goes;
-        if (to) left = { place, to };
+        if (to) ledOn.set(place, to);
       }}
     >
       <aside>
@@ -225,20 +232,13 @@ function Page({ model, at, from, guard, onBack, onGo, place, lead, sub, cards, d
         )}
         {foot}
         {dirty && (
-          <div
-            className="set-save"
-            onKeyDown={(e) => {
-              if (e.key !== 'Escape' || !pending) return;
-              e.stopPropagation(); // stay here
-              setPending(null);
-            }}
-          >
+          <div className="set-save">
             <MessageBar
               tone={pending ? 'needs' : undefined}
               actions={
                 <>
                   {pending && (
-                    <Button type="button" disabled={saving} onClick={() => setPending(null)}>
+                    <Button type="button" disabled={saving} onClick={() => (setPending(null), save.current?.focus())}>
                       Keep editing
                     </Button>
                   )}
@@ -260,7 +260,7 @@ function Page({ model, at, from, guard, onBack, onGo, place, lead, sub, cards, d
   );
 }
 
-let left: { place: string; to: string } | null = null; // the line that led on from a page: back on it when the user returns
+const ledOn = new Map<string, string>(); // the line that led on from each page: back on it when the user returns
 
 const BackIcon = () => (
   <svg className="ic" viewBox="0 0 16 16" aria-hidden="true">

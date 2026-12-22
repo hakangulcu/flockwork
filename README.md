@@ -6,7 +6,7 @@ A Mac app that runs your Claude Code and Gemini (Antigravity) chats side by side
 
 Several tasks run at the same time, each with its own team, branch and worktree. Shared chats read the codebase or traces once and answer every task, across projects too as your rules allow.
 
-Teams ask each other directly when their work overlaps, instead of passing context through you. You answer when a chat needs you, and merging stays yours (pushing too, unless allowed in Rules).
+Teams ask each other directly when their work overlaps, instead of passing context through you. You answer when a chat needs you, and merging stays yours (pushing too, unless allowed in Settings).
 
 ## One task, close up
 
@@ -28,11 +28,11 @@ A subagent fits a quick lookup where only the answer matters, like finding every
 
 *Demo data (`npm run app -- --demo`), not real chats.*
 
-- **Isolated tasks**: shared chats read only; each task gets a git worktree with one coder, and merging is yours (pushing too, unless allowed in Rules).
-- **Several accounts side by side**: run work Claude, personal Claude, Gemini and local models (Ollama on this Mac or a server address) together, watch live limits, and move chats manually or automatically when a limit hits. A four-step guided setup previews every link and file before touching account folders and lets you keep any account separate. Local models only answer: Claude and Gemini chats give them work, never the other way round.
+- **Isolated tasks**: shared chats read only; each task gets a git worktree with one coder, and merging is yours (pushing too, unless allowed in Settings).
+- **Several accounts side by side**: run work Claude, personal Claude, Gemini and local models (Ollama on this Mac or a server address) together, watch live limits, and move chats manually or automatically when a limit hits. **Set up accounts**, in four steps, previews every link and file before touching account folders and lets you keep any account separate. Local models only answer: Claude and Gemini chats give them work, never the other way round.
 - **One home screen**: permission requests, questions, crashes and quiet chats of all projects come first, as cards you answer right there. Below them is what is at work, and what happened since you last looked.
 - **Real CLI screens**: type directly inside Claude Code or Antigravity in the app, or switch to the drawn terminal view.
-- **From your own terminal**: `orch claude` or `orch agy` opens a chat in that terminal window and on the map at once, and you type in either (install it in Setup). If you switch it on there, plain `claude` and `agy` do the same.
+- **From your own terminal**: `orch claude` or `orch agy` opens a chat in that terminal window and on the map at once, and you type in either (install it in Settings). If you switch it on there, plain `claude` and `agy` do the same.
 - **Live rules**: set allowed accounts, defaults, effort caps and instructions per app, project or task; open chats pick up changes on their next turn.
 - **Chats you have open elsewhere**: Claude and Gemini chats in your terminals show on the map by themselves, live and read only. **Continue here** goes on with one in the app, on its real screen.
 - **Local only**: your own CLIs run as you, the engine listens on `127.0.0.1` only, and there is no telemetry.

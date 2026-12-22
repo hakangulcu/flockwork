@@ -1,4 +1,4 @@
-// How the chats' real screens look: as the user chose it in Setup, for all of them at once, also across restarts.
+// How the chats' real screens look: as the user chose it in Settings, for all of them at once, also across restarts.
 import { useSyncExternalStore } from 'react';
 import type { ITheme } from '@xterm/xterm';
 import { clampSize, read, write } from './sizes';
