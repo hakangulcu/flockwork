@@ -2484,6 +2484,9 @@ export class Engine {
         return;
       case 'compacted':
         this.setTold(chat, RULES_UNSURE);
+        if (event.contextTokens == null) return;
+        chat.contextTokens = event.contextTokens;
+        this.saveChat(chat);
         return;
       case 'agents_rest':
         if (r.agents.stop()) this.showAgents(chat, r);
