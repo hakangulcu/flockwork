@@ -40,7 +40,7 @@ import { runAuthCommand, startAuthPty } from './auth-pty.js';
 import { claudeOpenSessions, claudeOpenSince, claudeOutsideStatus, claudeRunningSessions, describeClaudeSession, listClaudeChats, readClaudePeers, readClaudeTranscript } from './claude-history.js';
 import { HookServer, statusLineOf, writeSettings } from './claude-hooks.js';
 import { SCREEN_ENV, ScreenChat } from './claude-screen.js';
-import { UNSUPPORTED_CLAUDE_USAGE, parseClaudeLimit, parseClaudeUsageJson } from './claude-usage.js';
+import { UNSUPPORTED_CLAUDE_USAGE, isClaudeThrottle, parseClaudeLimit, parseClaudeUsageJson } from './claude-usage.js';
 import { EFFORTS, EventHub, StderrTail, findCli, parseVersion, killTree, removeDir, runCommand, stopProcess, withEmptyDir, parseLine } from './common.js';
 import { loadPty } from './pty-screen.js';
 import {
@@ -890,8 +890,8 @@ export class ClaudeChat implements ChatProcess {
         this.costSoFar = total;
       }
     }
-    if (!this.chatOptions.noLimits && m.is_error && m.api_error_status === 429) this.turn.rejected429 = true;
     const text = typeof m.result === 'string' ? m.result : '';
+    if (!this.chatOptions.noLimits && m.is_error && m.api_error_status === 429 && !isClaudeThrottle(text)) this.turn.rejected429 = true;
     const autoModeOnly =
       this.chatOptions.forbidAuto &&
       m.is_error &&

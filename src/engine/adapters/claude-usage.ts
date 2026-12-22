@@ -145,6 +145,12 @@ function parseWindow(pctStr: string, rest: string, nowMs: number): LimitWindow |
   return { usedPct: Math.round(pct * 10) / 10, resetsAt };
 }
 
+// A 429 of the server that says nothing about the account's own limits: the turn failed like at any other error, and no other
+// account would do better. Every other text of a 429 counts as a limit.
+export function isClaudeThrottle(message: string): boolean {
+  return /not your usage limit|Request rejected \(429\)/i.test(message);
+}
+
 // Classifies a Claude rate-limit rejection into a single-model limit (strict allowlist) vs a whole-account limit,
 // and parses a reset timestamp from the CLI sentence when present. Unknown limit kinds always stay whole-account (model: null).
 export function parseClaudeLimit(
