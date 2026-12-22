@@ -5,6 +5,7 @@ import path from 'node:path';
 import { Store } from '../../src/engine/store.js';
 import { readTrail } from '../../src/engine/trail.js';
 import type { Chat, Message, Task, Trail, TrailDetail, TrailOf, TrailRows, TrailSummary, TranscriptItem } from '../../src/shared/protocol.js';
+import { callKind } from '../../src/shared/trail.js';
 import { startHarness } from './harness.js';
 
 let dir: string;
@@ -734,6 +735,95 @@ it('never shows a turn that was cut as finished: interrupted, stopped, at a limi
     lines('Lead', user('Do it'), says('I start'), { type: 'note', text }, end);
     expect((await read({ chatId: 'Lead' })).steps[0]).toMatchObject({ state: 'stopped', notes: ['It was interrupted.'] });
   }
+});
+
+// A line that names the message it brought.
+const brings = (id: string, item: TranscriptItem) => ({ ...item, messageId: id }) as TranscriptItem;
+const cut = (how: 'limit' | 'error') => ({ ...end, cut: how }) as TranscriptItem;
+
+it('shows a question that is still open as waiting, and the work on it once its chat began that', async () => {
+  chat('Lead', { state: 'waiting_for_chat' });
+  chat('Beta', { state: 'working' });
+  chat('Gamma', { state: 'waiting_for_chat' });
+  lines('Beta', user('Your own job'), says('I start'));
+  lines('Lead', user('Count'));
+  message('q', 'Lead', 'Beta', 'ask', 'How many?', { status: 'delivered' });
+  message('q2', 'Lead', 'Gamma', 'ask', 'Which one?', { status: 'delivered' });
+  lines('Beta', brings('q', letter('Lead', 'How many?'))); // read in the middle of its own job
+  lines('Gamma', brings('q2', letter('Lead', 'Which one?')), says('I ask another chat'), end, user('Which branch?'), says('main'), end); // it waits for that chat
+  const open = await read({ chatId: 'Lead' });
+  expect(drawn(open)).toEqual(['order Lead: Count [waiting]', '  ask Beta: How many? [waiting]', '  ask Gamma: Which one? [waiting]']);
+  expect(open.steps[1]!.notes).toContain('Not answered yet.');
+  // It left the question then, and gets it again as a turn of its own.
+  lines('Beta', says('My job is done'), end);
+  lines('Beta', brings('q', letter('Lead', 'How many?')), call('z', 'Bash', { command: 'npm test' }));
+  expect(drawn(await read({ chatId: 'Lead' })).slice(2)).toEqual(['  ask Beta: How many? [working]', '    command Beta: npm test [working]']);
+  const own = (await read({ chatId: 'Beta', seq: 1 })).steps.find((s) => s.kind === 'said')!;
+  expect([own.tags, own.notes]).toEqual([undefined, ['Not answered yet.']]);
+});
+
+it('knows how an order of more than 20,000 lines stands, and the chats that it asked and told', async () => {
+  chat('Lead', { state: 'working', step: { text: 'Running make', since: '' } });
+  lines('Lead', user('Port it all'));
+  const part = (id: string, kind: 'ask' | 'tell', state: Chat['state'], ...did: TranscriptItem[]) => {
+    chat(id, { state });
+    message(`m-${id}`, 'Lead', id, kind, `Part ${id}`, { status: 'delivered' });
+    lines(id, brings(`m-${id}`, letter('Lead', `Part ${id}`)), ...did);
+  };
+  part('Told', 'tell', 'working', says('I start'));
+  part('Asked', 'ask', 'working', says('I start'));
+  part('Ready', 'tell', 'working', says('Ready'), end, user('Now this'), says('I start'));
+  part('Cut', 'tell', 'crashed', says('I start'), cut('error'));
+  store.atomic(() => {
+    for (let i = 0; i < 6_700; i++) lines('Lead', call(`c${i}`, 'Bash', { command: `make ${i % 9}` }), back(`c${i}`), says(`step ${i}`));
+  });
+  const parts = (t: Trail) => t.steps.filter((s) => s.kind === 'ask' || s.kind === 'tell').map((s) => [s.chatId, s.state]);
+  const working = await read({ chatId: 'Lead' });
+  expect(working).toMatchObject({ live: true, steps: { 0: { state: 'working', now: 'Running make', ms: null } } });
+  expect(parts(working)).toEqual([['Told', 'working'], ['Asked', 'working'], ['Ready', 'done'], ['Cut', 'failed']]);
+  lines('Lead', says('All ported'), end, user('Now the docs'), says('I start'));
+  const done = (await read({ chatId: 'Lead', seq: 1 })).steps[0]!;
+  expect(done).toMatchObject({ state: 'done', notes: [expect.stringContaining('too long')] });
+  expect((await detail(done.rows)).answer).toMatch(/All ported$/);
+}, 30_000);
+
+it.each(['limit', 'error'] as const)('leads from an order that was cut at once (%s) to the next one, with which it was done', async (how) => {
+  chat('Beta');
+  const order = (id: string, text: string, status: Message['status']) => brings(message(id, 'user', 'Beta', 'user', text, { status }).id, user(text));
+  lines('Beta', order('m1', 'Order one', 'queued'), cut(how), order('m2', 'Order two', 'queued'), cut(how));
+  expect((await read({ chatId: 'Beta', seq: 1 })).steps[0]).toMatchObject({ tags: ['problem'] }); // not done yet
+  lines('Beta', call('z', 'Bash', { command: 'npm test' }), back('z'), says('Both done'), end);
+  for (const id of ['m1', 'm2']) store.putMessage({ ...store.getMessage(id)!, status: 'delivered' });
+  const t = await read({ chatId: 'Beta', seq: 1 });
+  expect(drawn(t)).toEqual(['order Beta: Order one [done]', '  said Beta: Order two [done]']);
+  expect(t.steps[0]!.notes).toEqual([expect.stringContaining('together with the next message: "Order two"')]);
+  expect(drawn(await read({ messageId: t.steps[1]!.rows!.messageId! }))).toContain('  command Beta: npm test [done]');
+});
+
+it('ends an order where its turn ended, not where its idle CLI died or could not start the next day', async () => {
+  chat('Beta', { state: 'crashed' });
+  lines('Beta', user('Order one'), says('Done'), end);
+  now += 20 * 3_600_000;
+  lines('Beta', { type: 'error', text: 'The process ended with code 1.' }, { type: 'error', text: 'Could not start: claude is not installed' });
+  const t = await read({ chatId: 'Beta' });
+  expect(t.steps[0]).toMatchObject({ state: 'done', ms: 20_000 });
+  expect(t.steps.map((s) => s.text)).not.toContain('Could not start: claude is not installed');
+});
+
+it('counts a commit whose push failed as a change, but no stash or search in the log', async () => {
+  chat('Lead');
+  const ran = ['git add -A && git commit -m "x" && git push', 'git commit -m "x; y"', 'git -C /r push', 'git stash push -m wip', 'git log --grep merge | tee x'];
+  lines('Lead', user('Ship it'), ...ran.flatMap((command, i) => [call(`${i}`, 'Bash', { command }), back(`${i}`, '', i > 1)]), end);
+  const { steps } = await read({ chatId: 'Lead' });
+  expect(steps.slice(1).map((s) => [s.text, s.tags])).toEqual([[ran[0], ['change', 'problem']], [ran[1], ['problem']], [ran[2], ['change']], [ran[3], []], [ran[4], []]]);
+  expect(steps[1]!.notes).toEqual([expect.stringContaining('a part of it may be done')]);
+});
+
+it('never counts a command that changes files as one that only read', () => {
+  const kinds = (...commands: string[]) => commands.filter((command) => callKind('Bash', { command }) === 'look');
+  expect(kinds("sed -Ei '' s/a/b/ x", 'sed --in-place s/a/b/ x', 'cd src && sed -nEi.bak s/a/b/ x', 'sort -o a a', 'git diff --output=p', 'ls & rm -rf build', 'find . -execdir rm {} +', 'find . -ok rm {} +', 'find . -fprint out', 'find . -delete')).toEqual([]);
+  const looks = ['sed -n 1,5p x', 'grep -io login x 2>&1 | sort -u', 'find . -name x -o -name y', 'git diff --stat'];
+  expect(kinds(...looks)).toEqual(looks);
 });
 
 it('reads the trail of a real order through the engine, also once a chat of it was removed', async () => {
