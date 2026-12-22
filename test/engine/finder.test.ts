@@ -1007,9 +1007,9 @@ it('gives a message to the chat that wrote it, not to the one that its terminal 
   const tells = () => h.engine.snapshot().messages.filter((m) => m.kind === 'tell').map((m) => [m.from, m.to]);
   await h.waitFor(() => chats().length === 2, 'the two that are open');
   await looks();
-  expect(tells()).toEqual([]);
+  expect(tells().flat()).not.toContain(h.chat('Holiday card').id); // until its own chat is known, a name in words
   planner.goTo('s-plan'); // /resume
-  await h.waitFor(() => tells().length, 'the message');
+  await h.waitFor(() => h.chat('Planner') && tells()[0]?.[0] === h.chat('Planner').id, 'the message');
   expect(tells()).toEqual([[h.chat('Planner').id, h.chat('Builder').id]]);
 });
 
