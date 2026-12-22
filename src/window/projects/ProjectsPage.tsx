@@ -63,8 +63,10 @@ export function ProjectsPage(props: ProjectsPageProps) {
 
   const was = useRef<Column[]>([]);
   const beat = Math.floor(model.now / 30_000);
+  const count = countOf(model);
+  const need = new Set(count.waits.map((c) => c.id));
   // A new line of a transcript makes a new model, but nothing new here.
-  const all = useMemo(() => (was.current = same(columnsOf(model, ready, was.current), was.current)), [model.app, model.offline, ready, beat]); // eslint-disable-line react-hooks/exhaustive-deps
+  const all = useMemo(() => (was.current = same(columnsOf(model, ready, was.current), was.current)), [model.app, model.offline, ready, beat, [...need].join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const byId = new Map(all.map((c) => [c.id, c]));
   const [shown, hidden] = [projects.filter((p) => !kept.hidden.includes(p.id)), projects.filter((p) => kept.hidden.includes(p.id))].map((list) => list.flatMap((p) => byId.get(p.id) ?? [])) as [Column[], Column[]];
 
@@ -185,10 +187,6 @@ export function ProjectsPage(props: ProjectsPageProps) {
 
   /* ---------- the page ---------- */
 
-  // Who needs him, as Home and the foot of the window count it: a crash that he has seen does not.
-  const total = countOf(model);
-  const needing = total.waits;
-  const need = new Set(needing.map((c) => c.id));
   const notesOf = (c: Column): Note[] => [
     ...c.asks.map((a) => ({ id: a.chatId, tone: 'asks' as const, says: `${a.name} waits for you`, text: a.text || `${a.name} waits for you` })),
     ...flat(c.pieces).flatMap((x) => {
@@ -202,7 +200,7 @@ export function ProjectsPage(props: ProjectsPageProps) {
     const [first, ...more] = notesOf(c);
     return first ? [{ c, first, more: more.length }] : [];
   });
-  const calm = !needing.length && !notes.length && !through.length;
+  const calm = !need.size && !notes.length && !through.length;
   const atWork = all.filter((c) => c.chats + c.agents > 0);
   const lastOne = shown.reduce<Column | null>((a, c) => (c.last && c.last.at > (a?.last?.at ?? '') ? c : a), null);
   const most = Math.max(4, Math.floor((room.height - OVER) / PIECE));
@@ -212,8 +210,8 @@ export function ProjectsPage(props: ProjectsPageProps) {
         <header className="pj-top">
           {!model.offline && (
             <h1>
-              {total.reads ? STILL_READING : atWorkWords(total) || 'Nobody is at work'}
-              {!total.reads && atWork.length > 0 && atWork.length < all.length && ` in ${atWork.length === 1 ? atWork[0]!.name : `${atWork.length} of ${all.length} projects`}`}
+              {count.reads ? STILL_READING : atWorkWords(count) || 'Nobody is at work'}
+              {!count.reads && atWork.length > 0 && atWork.length < all.length && ` in ${atWork.length === 1 ? atWork[0]!.name : `${atWork.length} of ${all.length} projects`}`}
             </h1>
           )}
           {notes.length > 0 && (
@@ -226,8 +224,8 @@ export function ProjectsPage(props: ProjectsPageProps) {
               {notes.length > 3 && <span>and {notes.length - 3} more</span>}
             </p>
           )}
-          {calm && !model.offline && !total.reads && (
-            <p>{atWorkWords(total) || !lastOne?.last ? NOBODY_WAITS : `${NOBODY_WAITS}. Last answer ${whenOf(lastOne.last.at, model.now)}, in ${lastOne.name}.`}</p>
+          {calm && !model.offline && !count.reads && (
+            <p>{atWorkWords(count) || !lastOne?.last ? NOBODY_WAITS : `${NOBODY_WAITS}. Last answer ${whenOf(lastOne.last.at, model.now)}, in ${lastOne.name}.`}</p>
           )}
           {through.map(({ c, first, more }) => (
             <p key={c.id}>
