@@ -676,6 +676,7 @@ export interface RecordResult {
   files: string[]; // where they are: the one to read, and the one for programs. Empty: none was asked for
   orders: number;
   apart: RecordApart[]; // all there are for this record, also the chosen ones
+  synced: string | null; // the service that keeps the folder in step, so that the files leave this Mac: "iCloud"
 }
 
 /* ---------- rules for the app's chats ---------- */
@@ -933,9 +934,9 @@ export type WindowCommandBody =
   | { type: 'get_trail'; of: TrailOf; rows?: TrailRows; whole?: boolean }
   // Writes a record as two new files into a folder that the user chose, and nowhere else. Only the window can ask for it, no
   // chat can. from, to: the orders that were given then; null: without a limit. texts: also what was said, the commands and
-  // the file paths. also: the ids of what it leaves out otherwise. folder null: writes nothing, only says what is apart.
-  // Reply data: RecordResult.
-  | { type: 'write_record'; of: RecordOf; from: IsoTime | null; to: IsoTime | null; texts: boolean; also: Id[]; folder: string | null }
+  // the file paths. also: the ids of what it leaves out otherwise. look, or folder null: writes nothing, only says what is
+  // apart and whether the folder is synced. Reply data: RecordResult.
+  | { type: 'write_record'; of: RecordOf; from: IsoTime | null; to: IsoTime | null; texts: boolean; also: Id[]; folder: string | null; look?: boolean }
   | { type: 'get_image'; imageId: Id } // reply data: { mimeType, data } with data in base64 (not `id`: that is the command's)
   | { type: 'get_messages'; beforeId: Id | null; limit: number } // reply data: Message[], older ones
   | { type: 'set_rules'; rules: RuleSet }

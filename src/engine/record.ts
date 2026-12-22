@@ -2,17 +2,22 @@
 // the user chose: one to read (Markdown), one for programs (a JSON fact on each line, docs/record.md). All of it is read from
 // the trails of the orders (trail.ts), so both say the same as "What happened". No model call, and nothing leaves the Mac.
 // - What an account that is kept separate or a removed project had a part in is left out unless it is chosen by name; the
-//   files say that, not whose it was. An order needs both ends: who gave it, and who got it.
-// - Words, commands and paths come in only with `texts`. Tokens, keys and environment values never do.
+//   files say that, not whose it was. What counts is the account that a chat was on at that time, of both ends of an order. A
+//   task with a chat that ever was on such an account keeps its name, its branch and its merges to itself.
+// - Words, commands and paths come in only with `texts`. Without it a name that was made of the words of an order is none.
+//   Passwords, keys and environment values never come in (hide.ts).
 // - It is made in short stretches, as a trail is: the engine serves the chats in between.
 import { promises as fs } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { setImmediate as breath } from 'node:timers/promises';
-import { withoutSecrets } from '../shared/clean.js';
 import type { Chat, Id, IsoTime, Project, RecordApart, RecordResult, Task, Trail, TrailOf, TrailRows, TrailState, TrailStep, WindowCommandBody } from '../shared/protocol.js';
 import { slug } from '../shared/slug.js';
 import { buildTrail, trailDetail } from '../shared/trail.js';
+import { hide, ownSecrets, uncut } from './hide.js';
+import { plainName } from './letters.js';
 import type { Store } from './store.js';
+import { syncedBy } from './synced.js';
 import { sourceOf } from './trail.js';
 
 export const RECORD_VERSION = 1; // of the lines in the .jsonl file: raise it when one changes its meaning, and say so in docs/record.md
@@ -31,41 +36,15 @@ export interface RecordDeps {
   projects: readonly Project[];
   accounts: readonly { id: Id; name: string; provider: string }[];
   separate(accountId: Id): boolean;
+  home: string;
+  signal?: AbortSignal; // ends the writing, when the app closes
 }
 export type RecordAsk = Omit<Extract<WindowCommandBody, { type: 'write_record' }>, 'type'>;
 
 type Row = Record<string, unknown>;
 
-/* ---------- without secrets ---------- */
-
-const hidden = '[secret]';
-// Random letters and digits change their kind all the time; the words of a long name do not.
-const random = (s: string, least = 0.42): boolean => {
-  if (!/[a-z]/.test(s) || !/[A-Z]/.test(s) || !/\d/.test(s)) return false;
-  const kind = (c: string) => (/\d/.test(c) ? 0 : /[a-z]/.test(c) ? 1 : /[A-Z]/.test(c) ? 2 : 3);
-  let turns = 0;
-  for (let i = 1; i < s.length; i++) if (kind(s[i]!) !== kind(s[i - 1]!)) turns++;
-  return turns / s.length > least;
-};
-// The values of this process's own environment that are named like a secret: a chat may have printed one.
-const ownSecrets = (): string[] => Object.entries(process.env).flatMap(([k, v]) => (v && v.length >= 8 && /key|token|secret|passw|credential|auth/i.test(k) && !/^[/~]/.test(v) ? [v] : []));
-
-export function hide(text: string, known: readonly string[] = []): string {
-  let out = text;
-  for (const v of known) out = out.replaceAll(v, hidden);
-  out = out
-    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, hidden)
-    .replace(/(\bexport\s+\w+=)("[^"]*"|'[^']*'|[^\s"']+)/g, '$1[value]')
-    .replace(/(--?(?:api-?key|token|password|passwd|secret|auth)[ =]+)("[^"]*"|'[^']*'|[^\s"']+)/gi, `$1${hidden}`)
-    .replace(/(\bpass(?:word|phrase|wd)?\s+is\s+)\S+/gi, `$1${hidden}`);
-  return withoutSecrets(out)
-    .replace(/\b(?:AKIA|ASIA)[A-Z0-9]{12,}|\b(?:glpat-|npm_|hf_|[sr]k_(?:live|test)_|SG\.)[\w.-]{8,}/g, hidden)
-    .replace(/(?<![\w/+.-])[A-Za-z0-9/+]{40}(?![\w/+.-])/g, (s) => (random(s, 0.37) ? hidden : s)) // AWS
-    .replace(/[A-Za-z0-9_+-]{24,}/g, (s) => (random(s) ? hidden : s));
-}
-
-// Of a text that was cut, the last word can be the beginning of a key, which nobody would know as one.
-const uncut = (text: string): string => text.replace(/\S+(?=…(?:\s|$))/g, '').replace(/\S+(?=\n… cut here$)/, '');
+// Who gave a chat its name, kept beside it: a chat from outside the app is called by its first words else.
+export const TITLED = 'titled:';
 
 /* ---------- what is in it ---------- */
 
@@ -76,7 +55,7 @@ interface Order {
   by: Id; // a chat, 'user' or 'app'
   to: Id;
   for: string | null; // the order it was a part of
-  state: TrailState;
+  state: TrailState | 'delivered'; // delivered: a tell was read, and what came of it is not known
   ms: number | null;
   tokens: { input: number; output: number; atLeast: boolean } | null;
   ranOn: { account: Id | null; model: string | null }[];
@@ -110,7 +89,19 @@ interface Collected {
   opened: Opened[];
   merges: Merge[];
   loose: number; // turns that no order was found for
-  left: Record<RecordApart['what'], Set<Id>>;
+}
+// What is left out: by an account or a project, and what else went with it.
+interface Left {
+  account: Set<Id>;
+  project: Set<Id>;
+  task: Set<Id>; // those that do not say their name
+  unknown: Set<string>; // orders and opened chats: the account they were given or done on is not known, and may be one
+  merges: number;
+}
+// The accounts that a chat was on: behind each of its moves the next one. Null: not known any more.
+interface Past {
+  moves: IsoTime[];
+  on: (Id | null)[];
 }
 
 const KINDS: Partial<Record<TrailStep['kind'], Order['kind']>> = { order: 'order', ask: 'ask', tell: 'tell', started: 'command' };
@@ -120,7 +111,9 @@ const GIT = /\bgit\b[^|;&\n]*?\s(commit|merge|push|rebase|cherry-pick|revert|am)
 // Work in stretches of SLICE_MS.
 class Pace {
   private since = performance.now();
+  constructor(private readonly signal?: AbortSignal) {}
   async rest(): Promise<void> {
+    if (this.signal?.aborted) throw new Error('The app is closing, so the record was not written.');
     if (performance.now() - this.since < SLICE_MS) return;
     await breath();
     this.since = performance.now();
@@ -145,8 +138,9 @@ class Collector {
   private readonly covered = new Map<Id, Set<number>>(); // the lines that a trail was made of
   private readonly cut = new Set<Id>(); // the messages whose part of a trail was left out there
   private readonly cutChats = new Set<Id>();
-  private readonly moves = new Map<Id, IsoTime[]>();
-  readonly left: Collected['left'] = { account: new Set(), project: new Set() };
+  private readonly pasts = new Map<Id, Past>();
+  private readonly anyApart: boolean;
+  readonly left: Left = { account: new Set(), project: new Set(), task: new Set(), unknown: new Set(), merges: 0 };
 
   constructor(
     private readonly deps: RecordDeps,
@@ -159,6 +153,7 @@ class Collector {
     const named = 'projectId' in ask.of ? ask.of.projectId : this.taskOf?.projectId;
     if (('taskId' in ask.of && !this.taskOf) || (named && !this.projects.has(named))) throw new Error('That is not in the app any more.');
     this.chosen = new Set([...ask.also, ...(named ? [named] : [])]);
+    this.anyApart = deps.accounts.some((a) => this.accountApart(a.id));
     this.source = sourceOf(deps.store, (id) => this.chats.get(id));
   }
 
@@ -166,18 +161,116 @@ class Collector {
     const { of } = this.ask;
     return 'taskId' in of ? c.taskId === of.taskId : 'projectId' in of ? c.projectId === of.projectId : true;
   }
+  accountApart = (id: Id): boolean => this.deps.separate(id) && !this.chosen.has(id);
   private inSpan = (at: IsoTime): boolean => (!this.ask.from || at >= this.ask.from) && (!this.ask.to || at < this.ask.to);
-  private accountApart = (id: Id): boolean => this.deps.separate(id) && !this.chosen.has(id);
   private projectApart = (id: Id): boolean => !!(this.projects.get(id)?.removedAt ?? !this.projects.has(id)) && !this.chosen.has(id);
 
-  apart(): RecordApart[] {
+  // All that is left out here unless it is chosen: also an account that a chat, or one it wrote with, was on only before.
+  async apart(): Promise<RecordApart[]> {
     const mine = this.deps.chats.filter((c) => this.inScope(c));
-    const [accounts, projects] = [new Set(mine.map((c) => c.accountId)), new Set(mine.map((c) => c.projectId))];
+    const separate = this.deps.accounts.filter((a) => this.deps.separate(a.id));
+    const accounts = new Set<Id>();
+    if (separate.length) {
+      for (const c of new Set([...mine, ...mine.flatMap((c) => this.peers(c))])) {
+        for (const id of await this.accountsOf(c)) for (const x of id ? [id] : separate.map((a) => a.id)) accounts.add(x);
+        await this.pace.rest();
+      }
+    }
+    const projects = new Set(mine.map((c) => c.projectId));
     return [
-      ...this.deps.accounts.filter((a) => accounts.has(a.id) && this.deps.separate(a.id)).map((a) => ({ id: a.id, name: a.name, what: 'account' as const })),
+      ...separate.filter((a) => accounts.has(a.id)).map((a) => ({ id: a.id, name: a.name, what: 'account' as const })),
       ...('all' in this.ask.of ? this.deps.projects.filter((p) => p.removedAt && projects.has(p.id)).map((p) => ({ id: p.id, name: p.name, what: 'project' as const })) : []),
     ];
   }
+
+  // The chats that it got something from or sent something to.
+  private peers(c: Chat): Chat[] {
+    const rows = this.deps.store.db.prepare("SELECT json_extract(data, '$.from') AS id FROM messages WHERE to_id = ? UNION SELECT to_id AS id FROM messages WHERE json_extract(data, '$.from') = ?").all(c.id, c.id) as Row[];
+    return rows.flatMap((r) => this.chats.get(String(r.id)) ?? []);
+  }
+
+  /* ----- the accounts a chat was on ----- */
+
+  // The chat knows only its last move. Its lines know when the others were, and its later turns say their account.
+  private async past(chat: Chat): Promise<Past> {
+    const known = this.pasts.get(chat.id);
+    if (known) return known;
+    const p: Past = { moves: [], on: [chat.accountId] };
+    const { moved } = chat;
+    if (moved) {
+      const { db } = this.deps.store;
+      const notes = db.prepare(`SELECT at FROM transcript WHERE chat_id = ? AND seq BETWEEN ? AND ? AND item LIKE '{"type":"note","text":"Moved from %'`);
+      const last = this.deps.store.lastSeq(chat.id);
+      for (let from = 1; from <= last; from += NOTES) {
+        p.moves.push(...(notes.all(chat.id, from, from + NOTES - 1) as Row[]).map((r) => String(r.at)));
+        await this.pace.rest();
+      }
+      if (!p.moves.length || p.moves.at(-1)! < moved.at) p.moves.push(moved.at);
+      p.on = [...p.moves.slice(1).map(() => null), moved.fromAccountId, chat.accountId];
+      if (p.on.includes(null)) {
+        const turns = db.prepare("SELECT seq, at, json_extract(item, '$.ranOn.accountId') AS account FROM transcript WHERE chat_id = ? AND seq > ? AND json_extract(item, '$.type') IN ('user_text', 'turn_end') ORDER BY seq LIMIT ?");
+        for (let after = 0; ; ) {
+          const rows = turns.all(chat.id, after, MARKS) as Row[];
+          for (const r of rows) if (r.account) p.on[p.moves.filter((m) => m <= String(r.at)).length] ??= String(r.account);
+          await this.pace.rest();
+          if (rows.length < MARKS) break;
+          after = Number(rows.at(-1)!.seq);
+        }
+      }
+    }
+    this.pasts.set(chat.id, p);
+    return p;
+  }
+  private async accountAt(chat: Chat, at: IsoTime): Promise<Id | null> {
+    const { moves, on } = await this.past(chat);
+    return on[moves.filter((m) => m <= at).length]!;
+  }
+  private async accountsOf(chat: Chat): Promise<(Id | null)[]> {
+    return [...(await this.past(chat)).on, ...(chat.importedFrom ? [chat.importedFrom.accountId] : [])];
+  }
+  // Was it ever on an account that is left out, or may have been?
+  async everApart(chat: Chat): Promise<boolean> {
+    if (!this.anyApart) return false;
+    let is = false;
+    for (const id of await this.accountsOf(chat)) {
+      if (id && this.accountApart(id)) this.left.account.add(id);
+      is ||= id ? this.accountApart(id) : true;
+    }
+    return is;
+  }
+  // May what happened then be in the record? id: what it is, to count it once when that is not known.
+  private onAllowed(accounts: readonly (Id | null)[], id: string): boolean {
+    const out = accounts.filter((x) => x && this.accountApart(x)) as Id[];
+    for (const x of out) this.left.account.add(x);
+    if (out.length) return false;
+    if (!this.anyApart || !accounts.includes(null)) return true;
+    this.left.unknown.add(id);
+    return false;
+  }
+
+  // A chat with a part in the task was on an account that is left out, or nobody knows who had one: then the task does not
+  // say what it is called, nor what came of its branch.
+  private readonly closed = new Map<Id, boolean>();
+  async taskClosed(task: Task): Promise<boolean> {
+    const known = this.closed.get(task.id);
+    if (known !== undefined) return known;
+    let is = false;
+    if (this.anyApart) {
+      const mine = this.deps.chats.filter((c) => c.taskId === task.id);
+      const named = [task.coderChatId, task.suggestedBy].filter((x) => !!x) as Id[];
+      const part = new Set([...mine, ...mine.flatMap((c) => this.peers(c)), ...named.flatMap((id) => this.chats.get(id) ?? [])]);
+      is = !mine.length || named.some((id) => !this.chats.has(id));
+      for (const c of part) {
+        is ||= await this.everApart(c);
+        await this.pace.rest();
+      }
+    }
+    if (is) this.left.task.add(task.id);
+    this.closed.set(task.id, is);
+    return is;
+  }
+
+  /* ----- what may be in it ----- */
 
   // May this chat be named? Notes what is left out when not.
   private allowed(c: Chat): boolean {
@@ -187,10 +280,10 @@ class Collector {
     return false;
   }
   // Both ends of an order or of an opened chat, and one of them in what the record is of.
-  private ends(by: Id, to: Id): boolean {
+  private ends(by: Id, to: Id): Chat[] | null {
     const ends = [by, to].filter((x) => x !== 'user' && x !== 'app').map((x) => this.chats.get(x));
-    if (ends.some((c) => !c)) return false; // the app dropped its copy
-    return ends.some((c) => this.inScope(c!)) && ends.every((c) => this.allowed(c!));
+    if (ends.some((c) => !c)) return null; // the app dropped its copy
+    return ends.some((c) => this.inScope(c!)) && ends.map((c) => this.allowed(c!)).every(Boolean) ? (ends as Chat[]) : null;
   }
 
   async collect(): Promise<Collected> {
@@ -223,7 +316,7 @@ class Collector {
     await this.parts();
     await this.messages();
     await this.parts();
-    return { orders: [...this.orders.values()].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)), opened: [...this.opened.values()], merges: this.merges(), loose, left: this.left };
+    return { orders: [...this.orders.values()].sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)), opened: [...this.opened.values()], merges: await this.merges(), loose };
   }
 
   private async parts(): Promise<void> {
@@ -268,7 +361,7 @@ class Collector {
         const o = s.parentId ? (owner.get(s.parentId) ?? null) : null;
         owner.set(s.id, o);
         within.set(s.id, up);
-        if (s.kind === 'opened') this.open(s);
+        if (s.kind === 'opened') await this.open(s);
         else if (o) this.leaf(o, s);
         continue;
       }
@@ -296,15 +389,12 @@ class Collector {
   private async order(kind: Order['kind'], s: TrailStep, up: string | null): Promise<Order | null> {
     const m = s.rows?.messageId ? this.source.message(s.rows.messageId) : undefined;
     const at = m?.at ?? s.at; // when it was given, not when it was read
-    if (!this.inSpan(at) || !this.ends(s.by, s.chatId)) return null;
+    const ends = this.inSpan(at) ? this.ends(s.by, s.chatId) : null;
+    if (!ends) return null;
     const chat = this.chats.get(s.chatId)!;
     const { ranOn, silent } = await this.ran(chat, s);
-    // It worked on an account then that is kept separate now, or on one that is not known any more and may be.
-    for (const r of ranOn) {
-      if (r.account ? !this.accountApart(r.account) : !this.deps.accounts.some((a) => this.accountApart(a.id))) continue;
-      if (r.account) this.left.account.add(r.account);
-      return null;
-    }
+    const then = await Promise.all(ends.map((c) => this.accountAt(c, at)));
+    if (!this.onAllowed([...then, ...ranOn.map((r) => r.account)], s.id)) return null;
     return {
       id: s.id,
       kind,
@@ -312,7 +402,7 @@ class Collector {
       by: s.by,
       to: s.chatId,
       for: up,
-      state: s.state,
+      state: s.kind === 'tell' && s.state === 'done' ? this.told(s) : s.state,
       ms: s.ms,
       tokens: s.tokens ? { ...s.tokens, atLeast: silent || !!s.fromFile } : null,
       ranOn,
@@ -338,8 +428,22 @@ class Collector {
     else if (s.kind === 'commit') o.git.push({ does: [...new Set([...s.text.matchAll(GIT)].map((x) => x[1] ?? `pr ${x[2]}`))], command: uncut(s.text), runs, state: s.state });
   }
 
-  private open(s: TrailStep): void {
-    if (this.inSpan(s.at) && !this.opened.has(s.id) && this.ends(s.by, s.chatId)) this.opened.set(s.id, { at: s.at, by: s.by, chat: s.chatId, why: s.why ?? null });
+  // A tell counts as done in a trail once it was read. What came of it says the turn that read it, which can be one for
+  // something else.
+  private told(s: TrailStep): Order['state'] {
+    if (s.rows?.ranges.some(([a, b]) => b > a)) return s.state; // its own turns, so the trail has seen their end
+    const id = s.rows?.messageId;
+    const read = id ? this.source.marks(s.chatId, Math.max(1, this.source.seqAt(s.chatId, this.source.message(id)?.at ?? s.at)), MARKS) : [];
+    const from = read.findIndex(({ item }) => item.type === 'user_text' && item.messageId === id);
+    const end = from < 0 ? undefined : read.slice(from).find(({ item }) => item.type === 'turn_end')?.item;
+    if (end?.type !== 'turn_end') return 'delivered';
+    return !end.cut ? 'done' : end.cut === 'error' ? 'failed' : 'stopped';
+  }
+
+  private async open(s: TrailStep): Promise<void> {
+    if (!this.inSpan(s.at) || this.opened.has(s.id)) return;
+    const ends = this.ends(s.by, s.chatId);
+    if (ends && this.onAllowed(await Promise.all(ends.map((c) => this.accountAt(c, s.at))), s.id)) this.opened.set(s.id, { at: s.at, by: s.by, chat: s.chatId, why: s.why ?? null });
   }
 
   // The accounts and models that an order ran on: as its turns say it. An older turn does not, so there it is the account
@@ -367,47 +471,124 @@ class Collector {
     return { ranOn: [...on.values()], silent };
   }
 
-  // The chat knows only its last move; its lines know when the others were.
-  private async accountAt(chat: Chat, at: IsoTime): Promise<Id | null> {
-    if (!chat.moved) return chat.accountId;
-    let moves = this.moves.get(chat.id);
-    if (!moves) {
-      moves = [];
-      const notes = this.deps.store.db.prepare(`SELECT at FROM transcript WHERE chat_id = ? AND seq BETWEEN ? AND ? AND item LIKE '{"type":"note","text":"Moved from %'`);
-      const last = this.deps.store.lastSeq(chat.id);
-      for (let from = 1; from <= last; from += NOTES) {
-        moves.push(...(notes.all(chat.id, from, from + NOTES - 1) as Row[]).map((r) => String(r.at)));
-        await this.pace.rest();
-      }
-      if (moves.at(-1) !== chat.moved.at && !(moves.at(-1)! >= chat.moved.at)) moves.push(chat.moved.at);
-      this.moves.set(chat.id, moves);
-    }
-    if (at >= moves.at(-1)!) return chat.accountId;
-    return moves.length < 2 || at >= moves.at(-2)! ? chat.moved.fromAccountId : null;
-  }
-
-  private merges(): Merge[] {
+  private async merges(): Promise<Merge[]> {
     const { of } = this.ask;
     const out: Merge[] = [];
     for (const task of this.deps.tasks) {
       if ('taskId' in of ? task.id !== of.taskId : 'projectId' in of && task.projectId !== of.projectId) continue;
       if (this.projectApart(task.projectId)) continue;
-      const coder = task.coderChatId ? this.chats.get(task.coderChatId) : undefined;
-      if (coder && !this.allowed(coder)) continue;
       const near = (at: IsoTime) => !!task.merged && Math.abs(Date.parse(task.merged.at) - Date.parse(at)) < 2_000;
       const told = task.log.flatMap((l) => {
         const [, branch, into] = MERGED.exec(l.text) ?? [];
         return branch && into ? [{ at: l.at, task, branch, into, head: near(l.at) ? task.merged!.head : null }] : [];
       });
       if (task.merged && !told.some((x) => near(x.at))) told.push({ at: task.merged.at, task, branch: task.branch ?? '', into: task.baseBranch, head: task.merged.head });
-      out.push(...told.filter((x) => this.inSpan(x.at)));
+      const inSpan = told.filter((x) => this.inSpan(x.at));
+      if (!inSpan.length) continue;
+      if (await this.taskClosed(task)) this.left.merges += inSpan.length;
+      else out.push(...inSpan);
     }
     return out;
   }
 }
 
+/* ---------- names ---------- */
+
+const plainWords = (text: string): string =>
+  text.normalize('NFKD').replace(/\p{M}+/gu, '').toLowerCase().replace(/ı/g, 'i').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+// Was this name made of the words of that order? The window, the finder of outside chats and git's branches all take the
+// beginning of a line of it, or of what stands behind a path.
+export function madeOf(name: string, order: string): boolean {
+  const words = plainWords(plainName(name).replace(/ \(\d+\)$/, ''));
+  if (!words) return true;
+  const text = order.slice(0, FIRST_CHARS);
+  return text.split('\n').some((l) => plainWords(l).startsWith(words)) || ((words.includes(' ') || words.length >= 12) && plainWords(text).includes(words));
+}
+const FIRST_CHARS = 4_000; // of an order: more than a name is made of
+const FIRST_ORDERS = 3;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+// What chats, tasks, branches and folders are called in the record. `label`: the app's words in place of a name that has to
+// stay out, as it was made of an order, or by a chat that is left out.
+interface Called {
+  name: string;
+  label: boolean;
+}
+class Names {
+  private readonly known = new Map<string, Called>();
+  private readonly taken = new Set<string>();
+  private readonly orders = new Map<Id, string[]>();
+
+  constructor(
+    private readonly deps: RecordDeps,
+    private readonly all: Collector,
+    private readonly texts: boolean,
+    private readonly pace: Pace,
+  ) {}
+
+  private async once(key: string, name: string, out: () => boolean | Promise<boolean>, what: () => string, vendor = ''): Promise<Called> {
+    let c = this.known.get(key);
+    if (c) return c;
+    c = { name, label: false };
+    if (await out()) {
+      let label = what();
+      if (vendor && this.taken.has(label)) label = label.replace(/^A /, `A ${vendor} `);
+      for (let n = 2, first = label; this.taken.has(label); n++) label = `${first} (${n})`;
+      this.taken.add(label);
+      c = { name: label, label: true };
+    }
+    this.known.set(key, c);
+    await this.pace.rest();
+    return c;
+  }
+
+  chat(c: Chat): Promise<Called> {
+    const vendor = this.deps.accounts.find((a) => a.id === c.accountId)?.provider ?? '';
+    return this.once(`c:${c.id}`, c.name, async () => (await this.all.everApart(c)) || (!this.texts && this.byWords(c)), () => `A chat of ${dated(c.createdAt)}`, vendor.replace(/^./, (x) => x.toUpperCase()));
+  }
+  task(t: Task): Promise<Called> {
+    return this.once(`t:${t.id}`, t.name, async () => (await this.all.taskClosed(t)) || (!this.texts && this.wordsOfTask(t)), () => `A task of ${dated(t.createdAt)}`);
+  }
+  // The app names the project of a chat outside after its folder, and some folders are named after an order.
+  project(p: Project): Promise<Called> {
+    const mine = () => this.deps.chats.filter((c) => c.projectId === p.id);
+    return this.once(`p:${p.id}`, p.name, () => !this.texts && (!!p.found || p.id.startsWith('found-')) && mine().some((c) => this.firstOrders(c).some((o) => madeOf(p.name, o))), () => 'A folder');
+  }
+  // Null: it is the branch of a task that does not say its name.
+  async branch(name: string | null): Promise<string | null> {
+    const t = name && this.deps.tasks.find((x) => x.branch === name);
+    return t && (await this.task(t)).label ? null : name;
+  }
+
+  private byWords(c: Chat): boolean {
+    const first = this.deps.store.db.prepare('SELECT at FROM transcript WHERE chat_id = ? ORDER BY seq LIMIT 1').get(c.id) as Row | undefined;
+    const fromOutside = !!c.found || !!c.outside?.length || !!c.importedFrom || (!!first && String(first.at) < c.createdAt);
+    if (fromOutside && this.deps.store.setting(TITLED + c.id) !== c.name) return true; // also where nobody knows
+    // One that a chat opened was named by that chat, in its words for what the user wants.
+    const opened = !!c.openReason || !!this.deps.store.db.prepare("SELECT 1 FROM messages WHERE to_id = ? AND kind = 'open_chat' LIMIT 1").get(c.id);
+    return opened || this.firstOrders(c).some((o) => madeOf(c.name, o));
+  }
+  private wordsOfTask(t: Task): boolean {
+    if (t.suggestedBy) return true; // a chat named it
+    const orders = this.deps.chats.filter((c) => c.taskId === t.id).flatMap((c) => this.firstOrders(c));
+    return !orders.length || orders.some((o) => madeOf(t.name, o));
+  }
+  private firstOrders(c: Chat): string[] {
+    let list = this.orders.get(c.id);
+    if (!list) {
+      const { db } = this.deps.store;
+      const lines = db.prepare("SELECT substr(json_extract(item, '$.text'), 1, ?) AS text FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') IN ('user_text', 'turn_end') AND json_extract(item, '$.type') = 'user_text' ORDER BY seq LIMIT ?");
+      const sent = db.prepare("SELECT substr(json_extract(data, '$.text'), 1, ?) AS text FROM messages WHERE to_id = ? AND kind = 'user' ORDER BY seq LIMIT ?");
+      list = [lines, sent].flatMap((q) => (q.all(FIRST_CHARS, c.id, FIRST_ORDERS) as Row[]).map((r) => String(r.text ?? '')));
+      this.orders.set(c.id, list);
+    }
+    return list;
+  }
+}
+
 /* ---------- the files ---------- */
 
+const OWN = new Set(['fact', 'id', 'at', 'by', 'to', 'chat', 'order', 'partOf', 'account', 'project', 'task', 'createdAt', 'writtenAt', 'from', 'kind', 'state', 'status', 'provider', 'of', 'commit']); // of the lines: the app's own words and ids, never those of a chat
 const plural = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString('en')} ${n === 1 ? one : many}`;
 const two = (n: number): string => String(n).padStart(2, '0');
 const day = (d: Date): string => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
@@ -415,78 +596,141 @@ const clock = (at: IsoTime | number): string => {
   const d = new Date(at);
   return `${day(d)} ${two(d.getHours())}:${two(d.getMinutes())}`;
 };
+const dated = (at: IsoTime): string => {
+  const d = new Date(at);
+  return `${d.getDate()} ${MONTHS[d.getMonth()]}, ${two(d.getHours())}:${two(d.getMinutes())}`;
+};
 function took(ms: number): string {
   const s = Math.round(ms / 1000);
   if (s < 60) return `${s} s`;
   return s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
 }
-const STATES: Record<TrailState, string> = {
+const STATES: Record<Order['state'], string> = {
   done: 'done',
   failed: 'failed',
   stopped: 'not done: it was stopped, or the app did not see its end',
   working: 'still goes on',
   waiting: 'waits',
   queued: 'not read yet',
+  delivered: 'delivered; what came of it is not known',
 };
 const tokensOf = (t: Order['tokens']): string => (t ? `${t.atLeast ? 'at least ' : ''}${t.input.toLocaleString('en')} tokens in, ${t.output.toLocaleString('en')} out` : 'tokens not reported');
 
-// Two new files, never one that is there already.
-async function create(folder: string, base: string): Promise<{ files: [string, string]; md: fs.FileHandle; jsonl: fs.FileHandle }> {
-  const open = async (file: string) =>
-    fs.open(file, 'wx', 0o600).catch((err: NodeJS.ErrnoException) => {
-      if (err.code === 'EEXIST') return null;
-      throw new Error(err.code === 'EACCES' || err.code === 'EPERM' ? `The app may not write into ${folder}. Choose another folder.` : `Could not write into ${folder}: ${err.message}`);
-    });
-  for (let n = 1; ; n++) {
-    const files = ['md', 'jsonl'].map((end) => path.join(folder, `${base}${n > 1 ? `-${n}` : ''}.${end}`)) as [string, string];
-    const md = await open(files[0]);
-    if (!md) continue;
-    const jsonl = await open(files[1]).catch(async (err: unknown) => {
-      await md.close();
-      await fs.rm(files[0]);
-      throw err;
-    });
-    if (jsonl) return { files, md, jsonl };
-    await md.close();
-    await fs.rm(files[0]);
+// Two files that are written under another name, so that nobody takes the half of one for a record. done: they get their
+// names, never those of files that are there already. drop: nothing stays.
+async function create(folder: string, base: string) {
+  const parts = ['md', 'jsonl'].map((end) => path.join(folder, `.${base}-${randomUUID().slice(0, 8)}.${end}.partial`)) as [string, string];
+  const cannot = (err: NodeJS.ErrnoException) =>
+    new Error(err.code === 'EACCES' || err.code === 'EPERM' ? `The app may not write into ${folder}. Choose another folder.` : `Could not write into ${folder}: ${err.message}`);
+  const open: fs.FileHandle[] = [];
+  const made: string[] = [];
+  const drop = async () => {
+    await Promise.allSettled(open.map((f) => f.close()));
+    await Promise.allSettled(made.map((f) => fs.rm(f, { force: true })));
+  };
+  try {
+    for (const f of parts) {
+      open.push(await fs.open(f, 'wx', 0o600));
+      made.push(f);
+    }
+  } catch (err) {
+    await drop();
+    throw cannot(err as NodeJS.ErrnoException);
   }
+  const done = async (): Promise<string[]> => {
+    for (const f of open.splice(0)) await f.close();
+    for (let n = 1; ; n++) {
+      const names = ['md', 'jsonl'].map((end) => path.join(folder, `${base}${n > 1 ? `-${n}` : ''}.${end}`));
+      const ours: string[] = [];
+      try {
+        // An empty file of our own keeps the name, as a rename would go over a file of somebody else.
+        for (const f of names) {
+          await (await fs.open(f, 'wx', 0o600)).close();
+          ours.push(f);
+        }
+        for (const [i, f] of names.entries()) await fs.rename(parts[i]!, f);
+        return names;
+      } catch (err) {
+        for (const f of ours) await fs.rm(f, { force: true });
+        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw cannot(err as NodeJS.ErrnoException);
+      }
+    }
+  };
+  return { md: open[0]!, jsonl: open[1]!, done, drop };
 }
 
-const writing = new WeakSet<Store>();
+const writing = new Map<Store, Promise<unknown>>();
+// For the end of the app: `signal` stops the writing, and this waits until nothing of it is left.
+export const recordEnds = async (store: Store): Promise<void> => void (await writing.get(store)?.catch(() => {}));
 
 export async function writeRecord(deps: RecordDeps, ask: RecordAsk): Promise<RecordResult> {
-  const pace = new Pace();
+  const pace = new Pace(deps.signal);
   const all = new Collector(deps, ask, pace);
-  const apart = all.apart();
-  if (ask.folder === null) return { files: [], orders: 0, apart };
-  const there = path.isAbsolute(ask.folder) && (await fs.stat(ask.folder).catch(() => null));
-  if (!there || !there.isDirectory()) throw new Error('There is no such folder. Give its whole path.');
+  const there = ask.folder !== null && path.isAbsolute(ask.folder) && (await fs.stat(ask.folder).catch(() => null));
+  if (ask.folder !== null && (!there || !there.isDirectory())) throw new Error('There is no such folder. Give its whole path.');
+  const synced = ask.folder === null ? null : await syncedBy(ask.folder, deps.home);
+  const apart = await all.apart();
+  if (ask.folder === null || ask.look) return { files: [], orders: 0, apart, synced };
   if (writing.has(deps.store)) throw new Error('A record is being written already. Wait until it is done.');
-  writing.add(deps.store);
-  try {
+  const work = (async () => {
     const got = await all.collect();
-    const files = await write(deps, ask, all, got, pace);
-    return { files, orders: got.orders.length, apart };
+    return { files: await write(deps, ask, all, got, pace), orders: got.orders.length, apart, synced };
+  })();
+  writing.set(deps.store, work);
+  try {
+    return await work;
   } finally {
     writing.delete(deps.store);
   }
 }
 
 async function write(deps: RecordDeps, ask: RecordAsk, all: Collector, got: Collected, pace: Pace): Promise<string[]> {
-  const { orders, opened, merges, left, loose } = got;
-  const known = ownSecrets();
-  const clean = (text: string) => hide(text, known);
+  const { orders, opened, merges, loose } = got;
+  const { left } = all;
   const by = <T extends { id: Id }>(list: readonly T[]) => new Map(list.map((x) => [x.id, x]));
   const [projects, tasks, accounts] = [by(deps.projects), by(deps.tasks), by(deps.accounts)];
   const task = 'taskId' in ask.of ? tasks.get(ask.of.taskId)! : null;
   const project = 'projectId' in ask.of ? projects.get(ask.of.projectId)! : task ? (projects.get(task.projectId) ?? null) : null;
   const now = deps.now();
-  const somethingLeft = left.account.size + left.project.size > 0;
+
+  /* ----- what the lines below name ----- */
+
+  const names = new Names(deps, all, ask.texts, pace);
+  const chatsIn = new Set<Id>([...orders.flatMap((o) => [o.by, o.to]), ...opened.flatMap((o) => [o.by, o.chat])].filter((x) => x !== 'user' && x !== 'app'));
+  const inIt = [...chatsIn].map((id) => all.chats.get(id)!);
+  const tasksIn = new Set<Id>([...inIt.flatMap((c) => c.taskId ?? []), ...merges.map((m) => m.task.id), ...(task ? [task.id] : [])]);
+  const projectsIn = new Set<Id>([...inIt.map((c) => c.projectId), ...[...tasksIn].flatMap((id) => tasks.get(id)?.projectId ?? []), ...(project ? [project.id] : [])]);
+  const accountsIn = new Set<Id>([...inIt.map((c) => c.accountId), ...orders.flatMap((o) => o.ranOn.flatMap((r) => r.account ?? []))].filter((id) => !all.accountApart(id)));
+  const called = new Map<Id, Called>();
+  for (const c of inIt) called.set(c.id, await names.chat(c));
+  for (const id of tasksIn) if (tasks.has(id)) called.set(id, await names.task(tasks.get(id)!));
+  for (const id of projectsIn) if (projects.has(id)) called.set(id, await names.project(projects.get(id)!));
+  const nameOf = (id: Id, none: string) => called.get(id)?.name ?? none;
+
+  const somethingLeft = left.account.size + left.project.size + left.task.size + left.unknown.size > 0;
   // What the app wrote to a chat can name one that is left out.
   const mayName = (o: Order) => !somethingLeft || o.by !== 'app';
+  // Nor may a text say the names of what is left out: a path holds the name of a task, a chat that of another one.
+  const secrets = ownSecrets();
+  const unsaid = [
+    ...[...left.account].map((id) => accounts.get(id)?.name),
+    ...[...left.project].map((id) => projects.get(id)?.name),
+    ...[...left.task].flatMap((id) => [tasks.get(id)?.name, tasks.get(id)?.branch, slug(tasks.get(id)?.name ?? '')]),
+    ...deps.chats.filter((c) => left.account.has(c.accountId) || left.project.has(c.projectId) || called.get(c.id)?.label).map((c) => c.name),
+  ].filter((x): x is string => !!x && x.length >= 4);
+  const unsaidIn = ask.texts && somethingLeft && unsaid.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${[...new Set(unsaid)].sort((a, b) => b.length - a.length).map((x) => x.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')).join('|')})(?![\\p{L}\\p{N}])`, 'giu') : null;
+  let long = new Map<string, string>(); // what one order says goes into both files
+  const clean = (text: string): string => {
+    const had = long.get(text);
+    if (had !== undefined) return had;
+    const out = hide(unsaidIn ? text.replace(unsaidIn, '[left out]') : text, secrets);
+    if (text.length > 500) long.set(text, out);
+    return out;
+  };
 
   const span = `${ask.from ? day(new Date(ask.from)) : 'start'}-to-${day(new Date(ask.to ? Date.parse(ask.to) - 1 : now))}`;
-  const { files, md, jsonl } = await create(ask.folder!, `record-${slug(clean((task ?? project)?.name ?? 'everything'))}-${span}`);
+  const of = task ?? project;
+  const { md, jsonl, done, drop } = await create(ask.folder!, `record-${slug(of ? clean(nameOf(of.id, 'a project')) : 'everything')}-${span}`);
   try {
     const out = { md: '', jsonl: '' };
     const flush = async (least = WRITE_CHARS) => {
@@ -494,7 +738,7 @@ async function write(deps: RecordDeps, ask: RecordAsk, all: Collector, got: Coll
       if (out.jsonl.length > least) await jsonl.appendFile(out.jsonl), (out.jsonl = '');
       await pace.rest();
     };
-    const fact = (f: { fact: string } & Record<string, unknown>) => void (out.jsonl += `${JSON.stringify(f, (_k, v: unknown) => (typeof v === 'string' ? clean(v) : v))}\n`);
+    const fact = (f: { fact: string } & Record<string, unknown>) => void (out.jsonl += `${JSON.stringify(f, (k, v: unknown) => (typeof v === 'string' && !OWN.has(k) ? clean(v) : v))}\n`);
     const say = (line = '') => void (out.md += `${line}\n`);
     // A name or a line in Markdown, as plain text.
     const plain = (text: string) => clean(text).replace(/\s+/g, ' ').trim().replace(/[\\`*_[\]<>#|~&]/g, '\\$&');
@@ -505,12 +749,11 @@ async function write(deps: RecordDeps, ask: RecordAsk, all: Collector, got: Coll
       say(`${fence}text\n${safe}\n${fence}\n`);
     };
     const accountName = (id: Id | null) => (id ? plain(accounts.get(id)?.name ?? 'an account that is gone') : 'an account that is not known any more');
-    const who = (id: Id) => (id === 'user' ? 'the user' : id === 'app' ? 'the app' : `**${plain(all.chats.get(id)?.name ?? 'a chat that is gone')}**`);
+    const who = (id: Id) => (id === 'user' ? 'the user' : id === 'app' ? 'the app' : `**${plain(nameOf(id, 'a chat that is gone'))}**`);
 
-    /* ----- the head, and what the lines below name ----- */
+    /* ----- the head ----- */
 
-    const accountsLeft = left.account.size;
-    const projectsLeft = left.project.size;
+    const [accountsLeft, projectsLeft, ordersLeft, tasksLeft] = [left.account.size, left.project.size, left.unknown.size, left.task.size];
     fact({
       fact: 'record',
       version: RECORD_VERSION,
@@ -520,35 +763,34 @@ async function write(deps: RecordDeps, ask: RecordAsk, all: Collector, got: Coll
       from: ask.from,
       to: ask.to,
       texts: ask.texts,
-      leftOut: { accounts: accountsLeft, projects: projectsLeft },
+      leftOut: { accounts: accountsLeft, projects: projectsLeft, orders: ordersLeft, tasks: tasksLeft, merges: left.merges },
     });
-    say(`# Record of work: ${task ? `task ${plain(task.name)}` : project ? `project ${plain(project.name)}` : 'everything'}`);
+    say(`# Record of work: ${task ? `task ${plain(nameOf(task.id, ''))}` : project ? `project ${plain(nameOf(project.id, ''))}` : 'everything'}`);
     say(`\nOrders given ${ask.from ? `from ${clock(ask.from)}` : 'from the start'} to ${clock(ask.to ?? now)}. Written ${clock(now)} by Orchestrator. All times are ${Intl.DateTimeFormat().resolvedOptions().timeZone}.\n`);
     if (somethingLeft) {
       const what = [accountsLeft && `${plural(accountsLeft, 'account')} kept separate`, projectsLeft && plural(projectsLeft, 'project that was removed from the app', 'projects that were removed from the app')].filter(Boolean).join(' and ');
-      say(`**Something is left out:** ${what}. What they had a part in is not here and not counted.\n`);
+      say(`**Something is left out.**${what ? ` It is of ${what}: what they had a part in is not here and not counted.` : ''}`);
+      if (ordersLeft) say(`\n${plural(ordersLeft, 'order')} left out: ${ordersLeft === 1 ? 'its' : 'their'} account is not known, and it may be one that is kept separate.`);
+      if (tasksLeft) say(`\n${plural(tasksLeft, 'task')} without ${tasksLeft === 1 ? 'its' : 'their'} name and branch${left.merges ? `, and ${plural(left.merges, 'merge')} left out` : ''}: such an account had a part in ${tasksLeft === 1 ? 'it' : 'them'}, or may have had.`);
+      say();
     }
-    say(ask.texts ? 'With the texts: messages, answers, commands and file paths. What looks like a token, a key or the value of an environment variable is taken out.\n' : 'Without texts: only names, times, counts and tokens.\n');
+    say(ask.texts ? 'With the texts: messages, answers, commands and file paths. What looks like a password, a key or the value of an environment variable is taken out.\n' : 'Without texts: only names, times, counts and tokens. A name that was made of the words of an order is not here either.\n');
 
-    const chatsIn = new Set<Id>([...orders.flatMap((o) => [o.by, o.to]), ...opened.flatMap((o) => [o.by, o.chat])].filter((x) => x !== 'user' && x !== 'app'));
-    const named = [...chatsIn].map((id) => all.chats.get(id)!);
-    const tasksIn = new Set<Id>([...named.flatMap((c) => c.taskId ?? []), ...merges.map((m) => m.task.id), ...(task ? [task.id] : [])]);
-    const projectsIn = new Set<Id>([...named.map((c) => c.projectId), ...[...tasksIn].flatMap((id) => tasks.get(id)?.projectId ?? []), ...(project ? [project.id] : [])]);
-    const accountsIn = new Set<Id>([...named.map((c) => c.accountId), ...orders.flatMap((o) => o.ranOn.flatMap((r) => r.account ?? []))]);
+    const titled = (id: Id) => ({ name: nameOf(id, ''), named: !called.get(id)?.label });
     for (const id of accountsIn) {
       const a = accounts.get(id);
       if (a) fact({ fact: 'account', id, name: a.name, provider: a.provider });
     }
     for (const id of projectsIn) {
       const p = projects.get(id);
-      if (p) fact({ fact: 'project', id, name: p.name, removed: !!p.removedAt, ...(ask.texts ? { path: p.repoPath } : {}) });
+      if (p) fact({ fact: 'project', id, ...titled(id), removed: !!p.removedAt, ...(ask.texts ? { path: p.repoPath } : {}) });
     }
     for (const id of tasksIn) {
       const t = tasks.get(id);
-      if (t) fact({ fact: 'task', id, name: t.name, project: t.projectId, status: t.status, branch: t.branch, base: t.baseBranch, createdAt: t.createdAt });
+      if (t) fact({ fact: 'task', id, ...titled(id), project: t.projectId, status: t.status, branch: await names.branch(t.branch), base: await names.branch(t.baseBranch), createdAt: t.createdAt });
     }
-    for (const c of named) {
-      fact({ fact: 'chat', id: c.id, name: c.name, account: c.accountId, project: c.projectId, task: c.taskId, modelNow: c.model || null, outside: !!c.found, removed: !!c.removedAt });
+    for (const c of inIt) {
+      fact({ fact: 'chat', id: c.id, ...titled(c.id), account: c.accountId, project: c.projectId, task: c.taskId, modelNow: c.model || null, outside: !!c.found, removed: !!c.removedAt });
       await flush();
     }
 
@@ -556,7 +798,7 @@ async function write(deps: RecordDeps, ask: RecordAsk, all: Collector, got: Coll
 
     const sum = { input: 0, output: 0 };
     const none = orders.filter((o) => !o.tokens && o.state !== 'queued').length;
-    const least = orders.some((o) => o.tokens?.atLeast) || none > 0;
+    const least = orders.some((o) => o.tokens?.atLeast) || none > 0 || ordersLeft > 0;
     const perAccount = new Map<string, { orders: number; input: number; output: number; none: number }>();
     for (const o of orders) {
       const key = o.ranOn.map((r) => accountName(r.account)).filter((x, i, l) => l.indexOf(x) === i).join(', then ');
@@ -601,13 +843,15 @@ async function write(deps: RecordDeps, ask: RecordAsk, all: Collector, got: Coll
     for (const m of merges) put(m.task, m.task.projectId, { at: m.at, merge: m });
     for (const g of groups.values()) g.entries.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
     for (const g of [...groups.values()].sort((a, b) => (a.entries[0]!.at < b.entries[0]!.at ? -1 : 1))) {
-      const p = plain(projects.get(g.project)?.name ?? 'a project that is gone');
-      say(g.task ? `## Task ${plain(g.task.name)}, in ${p}\n\nNow ${g.task.status}${g.task.branch ? `, on branch ${plain(g.task.branch)} from ${plain(g.task.baseBranch)}` : ''}.\n` : `## Outside tasks, in ${p}\n`);
+      const p = plain(nameOf(g.project, 'a project that is gone'));
+      const [branch, base] = [await names.branch(g.task?.branch ?? null), await names.branch(g.task?.baseBranch ?? null)];
+      say(g.task ? `## ${called.get(g.task.id)?.label ? '' : 'Task '}${plain(nameOf(g.task.id, ''))}, in ${p}\n\nNow ${g.task.status}${branch ? `, on branch ${plain(branch)}${base ? ` from ${plain(base)}` : ''}` : ''}.\n` : `## Outside tasks, in ${p}\n`);
       for (const e of g.entries) {
         if (e.merge) {
-          const { task: t, branch, into, head } = e.merge;
+          const { task: t, head } = e.merge;
+          const [branch, into] = [await names.branch(e.merge.branch), await names.branch(e.merge.into)];
           fact({ fact: 'merge', at: e.at, task: t.id, branch, into, commit: head });
-          say(`### ${clock(e.at)} · ${plain(branch || 'the branch')} was merged into ${plain(into)}\n${head ? `\nUp to commit ${plain(head)}.\n` : ''}`);
+          say(`### ${clock(e.at)} · ${branch ? plain(branch) : 'its branch'} was merged into ${into ? plain(into) : 'another branch'}\n${head ? `\nUp to commit ${plain(head)}.\n` : ''}`);
         } else if (e.opened) {
           const { by: from, chat, why } = e.opened;
           const said = ask.texts && why ? why : null;
@@ -621,7 +865,12 @@ async function write(deps: RecordDeps, ask: RecordAsk, all: Collector, got: Coll
     async function one(o: Order): Promise<void> {
       const text = ask.texts && mayName(o);
       const full = text && o.rows ? await pace.run(trailDetail(all.source, o.rows)) : null;
+      long = new Map();
       const said = text ? { text: uncut(full?.order?.text ?? o.text), answer: full?.answer ? uncut(full.answer) : null } : null;
+      for (const x of [said?.text, said?.answer]) {
+        if (x) clean(x);
+        await pace.rest();
+      }
       const notes = ask.texts && !somethingLeft ? o.notes : o.notes.filter((x) => !o.theirs.includes(x));
       fact({
         fact: 'order',
@@ -681,12 +930,11 @@ async function write(deps: RecordDeps, ask: RecordAsk, all: Collector, got: Coll
 
     // The last line: a file without it is not whole.
     fact({ fact: 'end', orders: orders.length, tokens: orders.some((o) => o.tokens) ? { ...sum, atLeast: least } : null, ordersWithoutTokens: none, turnsWithoutOrder: loose });
-    await flush(-1);
-    await Promise.all([md.close(), jsonl.close()]);
-    return files;
+    say(`*End of the record: ${plural(orders.length, 'order')}.*`);
+    await flush(0);
+    return await done();
   } catch (err) {
-    await Promise.allSettled([md.close(), jsonl.close()]);
-    await Promise.allSettled(files.map((f) => fs.rm(f, { force: true })));
+    await drop();
     throw err;
   }
 }

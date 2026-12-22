@@ -121,7 +121,7 @@ export async function describeClaudeSession(account: Account, home: string, s: {
   if (!read) return null;
   const { own, first, ...chat } = read;
   const untitled = !own && !first;
-  return { accountId: account.id, ...chat, title: untitled && s.name ? s.name : chat.title, openElsewhere: true, ...(untitled ? { untitled } : {}), ...(!own && first ? { byWords: true } : {}), ...(first ? { first } : {}) };
+  return { accountId: account.id, ...chat, title: untitled && s.name ? s.name : chat.title, openElsewhere: true, ...(untitled ? { untitled } : {}), ...(!own && first ? { byWords: true } : {}), ...(own ? { titled: true } : {}), ...(first ? { first } : {}) };
 }
 
 const recordOf = new Map<string, { file: string; since: number }>(); // session -> the record of the process that has it open, and when that began

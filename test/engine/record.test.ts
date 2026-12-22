@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { hide, writeRecord, type RecordAsk, type RecordDeps } from '../../src/engine/record.js';
+import { hide, uncut } from '../../src/engine/hide.js';
+import { TITLED, writeRecord, type RecordAsk, type RecordDeps } from '../../src/engine/record.js';
 import { Store } from '../../src/engine/store.js';
+import { syncedBy } from '../../src/engine/synced.js';
 import type { Chat, Message, Project, RecordResult, SharingPlan, Task, TranscriptItem } from '../../src/shared/protocol.js';
 import { startHarness } from './harness.js';
 
@@ -26,6 +28,7 @@ beforeEach(() => {
     tasks: [{ id: 'login', projectId: 'web', name: 'Fix login', status: 'open', branch: 'task/fix-login', baseBranch: 'main', coderChatId: null, log: [], createdAt: '2026-12-20T00:00:00.000Z' } as unknown as Task],
     accounts: [{ id: 'a', name: 'Claude Work', provider: 'claude' }, { id: 'g', name: 'Gemini', provider: 'gemini' }, { id: 's', name: 'Client X', provider: 'claude' }],
     separate: (id) => id === 's',
+    home: dir,
   };
 });
 afterEach(() => {
@@ -47,6 +50,7 @@ const message = (id: string, from: string, to: string, kind: Message['kind'], te
 type Fact = { fact: string } & Record<string, unknown>;
 async function record(ask: Partial<RecordAsk> = {}) {
   const r = await writeRecord(deps, { of: { all: true }, from: null, to: null, texts: false, also: [], folder, ...ask });
+  if (!r.files.length) return { ...r, md: '', jsonl: '', facts: [] as Fact[], of: () => [] as Fact[] };
   const [md, jsonl] = r.files.map((f) => readFileSync(f, 'utf8')) as [string, string];
   const facts = jsonl.trim().split('\n').map((l) => JSON.parse(l) as Fact);
   return { ...r, md, jsonl, facts, of: (fact: string) => facts.filter((f) => f.fact === fact) };
@@ -77,9 +81,10 @@ it('says who gave which work to whom, on which account, and what came of it, wit
   expect(r.of('command')).toEqual([{ fact: 'command', order: 'o:Lead:1', runs: 1, state: 'failed' }]);
   expect(r.of('git')).toEqual([{ fact: 'git', order: 'o:Lead:1', does: ['commit', 'push'], runs: 1, state: 'done' }]);
   expect(r.of('merge')).toMatchObject([{ task: 'login', branch: 'task/fix-login', into: 'main' }]);
-  expect(r.facts[0]).toMatchObject({ fact: 'record', version: 1, of: 'task', texts: false, leftOut: { accounts: 0, projects: 0 } });
+  expect(r.facts[0]).toMatchObject({ fact: 'record', version: 1, of: 'task', texts: false, leftOut: { accounts: 0, projects: 0, orders: 0, tasks: 0, merges: 0 } });
   expect(r.facts.at(-1)).toEqual({ fact: 'end', orders: 2, tokens: { input: 200, output: 40, atLeast: false }, ordersWithoutTokens: 0, turnsWithoutOrder: 0 });
   expect(r.md).toContain('## Task Fix login, in Web app');
+  expect(r.md.trimEnd().endsWith('*End of the record: 2 orders.*')).toBe(true);
   expect(r.md).toMatch(/the user gave an order to \*\*Lead\*\*\n\n- On Claude Work, opus\n- Result: done\. .*100 tokens in, 20 out\n- Did: 1 file changed \(\+2 −1 lines\); 1 command run \(1 failed\); 1 git command: commit, push\n/);
   expect(r.md).toMatch(/\*\*Lead\*\* asked \*\*Beta\*\*[^#]*- On Gemini, neon/);
   for (const text of ['the login', 'What is', 'Nothing', 'npm', 'a.ts', '/r']) expect(r.md + r.jsonl).not.toContain(text);
@@ -111,10 +116,81 @@ it('has the texts when they are asked for, and never a token, a key or an enviro
   // Not the beginning of a key either, where a long command is cut.
   lines('Named', user('Run it'), call('long', 'Bash', { command: `${'x '.repeat(90)}ghp_16C7e42F292c6912E7710c8` }), back('long'), end());
   expect((await record({ texts: true })).jsonl).not.toMatch(/ghp|16C7/);
+});
 
-  // What only looks a little like one stays.
-  for (const x of ['98fd16a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6', '0b6f3a52-1c7e-4a0e-9d53-6f2f7a1c9b10', '/Users/me/code/web-app/src/components/UserSettingsPage2.tsx', 'TestUserLoginWithTwoFactorAuthentication2']) expect(hide(x)).toBe(x);
+it('hides a secret in every form that chats write one, and leaves other words alone', () => {
+  const X = 'Sup3rS3cret!';
+  const forms = [
+    // Behind a name, with each sign and in quotes, also as JSON inside JSON.
+    ...['pwd', 'passwd', 'pass', 'passphrase', 'db_pass', 'DB_PASS', 'secretKey', 'password2', 'şifre'].flatMap((k) => [`${k}=${X}`, `${k}: ${X}`, `${k} = ${X}`, `"${k}": "${X}"`, `'${k}' => '${X}'`]),
+    `{\\"password\\":\\"${X}\\"}`, `{\\\\\\"password\\\\\\":\\\\\\"${X}\\\\\\"}`, `password: "my ${X}"`, `password: correct horse ${X}`, `password=a&b${X}&c`, `password: |\n  a\n  ${X}\nnext`, `Password:\n${X}`, `**Password:** ${X}`, `token is ${X}`, `password ${X}`,
+    'api key 9f86d081884c7d659a2feaa0c55adS3cret', `const token = "${X}"`, `https://a.b/x?token=${X}&b=1`,
+    // Commands.
+    `curl -u admin:${X} https://x.io`, `curl -su 'admin:${X}' https://x.io`, `curl -H "x-api-key: ${X}" https://a.b`, `mysql -u root -p${X} db`, `mysqldump --password ${X}`, `sshpass -p ${X} ssh x`, `sshpass -p '${X} two${X}' ssh x`, `redis-cli -a ${X}`, `docker login -u me -p ${X}`,
+    `echo ${X} | docker login --password-stdin`, `machine x login me password ${X}`, `machine x\n  login me\n  password ${X}`, `postgres://u:Sup3r@S3cret!@h/db`, `postgres://u:Sup/S3cret@h/db`,
+    // Headers and their own forms.
+    `Cookie: session=${X}; b=${X}`, `Set-Cookie: a=${X}; Path=/`, `curl -H 'Cookie: a=${X}; b=${X}' https://x`, `"Authorization": "Bearer ${X}"`, 'https://hooks.slack.com/services/T00000000/B00000000/abcdefS3cret', 'whsec_S3cretabcdefgh', 'glpat-S3cretabcdefgh',
+    // Environment.
+    `"env": {"DB_URL": "${X}", "a": {"b": "${X}"}}`, `{\\"env\\": {\\"DB_URL\\": \\"${X}\\"}}`, `env:\n  STRIPE: ${X}\n  B:\n    - ${X}`, `environment:\n- db=${X}`, `set -x DB_URL ${X}`, `setenv A ${X}`, `NAME=${X} command`, `NAME="a ${X}" command`, `foo=${X} npm start`, `export A=1 B=${X}`, `export a=1 b=${X}`,
+    `docker run -e db=${X} x`, `$env:FOO = "${X}"`, `{ HOME: '/x', DB_URL: '${X}' }`,
+  ];
+  expect(forms.filter((x) => /S3cret|Sup3r/.test(hide(x)))).toEqual([]);
+
+  for (const x of [
+    '98fd16a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6', '0b6f3a52-1c7e-4a0e-9d53-6f2f7a1c9b10', '/Users/me/code/web-app/src/components/UserSettingsPage2.tsx', 'TestUserLoginWithTwoFactorAuthentication2', 'git commit -m "Fix the login of the author" && git push',
+    'Fix the keyboard: arrows move', 'npm test -- --run src/a.test.ts', 'The passed tests: 12', 'Look at https://github.com/a/b/pull/12?x=1', 'a compass and a token bucket',
+  ]) expect(hide(x)).toBe(x);
   expect(hide('the value-of-mine-1 is here', ['value-of-mine-1'])).toBe('the [secret] is here');
+});
+
+it('does not stand still at a long text without a space, in any script', async () => {
+  const long = (part: string) => part.repeat(Math.ceil(100_000 / part.length)).slice(0, 100_000);
+  const texts = [`şu resmi ${long('QUJD')}`, long('修正登録画面の問題'), long('değişikliğigözdengeçir'), `ş ${long('password: "x ')}`, long('a='), long('://a')];
+  for (const text of texts) {
+    let since = performance.now();
+    hide(text);
+    uncut(`${text}…\n… cut here`);
+    expect(performance.now() - since, text.slice(0, 20)).toBeLessThan(1_000); // it takes 20 ms; what goes back takes minutes
+    chat('Long');
+    lines('Long', user(text), says(text), end());
+    let worst = 0;
+    since = performance.now();
+    const look = setInterval(() => ((worst = Math.max(worst, performance.now() - since)), (since = performance.now())), 1);
+    await record({ texts: true });
+    clearInterval(look);
+    expect(worst, text.slice(0, 20)).toBeLessThan(1_000);
+    store.db.exec('DELETE FROM transcript');
+    deps.chats.length = 0;
+  }
+}, 60_000);
+
+it('has no name that was made of the words of an order, unless the texts are asked for', async () => {
+  const secret = 'Tell Acme that John Smith is fired on Friday';
+  chat('own', { name: 'Tell Acme that John Smith is fired on', createdAt: '2026-12-21T09:05:00.000Z', taskId: 'made' });
+  chat('found', { name: 'A title of the CLI', found: 'terminal', taskId: null, projectId: 'found-x' });
+  chat('import', { name: 'Imported once', outside: [[1, null]], taskId: null });
+  chat('typed', { name: 'Release helper' });
+  store.putSetting(`${TITLED}found`, 'A title of the CLI');
+  deps.tasks.push({ ...deps.tasks[0]!, id: 'made', name: 'Tell Acme that John Smith', branch: 'task/tell-acme-that-john-smith', createdAt: '2026-12-21T09:05:00.000Z', log: [{ at: tick(), level: 'info', text: 'task/tell-acme-that-john-smith was merged into main.' }] });
+  deps.tasks[0]!.baseBranch = 'task/tell-acme-that-john-smith'; // a task on top of the other
+  deps.projects.push({ id: 'found-x', name: 'tell-acme', repoPath: '/x', found: true } as Project);
+  lines('own', user(secret), says('ok'), end());
+  lines('found', user(secret), says('ok'), end());
+  lines('import', user('Something else'), says('ok'), end());
+  lines('typed', user('Make the release'), says('ok'), end());
+  // Named by a chat, in its own words for what the user asked: that is no title of the user.
+  chat('byChat', { name: 'Payroll of Acme', openReason: 'x', taskId: 'asked' });
+  deps.tasks.push({ ...deps.tasks[0]!, id: 'asked', name: 'Acme layoffs', branch: 'task/acme-layoffs', suggestedBy: 'typed', createdAt: '2026-12-21T09:06:00.000Z' });
+  lines('byChat', user('Go'), says('ok'), end());
+  const r = await record();
+  expect(r.md + r.jsonl).not.toMatch(/acme|john|imported/i);
+  const local = (at: string) => new Date(at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  expect(r.of('chat').map((c) => [c.name, c.named])).toEqual([[`A chat of 21 Dec, ${local('2026-12-21T09:05:00.000Z')}`, false], ['A title of the CLI', true], [`A chat of 1 Dec, ${local('2026-12-01T00:00:00.000Z')}`, false], ['Release helper', true], [`A Claude chat of 1 Dec, ${local('2026-12-01T00:00:00.000Z')}`, false]]);
+  expect(r.of('task')).toMatchObject([{ id: 'made', named: false, branch: null }, { id: 'login', name: 'Fix login', named: true, base: null }, { id: 'asked', named: false, branch: null }]);
+  expect(r.of('merge')).toMatchObject([{ task: 'made', branch: null, into: 'main' }]);
+  const one = await record({ of: { taskId: 'made' } });
+  expect(one.files.join()).not.toContain('acme');
+  expect((await record({ texts: true })).md).toContain('**Tell Acme that John Smith is fired on**');
 });
 
 it('leaves out what an account that is kept separate or a removed project had a part in, says so, and has it when it is named', async () => {
@@ -127,23 +203,28 @@ it('leaves out what an account that is kept separate or a removed project had a 
   message('from-s', 'Client chat', 'Lead', 'ask', 'Client words');
   lines('Lead', user('[From chat "Client chat"]\nClient words', 'Client chat', 'from-s'), says('ok'), end());
   chat('Was there');
-  lines('Was there', user('Before'), says('ok'), end('s'), user('After'), says('ok'), end());
+  lines('Was there', user('Before'), says('ok'), end('s'), { type: 'note', text: 'Moved from Client X to Claude Work. Moved by you.' });
+  deps.chats.at(-1)!.moved = { fromAccountId: 's', at: new Date(now).toISOString(), why: 'user', mode: 'brief' };
+  lines('Was there', user('After, in Fix login'), says('ok'), end());
   const r = await record({ texts: true });
   expect(r.apart).toEqual([{ id: 's', name: 'Client X', what: 'account' }, { id: 'old', name: 'Old client', what: 'project' }]);
-  expect(r.of('order').map((o) => [o.by, o.to, o.text])).toEqual([['user', 'Lead', 'Fix the login '], ['user', 'Was there', 'After'], ['Lead', 'Beta', 'What is null? ']]);
-  expect(r.facts[0]).toMatchObject({ leftOut: { accounts: 1, projects: 1 } });
-  expect(r.md).toContain('**Something is left out:** 1 account kept separate and 1 project that was removed from the app.');
-  for (const x of ['Client', 'Old c', 'Before']) expect(r.md + r.jsonl).not.toContain(x);
+  expect(r.of('order').map((o) => [o.by, o.to, o.text])).toEqual([['user', 'Lead', 'Fix the login '], ['user', 'Was there', 'After, in [left out]'], ['Lead', 'Beta', 'What is null? ']]);
+  expect(r.facts[0]).toMatchObject({ leftOut: { accounts: 1, projects: 1, orders: 0, tasks: 1, merges: 1 } });
+  expect(r.md).toContain('**Something is left out.** It is of 1 account kept separate and 1 project that was removed from the app');
+  expect(r.md).toContain('1 task without its name and branch, and 1 merge left out');
+  for (const x of ['Client', 'Old c', 'Before', '"name":"Was there"', '**Was there**', 'Fix login', 'fix-login']) expect(r.md + r.jsonl).not.toContain(x);
 
   const named = await record({ texts: true, also: ['s', 'old'] });
   expect(named.of('order')).toHaveLength(7);
-  expect(named.facts[0]).toMatchObject({ leftOut: { accounts: 0, projects: 0 } });
+  expect(named.facts[0]).toMatchObject({ leftOut: { accounts: 0, projects: 0, orders: 0, tasks: 0, merges: 0 } });
+  expect(named.md).toContain('task/fix-login was merged into main');
   expect(named.md).not.toContain('left out');
 });
 
 it('says nothing that the app does not know: tokens, a model, an account, a guessed link, an end', async () => {
   chat('Lead', { moved: { fromAccountId: 'g', at: '2026-12-21T10:01:00.000Z', why: 'user', mode: 'brief' } });
   chat('Gem', { accountId: 'g', found: 'command' });
+  store.putSetting(`${TITLED}Gem`, 'Gem');
   const plainEnd: TranscriptItem = { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null };
   lines('Lead', user('One'), says('ok'), plainEnd); // before the first of its two moves
   store.appendTranscript('Lead', '2026-12-21T10:00:35.000Z', { type: 'note', text: 'Moved from Client to Gemini. Moved by you.' });
@@ -173,6 +254,103 @@ it('says nothing that the app does not know: tokens, a model, an account, a gues
   expect(r.md).not.toMatch(/\b0 tokens/);
 });
 
+it('looks at the account of both ends at the time, and at every chat that had a part in a task', async () => {
+  // The giver was on the separate account when it asked, and moved since.
+  chat('Giver', { taskId: null, moved: { fromAccountId: 's', at: '2026-12-21T12:00:00.000Z', why: 'user', mode: 'brief' } });
+  chat('Got', { accountId: 'g', taskId: null });
+  lines('Giver', user('CLIENT order'), call('1', 'mcp__orchestrator__ask', { chat: 'Got', message: 'CLIENT words' }));
+  message('open', 'Giver', 'Got', 'open_chat', 'x', { reason: 'CLIENT why' });
+  message('q', 'Giver', 'Got', 'ask', 'CLIENT words');
+  lines('Got', user('[From chat "Giver"]\nCLIENT words', 'Giver', 'q'), says('CLIENT answer'), end('g'));
+  message('an', 'Got', 'Giver', 'answer', 'CLIENT answer', { replyTo: 'q' });
+  lines('Giver', back('1', 'CLIENT answer'), says('done'), end('s'));
+  // The coder of the task was removed, so the task does not name it any more.
+  chat('Coder', { accountId: 's', removedAt: '2026-12-21T11:00:00.000Z' });
+  deps.tasks[0]!.log.push({ at: tick(), level: 'info', text: 'task/fix-login was merged into main.' });
+  const r = await record({ texts: true });
+  expect(r.md + r.jsonl).not.toMatch(/CLIENT|ogin/);
+  expect(r).toMatchObject({ orders: 0, apart: [{ id: 's' }] });
+  expect(r.facts[0]).toMatchObject({ leftOut: { accounts: 1, merges: 1 } });
+
+  // Only the past of one chat has that account: the dialog still offers it.
+  deps.chats = deps.chats.filter((c) => c.id === 'Got' || c.id === 'Giver');
+  expect(await record({ of: { projectId: 'web' }, look: true })).toMatchObject({ files: [], apart: [{ id: 's' }] });
+  expect((await record({ texts: true, also: ['s'] })).of('order')).toHaveLength(2);
+});
+
+it('counts the orders whose account nobody knows any more, when one is kept separate', async () => {
+  chat('Lead', { taskId: null, moved: { fromAccountId: 'g', at: '2026-12-21T10:03:00.000Z', why: 'limit', mode: 'brief' } });
+  const old: TranscriptItem = { type: 'turn_end', costUsd: null, inputTokens: 5, outputTokens: 5 };
+  lines('Lead', user('One'), says('ok'), old, user('Two'), says('ok'), old, { type: 'note', text: 'Moved from Claude Work to Gemini. x' }, user('Three'), says('ok'), old);
+  now = Date.parse('2026-12-21T10:03:00.000Z');
+  store.appendTranscript('Lead', new Date(now).toISOString(), { type: 'note', text: 'Moved from Gemini to Claude Work. x' });
+  lines('Lead', user('Four'), says('ok'), end());
+  const r = await record({ texts: true });
+  expect(r.of('order').map((o) => o.text)).toEqual(['Three', 'Four']);
+  expect(r.facts[0]).toMatchObject({ leftOut: { orders: 2 } });
+  expect(r.md).toContain('2 orders left out: their account is not known');
+  expect(r.md).toContain('at least 105 tokens in');
+  expect(r.facts.at(-1)).toMatchObject({ tokens: { atLeast: true } });
+});
+
+it('takes the result of a tell from the turn that read it', async () => {
+  chat('A');
+  chat('B');
+  const tells = (id: string, cut: 'stopped' | 'error' | null, busy: boolean, ends = true) => {
+    lines('A', user(`Order ${id}`), call(id, 'mcp__orchestrator__tell', { chat: 'B', message: `Do ${id}` }));
+    if (busy) lines('B', user(`Own ${id}`), call(`b${id}`, 'Bash', { command: 'npm test' }));
+    message(id, 'A', 'B', 'tell', `Do ${id}`);
+    lines('B', user(`[From chat "A"]\nDo ${id}`, 'A', id), ...(ends ? [{ ...end(), ...(cut ? { cut } : {}) } as TranscriptItem] : []));
+    lines('A', back(id), says('told'), end());
+  };
+  tells('own', 'stopped', false);
+  tells('mid', 'stopped', true);
+  tells('err', 'error', true);
+  tells('fine', null, true);
+  tells('open', null, true, false);
+  const r = await record();
+  expect(Object.fromEntries(r.of('order').filter((o) => o.kind === 'tell').map((o) => [String(o.id).slice(2), o.state]))).toEqual({ own: 'stopped', mid: 'stopped', err: 'failed', fine: 'done', open: 'delivered' });
+  expect(r.md).toContain('delivered; what came of it is not known');
+});
+
+it('leaves no half of a record, and says when the folder is synced', async () => {
+  chat('A');
+  for (let i = 0; i < 400; i++) lines('A', user(`Order ${i} ${'word '.repeat(300)}`), says('answer '.repeat(300)), end());
+  const quit = new AbortController();
+  deps.signal = quit.signal;
+  let going = true;
+  const names = new Set<string>();
+  const written = record({ texts: true }).finally(() => (going = false));
+  written.catch(() => {}); // looked at below
+  while (going) {
+    for (const f of readdirSync(folder)) names.add(f);
+    if (names.size) quit.abort();
+    await new Promise((r) => setImmediate(r));
+  }
+  await expect(written).rejects.toThrow('The app is closing');
+  expect([...names].every((f) => /^\..*\.partial$/.test(f))).toBe(true); // nobody takes it for a record meanwhile
+  expect(readdirSync(folder)).toEqual([]);
+
+  // A file of somebody else with that name stays.
+  deps.signal = undefined;
+  const { files } = await record();
+  for (const f of files) writeFileSync(f, 'mine');
+  const next = await record();
+  expect(files.map((f) => readFileSync(f, 'utf8'))).toEqual(['mine', 'mine']);
+  expect(next.files.every((f) => f.includes('-2.'))).toBe(true);
+
+  const at = (...p: string[]) => (mkdirSync(path.join(dir, ...p), { recursive: true }), path.join(dir, ...p));
+  writeFileSync(path.join(at('Work', 'Shared'), '.dropbox.cache'), '');
+  const by = (folder: string, icloud = false) => syncedBy(folder, dir, async () => icloud);
+  expect(await by(at('Library', 'Mobile Documents', 'com~apple~CloudDocs', 'x'))).toBe('iCloud');
+  expect(await by(at('Documents', 'records'), true)).toBe('iCloud');
+  expect(await by(at('Documents', 'records'))).toBeNull();
+  expect(await by(at('Library', 'CloudStorage', 'GoogleDrive-me@x.io', 'My Drive'))).toBe('Google Drive');
+  expect(await by(at('OneDrive - Firm', 'x'))).toBe('OneDrive');
+  expect(await by(at('Work', 'Shared', 'deep'))).toBe('Dropbox');
+  expect(await by(at('Work', 'mine'), true)).toBeNull();
+});
+
 it('writes through the engine only into the chosen folder, never over a file, and asks before it shows a separate account', async () => {
   const h = await startHarness();
   try {
@@ -193,7 +371,7 @@ it('writes through the engine only into the chosen folder, never over a file, an
     const choices = { settings: false, tools: false, sessions: false, separate: true, handover: false };
     const [plan] = await h.cmd<SharingPlan[]>({ type: 'plan_sharing', targets: [{ accountId, choices }] });
     await h.cmd({ type: 'apply_sharing', plans: [{ target: { accountId, choices }, fingerprint: plan!.fingerprint }] });
-    expect(await h.cmd<RecordResult>({ ...ask, folder: null })).toEqual({ files: [], orders: 0, apart: [{ id: accountId, name: 'Gemini', what: 'account' }] });
+    expect(await h.cmd<RecordResult>({ ...ask, folder: null })).toEqual({ files: [], orders: 0, apart: [{ id: accountId, name: 'Gemini', what: 'account' }], synced: null });
     expect((await h.cmd<RecordResult>(ask)).orders).toBe(1);
     await expect(h.cmd({ ...ask, folder: 'here' })).rejects.toThrow('There is no such folder');
     expect(readdirSync(folder)).toHaveLength(6);

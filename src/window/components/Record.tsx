@@ -33,27 +33,48 @@ export function RecordDialog({ of, name, run, onClose }: { of: RecordOf; name: s
   const [texts, setTexts] = useState(false);
   const [apart, setApart] = useState<RecordApart[]>([]);
   const [also, setAlso] = useState<readonly Id[]>([]);
-  const [typed, setTyped] = useState('');
+  const [folder, setFolder] = useState('');
+  const [synced, setSynced] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState<RecordResult | null>(null);
-  const ask = (folder: string | null) => run({ type: 'write_record', of, ...spanOf(span, from, until), texts, also: [...also], folder }, false) as Promise<RecordResult>;
+  const looked = useRef(''); // the folder that `synced` is about
+  const last = useRef(0); // of several looks only the last one counts
+  const ask = (to: string | null, look = false) => run({ type: 'write_record', of, ...spanOf(span, from, until), texts, also: [...also], folder: to, look }, false) as Promise<RecordResult>;
+  // What is left out here, and whether this folder is synced: known before anything is written.
+  const look = async (to: string): Promise<string | null> => {
+    const n = ++last.current;
+    setError('');
+    setSynced(null);
+    try {
+      const r = await ask(to || null, true);
+      if (n !== last.current) return null;
+      looked.current = to;
+      setApart(r.apart);
+      setSynced(r.synced);
+      return r.synced;
+    } catch (e) {
+      if (n === last.current) setError(e instanceof Error ? e.message : String(e));
+      return null;
+    }
+  };
   useEffect(() => {
-    let live = true;
-    ask(null).then(
-      (r) => live && setApart(r.apart),
-      (e: unknown) => live && setError(e instanceof Error ? e.message : String(e)),
-    );
-    return () => {
-      live = false;
-    };
+    void look('');
+    return () => void (last.current++);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const choose = async () => {
+    const to = await bridge?.pickFolder('record');
+    if (!to) return;
+    setFolder(to);
+    await look(to);
+  };
   const write = async () => {
     setError('');
     setBusy(true);
     try {
-      const folder = bridge ? await bridge.pickFolder('record') : typed.trim();
-      if (folder) setDone(await ask(folder));
+      const to = folder.trim();
+      if (looked.current !== to && (await look(to))) return; // nobody has read that line yet: the next press writes
+      setDone(await ask(to));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -88,7 +109,7 @@ export function RecordDialog({ of, name, run, onClose }: { of: RecordOf; name: s
           if (!busy) void write();
         }}
       >
-        <p className="note w">Who gave which work to whom, when, on which account and model, how long it took, its tokens and what came of it. Two files on this Mac; the app sends them nowhere.</p>
+        <p className="note w">Who gave which work to whom, when, on which account and model, how long it took, its tokens and what came of it. Two files in a folder you choose; the app itself sends them nowhere.</p>
         <Field className="w">
           Orders given
           <Select value={span} onChange={(e) => setSpan(e.target.value as Span)}>
@@ -114,22 +135,42 @@ export function RecordDialog({ of, name, run, onClose }: { of: RecordOf; name: s
         <div className="w">
           <Check checked={texts} onChange={(e) => setTexts(e.target.checked)}>
             With the texts
-            <small>Messages, answers, commands and file paths. Without them: names, times, counts and tokens. What looks like a password or a key is taken out, but read it before you give it to someone.</small>
+            <small>Messages, answers, commands and file paths. Without them: names, times, counts and tokens. What looks like a password or a key is taken out, but no app knows them all: read it before you give it to someone.</small>
           </Check>
         </div>
         {apart.map((a) => (
           <div key={a.id} className="w">
             <Check checked={also.includes(a.id)} onChange={(e) => setAlso(e.target.checked ? [...also, a.id] : also.filter((x) => x !== a.id))}>
               Also {a.name}
-              <small>{a.what === 'account' ? 'This account is kept separate, so its work is left out unless you choose it.' : 'You removed this project, so its work is left out unless you choose it.'}</small>
+              <small>{a.what === 'account' ? 'This account is kept separate, so what it has or had a part in is left out unless you choose it.' : 'You removed this project, so its work is left out unless you choose it.'}</small>
             </Check>
           </div>
         ))}
-        {!bridge && (
+        {bridge ? (
+          <div className="w">
+            <div className="says">
+              {folder ? (
+                <>
+                  Goes into <code title={folder}>{shortPath(folder)}</code>{' '}
+                </>
+              ) : (
+                'Where should it go? '
+              )}
+              <Button type="button" disabled={busy} onClick={() => void choose()}>
+                {folder ? 'Change' : 'Choose a folder…'}
+              </Button>
+            </div>
+          </div>
+        ) : (
           <Field className="w">
             Folder
-            <Input required placeholder="/Users/you/Documents" value={typed} onChange={(e) => setTyped(e.target.value)} />
+            <Input required placeholder="/Users/you/Documents" value={folder} onChange={(e) => setFolder(e.target.value)} onBlur={() => void look(folder.trim())} />
           </Field>
+        )}
+        {synced && (
+          <p className="note w" role="status">
+            This folder is synced by {synced}: the record will be uploaded there.
+          </p>
         )}
         {error && (
           <p className="err" role="alert">
@@ -140,8 +181,8 @@ export function RecordDialog({ of, name, run, onClose }: { of: RecordOf; name: s
           <Button type="button" onClick={() => ref.current?.close()}>
             Cancel
           </Button>
-          <Button kind="filled" disabled={busy || (days && !from && !until)}>
-            {busy ? 'Writing…' : bridge ? 'Choose a folder…' : 'Write the record'}
+          <Button kind="filled" disabled={busy || !folder.trim() || (days && !from && !until)}>
+            {busy ? 'Writing…' : 'Write the record'}
           </Button>
         </Actions>
       </form>
