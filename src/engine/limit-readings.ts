@@ -31,6 +31,7 @@ export class LimitReadings {
   private readonly timers = new Map<Id, { timer: NodeJS.Timeout; kind: 'poll' | 'turn' }>();
   private readonly rerun = new Set<Id>(); // a turn ended while a read was in flight
   private readonly unsupported = new Set<Id>(); // CLI cannot report limits at all; cleared on rescan
+  private readonly guesses = new Set<IsoTime>(); // resets that nobody has said: until then the app counts an account as full
   private readonly atStart: Set<Id>; // accounts not probed since the app started: room they have then may be hours old
 
   constructor(
@@ -173,7 +174,7 @@ export class LimitReadings {
   // Marks an account as full until resetsAt (or now + limitRetryMs when unknown), persisted across restarts.
   recordBlocked(accountId: Id, resetsAt: string | null): void {
     const now = this.host.now();
-    const until = resetsAt && Date.parse(resetsAt) > now ? resetsAt : new Date(now + this.host.limitRetryMs).toISOString();
+    const until = resetsAt && Date.parse(resetsAt) > now ? resetsAt : this.guess(now);
     const prev = this.limits.get(accountId);
     const existing = prev?.blockedUntil && Date.parse(prev.blockedUntil) > now ? prev.blockedUntil : null;
     const blockedUntil = existing && Date.parse(existing) > Date.parse(until) ? existing : until;
@@ -189,7 +190,7 @@ export class LimitReadings {
   // Marks a single model family as full on this account without marking the whole account full.
   recordModelBlocked(accountId: Id, modelKey: string, resetsAt: string | null): void {
     const now = this.host.now();
-    const until = resetsAt && Date.parse(resetsAt) > now ? resetsAt : new Date(now + this.host.limitRetryMs).toISOString();
+    const until = resetsAt && Date.parse(resetsAt) > now ? resetsAt : this.guess(now);
     const prev = this.limits.get(accountId);
     const prevEntry = prev?.models?.[modelKey];
     const existing = prevEntry?.blockedUntil && Date.parse(prevEntry.blockedUntil) > now ? prevEntry.blockedUntil : null;
@@ -208,6 +209,18 @@ export class LimitReadings {
     this.limits.set(accountId, limits);
     this.host.store.putLimits(limits);
     this.host.emit({ type: 'limits', limits });
+  }
+
+  private guess(now: number): IsoTime {
+    for (const at of this.guesses) if (Date.parse(at) <= now) this.guesses.delete(at);
+    const at = new Date(now + this.host.limitRetryMs).toISOString();
+    this.guesses.add(at);
+    return at;
+  }
+
+  // Is this reset such a guess? No text may name it as a fact.
+  isGuess(resetsAt: IsoTime): boolean {
+    return this.guesses.has(resetsAt);
   }
 
   // The reset time of an already-known exhausted window for this account (or for one model when `model` is set),
