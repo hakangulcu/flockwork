@@ -10,7 +10,8 @@
 
 /* ---------- the areas ---------- */
 .area,.band,.frame{position:absolute;left:0;top:0;border-radius:var(--r-area);background:var(--area)}
-/* what changes in one is not laid out in the others; content-visibility would show an empty one for a frame */.area{contain:layout style}.area:has(.ask-pop){z-index:5}.area.picked{box-shadow:0 0 0 2px var(--fill)}
+/* What changes in one is not laid out in the others. No content-visibility: it would show each of them empty for a frame. */
+.area{contain:layout style}.area:has(.ask-pop){z-index:5}.area.picked{box-shadow:0 0 0 2px var(--fill)}
 .area>header{position:absolute;inset:var(--s16) var(--s16) auto;display:flex;align-items:flex-start;gap:var(--s8);line-height:24px}
 .area .name{flex:1;font-size:var(--title);font-weight:600;line-height:24px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}button.name:hover{color:var(--link)}
 .area>header :is(.state,.ui-word){flex:none;font-size:var(--tiny);color:var(--second)}.area>header .ui-word.waiting{color:var(--needs)}.area>header .ui-word:is(.crashed,.limit){color:var(--stuck)}
@@ -51,14 +52,13 @@
 .request code{display:block;max-height:54px;overflow:hidden;font-size:14px;line-height:18px;white-space:pre-wrap;overflow-wrap:anywhere;direction:ltr;unicode-bidi:bidi-override}
 .request .path{white-space:nowrap;text-overflow:ellipsis;direction:rtl;unicode-bidi:normal;text-align:left} /* cut at its start: the file's name shows */
 .acts{position:relative;display:flex;align-items:center;gap:var(--s8);flex:none;height:24px;margin:var(--s8) var(--s12) 0;font-size:var(--tiny)}.chat .acts:last-of-type,.asks .acts{margin-bottom:0}
-.acts>span{flex:none}.acts>span:first-child{flex:0 1 auto}.acts>span:first-child>.ui-button{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis}.acts>span:first-child:has(>.text){margin-left:calc(-1*var(--s8))}.acts>span[inert]{position:absolute;visibility:hidden}.chat .acts .ui-button{font-size:var(--tiny);line-height:24px}.chat .acts .text.cooling{opacity:1} /* those that harm nothing do not blink when the card moves */
+.acts>span{flex:none}.acts>span:first-child{flex:0 1 auto}.acts>span:first-child>.ui-button{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis}.acts>span:first-child:has(>.text){margin-left:calc(-1*var(--s8))}.acts>span[inert]{position:absolute;visibility:hidden}.chat .acts .ui-button{font-size:var(--tiny);line-height:24px}.chat .acts .text.cooling{opacity:1} /* only Allow shows that it takes no press yet: these would blink whenever the card moves */
 .chat::after{content:"";flex:none;height:10px}
 /* all of a request, over the map */
 .chat:has(.ask-pop){z-index:6}
 .ask-pop{position:absolute;left:0;bottom:calc(100% + var(--s4));z-index:20;width:max-content;min-width:256px;max-width:480px;padding:var(--s12) var(--s16);border-radius:var(--r-area);background:var(--float);box-shadow:var(--shadow);overflow:auto;cursor:auto;white-space:normal;user-select:text;-webkit-user-select:text}
 .ask-pop.below{top:calc(100% + var(--s4));bottom:auto}
 .ask-pop p{margin-bottom:var(--s4);color:var(--needs);font-weight:500}.ask-pop :is(code,pre){display:block;margin:0;font-size:var(--tiny)}.ask-pop summary{font-size:var(--tiny)}.ask-pop .ui-actions{margin-top:var(--s12)}
-
 
 /* all the agents of a chat, below the cards */
 .agent-tree{position:absolute;padding:var(--s12) var(--s8) var(--s8);border-radius:var(--r-card);background:var(--card)}
