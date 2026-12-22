@@ -4,14 +4,13 @@
 .hn p,.hn h1,.hn h2{margin:0}
 .hn .c-said{overflow-wrap:anywhere}
 .hn ul{margin:0;padding:0;list-style:none}
-.hn-in{position:relative;display:flex;align-items:flex-start;min-height:100%;padding-bottom:40px;transition:transform var(--c-slide)}
+.hn-in{position:relative;display:flex;align-items:flex-start;min-height:100%;padding-bottom:40px}
 .hn-lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
 .hn-lines path{fill:none;stroke:var(--c-ink3);stroke-opacity:.75;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .hn-lines [data-is=waits]{stroke:var(--c-waits-edge);stroke-opacity:.65;stroke-width:2}.hn-lines [data-is=waits][data-first]{stroke-opacity:1;stroke-width:2.4}
 .hn-lines [data-is=failed]{stroke:var(--c-failed);stroke-opacity:1}
 
 /* him */
-.hn-head,.hn-you{transition:transform var(--c-slide),opacity var(--c-slide)} /* the page slides, the headline stays */
 .hn-head{position:absolute;left:32px;top:26px;max-width:720px}
 .hn-head h1{font:var(--c-top);letter-spacing:-.01em}.hn-head h1[data-asks]{color:var(--c-waits)}
 .hn-head p{margin-top:3px;color:var(--c-ink2);font:var(--c-words)}

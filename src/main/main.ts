@@ -382,7 +382,10 @@ function main() {
     // The first use of Notification makes macOS ask for permission: now, while the user looks at the app.
     win.once('show', () => Notification.isSupported());
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    win.webContents.on('will-navigate', (e) => e.preventDefault());
+    // Only the window itself may load again, for the switch between the looks.
+    win.webContents.on('will-navigate', (e) => {
+      if (e.url !== win?.webContents.getURL()) e.preventDefault();
+    });
     // Closing the window only hides it: the engine and its chats keep running, the Dock icon reopens it.
     win.on('close', (e) => {
       if (exitNow) return;

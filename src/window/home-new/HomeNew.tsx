@@ -94,11 +94,19 @@ interface Room {
   side: number; // what came out
 }
 // covered: beside what is open everything gets narrower. When that is too little the page slides instead.
+const EDGE = 36; // left of him
 function roomOf(width: number, covered: number): Room & { width: number } {
   const open = width - covered;
   const w = open >= 1150 ? open : Math.min(width, 1440);
   const wide = w >= 1900;
   const r = { narrow: width < NARROW, card: wide ? 400 : w >= 1400 ? 360 : 330, main: wide ? 600 : w >= 1400 ? 500 : 440, line: wide ? 250 : w >= 1400 ? 170 : 100, gap: wide ? 96 : 56 };
+  if (covered && open < 1150 && !r.narrow) {
+    // Beside the open side only the cards stay in sight: these and the lines to them get narrower, nothing slides out.
+    const rest = Math.max(320, open - EDGE - DISC - 24);
+    r.line = Math.max(48, Math.min(r.line, rest - r.main));
+    r.main = Math.min(r.main, rest - r.line);
+    r.card = Math.min(r.card, r.main);
+  }
   return { ...r, side: Math.max(280, Math.min(wide ? 620 : 520, w - (r.line + r.main + r.gap + 150))), width: w };
 }
 
@@ -256,22 +264,21 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
   const any = cards.length > 0 || empty;
   const column = !cards.length || cards.some(isWide) ? room.main : room.card;
   const total = empty ? DISC + room.line + column : any ? DISC + room.line + column + room.gap + room.side : DISC + room.line + room.side;
-  const x = Math.max(room.width >= 1900 ? 60 : 36, Math.round((room.width - total) * 0.47));
+  const x = covered && size.w - covered < 1150 ? EDGE : Math.max(room.width >= 1900 ? 60 : EDGE, Math.round((room.width - total) * 0.47));
   const mainCard = cards.find((p) => p.key === main);
   const drawn = useLines(box, x + DISC, cards.map((p) => `${p.key} ${p.waits.some((w) => w.key === wanted)}`).join(' '), Math.round(size.h * 0.49));
-  const shift = useShift(scroller, box, opened, covered);
   const alone = cards.length === 1 && room.line > 150 ? mainCard?.order : null; // there is room for it on the line
 
   return (
     <div className="hn-box">
       <main className="hn c-page" aria-label="Home" ref={scroller} onKeyDown={(e) => ((touched.current = true), arrows(e))} onPointerDown={() => (touched.current = true)} onWheel={() => (touched.current = true)}>
-        <div className="hn-in" data-narrow={room.narrow || undefined} data-dense={dense || undefined} ref={box} style={{ ...(room.narrow ? {} : { paddingLeft: x + DISC + room.line }), ...(shift ? { transform: `translateX(${-shift}px)` } : {}) }}>
+        <div className="hn-in" data-narrow={room.narrow || undefined} data-dense={dense || undefined} ref={box} style={{ ...(room.narrow ? {} : { paddingLeft: x + DISC + room.line }) }}>
           <svg className="hn-lines" aria-hidden="true">
             {drawn.lines.map((l) => (
               <path key={l.key} d={l.d} data-is={l.is} data-first={l.first || undefined} />
             ))}
           </svg>
-          <header className="hn-head" style={shift ? { transform: `translateX(${shift}px)` } : undefined}>
+          <header className="hn-head">
             <h1 data-asks={home.asks || undefined}>{empty && !model.app.readsOpenChats ? 'Nobody works for you yet' : home.title}</h1>
             {empty ? <p>What should be done first?</p> : home.lines.map((l) => <p key={l}>{l}</p>)}
             {noAccount && !empty && (
@@ -284,7 +291,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
             )}
             {home.folders && !empty && <Found home={home} does={does} />}
           </header>
-          <i className="hn-you" aria-hidden="true" style={{ left: x, top: drawn.you, opacity: shift > x ? 0 : 1 }}>
+          <i className="hn-you" aria-hidden="true" style={{ left: x, top: drawn.you }}>
             You
           </i>
           {alone && !empty && (
@@ -374,18 +381,6 @@ function useLines(box: RefObject<HTMLDivElement | null>, from: number, keys: str
     return () => ro.disconnect();
   }, [measure, keys, box]);
   return drawn;
-}
-
-// What he pressed stays in view beside what it opened: the page slides, as the map does, and nothing on it changes.
-function useShift(scroller: React.RefObject<HTMLElement | null>, box: React.RefObject<HTMLDivElement | null>, opened: Thing | null, covered: number): number {
-  const [shift, setShift] = useState(0);
-  useLayoutEffect(() => {
-    const lit = covered ? box.current?.querySelector<HTMLElement>('[data-lit]') : null;
-    if (!lit || !scroller.current) return void (covered || setShift(0));
-    const right = lit.getBoundingClientRect().right - box.current!.getBoundingClientRect().left;
-    setShift((was) => Math.max(was, Math.ceil(right + 24 - (scroller.current!.clientWidth - covered)), 0));
-  }, [scroller, box, opened, covered]);
-  return shift;
 }
 
 /* ---------- a chat ---------- */
