@@ -1,7 +1,8 @@
 // One task beside the map: what it is, where it stands with one main button, and who works on it. The rest is in its menu.
 import { useState } from 'react';
-import type { FinishResult, Id, Task } from '../../shared/protocol';
+import type { Id, Task } from '../../shared/protocol';
 import { accountText } from '../accountWords';
+import { useFinish } from '../calm/task/useFinish';
 import { Model, clock, shortPath, tok } from '../model';
 import { editorOf, openLines, useLink } from '../openIn';
 import { saysOf, signOf } from '../map/scene';
@@ -36,8 +37,6 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
   const by = model.named(t.suggestedBy);
   const coder = model.chat(t.coderChatId);
   const link = useLink(run, t, coder?.state);
-  const [asking, setAsking] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [recording, setRecording] = useState(false);
   // The last entry of a done task is what Finish did with its worktree.
   const finished = t.status === 'done' ? t.log.at(-1) : undefined;
@@ -45,29 +44,7 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
   const norm = (p: string) => p.replace(/^\/private(?=\/)/, '');
   const elsewhere = !!t.codeWorktreePath && !!t.worktreePath && norm(t.codeWorktreePath) !== norm(t.worktreePath);
   const otherCode = elsewhere || (!!t.codeBranch && t.codeBranch !== t.branch);
-  // The last Finish's answer: what keeps the worktree. Files git ignores, when nothing else does, can be deleted here.
-  const [outcome, setOutcome] = useState<FinishResult | null>(null);
-  const kept = outcome && outcome.blockers.length > 0 && outcome.task.status === t.status && t.worktreePath ? outcome : null;
-  const finish = (how: { deleteIgnored?: { entries: string[]; listedAt: string }; anyway?: boolean } = {}) => {
-    setBusy(true);
-    run({ type: 'finish_task', taskId: t.id, ...how })
-      .then((r) => {
-        const res = r as FinishResult | null;
-        if (res?.task) {
-          setAsking(false);
-          setOutcome(res);
-        }
-      })
-      .catch(() => {})
-      .finally(() => setBusy(false));
-  };
-  const reopen = () => {
-    setBusy(true);
-    run({ type: 'reopen_task', taskId: t.id }, `${t.name} is open again`)
-      .then(() => setOutcome(null))
-      .catch(() => {})
-      .finally(() => setBusy(false));
-  };
+  const { asking, setAsking, busy, kept, finish, reopen } = useFinish(t, run);
   const blockers = kept && (
     <>
       {kept.blockers.map((b, i) => (

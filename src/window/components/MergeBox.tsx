@@ -1,8 +1,9 @@
 // The step before Finish in the task panel: brings the task's branch into its base, or pushes it when the project has a
 // remote. What it shows is read from git again whenever the task or its coder changes, or the window gets the focus.
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Chat, CoderJob, FileDiff, MergeChanges, MergeFile, MergeState, Task, WindowCommandBody } from '../../shared/protocol';
 import type { SameWorkLine } from '../sameWork';
+import { useMerge } from '../calm/task/useMerge';
 import { DiffView } from './chat';
 import { RequestButton } from './AllowButton';
 import { useCopy } from './Markdown';
@@ -10,55 +11,12 @@ import { Actions, Button, Card, Sign } from './parts';
 
 type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
 
-const ASK: Record<CoderJob, string> = { commit: 'Ask the coder to commit', merge: 'Let the coder resolve it', pull: 'Let the coder merge them' };
+export const ASK: Record<CoderJob, string> = { commit: 'Ask the coder to commit', merge: 'Let the coder resolve it', pull: 'Let the coder merge them' };
 
 // same: who else changed the same files, to know before the button is pressed.
 // onFinish: the task can be closed from here, the main thing to do once its work is in.
 export function MergeBox({ t, coder, run, same, editor, onFinish }: { t: Task; coder: Chat | undefined; run: Run; same: readonly SameWorkLine[]; editor?: string; onFinish?(): void }) {
-  const [m, setM] = useState<MergeState | null>(null);
-  const [error, setError] = useState('');
-  const [doing, setDoing] = useState<'merge' | 'push' | 'look' | 'ask' | null>(null);
-  const [cancelling, setCancelling] = useState(false);
-  const [changed, setChanged] = useState(false); // the click was refused: not what stands there any more
-  const asked = useRef(0); // only the newest answer counts
-  const send = useCallback(
-    (cmd: WindowCommandBody, ok?: string) => {
-      const n = ++asked.current;
-      return run(cmd, ok).then((r) => {
-        if (n === asked.current && r) setM(r as MergeState);
-        return r as MergeState | undefined;
-      });
-    },
-    [run],
-  );
-  const look = useCallback(() => {
-    send({ type: 'get_merge', taskId: t.id })
-      .then(() => setError(''))
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
-  }, [send, t.id]);
-  useEffect(() => {
-    look();
-    window.addEventListener('focus', look);
-    return () => window.removeEventListener('focus', look);
-  }, [look, t, coder?.state, coder?.stopping]);
-
-  const act = (what: 'merge' | 'push' | 'look' | 'ask', cmd: WindowCommandBody, ok?: string) => {
-    setDoing(what);
-    setChanged(false);
-    send(cmd, ok)
-      .then((r) => setChanged('at' in cmd && r?.step === 'ready' && (r.at.head !== cmd.at.head || r.at.base !== cmd.at.base)))
-      .catch(() => {}) // said by run, and in the task log
-      .finally(() => {
-        setDoing(null);
-        setCancelling(false);
-      });
-  };
-  const cancel = () => {
-    setCancelling(true);
-    send({ type: 'cancel_merge', taskId: t.id })
-      .catch(() => {})
-      .finally(() => setCancelling(false));
-  };
+  const { m, error, doing, cancelling, changed, look, act, cancel } = useMerge(t, coder, run);
   const ask = (job: CoderJob, label = ASK[job]) => (
     <RequestButton key={`ask ${job}`} requestKey={`${t.id}:ask:${job}`} kind="filled" disabled={!!doing || !coder} title={coder ? `Sends "${coder.name}" a message from you` : 'Open a coder chat in this task first'} onPress={() => act('ask', { type: 'ask_coder', taskId: t.id, job }, `Asked ${coder?.name}`)}>
       {label}
@@ -157,7 +115,7 @@ const FILES = 8; // shown before "Show all"
 const counted = (count: number, what: string) => `${count.toLocaleString('en')} ${what}${count === 1 ? '' : 's'}`;
 
 // What the button brings in. It stands below the button, which so stays where it is while this loads and unfolds.
-function Changes({ t, m, run, editor, stale }: { t: Task; m: MergeState; run: Run; editor?: string; stale: () => void }) {
+export function Changes({ t, m, run, editor, stale }: { t: Task; m: MergeState; run: Run; editor?: string; stale: () => void }) {
   const [c, setC] = useState<MergeChanges | null>(null);
   const [error, setError] = useState('');
   const [all, setAll] = useState(false);
