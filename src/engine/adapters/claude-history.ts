@@ -208,6 +208,7 @@ const checked = new Map<string, number>(); // pid and start time that ps confirm
 const checkedKey = (r: Json) => `${r.pid} ${r.procStart}`;
 const LOOK_SHARED_MS = 500;
 const lastRead = new Map<string, { at: number; records: Promise<Json[]> }>(); // by folder
+const nextRead = new Map<string, Promise<Json[]>>(); // by folder: one that has not begun yet
 
 // The records in these folders, each folder once however many accounts link to it. shared: one read for all looks of a moment.
 async function sessionRecords(dirs: string[], shared: boolean): Promise<Json[]> {
@@ -216,13 +217,26 @@ async function sessionRecords(dirs: string[], shared: boolean): Promise<Json[]> 
     [...new Set(real)].map((dir) => {
       if (!dir) return [];
       const last = lastRead.get(dir);
-      if (shared && last && Math.abs(Date.now() - last.at) < LOOK_SHARED_MS) return last.records;
-      const records = readRecords(dir);
-      lastRead.set(dir, { at: Date.now(), records });
-      return records;
+      return shared && last && Math.abs(Date.now() - last.at) < LOOK_SHARED_MS ? last.records : freshRecords(dir);
     }),
   );
   return lists.flat();
+}
+
+// A read that begins from now on. All who ask while another one runs share the one after it: when 200 chats start at once,
+// a read for each has more files open than macOS lets a process have that starts programs (10,240).
+function freshRecords(dir: string): Promise<Json[]> {
+  let next = nextRead.get(dir);
+  if (!next) {
+    next = Promise.resolve(lastRead.get(dir)?.records).then(() => {
+      nextRead.delete(dir);
+      const records = readRecords(dir);
+      lastRead.set(dir, { at: Date.now(), records });
+      return records;
+    });
+    nextRead.set(dir, next);
+  }
+  return next;
 }
 
 async function readRecords(dir: string): Promise<Json[]> {

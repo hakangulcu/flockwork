@@ -8,11 +8,12 @@ import { encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { processStart, type Process } from '../../src/engine/adapters/common.js';
 import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf } from '../../src/engine/adapters/gemini-log.js';
+import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import type { Adapter } from '../../src/engine/adapters/types.js';
 import { StartedChats } from '../../src/engine/started.js';
 import { Store } from '../../src/engine/store.js';
-import type { TranscriptEvent } from '../../src/shared/protocol.js';
+import type { Account, TranscriptEvent } from '../../src/shared/protocol.js';
 import { FakeAdapter, gate, git, startHarness, type Harness } from './harness.js';
 
 let h: Harness;
@@ -609,5 +610,51 @@ describe('an ask that was on its way when a question came', () => {
     await userSaysYes('Middle');
     await h.waitFor(() => answersTo('which month?').length, 'the answer');
     expect(answersTo('which month?')).toEqual(['May']);
+  });
+});
+
+describe('many chats that start at once', () => {
+  it('read the records of the open sessions together, and one that asks later sees what is new', async () => {
+    const home = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orch-many-')));
+    made.push(home);
+    const dir = path.join(home, '.claude/sessions');
+    mkdirSync(dir, { recursive: true });
+    const record = (n: number) => writeFileSync(path.join(dir, `${n}.json`), JSON.stringify({ pid: process.pid, sessionId: `s${n}`, cwd: home }));
+    const RECORDS = 30;
+    for (let n = 0; n < RECORDS; n++) record(n);
+    let open = 0;
+    let most = 0;
+    const { readFile } = promises;
+    vi.spyOn(promises, 'readFile').mockImplementation((async (...args: Parameters<typeof readFile>) => {
+      most = Math.max(most, ++open);
+      return readFile(...args).finally(() => open--);
+    }) as typeof readFile);
+    try {
+      const adapter = createClaudeAdapter({ command: process.execPath, home });
+      const account = { id: 'a', provider: 'claude', configDir: null } as Account;
+      const asks = Array.from({ length: 40 }, () => adapter.openElsewhereIds!(account, ['s1', 'new']));
+      await vi.waitFor(() => expect(most).toBeGreaterThan(0));
+      writeFileSync(path.join(dir, 'new.json'), JSON.stringify({ pid: process.pid, sessionId: 'new', cwd: home }));
+      expect([...(await adapter.openElsewhereIds!(account, ['s1', 'new']))].sort()).toEqual(['new', 's1']);
+      for (const ids of await Promise.all(asks)) expect(ids.has('s1')).toBe(true);
+      expect(most).toBeLessThanOrEqual(RECORDS + 1);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('says what to do when the Mac cannot start one more program', async () => {
+    h = await startHarness();
+    await h.setup({ Worker: 'Claude Work' });
+    const chatId = h.chat('Worker').id;
+    await h.cmd({ type: 'stop_chat', chatId });
+    const start = vi.spyOn(h.claude, 'start').mockRejectedValueOnce(Object.assign(new Error('spawn EBADF'), { code: 'EBADF', syscall: 'spawn' }));
+    await h.cmd({ type: 'send', chatId, text: 'go on' });
+    await h.waitFor(() => h.chat('Worker').state === 'crashed', 'the failed start');
+    const events = await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId, afterSeq: 0 });
+    expect(events.at(-1)!.item).toMatchObject({ type: 'error', text: 'Could not start: the Mac could not start one more program just now (spawn EBADF). Write to it to try again: what waits for it is kept and goes with your message.' });
+    start.mockRestore();
+    await h.cmd({ type: 'send', chatId, text: 'now' });
+    expect((await h.waitFor(() => h.turns.find((t) => t.chat === 'Worker'), 'the next turn')).prompt).toBe('go on\n\nnow');
   });
 });

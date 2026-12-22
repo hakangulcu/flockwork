@@ -201,6 +201,7 @@ const folderOfFound = (id: Id, cwds: string[]): string | null => {
   return null;
 };
 const foundWhere = (s: OpenSession): NonNullable<Chat['found']> => (s.headless ? 'command' : s.where);
+const NO_ROOM = /\b(?:EBADF|EMFILE|ENFILE|EAGAIN)\b/; // too many files or programs are open
 const LIVE_MS = 100; // how often text that is being written goes to the window, at most
 const NEED_CHARS = 300;
 // How often the remote is asked whether a task's branch was merged: the timer, and so a project where a chat waits for a
@@ -503,6 +504,7 @@ export class Engine {
   private readonly removedAccounts = new Map<Id, RemovedAccount>();
   private readonly probeGen = new Map<Id, number>(); // per-account probe counter: older probes are dropped
   private readonly accountsFile: string | null;
+  private startsInLine: Promise<unknown> = Promise.resolve(); // one CLI per round of the event loop: many at once would hold the engine up
   readonly screens = new Screens();
   readonly auth: AccountAuth;
   readonly outside: OutsideFollower;
@@ -2236,6 +2238,8 @@ export class Engine {
     const started = Promise.all([setup, r.killed, probe]).then(async () => {
       if (r.startGen !== gen) throw new Error('Stopped before it started.');
       if (chat.sessionId && (await this.outside.stillOpenElsewhere(chat, true))) throw new OpenElsewhere();
+      await (this.startsInLine = this.startsInLine.then(() => new Promise((resolve) => setImmediate(resolve))));
+      if (r.startGen !== gen) throw new Error('Stopped before it started.');
       const blocked = this.cannotRun(account);
       if (blocked) throw new Error(blocked);
       this.settleFork(chat);
@@ -2377,7 +2381,8 @@ export class Engine {
           this.saveChat(chat);
           return;
         }
-        const msg = err instanceof Error ? err.message : String(err);
+        const cause = err instanceof Error ? err.message : String(err);
+        const msg = NO_ROOM.test(cause) ? `the Mac could not start one more program just now (${cause}). Write to it to try again: what waits for it is kept and goes with your message.` : cause;
         if (!this.closing && isSessionLoadError(err) && this.fallbackGeminiCopy(chat, r)) {
           this.ensureProcess(chat);
           return;
