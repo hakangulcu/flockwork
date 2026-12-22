@@ -388,14 +388,14 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
                 {say.asks.text}
               </button>
             ) : (
-              <span>Nothing waits for you</span>
+              !say.failed && !say.limits && <span>Nobody waits for you</span>
             )}
             {say.failed > 0 && (
               <button className="c-link" data-is="failed" onClick={many([...failedOnes(m), ...m.chats.filter((c) => c.now.state === 'crashed')], 'failed')}>
                 {say.failed} failed
               </button>
             )}
-            {say.limits > 0 && <span>{plural(say.limits, 'chat')} at the limit</span>}
+            {say.limits > 0 && <span>{say.limits === 1 ? '1 chat at its limit' : `${say.limits} chats at their limit`}</span>}
             {say.silent && (
               <button className="c-link" onClick={many(silentOnes(m), 'silent')}>
                 {say.silent}
@@ -419,8 +419,8 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
           +
         </button>
         {m?.chats.some((c) => c.big) && (
-          <button className="wings-names" aria-pressed={m.names} onClick={tools.names}>
-            {m.names ? 'Only news' : 'All names'}
+          <button className="wings-names" onClick={tools.names}>
+            {m.names ? 'Show fewer names' : 'Show all names'}
           </button>
         )}
       </div>
