@@ -2504,7 +2504,7 @@ export class Engine {
           if (event.answer) this.userSpoke(chat, r);
           this.transcript(chatId, { type: 'question_answered', requestId: event.requestId, text: event.answer || 'Closed on its screen.' });
         }
-        if (r.permissionRequests.delete(event.requestId)) this.transcript(chatId, { type: 'permission_closed', requestId: event.requestId });
+        if (r.permissionRequests.delete(event.requestId)) this.transcript(chatId, { type: 'permission_closed', requestId: event.requestId, ...(event.allow === undefined ? {} : { allow: event.allow }) });
         this.afterAnswer(chat, r);
         return;
       }

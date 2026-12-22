@@ -164,7 +164,7 @@ export type ChatProcessEvent =
   // Not from prompt() or sendNow(). Outside a turn it starts one, which ends with a turn_end like any other. Null: the CLI
   // went on by itself, e.g. because a background task ended.
   | { type: 'typed'; text: string | null }
-  | { type: 'request_closed'; requestId: string; answer?: string } // answered on the screen, or withdrawn
+  | { type: 'request_closed'; requestId: string; answer?: string; allow?: boolean } // answered on the screen, or withdrawn; allow: by what the user chose in the app
   | { type: 'settings'; model?: { id: string; label: string | null }; effort?: Effort; permissionMode?: PermissionMode } // changed on the screen
   | { type: 'waits'; why: string | null }; // what the user must do on the screen before the CLI starts, or before a message can go in
 
