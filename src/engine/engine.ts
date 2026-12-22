@@ -832,7 +832,11 @@ export class Engine {
       getChat: (id) => this.chats.get(id),
       forUser: (chat) => {
         const r = this.runtimes.get(chat.id);
-        return r?.inTurn ? this.isForUser(chat, r) : undefined;
+        if (!r?.inTurn) return undefined;
+        if (r.turnFor === 'user') return true;
+        // What it says goes back to a chat that told it something; one of its own only reported.
+        const replies = [...r.toldBy].some(([id, state]) => state === 'owed' && this.chats.get(this.store.getMessage(id)?.from ?? '')?.parentId !== chat.id);
+        return !replies && this.isForUser(chat, r);
       },
       save: (chat) => this.saveChat(chat),
       iso: () => this.iso(),

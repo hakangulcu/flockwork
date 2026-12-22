@@ -14,7 +14,7 @@ const ENDS = 'endsKept'; // since when the question at the end of a message is k
 export interface WordsDeps {
   store: Store;
   getChat(id: Id): Chat | undefined;
-  forUser(chat: Chat): boolean | undefined; // whether the turn it is in is for the user; undefined: it is in none that the app runs
+  forUser(chat: Chat): boolean | undefined; // whether what it says now is for the user; undefined: it is in no turn that the app runs
   save(chat: Chat): void; // and tells the window
   iso(): string;
   closing(): boolean;
@@ -60,7 +60,7 @@ export class Words {
     const n = (this.came.get(chatId) ?? 0) + 1;
     this.came.set(chatId, n);
     if (this.behind.has(chatId) || n > AT_ONCE || (chat.words?.seq ?? 0) !== seq - 1) return this.catchUp(chat);
-    const next = heard(chat.words, item, at, seq, chat.found === 'command', this.deps.forUser(chat));
+    const next = heard(chat.words, item, at, seq, chat.found === 'command', item.type === 'assistant_text' ? this.deps.forUser(chat) : undefined);
     if (next !== chat.words) this.changed.add(chatId);
     chat.words = next;
     if (item.type === 'user_text') this.nameOf(chat);

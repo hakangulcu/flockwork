@@ -114,13 +114,13 @@ it('keeps the question that a message to the user ended with, not one that a cha
   h.scripts.set('Beta', says('Do you mean the large menu?'));
   h.scripts.set('Alpha', async (prompt, ctx) => {
     if (prompt.includes('large menu')) return says(asks)(prompt, ctx);
-    return (await ctx.call('ask', { chat: 'Beta', message: 'Is the menu short enough?' })).text;
+    return (await ctx.call('tell', { chat: 'Beta', message: 'Is the menu short enough?' })).text;
   });
   h.scripts.set('Gamma', says(asks));
   for (const name of ['Alpha', 'Gamma']) await h.cmd({ type: 'send', chatId: h.chat(name).id, text: 'Make the menu shorter.' });
   await h.waitFor(() => endedAsking(h.chat('Alpha')) && endedAsking(h.chat('Gamma')), 'their questions');
   expect(endedAsking(h.chat('Alpha'))!.text).toBe('Shall I merge it?');
-  expect([h.chat('Beta').state, endedAsking(h.chat('Beta'))]).toEqual(['idle', null]);
+  expect([h.chat('Beta').words!.said!.text, endedAsking(h.chat('Beta'))]).toEqual(['Do you mean the large menu?', null]); // that went to Alpha
 
   // Read, it still waits. Kept by a version that did not know such questions, it is found again.
   for (const name of ['Alpha', 'Gamma']) await h.cmd({ type: 'mark_read', chatId: h.chat(name).id });
