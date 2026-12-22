@@ -345,10 +345,11 @@ export class AtLimit {
     const limited = this.limitText(chat) !== null;
     if (!limited) this.isNews(this.of(chat.id));
     if (worked && !limited && !this.of(chat.id).userTry?.open) {
-      // A successful turn with this model proves its model-only limit on this account is no longer blocking. Not the user's try:
-      // that may have run on paid extra usage, which starts no other chat.
+      // A successful turn with this model ends its model-only limit on this account that a refusal has set. Not the user's try,
+      // nor where a reading says 100 %: such a turn may have run on paid extra usage, which starts no other chat.
       const model = this.chatModelKey(chat);
-      if (model && this.host.readings.modelFull(chat.accountId, model).full) this.clearModelBlocked(chat.accountId, model);
+      const { readings } = this.host;
+      if (model && readings.modelFull(chat.accountId, model).full && !readings.readsFull(chat.accountId, model)) this.clearModelBlocked(chat.accountId, model);
     }
     this.host.readings.turnOver(chat.accountId, limited && !chat.limitResetsAt);
     return limited;
@@ -581,7 +582,9 @@ export class AtLimit {
   }
 
   // Clears a single model's block on this account (e.g. after a turn with that model succeeded early) and frees chats waiting on it.
+  // Not while work waits for that model that would go on by itself: only the reset or a reading says that it has room for that.
   private clearModelBlocked(accountId: Id, model: string): void {
+    if ([...this.host.chats.values()].some((c) => this.wait(c.id)?.model === model && this.goesOnAlone(c, this.host.runtime(c.id)))) return;
     if (!this.host.readings.clearModel(accountId, model)) return;
     const waits: WaitsOn[] = [];
     for (const chat of this.host.chats.values()) {

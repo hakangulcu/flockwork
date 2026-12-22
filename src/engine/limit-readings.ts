@@ -57,6 +57,12 @@ export class LimitReadings {
     return isModelFull(this.limits.get(accountId), model, this.host.now());
   }
 
+  // Does a reading say so of this model, not only a refused turn?
+  readsFull(accountId: Id, model: string): boolean {
+    const m = this.limits.get(accountId)?.models?.[model];
+    return (m?.usedPct ?? 0) >= 100 && (!m!.resetsAt || Date.parse(m!.resetsAt) > this.host.now());
+  }
+
   // When its CLI was last asked. Only that says what is left of each model: what comes with a turn does not.
   askedAt(accountId: Id): number {
     return this.asked.get(accountId) ?? 0;
