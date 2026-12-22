@@ -4,7 +4,7 @@ import type { Account, Chat, Id, MergeState, Project, Task, UserQuestion } from 
 import { accountProblem, usedAccount } from '../shared/protocol';
 import { agentsAtWork } from '../shared/describe';
 import { workingAgents } from './agents';
-import { LOW_LEFT, Model, accountIsFull, asksThere, clock, failedAgents, fileOf, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, modelIsFull, modelLimitLabel, resetTime, span, stepText, wantsTo, type Shape } from './model';
+import { LOW_LEFT, Model, STILL_READING, accountIsFull, asksThere, clock, failedAgents, fileOf, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, modelIsFull, modelLimitLabel, resetTime, span, stepText, wantsTo, type Shape } from './model';
 import { literal, textIsAll } from './literal';
 import { paceWords } from './accountWords';
 import { asSettings } from './settingsName';
@@ -390,10 +390,10 @@ export function whatIsLeft(model: Model): Left[] {
     const text = limitsText(a, l, model.now);
     const windows = text.parts.map((x) => ({ left: x.left, what: x.label === 'week' ? 'left this week' : 'left of its 5 hours', resets: x.resetsAt ? `resets ${weekday(x.resetsAt, model.now)}` : '', low: x.left < LOW_LEFT })).reverse();
     // Its CLI refused a turn, whatever the last numbers say.
-    const blocked = l?.blockedUntil && Date.parse(l.blockedUntil) > model.now && windows.every((w) => w.left > 0) ? `Full until ${clock(l.blockedUntil)}.` : '';
+    const blocked = l?.blockedUntil && Date.parse(l.blockedUntil) > model.now && windows.every((w) => w.left > 0) ? `Full until ${resetTime(l.blockedUntil, model.now).replace(/^at /, '')}.` : '';
     const models = Object.keys(l?.models ?? {}).filter((k) => modelIsFull(l, k, model.now)).map((k) => `${modelLimitLabel(k)} is full.`);
     const none = text.none === 'limit not known yet' ? 'Not known yet: it says so with its next turn.' : text.none ? 'It does not say how much is left.' : '';
-    return { ...of, windows, pace: paceWords(model, a).map((p) => p.says), note: [none, blocked, ...models, text.asOf ? `As of ${clock(text.asOf)}.` : ''].filter(Boolean).join(' ') };
+    return { ...of, windows, pace: paceWords(model, a).map((p) => p.says), note: [none, blocked, ...models, text.asOf ? `As of ${clock(text.asOf, model.now)}.` : ''].filter(Boolean).join(' ') };
   });
 }
 
@@ -426,7 +426,7 @@ export function sentence(model: Model, chats: readonly Chat[], needs: number, si
   const places = new Set(works.map((c) => c.projectId)).size;
   const used = model.accounts.filter((a) => a.provider !== 'local');
   const room = used.length > 1 && used.every((a) => hasRoom(model, a));
-  const goesOn = `${works.length ? counted(works.length, 'chat') : needs ? 'Nothing else' : 'Nothing'} ${works.length > 1 ? 'are' : 'is'} at work${places > 1 ? ` in ${places} projects` : ''}${room ? ', and every account has room' : ''}.`;
+  const goesOn = model.app.readsOpenChats ? `${STILL_READING}.` : `${works.length ? counted(works.length, 'chat') : needs ? 'Nothing else' : 'Nothing'} ${works.length > 1 ? 'are' : 'is'} at work${places > 1 ? ` in ${places} projects` : ''}${room ? ', and every account has room' : ''}.`;
   const low = used.flatMap((a) => {
     const windows = model.usableAccounts.includes(a) && fullUntil(model, a) === null ? windowsNow(model, a).filter((w) => w.left < LOW_LEFT) : [];
     const said = windows.map((w, i) => `${w.left}% of its ${w.label === 'week' ? 'week' : '5 hours'}${i ? '' : ' left'}${w.resetsAt ? ` (resets ${resetTime(w.resetsAt, model.now)})` : ''}`);

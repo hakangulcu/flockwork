@@ -25,7 +25,7 @@ export function LookLines() {
           ]}
         />
       </Line>
-      <Line setting="pages" words="Home, All projects and the map" about="The earlier look stays for some days. The window loads again, your chats go on.">
+      <Line setting="pages" words="Home, All projects and the map" about="The earlier look stays for some days: the places, groups and folded tasks of your map show there. The window loads again, your chats go on.">
         <Choose
           menu="Pages"
           value={NEXT ? 'new' : 'earlier'}

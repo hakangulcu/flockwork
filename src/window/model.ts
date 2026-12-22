@@ -131,7 +131,13 @@ export function tellTimesAs(locale?: string): void {
   time = { hour: twelve ? 'numeric' : '2-digit', minute: '2-digit' };
 }
 tellTimesAs();
-export const clock = (iso: string) => new Date(iso).toLocaleTimeString(times, time);
+// When something was: the time today, with its weekday within the last 6 days, with its date before that.
+export function clock(iso: string, now = Date.now()): string {
+  const [at, today] = [new Date(iso), new Date(now)];
+  const days = Math.round((new Date(today).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
+  if (!days) return at.toLocaleTimeString(times, time);
+  return at.toLocaleString(times, { ...(days > 0 && days <= 6 ? { weekday: 'short' } : { month: 'short', day: 'numeric' }), ...time });
+}
 // Formats a future limit reset time: "at 16:00" today, weekday + time within 6 days, month + day + time beyond that.
 export function resetTime(iso: string, now = Date.now(), timeZone?: string): string {
   const tz = timeZone ? { timeZone } : {};
@@ -165,6 +171,9 @@ const isCutOff = (last: TranscriptItem | undefined) => last?.type === 'note' && 
 const CUT_OFF = 'Cut off when the app quit: your last message may not have been handled';
 
 export const describeTool = (name: string, input: unknown): string => describe(name, input, preview);
+
+// In place of what is counted, while the first look at the open chats goes on (AppState.readsOpenChats).
+export const STILL_READING = 'Still reading the chats on this Mac';
 
 // What a permission request is for, after "wants to", and one that is no longer open.
 export const wantsTo = (tool: string): string => (tool === 'Bash' ? 'run a command' : tool === GIVE_WORK ? 'give another chat work' : tool === GO_ON ? 'go on writing to another chat' : `use ${tool}`);

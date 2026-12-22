@@ -161,7 +161,8 @@ export type ChatProcessEvent =
   // The CLI ended a prompt without an error and goes on in the same turn with what `waits` there: the model has read and
   // answered what else was sent into this turn.
   | { type: 'answered'; waits: string[] }
-  | { type: 'compacted' } // the CLI put a summary in place of what the chat had read; Gemini's does not say so
+  // The CLI put a summary in place of what the chat had read; Gemini's does not say so. contextTokens: what is left of it, once known.
+  | { type: 'compacted'; contextTokens?: number | null }
   | { type: 'agents_rest' } // the CLI says that none of the chat's agents runs
   | { type: 'alive' } // the CLI sent something, whatever it was
   | { type: 'limits'; fiveHour: LimitWindow | null; weekly: LimitWindow | null }
@@ -178,7 +179,7 @@ export type ChatProcessEvent =
   // Not from prompt() or sendNow(). Outside a turn it starts one, which ends with a turn_end like any other. Null: the CLI
   // went on by itself, e.g. because a background task ended.
   | { type: 'typed'; text: string | null }
-  | { type: 'request_closed'; requestId: string; answer?: string } // answered on the screen, or withdrawn
+  | { type: 'request_closed'; requestId: string; answer?: string } // answered on the screen, or withdrawn: that also without a screen
   | { type: 'settings'; model?: { id: string; label: string | null }; effort?: Effort; permissionMode?: PermissionMode } // changed on the screen
   | { type: 'waits'; why: string | null }; // what the user must do on the screen before the CLI starts, or before a message can go in
 
@@ -238,7 +239,6 @@ export interface ImportedTranscriptEntry {
   key?: string; // line deduplication key (Claude uuid or raw-line hash), kept out of stored transcript items
   use?: Used; // of the reply that it is a part of
   peer?: PeerLine; // Claude: a message this chat sent to, or got from, another Claude chat with Claude Code's own messaging
-  within?: true; // the user wrote it while the chat worked: no turn begins with it
   starts?: string; // Claude: this chat started another one in the Claude app: the id that one has there
 }
 

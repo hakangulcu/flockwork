@@ -19,13 +19,13 @@ export interface Read {
 }
 
 // One step in full, read when it is asked for and again when it went on.
-export function useDetail(conn: Connection, of: TrailOf, trail: Trail | null, step: string | undefined): { got: TrailDetail | null; error: string } {
+export function useDetail(conn: Connection, of: TrailOf | undefined, trail: Trail | null, step: string | undefined): { got: TrailDetail | null; error: string } {
   const [got, setGot] = useState<TrailDetail | null>(null);
   const [error, setError] = useState('');
   const rows = trail?.steps.find((s) => s.id === step)?.rows;
   const key = rows ? JSON.stringify(rows) : '';
   useEffect(() => {
-    if (!key) return setGot(null);
+    if (!key || !of) return setGot(null);
     let gone = false;
     conn.send({ type: 'get_trail', of, rows: JSON.parse(key) }).then(
       (r) => {

@@ -28,6 +28,8 @@ function open(day: Day, w: number, h: number): Model {
 type Word = { s: string; x0: number; x1: number; y0: number; y1: number; size: number };
 function drawn(m: Model) {
   const words: Word[] = [];
+  const covered: string[] = [];
+  let card: [number, number, number, number] | null = null;
   const lines: { colour: string; points: [number, number][] }[] = [];
   let path: [number, number][] = [];
   const g = {
@@ -46,6 +48,11 @@ function drawn(m: Model) {
         path.push([u ** 3 * x0 + 3 * u * u * t * a + 3 * u * t * t * c + t ** 3 * x, u ** 3 * y0 + 3 * u * u * t * b + 3 * u * t * t * d + t ** 3 * y]);
       }
     },
+    roundRect: (x: number, y: number, w: number, h: number) => (card = [x, y, x + w, y + h]),
+    fill() {
+      if (card && g.fillStyle === 'card') for (const a of words) if (a.x0 < card[2] && a.x1 > card[0] && a.y0 < card[3] && a.y1 > card[1]) covered.push(a.s);
+      card = null;
+    },
     // Ground over a line: it stops there.
     fillRect(x: number, y: number, w: number, h: number) {
       if (g.fillStyle === 'ground') for (const l of lines) l.points = l.points.filter((p) => p[0] < x || p[0] > x + w || p[1] < y || p[1] > y + h);
@@ -61,13 +68,18 @@ function drawn(m: Model) {
   const all = new Proxy(g, { get: (o, key) => (key in o ? o[key as keyof typeof o] : () => {}), set: (o, key, v) => Reflect.set(o, key, v) });
   layout(m);
   paint(m, all as unknown as CanvasRenderingContext2D, colours, 1, false);
-  return { words, lines };
+  return { words, lines, covered };
 }
 
 const DAYS: Case[] = ['swarm', 'alone', 'four', 'many', 'led', 'rest', 'three', 'stress'];
+// The same with one more chat of his own, so that his lines bend beside the names.
+const two = (which: Case): Day => newChat(dayOf(which, NOW), null);
 const SIZES = [[1720, 980], [2560, 1300], [1440, 900]] as const;
-it.each(DAYS.flatMap((d) => SIZES.map(([w, h]) => [d, w, h] as const)))('%s at %i x %i: every word can be read, none lies on another one or on a line', (which, w, h) => {
-  const { words, lines } = drawn(open(dayOf(which, NOW), w, h));
+it.each([...DAYS, 'swarm+'].flatMap((d) => SIZES.map(([w, h]) => [d, w, h] as const)))('%s at %i x %i: every word can be read, none lies on another one, on a line, or under a card or the head', (which, w, h) => {
+  const m = open(which === 'swarm+' ? two('swarm') : dayOf(which as Case, NOW), w, h);
+  const { words, lines, covered } = drawn(m);
+  expect(covered).toEqual([]);
+  if (which.startsWith('swarm')) expect(words.filter((x) => x.x0 < m.top.right && x.y0 < m.top.bottom).map((x) => x.s)).toEqual([]);
   expect(words.length).toBeGreaterThan(3);
   expect(words.filter((x) => x.size < 12).map((x) => x.s)).toEqual([]);
   const twice = words.flatMap((a, i) => words.slice(i + 1).filter((b) => a.x0 < b.x1 - 1 && b.x0 < a.x1 - 1 && a.y0 < b.y1 && b.y0 < a.y1).map((b) => `${a.s} / ${b.s}`));
@@ -93,6 +105,7 @@ it('opens at full size on the chat where most goes on, counts what lies outside,
     for (let n = 0; n < 400 && look(m); n++) layout(m);
   }
   expect(outside(m)).toEqual([]);
+  expect(drawn(m).words.filter((x) => x.size < 12)).toEqual([]);
 });
 
 it('keeps everybody in his place when an agent comes', () => {
@@ -106,6 +119,30 @@ it('keeps everybody in his place when an agent comes', () => {
   const now = spots();
   expect(now.size).toBe(was.size + 1);
   for (const [id, at] of was) expect([id, now.get(id)]).toEqual([id, at]);
+});
+
+it('counts also those that are not drawn, and says nothing is known while the engine is gone', () => {
+  const day = dayOf('swarm', NOW);
+  const lead = day.app.chats.find((c) => c.id === 'lead')!;
+  const over = (lead.agents ?? []).find((a) => a.state === 'done')!;
+  const agents = [...(lead.agents ?? []), ...Array.from({ length: 150 }, (_, i) => ({ ...over, id: `past${i}`, endedAt: new Date(NOW - 9e6 - i).toISOString() }))];
+  const app = { ...day.app, chats: day.app.chats.map((c) => (c === lead ? { ...c, agents } : c)) };
+  const done = agents.filter((a) => a.state === 'done').length;
+  const m = open({ ...day, app }, 1720, 980);
+  const said = () => drawn(m).words.map((w) => w.s);
+  expect(said().some((s) => s.startsWith(`${done} finished`))).toBe(true);
+  sync(m, { app, transcripts: day.transcripts, project: 'shop', offline: true }, NOW + 1000);
+  sync(m, { app, transcripts: day.transcripts, project: 'shop', offline: true }, NOW + 30 * 60_000);
+  m.alive = false;
+  expect(said().filter((s) => /at work|silent|asks you/i.test(s))).toEqual([]);
+  expect(said()).toContain('Not known');
+});
+
+it('names on the card who a chat wrote with that has no place on this map', () => {
+  const day = dayOf('led', NOW);
+  const said = { ...day.app.messages[0]!, id: 'x1', from: 's', to: 'not-found:Billing helper', at: new Date(NOW - 60_000).toISOString() };
+  const m = open({ ...day, app: { ...day.app, messages: [...day.app.messages, said] } }, 2560, 1300);
+  expect(drawn(m).words.filter((w) => w.s.startsWith('to Billing helper, not found'))).toHaveLength(1);
 });
 
 it('moves words apart just as far as they need, and keeps them in order', () => {

@@ -26,6 +26,9 @@ const TZ_PART = /^(.*?)\s*\(([^()]+)\)\s*$/;
 const DATE_TIME = /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+(\d{1,2})(?:,?\s*(\d{4}))?\s+at\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i;
 const TIME_ONLY = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i;
 
+const JUST_PASSED = 5 * 60_000;
+const SESSION = 5 * 3600_000 + JUST_PASSED; // a session's limit resets within its 5 hours
+
 const MONTHS: Record<string, number> = {
   jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6,
   jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
@@ -93,7 +96,9 @@ function zonedToUtc(year: number, month: number, day: number, hour: number, minu
 
 // Parses reset strings like "Dec 20 at 7:20pm (Europe/Brussels)" or "Dec 22 at 9pm (Europe/Brussels)" into ISO UTC.
 // Returns null when the date, time or time zone cannot be parsed (nothing guessed).
-export function parseClaudeReset(text: string, nowMs: number = Date.now()): string | null {
+// A time without a date is the next such time, or the one that has just passed. withinMs: a limit that cannot last longer than
+// this has reset already when the next such time is further away.
+export function parseClaudeReset(text: string, nowMs: number = Date.now(), withinMs = Infinity): string | null {
   const tzMatch = TZ_PART.exec(text.trim());
   if (!tzMatch) return null;
   const body = tzMatch[1]!.trim();
@@ -125,23 +130,22 @@ export function parseClaudeReset(text: string, nowMs: number = Date.now()): stri
   if (tm) {
     const hm = to24Hour(tm[1]!, tm[2], tm[3]);
     if (!hm) return null;
-    // Same day in the named time zone, or next day if already past by more than 6 hours.
-    const floor = nowMs - 6 * 3600_000;
-    for (const dayOffset of [0, 1]) {
-      const ref = zonedParts(nowMs + dayOffset * 86_400_000, timeZone);
-      if (!ref) return null;
-      const ms = zonedToUtc(ref.year, ref.month, ref.day, hm.hour, hm.minute, timeZone);
-      if (ms !== null && ms >= floor) return new Date(ms).toISOString();
+    let before: number | null = null;
+    for (const dayOffset of [-1, 0, 1]) {
+      const day = new Date(Date.UTC(nowParts.year, nowParts.month - 1, nowParts.day + dayOffset)); // not 24 hours on: a day can have 23
+      const ms = zonedToUtc(day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), hm.hour, hm.minute, timeZone);
+      if (ms !== null && ms >= nowMs - JUST_PASSED) return new Date(ms - nowMs > withinMs ? (before ?? ms) : ms).toISOString();
+      before = ms;
     }
   }
   return null;
 }
 
-function parseWindow(pctStr: string, rest: string, nowMs: number): LimitWindow | null {
+function parseWindow(pctStr: string, rest: string, nowMs: number, withinMs?: number): LimitWindow | null {
   const pct = Number(pctStr);
   if (!Number.isFinite(pct) || pct < 0) return null;
   const resetMatch = RESETS_PART.exec(rest);
-  const resetsAt = resetMatch ? parseClaudeReset(resetMatch[1]!, nowMs) : null;
+  const resetsAt = resetMatch ? parseClaudeReset(resetMatch[1]!, nowMs, withinMs) : null;
   return { usedPct: Math.round(pct * 10) / 10, resetsAt };
 }
 
@@ -154,7 +158,8 @@ export function parseClaudeLimit(
 ): { model: string | null; resetsAt: string | null } {
   const text = message ?? '';
   const resetMatch = LIMIT_RESETS_PART.exec(text);
-  const resetsAt = resetMatch ? parseClaudeReset(resetMatch[1]!, nowMs) : null;
+  const session = rateLimitType === 'five_hour' || /\b(?:session|5[- ]hour) limit\b/i.test(text);
+  const resetsAt = resetMatch ? parseClaudeReset(resetMatch[1]!, nowMs, session ? SESSION : undefined) : null;
 
   if (rateLimitType === 'five_hour' || rateLimitType === 'seven_day') {
     return { model: null, resetsAt };
@@ -193,7 +198,7 @@ export function parseClaudeUsageJson(stdout: string, nowMs: number = Date.now())
   for (const line of parsed.result.split(/\r?\n/)) {
     const sm = SESSION_LINE.exec(line);
     if (sm) {
-      fiveHour = parseWindow(sm[1]!, sm[2]!, nowMs);
+      fiveHour = parseWindow(sm[1]!, sm[2]!, nowMs, SESSION);
       continue;
     }
     const wm = WEEKLY_LINE.exec(line);

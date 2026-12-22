@@ -10,8 +10,9 @@ export type Is = 'good' | 'bad' | 'open' | 'unknown' | 'waits'; // open: nothing
 export function testsOf(s: TrailSummary): { text: string; is: Is; step?: string } {
   const of = (c: TrailSummary['checks'][number]) => ({ ...checkRows({ ...s, checks: [c] })[0]!, step: c.step });
   const tests = s.checks.filter((c) => c.kind === 'test');
-  const failed = tests.find((c) => c.end === 'failed' && !c.covered) ?? s.checks.find((c) => c.end === 'failed' && !c.covered);
-  if (failed) return { text: but(of(failed)), is: 'bad', step: failed.step };
+  const bad = s.checks.filter((c) => c.end === 'failed' && !c.covered);
+  const failed = bad.find((c) => c.kind === 'test') ?? bad[0];
+  if (failed) return { text: `${but(of(failed))}${bad.length > 1 ? `, and ${bad.length - 1} more failed` : ''}`, is: 'bad', step: failed.step };
   const running = tests.find((c) => c.end === 'running');
   if (running) return { text: of(running).words, is: 'open', step: running.step };
   const whole = tests.filter((c) => !c.name);
