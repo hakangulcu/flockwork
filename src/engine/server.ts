@@ -6,7 +6,7 @@ import type { Duplex } from 'node:stream';
 import { timingSafeEqual } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { appError } from '../shared/clean.js';
-import type { EngineEvent, WindowCommand } from '../shared/protocol.js';
+import { PROTOCOL_VERSION, type EngineEvent, type WindowCommand } from '../shared/protocol.js';
 import type { Engine } from './engine.js';
 import type { Viewer } from './screens.js';
 import { handleMcpRequest } from './mcp.js';
@@ -99,10 +99,12 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   // One message per round of the event loop: a window that opens asks for the transcripts of many chats at once.
   const wss = new WebSocketServer({ noServer: true, allowSynchronousEvents: false });
   const windows = new Map<WebSocket, Duplex>();
+  const old = new Set<WebSocket>(); // windows and tools that did not say that they speak this protocol
   // What a window is told in one round of the event loop goes out together at its end: a step of a chat is several events,
   // and each write of its own takes longer than all the rest that sending it does.
   let held: Duplex[] = [];
   const letOut = (): void => held.splice(0).forEach((socket) => socket.uncork());
+  const begin = (ws: WebSocket): void => [{ type: 'snapshot' as const, state: engine.snapshot() }, ...engine.liveNow()].forEach((e) => send(ws, e));
   const send = (ws: WebSocket, event: EngineEvent, text = JSON.stringify(event)): void => {
     if (ws.readyState !== ws.OPEN) return;
     const socket = windows.get(ws);
@@ -119,7 +121,9 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     if (event.type === 'notify') early?.push(event);
     if (!windows.size) return;
     const text = engine.textOf(event);
-    for (const ws of windows.keys()) send(ws, event, text);
+    const other = old.size ? engine.forOldWindow(event) : event;
+    const whole = other === event ? text : engine.textOf(other);
+    for (const ws of windows.keys()) send(ws, event, old.has(ws) ? whole : text);
   });
 
   httpServer.on('upgrade', (req, socket, head) => {
@@ -136,16 +140,18 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (!hostOk(req.headers.host) || !originOk(req.headers.origin)) return refuse(socket, 403, 'Forbidden');
       wss.handleUpgrade(req, socket, head, (ws) => {
         windows.set(ws, socket);
+        if (url.searchParams.get('protocol') !== String(PROTOCOL_VERSION)) old.add(ws);
         // Closing a window never stops a chat.
         const viewer: Viewer = { send: (event) => send(ws, event), waiting: () => ws.bufferedAmount };
         ws.on('close', () => {
           windows.delete(ws);
+          old.delete(ws);
           engine.screens.left(viewer);
           engine.auth.screens.left(viewer);
         });
         ws.on('error', (err) => log(`window connection error: ${appError(err)}`));
         ws.on('message', (data) => void onCommand(ws, viewer, String(data)));
-        send(ws, { type: 'snapshot', state: engine.snapshot() });
+        begin(ws);
         for (const event of early ?? []) send(ws, event);
         early = null;
       });
@@ -176,7 +182,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     const id = typeof cmd.id === 'string' ? cmd.id : '';
     try {
       const data = await engine.handleCommand(cmd, viewer);
-      if (cmd.type === 'hello') send(ws, { type: 'snapshot', state: engine.snapshot() });
+      if (cmd.type === 'hello') begin(ws);
       send(ws, { type: 'reply', id, ok: true, data: data ?? null });
     } catch (err) {
       send(ws, { type: 'reply', id, ok: false, error: err instanceof Error ? err.message : String(err) });

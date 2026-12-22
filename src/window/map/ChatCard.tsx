@@ -9,6 +9,7 @@ import { Model, clock, foundPlace, jobsText } from '../model';
 import { AgentsOf } from './AgentTray';
 import type { MapActs } from './MapView';
 import { Wants } from './Wants';
+import { chatAt } from './words';
 import { formIn, formsOf, wordsOf } from './card';
 import { signOf } from './scene';
 
@@ -34,7 +35,7 @@ export const ChatCard = memo(function ChatCard({ model, c, x, y, w, h, open, pic
   const sign = signOf(model, c);
   const need = says.want && (sign === 'crashed' || sign === 'limit' ? 'stuck' : 'needs');
   return (
-    <div className={['chat', need, picked && 'picked', fade && 'fade'].filter(Boolean).join(' ')} style={{ left: x, top: y, width: w, height: h, '--c': accColor(a) } as React.CSSProperties} onContextMenu={(e) => act.menu(e, c)}>
+    <div role="group" aria-label={chatAt(model, c)} className={['chat', need, picked && 'picked', fade && 'fade'].filter(Boolean).join(' ')} style={{ left: x, top: y, width: w, height: h, '--c': accColor(a) } as React.CSSProperties} onContextMenu={(e) => act.menu(e, c)}>
       <button className="stop" data-at={c.id} tabIndex={-1} aria-label={`${c.name}, ${a.name}, ${model.label(c)}`} aria-pressed={picked} title={about(model, c)} onClick={() => act.open(c)} onDoubleClick={() => act.full(c)}>
         <span className="whose">
           <Icon name={a.look.icon} />

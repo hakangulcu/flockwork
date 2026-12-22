@@ -2,7 +2,7 @@
 import { countOf } from '../counts';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Id, Project } from '../../shared/protocol';
-import { isWorking, type Model } from '../model';
+import type { Model } from '../model';
 import { moved } from '../state/tabs';
 import { Button, IconButton, Menu, MenuButton, Sign, type MenuItem } from './parts';
 import './topbar.css';
@@ -25,11 +25,13 @@ export const tabsOf = (model: Model, projects: readonly Project[]): ProjectTab[]
     const needs = countOf(model, chats).waits.length;
     const problem = model.problem(chats);
     // The tick only where nothing is left to look at.
-    const is = model.offline ? 'offline' : chats.some((c) => isWorking(c) && !model.needsYou(c)) ? 'working' : needs ? 'waiting' : problem ? 'problem' : chats.length ? 'done' : 'new';
+    const is = model.offline ? 'offline' : chats.some((c) => model.atWork(c)) ? 'working' : needs ? 'waiting' : problem ? 'problem' : chats.length ? 'done' : 'new';
     return { id: p.id, name: p.name, found: p.found, is, needs, ...(is === 'problem' ? { says: `Done, ${problem}` } : {}) };
   });
 
 const needText = (n: number) => `${n} ${n === 1 ? 'needs' : 'need'} you`;
+// A tab in words: what its sign and its number say to the eye.
+const saidOf = (p: ProjectTab) => [p.name, p.needs > 0 && needText(p.needs), { working: 'working', problem: p.says ?? 'a problem', done: 'done', offline: 'not connected', waiting: '', new: '' }[p.is]].filter(Boolean).join(', ');
 const Count = ({ n }: { n: number }) => (
   <span className="tb-count" title={`${n} ${n === 1 ? 'chat needs' : 'chats need'} you (⌘J goes to the next)`}>
     {n}
@@ -173,6 +175,7 @@ export function TopBar(props: {
       aria-selected={at === id}
       tabIndex={at === id || (!known && id === 'home') ? 0 : -1}
       title={title}
+      aria-label={p && saidOf(p)}
       onClick={() => skip.current || props.onGo(id)}
       onPointerDown={p && ((e) => onPointerDown(e, id))}
       onContextMenu={

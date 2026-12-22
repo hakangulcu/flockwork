@@ -22,7 +22,7 @@
 //
 // choosing, for what waits in the chat or a message to it:
 //   the user writes    It shares this look and goes in where that ends. No room: it goes in here, as a try, if the chat stood
-//                      at its limit before; else it is refused.
+//                      at its limit before, or its last try there was not refused; else it is refused.
 //   a chat writes      It shares this look. No room: refused, with the time of the reset.
 //   the user moves it  The message goes in there. What waited starts nothing, as below.
 //   a turn begins      A reading showed room here after all, or the user types. Does it hit the limit, the look is over and the

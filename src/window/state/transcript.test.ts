@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TranscriptEvent, TranscriptItem } from '../../shared/protocol';
-import { askedOf, present, readAgain, takePart, withSince, type Lines } from './transcript';
+import { askedOf, present, readAgain, shortened, takePart, withSince, type Lines } from './transcript';
 
 const ev = (seq: number, item: TranscriptItem = { type: 'assistant_text', text: String(seq) }): TranscriptEvent => ({ chatId: 'c', seq, at: '2026-12-22T12:00:00Z', item });
 const user = (seq: number) => ev(seq, { type: 'user_text', text: '', from: 'user' });
@@ -43,6 +43,41 @@ describe('the lines of a chat that the window holds', () => {
     held = takePart(held, { events: [499, 500, 501].map((n) => call(n, `s${n}`, 'B')), lead: [call(5, 'gone'), call(10, 'A'), call(12, 'B', 'A')] });
     held = takePart(held, { events: run(1_500, 1_501), lead: [user(1_400)] }, true);
     expect(seqs(held.past!.lead)).toEqual([10, 12, 1_400]);
+  });
+
+  // The same story as in test/engine/history.test.ts: the engine says there what still counts.
+  it('are few once nobody looks, and nothing is lost that still counts', () => {
+    const items: TranscriptItem[] = [];
+    const call = (callId: string, subagentOf: string | null = null, name = 'Read'): TranscriptItem => ({ type: 'tool_call', callId, name, input: {}, subagentOf });
+    const asks = (requestId: string): TranscriptItem => ({ type: 'permission_request', requestId, tool: 'Bash', input: {} });
+    const agent = (callId: string): TranscriptItem => ({ type: 'subagent', callId, status: 'started', description: '' });
+    const says = (text: string, from?: string): TranscriptItem => (from ? { type: 'user_text', text, from } : { type: 'assistant_text', text });
+    items.push(says('old', 'user'), asks('own'), asks('over'), { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null });
+    items.push(says('the order', 'user'), says('I look.'), call('top', null, 'Agent'), agent('top'), call('under', 'top', 'Agent'), agent('under'), asks('cli'), { type: 'question', requestId: 'q', questions: [] });
+    for (let i = 0; i < 300; i++) items.push(call(`deep${i}`, 'under'), { type: 'tool_result', callId: `deep${i}`, ok: true, text: 'ok' });
+    const all: Lines = { events: items.map((item, i) => ev(i + 1, item)) };
+    const few = shortened(all, ['own']);
+    expect(few.events.length).toBeLessThan(150);
+    expect(few.events.at(-1)).toBe(all.events.at(-1));
+    expect(few.past!.lead.map(({ item }) => ('requestId' in item ? item.requestId : 'callId' in item ? `${item.type} ${item.callId}` : 'text' in item ? item.text : item.type))).toEqual(
+      ['own', 'turn_end', 'the order', 'I look.', 'tool_call top', 'subagent top', 'tool_call under', 'subagent under', 'cli', 'q'],
+    );
+    expect(askedOf(few.events, few.past)).toBe(2);
+    expect(shortened(few, ['own'])).toBe(few); // or its card would be drawn again
+    // It goes on, and is made short again.
+    const on = shortened({ events: [...few.events, ...run(613, 700)], past: few.past }, ['own']);
+    expect(seqs(on.events)).toEqual(seqs(run(661, 700)));
+    expect(on.past!.lead.map((e) => e.seq)).toEqual([2, 4, 5, 11, 12]);
+    expect(askedOf(on.events, on.past)).toBe(2);
+  });
+
+  it('keep what an agent that works on asked in a turn that is over, until it is closed', () => {
+    const asks = (seq: number, requestId: string) => ev(seq, { type: 'permission_request', requestId, tool: 'Bash', input: {} });
+    const end = ev(4, { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null, open: ['open'] });
+    const all: Lines = { events: [user(1), asks(2, 'over'), asks(3, 'open'), end, user(5), ...run(6, 200)] };
+    expect(seqs(shortened(all).past!.lead)).toEqual([3, 4, 5]);
+    all.events[9] = ev(10, { type: 'permission_closed', requestId: 'open' });
+    expect(seqs(shortened(all).past!.lead)).toEqual([3, 4, 5, 10]);
   });
 
   it('go on with what an agent did, unless some between are missing', () => {

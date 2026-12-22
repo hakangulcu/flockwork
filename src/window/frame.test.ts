@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Chat, Message, Task } from '../shared/protocol';
 import { boxOf, foldOf } from './allProjects';
 import { TopBar, tabsOf, type ProjectTab } from './components/TopBar';
-import { Tree } from './components/chrome';
+import { Tree, runningCount } from './components/chrome';
 import { waiting } from './components/messages';
 import { makeDemo } from './demo/data';
 import { withMapDay } from './demo/map-day';
@@ -23,11 +23,17 @@ describe('the tabs', () => {
     { id: 'p2', name: 'Scripts', is: 'done', needs: 0, found: true },
   ];
   const nothing = () => {};
+  const bar = (at: string | null) => renderToStaticMarkup(createElement(TopBar, { at, projects, onGo: nothing, onOrder: nothing, onNew: nothing, onNewTask: nothing, onNewProject: nothing, onProjectSettings: nothing, onRecord: nothing, onImport: nothing, onHistory: nothing, onPalette: nothing, onSettings: nothing }));
   const tabs = (at: string | null) =>
-    [...renderToStaticMarkup(createElement(TopBar, { at, projects, onGo: nothing, onOrder: nothing, onNew: nothing, onNewTask: nothing, onNewProject: nothing, onProjectSettings: nothing, onRecord: nothing, onImport: nothing, onHistory: nothing, onPalette: nothing, onSettings: nothing })).matchAll(/<button[^>]*role="tab"[^>]*aria-selected="(\w+)" tabindex="(-?\d)"[^>]*>(.*?)<\/button>/g)].map((m) => [m[3]!.replace(/<[^>]*>/g, ' ').trim().replace(/\s+/g, ' '), m[1], m[2]]);
+    [...bar(at).matchAll(/<button[^>]*role="tab"[^>]*aria-selected="(\w+)" tabindex="(-?\d)"[^>]*>(.*?)<\/button>/g)].map((m) => [m[3]!.replace(/<[^>]*>/g, ' ').trim().replace(/\s+/g, ' '), m[1], m[2]]);
 
   it('mark the one that shows, and count what needs the user in each project', () => {
     expect(tabs('p1')).toEqual([['Home', 'false', '-1'], ['All projects', 'false', '-1'], ['Shop 2', 'true', '0'], ['Scripts', 'false', '-1']]);
+  });
+
+  it('say their state and their number in words to who does not see the sign', () => {
+    const said = [...bar('p1').matchAll(/<button[^>]*role="tab"[^>]*?aria-label="([^"]*)"/g)].map((m) => m[1]);
+    expect(said).toEqual(['Shop, 2 need you, working', 'Scripts, done']);
   });
 
   it('are green where a chat works, and nowhere while the engine is not connected', () => {
@@ -147,6 +153,11 @@ describe('all projects', () => {
     expect(foldOf([1, 1, 1, 1, 1].map(project), ...laptop)).toEqual({ tight: true, rows: [2, 1, 1, 1, 2] });
     expect(foldOf([0, 0, 0, 1, 6].map(project), 3, 676)).toEqual({ tight: true, rows: [1, 1, 0, 1, 2] });
   });
+});
+
+it('a quit asks about a chat that works and about a command that the user runs in one at rest', () => {
+  const rest: Chat = { ...day().app!.chats[0]!, state: 'idle', agents: undefined, openElsewhere: false, shell: null };
+  expect(runningCount([rest, { ...rest, state: 'working' }, { ...rest, shell: { id: 's', command: 'npm test', since: new Date(NOW).toISOString() } }])).toBe(2);
 });
 
 it('the messages that wait are the questions without an answer in all projects, and none to a chat that is gone', () => {
