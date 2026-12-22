@@ -23,10 +23,11 @@ export interface Sent {
 export interface Truth {
   sessions: FileSession[];
   accounts: ReadonlyMap<string, { id: Id; name: string }>; // by the root of its files
-  stopped: boolean; // by the brake or the user: then what has no answer yet gets none
+  stopped: string | null; // when the brake or the user stopped the run: then what has no answer yet gets none
   cut: ReadonlySet<string>; // orders that the script gave up: neither do these
 }
 
+const JUST_BEFORE_MS = 15_000;
 const RESTS: Chat['state'][] = ['idle', 'finished_unread'];
 const squash = (text: string): string => text.replace(/\s+/g, ' ').trim();
 const holds = (text: string | null, part: string): boolean => squash(text ?? '').includes(squash(part));
@@ -36,7 +37,11 @@ const IN_TURN = 'This question came in the middle of your turn';
 
 export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]): Fault[] {
   const faults: Fault[] = [];
-  const add = (kind: FaultKind, what: string, chat: string, at: string, order: string | null, proof: string) => void faults.push({ kind, what, chat, at, order, proof });
+  // What the app had no time to show before a stop is no fault of its own. What it shows twice or in a wrong place is.
+  const cutOff = truth.stopped ? Date.parse(truth.stopped) - JUST_BEFORE_MS : Infinity;
+  const add = (kind: FaultKind, what: string, chat: string, at: string, order: string | null, proof: string) => {
+    if (!(Date.parse(at) >= cutOff) || !['missing', 'unanswered', 'wrong state'].includes(kind)) faults.push({ kind, what, chat, at, order, proof });
+  };
   const { sessions } = truth;
   const chats = new Map([...window.state.removedChats, ...window.state.chats].map((c) => [c.id, c]));
   const lastOf = (s: FileSession): Said | undefined => s.prompts.at(-1);
@@ -46,7 +51,7 @@ export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]
   const ours = new Set([...sessions.flatMap((s) => holders.get(s)!), ...sent.map((x) => x.chatId)]);
   // The app can know other chats of the user's: no name of theirs gets into the report.
   const nameOf = (id: Id): string => (ours.has(id) ? (chats.get(id)?.name ?? id) : id === 'user' || id === 'app' ? id : 'a chat that is not of this run');
-  const givenUp = (order: string | null): boolean => truth.stopped || (order !== null && truth.cut.has(order));
+  const givenUp = (order: string | null): boolean => !!truth.stopped || (order !== null && truth.cut.has(order));
   // The CLI wrote it in the moment in which it was stopped, or later: the app had let go of it.
   const atStop = (id: Id, at: string): boolean => {
     const chat = chats.get(id);

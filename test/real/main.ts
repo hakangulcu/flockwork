@@ -162,7 +162,7 @@ Leaves     The CLIs keep the chats of the run in their folders, as always. The r
     const window = await openWindow(app, (c) => own(c.cwd));
     // An outside chat that has left the map cannot be read any more: what the window got of it before.
     for (const c of window.state.removedChats) if (c.leftAt && own(c.cwd)) window.transcripts.set(c.id, seen.rows.get(c.id) ?? []);
-    const truth: Truth = { sessions: read(), accounts: accountOf, stopped: !!runner.halted, cut: runner.cut };
+    const truth: Truth = { sessions: read(), accounts: accountOf, stopped: runner.haltedAt, cut: runner.cut };
     const faults = [...runner.faults, ...check(truth, seen, window, runner.sent)];
     stopUser();
     link.close();

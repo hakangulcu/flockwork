@@ -47,6 +47,7 @@ export class Runner {
   readonly cut = new Set<string>(); // the orders that the script gave up
   readonly notStopped: string[] = []; // chats that still worked after a stop, and what the app said
   halted: string | null = null; // the brake, or the user
+  haltedAt: string | null = null;
   private readonly ids = new Map<string, Id>(); // of the chats, by name
   private readonly terminals = new Set<{ pid: number; kill(): void }>();
   private opening = 0; // chats that the app was asked for and has not given yet
@@ -101,6 +102,7 @@ export class Runner {
   halt(why: string): Promise<void> {
     if (!this.halted) {
       this.halted = why;
+      this.haltedAt = new Date().toISOString();
       this.deps.say(`\n${why}. All chats are being stopped.`);
       this.stopping = this.stopAll();
     }
