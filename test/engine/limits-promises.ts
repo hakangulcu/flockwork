@@ -163,7 +163,7 @@ export class Promises {
       if (not) Object.assign(this.of(not[1]!), { goesOn: null, named: true, limit: true });
       const moved = this.all.get(/^(\w+) moved to /.exec(e.title)?.[1] ?? '')?.goesOn;
       if (moved) moved.at = Date.now(); // that account was full too by then
-      if (/^(\w+) crashed$/.test(e.title)) this.of(e.title.split(' ')[0]!).named = true;
+      if (/^(\w+) failed$/.test(e.title)) this.of(e.title.split(' ')[0]!).named = true;
       for (const [, name] of (/(Work waits in|Not done yet:)[^]*/.exec(e.body)?.[0] ?? '').matchAll(WAITS)) {
         const s = this.of(name!);
         Object.assign(s, { named: true, cutTold: true });

@@ -9,6 +9,7 @@ import { permissionLabel, permissionRank } from '../shared/local.js';
 import type { Account, Chat, Id, PermissionMode, PolicyState, Provider, RuleSet, WindowCommandBody } from '../shared/protocol.js';
 import { expandHome, realPath } from './adapters/common.js';
 import { nameKey } from './letters.js';
+import { readPlain } from './plain-file.js';
 
 export const POLICY_FILE = '/Library/Application Support/Orchestrator/policy.json';
 const POLICY_VERSION = 1;
@@ -161,7 +162,7 @@ const placeKey = (folder: string): string => `${realPath(folder).normalize('NFC'
 function repositoryOf(folder: string): string | null {
   for (let dir = realPath(folder); ; dir = path.dirname(dir)) {
     try {
-      const at = /^gitdir: (.*)$/m.exec(readFileSync(path.join(dir, '.git'), 'utf8'))?.[1];
+      const at = /^gitdir: (.*)$/m.exec(readPlain(path.join(dir, '.git')))?.[1];
       return at ? path.resolve(dir, at).replace(/\/worktrees\/[^/]*$/, '').replace(/\/\.git$/, '') : null;
     } catch {
       if (dir === path.dirname(dir)) return null; // no worktree: .git is a folder, or not there

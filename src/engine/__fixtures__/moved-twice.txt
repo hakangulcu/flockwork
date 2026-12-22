@@ -7,9 +7,9 @@ Task: coupons, branch task/coupons (base: main)
 
 What is asked, in the words of who asked (oldest first; the user's later word corrects an earlier one, and counts more than a chat's):
 - Chat "Lead", first order, 2026-12-20 08:00Z: [From chat "Lead"]
-  For the user: Kargo ücretini hesaplayan kodu yaz
+  > For the user: Kargo ücretini hesaplayan kodu yaz
   
-  Write the shipping price: free from 50 EUR, else 4.90. Report which tests you ran.
+  > Write the shipping price: free from 50 EUR, else 4.90. Report which tests you ran.
 - User, newest, 2026-12-20 08:15Z: ücretsiz sınırı 50 değil 60 olsun
 
 What was decided:
@@ -49,9 +49,9 @@ Rules for this chat:
 
 Last part of the transcript:
 [Chat Lead] [From chat "Lead"]
-For the user: Kargo ücretini hesaplayan kodu yaz
+> For the user: Kargo ücretini hesaplayan kodu yaz
 
-Write the shipping price: free from 50 EUR, else 4.90. Report which tests you ran.
+> Write the shipping price: free from 50 EUR, else 4.90. Report which tests you ran.
 [Tool Edit: /wt/basket/src/shipping.ts]
 [Result ok: edited /wt/basket/src/shipping.ts]
 [Tool Bash: npx vitest run shipping]

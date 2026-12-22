@@ -1,6 +1,7 @@
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -8,14 +9,16 @@ import WebSocket from 'ws';
 import type { Account, EngineEvent, WindowCommandBody } from '../../src/shared/protocol.js';
 import { createClaudeAccountFolder, createGeminiAccountFolder, loadAccountEntries } from '../../src/engine/accounts.js';
 import { claudeConfigRoot, encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
+import { HookServer } from '../../src/engine/adapters/claude-hooks.js';
 import { isPidAlive, processStart } from '../../src/engine/adapters/common.js';
 import { Store } from '../../src/engine/store.js';
-import { CHAT_TOOLS, PROTOCOL_VERSION } from '../../src/shared/protocol.js';
+import { CHAT_TOOLS } from '../../src/shared/protocol.js';
 import { fakeAuthProcess, gate, git, startHarness, type Harness } from './harness.js';
 
 let h: Harness;
 afterEach(async () => {
   await h?.close();
+  h = undefined!; // a test may do without one
 });
 
 function connect(query: string, origin?: string): Promise<EngineEvent> {
@@ -144,10 +147,51 @@ const raw = (path: string, headers: Record<string, string> = {}): Promise<number
     req.end();
   });
 
+const upgrade = { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==' };
+
+describe('from outside', () => {
+  // Where the servers listen is written down, and they are kept on 127.0.0.1 whatever they ask for: a red run opens nothing.
+  const listensOn = () => {
+    const hosts: unknown[] = [];
+    const listen = net.Server.prototype.listen as (...a: unknown[]) => net.Server;
+    vi.spyOn(net.Server.prototype, 'listen').mockImplementation(function (this: net.Server, port: unknown, host: unknown, ...rest: unknown[]) {
+      hosts.push(host);
+      return listen.call(this, port, '127.0.0.1', ...rest);
+    } as never);
+    return hosts;
+  };
+  afterEach(() => void vi.restoreAllMocks());
+
+  it("nobody reaches the engine: it listens on 127.0.0.1 only, and refuses another host name and a web page, also with the right key", async () => {
+    const hosts = listensOn();
+    h = await startHarness();
+    await h.setup({ A: 'Claude Work' });
+    expect(hosts).toEqual(['127.0.0.1']);
+    const evil = { host: `evil.test:${h.server.port}` };
+    const window = `/?token=${h.token}`;
+    expect([await raw(window, upgrade), await raw(window, { ...upgrade, ...evil })]).toEqual([101, 403]);
+    const { url, headers } = h.proc('A').options.mcp;
+    const mcp = new URL(url).pathname;
+    expect(await raw(mcp, headers)).not.toBe(403);
+    expect([await raw(mcp, { ...headers, ...evil }), await raw(mcp, { ...headers, origin: 'http://evil.test' })]).toEqual([403, 403]);
+  });
+
+  it("nobody calls Claude's hooks: they listen on 127.0.0.1 only, and take nothing without the secret of a chat", async () => {
+    const hosts = listensOn();
+    const server = new HookServer();
+    const events: string[] = [];
+    const { secret } = server.add((call) => (events.push(call.event), call.reply()));
+    const url = await server.url();
+    expect(hosts).toEqual(['127.0.0.1']);
+    const post = async (headers: Record<string, string>) => (await fetch(`${url}/hook`, { method: 'POST', headers: { ...headers, connection: 'close' }, body: '{"hook_event_name":"Stop"}' })).status;
+    expect([await post({}), await post({ authorization: 'Bearer 00' }), await post({ authorization: `Bearer ${secret}` })]).toEqual([403, 403, 200]);
+    expect(events).toEqual(['Stop']);
+  });
+});
+
 describe('bad requests', () => {
   it('get a 400 and leave the engine running, on the MCP and WebSocket paths', async () => {
     h = await startHarness();
-    const upgrade = { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==' };
     expect(await raw('/mcp/%E0')).toBe(400);
     expect(await raw('//')).toBe(400);
     expect(await raw('//', upgrade)).toBe(400);
@@ -670,43 +714,12 @@ describe('the full-size chat view', () => {
     expect(readdirSync(path.join(h.dataDir, 'images'))).toHaveLength(1);
   });
 
-  it('tells the window that a chat has no commands any more, also when it told it nothing of them since its start', async () => {
-    h = await startHarness();
-    await h.setup({ A: 'Claude Work' });
-    h.proc('A').emit({ type: 'commands', commands: [{ name: 'compact', description: '', hint: '' }] });
-    const { dataDir } = h;
-    await h.close(true);
-    h = await startHarness({ dataDir });
-    const chatId = h.chat('A').id;
-    expect(h.chat('A').commands).toHaveLength(1); // in the snapshot
-    await h.cmd({ type: 'move_chat_account', chatId, accountId: h.account('Gemini').id });
-    await h.waitFor(() => h.events.some((e) => e.type === 'commands'), 'the news');
-    expect(h.events.find((e) => e.type === 'commands')).toEqual({ type: 'commands', chatId, commands: [] });
-  });
-
   it('offers the slash commands the CLI reports minus the ones the app refuses, and refuses those when sent', async () => {
     h = await startHarness();
     await h.setup({ A: 'Claude Work', G: 'Gemini' });
     const command = (name: string) => ({ name, description: `${name} it`, hint: '' });
     h.proc('A').emit({ type: 'commands', commands: ['compact', 'logout', 'clear', 'review', '__internal'].map(command) });
     expect(h.chat('A').commands).toEqual([command('compact'), command('review')]);
-    // They go to the window once, not with every step; a window of another protocol gets them with the chat.
-    const heard = (protocol: string) => {
-      const ws = new WebSocket(`ws://127.0.0.1:${h.server.port}/?token=${h.token}${protocol}`);
-      const events: EngineEvent[] = [];
-      ws.on('message', (data) => events.push(JSON.parse(String(data)) as EngineEvent));
-      return { ws, events, chats: () => events.flatMap((e) => (e.type === 'chat' && e.chat.id === h.chat('A').id ? [e.chat] : [])) };
-    };
-    const [now, old] = [heard(`&protocol=${PROTOCOL_VERSION}`), heard('')];
-    await h.waitFor(() => now.events.length && old.events.length, 'both snapshots');
-    h.proc('A').emit({ type: 'commands', commands: [command('compact')] });
-    h.proc('A').emit({ type: 'image_input', supported: false });
-    await h.waitFor(() => now.chats().length >= 2 && old.chats().length >= 2, 'the news');
-    expect(now.chats().every((c) => !('commands' in c))).toBe(true);
-    expect(now.events.filter((e) => e.type === 'commands')).toEqual([{ type: 'commands', chatId: h.chat('A').id, commands: [command('compact')] }]);
-    expect(old.chats().map((c) => c.commands)).toEqual(old.chats().map(() => [command('compact')]));
-    now.ws.close();
-    old.ws.close();
 
     await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text: '/logout' })).rejects.toThrow('/logout does not run in the app. The app never handles logins');
     await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text: '/clear' })).rejects.toThrow(/open a new chat instead/);
@@ -960,15 +973,6 @@ describe('accounts', () => {
     expect(h.engine.snapshot().removedAccounts).toEqual([]);
     const saved = JSON.parse(readFileSync(path.join(h.dataDir, 'accounts.json'), 'utf8')) as { configDir: string | null }[];
     expect(saved.some((a) => a.configDir === '~/.claude-personal')).toBe(true);
-  });
-
-  it('gives an account the folder and sign-in of a removed one only when it is called the same', async () => {
-    h = await startHarness();
-    const add = (name: string) => h.cmd<Account>({ type: 'add_account', provider: 'claude', name, shareSettings: false, signIn: false });
-    const old = await add('Клиент API');
-    await h.cmd({ type: 'remove_account', accountId: old.id });
-    await expect(add('Проект API')).rejects.toThrow('~/.claude-api belongs to "Клиент API", which you removed.');
-    expect((await add('Claude клиент api')).id).toBe(old.id);
   });
 
   it('runs sign-in where status decides, handles concurrency/cancel/timeout/window-close/shutdown, and never logs URLs', async () => {

@@ -728,6 +728,20 @@ describe('suggested tasks', () => {
     expect(notes.map((m) => [m.kind, m.status])).toEqual([['note', 'queued']]);
   });
 
+  it('what a chat behind "Keep separate" suggested stays there, also once that chat is off the map', async () => {
+    h = await startHarness();
+    await h.setup({ Sep: 'Gemini', Mine: 'Claude Work' });
+    const accountId = h.account('Gemini').id;
+    const choices = { settings: false, tools: false, sessions: false, separate: true, handover: false };
+    const [plan] = await h.cmd<{ fingerprint: string }[]>({ type: 'plan_sharing', targets: [{ accountId, choices }] });
+    await h.cmd({ type: 'apply_sharing', plans: [{ target: { accountId, choices }, fingerprint: plan!.fingerprint }] });
+    await turn('Sep', async (_p, ctx) => (await ctx.call('new_task', { name: 'Acme layoffs', reason: 'x' })).text);
+    const listed = () => turn('Mine', async (_p, ctx) => (await ctx.call('list_chats')).text);
+    expect(JSON.parse(await listed()).tasks).toEqual([]);
+    await h.cmd({ type: 'remove_chat', chatId: h.chat('Sep').id });
+    expect(JSON.parse(await listed()).tasks).toEqual([]);
+  });
+
   it("new_task with startNow starts the task only on the user's word; asked by another chat it stays a suggestion", async () => {
     h = await startHarness();
     await h.setup({ Master: 'Claude Work', Boss: 'Claude Personal', Other: 'Claude Personal' });
