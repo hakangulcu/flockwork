@@ -8,6 +8,7 @@ import { layout, sized } from './layout';
 import { COLOURS, newModel, valuesOf, type Chat, type Model } from './model';
 import { paint, type Palette } from './paint';
 import { half } from './paths';
+import { width, wrap } from './text';
 import { joinedTo, sync } from './world';
 
 vi.stubGlobal('Path2D', class {});
@@ -115,6 +116,11 @@ it('moves words apart just as far as they need, and keeps them in order', () => 
   out.slice(1).forEach((o, i) => expect(o.p - out[i]!.p).toBeGreaterThanOrEqual(49.9));
   expect(out.at(-1)!.p).toBeCloseTo(300);
   expect(spread(Array.from({ length: 9 }, () => at(50)), 0, 200, 10).every((o) => o.p >= 0 && o.p <= 200)).toBe(true);
+});
+
+it('cuts a name of one long word where its card ends', () => {
+  const m = open(dayOf('alone', NOW), 1440, 900);
+  for (const l of wrap(m, 'x'.repeat(200), 18, 600, 272, 4)) expect(width(m, l.replace('\u200b', ''), 18, 600)).toBeLessThanOrEqual(272);
 });
 
 /* ---------- the side beside it ---------- */

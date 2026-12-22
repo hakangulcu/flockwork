@@ -75,7 +75,7 @@ export function wrapAt(m: Model, s: string, size: number, weight: number, room: 
           l += ch;
         }
       l = l.replaceAll(JOIN, '');
-      while (w(`${l} …`) > room && l.includes(' ')) l = l.slice(0, l.lastIndexOf(' '));
+      while (w(`${l} …`) > room && l.length > 1) l = l.slice(0, l.includes(' ') ? l.lastIndexOf(' ') : -1); // one long word: letter by letter
       out = [...out.slice(0, most - 1), `${l.replace(/[,;:.]$/, '')} …`];
     }
   }
