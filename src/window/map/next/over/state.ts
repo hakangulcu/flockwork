@@ -5,19 +5,13 @@ import { clockOf } from '../../../calm/parts';
 import { needCards } from '../../../home';
 import { literal } from '../../../literal';
 import { Model, alternateModel, effectiveRules, freeMoveAccount, shortPath, type OpenQuestion, type Pending } from '../../../model';
+import type { ChatActs } from '../../chatItems';
 import { wantOf } from '../../scene';
+import { clean } from '../wings/text';
 
-export interface OverActs {
-  model: Model;
-  onOpenChat(id: Id): void;
-  onAnswer(id: Id, requestId: string, allow: boolean): void;
-  onReply?(id: Id, requestId: string, answers: Record<string, string> | null): void; // to a question; without it he answers in the chat
-  onStop(id: Id): void;
-  onRestart(id: Id): void;
-  onMove(id: Id, accountId: Id): void;
-  onSwitchModel(id: Id, modelId: string): void;
-  onRules(id: Id): void; // what chats do when an account is full
-}
+export type OverActs = ChatActs & {
+  onReply(id: Id, requestId: string, answers: Record<string, string> | null): void; // to a question; null: he skips it
+};
 
 export interface Press {
   is: 'allow' | 'main' | 'other';
@@ -29,6 +23,7 @@ export interface Over {
   tone: 'asks' | 'limit' | 'failed' | 'stopped';
   key: string; // of what is asked or wrong: a press that was meant for something else does nothing
   word: string; // what it wants, in a few words
+  said: string; // what the chat said last, when it asks nothing
   text: string; // the whole question, the words of the error
   place: string; // where a request runs
   pending: Pending | null; // what it asks to do, to be shown whole
@@ -47,6 +42,11 @@ interface About {
   tellsAll: boolean;
 }
 const NOT_ALL = 'The app cannot tell all that this does.';
+// The newest one: git may answer after the request came (the line permission_about).
+function aboutOf(model: Model, c: Chat, requestId: string): About | null {
+  const items = model.linesOf(c.id).map((e) => e.item as { requestId?: string; about?: About });
+  return items.findLast((i) => i.requestId === requestId && i.about)?.about ?? null;
+}
 
 // "at 16:46", "on Thursday at 09:00", "on 3 Jan at 09:00"
 export function whenOf(iso: string, now: number): string {
@@ -56,13 +56,15 @@ export function whenOf(iso: string, now: number): string {
   return `${day}at ${clockOf(iso)}`;
 }
 
-const NONE = { word: '', text: '', place: '', pending: null, facts: [], ask: null, of: 1, notes: [], presses: [] };
+const NONE = { word: '', said: '', text: '', place: '', pending: null, facts: [], ask: null, of: 1, notes: [], presses: [] };
 
 export function overOf(acts: OverActs, c: Chat): Over | null {
   const { model } = acts;
   if (model.offline) return null;
   const ours = !c.found && !c.openElsewhere; // what runs outside the app is only shown
-  if (c.state === 'stopped' && ours) return { ...NONE, tone: 'stopped', key: 'stopped', notes: [c.stopping ? 'It stops now.' : 'It keeps what it knew. Write to it to go on.'] };
+  const last = model.linesOf(c.id).findLast((e) => e.item.type === 'assistant_text')?.item;
+  const said = last?.type === 'assistant_text' ? clean(last.text.slice(0, 4000)) : '';
+  if (c.state === 'stopped' && ours) return { ...NONE, said, tone: 'stopped', key: 'stopped', notes: [c.stopping ? 'It stops now.' : 'It keeps what it knew. Write to it to go on.'] };
   const card = wantOf(model, c) && needCards(model, [c])[0];
   if (!card) return null;
   const over: Over = { ...NONE, tone: 'asks', key: card.kind, word: card.word, text: card.text };
@@ -72,7 +74,7 @@ export function overOf(acts: OverActs, c: Chat): Over | null {
 
   if (card.pending && request) {
     const { requestId, tool } = request;
-    const about = (request as Pending & { about?: About }).about;
+    const about = aboutOf(model, c, requestId);
     const place = about ? about.place + (about.branch ? `, on ${about.branch}` : '') : OWN_REQUESTS.includes(tool) ? '' : `In ${shortPath(c.cwd)}`;
     const facts = about ? [...about.facts, ...(about.tellsAll ? [] : [NOT_ALL])] : [];
     return {
@@ -90,16 +92,16 @@ export function overOf(acts: OverActs, c: Chat): Over | null {
       ],
     };
   }
-  if (card.ask && acts.onReply) return { ...over, key: card.ask.requestId, word: '', text: '', ask: card.ask, of: asks.length, notes: asks.length > 1 ? [] : waits };
+  if (card.ask) return { ...over, key: card.ask.requestId, word: '', text: '', ask: card.ask, of: asks.length, notes: asks.length > 1 ? [] : waits };
   const look: Press = { is: 'main', label: ours && card.kind === 'question' ? 'Answer' : 'See what it asks', go: () => acts.onOpenChat(c.id) };
   switch (card.kind) {
     case 'crashed':
-      return { ...over, tone: 'failed', word: '', notes: [...(card.can ? ['After a restart it keeps what it knew.'] : []), ...waits], presses: card.can ? [{ is: 'main', label: 'Restart', title: 'Starts its CLI again', go: () => acts.onRestart(c.id) }] : [] };
+      return { ...over, said, tone: 'failed', word: '', notes: [...(card.can ? ['After a restart it keeps what it knew.'] : []), ...waits], presses: card.can ? [{ is: 'main', label: 'Restart', title: 'Starts its CLI again', go: () => acts.onRestart(c.id) }] : [] };
     case 'stuck':
-      return { ...over, tone: 'failed', notes: waits, presses: card.can ? [{ is: 'main', label: 'Stop', title: 'Ends its turn. It keeps what it knew: write to it to go on.', go: () => acts.onStop(c.id) }] : [] };
+      return { ...over, said, tone: 'failed', notes: waits, presses: card.can ? [{ is: 'main', label: 'Stop', title: 'Ends its turn. It keeps what it knew: write to it to go on.', go: () => acts.onStop(c.id) }] : [] };
     case 'limit': {
       const limit = limitOf(acts, c, ours);
-      return { ...over, tone: 'limit', word: '', ...limit, notes: [...limit.notes, ...waits] };
+      return { ...over, said, tone: 'limit', word: '', ...limit, notes: [...limit.notes, ...waits] };
     }
     case 'cut': // the app quit in the middle of its turn
       return { ...over, notes: waits, presses: [{ ...look, label: 'Open it' }] };
@@ -122,7 +124,7 @@ function limitOf({ model, ...acts }: OverActs, c: Chat, ours: boolean): Pick<Ove
   const alt = ours ? alternateModel(model, c) : null;
   if (to) presses.push({ is: 'main', label: `Move to ${to.name}`, title: `Goes on now on ${to.name}`, go: () => acts.onMove(c.id, to.id) });
   if (alt) presses.push({ is: to ? 'other' : 'main', label: `Use ${alt.label}`, title: `Goes on now with ${alt.label} on ${model.account(c.accountId).name}`, go: () => acts.onSwitchModel(c.id, alt.id) });
-  if (ours) presses.push({ is: 'other', label: 'Settings for limits', title: 'Choose what chats do when an account is full', go: () => acts.onRules(c.id) });
+  if (ours && !presses.length) presses.push({ is: 'other', label: 'Settings for limits', title: 'Choose what chats do when an account is full', go: () => acts.onRules(c.id) });
   const n = model.app.messages.filter((m) => m.to === c.id && m.status === 'queued').length;
   const notes = [n > 0 && `${n === 1 ? 'One message waits' : `${n} messages wait`} in it.`, ours && !to && !alt && 'No other account is free now.'].filter((x): x is string => !!x);
   return { text, notes, presses };

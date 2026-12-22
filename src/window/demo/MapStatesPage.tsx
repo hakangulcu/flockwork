@@ -15,10 +15,11 @@ export function MapStatesPage({ which }: { which: string }) {
   const [day] = useState(() => stateDay(STATES.find((s) => s === which) ?? 'asks'));
   const [opened, setOpened] = useState<Thing | null>(null);
   const [model] = useState(() => new Model(day.app, day.transcripts));
-  const acts: OverActs = { model, onOpenChat: (id) => setOpened({ kind: 'chat', id }), onAnswer: pressed('answer'), onReply: pressed('reply'), onStop: pressed('stop'), onRestart: pressed('restart'), onMove: pressed('move'), onSwitchModel: pressed('model'), onRules: pressed('rules') };
+  const open = (id: string) => setOpened({ kind: 'chat', id });
+  const acts: OverActs = { model, onOpenChat: open, onFullChat: open, onOpenAgent: open, onAnswer: pressed('answer'), onReply: pressed('reply'), onStop: pressed('stop'), onRestart: pressed('restart'), onMove: pressed('move'), onSwitchModel: pressed('model'), onRules: pressed('rules'), onRemove: pressed('remove'), onContinue: pressed('continue') };
   return (
     <main style={{ position: 'fixed', inset: 0 }}>
-      <Wings app={asMap(day.app)} transcripts={day.transcripts} project="shop" opened={opened} onOpen={setOpened} onBlank={() => setOpened(null)} wants={(id) => overChat(acts, id, pressed('menu'))}>
+      <Wings app={asMap(day.app)} transcripts={day.transcripts} project="shop" opened={opened} onOpen={setOpened} onBlank={() => setOpened(null)} wants={(id) => overChat(acts, id)}>
         {!day.app.chats.length && <NoChat onSettings={pressed('settings')} onChat={pressed('new chat')} onTask={pressed('new task')} />}
       </Wings>
     </main>

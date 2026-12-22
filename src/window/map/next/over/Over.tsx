@@ -1,32 +1,37 @@
 // On the card of a chat that asks him, is at its limit, failed or was stopped: the words and the buttons, as HTML over the
 // canvas. The map puts it into the card and keeps the room for it (wings/index.tsx, `wants`). Words let a press through to the
 // card, which opens the chat; only what can be used takes it.
-import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { Said } from '../../../calm/parts';
 import type { Chat, Id } from '../../../../shared/protocol';
 import { AllowButton, RequestButton } from '../../../components/AllowButton';
 import { QuestionCard } from '../../../components/chat';
-import { IconButton } from '../../../components/parts';
+import { IconButton, Menu, type MenuItem } from '../../../components/parts';
+import { useOpenTrail } from '../../../components/TrailButton';
 import { ToolInput } from '../../../components/writePreview';
+import { chatItems } from '../../chatItems';
 import { overOf, type Over, type OverActs } from './state';
 import './over.css';
 
-type OnMenu = (e: MouseEvent, c: Chat) => void;
-
-// For `wants` of the map; null: the chat simply works or rests. onMenu: what else can be done with it.
-export function overChat(acts: OverActs, id: Id, onMenu?: OnMenu): ReactNode {
+// For `wants` of the map; null: the chat simply works or rests.
+export function overChat(acts: OverActs, id: Id): ReactNode {
   const c = acts.model.chat(id);
   const over = c && overOf(acts, c);
-  return over ? <State key={over.pending?.requestId ?? over.key} c={c} over={over} acts={acts} onMenu={onMenu} /> : null;
+  return over ? <State key={over.pending?.requestId ?? over.key} c={c} over={over} acts={acts} /> : null;
 }
 
 const SAYS = { asks: 'asks you', limit: 'is at its limit', failed: 'has a problem', stopped: 'was stopped' };
 
-function State({ c, over, acts, onMenu }: { c: Chat; over: Over; acts: OverActs; onMenu?: OnMenu }) {
-  const { tone, word, text, place, pending, facts, ask, of, notes, presses } = over;
+function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
+  const { tone, word, said, text, place, pending, facts, ask, of, notes, presses } = over;
   const [seen, setSeen] = useState(false);
+  const openTrail = useOpenTrail();
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const key = `${c.id}:${over.key}`;
   return (
     <div className="ov" data-is={tone} role="group" aria-label={`${c.name} ${SAYS[tone]}`}>
+      {said && <Said old>{said}</Said>}
       {word && <p className="ov-word">{word}</p>}
       {text && <p className="ov-text">{text}</p>}
       {pending && (
@@ -40,7 +45,7 @@ function State({ c, over, acts, onMenu }: { c: Chat; over: Over; acts: OverActs;
           {f}
         </p>
       ))}
-      {ask && <QuestionCard id={key} questions={ask.questions} raw={ask.raw} of={of} onAnswer={(answers) => acts.onReply!(c.id, ask.requestId, answers)} />}
+      {ask && <QuestionCard id={key} questions={ask.questions} raw={ask.raw} of={of} onAnswer={(answers) => acts.onReply(c.id, ask.requestId, answers)} />}
       {notes.map((n) => (
         <p key={n} className="ov-note">
           {n}
@@ -62,9 +67,20 @@ function State({ c, over, acts, onMenu }: { c: Chat; over: Over; acts: OverActs;
               1 of {of}
             </span>
           )}
-          {onMenu && <IconButton small icon="more" label="What else can be done" title="More" aria-haspopup="menu" onClick={(e) => onMenu(e, c)} />}
+          <IconButton
+            small
+            icon="more"
+            label="What else can be done"
+            title="More"
+            aria-haspopup="menu"
+            onClick={(e) => {
+              const { left, bottom } = e.currentTarget.getBoundingClientRect();
+              setMenu({ x: left, y: bottom, items: chatItems(acts, c, openTrail) });
+            }}
+          />
         </div>
       )}
+      {menu && createPortal(<Menu label={`More of ${c.name}`} at={menu} items={menu.items} onClose={() => setMenu(null)} />, document.body)}
     </div>
   );
 }
