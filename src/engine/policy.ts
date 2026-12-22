@@ -14,7 +14,7 @@ export const POLICY_FILE = '/Library/Application Support/Orchestrator/policy.jso
 const POLICY_VERSION = 1;
 const LOOK_MS = 15_000; // how often the file is read again
 const SIGN_IN_MS = 60_000; // who is signed in counts this long, before a chat starts
-const KINDS: Record<Provider, string> = { claude: 'Claude', gemini: 'Gemini', grok: 'Grok', local: 'local models' };
+const KINDS: Record<Provider, string> = { claude: 'Claude', gemini: 'Gemini', grok: 'Grok', codex: 'Codex', local: 'local models' };
 const MODES: PermissionMode[] = ['auto', 'accept_edits', 'manual']; // the one that asks least first
 // Claude would work with these, and not with the sign-in that the app knows of.
 const KEYS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'];

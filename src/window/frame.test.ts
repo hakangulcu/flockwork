@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Chat, Message, Task } from '../shared/protocol';
 import { boxOf, foldOf } from './allProjects';
 import { TopBar, tabsOf, type ProjectTab } from './components/TopBar';
-import { Tree } from './components/chrome';
+import { Tree, runningCount } from './components/chrome';
 import { waiting } from './components/messages';
 import { makeDemo } from './demo/data';
 import { withMapDay } from './demo/map-day';
@@ -153,6 +153,11 @@ describe('all projects', () => {
     expect(foldOf([1, 1, 1, 1, 1].map(project), ...laptop)).toEqual({ tight: true, rows: [2, 1, 1, 1, 2] });
     expect(foldOf([0, 0, 0, 1, 6].map(project), 3, 676)).toEqual({ tight: true, rows: [1, 1, 0, 1, 2] });
   });
+});
+
+it('a quit asks about a chat that works and about a command that the user runs in one at rest', () => {
+  const rest: Chat = { ...day().app!.chats[0]!, state: 'idle', agents: undefined, openElsewhere: false, shell: null };
+  expect(runningCount([rest, { ...rest, state: 'working' }, { ...rest, shell: { id: 's', command: 'npm test', since: new Date(NOW).toISOString() } }])).toBe(2);
 });
 
 it('the messages that wait are the questions without an answer in all projects, and none to a chat that is gone', () => {

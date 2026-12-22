@@ -1,4 +1,4 @@
-// Follows chats whose session is open outside the app (Claude and Gemini), as often as it is opened there.
+// Follows chats whose session is open outside the app (Claude, Gemini and Codex), as often as it is opened there.
 // - A look every two seconds says which sessions are open outside. Such a chat is read only here and its card shows what
 //   the CLI does; it is free again when the session closes there. A session that grew while nobody had it open is read too.
 // - Every outside file is only read: new complete lines from a persisted byte offset. Half-written lines, a file that shrank
@@ -15,7 +15,9 @@ import type { Account, Chat, EngineEvent, Id, IsoTime, Provider, TranscriptItem 
 import { isOrder, parseClaudeLines, TRANSCRIPT_MAX_BYTES } from './adapters/claude-history.js';
 import { parseClaudePast, readPast } from './adapters/claude-past.js';
 import { ClaudeOutsideAgents, type ToldAgents } from './adapters/claude-outside-agents.js';
-import { GeminiAgents } from './adapters/gemini-agents.js';
+import { parseCodexLines } from './adapters/codex-log.js';
+import { CodexOutsideAgents } from './adapters/codex-outside-agents.js';
+import { FAILED_MS, GeminiAgents } from './adapters/gemini-agents.js';
 import { parseGeminiLines, type Call } from './adapters/gemini-log.js';
 import { AGY_LOG_LINES, TurnLines, type UnreadableLine } from './adapters/unreadable.js';
 import { AgentTree } from './agents.js';
@@ -28,13 +30,15 @@ const DEFAULT_FOLLOW_POLL_MS = 1_000; // behind the file events
 const DEFAULT_LOOK_MS = 2_000;
 const DEFAULT_DEBOUNCE_MS = 150;
 const NO_FILE_MS = 30_000; // a session without a file is looked for again after this
+const MOVED_MS = 5_000; // a followed file that is gone is looked for in the other folders again after this
 const UNSURE_MS = 5_000; // the look at the open sessions says within this which process has one
 const SILENT_MS = 30 * 60_000; // an agy agent that wrote nothing for as long has ended, when nobody knows how old its CLI is
 const FIRST_STEPS = 100; // so many of an agy agent that ran before the app found the chat
 const TYPED_MS = 3_000; // the engine knows within this that the user typed a prompt on the app's own screen
 const AGREE_MS = 1_500; // the session file and what the CLI says of itself agree within this
 export const RUNS_BEHIND = 'A background command runs';
-const ASKS = ['AskUserQuestion', 'ExitPlanMode', 'ask_question'];
+const ASKS = ['AskUserQuestion', 'ExitPlanMode', 'ask_question', 'request_user_input'];
+const UNSURE_STEP_MS = 10_000; // a Codex command that began longer ago may wait for the user: its file does not say so
 // If a single append burst exceeds this (e.g. long app downtime), jump to the last 2 MB tail.
 const MAX_APPEND_READ = 4 * 1024 * 1024;
 const SLEEP_GAP_MS = 30_000;
@@ -88,6 +92,7 @@ export function loadFollowCursor(store: Store, chatId: Id): FollowCursor | null 
       step: parsed.step && typeof parsed.step.text === 'string' && typeof parsed.step.since === 'string' ? parsed.step : null,
       ...(Array.isArray(parsed.claudeCalls) ? { claudeCalls: parsed.claudeCalls } : {}),
       ...(Array.isArray(parsed.geminiCalls) ? { geminiCalls: parsed.geminiCalls } : {}),
+      ...(Array.isArray(parsed.codexCalls) ? { codexCalls: parsed.codexCalls } : {}),
       ...(typeof parsed.lastActivityMs === 'number' ? { lastActivityMs: parsed.lastActivityMs } : {}),
       ...(Array.isArray(parsed.tasks) ? { tasks: parsed.tasks } : {}),
       ...(parsed.agents && typeof parsed.agents === 'object' ? { agents: parsed.agents } : {}),
@@ -96,6 +101,7 @@ export function loadFollowCursor(store: Store, chatId: Id): FollowCursor | null 
       ...(parsed.gate ? { gate: true } : {}),
       ...(typeof parsed.ownTo === 'number' ? { ownTo: parsed.ownTo } : {}),
       ...(Array.isArray(parsed.lines?.odd) ? { lines: parsed.lines } : {}),
+      ...(typeof parsed.failed?.text === 'string' && typeof parsed.failed.at === 'string' ? { failed: parsed.failed } : {}),
     };
   } catch {
     return null;
@@ -260,6 +266,7 @@ export interface OutsideDeps {
   appendTranscriptAt(chatId: Id, at: IsoTime, item: TranscriptItem): void;
   markCompacted(chatId: Id): void;
   wrote(chat: Chat, entries: readonly ImportedTranscriptEntry[], model: string | null, leftOut: boolean): void; // new lines of an outside run, the model they name, and whether there were more in front of them
+  moved(chat: Chat): void; // its session file went to another folder
   skipped(chat: Chat, since: IsoTime | null): void; // so much was new that only the end of it was read. since: what was read before ends here
   unreadable(chat: Chat, lines: readonly UnreadableLine[]): void; // of what an outside CLI wrote
   used(chat: Chat, by: readonly Used[]): void; // by its agents (Gemini)
@@ -279,6 +286,7 @@ interface WatchEntry {
   cursor: FollowCursor | null;
   watcher: FSWatcher | null;
   watcherIno: number | null;
+  seekAt: number; // its file is gone: when to look for it elsewhere again
   debounceTimer: NodeJS.Timeout | null;
   lastStatSize: number;
   lastSign: number; // of the session file
@@ -290,7 +298,7 @@ interface WatchEntry {
   next: Promise<void> | null; // the read after it
   force: boolean; // for the next read
   followedAt: number;
-  claude: ClaudeOutsideAgents | null;
+  claude: ClaudeOutsideAgents | CodexOutsideAgents | null; // of the CLIs that keep a file for each of their agents
   agentsSince: IsoTime | null; // the chat's own turn is over since then, and its agents go on
   // Gemini: the subagents it started, each in a session of its own, and the chat's `agents` they make.
   agy: AgyAgents | null;
@@ -430,7 +438,11 @@ export class OutsideFollower {
     }
     const at = new Date(this.deps.now()).toISOString();
     const cursor: FollowCursor = { ...this.blankCursor(), ...(st && file ? { file, dev: st.dev, ino: st.ino, offset: st.size } : {}), lastAt: at, floor: at, gate: true };
-    saveFollowCursor(this.deps.store, chat.id, cursor);
+    try {
+      saveFollowCursor(this.deps.store, chat.id, cursor);
+    } catch (err) {
+      this.deps.log(`keeping where a turn of a chat ended failed: ${appError(err)}`); // a full disk: the look for the others goes on
+    }
   }
 
   // Asked right before the app starts this chat's CLI or writes to it: two programs must never write one session. Follows
@@ -587,7 +599,7 @@ export class OutsideFollower {
     await this.pollOne(chat.id, { force: true });
     const cursor = this.watched.get(chat.id)?.cursor;
     // agy's log does not say that a turn is over whose last word the app could not read.
-    if (cursor?.inTurn && cursor.lines && this.deps.getAccount(chat.accountId)?.provider === 'gemini') this.deps.unreadable(chat, new TurnLines(AGY_LOG_LINES, cursor.lines).ends());
+    if (cursor?.inTurn && cursor.lines && !cursor.failed && this.deps.getAccount(chat.accountId)?.provider === 'gemini') this.deps.unreadable(chat, new TurnLines(AGY_LOG_LINES, cursor.lines).ends());
     this.stopWatching(chat.id);
     if (this.deps.getChat(chat.id) !== chat || !chat.openElsewhere || this.deps.closing()) return;
     this.atRest(chat);
@@ -622,7 +634,18 @@ export class OutsideFollower {
   // Nothing of a closed session runs on.
   private atRest(chat: Chat): void {
     const c = loadFollowCursor(this.deps.store, chat.id);
-    if (c && !c.own && (c.inTurn || c.step || c.tasks?.length)) saveFollowCursor(this.deps.store, chat.id, { ...c, inTurn: false, step: null, tasks: [] });
+    if (c?.failed && !c.own) this.endFailed(chat, c);
+    else if (c && !c.own && (c.inTurn || c.step || c.tasks?.length)) saveFollowCursor(this.deps.store, chat.id, { ...c, inTurn: false, step: null, tasks: [] });
+  }
+
+  // agy ended the turn with an error: only that nothing came after it says so. A later word of the model opens it again.
+  private endFailed(chat: Chat, { failed, lines: _lines, ...cursor }: FollowCursor): FollowCursor {
+    const next: FollowCursor = { ...cursor, inTurn: false, step: null, geminiCalls: [], tasks: [] };
+    this.deps.store.atomic(() => {
+      this.deps.appendTranscriptAt(chat.id, failed!.at, { type: 'error', text: failed!.text });
+      saveFollowCursor(this.deps.store, chat.id, next);
+    });
+    return next;
   }
 
   private entryFor(chat: Chat, given?: FollowCursor | null): WatchEntry {
@@ -634,6 +657,7 @@ export class OutsideFollower {
       cursor,
       watcher: null,
       watcherIno: cursor?.ino ?? null,
+      seekAt: 0,
       debounceTimer: null,
       lastStatSize: cursor?.offset ?? -1,
       lastSign: cursor ? Math.min(now, Math.max(Date.parse(cursor.lastAt) || 0, cursor.lastActivityMs ?? 0) || now) : now,
@@ -753,8 +777,10 @@ export class OutsideFollower {
     const account = this.deps.getAccount(chat.accountId);
     if (!account) return;
     await this.readMain(chat, entry, { force });
-    if (account.provider === 'claude') await this.readAgents(chat, entry);
+    if (account.provider !== 'gemini') await this.readAgents(chat, entry);
     else {
+      const gaveUp = entry.cursor?.failed && this.watched.get(chat.id) === entry && this.deps.now() - entry.lastSign > FAILED_MS;
+      if (gaveUp && !this.deps.closing()) entry.cursor = this.endFailed(chat, entry.cursor!);
       if (!entry.agy) await this.takeUpAgy(chat, entry);
       entry.agy?.agents.look();
     }
@@ -773,6 +799,7 @@ export class OutsideFollower {
     const st = await fs.promises.stat(file).catch(() => null);
     if (!st || !st.isFile()) {
       this.detachWatcher(entry);
+      this.seek(chat, entry, file);
       return false;
     }
     if (followed) {
@@ -819,8 +846,15 @@ export class OutsideFollower {
       next = { ...place, ...now, claudeCalls: calls };
       ({ costUsd, compacted } = p);
       if (p.contextTokens !== null || p.compacted) contextTokens = p.contextTokens;
+    } else if (provider === 'codex') {
+      const p = parseCodexLines(read.lines, { ...state, calls: prev?.codexCalls ?? [] }, mode, chat.cwd);
+      const { calls, ...now } = p.state;
+      parsed = p;
+      next = { ...place, ...now, codexCalls: calls };
+      ({ compacted } = p);
+      if (p.contextTokens !== null || p.compacted) contextTokens = p.contextTokens;
     } else {
-      const p = parseGeminiLines(read.lines, sessionId, { ...state, calls: prev?.geminiCalls ?? [], tasks: prev?.tasks ?? [] }, mode, undefined, new Date(read.mtimeMs).toISOString());
+      const p = parseGeminiLines(read.lines, sessionId, { ...state, calls: prev?.geminiCalls ?? [], tasks: prev?.tasks ?? [], failed: prev?.failed }, mode, undefined, new Date(read.mtimeMs).toISOString());
       const { calls, ...now } = p.state;
       parsed = p;
       next = { ...place, ...now, geminiCalls: calls };
@@ -859,6 +893,8 @@ export class OutsideFollower {
       }
       if (own === 'idle' && !fresh.length) unreadable = []; // the app's own CLI wrote them, and has said so
     }
+    // The same of a turn that failed.
+    if (next.failed && !prev?.failed && !fresh.length && (!followed || (prev?.floor && next.failed.at <= prev.floor))) delete next.failed;
 
     const leftOut = read.truncated && fresh.length > 0 && (mode === 'append' || (!!prev?.floor && fresh.length === parsed.entries.length));
     // Transcript, cost and cursor in one transaction, so a crash never doubles a line.
@@ -892,6 +928,20 @@ export class OutsideFollower {
       if (entry.agy) this.agyCanceled(chat, entry.agy, read.lines);
     }
     return true;
+  }
+
+  // The CLI moves the file of a session that goes on in another folder. The next read goes on where the last one ended.
+  private seek(chat: Chat, entry: WatchEntry, gone: string): void {
+    if (Date.now() < entry.seekAt) return;
+    entry.seekAt = Date.now() + MOVED_MS;
+    const file = this.resolveFile(chat);
+    if (!file || file === gone) return;
+    entry.file = file;
+    if (entry.cursor) {
+      entry.cursor = { ...entry.cursor, file };
+      saveFollowCursor(this.deps.store, chat.id, entry.cursor);
+    }
+    this.deps.moved(chat);
   }
 
   // agy writes what each subagent does into the log of a session of its own, which the result of the call that
@@ -990,14 +1040,15 @@ export class OutsideFollower {
     this.deps.emit(tree.news(chat));
   }
 
-  // Claude keeps files of its own about each subagent, beside the session file.
+  // Claude keeps files of its own about each subagent, beside the session file; in Codex each has a session file.
   private async readAgents(chat: Chat, entry: WatchEntry): Promise<void> {
     const { cursor } = entry;
     if (!cursor?.file) return;
-    const adapter = this.deps.getAdapter('claude');
+    const codex = this.deps.getAccount(chat.accountId)?.provider === 'codex';
+    const adapter = this.deps.getAdapter(codex ? 'codex' : 'claude');
     const since = adapter?.openSince ? adapter.openSince(chat.sessionId!) : 0;
     if (since === null && Date.now() - entry.followedAt < UNSURE_MS) return;
-    if (entry.claude?.file !== cursor.file) entry.claude = new ClaudeOutsideAgents(cursor.file, () => this.toldAgents(chat.id));
+    if (entry.claude?.file !== cursor.file) entry.claude = codex ? new CodexOutsideAgents(cursor.file) : new ClaudeOutsideAgents(cursor.file, () => this.toldAgents(chat.id));
     const { claude } = entry;
     const { entries, unreadable, offsets, changed } = await claude.look(since ?? 0, cursor.agents, cursor.floor ?? null);
     if (this.deps.closing() || this.watched.get(chat.id) !== entry) return;
@@ -1045,7 +1096,7 @@ export class OutsideFollower {
     const says = status && (older <= 0 || (rests && (status.state === 'busy' || !cursor.inTurn || older < 1_000))) ? status.state : null;
     const since = status && new Date(status.at).toISOString();
     const behind = cursor.tasks?.at(-1);
-    const asks = cursor.inTurn && [...(cursor.claudeCalls ?? []), ...(cursor.geminiCalls ?? [])].find((c) => ASKS.includes(c.name));
+    const asks = cursor.inTurn && [...(cursor.claudeCalls ?? []), ...(cursor.geminiCalls ?? []), ...(cursor.codexCalls ?? [])].find((c) => ASKS.includes(c.name));
     entry.waits = false;
     let step: Chat['step'] = null;
     if (says === 'waiting' || (asks && says !== 'idle')) {
@@ -1060,6 +1111,7 @@ export class OutsideFollower {
       entry.waits = true;
       step = { text: behind.text, since: behind.since };
     }
+    if (step && step === cursor.step && cursor.codexCalls?.some((c) => !c.behind) && now - Date.parse(step.since) >= UNSURE_STEP_MS) step = { ...step, text: `${step.text}, or waiting for your yes in its terminal` };
     // Its own turn is over, and it works as long as its agents do. The CLI calls that busy.
     const agents = entry.claude?.tree.working ?? 0;
     entry.agentsSince = agents && says !== 'waiting' && (!cursor.inTurn || !step) ? (entry.agentsSince ?? cursor.lastAt) : null;
