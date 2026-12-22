@@ -149,13 +149,23 @@ Every Claude or Gemini chat that you have open in a terminal, and every Claude C
 - **`need_user`.** A chat that cannot continue without you calls `need_user` — also during a turn started by another chat — showing what it waits for on its card and triggering a notification. Writing to the chat (not a `/command`), stopping it or pressing **Done** in its view clears the need.
 - **In the sidebar and on the map.** **Needs you** above the sidebar's list shows only these chats. On the map, a command that fits on the chat's card can be allowed there. Any other request has **See what**, which opens all of it over the map, as on Home, with **Allow** and **Deny** at its end. Pointing at the command shows it too.
 
+## Search in all chats
+
+`Cmd+K`, type what you remember, and choose the last line: **Search in all chats: “…”**. It finds what was said and done in every chat of the app, also in closed ones: your orders, answers, messages between chats, commands and the names of files. Not what tools returned, what was written into files, or a chat's thoughts.
+
+- **Words**: every word has to be in the same message. A part of a word is enough, from three letters on, and Turkish and English letters find each other (`yavas` finds `YAVAŞ`). A phrase goes in quotes. A file is found by any part of its path, such as `engine/store.ts`. Of a very long message, only the first 50,000 characters are found.
+- **Results** are the sentences with your words, by chat, at most three of each: whole words first, then the newest. `Enter` opens the chat at that line, and **Back** goes on with the search. A closed chat that is off the map opens as the order that the line belongs to.
+- **Which chats**: those of all your accounts, also ones that are kept separate, as only you can search; no chat can. A chat or project that you remove is not found any more, until you bring it back.
+
+The index is made in the background after an update, in some seconds; until then the search says how many chats it still has to read.
+
 ## Keyboard shortcuts
 
 They are never captured inside text fields, dialogs or a CLI's own screen.
 
 | Shortcut | Action |
 |:--|:--|
-| `Cmd+K` | Open command palette across all projects, tasks, chats and actions |
+| `Cmd+K` | Open command palette across all projects, tasks, chats and actions, and search in all chats |
 | `Cmd+1` / `Cmd+2` | Home / All projects |
 | `Cmd+3`–`9` | Show one project, in the order of the tabs |
 | `Cmd+J` | Jump to the next chat needing you |

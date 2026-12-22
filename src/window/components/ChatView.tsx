@@ -78,7 +78,7 @@ export function ChatView(props: ChatViewProps) {
         below={<ViewTabs c={c} tab={tab} onTab={props.onTab} />}
       >
         {full ? (
-          <Button title={place === undefined ? 'The chat stays open beside it (Esc)' : 'Back to what happened (Esc)'} onClick={() => props.onFull(false)}>
+          <Button title={place === undefined ? 'The chat stays open beside it (Esc)' : 'Back to where you were (Esc)'} onClick={() => props.onFull(false)}>
             {place === undefined ? 'Back to the map' : 'Back'}
           </Button>
         ) : (

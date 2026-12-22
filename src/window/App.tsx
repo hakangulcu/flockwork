@@ -12,6 +12,7 @@ import { ChatView } from './components/ChatView';
 import { type GoOn } from './components/Found';
 import { Log, Waiting } from './components/messages';
 import { Palette } from './components/Palette';
+import { SearchChats } from './components/SearchChats';
 import { SidePanel, type Panel } from './components/SidePanel';
 import { TrailView } from './components/Trail';
 import { OpenTrail } from './components/TrailButton';
@@ -69,6 +70,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [only, setOnly] = useState<Id | null>(null);
   const [needsOnly, setNeedsOnly] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [search, setSearch] = useState<string | null>(null); // in all chats, for this at first; null: it does not show
   const [logOpen, setLogOpen] = useShown('log:open');
   const [treeOpen, setTreeOpen] = useShown('tree:open');
   const [foldEvent, setFoldEvent] = useState({ key: '', seq: 0, all: 0 }); // the last area folded or opened by hand; all: how often all were
@@ -512,7 +514,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       setFull(true);
     }, 'open that chat');
   };
-  const openFromTrail = (id: Id, seq: number, at: string) => {
+  // A chat full size at a line. `then`: what else shows again after Back.
+  const openAt = (id: Id, seq: number, then: () => void) => {
     openFull(id);
     setPlace({
       chatId: id,
@@ -525,10 +528,13 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         setPanel(panel);
         setFull(full);
         setPlace(null);
-        setTrail({ ...trail!, at });
+        then();
       },
     });
   };
+  const openFromTrail = (id: Id, seq: number, at: string) => openAt(id, seq, () => setTrail({ ...trail!, at }));
+  // A closed chat that is off the map shows as the order that the line belongs to.
+  const openFound = (id: Id, seq: number, typed: string) => (model?.chat(id) ? openAt(id, seq, () => setSearch(typed)) : openTrail({ chatId: id, seq }));
   // The full view shows while a chat is in the panel; anything else in the panel ends it.
   const fullChat = full && panel === 'chat' ? model?.chat(sel) : undefined;
   const placed = place && place.chatId === fullChat?.id ? place : null;
@@ -565,7 +571,10 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         else if (shuts === 'trail') closeTrail();
         else if (shuts === 'tree') tree!.shut();
         else if (shuts === 'over') shutOver();
-        else if (shuts === 'full') leaveFull(); // back to the map, the same chat still selected, or to the trail
+        else if (shuts === 'full') {
+          e.preventDefault(); // or this key shuts the search that shows again
+          leaveFull(); // back to the map, the same chat still selected, to the trail or to the search
+        }
         else if (shuts === 'home') go(cameFrom!); // Home, or all projects
         else if (shuts === 'place') shutAll();
         return;
@@ -926,6 +935,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         return;
       case 'history':
         openHistory();
+        return;
+      case 'search_chats':
+        setSearch(a.text);
         return;
       case 'settings':
         openSettings('', a.section);
@@ -1323,6 +1335,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           onClose={() => setPaletteOpen(false)}
         />
       )}
+      {search !== null && <SearchChats model={model} conn={conn} first={search} onOpen={openFound} onClose={() => setSearch(null)} />}
       {dialog === 'existing' && (
         <ImportDialog
           model={model}

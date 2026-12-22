@@ -143,6 +143,7 @@ import { CalledChats } from './called.js';
 import { isRunAsk, probably, StartedChats } from './started.js';
 import { readTrail } from './trail.js';
 import { ChatFinder } from './finder.js';
+import { ChatSearcher } from './search.js';
 import { PeerMessages } from './peers.js';
 import { OutsideFollower, ranOutside, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
@@ -515,6 +516,7 @@ export class Engine {
   private readonly started: StartedChats;
   private readonly peers: PeerMessages;
   private readonly finder: ChatFinder;
+  private readonly search: ChatSearcher;
   private readonly stoppedOutside = new Set<Id>(); // chats the user had stopped here before they were opened outside
   private readonly ending = new Map<Id, number>(); // how many CLIs of a chat are on their way out
   private ownScreen: Record<Provider, boolean>;
@@ -733,6 +735,8 @@ export class Engine {
         quietMs: this.quietMs,
       },
     );
+    // Of all accounts, also those kept separate: only the user searches.
+    this.search = new ChatSearcher({ store: this.store, chats: () => [...this.leftChats(), ...this.chats.values()].map((c) => c.id), log: (line) => this.log(line) });
     this.finder = new ChatFinder(
       {
         home: this.home,
@@ -987,6 +991,7 @@ export class Engine {
       });
     }
     for (const p of this.emptyFound()) this.dropProject(p);
+    this.search.start();
     this.finder.start(); // first: what it read serves the follower's look too
     // What a CLI started ends with it, so the app looks once before that.
     const seen = Promise.race([this.finder.look(), new Promise((resolve) => setTimeout(resolve, LEFT_LOOK_MS).unref())]);
@@ -1766,6 +1771,7 @@ export class Engine {
   // Each stop() gets stopTimeoutMs; a stop that hangs is left behind (the contract has no kill).
   async shutdown(): Promise<void> {
     this.closing = true;
+    this.search.shutdown();
     this.outside.shutdown();
     this.called.shutdown();
     this.finder.shutdown();
@@ -8033,6 +8039,8 @@ export class Engine {
         return this.store.transcriptAfter(cmd.chatId, cmd.afterSeq);
       case 'get_trail':
         return readTrail(this.store, (id) => this.chats.get(id) ?? this.removed.get(id), cmd.of, cmd.rows, cmd.whole);
+      case 'search_chats':
+        return this.search.search(cmd.text);
       case 'get_image':
         if (!this.images) throw new Error('This engine keeps no images.');
         return this.images.read(cmd.imageId);

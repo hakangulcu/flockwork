@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 36;
+export const PROTOCOL_VERSION = 54;
 
 /* ---------- basics ---------- */
 
@@ -569,6 +569,23 @@ export interface LiveText {
   text: string;
 }
 
+/* ---------- the search in all chats ---------- */
+
+export interface FoundPlace {
+  seq: number; // of its line in the chat's transcript
+  at: IsoTime;
+  from: Id | 'user' | 'app'; // who said or did it
+  tool?: string; // it is what this tool was called with, or 'shell': the user's command
+  text: string; // the sentence with the words
+  marks: [from: number, to: number][]; // the words in it
+}
+
+export interface ChatSearch {
+  chats: { chatId: Id; places: FoundPlace[] }[]; // the best first, and the newest of those
+  more: boolean; // there is more than this
+  unread: number; // chats that were not read to their end yet: they may have more
+}
+
 /* ---------- the trail: one order of the user and all that came of it ---------- */
 
 // Which order: the one that this line of a chat's transcript belongs to (without seq: its last one), or the one that this
@@ -908,6 +925,9 @@ export type WindowCommandBody =
   // Trail; with rows: the TrailDetail of that step.
   // whole: long texts of the step in full, up to a limit.
   | { type: 'get_trail'; of: TrailOf; rows?: TrailRows; whole?: boolean }
+  // What was said and done in all chats, also the closed ones of the history. Only the window can ask, no chat can: it finds
+  // chats of every account. text: words, and phrases in quotes. Reply data: ChatSearch.
+  | { type: 'search_chats'; text: string }
   | { type: 'get_image'; imageId: Id } // reply data: { mimeType, data } with data in base64 (not `id`: that is the command's)
   | { type: 'get_messages'; beforeId: Id | null; limit: number } // reply data: Message[], older ones
   | { type: 'set_rules'; rules: RuleSet }
