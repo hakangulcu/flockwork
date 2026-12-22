@@ -4,10 +4,10 @@ Reference for Home, the map, CLI screens inside the app, drawn terminals, live s
 
 ## Home, the map and the top bar
 
-The window opens on **Home**. It shows, from top to bottom:
+The window opens on **Home**. Its first lines say how many chats need you, how many work, and which account is full or has less than 15% of its week or of its 5 hours left. Below them it shows, from top to bottom:
 
 - **What needs you**, as cards: a chat that is stuck, asks you something, wants a permission, crashed or is at its limit with no way on. What holds up most comes first, and a card says how many chats wait for it. Answer, allow, deny or stop right there. A command that the card cannot show whole opens with **See what** before you can allow it: line by line, with signs that cannot be seen or that turn the reading direction written out, such as `⟨U+202E⟩`. If a chat has several things for you, the oldest shows and the card says how many more there are. The cards keep their places while the pointer is on them or you write in one.
-- **Tasks at work** and **In your terminals**: what each does now, or how many agents it has at work.
+- **Tasks at work** and **In your terminals**: what each does now, or how many agents it has at work. A chat stands in the same group here and on the map: in its task, among those open in your terminals or in the Claude app, or with the shared chats.
 - **Since you last looked**: what finished, failed, was merged or went on in another account while the window was not in front for more than five minutes. It opens by itself when nothing needs you. It is read from how things stand now, so something that already went on again is not in it.
 - Which tasks are **ready to merge**, or to push when the project has a remote. The app asks git about a task once its coder rests.
 - **What you can still use**: what is left of each account's limits, and when they reset.
@@ -102,7 +102,7 @@ Every Claude or Gemini chat that you have open in a terminal, and every Claude C
 
 - **Where it shows**: in the project of its repository (a worktree counts to its main repository, and the worktree of a task to that task). A folder that is no project of yours gets an entry of its own in the project menu, below your projects, which leaves with its last chat. While you have no project, Home lists these folders with **Make it a project**. It has no tasks until you press **Make it a project** in its settings.
 - **How full its context is**: Claude Code's files say how much a chat holds, not how much fits. The text of the card when you point at it shows the percentage once a chat in the app has run on the same model, and until then only the amount (`306k`).
-- **Only a view**: you write to the chat where it is open. A chat that waits for you there counts in what needs you. It sends no notification and has no unread mark, and other chats do not see it and cannot give it work, whatever your rules say.
+- **Only a view**: you write to the chat where it is open. A chat that waits for you there counts in what needs you: its card says for how long, and you answer it there. It sends no notification and has no unread mark, and other chats do not see it and cannot give it work, whatever your rules say.
 - **When you close it**, it stays on the map for 30 minutes. `/clear` or `/resume` in its terminal takes it off at once. Open it again and it is the same chat. The app deletes its own copy 14 days after you closed the chat, never the CLI's file. It keeps a chat that wrote with one of your chats in the app. While the switch below is off, nothing is deleted.
 - **Not shown**: runs without a terminal (`claude -p`, `agy -p`, programs) that no chat on the map started, chats in temporary folders, and a chat you have not written to yet, as its CLI has saved nothing of it.
 - **Remove** a chat or such a folder and it does not show by itself again. **Undo** shows for a few seconds. Switching off **Settings > Chats > Chats that are open in your terminals show here** turns all of this off.

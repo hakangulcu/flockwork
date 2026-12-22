@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import type { Chat, ChatState, TranscriptItem } from '../shared/protocol';
+import type { Account, AccountLimits, Chat, ChatState, TranscriptItem } from '../shared/protocol';
 import { makeDemo } from './demo/data';
 import { withDay, type Day } from './demo/days';
+import { withMapDay } from './demo/map-day';
+import { withQuietDay } from './demo/quiet-day';
 import { withSwarm } from './demo/swarm';
-import { homeOf, mergeAsks, needCards, needYou, nextMerge, placeCards, roomFor, share, type Merges, type Slots } from './home';
+import { counted, homeOf, mergeAsks, needCards, needYou, nextMerge, placeCards, roomFor, share, type Merges, type Slots } from './home';
+import { areasOf } from './map/scene';
 import { Model } from './model';
 import { beneath, whatShuts, type Spot } from './state/back';
 import { lookedAt, notAhead } from './state/look-back';
@@ -16,6 +19,10 @@ const day = (d: Day) => {
   return { state: data.events.reduce(reduce, initialState), since: data.lookedAt! };
 };
 const modelOf = (s: ClientState) => new Model(s.app!, s.transcripts, new Set(), NOW, s.answered);
+const quietDay = () => {
+  const data = withQuietDay(makeDemo(NOW), NOW);
+  return { state: data.events.reduce(reduce, initialState), since: data.lookedAt! };
+};
 const none: Merges = new Map();
 const change = (s: ClientState, id: string, x: Partial<Chat>) => reduce(s, { type: 'chat', chat: { ...s.app!.chats.find((c) => c.id === id)!, ...x } });
 const say = (s: ClientState, chatId: string, at: string, item: TranscriptItem) => reduce(s, { type: 'transcript', event: { chatId, seq: 100 + (s.transcripts[chatId]?.length ?? 0), at, item } });
@@ -71,9 +78,13 @@ describe('needs you', () => {
     expect(one(s)).toMatchObject({ text: 'Which database?', waits: 'And one more.', ask: { requestId: 'q1' } });
   });
 
-  it('sends the user to where a chat outside the app asks', () => {
-    const { state } = day('first');
-    expect(needCards(modelOf(state))[0]).toMatchObject({ id: 'f-1', text: 'Answer it in its terminal window.', ask: null, pending: null, can: null });
+  it('sends the user to where a chat outside the app asks, found there or one the app had already, and says for how long it waits', () => {
+    const quiet = quietDay();
+    const model = modelOf(quiet.state);
+    const h = homeOf(model, 'all', none, quiet.since);
+    expect([h.title, model.dot(model.chat('q-returns')!)]).toEqual(['One chat needs you', 'waiting']);
+    expect(h.needs).toMatchObject([{ id: 'q-returns', word: 'Asks you', text: 'It has waited for your answer in its terminal window for 6 min.', ask: null, pending: null, can: null }]);
+    expect(needCards(modelOf(day('first').state))[0]).toMatchObject({ id: 'f-1', text: 'It has waited for your answer in its terminal window for 4 min.' });
   });
 });
 
@@ -100,6 +111,48 @@ describe('the places of the cards', () => {
     expect(placeCards(three, ['x', 'y', 'a', 'b', 'c'], 4, false, true)).toEqual({ slots: ['a', 'b', 'c', 'x'], rest: ['y'], folded: false, all: false });
     expect(placeCards(held, ['a', 'c', 'd', 'e', 'x'], 4, true, true).slots).toHaveLength(5); // the user's own click on Show all
   });
+});
+
+describe('the line under the title', () => {
+  const line = (s: ClientState, view = 'all') => homeOf(modelOf(s), view, none, ago(0)).line;
+  const account = (s: ClientState, id: string, x: Partial<AccountLimits>, a: Partial<Account> = {}): ClientState => ({
+    ...s,
+    app: { ...s.app!, accounts: s.app!.accounts.map((y) => (y.id === id ? { ...y, ...a } : y)), limits: s.app!.limits.map((l) => (l.accountId === id ? { ...l, ...x } : l)) },
+  });
+
+  it('counts every chat that works, in tasks and in terminals, and names an account with little left', () => {
+    const { state } = quietDay();
+    expect(line(state)).toMatch(/^One chat is at work\. Claude Personal has 7% of its week left \(resets .+\)\.$/);
+    const { state: busy } = day('calm');
+    const works = busy.app!.chats.filter((c) => modelOf(busy).dot(c) === 'working');
+    expect(works.some((c) => c.found) && works.some((c) => c.taskId)).toBe(true);
+    expect(line(busy)).toContain(`${counted(works.length, 'chat')} are at work in 3 projects`);
+  });
+
+  it('says that every account has room only when each one is known to have some', () => {
+    const room = { fiveHour: { usedPct: 85, resetsAt: ago(-60) }, weekly: { usedPct: 40, resetsAt: ago(-600) }, updatedAt: ago(1) };
+    let s = quietDay().state;
+    s = { ...s, app: { ...s.app!, accounts: s.app!.accounts.filter((a) => a.id !== 'acc-gemini-3') } };
+    s = account(s, 'acc-personal', room);
+    const all = 'One chat is at work, and every account has room.';
+    expect(line(s)).toBe(all);
+    expect(line(account(s, 'acc-personal', { fiveHour: { usedPct: 86, resetsAt: ago(-60) } }))).toMatch(/has 14% of its 5 hours left/);
+    expect(line(account(s, 'acc-personal', { weekly: { usedPct: 93, resetsAt: ago(5) } }))).toBe(all); // that week is over
+    expect(line(account(s, 'acc-personal', { weekly: { usedPct: 100, resetsAt: ago(-60) } }))).toMatch(/^One chat is at work\. Claude Personal is full until .+\.$/);
+    for (const unknown of [account(s, 'acc-personal', {}, { signedIn: false }), account(s, 'acc-personal', { reported: false }), account(s, 'acc-personal', { updatedAt: ago(24 * 60) })]) expect(line(unknown)).toBe('One chat is at work.');
+  });
+});
+
+it('a chat stands in the same group here and on the map, whoever opened it there', () => {
+  for (const data of [withQuietDay(makeDemo(NOW), NOW), withDay(withSwarm(makeDemo(NOW), NOW), 'heavy', NOW), withMapDay(makeDemo(NOW), NOW)]) {
+    const model = modelOf(data.events.reduce(reduce, initialState));
+    const h = homeOf(model, 'all', none, ago(0));
+    const areas = model.projects.flatMap((p) => areasOf(model, p));
+    const at = (id: string) => areas.find((a) => a.chats.some((c) => c.id === id))!;
+    expect(h.terminals.length).toBeGreaterThan(0);
+    for (const r of h.terminals) expect(at(r.chatId).name, r.name).toBe('In your terminals');
+    for (const r of h.tasks) expect(at(r.chatId).key, r.name).toBe(r.taskId ?? `lone:${r.projectId}`);
+  }
 });
 
 describe('since you last looked', () => {
