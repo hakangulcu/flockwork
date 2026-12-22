@@ -3,7 +3,7 @@ import type { AppState, Chat, ChatAgent, Message, Task } from '../../shared/prot
 import { makeDemo } from '../demo/data';
 import { withProjects } from '../demo/projects-day';
 import { Model } from '../model';
-import { columnsOf, dayOf, firstOf, fitted, flat, headOf, notesOf, type Column } from './columns';
+import { columnsOf, dayOf, firstOf, fitted, flat, headOf, notesOf, type Column, openTalks, type Looks } from './columns';
 import { after, openOf, type Kept } from './kept';
 
 const NOW = Date.parse('2026-05-06T14:00:00Z');
@@ -76,7 +76,7 @@ it('joins two that talk where they stand one below the other, and names the othe
   expect(lower!.talk).toMatchObject({ down: true, by: { name: 'Nightly import' }, open: true, before: { name: 'Search filters' } });
   const now = state.messages;
   state = { ...state, messages: now.map((m): Message => ({ ...m, at: ago(11) })) };
-  expect(flat(col('atlas').pieces)[1]!.talk).toMatchObject({ open: false, before: null }); // it closes after ten minutes
+  expect(flat(col('atlas').pieces)[1]!.talk).toMatchObject({ open: false, before: { name: 'Search filters' } }); // old after ten minutes; what it said stays
   state = { ...state, messages: now.filter((m) => m.text !== 'Which roles are there?') };
   expect(flat(col('harbor').pieces)[1]!.talk).toMatchObject({ open: false }); // one letter alone
   state = { ...state, messages: state.messages.map((m): Message => ({ ...m, at: ago(3000) })) };
@@ -121,6 +121,15 @@ it('says of a command what it wants, and its first line', () => {
   const model = new Model(state, { [id]: [{ chatId: id, seq: 1, at: ago(1), item }] }, new Set(), NOW);
   const atlas = columnsOf(model, new Map()).find((c) => c.id === 'atlas')!;
   expect(flat(atlas.pieces).find((x) => x.id === id)).toMatchObject({ is: 'asks', text: 'Wants to run a command', command: 'npm run build' });
+});
+
+it('closes a talk that grew old only where he sees nothing move, and opens one never under his pointer', () => {
+  const talks = [{ id: 'old', open: false }, { id: 'new', open: true }, { id: 'same', open: true }];
+  const by = (looks: Looks) => openTalks(['old', 'same'], talks, () => looks);
+  expect(by('sees')).toEqual(['old', 'new', 'same']);
+  expect(by('points')).toEqual(['old', 'same']);
+  expect(by('away')).toEqual(['new', 'same']);
+  expect(openTalks(null, talks, () => 'points')).toEqual(['new', 'same']); // as he comes in
 });
 
 it('tells a chat without a sign from one that broke', () => {
