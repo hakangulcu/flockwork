@@ -2638,10 +2638,8 @@ export class Engine {
       if (r.startGen !== gen) throw new Error('Stopped before it started.');
       const blocked = this.cannotRun(account) ?? this.rulesFor(chat.projectId, chat.taskId).closed?.[account.provider];
       if (blocked) throw new Error(blocked);
-      if (chat.sessionId) {
-        await this.assertRanHere(chat);
-        if (r.startGen !== gen) throw new Error('Stopped before it started.');
-      }
+      if (chat.sessionId) await this.assertRanHere(chat);
+      if (r.startGen !== gen) throw new Error('Stopped before it started.');
       this.settleFork(chat);
       let handoff = this.store.handoff(chat.id);
       let fork = handoff?.fork;
