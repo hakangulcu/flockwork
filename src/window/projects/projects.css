@@ -11,10 +11,10 @@
 .pj-top nav{position:absolute;right:0;top:0;max-width:50%;display:flex;gap:20px;font:var(--c-small);color:var(--c-ink2)}
 .pj-top nav button{display:flex;align-items:center;gap:4px;font:inherit;white-space:nowrap;overflow:hidden}.pj-top nav button:hover{color:var(--c-ink)}.pj-top nav svg{flex:none;width:12px;height:12px}
 /* as wide as the page: what does not fit is at the right, and what is open there covers nothing for good */
-.pj-all{display:flex;gap:40px;flex:1 0 auto;margin:0 -40px;padding:16px calc(40px + var(--covered,0px)) 0 40px;overflow:auto hidden;scroll-snap-type:x proximity;scroll-padding:0 40px;scrollbar-width:none}
+.pj-all{display:flex;gap:40px;flex:1 0 auto;margin:0 -40px;padding:16px calc(40px + var(--covered,0px)) 0 40px;overflow:auto hidden;scroll-padding:0 40px;scrollbar-width:none}
 /* rows: heads, what goes on, the line, what rests. So they are equally high in all columns. */
 .pj-cols{flex:none;display:grid;grid-template:auto auto 1px auto/repeat(var(--n),var(--w));gap:0 40px;align-content:start}
-.pj-col{scroll-snap-align:start;display:grid;grid-row:1/5;grid-template-rows:subgrid;transition:opacity .15s}
+.pj-col{display:grid;grid-row:1/5;grid-template-rows:subgrid;transition:opacity .15s}
 .pj-folded{flex:0 0 min(var(--w),420px);display:flex;flex-direction:column;gap:28px}
 [data-col][data-is=held]{opacity:.5}
 
@@ -37,7 +37,7 @@
 .pj-row::before{content:"";position:absolute;left:-21px;top:-16px;width:21px;height:calc(50% + 16px);border:solid var(--line);border-width:0 0 1.5px 1.5px;border-bottom-left-radius:10px}
 /* past what stands between a card and those it leads */
 .pj-line>li:has(>.pj-line)>:is(.pj-team,.pj-talk[data-is=beyond]){position:relative}
-.pj-line>li:has(>.pj-line)>.pj-team::before,.pj-line>li:has(>.pj-line)>.pj-talk[data-is=beyond]::before{content:"";display:block;position:absolute;left:5px;top:0;bottom:0;border-left:1.5px solid var(--line)}
+.pj-line>li:has(>.pj-line)>.pj-team::before,.pj-line>li:has(>.pj-line)>.pj-talk[data-is=beyond]::before{content:"";display:block;position:absolute;left:5px;top:-10px;bottom:0;border-left:1.5px solid var(--line)}
 .pj-card{flex:1;min-width:0}
 .pj-card .c-card{position:relative;padding:13px var(--c-pad) 14px}
 [data-lit]>.c-card{border-color:var(--c-ink2)}
