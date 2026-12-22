@@ -10,6 +10,7 @@ import { promises as fs } from 'node:fs';
 import type { Account, Id } from '../../shared/protocol.js';
 
 const MARK = '"credential_org"';
+const WRITER = '"entrypoint":'; // what program wrote the line
 const BLOCK = 4 * 1024 * 1024;
 const LINE_MAX = 16 * 1024; // such a line is far shorter
 const ONE_PERSON = /\b(max|pro)\b/i;
@@ -37,12 +38,23 @@ export class ClaudeAppAccounts {
     if (now.signedIn && typeof org === 'string' && org && ONE_PERSON.test(plan ?? '')) this.signIns.set(accountId, { org, email: now.email });
   }
 
-  // The account of the app that the session uses for certain. Null: not known.
-  async accountOf(accounts: readonly Account[], folderOf: Id, file: string, sessionId: string): Promise<Id | null> {
+  // The account of the app that the session uses for certain. Null: not known, also when several have that sign-in: one of
+  // them may be kept separate.
+  async accountOf(accounts: readonly Account[], file: string, sessionId: string): Promise<Id | null> {
     const org = await this.orgOf(file, sessionId);
     if (!org) return null;
-    const its = accounts.filter((a) => this.signIns.get(a.id)?.org === org).map((a) => a.id);
-    return its.includes(folderOf) ? folderOf : (its[0] ?? null);
+    const its = [...this.signIns].filter(([, s]) => s.org === org).map(([id]) => id);
+    return its.length === 1 && accounts.some((a) => a.id === its[0]) ? its[0]! : null;
+  }
+
+  // Did the Claude app write the last lines of it?
+  async wroteLast(file: string): Promise<boolean> {
+    const handle = await fs.open(file, 'r');
+    try {
+      return (await lastOf(handle, 0, (await handle.stat()).size, WRITER, (m) => (typeof m.entrypoint === 'string' ? m.entrypoint === 'claude-desktop' : undefined))) ?? false;
+    } finally {
+      await handle.close();
+    }
   }
 
   private async orgOf(file: string, sessionId: string): Promise<string | null> {
@@ -54,7 +66,7 @@ export class ClaudeAppAccounts {
       if (before?.offset === size) return before.org;
       const goesOn = before && before.offset < size ? before : null;
       const from = goesOn ? Math.max(0, goesOn.offset - LINE_MAX) : 0;
-      const found = await lastMark(handle, from, size, sessionId);
+      const found = await lastOf(handle, from, size, MARK, (m) => markOf(m, sessionId));
       const org = found === undefined ? (goesOn?.org ?? null) : found;
       this.read.set(file, { offset: size, org });
       return org;
@@ -64,29 +76,33 @@ export class ClaudeAppAccounts {
   }
 }
 
-// The last mark between two places of the file, looked for from the end. Undefined: there is none.
-async function lastMark(handle: fs.FileHandle, from: number, to: number, sessionId: string): Promise<string | null | undefined> {
+// What the last line with these words says, between two places of the file, looked for from the end. Undefined: none says it.
+async function lastOf<T>(handle: fs.FileHandle, from: number, to: number, words: string, says: (line: Record<string, any>) => T | undefined): Promise<T | undefined> {
   for (let end = to; end > from; end -= BLOCK) {
     // Some more at both ends, so that a line that a block cuts is whole in one of them.
     const start = Math.max(from, end - BLOCK - LINE_MAX);
     const { buffer, bytesRead } = await handle.read(Buffer.allocUnsafe(Math.min(to, end + LINE_MAX) - start), 0, Math.min(to, end + LINE_MAX) - start, start);
     const part = buffer.subarray(0, bytesRead);
-    for (let at = part.lastIndexOf(MARK); at >= 0; at = at > 0 ? part.lastIndexOf(MARK, at - 1) : -1) {
+    for (let at = part.lastIndexOf(words); at >= 0; at = at > 0 ? part.lastIndexOf(words, at - 1) : -1) {
       const next = part.indexOf('\n', at);
-      const mark = markIn(part.toString('utf8', part.lastIndexOf('\n', at) + 1, next < 0 ? part.length : next), sessionId);
-      if (mark !== undefined) return mark;
+      const line = parsed(part.toString('utf8', part.lastIndexOf('\n', at) + 1, next < 0 ? part.length : next));
+      const said = line && says(line);
+      if (said !== undefined) return said;
     }
   }
   return undefined;
 }
 
-function markIn(line: string, sessionId: string): string | null | undefined {
+function parsed(line: string): Record<string, any> | undefined {
   try {
-    const m = JSON.parse(line);
-    if (m.type !== 'attachment' || m.attachment?.type !== 'credential_org' || m.sessionId !== sessionId || m.isSidechain) return undefined;
-    const org = m.attachment.organizationUuid;
-    return m.entrypoint === 'claude-desktop' && typeof org === 'string' ? org : null;
+    return JSON.parse(line) ?? undefined;
   } catch {
     return undefined; // cut, or no line of its own
   }
+}
+
+function markOf(m: Record<string, any>, sessionId: string): string | null | undefined {
+  if (m.type !== 'attachment' || m.attachment?.type !== 'credential_org' || m.sessionId !== sessionId || m.isSidechain) return undefined;
+  const org = m.attachment.organizationUuid;
+  return m.entrypoint === 'claude-desktop' && typeof org === 'string' ? org : null;
 }

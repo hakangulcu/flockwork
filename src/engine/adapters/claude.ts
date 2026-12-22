@@ -334,9 +334,14 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
         if (s.where !== 'claude_app') continue;
         const folderOf = accounts.find((a) => a.id === s.accountId);
         const file = folderOf && s.sessionId ? findTranscript(configRootOf(folderOf), s.sessionId, s.cwd)?.file : undefined;
-        s.runsOn = file ? await appAccounts.accountOf(accounts, folderOf!.id, file, s.sessionId!).catch(() => null) : null;
+        s.runsOn = file ? await appAccounts.accountOf(accounts, file, s.sessionId!).catch(() => null) : null;
       }
       return open;
+    },
+
+    async ranOn(accounts, account, sessionId, cwd) {
+      const file = findTranscript(configRootOf(account), sessionId, cwd)?.file;
+      return file && (await appAccounts.wroteLast(file)) ? appAccounts.accountOf(accounts, file, sessionId) : undefined;
     },
 
     describeSession: (account, session) => describeClaudeSession(account, home, session),
@@ -398,6 +403,7 @@ function initializeOnly(command: string, commandArgs: string[], env: NodeJS.Proc
       [...commandArgs, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence'],
       { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] },
     );
+    child.stdin.on('error', () => {}); // a write after exit; the exit event reports it
     const stderr = new StderrTail();
     child.stderr.on('data', (d) => stderr.push(d));
     const done = (error: Error | null, value?: Json) => {

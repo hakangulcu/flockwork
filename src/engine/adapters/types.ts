@@ -323,6 +323,8 @@ export interface Adapter {
   openSince?(sessionId: string): number | null;
   // Resolves the session transcript file path on disk (read only), if available.
   sessionFile?(account: Account, sessionId: string, cwd: string): string | null;
+  // Whose sign-in the last of a session in this account's folder used, where that is not the account's own: Chat.runsOn.
+  ranOn?(accounts: readonly Account[], account: Account, sessionId: string, cwd: string): Promise<Id | null | undefined>;
   // Reads recent transcript items of an existing session on disk (read only). Null when no session file is available.
   readTranscript?(account: Account, sessionId: string, cwd: string): Promise<ImportedTranscript | null>;
 }

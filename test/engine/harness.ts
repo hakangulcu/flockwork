@@ -448,8 +448,8 @@ export async function startHarness(
   const gemini = new FakeAdapter('gemini', scripts, turns);
   const local = new FakeAdapter('local', scripts, turns);
   if (opts.processes) {
-    const { openSessions, openSince, describeSession, peerLines, openElsewhereIds, readTranscript, sessionFile, listExisting } = createClaudeAdapter({ home, command: 'false' });
-    Object.assign(claude, { openSessions, openSince, describeSession, peerLines, openElsewhereIds, readTranscript, sessionFile, listExisting });
+    const { openSessions, openSince, describeSession, peerLines, openElsewhereIds, readTranscript, sessionFile, listExisting, ranOn } = createClaudeAdapter({ home, command: 'false' });
+    Object.assign(claude, { openSessions, openSince, describeSession, peerLines, openElsewhereIds, readTranscript, sessionFile, listExisting, ranOn });
   }
   if (opts.geminiLimits) gemini.readLimits = opts.geminiLimits;
   const engine = new Engine({

@@ -131,7 +131,7 @@ import {
   type PlanSharingAccount,
   type SharingConsentStore,
 } from './sharing.js';
-import { accountsBehind } from './walls.js';
+import { accountsBehind, type Side } from './walls.js';
 import { accountRefusal, emptyRuleSet, mergeRules, type MergedRules } from './rules.js';
 import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager } from './ranks.js';
@@ -644,7 +644,7 @@ export class Engine {
       chat: (id) => this.chats.get(id),
       chatWith: (accountId, sessionId) => this.chatWith(accountId, sessionId),
       ownChat: (pid) => [...this.runtimes].find(([, r]) => r.proc?.pid === pid)?.[0],
-      canTalk: (a, b) => !this.wallBetween(a, b),
+      canTalk: (a, b) => !this.keptApart(a, b),
       saveMessage: (m) => void this.saveMessage(m),
     });
     this.called = new CalledChats(
@@ -658,7 +658,7 @@ export class Engine {
         accounts: () => [...this.accounts.values()].filter((a) => a.provider !== 'local'),
         adapterOf: (a) => this.adapters[a.provider],
         listExisting: (id) => this.listExistingChats(id),
-        canTalk: (a, b) => !this.wallBetween(a, b),
+        canTalk: (a, b) => !this.keptApart(a, b),
         saveChat: (chat) => this.saveChat(chat),
         log: (line) => this.log(line),
       },
@@ -1211,9 +1211,32 @@ export class Engine {
   // The same between two chats, or an account and one. A chat whose account nobody knows may be on any: no wall may stand
   // between any of those and the other side.
   private wallBetween(a: Chat | Id, b: Chat | Id): string | null {
-    const others = accountsBehind(b, this.accounts.values());
-    for (const x of accountsBehind(a, this.accounts.values())) for (const y of others) if (!this.canChatsTalk(x, y)) return this.chatWallReason(x, y);
+    const pair = this.firstPair(a, b, (x, y) => !this.canChatsTalk(x, y));
+    return pair && this.chatWallReason(...pair);
+  }
+
+  // Only what Keep separate says, whether chats talk across accounts or not: for what the app itself shows or takes over.
+  private keptApart(a: Side, b: Side): [Id, Id] | null {
+    return this.firstPair(a, b, (x, y) => !this.canAccountsMove(x, y));
+  }
+
+  private firstPair(a: Side, b: Side, is: (x: Id, y: Id) => boolean): [Id, Id] | null {
+    const all = [...this.accounts.values(), ...this.removedAccounts.values()];
+    const others = accountsBehind(b, all);
+    for (const x of accountsBehind(a, all)) for (const y of others) if (is(x, y)) return [x, y];
     return null;
+  }
+
+  // A chat that goes on in the app runs on the account of its folder: what was said in the Claude app on another one, or on
+  // one that nobody knows, comes along.
+  private assertNoWallToFolder(side: Exclude<Side, Id>, name: string): void {
+    const pair = this.keptApart(side, side.accountId);
+    if (!pair) return;
+    const id = pair.find((x) => this.isAccountSeparate(x))!;
+    const [apart, used] = [id, usedAccount(side)].map((x) => this.accountConfig(x ?? '')?.name);
+    const where = used ? `"${name}" runs on ${used} in the Claude app` : `The app does not know on which account "${name}" runs in the Claude app`;
+    const back = this.accounts.has(id) ? '' : `add ${apart} back to the app and `;
+    throw new Error(`${where}, and ${apart} is kept separate. Go on with it in the Claude app, or ${back}turn off "Keep it separate from the other accounts" for ${apart} in Setup.`);
   }
 
   private moveWallReason(fromAccountId: Id, toAccountId: Id): string | null {
@@ -7185,7 +7208,7 @@ export class Engine {
     this.outside.stopWatching(chat.id);
     // Nor what it did where it was open.
     delete chat.agents;
-    Object.assign(chat, { parentId: null, ...place, isCoder: false, openReason: null, state: 'idle', step: null, quietSince: null, removedAt: null, found: null, closedAt: null, leftAt: null });
+    Object.assign(chat, { parentId: null, ...place, isCoder: false, openReason: null, state: 'idle', step: null, quietSince: null, removedAt: null, found: null, runsOn: undefined, closedAt: null, leftAt: null });
     this.removed.delete(chat.id);
     this.chats.set(chat.id, chat);
     this.saveChat(chat);
@@ -8276,6 +8299,10 @@ export class Engine {
     if (!existsSync(targetCwd)) throw new Error(`Folder no longer exists: ${targetCwd}`);
 
     const transcript = (await adapter.readTranscript?.(account, existing.sessionId, existing.cwd).catch(() => null)) ?? null;
+    const runsOn = await adapter.ranOn?.([...this.accounts.values()], account, existing.sessionId, existing.cwd).catch(() => null);
+    const known = this.removedChat(account.id, item.sessionId) ?? this.foundChat(account.id, item.sessionId);
+    if (known) this.assertNoWallToFolder(known, known.name);
+    if (runsOn !== undefined) this.assertNoWallToFolder({ accountId: account.id, found: 'claude_app', runsOn }, known?.name ?? existing.name ?? existing.title);
     this.project(project.id); // throws when it was removed during the wait
     if (taskId) this.openTaskForImport(taskId);
     const freshAccount = this.accounts.get(account.id);
