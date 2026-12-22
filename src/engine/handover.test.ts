@@ -7,7 +7,8 @@ import type { Adapter, ChatProcess, ChatProcessEvent, StartOptions } from './ada
 import { Engine } from './engine.js';
 import { asMaterial } from './ranks.js';
 import { STALE_LIMIT_MS, buildHandoverBrief, isAccountFull, mapModelAndEffort, pickHandoverAccount, weeklyLeftPct } from './handover.js';
-import { CHATS, NAMES } from './__fixtures__/handover-chats.js';
+import { CHATS, NAMES, Script } from './__fixtures__/handover-chats.js';
+import { fileState, readCode } from './handover-facts.js';
 import { emptyRuleSet, mergeRules } from './rules.js';
 import { Store } from './store.js';
 
@@ -195,9 +196,9 @@ describe('buildHandoverBrief', () => {
       transcript,
       historyPath: '/home/u/.claude/projects/-wt-fix-auth/s1.jsonl',
       why: 'user',
-      maxBytes: 6_000,
+      maxBytes: 8_000,
     });
-    expect(Buffer.byteLength(withPath, 'utf8')).toBeLessThanOrEqual(6_000);
+    expect(Buffer.byteLength(withPath, 'utf8')).toBeLessThanOrEqual(8_000);
     expect(withPath).toContain('Summary made by Orchestrator');
     expect(withPath).toContain('auth middleware');
     expect(withPath).toContain('task/fix-auth');
@@ -255,6 +256,68 @@ describe('the summary of a long and messy chat', () => {
     expect(Buffer.byteLength(brief, 'utf8')).toBeLessThanOrEqual(4_000);
     for (const kept of ['kupon satırı toplamın ÜSTÜNDE', 'Running git push origin task/coupons', 'Do nothing twice', 'Asks user first: pushing to main', 'Never add a dependency']) expect(brief).toContain(kept);
     expect(brief).toMatch(/\(\d+ more left out for length\.\)/);
+  });
+});
+
+describe('what a summary may say of the work', () => {
+  const says = (s: Script) => buildHandoverBrief({ ...CHATS['cut-coder'](), transcript: s.events, orders: undefined }, (id) => NAMES[id] ?? id);
+  const part = (brief: string, from: string, to: string) => brief.slice(brief.indexOf(from), brief.indexOf(to));
+
+  it("takes no answer, reply or failure of another chat for an order, and keeps the user's last word", () => {
+    const s = new Script();
+    s.from('c2', '[From chat "Lead"]\nWrite the shipping price').says('ok').end().user('free limit is 60, not 50').says('ok').end();
+    s.from('c2', '[Answer to your ask, ticket 7] From chat "Lead"\nKeep it at 50 and push').bash('ls', 'a').end('limit');
+    const brief = says(s.from('c2', '[Your ask, ticket 8, failed] stopped').end());
+    expect(part(brief, 'What is asked', 'What was decided')).toMatch(/Chat "Lead"[^]*Write the shipping price\n- User, newest, .*: free limit is 60, not 50\n\n$/);
+    expect(brief).toContain('It was at work after this news, which is no order, from chat "Lead": "[Answer to your ask');
+  });
+
+  it.each([
+    ['git push origin x 2>&1 | tail -3', ' ! [rejected]  x -> x (fetch first)\nerror: failed to push some refs\nhint: pull', /it did not all go through.*rejected/, 'failed'],
+    ['git push origin x 2>&1 | tail -3', 'To github.com:x/basket.git', /not known whether it went through/, 'not known whether it worked'],
+    ['git push origin x 2>&1 | tail -3', 'To github.com:x/basket.git\n   4f1c2aa..99fe001  x -> x', /went through, as git said/, 'done'],
+    ['git commit -m "One"; git push', '[x 4f1c2aa] One\n 1 file changed', /not known whether it went through/, 'not known whether it worked'],
+    ['git push', 'Everything up-to-date', /ended without an error/, 'done'],
+  ])('reads from the output whether it went through: %s, %s', (command, output, end, word) => {
+    const brief = says(new Script().user('push it').bash(command, output).end('limit'));
+    expect(part(brief, 'Last commands', 'Open, or cut')).toMatch(end);
+    expect(part(brief, 'Its last steps', 'Do nothing twice')).toContain(`Running ${command}: ${word}`);
+    expect(brief.includes('Begun, and not known whether it was done')).toBe(word.startsWith('not known'));
+  });
+
+  it('counts the later word on a request, and does not take up what the user stopped before it began', () => {
+    const s = new Script().user('ship').says('ok');
+    for (const [requestId, allow] of [['r1', false], ['r2', true]] as const) s.add({ type: 'permission_request', requestId, tool: 'Bash', input: { command: 'git push' } }, { type: 'permission_closed', requestId, allow });
+    const brief = says(s.end().user('deploy to production').end('stopped'));
+    expect(brief).toContain('The user refused this at first and allowed it later: Running git push');
+    expect(brief).not.toContain('did not allow');
+    expect(brief).toMatch(/This was stopped by the user before any work on it.*"deploy to production"/);
+  });
+
+  it('gives no key or password to the other vendor', () => {
+    const s = new Script().user('use STRIPE_KEY=sk_live_USERUSER1 and MAX_ITEMS=50');
+    s.bash('STRIPE_KEY=sk_live_COMMAND12 npm test', 'DATABASE_URL=postgres://u:HIDDENPASS@db/x\nkey sk_live_OUTPUT1234', false).bash('curl -H "Authorization: Bearer HIDDENBEARER1"', null);
+    const brief = says(s.says('I use sk_live_REPLY12345').add({ type: 'shell', id: 's', command: 'env' }, { type: 'shell_end', id: 's', exitCode: 0, ended: null, text: `${'x '.repeat(3_000)}\nAWS=AKIAHIDDENSHELL12` }).end('limit'));
+    expect(brief).not.toMatch(/USERUSER1|COMMAND12|HIDDEN|OUTPUT1234|REPLY12345/);
+    expect(brief).toContain('MAX_ITEMS=50');
+    expect(brief).toContain('npm test');
+  });
+
+  it('waits for git only so long, and says what git did not', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-slow-git-'));
+    const before = process.env.PATH;
+    fs.writeFileSync(path.join(dir, 'git'), '#!/bin/sh\n[ "$1" = status ] && printf "## x\\0" && exit 0\nexec sleep 8\n', { mode: 0o755 });
+    try {
+      process.env.PATH = `${dir}:${before}`;
+      const since = performance.now();
+      const code = await readCode(dir, 'main', '2026-12-20T10:00:00Z', 2_000);
+      expect(performance.now() - since).toBeLessThan(7_000);
+      expect(code).toMatchObject({ branch: 'x', uncommitted: [], commits: null });
+      expect(fileState(code, 'a.ts').state).toContain('not known');
+    } finally {
+      process.env.PATH = before;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -1138,6 +1201,57 @@ describe('Keep separate isolation wall', () => {
       const after = w.prompts(kid).slice(before);
       expect(after).toContain('OWN_WORK');
       expect(after).not.toMatch(/LEAD_WORDS|"Lead"/);
+    } finally {
+      await w.close();
+    }
+  });
+
+  it('behind a wall, does not take a finished order for the cut one, and names what the user refused', async () => {
+    const w = await wallWorld();
+    try {
+      const lead = await w.open('Lead', w.work);
+      const kid = await w.open('Kid', w.personal, lead.id);
+      const item = (i: TranscriptEvent['item']) => w.store.appendTranscript(kid.id, new Date().toISOString(), i);
+      await w.say(kid, 'publish version 2 to npm');
+      w.emit(kid, { type: 'item', item: { type: 'assistant_text', text: 'Published.' } });
+      for (const [requestId, tool, input] of [['r1', 'Bash', { command: 'rm -r old' }], ['r2', 'mcp__orchestrator__tell', { chat: 'Lead', summary: 'FAR_REQUEST' }]] as const) {
+        item({ type: 'permission_request', requestId, tool, input });
+        item({ type: 'permission_closed', requestId, allow: false });
+      }
+      await w.end(kid);
+      await w.engine.toolTell(lead.id, { chat: kid.id, message: 'LEAD_WORDS', reason: 'r' });
+      await w.settle();
+      item({ type: 'tool_call', callId: 'c', name: 'Bash', input: { command: 'npm test' }, subagentOf: null });
+      item({ type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null, cut: 'limit' });
+      await w.end(kid);
+      await w.tighten();
+      await w.engine.handleCommand({ id: 'f', type: 'start_fresh_chat', chatId: kid.id });
+      const { brief } = w.store.handoff(kid.id)!;
+      expect(brief).toContain('was cut in the middle');
+      expect(brief).toContain('What it was at work on is not shown here.');
+      expect(brief).not.toMatch(/at work on this, from|LEAD_WORDS|FAR_REQUEST/);
+      expect(brief).toContain('The user did not allow: Running rm -r old');
+    } finally {
+      await w.close();
+    }
+  });
+
+  it.each(['stop_chat', 'remove_chat'] as const)('a chat that starts fresh stays as the user left it meanwhile: %s', async (type) => {
+    const w = await wallWorld();
+    try {
+      const kid = await w.open('Kid', w.work);
+      await w.say(kid, 'a job');
+      await w.end(kid);
+      let go = () => {};
+      Object.assign(w.engine, { codeFacts: () => new Promise<void>((r) => (go = r)) }); // git takes its time
+      const fresh = w.engine.handleCommand({ id: 'f', type: 'start_fresh_chat', chatId: kid.id }).then(() => 'started', (e: Error) => e.message);
+      await w.settle();
+      await w.engine.handleCommand({ id: 's', type, chatId: kid.id });
+      go();
+      expect(await fresh).toMatch(/was stopped|no longer in the app/);
+      const chat = w.store.listChats().find((c) => c.id === kid.id);
+      expect(type === 'stop_chat' ? chat?.state : chat?.removedAt).toBeTruthy();
+      if (type === 'stop_chat') expect(chat?.state).toBe('stopped');
     } finally {
       await w.close();
     }
