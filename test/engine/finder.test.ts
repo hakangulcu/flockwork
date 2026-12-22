@@ -807,7 +807,7 @@ it('puts a message between the two that wrote it when a fork holds copies of its
   await open('s-c', dir, '', { entrypoint: 'claude-desktop' });
   await open('s-a', dir, '', { entrypoint: 'claude-desktop' });
   await h.waitFor(() => h.chat('Kid')?.startedBy?.chatId === h.chat('Lead')?.id, 'who started the kid');
-  await looks(600);
+  await newLooks();
   const [lead, designer] = [h.chat('Lead').id, h.chat('Designer').id];
   expect(h.engine.snapshot().messages.map((m) => [m.from, m.to, m.summary])).toEqual([[lead, designer, 'S1']]);
   expect(h.engine.snapshot().pairs.filter((p) => p.sent || p.got)).toMatchObject([{ a: [lead, designer].sort()[0], b: [lead, designer].sort()[1] }]);
@@ -830,7 +830,7 @@ it('keeps a chat that one on the map names, however long it is closed, and what 
   const { chatId } = h.chat('Open one').startedBy!;
   for (let day = 0; day < 16; day += 5) {
     clock += 5 * DAY;
-    await looks(150);
+    await looks();
   }
   expect(h.chat('Open one').startedBy).toEqual({ chatId, name: 'Boss' });
   expect(h.engine.snapshot().removedChats.map((c) => c.name).sort()).toEqual(['Boss', 'Peer']);
