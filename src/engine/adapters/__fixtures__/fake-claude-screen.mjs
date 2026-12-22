@@ -155,7 +155,7 @@ async function screen() {
     const order = orderIn(prompt) ?? (scenario.orders && prompt.includes('[From the app]') ? lastOrder() : null);
     const report = isReport(prompt);
     const how = await Promise.race([stopped, report ? (running.length ? 'I wait for the others.' : later) : order ? obey(order) : work(word, prompt)]);
-    const { spoke } = turn;
+    const { spoke, inTool } = turn;
     turn = null;
     ends = !!scenario.orders;
     dialog = null;
@@ -169,7 +169,7 @@ async function screen() {
       await hook('StopFailure', { error: 'unknown', last_assistant_message: 'API Error: 400' });
       record({ kind: 'failed' });
     } else if (how === 'stopped') {
-      if (spoke) user('[Request interrupted by user]');
+      if (spoke) user(`[Request interrupted by user${inTool ? ' for tool use' : ''}]`);
       else line = prompt;
     } else {
       if (word === 'RENAMED') write({ type: 'model_reply', message: { content: how } });
@@ -236,7 +236,12 @@ async function screen() {
     const id = `toolu_${randomUUID()}`;
     speaks([{ type: 'tool_use', id, name, input }], by);
     await hook('PreToolUse', { tool_name: name, tool_input: input, tool_use_id: id, ...by });
-    const { text, response = text, isError = false } = await run();
+    const { text, response = text, isError = false, stop } = await run();
+    if (stop) {
+      hears([{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }], is_error: true }], by);
+      stop();
+      return new Promise(() => {}); // nothing of this turn goes on
+    }
     await hook(isError ? 'PostToolUseFailure' : 'PostToolUse', { tool_name: name, tool_input: input, tool_use_id: id, tool_response: response, ...by });
     hears([{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }], is_error: isError }], by);
     return text;
@@ -255,7 +260,16 @@ async function screen() {
         const r = await (await appTools()).callTool({ name, arguments: input }, undefined, { timeout: 3_600_000 });
         return { text: r.content.map((c) => c.text).join('\n'), isError: !!r.isError };
       }),
-    command: (line) => uses('Bash', { command: line }, async () => shell(line).then(({ code, out }) => ({ text: out, isError: code !== 0 }))),
+    // Esc ends the command first, and then the turn. No hook tells of it.
+    command: (line) =>
+      uses('Bash', { command: line }, async () => {
+        const mine = turn;
+        const { stop } = mine;
+        const esc = new Promise((resolve) => (mine.stop = () => ((mine.inTool = true), resolve())));
+        const { code, out } = await shell(line, esc);
+        mine.stop = stop;
+        return mine.inTool ? { text: '[Request interrupted by user for tool use]', stop } : { text: out, isError: code !== 0 };
+      }),
     write: (file, text) =>
       uses('Write', { file_path: path.join(process.cwd(), file), content: text }, async () => {
         fs.mkdirSync(path.dirname(file), { recursive: true });

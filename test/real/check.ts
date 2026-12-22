@@ -1,10 +1,10 @@
 // Did the app show the truth? What the CLIs wrote down (files.ts) against what a window has of it (app.ts): every chat, agent,
 // message and end once, on the right account, under the right parent, in the right state, and every order followed to its
 // answer. A fault names the chat, the time and what proves it.
-import type { Chat, Id, Message } from '../../src/shared/protocol.js';
+import type { Chat, Id, Message, TranscriptEvent } from '../../src/shared/protocol.js';
 import type { Seen, WindowView } from './app.js';
 import { appTool, orderIn, type Call, type FileSession, type Said } from './files.js';
-import type { Order } from './plan.js';
+import { CHATS, type Order } from './plan.js';
 
 export type FaultKind = 'missing' | 'doubled' | 'wrong parent' | 'wrong state' | 'wrong account' | 'unanswered' | 'not in the files';
 export interface Fault {
@@ -27,6 +27,11 @@ export interface Truth {
   cut: ReadonlySet<string>; // orders that the script gave up: neither do these
 }
 
+// What masters stopped in this chat, and the end of a turn that the window shows after that.
+export const interruptsOf = (messages: Iterable<Message>, chatId: Id): Message[] => [...messages].filter((m) => m.kind === 'interrupt' && m.to === chatId);
+export const turnEndAfter = (rows: TranscriptEvent[], at: string): TranscriptEvent | undefined => rows.find((r) => r.at >= at && r.item.type === 'turn_end');
+
+const LAST_LINES_MS = 1_000; // a CLI may still write this long after the end of a turn
 const JUST_BEFORE_MS = 15_000;
 const RESTS: Chat['state'][] = ['idle', 'finished_unread'];
 const squash = (text: string): string => text.replace(/\s+/g, ' ').trim();
@@ -91,9 +96,10 @@ export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]
       }
       if (!chat || !now) continue;
       const caller = callerOf(s);
-      const parent = caller ? chatOf(caller) : null;
+      const master = CHATS.find((c) => !chat.found && c.name === chat.name)?.master;
+      const parent = caller ? chatOf(caller) : master ? sent.find((x) => x.order.to === master)?.chatId : null;
       if (chat.parentId !== (parent ?? null)) {
-        add('wrong parent', 'chat', chat.name, first.at, first.order, `the map has it under ${chat.parentId ? `"${nameOf(chat.parentId)}"` : 'nobody'}, the files under ${parent ? `"${nameOf(parent)}", whose command started it` : 'nobody'}. ${proof}`);
+        add('wrong parent', 'chat', chat.name, first.at, first.order, `the map has it under ${chat.parentId ? `"${nameOf(chat.parentId)}"` : 'nobody'}, ${caller ? 'the files' : 'the plan'} under ${parent ? `"${nameOf(parent)}"${caller ? ', whose command started it' : ''}` : 'nobody'}. ${proof}`);
       }
       const fits = chat.stoppedAt && chat.state === 'stopped' ? true : s.end === 'limit' ? chat.state === 'account_limit' : RESTS.includes(chat.state) || (s.end === 'cut' && ['crashed', 'stopped'].includes(chat.state));
       if (!fits) add('wrong state', 'chat', chat.name, lastOf(s)!.at, lastOf(s)!.order, `the map says "${chat.state}", the file ends with ${s.end === 'answer' ? 'its answer' : s.end === 'limit' ? 'the limit' : 'a turn that was cut'}: ${s.file}`);
@@ -209,6 +215,23 @@ export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]
     const answer = last && rows.find(({ seq, item }) => seq > (shown[0]?.seq ?? 0) && item.type === 'assistant_text' && holds(item.text, last.text));
     if (last && !answer && !atStop(chatId, last.at)) add('missing', `answer to ${what}`, nameOf(chatId), last.at, order.id, `the file has "${short(last.text)}", and the window does not show it`);
     if (answer && !givenUp(order.id) && !rows.some(({ seq, item }) => seq > answer.seq && item.type === 'turn_end')) add('wrong state', `end of ${what}`, nameOf(chatId), last.at, order.id, 'the window shows the answer, and no end of the turn');
+  }
+
+  /* a turn that a master stopped: once, and nothing of its order goes on after the end that the window shows */
+  for (const { order, chatId, at } of sent) {
+    const stops = interruptsOf(window.messages, chatId).filter((m) => m.at >= at);
+    const master = CHATS.find((c) => c.name === order.to)?.master;
+    if (order.case !== 'stopped' || !order.cut || !stops.length) continue;
+    const by = sent.find((x) => x.order.to === master)?.chatId;
+    const calls = by ? sessionsOf(by).flatMap((s) => s.calls.filter((c) => appTool(c)?.tool === 'interrupt' && !c.failed)) : [];
+    if (stops.length !== calls.length) add(stops.length > calls.length ? 'doubled' : 'missing', `the stop of order ${order.id}`, nameOf(chatId), stops[0]!.at, order.id, `the files of its master have ${calls.length}, the map has ${stops.length}`);
+    const own = sessionsOf(chatId);
+    const end = turnEndAfter(window.transcripts.get(chatId) ?? [], stops[0]!.at);
+    if (!end) continue; // the run has named it
+    const after = [...own.flatMap((s) => s.words), ...own.flatMap((s) => s.calls)].find((x) => x.order === order.id && Date.parse(x.at) > Date.parse(end.at) + LAST_LINES_MS);
+    const done = own.flatMap((s) => s.calls).find((c) => c.order === order.id && squash(c.result ?? '') === order.says);
+    if (end.item.type === 'turn_end' && end.item.cut !== 'interrupted') add('wrong state', `end of order ${order.id}`, nameOf(chatId), end.at, order.id, `its master interrupted it at ${stops[0]!.at}, and the window shows no interrupted end of it: the next end there is at ${end.at}, ${end.item.cut ? `"${end.item.cut}"` : 'of a turn that ended by itself'}`);
+    if (after ?? done) add('wrong state', `end of order ${order.id}`, nameOf(chatId), (after ?? done)!.at, order.id, `the window shows the end of this turn at ${end.at}, and its file goes on with the order: ${after ? `"${short(after.text)}" at ${after.at}` : `its command came to its own end and printed "${order.says}"`}`);
   }
 
   /* the trail: each tool that a chat used is in its window once */

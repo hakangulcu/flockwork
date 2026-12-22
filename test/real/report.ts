@@ -20,6 +20,7 @@ export function notDone(id: CaseId, orders: Order[], { sessions, accounts }: Tru
   if (id === 'limit' && !of('L1').some((s) => s.end === 'limit')) out.push('no chat came to the limit');
   if (id === 'limit' && !sessions.some((s) => s.words.some((w) => w.order === 'L1'))) out.push('it was not finished on another account');
   if (id === 'accounts' && of('P1')[0] && accounts.get(of('P1')[0]!.root) === accounts.get(of('P2')[0]?.root ?? '')) out.push('both chats were on one account');
+  if (id === 'stopped' && !sessions.some((s) => s.calls.some((c) => appTool(c)?.tool === 'interrupt' && !c.failed && c.order === 'X3'))) out.push('the master did not use interrupt');
   if (id === 'here' && !of('H1').some((s) => of('O1').includes(s))) out.push('it did not go on in the same session');
   return out;
 }

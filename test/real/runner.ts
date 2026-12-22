@@ -7,7 +7,7 @@ import { loadPty } from '../../src/engine/adapters/pty-screen.js';
 import type { Account, AppState, Chat, Id, Project, RuleSet, Task, TranscriptEvent } from '../../src/shared/protocol.js';
 import type { Seen, TestApp, WindowLink } from './app.js';
 import { BrakeHit, type Brake } from './brake.js';
-import type { Fault, Sent } from './check.js';
+import { interruptsOf, turnEndAfter, type Fault, type Sent } from './check.js';
 import { claudeRoot, orderIn } from './files.js';
 import { CASES, CHATS, rootsOf, type CaseId, type Order, type RepoKey, type Slot } from './plan.js';
 import type { Processes } from './processes.js';
@@ -18,6 +18,7 @@ const ORDER_MS = 10 * 60_000; // an order that takes longer is given up
 const STOPPED = 'the run was stopped';
 const STOP_MS = 20_000; // so long the app may take to stop all chats
 const SHOWS_MS = 45_000; // what the app must have shown by then
+const ENDS_MS = 15_000; // a turn that a master ends is over by then, also if the app has to end its CLI
 // What a terminal drew, without colors and moves.
 const plain = (text: string) => text.replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?<>=]*[a-zA-Z]|\x1b./g, ' ').replace(/\s+/g, ' ').trim();
 const nap = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -88,7 +89,7 @@ export class Runner {
     const start = this.deps.orders.filter((o) => o.by === 'user' && ['start', 'levels', 'behind', 'limit'].includes(o.case));
     await Promise.all(start.map((o) => this.part(o.case, () => this.give(o.id))));
     await Promise.all([
-      this.part('accounts', () => this.give('P1')).then(() => this.part('many', () => this.give('M1'))),
+      this.part('accounts', () => this.give('P1')).then(() => this.part('many', () => this.give('M1'))).then(() => this.part('stopped', () => this.stopTurn())),
       this.part('circle', () => this.give('C1')).then(() => this.part('gemini', () => this.whileFinding(() => this.command()))),
       this.part('killed', () => this.kill()),
       this.part('terminal', () => this.whileFinding(() => this.terminal())),
@@ -199,7 +200,7 @@ export class Runner {
           if (this.halted) throw new BrakeHit(STOPPED);
           const model = models[accounts[c.slot].provider as 'claude' | 'gemini'];
           this.opening++;
-          const chat = await link.send<Chat>({ type: 'open_chat', projectId: projects[c.repo].id, taskId: c.repo === 'lib' ? task.id : null, parentId: null, name: c.name, accountId: accounts[c.slot].id, model: model.id, effort: model.effort, permissionMode: 'auto', firstMessage: null, ...(c.coder ? { coder: true } : {}) }).finally(() => this.opening--);
+          const chat = await link.send<Chat>({ type: 'open_chat', projectId: projects[c.repo].id, taskId: c.repo === 'lib' ? task.id : null, parentId: c.master ? this.ids.get(c.master)! : null, name: c.name, accountId: accounts[c.slot].id, model: model.id, effort: model.effort, permissionMode: 'auto', firstMessage: null, ...(c.coder ? { coder: true } : {}) }).finally(() => this.opening--);
           this.ids.set(c.name, chat.id);
         }),
       );
@@ -226,6 +227,33 @@ export class Runner {
     process.kill(pid, 'SIGKILL');
     await this.expects('killed', chat.name, 'the map says that it crashed', () => this.chat(chat.name).state === 'crashed', () => `its process ${pid} was ended, and its card says "${this.chat(chat.name).state}"`);
     await this.give('K2');
+  }
+
+  // While a command runs in a chat, the user writes to it, and then its master ends the turn: that message is the next one.
+  private async stopTurn(): Promise<void> {
+    const { seen, processes, say } = this.deps;
+    await this.send('X1');
+    await this.commandRuns('X1');
+    const { id, name } = this.chat(this.order('X1').to);
+    await this.send('X2');
+    await nap(2_000); // its CLI takes it
+    if (RESTS.includes(this.chat(name).state)) throw new Error(`"${name}" did not wait for its command, so there was no turn to stop`);
+    await this.send('X3');
+    const stop = () => interruptsOf(seen.messages.values(), id)[0];
+    await this.inTime(this.order('X1'), () => stop() || this.isOver(this.order('X3')), `"${this.order('X3').to}" to stop "${name}"`).catch((err: unknown) => {
+      this.cut.add('X2'); // it waited behind the order that was given up
+      throw err;
+    });
+    const { at } = stop() ?? {};
+    if (at) {
+      const end = () => turnEndAfter(seen.rows.get(id) ?? [], at);
+      await this.expects('stopped', name, 'the end of the turn', () => !!end(), () => `its master ended its turn at ${at}, and ${ENDS_MS / 1000} s later the window shows no end of it: its card says "${this.chat(name).state}"`, ENDS_MS);
+      const command = this.order('X1').does.flatMap((step) => ('run' in step ? [step.run] : []))[0]!;
+      const runs = () => processes.look().find((p) => p.command.includes(command));
+      if (end()) await this.expects('stopped', name, 'the end of its command', () => !runs(), () => `the window shows the end of its turn at ${end()!.at}, and process ${runs()?.pid}, the command of that turn, still runs 5 s later`, 5_000);
+      say(`  The turn of "${name}" was stopped.`);
+    }
+    await Promise.all([this.ends(this.order('X2')), this.ends(this.order('X3'))]);
   }
 
   private async terminal(): Promise<void> {
@@ -354,14 +382,16 @@ export class Runner {
     return at < 0 ? null : rows.slice(at + 1);
   }
 
+  private isOver(order: Order): boolean {
+    const chat = this.chat(order.to);
+    if (chat.state === 'crashed') throw new Error(`"${order.to}" ended by itself in order ${order.id}`);
+    const moves = chat.state === 'account_limit' && order.id === 'L1';
+    return RESTS.includes(chat.state) && !moves && !!this.rowsAfter(chat.id, order)?.some(({ item }) => item.type === 'turn_end' || item.type === 'assistant_text');
+  }
+
   // The turn of an order is over, and nothing follows it.
   private async ends(order: Order): Promise<void> {
-    const over = () => {
-      const chat = this.chat(order.to);
-      if (chat.state === 'crashed') throw new Error(`"${order.to}" ended by itself in order ${order.id}`);
-      const moves = chat.state === 'account_limit' && order.id === 'L1';
-      return RESTS.includes(chat.state) && !moves && this.rowsAfter(chat.id, order)?.some(({ item }) => item.type === 'turn_end' || item.type === 'assistant_text');
-    };
+    const over = () => this.isOver(order);
     do {
       await this.inTime(order, over, `the end of order ${order.id} ("${order.to}")`);
       await nap(1_500);
@@ -427,8 +457,8 @@ export class Runner {
   }
 
   // Something that the app must show soon. If it does not: a fault, and the case goes on.
-  private async expects(id: CaseId, chat: string, what: string, look: () => boolean, proof: () => string): Promise<void> {
-    await this.until(look, SHOWS_MS, what).catch((err: unknown) => {
+  private async expects(id: CaseId, chat: string, what: string, look: () => boolean, proof: () => string, ms = SHOWS_MS): Promise<void> {
+    await this.until(look, ms, what).catch((err: unknown) => {
       if (err instanceof BrakeHit) throw err;
       this.fault(id, chat, 'wrong state', proof());
     });

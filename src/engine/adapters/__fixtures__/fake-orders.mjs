@@ -2,7 +2,7 @@
 // "Order S1", is done step by step, with the tools, subagents and commands that a real chat would use for it.
 // The file: { "<id>": { does: [step, ...], says: the reply } }. A step is { ask: { chat, message } }, { askMany: [{ chat, message },
 // ...] }, { agents: [{ name, prompt, agents?, waits? }, ...] } (side by side; `agents`: what it starts itself; waits: not in
-// the background), { run: a command }
+// the background), { run: a command }, { interrupt: { chat, reason } }, { thinks: ms before it goes on }
 // or { write: { file, text } }.
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -30,18 +30,21 @@ export async function follow(order, cli, orderIn) {
     if (step.ask) await call('ask', { ...step.ask, ...why });
     if (step.askMany) await call('ask_many', { asks: step.askMany.map((a) => ({ ...a, ...why })) });
     if (step.agents && (await cli.agents(step.agents)) === true) return 'I wait for them.'; // it says the rest when they have reported
+    if (step.interrupt) await cli.tool('interrupt', step.interrupt);
+    if (step.thinks) await sleep(step.thinks);
     if (step.run) await cli.command(step.run);
     if (step.write) await cli.write(step.write.file, step.write.text);
   }
   return order.says;
 }
 
-// Runs a command as a CLI does: with a shell of its own, and until the CLI ends.
-export const shell = (line) =>
+// Runs a command as a CLI does: with a shell of its own, and until the CLI ends. stop: a promise that ends it before.
+export const shell = (line, stop) =>
   new Promise((resolve) => {
     const child = spawn('/bin/sh', ['-c', line], { stdio: ['ignore', 'pipe', 'pipe'] });
     const end = () => child.kill('SIGKILL');
     process.once('exit', end);
+    void stop?.then(end);
     let out = '';
     for (const s of [child.stdout, child.stderr]) s.on('data', (d) => (out += d));
     child.on('close', (code) => (process.off('exit', end), resolve({ code, out: out.trim() })));

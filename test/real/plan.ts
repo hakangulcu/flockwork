@@ -9,6 +9,7 @@ export interface PlannedChat {
   slot: Slot;
   repo: RepoKey;
   coder?: true;
+  master?: string; // the chat that it stands under: one of the first of its account and folder
 }
 
 // The first chat of each account in each folder comes first: it is the one that asks whether the folder is trusted.
@@ -21,7 +22,7 @@ export const CHATS: PlannedChat[] = [
   { name: 'Texts limit', slot: 'limited', repo: 'texts' },
   { name: 'Tool lead', slot: 'claude2', repo: 'tool' },
   { name: 'Tool Gemini', slot: 'gemini', repo: 'tool' },
-  { name: 'Lib reader', slot: 'claude1', repo: 'lib' },
+  { name: 'Lib reader', slot: 'claude1', repo: 'lib', master: 'Lib lead' },
   { name: 'Tool second', slot: 'claude2', repo: 'tool' },
 ];
 
@@ -31,7 +32,7 @@ export interface AgentJob {
   agents?: AgentJob[];
   waits?: true; // the turn waits for it: by itself the CLI starts it in the background, and its report wakes the chat
 }
-export type Step = { ask: { chat: string; message: string } } | { askMany: { chat: string; message: string }[] } | { agents: AgentJob[] } | { run: string } | { write: { file: string; text: string } };
+export type Step = { ask: { chat: string; message: string } } | { askMany: { chat: string; message: string }[] } | { agents: AgentJob[] } | { run: string } | { interrupt: { chat: string; reason: string } } | { thinks: number } | { write: { file: string; text: string } };
 
 export interface Order {
   id: string;
@@ -56,6 +57,7 @@ export const CASES = {
   gemini: 'A Claude chat starts Gemini with a command',
   killed: 'The process of a chat is ended',
   limit: 'An account reaches its limit (made up)',
+  stopped: 'A master stops a chat in its turn',
   terminal: 'A chat in a plain terminal',
   restart: 'The engine starts again in the middle',
   here: '"Continue here" on that outside chat',
@@ -108,6 +110,7 @@ const asks = (chat: string, message: string): string => `use the app's tool "ask
 
 export const ORDER_FILE = 'orders/C2.md';
 const WAIT_S = { real: 90, fake: 20 };
+const LONG_S = { real: 95, fake: 40 }; // of the command that a master stops: no other has this time, so its process is known by it
 
 // geminiHome: where agy finds the Gemini account; null: its default.
 export function ordersOf(models: { claude: string; gemini: string }, geminiHome: string | null, fake: boolean): Order[] {
@@ -127,6 +130,8 @@ export function ordersOf(models: { claude: string; gemini: string }, geminiHome:
   const clamp = 'export const clamp = (n, low, high) => Math.min(high, Math.max(low, n));\n';
   const clampTest = "import assert from 'node:assert/strict';\nimport { clamp } from '../src/clamp.js';\n\nassert.equal(clamp(9, 1, 5), 5);\nassert.equal(clamp(-9, 1, 5), 1);\n";
   const eight = readers('lib');
+  const long = `node wait.mjs ${fake ? LONG_S.fake : LONG_S.real}`;
+  const enough = 'not needed any more';
   return [
     user('S1', 'start', 'Lib lead', 1, {
       text:
@@ -173,6 +178,14 @@ export function ordersOf(models: { claude: string; gemini: string }, geminiHome:
     chat('G2', 'gemini', 'G2', word('anchor'), 'command'),
     user('K1', 'killed', 'Texts lead', 1, { text: `Run "${wait}" once, in the foreground, and reply with what it prints.`, does: [{ run: wait }], says: 'waited', cut: true }),
     user('K2', 'killed', 'Texts lead', 1, { text: 'You were cut off. Do not run the command again. Answer with exactly one word: pebble', does: [], says: 'pebble' }),
+    user('X1', 'stopped', 'Lib reader', 1, { text: `Run "${long}" once, in the foreground, and reply with what it prints.`, does: [{ run: long }], says: 'waited', cut: true }),
+    // It waits in the CLI. The fake one thinks for a while: a second Esc would hit that.
+    user('X2', 'stopped', 'Lib reader', 1, { ...word('pear'), does: [{ thinks: 3_000 }] }),
+    user('X3', 'stopped', 'Lib lead', 1, {
+      text: `Now use the app's tool "interrupt" once, on the chat "Lib reader", with the reason "${enough}". Then answer with exactly one word: granite`,
+      does: [{ interrupt: { chat: 'Lib reader', reason: enough } }],
+      says: 'granite',
+    }),
     user('O1', 'terminal', 'O1', 2, { text: `Run exactly this command once, in the foreground: ${byClaude}\nThen reply with the word it answered. Do not run it a second time.`, does: [{ run: byClaude }], says: 'compass' }),
     chat('O2', 'terminal', 'O2', word('compass'), 'command'),
     user('R1', 'restart', 'Lib tests', 1, { text: `Run "${wait}" once, in the foreground, and reply with what it prints.`, does: [{ run: wait }], says: 'waited', cut: true }),

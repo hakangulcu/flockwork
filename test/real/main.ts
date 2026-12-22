@@ -20,7 +20,7 @@ import { makeRepos } from './repos.js';
 import { caseTable, faultLine, leftOnDisk, localTime, modelsOf, modelTable, number, results, table, total } from './report.js';
 import { messageOf, Runner } from './runner.js';
 
-const USAGE = `npm run real-test -- --accounts <file> --dir <folder> [--turns 80] [--points 8]
+const USAGE = `npm run real-test -- --accounts <file> --dir <folder> [--turns 85] [--points 8]
 npm run real-test -- --fake --dir <folder>
 
 --accounts  a JSON file: [{ "name": "Claude", "provider": "claude", "configDir": null }, ...], with two Claude accounts and
@@ -54,7 +54,7 @@ function accountsIn(file: string, home: string): Record<Exclude<Slot, 'limited'>
 const shares = (l: AccountLimits | undefined): string => (l ? `5 hours ${l.fiveHour ? `${l.fiveHour.usedPct}%` : 'unknown'}, week ${l.weekly ? `${l.weekly.usedPct}%` : 'unknown'}` : 'unknown');
 
 export async function main(argv: string[]): Promise<number> {
-  const { values } = parseArgs({ args: argv, options: { accounts: { type: 'string' }, dir: { type: 'string' }, turns: { type: 'string', default: '80' }, points: { type: 'string', default: '8' }, fake: { type: 'boolean', default: false }, help: { type: 'boolean' } } });
+  const { values } = parseArgs({ args: argv, options: { accounts: { type: 'string' }, dir: { type: 'string' }, turns: { type: 'string', default: '85' }, points: { type: 'string', default: '8' }, fake: { type: 'boolean', default: false }, help: { type: 'boolean' } } });
   const most = { turns: Number(values.turns), points: Number(values.points) };
   if (values.help || !values.dir || (!values.accounts && !values.fake) || !(most.turns > 0) || !(most.points > 0)) {
     say(USAGE);
