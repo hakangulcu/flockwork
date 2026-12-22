@@ -11,6 +11,7 @@ import { normalizedAccountKey, type AccountEntry } from '../../src/engine/accoun
 import type { Engine, Runtime } from '../../src/engine/engine.js';
 import type { HeldTurn, LimitState } from '../../src/engine/limit-state.js';
 import type { Store } from '../../src/engine/store.js';
+import { Promises } from './limits-promises.js';
 
 export interface Code {
   Engine: typeof Engine;
@@ -26,6 +27,7 @@ export interface Played {
   // From this line on an engine with the faults that `differs` names shows something else. Null: they did not come up.
   apart: number | null;
   forgotten: string[]; // asks that are open at the end, and that nobody has any more
+  broken: string[]; // promises of limits-promises.ts
 }
 
 const START = Date.parse('2026-12-20T12:00:00Z');
@@ -183,6 +185,7 @@ class Cli implements ChatProcess {
   private readonly listeners = new Set<(e: ChatProcessEvent) => void>();
   private turnNo = 0;
   private inTurn = false;
+  private prompted = ''; // its last prompt
   private ended = false;
   private sent: string[] = [];
   private session: string | null = null;
@@ -215,19 +218,27 @@ class Cli implements ChatProcess {
     if (this.used) {
       const { world, engine } = this.life;
       const { r, cut, hit } = atLimit(engine, chatNamed(world, this.name)?.id ?? null);
-      if (((e.type === 'turn_end' || e.type === 'exit') && cut && hit) || (e.type === 'account_limit' && r?.interrupting)) world.differs();
+      if (e.type === 'account_limit') world.promises.limit(this.name, !r?.given);
+      const switched = r?.given && this.prompted.includes('so the user switched you to');
+      if (((e.type === 'turn_end' || e.type === 'exit') && cut && hit) || (e.type === 'account_limit' && (r?.interrupting || switched))) world.differs();
     }
     if (e.type === 'exit') {
       this.ended = true;
       this.inTurn = false;
     }
+    const { world, engine } = this.life;
+    const line = world.seen.length;
     for (const l of [...this.listeners]) l(e);
+    // Where the chat stays, what waited on it was told "null".
+    if (e.type === 'account_limit' && e.resetsAt && Date.parse(e.resetsAt) <= Date.now() && !atLimit(engine, chatNamed(world, this.name)?.id ?? null).hit) world.differs(line);
   }
 
   prompt(text: string): void {
+    this.prompted = text;
     this.life.say(`prompt ${this.name} on ${this.options.account.name}: ${text}`);
     if (this.inTurn) this.life.say(`BUG: prompt() during a turn of ${this.name}`);
     this.life.world.prompted(this.name);
+    this.life.world.promises.turn(this.name, text);
     this.begin();
   }
 
@@ -238,7 +249,11 @@ class Cli implements ChatProcess {
     if (!free && text === null) return;
     if (!this.session) this.open();
     this.emit({ type: 'typed', text });
-    if (free) this.begin();
+    if (text !== null) this.life.world.promises.taken(this.name);
+    if (free) {
+      this.life.world.promises.turn(this.name, null);
+      this.begin();
+    }
   }
 
   private open(): void {
@@ -293,7 +308,7 @@ class Cli implements ChatProcess {
           if (luck.chance(0.08)) this.emit(event);
           if (luck.chance(0.3)) await sleep(luck.ms(2_000));
         }
-        return live() ? this.end('') : undefined;
+        return live() ? this.end('', undefined, true) : undefined;
       }
       if (luck.chance(0.04)) return this.emit({ type: 'exit', code: 1, error: 'boom' });
       if (luck.chance(0.05)) this.end('', 'API Error');
@@ -320,7 +335,8 @@ class Cli implements ChatProcess {
     await said.then((r) => this.life.say(`${what} of ${this.name} returns: ${r.text}`), (e: Error) => this.life.say(`${what} of ${this.name} fails: ${e.message}`));
   }
 
-  private end(resultText: string, error?: string): void {
+  private end(resultText: string, error?: string, limited = false): void {
+    if (!limited) this.life.world.promises.worked(this.name);
     this.emit({
       type: 'turn_end',
       resultText,
@@ -333,6 +349,7 @@ class Cli implements ChatProcess {
   sendNow(text: string): void {
     this.sent.push(text);
     this.life.say(`sendNow ${this.name}: ${text}`);
+    this.life.world.promises.taken(this.name);
   }
 
   answerPermission(): void {
@@ -389,6 +406,18 @@ class World {
   sessions = 0;
   life!: Life;
   store!: Store;
+  readonly promises = new Promises(() => ({
+    chat: (name) => chatNamed(this, name),
+    message: (id) => this.store.getMessage(id),
+    queued: (id) => this.store.queuedTo(id),
+    given: (id) => atLimit(this.life.engine, id).r?.given ?? [],
+    looks: (id) => atLimit(this.life.engine, id).look || !!atLimit(this.life.engine, id).cut,
+    holdsCut: (id) => !!atLimit(this.life.engine, id).cut || atLimit(this.life.engine, id).cutWaits,
+    heard: (id) => {
+      const m = this.store.getMessage(id)!;
+      return (['queued', 'delivered'] as const).some((status) => this.store.messagesTo(m.from, 'note', status).some((n) => n.replyTo === id));
+    },
+  }));
   private readonly ids = new Map<string, string>();
   private readonly began = Date.now();
 
@@ -429,7 +458,9 @@ class World {
   }
 
   // Older checkouts went wrong here: the user moved a chat (or gave it a new session) while the app looked for an account for
-  // it, its master interrupted a turn that had hit a limit, or the user typed during a look and that turn was cut too.
+  // it, or typed during a look and that turn was cut too; a turn was interrupted around its limit; what was stopped or
+  // interrupted was in a chat when it hit a limit; a cut turn that the user had go on with another model was refused; or the
+  // reset time that a limit named had passed already.
   differs(line = this.seen.length): void {
     this.apart = Math.min(this.apart ?? line, line);
   }
@@ -482,7 +513,18 @@ class World {
     // Git runs outside the made-up clock.
     Object.assign(engine, { checkCode: async () => {}, lookAtMerge: async () => null });
     engine.setMcpBase('http://x');
-    engine.onEvent((e: EngineEvent) => life.say(e.type === 'pair' ? 'a round trip' : JSON.stringify(e))); // the pair is sorted by its random ids
+    engine.onEvent((e: EngineEvent) => {
+      if (e.type === 'chat' && e.chat.state === 'account_limit' && !life.over && this.promises.holdsEnded(e.chat.name)) this.differs();
+      life.say(e.type === 'pair' ? 'a round trip' : JSON.stringify(e)); // the pair is sorted by its random ids
+      if (!life.over) this.promises.event(e);
+    });
+    // Who hears first that a chat gives no sign goes by the order in which the engine came to its chats at the start: here by name.
+    const { runtimes } = engine as unknown as Inside;
+    for (const c of engine.snapshot().chats.toSorted((x, y) => (x.name < y.name ? -1 : 1))) {
+      const r = runtimes.get(c.id);
+      if (r && runtimes.delete(c.id)) runtimes.set(c.id, r);
+    }
+    this.promises.starts();
     await outcome(engine.probeAccounts());
   }
 
@@ -496,11 +538,14 @@ class World {
 
   // The app ends, by a quit or because it dies, and starts again.
   async again(dies: boolean): Promise<void> {
+    this.promises.quits();
     if (dies) {
       const copy = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
       cpSync(this.dirs.at(-1)!, copy, { recursive: true });
       this.life.over = true;
-      vi.clearAllTimers();
+      const now = Date.now();
+      vi.clearAllTimers(); // sets the clock back too
+      vi.setSystemTime(now);
       this.store.close();
       return this.boot(copy);
     }
@@ -517,11 +562,15 @@ class World {
     const [line, at] = [this.seen.length, Date.now()];
     this.say(`> ${JSON.stringify(body)}`);
     const { life } = this;
+    const name = 'chatId' in body ? life.engine.snapshot().chats.find((c) => c.id === body.chatId)?.name : undefined;
+    if (name && body.type === 'restart_chat') this.promises.startedAgain(name);
     const { cut, look } = atLimit(life.engine, 'chatId' in body ? body.chatId : null);
+    const takes = !cut && name && (['move_chat_account', 'start_fresh_chat'].includes(body.type) || (body.type === 'set_model' && !body.resume));
     const moves = (cut || look) && (body.type === 'move_chat_account' || body.type === 'start_fresh_chat');
     return life.engine.handleCommand({ id: 'x', ...body } as never).then(
       () => {
         if (moves) this.differs(line);
+        if (takes) this.promises.taken(name);
         life.say(`< ${body.type}`);
       },
       (e: Error) => {
@@ -538,14 +587,14 @@ const chatNamed = (w: World, name: string): Chat | undefined => w.life.engine.sn
 // What the engine holds of a chat at a limit: a cut turn, a look for an account, and the limit that its running turn hit.
 interface Inside {
   runtimes: Map<Id, Runtime & { heldHandover?: HeldTurn | null; lazyMove?: unknown; hitLimit?: unknown }>;
-  atLimit?: { all: Map<Id, { state: LimitState; hit: unknown }> }; // older checkouts have it in the runtime
+  atLimit?: { all: Map<Id, { state: LimitState; hit: unknown; cutWaits: boolean }> }; // older checkouts have it in the runtime
 }
-function atLimit(engine: Engine, chatId: Id | null): { r: Runtime | undefined; cut: HeldTurn | null; look: boolean; hit: boolean } {
+function atLimit(engine: Engine, chatId: Id | null): { r: Runtime | undefined; cut: HeldTurn | null; look: boolean; hit: boolean; cutWaits: boolean } {
   const { runtimes, atLimit: now } = engine as unknown as Inside;
   const r = runtimes.get(chatId!);
   const c = now?.all.get(chatId!);
   const errand = c && 'errand' in c.state ? c.state.errand : null;
-  return { r, cut: errand?.cut ?? r?.heldHandover ?? null, look: !!(errand?.look ?? r?.lazyMove), hit: !!(c?.hit ?? r?.hitLimit) };
+  return { r, cut: errand?.cut ?? r?.heldHandover ?? null, look: !!(errand?.look ?? r?.lazyMove), hit: !!(c?.hit ?? r?.hitLimit), cutWaits: !!c?.cutWaits };
 }
 
 function forgotten({ life: { engine } }: World): string[] {
@@ -627,8 +676,11 @@ const STEPS: [number, string, (w: World, luck: Luck, name: string, n: number) =>
     const line = w.seen.length;
     const { r, hit } = atLimit(life.engine, target.id);
     const was = r?.interrupting;
-    queueMicrotask(() => hit && !was && r?.interrupting && w.differs(line));
-    void life.engine.toolInterrupt(from.id, { chat: name, reason: 'enough' }).then((r) => life.say(`interrupt returns: ${r.text}`), (e: Error) => life.say(`interrupt fails: ${e.message}`));
+    const at = hit || target.state === 'account_limit';
+    queueMicrotask(() => at && !was && r?.interrupting && w.differs(line));
+    const interrupts = life.engine.toolInterrupt(from.id, { chat: name, reason: 'enough' });
+    if (!was && r?.interrupting) w.promises.interrupted(name);
+    void interrupts.then((r) => life.say(`interrupt returns: ${r.text}`), (e: Error) => life.say(`interrupt fails: ${e.message}`));
   }],
   [4, 'merge', (w, luck) => {
     // As a merge or push of the task does, with git left out.
@@ -779,12 +831,13 @@ export async function play(code: Code, seed: number, steps = 30): Promise<Played
     const { chats, messages, limits } = w.life.engine.snapshot();
     w.say(JSON.stringify({ chats, messages: messages.map((m) => [m.id, m.status, m.statusReason]), limits }));
     const { apart } = w;
+    w.promises.end();
     const lost = forgotten(w).map((x) => w.plain(x));
     const alone = [...w.starts].map(([chat, at]) => ({ chat, names: w.lie().says === 'when', starts: Math.max(...at.map((t) => at.filter((x) => x >= t && x < t + w.retryMs).length)) }));
     await outcome(w.life.engine.shutdown());
     w.life.over = true;
     w.store.close();
-    return { seen: w.seen, log: w.log, alone, apart, forgotten: lost };
+    return { seen: w.seen, log: w.log, alone, apart, forgotten: lost, broken: w.promises.broken };
   } finally {
     vi.useRealTimers();
     for (const d of w.dirs) rmSync(d, { recursive: true, force: true });
