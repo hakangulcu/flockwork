@@ -3,7 +3,7 @@
 const basename = (p: unknown): string => (typeof p === 'string' ? (p.split('/').pop() ?? p) : 'a file');
 const oneLine = (text: string): string => text.replace(/[\s\x85]+/g, ' ').trim();
 
-// A tool call's arguments: agy wraps those of an MCP tool.
+// A tool call's arguments: agy and Grok wrap those of an MCP tool.
 export function toolArgs(input: unknown): Record<string, unknown> {
   const i = (input ?? {}) as Record<string, unknown>;
   if (typeof i.tool_name === 'string' && i.tool_input && typeof i.tool_input === 'object') return i.tool_input as Record<string, unknown>;
