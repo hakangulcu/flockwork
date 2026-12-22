@@ -1,6 +1,7 @@
 // The map without a window: a canvas that only remembers which words and lines were put where.
 import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
+import type { Message } from '../../../../shared/protocol';
 import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-day';
 import { spread } from './calm';
 import { look, outside, settle, zoomTo } from './camera';
@@ -151,4 +152,16 @@ it('moves words apart just as far as they need, and keeps them in order', () => 
   out.slice(1).forEach((o, i) => expect(o.p - out[i]!.p).toBeGreaterThanOrEqual(49.9));
   expect(out.at(-1)!.p).toBeCloseTo(300);
   expect(spread(Array.from({ length: 9 }, () => at(50)), 0, 200, 10).every((o) => o.p >= 0 && o.p <= 200)).toBe(true);
+});
+
+it('keeps the line of a question open until it is answered, and says how long that takes', () => {
+  const day = dayOf('led', NOW);
+  const [from, to] = day.app.chats.filter((c) => c.parentId === 'l');
+  const ask: Message = { id: 'open', from: from!.id, to: to!.id, kind: 'ask', text: 'Which tax counts for a voucher?', replyTo: null, status: 'delivered', reason: null, at: new Date(NOW - 42 * 60_000).toISOString() };
+  const words = (waits: boolean, more: Message[] = []) => {
+    const app = { ...day.app, chats: day.app.chats.map((c) => (c === from && waits ? { ...c, state: 'waiting_for_chat' as const, waitingFor: to!.id } : c)), messages: [ask, ...more] };
+    return drawn(open({ ...day, app }, 1720, 980)).words.map((w) => w.s).join(' ');
+  };
+  expect(words(true)).toMatch(/Which tax counts for a voucher\?.*Not answered for 42 min/);
+  expect(words(false, [{ ...ask, id: 'then', from: to!.id, to: from!.id, kind: 'answer', replyTo: 'open', text: 'That of the goods.' }])).not.toContain('answered for');
 });
