@@ -2,13 +2,15 @@
 import type { Account, AccountLimits } from '../../shared/protocol';
 import type { DemoData } from './data';
 
-export type AccountsDay = 'none' | 'out' | 'many'; // no CLI on this Mac, nobody signed in, eight accounts in every state
+// no CLI on this Mac, nobody signed in, eight accounts in every state, one project in which nothing was done yet
+export type AccountsDay = 'none' | 'out' | 'many' | 'new-project';
 
 export function withAccounts(data: DemoData, which: AccountsDay): DemoData {
   const [first] = data.events;
   if (first?.type !== 'snapshot') return data;
   const later = (h: number) => new Date(Date.now() + h * 3600_000).toISOString();
   const { accounts, limits } = first.state;
+  if (which === 'new-project') return { ...data, live: [], events: [{ ...first, state: { ...first.state, projects: first.state.projects.slice(0, 1), tasks: [], chats: [], removedChats: [], messages: [], messagesHidden: 0, pairs: [] } }] };
   const [work, , gemini] = accounts as [Account, Account, Account];
   const like = (a: Account, id: string, name: string, more: Partial<Account> = {}): Account => ({ ...a, id, name, configDir: `/Users/demo/.${a.provider}-${id}`, email: `${id}@demo.example`, ...more });
   const used = (accountId: string, week: number, hours: number, more: Partial<AccountLimits> = {}): AccountLimits => ({
@@ -19,7 +21,7 @@ export function withAccounts(data: DemoData, which: AccountsDay): DemoData {
     ...more,
   });
   const out = { signedIn: false, email: null, plan: null };
-  const now: Record<AccountsDay, { accounts: Account[]; limits: AccountLimits[] }> = {
+  const now: Record<Exclude<AccountsDay, 'new-project'>, { accounts: Account[]; limits: AccountLimits[] }> = {
     none: { accounts: [], limits: [] },
     out: { accounts: [{ ...work, ...out }, { ...gemini, ...out }], limits: [] },
     many: {

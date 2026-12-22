@@ -19,6 +19,7 @@ import { TrailView } from './components/Trail';
 import { OpenTrail } from './components/TrailButton';
 import { Settings, placeName, type Section, type SettingsAt } from './components/Settings';
 import { FirstSteps } from './calm/settings/FirstSteps';
+import { EmptyProject } from './calm/settings/EmptyProject';
 import { isNew } from './calm/settings/first';
 import { MapView } from './map/MapView';
 import type { ChatActs } from './map/chatItems';
@@ -942,7 +943,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const offbar = offline && (
     <MessageBar
       className="offbar"
-      tone="needs"
+      tone={!NEXT ? 'needs' : engine?.state === 'failed' ? 'stuck' : undefined}
       actions={
         engine?.state === 'failed' && bridge ? (
           <>
@@ -1142,7 +1143,10 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const overMap = (
     <>
       {offbar}
-      {emptyProject && (
+      {emptyProject && NEXT && (
+        <EmptyProject before={model.tasks.some((t) => t.projectId === view && t.status === 'done')} noAccount={noAccount} onSettings={openSetup} onChat={openNewChat} onTask={openNewTask} />
+      )}
+      {emptyProject && !NEXT && (
         <div className="over pass">
           <Empty title={model.tasks.some((t) => t.projectId === view && t.status === 'done') ? 'Nothing open here' : 'Nothing here yet'}>
           <p>
@@ -1319,7 +1323,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
                   onAct={onHome}
                   onMerges={setMerges}
                 >
-                  {offbar}
+                  {engineNote && offbar}
                   {toastBox}
                 </NextHome>
               </Suspense>
