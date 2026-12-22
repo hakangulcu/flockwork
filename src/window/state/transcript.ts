@@ -109,7 +109,7 @@ export function shortened(held: Lines, waits: readonly string[] = []): Lines {
   const open = (last?.type === 'turn_end' && last.open) || []; // what agents that work on asked in a turn that is over
   for (const e of old) {
     const { item } = e;
-    const asks = item.type === 'permission_request' || item.type === 'permission_closed' || item.type === 'question' || item.type === 'question_answered';
+    const asks = item.type === 'permission_request' || item.type === 'permission_about' || item.type === 'permission_closed' || item.type === 'question' || item.type === 'question_answered';
     // Where the turn began, and what it asked; an own request of the app stays longer.
     if (inTurn && (e.seq === (ended?.seq ?? 0) + 1 || (asks && e.seq > (ended?.seq ?? 0)))) lead.add(e);
     else if ((asks && open.includes(item.requestId)) || (item.type === 'permission_request' && waits.includes(item.requestId))) lead.add(e);

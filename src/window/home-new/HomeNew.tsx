@@ -6,7 +6,7 @@ import { Said, Sign, Time, Who, lasted } from '../calm/parts';
 import { RequestButton } from '../components/AllowButton';
 import { QuestionCard } from '../components/chat';
 import type { HomeAct } from '../components/Home';
-import { AllowRead, WholeRequest, useRead } from '../components/WholeRequest';
+import { AllowRead, WholeRequest, fits, useRead } from '../components/WholeRequest';
 import { mergeAsks, share, type Merges } from '../home';
 import type { Model } from '../model';
 import { sameThing, type Thing } from '../side/thing';
@@ -466,9 +466,9 @@ const Card = memo(function Card({ p, open, first, order, width, said, restarting
   const large = first && !w && width !== undefined && width > 420;
   const chat: Thing = w ? { kind: 'chat', id: w.card.id } : (p.out?.thing ?? { kind: 'chat', id: p.chatId });
   const at = w ? w.at : said ? new Date(said.at).toISOString() : p.out ? p.out.at : p.saysAt;
-  const time = !at ? null : p.out && !w && !said ? whenOf(at, does.now) : wide && !w.failed && ageOf(at, does.now) !== 'Now' ? `asked ${ageOf(at, does.now)}` : ageOf(at, does.now);
+  const time = !at ? null : p.out && !w && !said ? whenOf(at, does.now) : wide && w.is === 'waits' && ageOf(at, does.now) !== 'Now' ? `asked ${ageOf(at, does.now)}` : ageOf(at, does.now);
   return (
-    <article className="hn-card" style={{ width }} data-item={p.key} data-first={first || undefined} data-line={w ? (w.failed ? 'failed' : 'waits') : p.is} data-open={wide || undefined} data-large={large || undefined} data-lit={sameThing(chat, does.opened) || undefined}>
+    <article className="hn-card" style={{ width }} data-item={p.key} data-first={first || undefined} data-line={w ? w.is : p.failed ? 'failed' : p.is} data-open={wide || undefined} data-large={large || undefined} data-lit={sameThing(chat, does.opened) || undefined}>
       <div className="hn-top">
         <Who vendor={p.vendor}>{p.account}</Who>
         <ProjectName p={p} does={does} />
@@ -522,7 +522,7 @@ function Asks({ p, w, wide, does }: { p: Piece; w: Waiting; wide: boolean; does:
   return (
     <>
       {what && (
-        <p className="hn-what" data-failed={w.failed || undefined}>
+        <p className="hn-what" data-is={w.is}>
           {what}
         </p>
       )}
@@ -543,23 +543,30 @@ function Asks({ p, w, wide, does }: { p: Piece; w: Waiting; wide: boolean; does:
 function Ask({ p, w, does }: { p: Piece; w: Waiting; does: Does }) {
   const { card, question } = w;
   const { ask, pending } = card;
-  const about = { place: w.folder && `In ${w.folder}`, facts: [] };
+  const about = w.about ?? undefined;
   const reading = useRead(pending && { ...pending, about });
   if (ask)
     return (
       <div className="hn-ask">
-        <QuestionCard id={`${card.id}:${ask.requestId}`} questions={ask.questions} raw={ask.raw} onAnswer={(answers) => does.answer(p, answers ? Object.values(answers).join(', ') : 'Go on without an answer', { do: 'answer', chatId: card.id, requestId: ask.requestId, answers })} />
+        <QuestionCard atOnce id={`${card.id}:${ask.requestId}`} questions={ask.questions} raw={ask.raw} onAnswer={(answers) => does.answer(p, answers ? Object.values(answers).join(', ') : 'Go on without an answer', { do: 'answer', chatId: card.id, requestId: ask.requestId, answers })} />
       </div>
     );
   if (pending) {
     const key = `${card.id}:${pending.requestId}`;
+    const all = fits(reading);
     return (
       <div className="hn-ask">
-        <WholeRequest className="hn-whole" reading={reading} tool={pending.tool} input={pending.input} about={about} />
+        <WholeRequest first className="hn-whole" reading={reading} tool={pending.tool} input={pending.input} about={about} />
         <div className="hn-buttons">
-          <AllowRead reading={reading} requestKey={key} onAllow={() => does.answer(p, 'Allow', { do: 'allow', chatId: card.id, requestId: pending.requestId })} />
+          {all ? (
+            <AllowRead reading={reading} requestKey={key} onAllow={() => does.answer(p, 'Allow', { do: 'allow', chatId: card.id, requestId: pending.requestId })} />
+          ) : (
+            <RequestButton requestKey={`${key}:read`} kind="filled" title="All of it opens at the right, with Allow below its last line" onPress={() => does.open({ kind: 'chat', id: card.id })}>
+              Read all of it
+            </RequestButton>
+          )}
           <RequestButton requestKey={key} onPress={() => does.answer(p, 'Deny', { do: 'deny', chatId: card.id, requestId: pending.requestId })}>
-            Deny
+            {all ? 'Deny' : 'Do not allow'}
           </RequestButton>
         </div>
       </div>
@@ -672,7 +679,7 @@ const Right = memo(function Right({ beside, ended, was, keep, most, any, does }:
           <h2>Also {also.length === 1 ? 'needs' : 'need'} you</h2>
           <ul>
             {also.map(({ p, w }) => (
-              <Line key={w.key} item={`also:${w.key}`} mark={<i className="hn-dot" data-is={w.failed ? 'failed' : 'waits'} />} text={w.question} small={small(p)} at={w.at} time={w.at ? lasted(does.now - Date.parse(w.at)) : ''} bold onOpen={() => does.wide(p, w)} />
+              <Line key={w.key} item={`also:${w.key}`} mark={<i className="hn-dot" data-is={w.is} />} text={w.question} small={small(p)} at={w.at} time={w.at ? lasted(does.now - Date.parse(w.at)) : ''} bold onOpen={() => does.wide(p, w)} />
             ))}
           </ul>
         </>

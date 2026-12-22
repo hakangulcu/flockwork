@@ -19,6 +19,7 @@ import {
   PROTOCOL_VERSION,
   GIVE_WORK,
   GO_ON,
+  OUTSIDE_WORK,
   CHAT_TOOLS,
   LOOP_MESSAGES,
   OWN_REQUESTS,
@@ -55,6 +56,7 @@ import {
   type Project,
   type Provider,
   type RemovedAccount,
+  type RequestAbout,
   type RuleSet,
   type SetupState,
   type SlashCommand,
@@ -69,6 +71,7 @@ import {
   type WindowCommand,
   type WindowCommandBody,
   type Effort,
+  type OutsideText,
 } from '../shared/protocol.js';
 import { AgentTree } from './agents.js';
 import { EndedAgents } from './ended-agents.js';
@@ -92,6 +95,7 @@ import {
   type DescribedSession,
   type OpenSession,
   type PromptImage,
+  type RequestCall,
 } from './adapters/types.js';
 import { commandRefusal, refusals, usableCommands } from './commands.js';
 import { claudeConfigRoot, findTranscript, hasTranscript, prepareFork, removeStagedFork } from './adapters/claude-common.js';
@@ -114,7 +118,7 @@ import { logOf } from './adapters/gemini-log.js';
 import { EFFORTS, isPidAlive, killTree, nearest, processStart, realPath, slashName, type Process } from './adapters/common.js';
 import { startedBy } from './adapters/own-group.js';
 import { appError, factsIn, isAuthError } from '../shared/clean.js';
-import { buildHandoverBrief, claudeModelKey, mapModelAndEffort, modelLimitLabel, pickHandoverAccount } from './handover.js';
+import { FROM_OUTSIDE, buildHandoverBrief, claudeModelKey, mapModelAndEffort, modelLimitLabel, pickHandoverAccount } from './handover.js';
 import { briefRecords, hasReply, hidden, readCode, sentUnread, type CodeFacts } from './handover-facts.js';
 import { AtLimit, type Refusal } from './limits.js';
 import { LimitReadings, type LIMITS_POLL } from './limit-readings.js';
@@ -160,10 +164,12 @@ import { POLICY_FILE, Policy, allowedMode, allowedModel, policyModel } from './p
 import { inOrder, nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager } from './ranks.js';
 import { APP_QUIT, ENDED_HERE, INTERRUPTED_HERE, OTHER_SESSION, interruptedBy, type TurnCut } from '../shared/cuts.js';
+import { OutsideReading, inFront, inHeader, known, mayGiveWork, ofCommand, passedOn } from './provenance.js';
 import { onlyAnswers } from '../shared/ranks.js';
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../shared/arranged.js';
 import { pastKey, scopeKey, type BriefSource, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
+import { aboutRequest, EVENTS_READ } from './request-about.js';
 import { defaultBranch, findRepos, gitPlace, inTempFolder, listBranches } from './repos.js';
 import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatName, defaultImportedCard, fromFirstWords, modelKey, prepareImportTarget, resolveImportedModel } from './import.js';
 import { CalledChats } from './called.js';
@@ -354,12 +360,13 @@ interface Over {
 }
 
 // A request of the app itself, on the card of `from`. GIVE_WORK: may this Ask first chat give an Auto chat work? GO_ON: may
-// these two go on writing to each other? The other chat's calls then wait on it too: one question for both.
+// these two go on writing to each other? The other chat's calls then wait on it too: one question for both. OUTSIDE_WORK: may
+// this chat, which has read text from outside, give the other one work?
 interface PairRequest {
   id: string;
   from: Chat;
   to: Id;
-  tool: typeof GIVE_WORK | typeof GO_ON;
+  tool: typeof GIVE_WORK | typeof GO_ON | typeof OUTSIDE_WORK;
   question: string;
   waiting: Set<{ by: Runtime; answer: (said: boolean | 'later' | 'closed') => void }>; // calls that wait for the answer
   askers: Map<Runtime, Chat>; // who hears the answer: in such a call, else as a message
@@ -381,7 +388,7 @@ export interface Runtime {
   unsubscribe: (() => void) | null;
   inTurn: boolean;
   turnFor: TurnFor;
-  userSpokeLast: boolean; // the last message this turn read is the user's own: new_task may start tasks at once
+  userSpokeLast: boolean; // the last this turn read from anybody is the user's own message: new_task may start tasks at once
   commandTurn: boolean; // the turn runs a slash command: its output is no news for a Mac notification
   lastStep: { name: string; ok: boolean | null; refused: boolean } | null; // the turn's last tool call, for an empty answer
   toolNames: Map<string, string>; // callId -> tool name, this turn
@@ -490,10 +497,11 @@ const sameToken = (mine: string, given: string): boolean => {
 
 const PAIR = 'pair-'; // how the ids of the app's own requests start
 const PAIR_GO_ON = `${PAIR}go-on-`; // of those, the GO_ON ones
+const PAIR_OUTSIDE = `${PAIR}outside-`; // and the OUTSIDE_WORK ones
 // Of such a request that went away without an answer, which its chat may have been promised: for its next turn.
 const closedText = (why: string, requestId: string, question: string): string =>
   `${why} before the user answered: "${question}" Nothing was sent${
-    requestId.startsWith(PAIR_GO_ON) ? '. If you still need it, send it again.' : ', and the request is closed. If you still need it, ask or tell that chat again: the user is asked again.'
+    requestId.startsWith(PAIR_GO_ON) ? '. If you still need it, send it again.' : requestId.startsWith(PAIR_OUTSIDE) ? ", and the request is closed. Send it again only if the user's order needs it." : ', and the request is closed. If you still need it, ask or tell that chat again: the user is asked again.'
   }`;
 // In place of the rules a chat was told last: its instructions or its context may hold others than the app has written down. Its
 // next turn then hears the ones of now, also that there are none. No rules text is just a space.
@@ -553,6 +561,7 @@ export class Engine {
   // it is a found one that left the map (leftAt).
   private readonly removed = new Map<Id, Chat>();
   private readonly insteadOf = new Map<Id, Id>(); // an answer that a wall dropped, and the letter in its place
+  private readonly reading = new OutsideReading(MCP_SERVER_NAME);
   private readonly removedProjects = new Map<Id, Project>();
   private readonly removedTasks = new Map<Id, Task>(); // the tasks of removed projects
   private readonly rules = new Map<string, RuleSet>();
@@ -778,6 +787,7 @@ export class Engine {
       {
         started: this.started,
         show: (by, account, sessionId, listed, doubt) => this.showCalled(by, account, sessionId, listed, doubt),
+        found: () => [...this.chats.values(), ...this.leftChats()].filter((c) => c.found),
         now: () => this.now(),
         closing: () => this.closing,
         store: this.store,
@@ -1120,7 +1130,7 @@ export class Engine {
       const project = this.projects.get(t.projectId);
       (this.removedProjects.has(t.projectId) || unreadable.has(t.projectId) ? this.removedTasks : this.tasks).set(t.id, { ...t, baseBranch: t.baseBranch ?? project?.baseBranch ?? 'main', codeWorktreePath: t.codeWorktreePath ?? null, log: t.log ?? [] });
     }
-    for (const r of this.store.listRules()) this.rules.set(scopeKey(r.scope), { ...r, mayPublish: r.mayPublish ?? null, localFirst: r.localFirst ?? null, handover: r.handover ?? null }); // stored before these fields
+    for (const r of this.store.listRules()) this.rules.set(scopeKey(r.scope), { ...r, mayPublish: r.mayPublish ?? null, localFirst: r.localFirst ?? null, askOutside: r.askOutside ?? null, handover: r.handover ?? null }); // stored before these fields
     for (const l of this.store.listLimits()) if (this.accounts.has(l.accountId) && l.reported !== false) this.limits.set(l.accountId, l);
     // After a restart no chat process runs: every chat is loaded as it was left, and nothing is started.
     const stored = this.store.listChats();
@@ -2467,14 +2477,54 @@ export class Engine {
   }
 
   private newMessage(m: Omit<Message, 'id' | 'at' | 'replyTo' | 'reason'> & Partial<Pick<Message, 'replyTo' | 'reason'>>): Message {
-    const local = m.from !== 'user' && m.from !== 'app' && this.onlyAnswers(this.chats.get(m.from) ?? this.removed.get(m.from));
-    return this.saveMessage({ replyTo: null, reason: null, ...m, ...(local ? { byLocal: true } : {}), id: randomUUID(), at: this.iso() });
+    const by = this.chats.get(m.from) ?? this.removed.get(m.from);
+    const local = !!by && this.onlyAnswers(by);
+    const outside = 'readOutside' in m ? m.readOutside : by?.readOutside;
+    const message = this.saveMessage({ replyTo: null, reason: null, ...m, ...(local ? { byLocal: true } : {}), ...(outside ? { readOutside: outside } : {}), id: randomUUID(), at: this.iso() });
+    if (m.status === 'delivered') this.hasRead(message);
+    return message;
+  }
+
+  // Text from outside came into the work of this chat (provenance.ts).
+  private tookIn(chat: Chat | undefined, text: OutsideText | null): void {
+    if (!chat || !text) return;
+    const r = this.runtimes.get(chat.id);
+    if (r) r.userSpokeLast = false; // a task that starts now could be the wish of that text
+    if (chat.readOutside) return;
+    chat.readOutside = text;
+    this.saveChat(chat);
+  }
+
+  // The chat that this message went to has it now, with what its sender had from outside.
+  private hasRead(m: Message | undefined): void {
+    if (m?.readOutside) this.tookIn(this.chats.get(m.to), m.from === 'user' ? m.readOutside : passedOn(m.readOutside));
+  }
+
+  // An ask or tell of another chat, but not what one that this chat manages tells it: that is news of the work it has.
+  private isOrder(chat: Chat, messageId: Id | null): boolean {
+    const m = messageId ? this.store.getMessage(messageId) : undefined;
+    const by = m && (this.chats.get(m.from) ?? this.removed.get(m.from));
+    return !!m && !!by && (m.kind === 'ask' || m.kind === 'tell') && !this.manages(chat, by);
+  }
+
+  // A new order begins this turn: what the chat read from outside before does not count for it. One of the user also closes the
+  // requests that came of that; one of another chat leaves it as it is while the user has not answered such a request.
+  // goesOn: the turn does the work of one that was cut too, with what that read.
+  private newOrder(chat: Chat, r: Runtime, byUser: boolean, goesOn: boolean): void {
+    const open = [...r.pairs].filter(([, p]) => p.tool === OUTSIDE_WORK);
+    if (open.length && !byUser) return;
+    if (chat.readOutside && !goesOn) chat.readOutside = null;
+    if (!byUser) return;
+    if (chat.givesOutsideTo) delete chat.givesOutsideTo;
+    for (const [id] of open) this.closePair(r, id, 'The user gave you a new order');
+    if (open.length) this.afterAnswer(chat, r);
   }
 
   // `why` it has this status; a failure without one says that its cause is not known.
   private setMessageStatus(id: Id | null, status: Message['status'], why?: string): void {
     if (!id) return;
     const m = this.store.getMessage(id);
+    if (m && status === 'delivered') this.hasRead(m);
     if (m && (m.status !== status || (why !== undefined && m.statusReason !== why))) {
       this.saveMessage({ ...m, status, ...(why !== undefined || status === 'failed' ? { statusReason: why ?? null } : {}) });
       const toldBy = this.runtimes.get(m.to)?.toldBy;
@@ -2507,6 +2557,8 @@ export class Engine {
     const event = this.store.appendTranscript(chatId, at, item);
     this.emit({ type: 'transcript', event });
     this.words.follow(event);
+    this.tookIn(this.chats.get(chatId), this.reading.follow(chatId, item));
+    if (item.type === 'user_text' && item.messageId) this.hasRead(this.store.getMessage(item.messageId));
   }
 
   private runtime(chatId: Id): Runtime {
@@ -2701,15 +2753,16 @@ export class Engine {
     return a;
   }
 
-  private header(from: Chat): string {
+  // outside: what the sender had from outside when it wrote; else what it has now.
+  private header(from: Chat, outside: OutsideText | null = from.readOutside ?? null): string {
     const project = (this.projects.get(from.projectId) ?? this.removedProjects.get(from.projectId))?.name ?? 'unknown';
     const account = this.accounts.get(from.accountId)?.name ?? 'unknown';
-    return `[From chat "${plainName(from.name)}", project ${plainName(project)}, account ${plainName(account)}]`;
+    return `[From chat "${plainName(from.name)}", project ${plainName(project)}, account ${plainName(account)}${inHeader(outside)}]`;
   }
 
   // A message as the other chat reads it: who it is from, the sender's line for the user, the text.
-  private letter(from: Chat, text: string, summary?: string | null): string {
-    return `${this.header(from)}\n${summary ? `${USER_LINE}${summary}\n` : ''}${text}`;
+  private letter(from: Chat, text: string, summary?: string | null, outside?: OutsideText | null): string {
+    return `${this.header(from, outside)}\n${summary ? `${USER_LINE}${summary}\n` : ''}${text}`;
   }
 
   // cwds: where its chat works, when that may be another folder than the project's.
@@ -3202,11 +3255,12 @@ export class Engine {
         if (event.why) this.notify(chat, `${chat.name} needs you`, event.why);
         return;
       case 'item':
+        if (event.peer) r.userSpokeLast = false;
         // The core writes the items it knows better: user_text (with the sender) and turn_end (with usage).
         if (event.item.type === 'user_text' || event.item.type === 'turn_end') return;
         if (event.item.type === 'assistant_text' || event.item.type === 'thinking') this.dropLive(chatId, event.item.type);
         else if (event.item.type === 'tool_call' && !event.item.subagentOf) this.dropLive(chatId);
-        this.transcript(chatId, event.item);
+        this.transcript(chatId, event.item.type === 'permission_request' ? { ...event.item, ...this.aboutRequest(chat, r, event.item, event.call) } : event.item);
         this.followStep(chat, r, event.item);
         r.lastCommand.follow(event.item);
         if (r.agents.follow(event.item)) this.showAgents(chat, r);
@@ -3375,7 +3429,7 @@ export class Engine {
         const text = event.error ?? `The process ended with code ${event.code ?? 'unknown'}.`;
         if (wasInTurn) this.endsCut(chatId, 'error');
         this.transcript(chatId, { type: 'error', text });
-        this.notify(chat, `${chat.name} crashed`, text);
+        this.notify(chat, `${chat.name} failed`, text);
         this.failPending(chatId, `"${chat.name}" crashed before it answered.`);
         if (event.error && isAuthError(event.error)) this.auth.onAuthError(chat);
         return;
@@ -3695,7 +3749,7 @@ export class Engine {
       const said = new Set(same.flatMap((a) => a.said ?? []));
       const text = inOrder(said, whole);
       const missing = [...new Set(same.flatMap((a) => a.missing ?? []))];
-      this.answerAsk(rec, chat, [text, ...missing].join('\n\n'), { wake: !(rec.call === null && live.has(rec.from)) });
+      this.answerAsk(rec, chat, [text, ...missing].join('\n\n'), { wake: !(rec.call === null && live.has(rec.from)), wordless: !replied && !said.size && !missing.length });
     }
     // A question it read during the turn and left is its next turn.
     for (const { rec, d } of r.during.splice(0)) {
@@ -3796,7 +3850,7 @@ export class Engine {
       j.needs = j.needs.filter((a) => a !== ask);
       if (j.needs.length || !chat) continue;
       r!.jobs = r!.jobs.filter((x) => x !== j);
-      for (const a of j.askers) this.answerAsk(a, chat, a.said?.join('\n\n') ?? `${chat.name} ended its turn without a reply.`);
+      for (const a of j.askers) this.answerAsk(a, chat, a.said?.join('\n\n') ?? `${chat.name} ended its turn without a reply.`, { wordless: !a.said });
     }
   }
 
@@ -3839,8 +3893,9 @@ export class Engine {
   private handed(chat: Chat, id: Id | undefined, turn: number | undefined): void {
     const r = this.runtime(chat.id);
     if (!id) return;
-    if (this.turnRuns(r, turn)) (r.given ??= []).push(id);
-    else this.restore(chat, [id]);
+    if (!this.turnRuns(r, turn)) return this.restore(chat, [id]);
+    (r.given ??= []).push(id);
+    this.hasRead(this.store.getMessage(id));
   }
 
   private turnRuns(r: Runtime, turn: number | undefined): boolean {
@@ -4210,7 +4265,7 @@ export class Engine {
     const step = this.doing(target);
     const was = step ? `It was ${step[0]!.toLowerCase()}${step.slice(1)}, for ${span(this.now() - Date.parse(target.step!.since))}. ` : '';
     this.newMessage({ from: caller.id, to: target.id, kind: 'interrupt', text: args.reason, status: 'delivered' });
-    this.transcript(target.id, { type: 'note', text: interruptedBy(caller.name, args.reason) });
+    this.transcript(target.id, { type: 'note', text: interruptedBy(caller.name, `"${plainName(args.reason)}"`) });
 
     // Its waiting calls end with the turn, and the jobs that needed them. Its tickets stay: their answers come to it as
     // messages, as it was told.
@@ -4219,7 +4274,7 @@ export class Engine {
       this.goesOn(target.id, rec);
     }
     // Everyone who waited on this turn learns it now; the caller from this call's result, not from an extra message.
-    const why = `"${caller.name}" interrupted "${name}" before it answered: ${args.reason}`;
+    const why = `"${caller.name}" interrupted "${name}" before it answered: "${plainName(args.reason)}".`;
     const news: string[] = [];
     for (const rec of this.takeWaiting(r, false)) {
       if (rec.from !== caller.id) {
@@ -4666,7 +4721,7 @@ export class Engine {
     if (!anyHistory) return { hasHistory: false, brief: '' };
 
     const nameOf = (id: Id) => this.visiblePeer(viewerAccountId, id)?.name ?? 'another chat';
-    const openAsks: { direction: 'incoming' | 'outgoing'; peerName: string; text: string }[] = [];
+    const openAsks: { direction: 'incoming' | 'outgoing'; peerName: string; text: string; outside?: boolean }[] = [];
     for (const a of r.outgoing.filter((x) => !x.done)) {
       const peer = this.visiblePeer(viewerAccountId, a.to);
       if (!peer) continue;
@@ -4678,7 +4733,7 @@ export class Engine {
       const peer = this.visiblePeer(viewerAccountId, a.from);
       if (!peer) continue;
       const m = this.store.getMessage(a.messageId);
-      openAsks.push({ direction: 'incoming', peerName: peer.name, text: m?.text ?? '' });
+      openAsks.push({ direction: 'incoming', peerName: peer.name, text: m?.text ?? '', outside: !!m?.readOutside });
     }
     // Its last words with others, and all that is still on its way to them. The user's own words stand in the orders.
     const recent = this.store.recentMessagesOf(chat.id, 12).filter((m) => m.from !== 'user');
@@ -4693,6 +4748,7 @@ export class Engine {
         byLocal: m.byLocal,
         ...(m.from === chat.id ? { to: nameOf(m.to) } : {}),
         ...(m.status === 'answered' ? { state: 'answered' } : m.from !== chat.id ? {} : m.status === 'queued' ? { state: 'not read yet' } : m.status === 'failed' ? { state: 'not delivered' } : m.kind === 'tell' && !hasReply(this.store, m.id) ? { state: 'delivered, no reply so far' } : {}),
+        outside: !!m.readOutside,
       }));
     const rules = this.rulesOf(chat);
     const brief = buildHandoverBrief(
@@ -5088,8 +5144,8 @@ export class Engine {
       const from = this.chats.get(m.from) ?? this.removed.get(m.from);
       if (m.from !== 'user' && !from) return [];
       const text =
-        m.kind === 'answer' ? this.answerLetter(from!, m.replyTo ?? m.id, this.wroteLocally(m, from!) ? asMaterial(from!.name, m.text) : m.text)
-        : m.kind === 'ask' || m.kind === 'tell' ? this.letter(from!, m.text, m.summary)
+        m.kind === 'answer' ? this.answerLetter(from!, m.replyTo ?? m.id, this.wroteLocally(m, from!) ? asMaterial(from!.name, m.text) : m.text, m.readOutside ?? null)
+        : m.kind === 'ask' || m.kind === 'tell' ? this.letter(from!, m.text, m.summary, m.readOutside ?? null)
         : m.byApp ? `[From the app] ${m.text}`
         : m.text;
       const images = m.images && this.storedImages(m.images);
@@ -5135,8 +5191,12 @@ export class Engine {
     const restored = command || alone ? [] : r.queue.slice(0, before < 0 ? undefined : before).filter((q) => q.restored && !slashName(q.text));
     r.queue = r.queue.filter((q) => !restored.includes(q));
     const all = [...restored, ...also, d];
+    // One that a turn had already, and that comes again after an error, is no new order.
+    const again = (q: Delivery) => !!q.restored && !!q.messageId && (r.shown.has(q.messageId) || this.store.showsMessage(chat.id, q.messageId));
+    const orders = all.filter((q) => (q.from === 'user' ? !q.byApp && !q.shell && !slashName(q.text) : this.isOrder(chat, q.messageId)) && !again(q));
+    if (orders.length) this.newOrder(chat, r, orders.some((q) => q.from === 'user'), all.some(again));
     r.turnFor = all.some((q) => q !== d && q.from === 'user' && !q.shell) ? 'user' : turnFor(d);
-    r.userSpokeLast = d.from === 'user' && !d.byApp;
+    r.userSpokeLast = d.from === 'user' && !d.byApp && !chat.readOutside; // still there: this goes on with what a cut turn read
     r.commandTurn = command;
     r.lastStep = null;
     r.toolNames.clear();
@@ -5199,6 +5259,7 @@ export class Engine {
       text = `[Note from the app] ${brief}\n\n${text}`;
     }
     for (const q of all) if (q.text && !q.shell && !q.shown && !shown(q.messageId, q.restored !== undefined)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.byApp ? 'app' : q.from, ...(q.images ? { images: q.images.refs } : {}), ...withId(q.messageId) });
+    for (const id of r.given) this.hasRead(this.store.getMessage(id));
     this.updateWaiting(chat.id); // it works on something else now than the answer of a ticket
     if (!chat.waitingFor && !r.needsPermission && !r.userQuestions.size) chat.state = this.begun(r) ? 'working' : 'starting';
     this.saveChat(chat);
@@ -5379,27 +5440,29 @@ export class Engine {
     if (r) r.left = r.left.filter((a) => a !== rec);
   }
 
-  private answerAsk(rec: AskRec, by: Chat, text: string, opts: { wake?: boolean; reason?: string; summary?: string | null } = {}): void {
-    const needs = by.needs?.length && !this.onlyAnswers(by) ? `\n\n[From the app] The user is shown already that "${by.name}" waits for them: ${by.needs.map((n) => `"${n.what}"`).join(', ')}. Do not ask them again for it.` : '';
-    if (!rec.done) this.store.atomic(() => this.settleAnswered(rec, by, text + needs, opts));
+  // wordless: the text is the app's alone, with no word of a chat, so nothing that one read from outside is in it.
+  private answerAsk(rec: AskRec, by: Chat, text: string, opts: { wake?: boolean; reason?: string; summary?: string | null; wordless?: boolean } = {}): void {
+    const needs = by.needs?.length && !this.onlyAnswers(by) ? `\n\n[From the app] The user is shown already that "${by.name}" waits for them: ${by.needs.map((n) => `"${plainName(n.what)}"`).join(', ')}. Do not ask them again for it.` : '';
+    if (!rec.done) this.store.atomic(() => this.settleAnswered(rec, by, text + needs, { ...opts, wordless: opts.wordless && !needs }));
   }
 
-  private settleAnswered(rec: AskRec, by: Chat, text: string, opts: { wake?: boolean; reason?: string; summary?: string | null }): void {
+  private settleAnswered(rec: AskRec, by: Chat, text: string, opts: { wake?: boolean; reason?: string; summary?: string | null; wordless?: boolean }): void {
     this.finishAsk(rec);
     this.dropNotes({ id: rec.messageId, from: rec.from });
     const shown = this.onlyAnswers(by) ? asMaterial(by.name, text) : text;
-    const letter = this.answerLetter(by, rec.id, shown);
+    const outside = opts.wordless ? null : by.readOutside;
+    const letter = this.answerLetter(by, rec.id, shown, outside);
     // In the asker's hands: as the result of its call, or of another call that ends with the same text.
     const read = opts.wake === false || (!!rec.call && !rec.joined);
     if (!rec.silent) {
       this.setMessageStatus(rec.messageId, 'answered');
-      const m = this.newMessage({ from: by.id, to: rec.from, kind: 'answer', text, replyTo: rec.messageId, status: 'queued', reason: opts.reason ?? null, ...(opts.summary ? { summary: opts.summary } : {}) });
+      const m = this.newMessage({ from: by.id, to: rec.from, kind: 'answer', text, replyTo: rec.messageId, status: 'queued', reason: opts.reason ?? null, ...(opts.summary ? { summary: opts.summary } : {}), readOutside: outside ?? undefined });
       rec.answer = m.id;
       const asker = this.chats.get(rec.from);
       if (read && asker) this.handed(asker, m.id, rec.turn);
       this.links.roundTrip(by.id, rec.from);
     } else if (!read) {
-      rec.answer = this.newMessage({ from: by.id, to: rec.from, kind: 'note', text: letter, status: 'queued' }).id;
+      rec.answer = this.newMessage({ from: by.id, to: rec.from, kind: 'note', text: letter, status: 'queued', readOutside: outside ?? undefined }).id;
     }
     const d: Delivery = { text: letter, from: by.id, waiter: null, messageId: rec.answer ?? null, answerTo: rec };
     if (rec.late) {
@@ -5409,7 +5472,7 @@ export class Engine {
     }
     if (rec.call || opts.wake === false) this.goesOn(rec.from, rec);
     if (rec.call) {
-      this.resolveCall(rec, { text: shown, answer: rec.answer });
+      this.resolveCall(rec, { text: inFront(by.name, outside) + shown, answer: rec.answer });
       return;
     }
     this.updateWaiting(rec.from);
@@ -5417,13 +5480,17 @@ export class Engine {
     if (opts.wake !== false && asker) this.deliver(asker, d);
   }
 
-  private answerLetter(by: Chat, ticket: string, text: string): string {
-    if (this.store.getMessage(ticket)?.kind === 'tell') return `[Reply to your message] ${this.header(by).slice(1, -1)}\n${text}`;
-    return `[Answer to your ask, ticket ${short(ticket)}] ${this.header(by).slice(1, -1)}\n${text}`;
+  private answerLetter(by: Chat, ticket: string, text: string, outside?: OutsideText | null): string {
+    if (this.store.getMessage(ticket)?.kind === 'tell') return `[Reply to your message] ${this.header(by, outside).slice(1, -1)}\n${text}`;
+    return `[Answer to your ask, ticket ${short(ticket)}] ${this.header(by, outside).slice(1, -1)}\n${text}`;
   }
 
-  private withSaid(rec: Pick<AskRec, 'to' | 'said'>, reason: string): string {
+  private withSaid(rec: Pick<AskRec, 'to' | 'said'> & { from?: Id }, reason: string): string {
     const by = this.chats.get(rec.to) ?? this.removed.get(rec.to);
+    if (rec.said && by?.readOutside) {
+      reason += `\n${inFront(by.name, by.readOutside).trimEnd()}`;
+      if (rec.from) this.tookIn(this.chats.get(rec.from), passedOn(by.readOutside)); // else with the message that it goes into
+    }
     if (rec.said && by && this.onlyAnswers(by)) return `${reason}\n${asMaterial(by.name, rec.said.join('\n\n'))}`;
     return rec.said ? `${reason}\nBefore that, "${this.chats.get(rec.to)?.name ?? this.removed.get(rec.to)?.name ?? rec.to}" had replied:\n${rec.said.join('\n\n')}` : reason;
   }
@@ -5443,7 +5510,8 @@ export class Engine {
     const sender = walled ? 'app' : rec.to;
     const text = walled ? reason : this.withSaid(rec, reason);
     const news = `[Your ask, ticket ${short(rec.id)}, failed] ${text}`;
-    const note = () => this.newMessage({ from: sender, to: rec.from, kind: 'note', text: news, status: 'queued' }).id;
+    // The app's own words, but for what the chat had replied.
+    const note = () => this.newMessage({ from: sender, to: rec.from, kind: 'note', text: news, status: 'queued', readOutside: (!walled && rec.said && to?.readOutside) || undefined }).id;
     if (rec.late) {
       note();
       return this.sendHeld(rec);
@@ -5729,7 +5797,14 @@ export class Engine {
     const loop = this.loops.get(pairKey(caller.id, target.id));
     if (loop?.no) throw this.loopRefused(target);
     if (this.loopBrake && loop && loop.sent >= this.loopMessages) return GO_ON;
-    return permissionRank(caller.permissionMode) < permissionRank(target.permissionMode) && !caller.givesWorkTo?.includes(target.id) ? GIVE_WORK : null;
+    if (permissionRank(caller.permissionMode) < permissionRank(target.permissionMode) && !caller.givesWorkTo?.includes(target.id)) return GIVE_WORK;
+    return this.asksOutside(caller, target) ? OUTSIDE_WORK : null;
+  }
+
+  // Does a rule keep the words of this chat, which has read text from outside, from becoming work for that one before the user agrees?
+  private asksOutside(caller: Chat, target: Chat | undefined): boolean {
+    const read = caller.readOutside;
+    return !!read && !!target && !caller.givesOutsideTo?.includes(target.id) && [caller, target].some((c) => this.rulesFor(c.projectId, c.taskId).askOutside);
   }
 
   private loopRefused(target: Chat): ToolError {
@@ -5757,26 +5832,48 @@ export class Engine {
     for (const r of this.runtimes.values()) for (const [id, p] of [...r.pairs]) if (p.tool === GO_ON && which(p)) this.answerPair(r, id, true, false, word);
   }
 
+  // What stands beside a request: at once, and again when git has answered, while the request is open. The request itself
+  // shows whatever happens here.
+  private aboutRequest(chat: Chat, r: Runtime, { requestId, tool, input }: { requestId: string; tool: string; input: unknown }, call: RequestCall = {}): { about?: RequestAbout } {
+    const failed = (err: unknown) => this.log(`${this.who(chat.id)}: what a request is about could not be read: ${appError(err)}`);
+    try {
+      const asks = [...r.turnWaiters, ...r.questions, ...r.during.map((x) => x.rec), ...r.jobs.filter((j) => j.active).flatMap((j) => j.askers)];
+      const waits = [...new Set(asks.filter((a) => !a.done && !a.late).map((a) => a.from))];
+      const [projects, tasks] = [[...this.projects.values()], [...this.tasks.values()]];
+      const events = this.store.lastTranscriptEvents(chat.id, EVENTS_READ);
+      const { about, more } = aboutRequest({ chat, tool, input, call, project: this.project(chat.projectId), projects, tasks, home: this.home, events, message: (id) => this.store.getMessage(id), waits });
+      more?.then((now) => {
+        if (this.chats.has(chat.id) && r.permissionRequests.has(requestId) && JSON.stringify(now) !== JSON.stringify(about)) this.transcript(chat.id, { type: 'permission_about', requestId, about: now });
+      }).catch(failed);
+      return { about };
+    } catch (err) {
+      failed(err);
+      return {};
+    }
+  }
+
   // Shows the user the request, and returns the target on a yes. The call, which runs since then, waits no longer than its
   // CLI does; the request stays open then, and the answer comes to the chat as a message.
-  private async userSaysYes(caller: Chat, target: Chat, tool: PairRequest['tool'], since: number, signal?: AbortSignal): Promise<Chat> {
+  private async userSaysYes(caller: Chat, target: Chat, tool: PairRequest['tool'], since: number, message: string, signal?: AbortSignal): Promise<Chat> {
     const r = this.runtime(caller.id);
     const same = (p: PairRequest) => p.tool === tool && ((p.from.id === caller.id && p.to === target.id) || (tool === GO_ON && p.from.id === target.id && p.to === caller.id));
     let pair = [...this.runtimes.values()].flatMap((x) => [...x.pairs.values()]).find(same);
     if (!pair) {
-      const requestId = `${tool === GO_ON ? PAIR_GO_ON : PAIR}${randomUUID()}`;
+      const requestId = `${{ [GO_ON]: PAIR_GO_ON, [GIVE_WORK]: PAIR, [OUTSIDE_WORK]: PAIR_OUTSIDE }[tool]}${randomUUID()}`;
       const [x, y] = [plainName(caller.name), plainName(target.name)];
       const question =
         tool === GO_ON
           ? `${x} and ${y} have written to each other ${this.loopMessages} times without a word from you. Let them go on?`
-          : `${x} asks before it acts, ${y} does not. Let ${x} give ${y} work?`;
+          : tool === OUTSIDE_WORK && caller.readOutside
+            ? mayGiveWork(x, y, caller.readOutside, cut(plainName(message)))
+            : `${x} asks before it acts, ${y} does not. Let ${x} give ${y} work?`;
       pair = { id: requestId, from: caller, to: target.id, tool, question, waiting: new Set(), askers: new Map() };
       r.pairs.set(requestId, pair);
       r.permissionRequests.add(requestId);
       caller.openRequests = [...(caller.openRequests ?? []), { requestId, question }];
       this.transcript(caller.id, { type: 'permission_request', requestId, tool, input: { question } });
       if (r.needsPermission) this.saveChat(caller);
-      else this.showPermission(caller, r, tool === GO_ON ? question : undefined);
+      else this.showPermission(caller, r, tool === GIVE_WORK ? undefined : question);
     }
     const { waiting, askers } = pair;
     if (!askers.has(r)) {
@@ -5814,7 +5911,8 @@ export class Engine {
     const { from, to, tool, waiting, askers } = r.pairs.get(requestId)!;
     this.dropPair(r, requestId);
     if (tool === GO_ON) this.loops.set(pairKey(from.id, to), { sent: 0, no: !yes });
-    else if (yes && remember) from.givesWorkTo = [...(from.givesWorkTo ?? []), to];
+    else if (yes && remember && tool === OUTSIDE_WORK) from.givesOutsideTo = [...(from.givesOutsideTo ?? []), to];
+    else if (yes && remember && tool === GIVE_WORK) from.givesWorkTo = [...(from.givesWorkTo ?? []), to];
     this.saveChat(from);
     const name = (this.chats.get(to) ?? this.removed.get(to))?.name ?? to;
     const did = tool === GO_ON ? `let ${from.name} and ${name} go on` : `let ${from.name} give ${name} work`;
@@ -5831,7 +5929,7 @@ export class Engine {
           ? yes
             ? `${remember ? 'The user said yes' : word ? `The user wrote to ${word.to === chat ? 'you' : `"${word.to.name}"`}` : 'The user lets chats go on'}: you and "${other}" may write to each other again`
             : `The user said no: you and "${other}" may not write to each other any more until the user writes to one of you. Finish with what you have and say where things stand`
-          : !remember ? `You can give "${other}" work now` : yes ? `The user said yes: you may give "${other}" work from now on` : `The user said no: you may not give "${other}" work`;
+          : !remember ? `You can give "${other}" work now` : yes ? `The user said yes: you may give "${other}" work ${tool === OUTSIDE_WORK ? 'until their next order to you' : 'from now on'}` : `The user said no: you may not give "${other}" work`;
       const text = `${said}.${yes ? ' Nothing was sent before: send it now if it is still needed.' : ''}`;
       // The turn that the user's words start has this in front. Any other words of theirs bring no turn that reads it: it
       // gets one of its own, after them, so not as 'user', which would hold back what they write meanwhile.
@@ -5935,7 +6033,7 @@ export class Engine {
     const tasks = [...this.tasks.values()]
       .filter((t) => t.projectId === caller.projectId && t.status !== 'dismissed')
       // What another chat only suggested is still that chat's text.
-      .filter((t) => t.status !== 'suggested' || !t.suggestedBy || !this.chats.has(t.suggestedBy) || !!this.visiblePeer(caller.accountId, t.suggestedBy))
+      .filter((t) => t.status !== 'suggested' || !t.suggestedBy || !(this.chats.has(t.suggestedBy) || this.removed.has(t.suggestedBy)) || !!this.visiblePeer(caller.accountId, t.suggestedBy))
       // A suggestion from a local model is for the user alone.
       .filter((t) => t.status !== 'suggested' || !t.suggestedBy || !this.onlyAnswers(this.chats.get(t.suggestedBy) ?? this.removed.get(t.suggestedBy)))
       .map((t) => {
@@ -6033,7 +6131,7 @@ export class Engine {
     const since = Date.now();
     const known = [...self.questions];
     let target = await this.arrives(caller, this.meant(caller, args.chat));
-    for (let word; (word = this.needsWord(caller, target, 'ask')); ) target = await this.userSaysYes(caller, target, word, since, signal);
+    for (let word; (word = this.needsWord(caller, target, 'ask')); ) target = await this.userSaysYes(caller, target, word, since, args.message, signal);
     const wall = this.chatWallReason(caller.accountId, target.accountId);
     if (wall) throw new ToolError(`Refused: cannot reach that chat because ${wall}.`);
     const refused = this.refuse(caller, target, 'ask', args, await this.atLimit.whyNot(target, caller));
@@ -6069,7 +6167,7 @@ export class Engine {
       const letter: Delivery = { text: this.letter(caller, args.message, args.summary), from: caller.id, waiter: null, messageId: answer.id, answerTo: question };
       // The target is still in the turn that asked: its call returns the answer, and the end of that turn answers the caller.
       if (live) this.handed(target, answer.id, question.turn);
-      if (live) this.resolveCall(question, { text: args.message });
+      if (live) this.resolveCall(question, { text: inFront(caller.name, caller.readOutside) + args.message });
       if (mine.length) {
         if (!live) this.deliver(target, letter);
         return this.waitAgain(caller, mine, `Your answer went to "${target.name}".`, true, signal);
@@ -6117,7 +6215,7 @@ export class Engine {
         rec.resumes = tr.resumes = this.endCalls(
           tr,
           waiting,
-          `${need}:\n${args.summary ? `${USER_LINE}${args.summary}\n` : ''}${args.message}\n\n` +
+          `${need}:\n${inFront(caller.name, caller.readOutside)}${args.summary ? `${USER_LINE}${args.summary}\n` : ''}${args.message}\n\n` +
             `Answer with ask(chat: "${this.refFor(target, caller)}", message: ...): that call then returns the answer to your ask to "${waitedOn}"${several ? ' and to the others that wait' : ''}.`,
         );
         this.endIfAsked(self, asked, rec);
@@ -6375,7 +6473,7 @@ export class Engine {
   private async tell(caller: Chat, args: { chat: string; message: string; reason: string; summary?: string | null; ticket?: string }, signal?: AbortSignal): Promise<ToolResult> {
     const since = Date.now();
     let target = await this.arrives(caller, args.chat);
-    for (let word; (word = this.needsWord(caller, target, 'tell')); ) target = await this.userSaysYes(caller, target, word, since, signal);
+    for (let word; (word = this.needsWord(caller, target, 'tell')); ) target = await this.userSaysYes(caller, target, word, since, args.message, signal);
     const wall = this.chatWallReason(caller.accountId, target.accountId);
     if (wall) throw new ToolError(`Refused: cannot reach that chat because ${wall}.`);
     const open = this.runtime(caller.id).during.filter((x) => x.rec.from === target.id && !x.rec.done);
@@ -6532,7 +6630,7 @@ export class Engine {
           const later = goesOn ? ' It goes on by itself when an account has room, and its reply comes to you then.' : '';
           const why = `[No reply ${goesOn ? 'yet ' : ''}to your message to "${chat.name}"] ${end.why}${begun}${later}`;
           const text = this.withSaid({ to: chat.id, ...(before.size ? { said: [...before] } : {}) }, why);
-          return this.newMessage({ from: chat.id, to: teller.id, kind: 'note', text, replyTo: tell.id, status: 'queued' });
+          return this.newMessage({ from: chat.id, to: teller.id, kind: 'note', text, replyTo: tell.id, status: 'queued', readOutside: (before.size && chat.readOutside) || undefined }); // the app's words, but for what it had replied
         }
         this.setMessageStatus(tell.id, 'answered');
         return this.newMessage({ from: chat.id, to: teller.id, kind: 'answer', text: [inOrder(before, end.text), ...[...lacks.get(teller.id)!].map((c) => this.missingText(c, chat))].join('\n\n'), replyTo: tell.id, status: 'queued' });
@@ -6748,7 +6846,9 @@ export class Engine {
     let why = '';
     if (args.startNow) {
       if (!(r.inTurn && r.userSpokeLast)) {
-        why = " It is not started: startNow counts only when the last message you got is the user's own, not one of another chat or the app.";
+        why = caller.readOutside
+          ? ` It is not started: you have read text from outside (${caller.readOutside.what}), and the app cannot tell whose wish the task is.`
+          : " It is not started: startNow counts only when the last message you got is the user's own, not one of another chat or the app.";
       } else {
         this.newMessage({ from: caller.id, to: 'user', kind: 'new_task', text: args.name.trim(), reason: args.reason, status: 'delivered' });
         try {
@@ -6769,11 +6869,13 @@ export class Engine {
         }
       }
     }
-    const task = this.taskRecord(project, args.name, project.baseBranch, 'suggested', caller.id, args.reason);
+    // The user asked for a start and gets a suggestion: they read why.
+    const reason = args.startNow && !r.userSpokeLast && caller.readOutside ? `Waits for your Start: the chat has read text from outside since you wrote (${caller.readOutside.what}). ${args.reason}` : args.reason;
+    const task = this.taskRecord(project, args.name, project.baseBranch, 'suggested', caller.id, reason);
     this.tasks.set(task.id, task);
     this.saveTask(task);
-    this.newMessage({ from: caller.id, to: 'user', kind: 'new_task', text: task.name, reason: args.reason, status: 'delivered' });
-    this.notify(caller, `${caller.name} suggests a task`, `${task.name}: ${args.reason}`.slice(0, 200));
+    this.newMessage({ from: caller.id, to: 'user', kind: 'new_task', text: task.name, reason: reason, status: 'delivered' });
+    this.notify(caller, `${caller.name} suggests a task`, `${task.name}: ${reason}`.slice(0, 200));
     return { text: `Suggested the task "${task.name}" (id ${task.id}). The user starts it from the map.${why}` };
   }
 
@@ -6819,7 +6921,7 @@ export class Engine {
       this.saveChat(chat);
       if (!this.chats.has(chat.id)) return; // it left the app, with its project or alone
       const how = ended ? `${ended} before it was done.` : exitCode ? `Exit code ${exitCode}.` : null;
-      const m = this.newMessage({ from: 'user', to: chat.id, kind: 'shell', text: shellLetter(command, text, how), status: 'queued' });
+      const m = this.newMessage({ from: 'user', to: chat.id, kind: 'shell', text: shellLetter(command, text, how), status: 'queued', readOutside: known(ofCommand(command)) ?? undefined });
       this.keep(chat, { text: m.text, from: 'user', waiter: null, messageId: m.id, shell: true });
     });
   }
@@ -7265,7 +7367,7 @@ export class Engine {
     this.taskLog(task, 'info', said);
     this.saveTask(task);
     const waited = this.closeMergeNeeds(task);
-    for (const { chat, what } of waited) this.wake(chat, `${said} "${what}" is done: go on.`);
+    for (const { chat, what } of waited) this.wake(chat, `${said} "${plainName(what)}" is done: go on.`);
     const coder = task.coderChatId ? this.chats.get(task.coderChatId) : undefined;
     const coderParent = coder ? this.masterOf(coder.accountId, coder) : undefined;
     for (const id of [coder?.id, coderParent?.id]) {
@@ -8411,7 +8513,7 @@ export class Engine {
       q.resumes = [];
       this.updateWaiting(q.from);
       this.saveMessage({ ...m, to: to.id });
-      this.deliver(to, { text: this.letter(asker, m.text, m.summary), from: asker.id, waiter: q, messageId: m.id });
+      this.deliver(to, { text: this.letter(asker, m.text, m.summary, m.readOutside ?? null), from: asker.id, waiter: q, messageId: m.id });
     }
     // Of its notes on its own asks, those on an ask that moves are replaced by the list below, and the others stay with it.
     for (const a of own.filter((x) => moves(x) || toHeir(x))) this.dropNotes({ id: a.messageId, from: from.id });
@@ -8510,13 +8612,13 @@ export class Engine {
         { about: [], any, text: '.' },
         { about: old, any: others.map((c) => c.id), text: `\n"${from.name}" also asked chats that it does not manage:` },
         ...others.flatMap((c) => line(c, old)),
-        ...(merges.length ? [{ about: old, text: `\nYou wait now for what it waited for: ${merges.map((n) => `"${n.what}"`).join(', ')}. The user sees that, and the app starts your next turn when it is merged.` }] : []),
+        ...(merges.length ? [{ about: old, text: `\nYou wait now for what it waited for: ${merges.map((n) => `"${plainName(n.what)}"`).join(', ')}. The user sees that, and the app starts your next turn when it is merged.` }] : []),
         ...(job.length ? [{ about: old, text: `\nThe user asked "${from.name}":\n${job.join('\n')}` }] : []),
-        ...(report ? [{ about: old, text: `\nIts last report: ${quote(report, 1000)}` }] : []),
+        ...(report ? [{ about: old, text: `\nIts last report${from.readOutside ? ` (${FROM_OUTSIDE})` : ''}: ${quote(report, 1000)}` }] : []),
         { about: old, text: `\nTexts cut with … are whole in "${from.name}"'s chat. Continue the job from here.` },
       ];
       const said = this.visibleParts(to.accountId, parts);
-      this.newMessage({ from: 'app', to: to.id, kind: 'note', status: 'queued', text: said.map((p) => p.text).join(''), parts: said });
+      this.newMessage({ from: 'app', to: to.id, kind: 'note', status: 'queued', text: said.map((p) => p.text).join(''), parts: said, readOutside: (this.visiblePeer(to.accountId, from.id) && from.readOutside) || undefined });
     }
     // A chat in a turn reads its note at once, like a message from the user; else with its next turn.
     const note = (c: Chat, all: MessagePart[]): boolean => {
@@ -9224,6 +9326,7 @@ export class Engine {
           ...cmd.rules,
           mayPublish: cmd.rules.mayPublish ?? null,
           localFirst: typeof cmd.rules.localFirst === 'boolean' ? cmd.rules.localFirst : null,
+          askOutside: typeof cmd.rules.askOutside === 'boolean' ? cmd.rules.askOutside : null,
           handover,
         };
         if (rules.scope.level === 'project' && this.removedProjects.has(rules.scope.projectId)) this.project(rules.scope.projectId); // throws
@@ -9237,6 +9340,8 @@ export class Engine {
         this.rules.set(key, rules);
         this.store.putRules(rules);
         this.emit({ type: 'rules', rules });
+        // What waits for the user only because of this rule goes out when it is off.
+        for (const x of this.runtimes.values()) for (const [id, p] of [...x.pairs]) if (p.tool === OUTSIDE_WORK && !this.asksOutside(p.from, this.chats.get(p.to))) this.answerPair(x, id, true, false);
         for (const { chat, most: was } of before) {
           const most = effortFor(chat);
           if (most && !(was && isAbove(most, was))) this.lowerEffort(chat, most); // a higher default changes no open chat
@@ -9484,6 +9589,7 @@ export class Engine {
         const parentId = stays && this.chats.has(back.parentId ?? '') ? back.parentId : null;
         const chat = this.bringBack(back, { name, projectId: project.id, taskId, parentId, cwd: target.cwd, openElsewhere: target.openElsewhere }, task ? this.cameInto(task, existing.cwd) : undefined);
         restoredBack = { chat, prev };
+        this.freeTeams([chat]); // a script of a local model can have started it
         if (item.name?.trim()) this.store.putSetting(TITLED + chat.id, name);
         this.keepFrom(chat, places);
         if (runsOn !== undefined) this.store.putSetting(RAN_OUTSIDE + chat.id, `${this.iso()} ${runsOn ?? ''}`);

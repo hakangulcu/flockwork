@@ -45,6 +45,7 @@ import { heldAgain, matchShortcut } from './shortcuts';
 import type { Connection, ConnectionStatus } from './state/client';
 import { initialState, oldestInLine, reduce, sameScope, type ClientAction } from './state/reducer';
 import { takeLive } from './state/live';
+import { openedByHim } from './state/opened';
 import { takeScreen } from './state/screens';
 import { together } from './state/together';
 import { commandOf, forgetLeaving, keepLeaving, leaving, stillThere, type Leaving } from './state/leaving';
@@ -53,7 +54,7 @@ import { useSeen } from './state/seen';
 import { useArrival } from './state/arrival';
 import { forgetDrafts, ownWords, setDraft } from './state/drafts';
 import { always, forget, useSession } from './state/session';
-import { inOrder, keepLastProject, lastProject, useTabOrder } from './state/tabs';
+import { inOrder, keepLastProject, lastProject, projectForNew, useTabOrder } from './state/tabs';
 import { useFolds } from './state/folds';
 import { useKept } from './projects/kept';
 import { NEXT } from './state/pages';
@@ -304,9 +305,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   useEffect(() => {
     if (!mapShows) over(false); // a map that goes away under the pointer does not say that it left
   }, [mapShows, over]);
-  // Where a new chat or task goes: the project shown, or the only one. Else the dialog asks.
   const own = model?.ownProjects ?? [];
-  const projectForNew = own.find((p) => p.id === shown)?.id ?? (own.length === 1 ? own[0]!.id : '');
   useEffect(() => {
     if (own.some((p) => p.id === shown)) keepLastProject(shown);
   }, [shown, own.length]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -448,6 +447,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       if (!c) return;
       if (NEXT) return openThing({ kind: 'chat', id });
       leaveSettings(() => {
+        openedByHim(id);
         if (!(page === 'map' && panel === 'chat' && sel === id)) toMap(); // the same one full size: the way back stays
         if (c.projectId !== view) {
           setView(c.projectId);
@@ -660,6 +660,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       setAgentOf(null);
       setWithoutAgents(null);
       setPlace(null);
+      if (t === 'terminal' && openChat) openedByHim(openChat);
       setChosenTab(t);
     },
     agentId: agentShows ? agentOf!.agentId : null,
@@ -1483,6 +1484,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
                   onOrder={setOrder}
                   onNewChat={(id) => openNew({ project: id })}
                   onNewProject={() => setDialog('project')}
+                  acts={chatActs}
                 >
                   {offbar}
                   {toastBox}
@@ -1622,7 +1624,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       {dialog === 'new' && own.length > 0 && (
         <NewChatDialog
           model={model}
-          projectId={projectForNew}
+          projectId={projectForNew(own, model.chats, shown, lastProject())}
           last={lastProject()}
           run={run}
           onClose={() => {

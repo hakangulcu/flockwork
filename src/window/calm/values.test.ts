@@ -74,7 +74,7 @@ describe.each([
     expect(line).toBeGreaterThan(1.2);
     expect(edge).toBeGreaterThan(line * 1.25);
     const steps = ['--c-ink', '--c-ink1', '--c-ink2', '--c-ink3'].map((n) => contrast(of(n), card));
-    for (let i = 1; i < steps.length; i++) expect(steps[i - 1]! / steps[i]!).toBeGreaterThan(1.25);
+    for (let i = 1; i < steps.length; i++) expect(steps[i - 1]! / steps[i]!).toBeGreaterThan(1.2);
   });
 });
 

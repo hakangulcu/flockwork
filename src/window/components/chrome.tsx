@@ -143,13 +143,13 @@ export function Tree(props: {
                 small
                 says
                 tone={sum.border === 'bad' ? 'stuck' : 'needs'}
-                title={sum.border === 'bad' ? 'Crashed or at limit' : `${sum.needCount} ${sum.needCount === 1 ? 'chat needs' : 'chats need'} you`}
+                title={sum.border === 'bad' ? 'Failed or at its limit' : `${sum.needCount} ${sum.needCount === 1 ? 'chat needs' : 'chats need'} you`}
               >
                 {sum.needCount}
               </Chip>
             )}
             {isFolded && !sum.needCount && sum.badCount > 0 && (
-              <Chip small says tone="stuck" title="Crashed or at limit">
+              <Chip small says tone="stuck" title="Failed or at its limit">
                 !
               </Chip>
             )}

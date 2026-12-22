@@ -15,8 +15,9 @@ import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import type { OpenSession } from '../../src/engine/adapters/types.js';
 import type { Account, ChatSearch, RepoEntry, TakenOver, Trail, TranscriptEvent } from '../../src/shared/protocol.js';
 import { ChatFinder, type FinderDeps } from '../../src/engine/finder.js';
+import { emptyRuleSet } from '../../src/engine/rules.js';
 import { Store } from '../../src/engine/store.js';
-import { ACCOUNTS, git, startHarness, type Harness, type ToolReply } from './harness.js';
+import { ACCOUNTS, WITH_OLLAMA, git, startHarness, type Harness, type ToolReply } from './harness.js';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -351,6 +352,14 @@ it('keeps a closed chat for 30 minutes, brings the same one back when it is open
   await h.waitFor(() => !chats().length, 'off the map again');
   await looks();
   expect(h.engine.snapshot().removedChats).toHaveLength(1);
+  // While the switch is off nothing is deleted, and once it is on again the 14 days begin anew.
+  for (const [on, days] of [[false, 15], [true, 13]] as const) {
+    await h.cmd({ type: 'set_show_open_chats', on });
+    await looks();
+    clock += days * DAY;
+    await looks();
+    expect(h.engine.snapshot().removedChats).toHaveLength(1);
+  }
   clock += 2 * DAY;
   // Not where the company's rules keep the record: only once they are gone, at a later start.
   fs.writeFileSync(path.join(h.dataDir, 'policy.json'), '{ "version": 1, "keepRecord": true }');
@@ -1025,9 +1034,9 @@ it('reads what a chat wrote with others also when a command that names it brough
   const dir = repo('code/app');
   const worker = '11111111-2222-4333-8444-555555555555';
   session('s-lead', dir, 'Lead');
-  session('s-other', dir, 'Looks at processes');
+  session('s-other', dir, 'Runs it');
   write(fileOf('s-lead', dir), ...sends('1', 'worker', 'Build it'), gets('2', 'Built'));
-  write(fileOf('s-other', dir), commands('k1', 'ps -o command | grep claude'), result('k1', `claude --resume ${worker}`));
+  write(fileOf('s-other', dir), commands('k1', `claude --resume ${worker} -p 'Go on'`), result('k1', 'Built'));
   await open('s-lead', dir);
   await open('s-other', dir);
   session(worker, dir, 'Worker');
@@ -1228,6 +1237,12 @@ it('goes on here with a closed chat: the same session, now a chat of the app in 
   expect(projectOf('Plan the week')!.found).toBe(true);
   cli.close();
   await h.waitFor(() => h.chat('Plan the week').closedAt, 'closed');
+  // Not on an account that the rules leave out.
+  const rules = emptyRuleSet({ level: 'app' });
+  await h.cmd({ type: 'set_rules', rules: { ...rules, allowedProviders: ['gemini'] } });
+  await expect(h.cmd({ type: 'take_over_chat', chatId: id })).rejects.toThrow('Refused: the app rules allow only gemini providers, not claude.');
+  expect(h.chat('Plan the week').found).toBe('terminal');
+  await h.cmd({ type: 'set_rules', rules });
 
   const taken = await h.cmd<TakenOver>({ type: 'take_over_chat', chatId: id });
   expect(taken).toMatchObject({ chat: { id, projectId, found: null }, said: 'notes is a project of yours now. Its folder is no git repository: chats work there, but tasks need one.' });
@@ -1804,6 +1819,121 @@ it('adds a chat that only a command names under its caller, and says so when it 
   expect(messages()).toHaveLength(4);
 });
 
+it('puts no chat under one whose command only named it', async () => {
+  const [dir, other] = [repo('code/app'), repo('code/other')];
+  const [before, during] = ['11111111-2222-4333-8444-555555555555', '66666666-2222-4333-8444-555555555555'];
+  const at = (ms: number) => ({ timestamp: new Date(clock + ms).toISOString() });
+  session('s-c', dir, 'Caller');
+  const seen = `claude --resume ${before}`;
+  write(fileOf('s-c', dir), { ...commands('k1', 'ps -axo command | grep -E "claude|agy"'), ...at(-50_000) }, { ...result('k1', seen), ...at(-49_000) }, { ...commands('k2', 'python3 ~/agy/list.py'), ...at(-40_000) }, { ...result('k2', seen), ...at(-20_000) });
+  write(fileOf('s-c', dir), { ...commands('k3', 'python3 ~/agy/work.py'), ...at(-15_000) }, { ...result('k3', `made ${during}`), ...at(-5_000) });
+  // It was there before, and wrote since.
+  write(fileOf(before, other), { ...said(other, 'b1', 'There before'), ...at(-60_000) }, answered('b2', 'Done.'));
+  write(fileOf(during, dir), { ...said(dir, 'd1', 'Started by the script'), ...at(-10_000) }, { ...answered('d2', 'Done.'), ...at(-6_000) });
+  await open('s-c', dir);
+  await start();
+  await h.waitFor(() => h.chat('Started by the script')?.parentId, 'the one that the script started');
+  await looks();
+  expect(h.chat('Started by the script').parentId).toBe(h.chat('Caller').id);
+  expect(h.chat('There before')).toBeUndefined();
+  await open(before, other);
+  await h.waitFor(() => h.chat('There before'), 'the one that was there');
+  await looks();
+  expect(h.chat('There before').parentId ?? null).toBeNull();
+});
+
+it('knows a CLI that runs inside another command, or behind it, and waits for the time of a session that does not say it yet', async () => {
+  const dir = repo('code/app');
+  const at = (ms: number) => ({ timestamp: new Date(clock + ms).toISOString() });
+  const id = (n: number) => `${String(n).repeat(8)}-2222-4333-8444-555555555555`;
+  session('s-c', dir, 'Caller');
+  let ms = -20 * MINUTE;
+  // Each command, what it printed, and when after its result the session began.
+  const ran = (n: number, command: string, printed: string, after = -5_000) => {
+    ms += MINUTE;
+    write(fileOf('s-c', dir), { ...commands(`k${n}`, command), ...at(ms) }, { ...result(`k${n}`, printed), ...at(ms + 20_000) });
+    write(fileOf(id(n), dir), { ...said(dir, `u${n}`, `Session ${n}`), ...at(ms + 20_000 + after) }, { ...answered(`a${n}`, 'Done.'), ...at(ms + 40_000) });
+  };
+  const own = (n: number) => JSON.stringify({ type: 'result', session_id: id(n) });
+  ran(1, `echo "$(claude -p 'Say it' --output-format json)"`, own(1));
+  ran(2, "cat notes.txt | claude -p 'Sum it up' --output-format json", own(2));
+  ran(3, "cd web && time env A=1 nohup claude -p 'Go' --output-format json 2>&1", own(3));
+  ran(4, "for f in a b; do head -1 $f; echo `claude -p 'Read' --output-format json`; done", own(4));
+  ran(5, 'python3 ~/agy/work.py & echo started', `started ${id(5)}`, 6_000);
+  // These start nothing, whatever began meanwhile.
+  ran(6, 'while true; do ps -axo command | grep -E "claude|agy"; sleep 5; done', `claude --session-id ${id(6)}`);
+  ran(7, 'echo "$(pgrep -fl claude)"', id(7));
+  ran(8, 'python3 ~/agy/list.py 2>&1', id(8), 6_000);
+  ran(9, 'python3 ~/agy/work.py', id(9));
+  const late = fileOf(id(9), dir);
+  const whole = fs.readFileSync(late, 'utf8');
+  fs.writeFileSync(late, whole.replaceAll('"timestamp"', '"none"'));
+  await open('s-c', dir);
+  await start();
+  const under = () => chats().filter((c) => c.parentId && c.parentId === h.chat('Caller')?.id).map((c) => c.name).sort();
+  await h.waitFor(() => under().length >= 5, 'those that a command started').catch(() => {});
+  await looks();
+  expect(under()).toEqual([1, 2, 3, 4, 5].map((n) => `Session ${n}`));
+  fs.writeFileSync(late, whole);
+  await h.waitFor(() => under().includes('Session 9'), 'the one that says now when it began');
+  expect(chats().map((c) => c.name).sort()).toEqual(['Caller', ...[1, 2, 3, 4, 5, 9].map((n) => `Session ${n}`)]);
+});
+
+it('keeps every run of a chat that a script started and asks again, in whichever order they are read, also over a restart', async () => {
+  const dir = repo('code/app');
+  const at = (minutes: number, seconds = 0) => ({ timestamp: new Date(clock - minutes * MINUTE + seconds * 1_000).toISOString() });
+  const ids = { Both: 'aaaabbbb-2222-4333-8444-555555555555', Turned: 'bbbbcccc-2222-4333-8444-555555555555', Later: 'ccccdddd-2222-4333-8444-555555555555' };
+  const runs = (name: keyof typeof ids, minutes: number, script = 'ask') =>
+    write(fileOf('s-c', dir), { ...commands(`${name}${minutes}`, `python3 ~/agy/${script}.py`), ...at(minutes) }, { ...result(`${name}${minutes}`, `conversation ${ids[name]}: written`), ...at(minutes, 20) });
+  const asked = (name: keyof typeof ids, minutes: number, text: string) => write(fileOf(ids[name], dir), { ...said(dir, `u${minutes}`, text), ...at(minutes, 5) }, { ...answered(`a${minutes}`, `Did: ${text}`), ...at(minutes, 9) });
+  const both = (name: string) => {
+    const [x, caller] = [h.chat(name)?.id, h.chat('Caller')?.id];
+    return messages().filter((m) => m.from === x || m.to === x).map((m) => [m.kind, m.text, m.from === caller || m.to === caller]);
+  };
+  const want = (name: string) => [name, 'And the tests'].flatMap((text) => [['ask', text, true], ['answer', `Did: ${text}`, true]]);
+  const has = async (name: string) => {
+    await h.waitFor(() => both(name).length >= 4, `both runs of ${name}`).catch(() => {});
+    await looks();
+    expect(both(name)).toEqual(want(name));
+    expect(h.chat(name).parentId).toBe(h.chat('Caller').id);
+  };
+  session('s-c', dir, 'Caller');
+  asked('Both', 10, 'Both');
+  asked('Both', 5, 'And the tests');
+  runs('Both', 10);
+  runs('Both', 5);
+  runs('Both', 4, 'list'); // only names it
+  asked('Turned', 10, 'Turned');
+  asked('Turned', 5, 'And the tests');
+  runs('Turned', 5);
+  asked('Later', 10, 'Later');
+  runs('Later', 10);
+  await open('s-c', dir);
+  await start();
+  await has('Both');
+  await h.waitFor(() => both('Later').length === 2, 'the first run');
+  expect(h.chat('Turned')).toBeUndefined(); // it was there before the only command that names it so far
+  runs('Turned', 10);
+  await has('Turned');
+
+  await h.close(true);
+  asked('Later', 3, 'And the tests');
+  runs('Later', 3);
+  await start();
+  for (const name of Object.keys(ids)) await has(name);
+
+  // A chat of the app now: what the user writes to it is no ask of a command that only lists it.
+  const { id } = h.chat('Later');
+  await h.cmd({ type: 'take_over_chat', chatId: id });
+  await h.cmd({ type: 'restart_chat', chatId: id });
+  await h.cmd({ type: 'send', chatId: id, text: 'My own words' });
+  await h.waitFor(async () => (await lines('Later')).includes('My own words'), 'the words of the user');
+  runs('Later', 0, 'list');
+  await h.waitFor(async () => (await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId: h.chat('Caller').id, afterSeq: 0 })).some((e) => e.item.type === 'tool_result' && e.item.callId === 'Later0'), 'the command that lists it');
+  await looks();
+  expect(both('Later')).toEqual(want('Later'));
+});
+
 it('goes on here with a chat that a command started: under its caller, never as a project of its temporary folder, and read only while the caller runs it again', async () => {
   const dir = repo('code/app');
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-started-'));
@@ -1892,6 +2022,23 @@ it('goes on from the history with a chat that a command started, in the project 
   expect(h.engine.snapshot().projects).toMatchObject([{ repoPath: dir, found: false }]);
   expect(messages().map((m) => m.status)).toEqual(['answered', 'delivered']);
   fs.rmSync(temp, { recursive: true });
+});
+
+it('goes on here with a chat that a script of a local model started, but not with that as its manager', async () => {
+  const child = spawn('sleep', ['60'], { stdio: 'ignore' });
+  running.push(child);
+  processes.push({ pid: child.pid!, ppid: 1, tty: null, startedAt: (await processStart(child.pid!))!, command: 'claude' });
+  await start({ accounts: WITH_OLLAMA });
+  h.local.pid = child.pid!;
+  await h.setup({ Loc: 'Ollama' });
+  const run = await startedBy(child.pid!, 'python3 job.py', 's-b', h.repo);
+  write(fileOf('s-b', h.repo), said(h.repo, 'q1', 'Rewrite the billing'), answered('a1', 'Done'));
+  const beta = () => chats().find((c) => c.sessionId === 's-b');
+  await h.waitFor(beta, 'the chat it started');
+  run.close();
+  await h.waitFor(() => beta()!.closedAt, 'its end');
+  await h.cmd({ type: 'take_over_chat', chatId: beta()!.id });
+  expect(beta()).toMatchObject({ found: null, parentId: null });
 });
 
 const keepSeparate = async (name: string) => {

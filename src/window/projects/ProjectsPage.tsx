@@ -1,17 +1,20 @@
 // All projects: a column for each, with its small map standing upright. At the top hangs what goes on, each chat under the one
 // that started it; on the same line follows what came out. columns.ts says what there is, kept.ts which are whole.
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Id, Project } from '../../shared/protocol';
+import { silentFor } from '../../shared/says';
 import { Card, Said, Sign, Time, lasted } from '../calm/parts';
 import { Icon } from '../components/icons';
 import { Menu } from '../components/parts';
 import { atWorkWords, countOf, NOBODY_WAITS } from '../counts';
+import { overChat } from '../map/next/over/Over';
+import type { OverActs } from '../map/next/over/state';
 import { clock, STILL_READING, type Model } from '../model';
 import { sameThing, type Thing } from '../side/thing';
 import { kept as same } from '../state/same';
 import { useSession } from '../state/session';
 import { moved } from '../state/tabs';
-import { columnsOf, dayOf, firstOf, fitted, flat, type Column, type Piece, type Rest, type TalkRow } from './columns';
+import { columnsOf, dayOf, firstOf, fitted, flat, headOf, notesOf, openTalks, TONES, type Column, type Letter, type Looks, type Piece, type Rest, type TalkRow } from './columns';
 import { openOf, type Act, type Kept } from './kept';
 import { wingOf, type Dot } from './wing';
 import './projects.css';
@@ -24,6 +27,7 @@ const NARROW = 336; // of a column beside them, at least
 const SIDES = 64; // both edges of the page
 const PIECE = 104; // px of a card with its gap, about: how many fit
 const OVER = 300; // px of the page that are not for cards
+const EDGE = 12; // px between a card with a question and the edge of the page
 const FEW = 3; // of those that rest, at first
 const SOME = 15; // and once their number was pressed
 const OLD = 10 * 60_000; // a sentence says its age from then on
@@ -42,27 +46,13 @@ export interface ProjectsPageProps {
   onOrder(ids: Id[]): void;
   onNewChat(projectId: Id): void;
   onNewProject(): void;
+  acts: OverActs; // to answer in the card, as on the map
   children?: ReactNode; // what lies over it: messages of the app
 }
 
 const glide = (): ScrollBehavior => (matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth');
 
-// Under the title: who needs him, in this order.
-const TONES = ['asks', 'failed', 'quiet'] as const;
-interface Note {
-  id: Id; // of the chat
-  tone: (typeof TONES)[number];
-  says: string;
-  text: string; // of a hidden project, where its question itself is said
-}
-
-// One of each tone; it opens the first of them.
-const summed = (notes: readonly Note[]): Note[] =>
-  TONES.flatMap((tone) => {
-    const [first, ...more] = notes.filter((x) => x.tone === tone);
-    const n = more.length + 1;
-    return first ? [{ ...first, says: tone === 'asks' ? `${n} chats wait for you` : tone === 'failed' ? `${n} failed` : `${n} silent` }] : [];
-  });
+const Acts = createContext<OverActs | null>(null);
 
 let left: { id: Id; y: number } | null = null; // the project he went to from here: back on it when he returns
 
@@ -82,18 +72,23 @@ export function ProjectsPage(props: ProjectsPageProps) {
 
   /* ---------- the room, and who is a whole column in it ---------- */
 
+  const [, look] = useState(0); // his pointer left a column, or he left and came back
+  const away = useRef(false);
   const [room, setRoom] = useState({ width: 0, cols: 0, beside: 0, height: 0 });
   const page = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const el = page.current!;
-    const look = () => {
-      if (!el.clientWidth) return; // behind another page
+    let hid = false;
+    const measure = () => {
+      if (!el.clientWidth) return void (hid = true); // behind another page
+      if (hid) (away.current = true), look((n) => n + 1);
+      hid = false;
       const width = el.clientWidth - SIDES;
       const next = { width, cols: Math.max(1, Math.floor((width + GAP) / (LEAST + GAP))), beside: Math.max(1, Math.floor((width - STACK) / (NARROW + GAP))), height: el.clientHeight };
       setRoom((r) => (r.width === next.width && r.height === next.height ? r : next));
     };
-    look();
-    const ro = new ResizeObserver(look);
+    measure();
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -104,6 +99,40 @@ export function ProjectsPage(props: ProjectsPageProps) {
     [ids, kept, room.cols, room.beside], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const [open, folded] = [shown.filter((c) => whole.has(c.id)), shown.filter((c) => !whole.has(c.id))];
+  // Which talks are drawn open, and which are one line because a card with a question below them would not stand whole in sight.
+  // Both are decided when he comes in or changes the window. While he looks nothing jumps: see openTalks.
+  const [talks, setTalks] = useState<{ open: readonly Id[] | null; short: readonly Id[] }>({ open: null, short: [] });
+  useLayoutEffect(() => setTalks({ open: null, short: [] }), [room.width, room.height]);
+  useLayoutEffect(() => {
+    const el = page.current!;
+    if (!room.height || !el.clientWidth) return;
+    const box = el.getBoundingClientRect();
+    const drawn = new Map([...el.querySelectorAll<HTMLElement>('.pj-col [data-of]')].map((t) => [t.dataset.of!, t]));
+    const looks = (id: Id): Looks => {
+      const t = drawn.get(id);
+      const r = t?.getBoundingClientRect();
+      if (!r || away.current || document.hidden || r.top >= box.bottom || r.left >= box.right || r.right <= box.left) return 'away';
+      return t!.closest('.pj-col')!.matches(':hover') ? 'points' : 'sees';
+    };
+    const next = openTalks(talks.open, open.flatMap((c) => flat(c.pieces).flatMap((x) => (x.talk ? { id: x.id, open: x.talk.open } : []))), looks);
+    const end = box.top - el.scrollTop + room.height - EDGE;
+    const more = [...el.querySelectorAll('.pj-col .c-card[data-asks]')].flatMap((card) =>
+      card.getBoundingClientRect().bottom <= end || (talks.open && card.closest('.pj-col')!.matches(':hover'))
+        ? []
+        : [...card.closest('.pj-col')!.querySelectorAll<HTMLElement>('[data-of]:not([data-short])')].filter((t) => t.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).map((t) => t.dataset.of!),
+    );
+    away.current = false;
+    // Has the window just changed, all is decided anew: these are the talks from before it.
+    if (more.length || !talks.open || next.join() !== talks.open.join()) setTalks((now) => (now === talks ? { open: next, short: [...now.short, ...more] } : now));
+  });
+  useEffect(() => {
+    const left = () => {
+      away.current = true;
+      look((n) => n + 1);
+    };
+    document.addEventListener('visibilitychange', left);
+    return () => document.removeEventListener('visibilitychange', left);
+  }, []);
   const stack = folded.length > 0 ? STACK + GAP : 0;
   const there = Math.min(stack ? room.beside : room.cols, open.length) || 1; // columns that he sees at once
   const wide = Math.min(WIDEST, (room.width - stack - (there - 1) * GAP) / there);
@@ -126,7 +155,7 @@ export function ProjectsPage(props: ProjectsPageProps) {
     }
     const pressed = el.querySelector('[data-lit]');
     if (!pressed) return;
-    const lit = (pressed.closest('.pj-row') ?? pressed).getBoundingClientRect();
+    const lit = (pressed.closest('.pj-row,.pj-team') ?? pressed).getBoundingClientRect();
     const box = el.getBoundingClientRect();
     const over = Math.min(lit.right - (box.right - sideWidth - SIDES / 2), lit.left - box.left - SIDES / 2);
     if (over <= 0) return;
@@ -181,8 +210,8 @@ export function ProjectsPage(props: ProjectsPageProps) {
   const carry = useCarry(page, { hold: setHeld, over: place, fold: (id) => whole.has(id) && onKeep('fold', id), unfold: (id) => whole.has(id) || onKeep('open', id) });
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.metaKey || e.ctrlKey || e.defaultPrevented) return;
     const at = e.target as HTMLElement;
+    if (e.metaKey || e.ctrlKey || e.defaultPrevented || at.closest('input,textarea')) return;
     const id = at.dataset.head;
     const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
     if (e.altKey) {
@@ -202,21 +231,13 @@ export function ProjectsPage(props: ProjectsPageProps) {
 
   /* ---------- the page ---------- */
 
-  const notesOf = (c: Column): Note[] => [
-    ...c.asks.map((a) => ({ id: a.chatId, tone: 'asks' as const, says: `${a.name} waits for you`, text: a.text || `${a.name} waits for you` })),
-    ...flat(c.pieces).flatMap((x) => {
-      if (!need.has(x.id) || (x.is !== 'failed' && x.is !== 'quiet')) return [];
-      const says = x.is === 'failed' ? `${x.name} failed` : `${x.name} silent for ${lasted(model.now - Date.parse(x.since!))}`;
-      return [{ id: x.id, tone: x.is, says, text: says }];
-    }),
-  ];
-  // From three on who ask, how many they are says more than their names.
-  const asking = shown.reduce((n, c) => n + c.asks.length, 0);
-  const notes = shown.flatMap(notesOf).sort((a, b) => TONES.indexOf(a.tone) - TONES.indexOf(b.tone));
+  const notesHere = (c: Column) => notesOf(c, model.now).filter((x) => x.tone === 'asks' || need.has(x.id)); // of the others only what he has not looked at
+  const notes = shown.flatMap(notesHere).sort((a, b) => TONES.indexOf(a.tone) - TONES.indexOf(b.tone));
   const through = hidden.flatMap((c) => {
-    const [first, ...more] = notesOf(c);
+    const [first, ...more] = notesHere(c);
     return first ? [{ c, first, more: more.length }] : [];
   });
+  const head = headOf(notes);
   const calm = !need.size && !notes.length && !through.length;
   const atWork = all.filter((c) => c.chats + c.agents > 0);
   const lastOne = shown.reduce<Column | null>((a, c) => (c.last && c.last.at > (a?.last?.at ?? '') ? c : a), null);
@@ -233,6 +254,7 @@ export function ProjectsPage(props: ProjectsPageProps) {
     </span>
   );
   return (
+    <Acts value={props.acts}>
     <div className="pj-box">
       <main className="pj c-page" ref={page} aria-label="All projects" data-held={held ?? undefined} onKeyDown={onKeyDown} onPointerDown={carry}>
         <header className="pj-top" data-covered={sideWidth > 0 || undefined} style={{ '--covered': `${sideWidth}px` } as React.CSSProperties}>
@@ -244,12 +266,12 @@ export function ProjectsPage(props: ProjectsPageProps) {
           )}
           {notes.length > 0 && (
             <p>
-              {(asking < 3 ? notes.slice(0, 3) : summed(notes)).map((x) => (
+              {head.said.map((x) => (
                 <button key={x.id} className="c-link" data-is={x.tone} onClick={() => act.open({ kind: 'chat', id: x.id })}>
                   {x.says}
                 </button>
               ))}
-              {asking < 3 && notes.length > 3 && <span>and {notes.length - 3} more</span>}
+              {head.more > 0 && <span>and {head.more} more</span>}
             </p>
           )}
           {calm && !model.offline && !count.reads && (
@@ -282,7 +304,7 @@ export function ProjectsPage(props: ProjectsPageProps) {
           <div className="pj-all" data-covered={sideWidth > 0 || undefined} ref={strip} onScroll={onScroll} style={{ '--w': `${wide}px`, '--covered': `${sideWidth && Math.max(sideWidth, room.width - stack - wide)}px` } as React.CSSProperties}>
             <div className="pj-cols">
               {open.map((c) => (
-                <Whole key={c.id} c={c} now={beat} most={most} older={older.includes(c.id)} opened={opened} act={act} held={held === c.id} offline={model.offline} />
+                <Whole key={c.id} c={c} now={beat} most={most} stands={talks} left={look} older={older.includes(c.id)} opened={opened} act={act} held={held === c.id} offline={model.offline} />
               ))}
             </div>
             {folded.length > 0 && (
@@ -325,6 +347,7 @@ export function ProjectsPage(props: ProjectsPageProps) {
       )}
       {children}
     </div>
+    </Acts>
   );
 }
 
@@ -349,9 +372,10 @@ const sinceOf = (at: string, now: number) => dayOf(at, now, clock).replace('Yest
 
 function Head({ c, now, folded, offline, act }: { c: Column; now: number; folded?: boolean; offline: boolean; act: Doing }) {
   const all = flat(c.pieces);
+  const { said, more } = headOf(notesOf(c, now));
   const limits = all.filter((x) => x.is === 'limit').length;
   const words = atWorkWords(c);
-  const says = offline ? 'Not known' : (c.asks.length || c.failed ? words.replace(' and ', ', ').replace(' at work', '') : words) || (limits && !c.asks.length ? `${limits === 1 ? '1 chat' : `${limits} chats`} at ${limits === 1 ? 'its' : 'their'} limit` : '');
+  const says = offline ? 'Not known' : (said.length ? words.replace(' and ', ', ').replace(' at work', '') : words) || (limits && !c.asks.length ? `${limits === 1 ? '1 chat' : `${limits} chats`} at ${limits === 1 ? 'its' : 'their'} limit` : '');
   return (
     <header
       className="pj-head"
@@ -385,9 +409,9 @@ function Head({ c, now, folded, offline, act }: { c: Column; now: number; folded
       </div>
       {!folded && (
         <p>
-          {c.asks.length > 0 && <b>{c.asks.length > 1 ? `${c.asks.length} chats wait for you` : `${c.asks[0]!.name} waits for you`}</b>}
-          {c.failed > 0 && <b data-is="failed">{c.failed === 1 ? `${all.find((x) => x.is === 'failed')!.name} failed` : `${c.failed} failed`}</b>}
-          <span title={!says && c.found && !c.rests[0] ? 'The app found it because a chat was open in its folder' : undefined}>{says || (c.asks.length || c.failed || offline ? '' : c.rests[0] ? `Quiet since ${sinceOf(c.rests[0].at, now)}` : c.found ? 'Found on this Mac' : 'Quiet')}</span>
+          {said.map((x) => (x.tone === 'quiet' ? <span key={x.id}>{x.says}</span> : <b key={x.id} data-is={x.tone}>{x.says}</b>))}
+          {more > 0 && <span>and {more} more</span>}
+          <span title={!says && c.found && !c.rests[0] ? 'The app found it because a chat was open in its folder' : undefined}>{says || (said.length || offline ? '' : c.rests[0] ? `Quiet since ${sinceOf(c.rests[0].at, now)}` : c.found ? 'Found on this Mac' : 'Quiet')}</span>
         </p>
       )}
     </header>
@@ -423,7 +447,7 @@ function HeadSays({ c, now, offline, act }: { c: Column; now: number; offline: b
   );
 }
 
-const Whole = memo(function Whole({ c, now: beat, most, older, opened, held, offline, act }: { c: Column; now: number; most: number; older: boolean; opened: Thing | null; held: boolean; offline: boolean; act: Doing }) {
+const Whole = memo(function Whole({ c, now: beat, most, stands, left, older, opened, held, offline, act }: { c: Column; now: number; most: number; stands: Stands; left(by: (n: number) => number): void; older: boolean; opened: Thing | null; held: boolean; offline: boolean; act: Doing }) {
   const now = beat * 30_000;
   const [every, setEvery] = useState(false); // also the calm ones for which there is no room
   const [rest, setRest] = useState(false);
@@ -435,7 +459,7 @@ const Whole = memo(function Whole({ c, now: beat, most, older, opened, held, off
   const under = c.rests.length - rows.length;
   const way = c.asks.length ? 'asks' : c.failed ? 'failed' : undefined; // the line from him to it has its colour
   return (
-    <section className="pj-col" data-col={c.id} aria-label={c.name} data-is={held ? 'held' : undefined}>
+    <section className="pj-col" onMouseLeave={() => left((n) => n + 1)} data-col={c.id} aria-label={c.name} data-is={held ? 'held' : undefined}>
       <Head c={c} now={now} act={act} offline={offline} />
       <div className="pj-work" data-way={way} data-none={!c.pieces.length && !c.offers.length && c.rests.length > 0 ? '' : undefined}>
         {c.order && (
@@ -444,7 +468,7 @@ const Whole = memo(function Whole({ c, now: beat, most, older, opened, held, off
             <span>{c.order.text}</span>
           </button>
         )}
-        <Line pieces={pieces} way={way} now={now} opened={opened} act={act} />
+        <Line pieces={pieces} stands={stands} way={way} now={now} opened={opened} act={act} />
         {(more > 0 || every) && (
           <button className="pj-more" aria-expanded={every} onClick={() => setEvery(!every)}>
             {every ? 'Show fewer' : `${more} more`}
@@ -490,47 +514,110 @@ const Whole = memo(function Whole({ c, now: beat, most, older, opened, held, off
 
 const lit = (opened: Thing | null, t: Thing) => (sameThing(opened, t) ? '' : undefined);
 
-function Line({ pieces, way, now, opened, act }: { pieces: readonly Piece[]; way?: 'asks' | 'failed'; now: number; opened: Thing | null; act: Doing }) {
+// The talks that are drawn open, by the lower chat of the two, and those that are one line; open: null as he comes in.
+interface Stands {
+  open: readonly Id[] | null;
+  short: readonly Id[];
+}
+function Line({ pieces, stands, way, now, opened, act }: { pieces: readonly Piece[]; stands: Stands; way?: 'asks' | 'failed'; now: number; opened: Thing | null; act: Doing }) {
   if (!pieces.length) return null;
   return (
     <ol className="pj-line">
       {pieces.map((x) => (
         <li key={x.id} data-is={x.is} data-way={way && flat([x]).some((k) => k.is === way) ? way : undefined}>
-          {x.talk && <Talk t={x.talk} opened={opened} act={act} />}
+          {x.talk && <Between of={x.id} t={x.talk} open={(stands.open?.includes(x.id) ?? x.talk.open) && !stands.short.includes(x.id)} short={stands.short.includes(x.id)} opened={opened} act={act} />}
           <div className="pj-row">
             <div className="pj-card" data-lit={lit(opened, { kind: 'chat', id: x.id })}>
               <PieceCard x={x} now={now} act={act} />
             </div>
-            {x.agents.dots.length > 0 && <WingView chat={x.id} vendor={x.vendor} dots={x.agents.dots} act={act} />}
+            {x.agents.dots.length > 0 && !x.teams.length && <WingView chat={x.id} vendor={x.vendor} dots={x.agents.dots} open={agentOpen(opened, x.id)} act={act} />}
           </div>
           {x.teams.map((t) => {
             const thing: Thing = { kind: 'team', chatId: x.id, name: t.name, agentIds: t.agentIds };
             return (
-              <button key={t.key} className="pj-team" data-lit={lit(opened, thing)} onClick={() => act.open(thing)}>
+              <button key={t.key} className="pj-team" data-lit={lit(opened, thing)} onClick={(e) => act.open(agentAt(e, x.id) ?? thing)}>
                 <b>{t.name}</b> <span>{t.says}</span>
                 {t.odd && <small>{t.odd}</small>}
+                <i className="pj-dots" data-vendor={x.vendor ?? undefined} aria-hidden="true">
+                  {t.dots.map((d) => (
+                    <i key={d.id} data-agent={d.id} data-lit={d.id === agentOpen(opened, x.id) || undefined} data-is={d.is} />
+                  ))}
+                </i>
               </button>
             );
           })}
-          {x.others > 0 && <p className="pj-team">{x.others} more at work</p>}
+          {x.others && <p className="pj-team">{x.others}</p>}
           {x.beyond && <Talk t={x.beyond} opened={opened} act={act} />}
-          <Line pieces={x.kids} way={way} now={now} opened={opened} act={act} />
+          <Line pieces={x.kids} stands={stands} way={way} now={now} opened={opened} act={act} />
+          {x.under && <Talk t={x.under} below opened={opened} act={act} />}
         </li>
       ))}
     </ol>
   );
 }
 
-function PieceCard({ x, now, act }: { x: Piece; now: number; act: Doing }) {
-  const n = x.agents.working;
-  const silent = x.agents.dots.filter((d) => d.is === 'late').length; // the hollow ones
-  const small = x.is === 'quiet' ? `Silent for ${lasted(now - Date.parse(x.since!))}${x.does && `. ${x.does}`}` : x.is === 'limit' ? x.next : x.is === 'waits' && x.waitsFor ? `Waits for ${x.waitsFor}` : '';
-  const age = !small && x.at && now - Date.parse(x.at) >= OLD ? `${lasted(now - Date.parse(x.at))} ago` : '';
+// A card that gets lower closes in 0.3 s from the height that he sees, and what stands below glides up with it.
+function useCloses(box: React.RefObject<HTMLDivElement | null>): void {
+  useLayoutEffect(() => {
+    const cardOf = () => box.current!.firstElementChild as HTMLElement;
+    let [from, h, run]: [number, number, Animation | null] = [0, cardOf().offsetHeight, null];
+    const seen = new MutationObserver(() => {
+      const done = run?.playState === 'running' ? (run.effect!.getComputedTiming().progress ?? 1) : 1;
+      const now = run ? from + (h - from) * done : h;
+      run?.cancel();
+      [from, h, run] = [now, cardOf().offsetHeight, null];
+      if (from - h > 24 && glide() === 'smooth') run = cardOf().animate([{ height: `${from}px` }, { height: `${h}px` }], { duration: 300, easing: 'cubic-bezier(.2,.7,.2,1)' });
+    });
+    seen.observe(box.current!, { childList: true, characterData: true, subtree: true });
+    return () => seen.disconnect();
+  }, [box]);
+}
+
+function PieceCard(props: { x: Piece; now: number; act: Doing }) {
+  const box = useRef<HTMLDivElement>(null);
+  const inside = useRef(false);
+  useCloses(box);
+  // The button that he pressed goes with the question: the keyboard stays at the card.
+  useLayoutEffect(() => {
+    if (inside.current && document.activeElement === document.body) box.current?.querySelector('button')?.focus({ preventScroll: true });
+  });
+  return (
+    <div ref={box} onFocus={() => (inside.current = true)} onBlur={(e) => e.target.isConnected && document.hasFocus() && (inside.current = false)}>
+      {props.x.is === 'asks' || props.x.is === 'failed' ? <Asking {...props} /> : <Plain {...props} />}
+    </div>
+  );
+}
+
+const NameOf = ({ x }: { x: Piece }) => (
+  <>
+    <Sign vendor={x.vendor} />
+    <span className="c-name">{x.name}</span>
+  </>
+);
+
+// Who asks him, or failed: the question with its answers, or what can be done, as on the map. Its name opens it.
+function Asking({ x, now, act }: { x: Piece; now: number; act: Doing }) {
+  const acts = useContext(Acts);
+  // Its lines come a moment later than the page. A command is read whole at the side, where Allow stands.
+  const over = !x.command && !!acts?.model.linesOf(x.id).length && overChat(acts, x.id);
+  if (!over) return <Plain x={x} now={now} act={act} />;
+  return (
+    <div className="c-card" data-asks={x.is === 'asks' || undefined}>
+      <button className="pj-name" aria-label={`${x.name}${x.about && `: ${x.about}`}, ${x.account}. ${x.is === 'asks' ? 'Waits for you' : 'Failed'}`} onClick={() => act.open({ kind: 'chat', id: x.id })}>
+        <NameOf x={x} />
+      </button>
+      {x.about && <span className="pj-small">{x.about}</span>}
+      {over}
+      <Small x={x} now={now} />
+    </div>
+  );
+}
+
+function Plain({ x, now, act }: { x: Piece; now: number; act: Doing }) {
   return (
     <Card asks={x.is === 'asks'} label={`${x.name}${x.about && `: ${x.about}`}, ${x.account}. ${x.is === 'asks' ? 'Waits for you: ' : ''}${x.text}`} onOpen={() => act.open({ kind: 'chat', id: x.id })}>
       <span className="pj-name">
-        <Sign vendor={x.vendor} />
-        <span className="c-name">{x.name}</span>
+        <NameOf x={x} />
       </span>
       {x.about && <span className="pj-small">{x.about}</span>}
       {x.text && (
@@ -538,27 +625,46 @@ function PieceCard({ x, now, act }: { x: Piece; now: number; act: Doing }) {
           <Said lines={x.is === 'asks' ? 4 : 2} asks={x.is === 'asks'} old={x.is !== 'asks'}>
             {x.text}
           </Said>
+          {x.command && <span className="pj-command">{x.command}</span>}
         </span>
       )}
-      {(n > 0 || small || age) && (
-        <span className="pj-small">
-          {n > 0 && (
-            <b data-vendor={x.vendor ?? undefined}>
-              {n} {n === 1 ? 'agent' : 'agents'} at work{silent > 0 && `, ${silent} silent`}
-            </b>
-          )}
-          {(small || age) && <span>{small || age}</span>}
-        </span>
-      )}
+      <Small x={x} now={now} />
     </Card>
   );
 }
 
-const WingView = memo(function WingView({ chat, vendor, dots, act }: { chat: Id; vendor: Piece['vendor']; dots: readonly Dot[]; act: Doing }) {
+function Small({ x, now }: { x: Piece; now: number }) {
+  const n = x.agents.working;
+  const silent = x.agents.dots.filter((d) => d.is === 'late').length; // the hollow ones
+  const small = x.is === 'quiet' ? `${silentFor(lasted(now - Date.parse(x.since!)))}${x.does && `. ${x.does}`}` : x.is === 'limit' ? x.next : x.is === 'waits' && x.waitsFor ? `Waits for ${x.waitsFor}` : '';
+  const age = !small && x.at && now - Date.parse(x.at) >= OLD ? `${lasted(now - Date.parse(x.at))} ago` : '';
+  if (!n && !small && !age && !x.place) return null;
+  return (
+    <span className="pj-small">
+      {n > 0 && (
+        <b data-vendor={x.vendor ?? undefined}>
+          {n} {n === 1 ? 'agent' : 'agents'} at work{silent > 0 && `, ${silent} silent`}
+        </b>
+      )}
+      {(small || age) && <span>{small || age}</span>}
+      {x.place && <span>{small || age || n ? x.place : x.place[0]!.toUpperCase() + x.place.slice(1)}</span>}
+    </span>
+  );
+}
+
+// The agent of this chat that is open at the right.
+const agentOpen = (opened: Thing | null, chatId: Id): Id | null => (opened?.kind === 'agent' && opened.chatId === chatId ? opened.agentId : null);
+
+function agentAt(e: React.MouseEvent, chatId: Id): Thing | null {
+  const id = (e.target as Element).closest<HTMLElement>('[data-agent]')?.dataset.agent;
+  return id ? { kind: 'agent', chatId, agentId: id } : null;
+}
+
+const WingView = memo(function WingView({ chat, vendor, dots, open, act }: { chat: Id; vendor: Piece['vendor']; dots: readonly Dot[]; open: Id | null; act: Doing }) {
   const { w, h, dots: at, curves } = useMemo(() => wingOf(dots), [dots]);
   const press = (e: React.MouseEvent) => {
-    const id = (e.target as Element).closest<SVGElement>('[data-agent]')?.dataset.agent;
-    if (id) act.open({ kind: 'agent', chatId: chat, agentId: id });
+    const thing = agentAt(e, chat);
+    if (thing) act.open(thing);
   };
   return (
     <svg className="pj-wing" data-vendor={vendor ?? undefined} data-many={dots.length > 30 || undefined} width={w} height={h} viewBox={`0 0 ${w} ${h}`} aria-hidden="true" onClick={press}>
@@ -566,16 +672,62 @@ const WingView = memo(function WingView({ chat, vendor, dots, act }: { chat: Id;
         <path key={c.id} d={c.d} data-is={c.late ? 'late' : undefined} />
       ))}
       {at.map((d) => (
-        <circle key={d.id} data-agent={d.id} data-is={d.is} cx={d.x} cy={d.y} r={d.is === 'working' ? 3 : d.is === 'late' ? 2.6 : 2} />
+        <circle key={d.id} data-agent={d.id} data-lit={d.id === open || undefined} data-is={d.is} cx={d.x} cy={d.y} r={d.is === 'working' ? 3 : d.is === 'late' ? 2.6 : 2} />
       ))}
     </svg>
   );
 });
 
-function Talk({ t, opened, act }: { t: TalkRow; opened: Thing | null; act: Doing }) {
+// The talk of two that stand one below the other. It opens and closes in 0.3 s, and what stands below glides with it.
+function Between({ open, short, ...rest }: { of: Id; t: TalkRow; open: boolean; short: boolean; opened: Thing | null; act: Doing }) {
+  const el = useRef<HTMLButtonElement>(null);
+  const as = open ? 'open' : short ? 'short' : 'shut';
+  const was = useRef<{ as: string; h: number; since: number }>(null);
+  useLayoutEffect(() => {
+    const row = el.current!.nextElementSibling as HTMLElement;
+    const h = row.offsetTop - el.current!.offsetTop;
+    const { h: from, as: before, since } = was.current ?? { h, as, since: performance.now() };
+    // Not as he comes in: what is asked arrives a moment after the page.
+    if (before !== as && performance.now() - since > 1500 && glide() === 'smooth') {
+      const own = el.current!.offsetHeight;
+      const clipPath = open ? 'inset(-2px -2px 0 -90px)' : 'none';
+      el.current!.animate([{ height: `${own + from - h}px`, clipPath }, { height: `${own}px`, clipPath }], { duration: 300, easing: 'cubic-bezier(.2,.7,.2,1)' });
+    }
+    was.current = { as, h, since };
+  }, [as]); // eslint-disable-line react-hooks/exhaustive-deps
+  return open ? <Letters el={el} {...rest} /> : <Talk el={el} short={short} {...rest} />;
+}
+
+// Two that talk just now: the line between them opens for their last words, in the colour of the one who wrote last.
+function Letters({ el, of, t, opened, act }: { el: React.Ref<HTMLButtonElement>; of: Id; t: TalkRow; opened: Thing | null; act: Doing }) {
+  const thing: Thing = { kind: 'talk', a: t.a, b: t.b };
+  const say = (l: Letter, upper: boolean, last?: boolean) => (
+    <span className="pj-letter" data-side={upper ? 'upper' : 'lower'} data-last={last || undefined}>
+      <small data-vendor={l.vendor ?? undefined}>
+        {l.name}, {clock(l.at)}
+      </small>
+      <span>{l.text}</span>
+    </span>
+  );
+  return (
+    <button ref={el} className="pj-letters" data-of={of} data-old={!t.open || undefined} data-is={t.down ? 'down' : 'up'} data-vendor={t.by?.vendor ?? undefined} data-lit={lit(opened, thing)} title={messages(t.count)} onClick={() => act.open(thing)}>
+      <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+        <path d={t.down ? 'M1 5L6 11L11 5' : 'M1 7L6 1L11 7'} />
+      </svg>
+      <span className="pj-loop">
+        {t.before && say(t.before, !t.down)}
+        {say({ ...t.by!, text: t.text, at: t.at }, t.down, true)}
+      </span>
+    </button>
+  );
+}
+const messages = (n: number) => `${n} ${n === 1 ? 'message' : 'messages'}`;
+
+// below: of the upper one of a pair, below both. short: one line, so that the question under it stays in sight.
+function Talk({ el, of, t, below, short, opened, act }: { el?: React.Ref<HTMLButtonElement>; of?: Id; t: TalkRow; below?: boolean; short?: boolean; opened: Thing | null; act: Doing }) {
   const thing: Thing = { kind: 'talk', a: t.a, b: t.b };
   return (
-    <button className="pj-talk" data-is={t.who ? 'beyond' : t.down ? 'down' : 'up'} data-fresh={t.fresh || undefined} data-lit={lit(opened, thing)} title={`${t.count} ${t.count === 1 ? 'message' : 'messages'}`} onClick={() => act.open(thing)}>
+    <button ref={el} className="pj-talk" data-of={of} data-short={short || undefined} data-is={below ? 'under' : t.who ? 'beyond' : t.down ? 'down' : 'up'} data-fresh={t.fresh || undefined} data-lit={lit(opened, thing)} title={messages(t.count)} onClick={() => act.open(thing)}>
       {!t.who && (
         <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
           <path d={t.down ? 'M6 1V11M2 7L6 11L10 7' : 'M6 11V1M2 5L6 1L10 5'} />
@@ -584,6 +736,7 @@ function Talk({ t, opened, act }: { t: TalkRow; opened: Thing | null; act: Doing
       <span>
         {t.who && <small>{t.who}</small>}
         <span>{t.text || 'They wrote to each other'}</span>
+        {t.by && t.text && !short && <small>{t.count > 1 ? `${messages(t.count)}, the last from ${t.by.name}` : `From ${t.by.name}`}</small>}
       </span>
       <Time at={t.at}>{clock(t.at)}</Time>
     </button>
@@ -619,7 +772,7 @@ function walk(page: HTMLElement, from: HTMLElement, key: string): boolean {
   let to: HTMLElement | undefined | null;
   if (side) to = cols[n < 0 ? 0 : n + side]?.querySelector<HTMLElement>('[data-head]');
   else if (by && col) {
-    const all = [...col.querySelectorAll<HTMLElement>('button')].filter((b) => !b.closest('.pj-acts'));
+    const all = [...col.querySelectorAll<HTMLElement>('button:not(:disabled)')].filter((b) => !b.closest('.pj-acts'));
     to = all[all.indexOf(from) + by];
   } else if (by) to = cols[0]?.querySelector<HTMLElement>('[data-head]');
   to?.focus();

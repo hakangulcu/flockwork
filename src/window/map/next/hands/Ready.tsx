@@ -4,7 +4,7 @@ import type { Chat, Task } from '../../../../shared/protocol';
 import { Said } from '../../../calm/parts';
 import { Mark } from '../../../calm/task/Mark';
 import { MergeButton } from '../../../calm/task/MergeButton';
-import { useMerge } from '../../../calm/task/useMerge';
+import { baseGone, useMerge } from '../../../calm/task/useMerge';
 import { testsOf } from '../../../calm/task/words';
 import type { Run } from '../../../components/chat';
 import { Button } from '../../../components/parts';
@@ -19,6 +19,7 @@ export function Ready({ t, coder, said, run, conn, onTask }: { t: Task; coder: C
   const running = doing === 'merge' || doing === 'push' ? doing : m?.running;
   if (!m || (m.step !== 'ready' && !running)) return said ? <div className="ov"><Said old>{said}</Said></div> : null;
   const push = m.way === 'push';
+  const gone = baseGone(t, m);
   const word = running ? (running === 'merge' ? `Merging into ${m.base}…` : 'Pushing…') : `Ready to ${m.way}`;
   return (
     <div className="ov" data-is="ready" role="group" aria-label={`${t.name}: ${word}`}>
@@ -32,6 +33,7 @@ export function Ready({ t, coder, said, run, conn, onTask }: { t: Task; coder: C
           <Mark is={tests.is} /> {tests.text}
         </p>
       )}
+      {gone && <p className="ov-note">{gone}</p>}
       {push && m.conflicts.length > 0 && <p className="ov-note">It conflicts with {m.base}.</p>}
       {changed && <p className="ov-note">Nothing was {push ? 'pushed' : 'merged'}: it changed after you looked. This is how it is now.</p>}
       {!running && (

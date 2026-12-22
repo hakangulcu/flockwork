@@ -10,6 +10,7 @@ import { Know } from '../components/ChatView';
 import { Screen, hasScreen, useFollowed } from '../components/Screen';
 import { IconButton } from '../components/parts';
 import { ago } from '../model';
+import { openedByHim } from '../state/opened';
 import { useSession } from '../state/session';
 import { aroundOf, placeOf } from './around';
 import { Frame, OnAccount, Words, type SideProps } from './parts';
@@ -33,6 +34,7 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
   const rests = useFollowed(model, c);
   const box = useRef<HTMLDivElement>(null);
   const turn = (to: Face) => {
+    if (to === 'terminal') openedByHim(c.id);
     setChosen(to);
     if (thing.seq !== undefined) s.onGo({ kind: 'chat', id: c.id });
   };
@@ -80,7 +82,7 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
       ways={
         <>
           <ChatMenu model={model} c={c} run={run} onMerge={s.onMerge} onRemove={s.onRemove} />
-          <IconButton icon="full" aria-pressed={s.whole} label={s.whole ? 'Beside the page' : 'Whole window'} title={s.whole ? 'Beside the page (Esc)' : 'Whole window'} onClick={() => s.onWhole(!s.whole)} />
+          <IconButton icon="full" aria-pressed={s.whole} label={s.whole ? 'Beside the page' : 'Whole window'} title={s.whole ? 'Beside the page (Esc)' : 'Whole window'} onClick={() => (openedByHim(c.id), s.onWhole(!s.whole))} />
         </>
       }
       about={<Words words={aroundOf(model, c)} onGo={s.onGo} />}

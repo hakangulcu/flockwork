@@ -3,6 +3,7 @@
 import { span } from '../shared/describe';
 import type { Account, Chat, ModelInfo } from '../shared/protocol';
 import { Model, ago, alternateModel, awaitsAnswer, freeMoveAccount, isQuiet, isRunning, stepText, type ChatInfo } from './model';
+import { failedFor, silentFor } from '../shared/says';
 import { limitWords } from './accountWords';
 import { asSettings } from './settingsName';
 
@@ -54,11 +55,11 @@ const ended = (s: string) => (/[.?!…]$/.test(s) ? s : `${s}.`);
 export function alertsOf(model: Model, c: Chat): Alert[] {
   if (model.offline) return [];
   const out: Alert[] = [];
-  if (isQuiet(c)) out.push({ key: 'quiet', tone: 'stuck', text: `Nothing new for ${span(model.now - Date.parse(c.quietSince!)).replace(/ min$/, ' minutes')}.${c.step ? ` Last step: ${stepText(c)}` : ''}` });
+  if (isQuiet(c)) out.push({ key: 'quiet', tone: 'stuck', text: `${silentFor(span(model.now - Date.parse(c.quietSince!)).replace(/ min$/, ' minutes'))}.${c.step ? ` Last step: ${stepText(c)}` : ''}` });
   if (c.found) return out; // the rest it says where it is open
   if (c.state === 'crashed') {
     const why = model.linesOf(c.id).findLast((e) => e.item.type === 'error')?.item;
-    out.push({ key: 'crashed', tone: 'stuck', text: `${why?.type === 'error' ? ended(`Crashed: ${asSettings(why.text)}`) : 'It crashed.'} After a restart it still knows what it knew.` });
+    out.push({ key: 'crashed', tone: 'stuck', text: `${why?.type === 'error' ? ended(failedFor(asSettings(why.text))) : failedFor(null)} After a restart it still knows what it knew.` });
   }
   if (c.state === 'account_limit') {
     const { says, next } = limitWords(model, c);

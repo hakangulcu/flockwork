@@ -5,10 +5,11 @@ import type { Chat, ChatAgent, Id, IsoTime, Provider, TranscriptItem, UserQuesti
 import { toolArgs } from '../../shared/describe';
 import { teams, type Team } from '../../shared/map-data';
 import { chatSays, isNew, lineOf, nameOf, taskSays, type Says } from '../../shared/says';
-import { LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking, limitsText, resetTime, shortPath } from '../model';
+import { LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking, limitsText, resetTime } from '../model';
 import { foundFolders, fullUntil, needCards, readyTasks, type FoundFolder, type Merges, type NeedCard, type ReadyTask } from '../home';
 import { nextThere, usedUpNow } from '../accountWords';
 import { dayOf } from '../projects/columns';
+import { readWith, type ReadWith } from '../requestAbout';
 import type { Thing } from '../side/thing';
 import { endedOf, type Ended } from './Ended';
 
@@ -35,18 +36,19 @@ export interface Waiting {
   turn: number; // first what one press lets go on, and what holds up the most (needCards)
   card: NeedCard;
   who: string; // the chat, where the piece has another name; ''
-  failed: boolean; // it stands still because something broke: red, not yellow
+  is: 'waits' | 'failed' | 'silent'; // yellow, red, and grey: one without a sign may only be slow
   since: string; // what it said before it asked; ''
   at: IsoTime | null; // when it asked, if known
   question: string; // the whole of it
   choices: UserQuestion[]; // of a question that is answered elsewhere: only to be read
-  folder: string; // where the command would run; ''
+  about: ReadWith | null; // where the command would run, and what the app knows that it does
   where: string; // "your terminal" when it can be answered only there; ''
 }
 
 export interface Piece {
   key: string; // "t:…" of a task, else the id of its first chat
   is: 'waits' | 'works' | 'rests';
+  failed: boolean; // its chat ended with an error, also once he has seen it: red, as on the map and in All projects
   name: string;
   project: { id: Id; name: string };
   vendor: Provider | null;
@@ -134,6 +136,7 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
     const piece: Piece = {
       key,
       is: waits.length ? 'waits' : works ? 'works' : 'rests',
+      failed: !waits.length && shown.state === 'crashed',
       name,
       project,
       vendor: provider,
@@ -190,18 +193,19 @@ function waitingOf(model: Model, c: Chat, card: NeedCard, inTask: boolean): Omit
   const asked = says?.kind === 'asks' ? says.text : '';
   // 137 and 143: something else on this Mac ended it.
   const plain = (x: string) => x.replace(/(?:the )?(?:CLI|process) ended with code (137|143)\b/i, 'The program was ended from outside, code $1');
-  const why = card.text.startsWith('Open the chat') && says?.kind === 'failed' ? says.text : ''; // the window has not read its lines yet
+  // The window has not read its lines yet. That it failed stands above it.
+  const why = card.text.startsWith('Open the chat') && says?.kind === 'failed' ? (c.words?.failed?.text.replace(/^./, (x) => x.toLocaleUpperCase('en')) ?? says.text) : '';
   const question = card.ask?.questions.length ? card.ask.questions.map((q) => q.question).join(' ') : card.pending || !asked ? plain(why || card.text) : asked;
   return {
     key: `${c.id}:${card.pending?.requestId ?? card.ask?.requestId ?? c.words?.asks?.id ?? card.kind}`,
     card,
     who: inTask ? nameOf(c) : '',
-    failed: card.kind === 'stuck' || card.kind === 'crashed',
+    is: card.kind === 'crashed' ? 'failed' : card.kind === 'stuck' ? 'silent' : 'waits',
     since: said && !said.weak && said.at >= orderAt && said.text !== question ? said.text : '',
     at: says?.at ?? (there ? (c.step?.since ?? null) : null),
     question,
     choices: there ? choicesOf(model, c) : [],
-    folder: card.pending ? shortPath(c.cwd) : '',
+    about: card.pending && readWith(c.cwd, card.pending),
     where: there ? foundPlace(c, 'your') : '',
   };
 }
@@ -374,7 +378,7 @@ export function homeNow(model: Model, pieces: Piece[], lookedAt: string): HomeNo
 function titleOf(n: number, first: Waiting | undefined, ended: number): string {
   if (!n) return ended ? `${ended} ${ended === 1 ? 'chat' : 'chats'} ended with a question` : NOBODY_WAITS;
   if (n > 1) return `${n} chats need you`; // also those that failed or went silent: only a question waits for him
-  return first?.card.kind === 'stuck' ? '1 chat went silent' : first?.failed ? '1 chat failed' : '1 chat waits for you';
+  return first?.is === 'silent' ? '1 chat went silent' : first?.is === 'failed' ? '1 chat failed' : '1 chat waits for you';
 }
 
 function newsLine(news: readonly Out[], from: number, now: number): string {
@@ -419,4 +423,4 @@ export const answered = (p: Piece, last: Answer | undefined): Answer | null =>
   last && !p.waits.length && (!p.saysAt || Date.parse(p.saysAt) <= last.at) ? last : null;
 
 // He has pressed Restart and the chat still stands there as before: it takes a moment, and when it fails App says why.
-export const restarts = (w: Waiting, last: Answer | undefined, now: number): boolean => w.failed && !!last?.restart && now - last.at < 10_000;
+export const restarts = (w: Waiting, last: Answer | undefined, now: number): boolean => w.is === 'failed' && !!last?.restart && now - last.at < 10_000;

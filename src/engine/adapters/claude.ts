@@ -785,7 +785,7 @@ export class ClaudeChat implements ChatProcess {
       this.permissions.set(m.request_id, { input: request.input, agent: request.agent_id ?? null });
       // State first: a listener that answers at once must find the chat waiting.
       this.setState('needs_permission');
-      this.item({ type: 'permission_request', requestId: m.request_id, tool: String(request.tool_name), input: request.input });
+      this.emit({ type: 'item', item: { type: 'permission_request', requestId: m.request_id, tool: String(request.tool_name), input: request.input }, ...(request.agent_id ? { call: { byAgent: true } } : {}) });
       return;
     }
     // Nothing else is registered by this host (no hooks, no SDK MCP servers): say so instead of hanging.
