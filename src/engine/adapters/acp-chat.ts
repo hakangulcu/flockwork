@@ -76,6 +76,7 @@ export class AcpChat implements ChatProcess {
   private queued: Queued[] = []; // sent during the turn, not given to the program yet
   private unseen: string[] = []; // given to the program since the model's last word
   private readonly kinds = new Map<string, string>(); // tool call id -> its kind
+  private readonly names = new Map<string, string>(); // tool call id -> its tool's name
   private refusalSaid = false; // this turn's chat knows why a tool was refused
   private commandRuns = false; // a slash command's prompt is open
   private openPrompts = 0; // session/prompt requests without an answer; the turn ends with the last
@@ -488,7 +489,8 @@ export class AcpChat implements ChatProcess {
 
   private onPermission(params: acp.RequestPermissionRequest): Promise<acp.RequestPermissionResponse> | acp.RequestPermissionResponse {
     // The app's own tools never ask (as --allowedTools does for Claude); auto mode allows everything.
-    const appTool = this.toolName(params.toolCall).startsWith(`mcp__${this.options.mcp.name}__`);
+    // A title never counts for that: it can be the text of a command.
+    const appTool = this.nameOf(params.toolCall) !== null && this.toolName(params.toolCall).startsWith(`mcp__${this.options.mcp.name}__`);
     const kind = params.toolCall.kind ?? this.kinds.get(params.toolCall.toolCallId);
     if (this.options.readOnly && !appTool && !(READER_KINDS as readonly unknown[]).includes(kind)) {
       const text =
@@ -544,6 +546,7 @@ export class AcpChat implements ChatProcess {
       this.hub.emit({ type: 'works' });
     }
     if (typeof u.toolCallId === 'string' && typeof u.kind === 'string') this.kinds.set(u.toolCallId, u.kind);
+    if (typeof u.toolCallId === 'string' && u.name && typeof u.name === 'string') this.names.set(u.toolCallId, u.name);
     switch (u.sessionUpdate) {
       case 'agent_message_chunk':
         return this.appendText('assistant_text', u.messageId ?? '', u.content);
@@ -603,8 +606,14 @@ export class AcpChat implements ChatProcess {
 
   // MCP tools get the same name shape as in Claude (mcp__<server>__<tool>), so the app's tools read alike.
   private toolName(tool: Json): string {
-    const mcp = tool.rawInput ? this.program.mcpTool(tool.rawInput) : null;
-    return mcp ? `mcp__${mcp.server}__${mcp.tool}` : String(tool.name ?? tool.title ?? 'tool');
+    const name = this.nameOf(tool);
+    const mcp = name !== null && tool.rawInput ? this.program.mcpTool(name, tool.rawInput) : null;
+    return mcp ? `mcp__${mcp.server}__${mcp.tool}` : (name ?? String(tool.title ?? 'tool'));
+  }
+
+  // A request may leave out what the call said before. Null: the program never named the tool.
+  private nameOf(tool: Json): string | null {
+    return (typeof tool.name === 'string' && tool.name) || (this.names.get(tool.toolCallId) ?? null);
   }
 
   private onCommands(list: unknown): void {

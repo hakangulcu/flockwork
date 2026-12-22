@@ -13,7 +13,7 @@ it("runs another vendor's program: a tool call, a permission, messages by its ow
     mode: (mode, readOnly) => (mode === 'auto' && !readOnly ? 'yolo' : 'careful'),
     steer: (sessionId, prompt) => ({ method: '_quill/steer', params: { sessionId, text: (prompt[0] as { text: string }).text } }),
     isLimit: () => false,
-    mcpTool: (input) => (input.call ? { server: input.from, tool: input.call } : null),
+    mcpTool: (name, input) => (name === 'mcp' && input.call ? { server: input.from, tool: input.call } : null),
     permissionOption: (options, allow) => options.find((o) => o.name === (allow ? 'Yes' : 'No'))?.optionId,
     meta: { rules: 'Be kind.' },
     aside: () => ({ methods: { '_quill/who': () => ({ app: 'orch' }), '_quill/heard': (p) => heard.push(p) }, opened() {}, called() {}, answered() {}, exited() {} }),

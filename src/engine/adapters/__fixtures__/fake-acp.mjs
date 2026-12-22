@@ -13,7 +13,7 @@ const does = {
 // Every message makes it use a tool, for which it asks.
 function use(text) {
   asks = true;
-  const own = text === 'own tool' && { title: 'Tool', rawInput: { from: 'orch', call: 'list_chats' } };
+  const own = text === 'own tool' && { name: 'mcp', title: 'Tool', rawInput: { from: 'orch', call: 'list_chats' } };
   const toolCall = { toolCallId: `c${++calls}`, ...(own || { title: 'Shell', rawInput: { text, mode, rules } }) };
   say({ method: 'session/update', params: { sessionId: 'q', update: { sessionUpdate: 'tool_call', status: 'pending', ...toolCall } } });
   const options = [{ optionId: 'for ever', name: 'Yes, always', kind: 'allow_once' }, { optionId: 'now', name: 'Yes', kind: 'allow_once' }];
