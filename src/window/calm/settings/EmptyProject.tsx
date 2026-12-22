@@ -15,7 +15,7 @@ export function EmptyProject({ before, noAccount, onSettings, onChat, onTask }: 
         <div className="cs-now">
           <i aria-hidden="true">You</i>
           <section className="c-card">
-            <h2 className="c-name">{before ? 'Nothing is open here now' : 'What shall be done first?'}</h2>
+            <h2 className="c-name">{before ? 'No chat is open here' : 'What should be done first?'}</h2>
             {noAccount && (
               <div className="cs-vendor">
                 <p>{noAccount}</p>
