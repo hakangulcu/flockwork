@@ -259,6 +259,22 @@ describe('what Finish also finds', () => {
     expect(await fix()).toMatch(/^lib: .*WIP on main.* (?!.*--force)/);
   });
 
+  it('a stash of the branch, which stays in the repository', async () => {
+    const t = await make('x');
+    writeFileSync(path.join(t.path, 'README.md'), 'half of the work\n');
+    git(t.path, 'stash');
+    expect(await finish(t.path)).toMatchObject({ removed: true, text: expect.stringContaining('git stash on it stays too: stash@{0}') });
+  });
+
+  it('pushed commits, whatever git is set to show', async () => {
+    execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', path.join(root, 'key')]);
+    for (const [k, v] of [['gpg.format', 'ssh'], ['user.signingkey', path.join(root, 'key.pub')], ['commit.gpgsign', 'true'], ['log.showSignature', 'true'], ['color.ui', 'always']]) git(repo, 'config', k!, v!);
+    const t = await make('x');
+    commit(t.path, 'a.txt');
+    git(t.path, 'push', '-q', 'origin', 'task/x');
+    expect(await finish(t.path)).toMatchObject({ removed: true, blockers: [] });
+  });
+
   it('a branch on the remote that git pushes to, such as a fork', async () => {
     git(root, 'init', '-q', '--bare', 'fork.git');
     git(repo, 'remote', 'add', 'fork', path.join(root, 'fork.git'));
@@ -267,6 +283,16 @@ describe('what Finish also finds', () => {
     commit(t.path, 'a.txt');
     expect((await finish(t.path)).blockers.map((b) => b.text)).toEqual(['task/x is not pushed to fork or merged into origin/main']);
     git(t.path, 'push', '-q', 'fork', 'task/x');
+    expect((await finish(t.path)).removed).toBe(true);
+  });
+
+  it('a worktree in it whose folder was deleted by hand, with a command that helps', async () => {
+    const t = await make('x');
+    git(t.path, 'worktree', 'add', '-q', '-b', 'sub', path.join(t.path, '.claude/worktrees/s'));
+    rmSync(path.join(t.path, '.claude'), { recursive: true });
+    const [blocker] = (await finish(t.path)).blockers;
+    expect(blocker!.fix).toContain('git worktree prune');
+    git(repo, 'worktree', 'prune');
     expect((await finish(t.path)).removed).toBe(true);
   });
 });
@@ -360,6 +386,26 @@ describe('time limits', () => {
     const t = await make('x', { limits: { fetch: 500 } });
     expect(t.notes).toEqual([{ level: 'warning', text: 'Could not fetch origin (timed out after 1 s); started from the last fetched origin/main, which may be old.' }]);
   });
+});
+
+it('a task starts from the base branch, also beside a tag or a branch with the same short name', async () => {
+  git(repo, 'branch', 'origin/main'); // a slip with git checkout -b
+  const newest = pushFromElsewhere(origin, root, 'newer.txt');
+  expect(git((await make('a')).path, 'rev-parse', 'HEAD')).toBe(newest);
+  git(repo, 'remote', 'remove', 'origin');
+  git(repo, 'tag', 'main');
+  commit(repo, 'later.txt');
+  expect(git((await make('b')).path, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'refs/heads/main'));
+});
+
+it("a repository of another user is told apart from no repository, with git's own command for it", async () => {
+  vi.stubEnv('GIT_TEST_ASSUME_DIFFERENT_OWNER', '1'); // git's own switch for its tests
+  try {
+    expect(await repoProblem(repo)).toMatch(/belongs to another user.*git config --global --add safe\.directory/);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  expect(await repoProblem(root)).toContain('is not a git repository');
 });
 
 describe('a start takes back only what it made', () => {

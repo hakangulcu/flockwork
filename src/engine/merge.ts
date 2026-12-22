@@ -516,7 +516,7 @@ export async function mergeTask(t: TaskBranch, at: MergeCommits, { limits, signa
   const not = await notMoved(repo, baseRef, at.base);
   for (const [ref, commit] of await heads(repo)) {
     if (commit !== target || branches.get(ref) === target) continue;
-    if (!/^(merge |$)/.test((await git(repo, ['log', '-g', '-1', '--format=%gs', ref])).out)) continue; // somebody else made it there
+    if (!/^(merge |$)/.test((await git(repo, ['log', '-g', '-1', '--no-show-signature', '--format=%gs', ref])).out)) continue; // somebody else made it there
     throw new Error(`${ref.slice(11)} moved to the merge instead of ${t.baseBranch}: it was checked out in ${dir} while git worked. Before that it was at ${branches.get(ref) ?? at.base}. ${not}.`);
   }
   const { is } = await compare(dir, at.base, list, write);
