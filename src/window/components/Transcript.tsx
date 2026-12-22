@@ -103,6 +103,8 @@ export function Transcript<R extends { key: string }>({ rows, draw, empty, after
     const b = box.current;
     if (anchor.current) hold();
     else if (b && stick.current) b.scrollTop = b.scrollHeight;
+    // After a jump the rows at the top come only now: the line is taken from what stands there, not from what did.
+    if (mem && b?.clientHeight && !stick.current) mem.current = lineAt(b);
     if (atEnd) atEnd.current = stick.current;
   });
   const goal = place === undefined ? -1 : rows.findLastIndex((r) => seqOf(r.key) <= place);
