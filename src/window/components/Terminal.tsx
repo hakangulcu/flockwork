@@ -136,7 +136,7 @@ export function Terminal(props: {
           </Line>
         );
       case 'shell':
-        return <ShellRow c={c} row={row} />;
+        return <ShellRow c={c} row={row} run={run} />;
       case 'gap':
         return <Gap gap={row} fill={fill} onBegin={begin} />;
       case 'said':

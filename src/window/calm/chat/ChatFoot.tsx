@@ -10,7 +10,7 @@ import { Asks, Took, type ChatFootProps } from '../../components/ChatFoot';
 import { ContinueHere } from '../../components/Found';
 import { RequestButton } from '../../components/AllowButton';
 import { Choose } from '../../components/choose';
-import { Composer, OnlyShown, type Run } from '../../components/chat';
+import { Composer, EndCommand, OnlyShown, type Run } from '../../components/chat';
 import { Button, Textarea } from '../../components/parts';
 import { vendorOf } from '../../side/parts';
 import './chat.css';
@@ -126,6 +126,7 @@ function Now({ model, c, run, waits, onWrite }: { model: Model; c: Chat; run: Ru
           Write to it
         </Button>
       )}
+      {c.shell && !model.offline && <EndCommand c={c} run={run} />}
       {stop && !model.offline && (
         <RequestButton requestKey={`${c.id}:stop`} small kind={stop.urgent ? 'danger' : 'text'} title="End its turn and stop it. It can be continued later." onPress={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
           Stop

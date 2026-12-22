@@ -126,7 +126,7 @@ A Claude chat that runs in a terminal outside the app shows its subagents too, w
 
 ## Running shell commands (`!command`)
 
-Typing `!command` runs a command in the chat's folder with your login shell, as you, even while the chat is working. Only you can start one, from the app window. It starts no turn: the command and its output are placed ahead of the chat's next turn, with long output trimmed in the middle. `Esc` ends it together with everything it started; quitting, removing the chat or finishing the task does the same.
+Typing `!command` runs a command in the chat's folder with your login shell, as you, even while the chat is working. Only you can start one, from the app window. It starts no turn: the command and its output are placed ahead of the chat's next turn, with long output trimmed in the middle. `Esc` in the message box, or **End the command**, ends it together with everything it started; quitting, removing the chat or finishing the task does the same.
 
 ## Chats that are open on this Mac
 
@@ -150,7 +150,7 @@ Every Claude or Gemini chat that you have open in a terminal, and every Claude C
 
 ## Importing outside chats
 
-**Import** lists your outside Claude and Gemini chats across all accounts, starting with those from the current project's repository and worktrees. Sessions created by Orchestrator (including removed chats) and subagent files are left out of the outside list.
+**Import** lists your outside Claude and Gemini chats across all accounts, starting with those from the current project's repository and worktrees. An account whose chats could not be read is named, with **Try again**. Sessions created by Orchestrator (including removed chats) and subagent files are left out of the outside list.
 
 - Each chat goes to the project of its folder, unless you choose another one; where a folder belongs to no project, you are asked.
 - Pick one or several chats and place them in **Shared** or an open task: each joins the map with its recent messages and a card built from its title, branch and recent prompts.
@@ -203,4 +203,6 @@ They are never captured inside text fields, dialogs or a CLI's own screen.
 - **Stop** ends a chat's turn, its CLI and any commands it runs, while keeping the chat on the map. It resumes only when you write to it, or when you write to another chat that then uses it.
 - **Remove from the map** also takes the chat off the map and out of the app; its session stays with its CLI, and **Import** (with **Show removed app chats**) can bring it back.
 - **Remove project** does the same for a project with all its tasks and chats: nothing on disk changes, and adding the repository again brings it back.
+- **Undo** shows for a few seconds after you remove something or dismiss a suggested task. Quitting in that time does not forget it: the next start carries it out, again with **Undo**.
+- **What you wrote and did not send** in a chat or in New chat is still there after a quit; images are not.
 - **Closing the window vs quitting.** Closing the window does not stop working chats. Quitting (`Cmd+Q`) asks first when chats are running or changes in Settings are not saved, stops the chats cleanly, and lets you continue them when you open the app again. If the app ended without closing (a crash, a power cut), the next start says so once, with the time.
