@@ -280,6 +280,17 @@ describe('gemini adapter', () => {
     ]);
   });
 
+  it('a switch to Auto that agy refuses leaves the chat asking first', async () => {
+    const { start, records } = setup({ refuses: 'auto', turns: [[{ permission: { toolCallId: 'c1', title: 'Run rm', name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'rm -rf x' } } }]] });
+    const chat = await start({ permissionMode: 'manual' });
+    const { events, waitFor } = recorder(chat);
+    await expect(chat.setPermissionMode('auto')).rejects.toThrow('auto is turned off');
+    chat.prompt('clean');
+    await waitFor((e) => e.type === 'turn_end' || (e.type === 'item' && e.item.type === 'permission_request'));
+    expect(records().filter((r) => r.kind === 'answer')).toEqual([]);
+    chat.answerPermission(askedId(events), false);
+  });
+
   it("reads the Gemini quotas from agy's /usage output as the account's limits", async () => {
     // agy 1.6.0's /usage answer, as tester E saw it.
     const usage =

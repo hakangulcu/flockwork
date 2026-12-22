@@ -224,11 +224,11 @@ export class AcpChat implements ChatProcess {
       }
     }
     if (this.options.effort) await this.setOption(optionIds.effort, this.level(this.options.effort));
-    await this.setMode();
+    await this.setMode(this.permissionMode);
   }
 
-  private async setMode(): Promise<void> {
-    const mode = this.program.mode(this.permissionMode, this.options.readOnly);
+  private async setMode(permissionMode: PermissionMode): Promise<void> {
+    const mode = this.program.mode(permissionMode, this.options.readOnly);
     const option = this.program.optionIds.mode;
     if (option !== null) await this.setOption(option, mode);
     else await this.connection.agent.request('session/set_mode', { sessionId: this.sessionId, modeId: mode });
@@ -330,8 +330,10 @@ export class AcpChat implements ChatProcess {
 
   async setPermissionMode(mode: PermissionMode): Promise<void> {
     this.program.checkMode?.(mode);
+    // Asking more counts at once, asking less only when the program has taken it.
+    if (mode !== 'auto') this.permissionMode = mode;
+    await this.setMode(mode);
     this.permissionMode = mode;
-    await this.setMode();
     if (mode === 'auto') {
       for (const id of [...this.permissions.keys()]) this.answerPermission(id, true);
     }
