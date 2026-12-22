@@ -201,14 +201,12 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     if (t.now || hot || !lead) arrow(way, t.now && from ? vendor(from) : C.ink, alpha * (t.now || hot ? 1 : inkLead), thick(m, { t, hot }), !!from);
   }
   // Words on a line, whole or not at all: not at the edge of the window, nor behind the sentence at the top left.
-  const said = new Set<string>(); // talks whose own words one can read
-  function letter({ block: { box: b, of, who, right, rows, whole }, a }: Shown): void {
-    if (!inSight(m, b)) return;
-    if (whole) said.add(of);
+  function letter({ block: { id, box: b, of, who, right, rows, after }, a }: Shown): void {
+    if (!there.has(id) || (after && !there.has(after))) return;
     const [c, d] = who;
     const alpha = near * a * (d ? lit(of) * Math.min(c.vis, d.vis) : c.vis * both(c.id, 'you'));
     for (const r of rows) text(r.s, right ? b[2] : b[0], b[1] + r.y, r.size, r.weight, C[r.colour] ?? C.ink2, right ? 'right' : 'left', alpha);
-    hit(of, b[0] - 6, b[1] - 6, b[2] - b[0] + 12, b[3] - b[1] + 12);
+    if (near >= 0.5) hit(of, b[0] - 6, b[1] - 6, b[2] - b[0] + 12, b[3] - b[1] + 12);
   }
 
   // With a chat of another project: the same line with the last word on it, and that chat as a small quiet card at its end.
@@ -807,7 +805,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   }
   function tip(): void {
     const talk = m.hov ? letters.tips.get(m.hov) : undefined;
-    if (talk && !said.has(m.hov!) && !dragged) return tipOf(talk);
+    if (talk && !dragged && !shown.some(({ block: b }) => b.of === m.hov && b.newest && b.whole && reads(b))) return tipOf(talk);
     const a = m.hov ? m.byId.get(m.hov) : undefined;
     if (a?.is !== 'agent' || a.app < 0.5 || dragged || hidden(a)) return;
     const result = a.now.result ? clean(a.now.result) : '';
@@ -837,6 +835,10 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   g.lineCap = 'round';
   const letters = lettering(m);
   const shown = shownNow(m, letters.blocks);
+  const there = new Set(near > 0 ? shown.filter(({ block }) => inSight(m, block.box)).map(({ block }) => block.id) : []);
+  // What he can not read he can not press; the line itself he can.
+  const reads = ({ id, after }: Shown['block']): boolean => near >= 0.5 && there.has(id) && (!after || there.has(after));
+  const read = new Set(shown.filter(({ block }) => reads(block)).map(({ block }) => block.of));
   const layer = (hand: boolean): void => {
     onTop = hand;
     const of = <T,>(all: readonly T[], ids: (o: T) => (string | undefined)[]): readonly T[] => (m.hand.size ? all.filter((o) => ids(o).every((id) => id !== undefined && m.hand.has(id)) === hand) : all);
@@ -844,7 +846,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     if (!hand) leads(); // a line never runs over a card, also not one between two that he holds
     for (const a of of(m.agents, (a) => [a.chat.id])) agentLine(a);
     if (!hand) for (const l of letters.lines) talkLine(l);
-    if (!hand) m.hits.push(...letters.hits);
+    if (!hand) m.hits.push(...letters.rooms.filter(([id]) => read.has(id)), ...letters.hits, ...letters.levels.filter(([id]) => !read.has(id)));
     for (const w of of(shown, ({ block }) => block.who.map((c) => c.id))) letter(w);
     for (const f of of(m.far, (f) => [f.here.id])) beyond(f);
     if (!hand) trips();

@@ -12,13 +12,13 @@ import { along, stay, stays, whole } from '../hands/view';
 import { byHand, look, outside, settle, show, unreveal, zoomTo } from './camera';
 import { meets } from './beside';
 import { layout, sized } from './layout';
-import { COLOURS, newModel, valuesOf, type Chat, type Model } from './model';
+import { COLOURS, newModel, valuesOf, type Chat, type Model, type Talk } from './model';
 import { paint, type Palette } from './paint';
 import { farKey, farY } from './beyond';
-import { at, half, leadCurves, talkCurves } from './paths';
+import { at, half, leadCurves, talkCurves, type Curve } from './paths';
 import { width, wrap } from './text';
 import { recountRows } from './rows';
-import { AGAIN, clock, joinedTo, short, stateOf, sync, topOf } from './world';
+import { AGAIN, clock, joinedTo, latest, short, stateOf, sync, topOf } from './world';
 
 vi.stubGlobal('Path2D', class {});
 const NOW = Date.now();
@@ -1611,6 +1611,78 @@ it('words along the line of a lead always say when: else an answer below a newer
   }
   expect(titles).toBeGreaterThan(40);
   expect(without).toEqual([]);
+});
+
+const pressed = (m: Model, x: number, y: number) => m.hits.findLast(([, hx, hy, w, h]) => x >= hx && x <= hx + w && y >= hy && y <= hy + h)?.[0];
+const middle = (s: Curve) => at(s, 0.5) as [number, number];
+// Talks whose line is in the window but which he can not read: neither there nor by pointing. And presses where nothing is drawn.
+const mute = (m: Model): string[] => {
+  const { words } = drawn(m);
+  const inside = (x: number, y: number) => [x * m.k + m.tx, y * m.k + m.ty].every((v, i) => v > 30 && v < (i ? m.VH : m.VW) - 30);
+  const reads = (all: Word[], t: Talk) => all.map((w) => w.s).join(' ').includes(latest(t)!.text);
+  const at = [...m.lettering!.now!.tips.values()].filter(({ t }) => (m.lettering!.lines.get(t.key)?.way ?? []).some((s) => inside(...middle(s))) && !reads(words, t));
+  const out = m.lettering!.now!.blocks.filter((b) => b.of !== 'you' && !words.some((w) => w.s === b.rows[0]!.s)).flatMap((b) => {
+    const [x, y] = [(b.box[0] + b.box[2]) / 2, (b.box[1] + b.box[3]) / 2];
+    const line = m.lettering!.lines.get(b.of);
+    return (line && meets(line, [x, y, x, y], 26)) || pressed(m, x, y) !== b.of ? [] : [`${b.of} is pressed where nothing is drawn`];
+  });
+  for (const { t } of at) {
+    if (!m.hits.some(([id]) => id === t.key)) out.push(`${t.key} has no place to press`);
+    m.hov = t.key;
+    if (!reads(drawn(m).words, t)) out.push(`${t.key} says nothing when he points at it`);
+    m.hov = null;
+  }
+  return out;
+};
+
+it('a talk whose words are not drawn, from far, after Fit or at the edge of the window, is pressed at its line only and says them when he points there', () => {
+  const said: Said[] = [['user', 'a', 46, TOLD[0]!], ['user', 'b', 20, TOLD[3]!], ['s', 'a', 2, 'Shelf 14 is empty, so that order has to wait'], ['d', 'a', 3, 'The new header fits on small screens'], ['p', 'b', 1, 'Crop the winter coat a little tighter at the top']];
+  const out: string[] = [];
+  for (const zoom of [1, 0.8, 0.7, 0.6]) {
+    const m = open(spoken('ab', 'dsp', said), 1720, 980);
+    drawn(m); // near first, so that their places are known
+    byHand(m);
+    [m.k, m.tx, m.ty] = [m.k * zoom, 860 - (860 - m.tx) * zoom, 490 - (490 - m.ty) * zoom];
+    out.push(...mute(m).map((x) => `${zoom}: ${x}`));
+  }
+  const m = open(spoken('ab', 'dsp', said), 1720, 980);
+  byHand(m);
+  const b = m.byId.get('b') as Chat;
+  for (const y of [45, 500, 900, 940]) {
+    [m.tx, m.ty] = [500 - b.x * m.k, y - b.y * m.k];
+    out.push(...mute(m).map((x) => `at ${y}: ${x}`));
+  }
+  const far = open(dayOf('stress', NOW), 1440, 900);
+  drawn(far);
+  far.auto = far.all = true;
+  rest(far);
+  out.push(...mute(far).map((x) => `Fit: ${x}`));
+  expect(out).toEqual([]);
+});
+
+it('along the line of a lead the newest message stands first: an older one never without it, and pointing tells it', () => {
+  const said: Said[] = [['user', 'a', 50, TOLD[0]!], ['user', 'b', 40, TOLD[3]!], ['b', 's', 3, 'Good'], ['s', 'b', 1, 'All of it is done, and the old test was wrong'], ['r', 'a', 2.2, 'Good']];
+  const m = open(spoken('ab', 'dspr', said), 1440, 900);
+  const words = () => drawn(m).words.map((w) => w.s).join(' ');
+  const plain = words();
+  m.hov = 'b|s';
+  if (!plain.includes(said[3]![3])) expect(words()).toContain(said[3]![3]);
+  const r = random(33);
+  const alone: string[] = [];
+  let both = 0;
+  for (let n = 0; n < 160; n++) {
+    const { m, his, led, said, places } = invented(r, n);
+    // The answer to an order of the lead.
+    said.push(['b', led[0]!, 1.5, TOLD[n % 5]!], [led[0]!, 'b', 1, TOLD[(n + 1 + (n % 3)) % 5]!]);
+    put(m, spoken(his, led, said), places);
+    drawn(m);
+    const mine = m.lettering!.now!.blocks.filter((b) => /^b:(up|dn)$/.test(b.id));
+    if (mine.length > 1) both++;
+    const newest = mine[0] && latest(m.talks.get(mine[0].of)!)!.text.slice(0, 4);
+    if (mine.some((b) => b.whole) && !mine.some((b) => b.whole && b.rows[1]!.s.startsWith(newest!))) alone.push(`${n}: ${mine.map((b) => b.rows.map((q) => q.s).join(' ')).join(' / ')}`);
+  }
+  expect(alone).toEqual([]);
+  expect(both).toBeGreaterThan(10);
 });
 
 // Pictures of the map while something goes on: what is wrong in each with the words on its lines. What he holds lies over cards.

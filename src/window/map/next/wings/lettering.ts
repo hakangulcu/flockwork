@@ -4,7 +4,7 @@
 // words of all other talks take a free place beside their line (beside.ts) in a fixed order. A place is looked for only when all
 // stands still and something changed, never because he moves or zooms the map, and is kept while it is free. paint.ts draws it.
 import { ground } from '../hands/places';
-import { isAlone, boxAt, KEPT, along, lineOf, meets, over, placeOf, stands, type Box, type Line, type Side, type Size } from './beside';
+import { KEPT, along, boxAt, isAlone, lineOf, meets, over, placeOf, stands, type Box, type Line, type Side, type Size } from './beside';
 import { wanted } from './camera';
 import { foldedWords } from './layout';
 import { calm, level, mix, one, wide, type Chat, type Colour, type Look, type Model, type Msg, type Talk } from './model';
@@ -28,6 +28,8 @@ export interface Block {
   right: boolean; // aligned right: it stands left of its line
   rows: readonly Row[];
   whole: boolean; // the words themselves, not only how many messages
+  newest: boolean; // of the last message
+  after?: string; // the block without which it does not stand: an older message never stands without the newest
 }
 export interface Shown {
   block: Block;
@@ -46,8 +48,10 @@ type Hit = [id: string, x: number, y: number, w: number, h: number];
 export interface Lettering {
   lines: TalkLine[];
   blocks: Block[];
-  hits: Hit[];
-  tips: Map<string, { t: Talk; last: Msg; at: readonly [number, number] }>; // where a talk whose words found no place says them when he points at it
+  hits: Hit[]; // the lines themselves
+  rooms: Hit[]; // where the words have a room, while they are drawn
+  levels: Hit[]; // the line of a lead, while no words of that talk are drawn
+  tips: Map<string, { t: Talk; last: Msg; at: readonly [number, number]; level?: readonly [number, number] }>; // where a talk whose words found no place says them when he points at it; level: from where to where the line of its lead is its own to press
 }
 // own: in a room of its own, u px along it.
 interface Place {
@@ -87,6 +91,7 @@ interface Item {
   line: Line | undefined;
   passing: boolean;
   own(): Iterable<Way>; // in its own room, the best first
+  after?: string; // it only stands with this one
   forms: ((Form & { key: string }) | null)[]; // beside its line; none: it stands in its own room or nowhere
 }
 
@@ -239,9 +244,10 @@ function itemsOf(m: Model, known: Known, talks: readonly TalkLine[], wires: Read
     const item = { rank: rankOf(t), at: t.last, who: [t.a, t.b] as const, of: t.key, passing };
     if (lead && !(t.a === lead ? t.b : t.a).away) {
       const own = alongLead(m, t, lead, last, count);
-      if (!own) continue;
-      tips.set(t.key, { t, last, at: [own.x + 60, lead.y] });
-      for (const [id, ways] of own.parts) out.push({ ...item, id, beside: [lead], line, own: ways, forms: [] });
+      if (own) {
+        tips.set(t.key, { t, last, at: [own.x + 60, lead.y], level: [own.x, own.end] });
+        for (const [id, ways, after] of own.parts) out.push({ ...item, id, after, beside: [lead], line, own: ways, forms: [] });
+      } else if (line) tips.set(t.key, { t, last, at: along(line, 0.5) });
       continue;
     }
     if (!line) continue;
@@ -277,7 +283,7 @@ function itemsOf(m: Model, known: Known, talks: readonly TalkLine[], wires: Read
     const top = c.y - 28 - lines.length * 20 * Z;
     const box: Box = [right - w, top, right - w + Math.max(small(m, said), ...lines.map((l) => width(m, l, words))), c.y - 11];
     const rows = [oneRow(m, said), ...lines.map((s, i): Row => ({ s, y: 14 + (i + 1) * 20 * Z, size: words, weight: 400, colour: 'ink' }))];
-    yield { place: { form: 0, side: 'own', u: 0 }, room: box, blocks: [{ id: `you|${c.id}`, key: `${c.order!.at}|own`, of: 'you', who: [c], box, right: false, rows, whole: true }] };
+    yield { place: { form: 0, side: 'own', u: 0 }, room: box, blocks: [{ id: `you|${c.id}`, key: `${c.order!.at}|own`, of: 'you', who: [c], box, right: false, rows, whole: true, newest: true }] };
   }
 }
 
@@ -291,8 +297,9 @@ function* between(m: Model, t: Talk, last: Msg, s: Curve): Iterable<Way> {
   const large = isLarge(m, t, last);
   const all = plural(t.count, 'message');
   const blocks: Block[] = [];
+  const newer = !t.now ? 'all' : last.from === upper ? 'up' : 'dn';
   const put = (id: string, key: string, y0: number, high: number, rows: Row[]) =>
-    blocks.push({ id: `${t.key}:${id}`, key, of: t.key, who: [t.a, t.b], right: false, rows, whole: true, box: [x, y0, x + Math.max(...rows.map((r) => (r.size === less ? small(m, r.s, r.weight) : width(m, r.s, r.size, r.weight)))), y0 + high] });
+    blocks.push({ id: `${t.key}:${id}`, key, of: t.key, who: [t.a, t.b], right: false, rows, whole: true, newest: id === newer, after: id === newer ? undefined : `${t.key}:${newer}`, box: [x, y0, x + Math.max(...rows.map((r) => (r.size === less ? small(m, r.s, r.weight) : width(m, r.s, r.size, r.weight)))), y0 + high] });
   // Its words, and one line about them.
   const say = (id: string, msg: Msg, newest: boolean, about: string, y: (high: number, size: number) => number) => {
     const o = saying(m, msg, room, large && msg === last, newest);
@@ -322,7 +329,7 @@ function* between(m: Model, t: Talk, last: Msg, s: Curve): Iterable<Way> {
 
 // With the chat that leads it: along the level line, outside the wing, those of the last talk only. What the lead said stands above
 // the line, the answer below it.
-function alongLead(m: Model, t: Talk, p: Chat, last: Msg, count: string): { x: number; parts: [id: string, ways: Item['own']][] } | null {
+function alongLead(m: Model, t: Talk, p: Chat, last: Msg, count: string): { x: number; end: number; parts: [id: string, ways: Item['own'], after?: string][] } | null {
   const c = p === t.a ? t.b : t.a;
   for (const q of m.talks.values()) if (q !== t && leadOf(q) === p && !(p === q.a ? q.b : q.a).away && q.list.length && (!!q.owed === !!t.owed ? q.last > t.last || (q.last === t.last && q.key > t.key) : !!q.owed)) return null;
   const [H, Z] = [half(m), m.Z];
@@ -334,12 +341,12 @@ function alongLead(m: Model, t: Talk, p: Chat, last: Msg, count: string): { x: n
   // Folded, how many work for it stands there first.
   const folded = p.open < 0.98 ? foldedWords(m, p).length : 0;
   const low = Math.max(p.y + 22 * Z, folded ? p.y + p.foldH + 24 + folded * 18 * Z : -Infinity);
-  function* ways(id: string, msg: Msg, above: boolean, counts: boolean): Iterable<Way> {
+  function* ways(id: string, msg: Msg, above: boolean, after?: string): Iterable<Way> {
     const steps = function* (key: string, form: number, long: number, y0: number, y1: number, rows: Row[]): Iterable<Way> {
       for (let u = 0; x + u + long <= end; u += 24) {
         const box: Box = [x + u, y0, x + u + long, y1];
         const room: Box = [p.x + H, Math.min(y0, p.y - 36 * Z), end + 14, Math.max(y1, p.y + 36 * Z)];
-        yield { place: { form, side: 'own', u }, room, blocks: [{ id, key: `${key}|${form}|${u}`, of: t.key, who: [t.a, t.b], box, right: false, rows, whole: form < 2 }] };
+        yield { place: { form, side: 'own', u }, room, blocks: [{ id, key: `${key}|${form}|${u}`, of: t.key, who: [t.a, t.b], box, right: false, rows, whole: form < COUNT, newest: msg === last, after }] };
       }
     };
     const newer = t.now && msg === last;
@@ -361,15 +368,16 @@ function alongLead(m: Model, t: Talk, p: Chat, last: Msg, count: string): { x: n
       const rows = [oneRow(m, time, newer ? ((msg.from.vendor ?? 'ink2') as Colour) : 'ink3', newer ? 500 : 400), ...o.lines.map((s, i): Row => ({ s, y: y - yt + 13 + i * o.lh, size: o.size, weight: o.weight, colour }))];
       yield* steps(o.key, form, Math.max(small(m, time, 500), ...o.lines.map((l) => width(m, l, o.size, o.weight))), yt - 13, y + n + 6, rows);
     }
-    if (counts) yield* steps(String(last.at), 2, small(m, count), p.y - 28 * Z, p.y - 11 * Z, [oneRow(m, count, 'ink3', 400, 13 * Z)]);
+    if (msg === last) yield* steps(String(last.at), COUNT, small(m, count), p.y - 28 * Z, p.y - 11 * Z, [oneRow(m, count, 'ink3', 400, 13 * Z)]);
   }
   const [up, dn] = winged(m, p, 'R') ? [last, null] : [lastOf(t, p), lastOf(t, c)];
+  // The newest chooses first. Alone the older one would read as the last word.
+  const both = [[`${p.id}:up`, up, true], [`${p.id}:dn`, dn, false]] as const;
+  const first = both.find(([, msg]) => msg === last)![0];
   return {
     x,
-    parts: [
-      ...(up ? [[`${p.id}:up`, () => ways(`${p.id}:up`, up, true, true)] as [string, Item['own']]] : []),
-      ...(dn ? [[`${p.id}:dn`, () => ways(`${p.id}:dn`, dn, false, !up)] as [string, Item['own']]] : []),
-    ],
+    end,
+    parts: both.flatMap(([id, msg, above]) => (msg ? [[id, () => ways(id, msg, above, id === first ? undefined : first), id === first ? undefined : first] as [string, Item['own'], string?]] : [])).sort((a, b) => Number(!!a[2]) - Number(!!b[2])),
   };
 }
 
@@ -437,26 +445,36 @@ function placed(m: Model, known: Known, talks: TalkLine[], look: boolean, tries:
   const things = thingsOf(m);
   const goal = look && m.auto ? wanted(m) : null;
   const seen = (b: Box) => !goal || inSight(m, b, goal);
-  if (look) gone.clear();
+  if (look) {
+    gone.clear();
+    // Of who is gone nothing is kept.
+    for (const all of [places, known.forms]) for (const id of all.keys()) if (!m.talks.has(id) && !m.byId.has(id.replace(/^you\||:(up|dn)$/g, ''))) all.delete(id);
+  }
   const passing = new Set(talks.filter((l) => l.passing).map((l) => l.t.key));
   const lasting = [...wires.values()].filter((l) => !passing.has(l.id));
   const passes = [...wires.values()].filter((l) => passing.has(l.id));
   const blocks: Block[] = [];
-  const hits: Hit[] = [];
+  const [hits, rooms, levels]: [Hit[], Hit[], Hit[]] = [[], [], []];
   const show = (o: Item, some: readonly Block[], nameless = false) => {
     const others = passes.filter((l) => l.id !== o.line?.id);
     if (o.passing || !some.some((b) => others.some((l) => meets(l, b.box, KEPT, o.line)) || (nameless && !isAlone(b.box, others)))) blocks.push(...some);
   };
 
   // First those in a room of their own. What takes that room sends them to look for a place like all others.
-  const rooms: Thing[] = [];
+  const own: Thing[] = [];
   const rest: Item[] = [];
+  const stood = new Set<string>(); // with all their words
   for (const o of items) {
     if (gone.has(o.id)) continue;
+    if (o.after && !stood.has(o.after)) {
+      if (look) places.delete(o.id);
+      else if (places.has(o.id)) gone.add(o.id);
+      continue;
+    }
     const had = places.get(o.id);
     const whose = new Set<string>([o.of, ...o.beside.map((c) => c.id)]);
     const owner = o.of === 'you' ? o.id : o.of;
-    const others = [...things.filter((b) => (b.lane ? o.beside.length === 1 && whose.has(b.id) : !whose.has(b.id))), ...rooms.filter((b) => b.id !== owner)];
+    const others = [...things.filter((b) => (b.lane ? o.beside.length === 1 && whose.has(b.id) : !whose.has(b.id))), ...own.filter((b) => b.id !== owner)];
     const lines = lasting.filter((l) => l.id !== o.line?.id);
     const free = (some: readonly Block[], card: number) => some.every((b) => !others.some((t) => over(b.box, t.box, card)) && !(o.line && meets(o.line, b.box, WIRE - 1)) && !lines.some((l) => meets(l, b.box, WIRE - 1, o.line)));
     let got: Way | undefined;
@@ -472,9 +490,10 @@ function placed(m: Model, known: Known, talks: TalkLine[], look: boolean, tries:
     if (got) {
       if (look) places.set(o.id, got.place);
       const { room } = got;
-      rooms.push({ id: owner, box: room });
+      own.push({ id: owner, box: room });
       show(o, got.blocks);
-      if (o.id === o.of) hits.push([o.of, room[0] + 20, room[1] + 4, room[2] - room[0] - 20, room[3] - room[1] - 8]);
+      if (got.place.form < COUNT) stood.add(o.id);
+      if (o.id === o.of) rooms.push([o.of, room[0] + 20, room[1] + 4, room[2] - room[0] - 20, room[3] - room[1] - 8]);
     } else if (o.forms.length) rest.push(o);
     else if (look) places.delete(o.id);
     else if (had) gone.add(o.id);
@@ -482,7 +501,7 @@ function placed(m: Model, known: Known, talks: TalkLine[], look: boolean, tries:
 
   // Then all others, beside their line.
   const boxOf = (o: Item, p: Place | undefined): Box | null => (p && p.side !== 'own' && o.line && o.forms[p.form] ? boxAt(o.line, p as { u: number; side: Side }, o.forms[p.form]!.size) : null);
-  const taken: Box[] = [...things.filter((t) => !t.lane), ...rooms].map((t) => t.box);
+  const taken: Box[] = [...things.filter((t) => !t.lane), ...own].map((t) => t.box);
   for (const [i, o] of rest.entries()) {
     if (!o.line) continue;
     const had = places.get(o.id);
@@ -500,19 +519,20 @@ function placed(m: Model, known: Known, talks: TalkLine[], look: boolean, tries:
     if (!box) continue;
     taken.push(box);
     const { rows, key } = o.forms[place!.form]!;
-    show(o, [{ id: `${o.id}:by`, key: `${key}|${place!.form}|${place!.u}|${place!.side}`, of: o.of, who: o.who, box, right: place!.side === 'left', rows, whole: place!.form < COUNT }], place!.form === COUNT);
+    show(o, [{ id: `${o.id}:by`, key: `${key}|${place!.form}|${place!.u}|${place!.side}`, of: o.of, who: o.who, box, right: place!.side === 'left', rows, whole: place!.form < COUNT, newest: true }], place!.form === COUNT);
   }
 
   // He points at the line itself as well.
   for (const { t, lead, way } of talks) {
-    const line = !lead || (t.a === lead ? t.b : t.a).away ? wires.get(t.key) : undefined;
+    const line = wires.get(t.key);
     if (line && way.length) for (const u of [0.5, 0.2, 0.26, 0.32, 0.38, 0.44, 0.56, 0.62, 0.68, 0.74, 0.8]) {
       const [x, y] = along(line, u);
       hits.push([t.key, x - 12, y - (u === 0.5 ? 24 : 12), 24, u === 0.5 ? 48 : 24]);
     }
-    else if (lead && tips.has(t.key) && !blocks.some((b) => b.of === t.key)) hits.push([t.key, tips.get(t.key)!.at[0] - 60, lead.y - 12, 72, 24]);
+    const level = lead && tips.get(t.key)?.level;
+    if (level) levels.push([t.key, level[0], lead.y - 12, Math.max(72, level[1] - level[0]), 24]);
   }
-  return { lines: talks, blocks, hits, tips };
+  return { lines: talks, blocks, hits, rooms, levels, tips };
 }
 
 // What shows now: old words go, then the new ones come.
