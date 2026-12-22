@@ -36,7 +36,7 @@ const BUSY: Record<string, { who: Who[]; talks?: [from: string, to: string, text
       { n: 'Sign-in flow', a: 'g', by: 'Offline sync', says: 'Owner, admin and member can sign in now.', agents: [2, 1], min: 2 },
       { n: 'Crash on resume', a: 'p', says: 'Tests pass. I write the summary now.', min: 14 },
     ],
-    talks: [['Offline sync', 'Sign-in flow', 'Which roles are there?', 9], ['Sign-in flow', 'Offline sync', 'Owner, admin and member', 1]],
+    talks: [['Offline sync', 'Sign-in flow', 'Which roles are there?', 9], ['Sign-in flow', 'Offline sync', 'Owner, admin and member can sign in.', 1]],
   },
   atlas: {
     who: [

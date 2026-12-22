@@ -19,7 +19,7 @@ import { COLOURS, newModel, one, valuesOf, type Chat, type Model } from './model
 import { paint, type Palette } from './paint';
 import { half } from './paths';
 import { forget } from './text';
-import { doneIn, failedOnes, joinedTo, OPENS, plural, readerOf, sameHere, send, silentOnes, sync, topOf } from './world';
+import { calls, doneIn, failedOnes, joinedTo, OPENS, plural, readerOf, sameHere, send, silentOnes, sync, topOf } from './world';
 import '../../../calm/values.css';
 import '../../../calm/parts.css';
 import './values.css';
@@ -129,7 +129,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const s = m.Z * m.k;
       box.style.width = `${(2 * half(m) - 2 * one(m, 'card-pad')) / m.Z}px`;
       box.style.transform = `translate(${(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx}px,${(c.y + c.askY) * m.k + m.ty}px) scale(${s})`;
-      const seen = (m.joined && !m.joined.has(id) ? 0.25 : c.vis) * m.near;
+      const seen = (m.joined && !m.joined.has(id) && !calls(c) ? one(m, 'dim') : c.vis) * m.near;
       box.style.opacity = String(seen);
       box.style.visibility = seen < 0.02 ? 'hidden' : '';
       const need = box.offsetHeight * m.Z;
@@ -140,6 +140,9 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     }
     m.alive = true;
     setFree(!m.auto || m.over);
+    // Also while something on the map still moves: with chats at work it seldom comes to rest.
+    const out = outside(m);
+    setEdges((was) => (JSON.stringify(was) === JSON.stringify(out) ? was : out));
     if (goes || m.moving || m.still < 11) return wake();
     r.last = 0;
     // At rest: what the keyboard can go to stands where it is drawn.
@@ -149,8 +152,6 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const b = at.get(id);
       return b ? [{ id, name, x: b[0], y: b[1], w: b[2], h: b[3] }] : [];
     });
-    const out = outside(m);
-    setEdges((was) => (JSON.stringify(was) === JSON.stringify(out) ? was : out));
     setBodies((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const wake = useCallback(() => {

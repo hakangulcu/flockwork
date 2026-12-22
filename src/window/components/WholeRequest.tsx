@@ -5,19 +5,15 @@ import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isRead, readOn, type ReadTo, type Sight } from '../allowGuard';
 import { literal } from '../literal';
 import { inputText } from '../model';
+import type { ReadWith } from '../requestAbout';
 import { AllowButton, lookedAt } from './AllowButton';
 import { ToolInput } from './writePreview';
+import './request.css';
 
-// Where it runs (with its branch) and every line of what the app knows that it does, also that it cannot tell all. It is read
-// with the command: a change of it makes the request unread.
-export interface ReadWith {
-  place: string;
-  facts: readonly string[];
-}
 export interface Asked {
   tool: string;
   input: unknown;
-  about?: ReadWith;
+  about?: ReadWith; // read with it: a change of it makes the request unread
 }
 // All that he reads of it, as one text.
 export const askedText = ({ tool, input, about }: Asked): string => [tool, inputText(tool, input), about?.place, ...(about?.facts ?? [])].join('\n');
@@ -65,6 +61,9 @@ export function useRead(asked: Asked | null): Reading {
   return { box, look, read };
 }
 
+// Whether all of it stands in its box without scrolling. Allow takes a press only once it was in sight too.
+export const fits = ({ read }: Reading): boolean => !!read && read.at.full - read.at.height < 8;
+
 export const About = ({ about }: { about: ReadWith }) => (
   <div className="about literal">
     {[about.place, ...about.facts].filter(Boolean).map((x) => (
@@ -73,10 +72,12 @@ export const About = ({ about }: { about: ReadWith }) => (
   </div>
 );
 
-// The box scrolls when all of it does not fit; nothing in it folds.
-export function WholeRequest({ reading, className, tool, input, about }: Asked & { reading: Reading; className: string }) {
+// The box scrolls when all of it does not fit; nothing in it folds. first: on a card it shows only its first lines and does not
+// scroll, so it is read there only when all of it fits.
+export function WholeRequest({ reading, className, first, tool, input, about }: Asked & { reading: Reading; className: string; first?: boolean }) {
+  const cut = first && !fits(reading);
   return (
-    <div className={className} ref={reading.box} tabIndex={0} role="region" aria-label="All that it asks for" onScroll={reading.look}>
+    <div className={first ? `${className} req-first` : className} data-cut={cut || undefined} ref={reading.box} tabIndex={first ? undefined : 0} role="region" aria-label={cut ? 'The first lines of what it asks for' : 'All that it asks for'} onScroll={reading.look}>
       <div>
         {about && <About about={about} />}
         <ToolInput tool={tool} input={input} all />
