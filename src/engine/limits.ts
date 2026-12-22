@@ -791,6 +791,8 @@ export class AtLimit {
       const limit = this.wait(c.id);
       if (c.accountId === chat.accountId && limit?.resetsAt && limit.until <= now) this.lift(c, waits);
     }
+    // Its timer was early: the clock was set back, or the reset is further away than a timer can go.
+    if (this.wait(chat.id) === wait && wait.until > now) this.holdAtLimit(chat, wait.resetsAt, wait.cut, wait.model, wait);
     void this.tellRoom(on, waits);
   }
 

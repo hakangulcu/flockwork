@@ -760,3 +760,18 @@ it.each(['its model, and the account is full by now', 'the 5 hours, and the week
   expect(h.chat('A')).toMatchObject({ state: 'account_limit', limitResetsAt: later, limitModel: null });
   expect(told().filter((t) => t.includes('can work again'))).toEqual([]);
 });
+
+it('while it waits: a clock that is set back does not leave it at its limit after the reset', async () => {
+  await h.close();
+  let shift = 0;
+  await start({ now: () => Date.now() + shift });
+  await h.setup({ A: 'Work' });
+  await rule('off');
+  full = { Work: soon(200) };
+  limited('A');
+  await send('A', 'the job');
+  await h.waitFor(() => h.chat('A').state === 'account_limit', 'it waits');
+  shift = -1_200;
+  await h.waitFor(() => told().some((t) => t.startsWith('Work can work again')), 'the word');
+  expect(h.chat('A').state).not.toBe('account_limit');
+});
