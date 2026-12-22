@@ -6,6 +6,7 @@ import { git, makeRepo } from '../../test/engine/harness.js';
 import { findRepos, gitPlace, listBranches } from './repos.js';
 import { annotateExistingChats, buildImportBrief, defaultImportedCard, prepareImportTarget, resolveImportedModel } from './import.js';
 import { encodeClaudeFolder, removeStagedFork } from './adapters/claude-common.js';
+import { wordsOf } from './letters.js';
 import { remoteBranches } from './worktrees.js';
 
 const made: string[] = [];
@@ -288,4 +289,21 @@ describe('outside chat annotation and card', () => {
       note: 'Claude Work does not offer model claude-legacy-1, so it continues on default.',
     });
   });
+});
+
+it('calls a chat whose first message begins with a path, a command or a link by its words, else by its file', () => {
+  for (const [message, name] of [
+    ['/Users/me/Desktop/shop/.local/plan-for-search.md read this and say what is missing', 'Read this and say what is missing'],
+    ["'/Users/me/My Files/plan.md' ~/notes.md: compare the two", 'Compare the two'],
+    ['/Users/me/My\\ Files/old\\ plan.md', 'old plan.md'],
+    ['/review the last commit', 'The last commit'],
+    ['/compact', 'compact'],
+    ['https://example.com/issues/2041?tab=1#c3\n\nfix this', 'Fix this'],
+    ['https://example.com/issues/2041?tab=1', '2041'],
+    ['https://example.com/', 'example.com'],
+    ['@src/pay.ts src/refunds.ts why is this slow?', 'Why is this slow?'],
+    ['read/write locks: explain them', 'read/write locks: explain them'],
+    ['read /Users/me/a.md', 'read /Users/me/a.md'],
+  ] as const)
+    expect(wordsOf(message), message).toBe(name);
 });

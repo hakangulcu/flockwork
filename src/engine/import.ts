@@ -8,7 +8,7 @@ import { claudeConfigRoot, prepareFork } from './adapters/claude-common.js';
 import { nearest } from './adapters/common.js';
 import type { ImportedTranscript } from './adapters/types.js';
 import { buildHandoverBrief } from './handover.js';
-import { plainName } from './letters.js';
+import { plainName, wordsOf } from './letters.js';
 import { gitPlace, inTempFolder, type GitPlace } from './repos.js';
 import type { ForkHandoff } from './store.js';
 
@@ -28,7 +28,8 @@ const cut = (title: string): string => (title.length > BRIEF_CHARS ? `${title.sl
 // the first line of that message.
 export function defaultChatName(e: ExistingChat, provider: Provider | undefined, project: Pick<Project, 'repoPath' | 'baseBranch'> | undefined, home: string): string {
   const temp = provider === 'gemini' && inTempFolder(e.cwd, home);
-  const title = plainName(e.title);
+  const words = provider === 'gemini' ? wordsOf(e.title) : e.title; // a Claude chat's title is made of the words already
+  const title = plainName(words);
   if (provider === 'gemini' && title.length > BRIEF_CHARS) {
     const branch = e.branch?.split('/').at(-1);
     if (branch && ![project?.baseBranch, 'main', 'master'].includes(e.branch!)) return branch.slice(0, NAME_MAX);
@@ -36,9 +37,18 @@ export function defaultChatName(e: ExistingChat, provider: Provider | undefined,
     if (!temp && folder && folder !== path.basename(project?.repoPath ?? '')) return folder.slice(0, NAME_MAX);
     if (!temp) return cut(title);
   }
-  const line = temp ? plainName(e.title.trim().replace(/^\/plan\s+/, '').split('\n')[0]!) : '';
+  const line = temp ? plainName(words.split('\n')[0]!) : '';
   if (line) return cut(line);
   return title.slice(0, NAME_MAX) || `Chat ${e.sessionId.slice(0, 8)}`;
+}
+
+// Whether this name is what an earlier version of the app made of a first message: its beginning, with the paths and links in it.
+export function fromFirstWords(name: string, first: string): boolean {
+  const flat = first.replace(/\s+/g, ' ').trim();
+  const line = plainName(first.trim().replace(/^\/plan\s+/, '').split('\n')[0]!);
+  const claude = plainName(flat.length <= 80 ? flat : `${flat.slice(0, 79).trimEnd()}…`).slice(0, NAME_MAX);
+  const plain = plainName(first.slice(0, 200)); // agy's, as the app reads it
+  return [claude, plain.slice(0, NAME_MAX), cut(plain), cut(line)].includes(name.replace(/ \(\d+\)$/, ''));
 }
 
 export interface AnnotateContext {

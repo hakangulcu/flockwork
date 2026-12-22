@@ -14,6 +14,25 @@ export function nameProblem(name: string): string | null {
 // A name from elsewhere (a session's title, accounts.json, from before names were checked), safe inside a marker line.
 export const plainName = (name: string): string => name.replace(ODD, ' ').replace(/ +/g, ' ').trim();
 
+// A first message as a name: without the paths, the links and the slash commands that it begins with. One that holds nothing
+// else is called after the first of them: the file, the last part of the link, the command.
+export function wordsOf(message: string): string {
+  let rest = message.trim();
+  let first = '';
+  for (;;) {
+    const quoted = /^(['"`])(@?(?:~|\.{0,2})\/[^\n]*?|https?:[^\n]*?)\1(?=[\s.,:;!?)]|$)/.exec(rest);
+    const lead = quoted ?? /^[<(]?((?:\\.|[^\s\\])+)/.exec(rest);
+    const what = quoted ? quoted[2]! : (lead?.[1] ?? '');
+    if (!lead || !(quoted || /^(?:[a-z][a-z\d+.-]*:\/\/\S|@?(?:~|\.{0,2})\/\S|@[\w-]+[./]\S|[\w.@-]+(?:\/[\w.@-]+)+\.\w{1,8}[,:;.]?$)/i.test(what))) break;
+    first ||= what;
+    rest = rest.slice(lead[0].length).replace(/^[\s'"`>)\].,:;\u2013\u2014-]+/, '');
+  }
+  if (!first) return rest;
+  if (/[\p{L}\p{N}]/u.test(rest)) return rest[0]!.toUpperCase() + rest.slice(1);
+  const parts = first.replace(/^[a-z][a-z\d+.-]*:\/\//i, '').replace(/[?#].*$/, '').replace(/\\(.)/g, '$1').replace(/[/,:;.)>]+$/, '');
+  return parts.split('/').at(-1)!.replace(/^@/, '') || first;
+}
+
 // Two names that look the same have the same key.
 export const nameKey = (name: string): string => name.normalize('NFKC').replace(HIDDEN, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
