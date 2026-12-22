@@ -39,7 +39,7 @@ const FarArea = memo(
             <strong className={`n${shows.title}`}>{sight.name}</strong>
             <span className="how">
               <Sign is={sight.is} />
-              <span>{sight.text}</span>
+              <span>{shows.text}</span>
             </span>
             {!slim && (
               <>
@@ -56,9 +56,9 @@ const FarArea = memo(
                     <span key={c.id} className={c.is}>
                       <Sign is={c.is} />
                       <b>{c.name}</b>
-                      {does[i] === 'beside' && <span>{c.does}</span>}
+                      {does[i]?.at === 'beside' && <span>{does[i].text}</span>}
                       {as === 'lines' && <time>{c.time}</time>}
-                      {does[i] === 'below' && <span className="below">{c.does}</span>}
+                      {does[i]?.at.startsWith('below') && <span className={does[i].at}>{does[i].text}</span>}
                     </span>
                   ))}
                   {more > 0 && <span>{more} more</span>}

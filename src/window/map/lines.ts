@@ -404,6 +404,9 @@ export interface Label<S> {
 }
 const AIR = 7.5; // around a text: 8 px, and what is lost where a line runs on half a pixel
 const STEP = 8;
+// Where it stands to a point of its line, in halves of its size: over it first, else beside it.
+const ON_STEEP = [[0, 0], [1, 0], [-1, 0]] as const;
+const ON_FLAT = [[0, 0], [0, 1], [0, -1], [1, 0], [-1, 0], [1, 1], [-1, 1], [1, -1], [-1, -1]] as const;
 
 // A place on its line for every text, in the best size that has one, as near to the middle as it goes, else hanging from it:
 // over nothing solid and over no other text. Null: there is no room at all.
@@ -425,9 +428,9 @@ export function labels<S extends { w: number; h: number }>(all: readonly Label<S
         const flat = Math.abs(q[0] - p[0]) > Math.abs(q[1] - p[1]);
         for (let d = 0; d <= long; d += STEP) {
           const [x, y] = [p[0] + ((q[0] - p[0]) * d) / (long || 1), p[1] + ((q[1] - p[1]) * d) / (long || 1)];
-          for (const side of [0, 1, -1]) {
-            const r = { x: x - w / 2 + (flat ? 0 : (side * w) / 2), y: y - h / 2 + (flat ? (side * h) / 2 : 0), w, h };
-            const cost = Math.abs(gone + d - length / 2) + (side ? 80 : 0);
+          for (const [aside, down] of flat ? ON_FLAT : ON_STEEP) {
+            const r = { x: x + ((aside - 1) * w) / 2, y: y + ((down - 1) * h) / 2, w, h };
+            const cost = Math.abs(gone + d - length / 2) + (aside || down ? 80 : 0);
             if (cost >= least || [...done, ...l.solids].some((o) => hits(grow(r, AIR), o))) continue;
             const all = cost + CROSS * crossed.filter((o) => hits(r, grow(o, 0.5))).length;
             if (all < least) [best, least] = [r, all];

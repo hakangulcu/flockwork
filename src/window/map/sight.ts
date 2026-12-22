@@ -40,8 +40,9 @@ export function sightOf(model: Model, a: AreaData, ready: string | undefined): S
 
 export interface Shows {
   title: 1 | 2; // lines
+  text: string; // how far it is, in fewer words where those have no room
   as: 'lines' | 'names'; // of the chats: a line for each with what it does, or only names in a row
-  does: ('beside' | 'below' | null)[]; // where it says what it does, for each that shows; null: there is no room for that
+  does: ({ at: 'beside' | 'below' | 'below two'; text: string } | null)[]; // what it does and where that stands (below its name in one line or two), for each that shows; null: there is no room for it
   more: number; // chats without a place
   airy: boolean; // a little room before the chats
 }
@@ -51,22 +52,33 @@ const PAD = { x: 12, y: 8 };
 const SIGN = 20; // and the room after it
 const AIR = 12;
 
+// A count is never cut: "12 agents at work, 2 failed" is "12 agents" where it has to be.
+const short = (text: string) => (/^\d+ (agents?|of \d+) at work/.test(text) ? text.replace(/ at work.*/, '') : '');
+
 // w, h: how large the area is on the screen.
 export function showsIn(s: Sight, w: number, h: number): Shows {
   const wide = w - 2 * PAD.x;
   const rows = Math.floor((h - 2 * PAD.y) / ROW);
   const title = rows > 2 && linesIn(s.name, 'farTitle', wide) > 1 ? 2 : 1;
   const left = rows - title - 1 - flow(s.accounts.map((x) => 32 + widthOf(x.text, 'chip')), 4, wide);
-  const shows = { title, more: 0 } as const;
+  const text = short(s.text) && SIGN + widthOf(s.text, 'far') > wide ? short(s.text) : s.text;
+  const shows = { title, text, more: 0 } as const;
   const n = s.chats.length;
   if (n && n <= left) {
     let spare = left - n;
-    const does = s.chats.map((c) => {
-      const beside = wide - SIGN - widthOf(c.name, 'far') - AIR - (c.time ? widthOf(c.time, 'far') + AIR : 0);
-      const needs = widthOf(c.does, 'far') * 1.01;
-      // What would be cut there has a line of its own, as long as there are some.
-      if (needs > beside && spare > 0) return (spare--, 'below');
-      return beside >= Math.min(60, needs) ? 'beside' : null;
+    const takes = (t: string) => widthOf(t, 'far') * 1.01;
+    const does = s.chats.map((c): Shows['does'][number] => {
+      const beside = wide - SIGN - takes(c.name) - AIR - (c.time ? takes(c.time) + AIR : 0);
+      if (takes(c.does) <= beside) return { at: 'beside', text: c.does };
+      // What would be cut there has a line or two of its own, as long as there are some.
+      if (spare > 0) {
+        const two = spare > 1 && takes(c.does) > wide - SIGN;
+        spare -= two ? 2 : 1;
+        return { at: two ? 'below two' : 'below', text: c.does };
+      }
+      const few = short(c.does);
+      if (few) return takes(few) <= beside ? { at: 'beside', text: few } : null;
+      return beside >= 60 ? { at: 'beside', text: c.does } : null;
     });
     return { ...shows, as: 'lines', does, airy: spare > 0 };
   }
