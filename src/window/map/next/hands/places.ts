@@ -174,9 +174,9 @@ export function carry(m: Model, held: Held, move: Spot, pointer: Spot): void {
 /* ---------- what the engine has to know ---------- */
 
 // The map as the arithmetic of the earlier one takes it (arrange.ts): a chat with all it brings is an area. Those that the app
-// placed are `slim`: it finds them another place. So are the groups of which he moved nothing, unless this act is about one (its) or takes a chat (id) out of it.
-function boardOf(m: Model, from: ReadonlyMap<Id, Spot>, id: Id, its: Id | null) {
-  const bunches = m.bunches.filter((g) => g.id === its || g.chats.some((c) => c.id === id || m.places.has(c.id)));
+// placed are `slim`: it finds them another place. So are the groups of which he moved nothing, unless this act is about one (its).
+function boardOf(m: Model, from: ReadonlyMap<Id, Spot>, its: Id | null) {
+  const bunches = m.bunches.filter((g) => g.id === its || g.chats.some((c) => m.places.has(c.id)));
   const at = (c: Chat) => from.get(c.id) ?? { x: 0, y: 0 };
   const heads = [...m.roots.filter((c) => !c.away), ...m.chats.filter((c) => c.away)];
   const held = m.held && m.byId.get(m.held.id);
@@ -199,7 +199,7 @@ const groupOf = (m: Model, id: Id): Id | null => m.bunches.find((g) => g.all.inc
 // Puts something down, in a group or in none. The keys are ids of chats.
 // Null: it left the map meanwhile.
 function drop(m: Model, id: string, to: (b: Board) => Spot, into: Id | null, from: ReadonlyMap<Id, Spot> = new Map()): Arrange | null {
-  const { board, corner } = boardOf(m, from, id, into ?? id.replace(BUNCH, ''));
+  const { board, corner } = boardOf(m, from, into ?? id.replace(BUNCH, ''));
   if (![...board.areas.map((a) => a.key), ...board.groups.map((g) => g.id)].includes(id.replace(BUNCH, ''))) return null;
   const placed = Object.fromEntries([...m.places].flatMap(([k, p]) => (corner.has(k) ? [[k, { x: p.x - corner.get(k)!.x, y: p.y - corner.get(k)!.y }]] : [])));
   const act = putDown(board, placed, id.replace(BUNCH, ''), to(board), into);
@@ -228,7 +228,8 @@ export function intoGroup(m: Model, id: Id, group: Id): Arrange | null {
   if (!m.bunches.some((g) => g.id === group)) return { places: { [id]: cornerOf(m, c) }, tasks: { [id]: group } }; // nothing of it is here: it begins where the chat is
   return hold(m, id, () => drop(m, id, (b) => wayInto(b, group, id), group));
 }
-export const outOfGroup = (m: Model, id: Id): Arrange | null => hold(m, id, () => drop(m, id, (b) => wayOut(b, id), null));
+// Out of the frame of its group. One that the app placed only counts for that: it pushes nothing.
+export const outOfGroup = (m: Model, id: Id): Arrange | null => hold(m, id, () => drop(m, id, () => wayOut(boardOf(m, new Map(), groupOf(m, id)).board, id), null));
 // A chat that stands beside the one that leads it is an area of its own for this.
 function hold<T>(m: Model, id: Id, f: () => T): T {
   const was = m.held;

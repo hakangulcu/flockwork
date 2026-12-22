@@ -547,6 +547,25 @@ it('a chat leaves the group that it is in together with the one that leads it, d
   for (const act of [outOfGroup(m, kid.id), drag(m, kid.id, 700, 300).act]) expect([act?.tasks, Object.keys(act?.places ?? {})]).toEqual([{ [kid.id]: null }, [kid.id]]);
 });
 
+it('a chat that he put beside a group of the app keeps its place when another one leaves that group', () => {
+  const day = newChat(dayOf('stress', NOW), null);
+  const m = open(day, 2324, 1300);
+  rest(m);
+  byHand(m);
+  const [a, b] = m.roots.filter((c) => c.kids.length) as [Chat, Chat];
+  const groups = [{ id: 'g', name: 'Payments', chats: [a.id, b.id] }];
+  put(m, day, {}, groups);
+  const c = m.roots.find((r) => !r.kids.length && !r.agents.length)!;
+  const low = Math.max(...withLed(b).map((q) => q.y + q.D));
+  put(m, day, kept(drag(m, c.id, b.x - c.x, low + 45 - (c.y - c.U)).act), groups);
+  const { act, into } = drag(m, a.id, 120, 60);
+  expect([into, Object.keys(act!.places!)]).toEqual([null, [a.id]]);
+  // By the menu it goes to a free place outside the frame of the group.
+  const out = outOfGroup(m, a.id);
+  expect(Object.keys(out!.places!)).toEqual([a.id]);
+  expect(Math.round(kept(out)[a.id]!.x)).toBeGreaterThan(corner(m, a).x);
+});
+
 it.each([[1440, 900], [1200, 700]])('the name of each group can be read and pressed when all of a large map is seen: %i x %i', (w, h) => {
   const day = dayOf('stress', NOW);
   const m = open(day, w, h);
