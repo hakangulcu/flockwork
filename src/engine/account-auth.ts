@@ -146,7 +146,7 @@ const SIGN_IN_METHODS: readonly SignInMethod[] = ['claudeai', 'console', 'sso'];
 
 // A folder is called after the Latin letters of a name only, so "Клиент API" and "Проект API" both get ~/.claude-api. The second
 // must not get the sign-in that the first one left there.
-const lettersOf = (name: string): string => fold(name).replace(/^(?:claude|gemini|grok|local)(?=[\s-])/, '').replace(/[\s\p{P}]+/gu, '');
+const lettersOf = (name: string): string => fold(name).replace(/^(?:claude|gemini|grok|codex|local)(?=[\s-])/, '').replace(/[\s\p{P}]+/gu, '');
 function assertSameName(removed: { name: string }, name: string, folder: string): void {
   if (lettersOf(removed.name) !== lettersOf(name)) throw new Error(`${folder} belongs to "${removed.name}", which you removed. Add that one back, or choose another name.`);
 }

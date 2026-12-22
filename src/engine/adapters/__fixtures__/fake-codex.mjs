@@ -23,7 +23,7 @@ import { WebSocketServer } from 'ws';
 const [scenarioPath, ...args] = process.argv.slice(2);
 const scenario = JSON.parse(fs.readFileSync(scenarioPath, 'utf8'));
 const record = (entry) => fs.appendFileSync(scenario.record, JSON.stringify(entry) + '\n');
-record({ kind: 'start', args, cwd: process.cwd(), pid: process.pid, codexHome: process.env.CODEX_HOME ?? null, apiKey: process.env.OPENAI_API_KEY ?? null });
+record({ kind: 'start', args, cwd: process.cwd(), pid: process.pid, codexHome: process.env.CODEX_HOME ?? null, apiKey: process.env.OPENAI_API_KEY ?? null, noProxy: process.env.no_proxy ?? null });
 
 if (args[0] === '--version') {
   console.log(`codex-cli ${scenario.version ?? '0.167.0'}`);

@@ -52,7 +52,7 @@ it('is off without a file that says "on", and opens a project only by a name tha
 it('adds no account, starts no chat and takes no message where the file does not allow it, whoever asks', async () => {
   h = await startHarness({ home, dataDir: path.join(home, 'data'), accounts: [...ACCOUNTS, CODEX] });
   const says = (projects: string[], on = true) => fs.writeFileSync(h!.codexFile, JSON.stringify({ on, projects }));
-  const add = () => h!.cmd<Account>({ type: 'add_account', provider: 'codex', name: 'Codex Work', shareSettings: false, signIn: false });
+  const add = (name = 'Codex Work') => h!.cmd<Account>({ type: 'add_account', provider: 'codex', name, shareSettings: false, signIn: false });
   // Written into accounts.json by hand, it does not show.
   expect(h.engine.snapshot()).toMatchObject({ codexOn: false });
   expect(h.account('Codex')).toBeUndefined();
@@ -65,6 +65,14 @@ it('adds no account, starts no chat and takes no message where the file does not
   expect(added.configDir).toBe(path.join(home, '.codex-work'));
   expect(fs.statSync(added.configDir!).mode & 0o777).toBe(0o700);
   expect(fs.readFileSync(path.join(added.configDir!, 'config.toml'), 'utf8')).toContain('cli_auth_credentials_store = "file"');
+
+  // Removed and added again: only the same name gets its folder and sign-in, with or without "Codex" in front.
+  await h.cmd({ type: 'remove_account', accountId: added.id });
+  await expect(add('Проект Work')).rejects.toThrow('~/.codex-work belongs to "Codex Work", which you removed.');
+  for (const name of ['Work', 'Codex Work']) {
+    expect((await add(name)).id).toBe(added.id);
+    if (name === 'Work') await h.cmd({ type: 'remove_account', accountId: added.id });
+  }
 
   const { projectId } = await h.setup({ Master: 'Claude Work' });
   await h.cmd({ type: 'create_project', name: 'Secret', repoPath: fs.mkdtempSync(path.join(home, 'secret-')), baseBranch: 'main' }).catch(() => {});

@@ -460,6 +460,8 @@ describe('codex adapter', () => {
 
   it('probes an account without a thread, each in its own folder and without a key that is paid by use', async () => {
     process.env.OPENAI_API_KEY = 'test-key';
+    const { http_proxy: proxy } = process.env;
+    process.env.http_proxy = 'http://proxy.example:8080';
     try {
       const { adapter, records, dir } = setup({ limits: { limitId: 'codex', primary: WEEK, secondary: null } });
       const second = path.join(dir, '.codex-work');
@@ -474,10 +476,13 @@ describe('codex adapter', () => {
       expect(await adapter.readLimits!(account('codex'))).toEqual({ fiveHour: null, weekly: { usedPct: 12, resetsAt: '2027-01-21T02:53:20.000Z' } });
       const starts = records().filter((r) => r.kind === 'start');
       expect(starts.map((r) => [r.args[0], r.codexHome, r.apiKey])).toEqual([['--version', second, null], ['app-server', second, null], ['app-server', path.join(dir, '.codex'), null]]);
+      expect(starts.every((r) => r.noProxy?.endsWith('127.0.0.1,localhost'))).toBe(true); // or the proxy gets the chat's secret
       expect(records().filter((r) => r.kind === 'request' && r.method.startsWith('thread/'))).toEqual([]);
       expect(starts.some((r) => isPidAlive(r.pid))).toBe(false);
     } finally {
       delete process.env.OPENAI_API_KEY;
+      if (proxy === undefined) delete process.env.http_proxy;
+      else process.env.http_proxy = proxy;
     }
   });
 

@@ -28,7 +28,7 @@ import { CodexChat, codexBucket, limitsOf } from './codex-chat.js';
 import { startCodexServer, type CodexClient } from './codex-client.js';
 import { codexFile, codexHead, codexHome, codexThreads, readCodexTranscript } from './codex-log.js';
 import { codexOpenElsewhereIds, codexOpenSessions, codexOpenSigns, codexOpenSince, type CodexPresenceOptions } from './codex-presence.js';
-import { EFFORTS, chatEnv, findCli, parseVersion, runCommand, stopProcess, withEmptyDir, withTimeout } from './common.js';
+import { EFFORTS, chatEnv, findCli, parseVersion, pastProxy, runCommand, stopProcess, withEmptyDir, withTimeout } from './common.js';
 import { SessionLoadError, type AccountProbe, type Adapter } from './types.js';
 
 type Json = Record<string, any>;
@@ -61,7 +61,7 @@ export function createCodexAdapter(options: CodexAdapterOptions = {}): Adapter {
   // Codex makes its folder when it starts: a removed account would come back empty.
   const gone = (account: Account): boolean => !!account.configDir && !fs.existsSync(codexHome(account, home));
   const envFor = (account: Account): NodeJS.ProcessEnv => {
-    const env = chatEnv();
+    const env = pastProxy(chatEnv());
     for (const key of PAID_KEYS) delete env[key];
     return { ...env, CODEX_HOME: codexHome(account, home) };
   };
