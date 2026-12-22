@@ -50,6 +50,7 @@ const SETTLE_MS = 800; // after a turn: for its last lines in the transcript and
 const CHOICE_MS = 2_000; // a key that changes the mode is reported within this
 const ASK_MS = 300; // a tool that has been let go asks for its permission within this, unless a hook of the user's is slow
 const HOLD_MS = 3_000; // no tool waits longer than this for the app's typing
+const ESC_MS = 6_000; // a turn ends within this after an Esc
 const MENU_MS = 1_000; // a menu that has just opened takes no key yet
 const PIECE = /[\s\S]{1,600}(?<!\s)(?!\s)|[\s\S]{1,600}/gu; // of one line: no cut beside a space, which the CLI would drop
 
@@ -118,7 +119,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   private unread: string[] = []; // taken during a prompt, and not read by the model yet
   private left: string[] = []; // while the app stops it: what the model has not read
-  private runs: string[] = []; // while the app stops it: what the CLI had waiting and runs now instead
+  private next: string[] = []; // after that: what had waited in the CLI, and runs now
+  private atWork = ''; // the prompt that runs
   private limitMenu: number | null = null; // the CLI's own question at the account's limit: when to close it
   private readonly requests = new Map<string, { call: HookCall; tool: string; input: Json; at: number }>();
   // PreToolUse calls held while the app types, so that no permission can open; with the answer to each.
@@ -231,32 +233,66 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.outbox.length = 0;
     this.command = null;
     this.releaseKeys();
-    // Esc may close a menu first, and messages that wait in the CLI run at once as a new prompt: both need another one.
-    for (let i = 0; i < 4 && this.busy && !this.exited; i++) {
+    // One Esc ends the turn, and what waits in the CLI runs at once: that is the next turn, which no other Esc may reach. So
+    // a second one is pressed only if the first can have closed something else: a menu, once the CLI says that it is gone, or
+    // a list over what the user has half typed.
+    this.readTranscript();
+    this.ending?.now();
+    const from = Date.now();
+    let pressed = from;
+    const over = () => !this.busy || this.next.length > 0 || this.exited;
+    for (let i = 0; i < 4 && !over() && Date.now() - from < ESC_MS; i++) {
+      const menu = this.status() === 'waiting' && !this.requests.size;
+      const drafts = this.line.state !== 'empty';
       this.pty.write('\x1b');
-      const pressed = Date.now();
-      const waited = this.runs;
-      this.runs = [];
-      while (this.busy && !this.runs.length && Date.now() - pressed < 1_500 && !this.exited) {
+      pressed = Date.now();
+      const another = () => (menu ? this.status() !== 'waiting' : drafts) && Date.now() - pressed > 1_500;
+      while (!over() && !another() && Date.now() - from < ESC_MS) {
         await new Promise((r) => setTimeout(r, 50));
         this.readTranscript();
-        if (this.busy && Date.now() - pressed > 700 && this.status() === 'idle') {
-          this.left.push(...waited);
-          this.cliDone(''); // no word in the transcript: the prompt stands in the line again
-          if (this.line.state === 'empty') this.pty.write('\x03');
-        }
+        if (!over() && Date.now() - pressed > 700 && this.status() === 'idle') this.putBack(); // no word of it in the transcript
       }
     }
-    if (lost && !this.exited) {
-      this.pty.write('\x03'); // it may stand in the line
-      this.line.cleared();
+    // The first one did it after all, only late: what the second one ends goes out again.
+    const late = pressed > from + 1_000 ? pressed + (Date.now() - from) + 500 : 0;
+    while (this.next.length && !this.exited && Date.now() < late) {
+      await new Promise((r) => setTimeout(r, 50));
+      this.readTranscript();
+      if (!this.lines.some(isStop)) continue;
+      const cut = this.next.splice(0);
+      this.readTranscript();
+      this.left.unshift(...cut);
     }
+    if (lost && !this.exited) this.emptyLine(typing!.text); // it may stand in the line
     this.interrupting = false;
     this.turnLines.begins(); // what it was stopped in need not have a reply
     if (this.turnOpen) this.endTurn('');
-    const { left } = this;
-    this.left = this.runs = [];
+    const left = [...this.next, ...this.left];
+    this.left = [];
+    if (this.next.length) {
+      this.openTurn();
+      this.setState('working');
+    }
     return left;
+  }
+
+  goesOnWith(): string[] {
+    setImmediate(() => this.readTranscript());
+    return this.next.splice(0);
+  }
+
+  // The turn was stopped before the model's first word: the CLI put its prompt into the line.
+  private putBack(): void {
+    const text = this.atWork;
+    this.cliDone('');
+    if (this.line.state === 'empty') this.emptyLine(text);
+  }
+
+  // Ctrl+C would end what runs: then the lines go one by one, as they are drawn.
+  private emptyLine(text: string): void {
+    const rows = text.split('\n').reduce((n, l) => n + 1 + Math.ceil(l.length / Math.max(1, this.screen.size.cols - 4)), 0);
+    this.pty.write(this.busy ? '\x15'.repeat(2 * rows) : '\x03');
+    this.line.cleared();
   }
 
   /* ---------- the line: the user's keys, and the app's messages ---------- */
@@ -403,7 +439,10 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       if (this.busy) this.unread.push(prompt);
       this.began(byUser ? prompt.trim() : null);
     }
-    if (!this.busy) this.works();
+    if (!this.busy) {
+      this.atWork = prompt;
+      this.works();
+    }
     this.releaseKeys();
     this.setState(this.asking() ? 'needs_permission' : 'working');
     this.pump();
@@ -712,7 +751,9 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.lines.push(...(this.tail?.read() ?? []));
     if (this.reading) return; // what a line led to asks for more: they follow in order
     this.reading = true;
-    for (let line = this.lines.shift(); line; line = this.lines.shift()) {
+    // What it writes of the next turn waits until the engine has begun that (goesOnWith).
+    while (this.lines.length && !this.next.length) {
+      const line = this.lines.shift()!;
       try {
         this.onLine(line);
       } catch (error) {
@@ -757,7 +798,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     if (m.type !== 'user') return;
     const content = m.message?.content;
     const text = textOf(content);
-    if (m.interruptedMessageId || /^\s*\[Request interrupted by user/.test(text)) return this.stopped();
+    if (isStop(m)) return this.stopped();
     const results = Array.isArray(content) ? content.filter((b) => b?.type === 'tool_result') : [];
     for (const block of results) {
       const edit = this.edits.get(String(block.tool_use_id));
@@ -768,7 +809,11 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     if (results.length) return;
     const printed = /<local-command-std(?:out|err)>([\s\S]*?)<\/local-command-std(?:out|err)>/.exec(text);
     if (printed && this.command) return this.commandDone(stripVTControlCharacters(printed[1]!).trim());
-    if (this.unread.some((u) => squash(text).includes(squash(u)))) this.ending?.now(); // it runs what waited: the turn before is over
+    // It runs what waited: the turn before is over.
+    if (this.unread.some((u) => squash(text).includes(squash(u)))) {
+      if (this.ending) this.ending.now();
+      else if (this.interrupting) this.putBack();
+    }
     this.read(text);
   }
 
@@ -777,7 +822,6 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     const got = squash(text);
     const isIn = (u: string) => got.includes(squash(u));
     this.unread = this.unread.filter((u) => !isIn(u));
-    this.runs.push(...this.left.filter(isIn));
     this.left = this.left.filter((u) => !isIn(u));
   }
 
@@ -857,11 +901,16 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.closeRequests();
     if (limit) this.limitMenu = Date.now() + MENU_MS;
     const goesOn = this.unread.length > 0;
+    if (this.interrupting) {
+      this.left = [...this.next, ...this.left].filter((t) => !this.unread.includes(t));
+      this.next = [...this.unread];
+    }
     // What the CLI took during this prompt runs now, also after an error. What the app has typed, or types once the line is
     // free, belongs to this turn too.
     if (goesOn || this.outbox[0]?.typed || (this.outbox.length && !limit && error !== INTERRUPTED)) {
       if (error) this.item({ type: error === INTERRUPTED ? 'note' : 'error', text: error });
       if (text || (error && error !== INTERRUPTED)) this.earlier.push(text || error!);
+      this.atWork = this.unread.join('\n');
       this.unread = [];
       if (goesOn) this.works();
       return this.pump();
@@ -956,6 +1005,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   }
 
   protected onEnd(): void {
+    this.next = [];
     this.readTranscript();
     clearInterval(this.lookTimer);
     this.account?.end();
@@ -967,6 +1017,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.options.onExit();
   }
 }
+
+const isStop = (m: Json): boolean => m.type === 'user' && !m.isSidechain && (!!m.interruptedMessageId || /^\s*\[Request interrupted by user/.test(textOf(m.message?.content)));
 
 function readLineUuids(file: string | null): Set<string> {
   const ids = new Set<string>();

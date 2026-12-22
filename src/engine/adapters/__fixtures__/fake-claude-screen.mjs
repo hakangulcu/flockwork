@@ -446,6 +446,7 @@ async function screen() {
     } else if (k === '\x1b') turn?.stop();
     else if (k === '\x03' && turn) turn.stop(); // the draft stays
     else if (k === '\x03') line = '';
+    else if (k === '\x15') line = line.slice(0, line.endsWith('\n') ? -1 : line.lastIndexOf('\n') + 1);
     else if (k === '\x13') [line, stash] = [stash ?? '', line];
     else if (k === '\x7f') line = line.slice(0, -1);
     else line += k;

@@ -272,17 +272,45 @@ it('Esc on the screen ends the turn, also before the first word: then the prompt
   expect(prompts().at(-1)).toBe('next');
 });
 
-it('a master interrupts: the turn ends on the screen too, and what it had not read is not lost', async () => {
-  await begin(['Boss', 'A']);
+it.each([
+  ['', {}, 'HOLD on'],
+  [', also one that is slow to see the Esc', { slowKeys: 2_000 }, 'HOLD on'],
+  [', also before its first word', {}, 'MUTE this'],
+])('a master interrupts: only that turn ends on the screen, and what waited is the next one and is answered once%s', async (_, cli, first) => {
+  await begin(['Boss', 'A'], cli);
+  h.chat('A').parentId = h.chat('Boss').id;
+  h.scripts.set('Boss', () => 'ok');
+  await send(first);
+  await until('the turn', async () => prompts().length === 1 && (first.startsWith('MUTE') || (await said()).includes('working')));
+  await send('HOLD that'); // the CLI runs it as soon as the turn before has ended
+  await h.engine.toolTell(h.chat('Boss').id, { chat: 'A', message: 'pear', reason: 'news' });
+  await h.waitFor(() => prompts().length === 3, 'taken');
+  await h.engine.toolInterrupt(h.chat('Boss').id, { chat: 'A', reason: 'enough' });
+  await until('the next turn', async () => (await said()).filter((t) => t === 'working').length === (first.startsWith('MUTE') ? 1 : 2));
+  await new Promise((r) => setTimeout(r, 2_500)); // a second Esc would be there by now
+  expect([h.chat('A').state, await turnEnds()]).toEqual(['working', 1]);
+  // Cut before it was read, the first one goes in again. Nothing else does.
+  if (first.startsWith('MUTE')) return expect(prompts().map((p) => p.split('\n').at(-1))).toEqual([first, 'HOLD that', 'pear', first]);
+  await keys('\x1b');
+  await h.waitFor(() => h.chat('A').state === 'finished_unread', 'its end');
+  await send('next');
+  await answered('done: next');
+  expect(prompts().filter((p) => !p.includes('[No reply')).map((p) => p.split('\n').at(-1))).toEqual([first, 'HOLD that', 'pear', 'next']); // Boss hears of its message
+  expect((await items()).filter(({ item }) => item.type === 'user_text' && item.text === 'HOLD that')).toHaveLength(1);
+});
+
+it('a master interrupts over a half-typed draft, where a second Esc may be needed: a waiting message that this one hits goes out again', async () => {
+  await begin(['Boss', 'A'], { slowKeys: 1_700 });
   h.chat('A').parentId = h.chat('Boss').id;
   await send('HOLD on');
   await until('a word', async () => (await said()).includes('working'));
-  await send('MUTE this'); // the CLI runs it as soon as the turn before has ended, and is stopped in it before the first word
+  await send('HOLD that');
   await h.waitFor(() => prompts().length === 2, 'taken');
+  await keys('half');
   await h.engine.toolInterrupt(h.chat('Boss').id, { chat: 'A', reason: 'enough' });
-  await h.waitFor(() => prompts().length === 3, 'sent again');
-  expect(prompts()).toEqual(['HOLD on', 'MUTE this', 'MUTE this']);
-});
+  await h.waitFor(() => prompts().length === 3 && h.chat('A').state === 'working', 'sent again');
+  expect(prompts()).toEqual(['HOLD on', 'HOLD that', 'HOLD that']);
+}, 40_000);
 
 it('words of the app are never taken for the user\'s, whatever ends the turn meanwhile, and go out once', async () => {
   await begin(['Boss', 'A'], { slowHook: 150 });
@@ -726,8 +754,8 @@ it('subagents of a turn that another chat waits for do not go to the background,
   // What the CLI says of them in that turn is no word of the user, and the agents on the map are the two.
   expect((await items()).flatMap(({ item }) => (item.type === 'user_text' ? [item.from] : []))).toEqual([h.chat('Boss').id]);
   expect(h.chat('A').userSpokeAt ?? null).toBeNull();
-  expect(h.chat('A')).toMatchObject({ state: 'idle', unread: false, agents: [{ id: 'a1', state: 'done' }, { id: 'a2', state: 'done' }] });
-  expect(h.chat('A').agents).toHaveLength(2);
+  expect(h.chat('A')).toMatchObject({ state: 'idle', unread: false, agents: [{ state: 'done' }, { state: 'done' }] });
+  expect(h.chat('A').agents!.map((a) => a.id).sort()).toEqual(['a1', 'a2']); // two that start at once are known in any order
 
   // In the user's own turn Claude decides. An ask that comes then has nothing to do with that subagent.
   await send('BACK 3000 for me');

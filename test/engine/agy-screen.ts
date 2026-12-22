@@ -32,7 +32,8 @@ export async function begin(chats: string[] = ['A'], cli: Record<string, unknown
   if (!cli.trust && !cli.asksAfter && !cli.asksOn) await ready(chats.length);
 }
 // The app has opened /mcp and closed it again.
-export const ready = (n: number) => h.waitFor(() => typed().flatMap((t) => t.match(/\x1b(?![[m])/g) ?? []).length >= n, 'the screens');
+export const escs = () => typed().flatMap((t) => t.match(/\x1b(?![[m])/g) ?? []).length;
+export const ready = (n: number) => h.waitFor(() => escs() >= n, 'the screens');
 export const keys = (data: string, chat = 'A') => h.cmd({ type: 'type_screen', chatId: h.chat(chat).id, data });
 export const send = (text: string, chat = 'A') => h.cmd({ type: 'send', chatId: h.chat(chat).id, text });
 export const prompts = () => records().flatMap((r) => (r.kind === 'prompt' ? [r.prompt.trim()] : []));

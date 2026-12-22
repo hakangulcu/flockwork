@@ -1,7 +1,7 @@
 // Gemini chats on a screen of their own, with the engine and a fake agy.
 import { expect, it, vi } from 'vitest';
 import { isPidAlive } from '../../src/engine/adapters/common.js';
-import { h, records, begin, beginPlain, keys, send, prompts, times, answers, typedAndSent, starts, items, said, usersWords, until, answered, holds, letAgentsEnd, waitsFor, status, tell, beMaster } from './agy-screen.js';
+import { h, records, begin, beginPlain, keys, send, prompts, times, answers, typedAndSent, starts, items, said, usersWords, until, answered, holds, letAgentsEnd, waitsFor, status, tell, beMaster, escs } from './agy-screen.js';
 
 it('types a message as it was written, shows the turn, and has the app\'s tools and its instructions from the first turn on', async () => {
   await begin();
@@ -152,6 +152,21 @@ it('Esc ends the turn; a message that had not reached the model is the chat\'s n
   await until('next', async () => (await said()).some((t) => t.includes('next')));
   expect(times('pear')).toBe(1);
   expect(prompts().at(-1)).toMatch(/pear[\s\S]*next/);
+});
+
+it('a master interrupts an agy that stands still for a while: it gets one Esc, as two at once would open a menu, and the next message goes in', async () => {
+  await begin(['Boss', 'A']);
+  beMaster();
+  await send('HOLD on');
+  await holds();
+  const { pid } = records().findLast((r) => r.kind === 'keys' && r.data.includes('HOLD'));
+  const before = escs();
+  process.kill(pid, 'SIGSTOP');
+  setTimeout(() => process.kill(pid, 'SIGCONT'), 2_000);
+  await h.engine.toolInterrupt(h.chat('Boss').id, { chat: 'A', reason: 'enough' });
+  await send('next');
+  await answered('done: next');
+  expect(escs()).toBe(before + 1);
 });
 
 it('a master interrupts: what the chat had not read goes out once, and what the user had typed stays', async () => {
