@@ -44,6 +44,7 @@ export interface DemoData {
   events: EngineEvent[]; // the snapshot first, then the transcripts
   live: EngineEvent[][]; // played one step at a time, in a loop
   tick?(chats: Chat[], step: number): Chat[]; // the chats that changed by the next step
+  stream?: { everyMs: number; next(app: AppState, n: number): EngineEvent }; // instead of both, also while the window is hidden, as the engine does
   older: Message[]; // what get_messages returns: the messages the snapshot left out
   existing: Record<Id, ExistingChat[]>; // what list_existing_chats returns, per account
   lookedAt?: string; // when its user last looked

@@ -4,13 +4,13 @@ import { useRef, useState } from 'react';
 import type { Chat } from '../../../shared/protocol';
 import { doingNow, stopOf } from '../../chatNow';
 import { settingsOf } from '../../chatSettings';
-import { useSession } from '../../state/session';
+import { ownWords, useDraft } from '../../state/drafts';
 import { awaitsAnswer, type Model, type OpenQuestion } from '../../model';
 import { Asks, Took, type ChatFootProps } from '../../components/ChatFoot';
 import { ContinueHere } from '../../components/Found';
 import { RequestButton } from '../../components/AllowButton';
 import { Choose } from '../../components/choose';
-import { Composer, OnlyShown, type Run } from '../../components/chat';
+import { Composer, EndCommand, OnlyShown, type Run } from '../../components/chat';
 import { Button, Textarea } from '../../components/parts';
 import { vendorOf } from '../../side/parts';
 import './chat.css';
@@ -50,17 +50,15 @@ export function ChatFoot({ own, ...props }: ChatFootProps & { own: boolean }) {
 // One question: a press on a choice answers it, and so does Enter behind his own words.
 function Question({ c, q: { requestId, questions }, of, run, onAnswered }: { c: Chat; q: OpenQuestion; of: number; run: Run; onAnswered(): void }) {
   const { header, question, options } = questions[0]!;
-  const [words, setWords] = useSession(`own:${c.id}:${requestId}`, '');
+  const [own, setOwn] = useDraft<Record<number, string>>(ownWords(c.id, questions), {}); // App lets go of it once it is answered
+  const words = own[0] ?? '';
   const id = `${c.id}:${requestId}`;
   const sent = useRef(false);
   const answer = (text: string | null) => {
     if (sent.current) return;
     sent.current = true;
     void run({ type: 'answer_question', chatId: c.id, requestId, answers: text === null ? null : { [question]: text } })
-      .then(() => {
-        setWords('');
-        onAnswered();
-      })
+      .then(onAnswered)
       .catch(() => {}) // said by run
       .finally(() => (sent.current = false));
   };
@@ -90,7 +88,7 @@ function Question({ c, q: { requestId, questions }, of, run, onAnswered }: { c: 
           aria-label="Your own answer"
           placeholder={options.length ? 'Or write your own answer' : 'Write your answer'}
           value={words}
-          onChange={(e) => setWords(e.target.value)}
+          onChange={(e) => setOwn({ 0: e.target.value })}
           onKeyDown={(e) => {
             if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
             e.preventDefault();
@@ -126,6 +124,7 @@ function Now({ model, c, run, waits, onWrite }: { model: Model; c: Chat; run: Ru
           Write to it
         </Button>
       )}
+      {c.shell && !model.offline && <EndCommand c={c} run={run} />}
       {stop && !model.offline && (
         <RequestButton requestKey={`${c.id}:stop`} small kind={stop.urgent ? 'danger' : 'text'} title="End its turn and stop it. It can be continued later." onPress={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
           Stop

@@ -6,12 +6,19 @@ import type { Chat } from '../../shared/protocol';
 import { DemoEngine } from '../demo/engine';
 import { Model } from '../model';
 import { textIsAll } from '../literal';
-import { PermissionCard } from './chat';
+import { PermissionCard, ShellRow } from './chat';
 import { ContinueHere } from './Found';
-import { ImportDialog, NewChatDialog, initialImportScope } from './dialogs';
+import { ImportDialog, NewChatDialog, RemoveProjectDialog, initialImportScope } from './dialogs';
+import { outsideChats } from './outside';
 import { spanOf } from './Record';
 
 afterEach(() => vi.unstubAllGlobals());
+
+// What stands in the fields of New chat, as the window kept it.
+function typed(fields: Record<string, unknown>) {
+  vi.stubGlobal('localStorage', { getItem: (k: string) => (k.startsWith('draft:newchat:') && k.slice(14) in fields ? JSON.stringify({ at: Date.now(), value: fields[k.slice(14)] }) : null) });
+  return fields;
+}
 
 it('a request offers no Allow until it is known that all of it can be read', () => {
   const buttons = (whole?: boolean) => [...renderToStaticMarkup(createElement(PermissionCard, { requestId: 'c:1', tool: 'Bash', input: { command: 'npm test' }, whole, onAnswer() {} })).matchAll(/<button([^>]*)>([^<]*)</g)].map((m) => (/ disabled=/.test(m[1]!) ? `(${m[2]})` : m[2]));
@@ -56,15 +63,14 @@ it('New task keeps the branch picked in a project over a reload, and never offer
   const app = (demo as unknown as { app: ConstructorParameters<typeof Model>[0] }).app;
   const model = new Model(app, {});
   const [one, two] = app.projects;
-  const saved = new Map([['newchat:where', '"+"'], ['newchat:coder', 'true'], ['newchat:base', JSON.stringify({ [one!.id]: 'release/2.4' })]]);
-  vi.stubGlobal('sessionStorage', { getItem: (k: string) => saved.get(k) ?? null });
+  const saved = typed({ where: '+', coder: true, base: { [one!.id]: 'release/2.4' } });
   const html = (projectId: string) => renderToStaticMarkup(createElement(NewChatDialog, { model, projectId, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onSetup() {} }));
   const shown = (projectId: string) => /It writes code, on a new branch from ([^<]*)\.</.exec(html(projectId))?.[1];
   expect(shown(one!.id)).toBe('release/2.4');
   expect(shown(two!.id)).toBe(two!.baseBranch);
   const title = () => /<h2[^>]*>([^<]*)</.exec(html(one!.id))?.[1];
   expect(title()).toBe('New task');
-  saved.set('newchat:where', '""'); // the user chose another place in the sentence
+  saved.where = ''; // the user chose another place in the sentence
   expect(title()).toBe('New chat');
 });
 
@@ -144,7 +150,7 @@ it('New chat asks for the project where none shows, and names it where one does'
 });
 
 it('a name that was typed for a chat shows also while More choices is shut', () => {
-  vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k === 'newchat:name' ? '"Payments"' : null) });
+  typed({ name: 'Payments' });
   const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
   const html = renderToStaticMarkup(createElement(NewChatDialog, { model: new Model(app, {}), projectId: app.projects[0]!.id, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onSetup() {} }));
   expect(html).toContain('Payments');
@@ -163,7 +169,7 @@ it('New chat says what holds: an account whose models are not known, and a task 
   const task = app.tasks.find((t) => t.status === 'open' && t.coderChatId)!;
   task.coderChatId = null; // its coder was removed
   for (const a of app.accounts) a.models = [];
-  vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k === 'newchat:where' ? JSON.stringify(`t:${task.id}`) : null) });
+  typed({ where: `t:${task.id}` });
   const html = renderToStaticMarkup(createElement(NewChatDialog, { model: new Model(app, {}), projectId: task.projectId, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onSetup() {} }));
   expect(html).toContain('aria-label="Model its default model"');
   expect(html).toContain(`Nobody writes the code of ${task.name} now`);
@@ -187,21 +193,20 @@ it('Handing over a chat of an account that is used up offers the one with room, 
 });
 
 it('New chat, Import and Continue here say that the chat will run in Auto, and New chat only while it will', () => {
-  const saved = new Map<string, string>();
-  vi.stubGlobal('sessionStorage', { getItem: (k: string) => saved.get(k) ?? null });
+  const saved = typed({});
   const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
   const [model, projectId, run] = [new Model(app, {}), app.projects[0]!.id, () => new Promise<never>(() => {})];
   const c = { ...app.chats[0]!, found: 'terminal', closedAt: new Date().toISOString() } as Chat;
   const says = (html: string) => html.split('in Auto, so it does not ask you before each command.').length - 1;
   const newChat = () => says(renderToStaticMarkup(createElement(NewChatDialog, { model, projectId, run, onClose() {}, onOpened() {}, onSetup() {} })));
   expect(newChat()).toBe(1);
-  saved.set('newchat:mode', '"manual"');
+  saved.mode = 'manual';
   expect(newChat()).toBe(0);
   expect(says(renderToStaticMarkup(createElement(ImportDialog, { model, projectId, run, onClose() {}, onOpened() {} })))).toBe(1);
   expect(says(renderToStaticMarkup(createElement(ContinueHere, { model, c, goOn: { busy: false, waits: false, onWait() {}, onContinue() {} } })))).toBe(1);
   // The company's rules forbid it: then none of them promises it.
   app.policy = { file: '', problem: null, weak: false, note: null, lines: [], noAuto: true };
-  saved.clear();
+  delete saved.mode;
   const forbidden = new Model(app, {});
   expect([
     says(renderToStaticMarkup(createElement(NewChatDialog, { model: forbidden, projectId, run, onClose() {}, onOpened() {}, onSetup() {} }))),
@@ -220,4 +225,34 @@ it('New chat says what holds: an account whose models are not known, and a task 
   expect(html).toContain('aria-label="Model its default model"');
   expect(html).toContain(`Nobody writes the code of ${task.name} now`);
   expect(html).not.toContain('start it as a new task');
+});
+
+it('Import says that a project is missing, and names the account whose chats could not be read beside those of the others', async () => {
+  const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
+  const none = new Model({ ...app, projects: app.projects.map((p) => ({ ...p, found: true })) }, {}); // folders that show only because a chat is open there
+  const html = renderToStaticMarkup(createElement(ImportDialog, { model: none, projectId: app.projects[0]!.id, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onNewProject() {} }));
+  expect(html).toMatch(/there is none yet[^]*Add a project…<\/button>/);
+
+  const run = (body: unknown) => {
+    const { accountId } = body as { accountId: string };
+    return accountId === 'acc-gemini' ? Promise.reject(new Error('It did not answer.')) : Promise.resolve([{ accountId, sessionId: 's', lastUsedAt: '2026-12-17T12:00:00Z' }]);
+  };
+  const got = await outsideChats(run, app.accounts);
+  expect(got.unread.map((x) => [x.account.id, x.why])).toEqual([['acc-gemini', 'It did not answer.']]);
+  expect(got.chats.map((x) => x.accountId)).toContain('acc-work');
+});
+
+it('a command that runs in a chat has a button that ends it, and removing its project names it', () => {
+  const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
+  const c = Object.assign(app.chats[0]!, { shell: { id: 's1', command: 'npm run migrate', since: '2026-12-17T12:00:00Z' } });
+  const row = { kind: 'shell', key: 'k', id: 's1', command: 'npm run migrate' } as unknown as Parameters<typeof ShellRow>[0]['row'];
+  expect(renderToStaticMarkup(createElement(ShellRow, { c, row, run: () => new Promise(() => {}) }))).toMatch(/<button[^>]*>End the command</);
+  const project = app.projects.find((p) => p.id === c.projectId)!;
+  expect(renderToStaticMarkup(createElement(RemoveProjectDialog, { model: new Model(app, {}), project, onClose() {}, onRemove() {} }))).toContain('“npm run migrate”');
+});
+
+it('what was written for a new chat and not sent is still there after a quit', () => {
+  typed({ msg: 'Check the invoices' });
+  const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
+  expect(renderToStaticMarkup(createElement(NewChatDialog, { model: new Model(app, {}), projectId: app.projects[0]!.id, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onSetup() {} }))).toContain('Check the invoices');
 });
