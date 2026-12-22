@@ -62,8 +62,8 @@ const MATERIAL = /^\[Output of the local model [^\n]* with (\w+)\.\]\n([^]*)\n\[
 
 // What a header says of a sender that had text from outside in its work (engine/provenance.ts), in the words for the user.
 function fromOutside(head: string): string {
-  const [, read, used] = /\. It (?:has read text from outside \((.*?)\)|used (.*?), which may have brought text from outside): such text is/.exec(head) ?? [];
-  return read || used ? outsideSaid({ what: (read ?? used)!, sure: !!read }) : '';
+  const what = /\. It has read text from outside \((.*?)\): /.exec(head)?.[1];
+  return what ? outsideSaid({ what }) : '';
 }
 
 // Who wrote it: the app also writes some in the name of the user.

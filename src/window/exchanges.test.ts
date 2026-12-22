@@ -63,9 +63,8 @@ describe('a message as a chat got it', () => {
   });
 
   it('says to the user that its sender had read text from outside', () => {
-    const from = (what: string, sure: boolean) => `[From chat "Lead", project Demo, account Claude Work${inHeader({ what, sure })}]\nGo on.`;
-    expect(readIncoming(from('a command with curl', true))).toEqual({ how: 'message', notes: 'Its sender had read text from outside before: a command with curl.', summary: null, text: 'Go on.' });
-    expect(readIncoming(from('the tool X', false)).notes).toBe('Its sender had used the tool X before: the app does not know whether that reads text from outside.');
+    const text = `[From chat "Lead", project Demo, account Claude Work${inHeader({ what: 'a command with curl' })}]\nGo on.`;
+    expect(readIncoming(text)).toEqual({ how: 'message', notes: 'Its sender had read text from outside before: a command with curl.', summary: null, text: 'Go on.' });
   });
 
   it('leaves a message that only quotes such a header as it is', () => {

@@ -51,8 +51,7 @@ export const span = (ms: number): string => {
 };
 
 // Of a message whose sender had text from outside in its work, for the user.
-export const outsideSaid = ({ what, sure }: OutsideText): string =>
-  sure ? `Its sender had read text from outside before: ${what}.` : `Its sender had used ${what} before: the app does not know whether that reads text from outside.`;
+export const outsideSaid = ({ what }: OutsideText): string => `Its sender had read text from outside before: ${what}.`;
 
 // The step of a chat outside the app that asks the user something there.
 export const WAITS_FOR_USER = 'Waiting for your answer in its terminal window';

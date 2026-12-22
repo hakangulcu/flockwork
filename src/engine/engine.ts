@@ -106,7 +106,7 @@ import {
 import { logOf } from './adapters/gemini-log.js';
 import { EFFORTS, isPidAlive, killTree, listProcesses, nearest, processStart, realPath, slashName, type Process } from './adapters/common.js';
 import { appError, factsIn, isAuthError } from '../shared/clean.js';
-import { buildHandoverBrief, mapModelAndEffort, modelLimitLabel, pickHandoverAccount } from './handover.js';
+import { FROM_OUTSIDE, buildHandoverBrief, mapModelAndEffort, modelLimitLabel, pickHandoverAccount } from './handover.js';
 import { AtLimit } from './limits.js';
 import { LimitReadings, type LIMITS_POLL } from './limit-readings.js';
 import { paceLine, paceNews } from './pace.js';
@@ -136,7 +136,7 @@ import {
 import { accountRefusal, emptyRuleSet, mergeRules, type MergedRules } from './rules.js';
 import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager } from './ranks.js';
-import { OutsideReading, inFront, inHeader, mayGiveWork, ofCommand, passedOn, withOutside } from './provenance.js';
+import { OutsideReading, inFront, inHeader, known, mayGiveWork, ofCommand, passedOn } from './provenance.js';
 import { APP_QUIT, ENDED_HERE, INTERRUPTED_HERE, interruptedBy, type TurnCut } from '../shared/cuts.js';
 import { onlyAnswers } from '../shared/ranks.js';
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../shared/arranged.js';
@@ -1941,7 +1941,7 @@ export class Engine {
   private newMessage(m: Omit<Message, 'id' | 'at' | 'replyTo' | 'reason'> & Partial<Pick<Message, 'replyTo' | 'reason'>>): Message {
     const by = this.chats.get(m.from) ?? this.removed.get(m.from);
     const local = !!by && this.onlyAnswers(by);
-    const outside = 'readOutside' in m ? m.readOutside : by?.readOutside && { what: by.readOutside.what, sure: by.readOutside.sure };
+    const outside = 'readOutside' in m ? m.readOutside : by?.readOutside;
     const message = this.saveMessage({ replyTo: null, reason: null, ...m, ...(local ? { byLocal: true } : {}), ...(outside ? { readOutside: outside } : {}), id: randomUUID(), at: this.iso() });
     if (m.status === 'delivered') this.hasRead(message);
     return message;
@@ -1949,22 +1949,31 @@ export class Engine {
 
   // Text from outside came into the work of this chat (provenance.ts).
   private tookIn(chat: Chat | undefined, text: OutsideText | null): void {
-    const now = chat && withOutside(chat.readOutside, text);
-    if (!chat || !now || now === chat.readOutside) return;
-    chat.readOutside = now;
+    if (!chat || !text || chat.readOutside) return;
+    chat.readOutside = text;
     this.saveChat(chat);
   }
 
   // The chat that this message went to has it now, with what its sender had from outside.
   private hasRead(m: Message | undefined): void {
-    if (m?.readOutside) this.tookIn(this.chats.get(m.to), passedOn(m.readOutside));
+    if (m?.readOutside) this.tookIn(this.chats.get(m.to), m.from === 'user' ? m.readOutside : passedOn(m.readOutside));
   }
 
-  // A new order of the user begins this turn: what the chat read from outside before does not count for it, nor do the requests
-  // that came of that.
-  private newOrder(chat: Chat, r: Runtime): void {
-    if (chat.readOutside) chat.readOutside = null;
+  // An ask or tell of another chat, but not what one that this chat manages tells it: that is news of the work it has.
+  private isOrder(chat: Chat, messageId: Id | null): boolean {
+    const m = messageId ? this.store.getMessage(messageId) : undefined;
+    const by = m && (this.chats.get(m.from) ?? this.removed.get(m.from));
+    return !!m && !!by && (m.kind === 'ask' || m.kind === 'tell') && !this.manages(chat, by);
+  }
+
+  // A new order begins this turn: what the chat read from outside before does not count for it. One of the user also closes the
+  // requests that came of that; one of another chat leaves it as it is while the user has not answered such a request.
+  private newOrder(chat: Chat, r: Runtime, byUser: boolean): void {
     const open = [...r.pairs].filter(([, p]) => p.tool === OUTSIDE_WORK);
+    if (open.length && !byUser) return;
+    if (chat.readOutside) chat.readOutside = null;
+    if (!byUser) return;
+    if (chat.givesOutsideTo) delete chat.givesOutsideTo;
     for (const [id] of open) this.closePair(r, id, 'The user gave you a new order');
     if (open.length) this.afterAnswer(chat, r);
   }
@@ -4394,8 +4403,9 @@ export class Engine {
     r.queue = r.queue.filter((q) => !restored.includes(q));
     const all = [...restored, ...also, d];
     // One that a turn had already, and that comes again after an error, is no new order.
-    const known = (q: Delivery) => !!q.restored && !!q.messageId && (r.shown.has(q.messageId) || this.store.showsMessage(chat.id, q.messageId));
-    if (all.some((q) => q.from === 'user' && !q.byApp && !q.shell && !slashName(q.text) && !known(q))) this.newOrder(chat, r);
+    const again = (q: Delivery) => !!q.restored && !!q.messageId && (r.shown.has(q.messageId) || this.store.showsMessage(chat.id, q.messageId));
+    const orders = all.filter((q) => (q.from === 'user' ? !q.byApp && !q.shell && !slashName(q.text) : this.isOrder(chat, q.messageId)) && !again(q));
+    if (orders.length) this.newOrder(chat, r, orders.some((q) => q.from === 'user'));
     r.turnFor = all.some((q) => q !== d && q.from === 'user' && !q.shell) ? 'user' : turnFor(d);
     r.userSpokeLast = d.from === 'user' && !d.byApp;
     r.commandTurn = command;
@@ -4652,13 +4662,13 @@ export class Engine {
     const read = opts.wake === false || (!!rec.call && !rec.joined);
     if (!rec.silent) {
       this.setMessageStatus(rec.messageId, 'answered');
-      const m = this.newMessage({ from: by.id, to: rec.from, kind: 'answer', text, replyTo: rec.messageId, status: 'queued', reason: opts.reason ?? null, ...(opts.summary ? { summary: opts.summary } : {}), ...(opts.wordless ? { readOutside: undefined } : {}) });
+      const m = this.newMessage({ from: by.id, to: rec.from, kind: 'answer', text, replyTo: rec.messageId, status: 'queued', reason: opts.reason ?? null, ...(opts.summary ? { summary: opts.summary } : {}), readOutside: outside ?? undefined });
       rec.answer = m.id;
       const asker = this.chats.get(rec.from);
       if (read && asker) this.handed(asker, m.id, rec.turn);
       this.emit({ type: 'pair', pair: this.store.addRoundTrip(by.id, rec.from) });
     } else if (!read) {
-      rec.answer = this.newMessage({ from: by.id, to: rec.from, kind: 'note', text: letter, status: 'queued' }).id;
+      rec.answer = this.newMessage({ from: by.id, to: rec.from, kind: 'note', text: letter, status: 'queued', readOutside: outside ?? undefined }).id;
     }
     const d: Delivery = { text: letter, from: by.id, waiter: null, messageId: rec.answer ?? null, answerTo: rec };
     if (rec.late) {
@@ -4683,7 +4693,10 @@ export class Engine {
 
   private withSaid(rec: AskRec, reason: string): string {
     const by = this.chats.get(rec.to) ?? this.removed.get(rec.to);
-    if (rec.said && by?.readOutside) reason += `\n${inFront(by.name, by.readOutside).trimEnd()}`;
+    if (rec.said && by?.readOutside) {
+      reason += `\n${inFront(by.name, by.readOutside).trimEnd()}`;
+      this.tookIn(this.chats.get(rec.from), passedOn(by.readOutside));
+    }
     if (rec.said && by && this.onlyAnswers(by)) return `${reason}\n${asMaterial(by.name, rec.said.join('\n\n'))}`;
     return rec.said ? `${reason}\nBefore that, "${this.chats.get(rec.to)?.name ?? this.removed.get(rec.to)?.name ?? rec.to}" had replied:\n${rec.said.join('\n\n')}` : reason;
   }
@@ -4703,7 +4716,8 @@ export class Engine {
     const sender = walled ? 'app' : rec.to;
     const text = walled ? reason : this.withSaid(rec, reason);
     const news = `[Your ask, ticket ${short(rec.id)}, failed] ${text}`;
-    const note = () => this.newMessage({ from: sender, to: rec.from, kind: 'note', text: news, status: 'queued' }).id;
+    // The app's own words, but for what the chat had replied.
+    const note = () => this.newMessage({ from: sender, to: rec.from, kind: 'note', text: news, status: 'queued', readOutside: (!walled && rec.said && to?.readOutside) || undefined }).id;
     if (rec.late) {
       note();
       return this.sendHeld(rec);
@@ -4982,7 +4996,7 @@ export class Engine {
   // Does a rule keep the words of this chat, which has read text from outside, from becoming work for that one before the user agrees?
   private asksOutside(caller: Chat, target: Chat | undefined): boolean {
     const read = caller.readOutside;
-    return !!read && !!target && !read.mayTell?.includes(target.id) && [caller, target].some((c) => this.rulesFor(c.projectId, c.taskId).askOutside);
+    return !!read && !!target && !caller.givesOutsideTo?.includes(target.id) && [caller, target].some((c) => this.rulesFor(c.projectId, c.taskId).askOutside);
   }
 
   private loopRefused(target: Chat): ToolError {
@@ -5069,8 +5083,8 @@ export class Engine {
     const { from, to, tool, waiting, askers } = r.pairs.get(requestId)!;
     this.dropPair(r, requestId);
     if (tool === GO_ON) this.loops.set(pairKey(from.id, to), { sent: 0, no: !yes });
-    else if (tool === OUTSIDE_WORK) from.readOutside = from.readOutside && yes && remember ? { ...from.readOutside, mayTell: [...(from.readOutside.mayTell ?? []), to] } : from.readOutside;
-    else if (yes && remember) from.givesWorkTo = [...(from.givesWorkTo ?? []), to];
+    else if (yes && remember && tool === OUTSIDE_WORK) from.givesOutsideTo = [...(from.givesOutsideTo ?? []), to];
+    else if (yes && remember && tool === GIVE_WORK) from.givesWorkTo = [...(from.givesWorkTo ?? []), to];
     this.saveChat(from);
     const name = (this.chats.get(to) ?? this.removed.get(to))?.name ?? to;
     const did = tool === GO_ON ? `let ${from.name} and ${name} go on` : `let ${from.name} give ${name} work`;
@@ -5720,7 +5734,7 @@ export class Engine {
           const begun = tell.status === 'queued' ? ' It had not begun with your message, which waits for its next turn: do not send it again.' : '';
           const later = goesOn ? ' It goes on by itself when an account has room, and its reply comes to you then.' : '';
           const text = `[No reply ${goesOn ? 'yet ' : ''}to your message to "${chat.name}"] ${end.why}${begun}${later}`;
-          return this.newMessage({ from: chat.id, to: teller.id, kind: 'note', text, replyTo: tell.id, status: 'queued' });
+          return this.newMessage({ from: chat.id, to: teller.id, kind: 'note', text, replyTo: tell.id, status: 'queued', readOutside: undefined }); // the app's words
         }
         this.setMessageStatus(tell.id, 'answered');
         return this.newMessage({ from: chat.id, to: teller.id, kind: 'answer', text: end.text, replyTo: tell.id, status: 'queued' });
@@ -5992,7 +6006,7 @@ export class Engine {
       this.saveChat(chat);
       if (!this.chats.has(chat.id)) return; // it left the app, with its project or alone
       const how = ended ? `${ended} before it was done.` : exitCode ? `Exit code ${exitCode}.` : null;
-      const m = this.newMessage({ from: 'user', to: chat.id, kind: 'shell', text: shellLetter(command, text, how), status: 'queued', readOutside: ofCommand(command) ?? undefined });
+      const m = this.newMessage({ from: 'user', to: chat.id, kind: 'shell', text: shellLetter(command, text, how), status: 'queued', readOutside: known(ofCommand(command)) ?? undefined });
       this.keep(chat, { text: m.text, from: 'user', waiter: null, messageId: m.id, shell: true });
     });
   }
@@ -7514,11 +7528,11 @@ export class Engine {
         ...others.flatMap((c) => line(c, old)),
         ...(merges.length ? [{ about: old, text: `\nYou wait now for what it waited for: ${merges.map((n) => `"${n.what}"`).join(', ')}. The user sees that, and the app starts your next turn when it is merged.` }] : []),
         ...(job.length ? [{ about: old, text: `\nThe user asked "${from.name}":\n${job.join('\n')}` }] : []),
-        ...(report ? [{ about: old, text: `\nIts last report: ${quote(report, 1000)}` }] : []),
+        ...(report ? [{ about: old, text: `\nIts last report${from.readOutside ? ` (${FROM_OUTSIDE})` : ''}: ${quote(report, 1000)}` }] : []),
         { about: old, text: `\nTexts cut with … are whole in "${from.name}"'s chat. Continue the job from here.` },
       ];
       const said = this.visibleParts(to.accountId, parts);
-      this.newMessage({ from: 'app', to: to.id, kind: 'note', status: 'queued', text: said.map((p) => p.text).join(''), parts: said });
+      this.newMessage({ from: 'app', to: to.id, kind: 'note', status: 'queued', text: said.map((p) => p.text).join(''), parts: said, readOutside: (this.visiblePeer(to.accountId, from.id) && from.readOutside) || undefined });
     }
     // A chat in a turn reads its note at once, like a message from the user; else with its next turn.
     const note = (c: Chat, all: MessagePart[]): boolean => {

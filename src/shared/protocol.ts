@@ -349,7 +349,6 @@ export interface ChatMoved {
 // Text from outside this Mac that came into a chat's work: a web page, a mail, what a command fetched.
 export interface OutsideText {
   what: string; // what brought it, in the app's words: "the web", "a command with curl", "the MCP server gmail"
-  sure: boolean; // false: the app does not know whether that brings any
 }
 
 export interface Chat {
@@ -365,9 +364,10 @@ export interface Chat {
   effortByUser?: boolean; // the user set it, in the app or on its screen: a lower default in the rules leaves it alone
   permissionMode: PermissionMode;
   givesWorkTo?: Id[]; // Ask first: the Auto chats the user let it give work to
-  // Text from outside that it or an agent of its read, or that came with another chat's message, since the user's last order
-  // that began a turn of it. mayTell: the chats the user let it give work to all the same (RuleSet.askOutside). Missing: none.
-  readOutside?: (OutsideText & { mayTell?: Id[] }) | null;
+  // Text from outside that it or an agent of its read, or that came with another chat's message, since the last order of the user
+  // or of another chat that began a turn of it. Missing: none.
+  readOutside?: OutsideText | null;
+  givesOutsideTo?: Id[]; // the chats the user let it give work to all the same (RuleSet.askOutside), until their next order to it
   // The app's own requests (OWN_REQUESTS) on its card, still open, also between turns. askers: who waits for the answer too.
   openRequests?: { requestId: string; question: string; askers?: Id[] }[];
   cwd: string;
