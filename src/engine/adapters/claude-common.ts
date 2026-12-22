@@ -268,6 +268,7 @@ export function toolResult(
     else text = [text, imageNote(b.source.data)].filter(Boolean).join('\n');
   }
   const diff = edit && !block.is_error ? editDiff(edit.name, edit.input, extra) : null;
+  const exitCode = block.is_error ? Number(/^Exit code (\d+)/.exec(text)?.[1] ?? 0) : 0; // its CLI says so only of a command
   return {
     type: 'tool_result',
     callId: String(block.tool_use_id),
@@ -275,6 +276,7 @@ export function toolResult(
     text,
     ...(images.length ? { images } : {}),
     ...(diff ? { diffs: [diff] } : {}),
+    ...(exitCode ? { exitCode } : {}),
   };
 }
 
