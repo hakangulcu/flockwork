@@ -9,7 +9,7 @@ import { when, doing, lasted, why } from './world';
 export const reading = (m: Model): number => Math.min(1, 1.12 / m.k);
 // How far a dot stands inside the bow, at its height.
 export function bend(m: Model, y: number): number {
-  const p = Math.min(1.04, Math.abs(y) / 480);
+  const p = Math.min(1.04, Math.abs(y) / Math.max(480, m.VH * 0.54)); // the bow is as high as the window
   return (wide(m, 'bend') * (1 - Math.sqrt(1 - 0.9 * p * p))) / 0.684;
 }
 // A sentence that does not fit ends after its first part, if it has one.
