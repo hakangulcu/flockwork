@@ -28,7 +28,7 @@ export type MapNextProps = Omit<WingsProps, 'ref' | 'wants' | 'onMenu' | 'keeps'
   since: string; // when he looked last
   shows: boolean; // it is in front: only then git is asked what is ready
   onMerges(known: Merges): void;
-  onUndoable(text: string, undo: () => Promise<boolean>): void; // says that something is done, with Undo beside it
+  onUndoable(text: string, undo: () => Promise<boolean>): () => void; // says that something is done, with Undo beside it, and returns what takes these words away
 };
 export interface MapHandle extends WingsHandle {
   undo(): void; // the last thing he moved or grouped here

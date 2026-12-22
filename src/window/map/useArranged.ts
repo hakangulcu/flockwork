@@ -26,8 +26,13 @@ export function useArranged(model: Model, project: Project | undefined, run: Run
     now, // the project and its tasks as he has them
     busy: desk.busy, // what the user did here is on its way to the engine
     arranged: useMemo(() => (now ? arrangedOf(now.project, now.tasks) : NONE), [key]), // eslint-disable-line react-hooks/exhaustive-deps
-    put: (act: Arrange, kept: Kept, said?: string, made?: Id) => void desk.put(map(), act, kept, said, made),
-    // Resolves to what can be taken back; null: there was nothing to tidy, or it was refused.
+    // Resolves to what can be taken back; null: it was refused, or for Tidy up there was nothing to do.
+    put(act: Arrange, kept: Kept, said?: string, made?: Id): Promise<Act | null> {
+      const on = map();
+      const done = desk.put(on, act, kept, said, made);
+      const it = desk.last(on.project.id)!;
+      return done.then((ok) => (ok ? it : null));
+    },
     tidy(kept: Kept, view: View): Promise<Act | null> {
       const on = map();
       if (!Object.keys(on.project.places ?? {}).length && !on.project.groups?.some((g) => g.at)) return Promise.resolve(null);
@@ -35,6 +40,7 @@ export function useArranged(model: Model, project: Project | undefined, run: Run
       const act = desk.last(on.project.id)!;
       return done.then((ok) => (ok ? act : null));
     },
+    has: (act: Act) => desk.has(act),
     // The last act on this map, or one on any map with all that came after it there.
     undo(kept: Kept, view: View | undefined, which?: Act) {
       const there = which ? model.project(which.projectId) : here?.project;

@@ -6,7 +6,7 @@ import type { Message, Project } from '../../../../shared/protocol';
 import { standOf, takeBack } from '../../arrange';
 import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-day';
 import { spread } from './calm';
-import { BUNCH, carry, dropped, frames, lift, newGroup, outOfGroup, withLed, type Arranged } from '../hands/places';
+import { BUNCH, carry, dropped, frames, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
 import { byHand, look, outside, settle, show, unreveal, zoomTo } from './camera';
 import { layout, sized } from './layout';
 import { COLOURS, newModel, valuesOf, type Chat, type Model } from './model';
@@ -610,6 +610,7 @@ it('who goes along in his hand leaves the group with the one he took, and one Un
   const keys = (all: Record<string, unknown>) => Object.keys(all).map((k) => k.replace(CHAT, '')).sort();
   for (const act of [outOfGroup(m, lead.id)!, drag(m, lead.id, 2000, 0).act!]) {
     expect(act.tasks).toEqual({ [lead.id]: null, [kid.id]: null });
+    expect(wordsFor(m, lead.id, act, () => 'Payments')).toBe(`${lead.name} and 1 chat it leads left Payments`);
     const project = { id: 'shop', name: 'Shop', groups: [{ id: 'g', name: 'Payments', at: null }], places: {}, inGroup: Object.fromEntries(chats.map((id) => [CHAT + id, 'g'])) } as unknown as Project;
     const was = standOf(project, []);
     const kept: Arrange = { places: {}, tasks: Object.fromEntries(Object.entries(act.tasks!).map(([k, g]) => [CHAT + k, g])) };

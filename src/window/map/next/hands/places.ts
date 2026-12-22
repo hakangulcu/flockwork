@@ -261,6 +261,14 @@ function hold<T>(m: Model, id: Id, f: () => T): T {
   }
 }
 const cornerOf = (m: Model, c: Chat) => ({ x: (c.X - half(m)) / REM, y: (c.Y - c.h! / 2) / REM });
+// What such an act did, in words that name the chat as its card does. Null: it is in the group where it was.
+export function wordsFor(m: Model, id: string, act: Arrange, nameOf: (group: Id) => string | undefined): string | null {
+  const [c, to, from] = [m.byId.get(id), act.tasks?.[id], groupOf(m, id)];
+  if (c?.is !== 'chat' || to === undefined) return null;
+  const more = Object.keys(act.tasks!).length - 1;
+  const who = more ? `${c.name} and ${more} ${more === 1 ? 'chat' : 'chats'} it leads` : c.name;
+  return to ? `${who} ${more ? 'are' : 'is'} now in ${nameOf(to)}` : `${who} left ${nameOf(from!)}`;
+}
 // A new group: the first stays where it is, the others come below it.
 export function newGroup(m: Model, ids: readonly Id[], group: Id, name: string): Arrange | null {
   const all = ids.filter((id) => m.joins.has(id)).flatMap((id) => (m.byId.get(id)?.is === 'chat' ? [m.byId.get(id) as Chat] : [])).sort((a, b) => a.Y - b.Y || a.X - b.X);

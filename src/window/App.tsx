@@ -61,6 +61,7 @@ import { NEXT } from './state/pages';
 import { tabOf, type Tab } from './state/tab';
 import { LOG_HEIGHT, NARROW, NO_TREE, clampSize, logLimits, mapWidth, sideLimits, sideWidthOf, usePanelSize, useShown } from './state/sizes';
 import { CARD_LINES, LoadLines, PANEL_LINES, type Loader } from './state/transcript';
+import { RequestButton } from './components/AllowButton';
 import { Actions, Button, Empty, MessageBar } from './components/parts';
 
 interface OpenTrail {
@@ -851,6 +852,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       else timer = setTimeout(close, TOAST_MS);
     };
     setUndos((all) => [{ id, text, undo: () => void press() }, ...all]);
+    return close;
   };
 
   // Hides a chat, a project or a suggested task at once and sends its command when the undo time is over, so Undo has nothing to
@@ -1091,9 +1093,16 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         {undos.map((t) => (
           <div key={t.id} className="toast" role="status" onMouseEnter={t.pause} onMouseLeave={t.resume} onFocus={t.pause} onBlur={t.resume}>
             <span>{t.text}</span>
-            <Button small aria-keyshortcuts={t === removed ? 'Meta+Z' : undefined} onClick={t.undo}>
-              Undo{t === removed && <kbd>⌘Z</kbd>}
-            </Button>
+            {NEXT && !t.pause ? (
+              // It can come up where a button of a card is, and go from there: a press meant for that one does nothing here, nor the other way round.
+              <RequestButton small requestKey={`undo:${t.id}`} onPress={t.undo!}>
+                Undo
+              </RequestButton>
+            ) : (
+              <Button small aria-keyshortcuts={t === removed ? 'Meta+Z' : undefined} onClick={t.undo}>
+                Undo{t === removed && <kbd>⌘Z</kbd>}
+              </Button>
+            )}
           </div>
         ))}
       </div>

@@ -70,6 +70,9 @@ export class Desk {
   last(projectId: Id): Act | undefined {
     return this.acts.findLast((a) => a.projectId === projectId);
   }
+  has(act: Act): boolean {
+    return this.acts.includes(act); // it was not taken back
+  }
   // Takes back the last act on this map, or one on any map with all that came after it there. `kept` and `view`: how it stands
   // now, should the engine refuse that. Null: there is nothing to take back.
   undo(on: Shown, now: Omit<Before, 'projectId'>, which?: Act): { to: Before; done: Promise<boolean> } | null {
