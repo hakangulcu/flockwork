@@ -6,7 +6,7 @@ import { makeDemo } from '../demo/data';
 import { withHomeDay, type HomeDay } from '../demo/home-days';
 import { Model } from '../model';
 import { initialState, reduce, type ClientState } from '../state/reducer';
-import { homeNow, layOut, piecesOf, type Piece } from './brought';
+import { around, besides, fitting, homeNow, inTurn, piecesOf, type Piece } from './brought';
 import { HomeNew, rowsOf } from './HomeNew';
 
 vi.mock('../state/merges', () => ({ useMerges: () => new Map() }));
@@ -65,9 +65,7 @@ describe('what came out', () => {
       'came: Fault hunt, Find: all 12 are through.',
       'came: The basket keeps its lines when a price changes.',
       'came: Two prices were rounded twice, both are mended.',
-      'came: Search answers in 40 ms, down from 310.',
-      'came: One order was sent twice. The cause is a retry without a key.',
-      'came: Kargo sayfası hazır, dört boyutta da denendi.',
+      'came: Three more results: Rebuild the part mail, Rebuild the part sign-in, Rebuild the part invoices',
       'stopped: Three agents were stopped',
     ]);
     // Looked at a moment ago: only what came since.
@@ -79,42 +77,52 @@ describe('what came out', () => {
 });
 
 describe('where each stands', () => {
-  const keys = (l: ReturnType<typeof layOut>) => l.slots.map((x) => x.key);
+  const right = (list: Piece[], cards: string[] = []) => besides(list, cards, null, NOW);
 
-  it('puts who waits first, then who works, and without a question the newest result', () => {
-    expect(keys(layOut(pieces(day('asks').s), null, NOW)).slice(0, 5)).toEqual(['t:t-pdf', 'h-units', 'h-returns', 'h-slow', 'h-rules']);
-    const back = layOut(pieces(day('back').s), null, NOW);
-    expect(back.slots.map((x) => x.out?.text)).toEqual(['It is never used again. The check that guards it is in orders.ts, and I added a test for it.']);
-    expect(texts(back.out).slice(0, 2)).toEqual(['The command “npm run lint” failed.', 'Metin hazır, Türkçe ve İngilizce. Kısa olanı seçtim, çünkü telefonda iki satıra sığıyor.']);
+  it('has a card first for who waits, as the app counts them, then for who spoke last; the one he chose comes before all', () => {
+    const list = pieces(day('asks').s);
+    const keys = inTurn(list).map((p) => p.key);
+    expect(keys.slice(0, 4)).toEqual(['t:t-pdf', 'h-units', 'h-returns', 'h-slow']);
+    expect(keys.slice(4).sort()).toEqual(['h-lead', 'h-photos', 'h-rules']);
+    expect(inTurn(list, piece(list, 'h-returns').waits[0]!.key)[0]!.key).toBe('h-returns');
   });
 
-  it('moves nobody while he is there: not who ends, not who begins to ask; who is new stands last', () => {
-    const { s } = day('work');
-    const was = keys(layOut(pieces(s), null, NOW));
-    let next = change(s, 'h-rules', { state: 'finished_unread', step: null }, { said: { text: 'All 14 rules are covered.', at: ago(0) }, answeredAt: ago(0) });
-    next = change(next, 'h-photos', { screenWaits: 'Do you trust this folder?' });
-    next = change(next, 'h-week', { state: 'working' });
-    const now = layOut(pieces(next), was, NOW);
-    expect(keys(now)).toEqual([...was, 'h-week']);
-    expect(now.slots.find((x) => x.key === 'h-rules')!.piece!.out!.text).toBe('All 14 rules are covered.');
-    expect(texts(now.out)).not.toContain('All 14 rules are covered.');
+  it('gives cards to as many as the window holds, and who has none stands at the right with the whole question', () => {
+    const list = pieces(day('asks').s);
+    const turn = inTurn(list);
+    const cards = fitting(turn, turn.map(() => 100), 20, 460).map((p) => p.key); // 100 + 3 x 120 = 460
+    expect(cards).toEqual(['t:t-pdf', 'h-units', 'h-returns', 'h-slow']);
+    expect(right(list, cards).work.map((p) => p.key).sort()).toEqual(['h-lead', 'h-photos', 'h-rules']);
+    expect(right(list, fitting(turn, turn.map(() => 100), 20, 250).map((p) => p.key)).also.map((x) => x.w.question)).toEqual(['What shall I do with the 214 returns that have no country?', 'The CLI ended with code 137.']);
+    expect(fitting(turn, turn.map(() => 900), 20, 250)).toHaveLength(1);
   });
 
-  it('keeps the lines of the results too: a read one stays, a new one stands on top once he does not point at them', () => {
+  it('puts the first one in the middle and the next ones below and above it in turn', () => {
+    expect(around(['a', 'b', 'c', 'd', 'e'])).toEqual(['e', 'c', 'a', 'b', 'd']);
+  });
+
+  it('tells what failed first, and what ends on a card there, not twice', () => {
+    expect(texts(right(pieces(day('back').s)).out).slice(0, 2)).toEqual(['The command “npm run lint” failed.', 'It is never used again. The check that guards it is in orders.ts, and I added a test for it.']);
+    const next = pieces(change(day('work').s, 'h-rules', { state: 'finished_unread', step: null }, { said: { text: 'All 14 rules are covered.', at: ago(0) }, answeredAt: ago(0) }));
+    expect(piece(next, 'h-rules').out!.text).toBe('All 14 rules are covered.');
+    expect(texts(right(next, ['h-rules']).out)).not.toContain('All 14 rules are covered.');
+    expect(texts(right(next).out)).toContain('All 14 rules are covered.');
+  });
+
+  it('keeps the lines of the results: a read one stays, a new one stands on top once he does not point at them', () => {
     const { s } = day('back');
-    const first = layOut(pieces(s), null, NOW).out;
+    const first = right(pieces(s)).out;
     const came = rowsOf(null, first, false);
-    const read = layOut(pieces(s, [first[0]!.key]), null, NOW).out;
-    const later = [{ ...first[0]!, key: 'later' }, ...read];
+    const later = [{ ...first[0]!, key: 'later' }, ...right(pieces(s, [first[0]!.key])).out];
     expect(rowsOf(came.now, later, true)).toMatchObject({ more: 1, now: { keys: came.now.keys, cut: came.now.cut } });
     expect(rowsOf(came.now, later, false).now.keys).toEqual(['later', ...came.now.keys]);
   });
 
   it('counts what is not on the page', () => {
     const { s } = day('calm');
-    expect(layOut(pieces(s), null, NOW).older).toBe(0);
+    expect(right(pieces(s)).older).toBe(0);
     const long = 10 * 24 * 60;
-    expect(layOut(pieces(change(s, 'h-week', { lastTurnAt: ago(long) }, { said: { text: 'Old.', at: ago(long) }, answeredAt: ago(long) })), null, NOW).older).toBe(1);
+    expect(right(pieces(change(s, 'h-week', { lastTurnAt: ago(long) }, { said: { text: 'Old.', at: ago(long) }, answeredAt: ago(long) }))).older).toBe(1);
   });
 });
 
@@ -125,15 +133,15 @@ describe('what stands under his name', () => {
     return [h.title, ...h.lines];
   };
 
-  it('says who waits, who works and what is new, with a time only when it is true', () => {
+  it('says who waits, what is new and who works, with a time only when it is true', () => {
     const asks = day('asks');
-    expect(of(asks.s, asks.since)).toEqual(['Three chats wait for you.', 'One chat does not go on.', 'Four chats and 11 agents are at work, in two projects.', 'Seven results are new.']);
+    expect(of(asks.s, asks.since)).toEqual(['Four wait for you', 'Five new results · 4 chats and 11 agents at work']);
     const back = day('back');
-    expect(of(back.s, back.since)[0]).toBe('Nobody waits for you, and nobody is at work.');
-    expect(of(back.s, back.since)[1]).toMatch(/^Four things came out since .*, and one of them failed\.$/);
-    expect(of(back.s, ago(20))[1]).toBe('Four results are new, and one of them failed.');
+    expect(of(back.s, back.since)[0]).toBe('Nobody waits for you');
+    expect(of(back.s, back.since)[1]).toMatch(/^Four things came out since .*, one failed · Nobody is at work$/);
+    expect(of(back.s, ago(20))[1]).toBe('Four new results, one failed · Nobody is at work');
     const calm = day('calm');
-    expect(of(calm.s, calm.since)).toEqual(['Nobody waits for you, and nobody is at work.', 'You have read everything.']);
+    expect(of(calm.s, calm.since)).toEqual(['Nobody waits for you', 'You have read everything · Nobody is at work']);
     expect(of(asks.s, asks.since, true)).toEqual(['Not connected', 'What stands here is from before. What the chats do now is not known.']);
   });
 });
@@ -147,8 +155,6 @@ it('has Allow only beside the command that is open to its end', () => {
   };
   expect(draw(s).filter((x) => x.buttons.length)).toEqual([
     { name: 'Invoices as PDF', buttons: ['Allow', 'Deny'] },
-    { name: 'Find the 214 missing returns', buttons: ['Answer'] },
-    { name: 'Arama sayfası neden yavaş', buttons: ['Restart'] },
   ]);
   // Another one is open: then not even here.
   const first = change(s, 'h-units', { step: null, state: 'needs_permission', found: null });
