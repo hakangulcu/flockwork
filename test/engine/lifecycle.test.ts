@@ -1,5 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -142,10 +142,12 @@ describe('the engine process', () => {
     rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }, 30_000);
 
-  it('run from a terminal (stdin not a pipe), it keeps running until a signal', async () => {
+  it('run from a terminal (stdin not a pipe), it keeps running until a signal; no other user of the Mac can open its folder', async () => {
     const dataDir = tmp();
+    chmodSync(dataDir, 0o755); // as an earlier version made it
     const engine = run(dataDir, 'ignore');
     await engine.ready;
+    expect(statSync(dataDir).mode & 0o777).toBe(0o700);
     expect(await within(engine.exited, 500)).toBe('timeout');
     engine.p.kill('SIGTERM');
     expect(await within(engine.exited, 5_000)).toBe(0);
