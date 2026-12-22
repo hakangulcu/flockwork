@@ -6,7 +6,7 @@ import { Said, Sign, Time, Who, lasted } from '../calm/parts';
 import { RequestButton } from '../components/AllowButton';
 import { QuestionCard } from '../components/chat';
 import type { HomeAct } from '../components/Home';
-import { AllowRead, WholeRequest, useRead } from '../components/WholeRequest';
+import { AllowRead, WholeRequest, fits, useRead } from '../components/WholeRequest';
 import { mergeAsks, share, type Merges } from '../home';
 import type { Model } from '../model';
 import { sameThing, type Thing } from '../side/thing';
@@ -543,23 +543,30 @@ function Asks({ p, w, wide, does }: { p: Piece; w: Waiting; wide: boolean; does:
 function Ask({ p, w, does }: { p: Piece; w: Waiting; does: Does }) {
   const { card, question } = w;
   const { ask, pending } = card;
-  const about = { place: w.folder && `In ${w.folder}`, facts: [] };
+  const about = w.about ?? undefined;
   const reading = useRead(pending && { ...pending, about });
   if (ask)
     return (
       <div className="hn-ask">
-        <QuestionCard id={`${card.id}:${ask.requestId}`} questions={ask.questions} raw={ask.raw} onAnswer={(answers) => does.answer(p, answers ? Object.values(answers).join(', ') : 'Go on without an answer', { do: 'answer', chatId: card.id, requestId: ask.requestId, answers })} />
+        <QuestionCard atOnce id={`${card.id}:${ask.requestId}`} questions={ask.questions} raw={ask.raw} onAnswer={(answers) => does.answer(p, answers ? Object.values(answers).join(', ') : 'Go on without an answer', { do: 'answer', chatId: card.id, requestId: ask.requestId, answers })} />
       </div>
     );
   if (pending) {
     const key = `${card.id}:${pending.requestId}`;
+    const all = fits(reading);
     return (
       <div className="hn-ask">
-        <WholeRequest className="hn-whole" reading={reading} tool={pending.tool} input={pending.input} about={about} />
+        <WholeRequest first className="hn-whole" reading={reading} tool={pending.tool} input={pending.input} about={about} />
         <div className="hn-buttons">
-          <AllowRead reading={reading} requestKey={key} onAllow={() => does.answer(p, 'Allow', { do: 'allow', chatId: card.id, requestId: pending.requestId })} />
+          {all ? (
+            <AllowRead reading={reading} requestKey={key} onAllow={() => does.answer(p, 'Allow', { do: 'allow', chatId: card.id, requestId: pending.requestId })} />
+          ) : (
+            <RequestButton requestKey={`${key}:read`} kind="filled" title="All of it opens at the right, with Allow below its last line" onPress={() => does.open({ kind: 'chat', id: card.id })}>
+              Read all of it
+            </RequestButton>
+          )}
           <RequestButton requestKey={key} onPress={() => does.answer(p, 'Deny', { do: 'deny', chatId: card.id, requestId: pending.requestId })}>
-            Deny
+            {all ? 'Deny' : 'Do not allow'}
           </RequestButton>
         </div>
       </div>

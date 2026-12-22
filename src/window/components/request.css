@@ -1,0 +1,6 @@
+/* On a card: the first four lines of a request. They do not scroll, so Allow stands there only when that is all of it. With more
+   the command comes first and the last line fades. The places set the size of the lines: --req-lines is four of them with the padding. */
+.req-first.req-first{box-sizing:border-box;max-height:var(--req-lines);overflow:clip}
+.req-first>div{display:flex;flex-direction:column;gap:4px}.req-first .about.about{margin:0}
+.req-first[data-cut] .about{order:1}
+.req-first[data-cut]>div{mask-image:linear-gradient(#000 calc(var(--req-lines) - 44px),transparent calc(var(--req-lines) - 12px))}

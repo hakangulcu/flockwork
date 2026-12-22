@@ -41,7 +41,7 @@ describe('his chats', () => {
     const list = pieces(day('asks').s);
     const [returns, pdf, units, slow] = ['h-returns', 't:t-pdf', 'h-units', 'h-slow'].map((key) => piece(list, key).waits[0]!);
     expect([returns!.since, returns!.question]).toEqual(['I found them. All 214 came in through the old return form, which did not ask for a country.', 'What shall I do with the 214 returns that have no country?']);
-    expect([pdf!.who, pdf!.question, pdf!.folder]).toEqual(['Invoice coder', 'npx playwright test tests/invoice-pdf.spec.ts --project=chromium --headed', '/Users/demo/.orchestrator/worktrees/invoices-as-pdf'.replace(/^\/Users\/[^/]+/, '~')]);
+    expect([pdf!.who, pdf!.question, pdf!.about!.place]).toEqual(['Invoice coder', 'npx playwright test tests/invoice-pdf.spec.ts --project=chromium --headed', 'In /Users/demo/.orchestrator/worktrees/invoices-as-pdf'.replace(/\/Users\/[^/]+/, '~')]);
     expect([units!.question, units!.where, units!.choices[0]!.options.map((o) => o.label)]).toEqual(['Which one is the default for a new user?', 'your terminal', ['Metric', 'What the phone is set to']]);
     expect([slow!.failed, slow!.question, slow!.card.can]).toEqual([true, 'The program was ended from outside, code 137.', 'restart']);
   });
@@ -182,19 +182,19 @@ describe('what stands under his name', () => {
   });
 });
 
-it('has Allow only beside the command that is open to its end', () => {
+it('answers only on the card that is open, and has no Allow before its command was seen to fit', () => {
   const { s, since } = day('asks');
   const draw = (state: ClientState) => {
     const none = () => {};
     const html = renderToStaticMarkup(createElement(HomeNew, { model: modelOf(state), conn: {} as never, since, noAccount: null, opened: null, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: none, onMerges: none }));
-    return [...html.matchAll(/<article[^>]*>(.*?)<\/article>/gs)].map(([, x]) => ({ name: /c-name">(.*?)</.exec(x!)?.[1], buttons: [...x!.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map((b) => b[1]).filter((b) => ['Allow', 'Deny', 'Answer', 'Read it and answer', 'Restart'].includes(b!)) }));
+    return [...html.matchAll(/<article[^>]*>(.*?)<\/article>/gs)].map(([, x]) => ({ name: /c-name">(.*?)</.exec(x!)?.[1], buttons: [...x!.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map((b) => b[1]).filter((b) => ['Allow', 'Deny', 'Read all of it', 'Do not allow', 'Answer', 'Read it and answer', 'Restart'].includes(b!)) }));
   };
   expect(draw(s).filter((x) => x.buttons.length)).toEqual([
-    { name: 'Invoices as PDF', buttons: ['Allow', 'Deny'] },
+    { name: 'Invoices as PDF', buttons: ['Read all of it', 'Do not allow'] },
   ]);
   // Another one is open: then not even here.
   const first = change(s, 'h-units', { step: null, state: 'needs_permission', found: null });
-  expect(draw(reduce(first, { type: 'transcript', event: { chatId: 'h-units', seq: 9, at: ago(30), item: { type: 'permission_request', requestId: 'r2', tool: 'Bash', input: { command: 'npm test' } } } })).filter((x) => x.buttons.includes('Allow'))).toHaveLength(1);
+  expect(draw(reduce(first, { type: 'transcript', event: { chatId: 'h-units', seq: 9, at: ago(30), item: { type: 'permission_request', requestId: 'r2', tool: 'Bash', input: { command: 'npm test' } } } })).filter((x) => x.buttons.includes('Do not allow'))).toHaveLength(1);
 });
 
 it('names who ended with a question below who waits, not among what came out, until he has seen it', () => {

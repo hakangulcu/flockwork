@@ -1,9 +1,9 @@
 import { beforeEach, expect, it } from 'vitest';
-import type { AppState, Chat, Message, Task } from '../../shared/protocol';
+import type { AppState, Chat, ChatAgent, Message, Task } from '../../shared/protocol';
 import { makeDemo } from '../demo/data';
 import { withProjects } from '../demo/projects-day';
 import { Model } from '../model';
-import { columnsOf, dayOf, firstOf, fitted, flat, type Column } from './columns';
+import { columnsOf, dayOf, firstOf, fitted, flat, headOf, notesOf, type Column } from './columns';
 import { after, openOf, type Kept } from './kept';
 
 const NOW = Date.parse('2026-05-06T14:00:00Z');
@@ -68,17 +68,65 @@ it('leaves everybody in place while he is on the page', () => {
 it('joins two that talk where they stand one below the other, and names the other one elsewhere', () => {
   const [sync, flow] = flat(col('harbor').pieces);
   expect(sync!.talk).toBeNull();
-  expect(flow!.talk).toMatchObject({ text: 'Owner, admin and member', down: false, count: 2 });
+  expect(flow!.talk).toMatchObject({ text: 'Owner, admin and member can sign in.', down: false, count: 2, by: { name: 'Sign-in flow' }, open: true, before: { name: 'Offline sync', text: 'Which roles are there?' } });
   expect(flat(col('little-shop').pieces).find((x) => x.name === 'Cost report')!.beyond).toMatchObject({ who: 'to Nightly import, in atlas', text: 'Does the importer keep the payer?' });
-  expect(flat(col('atlas').pieces)[0]!.beyond!.who).toBe('from Cost report, in little-shop');
+  // Nothing stands between the two: the letter from the other project comes below them, with both names.
+  const [upper, lower] = flat(col('atlas').pieces);
+  expect([upper!.beyond, lower!.under!.who]).toEqual([null, 'Cost report, in little-shop, to Nightly import']);
+  expect(lower!.talk).toMatchObject({ down: true, by: { name: 'Nightly import' }, open: true, before: { name: 'Search filters' } });
+  const now = state.messages;
+  state = { ...state, messages: now.map((m): Message => ({ ...m, at: ago(11) })) };
+  expect(flat(col('atlas').pieces)[1]!.talk).toMatchObject({ open: false, before: null }); // it closes after ten minutes
+  state = { ...state, messages: now.filter((m) => m.text !== 'Which roles are there?') };
+  expect(flat(col('harbor').pieces)[1]!.talk).toMatchObject({ open: false }); // one letter alone
   state = { ...state, messages: state.messages.map((m): Message => ({ ...m, at: ago(3000) })) };
   expect(flat(col('harbor').pieces).some((x) => x.talk || x.beyond)).toBe(false);
+});
+
+it('gives each of the largest teams its own dots, and says how many are at work beside them', () => {
+  const team = (name: string, n: number) => Array.from({ length: n }, (_, i): ChatAgent => ({ id: `${name}${i}`, parentId: null, callId: `${name}${i}`, name: `${name} ${i + 1}`, kind: 'x', state: i ? 'working' : 'done', step: null, startedAt: ago(9), endedAt: i ? null : ago(1), lastAt: ago(1) }));
+  change('Offline sync', { agents: ['Build', 'Check', 'Read', 'Sort', 'Test', 'Trace', 'Weigh', 'Write'].flatMap((name) => team(name, 4)), found: 'terminal' });
+  const sync = flat(col('harbor').pieces)[0]!;
+  expect(sync.teams.map((t) => [t.says, t.dots.map((d) => d.is).join()])).toEqual(Array(6).fill(['3 at work, 1 finished', 'done,working,working,working']));
+  expect([sync.agents.working, sync.others]).toEqual([24, '6 more in 2 teams']);
+  expect(sync.place).toBe('in your terminal');
+});
+
+it('says of a chat that rests that it ended with a question', () => {
+  const rest = col('harbor').rests[0]!;
+  const ends = { id: 'e', text: 'Shall I also rename the old ones?', at: ago(4) };
+  state = { ...state, chats: state.chats.map((c) => (c.id === rest.id ? { ...c, state: 'idle', closedAt: null, words: { ...c.words!, ends, answeredAt: ends.at, orderAt: ago(20) } } : c)) };
+  expect(col('harbor').rests.find((r) => r.id === rest.id)!.text).toBe('Ended with a question: Shall I also rename the old ones?');
+  expect(col('harbor').asks).toEqual([]); // nothing stands still for it
+});
+
+it('says what he answered until the chat speaks again', () => {
+  change('Search filters', { state: 'working' });
+  const c = state.chats.find((c) => c.name === 'Search filters')!;
+  const textAfter = (text: string, words: Partial<NonNullable<Chat['words']>> = {}) => {
+    state = { ...state, chats: state.chats.map((x) => (x.id === c.id ? { ...x, words: { ...x.words, ...words } as Chat['words'] } : x)) };
+    const model = new Model(state, { [c.id]: [{ chatId: c.id, seq: 1, at: ago(3), item: { type: 'question_answered', requestId: 'q', text } }] }, new Set(), NOW);
+    return flat(columnsOf(model, new Map()).find((x) => x.id === 'atlas')!.pieces).find((x) => x.id === c.id)!.text;
+  };
+  const before = flat(col('atlas').pieces).find((x) => x.id === c.id)!.text;
+  expect(textAfter('Yes, for one release')).toBe('You said: Yes, for one release');
+  expect(textAfter('Closed: the chat waits for no answer any more.')).toBe(before); // nobody answered
+  expect(textAfter('Yes, for one release', { said: { text: 'The old table stays.', at: ago(2) } })).toBe('The old table stays.');
+});
+
+it('says of a command what it wants, and its first line', () => {
+  change('Search filters', { state: 'needs_permission' });
+  const id = state.chats.find((c) => c.name === 'Search filters')!.id;
+  const item = { type: 'permission_request' as const, requestId: 'r', tool: 'Bash', input: { command: 'npm run build\nnpm test' } };
+  const model = new Model(state, { [id]: [{ chatId: id, seq: 1, at: ago(1), item }] }, new Set(), NOW);
+  const atlas = columnsOf(model, new Map()).find((c) => c.id === 'atlas')!;
+  expect(flat(atlas.pieces).find((x) => x.id === id)).toMatchObject({ is: 'asks', text: 'Wants to run a command', command: 'npm run build' });
 });
 
 it('tells a chat without a sign from one that broke', () => {
   const shop = flat(col('little-shop').pieces);
   expect(shop.find((x) => x.name === 'Push alerts')).toMatchObject({ is: 'quiet', text: 'Alerts arrive once, not twice.', does: 'Running npm test' });
-  expect(shop.find((x) => x.name === 'Price rounding')).toMatchObject({ is: 'failed', text: 'Stopped by an error: the CLI ended with code 1.' });
+  expect(shop.find((x) => x.name === 'Price rounding')).toMatchObject({ is: 'failed', text: 'Failed: the CLI ended with code 1.' });
 });
 
 it('says of a chat at its limit until when, and never that it waits for him', () => {
@@ -116,7 +164,7 @@ it('keeps an old crash in sight until he has looked at it, and says nothing of w
 });
 
 it('says of a folded project who asks, else who failed, before the last sentence of any other', () => {
-  expect(firstOf(col('little-shop'))).toMatchObject({ is: 'failed', name: 'Price rounding', text: 'Stopped by an error: the CLI ended with code 1.' });
+  expect(firstOf(col('little-shop'))).toMatchObject({ is: 'failed', name: 'Price rounding', text: 'Failed: the CLI ended with code 1.' });
   change('Push alerts', { state: 'asked_you', quietSince: null });
   expect(firstOf(col('little-shop'))).toMatchObject({ is: 'asks', name: 'Push alerts' });
   expect(firstOf(col('harbor'))).toBeNull();
@@ -159,4 +207,14 @@ it('writes the day of what is over', () => {
   const at = (iso: string) => dayOf(iso, new Date(2026, 4, 6, 14).getTime(), () => '09:00');
   const day = (y: number, m: number, d: number) => at(new Date(y, m, d, 23, 50).toISOString());
   expect([at(new Date(2026, 4, 6, 9).toISOString()), day(2026, 4, 5), day(2026, 4, 1), day(2026, 3, 28), day(2025, 11, 5)]).toEqual(['09:00', 'Yesterday', 'Friday', '28 Apr', '5 Dec 2025']);
+});
+
+it('names in the head of a column who asks, failed or is silent; how many wait for him is said only from three who ask on', () => {
+  const head = (id: string) => headOf(notesOf(col(id), NOW)).said.map((x) => x.says);
+  expect(head('little-shop')).toEqual(['Price rounding failed', 'Push alerts silent for 14 min']); // two need him, and nobody asks
+  const [a, b, c] = flat(col('harbor').pieces).map((x) => x.name);
+  for (const name of [a!, b!]) change(name, { state: 'asked_you' });
+  expect(head('harbor').sort()).toEqual([`${a} waits for you`, `${b} waits for you`].sort());
+  change(c!, { state: 'asked_you' });
+  expect(head('harbor')).toEqual(['3 chats wait for you']);
 });
