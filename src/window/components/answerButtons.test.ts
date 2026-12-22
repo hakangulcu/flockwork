@@ -26,6 +26,8 @@ vi.mock('./parts', async (real) => ({
     return null;
   },
 }));
+// Nothing is cut off on that screen: the short card shows all of a short request.
+vi.mock('./useCut', () => ({ useCut: () => [() => {}, false] }));
 // "See what" was pressed: the first state of the card is whether all of the request shows.
 vi.mock('react', async (real) => {
   const react = await real<typeof import('react')>();

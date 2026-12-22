@@ -37,7 +37,7 @@ beforeEach(async () => {
   question.mockReset();
   exit.mockReset();
   app = emitter({ exit, setName() {}, setPath() {}, getPath: () => dir, getSystemLocale: () => 'en', requestSingleInstanceLock: () => true, whenReady: async () => {} });
-  page = emitter({ send() {}, setWindowOpenHandler: (f: typeof opens) => (opens = f) });
+  page = emitter({ session: { flushStorageData() {} }, send() {}, setWindowOpenHandler: (f: typeof opens) => (opens = f) });
   const ipcMain = emitter({ handle() {} });
   w.electron = {
     app,

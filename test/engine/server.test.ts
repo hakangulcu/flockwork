@@ -18,6 +18,7 @@ import { fakeAuthProcess, gate, git, startHarness, type Harness } from './harnes
 let h: Harness;
 afterEach(async () => {
   await h?.close();
+  h = undefined!; // a test without one closes none
 });
 
 function connect(query: string, origin?: string): Promise<EngineEvent> {
