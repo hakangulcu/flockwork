@@ -88,7 +88,7 @@ function cameOf(m: Model, c: Chat): number {
     const a = l[0]!;
     const time = a.end === null ? '' : when(m, a.end);
     const run = l.length > 1 ? a.now.run : undefined;
-    const lines = brief(m, run ? `${l.length} finished` : a.now.result || a.name, one(m, 'type-words'), w, 2);
+    const lines = brief(m, run ? `${l.length} finished` : a.now.result || a.name, one(m, 'type-words'), w, 3);
     const under = run ? `${run.name}, ${time}` : a.now.result ? wrap(m, `${a.name}, ${time}`, one(m, 'type-small'), 400, w, 1)[0]! : `Finished ${time}`;
     const q = (lines.length * 20 + 17 + 12) * Z;
     if (list.length && (h + q > most || list.length >= level(m, 'list'))) break;
