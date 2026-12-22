@@ -41,7 +41,7 @@ const readJson = (file: string): Json | null => {
 const userSettings = (file: string, forScreen: boolean): Json => {
   const settings = readJson(file);
   if (settings) return settings;
-  const suffix = forScreen ? '; or choose "No screen" for Gemini chats in Setup.' : '.';
+  const suffix = forScreen ? '; or choose "No screen" for Gemini chats in Settings.' : '.';
   throw new Error(`The app cannot read ${file}, which holds your own rules for agy. Correct it, then start the chat again${suffix}`);
 };
 

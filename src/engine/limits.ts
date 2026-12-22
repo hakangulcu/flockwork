@@ -15,6 +15,7 @@ import { Brake, changed, errandOf, inWords, NONE, partsOf, type HeldTurn, type H
 import { noManager } from './ranks.js';
 import { accountRefusal, type MergedRules } from './rules.js';
 import { isText, listOf, saved } from './saved.js';
+import { dayClock } from './times.js';
 import type { Store } from './store.js';
 
 // Work that waited at a limit and goes on by itself. `to`: on which account; null when that failed.
@@ -1423,7 +1424,7 @@ export class AtLimit {
 
 const writeTo = (what: string[]): string => `Work waits in ${what.join(', ')}. Write to ${what.length > 1 ? 'them' : 'it'} to go on.`;
 
-const clock = (at: number): string => new Date(at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+const clock = dayClock;
 
 // For a turn that was cut after it had done some work.
 function goOnAfterMove(model: string | null, from: string, { why, to }: Move, turnFor: TurnFor, waiter: AskRec | null = null): Delivery {
