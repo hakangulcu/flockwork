@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 38;
+export const PROTOCOL_VERSION = 39;
 
 /* ---------- basics ---------- */
 
@@ -154,6 +154,16 @@ export interface AccountLimits {
   blockedAt?: IsoTime | null; // when that rejection happened: only a newer reading with room clears blockedUntil
   // Per-model limits keyed by normalized family (e.g. 'fable', 'opus', 'sonnet'); never marks the whole account full.
   models?: Record<string, ModelLimit>;
+  pace?: LimitPace[]; // the limits that will be full before they reset, the first one in front. Missing: none, or nobody can say
+}
+
+// At the pace of the last readings this limit is used up before it resets.
+export interface LimitPace {
+  window: 'fiveHour' | 'weekly';
+  model: string | null; // the limit of one model (a key of AccountLimits.models); null: of the whole account
+  fullAt: IsoTime; // about
+  resetsAt: IsoTime;
+  goodUntil: IsoTime; // later than this it says nothing any more
 }
 
 /* ---------- projects and tasks ---------- */
