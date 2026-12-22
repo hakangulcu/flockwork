@@ -1205,6 +1205,13 @@ it('a drop and its Undo leave all where they stood, also when a card grew since 
   expect(all()).not.toEqual(was);
   put(m, asks, there);
   expect(all()).toEqual(was);
+  // Also after "Tidy up" while the day went on: he himself stands again where he stood.
+  const { X, Y } = m.him;
+  const longer = { ...asks, app: { ...asks.app, chats: [...asks.app.chats, ...with1(['f', 'g', 'h']).app.chats] } };
+  put(m, longer, {});
+  expect(m.him.Y).not.toBe(Y);
+  put(m, longer, there);
+  expect([m.him.X, m.him.Y, all().e]).toEqual([X, Y, was.e]);
 });
 
 // His chats by name, each a minute younger than the one before, and who leads whom.

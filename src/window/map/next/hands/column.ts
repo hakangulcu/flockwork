@@ -266,6 +266,21 @@ function clear(own: readonly Box[], above: boolean, him: Box, there: readonly Bo
   }
   return by + down(own.map((b) => move(b, 0, by)), [...there, him]);
 }
+// Where he himself stands: before his column, in its middle. From the first card that he places he stands still, for whoever comes,
+// goes or grows: only a wing that needs the room moves him to the left, and he does not come back. When the map opens nobody has
+// seen him yet: then he gives way to what is placed, and takes the free height that is nearest to the middle.
+function himIn(p: Plan, own: readonly Node[], stacks: readonly Stack[], was: Laid | null): Spot {
+  const x = Math.min(Math.min(...own.map((q) => q.x - q.u.left)) - p.you.left, Math.min(...own.map((q) => q.x - p.half)) - p.you.card);
+  const y = own.length ? (own[0]!.y + own.at(-1)!.y) / 2 : 0;
+  if (!stacks.length) return { x, y };
+  if (was) return { x: Math.min(x, was.him.x), y: was.him.y };
+  const there: Box[] = [];
+  for (const { boxes } of stacks) there.push(...boxes.map((b) => move(b, 0, down(boxes, there))));
+  const far = p.you.r + ROOM;
+  const taken = there.filter((b) => x + far > b[0] && b[2] > x - far).map((b) => [b[1] - far, b[3] + far] as const);
+  const free = [y, ...taken.flat()].filter((h) => !taken.some(([top, end]) => top < h - 0.01 && h < end - 0.01));
+  return { x, y: free.reduce((a, b) => (Math.abs(b - y) < Math.abs(a - y) ? b : a)) };
+}
 const boxOf = (p: Plan, { x, y }: Spot): Box => [x - p.you.r, y - p.you.r, x + p.you.r, y + p.you.r];
 
 // Moves the free ones out of the way of what stands. They keep their order, and go only as far as they are touched.
@@ -428,12 +443,7 @@ export function lay(p: Plan, before: Laid | null): Laid {
   const units = unitsOf(p);
   const his = hisOf(p.places, p.groups);
   const column = (groups: readonly Bunched[], lead: Id | '', x: number, at?: { id: Id; y: number }) => pack({ p, units, rows: rowsOf(p.roots, p.mid?.id ?? null, his, groups), packed: new Set() }, lead, x, at);
-  const own = column([], '', 0, p.mid ?? undefined).filter((q) => !q.lead); // as if he had moved nothing: so nothing that he does moves him
-  const him = {
-    x: Math.min(Math.min(...own.map((q) => q.x - q.u.left)) - p.you.left, Math.min(...own.map((q) => q.x - p.half)) - p.you.card),
-    y: own.length ? (own[0]!.y + own.at(-1)!.y) / 2 : 0,
-  };
-  const you = boxOf(p, him);
+  const own = column([], '', 0, p.mid ?? undefined).filter((q) => !q.lead); // as if he had moved nothing
   const heights = new Map(own.map((q) => [q.id, q.y]));
   const at = new Map<Id, Spot>();
   const [sides, past]: [Sides, Sides] = [new Map(), new Map()];
@@ -453,6 +463,8 @@ export function lay(p: Plan, before: Laid | null): Laid {
   const same = !!before && before.his.length === placed.length && placed.every((h) => before.his.some((o) => o.key === h.key));
   const was = before && !same ? { ...before, sides: before.past } : before;
   const stacks = inOrder(placed, was);
+  const him = himIn(p, own, stacks, before);
+  const you = boxOf(p, him);
   const things: Thing[] = [];
   const there: Box[] = [];
   const [lower, beside] = [new Map<string, number>(), new Map<string, boolean>()];

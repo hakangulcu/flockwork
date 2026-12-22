@@ -85,11 +85,12 @@ export function stand(m: Model): Laid['him'] | null {
   const key = JSON.stringify([plan, [...m.places], [...plan.talks]]);
   if (!m.laid) m.stood = new Map();
   if (m.laid?.key !== key) {
-    // The same places and groups again, as after an Undo: then who stood above whom holds again too.
+    // The same places and groups again, as after an Undo: then who stood above whom holds again too, and
+    // where he himself stood, when nothing was placed meanwhile.
     const arranged = JSON.stringify([[...m.places].sort(([a], [b]) => (a < b ? -1 : 1)), plan.groups.map((g) => [g.id, [...g.chats].sort()])]);
     const known = m.laid?.arranged === arranged ? m.laid : (m.stood.get(arranged) ?? m.laid);
-    m.laid = { key, arranged, ...laidOut(plan, m.laid && { ...m.laid, ...known }) };
-    m.stood = new Map([...m.stood, [arranged, { his: m.laid.his, sides: m.laid.sides, past: m.laid.past, holds: m.laid.holds, took: m.laid.took, blocks: m.laid.blocks }]]); // not changed in place, as m.rooms
+    m.laid = { key, arranged, ...laidOut(plan, m.laid && { ...m.laid, ...known, him: m.laid.his.length ? m.laid.him : known!.him }) };
+    m.stood = new Map([...m.stood, [arranged, { his: m.laid.his, sides: m.laid.sides, past: m.laid.past, holds: m.laid.holds, took: m.laid.took, blocks: m.laid.blocks, him: m.laid.him }]]); // not changed in place, as m.rooms
   }
   for (const c of m.chats) ({ x: c.X, y: c.Y } = m.laid.at.get(c.id) ?? { x: c.X, y: c.Y });
   return m.laid.him;

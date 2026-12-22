@@ -303,7 +303,7 @@ export interface Model {
   mid: { id: Id; y: number; instead?: { id: Id; y: number } } | null; // the one in the middle of them, and how high it stands; instead of whom
   laid: (Laid & { key: string; arranged: string }) | null; // where all stand now, and what that came from
   rooms: ReadonlyMap<string, number>; // px between two that talk, by the key of the talk
-  stood: ReadonlyMap<string, Pick<Laid, 'his' | 'sides' | 'past' | 'holds' | 'took' | 'blocks'>>; // who stood above whom and which rooms were given up, for each way in which he arranged them while it is open
+  stood: ReadonlyMap<string, Pick<Laid, 'his' | 'sides' | 'past' | 'holds' | 'took' | 'blocks' | 'him'>>; // who stood above whom, where he himself stood and which rooms were given up, for each way in which he arranged them while it is open
   places: ReadonlyMap<Id, { x: number; y: number }>; // where he put chats (hands/places.ts)
   bunches: Bunch[]; // his groups
   joins: ReadonlySet<Id>; // chats that can be in one
