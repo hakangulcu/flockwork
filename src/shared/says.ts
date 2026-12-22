@@ -55,7 +55,7 @@ function asksNow(c: Chat): Omit<Says, 'chatId'> | null {
 function failedNow(c: Chat, { now = Date.now(), account, until }: Around): Omit<Says, 'chatId'> | null {
   const why = c.words?.failed;
   if (c.quietSince) return { kind: 'failed', text: `No answer for ${span(now - Date.parse(c.quietSince))}.`, at: c.quietSince, quoted: false };
-  if (c.state === 'account_limit') return { kind: 'failed', text: `${account?.(c.accountId) ?? 'Its account'} is used up${c.limitResetsAt && until ? ` until ${until(c.limitResetsAt)}` : ''}.`, at: c.lastTurnAt, quoted: false };
+  if (c.state === 'account_limit') return { kind: 'failed', text: `${account?.(c.accountId) ?? 'Its account'} is full${c.limitResetsAt && until ? ` until ${until(c.limitResetsAt)}` : ''}.`, at: c.lastTurnAt, quoted: false };
   if (c.state === 'crashed' || (why && !works(c))) return { kind: 'failed', text: why ? `Stopped by an error: ${why.text}` : 'Stopped by an error.', at: why?.at ?? c.lastTurnAt, quoted: false };
   if (c.failedCommand && !works(c)) return { kind: 'failed', text: `The command “${short(plain(`\`${c.failedCommand.split('\n')[0]!}\``), 80)}” failed.`, at: c.lastTurnAt, quoted: false };
   return null;

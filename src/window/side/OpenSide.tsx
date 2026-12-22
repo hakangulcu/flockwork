@@ -1,5 +1,6 @@
 // What stands at the right of a page: one thing, near. It lies over the page's right edge, so that nothing of the page moves.
 import type { KeyboardEvent } from 'react';
+import { TaskSide } from '../calm/task/TaskSide';
 import { AgentSide } from './AgentSide';
 import { ChatSide } from './ChatSide';
 import { AgentsSide, OlderSide, TeamSide, YouSide } from './ListSide';
@@ -22,6 +23,10 @@ function Shown({ s, thing }: { s: SideProps; thing: Thing }) {
   switch (thing.kind) {
     case 'chat':
       return c && <ChatSide s={s} thing={thing} c={c} />;
+    case 'task': {
+      const t = s.model.task(thing.id);
+      return t && <TaskSide s={s} thing={thing} t={t} />;
+    }
     case 'agent':
       return c && <AgentSide s={s} thing={thing} c={c} />;
     case 'team':

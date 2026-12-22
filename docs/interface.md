@@ -2,6 +2,29 @@
 
 Reference for Home, the map, CLI screens inside the app, drawn terminals, live subagents, `!command`, chats that are open outside the app, going on with them here, importing older chats, triage, keyboard shortcuts and chat lifecycle.
 
+## The new look
+
+Home, All projects, the map of a project and what opens at the right are new, and on by default. **Settings, Look, Earlier look** brings the earlier pages back; the window loads again and keeps its place. Where the sections below describe the page Home, All projects, the map or the panel beside it, they describe the earlier look.
+
+- **Home** says what waits for you, what is at work and what came out since you looked. A question can be answered right there.
+- **All projects** has a column for each project: your order, who works on it with how many agents, and the results. Press a project's name to go to its map.
+- **The map** shows one project: you, the chats you gave work to, the chats and agents they lead, and what they write to each other. Drag to move it, pinch or `⌘+` and `⌘−` to zoom, `⌘0` to fit.
+- **The side** opens over the right edge of every page and nothing of the page moves: a chat with its real terminal, an agent, a team, the messages of two chats, a task. **On the map** shows the same thing on its map. `Escape` goes back one step.
+- A colour says whose model it is: orange Claude, blue Gemini. Yellow waits for you, red failed. The colour and the sign chosen for an account show in the earlier look only.
+
+| Earlier | Now |
+|---|---|
+| The list at the left | **…**, List of chats, or `⌘F`, on every page; it lies over the page |
+| The panel of a chat, full size | The side; the arrows at its top right open it over the whole window |
+| The panel of a task | The side; from the list, from the search, from All projects |
+| Messages of all chats | **Messages** in the bottom line, as before |
+| Find or do anything | `⌘K`; it finds agents and words in the chats too |
+| Import chats, History, Settings | **…** at the top right, as before |
+| What is left of each account | The bottom line, as before |
+| The next chat that waits | `⌘J`, on every page |
+
+The new map cannot do these yet; the earlier look has them: drag tasks and put them in groups, with undo; areas of tasks and folding them; **Start** and **Dismiss** of a suggested task on the map (they are in the task's side); chats of another project that this one talks with.
+
 ## Home, the map and the top bar
 
 The window opens on **Home**. Its first lines say how many chats need you, how many work, and which account is full or has less than 15% of its week or of its 5 hours left. Below them it shows, from top to bottom:
@@ -27,7 +50,7 @@ On a wide window the text and all else is larger: by a seventh from 2,000 points
 
 **Settings** (`Cmd+,`) is one page: a card each for accounts, limits, permissions, chats, projects and the look, and a line for each setting. The sign behind a line says what the setting means. **Change** at an account or a project opens its own page, and a line says where a project or a task differs (**On in Web app**) and leads there. Rules, a project's settings and an account's name count once you press **Save**; whoever leaves before that is asked first. Everything else counts at once.
 
-**New chat** (`Cmd+N`) asks what the chat should do and says in one sentence where it works, on which account and with which model; each of these words is a choice. Beside the account, and beside each one in its list, stands what is left of its 5 hours and its week, the tighter one first, in yellow below 15%. `Cmd+Return` starts it. **New task** is the same dialog with **a new task** chosen, and its title says which of the two it makes: the chat writes its code, on a branch and in a copy of its own. **More choices** has its name, the effort, its permissions and, for a new task, the branch it starts from. What you typed is still there when you close the dialog and open it again (a name you gave is not). **Cancel** also ends a start that is on its way: the chat and the task made for it are taken back, or the app says what stays. When the first message is refused, no chat opens and the dialog says why.
+**New chat** (`Cmd+N`) asks what the chat should do, and shows where it works, on which account and with which model. All accounts stand side by side, each with what is left of its tighter limit (the pointer on it shows all of them) or until when it is full; then the dialog names another account that has room. `Return` starts it, as `Cmd+Return` does (`Shift+Return` is a new line). **New task** is the same dialog with **a new task** chosen, and its title says which of the two it makes: the chat writes its code, on a branch and in a copy of its own. **More choices** has its name, the effort, its permissions and, for a new task, the branch it starts from. What you typed is still there when you close the dialog and open it again (a name you gave is not). **Cancel** also ends a start that is on its way: the chat and the task made for it are taken back, or the app says what stays. When the first message is refused, no chat opens and the dialog says why.
 
 ## The map
 
@@ -189,7 +212,7 @@ They are never captured inside text fields, dialogs or a CLI's own screen.
 | `Cmd+3`–`9` | Show one project, in the order of the tabs |
 | `Cmd+J` | Jump to the next chat needing you |
 | `Cmd+F` | Find a chat in the sidebar |
-| `Cmd+N` | Open **New chat**; `Cmd+Return` in it starts the chat |
+| `Cmd+N` | Open **New chat**; `Return` in it starts the chat |
 | `Cmd+,` | Open **Settings** |
 | `Cmd+0` / `Cmd++` / `Cmd+-` | Fit or zoom the map; elsewhere, the size of everything |
 | `Cmd+Z` | On the map of a project: take back what you moved last |

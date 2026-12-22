@@ -460,12 +460,12 @@ export function StatusBar({ model, needs, status, engineNote, hidden, onNeeds, o
       ) : (
         <span>
           <Sign is={works ? 'working' : 'done'} />
-          {works || 'Nothing'} at work
+          {works ? `${works} ${works === 1 ? 'chat' : 'chats'}` : 'Nobody'} at work
         </span>
       )}
       {needs > 0 && (
         <button type="button" className="need" title="Goes to the next one (⌘J)" onClick={onNeeds}>
-          {needs} {needs === 1 ? 'needs' : 'need'} you
+          {needs} {needs === 1 ? 'waits' : 'wait'} for you
         </button>
       )}
       {children}

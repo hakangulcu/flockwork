@@ -53,7 +53,8 @@ export interface Rest {
   id: Id;
   name: string;
   vendor: Provider | null;
-  text: string; // what came out, while he has not looked at it; '' after that
+  text: string; // what came out, in its words; '' when it said nothing that tells it
+  fresh: boolean; // he has not looked at it yet
   at: IsoTime;
   ready: string; // '' or "Ready to merge"
 }
@@ -65,6 +66,7 @@ export interface Column {
   chats: number; // at work
   agents: number;
   failed: number;
+  order: { text: string; at: IsoTime; chatId: Id } | null; // his last one to those that stand there
   pieces: Piece[];
   offers: { taskId: Id; name: string }[]; // suggested tasks
   rests: Rest[]; // the newest first
@@ -99,7 +101,7 @@ function columnOf(model: Model, app: MapState, p: Model['projects'][number], { r
   const pieces: Piece[] = [];
   const rests: Rest[] = [];
   const asking: { id: Id; piece: Piece }[] = [];
-  const out: Column = { id: p.id, name: p.name, found: !!p.found, asks: [], chats: 0, agents: 0, failed: 0, pieces, offers: [], rests, last: lastOf(model, p.id) };
+  const out: Column = { id: p.id, name: p.name, found: !!p.found, asks: [], chats: 0, agents: 0, failed: 0, order: null, pieces, offers: [], rests, last: lastOf(model, p.id) };
 
   for (const w of groups) {
     const members = w.chats.flatMap((m) => {
@@ -128,7 +130,12 @@ function columnOf(model: Model, app: MapState, p: Model['projects'][number], { r
       out.failed += Number(is === 'failed');
     }
   }
-  join(model, p.id, flat(pieces), spoken);
+  const all = flat(pieces);
+  join(model, p.id, all, spoken);
+  for (const { id } of all) {
+    const asked = model.chat(id)?.words?.asked;
+    if (asked && !asked.byChat && asked.at > (out.order?.at ?? '')) out.order = { text: asked.text, at: asked.at, chatId: id };
+  }
   asking.sort((x, y) => (held.get(y.id) ?? 0) - (held.get(x.id) ?? 0) || (x.piece.at ?? '').localeCompare(y.piece.at ?? '') || x.id.localeCompare(y.id));
   out.asks = asking.map(({ piece: x }) => ({ chatId: x.id, name: x.name, text: x.text }));
   out.offers = model.tasks.flatMap((t) => (t.projectId === p.id && t.status === 'suggested' ? [{ taskId: t.id, name: t.name }] : []));
@@ -206,10 +213,19 @@ function oddOf([first, ...more]: readonly MapAgent[], now: number): string {
   return `${first.name}: ${why}${more.length ? `, and ${more.length} more` : ''}`;
 }
 
-const restedAt = (c: Chat): IsoTime => [c.words?.said?.at, c.lastTurnAt, c.closedAt].reduce<IsoTime>((a, b) => (b && b > a ? b : a), c.createdAt);
+// A chat that the app found was made here when it was first seen: that says nothing about when it rested.
+const restedAt = (c: Chat): IsoTime => [c.words?.said?.at, c.lastTurnAt, c.closedAt, c.found ? null : c.createdAt].reduce<IsoTime>((a, b) => (b && b > a ? b : a), '') || c.createdAt;
 function restOf(model: Model, c: Chat, ready: ReadonlyMap<Id, string>): Rest {
-  const says = isNew([c], { now: model.now, merged: !!model.task(c.taskId)?.merged }) ? saysOf(model, c) : null;
-  return { id: c.id, name: nameOf(c), vendor: model.accountOf(c).provider, text: says?.kind === 'said' ? says.text : '', at: restedAt(c), ready: (c.isCoder && c.taskId && ready.get(c.taskId)) || '' };
+  const says = saysOf(model, c);
+  return {
+    id: c.id,
+    name: nameOf(c),
+    vendor: model.accountOf(c).provider,
+    text: says?.kind === 'said' ? says.text : '',
+    fresh: isNew([c], { now: model.now, merged: !!model.task(c.taskId)?.merged }),
+    at: restedAt(c),
+    ready: (c.isCoder && c.taskId && ready.get(c.taskId)) || '',
+  };
 }
 
 function lastOf(model: Model, project: Id): Column['last'] {

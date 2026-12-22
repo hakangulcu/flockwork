@@ -2,6 +2,7 @@
 import type { Chat, TrailOf } from '../../shared/protocol';
 import type { MenuItem } from '../components/parts';
 import { alternateModel, freeMoveAccount, wantsTo } from '../model';
+import { NEXT } from '../state/pages';
 import type { MapProps } from './MapView';
 import { wantOf } from './scene';
 
@@ -14,7 +15,7 @@ export function chatItems(p: ChatActs, c: Chat, openTrail: (of: TrailOf) => void
   const items: (MenuItem | false | null | undefined)[] = [
     { label: 'Open', onPick: () => p.onOpenChat(c.id) },
     asks && { label: 'Deny', title: `Wants to ${wantsTo(asks.tool)}`, onPick: () => p.onAnswer(c.id, asks.requestId, false) },
-    { label: 'Full size', title: 'Or a double click on its card', onPick: () => p.onFullChat(c.id) },
+    { label: 'Full size', title: NEXT ? undefined : 'Or a double click on its card', onPick: () => p.onFullChat(c.id) },
     { label: 'What happened', title: 'What happened in its task, or, outside a task, between its last order and the result', onPick: () => openTrail({ chatId: c.id }) },
     !!c.agents?.length && { label: 'Its agents', onPick: () => p.onOpenAgent(c.id, null) },
     c.found ? { label: c.closedAt ? 'Continue here' : 'Continue here…', title: c.closedAt ? 'Goes on with it in the app, on its real screen' : 'Shows the ways to go on here', onPick: () => (c.closedAt ? p.onContinue(c.id) : p.onOpenChat(c.id)) } : null,

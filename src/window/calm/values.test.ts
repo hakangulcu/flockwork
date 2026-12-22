@@ -1,6 +1,6 @@
 // Can the colours of the new look be read, in light and in dark? Reads the values themselves and names each pair that is too faint.
 // CONTRAST=1 prints them all.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 type Rgba = [number, number, number, number];
@@ -76,4 +76,15 @@ describe.each([
     const steps = ['--c-ink', '--c-ink1', '--c-ink2', '--c-ink3'].map((n) => contrast(of(n), card));
     for (let i = 1; i < steps.length; i++) expect(steps[i - 1]! / steps[i]!).toBeGreaterThan(1.25);
   });
+});
+
+it('no other file of the new look has a colour of its own', () => {
+  const files = ['.', '../side', '../projects', '../home-new', '../map/next/wings'].flatMap((dir) => {
+    const at = new URL(`${dir}/`, import.meta.url);
+    return readdirSync(at, { recursive: true, encoding: 'utf8' }).map((f) => new URL(f, at));
+  });
+  const own = files // a mask has no colour, only what it lets through
+    .filter((f) => /\.css$|\/paint\.ts$/.test(f.pathname) && !f.pathname.endsWith('/calm/values.css'))
+    .flatMap((f) => (readFileSync(f, 'utf8').replace(/mask-image:[^;}]+/g, '').match(/#[\da-f]{3,8}\b|(?:rgb|hsl)a?\([^)]*\)/gi) ?? []).map((c) => `${f.pathname.split('/window/')[1]}: ${c}`));
+  expect(own).toEqual([]);
 });

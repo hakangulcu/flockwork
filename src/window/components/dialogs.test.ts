@@ -11,8 +11,9 @@ import { spanOf } from './Record';
 afterEach(() => vi.unstubAllGlobals());
 
 it('a request offers no Allow until it is known that all of it can be read', () => {
-  const buttons = (input: unknown) => [...renderToStaticMarkup(createElement(PermissionCard, { requestId: 'c:1', tool: 'Bash', input, onAnswer() {} })).matchAll(/<button[^>]*>([^<]*)</g)].map((m) => m[1]);
-  expect(buttons({ command: 'npm test' })).toEqual(['See what', 'Deny']);
+  const buttons = (whole?: boolean) => [...renderToStaticMarkup(createElement(PermissionCard, { requestId: 'c:1', tool: 'Bash', input: { command: 'npm test' }, whole, onAnswer() {} })).matchAll(/<button([^>]*)>([^<]*)</g)].map((m) => (/ disabled=/.test(m[1]!) ? `(${m[2]})` : m[2]));
+  expect(buttons()).toEqual(['See what', 'Deny']);
+  expect(buttons(true)).toEqual(['(Allow)', 'Deny']); // all of it shows at once: until its end was in sight
 });
 
 it('New task keeps the branch picked in a project over a reload, and never offers it in another project', () => {
@@ -41,7 +42,7 @@ it('New chat says beside its account how much is left, the tighter limit first',
     const model = new Model({ ...app, limits }, {}, new Set(), now);
     return renderToStaticMarkup(createElement(NewChatDialog, { model, projectId: app.projects[0]!.id, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onSetup() {} }));
   };
-  expect(html(38, 92)).toMatch(/title="week 8% left, 5h 62%"[^]*<small data-is="low">8% of the week left<\/small>/);
+  expect(html(38, 92)).toMatch(/title="week 8% left, 5h 62%"[^]*<small data-is="low">8% of the week left, until [^<]+<\/small>/);
   expect(html(100, 40)).toMatch(/title="Full until [^"]+, week 60%"[^]*<small data-is="full">Full until [^<]+<\/small>/);
   expect(html(10, 20, { blockedUntil: at(30) })).toMatch(/<small data-is="full">Full until [^<]+<\/small>/); // refused, whatever the numbers say
 });

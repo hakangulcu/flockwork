@@ -23,8 +23,11 @@ export function leftOf(model: Model, a: Account): Left {
   const { parts, asOf, none } = limitsText(a, model.limits(a.id), model.now);
   const least = parts.filter((x) => !x.resetsAt || Date.parse(x.resetsAt) > model.now).sort((x, y) => x.left - y.left)[0];
   if (!least) return { text: none ? none[0]!.toUpperCase() + none.slice(1) : 'Limit not known now', is: 'unknown', left: -1, all };
-  const text = least.label === 'week' ? `${least.left}% of the week left` : least.resetsAt ? `${least.left}% left until ${until(least.resetsAt, model.now)}` : `${least.left}% of 5 hours left`;
-  return { text: asOf ? `${text}, as of ${clock(asOf)}` : text, is: least.left < LOW_LEFT ? 'low' : 'room', left: least.left, all };
+  const pace = paceWords(model, a).find((p) => !p.limit.model);
+  if (pace) return { text: `${least.left}% left, ${pace.short} at this pace`, is: 'low', left: least.left, all };
+  const low = least.left < LOW_LEFT;
+  const text = `${least.left}% of ${least.label === 'week' ? 'the week' : '5 hours'} left${low && least.resetsAt ? `, until ${until(least.resetsAt, model.now)}` : ''}`; // when it is little, one wants to know for how long
+  return { text: asOf ? `${text}, as of ${clock(asOf)}` : text, is: low ? 'low' : 'room', left: least.left, all };
 }
 
 // The one with the most left, but not `not`; null when none has any for certain.

@@ -1,8 +1,8 @@
 // ?map-states=asks in the demo: the states of the new map (map-states.ts has the others), to look at them and to press their
 // buttons. What was pressed last stands in document.title.
 import { useState } from 'react';
+import { EmptyProject } from '../calm/settings/EmptyProject';
 import type { Thing } from '../side/thing';
-import { NoChat } from '../map/next/over/NoChat';
 import { overChat } from '../map/next/over/Over';
 import type { OverActs } from '../map/next/over/state';
 import { Wings } from '../map/next/wings';
@@ -20,7 +20,7 @@ export function MapStatesPage({ which }: { which: string }) {
   return (
     <main style={{ position: 'fixed', inset: 0 }}>
       <Wings app={asMap(day.app)} transcripts={day.transcripts} project="shop" opened={opened} onOpen={setOpened} onBlank={() => setOpened(null)} wants={(id) => overChat(acts, id)}>
-        {!day.app.chats.length && <NoChat onSettings={pressed('settings')} onChat={pressed('new chat')} onTask={pressed('new task')} />}
+        {!day.app.chats.length && <EmptyProject before={false} noAccount={null} onSettings={pressed('settings')} onChat={pressed('new chat')} onTask={pressed('new task')} />}
       </Wings>
     </main>
   );

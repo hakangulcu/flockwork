@@ -9,7 +9,7 @@ import { Who, type Vendor } from '../parts';
 import { firstStep } from './first';
 import './settings.css';
 
-const NEXT_UP = { project: 'Then you choose the folder it works in', chat: 'Then you write what shall be done first' };
+const NEXT_UP = { project: 'Then you choose the folder it works in', chat: 'Then you write what to do first' };
 
 export function FirstSteps({ model, run, onAccount, onSettings, onFolder, children }: {
   model: Model;
@@ -21,12 +21,12 @@ export function FirstSteps({ model, run, onAccount, onSettings, onFolder, childr
 }) {
   const step = firstStep(model);
   const ready = model.usableAccounts;
-  const later = step === 'install' || step === 'signin' ? [NEXT_UP.project, 'And you write what shall be done first'] : [NEXT_UP.chat];
+  const later = step === 'install' || step === 'signin' ? [NEXT_UP.project, 'Then you write what to do first'] : [NEXT_UP.chat];
   return (
     <main className="map c-page cs-first" aria-label="First steps">
       <header>
         <h1>{step === 'project' ? 'Nobody works for you yet.' : 'Welcome.'}</h1>
-        <p>Here you see what your Claude and Gemini chats do, who asked whom for what, and what waits for you.</p>
+        <p>Here you see what your chats do, who works for whom, and what waits for you.</p>
       </header>
       <div className="cs-steps">
         {step === 'project' && (
@@ -42,13 +42,13 @@ export function FirstSteps({ model, run, onAccount, onSettings, onFolder, childr
             {step === 'signin' && <SignIn model={model} run={run} onAccount={onAccount} onSettings={onSettings} />}
             {step === 'project' && (
               <>
-                <h2 className="c-name">Where shall the first chat work?</h2>
-                <p>A project is a folder with a git repository, and your chats work there. Adding it changes nothing in the folder.</p>
+                <h2 className="c-name">Where should the first chat work?</h2>
+                <p>A project is a folder with a git repository. Your chats work in it. Adding it changes nothing there.</p>
                 <div className="cs-acts">
                   <Button kind="filled" onClick={onFolder}>
                     Choose the folder
                   </Button>
-                  <Button onClick={onSettings}>Look at the accounts</Button>
+                  <Button onClick={onSettings}>Open Settings</Button>
                 </div>
               </>
             )}
