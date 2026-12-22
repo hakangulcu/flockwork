@@ -145,9 +145,11 @@ class Facts {
     let shown: string[] | null = null; // the files that the command before writes out as they are
     for (const c of read.commands) {
       const name = c.words[0]?.text;
-      this.stdin = c.input ? this.paths(c.input, c.cwd) : c.piped ? shown : null;
+      // zsh joins a file and a pipe.
+      const input = c.input?.raw ? this.paths(c.input, c.cwd) : null;
+      this.stdin = c.input ? (c.piped || !input?.length ? null : input) : c.piped ? shown : null;
       const files = c.words.slice(1);
-      shown = name === 'cat' && !c.writes.length && files.length && files.every((w) => w.text !== null && !isOption(w)) ? files.flatMap((w) => this.paths(w, c.cwd)) : null;
+      shown = name === 'cat' && c.pipes && !c.writes.length && files.length && files.every((w) => w.text !== null && !isOption(w)) ? files.flatMap((w) => this.paths(w, c.cwd)) : null;
       if (c.words.length ? c.sets.length : c.sets.some((n) => !own(n, command))) this.untold();
       c.sets.forEach((n) => this.setsName(n));
       const nested = c.words.length ? this.command(c.words, c.cwd) : false;
@@ -178,11 +180,17 @@ class Facts {
     else if (!isLocalUrl(url)) this.untold();
   }
 
-  private sends(files: string[], hosts: string[]): void {
-    for (const host of files.length ? hosts : []) {
-      this.sentTo.add(host);
-      for (const p of files) this.add('sends', `${this.nameOf(this.ground.disk.real(p) ?? p)} to ${host}`);
-    }
+  // Never all of it: what is sent can come from an earlier command, and an address can lead on to another.
+  private sends(files: string[], more: boolean, hosts: string[]): void {
+    if (!files.length) return;
+    this.untold();
+    const names = [...new Set(files.map((p) => this.nameOf(this.ground.disk.real(p) ?? p)))];
+    // The chat chooses the order, so each one is named, or their number stands first.
+    const all = more ? [...names, 'more'] : names;
+    const what = all.length > 6 ? `${names.length} files or more` : all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : all[0]!;
+    const to = [...new Set(hosts)];
+    to.forEach((host) => this.sentTo.add(host));
+    if (to.length) this.add('sends', `${what} to ${to.length > 6 ? `${to.length} addresses` : to.join(' and ')}`);
   }
 
   private touches(given: string, how: 'write' | 'delete'): void {
@@ -406,7 +414,9 @@ class Facts {
         // Without a name for it, the file that comes gets one that the other side can choose.
         if (name === 'curl' ? short('[OJ]') || has('--remote-name') : !args.some((w) => file.test(w.text ?? '') || /^-[a-zA-Z]*O-$/.test(w.text ?? ''))) this.untold();
         const sent: string[] = [];
-        const hosts: string[] = [];
+        const urls: string[] = [];
+        let more = false; // it sends something that is not known
+        let leads = true; // no option of it can lead somewhere else
         const reads = args.map((w, n) => sentFile(args[n - 1]?.text ?? '', w));
         args.forEach((w, n) => {
           const before = args[n - 1]?.text ?? '';
@@ -414,29 +424,29 @@ class Facts {
           const free = !n || !before.startsWith('-') || BEFORE_URL.test(before) || !!reads[n - 1]; // no value of an option
           if (it) {
             const files = it.text === '-' ? this.stdin : this.paths(it, cwd);
-            const there = files?.filter((p) => disk.kind(p) !== null);
-            if (!there?.length || w.text === null || /^-[^-]/.test(w.text)) this.untold();
-            sent.push(...(there ?? []));
+            const there = (files ?? []).filter((p) => disk.kind(p) === 'file' || disk.kind(p) === undefined);
+            if (!there.length) more = true;
+            sent.push(...there);
             return;
           }
           if (reads[n + 1] && /^(?:-[sSLfkivgdTF]+|--[a-z-]+)$/.test(w.text ?? '')) return;
+          if (/^(?:-[a-zA-Z]*[TF]|--(?:form|upload-file|post-file|body-file))$/.test(before) || (/^(?:-[a-zA-Z]*d|--data(?:-ascii|-binary|-urlencode)?|--json)$/.test(before) && /^[\w.-]*@/.test(w.known || '@'))) more = true;
+          if (isOption(w) && ![BEFORE_URL, file, SAME_HOST].some((x) => x.test(w.text ?? ''))) leads = false;
           const bare = name === 'curl' && free ? BARE_HOST.exec(w.text ?? '')?.[1] : null;
-          if (bare && !isHere(bare)) {
-            hosts.push(bare);
-            return this.add('network', bare);
-          }
+          if (bare) return void urls.push(`http://${bare}`);
           if (n && file.test(before) && w.text !== '-') return this.paths(w, cwd).forEach((p) => this.replaces(p));
           if (/^(?:https?|ftp):\/\//i.test(w.known) && free) {
             if (w.text === null) this.untold(); // it can carry anything
-            const url = w.text ?? hostKnown(w.known);
-            hosts.push(...[hostOf(url)].flatMap((h) => h ?? []));
-            return this.visits(url);
+            return void urls.push(w.text ?? hostKnown(w.known));
           }
           // What it sends, or anything else that is not read here.
           if (!BEFORE_URL.test(w.text ?? '') && !file.test(w.text ?? '') && !/^(?:-m|--max-time)$/.test(w.text ?? '') && !/^(?:-m|--max-time)$/.test(before)) this.untold();
         });
-        if (sent.length && !hosts.length) this.untold();
-        this.sends(sent, hosts);
+        const hosts = urls.flatMap((url) => hostOf(url) ?? []);
+        if (!leads && hosts.length) this.add('network');
+        else urls.forEach((url) => this.visits(url));
+        if (sent.length || more) this.untold();
+        this.sends(sent, more, leads ? hosts : []);
         return false;
       }
       case 'ssh': {
@@ -444,7 +454,7 @@ class Facts {
         const host = args[n]?.text?.replace(/^ssh:\/\//, '').replace(/^.*@/, '').replace(/[:/].*$/, '');
         if (host && !isHere(host) && !short('[GVQO]')) {
           this.add('network', host);
-          this.sends(this.stdin ?? [], [host]);
+          this.sends(this.stdin ?? [], false, [host]);
         }
         break; // what it does there
       }
@@ -459,7 +469,7 @@ class Facts {
           const to = /^(?:[\w.-]+@)?([\w.-]+):(?!\/\/)/.exec(plain.at(-1)?.text ?? '')?.[1];
           const value = name === 'scp' ? /^-[a-zA-Z0-9]*[iPoFlcSJDX]$/ : /^-[a-zA-Z]*[efTBM]$|^--[a-z-]+$/;
           const from = plain.slice(0, -1).filter((w) => !value.test(args[args.indexOf(w) - 1]?.text ?? '') && !/^[^/]*:/.test(w.known));
-          if (to && !isHere(to)) this.sends(from.flatMap((w) => this.paths(w, cwd)).filter((p) => disk.kind(p) !== null), [to]);
+          if (to && !isHere(to)) this.sends(from.flatMap((w) => this.paths(w, cwd)).filter((p) => disk.kind(p) !== null), name === 'rsync' && from.length < plain.length - 1, [to]);
         }
         break;
       case 'gh':
@@ -703,12 +713,14 @@ function sentFile(option: string, w: Word): Word | null {
   const at = /^(?:-[a-zA-Z]*d|--data(?:-ascii|-binary|-urlencode)?|--json)$/.test(option)
     ? /^[\w.-]*@(.+)$/s.exec(w.known)
     : /^(?:-[a-zA-Z]*F|--form)$/.test(option)
-      ? /^[^=]+=[@<]([^;,]+)/.exec(w.known)
+      ? /^[^=;,]+=[@<]([^;,"\\]+)(?:;type=[\w/.+-]+)?$/.exec(w.known)
       : /^(?:-[a-zA-Z]*T|--upload-file|--(?:post|body)-file)$/.test(option)
-        ? /^(.+)$/s.exec(w.known)
+        ? /^([^{}[\]]+)$/.exec(w.known) // curl reads those as a pattern
         : /^(?:-[a-zA-Z]*d@|--(?:post|body)-file=)(.+)$/s.exec(w.known);
   return at && w.text !== null && !w.glob ? { ...w, text: at[1]!, known: at[1]!, raw: at[1]! } : null;
 }
+// Options of curl that change neither where it goes nor name a file that it sends.
+const SAME_HOST = /^(?:-[sSLfkIvgi]*[HXAuewmdTF]|--(?:header|request|user-agent|user|referer|write-out|max-time|connect-timeout|retry|data(?:-\w+)?|json|form|upload-file|post-file|body-file))$/;
 const BARE_HOST = /^((?:[\w-]+\.)+[a-z]{2,}|\d+(?:\.\d+){3})(?::\d+)?(?:[/?#]|$)/i;
 
 const options = (args: Word[]) => ({
@@ -759,9 +771,13 @@ function settingsIn(p: string, home: string): string | null {
 
 const isHere = (host: string): boolean => /^(?:localhost|.*\.localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[?::1\]?)$/i.test(host);
 
+// Programs do not agree on where an address with other signs in its host leads.
+const PLAIN_HOST = /^[a-z]+:\/\/(?:[\w.:-]*@)?[\w.:\-[\]]+(?:[/?#][^\s\\\p{Cc}]*)?$/iu;
+
 // A path, or an address on this Mac.
 const isLocalUrl = (url: string): boolean => {
   if (/^(?:\/|\.{0,2}\/|~\/|file:)/.test(url)) return true;
+  if (!PLAIN_HOST.test(url)) return false;
   try {
     return isHere(new URL(url).hostname);
   } catch {
@@ -777,9 +793,10 @@ function hostOf(url: string): string | null {
     const host = /^(?:[\w.-]+@)?([\w.-]+):(?!\/\/)/.exec(url)?.[1]; // git@github.com:x/y.git
     return host && !isHere(host) ? host : null;
   }
+  if (!PLAIN_HOST.test(url)) return null;
   try {
     const { hostname } = new URL(url);
-    return hostname && !/[{}$*]/.test(hostname) && !isHere(hostname) ? hostname : null;
+    return hostname && !isHere(hostname) ? hostname : null;
   } catch {
     return null;
   }

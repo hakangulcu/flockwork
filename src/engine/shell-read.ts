@@ -15,8 +15,9 @@ export interface Command {
   words: Word[]; // its name first; none: only redirects, or names that are set
   sets: string[]; // the names that are set in front of it
   writes: Word[]; // the files that its output goes to
-  input: Word | null; // the file that it reads as its input
+  input: Word | null; // the file that it reads as its input; with an empty `raw`: not one file
   piped: boolean; // it reads what the command before it writes
+  pipes: boolean; // and what it writes goes to the next one
   cwd: string | null;
 }
 
@@ -141,7 +142,7 @@ class Reader {
 
   // Something stands here that only the shell knows, or a command that is not read.
   private hidden(): void {
-    this.out.push({ words: [{ text: null, known: '', glob: false, raw: '' }], sets: [], writes: [], input: null, piped: false, cwd: this.cwd });
+    this.out.push({ words: [{ text: null, known: '', glob: false, raw: '' }], sets: [], writes: [], input: null, piped: false, pipes: false, cwd: this.cwd });
   }
 
   private skipBodies(): void {
@@ -181,7 +182,7 @@ class Reader {
       this.i++;
       this.sub();
       const writes = this.words().writes;
-      if (writes.length) this.out.push({ words: [], sets: [], writes, input: null, piped: false, cwd: this.cwd });
+      if (writes.length) this.out.push({ words: [], sets: [], writes, input: null, piped: false, pipes: false, cwd: this.cwd });
       return;
     }
     const first = /^(?:[a-z]+|[{}!])(?=[ \t\n;&|()<>]|$)/.exec(this.src.slice(this.i, this.i + 12))?.[0] ?? '';
@@ -219,16 +220,18 @@ class Reader {
       this.blanks();
       const redirect = REDIRECT.exec(this.src.slice(this.i, this.i + 12))?.[0];
       if (redirect && !/^[<>]\(/.test(this.src.slice(this.i))) {
+        // zsh takes ">!" for ">|", and "<1-5>" for a pattern.
+        if (this.src[this.i + redirect.length] === '!' || /^<\d*-\d*>/.test(this.src.slice(this.i, this.i + 50))) throw new Unsure();
         this.i += redirect.length;
         this.blanks();
         const to = this.word();
         if (!to.raw) throw new Unsure();
         const op = redirect.replace(/^[\d&]+/, '');
         if (op === '<<' || op === '<<-') this.bodies.push({ end: to.raw.replace(/['"\\]/g, ''), tabs: op === '<<-', plain: /['"\\]/.test(to.raw) });
-        else if (op === '<') input = to;
-        else if (op === '<<<') {
-          if (to.text === null) this.hidden();
-        } else if (op.startsWith('>') && !(op === '>&' && /^(?:\d+|-)$/.test(to.raw))) writes.push(op === '>>' ? { ...to, adds: true } : to);
+        else if (op.startsWith('<') && to.text === null) this.hidden();
+        else if (op.startsWith('>') && !(op === '>&' && /^(?:\d+|-)$/.test(to.raw))) writes.push(op === '>>' ? { ...to, adds: true } : to);
+        // zsh joins several, and a number names another input.
+        if (op.startsWith('<')) input = op === redirect && op === '<' && !input ? to : { text: null, known: '', glob: false, raw: '' };
         continue;
       }
       const c = this.src[this.i];
@@ -250,7 +253,9 @@ class Reader {
       if (word.text === null) this.hidden();
       sets.push([name, word.text === null || word.glob || /^(?:\+|=~)/.test(word.raw.slice(name.length)) ? null : word.text.slice(name.length + 1)]);
     }
-    if (words.length || writes.length || sets.length) this.out.push({ words, sets: sets.map(([n]) => n), writes, input, piped: this.piped, cwd: here });
+    this.blanks();
+    const pipes = /^\|(?!\|)/.test(this.src.slice(this.i, this.i + 2));
+    if (words.length || writes.length || sets.length) this.out.push({ words, sets: sets.map(([n]) => n), writes, input, piped: this.piped, pipes, cwd: here });
     if (!words.length) return this.change(sets);
     const name = words[0]!.text;
     if (name !== null && RENAMES.has(name)) throw new Unsure();
@@ -398,6 +403,7 @@ class Reader {
     const name = /^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})/.exec(rest);
     if (name) {
       this.i += name[0].length;
+      if (name[1] && /[[:]/.test(this.src[this.i] ?? '')) return null; // zsh takes a part of it
       return this.value(name[1] ?? name[2]!);
     }
     if (rest.startsWith('${')) {
