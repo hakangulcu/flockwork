@@ -4,7 +4,6 @@
 // is only decided between which bodies it runs. Where exactly, beside the others that go the same way: `apart.ts`.
 import type { Flow, Line, Pt, Rect } from './types';
 
-
 const BEND = 45; // px that a line rather goes further than to bend once more,
 const CROSS = 170; // to cross another one,
 const JOIN = 6; // to take a way where another one goes,
@@ -230,6 +229,19 @@ export class Ways {
     this.sides[b * 4 + path.into]! += by;
   }
 
+  // Whether no other line goes through any of its cells: then there is no better way for it.
+  alone({ legs }: Path): boolean {
+    for (const l of legs) {
+      for (let o = Math.min(l.from, l.to); o <= Math.max(l.from, l.to); o++) {
+        const u = (l.down ? l.lane * this.ny + o : o * this.ny + l.lane) * 6;
+        let lines = 0;
+        for (let k = 0; k < 6; k++) lines += this.uses[u + k]!;
+        if (lines > 1) return false;
+      }
+    }
+    return true;
+  }
+
   // From now on no line goes here beside another one, if it can.
   avoid(l: Leg): void {
     for (let o = Math.min(l.from, l.to); o <= Math.max(l.from, l.to); o++) this.narrow[(l.down ? l.lane * this.ny + o : o * this.ny + l.lane) * 2 + Number(l.down)] = 1;
@@ -268,7 +280,8 @@ export class Ways {
         const u = node * 6;
         const here = this.uses[u + (side & 1)]! + this.uses[u + 2 + (side ^ 2)]! + this.uses[u + 2 + ((side + 1) & 3)]!;
         const wide = Math.min(along.hi[k]!, p + long - inset) - Math.max(along.lo[k]!, p + inset);
-        out.push({ node, side, here, cost: base + off * ASIDE + (!here ? 0 : this.narrow[node * 2 + (side & 1)] ? FULL : here * this.apart > wide ? 2 * SQUEEZE : 0) });
+        const close = this.narrow[node * 2 + (side & 1)] && this.has[(down ? this.runDown : this.runOver)[node]!];
+        out.push({ node, side, here, cost: base + off * ASIDE + (close ? FULL : here && here * this.apart > wide ? 2 * SQUEEZE : 0) });
       }
     }
     return out;
@@ -288,9 +301,7 @@ export class Ways {
     const y1 = Math.min(...gy);
     const y2 = Math.max(...gy);
     const least = Math.min(...goals.map((g) => g.cost));
-    for (const g of goals) {
-      [goal[g.node], goalCost[g.node], goalSide[g.node]] = [tick, g.cost, g.side];
-    }
+    for (const g of goals) [goal[g.node], goalCost[g.node], goalSide[g.node]] = [tick, g.cost, g.side];
     // The least that is still to go: to the frame around all places where it can arrive.
     const rest = (i: number, j: number, d: number) => {
       const x = mx[i]!;
@@ -418,7 +429,10 @@ export class Ways {
         if (shut[next]) continue;
         const long = nd & 1 ? Math.abs(my[nj]! - my[j]!) : Math.abs(mx[ni]! - mx[i]!);
         const run = (nd & 1 ? runDown : runOver)[next]!;
-        const c2 = c + long + turnCost(s, turn) + (l + r + e >= (nd & 1 ? wx[ni]! : wy[nj]!) ? SQUEEZE : 0) + (l + r + e && narrow[next * 2 + (nd & 1)] ? FULL : 0) + (has[run]! >= holds[run]! ? FULL : 0);
+        let c2 = c + long + turnCost(s, turn);
+        const beside = l + r + e;
+        if (beside >= (nd & 1 ? wx[ni]! : wy[nj]!)) c2 += SQUEEZE;
+        if (has[run]! >= holds[run]! || (has[run] && narrow[next * 2 + (nd & 1)])) c2 += FULL;
         const s2 = next * 4 + nd;
         if (seen[s2] === tick && cost[s2]! <= c2) continue;
         seen[s2] = tick;
