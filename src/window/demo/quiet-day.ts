@@ -25,7 +25,7 @@ interface Open {
 }
 const OPEN: Open[] = [
   { id: 'q-returns', name: 'Returns of last month: find why 214 rows are missing', in: 'p-shop', on: 'acc-personal', at: 'taken', does: WAITS_FOR_USER, since: 6, order: 'Find why 214 rows are missing in the returns of last month.', said: 'The rows are in the old table. Shall I copy them?' },
-  { id: 'q-plan', name: '/Users/demo/Desktop/shop/docs/plan-for-the-new-search.md read this and say what is missing', in: 'p-shop', on: 'acc-work', at: 'taken', does: '1 agent at work', since: 3, agent: 'Read the plan of the search', order: '/Users/demo/Desktop/shop/docs/plan-for-the-new-search.md read this and say what is missing', said: 'One agent reads the plan now.' },
+  { id: 'q-plan', name: 'read this and say what is missing', in: 'p-shop', on: 'acc-work', at: 'taken', does: '1 agent at work', since: 3, agent: 'Read the plan of the search', order: '/Users/demo/Desktop/shop/docs/plan-for-the-new-search.md read this and say what is missing', said: 'One agent reads the plan now.' },
   { id: 'q-ids', name: 'Order numbers for messages', in: 'p-shop', on: 'acc-work', at: 'taken', rest: 22 * HOUR, order: 'Which order number do we put in the messages?', said: 'The short one, as on the invoice.' },
   { id: 'q-bot', name: 'Yardım botu için yeni karşılama metni', in: 'p-bot', on: 'acc-work', at: 'terminal', rest: 13 * HOUR, order: 'Yeni karşılama metnini yaz.', said: 'Metin hazır.' },
   { id: 'q-ids-2', name: 'Order numbers for messages and what happens to deleted ones', in: 'p-shop', on: 'acc-personal', at: 'terminal', rest: 3 * DAY, order: 'What happens to the numbers of deleted orders?', said: 'They are never used again.' },

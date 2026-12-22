@@ -1,31 +1,20 @@
 // A chat as messages: what the user wrote in a bubble at the right, what the chat says as plain text, and its steps folded to
-// one line that opens (steps.ts). Only the rows in view are drawn. What it asks stands in one card above the text field.
-import { useEffect, useMemo, useReducer, useState } from 'react';
+// one line that opens (steps.ts). Only the rows in view are drawn. What it asks, and the text field, stand below (ChatFoot.tsx).
+import { useMemo, useReducer, useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
 import { workingAgents } from '../agents';
-import { doingNow } from '../chatNow';
 import { Model, askedTo, awaitsAnswer, clock, isRunning, shortPath } from '../model';
 import { buildRows, duration, groupLabel, mainArg, toolName, type ToolCall, type ToolItem } from '../rows';
 import { alone, sayOf, seqOf, talkRows, type Step, type Steps, type TalkRow } from '../steps';
-import { Composer, DiffView, FirstMessage, Folded, FromChat, Img, PermissionCard, QuestionCard, ShellRow, inputOf, isUnfolded, setUnfolded, useUnfolded, writeTo, type Run } from './chat';
+import { DiffView, FirstMessage, Folded, FromChat, Img, ShellRow, inputOf, isUnfolded, setUnfolded, useUnfolded, type Run } from './chat';
 import { Icon } from './icons';
 import { Markdown } from './Markdown';
 import { Sign } from './parts';
 import { TrailButton } from './TrailButton';
 import { Transcript } from './Transcript';
 
-export function Talk(props: {
-  model: Model;
-  c: Chat;
-  run: Run;
-  place?: number; // the line to show first
-  draft: string;
-  onDrafted(): void;
-  onAnswered(chatId: Id, requestId: string): void;
-  onOpenChat(id: Id): void;
-  onApp(what: 'new' | 'resume', c: Chat): void;
-}) {
-  const { model, c, run, place, onAnswered } = props;
+// place: the line to show first.
+export function Talk({ model, c, run, place, onOpenChat }: { model: Model; c: Chat; run: Run; place?: number; onOpenChat(id: Id): void }) {
   const events = model.transcripts[c.id];
   // A chat between turns, stopped or crashed runs no tool: a call left without a result shows as stopped.
   const live = isRunning(c) || awaitsAnswer(c) || (c.openElsewhere && c.state === 'working');
@@ -47,15 +36,10 @@ export function Talk(props: {
     setUnfolded(key, on);
     folded();
   };
-  // The step at work says itself what it does: no second line for it, only its time.
-  const now = doingNow(model, c);
-  const last = rows.at(-1);
-  const saidBy = now && last?.kind === 'steps' && sayOf(last.steps).text === now.text ? last.key : null;
-
   const draw = (row: TalkRow): React.ReactNode => {
     switch (row.kind) {
       case 'steps':
-        return <StepsRow row={row} run={run} open={row.key === goal || isUnfolded(row.key)} onOpen={(on) => unfold(row.key, on)} since={row.key === saidBy ? now!.since : null} />;
+        return <StepsRow row={row} run={run} open={row.key === goal || isUnfolded(row.key)} onOpen={(on) => unfold(row.key, on)} />;
       case 'step':
         return (
           <div className={row.last ? 'step last' : 'step'}>
@@ -63,7 +47,7 @@ export function Talk(props: {
           </div>
         );
       case 'user':
-        if (row.from !== 'user') return <FromChat id={row.key} model={model} c={c} from={row.from} text={row.text} onOpen={props.onOpenChat} />;
+        if (row.from !== 'user') return <FromChat id={row.key} model={model} c={c} from={row.from} text={row.text} onOpen={onOpenChat} />;
         return (
           <div className="row mine">
             <div className="row you">
@@ -118,45 +102,7 @@ export function Talk(props: {
         );
     }
   };
-  const up = model.chat(c.parentId);
-  return (
-    <>
-      <Transcript rows={rows} draw={draw} place={place} empty={<FirstMessage model={model} c={c} loading={!events} />} after={now && !saidBy && <Doing model={model} c={c} now={now} />} />
-      <Asks
-        model={model}
-        c={c}
-        onAllow={(requestId, allow) => void run({ type: 'answer_permission', chatId: c.id, requestId, allow }).then(() => onAnswered(c.id, requestId))}
-        onAnswer={(requestId, answers) => void run({ type: 'answer_question', chatId: c.id, requestId, answers }).then(() => onAnswered(c.id, requestId))}
-      />
-      <Composer model={model} c={c} run={run} drafted={props.draft} onDrafted={props.onDrafted} onApp={props.onApp} placeholder={writeTo(c, info, up && !up.found ? `. ${up.name} is told what you write` : ', / for commands')} />
-    </>
-  );
-}
-
-// What waits for the user's word: one at a time, right above the text field.
-function Asks({ model, c, onAllow, onAnswer }: { model: Model; c: Chat; onAllow(requestId: string, allow: boolean): void; onAnswer(requestId: string, answers: Record<string, string> | null): void }) {
-  const { open, asks } = model.infoOf(c);
-  const [p, q] = [open[0], asks[0]];
-  if (p) return <PermissionCard requestId={`${c.id}:${p.requestId}`} tool={p.tool} input={p.input} of={open.length + asks.length} onAnswer={(allow) => onAllow(p.requestId, allow)} />;
-  return q ? <QuestionCard field of={asks.length} id={`${c.id}:${q.requestId}`} questions={q.questions} raw={q.raw} onAnswer={(answers) => onAnswer(q.requestId, answers)} /> : null;
-}
-
-// The last line while something goes on: what, and for how long.
-const Doing = ({ model, c, now }: { model: Model; c: Chat; now: { text: string; since: string | null } }) => (
-  <p className="doing">
-    <Sign is={model.dot(c)} />
-    <span>{now.text}</span>
-    {now.since && <Took since={now.since} />}
-  </p>
-);
-
-function Took({ since }: { since: string }) {
-  const [, tick] = useState(0);
-  useEffect(() => {
-    const t = setInterval(() => tick((n) => n + 1), 1000);
-    return () => clearInterval(t);
-  }, []);
-  return <small>{duration(since, new Date().toISOString()).replace(/\.\d/, '')}</small>;
+  return <Transcript rows={rows} draw={draw} place={place} empty={<FirstMessage model={model} c={c} loading={!events} />} />;
 }
 
 /* ---------- its steps ---------- */
@@ -164,8 +110,7 @@ function Took({ since }: { since: string }) {
 const SIGN = { running: ['working', 'Running'], ok: ['done', 'Done'], failed: ['crashed', 'Failed'], stopped: ['new', 'Stopped before it finished'] } as const;
 const Status = ({ status }: { status: ToolCall['status'] }) => <Sign is={SIGN[status][0]} title={SIGN[status][1]} />;
 
-// since: it is at work since then.
-function StepsRow({ row, run, open, onOpen, since }: { row: Steps; run: Run; open: boolean; onOpen(open: boolean): void; since: string | null }) {
+function StepsRow({ row, run, open, onOpen }: { row: Steps; run: Run; open: boolean; onOpen(open: boolean): void }) {
   const { text, state, failed } = sayOf(row.steps);
   const one = alone(row);
   return (
@@ -174,7 +119,6 @@ function StepsRow({ row, run, open, onOpen, since }: { row: Steps; run: Run; ope
         <Status status={state} />
         <span>{shortPath(text)}</span>
         {failed && <em>{failed}</em>}
-        {since && <Took since={since} />}
         <Icon name="chevron" />
       </button>
       {open && one && (

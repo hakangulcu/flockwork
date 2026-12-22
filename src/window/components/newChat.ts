@@ -15,6 +15,7 @@ export interface NewChatForm {
   permissionMode: PermissionMode;
   firstMessage: string | null;
   coder: boolean; // answers for the code in its task
+  baseBranch?: string; // of a new task; without it, the project's
 }
 
 // The task a chat placed at `where` belongs to: null for shared, '+' for a new one.
@@ -72,15 +73,22 @@ export function noAccountHere(model: Model, rules: Effective, projectId: Id, tas
 export const idOf = (data: unknown): Id | null =>
   data && typeof data === 'object' && typeof (data as { id?: unknown }).id === 'string' ? (data as { id: string }).id : null;
 
+export interface Made {
+  taskId: Id;
+  base?: string; // the branch it starts from, as it was asked for
+}
+
 // Opens the chat and returns its id. `memo` lives as long as the dialog: a task made by a try that failed later is used
-// again by the next try in the same project instead of making another one.
-export async function openNewChat(run: (body: WindowCommandBody) => Promise<unknown>, form: NewChatForm, memo: Record<Id, Id>): Promise<Id | null> {
+// again by the next try in the same project instead of making another one. Its branch is there: it cannot start elsewhere.
+export async function openNewChat(run: (body: WindowCommandBody) => Promise<unknown>, form: NewChatForm, memo: Record<Id, Made>): Promise<Id | null> {
   const place = taskOfPlace(form.where, form.underTaskId);
   let taskId: Id | null = place === '+' ? null : place;
   if (place === '+') {
-    taskId = memo[form.projectId] ?? idOf(await run({ type: 'create_task', projectId: form.projectId, name: form.name }));
+    const made = memo[form.projectId];
+    if (made && made.base !== form.baseBranch) throw new Error(`The task is there already, on a branch from ${made.base ?? "the project's base branch"}.`);
+    taskId = made?.taskId ?? idOf(await run({ type: 'create_task', projectId: form.projectId, name: form.name, ...(form.baseBranch ? { baseBranch: form.baseBranch } : {}) }));
     if (!taskId) throw new Error('The engine did not return the new task.');
-    memo[form.projectId] = taskId;
+    memo[form.projectId] = { taskId, base: form.baseBranch };
   }
   const chat = await run({
     type: 'open_chat',

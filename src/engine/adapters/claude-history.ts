@@ -15,6 +15,7 @@ import { describeTool } from '../../shared/describe.js';
 import type { Account, ExistingChat } from '../../shared/protocol.js';
 import { EDIT_TOOLS, claudeConfigRoot, encodeClaudeFolder, findTranscript, num, toolResult } from './claude-common.js';
 import { INTERRUPTED_THERE } from '../../shared/cuts.js';
+import { onlyBegins, wordsOf } from '../letters.js';
 import { appendSeenKeys, capText, expandHome, isPidAlive, lineHash, realPath, runsPrint, sanitizeValue, type Process } from './common.js';
 import type { DescribedSession, FollowCursor, ImportedTranscript, ImportedTranscriptEntry, OpenSession, OutsideStatus, PeerLine } from './types.js';
 import { CLAUDE_FILE_LINES, NOT_JSON, TurnLines, failedOn, type TurnState, type UnreadableLine } from './unreadable.js';
@@ -26,6 +27,8 @@ const TRANSCRIPT_MAX_ITEMS = 500;
 const TOOL_TEXT_MAX = 4_000;
 const TEXT_MAX = 16_000;
 const TITLE_CHARS = 80;
+const CUT_TITLE_CHARS = 40; // from here on a title that begins the first message is taken for a cut one
+const FIRST_CHARS = 400;
 const UNTITLED = 'Untitled chat';
 const PARALLEL_FILES = 16;
 const TEMP_FOLDER = /^\/(private\/)?(tmp|var\/folders)\//;
@@ -114,10 +117,11 @@ function lastLineAt(file: string): number {
 
 export async function describeClaudeSession(account: Account, home: string, s: { sessionId: string; cwd: string; name: string | null; headless?: boolean }): Promise<DescribedSession | null> {
   const file = findTranscript(claudeConfigRoot(account, home), s.sessionId, s.cwd)?.file;
-  const chat = file && (await readChat(file, s.cwd, s.headless).catch(() => null));
-  if (!chat) return null;
-  const untitled = chat.title === UNTITLED;
-  return { accountId: account.id, ...chat, title: untitled && s.name ? s.name : chat.title, openElsewhere: true, ...(untitled ? { untitled } : {}) };
+  const read = file && (await readChat(file, s.cwd, s.headless).catch(() => null));
+  if (!read) return null;
+  const { own, first, ...chat } = read;
+  const untitled = !own && !first;
+  return { accountId: account.id, ...chat, title: untitled && s.name ? s.name : chat.title, openElsewhere: true, ...(untitled ? { untitled } : {}), ...(!own && first ? { byWords: true } : {}), ...(first ? { first } : {}) };
 }
 
 const recordOf = new Map<string, { file: string; since: number }>(); // session -> the record of the process that has it open, and when that began
@@ -159,8 +163,9 @@ export async function listClaudeChats(account: Account, home: string, ownPids: R
   const worker = async () => {
     while (next < files.length) {
       const file = files[next++]!;
-      const chat = await readChat(file).catch(() => null);
-      if (!chat) continue;
+      const read = await readChat(file).catch(() => null);
+      if (!read) continue;
+      const { own: _own, first: _first, ...chat } = read;
       const entry: ExistingChat = { accountId: account.id, ...chat, openElsewhere: running.has(chat.sessionId) };
       const prev = byId.get(chat.sessionId);
       if (!prev) {
@@ -281,7 +286,7 @@ function squash(text: string): string {
 }
 
 // folder: where it runs, for a file that does not say it. asked: for this one, not in a list.
-async function readChat(file: string, folder?: string, asked = false): Promise<Omit<ExistingChat, 'accountId' | 'openElsewhere'> | null> {
+async function readChat(file: string, folder?: string, asked = false): Promise<(Omit<ExistingChat, 'accountId' | 'openElsewhere'> & { own: boolean; first: string | null }) | null> {
   const handle = await fs.promises.open(file, 'r');
   try {
     const { size, mtime } = await handle.stat();
@@ -326,10 +331,16 @@ async function readChat(file: string, folder?: string, asked = false): Promise<O
     if (!cwd) return null;
     if (!asked && entrypoint === 'sdk-cli' && TEMP_FOLDER.test(cwd)) return null;
 
+    // The Claude app writes the beginning of the first message as a title, cut: that is none of its own. A short one without dots
+    // is: the user can have typed it.
+    const cutOff = (t: string) => (t.length >= CUT_TITLE_CHARS || /(\.\.\.|…)\s*$/.test(t)) && !!firstMessage && onlyBegins(t, firstMessage);
+    const own = [customTitle, aiTitle].find((t) => t && !cutOff(t));
     return {
       sessionId: path.basename(file, '.jsonl'),
       cwd,
-      title: customTitle ?? aiTitle ?? (firstMessage ? shorten(firstMessage) : UNTITLED),
+      title: own ?? (firstMessage ? shorten(wordsOf(firstMessage)) : UNTITLED),
+      own: !!own,
+      first: firstMessage && firstMessage.slice(0, FIRST_CHARS),
       model,
       lastUsedAt: mtime.toISOString(),
     };

@@ -25,6 +25,14 @@ export function agentTree(agents: readonly ChatAgent[]): AgentLine[] {
   return out;
 }
 
+// Those that work first, each with the ones above it; else as they started.
+export function workFirst(agents: readonly ChatAgent[]): ChatAgent[] {
+  const byId = new Map(agents.map((a) => [a.id, a]));
+  const busy = new Set<ChatAgent>();
+  for (const a of agents) if (a.state === 'working') for (let at: ChatAgent | undefined = a; at && !busy.has(at); at = byId.get(at.parentId ?? '')) busy.add(at);
+  return [...agents].sort((a, b) => Number(busy.has(b)) - Number(busy.has(a)));
+}
+
 export const workingAgents = (c: Chat): ChatAgent[] => (c.agents ?? []).filter((a) => a.state === 'working');
 
 export const agentState = (a: ChatAgent): string => ({ working: 'working', done: 'finished', failed: 'did not finish' })[a.state];

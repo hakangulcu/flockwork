@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { TrailStep } from '../shared/protocol';
-import { opensAt, trailLines } from './trail';
+import { courseOf, opensAt, trailLines, workText } from './trail';
 
 const step = (id: string, parentId: string | null, x: Partial<TrailStep> = {}): TrailStep => ({ id, parentId, kind: 'command', chatId: 'c', by: 'c', text: id, state: 'done', at: '', ms: null, ...x });
 
@@ -26,4 +26,23 @@ it('lists the steps that a filter finds with everybody above them, else what is 
   expect(drawn(long, 'all', new Map([['root', true], ['g:c0', true]]))).toHaveLength(12);
   // The one the user came for is unfolded down to it.
   expect(opensAt({ ...trail, at: 'failed' })(steps[1]!)).toBe(true);
+});
+
+it('tells the course of one chat by time: its work between two other things is one line, what failed and commits stand alone', () => {
+  const at = (n: number) => ({ at: `2026-12-17T10:0${n}:00Z` });
+  const steps = [
+    step('root', null, { kind: 'order' }),
+    step('mine', 'root', { kind: 'ask', ...at(0) }),
+    step('edit', 'mine', { kind: 'file', ...at(2) }),
+    step('test', 'mine', { count: 3, ...at(3) }),
+    step('agent', 'mine', { kind: 'agent', ...at(4) }),
+    step('its', 'agent', at(5)),
+    step('bad', 'mine', { tags: ['problem'], ...at(6) }),
+    step('build', 'mine', at(7)),
+    step('push', 'mine', { kind: 'commit', ...at(8) }),
+    step('reads', 'mine', { kind: 'reads', text: '2 files read', ...at(1) }), // the tree has it last
+    step('other', 'root', { kind: 'ask', ...at(9) }),
+  ];
+  const course = courseOf({ steps, at: 'mine', live: false, notes: [] });
+  expect(course.map((l) => (l.work.length ? workText(l.work) : l.step.id))).toEqual(['mine', '2 files read, 1 file changed, 3 commands run', 'agent', 'bad', '1 command run', 'push']);
 });

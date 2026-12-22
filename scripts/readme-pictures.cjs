@@ -325,8 +325,7 @@ async function captureLiveMapFrames() {
       await win.loadAt2x(INDEX, HERO_W);
       await win.w.webContents.insertCSS('.tree{display:none!important}');
       await win.waitFor('top bar', `!!document.querySelector('.tb')`);
-      await win.clickButton('Map', { scope: "document.querySelector('.tb')", exact: true });
-      await win.waitFor('demo ready', `!!document.querySelector('.map') && !!document.querySelector('.proto button')`);
+      await win.waitFor('demo ready', `!!document.querySelector('.tb-tabs') && !!document.querySelector('.proto button')`);
       if (await win.js(`document.hidden`)) {
         throw new Error('Offscreen map window reports document.hidden === true; demo loop would pause.');
       }
@@ -334,12 +333,10 @@ async function captureLiveMapFrames() {
       await win.waitFor('map dark theme', `document.documentElement.dataset.theme === 'dark'`);
 
       // Switch to the busy AI agent project (two parallel tasks, nested subagents, two shared chats, pending permission).
-      await win.clickButton('All projects', { scope: "document.querySelector('.tb-end')" });
-      await win.waitFor('project menu', `!!document.querySelector('.ui-menu button')`);
-      await win.clickButton('AI agent', { scope: "document.querySelector('.ui-menu')" });
+      await win.clickButton('AI agent', { scope: "document.querySelector('.tb-tabs')" });
       await win.waitFor(
         'AI agent active with both shared chats',
-        `document.querySelector('.tb-end button')?.textContent?.trim().startsWith('AI agent') &&
+        `document.querySelector('.tb-tabs [aria-selected=true]')?.textContent?.trim().startsWith('AI agent') &&
          [...document.querySelectorAll('.chat strong')].some((el) => el.textContent.trim() === 'Trace guide')`,
       );
       // The quiet shared chat shows only when asked for.

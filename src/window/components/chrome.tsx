@@ -1,10 +1,10 @@
 // The parts around the map: the chat tree and the status bar.
 import { useEffect, useRef, useState } from 'react';
 import type { NewBuild, NotesOff, OrchestratorBridge } from '../../main/bridge';
-import type { Chat, Id } from '../../shared/protocol';
+import type { Account, Chat, Id } from '../../shared/protocol';
 import type { ConnectionStatus } from '../state/client';
 import { useSession } from '../state/session';
-import { Model, clock, isRunning, limitsText, resetTime, isWorking } from '../model';
+import { LOW_LEFT, Model, clock, isRunning, limitsText, resetTime, isWorking } from '../model';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { Icon, Own, accColor } from './icons';
 import { AccountIcon, Button, Chip, IconButton, Input, MessageBar, Sign, Word } from './parts';
@@ -27,6 +27,7 @@ export function Tree(props: {
   onNeedsOnly(on: boolean): void;
   history: boolean; // shows in the side panel
   onHistory(): void;
+  onClose(): void;
 }) {
   const { model, view, sel, only, needsOnly, folded } = props;
   const navRef = useRef<HTMLElement>(null);
@@ -274,7 +275,10 @@ export function Tree(props: {
         </>
       ) : view === 'all' ? (
         <>
-          <h3>Projects</h3>
+          <h3>
+            Projects
+            <button onClick={props.onClose}>Close</button>
+          </h3>
           {model.projects.map((p) => {
             const l = live.filter((c) => c.projectId === p.id);
             const projOpen = openProjs.includes(p.id);
@@ -301,7 +305,7 @@ export function Tree(props: {
                     title={chatsTitle(l, `in ${p.name}`)}
                     onClick={() => props.onGo(p.id)}
                   >
-                    <Sign is={l.some((c) => model.needsYou(c)) ? 'waiting' : l.some(isWorking) ? 'working' : l.length ? 'done' : 'new'} />
+                    <Sign is={l.some((c) => model.needsYou(c)) ? 'waiting' : model.offline ? 'offline' : l.some(isWorking) ? 'working' : l.length ? 'done' : 'new'} />
                     <span className="n">{p.name}</span>
                     <span className="q">{chatsText(l.length)}</span>
                   </button>
@@ -424,24 +428,22 @@ export function NotesOffBar({ bridge }: { bridge: OrchestratorBridge }) {
   );
 }
 
-export function StatusBar({
-  model,
-  status,
-  engineNote,
-  onSetup,
-  hidden,
-}: {
+// The line at the bottom, on every page: how many chats work and how many need the user where the user looks (one project, or
+// all of them), which messages wait, and how much each account has left.
+export function StatusBar({ model, view, needs, status, engineNote, hidden, onNeeds, onSetup, children }: {
   model: Model;
+  view: string;
+  needs: number;
   status: ConnectionStatus;
   engineNote: string;
-  onSetup?: () => void;
   hidden?: boolean;
+  onNeeds(): void;
+  onSetup(): void;
+  children: React.ReactNode; // the messages
 }) {
-  const live = model.chats.filter((c) => model.live(c));
-  const jobs = model.handedOut();
-  const many = model.accounts.length >= 4;
+  const works = model.chats.filter((c) => model.live(c) && (view === 'all' || c.projectId === view) && isWorking(c) && !model.needsYou(c)).length;
   return (
-    <div className={'status' + (many ? ' many' : '')} hidden={hidden}>
+    <footer className="status" hidden={hidden}>
       {model.offline ? (
         <span className="conn">
           <Sign is="offline" />
@@ -449,103 +451,92 @@ export function StatusBar({
         </span>
       ) : (
         <span>
-          <Sign is="working" />
-          {live.filter(isWorking).length} working
+          <Sign is={works ? 'working' : 'done'} />
+          {works || 'Nothing'} at work
         </span>
       )}
-      {jobs.same + jobs.fresh > 0 && (
-        <span className="jobs" title="Jobs a master chat gave other chats: to a chat it already had, or to a chat it opened for the job">
-          Jobs: {jobs.same} to a chat that knew it, {jobs.fresh} to a new chat
+      {needs > 0 && (
+        <button type="button" className="need" title="Goes to the next one (⌘J)" onClick={onNeeds}>
+          {needs} {needs === 1 ? 'needs' : 'need'} you
+        </button>
+      )}
+      {children}
+      <div className="lims">
+        {model.accounts.map((a) => (
+          <Left key={a.id} a={a} model={model} onSetup={onSetup} />
+        ))}
+      </div>
+    </footer>
+  );
+}
+
+function localLeft(a: Account): { says: string; bad: boolean; works: boolean; title: string } {
+  const st = a.localStatus;
+  const max = a.local?.maxConcurrent ?? 1;
+  const active = st?.activeTurns ?? 0;
+  const queued = st?.queuedTurns ?? 0;
+  const says =
+    a.installed === false
+      ? 'not installed'
+      : !st
+        ? 'checking…'
+        : !st.reachable
+          ? 'offline'
+          : active > 0 || queued > 0
+            ? `${active}/${max}${queued > 0 ? ` +${queued} q` : ''}`
+            : a.models.length === 0 && !a.local?.defaultModel
+              ? 'no models'
+              : 'ready';
+  const loaded = st?.loadedModels?.map((m) => `${m.name}${m.contextLength ? ` (${Math.round(m.contextLength / 1000)}k)` : ''}`).join(', ');
+  const title = [
+    `${a.name}: ${says}`,
+    a.local?.baseUrl ? `Address: ${a.local.baseUrl}` : '',
+    loaded ? `Loaded: ${loaded}` : '',
+    a.local?.contextWindow ? `Context: ${Math.round(a.local.contextWindow / 1000)}k · max ${max} at a time` : '',
+    st?.error ? `Error: ${st.error}` : '',
+  ].filter(Boolean);
+  return { says, bad: a.installed === false || (st != null && !st.reachable), works: active > 0, title: title.join('\n') };
+}
+
+// One account: the limit of which the least is left. The others are in its title.
+function Left({ a, model, onSetup }: { a: Account; model: Model; onSetup(): void }) {
+  if (a.provider === 'local') {
+    const l = localLeft(a);
+    return (
+      <button type="button" className="lim" title={l.title} onClick={onSetup}>
+        <Own account={a} all={model.accounts} />
+        <span className={l.bad ? 'out' : l.works ? undefined : 'none'}>{l.says}</span>
+      </button>
+    );
+  }
+  const problem =
+    a.auth?.kind === 'signing_in'
+      ? 'signing in…'
+      : a.auth?.kind === 'signing_out'
+        ? 'signing out…'
+        : a.installed === false
+          ? 'not installed'
+          : a.signedIn === false
+            ? 'not signed in'
+            : a.installed && a.signedIn === null && !model.limits(a.id)
+              ? 'sign-in not checked'
+              : null;
+  const l = problem ? { parts: [], asOf: null, none: problem } : limitsText(a, model.limits(a.id), model.now);
+  const least = l.parts.length ? l.parts.reduce((x, y) => (y.left < x.left ? y : x)) : null;
+  const all = l.parts.map((x) => `${x.label} ${x.left}% left${x.resetsAt ? ` (resets ${resetTime(x.resetsAt, model.now)})` : ''}`).join(' · ');
+  const title = `${a.name}: ${l.none ?? (all || 'limit left')}${l.asOf ? `, as of ${clock(l.asOf)}` : ''}${a.securityWarning ? `\n${a.securityWarning}` : ''}`;
+  return (
+    <button type="button" className="lim" title={title} onClick={onSetup}>
+      <Own account={a} all={model.accounts} />
+      {least && (
+        <span className={least.left === 0 ? 'out' : least.left < LOW_LEFT ? 'low' : undefined}>
+          <i>{least.label} </i>
+          {least.left === 0 ? 'full' : `${least.left}%${least.left < LOW_LEFT ? ' left' : ''}`}
         </span>
       )}
-      <span className="r" />
-      {model.accounts.map((a) => {
-        if (a.provider === 'local') {
-          const st = a.localStatus;
-          const max = a.local?.maxConcurrent ?? 1;
-          const active = st?.activeTurns ?? 0;
-          const queued = st?.queuedTurns ?? 0;
-          const offline = a.installed === false || (st != null && !st.reachable);
-          const statusText =
-            a.installed === false
-              ? 'not installed'
-              : !st
-                ? 'checking…'
-                : !st.reachable
-                  ? 'offline'
-                  : active > 0 || queued > 0
-                    ? `${active}/${max}${queued > 0 ? ` +${queued} q` : ''}`
-                    : a.models.length === 0 && !a.local?.defaultModel
-                      ? 'no models'
-                      : 'ready';
-          const loaded = st?.loadedModels?.map((m) => `${m.name}${m.contextLength ? ` (${Math.round(m.contextLength / 1000)}k)` : ''}`).join(', ');
-          const tipLines = [
-            `${a.name}: ${statusText}`,
-            a.local?.baseUrl ? `Address: ${a.local.baseUrl}` : '',
-            loaded ? `Loaded: ${loaded}` : '',
-            a.local?.contextWindow ? `Context: ${Math.round(a.local.contextWindow / 1000)}k · max ${max} at a time` : '',
-            st?.error ? `Error: ${st.error}` : '',
-          ].filter(Boolean);
-          return (
-            <button key={a.id} type="button" className="lim" title={tipLines.join('\n')} onClick={onSetup}>
-              <Own account={a} all={model.accounts} />
-              <span className={offline ? 'lim-v out' : active > 0 ? 'lim-v' : 'lim-none'}>{statusText}</span>
-            </button>
-          );
-        }
-        const problem =
-          a.auth?.kind === 'signing_in'
-            ? 'signing in…'
-            : a.auth?.kind === 'signing_out'
-              ? 'signing out…'
-              : a.installed === false
-                ? 'not installed'
-                : a.signedIn === false
-                  ? 'not signed in'
-                  : a.installed && a.signedIn === null && !model.limits(a.id)
-                    ? 'sign-in not checked'
-                    : null;
-        const l = problem ? { parts: [], asOf: null, none: problem } : limitsText(a, model.limits(a.id), model.now);
-        // When tight with 4+ accounts, keep the tighter (lowest %) window visible and move the other to the tooltip.
-        const primaryIdx =
-          l.parts.length <= 1
-            ? 0
-            : l.parts.reduce((best, x, idx) => (x.left < l.parts[best]!.left ? idx : best), 0);
-        const fullParts = l.parts
-          .map((x) => `${x.label} ${x.left}% left${x.resetsAt ? ` (resets ${resetTime(x.resetsAt, model.now)})` : ''}`)
-          .join(' · ');
-        const limTitle = `${a.name}: ${l.none ?? (fullParts || 'limit left')}${l.asOf ? `, as of ${clock(l.asOf)}` : ''}${a.securityWarning ? `\n${a.securityWarning}` : ''}`;
-        return (
-          <button key={a.id} type="button" className="lim" title={limTitle} onClick={onSetup}>
-            <Own account={a} all={model.accounts} />
-            {l.parts.map((x, i) => {
-              const extra = l.parts.length > 1 && i !== primaryIdx;
-              return (
-                <span key={x.label} className={extra ? 'lim-extra' : undefined}>
-                  {i > 0 && <i className="lim-sep">· </i>}
-                  <span
-                    className={'lim-v' + (x.left === 0 ? ' out' : x.left <= 20 ? ' low' : '')}
-                    title={`${a.name} ${x.label}: ${x.left}% left${x.resetsAt ? `, resets ${resetTime(x.resetsAt, model.now)}` : ''}`}
-                  >
-                    {x.label === 'week' ? (
-                      <>
-                        <i className="lim-long">week</i>
-                        <i className="lim-short">wk</i>
-                      </>
-                    ) : (
-                      x.label
-                    )}{' '}
-                    {x.left}%<i className="lim-long"> left</i>
-                  </span>
-                </span>
-              );
-            })}
-            {l.asOf && <span className="asof">as of {clock(l.asOf)}</span>}
-            {l.none && <span className="lim-none">{l.none}</span>}
-          </button>
-        );
-      })}
-    </div>
+      {l.asOf && <span className="asof">as of {clock(l.asOf)}</span>}
+      {l.none && <span className="none">{l.none}</span>}
+    </button>
   );
 }
 
