@@ -86,7 +86,8 @@ export const AreaView = memo(function AreaView(props: AreaProps) {
       })}
       {a.chats.map((c) => {
         const card = box.cards[c.id];
-        return card && card.foot > 0 && <AgentFoot key={c.id} c={c} x={card.fx - box.x} y={card.y + card.h - box.y} w={card.fw} room={card.foot} onAgent={(id) => act.agent(c, id)} onFold={(group) => act.foldAgents(c, group)} />;
+        // Unfolded they stand in their tree alone; their place here stays free for when it folds.
+        return card && card.foot > 0 && !box.trees[c.id] && <AgentFoot key={c.id} c={c} x={card.fx - box.x} y={card.y + card.h - box.y} w={card.fw} room={card.foot} onAgent={(id) => act.agent(c, id)} onFold={(group) => act.foldAgents(c, group)} />;
       })}
       {a.chats.map((c) => box.trees[c.id] && <AgentTree key={c.id} c={c} x={box.trees[c.id]!.x - box.x} y={box.trees[c.id]!.y - box.y} box={box.trees[c.id]!} open={props.unfolded[c.id]} onAgent={(id) => act.agent(c, id)} onFold={(group) => act.foldAgents(c, group)} />)}
       <LastLine model={model} a={a} state={state} hidden={box.hidden} talk={props.talk} talks={props.talks} showAll={props.showAll} act={act} />

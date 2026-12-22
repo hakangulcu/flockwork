@@ -5,9 +5,11 @@ import type { AppState, Chat, ChatAgent, Message, Task } from '../../shared/prot
 import { makeDemo } from '../demo/data';
 import { Model, seenNow } from '../model';
 import { initialState, reduce } from '../state/reducer';
+import { AreaView } from './AreaView';
 import { Asks } from './Asks';
 import { LastLine } from './LastLine';
 import type { MapActs } from './MapView';
+import { placeMap } from './layout';
 import { areaText, areasOf, farBand, mapAreas, quietAreas, saysOf, stateOf, talksOf } from './scene';
 import { feetOf, linesOf } from './tray';
 
@@ -143,5 +145,18 @@ describe('the agents of a chat', () => {
     const short = (open?: string[]) => linesOf(deep, open).map((l) => `${l.depth} ${l.key} ${l.group.length}`);
     expect(short()).toEqual(['0 a 0', '1 b 0', '2 c 2', '0 big 0', '1 big/ 8']);
     expect(short(['big'])).toHaveLength(4 + 8);
+  });
+
+  it('stand once: unfolded as a tree they are not under the card too', () => {
+    const model = modelOf([chat('a', { taskId: 't1', agents: many(3).map((a) => ({ ...a, state: 'done' })) })]);
+    const [a] = areasOf(model, project);
+    const lay = (unfolded: Record<string, string[]>, was?: ReturnType<typeof placeMap>) => placeMap(mapAreas(model, [a!], new Set(), new Set(), unfolded), 1440, was?.kept, !!was);
+    const shows = (board: ReturnType<typeof placeMap>, unfolded: Record<string, string[]>) => {
+      const html = renderToStaticMarkup(createElement(AreaView, { model, a: a!, box: board.areas[0]!, talk: undefined, talks: 0, sel: null, own: [], only: null, showAll: false, byHand: false, ready: undefined, unfolded, starting: false, act: {} as MapActs }));
+      return ['foot', 'agent-tree'].filter((x) => html.includes(`class="${x}"`));
+    };
+    const folded = lay({});
+    expect(shows(folded, {})).toEqual(['foot']);
+    expect(shows(lay({ a: [''] }, folded), { a: [''] })).toEqual(['agent-tree']);
   });
 });

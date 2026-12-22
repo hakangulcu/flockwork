@@ -15,6 +15,7 @@ export class Chat {
   busy = false;
   agentCount = 0;
   working = 0; // agents at work now
+  done = []; // how many ended since each turn from `from` on began: the app may count from any of them
   cuts = []; // when a turn of it was cut, and which
 
   constructor(played, rnd, facts) {
@@ -24,7 +25,9 @@ export class Chat {
   // One turn. Returns its reply.
   async take(voice, prompt, world, goesOn = false) {
     this.turn++;
-    if (!goesOn) this.from = this.turn;
+    if (!goesOn) (this.from = this.turn), (this.done = []);
+    this.done.push(0);
+    this.played.count(this);
     this.busy = true;
     this.leftTo.clear();
     this.stopped = false; // a chat that the user wrote to after the stop may start it again
@@ -57,7 +60,8 @@ export class Chat {
     if (!keep) this.owed = [];
     this.waiting = [];
     this.working = 0;
-    for (const a of this.played.agents.values()) if (a.chat === this.name && !a.end) a.end = 'cut';
+    this.played.count(null, this.name);
+    for (const a of this.played.agents.values()) if (a.chat === this.name && !a.end) Object.assign(a, { end: 'cut', endAt: Date.now() });
   }
 
   // A step: a command that runs for a while and prints a little, seldom much.
@@ -154,7 +158,7 @@ export class Chat {
       const kids = [];
       while (left > 0 && kids.length < room) {
         left--;
-        const agent = { chat: this.name, name: `${this.name}.a${++this.agentCount}`, parent: parent?.name ?? null, turn: this.turn, at: 0, end: null };
+        const agent = { chat: this.name, name: `${this.name}.a${++this.agentCount}`, parent: parent?.name ?? null, turn: this.turn, at: 0, end: null, endAt: null };
         kids.push(this.agent(voice, agent, parent, ms, world, depth < 3 ? () => grow(agent, depth + 1, this.rnd.int(0, 3)) : null));
       }
       return Promise.all(kids);
@@ -167,6 +171,7 @@ export class Chat {
     agent.at = Date.now();
     this.played.agents.set(agent.name, agent);
     this.working++;
+    this.played.count(this);
     const end = Date.now() + (ms || this.rnd.between(10_000, 30_000));
     const kids = below?.();
     kids?.catch(() => {}); // when the turn is cut, this one says so
@@ -174,8 +179,11 @@ export class Chat {
     while (Date.now() < end && !(world.closing && !ms));
     await kids;
     await voice.agentEnds(agent, parent, call);
-    agent.end ??= 'done';
+    if (agent.end) return; // cut
+    Object.assign(agent, { end: 'done', endAt: Date.now() });
     this.working--;
+    this.done = this.done.map((n) => n + 1);
+    this.played.count(this);
   }
 }
 

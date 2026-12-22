@@ -233,6 +233,16 @@ describe('a map laid out before', () => {
     expect(wheres(placeMap(gone, WIDE, after.kept, true))).toEqual(wheres(after, 'a'));
   });
 
+  it('gives a new chat outside tasks a card at once, also when nothing is free there; one that wakes up only when it has room', () => {
+    const lone = (...chats: MapChat[]) => [area('t', [...chats, ...Array.from({ length: 6 }, (_, i) => chat(`busy${i}`))], { kind: 'loose' }), ...['a', 'b', 'c', 'd', 'e', 'f'].map((k) => task(k))];
+    const b = placeMap(lone(chat('old', null, [], true)), WIDE);
+    expect(placeMap(lone(chat('old')), WIDE, b.kept, true).areas[0]!.hidden).toEqual(['old']);
+    const more = lone(chat('old', null, [], true), chat('new'));
+    const after = placeMap(more, WIDE, b.kept, true);
+    expect(after.areas[0]!.hidden).toEqual(['old']);
+    expectClean(after, more);
+  });
+
   it('opens an area where it stood, and in order puts everything back', () => {
     const areas = ['a', 'b', 'c', 'd', 'e', 'f'].map((k) => task(k));
     const b = placeMap(areas, WIDE);
