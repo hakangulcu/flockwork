@@ -6,6 +6,8 @@ import type { Chat, Model } from '../wings/model';
 import { half } from '../wings/paths';
 
 const NEAR = 48; // px from the edge of the window
+const EDGE = 24; // px that what has to be whole stands inside the edge
+const TOOLS = 60; // px at the lower edge: the map ends above its tools
 const FASTEST = 900; // px a second, at the edge itself and outside it
 
 // at: the pointer, in px of the window; wide: as much of it as nothing covers. Says true while the map goes along. It ends when the
@@ -25,13 +27,41 @@ export function along(m: Model, at: Spot, wide: number): boolean {
   return true;
 }
 
+// How far something has to move to stand whole in the window, clear of the sentence at the top left and of the tools. What is
+// larger than the window stays.
+function into(m: Model, x0: number, y0: number, x1: number, y1: number, wide: number): Spot {
+  const by = (lo: number, hi: number, from: number, to: number) => (hi - lo > to - from - 2 * EDGE ? 0 : lo < from + EDGE ? from + EDGE - lo : Math.min(0, to - EDGE - hi));
+  const x = by(x0, x1, 0, wide);
+  return { x, y: by(y0, y1, x0 + x < m.top.right ? m.top.bottom : 0, m.VH - TOOLS) };
+}
+
+// The card that he let go may have gone down behind another one: then the map moves until it stands whole, and else not.
+export function whole(m: Model, id: string, wide: number): void {
+  const c = m.byId.get(id);
+  if (c?.is !== 'chat') return;
+  const [x, y, w, h] = [c.X * m.k + m.tx, c.Y * m.k + m.ty, half(m) * m.k, (c.h! / 2) * m.k];
+  const by = into(m, x - w, y - h, x + w, y + h, wide);
+  if (by.x || by.y) m.aim = [m.k, m.tx + by.x, m.ty + by.y];
+}
+
 // The zoom stays, and the chat nearest to the middle stays where he sees it, while all others go back around it.
 export function stay(m: Model, wide: number): void {
   byHand(m);
   const [x, y] = [(wide / 2 - m.tx) / m.k, (m.VH / 2 - m.ty) / m.k];
   const far = (c: Chat) => Math.hypot(c.x - x, c.y - y);
   const [c] = [...m.chats].sort((a, b) => far(a) - far(b));
-  m.stays = c ? { id: c.id, x: c.x * m.k + m.tx, y: c.y * m.k + m.ty, look: [m.k, m.tx, m.ty] } : null;
+  m.stays = c ? { id: c.id, x: c.x * m.k + m.tx, y: c.y * m.k + m.ty, more: null, wide, look: [m.k, m.tx, m.ty] } : null;
+}
+// Is that chat in a group, then he looked at the group: how much farther the map goes so that its name and all its cards stand in
+// the window. Of a group that is higher than the window only the chat keeps its place.
+function toGroup(m: Model, c: Chat, x: number, y: number, wide: number): Spot {
+  const g = m.bunches.find((b) => b.all.includes(c.id));
+  if (!g) return { x: 0, y: 0 };
+  const its = m.chats.filter((q) => g.all.includes(q.id));
+  const [sx, sy] = [(v: number) => x + (v - c.X) * m.k, (v: number) => y + (v - c.Y) * m.k];
+  const [top, end] = [sy(Math.min(...its.map((q) => q.Y - q.h! / 2), ...g.chats.map((q) => q.Y - q.U)) - m.head), sy(Math.max(...its.map((q) => q.Y + q.h! / 2)))];
+  if (end - top > m.VH - TOOLS - 2 * EDGE) return { x: 0, y: 0 };
+  return into(m, sx(Math.min(...its.map((q) => q.X)) - half(m)), top, sx(Math.max(...its.map((q) => q.X)) + half(m)), end, wide);
 }
 // Each frame, after the layout. Until all stand in that order, or he looks elsewhere.
 export function stays(m: Model): void {
@@ -39,7 +69,17 @@ export function stays(m: Model): void {
   if (!s) return;
   const c = m.byId.get(s.id);
   if (c?.is !== 'chat' || m.held || m.auto || m.aim || m.k !== s.look[0] || m.tx !== s.look[1] || m.ty !== s.look[2]) return void (m.stays = null);
+  if (!m.places.size) s.more ??= toGroup(m, c, s.x, s.y, s.wide);
+  if (s.more) {
+    const by = m.alive ? 1 - Math.exp(-7 * m.dt) : 1;
+    for (const k of ['x', 'y'] as const) {
+      const step = Math.abs(s.more[k]) < 0.4 ? s.more[k] : s.more[k] * by;
+      s[k] += step;
+      s.more[k] -= step;
+    }
+    if (s.more.x || s.more.y) m.moving = true;
+  }
   [m.tx, m.ty] = [s.x - c.x * m.k, s.y - c.y * m.k];
   s.look = [m.k, m.tx, m.ty];
-  if (!m.places.size && c.x === c.X && c.y === c.Y) m.stays = null;
+  if (s.more && !s.more.x && !s.more.y && c.x === c.X && c.y === c.Y) m.stays = null;
 }

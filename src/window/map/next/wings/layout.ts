@@ -3,10 +3,10 @@
 import { farRoom, pick } from './beyond';
 import { brief, calmWings, fewOf } from './calm';
 import { HALVES, MIN, WINGS, calm, clamp, countOf, ease, isLive, level, mix, lerp, one, talkOf, wide, type Agent, type Came, type Card, type Chat, type Half, type Model } from './model';
-import { agentCurve, at, half, moved, reach, winged } from './paths';
-import { frames, led, stand } from '../hands/places';
+import { agentCurve, at, half, moved, winged } from './paths';
+import { frames, stand, talkRooms } from '../hands/places';
 import { width, wrap } from './text';
-import { AGAIN, when, doneIn, lastOf, newest, parts, plural, stateOf } from './world';
+import { AGAIN, when, doneIn, newest, parts, plural, stateOf } from './world';
 
 /* ---------- a card and its words ---------- */
 
@@ -83,15 +83,6 @@ function whole(m: Model, s: string, room: number): string[] {
   return wrap(m, end > 0 ? s.slice(0, end + 1) : s, size, 400, room, most + 2);
 }
 
-// How far apart two stand: far while they talk, so that the last words of both stand between them.
-function gap(m: Model, a: Chat, b: Chat): number {
-  const t = talkOf(m, a, b);
-  if (!t) return brisk(m, a) && brisk(m, b) ? one(m, 'gap-many') : level(m, 'gap');
-  const last = t.list.at(-1);
-  if (!last || !t.now) return level(m, 'talk-shut') * m.Z;
-  return level(m, 'talk-open') * m.Z * (lastOf(t, last.to) ? 1 : 0.6);
-}
-
 // What came back last, each with what it brought, as many as there is room for (rows.ts). A piece of work with steps is one line.
 function cameOf(m: Model, c: Chat): number {
   const [Z, w] = [m.Z, 2 * half(m) - 66];
@@ -150,11 +141,13 @@ export function layout(m: Model): void {
     c.t = cardOf(m, c);
     if (c.asks !== null || c.askH) c.kept = Math.max(c.kept, c.t.h);
     ease(m, c, 'h', c.t.h, 7);
+    c.card = { up: Math.max(c.h!, c.kept) / 2, dn: Math.max(c.h!, c.kept) / 2 + c.listH! * c.open };
     wings(m, c);
     fold(m, c);
     farRoom(m, c);
   }
 
+  talkRooms(m);
   if (m.held) hold(m);
   else place(m);
   for (const o of [m.him, ...m.chats]) {
@@ -186,69 +179,8 @@ function hold(m: Model): void {
   }
 }
 function place(m: Model): void {
-  // How much room a chat takes with all below it, then where each stands.
-  const size = (c: Chat): void => {
-    const kids = led(c);
-    const s = kids.reduce((sum, q, i) => {
-      size(q);
-      if (i) ease(m, q, 'gp', gap(m, kids[i - 1]!, q), 5);
-      return sum + (i ? q.gp! : 0) + q.sU + q.sD;
-    }, 0);
-    c.sU = Math.max(c.U, s / 2);
-    c.sD = Math.max(c.D, s / 2);
-  };
-  const stack = (row: Chat[], x: number, y: number): void => {
-    const all = row.reduce((sum, q, i) => sum + (i ? q.gp! : 0) + q.sU + q.sD, 0);
-    let down = y - all / 2;
-    row.forEach((q, i) => {
-      if (i) down += q.gp!;
-      down += q.sU;
-      q.X = x + q.ext.L;
-      q.Y = down;
-      if (led(q).length) stack(led(q), q.X + reach(m, q), down);
-      down += q.sD;
-    });
-  };
-  const line = m.roots.filter((q) => !q.away);
-  for (const q of m.chats) if (q.away) size(q);
-  line.forEach((q, i) => {
-    size(q);
-    if (i) ease(m, q, 'gp', gap(m, line[i - 1]!, q), 5);
-  });
-  // His chats stand in one line, close below each other. Those they lead stand at the right, each group below the one before.
-  const x = Math.max(...line.map((r) => r.ext.L), 0);
-  // Among many chats the leads do not wait for the group beside the one above: more of them are in sight.
-  let [below, right] = [-Infinity, -Infinity];
-  const many = m.chats.length > one(m, 'many');
-  line.forEach((q, i) => {
-    const kids = led(q);
-    q.broken = false;
-    const s = kids.reduce((sum, o, j) => sum + (j ? o.gp! : 0) + o.sU + o.sD, 0);
-    const wing = winged(m, q, 'R');
-    const gp = i ? q.gp! : 0;
-    q.X = x;
-    q.Y = i ? Math.max(below + gp + q.U, wing || (kids.length && !many) ? right + gp + Math.max(wing ? q.U : 0, many ? 0 : s / 2) : -Infinity) : 0;
-    below = q.Y + q.D;
-    if (kids.length) {
-      const y = Math.max(q.Y, right + gp + s / 2);
-      stack(kids, q.X + reach(m, q), y);
-      right = y + s / 2;
-    }
-    if (wing) right = Math.max(right, q.Y + q.D);
-  });
-  stand(m, line, (c) => {
-    [c.X, c.Y] = [0, 0];
-    stack(led(c), reach(m, c), 0);
-  });
-  const all = [...line, ...m.chats.filter((c) => c.away)];
-  if (all.length) {
-    // Beside a wing there is room for what he said; before a bare card it needs some.
-    const card = Math.min(...all.map((r) => r.X)) - half(m);
-    const left = Math.min(...all.map((r) => r.X - r.ext.L));
-    m.him.X = Math.min(left - (m.roots.length > 1 ? one(m, 'him-r') + (m.roots.length > 3 ? 66 : wide(m, 'fork')) + 12 : wide(m, 'him-wing')), card - wide(m, m.roots.length > 1 ? 'him-many' : 'him-bare'));
-    const his = m.roots.map((r) => r.Y);
-    m.him.Y = m.roots.length > 3 ? Math.min(...his) : (Math.min(...his) + Math.max(...his)) / 2;
-  }
+  const him = stand(m);
+  if (him) [m.him.X, m.him.Y] = [him.x, him.y];
 }
 
 /* ---------- the wings of one chat ---------- */
@@ -263,9 +195,7 @@ function wings(m: Model, c: Chat): void {
   const bottom = 34; // under the spine there are no words
   ease(m, c, 'lane', kids && c.agents.length ? 1 : 0, 5);
   c.ext = { L: H, R: H };
-  const high = Math.max(c.h!, c.kept);
-  c.U = high / 2;
-  c.D = high / 2 + c.listH!; // when a talk begins its room grows as that of the list closes
+  c.U = c.D = 0; // here only of the wings
   if (!c.agents.length) return;
   if (!m.alive) c.lev = { L: 0, R: 0 };
   if (calm(m, c)) return calmWings(m, c);
@@ -379,9 +309,10 @@ function fold(m: Model, c: Chat): void {
   c.ext.L = lerp(H, c.ext.L, c.open);
   c.ext.R = lerp(right, c.ext.R, c.open);
   c.bow.R = lerp(right, c.bow.R || right, c.open);
-  const high = Math.max(c.h!, c.kept);
-  c.U = lerp(high / 2, c.U, c.open);
-  c.D = lerp(high / 2, c.D, c.open);
+  const high = Math.max(c.h!, c.kept) / 2;
+  c.wing = { up: lerp(high, c.U, c.open), dn: lerp(high, c.D, c.open) };
+  c.U = Math.max(c.card.up, c.wing.up);
+  c.D = Math.max(c.card.dn, c.wing.dn);
 }
 export function foldedWords(m: Model, c: Chat): string[] {
   const n = countOf(m, c.agents);

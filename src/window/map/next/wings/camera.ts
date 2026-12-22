@@ -8,6 +8,7 @@ import { HEAD } from '../hands/places';
 import { half, winged } from './paths';
 import { countRows, recountRows } from './rows';
 import { grown, width, wrap } from './text';
+import { opens } from './world';
 
 const [LEAST, MOST] = [0.12, 2.6];
 
@@ -121,36 +122,43 @@ export function settle(m: Model, soft = false): void {
   const [was, alive]: [Look, boolean] = [[m.k, m.tx, m.ty], m.alive];
   m.alive = false;
   m.rows = 0; // its size is chosen without the list
+  // While it opens, who stands above what he placed is found anew each time: from the places of the app, as large as they are now.
+  // Else each try begins with what the map remembered before the first one.
+  const from = opens(m) ? null : m.laid;
+  const layAll = () => {
+    m.laid = from;
+    layout(m);
+  };
   setScale(m, 1);
   m.head = HEAD;
   if (!m.all) {
     for (const l of [0, 1]) {
       setLevel(m, l);
-      layout(m);
+      layAll();
       anew(m);
       if (fitted(m)[0] >= SMALL) break;
     }
   } else for (let l = 0; l < 3; l++) {
     setLevel(m, l);
-    layout(m);
+    layAll();
     anew(m);
     const k = fitted(m)[0];
     if (k < 0.9 && l < 2) continue;
     for (let i = 0, q = steps(k); i < 4 && q < 0.93 && q !== m.KF; i++) {
       setScale(m, q);
-      layout(m);
+      layAll();
       anew(m);
       q = Math.min(q, steps(fitted(m)[0]));
       anew(m);
     }
     for (let i = 0; i < 6 && headFor(m, fitted(m)[0]) > m.head + 1; i++) {
       m.head = headFor(m, fitted(m)[0]) * 1.02;
-      layout(m);
+      layAll();
       anew(m);
     }
     break;
   }
-  countRows(m);
+  countRows(m, from);
   m.aim = null;
   m.still = soft ? 0 : 9;
   [m.k, m.tx, m.ty] = soft ? was : wanted(m);

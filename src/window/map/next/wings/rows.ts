@@ -3,26 +3,31 @@
 // it changed and when another chat unfolds: a count lays the map out several times, so there are few of them.
 import { SMALL, fitted, anew } from './camera';
 import { layout } from './layout';
-import { MIN, level, type Model } from './model';
+import { MIN, level, type Chat, type Model } from './model';
 
 const [SPARE, SURE] = [60, 600]; // a row comes back when so many px more are free, and still are after so many ms
 const APART = 250; // ms between two counts while the day goes on
 
 // What stands on the map with so many rows, and how large that would be.
-function sizeWith(m: Model, rows: number, spare = 0): number {
-  m.rows = rows;
+// from: what the map remembered before the first try, so that no try changes who stands above whom for the next one.
+function sizeWith(m: Model, rows: number, from: Model['laid'], spare = 0): number {
+  [m.rows, m.laid] = [rows, from];
   layout(m);
   if (m.beyond.length) layout(m); // a chat of another project gives way to the list
   anew(m);
   return fitted(m, spare)[0];
 }
-// Says for each number of rows whether it costs nothing: no word, and no card that he put somewhere its place.
-function costs(m: Model): (rows: number, spare?: number) => boolean {
-  const alone = sizeWith(m, 0);
+// Says for each number of rows whether it costs nothing: no word, and no card its place where he put one somewhere.
+function costs(m: Model, from: Model['laid']): (rows: number, spare?: number) => boolean {
+  const alone = sizeWith(m, 0, from);
   if (!m.all && alone < SMALL) return (rows) => rows === 0; // it is larger than the window already
   const least = Math.min(alone, SMALL) - 0.0005;
+  // What he placed is never pushed, and nobody comes up against it: above such a card the list has only the room that is free.
   const put = m.chats.filter((c) => m.places.has(c.id)).map((c) => [c, c.X, c.Y] as const);
-  return (rows, spare) => sizeWith(m, rows, spare) >= least && put.every(([c, x, y]) => Math.abs(c.X - x) + Math.abs(c.Y - y) < 0.5);
+  const gives = (c: Chat) => Math.abs(c.Y - (m.laid?.own.get(c.id) ?? c.Y));
+  const given = m.places.size ? m.chats.map((c) => [c, gives(c)] as const) : [];
+  return (rows, spare) =>
+    sizeWith(m, rows, from, spare) >= least && put.every(([c, x, y]) => Math.abs(c.X - x) + Math.abs(c.Y - y) < 0.5) && given.every(([c, was]) => gives(c) < was + 0.5);
 }
 function most(m: Model, from: number, fits: (rows: number) => boolean): number {
   let n = from;
@@ -30,10 +35,10 @@ function most(m: Model, from: number, fits: (rows: number) => boolean): number {
   return n;
 }
 // The map is fitted: nothing on it moves, all of it is new.
-export function countRows(m: Model): void {
+export function countRows(m: Model, from = m.laid): void {
   [m.rowsOf, m.lost, m.free, m.recount] = [m.unfolded, -Infinity, null, false];
-  const rows = m.unfolded ? most(m, level(m, 'list'), costs(m)) : 0;
-  if (rows !== m.rows || !m.unfolded) sizeWith(m, rows); // else it was laid out so just now
+  const rows = m.unfolded ? most(m, level(m, 'list'), costs(m, from)) : 0;
+  if (rows !== m.rows || !m.unfolded) sizeWith(m, rows, from); // else it was laid out so just now
   note(m);
 }
 
@@ -66,7 +71,7 @@ export function recountRows(m: Model): void {
   m.recount = false;
   note(m);
   if (m.rowsOf !== m.unfolded) {
-    const rows = m.unfolded ? asIfStill(m, () => most(m, level(m, 'list'), costs(m))) : 0;
+    const rows = m.unfolded ? asIfStill(m, () => most(m, level(m, 'list'), costs(m, m.laid))) : 0;
     [m.rowsOf, m.rows, m.lost, m.free] = [m.unfolded, rows, -Infinity, null];
     return;
   }
@@ -75,7 +80,7 @@ export function recountRows(m: Model): void {
   const [had, top] = [Math.min(m.rows, level(m, 'list')), level(m, 'list')];
   const rested = m.now - m.lost >= MIN;
   const [rows, more] = asIfStill(m, () => {
-    const fits = costs(m);
+    const fits = costs(m, m.laid);
     const n = most(m, had, fits);
     return [n, n === had && n < top && rested && fits(n + 1, SPARE)] as const;
   });

@@ -15,8 +15,8 @@
   /* levels: lines of the last sentence, the foot of a card, room between chats, between two that talk now and two that have talked,
      the newest word around a lead, between two agents of a small team, lines of his order, the free lane of the spine, rows of what
      came out, marks */
-  /* with more chats than --m-many, those that need nothing from him are shown in two lines and stand close */
-  --m-say:3 3 3;--m-foot:1 1 0;--m-gap:56 44 34;--m-gap-many:16;--m-many:6;--m-talk-open:312 272 216;--m-talk-shut:122 110 96;--m-type-newest:20 20 18;
+  /* with more chats than --m-many, those that need nothing from him are shown in two lines */
+  --m-say:3 3 3;--m-foot:1 1 0;--m-gap:56 40 34;--m-many:6;--m-talk-open:312 236 216;--m-talk-shut:122 108 96;--m-type-newest:20 20 18;
   --m-row:40 38 26;--m-order:3 2 2;--m-lane:112 98 90;--m-list:6 5 4;--m-mark:7 6 5;
   /* a chat with many agents: a few teams of dots, and names only for those with news. Steps between two dots, room for the head of a
      team, how wide the words may be, how many have words in one part of a wing (levels), how long one is new, in minutes */

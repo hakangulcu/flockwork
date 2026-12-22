@@ -1,5 +1,6 @@
 // What the map holds while it runs: who is there (world.ts), where they stand (layout.ts), how one looks at it (camera.ts). One
 // object that lives as long as the map; each frame moves it a step nearer to where it wants to be.
+import type { Laid } from '../hands/column';
 import type { Bunch, Held } from '../hands/places';
 import type { MapAgent, MapChat, Team } from '../../../../shared/map-data';
 import type { Id, Message, Provider } from '../../../../shared/protocol';
@@ -154,9 +155,9 @@ export interface Chat {
   low: Record<Wing, number>; // how far down words stood in that column
   brief: Record<Wing, boolean>; // its names are short, so there is room for what they do
   /* where it stands */
-  away: boolean; // he moved it, or it is in a group: it stands on its own, not with the one that leads it
+  away: boolean; // he moved it, or it is in a group elsewhere: it does not stand in the column of those that its lead leads
   bunch: Id | null; // the group it is in
-  broken: boolean; // something he put there stands between it and the one above it
+  led: Chat[]; // who stands in the column behind it
   open: number; // 1: its agents stand on wings with their names; 0: folded, as a few dots and a count
   foldW: number; // the room of those dots
   foldH: number;
@@ -172,9 +173,8 @@ export interface Chat {
   askY: number; // where they stand, from the middle of the card
   U: number;
   D: number;
-  sU: number;
-  sD: number;
-  gp?: number;
+  card: Record<Half, number>; // of that the card, with what hangs on it
+  wing: Record<Half, number>; // and its agents
   ext: Record<Wing, number>;
   eL?: number;
   eR?: number;
@@ -268,7 +268,7 @@ export type Colour = (typeof COLOURS)[number];
 
 // The numbers of values.css by their names there.
 export const NUMBERS = [
-  'window', 'type-name', 'type-words', 'type-small', 'type-least', 'card-w', 'card-h', 'card-pad', 'card-r', 'him-r', 'line-lead', 'line-talk', 'line-agent', 'gap-many', 'many', 'ink-lead', 'ink-agent', 'ink-lead-light', 'ink-agent-light', 'dim',
+  'window', 'type-name', 'type-words', 'type-small', 'type-least', 'card-w', 'card-h', 'card-pad', 'card-r', 'him-r', 'line-lead', 'line-talk', 'line-agent', 'many', 'ink-lead', 'ink-agent', 'ink-lead-light', 'ink-agent-light', 'dim',
   'say', 'foot', 'gap', 'talk-open', 'talk-shut', 'type-newest', 'row', 'order', 'lane', 'list', 'mark', 'steps', 'wing', 'wing-many', 'bend', 'name-w', 'name-w-many',
   'dots', 'column', 'apart', 'head', 'note-w', 'notes', 'new', 'type-team', 'him-wing', 'him-bare', 'him-many', 'kids-wing', 'kids-bare', 'fork', 'silent', 'fresh', 'large', 'stay',
 ] as const;
@@ -299,13 +299,19 @@ export interface Model {
   farMore: number; // the others
   older: { id: Id; name: string }[];
   order: Id[]; // of his chats, from above
+  opened: number | null; // when its chats were first known
+  mid: { id: Id; y: number; instead?: { id: Id; y: number } } | null; // the one in the middle of them, and how high it stands; instead of whom
+  laid: (Laid & { key: string; arranged: string }) | null; // where all stand now, and what that came from
+  rooms: ReadonlyMap<string, number>; // px between two that talk, by the key of the talk
+  stood: ReadonlyMap<string, Pick<Laid, 'his' | 'sides' | 'past' | 'holds' | 'took' | 'blocks' | 'him'>>; // who stood above whom, where he himself stood and which rooms were given up, for each way in which he arranged them while it is open
   places: ReadonlyMap<Id, { x: number; y: number }>; // where he put chats (hands/places.ts)
   bunches: Bunch[]; // his groups
   joins: ReadonlySet<Id>; // chats that can be in one
   naming: { id: Id; el: HTMLElement } | null; // the group whose name he writes, and the field for it
   held: Held | null; // what he drags
   hand: ReadonlySet<string>; // that, chats and a group, also after he let go, until it stands still
-  stays: { id: Id; x: number; y: number; look: Look } | null; // a chat that stays there in the window while the others go (hands/view.ts)
+  stays: { id: Id; x: number; y: number; more: { x: number; y: number } | null; wide: number; look: Look } | null; // a chat that stays there in the window while the others go (hands/view.ts)
+  dropped: { id: string; places: string; until: number } | null; // what he let go, and what was placed before, until the map knows where it stands
   picked: ReadonlySet<Id>; // cards he chose, to put them together
   unfolded: Id | null;
   offline: boolean; // the engine is gone: what stands here is what was
@@ -365,7 +371,7 @@ export interface Model {
 export function newModel(v: Values, measure: Model['measure'], now: number): Model {
   return {
     shows: null,
-    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, all: false, over: false, near: 1, aim: null, back: null,
+    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], opened: null, mid: null, laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, all: false, over: false, near: 1, aim: null, back: null,
     seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, rows: 0, rowsOf: null, recount: false, fresh: false, counted: { news: '', key: '', now: -Infinity, clock: -Infinity }, lost: -Infinity, free: null, loose: 0, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, head: 34, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, keyed: false, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), joined: null, hits: [],
   };
 }
