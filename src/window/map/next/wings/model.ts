@@ -105,6 +105,7 @@ export interface Card {
   name: string[];
   about: string[];
   say: string[];
+  end: string; // a line on who else it wrote with
   foot: { text: string; is: 'work' | 'over' | 'failed' }[];
 }
 
@@ -121,6 +122,7 @@ export interface Chat {
   his: boolean; // he started it
   kids: Chat[];
   born: number;
+  ends: { at: number; text: string }[]; // who it wrote with and the engine did not find
   says: Say[]; // the last ones, the newest last
   order: Say | null; // what he told it last
   asks: string | null; // what it asks him
@@ -219,7 +221,8 @@ export interface Talk {
   list: Msg[]; // those the window has, the newest last
   count: number;
   last: number;
-  now: boolean; // one of them spoke a moment ago
+  owed: Msg | null; // a question that one of them waits for the other to answer
+  now: boolean; // one of them spoke a moment ago, or waits for an answer
 }
 // A talk with a chat of another project, and that chat.
 export interface Far {

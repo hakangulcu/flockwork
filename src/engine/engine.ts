@@ -121,6 +121,7 @@ import { Sleep } from './sleep.js';
 import { accountKey, normalizeLocalConfig, normalizedAccountKey, parseHiddenAccounts, parseRemovedAccounts, pickNewAccountLook, sameAccount, unusableAccountFolders, type AccountEntry } from './accounts.js';
 import { AccountAuth } from './account-auth.js';
 import { claudeAccountSlug, geminiAccountSlug, slug } from '../shared/slug.js';
+import { cutTo, fold } from '../shared/text.js';
 import {
   APP_VERSION,
   accountGroupOf,
@@ -163,6 +164,8 @@ import { ClosedChats } from './closed.js';
 import { Links } from './links.js';
 import { ChatSearcher } from './search.js';
 import { processTable, type ProcessTable } from './process-table.js';
+import { clock } from './times.js';
+import { LostEnds } from './lost-ends.js';
 import { PeerMessages } from './peers.js';
 import { allUnpacked } from './packed.js';
 import { OutsideFollower, ranOutside, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
@@ -200,7 +203,7 @@ export const MCP_SERVER_NAME = 'orchestrator';
 const SNAPSHOT_MESSAGES = 500;
 const JOBS = 3; // how many of a chat's last jobs other chats see
 const JOB_CHARS = 100;
-const cut = (line: string) => (line.length > JOB_CHARS ? `${line.slice(0, JOB_CHARS - 1).trimEnd()}…` : line);
+const cut = (line: string) => (line.length > JOB_CHARS ? `${cutTo(line, JOB_CHARS - 1).trimEnd()}…` : line);
 const NUDGE_CHATS = 4; // how many chats a nudge names at most
 // Words that nearly every job has. Among few chats one of them would be as rare as the subject itself.
 const COMMON = new Set(
@@ -209,7 +212,7 @@ const COMMON = new Set(
     // Short ones, which a job may write in capitals to stress them.
     'all and any are but can do for has how if in is it its may no not now of off on one or our out run so the to use was who why yes you').split(' '),
 );
-const words = (text: string) => new Set((text.match(/[\p{L}\p{N}]{2,}/gu) ?? []).map((w) => w.toLowerCase()).filter((w) => !COMMON.has(w)));
+const words = (text: string) => new Set((fold(text).match(/[\p{L}\p{N}]{2,}/gu) ?? []).filter((w) => !COMMON.has(w)));
 // Of a job, a word of two or three letters counts only in capitals: it is a name then, like MCP or S3.
 const withId = (messageId: Id | null) => (messageId ? { messageId } : {});
 const cutAs = (cut: TurnCut | null) => (cut ? { cut } : {});
@@ -566,6 +569,7 @@ export class Engine {
   private readonly started: StartedChats;
   private readonly peers: PeerMessages;
   private readonly links: Links;
+  private readonly lostEnds: LostEnds;
   private readonly finder: ChatFinder;
   private readonly sameWork: SameWorkWatch;
   private readonly search: ChatSearcher;
@@ -748,12 +752,13 @@ export class Engine {
     );
     const claudeApp = new ClaudeApp(this.home, this.store);
     const leftChat = (sessionId: string) => this.leftChats().find((c) => c.sessionId === sessionId);
+    const holds = (sessionId: string) => this.sessionTaken(sessionId) || !!leftChat(sessionId) || [...this.chats.values()].some((c) => c.sessionId === sessionId);
     const closed = new ClosedChats({
       now: () => this.now(),
       on: () => this.showOpenChats && !this.closing,
       accounts: () => [...this.accounts.values()].filter((a) => a.provider === 'claude'),
       adapterOf: (a) => this.adapters[a.provider],
-      holds: (sessionId) => this.sessionTaken(sessionId) || !!leftChat(sessionId) || [...this.chats.values()].some((c) => c.sessionId === sessionId),
+      holds,
       inClaudeApp: async (sessionId) => !!(await claudeApp.idOf(sessionId)),
       folderOf: (cwd) => this.finder.folderOf(cwd),
       show: (s, listed, folder) => this.showFound(s, listed, folder, listed.lastUsedAt),
@@ -779,7 +784,26 @@ export class Engine {
       },
       options.openElsewhereCheckMs,
     );
+    this.lostEnds = new LostEnds(
+      {
+        home: this.home,
+        store: this.store,
+        now: () => this.now(),
+        on: () => this.showOpenChats,
+        accounts: () => [...this.accounts.values()].filter((a) => a.provider === 'claude'),
+        holds,
+        open: (msgId) => this.peers.isOpen(msgId),
+        found: async (lost, sessionId) => {
+          await bring(sessionId);
+          if (!holds(sessionId)) this.peers.notFound(lost.msgId);
+        },
+        notFound: (lost) => this.peers.notFound(lost.msgId),
+        log: (line) => this.log(line),
+      },
+      options.openElsewhereCheckMs && options.openElsewhereCheckMs * 5,
+    );
     this.peers = new PeerMessages({
+      lost: (message) => this.lostEnds.add(message),
       app: claudeApp,
       left: () => this.leftChats(),
       bring,
@@ -1148,7 +1172,7 @@ export class Engine {
         if (from.state === 'stopped' || from.state === 'crashed') d.waiter.late = true;
         this.runtime(from.id)[d.waiter.late ? 'left' : 'outgoing'].push(d.waiter);
         if (d.waiter.late || this.removed.has(from.id) || this.notesOn(m).length) continue;
-        note(m, `Your ask to "${chat.name}" still waits: it reads it with its next turn, and the answer then comes to you as a new message. You asked: ${m.text.slice(0, 300)}`);
+        note(m, `Your ask to "${chat.name}" still waits: it reads it with its next turn, and the answer then comes to you as a new message. You asked: ${cutTo(m.text, 300)}`);
       }
     }
     for (const m of this.store.messagesWithStatus(['queued', 'delivered'])) {
@@ -1166,7 +1190,7 @@ export class Engine {
         this.logFailed(lost);
         if (!this.chats.has(m.from)) return;
         this.dropNotes(m); // one from a stop says that its answer comes
-        note(m, `${m.kind === 'ask' ? 'Your ask' : 'Your message'} to ${to ? `"${to.name}"` : 'the user'} was lost when the app closed${this.onlyAnswers(this.chats.get(m.from)) ? '' : '; ask again if you still need it'}. It said: ${m.text.slice(0, 300)}`);
+        note(m, `${m.kind === 'ask' ? 'Your ask' : 'Your message'} to ${to ? `"${to.name}"` : 'the user'} was lost when the app closed${this.onlyAnswers(this.chats.get(m.from)) ? '' : '; ask again if you still need it'}. It said: ${cutTo(m.text, 300)}`);
       });
     }
     this.tally = new Tally({
@@ -1197,7 +1221,8 @@ export class Engine {
     for (const p of this.emptyFound()) this.dropProject(p);
     this.search.start();
     this.words.start([...this.chats.values(), ...this.removed.values()]);
-    this.finder.start(); // first: what it read serves the follower's look too
+    const read = this.finder.start(); // first: what it read serves the follower's look too
+    if (this.finder.reads) void read.then(() => !this.closing && this.emit({ type: 'open_chats_read' }));
     // What a CLI started ends with it, so the app looks once before that.
     const seen = Promise.race([this.finder.look(), new Promise((resolve) => setTimeout(resolve, LEFT_LOOK_MS).unref())]);
     for (const l of left) {
@@ -1209,6 +1234,7 @@ export class Engine {
     this.sameWork.start();
     void seen.then(() => this.called.cut());
     this.links.start();
+    this.peers.resume();
     void this.pastOfEarlierImports();
     void this.betterNames().catch((err: unknown) => this.log(`naming the chats from outside failed: ${appError(err)}`));
   }
@@ -2034,6 +2060,7 @@ export class Engine {
       grokOn: this.grok.on,
       loopBrake: this.loopBrake,
       showOpenChats: this.showOpenChats,
+      ...(this.finder.reads ? { readsOpenChats: true } : {}),
       openWith: this.opener?.offered(),
       apiKeySet: 'ANTHROPIC_API_KEY' in process.env,
       setup: this.setupState(),
@@ -2061,6 +2088,7 @@ export class Engine {
     this.finder.shutdown();
     this.links.shutdown();
     const looked = this.sameWork.shutdown();
+    this.lostEnds.shutdown();
     clearInterval(this.quietTimer);
     this.policy.stop();
     for (const t of this.mergeTimers) clearInterval(t);
@@ -2870,6 +2898,9 @@ export class Engine {
         return;
       case 'compacted':
         this.setTold(chat, RULES_UNSURE);
+        if (event.contextTokens == null) return;
+        chat.contextTokens = event.contextTokens;
+        this.saveChat(chat);
         return;
       case 'agents_rest':
         if (r.agents.stop()) this.showAgents(chat, r);
@@ -3449,7 +3480,7 @@ export class Engine {
   }
 
   private clock(iso: string): string {
-    return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return clock(Date.parse(iso), this.now());
   }
 
   // Can `ask` be answered only after `other` is?
@@ -4918,7 +4949,7 @@ export class Engine {
     this.store.atomic(() => {
       this.setMessageStatus(id, 'failed', why);
       if (m.kind !== 'tell' || !this.chats.has(m.from)) return;
-      this.newMessage({ from: 'app', to: m.from, kind: 'note', replyTo: m.id, status: 'queued', text: `Your message to "${chat.name}" was not delivered: ${why} It said: ${m.text.slice(0, 300)}` });
+      this.newMessage({ from: 'app', to: m.from, kind: 'note', replyTo: m.id, status: 'queued', text: `Your message to "${chat.name}" was not delivered: ${why} It said: ${cutTo(m.text, 300)}` });
     });
   }
 
@@ -5112,7 +5143,7 @@ export class Engine {
   private leaveAsks(asker: Chat, r: Runtime, how: 'stopped' | 'crashed'): void {
     for (const rec of [...r.outgoing]) {
       const to = this.chats.get(rec.to)?.name ?? this.removed.get(rec.to)?.name ?? rec.to;
-      const asked = JSON.stringify((this.store.getMessage(rec.messageId)?.text ?? '').slice(0, 200));
+      const asked = JSON.stringify(cutTo(this.store.getMessage(rec.messageId)?.text ?? '', 200));
       const why = how === 'stopped' ? `The user stopped "${asker.name}".` : `"${asker.name}" crashed.`;
       const note = (text: string) => this.newMessage({ from: 'app', to: asker.id, kind: 'note', replyTo: rec.messageId, status: 'queued', text });
       const you = how === 'stopped' ? 'The user stopped you' : 'You crashed';
@@ -5997,7 +6028,7 @@ export class Engine {
     const asked = args.ticket ? open.find((x) => short(x.rec.id) === short(args.ticket!.trim())) : open.length === 1 ? open[0] : undefined;
     if (asked) return this.answerNow(caller, asked, args, signal);
     if (open.length) {
-      const list = open.map(({ rec }) => `- ticket ${short(rec.id)}: ${(this.store.getMessage(rec.messageId)?.text ?? '').slice(0, 300)}`);
+      const list = open.map(({ rec }) => `- ticket ${short(rec.id)}: ${cutTo(this.store.getMessage(rec.messageId)?.text ?? '', 300)}`);
       return { text: `Not sent. Say with ticket which question of "${target.name}" you answer; open are:\n${list.join('\n')}`, isError: true };
     }
     const no = await this.atLimit.whyNot(target, caller);
@@ -6280,7 +6311,7 @@ export class Engine {
 
   // Shows the user what the chat waits for. Nothing in the chat waits on it: their next message to the chat closes it.
   async toolNeedUser(chatId: Id, args: { what: string; mergeOf?: string }): Promise<ToolResult> {
-    const what = args.what.replace(/\s+/g, ' ').trim().slice(0, NEED_CHARS);
+    const what = cutTo(args.what.replace(/\s+/g, ' ').trim(), NEED_CHARS);
     if (!what) throw new ToolError('Say in one line what the user has to do or allow.');
     const task = args.mergeOf ? this.findTask(this.caller(chatId), args.mergeOf) : null;
     if (task) {
@@ -7954,7 +7985,7 @@ export class Engine {
     }
 
     const where = (c: Chat) => (c.taskId ? `task ${this.tasks.get(c.taskId)?.name ?? c.taskId}` : 'shared');
-    const quote = (t: string, max = 200) => JSON.stringify(t.length > max ? `${t.slice(0, max)}…` : t);
+    const quote = (t: string, max = 200) => JSON.stringify(t.length > max ? `${cutTo(t, max)}…` : t);
     const line = (c: Chat, also: Id[] = []): MessagePart[] => {
       const about = [c.id, ...also];
       const rawLast = this.store.lastMessageTo(c.id, ['ask', 'tell', 'user']);
@@ -8997,6 +9028,8 @@ export class Engine {
       }
 
       const isCoder = !!(item.coder && task && !task.coderChatId);
+      // The user's rule: no extra permission prompts. ExistingChat does not carry the session's mode, so 'auto', which a local model has not.
+      const permissionMode = allowedMode(policy, account.provider, account.provider !== 'local' ? 'auto' : isCoder ? 'accept_edits' : 'manual');
       const card = defaultImportedCard(existing, transcript, item.knows);
       // Build the brief before creating the chat so any failure leaves no chat or staged file behind.
       const brief = target.needsBrief
@@ -9011,7 +9044,7 @@ export class Engine {
               isCoder,
               model: resolved.model,
               effort: resolved.effort,
-              permissionMode: 'auto',
+              permissionMode,
               cwd: target.cwd,
               sessionId: target.sessionId,
               state: 'idle',
@@ -9052,8 +9085,7 @@ export class Engine {
         isCoder,
         model: resolved.model,
         effort: resolved.effort,
-        // The user's rule: no extra permission prompts. ExistingChat does not carry the session's mode, so 'auto'.
-        permissionMode: allowedMode(policy, account.provider, 'auto'),
+        permissionMode,
         cwd: target.cwd,
         sessionId: target.sessionId,
         card,

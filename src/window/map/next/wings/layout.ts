@@ -43,12 +43,16 @@ function cardOf(m: Model, c: Chat): Card {
     const wide = foot.reduce((x, f) => x + width(m, f.text, small, f.is === 'work' ? 600 : 400) + 16, -16);
     if (wide > room && n.work) foot[0] = { text: leads ? `${plural(leads, 'chat')}, ${plural(n.work, 'agent')}` : `${n.work} at work`, is: 'work' };
   }
+  const [other, ...rest] = c.ends;
+  const tail = other ? `${rest.length ? ` and ${rest.length} more` : ''}, ${when(m, other.at)}` : '';
+  const end = other ? wrap(m, other.text, small, 400, room - width(m, tail, small), 1)[0]! + tail : '';
+  const endH = end ? 24 * Z : 0;
   if (close) {
-    const line = foot.length ? [] : lines(last).slice(0, 1);
-    return { h: 40 + nm.length * 24 * Z + (foot.length || line.length ? 26 * Z : 0) + 20, st, n, name: nm, about: [], say: line, foot };
+    const line = foot.length ? [] : c.says[last] ? wrap(m, c.says[last].text, size, 400, room, 1) : [];
+    return { h: 40 + nm.length * 24 * Z + (foot.length || line.length ? 26 * Z : 0) + 22 + endH, st, n, name: nm, about: [], say: line, end, foot };
   }
-  const h = 44 + nm.length * 24 * Z + ab.length * 20 * Z + (rows ? 8 + rows * 21 * Z : 0) + (c.askH ? c.askH + 12 : 0) + (foot.length ? 14 + 18 : 0) + 18;
-  return { h, st, n, name: nm, about: ab, say, foot };
+  const h = 44 + nm.length * 24 * Z + ab.length * 20 * Z + (rows ? 8 + rows * 21 * Z : 0) + (c.askH ? c.askH + 12 : 0) + (foot.length ? 14 + 18 : 0) + 18 + endH;
+  return { h, st, n, name: nm, about: ab, say, end, foot };
 }
 
 // Among many chats, one that needs nothing from him and is not looked at is shown in few lines.
@@ -167,7 +171,7 @@ export function layout(m: Model): void {
     // Beside a wing there is room for what he said; before a bare card it needs some.
     const card = Math.min(...m.roots.map((r) => r.X)) - half(m);
     const left = Math.min(...m.roots.map((r) => r.X - r.ext.L));
-    m.him.X = Math.min(left - wide(m, 'him-wing'), card - wide(m, m.roots.length > 1 ? 'him-many' : 'him-bare'));
+    m.him.X = Math.min(left - (m.roots.length > 1 ? one(m, 'him-r') + (m.roots.length > 3 ? 66 : wide(m, 'fork')) + 12 : wide(m, 'him-wing')), card - wide(m, m.roots.length > 1 ? 'him-many' : 'him-bare'));
     m.him.Y = m.roots.length > 3 ? m.roots[0]!.Y : (m.roots[0]!.Y + m.roots.at(-1)!.Y) / 2;
   }
   for (const o of [m.him, ...m.chats]) {

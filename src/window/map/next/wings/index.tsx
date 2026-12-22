@@ -5,6 +5,7 @@
 //   layout.ts  where each stands       paths.ts   the curves             text.ts   words and lines of words
 //   camera.ts  how one looks at it     paint.ts   draws all of it        values.css   every size, distance and time by name
 // It draws while something moves, and rests otherwise.
+import { NOBODY_WAITS } from '../../../counts';
 import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type Ref } from 'react';
 import { events, type MapState } from '../../../../shared/map-data';
 import type { Id, TranscriptEvent } from '../../../../shared/protocol';
@@ -28,6 +29,7 @@ export interface WingsProps {
   app: MapState;
   transcripts: Readonly<Record<Id, readonly TranscriptEvent[]>>;
   project: Id;
+  counts?: { waits: readonly { id: string }[]; chats: number; agents: number; reads: boolean }; // who waits and who is at work, as all pages count it; else the map counts
   offline?: boolean; // the state is old
   opened: Thing | null; // it stays lit with all it is joined to, the rest steps back
   sideWidth?: number; // px at the right that the side covers
@@ -35,6 +37,8 @@ export interface WingsProps {
   onBlank(): void; // the empty ground was pressed
   onBeyond?(chat: Id): void; // a chat of another project was pressed
   onMessages?(): void; // all talks
+  onMenu?(what: Thing, at: { x: number; y: number }, from: HTMLElement | null): void; // a right click, or the menu key: from is what had the focus
+  keeps?: ReadonlySet<Id>; // chats that stand on the map however old they are
   wants?(chat: Id): ReactNode; // the buttons for what a chat waits for; nothing: it waits for nothing
   children?: ReactNode;
 }
@@ -52,6 +56,12 @@ export const Wings = memo(function Wings(props: WingsProps) {
   return <OneMap key={props.project} {...props} />;
 });
 
+// A task has no place of its own: its lead is lit, with all it is joined to.
+function leadOf(app: WingsProps['app'], taskId: string): Thing | null {
+  const its = app.chats.filter((c) => c.taskId === taskId);
+  const lead = its.find((c) => !its.some((x) => x.id === c.parentId));
+  return lead ? { kind: 'chat', id: lead.id } : null;
+}
 // What is open, by the name it has on the map; and back.
 function idOf(t: Thing | null): string | null {
   if (!t) return null;
@@ -80,7 +90,7 @@ function coloursOf(el: HTMLElement): Palette {
   return { ...all, dark: r + g + b < 384 };
 }
 
-function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0, onOpen, onBlank, onBeyond, onMessages, wants, children }: WingsProps) {
+function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, wants, children }: WingsProps) {
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -193,14 +203,14 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
     const m = model.current!;
     const now = Date.now();
     const were = m.chats.length;
-    sync(m, { app, transcripts, project, offline }, now);
+    sync(m, { app, transcripts, project, offline, keeps }, now);
     if (were > m.chats.length) m.seen = null;
     m.joined = joinedTo(m, m.sel);
     // In its first moments it opens again with what came later, without a movement.
     if (m.VW && (!were !== !m.chats.length || (m.auto && m.clock < OPENS))) settle(m);
     drawAgain();
     wake();
-  }, [app, transcripts, project, offline, wake]);
+  }, [app, transcripts, project, offline, keeps, wake]);
   useLayoutEffect(take, [take]);
   useEffect(() => {
     const timer = setInterval(() => {
@@ -237,13 +247,17 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
     },
     [wake],
   );
-  const call = useRef({ onOpen, onBlank, onBeyond });
-  call.current = { onOpen, onBlank, onBeyond };
+  const call = useRef({ onOpen, onBlank, onBeyond, onMenu });
+  call.current = { onOpen, onBlank, onBeyond, onMenu };
   const open = useCallback((id: string) => {
     const far = model.current!.far.find((f) => id === `beyond:${farKey(f)}`);
     if (far) return call.current.onBeyond?.(far.id);
     const t = thingOf(model.current!, id);
     if (t) call.current.onOpen(t);
+  }, []);
+  const menuAt = useCallback((id: string, x: number, y: number, from: HTMLElement | null) => {
+    const t = thingOf(model.current!, id);
+    if (t) call.current.onMenu?.(t, { x, y }, from);
   }, []);
   const blank = useCallback(() => call.current.onBlank(), []);
   // The keyboard went to something that is out of sight.
@@ -260,7 +274,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
     [point],
   );
 
-  const sel = idOf(opened);
+  const sel = idOf(opened?.kind === 'task' ? leadOf(app, opened.id) : opened);
   useLayoutEffect(() => {
     const m = model.current!;
     m.sel = sel;
@@ -306,7 +320,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
       wake();
     });
     on('pointerdown', (e) => {
-      if (e.button) return;
+      if (e.button || e.ctrlKey) return; // that is a right click
       drag = { x: e.clientX, y: e.clientY, far: false };
       el.setPointerCapture(e.pointerId);
     });
@@ -341,8 +355,16 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
       if (o) goTo(m, o.x, o.y);
       wake();
     });
+    // Also over the buttons of a card, but a field keeps the menu of the Mac.
+    const right = (e: MouseEvent) => {
+      const id = (e.target as HTMLElement).closest('input,textarea,.wings-top,.wings-tools') ? null : pick(e);
+      if (!id) return;
+      e.preventDefault();
+      menuAt(id, e.clientX, e.clientY, null);
+    };
+    root.current!.addEventListener('contextmenu', right, { signal: off.signal });
     return () => off.abort();
-  }, [point, open, blank, wake]);
+  }, [point, open, blank, menuAt, wake]);
 
   const tools = useMemo(() => {
     const act = (f: (m: Model) => void) => {
@@ -375,14 +397,14 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
   /* ---------- what is HTML ---------- */
 
   const m = model.current;
-  const say = m ? topOf(m) : null;
+  const say = m ? topOf(m, counts) : null;
   const many = (list: readonly { id: string }[], all: string) => () => open(list.length === 1 ? list[0]!.id : all);
   const asking: [Chat, ReactNode][] = m && wants ? m.chats.map((c): [Chat, ReactNode] => [c, wants(c.id)]).filter(([, x]) => x) : [];
   if (m) for (const c of m.chats) if (c.askH && !asking.some(([x]) => x === c)) c.askH = 0;
   return (
     <div ref={root} className="wings" data-free={free || edges.length > 0 || undefined}>
       <canvas ref={canvas} style={{ width: '100%', height: '100%' }} aria-hidden="true" />
-      <Reach ref={reach} bodies={bodies} opened={sel} onPoint={pointKey} onOpen={open} onBack={blank} />
+      <Reach ref={reach} bodies={bodies} opened={sel} onPoint={pointKey} onOpen={open} onMenu={menuAt} onBack={blank} />
       {asking.map(([c, x]) => (
         <Ask key={c.id} id={c.id} all={askers.current} wake={wake} show={tools.show}>
           {x}
@@ -397,7 +419,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
                 {say.asks.text}
               </button>
             ) : (
-              !offline && !say.failed && !say.limits && <span>No question is open</span>
+              !offline && !counts?.reads && !say.failed && !say.limits && <span>{NOBODY_WAITS}</span>
             )}
             {say.failed > 0 && (
               <button className="c-link" data-is="failed" onClick={many([...failedOnes(m), ...m.chats.filter((c) => c.now.state === 'crashed')], 'failed')}>

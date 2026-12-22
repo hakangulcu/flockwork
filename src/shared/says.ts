@@ -4,6 +4,7 @@
 import { span, toolArgs, WAITS_FOR_USER } from './describe.js';
 import { cutOf, ENDED_HERE, INTERRUPTED_HERE, INTERRUPTED_THERE, OTHER_SESSION } from './cuts.js';
 import { OWN_REQUESTS, type Chat, type ChatAgent, type ChatWords, type Id, type IsoTime, type Message, type TranscriptItem } from './protocol.js';
+import { ownWords, withoutNote } from './own-words.js';
 import { orderOf, plain, sentenceOf, short } from './sentence.js';
 
 /* ---------- the sentence ---------- */
@@ -195,15 +196,17 @@ export function heard(was: ChatWords | undefined, item: TranscriptItem, at: IsoT
   w.seq = seq;
   switch (item.type) {
     case 'user_text': {
+      const words = item.from === 'user' ? ownWords(item.text) : item.text;
+      if (!words && item.text) return byChat ? w : { ...w, userAt: at }; // a command of theirs in the shell: the order before it stays
       const rest = asked(w);
       if (item.from === 'app') return rest;
       if (item.from !== 'user') return { ...rest, orderAt: at, orderBy: 'chat' };
-      const order = orderOf(item.text);
+      const order = orderOf(words);
       return { ...rest, orderAt: at, orderBy: byChat ? 'chat' : 'user', ...(byChat ? {} : { userAt: at }), ...(order?.kind === 'tells' ? { asked: { text: order.text, at, ...(byChat ? { byChat: true as const } : {}) } } : {}) };
     }
     case 'assistant_text': {
       if (!item.text.trim()) return w;
-      const found = sentenceOf(item.text);
+      const found = sentenceOf(withoutNote(item.text));
       const { failed: _failed, ...rest } = w;
       const next: ChatWords = { ...rest, answeredAt: at };
       const weak = !found || found.kind === 'heard' || found.kind === 'announces';

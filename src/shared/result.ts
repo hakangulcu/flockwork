@@ -1,3 +1,5 @@
+import { withoutNote } from './own-words.js';
+
 // What an agent brought back, in one line: the first sentence of its answer, without the signs of Markdown. An answer in
 // fields, as a workflow asks for, says what it holds.
 const LONGEST = 200;
@@ -7,7 +9,8 @@ const SAYS_IT = 'result|summary|verdict|answer|conclusion|outcome'; // the field
 const ENDS = /(?<=[.!?…])\s+(?=["'(“]?[\p{Lu}\p{N}])/u;
 
 export function resultLine(answer: string): string {
-  const text = answer.trim();
+  const text = withoutNote(answer).trim();
+  if (!text && answer.trim()) return 'No answer in words';
   return cut(/^[[{]/.test(text) ? fields(text) : sentence(text));
 }
 

@@ -8,7 +8,7 @@ import { useMerges } from '../state/merges';
 import { useSession } from '../state/session';
 import { MOST_NEEDS, counted, foldedText, holdRows, homeOf, inWords, mergeAsks, placeCards, readyText, share, type FoundFolder, type HomeState, type Left, type Merges, type NeedCard, type ReadyTask, type SinceRow, type Slots, type WorkRow } from '../home';
 import { ALLOW_HOLD_MS } from '../allowGuard';
-import { IN_CLAUDE_APP, Model, clock, shortPath } from '../model';
+import { IN_CLAUDE_APP, Model, STILL_READING, clock, shortPath } from '../model';
 import { AllowButton, RequestButton } from './AllowButton';
 import { QuestionCard } from './chat';
 import { Icon } from './icons';
@@ -84,7 +84,7 @@ export function Home({ model, conn, since, noAccount, onAct, onMerges, children 
           {h.folders && !model.offline ? (
             <FirstStart folders={h.folders} model={model} noAccount={noAccount} act={act} />
           ) : (
-            <Work h={h} narrow={narrow} since={since} offline={model.offline} noAccount={noAccount} act={act} />
+            <Work h={h} narrow={narrow} since={since} offline={model.offline} reads={!!model.app.readsOpenChats} noAccount={noAccount} act={act} />
           )}
         </div>
       </main>
@@ -146,7 +146,7 @@ function useWas<T>(now: (was: T | null) => T): T {
   return next;
 }
 
-function Work({ h, narrow, since, offline, noAccount, act }: { h: HomeState; narrow: boolean; since: string; offline: boolean; noAccount: string | null; act: Act }) {
+function Work({ h, narrow, since, offline, reads, noAccount, act }: { h: HomeState; narrow: boolean; since: string; offline: boolean; reads: boolean; noAccount: string | null; act: Act }) {
   const main = useHold();
   const side = useHold();
   const held = main.held || (narrow && side.held); // one under the other, the first column moves the second
@@ -199,7 +199,7 @@ function Work({ h, narrow, since, offline, noAccount, act }: { h: HomeState; nar
             {noAccount ?? 'Start a chat here, or in a terminal: it shows here by itself.'}
           </Empty>
         ) : (
-          <AtWork rows={h.work} quiet={h.quiet} needs={h.needs} since={h.since} offline={offline} held={held} act={act} />
+          <AtWork rows={h.work} quiet={h.quiet} needs={h.needs} since={h.since} offline={offline} reads={reads} held={held} act={act} />
         )}
       </div>
       <div className="hm-col" {...side.on}>
@@ -364,7 +364,7 @@ const MOST = 12; // lines of a list before the rest is folded
 const NEWS = 5; // and of what happened since the last look
 const news = (n: number, one: string, many = one) => (n > 0 ? `${n} ${n === 1 ? one : many}` : null);
 
-const AtWork = memo(function AtWork({ rows, quiet, needs, since, offline, held, act }: { rows: WorkRow[]; quiet: HomeState['quiet']; needs: NeedCard[]; since: SinceRow[]; offline: boolean; held: boolean; act: Act }) {
+const AtWork = memo(function AtWork({ rows, quiet, needs, since, offline, reads, held, act }: { rows: WorkRow[]; quiet: HomeState['quiet']; needs: NeedCard[]; since: SinceRow[]; offline: boolean; reads: boolean; held: boolean; act: Act }) {
   const [all, setAll] = useSession('home:work', false);
   const [open, setOpen] = useSession('home:quiet', false);
   const over = (r: WorkRow): WorkRow => {
@@ -383,7 +383,7 @@ const AtWork = memo(function AtWork({ rows, quiet, needs, since, offline, held, 
           <WorkLine key={r.key} row={r} act={act} />
         ))}
       </div>
-      {!work.rows.length && <p className="hm-none">{offline ? 'Not known until the app is connected again.' : needs.length ? 'Nothing else works now.' : 'No chat works now.'}</p>}
+      {!work.rows.length && <p className="hm-none">{offline ? 'Not known until the app is connected again.' : reads ? `${STILL_READING}.` : needs.length ? 'Nothing else works now.' : 'No chat works now.'}</p>}
       {folded > 0 && (
         <Button aria-expanded={all} onClick={() => setAll(!all)}>
           {all ? 'Show fewer' : `${folded} more`}
@@ -431,9 +431,8 @@ const Since = memo(function Since({ rows, since, held, act }: { rows: SinceRow[]
   const shown = useWas<{ rows: SinceRow[]; more: number }>((was) => holdRows(was && was.rows, rows, held));
   const first = shown.rows.find((r) => r.act === 'Review');
   const folded = shown.rows.length - NEWS;
-  const day = new Date(since).toDateString() === new Date().toDateString() ? '' : `${new Date(since).toLocaleDateString('en', { weekday: 'long' })} `;
   return (
-    <Area className="hm-since" title="Since you last looked" end={<small>{news(shown.more, 'new line', 'new lines') ?? `${day}${clock(since)}`}</small>}>
+    <Area className="hm-since" title="Since you last looked" end={<small>{news(shown.more, 'new line', 'new lines') ?? clock(since)}</small>}>
       {(all ? shown.rows : shown.rows.slice(0, NEWS)).map((r) => (
         <div key={r.key} className="ui-row act" data-item={r.key}>
           <button type="button" className="ui-row-main" title={`${r.name}: ${r.text}`} onClick={() => act(goTo(r))}>
@@ -540,7 +539,7 @@ function FirstStart({ folders, model, noAccount, act }: { folders: FoundFolder[]
           </>
         }
       >
-        {noAccount ?? (model.app.showOpenChats ? 'No chat is open on this Mac now. Start one here, or in a terminal: it shows here by itself.' : 'You have no project yet. The first chat starts with choosing its folder.')}
+        {noAccount ?? (model.app.readsOpenChats ? `${STILL_READING}.` : model.app.showOpenChats ? 'No chat is open on this Mac now. Start one here, or in a terminal: it shows here by itself.' : 'You have no project yet. The first chat starts with choosing its folder.')}
       </Empty>
     );
   }
@@ -548,7 +547,7 @@ function FirstStart({ folders, model, noAccount, act }: { folders: FoundFolder[]
     <>
       <header className="hm-title">
         <h1>
-          {counted(chats.length, 'chat')} {chats.length === 1 ? 'is' : 'are'} open on this Mac
+          {model.app.readsOpenChats ? STILL_READING : `${counted(chats.length, 'chat')} ${chats.length === 1 ? 'is' : 'are'} open on this Mac`}
         </h1>
         <p>
           {chats.length === 1 ? 'It runs outside this app' : `They run outside this app${accounts ? `, on ${inWords(accounts).toLowerCase()} ${accounts === 1 ? 'account' : 'accounts'}` : ''}`}. The app only reads {chats.length === 1 ? 'it' : 'them'}. Click one to see it.

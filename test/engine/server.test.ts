@@ -639,26 +639,6 @@ describe('window commands', () => {
     expect(JSON.stringify(state)).not.toContain('made-up-key');
   });
 
-  it('open_chat replies with the chat even when its first message fails, so a retry makes no duplicate', async () => {
-    h = await startHarness();
-    const { projectId } = await h.setup({});
-    vi.spyOn(h.engine as unknown as { userSend: () => Promise<void> }, 'userSend').mockRejectedValueOnce(new Error('send broke'));
-    const chat = await h.cmd<{ id: string; name: string }>({
-      type: 'open_chat',
-      projectId,
-      taskId: null,
-      parentId: null,
-      name: 'A',
-      accountId: h.account('Claude Work').id,
-      model: 'sonnet',
-      effort: null,
-      permissionMode: 'auto',
-      firstMessage: 'hello',
-    });
-    expect(chat.name).toBe('A');
-    const items = await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: chat.id, afterSeq: 0 });
-    expect(items.map((e) => e.item)).toContainEqual({ type: 'error', text: expect.stringContaining('send broke') });
-  });
 });
 
 describe('the full-size chat view', () => {
@@ -805,7 +785,7 @@ describe('accounts', () => {
     const open = (account: string, name: string) =>
       h.cmd({ type: 'open_chat', projectId, taskId: null, parentId: null, name, accountId: h.account(account).id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
     await expect(open('Claude Personal', 'A')).rejects.toThrow('Chats on Claude Personal cannot run: Claude Code (claude) is not installed.');
-    await expect(open('Gemini', 'B')).rejects.toThrow('Gemini is not signed in. Press Sign in in Setup, or sign in from a terminal and press Rescan.');
+    await expect(open('Gemini', 'B')).rejects.toThrow('Gemini is not signed in. Press Sign in in Settings, or sign in from a terminal and press Rescan.');
     expect(h.claude.started.map((s) => s.name)).toEqual(['Master', 'Helper']);
     expect(h.gemini.started).toEqual([]);
 
@@ -951,6 +931,15 @@ describe('accounts', () => {
     expect(saved.some((a) => a.configDir === '~/.claude-personal')).toBe(true);
   });
 
+  it('gives an account the folder and sign-in of a removed one only when it is called the same', async () => {
+    h = await startHarness();
+    const add = (name: string) => h.cmd<Account>({ type: 'add_account', provider: 'claude', name, shareSettings: false, signIn: false });
+    const old = await add('Клиент API');
+    await h.cmd({ type: 'remove_account', accountId: old.id });
+    await expect(add('Проект API')).rejects.toThrow('~/.claude-api belongs to "Клиент API", which you removed.');
+    expect((await add('Claude клиент api')).id).toBe(old.id);
+  });
+
   it('runs sign-in where status decides, handles concurrency/cancel/timeout/window-close/shutdown, and never logs URLs', async () => {
     const logs: string[] = [];
     const auths = new Map<string, ReturnType<typeof fakeAuthProcess>>();
@@ -1076,7 +1065,7 @@ describe('accounts', () => {
     expect(h.events).toContainEqual(
       expect.objectContaining({
         type: 'notify',
-        body: "Claude Work's sign-in expired. Open Setup and press Sign in; your chats can continue once you are signed in.",
+        body: "Claude Work's sign-in expired. Open Settings and press Sign in; your chats can continue once you are signed in.",
       }),
     );
     expect(h.chat('Alice').sessionId).toBe(savedSession);

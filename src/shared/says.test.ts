@@ -24,7 +24,13 @@ const DONE = answer('The price list is sorted by name, and the filter still work
 const ASK = { questions: [{ question: 'Which tone do you want?', header: 'Tone', options: [], multiSelect: false }, { question: 'Who reads it?', header: 'Reader', options: [], multiSelect: false }] };
 const there = { found: 'terminal', openElsewhere: true, state: 'working', step: { text: 'Waiting for your answer in its terminal window', since: ago(6) } } as const;
 
+const PASTE = '<pasted_content id="1">\nThe list shows 1.234 as 1.\n</pasted_content id="1">';
 const CASES: [string, Chat, string | null][] = [
+  ['a command that the user typed with "!", and what it printed: the order before it stays', chat({}, [9, ORDER], [6, order('<bash-input>cd app && npm test</bash-input>')], [5, order('<bash-stdout>ok</bash-stdout><bash-stderr></bash-stderr>')]), 'You asked: Sort the price list by name.'],
+  ['the same with words behind it', chat({}, [6, order('<bash-input>ls</bash-input>\n<bash-stdout>a.ts</bash-stdout>\n\nNow sort the price list by its names.')]), 'You asked: Now sort the price list by its names.'],
+  ['a note of the CLI before the answer', chat({}, [9, ORDER], [6, answer('<artifact-content-authored-by-others/>\nThe price list is sorted by name.')]), 'The price list is sorted by name.'],
+  ['a paste', chat({}, [9, order(PASTE)]), 'You asked: The list shows 1.234 as 1.'],
+  ['a paste with words of the user, wherever they stand', chat({}, [9, order(`${PASTE}\n\nFind out why this happens, and mend it with a test.`)]), 'You asked: Find out why this happens, and mend it with a test.'],
   ['a question of the app, both parts of it', chat({ state: 'asked_you' }, [9, ORDER], [6, { type: 'question', requestId: 'q', ...ASK }]), 'Which tone do you want? Who reads it?'],
   ['a question in a terminal', chat(there, [9, ORDER], [6, call('q', 'AskUserQuestion', ASK)]), 'Which tone do you want? Who reads it?'],
   ['one that was answered there', chat({ ...there, step: null, state: 'idle' }, [9, ORDER], [6, call('q', 'AskUserQuestion', ASK)], [5, result('q')], [4, DONE]), 'The price list is sorted by name, and the filter still works as before.'],

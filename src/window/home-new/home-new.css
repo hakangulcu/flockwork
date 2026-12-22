@@ -4,7 +4,7 @@
 .hn p,.hn h1,.hn h2{margin:0}
 .hn .c-said{overflow-wrap:anywhere}
 .hn ul{margin:0;padding:0;list-style:none}
-.hn-in{position:relative;display:flex;align-items:flex-start;min-height:100%;padding-bottom:40px;transition:transform var(--c-slide)}
+.hn-in{position:relative;display:flex;align-items:flex-start;min-height:100%;padding-bottom:40px}
 .hn-lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
 .hn-lines path{fill:none;stroke:var(--c-ink3);stroke-opacity:.75;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .hn-lines [data-is=waits]{stroke:var(--c-waits-edge);stroke-opacity:.65;stroke-width:2}.hn-lines [data-is=waits][data-first]{stroke-opacity:1;stroke-width:2.4}
@@ -20,7 +20,7 @@
 
 /* his chats */
 .hn-chats{flex:none;display:flex;flex-direction:column;align-items:flex-start}
-.hn-card{position:relative;max-width:100%;padding:18px var(--c-pad) 17px;border:1px solid var(--c-edge);border-radius:var(--c-r-card);background:var(--c-card);box-shadow:0 8px 26px var(--c-lift)}
+.hn-card{position:relative;scroll-margin:20px;max-width:100%;padding:18px var(--c-pad) 17px;border:1px solid var(--c-edge);border-radius:var(--c-r-card);background:var(--c-card);box-shadow:0 8px 26px var(--c-lift)}
 .hn-top{display:flex;align-items:center;gap:8px;height:20px;margin-bottom:7px;font:var(--c-small);color:var(--c-ink2)}
 .hn-top>*{flex:none}.hn-top>.hn-project{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hn-top>.c-time{margin-left:auto}
 .hn-project{position:relative;z-index:1;color:var(--c-ink2);font:var(--c-small)}.hn-project:hover{color:var(--c-ink);text-decoration:underline;text-underline-offset:3px}
@@ -29,6 +29,8 @@
 .hn-open:focus-visible::after{outline:2px solid var(--c-ink2);outline-offset:2px}
 .hn-card .c-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .hn-words{display:flex;gap:10px;margin-top:6px}
+/* what a chat at work says changes often: its card keeps its height, so nothing beside it moves */
+.hn-words[data-works]{height:42px}.hn-card[data-large] .hn-words[data-works]{height:75px}
 .hn-his{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin-top:8px!important;color:var(--c-ink2)}.hn-his b{color:var(--c-ink);font-weight:500}
 .hn-leads{margin-top:12px!important;font:600 13px/18px var(--c-font);color:var(--c-ink2)}
 .hn-leads[data-vendor=claude]{color:var(--c-claude)}.hn-leads[data-vendor=gemini]{color:var(--c-gemini)}.hn-leads[data-vendor=codex]{color:var(--c-codex)}
@@ -63,7 +65,7 @@
 .hn-right h2{font:600 14px/20px var(--c-font);color:var(--c-ink);margin-bottom:6px}.hn-right h2 small{margin-left:8px;font:var(--c-small);color:var(--c-ink2)}
 .hn-right>*+h2,.hn-right>*+div{margin-top:26px}
 .hn-mark{flex:none;margin-top:5px;fill:none;stroke:var(--c-ink2);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.hn-mark[data-is=failed]{stroke:var(--c-failed)}
-.hn-row{position:relative;display:grid;grid-template-columns:14px 1fr auto;gap:12px;margin:0 -12px;padding:9px 12px;border-radius:var(--c-r-tip)}
+.hn-row{position:relative;scroll-margin:20px;display:grid;grid-template-columns:14px 1fr auto;gap:12px;margin:0 -12px;padding:9px 12px;border-radius:var(--c-r-tip)}
 .hn-row>.hn-mark,.hn-row>.c-sign,.hn-dot{margin-top:6px}.hn-dot{width:9px;height:9px;border-radius:50%;background:var(--c-waits-edge)}.hn-dot[data-is=failed]{background:var(--c-failed)}
 .hn-row:has(.hn-open:hover),.hn-row[data-lit]{background:var(--c-hover)}
 .hn-row .c-said{font:400 15px/22px var(--c-font);color:var(--c-ink1)}.hn-row[data-new] .c-said{font-weight:600;color:var(--c-ink)}.hn-row[data-new]>.hn-mark[data-is=came]{stroke:var(--c-ink)}
@@ -73,12 +75,16 @@
 .hn-older{padding:9px 0 0 26px;color:var(--c-ink2);font:var(--c-words)}.hn-older:hover{color:var(--c-ink)}
 [data-big] .hn-row:first-child .c-said{font:600 20px/28px var(--c-font)}[data-big] .hn-row:first-child>.hn-mark{margin-top:8px}[data-big] .hn-row:first-child>.c-time{line-height:28px}
 
+.hn-make{margin-right:14px}
+
 /* the first start */
 .hn-card[data-item=first]{width:100%}.hn-card textarea{width:100%;border:0;background:none;resize:none;outline:0;color:var(--c-ink);font:400 16px/24px var(--c-font)}
 .hn-chats>.hn-small{margin-top:0!important}
 
+/* little room: what came out stands under the cards */
+[data-under]{flex-direction:column}
+
 /* no room for the lines: one under the other */
-[data-narrow]{flex-direction:column;padding:26px 32px 40px;gap:24px}
+[data-narrow]{padding:26px 32px 40px;gap:24px}
 [data-narrow]>.hn-lines,[data-narrow]>.hn-you,[data-narrow]>.hn-order{display:none}
 [data-narrow]>.hn-head{position:static}[data-narrow]>section{width:100%;padding-top:0!important}[data-narrow] .hn-card{width:100%}
-@media (prefers-reduced-motion:reduce){.hn-in{transition:none}}

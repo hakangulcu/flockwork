@@ -2,7 +2,10 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 52;
+export const PROTOCOL_VERSION = 55;
+
+// A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
+export const NOT_FOUND = 'not-found:';
 
 /* ---------- basics ---------- */
 
@@ -85,7 +88,7 @@ export interface RemovedAccount {
 export function accountProblem(
   a: Pick<Account, 'name' | 'provider' | 'configDir' | 'installed' | 'signedIn' | 'local' | 'localStatus' | 'models'>,
 ): { what: string; fix: string } | null {
-  const rescan = 'then press Rescan in Setup';
+  const rescan = 'then press Rescan in Settings';
   if (a.provider === 'local') {
     if (a.installed === false) {
       return {
@@ -101,7 +104,7 @@ export function accountProblem(
     if (a.localStatus?.reachable && a.models.length === 0 && !a.local?.defaultModel) {
       return a.local?.kind === 'ollama'
         ? { what: `${a.name} has no models installed`, fix: `Install a model with \`ollama pull qwen3.5:4b\`, ${rescan}.` }
-        : { what: `${a.name} reports no models`, fix: `Check the server or set a model name in Setup, ${rescan}.` };
+        : { what: `${a.name} reports no models`, fix: `Check the server or set a model name in Settings, ${rescan}.` };
     }
     return null;
   }
@@ -115,7 +118,7 @@ export function accountProblem(
   if (a.signedIn === false) {
     return {
       what: `${a.name} is not signed in`,
-      fix: 'Press Sign in in Setup, or sign in from a terminal and press Rescan.',
+      fix: 'Press Sign in in Settings, or sign in from a terminal and press Rescan.',
     };
   }
   return null;
@@ -583,7 +586,9 @@ export interface MessagePart {
 
 export interface Message {
   id: Id;
-  from: Id | 'user' | 'app'; // 'app': a note the app writes, e.g. that an ask was lost when it quit
+  // 'app': a note the app writes, e.g. that an ask was lost when it quit. An id that begins with 'not-found:' is of no chat of
+  // the app: one outside, which the app did not find, and what the other side calls it.
+  from: Id | 'user' | 'app';
   to: Id | 'user';
   kind: MessageKind;
   text: string;
@@ -631,7 +636,8 @@ export interface PairCount {
 
 export type TranscriptItem =
   // messageId: the message it brought. Missing: it brought none, or it was typed on a screen, outside, or before 35.
-  | { type: 'user_text'; text: string; from: Id | 'user' | 'app'; images?: ImageRef[]; messageId?: Id }
+  // within: typed in the terminal of a followed chat while it worked: the turn goes on, and none begins with it.
+  | { type: 'user_text'; text: string; from: Id | 'user' | 'app'; images?: ImageRef[]; messageId?: Id; within?: true }
   // goesOn: the CLI's session file says that the turn does not end with it. Only for what ran outside.
   | { type: 'assistant_text'; text: string; goesOn?: true }
   | { type: 'thinking'; text: string }
@@ -922,6 +928,7 @@ export interface PolicyState {
   weak: boolean; // the user can change the file without an administrator
   note: string | null; // the administrator's words
   lines: { words: string; value: string }[]; // what is fixed, one rule each
+  noAuto?: true; // Auto is not allowed, or not everywhere
 }
 
 /* ---------- chats that already exist on this Mac ---------- */
@@ -997,6 +1004,7 @@ export interface AppState {
   grokOn: boolean; // the user switched Grok on in the app's data: accounts of it can be added
   loopBrake: boolean; // two chats that write to each other LOOP_MESSAGES times without a word from the user wait for it
   showOpenChats: boolean; // the chats that are open on this Mac show by themselves (Chat.found)
+  readsOpenChats?: boolean; // the engine has begun and reads them for the first time, which can take half a minute: more will come
   openWith?: OpenWith; // missing: nothing can be opened from here
   apiKeySet: boolean; // ANTHROPIC_API_KEY is in the engine's environment, so in every chat's too; never the key
   setup?: SetupState; // guided setup completion, cross-account chat switch, and live per-account sharing state
@@ -1029,6 +1037,7 @@ export type EngineEvent =
   | { type: 'own_screen'; provider: Provider; on: boolean }
   | { type: 'loop_brake'; on: boolean }
   | { type: 'show_open_chats'; on: boolean }
+  | { type: 'open_chats_read' } // AppState.readsOpenChats is over
   | { type: 'open_with'; openWith: OpenWith }
   | { type: 'same_work'; list: SameWork[] } // all of it, whenever something of it changes; no chat can read it
   | { type: 'setup'; setup: SetupState }

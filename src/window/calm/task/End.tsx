@@ -11,8 +11,9 @@ import type { Model } from '../../model';
 import { sameWorkOf } from '../../sameWork';
 import { useSession } from '../../state/session';
 import { Mark } from './Mark';
+import { MergeButton } from './MergeButton';
 import type { Finishing } from './useFinish';
-import type { Merging } from './useMerge';
+import { hasMerge, type Merging } from './useMerge';
 import { takerOf, testsOf } from './words';
 
 export interface EndProps {
@@ -30,13 +31,14 @@ export interface EndProps {
 export function End(p: EndProps) {
   const { t, finishing: f } = p;
   if (t.status === 'done') return <Done {...p} />;
-  if (f.kept) return <Kept {...p} />;
-  if (f.asking) return <AskFinish {...p} />;
+  if (f.asking && !f.kept) return <AskFinish {...p} />;
+  // What kept it says to commit, merge or push: the buttons for that stay below it.
   return (
     <>
-      {t.worktreePath && t.branch ? (
+      {f.kept && <Kept {...p} />}
+      {hasMerge(t) ? (
         <Merge {...p} />
-      ) : (
+      ) : f.kept ? null : (
         <Say name="It has no branch" text="There is nothing to merge. Finish it when you are done.">
           <FinishButton {...p} />
         </Say>
@@ -73,7 +75,8 @@ function Say({ name, text, files = [], note, waits, below, children }: { name: R
   );
 }
 
-const FinishButton = ({ finishing, filled }: EndProps & { filled?: boolean }) => (
+// Not under a Finish that was refused: Check again is there.
+const FinishButton = ({ finishing, filled }: EndProps & { filled?: boolean }) => !finishing.kept && (
   <Button kind={filled ? 'filled' : 'text'} title="Asks first, and checks that nothing would be lost" onClick={() => finishing.setAsking(true)}>
     Finish task
   </Button>
@@ -116,7 +119,7 @@ function Merge(p: EndProps) {
       return <Say name={`Nothing to ${m.way} yet`} text={`${m.branch} has no work of its own.`} below={same} />;
     case 'blocked':
       return (
-        <Say waits name={`Cannot ${m.way} yet`} text={`${m.blocker!.text.replace(/^the /, 'The ')}${m.blocker!.items.length ? ':' : '.'}`} files={m.blocker!.items} note={m.blocker!.fix} below={same}>
+        <Say waits={!coder || !['working', 'starting'].includes(coder.state)} name={`Cannot ${m.way} yet`} text={`${m.blocker!.text.replace(/^the /, 'The ')}${m.blocker!.items.length ? ':' : '.'}`} files={m.blocker!.items} note={m.blocker!.fix} below={same}>
           <Button disabled={!!doing} onClick={() => act('look', { type: 'get_merge', taskId: t.id })}>
             {doing === 'look' ? 'Checking…' : 'Check again'}
           </Button>
@@ -183,9 +186,7 @@ function Merge(p: EndProps) {
             </Button>
           )}
           {!page && (
-            <RequestButton key={m.way} requestKey={`${t.id}:${m.way}:${m.at.head}:${m.at.base}`} kind="filled" disabled={!!doing} onPress={() => act(m.way, { type: push ? 'push_task' : 'merge_task', taskId: t.id, at: m.at })}>
-              {push ? 'Push branch' : `Merge into ${m.base}`}
-            </RequestButton>
+            <MergeButton key={m.way} t={t} m={m} quiet={tests?.is === 'bad'} merging={merging} />
           )}
         </Say>
       );
@@ -206,13 +207,15 @@ function CopyBranch({ name }: { name: string }) {
 }
 
 // One sentence, and the one who wrote the code goes on.
-function SendBack({ model, run, t, coder, lead }: EndProps) {
+function SendBack({ model, run, t, coder, lead, summary, merging }: EndProps) {
   const [text, setText] = useSession(`task:back:${t.id}`, '');
   const [sending, setSending] = useState(false);
   const c = coder ?? lead;
   const who = takerOf(c, c ? model.infoOf(c) : null);
   if (!who.to) return who.why ? <p className="t-back t-quiet">{who.why}</p> : null;
   const { to } = who;
+  const name = to.name.length > 24 ? 'its chat' : to.name;
+  const fresh = !summary && merging.m?.step === 'empty'; // nothing to send back yet
   const off = !text.trim() || sending || model.offline;
   const send = () => {
     if (off) return;
@@ -233,8 +236,8 @@ function SendBack({ model, run, t, coder, lead }: EndProps) {
       <textarea
         rows={1}
         value={text}
-        aria-label={`What ${to.name} should change`}
-        placeholder={`Not right yet? Tell ${to.name.length > 24 ? 'its chat' : to.name} what to change`}
+        aria-label={`What ${to.name} should ${fresh ? 'do' : 'change'}`}
+        placeholder={fresh ? `Tell ${name} what to do` : `Not right yet? Tell ${name} what to change`}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
@@ -243,7 +246,7 @@ function SendBack({ model, run, t, coder, lead }: EndProps) {
         }}
       />
       <Button type="submit" disabled={off}>
-        {sending ? 'Sending…' : 'Send back'}
+        {sending ? 'Sending…' : fresh ? 'Send' : 'Send back'}
       </Button>
     </form>
   );

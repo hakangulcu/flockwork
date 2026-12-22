@@ -14,7 +14,7 @@ import type { Connection } from '../state/client';
 import { useMerges } from '../state/merges';
 import { read, write } from '../state/sizes';
 import { CARD_LINES, LoadLines } from '../state/transcript';
-import { around, besides, fitting, homeNow, inTurn, piecesOf, shownOf, whenOf, type Beside, type HomeNow, type Out, type Piece, type Waiting } from './brought';
+import { answered, around, besides, fitting, homeNow, inTurn, piecesOf, shownOf, whenOf, type Answer, type Beside, type HomeNow, type Out, type Piece, type Waiting } from './brought';
 import './home-new.css';
 
 export interface HomeNewProps {
@@ -27,7 +27,7 @@ export interface HomeNewProps {
   onOpen(thing: Thing): void;
   onMap(projectId: string): void;
   onAll(): void;
-  onAct(a: HomeAct): void;
+  onAct(a: HomeAct): void | Promise<unknown>; // of an answer: fails when it did not arrive
   onMerges(known: Merges): void;
   children?: ReactNode; // what lies over it: messages of the app
 }
@@ -83,23 +83,31 @@ function useOpened(): [ReadonlySet<string>, (key: string) => void] {
 /* ---------- how wide things may be ---------- */
 
 const DISC = 56;
-const NARROW = 980; // below this everything stands one under the other
+const NARROW = 620; // below this everything stands one under the other, without him
+const BESIDE = 900; // below this what came out stands under the cards
 const FOOT = 40; // free under the last card
 interface Room {
+  width: number; // free of what is open at the right
   narrow: boolean;
+  under: boolean;
+  edge: number; // at least so much free at the left
   card: number;
   main: number;
   line: number; // from him to the cards
   gap: number;
   side: number; // what came out
 }
-// covered: beside what is open everything gets narrower. When that is too little the page slides instead.
-function roomOf(width: number, covered: number): Room & { width: number } {
-  const open = width - covered;
-  const w = open >= 1150 ? open : Math.min(width, 1440);
-  const wide = w >= 1900;
-  const r = { narrow: width < NARROW, card: wide ? 400 : w >= 1400 ? 360 : 330, main: wide ? 600 : w >= 1400 ? 500 : 440, line: wide ? 250 : w >= 1400 ? 170 : 100, gap: wide ? 96 : 56 };
-  return { ...r, side: Math.max(280, Math.min(wide ? 620 : 520, w - (r.line + r.main + r.gap + 150))), width: w };
+// covered: beside what is open everything gets narrower, he and his headline stay in sight.
+function roomOf(size: number, covered: number): Room {
+  const width = size - covered;
+  const [narrow, under] = [width < NARROW, width < BESIDE];
+  if (width < 1150) {
+    const main = under ? Math.min(500, width - 24 - DISC - 44 - 24) : 400;
+    return { width, narrow, under, edge: 24, card: Math.min(main, under ? 360 : 330), main, line: 44, gap: under ? 0 : 40, side: under ? main : width - 24 - DISC - 44 - main - 40 - 24 };
+  }
+  const wide = width >= 1900;
+  const [card, main, line, gap] = wide ? [400, 600, 250, 96] : width >= 1400 ? [360, 500, 170, 56] : [330, 440, 100, 56];
+  return { width, narrow, under, edge: wide ? 60 : 36, card, main, line, gap, side: Math.min(wide ? 620 : 520, width - (line + main + gap + 150)) };
 }
 
 /* ---------- the page ---------- */
@@ -126,7 +134,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
   const [places, setPlaces] = useState<Places | null>(came?.places ?? null);
   const [open, setOpen] = useState<string | null>(came?.open ?? null);
   const [tight, setTight] = useState(''); // in a window of this size who waits has room only in less high cards
-  const [answers, setAnswers] = useState<Readonly<Record<string, string>>>({}); // by the piece that got them
+  const [answers, setAnswers] = useState<Readonly<Record<string, Answer>>>({}); // the last one of each piece
   const touched = useRef(false);
   const was = useRef<HomeNow | null>(null);
   const home = useMemo(() => (was.current = share(was.current as HomeNow, homeNow(model, piecesOf(model, merges, seen, new Set(places?.keys)), since))), [model, merges, seen, since, places]);
@@ -141,7 +149,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
   const settles = !came && !touched.current && performance.now() < SETTLED;
   const all = turn.map((p) => p.key).join(' ');
   const made = places && places.of === of && !(settles && places.all !== all) && (places.keys.some((key) => byKey.has(key)) || !turn.length) ? places : null;
-  const first = came && !places ? came.open : (turn[0]?.waits.find((w) => w.key === open) ?? turn[0]?.waits[0])?.key ?? null;
+  const first = (turn[0]?.waits.find((w) => w.key === open) ?? turn[0]?.waits[0])?.key ?? null;
   const wanted = made ? open : first; // open while they are measured
   const dense = made ? made.dense : tight === of || turn.filter((p) => p.is === 'waits').length > 4 || (size.h < 860 && turn.length > 3);
   const cards = (made ? made.keys : placed(turn.map((p) => p.key))).flatMap((key) => byKey.get(key) ?? []);
@@ -176,17 +184,22 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
     setPlaces({ ...places, right: Math.max(least, Math.min(at, size.h - tall - FOOT)) });
   });
 
-  // The card that he pressed stays under his hand, also when one above it gets smaller.
+  // The card that he pressed stays under his hand, also when one above it gets smaller; and all of it shows, with its buttons.
   const held = useRef<{ key: string; y: number } | null>(null);
+  const shows = useRef<string | null>(null);
   useLayoutEffect(() => {
+    if (!places || !box.current) return;
+    const cardOf = (key: string) => box.current!.querySelector<HTMLElement>(`[data-item="${CSS.escape(key)}"]`);
     const was = held.current;
     held.current = null;
-    if (!was || !places || !box.current) return;
-    const head = box.current.querySelector<HTMLElement>('.hn-head');
-    const least = (head ? head.offsetTop + head.offsetHeight : 0) + 28;
-    const y = box.current.querySelector<HTMLElement>(`[data-item="${CSS.escape(was.key)}"]`)?.offsetTop ?? was.y;
-    const top = Math.max(least, places.top + was.y - y);
-    if (top !== places.top) setPlaces({ ...places, top });
+    if (was) {
+      const head = box.current.querySelector<HTMLElement>('.hn-head');
+      const least = (head ? head.offsetTop + head.offsetHeight : 0) + 28;
+      const top = Math.max(least, places.top + was.y - (cardOf(was.key)?.offsetTop ?? was.y));
+      if (top !== places.top) return setPlaces({ ...places, top }); // then it is shown
+    }
+    if (shows.current) cardOf(shows.current)?.scrollIntoView({ block: 'nearest' });
+    shows.current = null;
   });
 
   const { load } = useContext(LoadLines);
@@ -199,13 +212,14 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
   const lines = useRef<{ since: string; rows: Rows | null }>({ since, rows: came?.rows ?? null });
   if (lines.current.since !== since || settles) lines.current = { since, rows: null };
   const leave = () => {
+    touched.current = true;
     const item = document.activeElement?.closest<HTMLElement>('[data-item]')?.dataset.item ?? '';
     left = { at: Date.now(), since, places, rows: lines.current.rows, open, scroll: scroller.current?.scrollTop ?? 0, item };
   };
   useLayoutEffect(() => {
     if (!came || !scroller.current) return;
     scroller.current.scrollTop = came.scroll;
-    if (came.item) scroller.current.querySelector<HTMLElement>(`[data-item="${CSS.escape(came.item)}"] button`)?.focus({ preventScroll: true });
+    if (came.item) scroller.current.querySelector<HTMLElement>(`[data-item="${CSS.escape(came.item)}"] .hn-open`)?.focus({ preventScroll: true });
   }, [came]);
 
   const does: Does = {
@@ -230,13 +244,19 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
       onAct(a);
     },
     answer: (p, said, a) => {
-      setAnswers((x) => ({ ...x, [p.key]: said }));
-      onAct(a);
+      // Only once it arrived. When it did not, App says why and the request stands as it was.
+      Promise.resolve(onAct(a)).then(
+        () => setAnswers((x) => ({ ...x, [p.key]: { text: said, at: Date.now() } })),
+        () => {},
+      );
     },
     // Where it stands, if it has a card; else the places are made anew around it.
     wide: (p, w) => {
       setOpen(w.key);
-      if (!made?.keys.includes(p.key)) return setPlaces(null);
+      shows.current = p.key;
+      if (!made?.keys.length) return setPlaces(null);
+      // One from the right takes the place of the one that he read, which goes there; the others keep theirs.
+      if (!made.keys.includes(p.key)) return setPlaces({ ...made, keys: made.keys.map((key) => (key === made.main ? p.key : key)), main: p.key });
       const card = box.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(p.key)}"]`);
       if (card) held.current = { key: p.key, y: card.offsetTop };
       setPlaces({ ...made, main: p.key });
@@ -247,25 +267,25 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
   const beside = besides(home.pieces, cards.map((p) => p.key), wanted, model.now);
   const any = cards.length > 0 || empty;
   const column = !cards.length || cards.some(isWide) ? room.main : room.card;
-  const total = empty ? DISC + room.line + column : any ? DISC + room.line + column + room.gap + room.side : DISC + room.line + room.side;
-  const x = Math.max(room.width >= 1900 ? 60 : 36, Math.round((room.width - total) * 0.47));
+  const total = empty || (any && room.under) ? DISC + room.line + column : any ? DISC + room.line + column + room.gap + room.side : DISC + room.line + room.side;
+  const x = Math.max(room.edge, Math.round((room.width - total) * 0.47));
   const mainCard = cards.find((p) => p.key === main);
   const drawn = useLines(box, x + DISC, cards.map((p) => `${p.key} ${p.waits.some((w) => w.key === wanted)}`).join(' '), Math.round(size.h * 0.49));
-  const shift = useShift(scroller, box, opened, covered);
+  useInSight(scroller, box, opened, covered);
   const alone = cards.length === 1 && room.line > 150 ? mainCard?.order : null; // there is room for it on the line
 
   return (
     <div className="hn-box">
       <main className="hn c-page" aria-label="Home" ref={scroller} onKeyDown={(e) => ((touched.current = true), arrows(e))} onPointerDown={() => (touched.current = true)} onWheel={() => (touched.current = true)}>
-        <div className="hn-in" data-narrow={room.narrow || undefined} data-dense={dense || undefined} ref={box} style={{ ...(room.narrow ? {} : { paddingLeft: x + DISC + room.line }), ...(shift ? { transform: `translateX(${-shift}px)` } : {}) }}>
+        <div className="hn-in" data-narrow={room.narrow || undefined} data-under={room.under || undefined} data-dense={dense || undefined} ref={box} style={room.narrow ? { width: room.width } : { paddingLeft: x + DISC + room.line }}>
           <svg className="hn-lines" aria-hidden="true">
             {drawn.lines.map((l) => (
               <path key={l.key} d={l.d} data-is={l.is} data-first={l.first || undefined} />
             ))}
           </svg>
-          <header className="hn-head">
-            <h1 data-asks={home.asks || undefined}>{empty ? 'Nobody works for you yet' : home.title}</h1>
-            {empty ? <p>What shall be done first?</p> : home.lines.map((l) => <p key={l}>{l}</p>)}
+          <header className="hn-head" style={{ maxWidth: room.width - 64 }}>
+            <h1 data-asks={home.asks || undefined}>{empty && !model.app.readsOpenChats ? 'Nobody works for you yet' : home.title}</h1>
+            {empty ? <p>What should be done first?</p> : home.lines.map((l) => <p key={l}>{l}</p>)}
             {noAccount && !empty && (
               <p>
                 {noAccount}{' '}
@@ -290,12 +310,12 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
               {empty ? (
                 <First noAccount={noAccount} chooses={!!model.app.setup && !model.app.setup.completedAt} does={does} />
               ) : (
-                cards.map((p) => <Card key={p.key} p={p} open={wanted} first={p.key === main} order={!alone && p.key === main} width={room.narrow ? undefined : isWide(p) ? room.main : room.card} said={answers[p.key]} does={does} />)
+                cards.map((p) => <Card key={p.key} p={p} open={wanted} first={p.key === main} order={!alone && p.key === main} width={room.narrow ? undefined : isWide(p) ? room.main : room.card} said={answered(p, answers[p.key])} does={does} />)
               )}
             </section>
           )}
           {!empty && (
-            <section className="hn-right" aria-label="Came out" style={room.narrow ? undefined : { width: any ? room.side : room.main + 40, marginLeft: any ? room.gap : -room.line * 0.45, marginTop: made?.right ?? 120 }}>
+            <section className="hn-right" aria-label="Results" style={room.narrow ? undefined : { width: any ? room.side : room.main + (room.under ? 0 : 40), marginLeft: any ? room.gap : -room.line * 0.45, marginTop: any && room.under ? 36 : (made?.right ?? 120) }}>
               <Right beside={beside} lines={lines} most={Math.max(3, Math.floor((size.h - 250) / 70) - beside.also.length - beside.work.length)} any={any} does={does} onAll={onAll} />
             </section>
           )}
@@ -321,7 +341,7 @@ interface Does {
 
 // The arrow keys go through the things, from one to the next.
 function arrows(e: React.KeyboardEvent<HTMLElement>) {
-  const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
   const at = e.target as HTMLElement;
   if (!by || e.defaultPrevented || e.metaKey || e.altKey || at.closest('input,textarea,select')) return;
   const all = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-item]')];
@@ -329,7 +349,7 @@ function arrows(e: React.KeyboardEvent<HTMLElement>) {
   const next = all[i < 0 ? (by > 0 ? 0 : all.length - 1) : i + by];
   if (!next) return;
   e.preventDefault();
-  next.querySelector<HTMLElement>('button')?.focus();
+  next.querySelector<HTMLElement>('.hn-open,textarea,button')?.focus();
 }
 
 /* ---------- the lines ---------- */
@@ -368,16 +388,20 @@ function useLines(box: RefObject<HTMLDivElement | null>, from: number, keys: str
   return drawn;
 }
 
-// What he pressed stays in view beside what it opened: the page slides, as the map does, and nothing on it changes.
-function useShift(scroller: React.RefObject<HTMLElement | null>, box: React.RefObject<HTMLDivElement | null>, opened: Thing | null, covered: number): number {
-  const [shift, setShift] = useState(0);
+// What he pressed stays in sight when the page gets narrower beside it, and he finds the page as it was when that is shut.
+function useInSight(scroller: RefObject<HTMLElement | null>, box: RefObject<HTMLDivElement | null>, opened: Thing | null, covered: number) {
+  const before = useRef<number | null>(null);
   useLayoutEffect(() => {
-    const lit = covered ? box.current?.querySelector<HTMLElement>('[data-lit]') : null;
-    if (!lit || !scroller.current) return void (covered || setShift(0));
-    const right = lit.getBoundingClientRect().right - box.current!.getBoundingClientRect().left;
-    setShift((was) => Math.max(was, Math.ceil(right + 24 - (scroller.current!.clientWidth - covered)), 0));
+    const el = scroller.current;
+    if (!el) return;
+    if (covered) {
+      before.current ??= el.scrollTop;
+      box.current?.querySelector<HTMLElement>('[data-lit]')?.scrollIntoView({ block: 'nearest' });
+    } else if (before.current !== null) {
+      el.scrollTop = before.current;
+      before.current = null;
+    }
   }, [scroller, box, opened, covered]);
-  return shift;
 }
 
 /* ---------- a chat ---------- */
@@ -399,14 +423,15 @@ const Review = ({ ready, does }: { ready: Out['ready']; does: Does }) =>
   );
 
 // Waits for him, works, or its work ended while he is here: then its result stands in the same place.
-function Card({ p, open, first, order, width, said, does }: { p: Piece; open: string | null; first: boolean; order: boolean; width: number | undefined; said: string | undefined; does: Does }) {
+function Card({ p, open, first, order, width, said, does }: { p: Piece; open: string | null; first: boolean; order: boolean; width: number | undefined; said: Answer | null; does: Does }) {
   const w = shownOf(p, open);
   const wide = !!w && w.key === open;
+  const large = first && !w && width !== undefined && width > 420;
   const chat: Thing = w ? { kind: 'chat', id: w.card.id } : (p.out?.thing ?? { kind: 'chat', id: p.chatId });
-  const at = w ? w.at : p.out ? p.out.at : p.saysAt;
-  const time = !at ? null : p.out && !w ? whenOf(at, does.now) : wide && !w.failed && ageOf(at, does.now) !== 'Now' ? `asked ${ageOf(at, does.now)}` : ageOf(at, does.now);
+  const at = w ? w.at : said ? new Date(said.at).toISOString() : p.out ? p.out.at : p.saysAt;
+  const time = !at ? null : p.out && !w && !said ? whenOf(at, does.now) : wide && !w.failed && ageOf(at, does.now) !== 'Now' ? `asked ${ageOf(at, does.now)}` : ageOf(at, does.now);
   return (
-    <article className="hn-card" style={{ width }} data-item={p.key} data-first={first || undefined} data-line={w ? (w.failed ? 'failed' : 'waits') : p.is} data-open={wide || undefined} data-large={(first && !w && width !== undefined && width > 420) || undefined} data-lit={sameThing(chat, does.opened) || undefined}>
+    <article className="hn-card" style={{ width }} data-item={p.key} data-first={first || undefined} data-line={w ? (w.failed ? 'failed' : 'waits') : p.is} data-open={wide || undefined} data-large={large || undefined} data-lit={sameThing(chat, does.opened) || undefined}>
       <div className="hn-top">
         <Who vendor={p.vendor}>{p.account}</Who>
         <ProjectName p={p} does={does} />
@@ -422,17 +447,17 @@ function Card({ p, open, first, order, width, said, does }: { p: Piece; open: st
       )}
       {said && (
         <p className="hn-his">
-          You said: <b>{said}</b>
+          You answered: <b>{said.text}</b>
         </p>
       )}
       {w ? (
         <Asks p={p} w={w} wide={wide} does={does} />
       ) : (
         <>
-          <div className="hn-words" title={p.says}>
-            {p.out && <Mark is={p.out.is} />}
-            <Said lines={first ? 5 : 3} old={p.old && !p.out}>
-              {p.out ? p.out.text : p.says}
+          <div className="hn-words" data-works={!p.out || undefined} title={p.out ? p.out.text : p.says}>
+            {p.out && !said && <Mark is={p.out.is} />}
+            <Said lines={p.out ? 4 : first && large ? 3 : 2} old={p.old && !p.out}>
+              {said ? 'It goes on.' : p.out ? p.out.text : p.says}
             </Said>
           </div>
           {p.leads && !p.out && (
@@ -553,9 +578,9 @@ const Choices = ({ q }: { q: Waiting['choices'][number] }) => (
 
 /* ---------- what stands beside them ---------- */
 
-const MARKS = { came: 'M1.5 6.5L5 10L11 2.5', failed: 'M2 2L10 10M10 2L2 10', stopped: 'M2 6H10' };
+const MARKS = { came: 'M1.5 6.5L5 10L11 2.5', failed: 'M2 2L10 10M10 2L2 10', stopped: 'M2 6H10', made: 'M2 6H10' };
 const Mark = ({ is }: { is: Out['is'] }) => (
-  <svg className="hn-mark" data-is={is} viewBox="0 0 12 12" width="12" height="12" role="img" aria-label={{ came: 'Result', failed: 'Failed', stopped: 'Stopped' }[is]}>
+  <svg className="hn-mark" data-is={is} viewBox="0 0 12 12" width="12" height="12" role="img" aria-label={{ came: 'Result', failed: 'Failed', stopped: 'Stopped', made: 'New' }[is]}>
     <path d={MARKS[is]} />
   </svg>
 );
@@ -570,13 +595,13 @@ export function rowsOf(was: Rows | null, out: readonly Out[], held: boolean): { 
   return { rows, more: held ? fresh.length : 0, now: { keys: rows.map((x) => x.key), cut: was.cut } };
 }
 
-function Line({ item, mark, text, small, at, time, bold, failed, lit, cut, onOpen, children }: { item: string; mark: ReactNode; text: string; small: string; at: string | null; time: string; bold?: boolean; failed?: boolean; lit?: boolean; cut?: boolean; onOpen(): void; children?: ReactNode }) {
+function Line({ item, mark, text, small, at, time, bold, failed, lit, cut, most = 3, onOpen, children }: { item: string; mark: ReactNode; text: string; small: string; at: string | null; time: string; bold?: boolean; failed?: boolean; lit?: boolean; cut?: boolean; most?: number; onOpen(): void; children?: ReactNode }) {
   return (
     <li className="hn-row" data-item={item} data-new={bold || undefined} data-failed={failed || undefined} data-lit={lit || undefined} data-cut={cut || undefined}>
       {mark}
       <div>
         <button className="hn-open" title={text} onClick={onOpen}>
-          <Said lines={3}>{text}</Said>
+          <Said lines={most}>{text}</Said>
         </button>
         {small && <p className="hn-small">{small}</p>}
         {children}
@@ -611,7 +636,7 @@ function Right({ beside, lines, most, any, does, onAll }: { beside: Beside; line
       {(rows.length > 0 || older > 0) && (
         <div data-big={!any || undefined} onMouseMove={() => setHeld(true)} onMouseLeave={() => setHeld(false)}>
           <h2>
-            {any ? 'Came out' : 'Came out lately'} {more > 0 && <small>{more} more came</small>}
+            {any ? 'Results' : 'Latest results'} {more > 0 && <small>{more} new</small>}
           </h2>
           <ul>
             {shown.map((x) => (
@@ -626,8 +651,8 @@ function Right({ beside, lines, most, any, does, onAll }: { beside: Beside; line
             </button>
           ) : (
             older > 0 && (
-              <button className="hn-older" title="All projects has them" onClick={onAll}>
-                {older} older
+              <button className="hn-older" onClick={onAll}>
+                {older} older in All projects
               </button>
             )
           )}
@@ -638,7 +663,7 @@ function Right({ beside, lines, most, any, does, onAll }: { beside: Beside; line
           <h2>At work</h2>
           <ul>
             {work.map((p) => (
-              <Line key={p.key} item={`work:${p.key}`} mark={<Sign vendor={p.vendor} size={11} />} text={p.says} small={small(p)} at={p.saysAt} time={p.saysAt ? lasted(does.now - Date.parse(p.saysAt)) : ''} lit={sameThing({ kind: 'chat', id: p.chatId }, does.opened)} onOpen={() => does.open({ kind: 'chat', id: p.chatId })} />
+              <Line key={p.key} item={`work:${p.key}`} most={1} mark={<Sign vendor={p.vendor} size={11} />} text={p.says} small={small(p)} at={p.saysAt} time={p.saysAt ? lasted(does.now - Date.parse(p.saysAt)) : ''} lit={sameThing({ kind: 'chat', id: p.chatId }, does.opened)} onOpen={() => does.open({ kind: 'chat', id: p.chatId })} />
             ))}
           </ul>
         </>
@@ -670,7 +695,7 @@ function First({ noAccount, chooses, does }: { noAccount: string | null; chooses
         ) : (
           <>
             <textarea
-              aria-label="What shall be done first?"
+              aria-label="What should be done first?"
               placeholder="Write it here"
               rows={3}
               value={text}
@@ -702,14 +727,15 @@ function First({ noAccount, chooses, does }: { noAccount: string | null; chooses
 // He has no project of his own yet: the chats that the app found are only read.
 function Found({ home, does }: { home: HomeNow; does: Does }) {
   const n = home.folders!.reduce((sum, f) => sum + f.chats.length, 0);
-  const [first] = home.folders!;
-  if (!first) return null;
+  if (!n) return null;
   return (
     <p>
-      {n === 1 ? 'One chat is' : `${n} chats are`} open on this Mac outside the app. It only reads {n === 1 ? 'it' : 'them'}.{' '}
-      <button className="c-link" onClick={() => does.act({ do: 'project', project: first.project })}>
-        Make {first.project.name} a project
-      </button>
+      {n === 1 ? '1 chat is' : `${n} chats are`} open on this Mac outside the app. It only reads {n === 1 ? 'it' : 'them'}.{' '}
+      {home.folders!.map(({ project }) => (
+        <button key={project.repoPath} className="c-link hn-make" onClick={() => does.act({ do: 'project', project })}>
+          Make {project.name} a project
+        </button>
+      ))}
     </p>
   );
 }
