@@ -400,7 +400,7 @@ it('shows a subagent and the one it started, with what they do and answer', asyn
 it('an idle agy is ended after a while, but not with something half typed, and goes on in the same conversation', async () => {
   let clock = Date.now();
   await begin(['A'], {}, {}, { now: () => clock });
-  h.gemini.onSessionFile = createGeminiAdapter({ home, command: 'false' }).sessionFile;
+  h.gemini.onSessionFile = createGeminiAdapter({ home: home(), command: 'false' }).sessionFile;
   const rest = async () => {
     await sleep(1_600); // the user types no more
     const engine = h.engine as unknown as { checkQuiet(): void };
