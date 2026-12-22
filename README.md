@@ -41,7 +41,7 @@ A subagent fits a quick lookup where only the answer matters, like finding every
 
 ## Start
 
-Needs macOS, Node.js 22.13+, git, and your own signed-in `claude` (tested with `2.1.352`–`2.1.353`); `agy` (`1.6.0`–`1.6.1`) is optional for Gemini.
+Needs macOS, Node.js 22.13+, git, and your own signed-in `claude` (tested with `2.1.352`–`2.1.354`); `agy` (`1.6.0`–`1.6.1`) is optional for Gemini.
 
 ```sh
 npm install              # also downloads Electron (about 100 MB)
