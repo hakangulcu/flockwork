@@ -619,6 +619,16 @@ export function makeDemo(now = Date.now()): DemoData {
     requestId: 'perm-1',
     tool: 'Bash',
     input: { command: 'npm test -- prompt' },
+    about: {
+      place: 'AI agent · Cut token cost',
+      folder: `${HOME}/.orchestrator/worktrees/ai-agent/cut-token-cost`,
+      branch: 'task/cut-token-cost-cache',
+      why: { text: 'I need your permission to run the prompt test suite.', from: 'text' },
+      order: { from: 'c-tlead', text: 'Sort tool names before caching.' },
+      waits: [],
+      facts: [],
+      tellsAll: false,
+    },
   });
   say('c-tres', 46, from('c-tlead', 'Find where most input tokens go across recent runs.'), ...agent('s2', 'Check tool descriptions', 'Explore', 'Measure token count per section of the system prompt.'), ...answered('s2', 'Tool schemas take 41% of every prompt.'));
   say('c-tres', 22, me('Tool schemas take 41% of every prompt; search_code alone is 1,800 tokens.'), end());

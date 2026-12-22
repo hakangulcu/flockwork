@@ -83,7 +83,7 @@ export function overOf(acts: OverActs, c: Chat): Over | null {
 
   if (card.pending && request) {
     const { requestId } = request;
-    const { place, facts } = readWith(model, c, request);
+    const { place, facts } = readWith(c.cwd, request);
     const no = () => acts.onAnswer(c.id, requestId, false);
     return {
       ...over,

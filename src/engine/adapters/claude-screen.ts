@@ -36,7 +36,7 @@ import type { Effort, ImageRef, LimitWindow, PermissionMode, SlashCommand } from
 import { AccountQuestion } from './claude-account.js';
 import { ClaudeAgents } from './claude-agents.js';
 import { EDIT_TOOLS, epochToIso, findTranscript, type Json, num, ownPids, QUESTION_TOOL, startsInMode, toolResult, toQuestions, usedBy } from './claude-common.js';
-import { CLI_TAG } from './claude-history.js';
+import { CLI_TAG, peerNote, peersIn } from './claude-history.js';
 import type { HookCall } from './claude-hooks.js';
 import { InputLine } from './claude-line.js';
 import { isClaudeThrottle, parseClaudeLimit } from './claude-usage.js';
@@ -144,6 +144,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private readonly requests = new Map<string, Request>();
   private allowed: Request[] = []; // answered in the app, and the tool has not run yet
   private freeSeen = 0; // how often in a row no question stood on its screen while requests were open
+  private readonly peers = new Set<string>(); // messages of other Claude chats that show already
   // PreToolUse calls held while the app types, so that no permission can open; with the answer to each.
   private readonly tools = new Map<HookCall, Json | undefined>();
   private toolAt = 0; // when the last one was let go
@@ -831,7 +832,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     }
     // State first: a listener that answers at once must find the chat waiting.
     this.setState('needs_permission');
-    this.item({ type: 'permission_request', requestId, tool, input });
+    const { cwd, agent_id: agent } = call.body;
+    this.emit({ type: 'item', item: { type: 'permission_request', requestId, tool, input }, call: { ...(typeof cwd === 'string' ? { cwd } : {}), byAgent: !!agent } });
   }
 
   private answer(requestId: string, decision: Json): void {
@@ -924,6 +926,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.turnLines.got(m);
     if (m.type === 'assistant') return this.onAssistant(m.message ?? {});
     if (m.type === 'permission-mode') return this.settings({ mode: m.permissionMode });
+    this.fromPeers(m);
     if (m.type === 'attachment' && m.attachment?.type === 'queued_command') return this.read(textOf(m.attachment.prompt));
     if (m.type === 'system' && m.subtype === 'turn_duration') {
       this.endsAfterAll();
@@ -958,6 +961,15 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       else if (this.interrupting) this.putBack();
     }
     this.read(text);
+  }
+
+  // What another Claude chat wrote to this one with Claude Code's own messaging, past the app: it shows who did.
+  private fromPeers(m: Json): void {
+    for (const peer of peersIn(m, String(m.uuid))) {
+      if (this.peers.has(peer.msgId)) continue; // one that waited stands there again once the CLI runs it
+      this.peers.add(peer.msgId);
+      this.emit({ type: 'item', item: peerNote(peer), peer: true });
+    }
   }
 
   // The model has this message now.

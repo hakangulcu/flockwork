@@ -81,7 +81,7 @@ describe('the words on a card', () => {
 });
 
 it('a request has no Allow until it is known that all of it can be read, and shows signs that cannot be seen', () => {
-  const html = renderToStaticMarkup(createElement(Asks, { id: 'a', p: { requestId: 'r', tool: 'Bash', input: { command: 'ls \u202e~' } }, of: 1, onMore() {}, onAnswer() {} }));
+  const html = renderToStaticMarkup(createElement(Asks, { id: 'a', cwd: '/r', p: { requestId: 'r', tool: 'Bash', input: { command: 'ls \u202e~' } }, of: 1, onMore() {}, onAnswer() {} }));
   expect(html).toContain('>See what<');
   expect(html).not.toContain('>Allow<');
   expect(html).toContain('ls ⟨U+202E⟩~');

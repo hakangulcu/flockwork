@@ -14,11 +14,11 @@ import path from 'node:path';
 import { setImmediate as breath } from 'node:timers/promises';
 import { describeTool } from '../../shared/describe.js';
 import { withoutShell } from '../../shared/own-words.js';
-import type { Account, ExistingChat } from '../../shared/protocol.js';
+import type { Account, ExistingChat, TranscriptItem } from '../../shared/protocol.js';
 import { parseClaudePast, readPast, withPastAgents } from './claude-past.js';
 import { EDIT_TOOLS, claudeConfigRoot, encodeClaudeFolder, findTranscript, num, toolResult, usedBy } from './claude-common.js';
 import { INTERRUPTED_THERE } from '../../shared/cuts.js';
-import { onlyBegins, wordsOf } from '../letters.js';
+import { onlyBegins, plainName, wordsOf } from '../letters.js';
 import { appendSeenKeys, capOutput, capText, expandHome, isPidAlive, lineHash, realPath, runsPrint, sanitizeValue, type Process } from './common.js';
 import type { DescribedSession, FollowCursor, ImportedTranscript, ImportedTranscriptEntry, OpenSession, OutsideStatus, PeerLine } from './types.js';
 import { CLAUDE_FILE_LINES, NOT_JSON, TurnLines, failedOn, type TurnState, type UnreadableLine } from './unreadable.js';
@@ -558,20 +558,13 @@ export function* parsingClaude(
         }
         continue;
       }
-      // A message from another Claude chat: a meta user line, or first a queued command when this chat was busy.
-      const received =
-        m.type === 'user' && m.isMeta
-          ? receivedPeers(m.origin, m.message?.content, key)
-          : m.type === 'attachment' && m.attachment?.type === 'queued_command'
-            ? receivedPeers(m.attachment.origin, m.attachment.prompt, key)
-            : [];
+      const received = peersIn(m, key);
       for (const peer of received) {
         const peerKey = `p:${peer.msgId}`;
         if (seenSet.has(peerKey)) continue;
         seenSet.add(peerKey);
         addedKeys.push(peerKey);
-        const from = peer.fromName ? `"${peer.fromName}"` : 'another Claude chat';
-        if (emit) entries.push({ at, key, item: { type: 'note', text: capText(`Message from ${from}: ${peer.text}`, TEXT_MAX) }, peer });
+        if (emit) entries.push({ at, key, item: peerNote(peer), peer });
       }
       if (received.length) continue;
       if (m.isMeta || m.isCompactSummary) continue;
@@ -1002,7 +995,18 @@ function sentPeer(tool: string, input: Json | undefined, result: unknown, words:
   return { msgId: r.msg_id, side: 'sent', to: name, summary, text: text.trim() };
 }
 
-// The messages from another Claude chat on this Mac that a line brought: the Claude app gives several that waited in one.
+export const peerNote = ({ fromName, text }: PeerLine): TranscriptItem => ({ type: 'note', text: capText(`Message from ${fromName ? `"${plainName(fromName)}"` : 'another Claude chat'}: ${text}`, TEXT_MAX) });
+
+// The messages from another Claude chat on this Mac that a line of a session file brought: a meta user line, or first a queued
+// command when the chat was busy.
+export const peersIn = (m: Json, key: string): PeerLine[] =>
+  m.type === 'user' && m.isMeta
+    ? receivedPeers(m.origin, m.message?.content, key)
+    : m.type === 'attachment' && m.attachment?.type === 'queued_command'
+      ? receivedPeers(m.attachment.origin, m.attachment.prompt, key)
+      : [];
+
+// The Claude app gives several that waited in one.
 function receivedPeers(origin: unknown, content: unknown, line: string): PeerLine[] {
   const o = origin && typeof origin === 'object' ? (origin as Json) : null;
   if (!o || o.kind !== 'peer' || o.handback || typeof o.from !== 'string') return [];

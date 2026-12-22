@@ -116,6 +116,7 @@ export function Screen(props: {
           requestId={`${c.id}:${o.requestId}`}
           tool={o.tool}
           input={o.input}
+          about={o.about}
           onAnswer={(allow) => void run({ type: 'answer_permission', chatId: c.id, requestId: o.requestId, allow }).then(() => props.onAnswered(c.id, o.requestId))}
         />
       ))}

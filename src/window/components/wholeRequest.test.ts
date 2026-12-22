@@ -92,10 +92,11 @@ afterAll(() => {
 });
 
 // The chat "Receipts" asks for one thing.
+const aboutOf = (facts: string[]) => ({ place: 'Shop', folder: '/shop', branch: null, why: null, order: null, waits: [], facts, tellsAll: true });
 const modelOf = (requestId: string, command: string, facts: string[] = []) => {
   const now = Date.now();
   const day = stateDay('long', now);
-  const item = { type: 'permission_request', requestId, tool: 'Bash', input: { command }, about: { place: 'Shop', branch: null, facts, tellsAll: true } } as TranscriptItem;
+  const item = { type: 'permission_request', requestId, tool: 'Bash', input: { command }, about: aboutOf(facts) } as TranscriptItem;
   day.transcripts.u = [...day.transcripts.u!.filter((e) => e.item.type !== 'permission_request'), { chatId: 'u', seq: 99, at: new Date(now).toISOString(), item }];
   return new Model(day.app, day.transcripts, new Set(), now);
 };
@@ -228,11 +229,11 @@ it.each(Object.keys(places))('%s: what the app learns of a request after it was 
 const earlier: Record<string, (answer: (allow: boolean) => void) => Promise<ReactNode>> = {
   'the earlier Home': async (answer) => {
     const { Home } = await import('./Home');
-    return createElement(Home, { model: modelOf('r1', 'a long command'), conn: { send: async () => null } as never, since: '2026-12-22T09:00:00Z', noAccount: null, onAct: (a) => a.do === 'allow' && answer(true), onMerges() {} });
+    return createElement(Home, { model: modelOf('r1', 'a long command', ['Deletes dist']), conn: { send: async () => null } as never, since: '2026-12-22T09:00:00Z', noAccount: null, onAct: (a) => a.do === 'allow' && answer(true), onMerges() {} });
   },
   'the earlier map': async (answer) => {
     const { Asks } = await import('../map/Asks');
-    return createElement('div', null, createElement(Asks, { id: 'u', p: { requestId: 'r1', tool: 'Bash', input: { command: 'a long command' } }, of: 1, onMore() {}, onAnswer: answer }));
+    return createElement('div', null, createElement(Asks, { id: 'u', cwd: '/shop', p: { requestId: 'r1', tool: 'Bash', input: { command: 'a long command' }, about: aboutOf(['Deletes dist']) }, of: 1, onMore() {}, onAnswer: answer }));
   },
 };
 it.each(Object.keys(earlier))('%s: "See what" opens all of it, and Allow waits until its end was in sight', async (place) => {
@@ -241,6 +242,7 @@ it.each(Object.keys(earlier))('%s: "See what" opens all of it, and Allow waits u
   const drawn = await earlier[place]!(answer);
   await act(async () => root.render(drawn));
   await click(button('See what'));
+  expect(readBox()!.textContent).toBe('ShopDeletes dista long command');
   await later();
   await press('Allow');
   expect(answer).not.toHaveBeenCalled();
