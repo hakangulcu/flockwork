@@ -41,9 +41,9 @@
 
 /* the foot: what he can do now */
 .s-foot{flex:none;display:flex;align-items:center;gap:10px;min-height:56px;padding:12px var(--c-side-pad);border-top:1px solid var(--c-line);color:var(--c-ink2);font:var(--c-small)}.s-foot p{flex:1;overflow:hidden;text-overflow:ellipsis}
-.s-go,.c-side .s-write .ui-button,.c-side .permit .ui-button,.c-side .ui-bar .ui-button{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);color:var(--c-ink);font:var(--c-words);font-weight:500;white-space:nowrap}.s-go:hover{background:var(--hover)}
+.s-go,.c-side .ui-bar .ui-button{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);color:var(--c-ink);font:var(--c-words);font-weight:500;white-space:nowrap}.s-go:hover{background:var(--hover)}
 .s-go svg.ic{width:10px;height:10px;color:var(--c-ink3)}
-.c-side :is(.s-write,.permit,.ui-bar) .ui-button.filled{border-color:transparent;color:var(--on-fill)}
+.c-side .ui-bar .ui-button.filled{border-color:transparent;color:var(--on-fill)}
 
 /* a chat: its two faces in one place, then what presses, then the foot. Both faces at once in the whole window */
 .s-chat.cp{--in:var(--c-side-pad);--line-w:760px;flex:1;display:grid;grid-template:minmax(0,1fr) auto auto auto/minmax(0,1fr);min-height:0}
@@ -53,17 +53,8 @@
 .s-chat .cp-know{grid-row:2;grid-column:1;padding:0 var(--in)}.s-chat .cp-know:not(:empty){padding:10px var(--in) 4px}
 .s-asks{grid-row:3;grid-column:1;padding:14px var(--in) 16px;border-top:1.6px solid var(--c-waits-edge);background:var(--c-waits-tint)}.c-side .s-asks h3{margin:0 0 4px;color:var(--c-waits)}.s-asks p{font-size:16px;line-height:24px;font-weight:500;overflow-wrap:anywhere}
 .s-write{grid-row:4;grid-column:1;display:flex;flex-direction:column;min-height:0;max-height:62vh}
-.c-side .cvw{padding-top:20px}.c-side [data-key].here>*{animation:s-here 2.4s ease-out}@keyframes s-here{0%,40%{background:var(--pick);box-shadow:0 0 0 6px var(--pick);border-radius:4px}}
+.c-side [data-key].here>*{animation:s-here 2.4s ease-out}@keyframes s-here{0%,40%{background:var(--pick);box-shadow:0 0 0 6px var(--pick);border-radius:4px}}
 .s-term>.screen-box,.s-term>.screen{margin:0}.s-term>.ui-bar{margin:16px var(--in)}.s-term>.s-none{padding:0 var(--in)}
-.c-side .cp-now{height:36px;font:var(--c-small);border-top:1px solid var(--c-line)}.c-side .s-write>.permit+.cp-now{border-top:0}
-.c-side .cp-now .ui-button.text{height:24px;padding:0 9px;border:0;box-shadow:inset 0 0 0 1px var(--c-edge);color:var(--c-ink);font:var(--c-small);font-weight:500}
-/* the question or request: the one yellow */
-.c-side .s-write>.permit{flex:0 1 auto;align-self:stretch;width:auto;max-width:none;max-height:none;margin:0;padding:16px var(--in);border-radius:0;border-top:1.6px solid var(--c-waits-edge);background:var(--c-waits-tint);--well:var(--c-card);overflow-y:auto}
-.c-side .s-write>.permit>:is(.req,.ask-all){flex:0 1 auto;min-height:40px}.c-side .s-write>.permit>:is(.req.all,.ask-all){overflow-y:auto}
-.c-side .permit h3{margin:0;font-size:16px;line-height:23px;font-weight:600;color:var(--c-ink)}
-.c-side .permit .ui-chip.waiting,.c-side .permit .ui-chip{padding:0;background:none;color:var(--c-waits);font:var(--c-small);font-weight:600}.c-side .permit .ui-chip .ui-sign{display:none}
-.c-side .opt{padding:10px 14px;border:1px solid var(--c-edge);background:var(--c-card)}.c-side .opt:hover{border-color:var(--c-ink3);background:var(--c-card)}.c-side .opt[aria-pressed=true]{border-color:var(--c-ink);box-shadow:inset 0 0 0 1px var(--c-ink)}
-.c-side .say{padding-bottom:18px}.c-side .say>.in{border-color:var(--c-edge)}.c-side .say>.in:focus-within{border-color:var(--c-ink3)}
 .c-side .ui-bar{border-radius:8px}
 
 @media (prefers-reduced-motion:reduce){.c-side{animation:none}}
