@@ -1,12 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { runSetup } from '../../src/engine/worktrees.js';
 import type { FinishResult, Id, MergeChanges, MergeState, Task } from '../../src/shared/protocol.js';
 import { gate, git, pushFromElsewhere, startHarness, type Harness, type Script } from './harness.js';
 
-vi.setConfig({ testTimeout: 30_000 }); // many git commands, slow ones on a busy machine
 
 let h: Harness;
 afterEach(async () => {
@@ -519,7 +518,7 @@ describe('task worktrees', () => {
   const slugOf = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 
   it('closing the app stops a setup command with everything it started, also children that ignore SIGTERM, while chats stop', async () => {
-    h = await startHarness({ stopTimeoutMs: 1_000 });
+    h = await startHarness({ stopTimeoutMs: 3_000 });
     const { projectId } = await h.setup({ Hung: 'Claude Work' });
     const { child } = await stubbornSetup(projectId, 'Stubborn setup');
     await turn('Hung', () => 'started');
@@ -528,8 +527,8 @@ describe('task worktrees', () => {
     h = undefined as unknown as Harness;
     const began = Date.now();
     await closing.close();
-    // The setup's grace (3 s) and the hung chat's stop (1 s) run side by side, inside the app's 8 s.
-    expect(Date.now() - began).toBeLessThan(3_700);
+    // The setup's grace and the hung chat's stop, 3 s each, run side by side, inside the app's 8 s.
+    expect(Date.now() - began).toBeLessThan(5_700);
     expect(alive(child)).toBe(false);
   });
 
@@ -568,7 +567,7 @@ describe('task worktrees', () => {
 });
 
 describe("a task's branch on its way into the base", () => {
-  it('waits for the coder, starts a stopped one on the click, holds its next turn during the merge, and Finish then sees the branch as landed', { timeout: 60_000 }, async () => {
+  it('waits for the coder, starts a stopped one on the click, holds its next turn during the merge, and Finish then sees the branch as landed', async () => {
     h = await startHarness();
     const { projectId } = await h.setup({});
     git(h.repo, 'remote', 'remove', 'origin');
@@ -643,7 +642,7 @@ describe("a task's branch on its way into the base", () => {
     expect(await h.cmd<FinishResult>({ type: 'finish_task', taskId: t.id })).toMatchObject({ removed: true, blockers: [] });
   });
 
-  it('a push can be cancelled and done again, and the chats go on', { timeout: 60_000 }, async () => {
+  it('a push can be cancelled and done again, and the chats go on', async () => {
     h = await startHarness();
     const { projectId } = await h.setup({});
     const t = await create(projectId, 'Remote');

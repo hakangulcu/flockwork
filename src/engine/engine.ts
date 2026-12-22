@@ -106,9 +106,10 @@ import {
 import { logOf } from './adapters/gemini-log.js';
 import { EFFORTS, isPidAlive, killTree, listProcesses, nearest, processStart, realPath, slashName, type Process } from './adapters/common.js';
 import { appError, factsIn, isAuthError } from '../shared/clean.js';
-import { buildHandoverBrief, mapModelAndEffort, modelLimitLabel } from './handover.js';
+import { buildHandoverBrief, mapModelAndEffort, modelLimitLabel, pickHandoverAccount } from './handover.js';
 import { AtLimit } from './limits.js';
 import { LimitReadings, type LIMITS_POLL } from './limit-readings.js';
+import { paceLine, paceNews } from './pace.js';
 import { ImageStore, inspectImage } from './images.js';
 import { Screens, type Viewer } from './screens.js';
 import { accountKey, normalizeLocalConfig, normalizedAccountKey, parseHiddenAccounts, parseRemovedAccounts, pickNewAccountLook, sameAccount, unusableAccountFolders, type AccountEntry } from './accounts.js';
@@ -384,6 +385,7 @@ export interface EngineOptions {
   quietMs?: number; // a chat in a turn without a sign for this long counts as quiet
   quietCheckMs?: number; // how often that is checked
   interruptMs?: number; // how long an interrupted turn may take to end before its CLI is killed
+  goesOnMs?: number; // how long a CLI may take to go on with what its last agent brought back
   limitRetryMs?: number; // how often a chat at a limit without a reset time may try again
   loopMessages?: number; // after how many messages between two chats the user is asked
   stopTimeoutMs?: number; // how long shutdown waits for each chat's stop()
@@ -458,6 +460,7 @@ export class Engine {
   private readonly quietMs: number;
   private readonly quietCheckMs: number;
   private readonly interruptMs: number;
+  private readonly goesOnMs: number;
   private readonly quietTimer: NodeJS.Timeout;
   private quietChecked: number;
   private closing = false;
@@ -643,6 +646,7 @@ export class Engine {
     this.quietMs = options.quietMs ?? QUIET_MS;
     this.quietCheckMs = options.quietCheckMs ?? QUIET_CHECK_MS;
     this.interruptMs = options.interruptMs ?? INTERRUPT_MS;
+    this.goesOnMs = options.goesOnMs ?? GOES_ON_MS;
     this.started = new StartedChats({
       store: this.store,
       chat: (id) => this.chats.get(id),
@@ -816,7 +820,10 @@ export class Engine {
         account: (id) => this.accounts.get(id),
         adapterOf: (a) => this.adapters[a.provider],
         emit: (event) => this.emit(event),
-        read: (accountId, clears, models, atStart) => this.atLimit.read(accountId, clears, models, atStart),
+        read: (accountId, clears, models, atStart) => {
+          this.tellPace(accountId);
+          this.atLimit.read(accountId, clears, models, atStart);
+        },
       },
       options.limitsPoll,
     );
@@ -2233,6 +2240,23 @@ export class Engine {
     this.emit({ type: 'notify', chatId: chat.id, title, body });
   }
 
+  // An account that will soon be full, once, if that stops a chat at work: not one that the rules then move to another account.
+  private tellPace(accountId: Id): void {
+    const [limits, account] = [this.limits.get(accountId), this.accounts.get(accountId)];
+    if (!limits?.pace || !account) return;
+    const moves = (chat: Chat, model: string | null) =>
+      !chat.openElsewhere && !chat.found && !this.isAccountSeparate(accountId) &&
+      !!pickHandoverAccount({
+        rules: this.rulesFor(chat.projectId, chat.taskId), currentAccountId: accountId, currentProvider: account.provider, accounts: this.accounts, limits: this.limits,
+        triedAccounts: new Set(), cannotRun: (a) => this.cannotRun(a), isWalled: (from, to) => !this.canAccountsMove(from, to), now: this.now(),
+        requiredModel: model, currentModel: chat.model, currentEffort: chat.effort,
+      });
+    const others = [...this.accounts.values()].some((a) => a !== account && a.provider !== 'local' && !this.cannotRun(a));
+    for (const n of paceNews(limits, account, this.chats.values(), this.now(), others, (c, model) => !moves(c, model))) {
+      if (this.readings.paces.tell(accountId, n.p)) this.notify(n.chat, n.title, n.body);
+    }
+  }
+
   /* ---------- chat processes ---------- */
 
   private instructionsFor(chat: Chat): string {
@@ -3335,7 +3359,7 @@ export class Engine {
 
   private settleSoon(chat: Chat, r: Runtime): void {
     clearTimeout(r.over!.timer ?? undefined);
-    r.over!.timer = setTimeout(() => this.store.atomic(() => this.settle(chat, r)), GOES_ON_MS);
+    r.over!.timer = setTimeout(() => this.store.atomic(() => this.settle(chat, r)), this.goesOnMs);
     r.over!.timer.unref();
   }
 
@@ -5158,7 +5182,8 @@ export class Engine {
       const l = this.limits.get(a.id);
       const left = (w: AccountLimits['fiveHour'] | undefined) =>
         w ? { leftPct: Math.max(0, 100 - w.usedPct), resetsAt: w.resetsAt } : l ? 'not reported' : 'not known yet';
-      return { account: a.name, provider: a.provider, fiveHour: left(l?.fiveHour), weekly: left(l?.weekly), models };
+      const fullAtThisPace = paceLine(l, this.now());
+      return { account: a.name, provider: a.provider, fiveHour: left(l?.fiveHour), weekly: left(l?.weekly), ...(fullAtThisPace ? { fullAtThisPace } : {}), models };
     });
     const unusable = visibleAccounts.filter((a) => !usable.includes(a));
     const cannotRun = unusable.length ? { accountsThatCannotRun: unusable.map((a) => ({ account: a.name, why: this.cannotRun(a) })) } : {};

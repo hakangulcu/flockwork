@@ -1,11 +1,13 @@
 // A fake adapter and a running engine for tests. The fake chats are real MCP clients of the engine,
 // like the CLIs are, and run a script per chat instead of a model: no tokens.
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { aroundEach } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Account, Chat, Effort, EngineEvent, ExistingChat, Provider, WindowCommandBody } from '../../src/shared/protocol.js';
@@ -350,8 +352,20 @@ export function git(cwd: string, ...args: string[]): string {
   }).trim();
 }
 
-// A bare origin and a clone of it with one commit on main.
+// A bare origin and a clone of it with one commit on main. Git makes them once for each test file, the tests get copies.
+let made: { origin: string; repo: string } | undefined;
 export function makeRepo(root: string): { origin: string; repo: string } {
+  made ??= gitMakesRepo(mkdtempSync(path.join(os.tmpdir(), 'orch-made-')));
+  const origin = path.join(root, 'origin.git');
+  const repo = path.join(root, 'repo');
+  cpSync(made.origin, origin, { recursive: true });
+  cpSync(made.repo, repo, { recursive: true });
+  const config = path.join(repo, '.git/config');
+  writeFileSync(config, readFileSync(config, 'utf8').replace(made.origin, origin));
+  git(repo, 'update-index', '-q', '--refresh'); // the copies are other files to git
+  return { origin, repo };
+}
+function gitMakesRepo(root: string): { origin: string; repo: string } {
   const origin = path.join(root, 'origin.git');
   const repo = path.join(root, 'repo');
   git(root, 'init', '--quiet', '--bare', '-b', 'main', origin);
@@ -414,6 +428,7 @@ export async function startHarness(
     quietMs?: number;
     quietCheckMs?: number;
     interruptMs?: number;
+    goesOnMs?: number;
     limitRetryMs?: number;
     limitsPoll?: EngineOptions['limitsPoll'];
     geminiLimits?: Adapter['readLimits'];
@@ -466,6 +481,7 @@ export async function startHarness(
     quietMs: opts.quietMs,
     quietCheckMs: opts.quietCheckMs,
     interruptMs: opts.interruptMs,
+    goesOnMs: opts.goesOnMs,
     limitRetryMs: opts.limitRetryMs,
     limitsPoll: opts.limitsPoll,
     loopMessages: opts.loopMessages,
@@ -535,7 +551,7 @@ export async function startHarness(
       h.proc(name).emit({ type: 'item', item: { type: 'permission_request', requestId: 'hold', tool: 'Bash', input: {} } });
     },
     async waitFor(fn, what = 'condition') {
-      const until = Date.now() + 15_000; // below the tests' time limit, so that a wait that fails says for what
+      const until = Date.now() + 45_000; // below the tests' time limit, so that a wait that fails says for what
       for (;;) {
         const v = fn();
         if (v) return v;
@@ -551,6 +567,27 @@ export async function startHarness(
     },
   };
   return h;
+}
+
+// Tests that mostly wait run side by side. Each of them has its own of what the helpers of its file share:
+// what is set in `own` is the running test's, and `shared` has a stand-in for each, which is that of the test that uses it.
+export function perTest<T extends Record<string, object>>(): { own: T; shared: T } {
+  const store = new AsyncLocalStorage<Partial<T>>();
+  aroundEach((run) => store.run({}, run));
+  const all = () => {
+    const mine = store.getStore();
+    if (!mine) throw new Error('Outside of a test');
+    return mine as Record<PropertyKey, any>;
+  };
+  const own = new Proxy({} as T, { get: (_, key) => all()[key], set: (_, key, value) => ((all()[key] = value), true) });
+  const standIn = (key: PropertyKey) =>
+    new Proxy(() => {}, {
+      get: (_, name) => all()[key][name],
+      set: (_, name, value) => ((all()[key][name] = value), true),
+      has: (_, name) => name in all()[key],
+      apply: (_, __, args) => all()[key](...args),
+    });
+  return { own, shared: new Proxy({} as T, { get: (_, key) => standIn(key) as never }) };
 }
 
 // A promise the test resolves later: holds a fake chat inside its turn.
