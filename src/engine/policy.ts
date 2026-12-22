@@ -503,7 +503,8 @@ export class Policy {
   moving(a: Id, b: Id): string | null {
     if (a === b) return null;
     if (!this.whole('moveToOtherAccount')) return `${RULES} do not let work move to another account`;
-    const other = this.host.account(a)?.provider !== this.host.account(b)?.provider;
+    const [from, to] = [a, b].map((id) => this.host.account(id)?.provider);
+    const other = from && to && from !== to;
     return other && !this.whole('moveToOtherVendor') ? `${RULES} do not let work move to another vendor` : null;
   }
 

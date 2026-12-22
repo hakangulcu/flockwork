@@ -1419,7 +1419,7 @@ export class Engine {
 
   // Only what Keep separate says, whether chats talk across accounts or not: for what the app itself shows or takes over.
   private keptApart(a: Side, b: Side): [Id, Id] | null {
-    return this.firstPair(a, b, (x, y) => !this.canAccountsMove(x, y));
+    return this.firstPair(a, b, (x, y) => !accountsCanMove(x, y, (id) => this.accountGroup(id)));
   }
 
   private firstPair(a: Side, b: Side, is: (x: Id, y: Id) => boolean): [Id, Id] | null {
@@ -1432,11 +1432,14 @@ export class Engine {
   // A chat that goes on in the app runs on the account of its folder: what was said in the Claude app on another one, or on
   // one that nobody knows, comes along.
   private assertNoWallToFolder(side: Exclude<Side, Id>, name: string): void {
+    const used = this.accountConfig(usedAccount(side) ?? '')?.name;
+    const where = used ? `"${name}" runs on ${used} in the Claude app` : `The app does not know on which account "${name}" runs in the Claude app`;
+    const moves = this.firstPair(side, side.accountId, (x, y) => !!this.policy.moving(x, y));
+    if (moves) throw new Error(`${where}, and ${this.policy.moving(...moves)}.`);
     const pair = this.keptApart(side, side.accountId);
     if (!pair) return;
     const id = pair.find((x) => this.isAccountSeparate(x))!;
-    const [apart, used] = [id, usedAccount(side)].map((x) => this.accountConfig(x ?? '')?.name);
-    const where = used ? `"${name}" runs on ${used} in the Claude app` : `The app does not know on which account "${name}" runs in the Claude app`;
+    const apart = this.accountConfig(id)?.name;
     const back = this.accounts.has(id) ? '' : `add ${apart} back to the app and `;
     throw new Error(`${where}, and ${apart} is kept separate. Go on with it in the Claude app, or ${back}turn off "Keep it separate from the other accounts" for ${apart} in Setup.`);
   }
