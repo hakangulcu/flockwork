@@ -197,6 +197,16 @@ export class StartedChats {
     return this.kept.find((k) => k.chatId === chatId)?.runs.findLast((r) => r.to === null)?.by;
   }
 
+  // These two have nothing to do with each other: a command of `by` only named the chat.
+  forget(chatId: Id, by: Id): void {
+    const k = this.kept.find((x) => x.chatId === chatId);
+    if (!k) return;
+    k.runs = k.runs.filter((r) => r.by !== by || r.process);
+    if (k.open && !k.runs.some((r) => r.key === k.open!.key)) k.open = null;
+    if (!k.runs.length) this.kept = this.kept.filter((x) => x !== k);
+    this.save();
+  }
+
   // The app shows the session that these runs write to no more: the chat goes on in a copy of it.
   left(chatId: Id): void {
     const k = this.kept.find((x) => x.chatId === chatId);
@@ -366,7 +376,8 @@ export class StartedChats {
 }
 
 // What the app says where a command names the chat and may not have run it.
-export const probably = (by: string): string => `Probably started by "${by}": a command of that chat names this one.`;
+export const PROBABLY = 'Probably started by "';
+export const probably = (by: string): string => `${PROBABLY}${by}": a command of that chat names this one.`;
 
 export function commandOf(input: unknown): string | null {
   const { command, CommandLine } = (input ?? {}) as Record<string, unknown>;

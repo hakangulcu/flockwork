@@ -422,6 +422,19 @@ export class Store {
     });
   }
 
+  // Does a note of the app in this chat begin with these words?
+  hasNote(chatId: Id, begins: string): boolean {
+    return !!this.db.prepare(`SELECT 1 FROM transcript WHERE chat_id = ? AND item LIKE '{"type":"note"%' AND substr(json_extract(item, '$.text'), 1, ?) = ? LIMIT 1`).get(chatId, begins.length, begins);
+  }
+
+  // What the app took for asks of a command of `by`, with these words as their reason, and the answers.
+  deleteRunAsks(chatId: Id, by: Id, reason: string): void {
+    const asks = this.db
+      .prepare(`SELECT id FROM messages WHERE to_id = ? AND ${FROM} = ? AND id LIKE '${RUN_ID}%' AND substr(json_extract(data, '$.reason'), 1, ?) = ?`)
+      .all(chatId, by, reason.length, reason) as Row[];
+    for (const { id } of asks) this.db.prepare('DELETE FROM messages WHERE id IN (?, ?)').run(String(id), `${String(id)}-answer`);
+  }
+
   // Who the chat wrote with: chats, 'user' or 'app'. Not what a command of one chat asked another: the CLI's files have it.
   wroteWith(id: Id): string[] {
     const rows = this.db.prepare(`SELECT DISTINCT json_extract(data, '$.from') AS a, to_id AS b FROM messages WHERE (to_id = ? OR json_extract(data, '$.from') = ?) AND id NOT LIKE '${RUN_ID}%'`).all(id, id) as Row[];

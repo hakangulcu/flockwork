@@ -988,16 +988,16 @@ it('reads what a chat wrote with others also when a command that names it brough
   const dir = repo('code/app');
   const worker = '11111111-2222-4333-8444-555555555555';
   session('s-lead', dir, 'Lead');
-  session('s-other', dir, 'Looks at processes');
+  session('s-other', dir, 'Runs it');
   write(fileOf('s-lead', dir), ...sends('1', 'worker', 'Build it'), gets('2', 'Built'));
-  write(fileOf('s-other', dir), commands('k1', 'ps -o command | grep claude'), result('k1', `claude --resume ${worker}`));
+  write(fileOf('s-other', dir), commands('k1', `claude --resume ${worker} -p 'Go on'`), result('k1', 'Built'));
   await open('s-lead', dir);
   await open('s-other', dir);
   session(worker, dir, 'Worker');
   write(fileOf(worker, dir), gets('1', 'Build it'), ...sends('2', 'uds:/tmp/x.sock', 'Built'));
   await start();
   const written = () => h.engine.snapshot().messages.filter((m) => m.kind === 'tell').map((m) => [m.text, m.from, m.to]).sort();
-  await h.waitFor(() => h.chat('Worker')?.parentId, 'the chat that the command names');
+  await h.waitFor(() => h.chat('Worker')?.parentId && h.chat('Lead'), 'the chat that the command names');
   const [lead, w] = [h.chat('Lead').id, h.chat('Worker').id];
   await h.waitFor(() => written().filter(([, , to]) => !to!.startsWith('not-found')).length === 2, 'both messages');
   expect(written()).toEqual([['Build it', lead, w], ['Built', w, lead]]);
@@ -1765,6 +1765,51 @@ it('adds a chat that only a command names under its caller, and says so when it 
   await looks();
   expect(chats()).toHaveLength(2);
   expect(messages()).toHaveLength(4);
+});
+
+it('puts no chat under one whose command only named it, and takes one out that an earlier version put there', async () => {
+  const [dir, other] = [repo('code/app'), repo('code/other')];
+  const [before, during] = ['11111111-2222-4333-8444-555555555555', '66666666-2222-4333-8444-555555555555'];
+  const at = (ms: number) => ({ timestamp: new Date(clock + ms).toISOString() });
+  session('s-c', dir, 'Caller');
+  const seen = `claude --resume ${before}`;
+  write(fileOf('s-c', dir), { ...commands('k1', 'ps -axo command | grep -E "claude|agy"'), ...at(-50_000) }, { ...result('k1', seen), ...at(-49_000) }, { ...commands('k2', 'python3 ~/agy/list.py'), ...at(-40_000) }, { ...result('k2', seen), ...at(-20_000) });
+  write(fileOf('s-c', dir), { ...commands('k3', 'python3 ~/agy/work.py'), ...at(-15_000) }, { ...result('k3', `made ${during}`), ...at(-5_000) });
+  // It was there before, and wrote since.
+  write(fileOf(before, other), { ...said(other, 'b1', 'There before'), ...at(-60_000) }, answered('b2', 'Done.'));
+  write(fileOf(during, dir), { ...said(dir, 'd1', 'Started by the script'), ...at(-10_000) }, { ...answered('d2', 'Done.'), ...at(-6_000) });
+  await open('s-c', dir);
+  await start();
+  await h.waitFor(() => h.chat('Started by the script')?.parentId, 'the one that the script started');
+  await looks();
+  expect(h.chat('Started by the script').parentId).toBe(h.chat('Caller').id);
+  expect(h.chat('There before')).toBeUndefined();
+  await open(before, other);
+  await h.waitFor(() => h.chat('There before'), 'the one that was there');
+  await looks();
+  expect(h.chat('There before').parentId ?? null).toBeNull();
+
+  // As an earlier version left it.
+  const [{ id }, caller, right] = [h.chat('There before'), h.chat('Caller').id, h.chat('Started by the script').id];
+  const { projectId } = h.chat('There before');
+  const { dataDir } = h;
+  await h.close(true);
+  const store = new Store(dataDir);
+  store.putSetting('calledTrue', '');
+  store.putChat({ ...store.listChats().find((c) => c.id === id)!, parentId: caller, projectId: store.listChats().find((c) => c.id === caller)!.projectId });
+  const note = 'Probably started by "Caller": a command of that chat names this one.';
+  store.appendTranscript(id, at(0).timestamp, { type: 'note', text: note });
+  const message = { from: caller, to: id, replyTo: null, reason: note, status: 'answered' as const, ...{ at: at(0).timestamp } };
+  store.putMessage({ ...message, id: `run-${id}-1`, kind: 'ask', text: 'There before' });
+  store.putMessage({ ...message, id: `run-${id}-1-answer`, kind: 'answer', from: id, to: caller, text: 'Done.', reason: null, replyTo: `run-${id}-1` });
+  store.close();
+  await start();
+  await h.waitFor(() => h.chat('There before') && !h.chat('There before').parentId, 'it stands for itself');
+  await looks();
+  expect(h.chat('There before')).toMatchObject({ id, parentId: null, projectId });
+  expect(messages().filter((m) => m.from === id || m.to === id)).toEqual([]);
+  expect((await lines('There before')).at(-1)).toBe('Not started by "Caller": a command of it only named this one.');
+  expect(h.chat('Started by the script')).toMatchObject({ id: right, parentId: caller });
 });
 
 it('goes on here with a chat that a command started: under its caller, never as a project of its temporary folder, and read only while the caller runs it again', async () => {
