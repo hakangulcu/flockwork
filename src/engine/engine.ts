@@ -641,7 +641,10 @@ export class Engine {
       store: this.store,
       chat: (id) => this.chats.get(id),
       chatWith: (accountId, sessionId) => this.chatWith(accountId, sessionId),
-      ownChat: (pid) => [...this.runtimes].find(([, r]) => r.proc?.pid === pid)?.[0],
+      ownChat: (pid) => {
+        for (const [id, r] of this.runtimes) if (r.proc?.pid === pid) return id;
+        return undefined;
+      },
       canTalk: (a, b) => this.canChatsTalk(a, b),
       saveMessage: (m) => void this.saveMessage(m),
     });

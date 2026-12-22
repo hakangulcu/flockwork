@@ -97,7 +97,19 @@ export function loadFollowCursor(store: Store, chatId: Id): FollowCursor | null 
   }
 }
 
+// Of each cursor, as every look asks it of every chat, and a cursor names up to 500 lines it has seen.
+const floors = new WeakMap<Store, Map<Id, string | null>>();
+
+function floorOf(store: Store, chatId: Id): string | null {
+  let known = floors.get(store);
+  if (!known) floors.set(store, (known = new Map()));
+  let floor = known.get(chatId);
+  if (floor === undefined) known.set(chatId, (floor = loadFollowCursor(store, chatId)?.floor ?? null));
+  return floor;
+}
+
 export function saveFollowCursor(store: Store, chatId: Id, cursor: FollowCursor): void {
+  floors.get(store)?.set(chatId, cursor.floor ?? null);
   store.putSetting(`${FOLLOW_KEY_PREFIX}${chatId}`, JSON.stringify(cursor));
 }
 
@@ -514,7 +526,7 @@ export class OutsideFollower {
     const ownUntil = new Map<string, number>();
     for (const c of chats) {
       if (!starting && this.deps.ownCli(c.id) !== 'none') this.ownRan.set(c.id, Date.now());
-      const floor = loadFollowCursor(this.deps.store, c.id)?.floor;
+      const floor = floorOf(this.deps.store, c.id);
       const until = Math.max(floor ? Date.parse(floor) : 0, this.ownRan.get(c.id) ?? 0);
       if (until) ownUntil.set(c.sessionId!, until);
     }

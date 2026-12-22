@@ -149,6 +149,7 @@ export async function geminiOpenElsewhereIds(
 const ASK_AGAIN_MS = 30_000; // a process that had no session open is asked again after this
 const STARTS_MS = 10_000; // and at every look while it is this new
 const PRINT_STARTS_MS = 60_000; // one that runs a prompt has its conversation open only near its end
+const RUNS_AGY = /^(?:[^ ]*\/)?agy(?: |$)/; // the first word of a command, however long the rest is
 // agy's commands that open no conversation.
 const NO_CHAT = /^\S*\bagy\s+(acp|agents?|changelog|conversations|help|install|login|logout|mcp|mic-serve|models|plugins?|remote-control|server|update|usage)\b/;
 
@@ -168,7 +169,7 @@ export async function geminiOpenSessions(accounts: readonly Account[], realHome:
   const own = opts.ownPids ?? ownGeminiPids;
   const keyOf = (p: Process) => `${p.pid} ${p.startedAt}`;
   const headless = (p: Process) => !p.tty || runsPrint(p.command);
-  const running = processes.filter((p) => path.basename(p.command.split(' ')[0]!) === 'agy' && !own.has(p.pid) && isPidAlive(p.pid) && !NO_CHAT.test(p.command) && (!headless(p) || wanted(p)));
+  const running = processes.filter((p) => RUNS_AGY.test(p.command) && !own.has(p.pid) && isPidAlive(p.pid) && !NO_CHAT.test(p.command) && (!headless(p) || wanted(p)));
   const keys = new Set(running.map(keyOf));
   for (const key of asked.keys()) if (!keys.has(key)) asked.delete(key);
   if (!running.length) return [];
