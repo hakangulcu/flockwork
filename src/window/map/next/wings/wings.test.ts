@@ -163,7 +163,7 @@ it('counts also those that are not drawn, and says nothing is known while the en
   const done = agents.filter((a) => a.state === 'done').length;
   const m = open({ ...day, app }, 1720, 980);
   const said = () => drawn(m).words.map((w) => w.s);
-  expect(said().some((s) => s.startsWith(`${done} agents finished`))).toBe(true);
+  expect(said()).toContain(`${done} finished`); // on the card: here a list has no room
   sync(m, { app, transcripts: day.transcripts, project: 'shop', offline: true }, NOW + 1000);
   sync(m, { app, transcripts: day.transcripts, project: 'shop', offline: true }, NOW + 30 * 60_000);
   m.alive = false;
@@ -192,17 +192,18 @@ it.each([
   [140, { work: 12 }, '140 agents finished'],
   [7, { work: 15 }, '7 agents finished'],
   [7, { work: 24 }, '7 agents finished'],
-])('%i finished and %o: they stand in the list and not as dots, each of the others has its name, and every word can be read', (done, more, head) => {
+])('%i finished and %o: they stand in the list, or where that has no room in the count on the card, and not as dots; each of the others has its name, and every word can be read', (done, more, head) => {
   for (const [w, h] of [...SIZES, [1728, 1117]] as const) {
     const m = open(crew(done, more), w, h);
     read(m);
     const c = m.byId.get('a') as Chat;
     const words = said(m);
-    expect(words).toContain(head);
-    if (done > c.listN) expect(words).toContain(`${done - c.listN} more`);
+    expect(words).toContain(c.listOn ? head : `${done} finished`);
+    if (c.listOn && done > c.listN) expect(words).toContain(`${done - c.listN} more`);
     const there = c.agents.filter((a) => a.app > 0.5);
     expect(there.every((a) => a.st === 'work' || a.st === 'failed')).toBe(true);
     for (const a of there) expect(words).toContain(a.name);
+    if (!('work' in more)) expect([c.listOn, c.list.length > 1]).toEqual([true, true]);
     if (!there.length) expect(c.ext).toEqual({ L: half(m), R: half(m) });
     if ('failed' in more) expect(words.join(' ')).toMatch(/The page did not open, \d/);
     expect(words.filter((s) => s === 'Research')).toEqual([]); // one team alone has no title
@@ -211,6 +212,213 @@ it.each([
     layout(m);
     expect(said(m)).toContain(`${done} finished`);
   }
+});
+
+// The first of them is small, and one that leads it stands before it and those below it. down: a word between it and the next one.
+const small = (done: number, more: Parameters<typeof crew>[1], down: boolean, beside = 0): Day => {
+  let day = crew(done, more);
+  for (let i = 0; i < beside; i++) day = newChat(day, 'b');
+  const word: Message = { id: 'down', from: 'c', to: 'a', kind: 'tell', text: 'Test the phone first, please', replyTo: null, status: 'delivered', reason: null, at: new Date(NOW - 60_000).toISOString() };
+  return { ...day, app: { ...day.app, chats: day.app.chats.map((c) => (c.id === 'b' ? c : { ...c, parentId: 'b' })), messages: [...day.app.messages, ...(down ? [word] : [])] } };
+};
+const fitted = (day: Day, w: number, h: number): Model => {
+  const m = open(day, w, h);
+  m.auto = m.all = true;
+  settle(m);
+  return m;
+};
+const rows = (m: Model) => {
+  const c = m.byId.get('a') as Chat;
+  return drawn(m).words.filter((w) => /\d+ (finished|stopped)/.test(w.s) && w.x0 > (c.x + half(m)) * m.k + m.tx).map((w) => w.s);
+};
+const inWing = (m: Model) => (m.byId.get('a') as Chat).agents.filter((a) => a.app > 0.5).map((a) => a.id);
+
+it.each([
+  [6, { work: 1 }, '6 agents finished', '6 finished'],
+  [6, { failed: 1, stopped: 2 }, '6 agents finished, 2 stopped', '6 finished'],
+  [6, {}, '6 agents finished', '6 finished'],
+])('a small chat, %i finished and %o: they stand in the list, or with a talk below or without room in the count on the card, and never in a row beside it', (done, more, head, count) => {
+  // Beside three more chats the smaller window shows all in the closest way, and has no room for a list.
+  for (const [w, h, beside] of [[1440, 900, 0], [1440, 900, 3], [2324, 1189, 3]] as const)
+    for (const talk of [false, true]) {
+      const list = !talk && (w > 2000 || !beside);
+      const m = fitted(small(done, more, talk, beside), w, h);
+      for (let i = 0; i < 4; i++) {
+        read(m);
+        const c = m.byId.get('a') as Chat;
+        const words = said(m);
+        expect(rows(m)).toEqual([]);
+        expect([words.includes(head), words.includes(count)]).toEqual([list, !list]);
+        if (list && done > c.listN) expect(words).toContain(`${done - c.listN} more`);
+        expect(inWing(m)).toEqual(c.agents.filter((a) => a.st === 'work' || a.st === 'failed').map((a) => a.id));
+        // A press on the count, or on "2 more", is one on all of them.
+        if (!list || done > c.listN) expect(m.hits.map(([id]) => id)).toContain('done:a');
+        zoomTo(m, 1.25);
+        rest(m);
+      }
+    }
+});
+
+it('where a talk goes down from a small chat, who finished stands beside its dot for 3 minutes and who was stopped for 5; then the card alone counts them, also when the last one ended', () => {
+  const at = (down: boolean, min: number, work = 1) => {
+    const day = small(2, { work, stopped: 1 }, down);
+    return { ...day, app: { ...day.app, chats: day.app.chats.map((c) => ({ ...c, agents: c.agents?.map((a) => (a.id === 'done0' || a.state === 'stopped' ? { ...a, endedAt: new Date(NOW - min * 60_000).toISOString() } : a)) })) } };
+  };
+  const wing = (down: boolean, min: number, work = 1) => inWing(fitted(at(down, min, work), 1440, 900)).sort();
+  expect([wing(true, 2), wing(true, 4), wing(true, 6), wing(true, 6, 0)]).toEqual([['done0', 'stopped0', 'working0'], ['stopped0', 'working0'], ['working0'], []]);
+  expect(said(fitted(at(true, 2), 1440, 900))).toEqual(expect.arrayContaining(['1 agent at work', '2 finished', '1 stopped']));
+  expect([wing(false, 2), wing(false, 6)]).toEqual([['stopped0', 'working0'], ['working0']]);
+  // Who stands in the list does not come back into the wing when a talk begins.
+  const m = fitted(at(false, 2), 1440, 900);
+  sync(m, { app: at(true, 2).app, transcripts: {}, project: 'shop' }, NOW);
+  rest(m);
+  expect(inWing(m).sort()).toEqual(['stopped0', 'working0']);
+});
+
+it.each([
+  ['the last one finishes', small(6, { work: 1 }, false), small(7, {}, false)],
+  ['a talk begins below the card', small(6, { work: 1 }, false), small(6, { work: 1 }, true)],
+  ['that talk ends', small(6, { work: 1 }, true), small(6, { work: 1 }, false)],
+])('in a small chat nothing jumps when %s: the cards glide, and none turns back', (_, from, to) => {
+  const m = fitted(from, 1440, 900);
+  rest(m);
+  sync(m, { app: to.app, transcripts: {}, project: 'shop' }, NOW);
+  const way = Array.from({ length: 300 }, () => (layout(m), m.chats.map((c) => c.y)));
+  for (const [i, c] of m.chats.entries()) {
+    const steps = way.slice(1).map((y, n) => y[i]! - way[n]![i]!).filter((d) => Math.abs(d) > 0.05);
+    expect([c.id, Math.max(0, ...steps.map(Math.abs)) < 10, new Set(steps.map(Math.sign)).size < 2]).toEqual([c.id, true, true]);
+  }
+});
+
+it('the name of a team stands over those who are left of it, not on another team, and counts nobody who finished', () => {
+  const day = small(0, { work: 6 }, false);
+  const over = ['working0', 'working2', 'working3']; // all above the lane, and the first one of the second team
+  const chats = day.app.chats.map((c) => ({ ...c, agents: c.agents?.map((a, i) => ({ ...a, run: { id: `r${i < 3}`, name: i < 3 ? 'Fault hunt' : 'Second look', phase: '' }, ...(over.includes(a.id) && { state: 'done' as const, endedAt: new Date(NOW - 9 * 60_000).toISOString() }) })) }));
+  const m = fitted({ ...day, app: { ...day.app, chats } }, 1440, 900);
+  read(m);
+  expect(rows(m)).toEqual([]);
+  expect(said(m)).toEqual(expect.arrayContaining(['Fault hunt', '1 at work', 'Second look', '2 at work', '3 agents finished']));
+});
+
+it('a chat alone on the map keeps its agents beside it and has no list', () => {
+  const day = crew(6, { work: 1 });
+  const m = fitted({ ...day, app: { ...day.app, chats: day.app.chats.slice(0, 1) } }, 900, 560);
+  read(m);
+  expect([rows(m), inWing(m).length, said(m).includes('6 finished'), said(m).includes('6 agents finished')]).toEqual([[], 7, true, false]);
+});
+
+/* ---------- a list costs no words ---------- */
+
+// One leads three and two stand beside it; all but the lead have agents, most of them finished. word: between the first two it leads.
+const six = (word = false): Day => {
+  const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
+  const day = small(0, {}, word);
+  const like = day.app.chats[0]!;
+  const team = (id: string, n: number, work: number) => Array.from({ length: n }, (_, i): MapAgent => ({ id: `${id}${i}`, parentId: null, callId: '', name: `Screen ${i}`, kind: 'researcher', state: i < work ? 'working' : 'done', step: null, startedAt: at(60), endedAt: i < work ? null : at(10 + i), lastAt: at(1), ...(i >= work && { result: 'One text is cut.' }) }));
+  const of = (id: string, by: string | null, n: number, work: number, min: number) => ({ ...like, id, name: `Work on ${id}`, parentId: by, createdAt: at(min), state: 'working' as const, agents: team(id, n, work) });
+  return { ...day, app: { ...day.app, chats: [of('b', null, 0, 0, 80), of('a', 'b', 7, 2, 70), of('c', 'b', 5, 1, 60), of('d', 'b', 6, 1, 50), of('e', null, 3, 1, 40), of('f', null, 4, 0, 30)] } };
+};
+const more = (n: number): Day => {
+  let day = six();
+  for (let i = 0; i < n; i++) day = newChat(day, 'b');
+  return { ...day, app: { ...day.app, chats: day.app.chats.map((c, i) => (i < 6 ? c : { ...c, id: `more${i}`, createdAt: new Date(NOW - 1000 + i).toISOString() })) } };
+};
+const later = (m: Model, day: Day, s: number) => {
+  sync(m, { app: day.app, transcripts: {}, project: 'shop' }, NOW + s * 1000);
+  rest(m);
+  const c = m.byId.get('a') as Chat;
+  return c.listOn ? c.list.map((o) => o.id) : [];
+};
+
+it('six chats are shown as large as without a list, and only where it costs nothing they have one', () => {
+  const at = (w: number, h: number, word: boolean) => {
+    const m = fitted(six(word), w, h);
+    read(m);
+    return [m.k >= (w > 2000 ? 0.93 : 0.9), (m.byId.get('a') as Chat).listOn];
+  };
+  expect([at(1440, 900, true), at(2324, 1189, false), at(2324, 1189, true)]).toEqual([[true, false], [true, true], [true, false]]);
+  expect(at(1440, 900, false)[0]).toBe(true);
+});
+
+it('when chats come the list loses its rows from the end and then goes, and the map stays; no row comes back within a minute, then one after the other', () => {
+  const m = fitted(six(), 2324, 1189);
+  let had = later(m, six(), 0);
+  expect(had.length).toBe(4);
+  const seen = new Set<number>();
+  for (const [i, n] of [2, 3, 4].entries()) {
+    const now = later(m, more(n), 5 + i);
+    expect([n, now, m.k >= 0.929]).toEqual([n, had.slice(0, now.length), true]);
+    seen.add(now.length);
+    had = now;
+  }
+  expect([seen.size > 1, had, said(m).includes('5 finished')]).toEqual([true, [], true]);
+  const back = [10, 30, 66, 68, 70, 72, 74].map((s) => later(m, six(), s).length);
+  expect(back).toEqual([0, 0, 0, 0, 1, 1, 2]);
+});
+
+it('the rows are counted only when something changed, not in the frame in which it came, and not again in each frame while the map glides', () => {
+  const m = fitted(six(), 2324, 1189);
+  rest(m);
+  // Only a count tries the map without a row. Says in which frames there was one.
+  let [rows, counts] = [m.rows, 0];
+  Object.defineProperty(m, 'rows', { get: () => rows, set: (n: number) => void (n === 0 && counts++, (rows = n)), enumerable: true, configurable: true });
+  const run = (day: Day, ms: number, frames: number) => {
+    sync(m, { app: day.app, transcripts: {}, project: 'shop' }, NOW + ms);
+    const at: number[] = [];
+    for (let i = 0; i < frames; i++) {
+      const before = counts;
+      m.clock += m.dt * 1000;
+      layout(m);
+      look(m);
+      if (counts > before) at.push(i);
+    }
+    return at;
+  };
+  for (let i = 1; i <= 8; i++) expect(run(six(), i * 250, 2)).toEqual([]);
+  expect(run(more(2), 5000, 9)).toEqual([1]);
+  expect(m.still).toBe(0); // it glides, and more come
+  expect(run(more(3), 5300, 3)).toEqual([1]);
+  const last = run(more(4), 5400, 400);
+  expect([last.length, last[0]! > 1, last[0]! * m.dt < 0.25]).toEqual([1, true, true]); // it waits a little, and what it finds holds for the end of the way
+});
+
+it('the rows stay as they were while he looks nearer or moves the map, also when chats come; Fit counts them again', () => {
+  const m = fitted(six(), 2324, 1189);
+  zoomTo(m, 1.25);
+  expect([later(m, six(), 1).length, later(m, more(4), 2).length]).toEqual([4, 4]);
+  m.auto = m.all = true;
+  settle(m);
+  expect(later(m, more(4), 3)).toEqual([]);
+});
+
+it('of two cards that he put below each other the list of the upper one never pushes the lower one', () => {
+  const day = six();
+  const m = fitted(day, 2324, 1189);
+  rest(m);
+  const c = m.byId.get('a') as Chat;
+  const { x, y } = corner(m, c);
+  const below = { a: { x, y }, c: { x, y: y + c.h! + 34 + 150 } }; // room for one row, not for four
+  put(m, day, below);
+  m.auto = m.all = true;
+  settle(m);
+  rest(m);
+  expect([c.listOn, c.list.length < 4, Math.round(corner(m, m.byId.get('c') as Chat).y - corner(m, c).y)]).toEqual([true, true, Math.round(c.h! + 184)]);
+});
+
+it('a card that has no room for all it counts says the first part shorter, then leaves out the last ones, never who failed', () => {
+  const foot = (day: Day) => {
+    const m = open(day, 1440, 900);
+    const c = m.byId.get('a') as Chat;
+    const { foot } = c.t;
+    expect(foot.reduce((x, f) => x + width(m, f.text, 13, f.is === 'work' ? 600 : 400) + 16, -16)).toBeLessThanOrEqual(2 * half(m) - 44);
+    return foot.map((f) => f.text);
+  };
+  const lead = (x: Parameters<typeof crew>[1]) => {
+    const day = crew(120, x);
+    const word: Message = { id: 'w', from: 'b', to: 'a', kind: 'tell', text: 'Good', replyTo: null, status: 'delivered', reason: null, at: new Date(NOW - 60_000).toISOString() };
+    return { ...day, app: { ...day.app, messages: [...day.app.messages, word], chats: day.app.chats.map((c) => (c.id === 'c' ? { ...c, parentId: 'a' } : c)) } };
+  };
+  expect(foot(lead({ work: 12, failed: 1, stopped: 3 }))).toEqual(['1 chat, 12 agents', '1 failed', '120 finished']);
 });
 
 it('nothing jumps when one of 25 at work ends and another one comes; from 18 on they close up, and so do the dots of a map that opens', () => {
