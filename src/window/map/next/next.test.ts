@@ -3,9 +3,8 @@ import { events } from '../../../shared/map-data';
 import { come, dayOf, give, newChat, say, step, write, type Case, type Day } from '../../demo/next-day';
 import { judge } from '../geometry/check/measure';
 import type { Size } from '../geometry/types';
-import { lastSaid } from './index';
 import { drawnOf, lay, roomFor, type Laid } from './ground';
-import { movesOf, neighbours, sceneOf, type Scene } from './scene';
+import { lastSaid, movesOf, neighbours, sceneOf, type Scene } from './scene';
 import { Touch } from './touch';
 import { sent } from './Trips';
 
