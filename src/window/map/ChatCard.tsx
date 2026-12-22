@@ -1,12 +1,15 @@
-// One chat on the map: its sign, its name, what it does now and whose account it is on. The rest is in its hover text and,
-// at a click, in the chat itself.
+// One chat on the map: whose account it is on, its name, what it does now, its agents, and what it wants from the user. The
+// rest is in its hover text and, at a click, in the chat itself.
 import { memo } from 'react';
-import type { Chat } from '../../shared/protocol';
-import { AccountIcon, IconButton, Sign } from '../components/parts';
+import type { Chat, Id } from '../../shared/protocol';
+import { Icon, accColor } from '../components/icons';
+import { IconButton, Sign } from '../components/parts';
 import { Model, clock, foundPlace, jobsText } from '../model';
+import { AgentsOf } from './AgentTray';
 import type { MapActs } from './MapView';
-import { CARD_H } from './layout';
-import { saysOf, signOf } from './scene';
+import { Wants } from './Wants';
+import { formIn, formsOf, wordsOf } from './card';
+import { signOf } from './scene';
 
 interface CardProps {
   model: Model;
@@ -14,28 +17,43 @@ interface CardProps {
   x: number; // from the corner of its area
   y: number;
   w: number;
-  drawn: boolean; // its agents show under it
+  h: number;
+  open: boolean; // its agents stand in a tree of their own
   picked: boolean;
-  own: boolean; // the chosen chat, or one it has a line to
   fade: boolean; // not of the account the user looks at
   act: MapActs;
 }
 
 const same = ({ model: was, ...a }: CardProps, { model, ...b }: CardProps) => (Object.keys(b) as (keyof typeof b)[]).every((k) => a[k] === b[k]) && model.showsSame(was, b.c);
 
-export const ChatCard = memo(function ChatCard({ model, c, x, y, w, drawn, picked, own, fade, act }: CardProps) {
+export const ChatCard = memo(function ChatCard({ model, c, x, y, w, h, open, picked, fade, act }: CardProps) {
   const a = model.account(c.accountId);
-  const quiet = ['done', 'new', 'paused'].includes(model.dot(c));
+  const form = formIn(formsOf(model, c, open), h);
+  const says = wordsOf(model, c, open || !!form.agents);
+  const sign = signOf(model, c);
+  const need = says.want && (sign === 'crashed' || sign === 'limit' ? 'stuck' : 'needs');
   return (
-    <div className={['chat', quiet && 'quiet', picked && 'picked', own && 'kin', fade && 'fade'].filter(Boolean).join(' ')} style={{ left: x, top: y, width: w, height: CARD_H }} onContextMenu={(e) => act.menu(e, c)}>
+    <div className={['chat', need, picked && 'picked', fade && 'fade'].filter(Boolean).join(' ')} style={{ left: x, top: y, width: w, height: h, '--c': accColor(a) } as React.CSSProperties} onContextMenu={(e) => act.menu(e, c)}>
       <button className="stop" data-at={c.id} tabIndex={-1} aria-label={`${c.name}, ${a.name}, ${model.label(c)}`} aria-pressed={picked} title={about(model, c)} onClick={() => act.open(c)} onDoubleClick={() => act.full(c)}>
-        <span>
-          <Sign is={signOf(model, c)} />
-          <strong className={c.unread ? 'unread' : ''}>{c.name}</strong>
+        <span className="whose">
+          <Icon name={a.look.icon} />
+          <span>{a.name}</span>
         </span>
-        <span className="says">{saysOf(model, c, drawn)}</span>
+        <span className={`name-of n${says.name}`}>
+          <Sign is={sign} />
+          <strong className={c.unread ? 'unread' : ''}>{c.name}</strong>
+          {says.tag === 'beside' && <small>writes code</small>}
+        </span>
+        {says.tag === 'below' && <small>writes code</small>}
+        <span className={`does n${form.lines}`}>
+          <span>
+            {says.time && <i>{says.time}</i>}
+            <span className="says">{says.text}</span>
+          </span>
+        </span>
       </button>
-      <AccountIcon account={a} />
+      {form.agents && <AgentsOf c={c} names={form.agents === 'names'} onAgent={(id: Id) => act.agent(c, id)} onOpen={() => act.foldAgents(c, '')} />}
+      {says.want && <Wants model={model} c={c} act={act} />}
       <IconButton small icon="more" label={`More of ${c.name}`} title="More" tabIndex={-1} aria-haspopup="menu" onClick={(e) => act.menu(e, c)} />
     </div>
   );

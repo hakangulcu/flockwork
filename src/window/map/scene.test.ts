@@ -7,11 +7,12 @@ import { Model, seenNow } from '../model';
 import { initialState, reduce } from '../state/reducer';
 import { AreaView } from './AreaView';
 import { Asks } from './Asks';
-import { LastLine } from './LastLine';
+import { ChatCard } from './ChatCard';
 import type { MapActs } from './MapView';
+import { formIn, formsOf, wordsOf } from './card';
 import { placeMap } from './layout';
-import { areaText, areasOf, farBand, mapAreas, quietAreas, saysOf, stateOf, talksOf } from './scene';
-import { feetOf, linesOf } from './tray';
+import { areaText, areasOf, farBand, linksOf, mapAreas, quietAreas, saysOf, stateOf, talksOf } from './scene';
+import { linesOf } from './tray';
 
 const NOW = Date.parse('2026-12-17T12:00:00Z');
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -86,30 +87,54 @@ describe('the words on a card', () => {
 });
 
 it('a request has no Allow until it is known that all of it can be read, and shows signs that cannot be seen', () => {
-  const html = renderToStaticMarkup(createElement(Asks, { id: 'a', p: { requestId: 'r', tool: 'Bash', input: { command: 'ls \u202e~' } }, of: 1, name: null, onMore() {}, onAnswer() {} }));
+  const html = renderToStaticMarkup(createElement(Asks, { id: 'a', p: { requestId: 'r', tool: 'Bash', input: { command: 'ls \u202e~' } }, of: 1, onMore() {}, onAnswer() {} }));
   expect(html).toContain('>See what<');
   expect(html).not.toContain('>Allow<');
   expect(html).toContain('ls ⟨U+202E⟩~');
 });
 
-it('the last line of an area names the chat its buttons are for when others want something too, after the buttons', () => {
-  const area = (...states: Chat['state'][]) => {
-    const model = modelOf(states.map((state, i) => chat(`c${i}`, { taskId: 't1', state })));
-    const a = areasOf(model, project)[0]!;
-    return renderToStaticMarkup(createElement(LastLine, { model, a, state: stateOf(model, a), hidden: [], talk: undefined, talks: 0, showAll: false, act: {} as MapActs }));
-  };
-  expect(area('crashed', 'crashed')).toMatch(/Restart<.*Look<.*<b>c0<\/b>.*1(<!-- -->)? more/s);
-  expect(area('crashed')).not.toContain('c0');
+describe('a card', () => {
+  const html = (model: Model, c: Chat, h: number) => renderToStaticMarkup(createElement(ChatCard, { model, c, x: 0, y: 0, w: 200, h, open: false, picked: false, fade: false, act: {} as MapActs }));
+
+  it('says whose account it is, that it writes the code, and since when it does what it does', () => {
+    const model = modelOf([chat('a', { isCoder: true, state: 'working', step: { text: 'Running npm test', since: ago(3) } }), chat('b', { name: 'Find out why 214 rows are missing', isCoder: true, createdAt: ago(3000), lastTurnAt: ago(22 * 60) })]);
+    const [a, b] = model.chats as [Chat, Chat];
+    expect(wordsOf(model, a, false)).toMatchObject({ name: 1, tag: 'beside', text: 'Running npm test', time: '3 min' });
+    expect(wordsOf(model, b, false)).toMatchObject({ name: 2, tag: 'below', time: '22 h ago' });
+    const drawn = html(model, a, formsOf(model, a, false)[0]!.h);
+    for (const word of [model.account(a.accountId).name, 'writes code', 'Running npm test', '3 min']) expect(drawn).toContain(word);
+  });
+
+  it('has up to three agents by name and more as a number, and without room for them says how many work', () => {
+    const agents = (n: number) => Array.from({ length: n }, (_, i) => agent(`g${i}`, i < 2 ? 'working' : 'done'));
+    const of = (n: number) => {
+      const model = modelOf([chat('a', { state: 'working', agents: agents(n) })]);
+      return { model, c: model.chat('a')!, forms: formsOf(model, model.chat('a')!, false) };
+    };
+    expect(of(3).forms.map((f) => f.agents)).toEqual(['names', 'count', null, null]);
+    const many = of(14);
+    expect(many.forms.map((f) => f.agents)).toEqual(['count', null, null]);
+    expect(html(many.model, many.c, many.forms[0]!.h)).toMatch(/14 agents<.*2 work, 12 done/);
+    const least = html(many.model, many.c, many.forms.at(-1)!.h);
+    expect(least).toContain('2 agents at work');
+    expect(least).not.toContain('14 agents<');
+    expect(formIn(many.forms, 0)).toBe(many.forms.at(-1));
+  });
+
+  it('keeps what the user has to do for it, however little room there is', () => {
+    const model = modelOf([chat('a', { state: 'crashed', agents: [agent('x'), agent('y')] })]);
+    expect(html(model, model.chat('a')!, formsOf(model, model.chat('a')!, false).at(-1)!.h)).toMatch(/Restart<.*Look</s);
+  });
 });
 
 describe('who talks to whom', () => {
   const message = (id: string, from: string, to: string, min: number, more: Partial<Message> = {}): Message => ({ id, from, to, kind: 'ask', text: `About ${id}`, replyTo: null, status: 'delivered', reason: null, at: ago(min), ...more });
 
-  it('is one line for two chats that wrote each other lately, none for a chat and its manager; a chosen chat shows all of its own', () => {
-    const chats = [chat('a', { taskId: 't1' }), chat('b', { taskId: 't2' }), chat('c', { parentId: 'a' }), chat('d')];
-    const model = modelOf(chats, { messages: [message('old', 'a', 'd', 90), message('m1', 'a', 'b', 5), message('m2', 'b', 'a', 2), message('m3', 'a', 'c', 1, { kind: 'tell' })] });
-    expect(talksOf(model, project.id).map((x) => x.text)).toEqual(['b asked t1: About m2']);
-    expect(talksOf(model, project.id, 'a').map((x) => x.message.id)).toEqual(['m3', 'm2', 'old']);
+  it('is one line for two chats that wrote each other lately, none for a chat and its manager; a chosen chat has all of its own as well', () => {
+    const chats = [chat('a', { taskId: 't1' }), chat('b', { taskId: 't2' }), chat('c', { parentId: 'a' }), chat('d'), chat('e')];
+    const model = modelOf(chats, { messages: [message('old', 'a', 'd', 90), message('m1', 'a', 'b', 5), message('m2', 'b', 'a', 2), message('m3', 'a', 'c', 1, { kind: 'tell' }), message('m4', 'd', 'e', 6)] });
+    expect(talksOf(model, project.id).map((x) => x.text)).toEqual(['b asked t1: About m2', 'd asked e: About m4']);
+    expect(talksOf(model, project.id, 'a').map((x) => x.message.id)).toEqual(['m3', 'm2', 'm4', 'old']);
   });
 
   it('is also one for a chat and its manager while an ask is open, and when one of them is chosen', () => {
@@ -121,6 +146,14 @@ describe('who talks to whom', () => {
     expect(ids([message('ask', 'coder', 'lead', 2), answer], 'lead')).toEqual(['ask']);
   });
 
+  it('is one between two tasks, with its words when it is the last or of the task of the chosen chat', () => {
+    const chats = [chat('a', { taskId: 't1' }), chat('b', { taskId: 't2' }), chat('c', { taskId: 't1' }), chat('d'), chat('e'), chat('f')];
+    const model = modelOf(chats, { messages: [message('m1', 'a', 'd', 5), message('m2', 'b', 'a', 3), message('m3', 'c', 'b', 2), message('m4', 'e', 'f', 1)] });
+    const links = (chosen: string | null = null) => linksOf(talksOf(model, project.id, chosen), (id) => (id === 'a' || id === 'c' ? 't1' : id === 'b' ? 't2' : 'lone'), chosen).map((l) => [l.from, l.to, l.talks.map((x) => x.message.id), l.told]);
+    expect(links()).toEqual([['lone', 'lone', ['m4'], true], ['t1', 't2', ['m3', 'm2'], false], ['t1', 'lone', ['m1'], false]]);
+    expect(links('a')).toEqual([['lone', 'lone', ['m4'], true], ['t2', 't1', ['m2', 'm3'], true], ['t1', 'lone', ['m1'], true]]);
+  });
+
   it('stays for two chats while one waits for the answer, however many wrote since', () => {
     const pairs = Array.from({ length: 8 }, (_, i) => [`p${i}`, `q${i}`]);
     const chats = [chat('a', { state: 'waiting_for_chat', waitingFor: 'b' }), chat('b'), ...pairs.flat().map((id) => chat(id))];
@@ -130,15 +163,7 @@ describe('who talks to whom', () => {
 });
 
 describe('the agents of a chat', () => {
-  const many = (n: number, failed = 0) => Array.from({ length: n }, (_, i) => agent(`g${i}`, i < failed ? 'failed' : 'working'));
-
-  it('are a line each up to six, then dots with the failed ones by name, and only counted after the turn', () => {
-    const feet = (agents: ChatAgent[], state: Chat['state'] = 'working') => feetOf(chat('a', { state, agents })).map((f) => [f.as, f.failed.length]);
-    expect(feet(many(6))).toEqual([['lines', 0], ['count', 0]]);
-    expect(feet(many(7))).toEqual([['cluster', 0], ['count', 0]]);
-    expect(feet(many(50, 3))).toEqual([['cluster', 2], ['cluster', 0], ['count', 0]]);
-    expect(feet(many(3).map((a) => ({ ...a, state: 'done' })), 'idle')).toEqual([['count', 0]]);
-  });
+  const many = (n: number) => Array.from({ length: n }, (_, i) => agent(`g${i}`));
 
   it('unfold to three levels, with a large group folded and what is deeper counted', () => {
     const deep = [agent('a'), agent('b', 'working', 'a'), agent('c', 'working', 'b'), agent('d', 'working', 'c'), agent('e', 'working', 'd'), agent('big'), ...many(8).map((x) => ({ ...x, parentId: 'big' }))];
@@ -147,16 +172,16 @@ describe('the agents of a chat', () => {
     expect(short(['big'])).toHaveLength(4 + 8);
   });
 
-  it('stand once: unfolded as a tree they are not under the card too', () => {
-    const model = modelOf([chat('a', { taskId: 't1', agents: many(3).map((a) => ({ ...a, state: 'done' })) })]);
+  it('stand once: unfolded as a tree, with the whole name of the chat, they are not on the card too', () => {
+    const model = modelOf([chat('a', { taskId: 't1', name: 'Find out why 214 rows are missing', agents: many(3).map((a) => ({ ...a, state: 'done' })) })]);
     const [a] = areasOf(model, project);
-    const lay = (unfolded: Record<string, string[]>, was?: ReturnType<typeof placeMap>) => placeMap(mapAreas(model, [a!], new Set(), new Set(), unfolded), 1440, was?.kept, !!was);
+    const lay = (unfolded: Record<string, string[]>, was?: ReturnType<typeof placeMap>) => placeMap(mapAreas(model, [a!], new Set(), new Set(), unfolded), { width: 1440, height: 780 }, {}, was?.kept, !!was);
     const shows = (board: ReturnType<typeof placeMap>, unfolded: Record<string, string[]>) => {
-      const html = renderToStaticMarkup(createElement(AreaView, { model, a: a!, box: board.areas[0]!, talk: undefined, talks: 0, sel: null, own: [], only: null, showAll: false, byHand: false, ready: undefined, unfolded, starting: false, act: {} as MapActs }));
-      return ['foot', 'agent-tree'].filter((x) => html.includes(`class="${x}"`));
+      const html = renderToStaticMarkup(createElement(AreaView, { model, a: a!, box: board.areas[0]!, sel: null, only: null, showAll: false, ready: undefined, unfolded, starting: false, act: {} as MapActs }));
+      return ['ags', 'agent-tree'].filter((x) => html.includes(`class="${x}"`));
     };
     const folded = lay({});
-    expect(shows(folded, {})).toEqual(['foot']);
+    expect(shows(folded, {})).toEqual(['ags']);
     expect(shows(lay({ a: [''] }, folded), { a: [''] })).toEqual(['agent-tree']);
   });
 });
