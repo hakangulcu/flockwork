@@ -66,19 +66,19 @@ export function buildRows(events: readonly TranscriptEvent[], live = true, said:
   const say = (before: number) => {
     for (; saidSo < said.length && said[saidSo]!.after < before; saidSo++) rows.push({ kind: 'said', key: `said:${saidSo}:${said[saidSo]!.after}`, ...said[saidSo]! });
   };
-  // The agent whose work shows here and whose call is not held: its row stands where its work begins.
-  const lent = (callId: string): ToolCall | undefined => {
+  // The agent whose work shows here and whose call is not held: its row stands where its work begins, at this line.
+  const lent = (callId: string, at: number): ToolCall | undefined => {
     const e = lead?.findLast(({ item }) => item.type === 'tool_call' && item.callId === callId);
     if (e?.item.type !== 'tool_call') return undefined;
     const tool = callOf(e, e.item);
     calls.set(callId, tool);
-    for (const { seq, at, item } of lead!) {
-      if (seq > e.seq && item.type === 'tool_result' && item.callId === callId) ends(tool, at, item);
+    for (const { seq, at: then, item } of lead!) {
+      if (seq > e.seq && item.type === 'tool_result' && item.callId === callId) ends(tool, then, item);
       if (item.type === 'subagent' && item.callId === callId) agentIs(tool, item);
     }
-    const parent = tool.by ? (calls.get(tool.by) ?? lent(tool.by)) : undefined;
+    const parent = tool.by ? (calls.get(tool.by) ?? lent(tool.by, at)) : undefined;
     if (parent) parent.children.push({ kind: 'tool', key: tool.key, tool });
-    else rows.push({ kind: 'tool', key: `${e.chatId}/lent:${e.seq}`, tool });
+    else rows.push({ kind: 'tool', key: `${e.chatId}/lent:${at}`, tool });
     return tool;
   };
   const unsure = new Set<ToolCall>(); // their results are among the lines that are missing
@@ -118,7 +118,7 @@ export function buildRows(events: readonly TranscriptEvent[], live = true, said:
         if (known && !before.has(known)) break;
         const tool = callOf(e, item);
         calls.set(item.callId, tool);
-        const parent = item.subagentOf ? (calls.get(item.subagentOf) ?? lent(item.subagentOf)) : undefined;
+        const parent = item.subagentOf ? (calls.get(item.subagentOf) ?? lent(item.subagentOf, seq)) : undefined;
         if (parent) parent.children.push({ kind: 'tool', key: tool.key, tool });
         else rows.push({ kind: 'tool', key: tool.key, tool });
         break;

@@ -4,7 +4,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'r
 import type { Chat, Id, PartOf, TranscriptEvent, TranscriptPart } from '../../shared/protocol';
 import type { Model } from '../model';
 import { agentAnswers, type Row } from '../rows';
-import { LoadLines, PANEL_LINES, merge, withSince } from '../state/transcript';
+import { LoadLines, PANEL_LINES, merge, readAgain, withSince } from '../state/transcript';
 import { Button } from './parts';
 
 const NONE: TranscriptEvent[] = [];
@@ -39,14 +39,15 @@ export function useLines(model: Model, c: Chat, from?: number) {
   const { load, reading } = useContext(LoadLines);
   const events = model.transcripts[c.id];
   const lead = model.past[c.id]?.lead ?? NONE;
-  const [first, setFirst] = useState(false);
-  const want = first ? 1 : from;
+  const [times, setTimes] = useState(0); // how often the user went to the beginning
+  const want = times ? 1 : from;
   const has = want !== undefined && !!events?.some((e) => e.seq === want);
   const met = useRef<number | undefined>(undefined);
   if (has) met.current = want;
-  const place = want !== undefined && met.current === want ? want : undefined;
+  const place = has ? want : undefined; // not any more once the view let go of it
+  const here = want === undefined || met.current === want;
   const any = !!events;
-  useUntilDone(any && want !== undefined && place === undefined ? () => load(c.id, { at: want }) : null, 0, [load, c.id, any, want, place]);
+  useUntilDone(any && !here ? () => load(c.id, { at: want }) : null, 0, [load, c.id, any, want, here, times]);
   useEffect(() => {
     reading.current = c.id;
     return () => void (reading.current = null);
@@ -63,9 +64,12 @@ export function useLines(model: Model, c: Chat, from?: number) {
       .catch(() => {})
       .finally(() => (k.busy = false));
   }, [load, c.id, held]);
-  const begin = useCallback(() => setFirst(true), []);
+  const begin = useCallback(() => {
+    met.current = undefined;
+    setTimes((n) => n + 1);
+  }, []);
   const fill = useCallback((of: PartOf) => (keep.current.fills++, load(c.id, of)), [load, c.id]);
-  return { events, lead, place, end, begin, fill };
+  return { events, lead, place, times, end, begin, fill };
 }
 
 // What these agents gave back at their end, by the call that started each: from the lines held, and asked for once if it is older.
@@ -108,7 +112,7 @@ export function useAgentLines(model: Model, c: Chat, callId: string) {
   const held = model.transcripts[c.id] ?? NONE;
   const events = useMemo(() => got && withSince(got, held), [got, held]);
   const missing = !events;
-  useUntilDone(missing ? () => read(c.id, { agent: callId }).then(setGot) : null, 0, [read, c.id, callId, missing]);
+  useUntilDone(missing ? () => read(c.id, { agent: callId }).then((part) => setGot((g) => readAgain(g, part))) : null, 0, [read, c.id, callId, missing, got?.through]);
   const last = useRef(events);
   if (events) last.current = events; // while it is read again
   const before = got?.more ? got.events[0]?.seq : undefined;

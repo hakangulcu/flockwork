@@ -10,8 +10,8 @@ const OVERSCAN = 900;
 // row wrapper contains its children's margins); the browser's scroll anchoring keeps the view still when a row
 // above it changes height, and Still when rows come in above it. At the bottom, new rows keep the view there; but when the
 // user opens or unfolds something, the line they clicked stays where it was.
-// place: the line of the chat to show first, when the user came for it. end: told whether the view stands at the bottom.
-export function Transcript<R extends { key: string }>({ rows, draw, empty, after: tail, place, end: atEnd }: { rows: readonly R[]; draw(row: R): React.ReactNode; empty: React.ReactNode; after?: React.ReactNode; place?: number; end?: { current: boolean } }) {
+// place: the line of the chat to show first, when the user came for it; times: again when this changes. end: told whether the view stands at the bottom.
+export function Transcript<R extends { key: string }>({ rows, draw, empty, after: tail, place, times = 0, end: atEnd }: { rows: readonly R[]; draw(row: R): React.ReactNode; empty: React.ReactNode; after?: React.ReactNode; place?: number; times?: number; end?: { current: boolean } }) {
   const box = useRef<HTMLDivElement>(null);
   const heights = useRef(new Map<string, number>());
   const [view, setView] = useState<View>({ top: 0, height: 800, at: [] });
@@ -103,10 +103,10 @@ export function Transcript<R extends { key: string }>({ rows, draw, empty, after
     if (atEnd) atEnd.current = stick.current;
   });
   const goal = place === undefined ? -1 : rows.findLastIndex((r) => seqOf(r.key) <= place);
-  const went = useRef<number | undefined>(undefined);
+  const went = useRef('');
   useLayoutEffect(() => {
-    if (goal < 0 || went.current === place) return;
-    went.current = place;
+    if (goal < 0 || went.current === `${place} ${times}`) return;
+    went.current = `${place} ${times}`;
     stick.current = false;
     let [tries, next] = [0, 0];
     // More than once: rows get their height only when they are drawn.
@@ -121,7 +121,7 @@ export function Transcript<R extends { key: string }>({ rows, draw, empty, after
     };
     go();
     return () => cancelAnimationFrame(next);
-  }, [goal, place]);
+  }, [goal, place, times]);
   useLayoutEffect(() => {
     const b = box.current;
     if (!b) return;

@@ -16,7 +16,7 @@ import { Transcript } from './Transcript';
 
 // place: the line to show first.
 export function Talk({ model, c, run, place: from, onOpenChat }: { model: Model; c: Chat; run: Run; place?: number; onOpenChat(id: Id): void }) {
-  const { events, lead, place, end, begin, fill } = useLines(model, c, from);
+  const { events, lead, place, end, begin, fill, times } = useLines(model, c, from);
   // A chat between turns, stopped or crashed runs no tool: a call left without a result shows as stopped.
   const live = isRunning(c) || awaitsAnswer(c) || (c.openElsewhere && c.state === 'working');
   const agents = workingAgents(c).map((x) => x.callId).join('\n');
@@ -34,7 +34,7 @@ export function Talk({ model, c, run, place: from, onOpenChat }: { model: Model;
 
   const unfold = (row: Steps, on: boolean) => {
     if (!on) setCame(false);
-    if (on) setUnfolded(row.key, true);
+    if (on) setUnfolded(namesOf(row)[0]!, true);
     else for (const key of namesOf(row)) setUnfolded(key, false);
     folded();
   };
@@ -106,13 +106,13 @@ export function Talk({ model, c, run, place: from, onOpenChat }: { model: Model;
         );
     }
   };
-  return <Transcript rows={rows} draw={draw} place={place} end={end} empty={<FirstMessage model={model} c={c} loading={!events} />} />;
+  return <Transcript rows={rows} draw={draw} place={place} times={times} end={end} empty={<FirstMessage model={model} c={c} loading={!events} />} />;
 }
 
 /* ---------- its steps ---------- */
 
 // Steps are named after the first one, and older lines can put more in front of it.
-const namesOf = (row: Steps) => row.steps.map((s) => `st:${s.key}`);
+const namesOf = (row: Steps) => row.steps.map((s) => `st:${s.kind === 'tool' ? s.tool.key : s.key}`);
 const opened = (row: Steps) => namesOf(row).some(isUnfolded);
 
 const SIGN = { running: ['working', 'Running'], ok: ['done', 'Done'], failed: ['crashed', 'Failed'], stopped: ['new', 'Stopped before it finished'] } as const;

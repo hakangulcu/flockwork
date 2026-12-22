@@ -40,8 +40,21 @@ export function takePart(held: Lines | undefined, part: TranscriptPart, newest =
   const had = held?.events ?? [];
   const events = only ? merge(part.events, had.filter((e) => e.seq > last)) : merge(had, part.events);
   const was = held?.past ?? NO_PAST;
-  const past = newest ? { lead: part.lead, before: part.events[0]?.seq ?? 0, asked: part.asked ?? 0 } : part.lead.length ? { ...was, lead: merge(was.lead, part.lead) } : held?.past;
+  const past = newest ? { lead: merge(agentsOf(events, was.lead), part.lead), before: part.events[0]?.seq ?? 0, asked: part.asked ?? 0 } : part.lead.length ? { ...was, lead: merge(was.lead, part.lead) } : held?.past;
   return { events, past };
+}
+
+// Of the older lines, those of the agents whose steps are among these, and of the agents above them.
+function agentsOf(events: readonly TranscriptEvent[], lead: readonly TranscriptEvent[]): TranscriptEvent[] {
+  const ids = new Set<string>();
+  const above = ({ item }: TranscriptEvent) => item.type === 'tool_call' && item.subagentOf && ids.add(item.subagentOf);
+  if (!lead.length) return [];
+  events.forEach(above);
+  for (let n = -1; n !== ids.size; ) {
+    n = ids.size;
+    for (const e of lead) if (e.item.type === 'tool_call' && ids.has(e.item.callId)) above(e);
+  }
+  return lead.filter(({ item }) => (item.type === 'tool_call' || item.type === 'tool_result' || item.type === 'subagent') && ids.has(item.callId));
 }
 
 // What a chat stands at: its newest lines, as far back as none is missing, and the older ones that still count.
@@ -58,6 +71,12 @@ export function withSince(read: TranscriptPart, events: TranscriptEvent[]): Tran
   const through = read.through ?? 0;
   if (run.length && run[0]!.seq > through + 1) return null;
   return merge(merge(read.lead, read.events), run.filter((e) => e.seq > through));
+}
+
+// The same agent read again: the older steps that were loaded before stay, unless some between the two are missing.
+export function readAgain(was: TranscriptPart | null, part: TranscriptPart): TranscriptPart {
+  if (!was || !part.more || (part.events[0]?.seq ?? 0) > (was.through ?? 0)) return part;
+  return { ...part, events: merge(was.events, part.events), lead: merge(was.lead, part.lead), more: was.more };
 }
 
 // How many messages the chat got.

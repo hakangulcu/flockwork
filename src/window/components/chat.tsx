@@ -312,13 +312,15 @@ export function Composer(props: ComposerProps) {
 
   // The user's own lines in this chat, oldest first, as they would type them: those of the lines that are held without a gap,
   // and in front of them the ones that arrow up asked for.
-  const older = useRef<TranscriptEvent[]>([]);
+  const older = useRef<{ events: TranscriptEvent[]; upTo: number }>({ events: [], upTo: 0 }); // all of them before upTo
   const mine = () => {
     const held = present(model.transcripts[c.id] ?? []);
     const first = held[0]?.seq ?? 1;
-    const all = [...older.current.filter((e) => e.seq < first), ...held];
+    if (older.current.upTo < first) older.current = { events: [], upTo: first }; // the window let go of lines between the two
+    const before = older.current.events;
+    const all = [...before.filter((e) => e.seq < first), ...held];
     return {
-      from: Math.min(first, older.current[0]?.seq ?? first),
+      from: Math.min(first, before[0]?.seq ?? first),
       lines: all
         .flatMap(({ item }) => (item.type === 'user_text' && item.from === 'user' && item.text ? [item.text] : item.type === 'shell' ? [`!${item.command}`] : []))
         .filter((x, i, list) => x !== list[i + 1]),
@@ -338,8 +340,9 @@ export function Composer(props: ComposerProps) {
       asking.current = true;
       read(c.id, { own: from })
         .then(({ events }) => {
-          if (!events.length) return void (older.current = [{ chatId: c.id, seq: 1, at: '', item: { type: 'note', text: '' } }, ...older.current]); // no more of them
-          older.current = [...events, ...older.current];
+          const none: TranscriptEvent = { chatId: c.id, seq: 1, at: '', item: { type: 'note', text: '' } }; // there are no more
+          older.current.events = [...(events.length ? events : [none]), ...older.current.events];
+          if (!events.length) return;
           // Still where the key was pressed: this is what it asked for.
           if (box.current && box.current.value === draft) show(next);
         })

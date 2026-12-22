@@ -60,7 +60,7 @@ export function Terminal(props: {
 }) {
   const { model, c, run, onAnswered } = props;
   const info = model.infoOf(c);
-  const { events, lead, place, end, begin, fill } = useLines(model, c);
+  const { events, lead, place, end, begin, fill, times } = useLines(model, c);
   const running = isRunning(c) || awaitsAnswer(c) || (c.openElsewhere && c.state === 'working');
   const { live, said } = useBeside(c.id);
   const agents = workingAgents(c).map((a) => a.callId).join('\n');
@@ -182,7 +182,7 @@ export function Terminal(props: {
         box.current?.querySelector<HTMLElement>('.say textarea')?.focus({ preventScroll: true });
       }}
     >
-      <Transcript rows={rows} draw={draw} place={place} end={end} empty={<FirstMessage model={model} c={c} loading={!events} />} after={(stops || c.openElsewhere) && <Working key={c.id} model={model} c={c} />} />
+      <Transcript rows={rows} draw={draw} place={place} times={times} end={end} empty={<FirstMessage model={model} c={c} loading={!events} />} after={(stops || c.openElsewhere) && <Working key={c.id} model={model} c={c} />} />
       {!c.found && !c.openElsewhere && (
         <Composer
           term

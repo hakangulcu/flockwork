@@ -164,6 +164,8 @@ describe('chat view rows', () => {
     const show = (l: TranscriptEvent[], older = lead) => buildRows(l, true, [], new Set(), older).map((r) => (r.kind === 'gap' ? `gap ${r.after}-${r.before}` : r.kind === 'tool' ? `${r.tool.callId}:${r.tool.result ?? r.tool.children.length}` : r.kind));
     expect(show(list)).toEqual(['user', '1:ok', 'gap 4-50', '1:second result', 'agent:1', 'turn']);
     expect(show(list.slice(4), [])[0]).toBe('gap 0-50');
+    // Each row is named after the line where it stands, so that a line is found by its number.
+    expect(buildRows(list, true, [], new Set(), lead).map((r) => Number(/\d+$/.exec(r.key)![0]))).toEqual([1, 2, 50, 51, 53, 55]);
     // Once they are all there, each stands in its place.
     const between = [...at(5, [done('2', 'mine'), { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null }, call('3', 'Bash', { command: 'long' })]), ...at(8, Array.from({ length: 12 }, () => ({ type: 'assistant_text', text: 'x' }) as TranscriptItem)), ...lead, ...at(22, Array.from({ length: 28 }, () => ({ type: 'assistant_text', text: 'x' }) as TranscriptItem))];
     const whole = show([...list.slice(0, 4), ...between, ...list.slice(4)]).filter((r) => r !== 'text');
