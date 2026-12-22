@@ -15,6 +15,7 @@ import type { OutsideStatus, Adapter, AccountProbe, AuthProcess, ChatProcess, Ch
 import { addAccountEntry, removeAccountEntry, updateAccountEntry, type AccountEntry } from '../../src/engine/accounts.js';
 import { claudeConfigRoot, encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
+import { createCodexAdapter } from '../../src/engine/adapters/codex.js';
 import type { Process } from '../../src/engine/adapters/common.js';
 import { Engine, type EngineOptions } from '../../src/engine/engine.js';
 import { startServer, type RunningServer } from '../../src/engine/server.js';
@@ -469,6 +470,8 @@ export async function startHarness(
   if (opts.processes) {
     const { openSessions, openSince, describeSession, peerLines, openElsewhereIds, readTranscript, sessionFile, listExisting } = createClaudeAdapter({ home, command: 'false' });
     Object.assign(claude, { openSessions, openSince, describeSession, peerLines, openElsewhereIds, readTranscript, sessionFile, listExisting });
+    const real = createCodexAdapter({ home, command: 'false' });
+    Object.assign(codex, { openSessions: real.openSessions, openSince: real.openSince, describeSession: real.describeSession, openElsewhereIds: real.openElsewhereIds, readTranscript: real.readTranscript, sessionFile: real.sessionFile, listExisting: real.listExisting, outsideStatus: undefined });
   }
   if (opts.geminiLimits) gemini.readLimits = opts.geminiLimits;
   const engine = new Engine({
