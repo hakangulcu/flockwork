@@ -29,9 +29,12 @@ export interface AcpProgram {
   steer: 'prompt' | 'wait' | ((sessionId: string, prompt: acp.ContentBlock[]) => { method: string; params: Json });
   // Is this error of a prompt the account's limit? ACP has no code for it.
   isLimit(error: string): boolean;
-  // The MCP server and tool behind a tool call, from what it was given (rawInput). Null: another tool. Without it the app does not
-  // know its own tools: each call of them asks the user, and a chat that reads only cannot use them.
-  // name: of the tool that is called; null: the program never named it, as a title is no name.
+  // Models that have a limit of their own: the name of the one that is full when a chat on `model` hits it. Null: it is the account's.
+  limitModel?(model: string): string | null;
+  // The MCP server and tool behind a tool call, from the name of the program's own tool and what it was given (rawInput). Null:
+  // another tool. The app lets its own tools run unasked, and in the input of any other tool the model can write what it likes: say
+  // yes only to the tool that the program calls MCP tools with. name null: the program never gave the call one; a title is no name.
+  // Without this the app does not know its own tools: each call of them asks the user, and a chat that reads only cannot use them.
   mcpTool(name: string | null, input: Json): { server: string; tool: string } | null;
   // The name under which the program gets the app's MCP server, where the app's own could belong to another server there too. mcpTool()
   // must then give the app's name back for it, and for no other server.

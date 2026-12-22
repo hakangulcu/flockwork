@@ -70,6 +70,9 @@ export class AcpChat implements ChatProcess {
   private sessionId = '';
   private configOptions: acp.SessionConfigOption[] = [];
   private permissionMode: PermissionMode;
+  private chosenMode: PermissionMode; // the last one asked for
+  private ownMode: string; // the program's own, as it was last set
+  private modeChange: Promise<unknown> = Promise.resolve();
   private instructionsPending: boolean;
   private replaying = false;
   private inTurn = false;
@@ -98,7 +101,9 @@ export class AcpChat implements ChatProcess {
   private permissionCounter = 0;
   // ACP numbers nothing for us; ids start over in every process, so each process gets its own prefix.
   private readonly permissionPrefix = `perm-${randomBytes(4).toString('hex')}`;
-  private arrived: string[] = []; // the updates that came, by type, until the SDK hands them on
+  private arrived: string[] = []; // the updates that came, by type, until the SDK hands them on; ANSWER: a prompt was answered here
+  private lost: string[] = []; // those of this turn that it never handed on
+  private stopReason = ''; // of the last prompt that was answered
   private readonly turnLines = new TurnLines(ACP_UPDATES);
   private stopping = false;
   private exited = false;
@@ -129,7 +134,8 @@ export class AcpChat implements ChatProcess {
         request: (method, params) => this.connection.agent.request(method, params),
         notify: (method, params) => this.connection.agent.notify(method, params),
       }) ?? null;
-    this.permissionMode = options.permissionMode;
+    this.permissionMode = this.chosenMode = options.permissionMode;
+    this.ownMode = program.mode(options.permissionMode, options.readOnly);
     this.instructionsPending = !options.resumeSessionId && options.instructions.trim() !== '';
     child.stderr.on('data', (d) => this.stderr.push(d));
     child.once('exit', (code, signal) => this.onExit(code, signal));
@@ -172,6 +178,8 @@ export class AcpChat implements ChatProcess {
   private onLine(line: string): void {
     const m = parseLine(line);
     if (!m) return line.trim() ? this.unreadable(NOT_JSON) : undefined;
+    // What comes right behind the answer that ends the turn is handed on after it.
+    if (!m.method && (m.result?.stopReason || (m.error && this.openPrompts))) this.arrived.push(ANSWER);
     if (this.program.knownCalls && typeof m.method === 'string') this.onCall(m.method, 'id' in m);
     if (m.method !== 'session/update' || this.replaying || m.params?.sessionId !== this.sessionId) return;
     const type = m.params?.update?.sessionUpdate;
@@ -242,7 +250,7 @@ export class AcpChat implements ChatProcess {
     }
     this.checkModel();
     if (this.options.effort) await this.setOption(optionIds.effort, this.level(this.options.effort));
-    if (!this.program.startsInMode) await this.setMode();
+    if (!this.program.startsInMode) await this.setMode(this.permissionMode);
   }
 
   // The model can change without the app: by a slash command, or by the program itself.
@@ -251,8 +259,8 @@ export class AcpChat implements ChatProcess {
     this.program.checkModel?.(typeof current === 'string' && current ? current : null);
   }
 
-  private async setMode(): Promise<void> {
-    const mode = this.program.mode(this.permissionMode, this.options.readOnly);
+  private async setMode(permissionMode: PermissionMode): Promise<void> {
+    const mode = this.program.mode(permissionMode, this.options.readOnly);
     const option = this.program.optionIds.mode;
     if (option !== null) await this.setOption(option, mode);
     else await this.connection.agent.request('session/set_mode', { sessionId: this.sessionId, modeId: mode });
@@ -285,6 +293,7 @@ export class AcpChat implements ChatProcess {
     this.inTurn = true;
     this.canceled = false;
     this.turnLines.begins();
+    this.arrived = this.arrived.filter((type) => type !== ANSWER);
     this.lastTexts = [];
     this.textOpen = false;
     this.kept = [];
@@ -293,6 +302,7 @@ export class AcpChat implements ChatProcess {
     this.sum = { input: null, output: null, cacheRead: null };
     this.limitHit = false;
     this.error = null;
+    this.stopReason = '';
     this.unseen = [];
     this.steered = [];
     this.setState('working');
@@ -309,7 +319,7 @@ export class AcpChat implements ChatProcess {
   // and so does what came after it; nothing goes in while a permission request waits for the user.
   private sendQueued(): void {
     const { steer } = this.program;
-    if (steer === 'wait' || !this.queued.length || this.permissions.size > 0 || slashName(this.queued[0]!.text) || this.commandRuns) return;
+    if (steer === 'wait' || !this.inTurn || !this.queued.length || this.permissions.size > 0 || slashName(this.queued[0]!.text) || this.commandRuns) return;
     if (steer === 'prompt') void this.send(this.nextQueued()!);
     else void this.steer(steer);
   }
@@ -325,6 +335,7 @@ export class AcpChat implements ChatProcess {
       const { method, params } = call(this.sessionId, this.content(text, images));
       await this.connection.agent.request(method, params);
     } catch {
+      this.takeLost();
       this.giveAgain(taken);
     }
     this.promptAnswered();
@@ -349,7 +360,7 @@ export class AcpChat implements ChatProcess {
     this.permissions.delete(requestId);
     pending.resolve(this.choose(pending.options, allow));
     if (this.permissions.size === 0 && this.state === 'needs_permission') this.setState('working');
-    this.sendQueued();
+    setTimeout(() => this.sendQueued(), 0); // after the answer itself, which the program waits for
   }
 
   async setModel(model: string): Promise<void> {
@@ -361,17 +372,30 @@ export class AcpChat implements ChatProcess {
     await this.setOption(this.program.optionIds.effort, this.level(effort), true);
   }
 
+  // One change behind the other, so that the program gets the last one last. Asking more counts at once, also while an Auto is
+  // on its way; asking less only when the program has taken it.
   async setPermissionMode(mode: PermissionMode): Promise<void | 'restart'> {
     this.program.checkMode?.(mode);
-    const { startsInMode } = this.program;
-    const own = () => this.program.mode(this.permissionMode, this.options.readOnly);
-    const before = own();
-    this.permissionMode = mode;
+    this.chosenMode = mode;
+    if (mode !== 'auto') this.permissionMode = mode;
+    const done = this.modeChange.then(() => this.changeMode(mode));
+    this.modeChange = done.catch(() => {});
+    return done;
+  }
+
+  private async changeMode(mode: PermissionMode): Promise<void | 'restart'> {
+    const own = this.program.mode(mode, this.options.readOnly);
     let done: void | 'restart' = undefined;
-    if (!startsInMode) await this.setMode();
-    else if (own() !== before) done = await this.setMode().catch(() => 'restart' as const);
+    if (!this.program.startsInMode) await this.setMode(mode);
+    else if (own !== this.ownMode) done = await this.setMode(mode).catch(() => 'restart' as const);
+    if (!done) this.ownMode = own;
+    if (this.chosenMode !== mode) return done;
+    this.permissionMode = mode;
     if (mode === 'auto') {
-      for (const id of [...this.permissions.keys()]) this.answerPermission(id, true);
+      for (const id of [...this.permissions.keys()]) {
+        this.answerPermission(id, true);
+        this.hub.emit({ type: 'request_closed', requestId: id, allow: true });
+      }
     }
     return done;
   }
@@ -382,8 +406,7 @@ export class AcpChat implements ChatProcess {
     const unread = [...this.unseen, ...this.queued.filter((q) => !q.byApp).map((q) => q.text)];
     this.queued = [];
     // ACP: after session/cancel the client answers open permission requests with "cancelled".
-    for (const pending of this.permissions.values()) pending.resolve({ outcome: { outcome: 'cancelled' } });
-    this.permissions.clear();
+    this.dropPermissions();
     this.aside?.interrupted?.();
     await this.connection.agent.notify('session/cancel', { sessionId: this.sessionId });
     return unread;
@@ -420,6 +443,8 @@ export class AcpChat implements ChatProcess {
         sessionId: this.sessionId,
         prompt,
       })) as acp.PromptResponse & { usage?: Json };
+      this.takeLost();
+      this.stopReason = response.stopReason;
       if (this.program.limits && slashName(next.text) === this.program.limits.command) {
         this.flushText();
         const limits = this.program.limits.read(this.lastTexts.at(-1) ?? '');
@@ -430,6 +455,7 @@ export class AcpChat implements ChatProcess {
       this.sum.output = add(this.sum.output, response.usage?.outputTokens);
       this.sum.cacheRead = add(this.sum.cacheRead, response.usage?.cachedReadTokens);
     } catch (error) {
+      this.takeLost();
       if (withInstructions) this.instructionsPending = true; // the program has not taken them
       this.flushText();
       const message = this.errorText(error);
@@ -456,23 +482,44 @@ export class AcpChat implements ChatProcess {
     this.flushText();
     this.giveAgain(this.steered); // it took them, and ended without a word on them: once, as a prompt is no steering call
     this.commandRuns = false;
+    // A cut or refused answer must not look like a whole one, also when a message goes on after it.
+    const why = this.canceled || this.error || this.stopping || this.exited ? undefined : CUT[this.stopReason];
+    const cut = why && `${this.program.name} ${why}`;
+    if (cut) this.item({ type: 'error', text: cut });
     const more = this.stopping || this.exited ? null : this.nextQueued();
     if (more) {
       void this.send(more);
       return;
     }
+    if (cut) this.error = cut;
     this.endTurn();
+  }
+
+  // Up to the answer of a prompt the SDK has handed on all that it knows.
+  private takeLost(): void {
+    this.lost.push(...this.arrived.splice(0, this.arrived.indexOf(ANSWER) + 1).filter((type) => type !== ANSWER));
+  }
+
+  // Nobody answers these any more: the turn that asked is over.
+  private dropPermissions(): void {
+    for (const pending of this.permissions.values()) pending.resolve({ outcome: { outcome: 'cancelled' } });
+    this.permissions.clear();
   }
 
   private endTurn(): void {
     this.inTurn = false;
     const odd = this.turnLines.ends();
-    const lost = this.arrived.splice(0); // what came in the turn, and never got to onUpdate
+    const lost = this.lost.splice(0);
+    this.dropPermissions();
     if (this.exited) return;
     this.unreadable(...lost.map((type) => ({ type, why: 'an unknown form' })));
     if (!this.error && !this.canceled) this.unreadable(...odd);
     // account_limit first, so the core knows the chat is at its limit when the turn ends.
-    if (this.limitHit) this.hub.emit({ type: 'account_limit', resetsAt: null });
+    if (this.limitHit) {
+      const now = this.configOptions.find((o) => o.id === this.program.optionIds.model)?.currentValue;
+      const model = this.program.limitModel?.(typeof now === 'string' ? now : this.options.model) ?? null;
+      this.hub.emit({ type: 'account_limit', resetsAt: null, ...(model ? { model } : {}) });
+    }
     const usage: TurnUsage = {
       inputTokens: this.sum.input,
       outputTokens: this.sum.output,
@@ -527,7 +574,9 @@ export class AcpChat implements ChatProcess {
   }
 
   private onPermission(params: acp.RequestPermissionRequest): Promise<acp.RequestPermissionResponse> | acp.RequestPermissionResponse {
+    if (this.canceled) return { outcome: { outcome: 'cancelled' } }; // it crossed the cancel
     // The app's own tools never ask (as --allowedTools does for Claude); auto mode allows everything.
+    // A title never counts for that: it can be the text of a command. Nor does a joined name: "orch__x" is another server than "orch".
     const appTool = this.mcpOf(params.toolCall)?.server === this.options.mcp.name;
     const kind = params.toolCall.kind ?? this.kinds.get(params.toolCall.toolCallId);
     if (this.options.readOnly && !appTool && !(READER_KINDS as readonly unknown[]).includes(kind)) {
@@ -539,6 +588,7 @@ export class AcpChat implements ChatProcess {
       return this.choose(params.options, false);
     }
     if (this.permissionMode === 'auto' || appTool || this.program.unasked?.(this.permissionMode, { ...params.toolCall, kind: (kind ?? null) as acp.ToolKind | null })) return this.choose(params.options, true);
+    if (!this.inTurn) return { outcome: { outcome: 'cancelled' } }; // the user is asked only in a turn
     this.flushText();
     const requestId = `${this.permissionPrefix}-${++this.permissionCounter}`;
     const tool = params.toolCall;
@@ -733,13 +783,21 @@ export class AcpChat implements ChatProcess {
     this.exited = true;
     this.exitSignal = signal;
     this.aside?.exited();
-    for (const pending of this.permissions.values()) pending.resolve({ outcome: { outcome: 'cancelled' } });
-    this.permissions.clear();
+    this.dropPermissions();
     this.connection.close();
     const error = this.stopping ? null : this.stderr.value || `${this.program.name} exited unexpectedly (${signal ?? `code ${code}`})`;
     this.hub.emit({ type: 'exit', code, ...(signal ? { signal } : {}), error });
   }
 }
+
+const ANSWER = '(answer)'; // no type of an update
+
+// The reasons ACP has for a turn that ended before its work was done.
+const CUT: Record<string, string> = {
+  max_tokens: 'stopped at the longest answer it may give: this one is cut.',
+  max_turn_requests: 'stopped at the number of steps it may take in one turn: the work is not done.',
+  refusal: 'refused to go on with this.',
+};
 
 // The kinds of tool a reading chat may use. The others ACP knows are edit, delete, move, switch_mode and other: "other",
 // or no kind at all, can be anything, so it is refused too.
