@@ -1,0 +1,6 @@
+.stage-page{display:flex;height:100vh}
+.sp-card{height:100%;padding:var(--s8) var(--s12);border-radius:var(--r-card);background:var(--card);overflow:hidden}.sp-card b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sp-card:not(.near) b{font-size:calc(13px*var(--k));line-height:calc(18px*var(--k))}.sp-card p{margin-top:var(--s4);color:var(--second);font-size:var(--small);line-height:18px}
+.stage-page .stage-links path{fill:none;stroke:var(--line);stroke-width:calc(1.5px*var(--k))}
+.sp-dot{position:absolute;left:0;top:0;width:12px;height:12px;margin:-6px;border-radius:var(--r-round);background:var(--link)}
+.sp-tools{position:absolute;left:var(--s16);bottom:var(--s12);display:flex;align-items:center;gap:var(--s12);padding:var(--s8) var(--s12);border-radius:var(--r-card);background:var(--float)}.sp-tools button{color:var(--link)}.sp-tools button:disabled{color:var(--off)}
