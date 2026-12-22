@@ -14,7 +14,7 @@ import { claude } from './claude.mjs';
 import { Gone, serve, sleep } from './clis.mjs';
 import { Played, random } from './played.mjs';
 import { print, results } from './report.mjs';
-import { chatsAreRight, mapIsRight, messagesAreRight } from './truth.mjs';
+import { allIsRight, chatsAreRight, mapIsRight, messagesAreRight } from './truth.mjs';
 import { Chat } from './work.mjs';
 
 const { values: o } = parseArgs({
@@ -117,9 +117,8 @@ function makeHome() {
 const app = new App(folders);
 app.on('silent', (type) => wrong.push({ what: `the engine did not reply to "${type}" within a minute`, chat: '', message: null, at: Date.now() }));
 let clis = null;
-const views = []; // what stood in front, since when: { at, project }; null: no map to see
-const seen = [];
-const pauses = [];
+const views = []; // what stood in front, since when: { at, project }; null: all projects; undefined: nothing to measure
+const window = { seen: [], shown: [], layers: [], pauses: [], frames: 0, longest: 0, cost: 0 }; // what page.js saw
 const samples = [];
 const moves = []; // when the map was moved
 let stopped = null; // why the brake stopped it
@@ -136,20 +135,30 @@ async function until(what, ms, ready) {
 }
 const event = (what) => (played.event(what), say(what));
 
-// The user turns to a project (null: all of them). A page that has just loaded takes no key yet.
+const cannot = (what, where) => wrong.push({ what: `the window ${what}`, chat: where, message: null, at: Date.now() });
+const nameOf = (project) => (project === 'home' ? 'Home' : project === null ? 'All projects' : `Project ${project + 1}`);
+// The user turns to a project, to all of them (null) or to Home. A page that has just loaded cannot do it yet.
 async function look(project) {
-  const tab = project === null ? 0 : project + 1;
-  for (let i = 0; i < 100 && (await app.page('front()')) !== tab; i++) {
-    await app.page(`view(${tab})`);
-    await wait(100);
-  }
-  views.push({ at: Date.now(), project });
+  views.push({ at: Date.now(), project: undefined });
+  let there = null;
+  for (let i = 0; i < 100 && (there = await app.page(`turn(${JSON.stringify(project)})`)) == null; i++) await wait(100);
+  if (there) views.push({ at: Date.now(), project });
+  else cannot('does not turn there', nameOf(project));
+}
+// The map moves for 4 s, while the test goes on.
+async function moveIt() {
+  const view = views.at(-1);
+  moves.push(Date.now());
+  const back = await app.page(`move(4000, ${JSON.stringify(view.project)})`);
+  if (!back && view === views.at(-1)) cannot('does not come back after the map was moved', nameOf(view.project));
 }
 async function take() {
   const got = await app.page('take()');
-  if (!got?.seen) return;
-  seen.push(...got.seen);
-  pauses.push(...got.pauses);
+  if (!got) return;
+  for (const k of ['seen', 'shown', 'layers', 'pauses']) window[k].push(...got[k]);
+  window.frames += got.frames;
+  window.cost += got.cost;
+  window.longest = Math.max(window.longest, got.longest);
 }
 const accountId = (name) => {
   const { accounts } = app.state;
@@ -346,6 +355,8 @@ async function play() {
   await brake();
   result.dbStart = dbBytes();
   await look(0);
+  await take();
+  Object.assign(window, { frames: 0, longest: 0, cost: 0 }); // the start is no work yet
   const from = (result.from = Date.now());
   const total = want.minutes * 60_000;
   lag = 0;
@@ -374,11 +385,11 @@ async function play() {
         wrong.push({ what: `${what}: ${err.message}`, chat: '', message: null, at: Date.now() });
       }
     } else if (views.at(-1).project !== undefined) {
-      if (second % 12 === 0) await look([0, 1, 2, null][(second / 12) % 4]);
-      else if (second % 12 === 5) {
-        moves.push(Date.now());
-        await app.page('move(4000)');
-      }
+      const onMap = views.at(-1).project !== 'home';
+      if (second % 12 === 0) await look([0, 1, 2, null, 'home'][(second / 12) % 5]);
+      else if (onMap && second % 12 === 2) await app.page('unfold()');
+      else if (onMap && second % 12 === 5) void moveIt();
+      else if (onMap && second % 12 === 11) await app.page('foldAll()');
     }
     await wait(1_000);
   }
@@ -410,11 +421,15 @@ async function play() {
   result.wrong = wrong;
   wrong.push(...messagesAreRight(played, app, await app.allMessages(), result));
   wrong.push(...chatsAreRight(played, app, tasks));
+  const maps = [];
   for (const project of app.projects.keys()) {
     await look(project);
-    await wait(1_500);
-    wrong.push(...mapIsRight(played, project, (await app.page('map()')) ?? []));
+    maps.push(await app.page(`map(${project})`));
+    wrong.push(...mapIsRight(played, app, tasks, project, maps.at(-1)));
   }
+  await look(null);
+  wrong.push(...allIsRight(played, app, tasks, maps, await app.page('far()')));
+  await look(0);
   await app.order('picture', { file: at('map.png') });
 
   say(`Nothing happens for ${want.idle} s`);
@@ -430,7 +445,12 @@ async function play() {
   result.restartMs = await app.start();
   result.restartEngineMs = app.starts.at(-1).ready - app.starts.at(-1).from;
   await wait(5_000);
-  wrong.push(...chatsAreRight(played, app, tasks, true).map((w) => ({ ...w, what: `after a new start: ${w.what}` })));
+  const again = chatsAreRight(played, app, tasks, true);
+  for (const project of app.projects.keys()) {
+    await look(project);
+    again.push(...mapIsRight(played, app, tasks, project, await app.page(`map(${project})`), true));
+  }
+  wrong.push(...again.map((w) => ({ ...w, what: `after a new start: ${w.what}` })));
   return result;
 }
 const stoppedName = (id) => played.chats.get(app.chats.get(id)?.name)?.stopped;
@@ -461,7 +481,7 @@ for (const e of ['uncaughtException', 'unhandledRejection']) process.on(e, (err)
 let code = 1;
 try {
   const result = await play();
-  const report = results({ ...result, played, app, seen, pauses, samples, views, moves, faults, lag });
+  const report = results({ ...result, played, app, samples, views, moves, faults, lag, window });
   code = print(report) ? 0 : 1;
   const out = path.resolve(o.out ?? path.join(ROOT, 'out', `load-${new Date().toISOString().slice(0, 19).replaceAll(':', '-')}.json`));
   fs.mkdirSync(path.dirname(out), { recursive: true });

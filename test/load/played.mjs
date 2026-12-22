@@ -10,9 +10,10 @@ const BAD_NEWS = /failed|lost when|not delivered|cancelled|No reply|did not|cras
 
 export class Played {
   chats = new Map(); // name -> what the test knows of it
-  agents = new Map(); // name -> { chat, name, parent, at, end: 'done' | 'cut' | null }
+  agents = new Map(); // name -> { chat, name, parent, at, end: 'done' | 'cut' | null, endAt }
   messages = new Map(); // id -> { id, from, to, kind, at, reads: [{ at, chat, turn }], answers: [...], named, refused, left }
   steps = new Map(); // source -> when each step began, by its number
+  counts = new Map(); // chat -> how many agents it had, each time that changed: { at, working, done }; done null: its turn was cut
   tickets = new Map(); // "<asker> <ticket>" -> message id
   events = []; // the trouble: { at, what }
 
@@ -26,6 +27,10 @@ export class Played {
     const at = this.steps.get(source);
     at.push(Date.now());
     return `${source} #${at.length}`;
+  }
+  count(chat, name = chat.name) {
+    if (!this.counts.has(name)) this.counts.set(name, []);
+    this.counts.get(name).push({ at: Date.now(), working: chat?.working ?? 0, done: chat && [...chat.done] });
   }
   event(what) {
     this.events.push({ at: Date.now(), what });

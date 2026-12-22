@@ -97,13 +97,27 @@ export function chatsAreRight(played, app, tasks, again = false) {
   return wrong;
 }
 
-// What the window shows of one project when all is done.
-export function mapIsRight(played, project, cards) {
+// The area of the map that a chat stands in: its task's, or one of the two for the chats outside tasks. One that a command
+// started stands with the chat that ran the command.
+function areaOf(played, app, tasks, c) {
+  if (c.kind === 'command') return areaOf(played, app, tasks, played.chats.get(c.parent));
+  return c.task !== null ? tasks[c.project][c.task].id : `${c.kind === 'app' ? 'lone' : 'term'}:${app.projects[c.project]}`;
+}
+const onMap = (played, project) => [...played.chats.values()].filter((c) => c.project === project && c.opened && (c.kind === 'app' || c.session));
+
+// What the window shows of one project when all is done (page.js, map): each chat has one card, in its area, under its
+// parent and at rest, with its agents as they were. again: after a new start, which keeps no agents.
+export function mapIsRight(played, app, tasks, project, map, again = false) {
   const wrong = [];
   const bad = (what, chat) => wrong.push(fault(`on the map: ${what}`, chat, Date.now()));
-  const byName = Map.groupBy(cards, (c) => /\bc\d{3}\b/.exec(c.name)?.[0]);
-  for (const c of played.chats.values()) {
-    if (c.project !== project || !c.opened || (c.kind !== 'app' && !c.session)) continue;
+  if (!map) return bad('it cannot be read', `Project ${project + 1}`), wrong;
+  const chats = onMap(played, project);
+  for (const { area, said } of map.folded) {
+    const there = chats.filter((c) => areaOf(played, app, tasks, c) === area).length;
+    if (said !== there) bad(`a folded area says that it has ${said} chats, and it has ${there}`, area);
+  }
+  const byName = Map.groupBy(map.cards, (c) => c.name);
+  for (const c of chats) {
     const mine = byName.get(c.name) ?? [];
     byName.delete(c.name);
     if (mine.length !== 1) {
@@ -111,17 +125,74 @@ export function mapIsRight(played, project, cards) {
       continue;
     }
     const [card] = mine;
+    if (!card.seen) bad('its card cannot be seen', c.name);
+    if (card.area !== areaOf(played, app, tasks, c)) bad('its card stands in another area', c.name);
+    const parents = map.lines.filter(([, to]) => to === c.name).map(([from]) => from);
+    if (parents.join() !== (c.parent ?? '')) bad(`a line leads to it from ${parents.join(' and ') || 'no chat'}, not from ${c.parent ?? 'none'}`, c.name);
     if (!(c.stopped ? /, Stopped$/ : /, Done(, not read yet)?$/).test(card.label)) bad(`its card says "${card.label}"`, c.name);
-    const last = new Map([...played.agents.values()].filter((a) => a.chat === c.name && a.turn === c.turn).map((a) => [a.name, a.end]));
-    const shown = card.agents.map((a) => a.name);
+    if (!(c.stopped ? ['paused'] : ['done', 'unread']).includes(card.sign)) bad(`its card has the sign "${card.sign}"`, c.name);
+    if (/ #\d+|at work/.test(card.says)) bad(`its card says "${card.says}" while it does nothing`, c.name);
+
+    const { agents } = card;
+    const last = new Map([...played.agents.values()].filter((a) => a.chat === c.name && a.turn === c.turn).map((a) => [a.name, a]));
+    const shown = agents.named.map(([name]) => name);
+    if (agents.twice) bad('its agents stand under its card and once more as a tree', c.name);
+    if (agents.inGroups) bad(`${agents.inGroups} of its agents stay folded`, c.name);
+    if (agents.as && agents.working + agents.done + agents.failed !== shown.length) bad(`it says that it has ${agents.working + agents.done + agents.failed} agents, and shows ${shown.length}`, c.name);
     // They leave with their CLI, for example when the user stops the chat.
-    for (const [a, end] of last) if (end === 'done' && !c.cli.dead.signal.aborted && shown.filter((x) => x === a).length !== 1) bad(`agent ${a} stands there ${shown.filter((x) => x === a).length} times`, c.name);
-    for (const a of card.agents) {
-      const { chat, turn } = played.agents.get(a.name) ?? {};
-      if (chat !== c.name || turn < c.from) bad(`agent ${a.name} is not of its last turn`, c.name);
-      else if (last.get(a.name) === 'done' ? a.state !== 'done' : a.state === 'working') bad(`agent ${a.name} is "${a.state}" and ended (${last.get(a.name)})`, c.name);
+    if (!again && !c.cli.dead.signal.aborted)
+      for (const [a, { end }] of last) {
+        const times = shown.filter((x) => x === a).length;
+        if (end === 'done' && times !== 1) bad(`agent ${a} stands there ${times} times`, c.name);
+      }
+    for (const [name, state, parent] of agents.named) {
+      const a = played.agents.get(name);
+      if (a && a.chat !== c.name) bad(`agent ${name} of ${a.chat} stands under it`, c.name);
+      else if (!a || a.turn < c.from) bad(`agent ${name} is not of its last turn`, c.name);
+      else if (last.get(name)?.end === 'done' ? state !== 'done' : state === 'working') bad(`agent ${name} is "${state}" and ended (${a.end})`, c.name);
+      if (a?.chat === c.name && parent !== a.parent) bad(`agent ${name} stands under ${parent ?? 'the chat itself'}, not under ${a.parent ?? 'the chat itself'}`, c.name);
     }
   }
-  for (const [name, list] of byName) bad(`a card "${list[0].name}" of no chat in this project`, name);
+  for (const [name, list] of byName) bad(`${list.length} cards "${name}" of no chat in this project`, name);
+  return wrong;
+}
+
+// All projects at once, when all is done (page.js, far): each task is one card with a sign for each of its chats, or, in a
+// small project, each chat is one; what has no card is counted. maps: what the map of each project showed.
+export function allIsRight(played, app, tasks, maps, far) {
+  const wrong = [];
+  const bad = (what, where) => wrong.push(fault(`in All projects: ${what}`, where, Date.now()));
+  const cards = Map.groupBy(far?.cards ?? [], (c) => c.at);
+  for (const [i, id] of app.projects.entries()) {
+    const name = `Project ${i + 1}`;
+    const band = far?.bands.find((b) => b.name === name);
+    if (!band) {
+      bad('it is not there', name);
+      continue;
+    }
+    const areas = new Map([...tasks[i].map((t) => t.id), `lone:${id}`, `term:${id}`].map((key) => [key, []]));
+    for (const c of onMap(played, i)) areas.get(areaOf(played, app, tasks, c)).push(c);
+    for (const [key, chats] of areas) if (!chats.length && key.includes(':')) areas.delete(key);
+    // As tasks, or as chats: then a task without any stands for itself.
+    const asTasks = [...areas].some(([key, chats]) => chats.length && cards.has(key));
+    const items = new Map([...areas].flatMap(([key, chats]) => (asTasks || !chats.length ? [[key, chats]] : chats.map((c) => [app.chatNamed(c.name)[0]?.id, [c]]))));
+    let there = 0;
+    for (const [key, chats] of items) {
+      const mine = cards.get(key) ?? [];
+      cards.delete(key);
+      there += mine.length;
+      if (mine.length > 1) bad(`it has ${mine.length} cards`, mine[0].name);
+      if (!mine.length || !asTasks || !chats.length) continue;
+      const [{ name: task, signs, says }] = mine;
+      // Agents that failed stand there in place of the signs, until the user looks at them.
+      const failed = (maps[i]?.cards ?? []).filter((c) => c.area === key).reduce((n, c) => n + (c.agents.failed ?? 0), 0);
+      if (failed && says === `${failed} ${failed === 1 ? 'agent' : 'agents'} failed`) continue;
+      const rest = signs.filter((s) => ['done', 'unread', 'paused'].includes(s)).length;
+      if (signs.length !== chats.length) bad(`its card has ${signs.length} signs${says && ` and says "${says}"`}, and ${chats.length} chats are in it`, `${name}, ${task}`);
+      else if (rest !== signs.length) bad(`its card has the signs ${signs.join(', ')} while nothing works`, `${name}, ${task}`);
+    }
+    if (there + band.more !== items.size) bad(`it shows ${there} and says ${band.more} more, and it has ${items.size} ${asTasks ? 'tasks' : 'chats'}`, name);
+  }
+  for (const [key, [card]] of cards) bad(`a card "${card.name}" of nothing that is there`, key);
   return wrong;
 }
