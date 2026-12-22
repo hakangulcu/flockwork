@@ -715,6 +715,43 @@ it('keeps a chat that one on the map names, however long it is closed, and what 
   expect(h.events.filter((e) => e.type === 'snapshot')).toEqual([]); // no project came for them, and none left
 });
 
+it('finds the closed chat at the other end of a message by its id in that file, and says so when no file has it', async () => {
+  const dir = repo('code/app');
+  const talk = { ...calls('1', 'SendMessage', { to: 'builder', summary: 'S1', message: 'Build it' }) };
+  const got = { kind: 'peer', from: 'uds:/tmp/x.sock', verifiedPeerPid: 999991, msg_id: 'm-1', name: 'planner', body: 'Build it' };
+  const ok = (n: string) => gives(n, 'sent', { success: true, message: 'sent', msg_id: `m-${n}` });
+  session('s-plan', dir, 'Planner');
+  session('s-build', dir, 'Builder in a file');
+  session('s-quote', dir, 'Only quotes it');
+  session('s-fork', dir, 'Fork of the planner');
+  for (const sid of ['s-plan', 's-fork']) write(fileOf(sid, dir), talk, ok('1'));
+  write(fileOf('s-plan', dir), calls('2', 'SendMessage', { to: 'ghost', summary: 'S2', message: 'Are you there?' }), ok('2'));
+  write(fileOf('s-build', dir), { type: 'user', uuid: 'g1', isMeta: true, origin: got, message: { role: 'user', content: 'Build it' } });
+  write(fileOf('s-quote', dir), said(dir, 'q1', JSON.stringify({ kind: 'peer', msg_id: 'm-2' })));
+  await open('s-plan', dir);
+  await start();
+  const of = (text: string) => h.engine.snapshot().messages.find((m) => m.text === text);
+  await h.waitFor(() => of('Build it') && of('Are you there?'), 'both messages');
+  await looks();
+  const { id } = h.chat('Planner');
+  expect(of('Build it')).toMatchObject({ from: id, to: h.chat('Builder in a file').id, summary: 'S1' });
+  expect(of('Build it')!.statusReason).toBeUndefined();
+  expect(of('Are you there?')).toMatchObject({ from: id, to: 'not-found:ghost', statusReason: 'To a chat called "ghost", which this app did not find.' });
+  expect(chats().map((c) => c.name).sort()).toEqual(['Builder in a file', 'Planner']);
+  expect(h.engine.snapshot().pairs).toHaveLength(1);
+
+  // It is there after all: the same message gets its chat.
+  const { id: message } = of('Are you there?')!;
+  session('s-ghost', dir, 'Ghost');
+  write(fileOf('s-ghost', dir), { type: 'user', uuid: 'g2', isMeta: true, origin: { ...got, msg_id: 'm-2', body: 'Are you there?' }, message: { role: 'user', content: 'Are you there?' } });
+  await h.close(true);
+  await start();
+  await h.waitFor(() => of('Are you there?')!.to === h.chat('Ghost')?.id, 'its chat');
+  expect(of('Are you there?')).toMatchObject({ id: message, from: id });
+  expect(of('Are you there?')!.statusReason).toBeUndefined();
+  expect(h.engine.snapshot().messages).toHaveLength(2);
+});
+
 it('makes a found chat one of the app when the user imports it, with nothing twice', async () => {
   const dir = repo('code/app');
   session('s-1', dir, 'Fix the login');

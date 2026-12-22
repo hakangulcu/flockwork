@@ -456,7 +456,9 @@ export interface MessagePart {
 
 export interface Message {
   id: Id;
-  from: Id | 'user' | 'app'; // 'app': a note the app writes, e.g. that an ask was lost when it quit
+  // 'app': a note the app writes, e.g. that an ask was lost when it quit. An id that begins with 'not-found:' is of no chat of
+  // the app: one outside, which the app did not find, and what the other side calls it.
+  from: Id | 'user' | 'app';
   to: Id | 'user';
   kind: MessageKind;
   text: string;

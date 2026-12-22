@@ -161,6 +161,8 @@ type Row = Record<string, unknown>;
 // The ids of what a command of one chat asked another begin so (started.ts).
 export const RUN_ID = 'run-';
 export const pastKey = (chatId: Id): string => `past-messages:${chatId}`; // setting: what a chat wrote before the app had it is read
+// A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
+export const NOT_FOUND = 'not-found:';
 const FROM = "json_extract(data, '$.from')";
 
 const parse = <T>(row: Row | undefined): T | undefined => (row ? (JSON.parse(String(row.data)) as T) : undefined);
@@ -248,6 +250,10 @@ export class Store {
     this.db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(key, value);
   }
 
+  settingsFrom(prefix: string): { key: string; value: string }[] {
+    return (this.db.prepare('SELECT key, value FROM settings WHERE key >= ? AND key < ?').all(prefix, `${prefix}\uffff`) as Row[]).map((r) => ({ key: String(r.key), value: String(r.value) }));
+  }
+
   /* projects, tasks, chats */
 
   listProjects(): Project[] {
@@ -294,7 +300,7 @@ export class Store {
   // Who the chat wrote with: chats, 'user' or 'app'. Not what a command of one chat asked another: the CLI's files have it.
   wroteWith(id: Id): string[] {
     const rows = this.db.prepare(`SELECT DISTINCT json_extract(data, '$.from') AS a, to_id AS b FROM messages WHERE (to_id = ? OR json_extract(data, '$.from') = ?) AND id NOT LIKE '${RUN_ID}%'`).all(id, id) as Row[];
-    return rows.map((r) => String(r.a === id ? r.b : r.a));
+    return rows.map((r) => String(r.a === id ? r.b : r.a)).filter((other) => !other.startsWith(NOT_FOUND));
   }
 
   // The chats with a message that the app made: all but what two chats in terminals told each other (peers.ts) and what a
@@ -451,7 +457,7 @@ export class Store {
       this.db
         .prepare(
           `SELECT ${FROM} AS a, to_id AS b, COUNT(*) AS n, MIN(json_extract(data, '$.at')) AS first, MAX(json_extract(data, '$.at')) AS last FROM messages
-           WHERE kind NOT IN ('note', 'shell') AND ${FROM} NOT IN ('user', 'app', to_id) AND to_id NOT IN ('user', 'app') GROUP BY a, b`,
+           WHERE kind NOT IN ('note', 'shell') AND ${FROM} NOT IN ('user', 'app', to_id) AND to_id NOT IN ('user', 'app') AND to_id NOT LIKE '${NOT_FOUND}%' AND ${FROM} NOT LIKE '${NOT_FOUND}%' GROUP BY a, b`,
         )
         .all() as Row[]
     ).map((r) => ({ from: String(r.a), to: String(r.b), n: Number(r.n), first: String(r.first), last: String(r.last) }));

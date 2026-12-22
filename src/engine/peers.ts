@@ -24,7 +24,8 @@ import { claudeConfigRoot } from './adapters/claude-common.js';
 import { isPidAlive } from './adapters/common.js';
 import type { ImportedTranscriptEntry, PeerLine } from './adapters/types.js';
 import type { ClaudeApp } from './claude-app.js';
-import type { Store } from './store.js';
+import type { Lost } from './lost-ends.js';
+import { NOT_FOUND, type Store } from './store.js';
 
 const START_SLACK_MS = 1_000; // the record's start time is given to the second
 const SENT_SLACK_MS = 60_000; // the result that says a message went out can be written after the other side has it
@@ -42,6 +43,7 @@ export interface PeerDeps {
   bring(sessionId: string): Promise<void>; // a closed chat comes in, if there is one (closed.ts)
   accounts(): Account[];
   saveMessage(message: Message): void;
+  lost(chat: Chat, message: Omit<Lost, 'file'>): void; // its other chat is not known: the files of closed ones may say it (lost-ends.ts)
   offer(chat: Chat, sessionId: string): void; // a chat outside the app that this one talked to
   log(line: string): void;
 }
@@ -52,6 +54,8 @@ interface Half {
   summary: string | null;
   text: string;
   at: IsoTime;
+  name?: string; // what it calls the other chat
+  message?: Id; // which stands without that chat, as nobody found it
 }
 
 interface SessionRecord {
@@ -129,13 +133,14 @@ export class PeerMessages {
       }
       return;
     }
-    const mine: Half = { chatId: chat.id, side: peer.side, summary: peer.summary, text: peer.text, at };
+    const name = peer.side === 'sent' ? peer.to : peer.fromName;
+    const mine: Half = { chatId: chat.id, side: peer.side, summary: peer.summary, text: peer.text, at, ...(name ? { name } : {}) };
     if (kept && kept.chatId !== chat.id && kept.side !== peer.side) {
       const named = peer.side === 'received' && peer.app ? await this.other(await this.deps.app.cliOf(peer.app)) : undefined;
       if (this.deps.closing()) return;
       if (named && named.id !== chat.id) kept.chatId = named.id;
       const other = this.known().find((c) => c.id === kept.chatId);
-      if (other) return this.make(peer.msgId, peer.side === 'sent' ? [mine, kept] : [kept, mine]);
+      if (other) return this.make(peer.msgId, peer.side === 'sent' ? [mine, kept] : [kept, mine], kept.message);
     }
     if (kept?.chatId === chat.id) return; // read again
 
@@ -150,6 +155,35 @@ export class PeerMessages {
       this.deps.offer(chat, sessionId);
     }
     this.deps.store.putSetting(key, JSON.stringify(mine));
+    if (!sessionId) this.deps.lost(chat, { msgId: peer.msgId, side: peer.side, at });
+  }
+
+  // Those with one side that were there before the engine started.
+  resume(): void {
+    for (const { key, value } of this.deps.store.settingsFrom(keyOf(''))) {
+      const kept = parseKept(value);
+      const chat = kept && 'chatId' in kept ? this.known().find((c) => c.id === kept.chatId) : undefined;
+      if (chat) this.deps.lost(chat, { msgId: key.slice(keyOf('').length), side: (kept as Half).side, at: (kept as Half).at });
+    }
+  }
+
+  isOpen(msgId: string): boolean {
+    const kept = parseKept(this.deps.store.setting(keyOf(msgId)));
+    return !!kept && 'chatId' in kept;
+  }
+
+  // Nobody knows the other chat: the message stands with its name in words, until one turns up that has it too.
+  notFound(msgId: string): void {
+    const kept = parseKept(this.deps.store.setting(keyOf(msgId)));
+    if (!kept || 'done' in kept || kept.message || !this.known().some((c) => c.id === kept.chatId)) return;
+    const there = `${NOT_FOUND}${kept.name ?? ''}`;
+    const [from, to] = kept.side === 'sent' ? [kept.chatId, there] : [there, kept.chatId];
+    const called = kept.name ? `a chat called "${kept.name}"` : 'another chat';
+    const message: Message = { ...told(from, to, kept.text, kept.summary, kept.at), statusReason: `${kept.side === 'sent' ? 'To' : 'From'} ${called}, which this app did not find.` };
+    this.deps.store.atomic(() => {
+      this.deps.saveMessage(message);
+      this.deps.store.putSetting(keyOf(msgId), JSON.stringify({ ...kept, message: message.id }));
+    });
   }
 
   // One side of a message that went through the Claude app.
@@ -203,8 +237,8 @@ export class PeerMessages {
     if (!m.message && cli && !there) this.deps.offer(chat, cli);
   }
 
-  private make(msgId: string, [sent, received]: [Half, Half]): void {
-    const message = told(sent.chatId, received.chatId, sent.text || received.text, sent.summary, sent.text ? sent.at : received.at);
+  private make(msgId: string, [sent, received]: [Half, Half], id?: Id): void {
+    const message = { ...told(sent.chatId, received.chatId, sent.text || received.text, sent.summary, sent.text ? sent.at : received.at), ...(id ? { id } : {}) };
     this.deps.store.atomic(() => {
       this.deps.saveMessage(message);
       this.deps.store.putSetting(keyOf(msgId), JSON.stringify({ done: message.id }));
@@ -263,7 +297,7 @@ function parseKept(raw: string | undefined): Half | { done: Id | null } | null {
     const v = JSON.parse(raw) as Partial<Half> & { done?: unknown };
     if (v.done) return { done: typeof v.done === 'string' && v.done ? v.done : null };
     return typeof v.chatId === 'string' && (v.side === 'sent' || v.side === 'received') && typeof v.text === 'string' && typeof v.at === 'string'
-      ? { chatId: v.chatId, side: v.side, summary: typeof v.summary === 'string' ? v.summary : null, text: v.text, at: v.at }
+      ? { chatId: v.chatId, side: v.side, summary: typeof v.summary === 'string' ? v.summary : null, text: v.text, at: v.at, ...(typeof v.name === 'string' ? { name: v.name } : {}), ...(typeof v.message === 'string' ? { message: v.message } : {}) }
       : null;
   } catch {
     return null;

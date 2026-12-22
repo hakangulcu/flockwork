@@ -3,7 +3,7 @@
 import { appError } from '../shared/clean.js';
 import type { Chat, Id, Message, PairCount } from '../shared/protocol.js';
 import type { ClaudeApp } from './claude-app.js';
-import type { Store } from './store.js';
+import { NOT_FOUND, type Store } from './store.js';
 
 const LOOK_MS = 2_000;
 
@@ -127,7 +127,7 @@ export class Links {
 }
 
 // Written by one chat to another. A note is the app's, and what a shell command printed is nobody's.
-const between = (m: Message): boolean => ![m.from, m.to].some((x) => x === 'user' || x === 'app') && m.from !== m.to && m.kind !== 'note' && m.kind !== 'shell';
+const between = (m: Message): boolean => ![m.from, m.to].some((x) => x === 'user' || x === 'app' || x.startsWith(NOT_FOUND)) && m.from !== m.to && m.kind !== 'note' && m.kind !== 'shell';
 
 function count(p: PairCount, from: Id, n: number, first: string, last: string): void {
   if (from === p.a) p.sent = (p.sent ?? 0) + n;
