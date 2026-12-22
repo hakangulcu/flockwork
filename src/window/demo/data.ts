@@ -472,6 +472,7 @@ export function makeDemo(now = Date.now()): DemoData {
     ownScreen: { claude: false, gemini: false, local: false },
     loopBrake: true,
     showOpenChats: true,
+    openWith: { editors: [{ id: 'vscode', name: 'VS Code' }, { id: 'zed', name: 'Zed' }], terminals: [{ id: 'iterm', name: 'iTerm' }, { id: 'terminal', name: 'Terminal' }], editor: 'vscode', terminal: 'iterm' },
     apiKeySet: false,
     setup: {
       completedAt: null,

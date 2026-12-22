@@ -15,6 +15,7 @@ import { addAccountEntry, loadAccountEntries, normalizedAccountKey, parseHiddenA
 import { openDoor, type Door } from './door.js';
 import { Engine } from './engine.js';
 import { acquireLock, cleanEnv, watchParent } from './lifecycle.js';
+import { macPrograms } from './open-in.js';
 import { parseOrigins, startServer } from './server.js';
 import { Store } from './store.js';
 
@@ -66,6 +67,7 @@ async function main(): Promise<void> {
     removeAccountEntry: (entry) => removeAccountEntry(dataDir, entry, home),
     rescanAccounts: (hidden) => loadAccountEntries(dataDir, home, process.env.PATH ?? '', hidden),
     accountsFile: path.join(dataDir, 'accounts.json'),
+    programs: process.platform === 'darwin' ? macPrograms(home) : undefined,
   });
   const token = randomBytes(32).toString('hex');
   const server = await startServer({

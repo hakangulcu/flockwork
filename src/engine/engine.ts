@@ -145,8 +145,9 @@ import { readTrail } from './trail.js';
 import { ChatFinder } from './finder.js';
 import { PeerMessages } from './peers.js';
 import { OutsideFollower, ranOutside, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
+import { Opener, type Programs } from './open-in.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
-import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, pushTask, type TaskBranch, type Work } from './merge.js';
+import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, pushTask, pushedLink, type TaskBranch, type Work } from './merge.js';
 import { Unreadable } from './unreadable.js';
 import {
   baseBranchProblem,
@@ -156,6 +157,7 @@ import {
   copyProblem,
   findCode,
   finishWorktree,
+  listWorktrees,
   makeWorktree,
   nestedWorktrees,
   real,
@@ -399,6 +401,7 @@ export interface EngineOptions {
   // How often watched outside session files are stat-polled alongside fs.watch (default 1 s).
   followPollMs?: number;
   mergeLook?: typeof MERGE_LOOK;
+  programs?: Programs; // starts the user's programs; without it nothing can be opened
   limitsPoll?: Partial<typeof LIMITS_POLL>;
 }
 
@@ -520,6 +523,7 @@ export class Engine {
   private ownScreen: Record<Provider, boolean>;
   private loopBrake: boolean;
   private showOpenChats: boolean;
+  private readonly opener: Opener | null;
   private readonly contextWindows: Record<string, number>; // by modelKey: the size of its context, as a chat of the app reported last
   private readonly loopMessages: number;
   // Per-local-account concurrency gate: active chat ids and FIFO queue of waiting chat ids.
@@ -625,6 +629,7 @@ export class Engine {
     );
     this.ownScreen = { claude: this.store.setting('claudeScreen') !== 'off', gemini: this.store.setting('geminiScreen') !== 'off', local: false };
     this.loopBrake = this.store.setting('loopBrake') !== 'off';
+    this.opener = options.programs ? new Opener(options.programs, this.store) : null;
     this.showOpenChats = this.store.setting('showOpenChats') !== 'off';
     this.contextWindows = JSON.parse(this.store.setting('contextWindows') ?? '{}') as Record<string, number>;
     this.chatsCrossAccount = this.store.setting('chatsCrossAccount') !== 'false';
@@ -1749,6 +1754,7 @@ export class Engine {
       ownScreen: this.ownScreen,
       loopBrake: this.loopBrake,
       showOpenChats: this.showOpenChats,
+      openWith: this.opener?.offered(),
       apiKeySet: 'ANTHROPIC_API_KEY' in process.env,
       setup: this.setupState(),
     };
@@ -6216,6 +6222,34 @@ export class Engine {
     return { repoPath: this.project(task.projectId).repoPath, worktreePath: task.worktreePath, branch: task.branch, baseBranch: task.baseBranch, codeWorktreePath: task.codeWorktreePath };
   }
 
+  private async linkOf(task: Task): Promise<string | null> {
+    return task.branch ? pushedLink({ repoPath: this.project(task.projectId).repoPath, baseBranch: task.baseBranch, branch: task.branch }) : null;
+  }
+
+  private async openIn({ of, what, file }: Extract<WindowCommand, { type: 'open_in' }>): Promise<null> {
+    if (!this.opener) throw new Error('This engine opens no programs.');
+    const chat = 'chatId' in of ? this.chat(of.chatId) : null;
+    const task = 'taskId' in of ? this.task(of.taskId) : chat?.taskId ? this.task(chat.taskId) : null;
+    if (what === 'github') {
+      await this.opener.page(task && (await this.linkOf(task)));
+      return null;
+    }
+    if (chat) {
+      await this.opener.folder(chat.cwd, what);
+      return null;
+    }
+    const dir = task!.worktreePath;
+    if (!dir) throw new Error(`Task "${task!.name}" has no worktree.`);
+    if (!(await listWorktrees(this.project(task!.projectId).repoPath)).some((w) => w.path === real(dir))) throw new Error(`git does not know the worktree of "${task!.name}" at ${dir}.`);
+    let changed: string | undefined;
+    if (file) {
+      changed = (await mergeChanges(this.branchOf(task!), file.at))?.files[file.no]?.path;
+      if (changed === undefined) throw new Error('The files changed after the panel showed them: look at them again.');
+    }
+    await this.opener.folder(dir, what, changed);
+    return null;
+  }
+
   private heldByMerge(chat: Chat): boolean {
     return chat.isCoder && !!chat.taskId && this.landing.get(chat.taskId)?.what === 'merge';
   }
@@ -7573,6 +7607,10 @@ export class Engine {
         if (!cmd.on) this.letGoOn(() => true);
         this.emit({ type: 'loop_brake', on: cmd.on });
         return null;
+      case 'set_open_with':
+        this.opener?.choose(cmd.kind, String(cmd.program));
+        if (this.opener) this.emit({ type: 'open_with', openWith: this.opener.offered() });
+        return null;
       case 'set_show_open_chats':
         if (cmd.on === this.showOpenChats) return null;
         this.showOpenChats = cmd.on;
@@ -7728,6 +7766,10 @@ export class Engine {
         return mergeChanges(this.branchOf(this.task(cmd.taskId)), cmd.at);
       case 'get_merge_diff':
         return mergeDiff(this.branchOf(this.task(cmd.taskId)), cmd.at, cmd.path);
+      case 'open_in':
+        return this.openIn(cmd);
+      case 'get_link':
+        return this.linkOf(this.task(cmd.taskId));
       case 'merge_task':
         return this.mergeBranch(this.task(cmd.taskId), cmd.at);
       case 'push_task':

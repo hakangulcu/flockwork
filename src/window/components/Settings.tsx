@@ -11,6 +11,7 @@ import { Choose, Switch } from './choose';
 import { Line, Seldom } from './line';
 import { LookLines } from './LookLines';
 import { NoAccounts } from './NoAccounts';
+import { OpenWithLines } from './OpenWithLines';
 import { OrchLines } from './OrchRow';
 import { FoundLines, ProjectLines, useProjectDraft } from './ProjectLines';
 import { AllowedAccounts, AllowedProviders, Instructions, LimitLines, MayPublish, StartsOn, UsedAgain, type RuleProps } from './RuleLines';
@@ -349,6 +350,7 @@ function Main(props: SettingsProps) {
         <Switch on={app.showOpenChats} onSwitch={(on) => void run({ type: 'set_show_open_chats', on }).catch(() => {})} />
       </Line>
       <OrchLines />
+      <OpenWithLines model={model} run={run} />
       <InstructionsOf {...p} />
       <Seldom
         name="chats"

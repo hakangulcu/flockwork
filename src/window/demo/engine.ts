@@ -425,6 +425,10 @@ export class DemoEngine implements Connection {
         return demoChanges(this.merge(body.taskId).branch);
       case 'get_merge_diff':
         return demoDiff(this.merge(body.taskId).branch, body.path);
+      case 'open_in':
+        throw new Error('This is the demo: nothing opens from here.');
+      case 'get_link':
+        return this.app.tasks.find((t) => t.id === body.taskId)?.branch ? this.merge(body.taskId).link : null;
       case 'merge_task':
       case 'push_task': {
         const m = this.merge(body.taskId);
@@ -595,6 +599,9 @@ export class DemoEngine implements Connection {
         return null;
       case 'set_loop_brake':
         this.emit({ type: 'loop_brake', on: body.on });
+        return null;
+      case 'set_open_with':
+        this.emit({ type: 'open_with', openWith: { ...this.app.openWith!, [body.kind]: body.program } });
         return null;
       case 'set_show_open_chats':
         this.emit({ type: 'show_open_chats', on: body.on });
