@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
 import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-day';
 import { spread } from './calm';
-import { fit, look, outside, settle, show, unreveal, zoomTo } from './camera';
+import { look, outside, settle, show, unreveal, zoomTo } from './camera';
 import { layout, sized } from './layout';
 import { COLOURS, newModel, valuesOf, type Chat, type Model } from './model';
 import { paint, type Palette } from './paint';
@@ -157,37 +157,50 @@ function press(m: Model, id: string, covered: number): [left: number, right: num
   return [(c.x - half(m)) * m.k + m.tx, (c.x + half(m)) * m.k + m.tx];
 }
 
-it.each([[1728, 1117], [1440, 900], [1020, 700]])('brings what was opened clear of the side, also when it unfolds there: %i x %i', (width, height) => {
-  for (const id of ['l', 'p', 'q', 'u']) {
-    const m = open(dayOf('led', NOW), width, height);
-    rest(m);
-    const before = view(m);
-    const [left, right] = press(m, id, 700);
-    expect([id, left >= 23]).toEqual([id, true]);
-    if (width > 1020) expect([id, right <= width - 700 - 23]).toEqual([id, true]); // else the card is wider than the room
-    unreveal(m);
-    rest(m);
-    if (id === 'p') expect(view(m)).toEqual(before); // the one that was unfolded already
+it.each([[1728, 1117], [1440, 900], [1020, 700]])('brings what was opened clear of the side with its name in sight, also when it unfolds there or the map is large: %i x %i', (width, height) => {
+  for (const id of ['l', 'p', 'q', 'u'])
+    for (const large of [1, 1.25]) {
+      const m = open(dayOf('led', NOW), width, height);
+      rest(m);
+      if (large > 1) zoomTo(m, large);
+      rest(m);
+      const [left, right] = press(m, id, 700);
+      const room = width - 700;
+      expect([id, large, left >= 23]).toEqual([id, large, true]);
+      if (right - left <= room - 48) expect([id, large, right <= room - 23]).toEqual([id, large, true]);
+    }
+});
+
+it('shows the map as if nothing had been open, once the side is shut in a window of another size', () => {
+  for (const [w, h, w2, h2] of [[1728, 1117, 1100, 700], [1100, 700, 1728, 1117]] as const) {
+    const after = (id: string | null) => {
+      const m = open(dayOf('led', NOW), w, h);
+      m.unfolded = 'u';
+      rest(m);
+      if (id) press(m, id, 700);
+      sized(m, w2, h2);
+      settle(m);
+      if (id) expect(press(m, id, 700)[0]).toBeGreaterThanOrEqual(23);
+      unreveal(m);
+      rest(m);
+      return [m.level, ...view(m).map((n) => Math.round(n))];
+    };
+    expect([w, ...after('u')]).toEqual([w, ...after(null)]);
   }
 });
 
-it('fits anew once the side is shut in a window of another size', () => {
-  for (const [from, to] of [[[1728, 1117], [1100, 700]], [[1100, 700], [1728, 1117]]] as const) {
-    const m = open(dayOf('led', NOW), ...from);
-    fit(m);
-    rest(m);
-    press(m, 'p', 700);
-    sized(m, ...to);
-    settle(m);
-    const [left] = press(m, 'p', 700);
-    expect(left).toBeGreaterThanOrEqual(23);
-    unreveal(m);
-    rest(m);
-    const shut = view(m);
-    fit(m);
-    rest(m);
-    expect(shut).toEqual(view(m));
-  }
+it('zooms from where the map is, also right after the side is shut', () => {
+  const m = open(dayOf('led', NOW), 1440, 900);
+  rest(m);
+  const before = view(m);
+  m.dt = 1 / 30;
+  show(m, 'u', 700);
+  for (let i = 0; i < 3; i++) (layout(m), look(m));
+  unreveal(m);
+  rest(m);
+  zoomTo(m, 1.25);
+  rest(m);
+  expect(m.tx).toBeCloseTo(720 - (720 - before[1]!) * 1.25, 0);
 });
 
 it('leaves the map lit when a chat is open that is not on it', () => {
