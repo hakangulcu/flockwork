@@ -906,6 +906,7 @@ export class Engine {
         now: () => this.now(),
         closing: () => this.closing,
         store: this.store,
+        takesNoWrite: () => this.held.takesNoWrite(),
         getChat: (id) => this.chats.get(id),
         allChats: () => [...this.chats.values()],
         isDoneTask: (taskId) => !!taskId && this.tasks.get(taskId)?.status === 'done',
@@ -3093,12 +3094,9 @@ export class Engine {
             return;
           }
           const ends = event.type === 'turn_end' || event.type === 'exit';
-          const handle = () => {
-            this.onProcessEvent(chat.id, proc, event);
-            if (ends) this.outside.ownTurnOver(chat);
-          };
+          const handle = () => this.onProcessEvent(chat.id, proc, event);
           const what = `handling a ${event.type} event of ${this.who(chat.id, chat)}`;
-          if (ends || event.type === 'account_limit' || this.held.waits(chat.id)) return this.held.do(chat.id, what, handle);
+          if (ends || event.type === 'account_limit' || this.held.waits(chat.id)) return this.held.do(chat.id, what, handle, () => ends && this.outside.ownTurnOver(chat));
           try {
             this.store.atomic(handle);
           } catch (err) {

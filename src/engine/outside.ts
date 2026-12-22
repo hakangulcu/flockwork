@@ -250,6 +250,7 @@ export interface OutsideDeps {
   now(): number;
   closing(): boolean;
   store: Store;
+  takesNoWrite(): boolean; // the database, since one failed
   getChat(id: Id): Chat | undefined;
   allChats(): Chat[];
   isDoneTask(taskId: Id | null): boolean;
@@ -426,11 +427,15 @@ export class OutsideFollower {
     }
   }
 
-  // It is over: what is in the file now is in the transcript already.
-  ownTurnOver(chat: Chat): void {
-    if (!this.ownTurns.has(chat.id) || this.deps.ownCli(chat.id) === 'busy') return;
-    this.ownTurns.delete(chat.id);
-    if (!this.canFollow(chat)) return;
+  // It is over: what is in the file now is in the transcript already. False: that could not be kept, as on a full disk. Until
+  // it is, nobody may read the file: the turn would come in a second time, as one from outside.
+  ownTurnOver(chat: Chat, starting = false): boolean {
+    if (!this.ownTurns.has(chat.id) || (!starting && this.deps.ownCli(chat.id) === 'busy')) return true;
+    if (!this.canFollow(chat)) {
+      this.ownTurns.delete(chat.id);
+      return true;
+    }
+    if (this.deps.takesNoWrite()) return false; // to try would stop the engine for the time that a write waits, at every look
     this.known.delete(chat.id);
     const file = this.resolveFile(chat);
     let st: fs.Stats | null = null;
@@ -442,10 +447,13 @@ export class OutsideFollower {
     const at = new Date(this.deps.now()).toISOString();
     const cursor: FollowCursor = { ...this.blankCursor(), ...(st && file ? { file, dev: st.dev, ino: st.ino, offset: st.size } : {}), lastAt: at, floor: at, gate: true };
     try {
-      saveFollowCursor(this.deps.store, chat.id, cursor);
+      this.deps.store.atomic(() => saveFollowCursor(this.deps.store, chat.id, cursor), true);
     } catch (err) {
-      this.deps.log(`keeping where a turn of a chat ended failed: ${appError(err)}`); // a full disk: the look for the others goes on
+      this.deps.log(`keeping where a turn of a chat ended failed: ${appError(err)}`); // the look for the others goes on
+      return false;
     }
+    this.ownTurns.delete(chat.id);
+    return true;
   }
 
   // Asked right before the app starts this chat's CLI or writes to it: two programs must never write one session. Follows
@@ -458,6 +466,7 @@ export class OutsideFollower {
     const adapter = account ? this.deps.getAdapter(account.provider) : undefined;
     if (!account || !adapter || (!chat.openElsewhere && !this.canFollow(chat))) return chat.openElsewhere;
     const sessionId = chat.sessionId;
+    const kept = this.ownTurnOver(chat, starting);
     let open: boolean;
     try {
       open = (await this.openIds(account, adapter, [chat], false, starting)).has(sessionId);
@@ -465,6 +474,7 @@ export class OutsideFollower {
       return chat.openElsewhere;
     }
     if (chat.sessionId !== sessionId || this.deps.closing()) return chat.openElsewhere;
+    if (!kept) return open;
     await this.settle(chat, open, starting).catch((err: unknown) => this.deps.log(`following a chat failed: ${appError(err)}`));
     return chat.openElsewhere;
   }
@@ -488,7 +498,7 @@ export class OutsideFollower {
           continue;
         }
         if (this.deps.ownCli(chat.id) === 'busy') continue;
-        this.ownTurnOver(chat); // a turn that was cut has no end of its own
+        if (!this.ownTurnOver(chat)) continue; // also here: a turn that was cut has no end of its own
         byAccount.set(chat.accountId, [...(byAccount.get(chat.accountId) ?? []), chat]);
       }
       for (const [accountId, chats] of byAccount) {

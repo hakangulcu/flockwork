@@ -12,6 +12,7 @@ interface Step {
   chatId: Id;
   what: string; // for the log
   change: () => void;
+  kept: () => void;
 }
 
 export class Held {
@@ -36,9 +37,9 @@ export class Held {
   }
 
   // Handles it in one transaction, now or later, and never twice: only what had not begun is tried again. After any other
-  // error the engine's memory has it.
-  do(chatId: Id, what: string, change: () => void): void {
-    const step = { chatId, what, change };
+  // error the engine's memory has it. kept: what follows once the disk has it, and only then.
+  do(chatId: Id, what: string, change: () => void, kept: () => void): void {
+    const step = { chatId, what, change, kept };
     if (!this.steps.length && this.done(step)) return;
     this.steps.push(step);
     this.fails();
@@ -52,6 +53,10 @@ export class Held {
     this.wait = Date.now() - this.failedAt > 2 * AGAIN_AT_MOST_MS ? AGAIN_MS : Math.min(2 * this.wait, AGAIN_AT_MOST_MS);
     this.failedAt = Date.now();
     this.later();
+  }
+
+  takesNoWrite(): boolean {
+    return this.failing;
   }
 
   // Must the next turn of this chat wait? It is started later then.
@@ -68,7 +73,10 @@ export class Held {
 
   // The app quits: one last try. The store closes after this.
   close(): void {
-    if (this.steps.length && this.store.takes()) this.handle();
+    if (this.steps.length && this.store.takes()) {
+      this.failing = false;
+      this.handle();
+    }
     this.closed = true;
     clearTimeout(this.timer ?? undefined);
     for (const s of this.steps.splice(0)) this.log(`${s.what} was left out: the database took no write before the app closed`);
@@ -93,9 +101,10 @@ export class Held {
   }
 
   // False: nothing of it was done.
-  private done({ what, change }: Step): boolean {
+  private done({ what, change, kept }: Step): boolean {
     try {
       this.store.atomic(change, true);
+      kept();
     } catch (err) {
       if (err instanceof NotBegun && !this.closed) return false;
       this.log(`${what} failed: ${appError(err)}`);

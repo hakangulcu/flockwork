@@ -1,6 +1,6 @@
 // What the engine does when its database cannot be written.
 import { spawn } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -84,6 +84,31 @@ describe('the disk is full', () => {
     await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'go' });
     await h.waitFor(() => h.chat('A').state === 'finished_unread', 'its turn ends');
     await h.waitFor(() => log.some((l) => l.includes('keeping the number of a process failed')), 'the log says it'); // nobody catches it there: it would be an unhandled rejection
+  });
+
+  // The session file has the turn, as the CLI's own. Read as new, it would look like one from outside the app.
+  it.each([
+    ['its turn ends, and the app looks at the file while the disk is still full', false, true],
+    ['its turn ends, and the next message is the first to ask', false, false],
+    ['the user stops it', true, true],
+  ])('a turn of the app does not come in a second time from the session file: %s', async (_when, stops, looks) => {
+    const over = gate();
+    // It says nothing before its end: that is then the first write to fail.
+    const { id } = await working(['A'], { A: async (p) => (p === 'go' && (await over.promise), 'FIRST') });
+    const file = path.join(h.dataDir, 'session.jsonl');
+    const line = (type: string, content: unknown) => JSON.stringify({ type, uuid: type, timestamp: new Date().toISOString(), message: { role: type, content } });
+    writeFileSync(file, `${line('user', 'go')}\n${line('assistant', [{ type: 'text', text: 'I count' }])}\n`);
+    h.claude.onSessionFile = () => file;
+    const room = commitsFail(h);
+    if (stops) await h.cmd({ type: 'stop_chat', chatId: id }).catch(() => {}); // it says that the disk is full
+    else over.open();
+    await h.waitFor(() => h.chat('A').state === (stops ? 'stopped' : 'finished_unread'), 'the turn is over');
+    if (looks) await (h.engine as unknown as { outside: { look(): Promise<void> } }).outside.look();
+    room();
+    await h.cmd({ type: 'send', chatId: id, text: 'again' });
+    await h.waitFor(() => h.turns.length === 2 && h.chat('A').state === 'finished_unread', 'the next turn');
+    const said = h.events.flatMap((e) => (e.type === 'transcript' && e.event.item.type === 'user_text' ? [e.event.item.text] : []));
+    expect(said).toEqual(['go', 'again']);
   });
 
   it('a quit waits until every CLI has ended', async () => {
