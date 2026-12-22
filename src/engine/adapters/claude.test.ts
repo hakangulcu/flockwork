@@ -92,6 +92,27 @@ describe('claude adapter', () => {
     expect(events.flatMap((e) => (e.type === 'item' && e.item.type === 'subagent' ? [e.item.status] : e.type === 'state' ? [e.state] : []))).toEqual(['working', 'started', 'idle', 'done']);
   });
 
+  it('can be ended after a turn, but not while a command runs behind it, or once it planned a prompt for later', async () => {
+    const task = (subtype: string, extra: object) => ({ out: { type: 'system', subtype, tool_use_id: 'toolu_B', ...extra } });
+    const { start } = setup({
+      turns: [
+        [task('task_started', { task_id: 'b1', task_type: 'local_bash', is_backgrounded: true }), result()],
+        [task('background_tasks_changed', { tasks: [] }), task('task_started', { task_id: 'b2', task_type: 'local_bash', is_backgrounded: false }), result()],
+      ],
+    });
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    const canSleep = (scheduled = false) => chat.canSleep!({ contextTokens: null, scheduled: () => scheduled });
+    chat.prompt('One');
+    expect(canSleep()).toBe(false);
+    await waitFor((e) => e.type === 'state' && e.state === 'idle');
+    expect(canSleep()).toBe(false);
+    events.length = 0;
+    chat.prompt('Two');
+    await waitFor((e) => e.type === 'state' && e.state === 'idle');
+    expect([canSleep(), canSleep(true)]).toEqual([true, false]);
+  });
+
   it('maps a turn of stream-json to transcript items and events', async () => {
     const { start } = setup({
       turns: [

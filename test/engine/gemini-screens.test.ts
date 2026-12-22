@@ -3,9 +3,11 @@ import { appendFileSync, chmodSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { isPidAlive } from '../../src/engine/adapters/common.js';
+import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf } from '../../src/engine/adapters/gemini-log.js';
-import { h, records, begin, beginPlain, keys, send, prompts, times, answers, typedAndSent, starts, items, said, usersWords, until, answered, holds, letAgentsEnd, home, waitsFor, status, tell, beMaster, escs } from './agy-screen.js';
+import { h, records, begin, beginPlain, keys, send, prompts, times, answers, typedAndSent, starts, items, said, usersWords, until, answered, holds, letAgentsEnd, home, waitsFor, status, tell, beMaster, escs, sleep } from './agy-screen.js';
+import { SLEEP_AFTER_MS } from '../../src/engine/sleep.js';
 
 it('types a message as it was written, shows the turn, and has the app\'s tools and its instructions from the first turn on', async () => {
   await begin();
@@ -389,4 +391,29 @@ it('shows a subagent and the one it started, with what they do and answer', asyn
   expect(agents().every((a) => a.state === 'done')).toBe(true);
   expect(h.events.filter((e) => e.type === 'notify' && e.title === 'A finished')).toMatchObject([{ body: 'all done' }]);
   expect((await items()).flatMap((i) => (i.type === 'subagent' && i.status === 'done' ? [i.text] : []))).toEqual(['deep is done', 'lead is done']);
+});
+
+it('an idle agy is ended after a while, but not with something half typed, and goes on in the same conversation', async () => {
+  let clock = Date.now();
+  await begin(['A'], {}, {}, { now: () => clock });
+  h.gemini.onSessionFile = createGeminiAdapter({ home, command: 'false' }).sessionFile;
+  const rest = async () => {
+    await sleep(1_600); // the user types no more
+    const engine = h.engine as unknown as { checkQuiet(): void };
+    engine.checkQuiet();
+    clock += SLEEP_AFTER_MS;
+    engine.checkQuiet();
+  };
+  await send('one');
+  await answered('done: one');
+  await keys('half');
+  await rest();
+  expect(h.chat('A').runs).toBe('screen');
+  await keys('\x7f'.repeat(4));
+  await rest();
+  expect(h.chat('A')).toMatchObject({ runs: null, state: 'finished_unread' });
+  await send('two');
+  await answered('done: two');
+  expect(prompts()).toEqual(['one', 'two']);
+  expect(starts().at(-1).args.join(' ')).toContain(h.chat('A').sessionId);
 });

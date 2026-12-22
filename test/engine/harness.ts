@@ -203,6 +203,9 @@ export class FakeProcess implements ChatProcess {
     if (this.fake.interruptBehaviour === 'silent') return new Promise(() => {});
     return this.fake.untaken;
   }
+  canSleep({ scheduled }: { scheduled(): boolean }): boolean {
+    return this.fake.canSleep && !scheduled();
+  }
   get pid(): number | null {
     return this.fake.pid;
   }
@@ -232,6 +235,7 @@ export class FakeAdapter implements Adapter {
   pid: number | null = null; // of a real process that stands in for the CLIs
   probeGate: Promise<void> | null = null; // probe() waits for it
   stopBehaviour: 'ok' | 'hang' | 'reject' = 'ok';
+  canSleep = false; // its chats do nothing that would be lost with their CLI
   // hang: the CLI does not end its turn; silent: it does, but never says what it had not read
   interruptBehaviour: 'ok' | 'hang' | 'silent' = 'ok';
   untaken: string[] = []; // what interrupt() says the CLI had not taken yet

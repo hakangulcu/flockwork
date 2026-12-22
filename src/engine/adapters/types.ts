@@ -210,6 +210,10 @@ export interface ChatProcess {
   setEffort(effort: Effort): Promise<void | 'restart'>;
   setPermissionMode(mode: PermissionMode): Promise<void | 'restart'>;
   canRestart?(): boolean; // nothing would be lost: no turn, no background task, nothing half typed
+  // May the app end it while nobody needs it, and go on later in a new process, as if nothing had happened? So nothing of it
+  // may be planned for later either, and the new one must start without a question to the user. In doubt, no. Missing: never.
+  // scheduled: did the chat ever order a prompt for later? Asked where the CLI does not say what of that is left.
+  canSleep?(chat: { contextTokens: number | null; scheduled(): boolean }): boolean;
   // End the current turn and the command that runs in it, keep the chat. Returns the sendNow texts the CLI had not read.
   interrupt(): Promise<string[]>;
   // Which of those the CLI runs by itself now, as its next turn: right after an interrupt, where it cannot give them back.

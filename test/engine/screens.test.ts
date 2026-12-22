@@ -11,6 +11,7 @@ import { isPidAlive } from '../../src/engine/adapters/common.js';
 import { scenario, tempDir } from '../../src/engine/adapters/__fixtures__/harness.js';
 import type { Viewer } from '../../src/engine/screens.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
+import { SLEEP_AFTER_MS } from '../../src/engine/sleep.js';
 import { startHarness, type Harness } from './harness.js';
 
 const FAKE = path.join(import.meta.dirname, '../../src/engine/adapters/__fixtures__/fake-claude-screen.mjs');
@@ -21,7 +22,7 @@ let letAgentsEnd: () => void;
 let logged: string[];
 afterEach(() => h.close());
 
-async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {}, engine: { interruptMs?: number } = {}): Promise<void> {
+async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {}, engine: { interruptMs?: number; now?: () => number } = {}): Promise<void> {
   const home = tempDir();
   const accounts = [
     { name: 'Claude Work', provider: 'claude' as const, configDir: path.join(home, 'work'), look: { color: 'blue' as const, icon: 'briefcase' as const } },
@@ -189,6 +190,52 @@ it('a CLI that the app ends at the question before the start does not leave its 
   await h.waitFor(() => h.chat('A').screenWaits, 'the question again');
   await keys('\r');
   await answered('done: hello');
+});
+
+it('an idle CLI is ended after a while, but not one that would lose something, and goes on in the same session', async () => {
+  let clock = Date.now();
+  await begin(['A'], {}, { now: () => clock });
+  h.claude.onSessionFile = createClaudeAdapter({ command: 'false' }).sessionFile;
+  const look = () => (h.engine as unknown as { checkQuiet(): void }).checkQuiet();
+  const rest = () => {
+    look();
+    clock += SLEEP_AFTER_MS;
+    look();
+  };
+  const stays = (why: string) => {
+    rest();
+    expect(h.chat('A').runs, why).toBe('screen');
+  };
+  const typedNoMore = () => new Promise((r) => setTimeout(r, 1_600));
+  await send('one');
+  await answered('done: one');
+  await keys('half');
+  await typedNoMore();
+  stays('half typed');
+  await keys('\x03');
+  await keys('/mode plan\r');
+  await send('two');
+  await answered('done: two');
+  stays('in plan mode');
+  await keys('/mode auto\r');
+  await send('HOLD on');
+  await h.waitFor(() => prompts().includes('HOLD on'), 'its turn');
+  await keys('\x1b');
+  await h.waitFor(() => h.chat('A').state !== 'working', 'the end');
+  await typedNoMore();
+  stays('its turn was cut: it did not say what it left');
+  await send('three');
+  await answered('done: three');
+  rest();
+  expect(h.chat('A').runs).toBeNull();
+  await h.waitFor(() => !isPidAlive(starts()[0].pid), 'the end of the CLI');
+
+  await send('CRON four');
+  await answered('done: CRON four');
+  expect(starts()).toHaveLength(2);
+  expect(starts()[1].args.join(' ')).toContain(`--resume ${h.chat('A').sessionId}`);
+  expect(prompts()).toEqual(['one', 'two', 'HOLD on', 'three', 'CRON four']);
+  stays('a prompt is planned');
 });
 
 it('a CLI that cannot start says why, without what only a terminal understands', async () => {

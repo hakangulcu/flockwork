@@ -111,6 +111,7 @@ import { paceLine, paceNews } from './pace.js';
 import { Tally } from './tally.js';
 import { ImageStore, inspectImage } from './images.js';
 import { Screens, type Viewer } from './screens.js';
+import { Sleep } from './sleep.js';
 import { accountKey, normalizeLocalConfig, normalizedAccountKey, parseHiddenAccounts, parseRemovedAccounts, pickNewAccountLook, sameAccount, unusableAccountFolders, type AccountEntry } from './accounts.js';
 import { AccountAuth } from './account-auth.js';
 import { claudeAccountSlug, geminiAccountSlug, slug } from '../shared/slug.js';
@@ -471,6 +472,7 @@ export class Engine {
   private readonly activeProbes = new Map<Id, { run: Promise<void>; stop: AbortController }>(); // non-forced probes aborted before sign-out
   private readonly probeRuns = new Map<Id, Promise<void>>(); // every in-flight probe (including forced), awaited before starting with no models
   private readonly atLimit: AtLimit;
+  private readonly sleep: Sleep;
   private readonly projects = new Map<Id, Project>();
   private readonly tasks = new Map<Id, Task>();
   private readonly chats = new Map<Id, Chat>(); // the chats in the app; a removed one is only in `removed`
@@ -700,13 +702,7 @@ export class Engine {
         getAccount: (id) => this.accounts.get(id),
         getAdapter: (p) => this.adapters[p],
         ownCli: (id) => this.ownCli(id),
-        endOwnCli: (chat) => {
-          const r = this.runtime(chat.id);
-          const proc = r.proc!;
-          this.letGo(chat, r);
-          r.killed = Promise.all([r.killed, this.end(chat.id, proc)]);
-          this.saveChat(chat);
-        },
+        endOwnCli: (chat) => this.endIdle(chat),
         locked: (chat) => {
           if (chat.state === 'stopped') this.stoppedOutside.add(chat.id);
           this.atLimit.clearLimit(chat, this.runtime(chat.id));
@@ -865,6 +861,24 @@ export class Engine {
       failPending: (id, reason) => this.failPending(id, reason),
       move: (chat, to, opts) => this.moveChatAccount(chat, to, { why: 'limit', start: false, ...opts }),
       within: (readings) => this.within(readings, this.readings.poll.timeoutMs + this.stopTimeoutMs),
+    });
+    this.sleep = new Sleep({
+      store: this.store,
+      chats: this.chats,
+      runtimes: this.runtimes,
+      now: () => this.now(),
+      account: (chat) => this.accounts.get(chat.accountId),
+      adapterOf: (a) => this.adapters[a.provider],
+      ownCli: (id) => this.ownCli(id),
+      holds: (chat) => {
+        const account = this.accountOf(chat);
+        const { id, taskId } = chat;
+        if (account.auth || this.cannotRun(account) || this.doneText(chat) || (taskId && this.setups.has(taskId))) return true;
+        return this.heldByMerge(chat) || this.shells.has(id) || this.atLimit.holdsStart(id) || this.atLimit.isAtLimit(id) || this.screens.isOpen(id);
+      },
+      end: (chat) => this.endIdle(chat),
+      who: (chat) => this.who(chat.id, chat),
+      log: (line) => this.log(line),
     });
     for (const acc of this.accounts.values()) {
       try {
@@ -1691,11 +1705,17 @@ export class Engine {
       if (chat.accountId !== accountId) continue;
       const r = this.runtimes.get(chat.id);
       if (!r?.proc || r.inTurn || this.atWork(r) || r.starting) continue;
-      const proc = r.proc;
-      this.letGo(chat, r);
-      r.killed = Promise.all([r.killed, this.end(chat.id, proc)]);
-      this.saveChat(chat);
+      this.endIdle(chat);
     }
+  }
+
+  // Ends a CLI between turns. Its chat stays as it is: the next message starts one again in the same session, once this one is gone.
+  private endIdle(chat: Chat): void {
+    const r = this.runtime(chat.id);
+    const proc = r.proc!;
+    this.letGo(chat, r);
+    r.killed = Promise.all([r.killed, this.end(chat.id, proc)]);
+    this.saveChat(chat);
   }
 
   // One label per model id: CLIs of different accounts name the same model "Sonnet" or "Sonnet 5.5".
@@ -3431,6 +3451,7 @@ export class Engine {
       }
       this.tellQuiet(chat, r);
     }
+    this.sleep.look();
   }
 
   private tellQuiet(chat: Chat, r: Runtime): void {
@@ -7606,6 +7627,7 @@ export class Engine {
       const chat = this.chats.get(id);
       if (chat?.found) throw new Error(this.foundText(chat));
     }
+    if ('chatId' in cmd && cmd.chatId) this.sleep.used(cmd.chatId);
     switch (cmd.type) {
       case 'hello':
         return null;
