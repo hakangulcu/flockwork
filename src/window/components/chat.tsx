@@ -179,6 +179,7 @@ interface ComposerProps {
   onDrafted?(): void;
   footer?: React.ReactNode;
   term?: boolean; // the prompt of the terminal
+  files?: boolean; // a button that chooses images too
   onApp(what: 'new' | 'resume', c: Chat): void; // "/new" and "/resume": the app's dialogs
   onSay?(command: string, text: string): void; // the terminal's lines; without it what a command did shows below the input
 }
@@ -437,6 +438,22 @@ export function Composer(props: ComposerProps) {
             &gt;
           </span>
         )}
+        {props.files && (
+          <label className="ui-icon-button add-file" title={imageRefusal(model, c) ?? 'Add images. You can also paste them or drop them here.'}>
+            <Icon name="plus" />
+            <input
+              type="file"
+              multiple
+              accept="image/png,image/jpeg,image/gif,image/webp"
+              aria-label="Add images"
+              disabled={c.openElsewhere}
+              onChange={(e) => {
+                add([...(e.target.files ?? [])]);
+                e.target.value = '';
+              }}
+            />
+          </label>
+        )}
         <Textarea
           ref={box}
           rows={1}
@@ -539,6 +556,7 @@ interface PermissionProps {
   tool: string;
   input: unknown;
   of?: number; // so many wait, this one first
+  whole?: boolean; // all of it shows from the start: Allow takes a press once its end was in sight
   onAnswer(allow: boolean): void;
 }
 // A card for each request: one that was opened must not leave the next one open.
@@ -546,8 +564,8 @@ export const PermissionCard = (props: PermissionProps) => <Permission key={props
 
 // Allow only for what can be read: it stands there when all of the request does. Else "See what" opens all of it, and Allow
 // takes a press once the user has seen its end. The buttons stay in view while the text scrolls.
-function Permission({ requestId, tool, input, of = 1, onAnswer }: PermissionProps) {
-  const [all, setAll] = useState(false);
+function Permission({ requestId, tool, input, of = 1, whole: at1, onAnswer }: PermissionProps) {
+  const [all, setAll] = useState(!!at1);
   const [box, cut] = useCut<HTMLDivElement>(`${tool} ${inputText(tool, input)}`);
   const whole = !cut && !writePreview(tool, input)?.rest.length;
   const [seen, setSeen] = useState(false); // all of it, down to its end
@@ -573,7 +591,7 @@ function Permission({ requestId, tool, input, of = 1, onAnswer }: PermissionProp
     ro.observe(text.current!);
     return () => ro.disconnect();
   }, [all]);
-  useEscape(all, card, () => setAll(false)); // back to the short card only
+  useEscape(all && !at1, card, () => setAll(false)); // back to the short card only
   return (
     <div className="permit" ref={card} tabIndex={-1} role="group" aria-label={`Asks you: wants to ${wantsTo(tool)}`}>
       <div className="ask-top">
@@ -600,7 +618,7 @@ function Permission({ requestId, tool, input, of = 1, onAnswer }: PermissionProp
         <RequestButton requestKey={requestId} onPress={() => onAnswer(false)}>
           Deny
         </RequestButton>
-        {all && <Button onClick={() => open(false)}>Less</Button>}
+        {all && !at1 && <Button onClick={() => open(false)}>Less</Button>}
       </Actions>
     </div>
   );
