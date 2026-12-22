@@ -5,7 +5,7 @@ import { gist } from '../exchanges';
 import { preview } from '../markdown';
 import { Model, asksThere, foundPlace, inputText, isQuiet, isWorking, span, wantsTo, writePreview, type Shape } from '../model';
 import { agentsText, chatsText, countsOf } from '../taskFold';
-import type { MapArea, MapChat } from './layout';
+import type { FarBand, FarItem, MapArea, MapChat } from './layout';
 import { feetOf, linesOf } from './tray';
 
 const MIN = 60_000;
@@ -176,6 +176,14 @@ export function mapAreas(model: Model, areas: readonly AreaData[], folded: Reado
       ),
     };
   });
+}
+
+// A project among all of them, for layout.ts. Of its chats those that need the user come first, then who works, then who waits.
+export function farBand(model: Model, project: Id, areas: readonly AreaData[], quiet: ReadonlySet<string>, all: boolean): FarBand {
+  const item = (a: AreaData): FarItem => ({ key: a.key, quiet: quiet.has(a.key) });
+  const rank = (c: Chat) => (wantOf(model, c) ? 0 : signOf(model, c) === 'working' ? 1 : isAtRest(model, c) ? 3 : 2);
+  const chats = areas.flatMap((a) => (a.chats.length ? a.chats.map((c) => ({ ...item(a), key: c.id, rank: rank(c) })) : [{ ...item(a), rank: 2 }]));
+  return { key: project, all, loose: areas.every((a) => a.kind === 'loose'), areas: areas.map(item), chats: chats.sort((a, b) => a.rank - b.rank).map(({ rank: r, ...c }) => ({ ...c, rests: r === 3 })) };
 }
 
 /* ---------- who talks to whom ---------- */

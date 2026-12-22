@@ -1,7 +1,7 @@
 // The areas of the map: a task or the chats outside tasks with their cards, a folded one as a slim line, a suggested task;
 // and what an area is from far, one card without its chats.
 import { memo } from 'react';
-import type { Id } from '../../shared/protocol';
+import type { Chat, Id } from '../../shared/protocol';
 import { AccountIcon, Button, Chip, IconButton, Sign } from '../components/parts';
 import { Model, shortPath, type Shape } from '../model';
 import { chatsTitle } from '../taskFold';
@@ -130,6 +130,7 @@ function Offer({ model, a, box, starting, sel, act }: AreaProps) {
 export interface Far {
   is: Shape;
   name: string;
+  task?: string; // that a chat works on
   text: string; // what it wants, else '': then the signs of its chats show
   signs: Shape[];
 }
@@ -146,13 +147,18 @@ export function farOf(model: Model, a: AreaData): Far {
   };
 }
 
+export const farChat = (model: Model, c: Chat, a: AreaData): Far => ({ is: signOf(model, c), name: c.name, task: a.task?.name, text: saysOf(model, c), signs: [] });
+
 // Drawn again only when one of its words or signs is another.
 export const FarCard = memo(
   function FarCard({ at, far, rect, area, picked, onOpen }: { at: string; far: Far; rect: Rect; area?: 'full' | 'slim'; picked?: boolean; onOpen(at: string): void }) {
     return (
       <button className={['far-card', area && 'whole', area === 'slim' && 'slim', picked && 'picked'].filter(Boolean).join(' ')} style={place(rect)} data-at={at} tabIndex={-1} onClick={() => onOpen(at)}>
         <Sign is={far.is} />
-        <strong>{far.name}</strong>
+        <strong>
+          {far.name}
+          {far.task && <span>{far.task}</span>}
+        </strong>
         <span className="says">
           {far.text ||
             far.signs.map((s, i) => (

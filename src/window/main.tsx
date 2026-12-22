@@ -59,7 +59,7 @@ async function start() {
       : new DemoEngine(
           params.has('swarm') ? 1200 : 3600,
           params.has('empty') || params.has('setup'),
-          params.has('day') ? Number(params.get('day')) : params.has('swarm') ? 'swarm' : params.has('crowd') && (params.get('crowd') === 'task' ? 'task' : 'shared'),
+          params.has('day') ? (params.get('day') === 'few' ? 'few' : Number(params.get('day'))) : params.has('swarm') ? 'swarm' : params.has('crowd') && (params.get('crowd') === 'task' ? 'task' : 'shared'),
           (params.get('swarm') || undefined) as Day | undefined,
         );
   render(<App conn={conn} demo={info.mode === 'demo' ? info.reason : null} bridge={bridge} lookedAt={conn instanceof DemoEngine ? conn.lookedAt : undefined} />);

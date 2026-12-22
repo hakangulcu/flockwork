@@ -6,10 +6,10 @@ import { accColor } from '../components/icons';
 import { Button, Chip, Menu, type MenuItem } from '../components/parts';
 import { useOpenTrail } from '../components/TrailButton';
 import { Model, alternateModel, freeMoveAccount, taskRun, wantsTo } from '../model';
-import { AreaView, FarCard, farOf } from './AreaView';
-import { EDGE, START, columnsOf, farScene, fit, near, placeFar, placeMap, reveal, round, route, sceneOf, within, type Board, type Card, type Dir, type Rect, type Room, type Scene, type View } from './layout';
+import { AreaView, FarCard, farChat, farOf } from './AreaView';
+import { EDGE, START, columnsOf, farScene, fit, near, placeFar, placeMap, reveal, round, route, sceneOf, within, type Board, type Card, type Dir, type FarBoard, type Rect, type Room, type Scene, type View } from './layout';
 import { isFresh, keepOrder, keepPlace, orderOf, placeOf, readUnfolded, toggled } from './places';
-import { areasOf, mapAreas, pairOf, ranked, stateOf, talksOf, wantOf, type AreaData, type Talk } from './scene';
+import { areasOf, farBand, mapAreas, pairOf, ranked, stateOf, talksOf, wantOf, type AreaData, type Talk } from './scene';
 import './map.css';
 
 export interface MapProps {
@@ -157,9 +157,9 @@ export function MapView(props: MapProps) {
     };
   }, [view]);
 
-  // All projects: a band each, with a card for every task.
+  // All projects: a band each, with a card for every task or chat.
   const bands = useMemo(() => (project ? [] : model.projects.map((p) => ({ p, areas: ranked(model, areasOf(model, p)) }))), [model, project]);
-  const bandKey = JSON.stringify(bands.map(({ p, areas: l }) => ({ key: p.id, all: showAll.has(p.id), cards: l.map((a) => ({ key: a.key, quiet: props.quiet.has(a.key) })) })));
+  const bandKey = JSON.stringify(bands.map(({ p, areas: l }) => farBand(model, p.id, l, props.quiet, showAll.has(p.id))));
   const farBoard = useMemo(() => {
     const b = placeFar(JSON.parse(bandKey), room, placeOf('all').far, holds);
     if (!project) keepPlace('all', { far: b.shown });
@@ -198,7 +198,7 @@ export function MapView(props: MapProps) {
     const l = bosses.get(talks[i]!.key);
     return l ? (l.from === talks[i]!.from ? l.pts : l.pts.toReversed()) : pts;
   });
-  const farLines = useLines(far_, talks, (id) => areaOf.get(id));
+  const farLines = useLines(far_, talks, (id) => (far_.cards[id] ? id : areaOf.get(id)));
   // One sentence for each area: at who asked, else, when that chat's area has other words there, at the one it asked.
   const told = useMemo(() => {
     const busy = new Set(areas.filter((a) => a.chats.some((c) => wantOf(model, c))).map((a) => a.key));
@@ -422,7 +422,7 @@ export function MapView(props: MapProps) {
       const all = dir ? stops() : [];
       if (!all.length) return;
       const from = (e.target as Element).closest<HTMLElement>('[data-at]')?.dataset.at;
-      const c = model.chat(from);
+      const c = project && model.chat(from);
       const kin = dir === 'up' ? c?.parentId : dir === 'down' ? model.kids(from ?? '').find((k) => near_.cards[k.id])?.id : null;
       const rects = Object.fromEntries(all.flatMap((x) => (rectOfStop(x.dataset.at!) ? [[x.dataset.at!, rectOfStop(x.dataset.at!)!]] : [])));
       const to = !from ? all[0]!.dataset.at : kin && rects[kin] ? kin : near(rects, from, dir!);
@@ -515,11 +515,12 @@ export function MapView(props: MapProps) {
   })();
 
   const boxes = useMemo(() => new Map(board.areas.map((a) => [a.key, a])), [board]);
-  // A task on the map of all projects opens in its own; one seen from far comes near.
+  // A task or chat on the map of all projects opens in its own; one seen from far comes near.
   const openFar = useCallback((key: string) => {
     if (skip.current) return;
     const p = now.current;
     const task = p.model.task(key);
+    if (p.view === 'all' && p.model.chat(key)) return p.onOpenChat(key);
     if (p.view === 'all') return task ? p.onGoTask(task.projectId, task.id) : p.onGo(key.slice(key.indexOf(':') + 1));
     const at = last.current.board?.areas.find((a) => a.key === key);
     if (at) put({ scale: 1, tx: EDGE, ty: latest.current.area.height / 2 - at.y - Math.min(at.h, latest.current.area.height - 32) / 2 }, true);
@@ -588,7 +589,13 @@ export function MapView(props: MapProps) {
             : bands.map(({ p, areas: list }, i) => (
                 <Band key={p.id} model={model} name={p.name} box={farBoard.bands[i]!} areas={list} showAll={showAll.has(p.id)} onGo={() => props.onGo(p.id)} onAll={() => toggleAll(p.id)} />
               ))}
-          {!project && bands.flatMap((b) => b.areas).map((a) => farBoard.cards[a.key] && <FarCard key={a.key} at={a.key} far={farOf(model, a)} rect={farBoard.cards[a.key]!} onOpen={openFar} />)}
+          {!project &&
+            bands
+              .flatMap((b) => b.areas)
+              .flatMap((a) => [
+                farBoard.cards[a.key] && <FarCard key={a.key} at={a.key} far={farOf(model, a)} rect={farBoard.cards[a.key]!} onOpen={openFar} />,
+                ...a.chats.map((c) => farBoard.cards[c.id] && <FarCard key={c.id} at={c.id} far={farChat(model, c, a)} rect={farBoard.cards[c.id]!} onOpen={openFar} />),
+              ])}
           <svg className="lines">{talks.map((x, i) => line(x, farLines[i]!))}</svg>
         </div>
       </div>
@@ -621,10 +628,12 @@ function useLines(scene: Scene, talks: readonly (Talk | null)[], at: (id: Id) =>
 }
 
 // A project among all of them.
-function Band({ model, name, box, areas, showAll, onGo, onAll }: { model: Model; name: string; box: Rect & { hidden: string[] }; areas: readonly AreaData[]; showAll: boolean; onGo(): void; onAll(): void }) {
+function Band({ model, name, box, areas, showAll, onGo, onAll }: { model: Model; name: string; box: FarBoard['bands'][number]; areas: readonly AreaData[]; showAll: boolean; onGo(): void; onAll(): void }) {
   const wants = areas.flatMap((a) => stateOf(model, a).wants.map((c) => wantOf(model, c)));
   const stuck = wants.filter((w) => w === 'stuck' || w === 'crashed' || w === 'limit').length;
   const ask = wants.length - stuck;
+  const hidden = new Set(box.hidden);
+  const names = areas.flatMap((a) => [a, ...a.chats.map((c) => ({ key: c.id, name: c.name }))]).flatMap((x) => (hidden.has(x.key) ? [x.name] : []));
   return (
     <section className="band" style={{ transform: `translate(${box.x}px,${box.y}px)`, width: box.w, height: box.h }} aria-label={name}>
       <header>
@@ -638,8 +647,8 @@ function Band({ model, name, box, areas, showAll, onGo, onAll }: { model: Model;
           </Chip>
         )}
         {(box.hidden.length > 0 || showAll) && (
-          <Button title={showAll ? 'Only those in which something happens' : areas.filter((a) => box.hidden.includes(a.key)).map((a) => a.name).join('\n')} onClick={onAll}>
-            {showAll ? 'Fewer' : `${box.hidden.length} quiet`}
+          <Button title={showAll ? 'Only those in which something happens' : names.slice(0, 20).join('\n')} onClick={onAll}>
+            {showAll ? 'Fewer' : `${names.length} ${box.more ? 'more' : 'quiet'}`}
           </Button>
         )}
         {!areas.length && <span className="none">Nothing open here</span>}

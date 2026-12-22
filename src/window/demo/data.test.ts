@@ -24,6 +24,7 @@ describe.each([
   ['its first start', withDay(withSwarm(makeDemo(T), T), 'first', T)],
   ['a day for the map', withMapDay(makeDemo(T), T)],
   ['a day with 200 chats', withMapDay(makeDemo(T), T, 200)],
+  ['a day with little on it', withMapDay(makeDemo(T), T, 'few')],
 ])('%s', (_, demo) => {
   const state = demo.events.reduce(reduce, initialState);
   const app = state.app!;

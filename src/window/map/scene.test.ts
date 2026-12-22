@@ -8,7 +8,7 @@ import { initialState, reduce } from '../state/reducer';
 import { Asks } from './Asks';
 import { LastLine } from './LastLine';
 import type { MapActs } from './MapView';
-import { areaText, areasOf, mapAreas, quietAreas, saysOf, stateOf, talksOf } from './scene';
+import { areaText, areasOf, farBand, mapAreas, quietAreas, saysOf, stateOf, talksOf } from './scene';
 import { feetOf, linesOf } from './tray';
 
 const NOW = Date.parse('2026-12-17T12:00:00Z');
@@ -53,6 +53,13 @@ describe('the areas of a project', () => {
     expect(order).toEqual([['t4', false], ['t3', false], ['t1', false], ['t2', true]]);
     expect(areas.map((a) => areaText(model, a, stateOf(model, a)))).toEqual(['Quiet for 2 min', 'Quiet for 1 h', '1 chat', 'Crashed']);
   });
+});
+
+it('a project among all of them has the chats that need the user first and those at rest last, and a task without chats as itself', () => {
+  const model = modelOf([chat('old'), chat('waits', { state: 'waiting_for_chat', waitingFor: 'works' }), chat('works', { taskId: 't1', state: 'working' }), chat('asks', { state: 'asked_you' })]);
+  const band = farBand(model, project.id, areasOf(model, project), new Set(['t2']), false);
+  expect(band.chats.map((c) => [c.key, c.quiet, c.rests])).toEqual([['asks', false, false], ['works', false, false], ['t2', true, false], ['waits', false, false], ['old', false, true]]);
+  expect([band.loose, farBand(model, project.id, areasOf(model, project).slice(2), new Set(), false).loose]).toEqual([false, true]);
 });
 
 describe('the words on a card', () => {

@@ -1,7 +1,7 @@
 // A day to look at the map with (open the window with ?day): three projects, 16 tasks, about 50 chats and 60 agents, with
 // something of everything the map draws: a chat that is stuck, ones that ask, a crash, chats that write to each other within a
 // task, across tasks and across projects, chats in terminals, and work that has been quiet for hours. ?day=200 has that many
-// chats. Every name here is made up.
+// chats, and ?day=few three projects without a task, with ten chats that run outside the app. Every name here is made up.
 import type { Chat, ChatAgent, EngineEvent, Id, Message, Project, Task, TranscriptItem } from '../../shared/protocol';
 import { USER_LINE } from '../../shared/protocol';
 import { WAITS_FOR_USER } from '../../shared/describe';
@@ -80,6 +80,12 @@ const DAY = [
   { id: 'p-app', name: 'Phone app', dir: 'phone-app', works: PHONE },
   { id: 'p-data', name: 'Data platform', dir: 'data-platform', works: DATA },
 ];
+const outside = (n: string, a: Acc, more: Partial<Who>): Who => ({ n, a, found: 'terminal', ...more });
+const FEW: typeof DAY = [
+  { id: 'p-shop', name: 'Shop', dir: 'shop', works: [{ t: null, who: [outside('Why are the tests slow', 'w', { does: 'Reading vitest.config.ts', agents: 12 }), outside('Read the old notes', 'p', { said: 'The plan is in notes/plan.md', rest: 4 })] }] },
+  { id: 'p-data', name: 'Data platform', dir: 'data-platform', works: [{ t: null, who: [outside('Find the slow query, issue 2041', 'w', { does: WAITS_FOR_USER }), outside('Count the late events', 'w', { does: 'Running pytest' }), outside('Compare two queues', 'g', { said: 'The second one is faster', rest: 45 })] }] },
+  { id: 'p-app', name: 'Phone app', dir: 'phone-app', works: [{ t: null, who: ['Update the icons', 'Explain the cache', 'Try the new linter', 'Rename the env vars', 'Draft the release notes'].map((n, i) => outside(n, i % 2 ? 'p' : 'w', { said: ['All icons are new', 'It is kept for a day', 'It finds 40 more places', 'All renamed', 'The draft is in notes.md'][i]!, rest: 3 + 20 * i })) }] },
+];
 // from, to, minutes ago, the question, and what it is about
 const TALK: [string, string, number, string][] = [
   ['Refund flow/Coder', 'Price rounding/Coder', 2, 'How do you round: per line or per order?'],
@@ -92,11 +98,13 @@ const TALK: [string, string, number, string][] = [
 ];
 const JOBS = ['Find every caller', 'List the refund rules', 'Write cases for two refunds', 'Compare order_items of 2023', 'Compare refunds of 2024', 'Compare payments', 'Count the rows per month', 'Compare the currencies', 'Check the indexes', 'Read the failing log'];
 
-export function withMapDay(data: DemoData, now = Date.now(), size = 0): DemoData {
+export function withMapDay(data: DemoData, now = Date.now(), size: number | 'few' = 0): DemoData {
+  const day = size === 'few' ? FEW : DAY;
+  const least = size === 'few' ? 0 : size;
   const snap = data.events[0];
   if (snap?.type !== 'snapshot') return data;
   const ago = (min: number) => new Date(now - min * MIN).toISOString();
-  const projects: Project[] = DAY.map((p) => ({ id: p.id, name: p.name, repoPath: `/Users/demo/code/${p.dir}`, baseBranch: 'main', setupCommand: null, copyFiles: [] }));
+  const projects: Project[] = day.map((p) => ({ id: p.id, name: p.name, repoPath: `/Users/demo/code/${p.dir}`, baseBranch: 'main', setupCommand: null, copyFiles: [] }));
   const tasks: Task[] = [];
   const chats: Chat[] = [];
   const events: EngineEvent[] = [];
@@ -164,10 +172,11 @@ export function withMapDay(data: DemoData, now = Date.now(), size = 0): DemoData
     }
     if (w.t) tasks.push({ id: tid!, projectId: project.id, name: w.t + suffix, status: 'open', baseBranch: 'main', worktreePath: where, branch: `task/${slug}`, codeBranch: `task/${slug}`, codeWorktreePath: where, coderChatId: ids.get('Coder') ?? null, suggestedBy: null, reason: null, log: [], createdAt: ago(400) });
   };
-  for (let round = 0; !round || chats.length < size; round++) for (const [i, p] of DAY.entries()) for (const w of p.works) if (!round || chats.length < size) add(projects[i]!, w, round);
+  for (let round = 0; !round || chats.length < least; round++) for (const [i, p] of day.entries()) for (const w of p.works) if (!round || chats.length < least) add(projects[i]!, w, round);
 
   TALK.forEach(([from, to, min, text], i) => {
-    const [a, b] = [byPath.get(from)!, byPath.get(to)!];
+    const [a, b] = [byPath.get(from), byPath.get(to)];
+    if (!a || !b) return;
     const ask: Message = { id: `day-m${i}`, from: a, to: b, kind: 'ask', text: `${USER_LINE}${text}\n${text}`, summary: text, replyTo: null, status: 'answered', reason: null, at: ago(min) };
     messages.push(ask, { id: `day-a${i}`, from: b, to: a, kind: 'answer', text: 'Per line, half up.', replyTo: ask.id, status: 'delivered', reason: null, at: ago(min - 0.5) });
   });
