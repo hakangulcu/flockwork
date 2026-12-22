@@ -13,7 +13,7 @@ import { FilterList } from './FilterList';
 import { Own } from './icons';
 import { ACCEPT_EDITS_NOTE, GEMINI_ASK_FIRST } from './chat';
 import { forget, useSession } from '../state/session';
-import { idOf, nameFrom, openNewChat, taskOfPlace } from './newChat';
+import { idOf, nameFrom, noAccountHere, openNewChat, taskOfPlace } from './newChat';
 import { AccountIcon, Actions, Button, Check, Chip, Dialog, Field, Input, MessageBar, Segments, Select, Textarea } from './parts';
 
 type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
@@ -29,10 +29,10 @@ export function NewChatDialog({ model, projectId: first, run, onClose, onOpened,
   run: Run;
   onClose(): void;
   onOpened(chatId: Id): void;
-  onSetup(): void;
+  onSetup(place: string): void; // the page of Settings that decides
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  // The fields survive a page reload; App forgets them when the dialog closes, all but what was typed.
+  // The fields survive a page reload; App forgets them when the dialog closes, all but what it should do.
   const [picked, setPicked] = useSession<Id>('newchat:project', '');
   const projectId = model.ownProjects.some((p) => p.id === picked) ? picked : first;
   const project = model.project(projectId);
@@ -45,7 +45,7 @@ export function NewChatDialog({ model, projectId: first, run, onClose, onOpened,
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [more, setMore] = useState(false);
-  const made = useRef<{ taskId: Id | null }>({ taskId: null }); // a task a failed try already made
+  const made = useRef<Record<Id, Id>>({}); // by project: a task that a failed try already made
   const under = managers.find((c) => c.id === where);
   const openTasks = model.openTasks(projectId);
   const place = taskOfPlace(where, under?.taskId ?? null);
@@ -65,14 +65,7 @@ export function NewChatDialog({ model, projectId: first, run, onClose, onOpened,
       ...model.usableAccounts.map((a) => accountBlocked(rules, a)).filter((x): x is string => !!x),
     ]),
   ];
-  // Nothing to offer: why, in words a newcomer can act on.
-  const none = !model.accounts.length
-    ? 'No Claude Code or Antigravity CLI was found on this Mac.'
-    : !model.usableAccounts.length
-      ? 'No account can run a chat yet: ' + model.accounts.map((a) => problemOf(a)?.what ?? `${a.name} is being checked`).join('; ') + '.'
-      : !accounts.length
-        ? 'Your settings allow none of your accounts here. ' + blocked.join('. ') + '.'
-        : null;
+  const none = noAccountHere(model, rules, projectId, placeTask?.id ?? null);
   const [accountId, setAccountId] = useSession<Id>('newchat:account', '');
   const acc = accounts.find((a) => a.id === accountId) ?? accounts.find((a) => a.id === rules.accountId) ?? accounts[0];
   const [modelId, setModelId] = useSession('newchat:model', '');
@@ -105,9 +98,9 @@ export function NewChatDialog({ model, projectId: first, run, onClose, onOpened,
 
   const submit = async () => {
     if (busy) return;
-    if (none || !acc) return setError(none ?? 'No account is offered here.');
+    if (none || !acc) return setError(none?.text ?? 'No account is offered here.');
     if (!mi) return setError(`The models of ${acc.name} are still being read. Try again in a moment.`);
-    if (place === '+' && !called) return setError('Say what it should do: the new task and its branch are named after it.');
+    if (place === '+' && !called) return setError('Say what it should do, in words: the new task and its branch are named after it.');
     setBusy(true);
     setError('');
     try {
@@ -140,13 +133,13 @@ export function NewChatDialog({ model, projectId: first, run, onClose, onOpened,
   // What will happen, in one line, before Start.
   const coderOf = model.chat(placeTask?.coderChatId);
   const happens =
-    place === '+'
+    (place === '+'
       ? `${writes ? 'It writes code' : 'It only reads, and the task is made for it'}, on a new branch from ${project?.baseBranch ?? 'the base branch'}.`
       : writes
         ? `It writes the code of ${placeTask!.name}, on its branch.`
         : coderOf
           ? `It only reads. ${coderOf.name} writes the code of this task.`
-          : 'It only reads and answers. To change code, start it as a new task.';
+          : 'It only reads and answers. To change code, start it as a new task.') + (name.trim() ? ` It is called ${name.trim()}.` : '');
   const places: Option<string>[] = [
     { value: '', label: 'On its own', note: 'Only reads' },
     { value: '+', label: 'A new task', note: 'Writes code on its own branch' },
@@ -178,7 +171,50 @@ export function NewChatDialog({ model, projectId: first, run, onClose, onOpened,
           onChange={(e) => setMsg(e.target.value)}
           onFocus={(e) => e.target.setSelectionRange(e.target.value.length, e.target.value.length)}
         />
-        {none ? (
+        <div className="w">
+          <div className="says">
+            Works in{' '}
+            <ProjectChoice
+              model={model}
+              value={projectId}
+              onChoose={(id) => {
+                setPicked(id);
+                if (where !== '+') setWhere('');
+              }}
+            />{' '}
+            {where === '+' ? 'as ' : under ? 'under ' : placeTask ? 'in ' : ''}
+            <Choose
+              start
+              shown={where === '+' ? 'a new task' : (under?.name ?? placeTask?.name ?? 'on its own')}
+              menu="Where it works"
+              label="Place"
+              value={where === '' || under || openTasks.some((t) => 't:' + t.id === where) || where === '+' ? where : ''}
+              options={places}
+              onChoose={(to) => {
+                setWhere(to);
+                // A new task is where code gets written: its first chat writes it unless the user unticks that.
+                if (to === '+') setCoder(true);
+              }}
+            />{' '}
+            {!none && (
+              <>
+                on{' '}
+                <Choose
+                  start
+                  menu="Accounts"
+                  label="Account"
+                  value={acc?.id}
+                  options={accounts.map((a) => ({ value: a.id, label: a.name, lead: <AccountIcon account={a} />, note: accountIsFull(model.limits(a.id), model.now) ? accountWords(model, a).text : undefined }))}
+                  onChoose={setAccountId}
+                />{' '}
+                with{' '}
+                <Choose start menu="Models" label="Model" value={mi?.id} shown={mi ? undefined : 'loading models…'} options={(acc?.models ?? []).map((m) => ({ value: m.id, label: m.label }))} onChoose={setModelId} />
+              </>
+            )}
+          </div>
+          {!none && <p className="note">{happens}</p>}
+        </div>
+        {none && (
           <MessageBar
             className="w"
             tone="needs"
@@ -188,55 +224,15 @@ export function NewChatDialog({ model, projectId: first, run, onClose, onOpened,
                 type="button"
                 onClick={() => {
                   ref.current?.close();
-                  onSetup();
+                  onSetup(none.place);
                 }}
               >
                 Open Settings
               </Button>
             }
           >
-            {none} Settings says what to install or sign in to.
+            {none.text}
           </MessageBar>
-        ) : (
-          <div className="w">
-            <p className="says">
-              Works in{' '}
-              <ProjectChoice
-                model={model}
-                value={projectId}
-                onChoose={(id) => {
-                  setPicked(id);
-                  if (where !== '+') setWhere('');
-                }}
-              />{' '}
-              {where === '+' ? 'as ' : under ? 'under ' : placeTask ? 'in ' : ''}
-              <Choose
-                start
-                shown={where === '+' ? 'a new task' : (under?.name ?? placeTask?.name ?? 'on its own')}
-                menu="Where it works"
-                label="Place"
-                value={where === '' || under || openTasks.some((t) => 't:' + t.id === where) || where === '+' ? where : ''}
-                options={places}
-                onChoose={(to) => {
-                  setWhere(to);
-                  // A new task is where code gets written: its first chat writes it unless the user unticks that.
-                  if (to === '+') setCoder(true);
-                }}
-              />{' '}
-              on{' '}
-              <Choose
-                start
-                menu="Accounts"
-                label="Account"
-                value={acc?.id}
-                options={accounts.map((a) => ({ value: a.id, label: a.name, lead: <AccountIcon account={a} />, note: accountIsFull(model.limits(a.id), model.now) ? accountWords(model, a).text : undefined }))}
-                onChoose={setAccountId}
-              />{' '}
-              with{' '}
-              <Choose start menu="Models" label="Model" value={mi?.id} shown={mi ? undefined : 'loading models…'} options={(acc?.models ?? []).map((m) => ({ value: m.id, label: m.label }))} onChoose={setModelId} />
-            </p>
-            <p className="note">{happens}</p>
-          </div>
         )}
         {more && (
           <div id="newchat-opts" className="form w">

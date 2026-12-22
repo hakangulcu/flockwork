@@ -1,5 +1,8 @@
 // What the New chat dialog sends. Kept apart from the dialog so it can be tested.
+import { plainName } from '../../engine/letters';
 import type { Effort, Id, PermissionMode, WindowCommandBody } from '../../shared/protocol';
+import { problemOf } from '../accountWords';
+import { Model, accountBlocked, type Effective } from '../model';
 
 export interface NewChatForm {
   projectId: Id;
@@ -22,25 +25,62 @@ export function taskOfPlace(where: string, underTaskId: Id | null): Id | '+' | n
   return underTaskId;
 }
 
-// What a chat is called when the user gives it no name: the start of the first line they wrote, cut between two words.
+const SAYS = /[\p{L}\p{N}\p{Extended_Pictographic}\p{Regional_Indicator}]/u;
+const LOOKED_AT = 4000; // of a long text only the start can name it
+
+// What a chat is called when the user gives it no name: the start of the first line that says something, cut between two
+// words. The engine refuses some characters in a name (nameProblem): those are left out here. '' when no line says anything.
 export function nameFrom(text: string, max = 40): string {
-  const line = text.trim().split('\n')[0]!.replace(/\s+/g, ' ');
-  const cut = line.length <= max ? line : line.slice(0, max + 1).replace(/\s+\S*$/, '').slice(0, max);
-  return cut.replace(/[\s.,:;!?]+$/, '');
+  for (const raw of text.trimStart().slice(0, LOOKED_AT).split(/[\n\r\v\f\x85\u2028\u2029]/)) {
+    const line = plainName(raw.replace(/\p{Cs}/gu, '').replace(/\s+/g, ' '));
+    if (!SAYS.test(line)) continue;
+    let cut = '';
+    // One sign may be several characters (an emoji, a letter with its accents): it goes in whole or not at all.
+    for (const { segment } of new Intl.Segmenter().segment(line)) {
+      if (cut.length + segment.length > max) {
+        if (segment !== ' ' && cut.includes(' ')) cut = cut.slice(0, cut.lastIndexOf(' '));
+        break;
+      }
+      cut += segment;
+    }
+    const name = cut.replace(/[\s.,:;!?]+$/, '');
+    if (name) return name;
+  }
+  return '';
+}
+
+// Why no account can work at this place, and the page of Settings that decides it; null when one can.
+export function noAccountHere(model: Model, rules: Effective, projectId: Id, taskId: Id | null): { text: string; place: string } | null {
+  const all = model.accounts;
+  const usable = model.usableAccounts;
+  if (!all.length) return { text: 'No Claude Code or Antigravity CLI was found on this Mac. Settings says what to install.', place: '' };
+  if (!usable.length) return { text: `No account can run a chat yet: ${all.map((a) => problemOf(a)?.what ?? `${a.name} is being checked`).join('; ')}. Settings says what to do.`, place: '' };
+  if (usable.some((a) => !accountBlocked(rules, a))) return null;
+  const by = rules.providers && usable.some((a) => !rules.providers!.ids.includes(a.provider)) ? rules.providers.level : (rules.accounts?.level ?? 'app');
+  const [whose, place, or] =
+    by === 'task' && taskId
+      ? [`The settings of ${model.task(taskId)?.name ?? 'this task'}`, `t:${taskId}`, ', or choose another place here']
+      : by === 'project'
+        ? [`The settings of ${model.project(projectId)?.name ?? 'this project'}`, `p:${projectId}`, ', or choose another project here']
+        : ['Your settings', '', ''];
+  const allowed = all.filter((a) => !accountBlocked(rules, a));
+  if (!allowed.length) return { text: `${whose} allow none of your accounts. Allow one there${or}.`, place };
+  const why = allowed.map((a) => problemOf(a)?.what ?? `${a.name} is being checked`).join('. ');
+  return { text: `${whose} allow only ${allowed.map((a) => a.name).join(' and ')}. ${why}. Allow another account there${or}.`, place };
 }
 
 export const idOf = (data: unknown): Id | null =>
   data && typeof data === 'object' && typeof (data as { id?: unknown }).id === 'string' ? (data as { id: string }).id : null;
 
-// Opens the chat and returns its id. `memo` lives as long as the dialog: a task made by a try
-// that failed later is used again by the next try instead of making another one.
-export async function openNewChat(run: (body: WindowCommandBody) => Promise<unknown>, form: NewChatForm, memo: { taskId: Id | null }): Promise<Id | null> {
+// Opens the chat and returns its id. `memo` lives as long as the dialog: a task made by a try that failed later is used
+// again by the next try in the same project instead of making another one.
+export async function openNewChat(run: (body: WindowCommandBody) => Promise<unknown>, form: NewChatForm, memo: Record<Id, Id>): Promise<Id | null> {
   const place = taskOfPlace(form.where, form.underTaskId);
   let taskId: Id | null = place === '+' ? null : place;
   if (place === '+') {
-    memo.taskId ??= idOf(await run({ type: 'create_task', projectId: form.projectId, name: form.name }));
-    if (!memo.taskId) throw new Error('The engine did not return the new task.');
-    taskId = memo.taskId;
+    taskId = memo[form.projectId] ?? idOf(await run({ type: 'create_task', projectId: form.projectId, name: form.name }));
+    if (!taskId) throw new Error('The engine did not return the new task.');
+    memo[form.projectId] = taskId;
   }
   const chat = await run({
     type: 'open_chat',

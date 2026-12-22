@@ -24,6 +24,14 @@ const blank = (scope: RuleScope): RuleSet => ({
   text: '',
 });
 
+// A list with x put in or taken out. While nothing is set here it starts from the list that counts above, and only without one
+// from all: a project that allows less than now must not allow more by it.
+export const inheritedOr = <T>(above: { ids: T[] } | null, all: T[]): T[] => above?.ids ?? all;
+export function flipped<T>(own: T[] | null, above: { ids: T[] } | null, all: T[], x: T): T[] {
+  const now = own ?? inheritedOr(above, all);
+  return now.includes(x) ? now.filter((y) => y !== x) : [...now, x];
+}
+
 // Something on the Settings page that is not saved yet. save: false when it was refused, and the page says why.
 export interface Unsaved {
   dirty: boolean;
@@ -59,6 +67,9 @@ export function useRuleDraft(model: Model, run: Run, scope: RuleScope) {
     setDraft({ ...d, ...patch });
   };
 
+  const above = effectiveRules(scope.level === 'app' ? [] : others.filter((r) => r.scope.level === 'app' || r.scope.level === 'project'), projectId, null);
+  const isOn = (h: RuleSet['handover']) => !!h && h.mode !== 'off';
+
   return {
     scope,
     saved,
@@ -68,10 +79,9 @@ export function useRuleDraft(model: Model, run: Run, scope: RuleScope) {
     taking, // the accounts that may take over, in their order
     handoverError,
     // What holds where nothing is set here.
-    above: effectiveRules(scope.level === 'app' ? [] : others.filter((r) => r.scope.level === 'app' || r.scope.level === 'project'), projectId, null),
+    above,
     setMode(mode: '' | LimitHandoverMode) {
-      const wasOn = !!d.handover && d.handover.mode !== 'off';
-      set({ handover: handoverForMode(d.handover, mode, wasOn ? allowedIds : defaultHandoverIds) });
+      set({ handover: handoverForMode(d.handover, mode, isOn(d.handover) || isOn(above.handover) ? allowedIds : defaultHandoverIds, above.handover) });
     },
     dirty: !rulesEqual(d, saved),
     reset() {

@@ -83,7 +83,7 @@ interface ShareOf {
 }
 
 // What one account shares, a line each. The disk is as the engine found it; a switch changes nothing before Apply.
-function SharingLines({ of: { provider, isSecondary, sharing, isQueued }, choices: c, onChange }: { of: ShareOf; choices: AccountSharingChoices; onChange(patch: Partial<AccountSharingChoices>): void }) {
+function SharingLines({ of: { provider, isSecondary, sharing, isQueued }, choices: c, disabled, onChange }: { of: ShareOf; choices: AccountSharingChoices; disabled?: boolean; onChange(patch: Partial<AccountSharingChoices>): void }) {
   const claude = provider === 'claude';
   const main = claude ? '~/.claude' : '~/.gemini';
   const already = (x?: { linkedAlready: boolean }) => x?.linkedAlready && <Chip small>Linked already</Chip>;
@@ -98,7 +98,7 @@ function SharingLines({ of: { provider, isSecondary, sharing, isQueued }, choice
             : 'Its files, chats and messages stay apart, and no chat of another account goes on here.'
         }
       >
-        <Switch on={c.separate} onSwitch={(separate) => onChange({ separate })} />
+        <Switch disabled={disabled} on={c.separate} onSwitch={(separate) => onChange({ separate })} />
       </Line>
       {isSecondary && !c.separate && (
         <>
@@ -112,7 +112,7 @@ function SharingLines({ of: { provider, isSecondary, sharing, isQueued }, choice
             }
           >
             {already(sharing?.settings)}
-            <Switch on={c.settings} onSwitch={(settings) => onChange({ settings })} />
+            <Switch disabled={disabled} on={c.settings} onSwitch={(settings) => onChange({ settings })} />
           </Line>
           <Line
             setting="tools"
@@ -124,7 +124,7 @@ function SharingLines({ of: { provider, isSecondary, sharing, isQueued }, choice
             }
           >
             {already(sharing?.tools)}
-            <Switch on={c.tools} onSwitch={(tools) => onChange({ tools })} />
+            <Switch disabled={disabled} on={c.tools} onSwitch={(tools) => onChange({ tools })} />
           </Line>
           {claude && (
             <Line
@@ -133,14 +133,14 @@ function SharingLines({ of: { provider, isSecondary, sharing, isQueued }, choice
               about="Links sessions to ~/.claude/sessions, so that Claude Code chats outside the app can write to each other across accounts. They then share local sockets and keys."
             >
               {already(sharing?.sessions)}
-              <Switch on={c.sessions} onSwitch={(sessions) => onChange({ sessions })} />
+              <Switch disabled={disabled} on={c.sessions} onSwitch={(sessions) => onChange({ sessions })} />
             </Line>
           )}
         </>
       )}
       {provider !== 'local' && !c.separate && (
         <Line setting="handover" words="Chats of a full account may go on here" about="With a copy of the session, or a summary where that is not possible. It turns this on for the whole app if it was off.">
-          <Switch on={c.handover === true} onSwitch={(handover) => onChange({ handover })} />
+          <Switch disabled={disabled} on={c.handover === true} onSwitch={(handover) => onChange({ handover })} />
         </Line>
       )}
       {claude && !isQueued && (
@@ -274,7 +274,9 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
     for (const a of model.accounts) out[a.id] = initialChoicesForAccount(a, model);
     return out;
   });
-  const [plans, setPlans] = useState<SharingPlan[] | null>(null);
+  // What the review shows, with what it was made from: Apply sends exactly that.
+  const [reviewed, setReviewed] = useState<{ targets: SharingPlanTarget[]; chatsCrossAccount: boolean; plans: SharingPlan[] } | null>(null);
+  const plans = reviewed?.plans;
   const [planLoading, setPlanLoading] = useState(false);
   const [applyBusy, setApplyBusy] = useState(false);
   const [error, setError] = useState('');
@@ -326,12 +328,13 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
 
   const loadPlan = async () => {
     setPlanLoading(true);
+    setReviewed(null);
     setError('');
     setStaleNote('');
     try {
       const targets = buildTargets();
       const res = (await run({ type: 'plan_sharing', targets, chatsCrossAccount }, false)) as SharingPlan[] | null;
-      setPlans(res ?? []);
+      setReviewed(res && { targets, chatsCrossAccount, plans: res });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -345,24 +348,23 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
   };
 
   const handleApply = async () => {
-    if (!plans) return;
+    if (!reviewed) return;
     setApplyBusy(true);
     setError('');
     setStaleNote('');
     try {
-      const targets = buildTargets();
-      const payload = targets.map((target, i) => ({
+      const payload = reviewed.targets.map((target, i) => ({
         target,
-        fingerprint: plans[i]?.fingerprint ?? '',
+        fingerprint: reviewed.plans[i]?.fingerprint ?? '',
       }));
       const res = (await run(
-        { type: 'apply_sharing', plans: payload, chatsCrossAccount, completeSetup: true },
+        { type: 'apply_sharing', plans: payload, chatsCrossAccount: reviewed.chatsCrossAccount, completeSetup: true },
         false,
       )) as ApplySharingResult | null;
       if (!res) return;
       if (!res.ok) {
         if (res.stale) {
-          setPlans(res.plans);
+          setReviewed({ ...reviewed, plans: res.plans });
           setStaleNote(res.error ?? 'Files on disk changed since the preview. Review the updated list and apply again.');
         } else {
           setError(res.error ?? 'Could not apply sharing changes.');
@@ -472,7 +474,7 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
     <Area className="sg" title={STEPS[step]} end={<ol className="sg-steps" aria-label="Steps">
       {STEPS.map((label, i) => (
         <li key={label}>
-          <button type="button" title={label} aria-label={`Step ${i + 1}: ${label}`} aria-current={i === step ? 'step' : undefined} disabled={i === 3 && step < 3} onClick={() => (i === 3 ? goToReview() : setStep(i as 0 | 1 | 2))}>
+          <button type="button" title={label} aria-label={`Step ${i + 1}: ${label}`} aria-current={i === step ? 'step' : undefined} disabled={planLoading || applyBusy || (i === 3 && step < 3)} onClick={() => (i === 3 ? goToReview() : setStep(i as 0 | 1 | 2))}>
             {i + 1}
           </button>
         </li>
@@ -595,7 +597,7 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
 
       <Actions className="sg-foot">
         {step > 0 && (
-          <Button type="button" disabled={applyBusy} onClick={() => setStep((s) => (s - 1) as 0 | 1 | 2)}>
+          <Button type="button" disabled={planLoading || applyBusy} onClick={() => setStep((s) => (s - 1) as 0 | 1 | 2)}>
             Back
           </Button>
         )}
@@ -652,14 +654,15 @@ export function AccountSharingEditor({ a, model, run }: { a: Account; model: Mod
   const isLocal = a.provider === 'local';
   const isSecondary = !isLocal && (sharing ? sharing.isSecondary : a.configDir !== null);
   const [choices, setChoices] = useState<AccountSharingChoices>(() => initialChoicesForAccount(a, model));
-  const [plan, setPlan] = useState<SharingPlan | null>(null);
+  const [reviewed, setReviewed] = useState<{ choices: AccountSharingChoices; plan: SharingPlan } | null>(null); // Apply sends exactly these choices
+  const plan = reviewed?.plan;
   const [busy, setBusy] = useState(false);
   const [staleNote, setStaleNote] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
     setChoices(initialChoicesForAccount(a, model));
-    setPlan(null);
+    setReviewed(null);
     setStaleNote('');
     setError('');
   }, [
@@ -694,7 +697,7 @@ export function AccountSharingEditor({ a, model, run }: { a: Account; model: Mod
       }
       return next;
     });
-    setPlan(null);
+    setReviewed(null);
     setStaleNote('');
     setError('');
   };
@@ -705,7 +708,7 @@ export function AccountSharingEditor({ a, model, run }: { a: Account; model: Mod
     setStaleNote('');
     try {
       const res = (await run({ type: 'plan_sharing', targets: [{ accountId: a.id, choices }] }, false)) as SharingPlan[] | null;
-      setPlan(res?.[0] ?? null);
+      setReviewed(res?.[0] ? { choices, plan: res[0] } : null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -714,26 +717,26 @@ export function AccountSharingEditor({ a, model, run }: { a: Account; model: Mod
   };
 
   const apply = async () => {
-    if (!plan) return;
+    if (!reviewed) return;
     setBusy(true);
     setError('');
     setStaleNote('');
     try {
       const res = (await run(
-        { type: 'apply_sharing', plans: [{ target: { accountId: a.id, choices }, fingerprint: plan.fingerprint }] },
+        { type: 'apply_sharing', plans: [{ target: { accountId: a.id, choices: reviewed.choices }, fingerprint: reviewed.plan.fingerprint }] },
         false,
       )) as ApplySharingResult | null;
       if (!res) return;
       if (!res.ok) {
         if (res.stale && res.plans[0]) {
-          setPlan(res.plans[0]);
+          setReviewed({ ...reviewed, plan: res.plans[0] });
           setStaleNote(res.error ?? 'Files on disk changed since the preview. Review the updated list and apply again.');
         } else {
           setError(res.error ?? 'Could not apply sharing changes.');
         }
         return;
       }
-      setPlan(null);
+      setReviewed(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -758,7 +761,7 @@ export function AccountSharingEditor({ a, model, run }: { a: Account; model: Mod
           <PlanReviewList plans={[plan]} />
         </>
       ) : (
-        <SharingLines of={{ provider: a.provider, isSecondary, sharing }} choices={choices} onChange={update} />
+        <SharingLines of={{ provider: a.provider, isSecondary, sharing }} choices={choices} disabled={busy} onChange={update} />
       )}
 
       {error && (
@@ -772,7 +775,7 @@ export function AccountSharingEditor({ a, model, run }: { a: Account; model: Mod
           <Button kind="filled" type="button" disabled={busy || model.offline} onClick={() => void apply()}>
             {busy ? 'Applying…' : 'Apply changes'}
           </Button>
-          <Button type="button" disabled={busy} onClick={() => setPlan(null)}>
+          <Button type="button" disabled={busy} onClick={() => setReviewed(null)}>
             Back
           </Button>
         </Actions>

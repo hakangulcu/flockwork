@@ -103,12 +103,6 @@ export function BranchPicker({ run, from, value, onChange, start }: {
         popover="auto"
         className={start ? 'pick-pop branches start' : 'pick-pop branches'}
         onToggle={(e) => setOpen(e.newState === 'open')}
-        onKeyDown={(e) => {
-          if (e.key !== 'Escape') return;
-          e.preventDefault(); // closes the list only, not the dialog or panel it is in
-          e.stopPropagation();
-          close();
-        }}
       >
         {open && (
           <FilterList

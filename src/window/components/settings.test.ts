@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AppState, RuleSet } from '../../shared/protocol';
 import { DemoEngine } from '../demo/engine';
 import { Model } from '../model';
+import { flipped } from '../ruleDraft';
 import { Settings, type SettingsAt } from './Settings';
 
 beforeEach(() => vi.stubGlobal('window', {})); // outside the app: no bridge
@@ -63,4 +64,21 @@ it('a project or a task with a value of its own is named at the line, and leads 
   expect(lines([ofProject, ofTask])[1]).toBe('2 places');
   expect(lines([ofProject, ofTask], `p:${project.id}`)).toEqual([`t:${task.id}`, task.name]); // its own is at the right already
   expect(lines([rule({ level: 'project', projectId: 'gone' }, { mayPublish: true })])[0]).toBeUndefined();
+});
+
+it('an account whose sign-in ran out can be signed in again, and out', () => {
+  const app = demo();
+  const a = app.accounts.find((x) => x.provider === 'claude' && x.signedIn)!;
+  a.loginExpiresAt = '2020-01-01T00:00:00Z';
+  const card = page(app, { place: `a:${a.id}` }).split('data-card="signin"')[1]!.split('data-card=')[0]!;
+  expect([...card.matchAll(/>(Sign (?:in|out))</g)].map((m) => m[1])).toEqual(['Sign in', 'Sign out']);
+});
+
+it('a list starts from what counts above it, so that allowing less never allows more', () => {
+  const all = ['work', 'personal', 'gemini'];
+  const app = { ids: ['work', 'gemini'] }; // the whole app allows two of the three
+  expect(flipped(null, app, all, 'gemini')).toEqual(['work']);
+  expect(flipped(null, app, all, 'personal')).toEqual(['work', 'gemini', 'personal']);
+  expect(flipped(['personal'], app, all, 'work')).toEqual(['personal', 'work']); // its own list counts alone
+  expect(flipped(null, null, all, 'gemini')).toEqual(['work', 'personal']);
 });

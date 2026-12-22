@@ -5,7 +5,7 @@ import { DemoEngine } from '../demo/engine';
 import { Model } from '../model';
 import { Meter } from './Meter';
 import { ChatAbout, Composer } from './chat';
-import { ImportDialog, NewTaskDialog, initialImportScope } from './dialogs';
+import { ImportDialog, NewChatDialog, NewTaskDialog, initialImportScope } from './dialogs';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -80,4 +80,27 @@ it('Import opens on All folders when the current project has no outside chats an
   expect(initialImportScope('p1', [{ projectId: 'p1' }, { projectId: 'p2' }])).toBe('project');
   expect(initialImportScope('p1', [])).toBe('project');
   expect(initialImportScope(null, [{ projectId: 'p2' }])).toBe('all');
+});
+
+it('New chat keeps the project and the place in reach where the rules allow no account that works, and says what to change', () => {
+  const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
+  const [first, second] = app.projects;
+  const personal = app.accounts.find((a) => a.name === 'Claude Personal')!;
+  personal.signedIn = false;
+  app.rules = [{ scope: { level: 'project', projectId: first!.id }, allowedAccounts: [personal.id], allowedProviders: null, defaults: { accountId: null, model: null, effort: null }, mayPublish: null, maxChatAgeMinutes: null, text: '' }];
+  const shown = (projectId: string) =>
+    renderToStaticMarkup(createElement(NewChatDialog, { model: new Model(app, {}), projectId, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onSetup() {} })).replace(/<!-- -->/g, '');
+  const html = shown(first!.id);
+  expect(html).toContain(`aria-label="Project ${first!.name}"`);
+  expect(html).toContain('aria-label="Place on its own"');
+  expect(html).toContain(`The settings of ${first!.name} allow only Claude Personal`);
+  expect(html).not.toContain('aria-label="Account ');
+  expect(shown(second!.id)).toContain('aria-label="Account ');
+});
+
+it('a name that was typed for a chat shows also while More choices is shut', () => {
+  vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k === 'newchat:name' ? '"Payments"' : null) });
+  const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
+  const html = renderToStaticMarkup(createElement(NewChatDialog, { model: new Model(app, {}), projectId: app.projects[0]!.id, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onSetup() {} }));
+  expect(html).toContain('Payments');
 });

@@ -4,7 +4,7 @@ import { makeDemo } from '../demo/data';
 import { Model } from '../model';
 import { buildPaletteItems, filterPalette, resolvePaletteSelection, stepPaletteSelection } from '../palette';
 import { handoverRulesForNewAccount, handoverRulesMissing, rulesEqual, withAccountInHandover } from '../rulesHelper';
-import { matchShortcut } from '../shortcuts';
+import { heldAgain, matchShortcut } from '../shortcuts';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { needsDetail } from '../triage';
 import { initialState, reduce } from './reducer';
@@ -50,6 +50,13 @@ describe('panel sizes', () => {
     expect(keys(false, false, ['b', 'c'])).toEqual(['b', 'd']);
     expect(keys(true, true)).toEqual(['a', 'b']); // nothing changes while the pointer moves
     expect(keys(true, false)).toEqual(['b']);
+  });
+
+  it('a key that is held presses a button once and shuts one thing, but still writes lines and still reaches a CLI', () => {
+    const on = (...inside: string[]) => ({ closest: (sel: string) => (inside.some((x) => sel.split(', ').includes(x)) ? {} : null) }) as unknown as EventTarget;
+    const held = (key: string, target: EventTarget, repeat = true) => heldAgain({ key, repeat, target });
+    expect([held('Enter', on('button')), held('Escape', on('button')), held('Escape', on('textarea'))]).toEqual([true, true, true]);
+    expect([held('Enter', on('button'), false), held('Enter', on('textarea')), held('Escape', on('.xterm')), held('ArrowDown', on('button'))]).toEqual([false, false, false, false]);
   });
 
   it('matches window shortcuts and ignores keys in text fields, xterm screens, and dialogs', () => {

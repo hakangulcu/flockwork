@@ -309,15 +309,21 @@ export function AccountSignInRow({
             </Button>
           ) : signingOut ? (
             <span className="note">Signing out…</span>
-          ) : needsSignIn ? (
-            <Button small kind="filled" type="button" disabled={busy || model.offline} onClick={() => void startSignIn()}>
-              Sign in
-            </Button>
-          ) : onSignOut && !isLocal && a.installed !== false && a.signedIn === true ? (
-            <Button type="button" disabled={model.offline} onClick={onSignOut}>
-              Sign out
-            </Button>
-          ) : null)}
+          ) : (
+            <>
+              {needsSignIn && (
+                <Button small kind="filled" type="button" disabled={busy || model.offline} onClick={() => void startSignIn()}>
+                  Sign in
+                </Button>
+              )}
+              {/* also when its sign-in ran out: the CLI still holds it */}
+              {onSignOut && !isLocal && a.installed !== false && a.signedIn === true && (
+                <Button small={needsSignIn} type="button" disabled={model.offline} onClick={onSignOut}>
+                  Sign out
+                </Button>
+              )}
+            </>
+          ))}
       </div>
       {allowSignIn && signingIn && (
         <div className="auth-box" role="status">
@@ -373,10 +379,12 @@ export function useAccountDraft(a: Account | undefined, run: Run) {
   };
   const [draft, setDraft] = useState(saved);
   const [error, setError] = useState('');
+  const [urlError, setUrlError] = useState('');
   const savedKey = JSON.stringify(saved);
   useEffect(() => {
     setDraft(saved);
     setError('');
+    setUrlError('');
   }, [savedKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const d = draft;
   const localChanged =
@@ -385,14 +393,17 @@ export function useAccountDraft(a: Account | undefined, run: Run) {
   return {
     d,
     error,
+    urlError,
     set: (patch: Partial<typeof draft>) => setDraft({ ...d, ...patch }),
     dirty: !!a && (d.name.trim() !== a.name || d.look.color !== a.look.color || d.look.icon !== a.look.icon || localChanged),
     reset() {
       setDraft(saved);
       setError('');
+      setUrlError('');
     },
     async save(): Promise<boolean> {
       setError('');
+      setUrlError('');
       if (!a) return false;
       const name = d.name.trim();
       if (!name) {
@@ -403,7 +414,7 @@ export function useAccountDraft(a: Account | undefined, run: Run) {
       if (a.provider === 'local' && a.local) {
         const checked = validateLocalBaseUrl(d.url);
         if (!checked.ok) {
-          setError(checked.error);
+          setUrlError(checked.error);
           return false;
         }
         nextLocal = {
@@ -450,10 +461,10 @@ export function AccountLook({ draft: { d, set, error } }: { draft: AccountDraft 
   );
 }
 
-export function LocalModel({ a, draft: { d, set } }: { a: Account; draft: AccountDraft }) {
+export function LocalModel({ a, draft: { d, set, urlError } }: { a: Account; draft: AccountDraft }) {
   return (
     <>
-      <Line setting="baseUrl" words="It runs at" about="Your chat text and files go to this address. Outside this Mac and your own network it has to be https.">
+      <Line setting="baseUrl" words="It runs at" about="Your chat text and files go to this address. Outside this Mac and your own network it has to be https." error={urlError}>
         <Input aria-label="Address" value={d.url} onChange={(e) => set({ url: e.target.value })} />
       </Line>
       <Line setting="defaultModel" words="A new chat uses">

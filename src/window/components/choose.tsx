@@ -4,6 +4,24 @@ import { createContext, useContext, useEffect, useId, useRef, useState, type Rea
 import { FilterList } from './FilterList';
 import { Icon } from './icons';
 
+// Escape shuts what is open, and only that: not the page or the dialog it is in. Also after a click on an empty spot of it,
+// which leaves the focus nowhere.
+export function useEscape(open: boolean, shut: () => void) {
+  const now = useRef(shut);
+  now.current = shut;
+  useEffect(() => {
+    if (!open) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      e.stopPropagation();
+      now.current();
+    };
+    document.addEventListener('keydown', key, true);
+    return () => document.removeEventListener('keydown', key, true);
+  }, [open]);
+}
+
 export const LineName = createContext(''); // the id of the sentence it belongs to
 
 // Words that open something. `children` gets what shuts it again and gives the focus back.
@@ -26,16 +44,9 @@ export function Drop({ shown, label, title, start, quiet, disabled, arrows, chil
     pop.current?.hidePopover();
     button.current?.focus();
   };
+  useEscape(open, close);
   return (
-    <span
-      className="pick-at"
-      onKeyDown={(e) => {
-        if (!open || e.key !== 'Escape') return;
-        e.preventDefault(); // shuts this only, not the page or the dialog it is in
-        e.stopPropagation();
-        close();
-      }}
-    >
+    <span className="pick-at">
       <button
         ref={button}
         id={id + 'b'}

@@ -30,6 +30,13 @@ export function isTypingTarget(target: EventTarget | null): boolean {
   return !!(target as Element).closest(BLOCKED_TARGET);
 }
 
+// A key that is held down comes again and again. Enter would press the same button each time, or one that has the focus since,
+// and Escape would shut one thing after the other. Lines in a text, and a CLI on its own screen, do get them all.
+export function heldAgain(e: Pick<KeyboardEvent, 'key' | 'repeat' | 'target'>): boolean {
+  const inside = (sel: string) => typeof (e.target as Element | null)?.closest === 'function' && !!(e.target as Element).closest(sel);
+  return e.repeat && ((e.key === 'Enter' && !inside('textarea, [contenteditable]')) || (e.key === 'Escape' && !inside('.xterm')));
+}
+
 export function matchShortcut(e: KeyLike, dialogOpen: boolean): Shortcut | null {
   if (dialogOpen || e.defaultPrevented || e.isComposing || isTypingTarget(e.target)) return null;
   if (!e.metaKey || e.ctrlKey) return null;

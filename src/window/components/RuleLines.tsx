@@ -2,7 +2,7 @@
 import type { Effort, LimitHandoverMode, RuleSet } from '../../shared/protocol';
 import { RANKS_RULE } from '../../shared/ranks';
 import { Model } from '../model';
-import { PROVIDERS, type RuleDraft } from '../ruleDraft';
+import { PROVIDERS, flipped, inheritedOr, type RuleDraft } from '../ruleDraft';
 import { sameScope } from '../state/reducer';
 import { Choose, Drop, Switch } from './choose';
 import { Own } from './icons';
@@ -170,17 +170,13 @@ function TakeOver({ p: { model, rules }, mode }: { p: RuleProps; mode: LimitHand
 
 /* ---------- Permissions ---------- */
 
-const without = <T,>(list: T[] | null, x: T, all: T[]): T[] => {
-  const now = list ?? all;
-  return now.includes(x) ? now.filter((y) => y !== x) : [...now, x];
-};
-
 export function AllowedAccounts(p: RuleProps) {
   const { model, rules } = p;
   const { d, set, above } = rules;
   const all = model.accounts.map((a) => a.id);
   const app = isApp(p);
   const names = (ids: string[]) => model.accounts.filter((a) => ids.includes(a.id)).map((a) => a.name).join(', ') || 'no account';
+  const start = inheritedOr(above.accounts, all);
   const upper = above.accounts ? names(above.accounts.ids) : 'every account';
   return (
     <Line setting="allowedAccounts" words="Chats may use" about={FORCED}>
@@ -188,12 +184,12 @@ export function AllowedAccounts(p: RuleProps) {
       <Drop shown={d.allowedAccounts ? names(d.allowedAccounts) : app ? 'every account' : `${upper}, as ${aboveOf(p)}`}>
         {() => (
           <div className="pick-checks" role="group" aria-label="Accounts that chats may use">
-            <Check checked={d.allowedAccounts === null} onChange={(e) => set({ allowedAccounts: e.target.checked ? null : all })}>
+            <Check checked={d.allowedAccounts === null} onChange={(e) => set({ allowedAccounts: e.target.checked ? null : start })}>
               {app ? 'Every account, also new ones' : `As ${aboveOf(p)}`}
             </Check>
             <hr />
             {model.accounts.map((a) => (
-              <Check key={a.id} checked={d.allowedAccounts === null || d.allowedAccounts.includes(a.id)} onChange={() => set({ allowedAccounts: without(d.allowedAccounts, a.id, all) })}>
+              <Check key={a.id} checked={(d.allowedAccounts ?? start).includes(a.id)} onChange={() => set({ allowedAccounts: flipped(d.allowedAccounts, above.accounts, all, a.id) })}>
                 <Own account={a} full />
               </Check>
             ))}
@@ -207,11 +203,12 @@ export function AllowedAccounts(p: RuleProps) {
 export function AllowedProviders(p: RuleProps) {
   const { model, rules } = p;
   const { d, set, above } = rules;
-  // Only the providers the user has accounts for, and any a saved rule already names.
-  const providers = PROVIDERS.filter((x) => model.accounts.some((a) => a.provider === x.id) || d.allowedProviders?.includes(x.id));
+  // Only the providers the user has accounts for, and any a rule that counts here already names.
+  const providers = PROVIDERS.filter((x) => model.accounts.some((a) => a.provider === x.id) || (d.allowedProviders ?? above.providers?.ids)?.includes(x.id));
   const all = providers.map((x) => x.id);
   const app = isApp(p);
   const names = (ids: string[]) => PROVIDERS.filter((x) => ids.includes(x.id)).map((x) => x.name).join(', ') || 'none';
+  const start = inheritedOr(above.providers, all);
   const upper = above.providers ? names(above.providers.ids) : 'every provider';
   return (
     <Line setting="allowedProviders" words="Chats may run on" about={`${FORCED} An account must be allowed above too.`}>
@@ -219,12 +216,12 @@ export function AllowedProviders(p: RuleProps) {
       <Drop shown={d.allowedProviders ? names(d.allowedProviders) : app ? 'every provider' : `${upper}, as ${aboveOf(p)}`}>
         {() => (
           <div className="pick-checks" role="group" aria-label="Providers that chats may use">
-            <Check checked={d.allowedProviders === null} onChange={(e) => set({ allowedProviders: e.target.checked ? null : all })}>
+            <Check checked={d.allowedProviders === null} onChange={(e) => set({ allowedProviders: e.target.checked ? null : start })}>
               {app ? 'Every provider' : `As ${aboveOf(p)}`}
             </Check>
             <hr />
             {providers.map((x) => (
-              <Check key={x.id} checked={d.allowedProviders === null || d.allowedProviders.includes(x.id)} onChange={() => set({ allowedProviders: without(d.allowedProviders, x.id, all) })}>
+              <Check key={x.id} checked={(d.allowedProviders ?? start).includes(x.id)} onChange={() => set({ allowedProviders: flipped(d.allowedProviders, above.providers, all, x.id) })}>
                 {x.name}
               </Check>
             ))}

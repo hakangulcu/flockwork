@@ -23,7 +23,7 @@ import { useLookedAt } from './state/look-back';
 import { preview } from './markdown';
 import { Model, awaitsAnswer, goesOnNow, isRunning, readNow, withoutProject } from './model';
 import type { PaletteAction } from './palette';
-import { matchShortcut } from './shortcuts';
+import { heldAgain, matchShortcut } from './shortcuts';
 import type { Connection, ConnectionStatus } from './state/client';
 import { initialState, reduce, sameScope } from './state/reducer';
 import { takeLive } from './state/live';
@@ -49,7 +49,7 @@ interface Toast {
   pause?: () => void;
   resume?: () => void;
 }
-const TYPED = ['newchat:msg', 'newchat:name']; // outlive a closed New chat dialog; a started chat forgets them
+const TYPED = ['newchat:msg']; // outlives a closed New chat dialog; a started chat forgets it
 const TOAST_MS = 6000; // also how long Undo works
 
 // lookedAt: when the demo's user last looked.
@@ -521,6 +521,15 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   useEffect(() => {
     if (full && app && !(panel === 'chat' && app.chats.some((c) => c.id === sel))) setFull(false);
   }, [full, app, panel, sel]);
+  useEffect(() => {
+    const once = (e: KeyboardEvent) => {
+      if (!heldAgain(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    addEventListener('keydown', once, true); // before everything else that takes keys
+    return () => removeEventListener('keydown', once, true);
+  }, []);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -1243,7 +1252,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             forget('newchat:', TYPED);
           }}
           onOpened={openSoon}
-          onSetup={openSetup}
+          onSetup={(place) => (place ? openSettings(place, 'permissions') : openSetup())}
         />
       )}
       {dialog === 'task' && projectForNew && (

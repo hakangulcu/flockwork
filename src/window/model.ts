@@ -323,17 +323,18 @@ export function accountBlocked(rules: Effective, account: Pick<Account, 'id' | '
 }
 
 // Transitions RuleSet.handover when the user picks a mode in Rules:
-// coming from "Not set here" or "Stop", ticks every account these rules allow in list order;
-// switching between the two active modes keeps the current ticks (filtered to allowed accounts).
+// coming from "Not set here" or "Stop", ticks the accounts that take over above this scope, else every account these rules
+// allow in list order; switching between the two active modes keeps the current ticks (filtered to allowed accounts).
 export function handoverForMode(
   current: LimitHandoverRule | null | undefined,
   mode: '' | LimitHandoverMode,
   allowedIds: readonly Id[],
+  above?: LimitHandoverRule | null,
 ): LimitHandoverRule | null {
   if (mode === '') return null;
   if (mode === 'off') return { mode: 'off', accounts: [] };
-  const wasOn = !!current && current.mode !== 'off';
-  const accounts = wasOn ? current.accounts.filter((id) => allowedIds.includes(id)) : [...allowedIds];
+  const from = [current, above].find((h) => h && h.mode !== 'off');
+  const accounts = from ? from.accounts.filter((id) => allowedIds.includes(id)) : [...allowedIds];
   return { mode, accounts };
 }
 

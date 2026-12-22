@@ -16,7 +16,7 @@ A click opens the chat or task on the **Map**; `Esc` closes what you opened last
 
 **Settings** (`Cmd+,`) is one page: a card each for accounts, limits, permissions, chats, projects and the look, and a line for each setting. The sign behind a line says what the setting means. **Change** at an account or a project opens its own page, and a line says where a project or a task differs (**On in Web app**) and leads there. Rules, a project's settings and an account's name count once you press **Save**; whoever leaves before that is asked first. Everything else counts at once.
 
-**New chat** (`Cmd+N`) asks what the chat should do and says in one sentence where it works, on which account and with which model; each of these words is a choice. `Cmd+Return` starts it. **More choices** has its name, the effort and its permissions. What you typed is still there when you close the dialog and open it again.
+**New chat** (`Cmd+N`) asks what the chat should do and says in one sentence where it works, on which account and with which model; each of these words is a choice. `Cmd+Return` starts it. **More choices** has its name, the effort and its permissions. What you typed is still there when you close the dialog and open it again (a name you gave is not).
 
 ## The map
 

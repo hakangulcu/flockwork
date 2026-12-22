@@ -484,6 +484,10 @@ describe('the window', () => {
     // Switching to Stop or Not set here clears the list or rule.
     expect(handoverForMode({ mode: 'most_weekly', accounts: ['acc-work'] }, 'off', allowed)).toEqual({ mode: 'off', accounts: [] });
     expect(handoverForMode({ mode: 'most_weekly', accounts: ['acc-work'] }, '', allowed)).toBeNull();
+    // A project or a task that sets nothing, or Stop, starts from the accounts that take over above it, not from all.
+    const app = { mode: 'most_weekly', accounts: ['acc-personal', 'acc-blocked'] } as const;
+    expect(handoverForMode(null, 'order', allowed, { ...app, accounts: [...app.accounts] })).toEqual({ mode: 'order', accounts: ['acc-personal'] });
+    expect(handoverForMode({ mode: 'off', accounts: [] }, 'order', allowed, { ...app, accounts: [...app.accounts] })).toEqual({ mode: 'order', accounts: ['acc-personal'] });
   });
 
   it('handles per-model limits in the window without marking the account full, naming the model and offering another model on the same account', () => {

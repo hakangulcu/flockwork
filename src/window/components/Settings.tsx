@@ -113,6 +113,10 @@ function Page({ model, at, from, guard, onBack, onGo, place, lead, sub, cards, d
   const [pending, setPending] = useState<{ proceed: () => void; what: string } | null>(null);
   const [saving, setSaving] = useState(false);
   const save = useRef<HTMLButtonElement>(null);
+  const [refused, setRefused] = useState(0); // how often a save was: the line that says why may be out of view
+  useEffect(() => {
+    if (refused) scroll.current?.querySelector('.st .err')?.scrollIntoView({ block: 'center' });
+  }, [refused]);
   const dirty = drafts.some((d) => d.dirty);
   const now = useRef(dirty);
   now.current = dirty;
@@ -170,7 +174,8 @@ function Page({ model, at, from, guard, onBack, onGo, place, lead, sub, cards, d
     let ok = true;
     for (const d of drafts) if (d.dirty) ok = (await d.save()) && ok;
     setSaving(false);
-    if (!ok || !pending) return;
+    if (!ok) return setRefused((n) => n + 1);
+    if (!pending) return;
     now.current = false;
     setPending(null);
     pending.proceed();
