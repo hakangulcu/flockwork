@@ -24,6 +24,7 @@ interface Who {
   waits?: string;
   quiet?: number;
   crashed?: boolean;
+  limit?: number; // min until its account has room again
   agents?: readonly [working: number, done: number];
 }
 const BUSY: Record<string, { who: Who[]; talks?: [from: string, to: string, text: string, min: number][] }> = {
@@ -52,7 +53,7 @@ const BUSY: Record<string, { who: Who[]; talks?: [from: string, to: string, text
     ],
     talks: [['Cost report', 'Nightly import', 'Does the importer keep the payer?', 4]],
   },
-  'field-notes': { who: [{ n: 'Schema checks', says: 'Two of three parts are done; the last one waits for the test run.' }] },
+  'field-notes': { who: [{ n: 'Schema checks', says: 'Two of three parts are done; the last one waits for the test run.' }, { n: 'Labels in German', a: 'g', limit: 95 }] },
   tooling: { who: [{ n: 'Upgrade the payment library to version 5', a: 'g', says: 'The cause is found: the cache was read before it was written.', agents: [4, 3] }] },
 };
 const SWARM: Who[] = [
@@ -86,9 +87,10 @@ export function withProjects(data: DemoData, day: ProjectsDay, now = Date.now())
       const c = chat(p.id, w.n, {
         accountId: accounts[w.a ?? 'w'],
         parentId: w.by ? idOf(w.by) : null,
-        state: w.asks ? 'asked_you' : w.waits ? 'waiting_for_chat' : w.crashed ? 'crashed' : 'working',
+        state: w.asks ? 'asked_you' : w.waits ? 'waiting_for_chat' : w.crashed ? 'crashed' : w.limit ? 'account_limit' : 'working',
         waitingFor: w.waits ? idOf(w.waits) : null,
-        step: w.asks || w.waits || w.crashed ? null : { text: 'Running npm test', since: ago(1) },
+        limitResetsAt: w.limit ? ago(-w.limit) : null,
+        step: w.asks || w.waits || w.crashed || w.limit ? null : { text: 'Running npm test', since: ago(1) },
         quietSince: w.quiet ? ago(w.quiet) : null,
         lastTurnAt: ago(min),
         words: { seq: 9, asked: { text: ORDERS[p.name] ?? 'Look at this one, please.', at: ago(w.by ? 95 : 90), ...(w.by && { byChat: true as const }) }, orderAt: ago(90), answeredAt: ago(min), userAt: ago(90), ...(w.says && { said: { text: w.says, at: ago(min) } }), ...(w.asks && { asks: { id: 'q', text: w.asks, at: ago(min) } }), ...(w.crashed && { failed: { text: 'the CLI ended with code 1.', at: ago(min) } }) },
