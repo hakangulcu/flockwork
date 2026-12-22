@@ -15,6 +15,7 @@ import { useMerges } from '../state/merges';
 import { read, write } from '../state/sizes';
 import { CARD_LINES, LoadLines } from '../state/transcript';
 import { answered, around, besides, fitting, homeNow, inTurn, piecesOf, shownOf, whenOf, type Answer, type Beside, type HomeNow, type Out, type Piece, type Waiting } from './brought';
+import { EndedList, type Ended } from './Ended';
 import './home-new.css';
 
 export interface HomeNewProps {
@@ -251,6 +252,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
       if (ok) setAnswers((x) => ({ ...x, [p.key]: { text: said, at: Date.now() } }));
       return ok;
     },
+    seen: (x) => void conn.send({ type: 'close_need', chatId: x.chatId, needId: x.id }).catch(() => {}),
     // Where it stands, if it has a card; else the places are made anew around it.
     wide: (p, w) => {
       setOpen(w.key);
@@ -317,7 +319,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
           )}
           {!empty && (
             <section className="hn-right" aria-label="Results" style={room.narrow ? undefined : { width: any ? room.side : room.main + (room.under ? 0 : 40), marginLeft: any ? room.gap : -room.line * 0.45, marginTop: any && room.under ? 36 : (made?.right ?? 120) }}>
-              <Right beside={beside} was={kept} keep={keep} most={Math.max(3, Math.floor((size.h - 250) / 70) - beside.also.length - beside.work.length)} any={any} does={does} onAll={onAll} />
+              <Right beside={beside} ended={home.ended} was={kept} keep={keep} most={Math.max(3, Math.floor((size.h - 250) / 70) - beside.also.length - home.ended.length - beside.work.length)} any={any} does={does} onAll={onAll} />
             </section>
           )}
         </div>
@@ -338,6 +340,7 @@ interface Does {
   act(a: HomeAct): void;
   answer(p: Piece, said: string, a: HomeAct): Promise<boolean>;
   wide(p: Piece, w: Waiting): void;
+  seen(x: Ended): void;
 }
 
 // The arrow keys go through the things, from one to the next.
@@ -613,7 +616,7 @@ function Line({ item, mark, text, small, at, time, bold, failed, lit, cut, most 
   );
 }
 
-function Right({ beside, was, keep, most, any, does, onAll }: { beside: Beside; was: Rows | null; keep(rows: Rows): void; most: number; any: boolean; does: Does; onAll(): void }) {
+function Right({ beside, ended, was, keep, most, any, does, onAll }: { beside: Beside; ended: readonly Ended[]; was: Rows | null; keep(rows: Rows): void; most: number; any: boolean; does: Does; onAll(): void }) {
   const [held, setHeld] = useState(false);
   const [all, setAll] = useState(false);
   const { also, work, older } = beside;
@@ -635,8 +638,9 @@ function Right({ beside, was, keep, most, any, does, onAll }: { beside: Beside; 
           </ul>
         </>
       )}
+      <EndedList list={ended} now={does.now} lit={does.opened?.kind === 'chat' ? does.opened.id : null} onOpen={(id) => does.open({ kind: 'chat', id })} onSeen={does.seen} />
       {(rows.length > 0 || older > 0) && (
-        <div data-big={!any || undefined} onMouseMove={() => setHeld(true)} onMouseLeave={() => setHeld(false)}>
+        <div data-big={(!any && !ended.length) || undefined} onMouseMove={() => setHeld(true)} onMouseLeave={() => setHeld(false)}>
           <h2>
             {any ? 'Results' : 'Latest results'} {more > 0 && <small>{more} new</small>}
           </h2>

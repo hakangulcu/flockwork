@@ -7,9 +7,10 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { processStart, type Process } from '../../src/engine/adapters/common.js';
+import type { ChatProcessEvent } from '../../src/engine/adapters/types.js';
 import { Store } from '../../src/engine/store.js';
 import { wholeName } from '../../src/engine/words.js';
-import { chatSays, isNew, nameOf } from '../../src/shared/says.js';
+import { chatSays, endedAsking, isNew, nameOf } from '../../src/shared/says.js';
 import { startHarness, type Harness } from './harness.js';
 
 let h: Harness;
@@ -107,6 +108,42 @@ it('keeps them of a chat in a terminal, line by line and over a restart, and of 
   expect(says()!.text).toBe(text);
   expect(isNew([found()])).toBe(true);
   expect(chatSays(h.chat('Own'))!.text).toBe('The menu has a search now, also on the phone.');
+});
+
+it('keeps the question that a message to the user ended with, not one that a chat asks another, until he has seen it', async () => {
+  const opts = { home, dataDir: path.join(home, 'data') };
+  h = open = await startHarness(opts);
+  await h.setup({ Alpha: 'Claude Work', Beta: 'Claude Work', Gamma: 'Gemini' });
+  const says = (text: string) => (_p: string, ctx: { emit(e: ChatProcessEvent): void }) => (ctx.emit({ type: 'item', item: { type: 'assistant_text', text } }), text);
+  const asks = 'The menu is short now. Shall I merge it?';
+  h.scripts.set('Beta', async (prompt, ctx) => {
+    await h.waitFor(() => h.chat('Alpha').state === 'finished_unread', 'the end of the turn that told it'); // else the reply goes into that
+    return says('Do you mean the large menu?')(prompt, ctx);
+  });
+  h.scripts.set('Alpha', async (prompt, ctx) => {
+    if (prompt.includes('large menu')) return says(asks)(prompt, ctx);
+    return (await ctx.call('tell', { chat: 'Beta', message: 'Is the menu short enough?' })).text;
+  });
+  h.scripts.set('Gamma', says(asks));
+  for (const name of ['Alpha', 'Gamma']) await h.cmd({ type: 'send', chatId: h.chat(name).id, text: 'Make the menu shorter.' });
+  for (const name of ['Gamma', 'Alpha']) await h.waitFor(() => endedAsking(h.chat(name)), `the question of ${name}`);
+  expect(endedAsking(h.chat('Alpha'))!.text).toBe('Shall I merge it?');
+  expect([h.chat('Beta').words!.said!.text, endedAsking(h.chat('Beta'))]).toEqual(['Do you mean the large menu?', null]); // that went to Alpha
+
+  // Read, it still waits. Kept by a version that did not know such questions, it is found again.
+  for (const name of ['Alpha', 'Gamma']) await h.cmd({ type: 'mark_read', chatId: h.chat(name).id });
+  await h.close(true);
+  const store = new Store(opts.dataDir);
+  const gamma = store.listChats().find((c) => c.name === 'Gamma')!;
+  delete gamma.words!.ends;
+  store.putChat(gamma);
+  store.putSetting('endsKept', '');
+  store.close();
+  h = open = await startHarness(opts);
+  for (const name of ['Gamma', 'Alpha']) await h.waitFor(() => endedAsking(h.chat(name)), `the question of ${name} after a restart`);
+
+  await h.cmd({ type: 'close_need', chatId: h.chat('Alpha').id, needId: h.chat('Alpha').words!.ends!.id });
+  expect(endedAsking(h.chat('Alpha'))).toBeNull();
 });
 
 it('finds them in a store from before, where the last order stands behind a thousand lines of work', () => {
