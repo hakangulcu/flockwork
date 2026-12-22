@@ -3,11 +3,11 @@
 
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { withoutSecrets } from '../shared/clean.js';
 import { cutOf, type TurnCut } from '../shared/cuts.js';
 import { describeTool, toolArgs } from '../shared/describe.js';
 import type { Id, IsoTime, Message, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
 import { callKind, isReading, type CallKind } from '../shared/trail.js';
+import { hide, ownSecrets } from './hide.js';
 import type { Store } from './store.js';
 import { git, hasRef, inProgress, real, remoteOf } from './worktrees.js';
 
@@ -15,7 +15,7 @@ import { git, hasRef, inProgress, real, remoteOf } from './worktrees.js';
 
 export interface Orders {
   events: TranscriptEvent[]; // the lines that tell the chat something, oldest first
-  kinds?: Map<number, Message['kind']>; // of those that another chat sent, by line: an answer gives no work
+  sent?: Map<number, Pick<Message, 'kind' | 'status'>>; // the messages of other chats in it, by line: an answer gives no work, and an answered one is over
   fromStart: boolean; // its first one is here
   gap: boolean; // some between the first ones and the newest are not here
 }
@@ -52,11 +52,11 @@ export function briefRecords(store: Store, chatId: Id): BriefRecords {
   const begin = db.prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? ORDER BY seq LIMIT 3').all(chatId) as Row[];
   const cutOff = begin.map(parse).some(({ item }) => item.type === 'note' && LEFT_OUT.test(item.text));
   events.reverse();
-  const kinds = new Map([...first, ...newest].flatMap(({ seq, item }) => {
-    const kind = item.type === 'user_text' && item.messageId && item.from !== 'user' ? store.getMessage(item.messageId)?.kind : undefined;
-    return kind ? [[seq, kind] as const] : [];
+  const sent = new Map([...first, ...newest].flatMap(({ seq, item }) => {
+    const m = item.type === 'user_text' && item.messageId && item.from !== 'user' ? store.getMessage(item.messageId) : undefined;
+    return m ? [[seq, { kind: m.kind, status: m.status }] as const] : [];
   }));
-  return { events, partial: cutOff || (events[0]?.seq ?? 1) > 1, orders: { events: [...first, ...newest], kinds, fromStart: !cutOff, gap: first.length > 0 } };
+  return { events, partial: cutOff || (events[0]?.seq ?? 1) > 1, orders: { events: [...first, ...newest], sent, fromStart: !cutOff, gap: first.length > 0 } };
 }
 
 // What the chat sent to others that they have not read yet, oldest first.
@@ -143,11 +143,11 @@ export function fileState(code: CodeFacts, file: string): { name: string; state:
 
 export interface CommandFact {
   seq: number;
-  command: string;
+  command: string; // as it is: clean() it to show it
   by: 'chat' | 'agent' | 'user';
   check: boolean; // it looks like a test, a build or another check
   end: string; // how it ended, as far as the app knows
-  said: string; // the end of what it printed
+  said(): string; // the end of what it printed, made when it is shown: most commands are not
   stale: boolean; // files were changed after it
 }
 
@@ -172,7 +172,8 @@ export interface LastTurn {
   dropped: { by: 'stopped' | 'interrupted'; order: string }[]; // orders after it that were ended before any work on them
 }
 
-// Keys and passwords do not go to another vendor. In words only what has the form or the name of one.
+// Keys and passwords do not go to another vendor. In words only what has the form or the name of one: hide() would also take
+// "MAX_ITEMS=50" and "the key: free over 60 EUR" out of an order.
 export const withoutKeys = (text: string): string =>
   text
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[^]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[secret]')
@@ -182,8 +183,9 @@ export const withoutKeys = (text: string): string =>
     .replace(/(--?(?:password|token|secret|api-?key)[ =])(?!\[)\S+/gi, '$1[secret]')
     .replace(/\b(?:sk[-_]|pk_live_|rk_live_|whsec_|AIza|ya29\.|AKIA|ASIA|gh[a-z]_|github_pat_|glpat-|npm_|xox[a-z]-|eyJ)[\w.-]{8,}/g, '[secret]')
     .replace(/:\/\/[^\s/@]+@/g, '://[secret]@');
-// In commands and what they print: the values of all variables too.
-export const clean = (text: string): string => withoutSecrets(withoutKeys(text));
+// In commands and what they print it is rather a word too much. Before anything is cut: half a key is not known as one.
+export const clean = (text: string): string => hide(withoutKeys(text), (own ??= ownSecrets()));
+let own: string[] | undefined;
 
 const flat = (text: string): string => text.replace(/[\s\x85]+/g, ' ').trim();
 const CHECK = /\b(?:tests?|vitest|jest|mocha|playwright|pytest|tox|tsc|typecheck|type-check|lint|eslint|biome|ruff|mypy|build|checks?|verify|cargo|vet|gradlew?|mvn|xcodebuild|make|rspec)\b/i;
@@ -206,7 +208,8 @@ const fileOf = (input: unknown): string | null => {
   return typeof f === 'string' ? f : null;
 };
 // The end of a long output, from the start of a word: half a key would not be known as one.
-const endOf = (text: string): string => (text.length > 4_000 ? text.slice(-4_000).replace(/^\S*/, '') : text);
+const LONG = 30_000;
+const endOf = (text: string): string => (text.length > LONG ? text.slice(-LONG).replace(/^\S*/, '') : text);
 const lastLines = (text: string): string => flat(clean(endOf(text)).trimEnd().split('\n').filter((l) => l.trim()).slice(-3).join(' / '));
 
 // Git's steps that others see or that must not be done twice, and git's own words that one was done.
@@ -217,20 +220,21 @@ const PROOF: Record<string, RegExp> = {
 };
 const NOT_DONE = /^.*(?:\[(?:remote )?rejected\]|\bCONFLICT\b|failed to push|hook declined|nothing to commit|nothing added to commit|no changes added).*$|^\s*(?:error|fatal|remote: error):.*$/im;
 
+const nothing = () => '';
 // What is known of a command's end: `ok` null when nothing says whether it did what it should.
-function outcome(command: string, kind: CallKind, result: Call['result']): { ok: boolean | null; end: string; said: string } {
-  if (!result) return { ok: null, end: 'no end seen: not known', said: '' };
-  const said = lastLines(result.text);
-  if (result.refused) return { ok: false, end: 'refused by the user, so it did not run', said: '' };
+function outcome(command: string, kind: CallKind, result: Call['result']): { ok: boolean | null; end: string; said(): string } {
+  if (!result) return { ok: null, end: 'no end seen: not known', said: nothing };
+  const said = () => lastLines(result.text);
+  if (result.refused) return { ok: false, end: 'refused by the user, so it did not run', said: nothing };
   const git = kind === 'commit';
   const failed = git ? NOT_DONE.exec(result.text)?.[0] : undefined;
-  if (!result.ok) return { ok: false, end: 'ended with an error', said: failed ? clean(flat(failed)) : said };
+  if (!result.ok) return { ok: false, end: 'ended with an error', said: failed ? () => clean(flat(failed)) : said };
   if (BACKGROUND.test(result.text)) return { ok: null, end: 'left running in the background: its end is not known', said };
-  if (failed) return { ok: false, end: 'it did not all go through', said: clean(flat(failed)) };
-  if (!CHAIN.test(command)) return { ok: true, end: 'ended without an error', said: git ? clean(flat(result.text.trim().split('\n')[0]!)) : said };
+  if (failed) return { ok: false, end: 'it did not all go through', said: () => clean(flat(failed)) };
+  if (!CHAIN.test(command)) return { ok: true, end: 'ended without an error', said: git ? () => clean(flat(result.text.trim().split('\n')[0]!)) : said };
   if (!git) return { ok: null, end: 'ended without an error, which for several commands in one speaks only for the last', said };
   const proofs = [...command.matchAll(GIT_STEP)].map((m) => PROOF[m[1] ?? '']?.exec(result.text)?.[0]);
-  if (proofs.length && proofs.every(Boolean)) return { ok: true, end: 'went through, as git said', said: clean(flat(proofs.join(' / '))) };
+  if (proofs.length && proofs.every(Boolean)) return { ok: true, end: 'went through, as git said', said: () => clean(flat(proofs.join(' / '))) };
   return { ok: null, end: 'not known whether it went through: several commands in one, and git did not say', said };
 }
 
@@ -324,8 +328,8 @@ export function hidden(e: TranscriptEvent): TranscriptEvent | null {
 }
 
 // Does this line give the chat work? Answers to its asks, replies and news of the app come in the same way.
-export const givesWork = ({ seq, item }: TranscriptEvent, kinds?: Orders['kinds']): boolean =>
-  item.type === 'user_text' && item.text !== '' && (item.from === 'user' || (item.from !== 'app' && item.text.startsWith('[From chat ') && ['ask', 'tell', undefined].includes(kinds?.get(seq))));
+export const givesWork = ({ seq, item }: TranscriptEvent, sent?: Orders['sent']): boolean =>
+  item.type === 'user_text' && item.text !== '' && (item.from === 'user' || (item.from !== 'app' && item.text.startsWith('[From chat ') && ['ask', 'tell', undefined].includes(sent?.get(seq)?.kind)));
 
 export function workOf(events: TranscriptEvent[]): WorkFacts {
   const calls = new Map<string, Call>();
@@ -375,12 +379,12 @@ export function workOf(events: TranscriptEvent[]): WorkFacts {
       else refuse(w?.what ?? item.requestId, `The user did not allow: ${w?.says ?? 'a request that is not shown here'}`);
     }
     else if (item.type === 'shell') {
-      const c: CommandFact = { seq, command: clean(flat(item.command)), by: 'user', check: CHECK.test(item.command), end: 'no end seen: not known', said: '', stale: false };
+      const c: CommandFact = { seq, command: flat(item.command), by: 'user', check: CHECK.test(item.command), end: 'no end seen: not known', said: nothing, stale: false };
       shells.set(item.id, c);
       commands.push(c);
     } else if (item.type === 'shell_end') {
       const c = shells.get(item.id);
-      if (c) Object.assign(c, { end: item.exitCode === null ? `did not end by itself${item.ended ? ` (${flat(item.ended)})` : ''}` : `ended with code ${item.exitCode}`, said: lastLines(item.text) });
+      if (c) Object.assign(c, { end: item.exitCode === null ? `did not end by itself${item.ended ? ` (${flat(item.ended)})` : ''}` : `ended with code ${item.exitCode}`, said: () => lastLines(item.text) });
     }
   }
   for (const c of calls.values()) {
@@ -389,7 +393,7 @@ export function workOf(events: TranscriptEvent[]): WorkFacts {
     const command = commandOf(c.input);
     const check = kind === 'command' && CHECK.test(command);
     const { end, said } = outcome(command, kind, c.result);
-    commands.push({ seq: c.seq, command: clean(flat(command)), by: c.by ? 'agent' : 'chat', check, end, said, stale: false });
+    commands.push({ seq: c.seq, command: flat(command), by: c.by ? 'agent' : 'chat', check, end, said, stale: false });
   }
   const changed = Math.max(0, ...files.values());
   for (const c of commands) c.stale = c.seq < changed;
