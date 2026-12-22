@@ -10,18 +10,8 @@ button.c-card:hover{border-color:var(--c-ink3)}
 .c-said{color:var(--c-ink);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}
 .c-said[data-old]{color:var(--c-ink2)}.c-said[data-asks]{font-weight:500}
 .c-time{font:var(--c-small);color:var(--c-ink3);font-variant-numeric:tabular-nums;white-space:nowrap}
-/* the side that opens at the right */
-.c-side{position:absolute;inset:0 0 0 auto;width:min(var(--c-side),100%);z-index:6;display:flex;flex-direction:column;background:var(--c-card);border-left:1px solid var(--c-line);box-shadow:var(--c-side-lift);color:var(--c-ink);font:var(--c-words);animation:c-slide var(--c-slide)}
-@keyframes c-slide{from{transform:translateX(102%)}}
-.c-side header{position:relative;padding:24px var(--c-side-pad) 18px;border-bottom:1px solid var(--c-line)}
-.c-side header h2{margin:4px 32px 0 0;font:var(--c-title);overflow-wrap:anywhere}
-.c-side header p{margin-top:6px;color:var(--c-ink2)}
-.c-side h3{margin:22px 0 8px;font:var(--c-small);font-weight:600;color:var(--c-ink2)}.c-side h3[data-asks]{color:var(--c-waits)}
-.c-shut{position:absolute;right:18px;top:18px;width:30px;height:30px;border-radius:8px;color:var(--c-ink2);font-size:18px;text-align:center}.c-shut:hover{background:var(--c-line)}
-.c-side-body{flex:1;overflow:auto;padding:8px var(--c-side-pad) 40px}
 .c-row{display:grid;grid-template-columns:48px 1fr;gap:0 12px;width:100%;padding:11px 0;border-top:1px solid var(--c-line);font:var(--c-words);text-align:left}
 .c-row:first-child,h3+.c-row{border-top:0}
 .c-row p{overflow-wrap:anywhere}.c-row .c-more{margin-top:2px;color:var(--c-ink2);font-size:13.5px;white-space:pre-line}
 button.c-row:hover p:first-child{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--c-edge)}
 .c-link{color:var(--c-ink2);border-bottom:1px solid var(--c-edge)}.c-link:hover{color:var(--c-ink)}.c-link[data-is=asks]{color:var(--c-waits)}.c-link[data-is=failed]{color:var(--c-failed)}
-@media (prefers-reduced-motion:reduce){.c-side{animation:none}}

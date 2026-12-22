@@ -3,6 +3,7 @@
 import { asksHim, atWork, talks, teams, wordsOf, works, type MapAgent, type MapChat, type MapEvent, type MapState } from '../../../../shared/map-data';
 import type { Id, Message, TranscriptEvent } from '../../../../shared/protocol';
 import { MIN, HALVES, WINGS, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Squad, type Trip, type Wing, isSilent, one } from './model';
+import { clockOf } from '../../../calm/parts';
 import { clean } from './text';
 
 export interface Input {
@@ -20,11 +21,7 @@ const RECENT = 3 * 60 * MIN; // work where nothing went on for longer is older
 const WORKS = 8; // pieces of work at rest that still stand there
 const NOISE = /^(Runs a command|Wait on|[A-Z][a-z]+[A-Z]\w+|Reads \S+\.(png|jpg))$/;
 
-const two = (n: number) => String(n).padStart(2, '0');
-export const clock = (t: number): string => {
-  const d = new Date(t);
-  return `${two(d.getHours())}:${two(d.getMinutes())}`;
-};
+export const clock = clockOf;
 export const lasted = (ms: number): string => {
   const m = Math.max(0, Math.round(ms / MIN));
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;

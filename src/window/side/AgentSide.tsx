@@ -1,0 +1,163 @@
+// One agent of a chat, near: what came out, or what it does now; what it was asked; then all that it said and did, the newest
+// first. To look at only: nobody writes to an agent but the one that called it.
+import { useMemo, useRef, useState } from 'react';
+import type { Chat, ChatAgent, TranscriptEvent } from '../../shared/protocol';
+import { nameOf } from '../../shared/says';
+import { startedBy, workingAgents } from '../agents';
+import { Row, clockOf } from '../calm/parts';
+import { Long, setUnfolded, type Run } from '../components/chat';
+import { useAgentLines } from '../components/Gap';
+import { Markdown } from '../components/Markdown';
+import { StepRow, StepsRow, namesOf, opened } from '../components/Talk';
+import { agentRows } from '../rows';
+import { seqOf, talkRows, type Steps, type TalkRow } from '../steps';
+import { isSilent, lastSign, standsOf } from './around';
+import { Body, Foot, Frame, Go, vendorOf, type SideProps } from './parts';
+import type { Thing } from './thing';
+
+const FIRST = 12;
+const MORE = 60;
+
+export function AgentSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, { kind: 'agent' }>; c: Chat }) {
+  const { model } = s;
+  // It goes with the next message to its chat: what he reads stays until he leaves it.
+  const seen = useRef<ChatAgent | undefined>(undefined);
+  seen.current = c.agents?.find((a) => a.id === thing.agentId) ?? seen.current;
+  const a = seen.current;
+  const up = a && startedBy(c, a);
+  const who = (
+    <span className="c-who" data-vendor={vendorOf(model, c) ?? undefined}>
+      Agent of&nbsp;
+      <button className="s-to" onClick={() => s.onGo(up && 'callId' in up ? { kind: 'agent', chatId: c.id, agentId: up.id } : { kind: 'chat', id: c.id })}>
+        {up && 'callId' in up ? up.name : nameOf(c)}
+      </button>
+    </span>
+  );
+  const foot = <Foot to={<Go onClick={() => s.onGo({ kind: 'chat', id: c.id })}>Open {short(nameOf(c))}</Go>}>Only {nameOf(c)} can write to it.</Foot>;
+  if (!a)
+    return (
+      <Frame s={s} thing={thing} name="An agent that is gone" who={who}>
+        <Body thing={thing}>
+          <p className="s-none">An agent leaves the list when its chat gets the next order. What it gave back stands in the chat.</p>
+        </Body>
+        {foot}
+      </Frame>
+    );
+  return (
+    <Frame s={s} thing={thing} name={a.name} who={who} about={<p className="s-words" data-silent={isSilent(a, model.now) || undefined}>{[standsOf(a, model.now), a.run?.name].filter(Boolean).join(' · ')}</p>}>
+      <Did s={s} thing={thing} c={c} a={a} />
+      {foot}
+    </Frame>
+  );
+}
+
+export const short = (name: string) => (name.length > 28 ? 'the chat' : name);
+
+function Did({ s, thing, c, a }: { s: SideProps; thing: Thing; c: Chat; a: ChatAgent }) {
+  const { model, run } = s;
+  const { events, before, fill } = useAgentLines(model, c, a.callId);
+  const working = workingAgents(c).map((x) => x.callId).join('\n');
+  const { job, rows, answer } = useMemo(() => agentRows(events ?? [], a, new Set(working.split('\n'))), [events, a.callId, a.state, working]); // eslint-disable-line react-hooks/exhaustive-deps
+  const did = useMemo(() => talkRows(rows).reverse(), [rows]);
+  const [shown, setShown] = useState(FIRST);
+  const at = useMemo(() => timesOf(events ?? []), [events]);
+  const said = did.find((r) => r.kind === 'text');
+  const works = a.state === 'working';
+  const list = did.filter((r) => !works || r !== said);
+  return (
+    <Body thing={thing}>
+      {!works && (answer || a.result) && (
+        <section>
+          <h3>What came out</h3>
+          <Long id={`${a.id}/came`} height={420}>
+            <Markdown text={answer || a.result!} />
+          </Long>
+        </section>
+      )}
+      {works && (
+        <section>
+          <h3>Now</h3>
+          <p>{a.step ?? 'It works'}</p>
+          {said?.kind === 'text' && (
+            <>
+              <h3>What it said last{at(said.key) ? `, ${clockOf(at(said.key)!)}` : ''}</h3>
+              <Markdown text={said.text} />
+            </>
+          )}
+        </section>
+      )}
+      {!works && !answer && !a.result && events && <p className="s-none">{a.state === 'done' ? 'It gave nothing back in words.' : `It gave nothing back: it ${a.state === 'failed' ? 'did not finish' : 'was stopped'}.`}</p>}
+      {job && (
+        <section>
+          <h3>What it was asked</h3>
+          <Long id={`${a.id}/job`} height={works ? 132 : 88}>
+            <Markdown text={job} />
+          </Long>
+        </section>
+      )}
+      <section>
+        {(list.length > 0 || !events) && <h3>What it did</h3>}
+        {!events && <p className="s-none">Reading what it did…</p>}
+        {list.slice(0, shown).map((r) => (
+          <Row key={r.key} at={at(r.key) ?? lastSign(a)} plain>
+            <DidRow row={r} run={run} />
+          </Row>
+        ))}
+        {(list.length > shown || before !== undefined) && (
+          <button
+            className="s-link s-more"
+            onClick={() => {
+              setShown((n) => n + MORE);
+              if (list.length <= shown + MORE && before !== undefined) void fill().catch(() => {});
+            }}
+          >
+            {list.length > shown ? `${list.length - shown}${before !== undefined ? ' and more' : ''} earlier` : 'Earlier'}
+          </button>
+        )}
+      </section>
+    </Body>
+  );
+}
+
+function DidRow({ row, run }: { row: TalkRow; run: Run }) {
+  const [, again] = useState(0);
+  if (row.kind === 'steps') {
+    const open = opened(row);
+    const unfold = (on: boolean) => {
+      for (const key of on ? [namesOf(row)[0]!] : namesOf(row)) setUnfolded(key, on);
+      again((n) => n + 1);
+    };
+    return (
+      <>
+        <StepsRow row={row} run={run} open={open} onOpen={unfold} />
+        {open && <Each row={row} run={run} />}
+      </>
+    );
+  }
+  if (row.kind === 'text') return <Markdown text={row.text} />;
+  if (row.kind === 'user') return <Markdown text={row.text} />;
+  if (row.kind === 'error') return <p className="s-bad">{row.text}</p>;
+  return row.kind === 'note' ? <p className="s-none">{row.text}</p> : null;
+}
+const EACH = 60;
+function Each({ row, run }: { row: Steps; run: Run }) {
+  const [n, setN] = useState(EACH);
+  if (row.steps.length === 1 && row.steps[0]!.kind === 'tool') return null; // its line opened straight to it
+  return (
+    <div className="s-each">
+      {row.steps.slice(0, n).map((step) => (
+        <StepRow key={step.key} step={step} run={run} />
+      ))}
+      {row.steps.length > n && (
+        <button className="s-link s-more" onClick={() => setN(n + EACH)}>
+          {row.steps.length - n} more
+        </button>
+      )}
+    </div>
+  );
+}
+
+function timesOf(events: readonly TranscriptEvent[]): (key: string) => string | undefined {
+  const at = new Map(events.map((e) => [e.seq, e.at]));
+  return (key) => at.get(seqOf(key));
+}
