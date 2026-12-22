@@ -972,6 +972,10 @@ it('makes a found chat one of the app when the user imports it, with nothing twi
   await h.waitFor(() => h.chat('Fix the login').closedAt, 'closed');
   const { id: projectId } = await h.cmd<{ id: string }>({ type: 'create_project', name: 'App', repoPath: dir, baseBranch: 'main' });
   expect(projectId).toBe(found);
+  // Until then it manages nothing.
+  await expect(
+    h.cmd({ type: 'open_chat', projectId, taskId: null, parentId: id, name: 'Helper', accountId, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null }),
+  ).rejects.toThrow('no chat goes under it');
   await h.cmd({ type: 'import_chats', projectId, taskId: null, items: [{ accountId, sessionId: 's-1' }] });
   clock += DAY;
   await looks();

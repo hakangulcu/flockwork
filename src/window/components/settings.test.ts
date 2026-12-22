@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AppState, RuleSet } from '../../shared/protocol';
 import { DemoEngine } from '../demo/engine';
 import { Model } from '../model';
-import { flipped } from '../ruleDraft';
+import { flipped, rebased } from '../ruleDraft';
 import { Settings, type SettingsAt } from './Settings';
 
 beforeEach(() => vi.stubGlobal('window', {})); // outside the app: no bridge
@@ -92,4 +92,14 @@ it('a list starts from what counts above it, so that allowing less never allows 
   expect(flipped(null, app, all, 'personal')).toEqual(['work', 'gemini', 'personal']);
   expect(flipped(['personal'], app, all, 'work')).toEqual(['personal', 'work']); // its own list counts alone
   expect(flipped(null, null, all, 'gemini')).toEqual(['work', 'personal']);
+});
+
+it('rules saved from elsewhere leave what is not saved here as the user has it, and bring in the rest', () => {
+  const was: RuleSet = { scope: { level: 'app' }, allowedAccounts: null, allowedProviders: null, defaults: { accountId: null, model: null, effort: null }, mayPublish: null, maxChatAgeMinutes: null, handover: { mode: 'order', accounts: ['work'] }, text: 'Old' };
+  const draft: RuleSet = { ...was, text: 'Ten new lines ', defaults: { ...was.defaults, effort: 'high' } };
+  const now: RuleSet = { ...was, mayPublish: true, handover: { mode: 'order', accounts: ['work', 'third'] }, defaults: { ...was.defaults, accountId: 'work' } };
+  expect(rebased(draft, was, now)).toEqual({ ...now, text: 'Ten new lines ', defaults: { accountId: 'work', model: null, effort: 'high' } });
+  // Its own save: what the engine made of it counts, and only what was typed since is still not saved.
+  const saved = { ...draft, text: 'Ten new lines' };
+  expect(rebased({ ...draft, mayPublish: false }, was, saved, draft)).toEqual({ ...saved, mayPublish: false });
 });

@@ -1,6 +1,6 @@
 // What the New chat dialog sends. Kept apart from the dialog so it can be tested.
 import { plainName } from '../../engine/letters';
-import type { Effort, Id, PermissionMode, WindowCommandBody } from '../../shared/protocol';
+import type { Chat, Effort, FinishResult, Id, PermissionMode, WindowCommandBody } from '../../shared/protocol';
 import { problemOf } from '../accountWords';
 import { Model, accountBlocked, type Effective } from '../model';
 
@@ -73,14 +73,19 @@ export function noAccountHere(model: Model, rules: Effective, projectId: Id, tas
 export const idOf = (data: unknown): Id | null =>
   data && typeof data === 'object' && typeof (data as { id?: unknown }).id === 'string' ? (data as { id: string }).id : null;
 
+type Send = (body: WindowCommandBody) => Promise<unknown>;
+
 export interface Made {
   taskId: Id;
+  name: string;
   base?: string; // the branch it starts from, as it was asked for
 }
 
 // Opens the chat and returns its id. `memo` lives as long as the dialog: a task made by a try that failed later is used
 // again by the next try in the same project instead of making another one. Its branch is there: it cannot start elsewhere.
-export async function openNewChat(run: (body: WindowCommandBody) => Promise<unknown>, form: NewChatForm, memo: Record<Id, Made>): Promise<Id | null> {
+// cancelled: asked after each step. Then nothing more is made, and a chat that has not begun is taken back; null. The id of
+// a chat that was at work already is returned all the same.
+export async function openNewChat(run: Send, form: NewChatForm, memo: Record<Id, Made>, cancelled: () => boolean = () => false): Promise<Id | null> {
   const place = taskOfPlace(form.where, form.underTaskId);
   let taskId: Id | null = place === '+' ? null : place;
   if (place === '+') {
@@ -88,8 +93,9 @@ export async function openNewChat(run: (body: WindowCommandBody) => Promise<unkn
     if (made && made.base !== form.baseBranch) throw new Error(`The task is there already, on a branch from ${made.base ?? "the project's base branch"}.`);
     taskId = made?.taskId ?? idOf(await run({ type: 'create_task', projectId: form.projectId, name: form.name, ...(form.baseBranch ? { baseBranch: form.baseBranch } : {}) }));
     if (!taskId) throw new Error('The engine did not return the new task.');
-    memo[form.projectId] = { taskId, base: form.baseBranch };
+    memo[form.projectId] = { taskId, name: made?.name ?? form.name, base: form.baseBranch };
   }
+  if (cancelled()) return null;
   const chat = await run({
     type: 'open_chat',
     projectId: form.projectId,
@@ -103,5 +109,21 @@ export async function openNewChat(run: (body: WindowCommandBody) => Promise<unkn
     firstMessage: form.firstMessage,
     ...(form.coder && taskId ? { coder: true } : {}),
   });
-  return idOf(chat);
+  const id = idOf(chat);
+  if (!id || !cancelled() || !['starting', 'idle'].includes((chat as Chat).state)) return id;
+  await run({ type: 'remove_chat', chatId: id });
+  return null;
+}
+
+// Takes back the tasks that a cancelled start made: Finish removes a worktree only when nothing in it would be lost. What
+// stays is returned in words. used: a chat works in it, which Finish would stop.
+export async function takeBack(run: Send, memo: Record<Id, Made>, used: (taskId: Id) => boolean): Promise<string | null> {
+  const stay: string[] = [];
+  for (const [projectId, { taskId, name }] of Object.entries(memo)) {
+    delete memo[projectId];
+    const done = used(taskId) ? null : ((await run({ type: 'finish_task', taskId }).catch(() => null)) as FinishResult | null);
+    if (!done?.removed) stay.push(`“${name}”`);
+  }
+  if (!stay.length) return null;
+  return `Cancelled, but ${stay.length > 1 ? `the tasks ${stay.join(', ')} were made already and stay. Finish them` : `the task ${stay[0]} was made already and stays. Finish it`} if you do not need ${stay.length > 1 ? 'them' : 'it'}.`;
 }

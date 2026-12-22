@@ -146,3 +146,15 @@ it('New chat, Import and Continue here say that the chat will run in Auto, and N
     says(renderToStaticMarkup(createElement(ContinueHere, { model: forbidden, c, goOn: { busy: false, waits: false, onWait() {}, onContinue() {} } }))),
   ]).toEqual([0, 0, 0]);
 });
+
+it('New chat says what holds: an account whose models are not known, and a task whose code nobody writes', () => {
+  const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
+  const task = app.tasks.find((t) => t.status === 'open' && t.coderChatId)!;
+  task.coderChatId = null; // its coder was removed
+  for (const a of app.accounts) a.models = [];
+  vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k === 'newchat:where' ? JSON.stringify(`t:${task.id}`) : null) });
+  const html = renderToStaticMarkup(createElement(NewChatDialog, { model: new Model(app, {}), projectId: task.projectId, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onSetup() {} }));
+  expect(html).toContain('aria-label="Model its default model"');
+  expect(html).toContain(`Nobody writes the code of ${task.name} now`);
+  expect(html).not.toContain('start it as a new task');
+});
