@@ -120,6 +120,7 @@ export class AcpChat implements ChatProcess {
         item: (item) => this.item(item),
         unreadable: (line) => this.unreadable(line),
         alive: () => this.hub.emit({ type: 'alive' }),
+        used: (by) => this.hub.emit({ type: 'used', by }),
         request: (method, params) => this.connection.agent.request(method, params),
         notify: (method, params) => this.connection.agent.notify(method, params),
       }) ?? null;

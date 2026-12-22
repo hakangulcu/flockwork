@@ -490,7 +490,7 @@ export class ClaudeChat implements ChatProcess {
   private lastReply: string | null = null; // id of the model's last reply: it comes in several messages, a block each
   private earlier: string[] = []; // results of this turn from before a message that the CLI ran after them
   private promptUuid = '';
-  private turn = { input: null as number | null, output: null as number | null, cacheRead: null as number | null, cost: null as number | null, rejected429: false };
+  private turn = { input: null as number | null, output: null as number | null, cacheRead: null as number | null, cost: null as number | null, rejected429: false, replies: new Set<string>() };
   private readonly turnLines = new TurnLines(CLAUDE_STREAM_LINES);
   private stopping = false;
   private exited = false;
@@ -544,7 +544,7 @@ export class ClaudeChat implements ChatProcess {
     this.interrupted = false;
     this.earlier = [];
     this.unseen = [];
-    this.turn = { input: null, output: null, cacheRead: null, cost: null, rejected429: false };
+    this.turn = { input: null, output: null, cacheRead: null, cost: null, rejected429: false, replies: new Set() };
     this.limitResetsAt = undefined;
     this.limitType = null;
     this.syntheticTexts = [];
@@ -762,6 +762,7 @@ export class ClaudeChat implements ChatProcess {
     if (!parent) {
       if (typeof message.model === 'string' && !synthetic) this.lastModel = message.model;
       const u = message.usage;
+      if (u && message.id) this.turn.replies.add(String(message.id));
       if (u) {
         this.lastContextTokens =
           (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.output_tokens ?? 0);
@@ -940,6 +941,7 @@ export class ClaudeChat implements ChatProcess {
       sessionCostUsd: this.chatOptions.noCost ? null : this.costSoFar,
       contextTokens: this.lastContextTokens,
       contextWindow: resolvedWindow,
+      ...(this.turn.replies.size ? { replies: [...this.turn.replies] } : {}),
     };
     this.turnOpen = false;
     const odd = this.turnLines.ends();

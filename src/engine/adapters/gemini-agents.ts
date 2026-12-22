@@ -8,7 +8,8 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { TranscriptItem } from '../../shared/protocol.js';
 import { Tail } from './cli-screen.js';
-import { callsIn, logOf, resultOf, type Call } from './gemini-log.js';
+import { callsIn, logOf, resultOf, usedIn, type Call } from './gemini-log.js';
+import type { Used } from './types.js';
 import { failedOn, type UnreadableLine } from './unreadable.js';
 
 type Json = Record<string, any>;
@@ -53,6 +54,7 @@ export class GeminiAgents {
     private readonly item: (item: TranscriptItem) => void,
     private readonly unreadable: (line: UnreadableLine) => void,
     private readonly wrote: (at: number) => void, // one of them wrote, whatever it was: the time of its log
+    private readonly used: (by: Used[]) => void = () => {},
   ) {}
 
   // The subagents the session has now are of earlier runs (a continued session).
@@ -158,6 +160,8 @@ export class GeminiAgents {
     } else if (l.type === 'PLANNER_RESPONSE') {
       child.failed = l.status === 'ERROR';
       if (child.failed) return;
+      const used = usedIn(l, child.id);
+      if (used) this.used([{ ...used, agent: child.id }]);
       this.wakes(child); // its own retry went through after all, for example
       child.words = String(l.content ?? '').trim() || child.words;
       const calls = callsIn(l, child.id, this.server);

@@ -96,6 +96,12 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
       return { ...state, app: { ...app, showOpenChats: action.on } };
     case 'setup':
       return { ...state, app: { ...app, setup: action.setup } };
+    case 'use': {
+      const into = <T>(list: readonly T[] | undefined, news: readonly T[], id: (x: T) => Id): T[] => news.reduce((all, x) => upsert(all, x, (a, b) => id(a) === id(b)), [...(list ?? [])]);
+      const { chats, tasks, accounts } = action.use;
+      const use = { chats: into(app.use?.chats, chats, (x) => x.chatId), tasks: into(app.use?.tasks, tasks, (x) => x.taskId), accounts: into(app.use?.accounts, accounts, (x) => x.accountId) };
+      return { ...state, app: { ...app, use, progress: into(app.progress, action.progress, (x) => x.taskId) } };
+    }
     case 'limits':
       return { ...state, app: { ...app, limits: upsert(app.limits, action.limits, (a, b) => a.accountId === b.accountId) } };
     case 'project':

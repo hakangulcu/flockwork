@@ -964,6 +964,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
         sessionCostUsd: this.cost,
         contextTokens: this.contextTokens,
         contextWindow: this.contextWindow,
+        replies: [...this.spent.keys()],
       },
     });
     if (!this.turnOpen) this.setState('idle'); // a listener may already have started the next prompt

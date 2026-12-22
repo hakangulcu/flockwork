@@ -7,7 +7,7 @@ import { isAuthError } from '../../shared/clean.js';
 import type { ExistingChat, LimitWindow, PermissionMode, Provider, TranscriptItem } from '../../shared/protocol.js';
 import { AcpChat, acpStream, initializeParams } from './acp-chat.js';
 import { stopProcess, withTimeout } from './common.js';
-import { SessionLoadError, type ChatProcess, type StartOptions } from './types.js';
+import { SessionLoadError, type ChatProcess, type StartOptions, type Used } from './types.js';
 import type { UnreadableLine } from './unreadable.js';
 
 type Json = Record<string, any>;
@@ -57,6 +57,7 @@ export interface AcpSink {
   item(item: TranscriptItem): void;
   unreadable(line: UnreadableLine): void;
   alive(): void; // the program does something
+  used(by: Used[]): void; // what replies outside ACP used, as those of its subagents
   request(method: string, params: Json): Promise<unknown>; // rejects with the program's error
   notify(method: string, params: Json): Promise<void>;
 }

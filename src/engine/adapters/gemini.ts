@@ -386,7 +386,7 @@ class AgyAgents implements AcpAside {
       to.item(item);
       if (item.type === 'subagent' && item.status === 'started') this.look(); // also one that was woken: its end may be no line
     };
-    this.agents = new GeminiAgents(brain, server, said, (line) => to.unreadable(line), () => to.alive());
+    this.agents = new GeminiAgents(brain, server, said, (line) => to.unreadable(line), () => to.alive(), (by) => to.used(by));
   }
 
   opened(sessionId: string): void {

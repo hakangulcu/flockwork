@@ -108,6 +108,7 @@ import { buildHandoverBrief, mapModelAndEffort, modelLimitLabel, pickHandoverAcc
 import { AtLimit } from './limits.js';
 import { LimitReadings, type LIMITS_POLL } from './limit-readings.js';
 import { paceLine, paceNews } from './pace.js';
+import { Tally } from './tally.js';
 import { ImageStore, inspectImage } from './images.js';
 import { Screens, type Viewer } from './screens.js';
 import { accountKey, normalizeLocalConfig, normalizedAccountKey, parseHiddenAccounts, parseRemovedAccounts, pickNewAccountLook, sameAccount, unusableAccountFolders, type AccountEntry } from './accounts.js';
@@ -522,6 +523,7 @@ export class Engine {
   private readonly finder: ChatFinder;
   private readonly stoppedOutside = new Set<Id>(); // chats the user had stopped here before they were opened outside
   private readonly ending = new Map<Id, number>(); // how many CLIs of a chat are on their way out
+  private readonly tally: Tally; // what each chat and task used, and whether it moves
   private ownScreen: Record<Provider, boolean>;
   private loopBrake: boolean;
   private showOpenChats: boolean;
@@ -716,7 +718,9 @@ export class Engine {
           this.freed(chat);
         },
         unreadable: (chat, lines) => this.unreadable.got(chat, lines, 'outside'),
+        used: (chat, by) => this.tally.used(chat, by),
         wrote: (chat, entries, model) => {
+          this.tally.read(chat, entries);
           const other = !!chat.found && !!model && this.setFoundModel(chat, model);
           const between = !chat.openElsewhere && entries.length > 0; // it ran outside while nobody looked
           if (between) ranOutside(chat, this.store.lastSeq(chat.id) - entries.length + 1, this.store.lastSeq(chat.id));
@@ -997,6 +1001,20 @@ export class Engine {
         note(m, `${m.kind === 'ask' ? 'Your ask' : 'Your message'} to ${to ? `"${to.name}"` : 'the user'} was lost when the app closed${this.onlyAnswers(this.chats.get(m.from)) ? '' : '; ask again if you still need it'}. It said: ${m.text.slice(0, 300)}`);
       });
     }
+    this.tally = new Tally({
+      store: this.store,
+      now: () => this.now(),
+      chat: (id) => this.chats.get(id) ?? this.removed.get(id),
+      chats: () => this.chats.values(),
+      tasks: this.tasks,
+      provider: (id) => this.accounts.get(id)?.provider,
+      sessionFile: (id, sessionId, cwd) => {
+        const account = this.accounts.get(id);
+        return (account && this.adapters[account.provider]?.sessionFile?.(account, sessionId, cwd)) ?? null;
+      },
+      emit: (event) => this.emit(event),
+    });
+    this.onEvent((e) => this.tally.hears(e));
     for (const p of this.emptyFound()) this.dropProject(p);
     this.finder.start(); // first: what it read serves the follower's look too
     // What a CLI started ends with it, so the app looks once before that.
@@ -1762,6 +1780,7 @@ export class Engine {
       showOpenChats: this.showOpenChats,
       apiKeySet: 'ANTHROPIC_API_KEY' in process.env,
       setup: this.setupState(),
+      ...this.tally.state(),
     };
   }
 
@@ -1783,6 +1802,7 @@ export class Engine {
     clearInterval(this.quietTimer);
     for (const t of this.mergeTimers) clearInterval(t);
     this.readings.shutdown();
+    this.tally.shutdown();
     const setupsStopped = Promise.all([this.stopSetups(), this.endShells(() => true, 'The app closed'), this.auth.shutdown()]); // side by side with the chats' stops: both fit the app's shutdown budget
     await Promise.all(
       [...this.runtimes.entries()].map(async ([id, r]) => {
@@ -2500,6 +2520,9 @@ export class Engine {
       case 'unreadable':
         this.unreadable.got(chat, event.lines, proc.screen ? 'screen' : 'plain');
         return;
+      case 'used':
+        this.tally.used(chat, event.by);
+        return;
       case 'works':
         this.tookUp(chat, r);
         return;
@@ -2623,6 +2646,7 @@ export class Engine {
           outputTokens: event.usage.outputTokens,
           ...cutAs(this.atLimit.cutsTurn(chat) ? 'limit' : r.interrupting || event.error === INTERRUPTED_HERE ? 'interrupted' : r.refusalStopped ? 'stopped' : event.error ? 'error' : null),
         });
+        this.tally.turn(chat, event.usage, !!event.resultText.trim() && !r.commandTurn);
         this.onTurnEnd(chat, r, event);
         if (chat.taskId) {
           // Only the coder's turns (its subagents' edits come through it) say where the code is.
@@ -7086,6 +7110,7 @@ export class Engine {
   private keepLines(chat: Chat, sessionId: string, transcript: ImportedTranscript | null, add: (at: string, item: TranscriptItem) => void): void {
     if (transcript?.truncated) add(transcript.entries[0]?.at ?? this.iso(), { type: 'note', text: 'Earlier messages from this outside chat were left out.' });
     for (const e of transcript?.entries ?? []) add(e.at, e.item);
+    this.tally.read(chat, transcript?.entries ?? []);
     ranOutside(chat, 1, chat.found || chat.openElsewhere ? null : this.store.lastSeq(chat.id));
     this.saveChat(chat);
     this.keepCost(sessionId, transcript);
@@ -8359,6 +8384,7 @@ export class Engine {
         this.saveChat(chat);
         this.store.atomic(() => {
           for (const e of fresh) this.transcriptAt(chat.id, e.at, e.item);
+          this.tally.read(chat, fresh, account.id);
           const last = this.store.lastSeq(chat.id);
           if (prev.found || fresh.length || chat.openElsewhere) ranOutside(chat, prev.found ? 1 : last - fresh.length + 1, chat.openElsewhere ? null : last);
           this.saveChat(chat);

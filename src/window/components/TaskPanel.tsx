@@ -4,6 +4,7 @@ import type { FinishResult, Id, Task } from '../../shared/protocol';
 import { Model, clock, shortPath, tok } from '../model';
 import { saysOf, signOf } from '../map/scene';
 import { chatUrgency, chatsText } from '../taskFold';
+import { progressText, useText } from '../taskUse';
 import type { Run } from './chat';
 import { RequestButton } from './AllowButton';
 import { Own } from './icons';
@@ -88,6 +89,8 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
     </>
   );
   const isOpen = t.status === 'open';
+  const use = useText(model, t.id);
+  const progress = isOpen ? progressText(model, t.id) : null;
   const started = isOpen || t.status === 'done';
   const items: MenuItem[] = isOpen
     ? [
@@ -136,6 +139,12 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
             </Actions>
             <p className="note">Start makes its worktree: a branch task/… from the newest {t.baseBranch}.</p>
           </>
+        )}
+        {started && (use || progress) && (
+          <p className="tk-other" title={[progress?.more, use?.more].filter(Boolean).join('\n')}>
+            {progress?.stalled && <Sign is="waiting" />}{' '}
+            {[progress?.text, use?.text].filter(Boolean).join('. ')}.
+          </p>
         )}
         {started && otherCode && (
           <p className="tk-other">

@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describeTool } from '../../shared/describe.js';
 import type { Account, ExistingChat } from '../../shared/protocol.js';
-import { EDIT_TOOLS, claudeConfigRoot, encodeClaudeFolder, findTranscript, num, toolResult } from './claude-common.js';
+import { EDIT_TOOLS, claudeConfigRoot, encodeClaudeFolder, findTranscript, num, toolResult, usedBy } from './claude-common.js';
 import { INTERRUPTED_THERE } from '../../shared/cuts.js';
 import { onlyBegins, wordsOf } from '../letters.js';
 import { appendSeenKeys, capText, expandHome, isPidAlive, lineHash, realPath, runsPrint, sanitizeValue, type Process } from './common.js';
@@ -529,6 +529,8 @@ export function parseClaudeLines(
         }
         if (typeof msg.model === 'string' && msg.model) model = msg.model;
         const u = msg.usage;
+        const used = usedBy(msg, at);
+        const first = entries.length;
         if (u) {
           const ctx =
             (num(u.input_tokens) ?? 0) +
@@ -579,6 +581,7 @@ export function parseClaudeLines(
             }
           }
         }
+        if (used) for (const e of entries.slice(first)) e.use = used;
         const stopReason = typeof msg.stop_reason === 'string' ? msg.stop_reason : '';
         if (hadToolUse) {
           inTurn = true;
