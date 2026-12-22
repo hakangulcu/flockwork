@@ -348,7 +348,7 @@ export class StartedChats {
 // What the app says where a command names the chat and may not have run it.
 export const probably = (by: string): string => `Probably started by "${by}": a command of that chat names this one.`;
 
-function commandOf(input: unknown): string | null {
+export function commandOf(input: unknown): string | null {
   const { command, CommandLine } = (input ?? {}) as Record<string, unknown>;
   const text = command ?? CommandLine;
   return typeof text === 'string' ? text : null;

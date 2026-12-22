@@ -100,6 +100,7 @@ export function withDay(data: DemoData, day: Day, now = Date.now()): DemoData {
     if (c.id === stuck) return { ...c, ...doing('Running npm run test:browser', 14), quietSince: ago(14), unread: false };
     if (c.id === alerts.coderChatId) return { ...c, state: 'asked_you', step: null, agents: undefined };
     if (c.taskId === alerts.id) return { ...c, state: 'waiting_for_chat', step: null, agents: undefined, waitingFor: alerts.coderChatId };
+    if (c.name === 'Release notes') return { ...c, failedCommand: 'npm run docs:check' };
     if (c.id === offline.coderChatId) return { ...c, ...doing('Editing sync.ts'), accountId: 'acc-work', model: 'sonnet-5.5', limitResetsAt: null, moved };
     return c;
   });
