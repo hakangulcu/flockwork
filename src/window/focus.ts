@@ -3,6 +3,9 @@
 // Cmd+T leads out of a CLI's own screen, which gets every other key: to what is marked data-out, the nearest one around it.
 export const leavesScreen = (e: Pick<KeyboardEvent, 'key' | 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey'>): boolean => e.key.toLowerCase() === 't' && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
 
+// A CLI's screen is drawn without words that a screen reader could find. While one is on, the terminal writes them out as well.
+export const forReader = (term: { options: { screenReaderMode?: boolean } }): (() => void) => window.orchestrator?.onReader?.((on) => (term.options.screenReaderMode = on)) ?? (() => {});
+
 // The app's own shortcuts do not see the keys that go to the CLI. Returns how to end it.
 export function screenKeys(el: HTMLElement): () => void {
   const out = (e: KeyboardEvent) => {

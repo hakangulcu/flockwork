@@ -15,7 +15,7 @@ import {
 import { usedAccount, type Account, type Id, type LocalAccountConfig, type LocalProbeResult, type Provider, type RemovedAccount } from '../../shared/protocol';
 import { claudeAccountSlug, geminiAccountSlug, grokAccountSlug, localAccountSlug } from '../../shared/slug';
 import { EXPIRY_WARN_MS, accountWords, canSignIn, problemOf, signInExpired } from '../accountWords';
-import { screenKeys } from '../focus';
+import { forReader, screenKeys } from '../focus';
 import { COLORS, COLOR_WORDS, Model, clock, isRunning, limitsText, resetTime, shortPath, until } from '../model';
 import { handoverRulesForNewAccount, handoverRulesMissing, scopeLabel, withAccountInHandover } from '../rulesHelper';
 import { THEMES } from '../state/look';
@@ -749,6 +749,7 @@ function AuthScreen({ accountId, run }: { accountId: Id; run: Run }) {
     term.onData((data) => replaying || send({ type: 'type_auth_screen', accountId, data }));
     term.onBinary((data) => replaying || send({ type: 'type_auth_screen', accountId, data }));
     const offKeys = screenKeys(el);
+    const offReader = forReader(term);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const seen = new ResizeObserver(() => {
       clearTimeout(timer);
@@ -762,6 +763,7 @@ function AuthScreen({ accountId, run }: { accountId: Id; run: Run }) {
       clearTimeout(timer);
       seen.disconnect();
       offKeys();
+      offReader();
       term.dispose();
       send({ type: 'close_auth_screen', accountId });
     };

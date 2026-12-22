@@ -7,7 +7,7 @@ import { keysOf } from '../../engine/adapters/screen-keys';
 import { OWN_REQUESTS, type Chat, type Id } from '../../shared/protocol';
 import { startsOnScreen } from '../../shared/screen';
 import { setWidths } from '../../shared/widths';
-import { screenKeys } from '../focus';
+import { forReader, screenKeys } from '../focus';
 import { Model } from '../model';
 import { CONTRAST, THEMES, USUAL, fontOf, lookNow, onLook, setLook, useLook } from '../state/look';
 import { onScreen } from '../state/screens';
@@ -221,6 +221,7 @@ function Live({ c, run, draft, onDrafted }: { c: Chat; run: Run; draft: string; 
     });
     term.onBinary((data) => replaying || type.current(data));
     const offKeys = screenKeys(el);
+    const offReader = forReader(term);
     const insert = (text: string) => term.paste(text.replaceAll('\x1b', '')); // no text can end its own paste
     // An image has no text to paste: Ctrl+V makes the CLI take it from the clipboard itself.
     const paste = (e: ClipboardEvent) => {
@@ -268,6 +269,7 @@ function Live({ c, run, draft, onDrafted }: { c: Chat; run: Run; draft: string; 
       clearTimeout(hint);
       seen.disconnect();
       offKeys();
+      offReader();
       el.removeEventListener('paste', paste, true);
       el.removeEventListener('dragover', over);
       el.removeEventListener('drop', drop);
