@@ -188,9 +188,8 @@ class Facts {
     // The chat chooses the order, so each one is named, or their number stands first.
     const all = more ? [...names, 'more'] : names;
     const what = all.length > 6 ? `${names.length} files or more` : all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : all[0]!;
-    const to = [...new Set(hosts)];
-    to.forEach((host) => this.sentTo.add(host));
-    if (to.length) this.add('sends', `${what} to ${to.length > 6 ? `${to.length} addresses` : to.join(' and ')}`);
+    hosts.forEach((host) => this.sentTo.add(host));
+    this.add('sends', `${what} to ${hosts[0] ?? 'an address the app cannot read'}`);
   }
 
   private touches(given: string, how: 'write' | 'delete'): void {
@@ -446,7 +445,7 @@ class Facts {
         if (!leads && hosts.length) this.add('network');
         else urls.forEach((url) => this.visits(url));
         if (sent.length || more) this.untold();
-        this.sends(sent, more, leads ? hosts : []);
+        if (!urls.length || !urls.every(isLocalUrl)) this.sends(sent, more, leads && urls.length === 1 ? hosts : []);
         return false;
       }
       case 'ssh': {

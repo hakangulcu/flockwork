@@ -220,16 +220,21 @@ class Reader {
       this.blanks();
       const redirect = REDIRECT.exec(this.src.slice(this.i, this.i + 12))?.[0];
       if (redirect && !/^[<>]\(/.test(this.src.slice(this.i))) {
-        // zsh takes ">!" for ">|", and "<1-5>" for a pattern.
-        if (this.src[this.i + redirect.length] === '!' || /^<\d*-\d*>/.test(this.src.slice(this.i, this.i + 50))) throw new Unsure();
+        if (/^<\d*-\d*>/.test(this.src.slice(this.i, this.i + 50))) throw new Unsure(); // a pattern of zsh
         this.i += redirect.length;
+        // zsh writes over the file; bash writes to one whose name begins with "!".
+        const over = redirect.endsWith('>') && this.src[this.i] === '!';
+        if (over) {
+          this.i++;
+          this.hidden();
+        }
         this.blanks();
         const to = this.word();
         if (!to.raw) throw new Unsure();
         const op = redirect.replace(/^[\d&]+/, '');
         if (op === '<<' || op === '<<-') this.bodies.push({ end: to.raw.replace(/['"\\]/g, ''), tabs: op === '<<-', plain: /['"\\]/.test(to.raw) });
         else if (op.startsWith('<') && to.text === null) this.hidden();
-        else if (op.startsWith('>') && !(op === '>&' && /^(?:\d+|-)$/.test(to.raw))) writes.push(op === '>>' ? { ...to, adds: true } : to);
+        else if (op.startsWith('>') && !(op === '>&' && /^(?:\d+|-)$/.test(to.raw))) writes.push(op === '>>' && !over ? { ...to, adds: true } : to);
         // zsh joins several, and a number names another input.
         if (op.startsWith('<')) input = op === redirect && op === '<' && !input ? to : { text: null, known: '', glob: false, raw: '' };
         continue;
