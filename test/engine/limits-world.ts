@@ -160,7 +160,7 @@ class Life {
 
   private async read(account: Account, signal?: AbortSignal): Promise<LimitsRead> {
     const luck = luckOf(this.world.seed, 'read', account.name, ++this.reads);
-    await sleep(luck.ms(1_500));
+    await sleep(luck.ms(luck.chance(0.3) ? 9_000 : 1_500));
     const { lies } = this.world;
     if (!lies && luck.chance(0.06)) return new Promise((resolve) => signal?.addEventListener('abort', () => resolve(null)));
     if (!lies && luck.chance(0.06)) throw new Error('usage failed');
@@ -260,8 +260,9 @@ class Cli implements ChatProcess {
     const limit = () => (world.lies && !life.signedOut.has(account) ? world.lie() : world.fullness(account, life.engine.snapshot().chats.find((c) => c.name === this.name)?.model));
     if (!this.session) this.open();
     this.emit({ type: 'state', state: 'working' });
+    const atOnce = !!limit() && luck.chance(0.4); // refused before a look for an account can end
     void (async () => {
-      await sleep(luck.ms(1_500));
+      await sleep(luck.ms(atOnce ? 100 : 1_500));
       if (!live()) return;
       if (!limit() || luck.chance(0.4)) this.emit({ type: 'works' });
       if (luck.chance(0.2)) this.emit({ type: 'limits', fiveHour: { usedPct: luck.ms(99), resetsAt: iso(Date.now() + DAY) }, weekly: null });
@@ -279,7 +280,7 @@ class Cli implements ChatProcess {
         await answered;
         if (!live()) return;
       }
-      await sleep(luck.ms(4_000));
+      await sleep(luck.ms(atOnce ? 100 : 4_000));
       if (!live()) return;
       const full = limit();
       if (full) {
@@ -703,6 +704,18 @@ const STEPS: [number, string, (w: World, luck: Luck, name: string, n: number) =>
       run: (name) => void setTimeout(() => {
         w.say(`--- ${what} ${name}`);
         void run(w, luckOf(w.seed, 'soon', n), luck.chance(0.85) ? name : 'A', n);
+      }, luck.ms(ms)),
+    });
+  }],
+  [14, 'by hand', (w, luck, _name, n) => {
+    // The user or its master acts on a chat that has just hit a limit.
+    const [, what, run] = luck.pick(STEPS.filter(([, x]) => ['typed', 'move', 'interrupt', 'sign out'].includes(x)));
+    const ms = luck.pick([0, 100, 1_000]);
+    w.traps.push({
+      at: 'limit',
+      run: (name) => void setTimeout(() => {
+        w.say(`--- ${what} ${name}`);
+        void run(w, luckOf(w.seed, 'by hand', n), name, n);
       }, luck.ms(ms)),
     });
   }],
