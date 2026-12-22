@@ -19,6 +19,7 @@ import type {
   TranscriptItem,
   UserQuestion,
 } from '../shared/protocol';
+import { cutOf } from '../shared/cuts';
 import { WAITS_FOR_USER, agentsAtWork, describeTool as describe, span } from '../shared/describe';
 import { claudeModelKey, modelLimitLabel } from '../shared/models';
 import { workingAgents } from './agents';
@@ -854,16 +855,16 @@ export class Model {
       const note = interruptedBy(items);
       if (note) return note;
     }
-    // As in the chat view's rows: a call with no result after a turn end, an app note, or in a chat that does not run is stopped.
+    // As in the chat view's rows: a call with no result after a turn end, the app's note of a cut, or in a chat that does not run is stopped.
     let ended = c.state !== 'working';
     let quit = false;
     const results = new Set<string>();
     for (let i = items.length - 1; i >= 0; i--) {
       const it = items[i]!;
       if (it.type === 'turn_end') ended = true;
-      if (it.type === 'note') {
+      if (it.type === 'note' && cutOf(it.text)) {
         ended = true;
-        if (it.text.startsWith('Stopped when the app quit')) quit = true;
+        if (cutOf(it.text) === 'quit') quit = true;
       }
       if (it.type === 'tool_result') results.add(it.callId);
       if (it.type === 'tool_call' && it.subagentOf) continue; // its agent's line says it

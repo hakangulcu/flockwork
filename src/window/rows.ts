@@ -2,6 +2,7 @@
 // A tool call and its result are one row; a subagent's tool calls sit under its call; runs of reads and
 // searches collapse into one row with a count.
 import type { ChatAgent, FileDiff, Id, ImageRef, TranscriptEvent, TranscriptItem, UserQuestion } from '../shared/protocol';
+import { cutOf } from '../shared/cuts';
 import { toolArgs } from '../shared/describe';
 import { preview } from './markdown';
 import { asSettings } from './settingsName';
@@ -146,7 +147,7 @@ export function buildRows(events: TranscriptEvent[], live = true, said: readonly
         break;
       }
       case 'note':
-        stopAll();
+        if (cutOf(item.text)) stopAll();
         rows.push({ kind: 'note', key, text: asSettings(item.text) });
         break;
       case 'turn_end':

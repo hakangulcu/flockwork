@@ -154,6 +154,7 @@ describe('a chat card after a restart', () => {
     const call: TranscriptItem = { type: 'tool_call', callId: 't1', name: 'Bash', input: { command: 'sleep 400' }, subagentOf: null };
     const s = add(start(), call);
     expect(info(setState(s, 'working')).doing).toBe('Running sleep 400');
+    expect(info(setState(add(s, { type: 'note', text: 'The new model counts from the next message on.' }), 'working')).doing).toBe('Running sleep 400');
     const quit = add(s, { type: 'note', text: 'Stopped when the app quit; your last message may not have been handled.' });
     expect(info(setState(quit, 'idle')).doing).toBe('Cut off when the app quit: your last message may not have been handled');
     expect(info(setState(s, 'idle')).doing).toBe('Stopped');

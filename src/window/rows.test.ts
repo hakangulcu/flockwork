@@ -128,6 +128,9 @@ describe('chat view rows', () => {
       ['b', 'stopped', []],
       ['c', 'running', []],
     ]);
+    // A note that tells of something else stops nothing.
+    const told = buildRows(events([...items, { type: 'note', text: 'The new model counts from the next message on.' }]));
+    expect(status(told).at(-1)).toEqual(['c', 'running', []]);
     // A chat that does not run (stopped, crashed, quit) has no call running either.
     expect(status(buildRows(events(items), false)).at(-1)).toEqual(['c', 'stopped', []]);
   });
