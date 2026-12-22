@@ -19,9 +19,12 @@ function wanted(m: Model): Look {
   const k = FULL;
   const top = m.top.bottom + 26;
   const [w, h] = [m.VW - 2 * pad, m.VH - top - 60];
-  const tx = (x1 - x0) * k <= w ? pad + (w - (x0 + x1) * k) / 2 : pad - x0 * k;
-  const mid = (m.byId.get(m.unfolded ?? '')?.y ?? m.him.y) * k;
-  const ty = (y1 - y0) * k <= h ? top + (h - (y0 + y1) * k) / 2 : clamp(m.VH * 0.52 - (m.roots.length > 3 ? Math.min(mid, m.him.y * k + m.VH * 0.3) : mid), m.VH - 60 - y1 * k, top - y0 * k);
+  // Where one looks first is in the window, with him beside it if there is room for both.
+  const o = m.byId.get(m.first ?? '');
+  const mid = (o?.y ?? m.him.y) * k;
+  const right = o ? (o.x + half(m)) * k + pad : 0;
+  const tx = (x1 - x0) * k <= w ? pad + (w - (x0 + x1) * k) / 2 : Math.min(pad - x0 * k, m.VW - right);
+  const ty = (y1 - y0) * k <= h ? top + (h - (y0 + y1) * k) / 2 : clamp(m.VH * 0.52 - mid, m.VH - 60 - y1 * k, top - y0 * k);
   return [k, tx, ty];
 }
 
