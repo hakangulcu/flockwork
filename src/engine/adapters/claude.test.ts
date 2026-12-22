@@ -565,6 +565,8 @@ describe('claude adapter', () => {
               },
             },
           },
+          assistant([{ type: 'tool_use', id: 's1', name: 'Bash', input: { command: 'npm test' } }, { type: 'tool_use', id: 's2', name: 'Bash', input: { command: 'rm a' } }]),
+          { out: { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 's1', is_error: true, content: 'Exit code 1\n2 tests failed' }, { type: 'tool_result', tool_use_id: 's2', is_error: true, content: 'The user refused this in Orchestrator.' }] } } },
           { out: { type: 'system', subtype: 'commands_changed', commands: [{ name: 'compact', description: 'Free up context', argumentHint: '' }] } },
           { out: { type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'auto', pre_tokens: 1 } } },
           result(),
@@ -602,7 +604,10 @@ describe('claude adapter', () => {
       [{ path: '/r/a.txt', created: false, truncated: false, hunks: [{ oldStart: 4, newStart: 4, lines: [' x', '-alpha', '+beta', ' y'] }] }],
       [{ path: '/r/b.txt', created: false, truncated: false, hunks: [{ oldStart: 1, newStart: 1, lines: [' a', '-b', '+c'] }] }],
       undefined,
+      undefined,
+      undefined,
     ]);
+    expect(results.slice(4).map((r) => [r.ok, r.exitCode])).toEqual([[false, 1], [false, undefined]]); // what was refused never ran
     expect(results[3]).toMatchObject({ images: [{ id: 'img-1', mimeType: 'image/png' }], text: expect.stringMatching(/image of 1\.5 MB was not kept/) });
     expect(images.saved.map((s) => s.data)).toEqual([png]);
   });
