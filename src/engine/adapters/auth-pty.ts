@@ -5,41 +5,13 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { isPidAlive, killTree, removeDir } from './common.js';
+import { killTree, removeDir } from './common.js';
+import { leaderEnded, watchGroup } from './own-group.js';
 import { PtyScreen, loadPty } from './pty-screen.js';
 import type { AuthProcess } from './types.js';
 
 const DEFAULT_SIZE = { cols: 100, rows: 24 };
 const MAX_OUTPUT = 1024 * 1024;
-
-// Ends a detached process group and any descendants: SIGTERM, grace period, then SIGKILL.
-async function killGroupForReal(pid: number, graceMs: number): Promise<void> {
-  try {
-    await killTree({ pid }, graceMs);
-    return;
-  } catch {
-    // Fallback when `ps` is unavailable (e.g. restricted sandbox): signal the detached process group directly.
-  }
-  const send = (sig: NodeJS.Signals) => {
-    try {
-      process.kill(-pid, sig);
-    } catch {
-      try {
-        process.kill(pid, sig);
-      } catch {
-        // already gone
-      }
-    }
-  };
-  send('SIGTERM');
-  for (const until = Date.now() + graceMs; Date.now() < until && isPidAlive(pid); ) {
-    await new Promise((r) => setTimeout(r, 20));
-  }
-  send('SIGKILL');
-  for (const until = Date.now() + 500; Date.now() < until && isPidAlive(pid); ) {
-    await new Promise((r) => setTimeout(r, 20));
-  }
-}
 
 export function startAuthPty(
   command: string,
@@ -85,9 +57,12 @@ export function startAuthPty(
     }
   });
 
+  const child = { pid: pty.pid, exitCode: null as number | null };
   const done = new Promise<{ code: number | null; signal?: number }>((resolve) => {
     pty.onExit(({ exitCode, signal }) => {
       exited = true;
+      child.exitCode = exitCode ?? 0;
+      void leaderEnded(child);
       cleanup();
       resolve({ code: typeof exitCode === 'number' ? exitCode : null, ...(signal ? { signal } : {}) });
     });
@@ -101,8 +76,7 @@ export function startAuthPty(
     done,
     async cancel() {
       if (exited) return;
-      const pid = pty.pid;
-      if (pid) await killGroupForReal(pid, 1_000);
+      await killTree(child);
       try {
         if (!exited) pty.kill();
       } catch {
@@ -146,6 +120,7 @@ export function runAuthCommand(
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: true,
     });
+    void watchGroup(child);
 
     const finish = (res: AuthCommandResult) => {
       if (settled) return;
@@ -159,8 +134,7 @@ export function runAuthCommand(
       if (killing || settled) return;
       killing = true;
       if (isTimeout) timedOut = true;
-      const pid = child.pid;
-      void (pid ? killGroupForReal(pid, killGraceMs) : Promise.resolve()).finally(() => {
+      void killTree(child, killGraceMs).finally(() => {
         try {
           child.stdout?.destroy();
           child.stderr?.destroy();

@@ -108,6 +108,7 @@ import {
 } from './adapters/gemini-common.js';
 import { logOf } from './adapters/gemini-log.js';
 import { EFFORTS, isPidAlive, killTree, nearest, processStart, realPath, slashName, type Process } from './adapters/common.js';
+import { startedBy } from './adapters/own-group.js';
 import { appError, factsIn, isAuthError } from '../shared/clean.js';
 import { buildHandoverBrief, claudeModelKey, mapModelAndEffort, modelLimitLabel, pickHandoverAccount } from './handover.js';
 import { briefRecords, hasReply, hidden, readCode, sentUnread, type CodeFacts } from './handover-facts.js';
@@ -1253,16 +1254,15 @@ export class Engine {
 
   // Ends a CLI or a shell command that an engine which died left running, unless its pid belongs to another process by now.
   // One whose engine still lives is that engine's: this data is a copy of its data. A shell may be gone while what it started
-  // in the background runs on in its group; no new process gets that number meanwhile, but after a restart of the Mac
-  // another group may have it.
+  // in the background runs on in its group: that is ended only when one of the group carries that engine's mark, because the
+  // number can belong to another program's group by now.
   private async endLeftover({ chatId, pid, startedAt, engine }: ChatPid): Promise<void> {
     if ((await processStart(engine.pid)) === engine.startedAt) return;
     const started = await processStart(pid);
-    const sinceBoot = Date.parse(`${engine.startedAt} UTC`) > Date.now() - os.uptime() * 1000;
-    if (started ? started === startedAt : !isPidAlive(pid) && isPidAlive(-pid) && sinceBoot) {
+    if (started ? started === startedAt : await startedBy(engine.pid, pid)) {
       this.log(`ending the CLI or shell command of ${this.who(chatId)} (pid ${pid}), left by an engine that died`);
       await killTree({ pid });
-    }
+    } else if (!started && isPidAlive(-pid)) this.log(`a group ${pid} runs on: it had the number of a command of ${this.who(chatId)}, but nothing shows that the app started it`);
     if (!this.closing) this.forgetPid(pid);
   }
 
