@@ -1,8 +1,8 @@
-// What the head of a chat offers and what stands under it, whatever view is open: Stop, the one other thing to do now, and
-// what the user must know. And whose words the text field takes. Pure.
+// What the panel of a chat says and offers whatever tab is open: what the user must know, the one thing to do now, and what
+// runs, with Stop. And whose words the text field takes. Pure.
 import { span } from '../shared/describe';
 import type { Account, Chat, ModelInfo } from '../shared/protocol';
-import { Model, alternateModel, awaitsAnswer, freeMoveAccount, isQuiet, modelLimitLabel, resetTime, stepText, type ChatInfo } from './model';
+import { Model, ago, alternateModel, awaitsAnswer, freeMoveAccount, isQuiet, isRunning, modelLimitLabel, resetTime, stepText, type ChatInfo } from './model';
 import { asSettings } from './settingsName';
 
 export type Now =
@@ -10,10 +10,10 @@ export type Now =
   | { do: 'move'; to: Account }
   | { do: 'model'; to: ModelInfo };
 
-// Stop has its own place in the head, which no other action ever takes. off: why it is greyed.
-export function stopOf(c: Chat): { filled: boolean; off: string | null } {
-  const off = c.closedAt ? 'It is closed.' : c.found || c.openElsewhere ? 'It runs in a terminal: stop it there.' : c.state === 'crashed' ? 'It crashed: nothing runs.' : c.state === 'stopped' ? (c.stopping ? 'It is stopping.' : 'It is stopped.') : null;
-  return { filled: !off && isQuiet(c) && !awaitsAnswer(c), off };
+// Stop is there only while something runs that the app can end. urgent: nothing came from it for long.
+export function stopOf(c: Chat): { urgent: boolean } | null {
+  if (c.closedAt || c.found || c.openElsewhere || !(isRunning(c) || awaitsAnswer(c))) return null;
+  return { urgent: isQuiet(c) && !awaitsAnswer(c) };
 }
 
 // Null: nothing presses.
@@ -45,7 +45,7 @@ export interface Alert {
   key: 'quiet' | 'crashed' | 'limit' | 'screen' | 'cut';
   tone: 'needs' | 'stuck';
   text: string;
-  model?: ModelInfo; // go on with this one, beside what the head offers
+  model?: ModelInfo; // go on with this one, beside the thing to do now
 }
 
 const ended = (s: string) => (/[.?!…]$/.test(s) ? s : `${s}.`);
@@ -77,19 +77,22 @@ export function alertsOf(model: Model, c: Chat): Alert[] {
   return out;
 }
 
-// What it does now, at the end of the conversation: nothing for a chat at rest.
-export function doingNow(model: Model, c: Chat): { text: string; since: string | null } | null {
-  if (model.offline) return null;
+// What it does now, or how it rests, above the text field.
+export function doingNow(model: Model, c: Chat): { text: string; since: string | null } {
+  if (model.offline) return { text: model.label(c), since: null };
   const waits = /^(\d+) messages? waits?/.exec(model.infoOf(c).doing);
   if (waits) return { text: `${waits[0]} for its next turn`, since: null };
   switch (model.sign(c)) {
     case 'working':
+    case 'quiet':
       return { text: stepText(c) ?? (c.state === 'working' ? model.label(c) : model.infoOf(c).doing), since: c.step?.since ?? null };
-    case 'chat':
-    case 'starting':
-    case 'stopping':
-      return { text: model.label(c), since: null };
+    case 'you':
+      return { text: model.infoOf(c).doing, since: null };
+    case 'done': {
+      const when = c.lastTurnAt && ago(c.lastTurnAt, model.now);
+      return { text: `Done${when ? (when === 'now' ? ' just now' : ` ${when} ago`) : ''}`, since: null };
+    }
     default:
-      return null;
+      return { text: model.label(c), since: null };
   }
 }

@@ -3,7 +3,7 @@ import { createContext, useContext } from 'react';
 import type { TrailOf } from '../../shared/protocol';
 import { Button, IconButton } from './parts';
 
-export const OpenTrail = createContext<(of: TrailOf) => void>(() => {});
+export const OpenTrail = createContext<(of: TrailOf, at?: string) => void>(() => {}); // at: the step to show
 export const useOpenTrail = () => useContext(OpenTrail);
 
 // row: the key of a row of the chat, which ends in the number of its line. icon: where there is no room for the words.

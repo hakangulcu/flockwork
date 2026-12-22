@@ -15,21 +15,30 @@ const drawn = (x: Partial<Chat>, items: TranscriptItem[] = [], props: Partial<Ch
   const c = { ...demo.app!.chats.find((y) => y.id === 'c-guide')!, needs: undefined, agents: undefined, step: null, ...x };
   const events = items.map((item, i) => ({ chatId: c.id, seq: i + 1, at: '2026-12-17T11:00:00Z', item }));
   const model = new Model({ ...demo.app!, chats: demo.app!.chats.map((y) => (y.id === c.id ? c : y)) }, { ...demo.transcripts, [c.id]: events }, new Set(), NOW);
-  const all = { model, c, run: async () => null, full: false, term: false, draft: '', agents: { agentId: undefined, onAgent() {} }, goOn: { busy: false, waits: false, onContinue() {}, onWait() {} }, ...props };
+  const all = { model, c, run: async () => null, full: false, tab: 'chat', draft: '', agentId: null, onAgent() {}, goOn: { busy: false, waits: false, onContinue() {}, onWait() {} }, ...props };
   return renderToStaticMarkup(createElement(ChatView, all as unknown as ChatViewProps));
 };
-const buttons = (html: string) => [.../<header.*?<\/header>/s.exec(html)![0].matchAll(/<button[^>]*>(.*?)<\/button>/g)].map((m) => m[1]!.replace(/<[^>]*>/g, '')).filter(Boolean);
+const text = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
 
-describe('the head of a chat', () => {
-  it.each<[Partial<Chat>, string | undefined]>([
-    [{ state: 'working' }, undefined],
-    [{ state: 'idle' }, undefined],
-    [{ state: 'crashed' }, 'Restart'],
-    [{ state: 'account_limit', limitResetsAt: null }, 'Move to Claude Personal'],
-  ])('keeps Stop in its place, and has what else can be done before it: %o', (x, other) => {
-    const all = buttons(drawn(x));
-    expect(all.slice(0, all.indexOf('Close') + 1)).toEqual([...(other ? [other] : []), 'Stop', 'Close']);
-  });
+it('has Stop beside what runs, away from Close, and only while something runs; what else can be done stands with what is wrong', () => {
+  const head = (html: string) => /<header.*?<\/header>/s.exec(html)![0];
+  const works = drawn({ state: 'working', step: { text: 'Running npm test', since: '2026-12-17T11:59:00Z' } });
+  expect(text(works)).toMatch(/Running npm test · [^ ]+ (min|s)[^·]*Stop /);
+  expect(head(works)).toContain('aria-label="Close"');
+  expect(text(head(works))).not.toContain('Stop');
+  expect(text(drawn({ state: 'idle' }))).not.toContain('Stop');
+  expect(text(drawn({ state: 'crashed' }))).toMatch(/It crashed\..*Restart/);
+  expect(text(drawn({ state: 'account_limit', limitResetsAt: null }))).toMatch(/at its limit.*Move to Claude Personal/);
+  // One that is open elsewhere says where, on every tab, beside the way to go on here.
+  for (const tab of ['chat', 'terminal', 'agents', 'happened'] as const) expect(text(drawn({ state: 'working', openElsewhere: true, found: 'terminal' }, [], { tab }))).toMatch(/Open in a terminal\..*Continue here/);
+});
+
+it('lists the agents that work first, and what the others found', () => {
+  const agent = (id: string, state: 'working' | 'done', x = {}) => ({ id, callId: id, parentId: null, name: `Job ${id}`, kind: '', state, step: state === 'working' ? 'Reading auth.ts' : null, startedAt: '2026-12-17T11:00:00Z', endedAt: state === 'done' ? '2026-12-17T11:00:20Z' : null, ...x });
+  const found: TranscriptItem = { type: 'subagent', callId: 'a', status: 'done', description: '', text: 'Four calls must change. The rest is fine and can stay.' };
+  // The one under a finished one works too: that one comes first with it.
+  const html = text(drawn({ state: 'working', agents: [agent('a', 'done'), agent('b', 'done'), agent('c', 'working', { parentId: 'b' })] }, [found], { tab: 'agents' }));
+  expect(html).toMatch(/Agents 3 .*Job b.*Job c Reading auth\.ts · .*Job a Four calls must change\. .*· 20 s/);
 });
 
 describe('the text field while the chat asks', () => {

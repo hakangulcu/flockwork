@@ -10,6 +10,7 @@ import { setWidths } from '../../shared/widths';
 import { Model } from '../model';
 import { CONTRAST, THEMES, USUAL, fontOf, lookNow, onLook, setLook, useLook } from '../state/look';
 import { onScreen } from '../state/screens';
+import { heldByDrag } from '../state/sizes';
 import { PermissionCard, type Run } from './chat';
 import { Button, MessageBar } from './parts';
 
@@ -145,7 +146,9 @@ function Live({ c, run, draft, onDrafted }: { c: Chat; run: Run; draft: string; 
     let cell = { width: 0, height: 0 }; // of one sign at the chosen size
     let replaying = 0;
     let hint: ReturnType<typeof setTimeout> | undefined;
+    const refit = () => fit();
     const fit = (focus = false) => {
+      if (heldByDrag(refit)) return;
       const shown = el.querySelector('.xterm-screen')?.getBoundingClientRect();
       if (!shown?.width || !shown.height || el.clientWidth < 40 || el.clientHeight < 40) return; // hidden
       if (term.options.fontSize === look.size) cell = { width: shown.width / term.cols, height: shown.height / term.rows };

@@ -7,8 +7,9 @@ import { chatUrgency, chatsText } from '../taskFold';
 import type { Run } from './chat';
 import { RequestButton } from './AllowButton';
 import { Own } from './icons';
+import { PanelHead } from './PanelHead';
 import { MergeBox } from './MergeBox';
-import { AccountIcon, Actions, Button, Card, IconButton, MenuButton, Sign, type MenuItem } from './parts';
+import { Actions, Button, Card, IconButton, MenuButton, Sign, type MenuItem } from './parts';
 
 export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded, onToggleFold, starting, onStartTask, t }: {
   model: Model;
@@ -98,16 +99,11 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
     : [];
   return (
     <section className="cp" aria-label={`Task ${t.name}`}>
-      <header className="cp-head">
-        <div className="cp-top">
-          <h2 title={t.name}>{t.name}</h2>
-          <span className="cp-task">{{ open: 'Task', done: 'Done', suggested: 'Suggested', dismissed: 'Dismissed' }[t.status]}</span>
-          {items.length > 0 && <MenuButton icon="more" label={`More of ${t.name}`} items={items} />}
-          <Button className="cp-wide" title="Esc" onClick={onClose}>
-            Close
-          </Button>
-          <IconButton className="cp-thin" icon="close" label="Close" onClick={onClose} />
-        </div>
+      <PanelHead name={t.name} where={`${{ open: 'Task', done: 'Done task', suggested: 'Suggested task', dismissed: 'Dismissed task' }[t.status]} in ${model.project(t.projectId)?.name ?? 'a removed project'}`}>
+        {items.length > 0 && <MenuButton icon="more" label={`More of ${t.name}`} items={items} />}
+        <IconButton icon="close" label="Close" title="Close (Esc)" onClick={onClose} />
+      </PanelHead>
+      <div className="scroll tk">
         <p className="tk-what">
           {started ? (
             t.branch ? (
@@ -128,8 +124,6 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
             </>
           )}
         </p>
-      </header>
-      <div className="scroll tk">
         {t.status === 'suggested' && (
           <>
             <Actions>
@@ -213,12 +207,16 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
               {isOpen && <Button onClick={() => onNewChatIn(t.id)}>New chat</Button>}
             </div>
             {cs.map((c) => (
-              <button key={c.id} className="tk-chat" title={[model.account(c.accountId).name, model.modelLabel(c), model.ctxText(c)].filter(Boolean).join(', ')} onClick={() => onOpenChat(c.id)}>
+              <button key={c.id} className="two-lines" title={[model.account(c.accountId).name, model.modelLabel(c), model.ctxText(c)].filter(Boolean).join(', ')} onClick={() => onOpenChat(c.id)}>
                 <Sign is={signOf(model, c)} title={model.label(c)} />
                 <b>{c.name}</b>
-                <span>{saysOf(model, c)}</span>
-                {c.isCoder && <small>writes the code</small>}
-                <AccountIcon account={model.account(c.accountId)} />
+                <small>
+                  <Own account={model.account(c.accountId)} all={model.accounts} />
+                  <span>
+                    · {c.isCoder && 'writes code · '}
+                    {saysOf(model, c)}
+                  </span>
+                </small>
               </button>
             ))}
             <details className="tk-more">
