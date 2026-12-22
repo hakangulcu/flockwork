@@ -66,10 +66,10 @@ Rules for this chat:
 Last part of the transcript:
 [User] Sepete indirim kuponu ekle. Kupon yüzde veya sabit tutar olabilir.
 
-Kurallar:
-- fiyatlar her zaman cent olarak tutulsun, float yok
-- one coupon per basket, the newer one wins
-- ekran görüntüsündeki gibi görünsün
+> Kurallar:
+> - fiyatlar her zaman cent olarak tutulsun, float yok
+> - one coupon per basket, the newer one wins
+> - ekran görüntüsündeki gibi görünsün
 [Tool TodoWrite]
 [Result ok: ok]
 [Tool Read: /wt/basket/src/part-0.ts]
