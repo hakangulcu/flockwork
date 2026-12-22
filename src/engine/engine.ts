@@ -6252,7 +6252,7 @@ export class Engine {
       if (defaultWall) throw new ToolError(`Refused: cannot open a chat on the default account because ${defaultWall}.`);
       // When the default account (or its default model) is full and handover is on, open the new chat on an eligible takeover account instead.
       const defaultModel = (rules.defaults.model && account.models.some((m) => m.id === rules.defaults.model) ? rules.defaults.model : account.models[0]?.id) ?? 'default';
-      account = this.atLimit.accountToOpen(account, rules, defaultModel, (id) => this.canChatsTalk(caller.accountId, id));
+      account = this.atLimit.accountToOpen(account, rules, args.model?.trim() || defaultModel, (id) => this.canChatsTalk(caller.accountId, id));
     }
     const refusal = accountRefusal(rules, account);
     if (refusal) throw new ToolError(`Refused: ${refusal}.`);

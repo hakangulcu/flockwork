@@ -32,6 +32,7 @@ export class LimitReadings {
   private readonly reads = new Map<Id, { run: Promise<void>; stop: AbortController; gen: number }>(); // one standalone readLimits in flight per account
   private readonly gens = new Map<Id, number>(); // bumped on sign-out/remove so stale readings never write back
   private readonly timers = new Map<Id, { timer: NodeJS.Timeout; kind: 'poll' | 'turn' }>();
+  private readonly asked = new Map<Id, number>(); // when a CLI last answered, or failed to
   private readonly rerun = new Set<Id>(); // a turn ended while a read was in flight
   private readonly unsupported = new Set<Id>(); // CLI cannot report limits at all; cleared on rescan
   private readonly guesses = new Set<IsoTime>(); // resets that nobody has said: until then the app counts an account as full
@@ -54,6 +55,11 @@ export class LimitReadings {
 
   modelFull(accountId: Id, model: string | null): { full: boolean; resetsAt: string | null } {
     return isModelFull(this.limits.get(accountId), model, this.host.now());
+  }
+
+  // When its CLI was last asked. Only that says what is left of each model: what comes with a turn does not.
+  askedAt(accountId: Id): number {
+    return this.asked.get(accountId) ?? 0;
   }
 
   // The readings in flight.
@@ -252,6 +258,8 @@ export class LimitReadings {
 
   private armLimitsTimer(accountId: Id, kind: 'poll' | 'turn', delayMs: number): void {
     this.clearLimitsTimer(accountId);
+    // Turns put a poll off, but not for ever where the limits of models are known.
+    if (kind === 'poll' && this.limits.get(accountId)?.models) delayMs = Math.min(delayMs, Math.max(0, this.askedAt(accountId) + delayMs - this.host.now()));
     const timer = setTimeout(() => {
       this.timers.delete(accountId);
       const current = this.host.account(accountId);
@@ -322,6 +330,7 @@ export class LimitReadings {
       if (!result || (!result.fiveHour && !result.weekly)) return;
       this.recordLimits(account.id, result.fiveHour, result.weekly, startedAt, true, result.models, atStart);
     })().finally(() => {
+      this.asked.set(account.id, this.host.now());
       this.host.quitting.removeEventListener('abort', onQuit);
       if (this.reads.get(account.id)?.gen === gen) this.reads.delete(account.id);
       if (this.host.closing() || stop.signal.aborted || this.gens.get(account.id) !== gen || this.unsupported.has(account.id)) return;
