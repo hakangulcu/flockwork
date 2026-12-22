@@ -218,6 +218,7 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
         onShut={shut}
         close={() => ref.current?.close()}
         submit={() => void submit()}
+        at={{ projectId, taskId: placeTask?.id ?? null }}
         project={<ProjectChoice model={model} value={projectId} last={last} onChoose={toProject} />}
         place={{ value: placeValue, shown: placeName, options: places, choose: toPlace }}
         setAccount={setAccountId}

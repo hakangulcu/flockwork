@@ -171,7 +171,7 @@ describe('what stands under his name', () => {
 
   it('says who waits, what is new and who works, with a time only when it is true', () => {
     const asks = day('asks');
-    expect(of(asks.s, asks.since)).toEqual(['4 chats wait for you', '5 new results · 4 chats and 11 agents at work']);
+    expect(of(asks.s, asks.since)).toEqual(['4 chats need you', '5 new results · 4 chats and 11 agents at work']);
     const back = day('back');
     expect(of(back.s, back.since)[0]).toBe('No question is open');
     expect(of(back.s, back.since)[1]).toMatch(/^4 results since .*, 1 failed · Nobody is at work$/);

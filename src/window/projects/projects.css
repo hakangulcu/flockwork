@@ -10,6 +10,7 @@
 .pj-through{max-width:min(720px,100%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 .pj-top nav{position:absolute;right:var(--covered,0px);top:0;max-width:50%;display:flex;gap:20px;font:var(--c-small);color:var(--c-ink2)}
+.pj-top[data-covered] nav{position:static;max-width:none;margin-top:3px} /* beside the open side it has a line of its own */
 .pj-top nav button{display:flex;align-items:center;gap:4px;font:inherit;white-space:nowrap;overflow:hidden}.pj-top nav button:hover{color:var(--c-ink)}.pj-top nav svg{flex:none;width:12px;height:12px}
 /* as wide as the page: what does not fit is at the right, and what is open there covers nothing for good */
 .pj-all{display:flex;gap:40px;flex:1 0 auto;margin:0 -32px;padding:16px calc(32px + var(--covered,0px)) 0 32px;overflow:auto hidden;scroll-padding:0 32px;scrollbar-width:none}

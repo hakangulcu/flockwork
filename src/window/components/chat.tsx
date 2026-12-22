@@ -1,6 +1,6 @@
 // Parts of a chat that its views share: the composer (with the "/" menu and images), permission and question cards, who sent
 // a message, images and diffs.
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ImageCache } from '../state/images';
 import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type FileDiff, type Id, type ImageRef, type ImportChatsResult, type TranscriptEvent, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
 import { fold as foldLetters } from '../../shared/text';
@@ -198,6 +198,7 @@ export function Composer(props: ComposerProps) {
   const [list, setList] = useState<{ command: string; title: string; choices: Choice[] } | null>(null); // "/model" asks which
   const past = useRef<{ fromEnd: number; text: string } | null>(null); // the line that arrow up brought back
   const box = useRef<HTMLTextAreaElement>(null);
+  const cmds = useId();
   // A chat that opens is ready to be written to, unless the user is typing somewhere else.
   useEffect(() => {
     if (!document.activeElement?.matches('input, textarea, select, [contenteditable]')) box.current?.focus({ preventScroll: true });
@@ -392,12 +393,14 @@ export function Composer(props: ComposerProps) {
       }}
     >
       {menu && (
-        <div className="cmds" role="listbox" aria-label="Commands">
+        <div className="cmds" id={cmds} role="listbox" aria-label="Commands">
           {matches.map((x, i) => (
             <button
               key={x.name}
+              id={`${cmds}-${i}`}
               type="button"
               role="option"
+              tabIndex={-1}
               aria-selected={i === at}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => take(x.name)}
@@ -415,10 +418,10 @@ export function Composer(props: ComposerProps) {
         </div>
       )}
       {list && (
-        <div className="cmds" role="listbox" aria-label={list.title}>
+        <div className="cmds" id={cmds} role="listbox" aria-label={list.title}>
           <p className="note">{list.title}</p>
           {list.choices.map((x, i) => (
-            <button key={x.value} type="button" role="option" aria-selected={i === at} onMouseDown={(e) => e.preventDefault()} onClick={() => choice(i)}>
+            <button key={x.value} id={`${cmds}-${i}`} type="button" role="option" tabIndex={-1} aria-selected={i === at} onMouseDown={(e) => e.preventDefault()} onClick={() => choice(i)}>
               <b>{x.label}</b>
               {(x.now || x.note) && <span className="hint2">{[x.now && 'now', x.note].filter(Boolean).join(' · ')}</span>}
             </button>
@@ -463,6 +466,7 @@ export function Composer(props: ComposerProps) {
           value={draft}
           disabled={c.openElsewhere}
           aria-label={`Message ${c.name}`}
+          {...((menu || list) && { role: 'combobox', 'aria-expanded': true, 'aria-autocomplete': 'list' as const, 'aria-controls': cmds, 'aria-activedescendant': options ? `${cmds}-${at}` : undefined })}
           placeholder={props.placeholder}
           onChange={(e) => {
             setDraft(e.target.value);

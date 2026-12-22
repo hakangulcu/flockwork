@@ -1,5 +1,8 @@
 // How wide a text is, and how many lines it takes in a box, as the browser breaks it: the map is laid out before it is drawn.
 // The names of the fonts are those of look.css. Without a window (the tests) every sign is about as wide as another.
+import type { Chat } from '../../shared/protocol';
+import type { Model } from '../model';
+
 const SANS = '-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif';
 const FONTS = {
   title: { px: 17, css: `600 17px ${SANS}` }, // of an area
@@ -51,3 +54,6 @@ export function linesIn(text: string, font: Font, width: number): number {
   }
   return lines;
 }
+
+// Whose card it is, for who does not see the card around its buttons. Many chats are called Coder: with its task.
+export const chatAt = (model: Model, c: Chat): string => [c.name, model.task(c.taskId)?.name].filter(Boolean).join(', ');

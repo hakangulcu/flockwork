@@ -5,6 +5,7 @@ import { span, toolArgs, WAITS_FOR_USER } from './describe.js';
 import { cutOf, ENDED_HERE, INTERRUPTED_HERE, INTERRUPTED_THERE, OTHER_SESSION } from './cuts.js';
 import { OWN_REQUESTS, type Chat, type ChatAgent, type ChatWords, type Id, type IsoTime, type Message, type TranscriptItem } from './protocol.js';
 import { ownWords, withoutNote } from './own-words.js';
+import { modelLimitLabel } from './models.js';
 import { orderOf, plain, sentenceOf, short } from './sentence.js';
 
 /* ---------- the sentence ---------- */
@@ -34,6 +35,11 @@ export interface Around {
   until?: (at: IsoTime) => string; // one to come: "today at 20:07"
 }
 
+// An account, or a model on it, without room. Never "full": half of those who read "5h full" beside "58% left" took it for all
+// of it left. The time stands in the same sentence, as "until 5:34 PM" alone is read both ways too. until: '' when nobody knows.
+export const usedUp = (until: string): string => `used up${until ? ` until ${until}` : ''}`;
+export const modelOn = (model: string | null | undefined, account: string): string => (model ? `${modelLimitLabel(model)} on ${account}` : account);
+
 const agentsOf = (c: Chat, state: ChatAgent['state']): ChatAgent[] => (c.agents ?? []).filter((a) => a.state === state);
 const works = (c: Chat): boolean => ['starting', 'working', 'waiting_for_chat', 'needs_permission', 'asked_you'].includes(c.state) || agentsOf(c, 'working').length > 0;
 const asksOutside = (c: Chat): boolean => (!!c.found || c.openElsewhere) && c.step?.text === WAITS_FOR_USER;
@@ -57,7 +63,7 @@ function asksNow(c: Chat): Omit<Says, 'chatId'> | null {
 function failedNow(c: Chat, { now = Date.now(), account, until }: Around): Omit<Says, 'chatId'> | null {
   const why = c.words?.failed;
   if (c.quietSince) return { kind: 'failed', text: `No answer for ${span(now - Date.parse(c.quietSince))}.`, at: c.quietSince, quoted: false };
-  if (c.state === 'account_limit') return { kind: 'failed', text: `${account?.(c.accountId) ?? 'Its account'} is full${c.limitResetsAt && until ? ` until ${until(c.limitResetsAt)}` : ''}.`, at: c.lastTurnAt, quoted: false };
+  if (c.state === 'account_limit') return { kind: 'failed', text: `${modelOn(c.limitModel, account?.(c.accountId) ?? 'its account').replace(/^i/, 'I')} is ${usedUp(c.limitResetsAt && until ? until(c.limitResetsAt) : '')}.`, at: c.lastTurnAt, quoted: false };
   if (c.state === 'crashed' || (why && !works(c))) return { kind: 'failed', text: why ? `Stopped by an error: ${why.text}` : 'Stopped by an error.', at: why?.at ?? c.lastTurnAt, quoted: false };
   if (c.failedCommand && !works(c)) return { kind: 'failed', text: `The command “${short(plain(`\`${c.failedCommand.split('\n')[0]!}\``), 80)}” failed.`, at: c.lastTurnAt, quoted: false };
   return null;
@@ -141,6 +147,12 @@ export const nameOf = (c: Pick<Chat, 'name' | 'words'>): string => (c.words?.nam
 export function nameIn(c: Pick<Chat, 'name' | 'words'>, task: { name: string } | null | undefined): string {
   const own = nameOf(c);
   return !task || own.startsWith(task.name) ? own : `${task.name} · ${own}`;
+}
+
+// A name before a colon is the name; the rest says what it is about.
+export function nameParts(name: string): [name: string, about: string] {
+  const m = /^(.{2,40}?): (.+)$/.exec(name);
+  return m ? [m[1]!, m[2]![0]!.toLocaleUpperCase('en') + m[2]!.slice(1)] : [name, ''];
 }
 
 /* ---------- new for the user, or earlier ---------- */

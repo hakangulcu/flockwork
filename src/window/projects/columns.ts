@@ -2,10 +2,11 @@
 // or ask, each under the one that started it; on its ground those that rest. No look, no sizes. Pure. ProjectsPage.tsx draws it.
 import { atWork, asksHim, steady, talks, teams, works, type MapAgent, type MapState, type Talk } from '../../shared/map-data';
 import type { Chat, Id, IsoTime, Provider } from '../../shared/protocol';
-import { chatSays, isNew, nameIn, onlyReady } from '../../shared/says';
+import { chatSays, isNew, nameIn, nameParts, onlyReady } from '../../shared/says';
+import { limitWords } from '../accountWords';
 import { lasted } from '../calm/parts';
 import { countOf } from '../counts';
-import type { Model } from '../model';
+import { stepText, type Model } from '../model';
 import type { Dot } from './wing';
 
 const HOUR = 3_600_000;
@@ -21,13 +22,15 @@ export type Is = 'asks' | 'failed' | 'limit' | 'works' | 'quiet' | 'waits' | 're
 export interface Piece {
   id: Id; // of the chat
   name: string;
+  about: string; // '' or what stands behind the colon of its name
   vendor: Provider | null;
   account: string;
   is: Is;
   text: string; // one true sentence; '' when it has said nothing yet
   at: IsoTime | null; // when that was said
   since: IsoTime | null; // quiet: the last sign
-  until: IsoTime | null; // limit: when its account has room again, if known
+  does: string; // quiet: what it was doing then, as far as known
+  next: string; // limit: what happens once its account has room
   waitsFor: string; // '' or the name of the chat
   agents: { working: number; dots: Dot[] };
   teams: TeamLine[];
@@ -220,17 +223,21 @@ function pieceOf(model: Model, c: Chat, is: Is): Piece {
   const lines = working > FEW ? groups.filter((t) => !t.single && t.working).slice(0, TEAMS) : [];
   const late = new Set(groups.flatMap((t) => t.odd.map((a) => a.id)));
   const agents = new Map(groups.flatMap((t) => t.agents.map((a) => [a.id, a] as const)));
+  const [name, about] = model.task(c.taskId) ? [nameOf(model, c), ''] : nameParts(nameOf(model, c));
+  const limit = is === 'limit' ? limitWords(model, c) : null;
   const waitsFor = is === 'waits' ? model.named(c.waitingFor) : undefined;
   return {
     id: c.id,
-    name: nameOf(model, c),
+    name,
+    about,
     vendor: account.provider,
     account: account.name,
     is,
-    text: wasCut(model, c) ? 'The app quit in the middle of its turn.' : !says ? (is === 'works' ? (c.step?.text ?? '') : '') : says.kind === 'you-asked' ? `${says.byChat ? 'It was asked' : 'You asked'}: ${says.text}` : says.text,
+    text: limit ? limit.says : wasCut(model, c) ? 'The app quit in the middle of its turn.' : !says ? (is === 'works' ? (c.step?.text ?? '') : '') : says.kind === 'you-asked' ? `${says.byChat ? 'It was asked' : 'You asked'}: ${says.text}` : says.text,
     at: says?.at ?? null,
     since: is === 'quiet' ? c.quietSince : null,
-    until: is === 'limit' ? model.limitReset(c) : null,
+    does: (is === 'quiet' && stepText(c)) || '',
+    next: limit?.next ?? '',
     waitsFor: waitsFor ? nameOf(model, waitsFor) : '',
     agents: {
       working,
