@@ -68,7 +68,7 @@ export function keepFocus(): () => void {
     for (const at of around) {
       if (!canHave(at)) continue;
       const chat = at.closest(CHAT);
-      const skip = chat ? '.xterm-helper-textarea' : at.closest(ONE) ? 'input,textarea' : 'input,textarea,[data-acts]';
+      const skip = chat ? '.xterm-helper-textarea' : at.closest(ONE) ? 'input,textarea' : 'input,textarea,[data-acts],:is(.wings-ask,[role=group]) :not([data-reach])';
       const all = [...at.querySelectorAll<HTMLElement>(STOPS)].filter((x) => x.tabIndex >= 0 && canHave(x) && !x.matches(skip));
       const field = chat && all.find((x) => x.matches('textarea'));
       const to = field || all[nextTo(was, all.map((x) => x.getBoundingClientRect()))];
