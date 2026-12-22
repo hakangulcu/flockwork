@@ -40,9 +40,10 @@ import { wholeTask } from './trail';
 import type { PaletteAction } from './palette';
 import { heldAgain, matchShortcut } from './shortcuts';
 import type { Connection, ConnectionStatus } from './state/client';
-import { initialState, reduce, sameScope } from './state/reducer';
+import { initialState, reduce, sameScope, type ClientAction } from './state/reducer';
 import { takeLive } from './state/live';
 import { takeScreen } from './state/screens';
+import { canWait, turns, type Turns } from './state/turns';
 import { useSeen } from './state/seen';
 import { forget, useSession } from './state/session';
 import { inOrder, keepLastProject, lastProject, useTabOrder } from './state/tabs';
@@ -77,7 +78,12 @@ const TOAST_MS = 6000; // also how long Undo works
 
 // lookedAt: when the demo's user last looked.
 export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: string | null; bridge?: OrchestratorBridge; lookedAt?: string }) {
-  const [client, dispatch] = useReducer(reduce, initialState);
+  const [client, give] = useReducer(reduce, initialState);
+  const waits = useRef<Turns>(null); // events that nobody waits for: they come in together
+  const dispatch = useCallback((a: ClientAction) => {
+    waits.current?.now();
+    give(a);
+  }, []);
   const [status, setStatus] = useState<ConnectionStatus>('connecting');
   // These survive a reload (the app reloads the page when the engine restarts on a new port).
   const [page, setPage] = useSession<Page>('page', 'home');
@@ -153,6 +159,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [agentOf, setAgentOf] = useState<{ chatId: Id; agentId: Id | null } | null>(null);
   const looking = settings ? null : openChat; // not while Settings lie over it
   openChatRef.current = looking;
+  const known = useRef({ app: client.app, openChat });
+  known.current = { app: client.app, openChat };
   // The trail of an order lies over all this. Going anywhere else ends it; Esc shows what was there.
   const here = [page, view, sel, panel, full].join(' ');
   const [trail, setTrail] = useState<OpenTrail | null>(null);
@@ -193,11 +201,12 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   );
 
   useEffect(() => {
+    const all = (waits.current = turns(give));
     const off = conn.subscribe((e) => {
       takeLive(e);
       takeScreen(e);
       if (e.type === 'live' || e.type === 'screen' || e.type === 'auth_screen' || e.type === 'auth_url') return;
-      dispatch(e);
+      all.take(e, canWait(e, known.current.app, known.current.openChat));
       if (e.type === 'account_auth_done') say(e.message);
       if (e.type === 'account_removed') setOnly((cur) => (cur === e.accountId ? null : cur));
       if (e.type === 'notify' && (!document.hasFocus() || openChatRef.current !== e.chatId)) {
@@ -209,6 +218,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     const offEngine = bridge?.onEngineState(setEngine);
     return () => {
       off();
+      all.stop();
       offStatus();
       offEngine?.();
     };

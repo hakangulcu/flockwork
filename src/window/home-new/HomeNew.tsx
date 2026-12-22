@@ -1,7 +1,7 @@
 // The new Home: him at the left with one sentence and his last order, on lines from him his chats of all projects, and at the
 // right what came out. Who waits for him stands open in the middle, with the whole question and its buttons. A press opens a
 // thing at the right (App shows it) and the page keeps its place. brought.ts works out what there is; here it is drawn.
-import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Said, Time, Who, lasted } from '../calm/parts';
 import { AllowButton, RequestButton } from '../components/AllowButton';
 import { QuestionCard } from '../components/chat';
@@ -86,7 +86,8 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
   }
   const was = useRef<HomeNow | null>(null);
   const home = useMemo(() => (was.current = share(was.current as HomeNow, homeNow(model, piecesOf(model, merges, read, new Set(place.current.slots)), since))), [model, merges, read, since]);
-  const laid = useMemo(() => layOut(home.pieces, place.current.slots, model.now), [home, model.now, since]); // eslint-disable-line react-hooks/exhaustive-deps
+  const minute = Math.floor(model.now / 30_000) * 30_000;
+  const laid = useMemo(() => layOut(home.pieces, place.current.slots, minute), [home, minute, since]); // eslint-disable-line react-hooks/exhaustive-deps
   // Nothing has a place before the app knows of it.
   if (laid.slots.length) place.current.slots = laid.slots.map((x) => x.key);
 
@@ -118,32 +119,40 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
     if (came.item) scroller.current.querySelector<HTMLElement>(`[data-item="${CSS.escape(came.item)}"] button`)?.focus({ preventScroll: true });
   }, [came]);
 
-  const does: Does = {
-    now: model.now,
-    opened,
-    open: (thing) => {
-      leave();
-      onOpen(thing);
-    },
-    result: (x) => {
-      markOpened(x.key);
-      if (x.thing.kind === 'chat') for (const chatId of x.marks) void conn.send({ type: 'mark_read', chatId }).catch(() => {});
-      leave();
-      onOpen(x.thing);
-    },
-    map: (id) => {
-      leave();
-      onMap(id);
-    },
-    act: (a) => {
-      if (a.do === 'task') leave();
-      onAct(a);
-    },
-    answer: (w, said, a) => {
-      setAnswers((x) => ({ ...x, [w.key]: said }));
-      onAct(a);
-    },
-  };
+  // The page is worked out again with each piece of news; a card is drawn again only when its own words change. Ages go by the minute.
+  const latest = useRef({ leave, onOpen, onMap, onAll, onAct });
+  latest.current = { leave, onOpen, onMap, onAll, onAct };
+  const does = useMemo((): Does => {
+    const leave = () => latest.current.leave();
+    const act = (a: HomeAct) => latest.current.onAct(a);
+    return {
+      now: minute,
+      opened,
+      open: (thing) => {
+        leave();
+        latest.current.onOpen(thing);
+      },
+      result: (x) => {
+        markOpened(x.key);
+        if (x.thing.kind === 'chat') for (const chatId of x.marks) void conn.send({ type: 'mark_read', chatId }).catch(() => {});
+        leave();
+        latest.current.onOpen(x.thing);
+      },
+      map: (id) => {
+        leave();
+        latest.current.onMap(id);
+      },
+      all: () => latest.current.onAll(),
+      act: (a) => {
+        if (a.do === 'task') leave();
+        act(a);
+      },
+      answer: (w, said, a) => {
+        setAnswers((x) => ({ ...x, [w.key]: said }));
+        act(a);
+      },
+    };
+  }, [minute, opened, conn, markOpened]);
 
   const empty = !model.chats.length && !home.pieces.length;
   const box = useRef<HTMLDivElement>(null);
@@ -191,11 +200,11 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
           ) : (
             <section className="hn-chats" aria-label="Your chats" style={{ paddingTop: drawn.top }}>
               {laid.slots.map((x) => (
-                <SlotCard key={x.key} slot={x} open={open} onWide={setOpen} answers={answers} does={does} />
+                <SlotCard key={x.key} piece={x.piece} out={x.out} open={open} onWide={setOpen} answers={answers} does={does} />
               ))}
             </section>
           )}
-          {!empty && <CameOut was={rows} out={laid.out} older={laid.older} top={drawn.out} does={does} onAll={onAll} />}
+          {!empty && <CameOut was={rows} out={laid.out} older={laid.older} top={drawn.out} does={does} />}
         </div>
       </main>
       {children}
@@ -209,6 +218,7 @@ interface Does {
   open(thing: Thing): void;
   result(x: Out): void;
   map(projectId: string): void;
+  all(): void;
   act(a: HomeAct): void;
   answer(w: Waiting, said: string, a: HomeAct): void;
 }
@@ -323,12 +333,12 @@ function useShift(scroller: React.RefObject<HTMLElement | null>, box: React.RefO
 
 /* ---------- a chat ---------- */
 
-function SlotCard({ slot, open, onWide, answers, does }: { slot: Slot; open: string | null; onWide(key: string): void; answers: Readonly<Record<string, string>>; does: Does }) {
-  if (slot.out) return <Big x={slot.out} does={does} />;
-  const p = slot.piece;
+const SlotCard = memo(function SlotCard({ piece: p, out, open, onWide, answers, does }: Pick<Slot, 'piece' | 'out'> & { open: string | null; onWide(key: string): void; answers: Readonly<Record<string, string>>; does: Does }) {
+  if (out) return <Big x={out} does={does} />;
+  if (!p) return null;
   if (p.waits.length) return p.waits.map((w) => <Asks key={w.key} p={p} w={w} wide={open === w.key} onWide={() => onWide(w.key)} answers={answers} does={does} />);
   return <Works p={p} answers={answers} does={does} />;
-}
+});
 
 function Head({ p, does, end }: { p: Piece; does: Does; end: ReactNode }) {
   return (
@@ -530,7 +540,7 @@ export function rowsOf(was: Rows | null, out: readonly Out[], held: boolean): { 
   return { rows, more: held ? fresh.length : 0, now: { keys: rows.map((x) => x.key), cut: was.cut } };
 }
 
-function CameOut({ was, out, older, top, does, onAll }: { was: React.RefObject<Rows | null>; out: Out[]; older: number; top: number; does: Does; onAll(): void }) {
+const CameOut = memo(function CameOut({ was, out, older, top, does }: { was: React.RefObject<Rows | null>; out: Out[]; older: number; top: number; does: Does }) {
   const [held, setHeld] = useState(false);
   const { rows, more, now } = rowsOf(was.current, out, held);
   useLayoutEffect(() => {
@@ -560,13 +570,13 @@ function CameOut({ was, out, older, top, does, onAll }: { was: React.RefObject<R
         ))}
       </ul>
       {older > 0 && (
-        <button className="c-link hn-more" onClick={onAll}>
+        <button className="c-link hn-more" onClick={does.all}>
           {older} older {older === 1 ? 'one is' : 'ones are'} in All projects
         </button>
       )}
     </section>
   );
-}
+});
 
 /* ---------- the first start ---------- */
 
