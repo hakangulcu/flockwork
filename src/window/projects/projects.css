@@ -3,33 +3,35 @@
 .pj{flex:1;display:flex;flex-direction:column;overflow-y:auto;padding:28px 32px 24px;--c-pad:16px;
   --line:color-mix(in srgb,var(--c-ink) 40%,var(--c-ground))} /* the branches: not to be seen through, as they lie over each other */
 .pj button{text-align:left}
-.pj-top{position:relative;flex:none;min-height:56px;margin-bottom:8px}
+.pj-top{position:relative;flex:none;padding-right:var(--covered,0px);min-height:56px;margin-bottom:8px}
 .pj-top h1{font:var(--c-top);letter-spacing:-.01em}
-.pj-top p{display:flex;gap:16px;margin-top:3px;color:var(--c-ink2)}.pj-top p+p:last-of-type{margin-bottom:16px}
+.pj-top p{display:flex;flex-wrap:wrap;gap:3px 16px;margin-top:3px;color:var(--c-ink2)}.pj-top p+p:last-of-type{margin-bottom:16px}
 .pj .c-link[data-is=failed]{color:var(--c-failed)}.pj .c-link[data-is=quiet]{color:var(--c-ink2)}
 .pj-through{max-width:min(720px,100%);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
-.pj-top nav{position:absolute;right:0;top:0;max-width:50%;display:flex;gap:20px;font:var(--c-small);color:var(--c-ink2)}
+.pj-top nav{position:absolute;right:var(--covered,0px);top:0;max-width:50%;display:flex;gap:20px;font:var(--c-small);color:var(--c-ink2)}
 .pj-top nav button{display:flex;align-items:center;gap:4px;font:inherit;white-space:nowrap;overflow:hidden}.pj-top nav button:hover{color:var(--c-ink)}.pj-top nav svg{flex:none;width:12px;height:12px}
 /* as wide as the page: what does not fit is at the right, and what is open there covers nothing for good */
 .pj-all{display:flex;gap:40px;flex:1 0 auto;margin:0 -32px;padding:16px calc(32px + var(--covered,0px)) 0 32px;overflow:auto hidden;scroll-padding:0 32px;scrollbar-width:none}
 .pj-cols{flex:none;display:flex;align-items:flex-start;gap:40px}
 .pj-col{flex:0 0 var(--w);transition:opacity .15s}
-.pj-folded{flex:0 0 min(var(--w),420px);display:flex;flex-direction:column;gap:28px}
+/* always in sight, also when he opened more columns than fit */
+.pj-folded{flex:0 0 240px;position:sticky;right:0;z-index:2;display:flex;flex-direction:column;align-self:stretch;gap:28px;background:var(--c-ground);box-shadow:-20px 0 0 var(--c-ground),40px 0 0 var(--c-ground)}[data-covered]>.pj-folded{position:static;box-shadow:none}
+.pj-add{align-self:flex-start;color:var(--c-ink2)}.pj-add:hover{color:var(--c-ink)}
 [data-col][data-is=held]{opacity:.5}
 
 .pj-head{position:relative;display:grid;grid-template-columns:1fr auto;align-items:start;margin-bottom:8px}
 .pj-head h2{font:var(--c-name);min-width:0}
 .pj-head h2 button{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:inherit;touch-action:none}
 .pj-head h2 button:hover{text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--c-edge);text-decoration-thickness:1px}
-.pj-head p{grid-column:1/3;display:flex;gap:12px;min-height:20px;font:var(--c-small);color:var(--c-ink2);white-space:nowrap}.pj-head p span{overflow:hidden;text-overflow:ellipsis}
-.pj-head b{flex:none;font-weight:500;color:var(--c-waits)}.pj-head b[data-is=failed]{color:var(--c-failed)}
+.pj-head p{grid-column:1/3;display:flex;gap:12px;min-height:20px;font:var(--c-small);color:var(--c-ink2);white-space:nowrap}.pj-head p>*{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.pj-head b{font-weight:500;color:var(--c-waits)}.pj-head b[data-is=failed]{color:var(--c-failed)}
 .pj-acts{display:flex;gap:12px;margin-left:12px;font:var(--c-small);line-height:24px;color:var(--c-ink3);opacity:0;transition:opacity .15s}
 .pj-acts button{font:inherit}.pj-acts button:hover{color:var(--c-ink)}.pj-acts svg{display:block;width:14px;height:24px}
 [data-col]:hover .pj-acts,.pj-head:focus-within .pj-acts{opacity:1}
 
 /* the line from which it all hangs */
-.pj-work{padding-bottom:28px}.pj-work[data-none]{padding-bottom:8px}
+.pj-work{padding-bottom:18px}.pj-work[data-none]{padding-bottom:8px}
 /* his order, where the line begins */
 .pj-order{position:relative;display:block;width:100%;margin-top:8px;padding:0 0 0 26px;font:var(--c-words);color:var(--c-ink1)}
 .pj-order::before{content:"";position:absolute;left:0;top:4px;width:11.5px;height:11.5px;border-radius:50%;background:var(--c-ink)}
@@ -46,7 +48,8 @@
 .pj-line>li:has(>.pj-line)>:is(.pj-team,.pj-talk[data-is=beyond]){position:relative}
 .pj-line>li:has(>.pj-line)>.pj-team::before,.pj-line>li:has(>.pj-line)>.pj-talk[data-is=beyond]::before{content:"";display:block;position:absolute;left:5px;top:-10px;bottom:0;border-left:1.5px solid var(--line)}
 /* what happened to it, where it hangs */
-.pj-line>li:is([data-is=asks],[data-is=failed])>.pj-row::before{z-index:1;width:20.5px;border-width:0 0 2px 2px;border-color:var(--c-waits-edge)}.pj-line>li[data-is=failed]>.pj-row::before{border-color:var(--c-failed)}
+.pj-work[data-way=asks]{--way:var(--c-waits-edge)}.pj-work[data-way=failed]{--way:var(--c-failed)}
+.pj-line>li:is([data-is=failed],[data-way])>.pj-row::before{z-index:1;width:20.5px;border-width:0 0 2px 2px;border-color:var(--c-failed)}.pj-line>li[data-way]>.pj-row::before{border-color:var(--way)}
 .pj-line>li[data-is=limit]>.pj-row::before{border-bottom-style:dotted}
 .pj-line>li[data-is=failed]>.pj-row>.pj-card:not([data-lit])>.c-card{border-color:var(--c-failed)}
 .pj-card{flex:1;min-width:0}
@@ -84,13 +87,18 @@
 .pj-team b{font-weight:500}.pj-team span,.pj-team small{font:var(--c-small);color:var(--c-ink2)}.pj-team small{display:block}
 .pj-team:hover b,.pj-team[data-lit] b{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--c-edge)}
 .pj-more{display:block;padding:8px 0;font:var(--c-small);font-weight:500;color:var(--c-ink2)}.pj-more:hover{color:var(--c-ink)}
-.pj-work>.pj-more{margin:8px 0 0 26px}
+.pj-work>.pj-more{margin:8px 0 0 26px}.pj-rests>.pj-more{margin-left:26px}
 .pj-none{padding-top:16px;color:var(--c-ink2)}
 
-/* what rests */
-.pj-rests:not(:empty){border-top:1px solid var(--c-line)}
-.pj-count{display:flex;align-items:center;gap:6px;margin:0;padding:10px 0;font:var(--c-small);color:var(--c-ink3)}button.pj-count:hover{color:var(--c-ink)}.pj-count svg{width:12px;height:12px}
-.pj-rest{display:grid;grid-template-columns:1fr auto;gap:0 12px;width:100%;padding:4px 0;font:var(--c-words);color:var(--c-ink2)}
+/* the way from him to the one who asks, or failed, has its colour */
+.pj-work[data-way]>.pj-order::after,.pj-line>li:has(~li[data-way])::after,.pj-line>li[data-way]>.pj-talk:not([data-is=beyond])::after,
+.pj-line>li[data-way]:has(>.pj-line>li[data-way])>:is(.pj-team,.pj-talk[data-is=beyond])::before{border-left:2px solid var(--way);z-index:1}
+
+/* what came out, on the same line */
+.pj-col:has(.pj-rest[data-whole]:first-child) .pj-work>.pj-line>li:last-child::after{content:"";position:absolute;left:5px;top:0;bottom:-20px;border-left:1.5px solid var(--line)}
+.pj-rest[data-whole]:has(+.pj-rest[data-whole])::before{content:"";position:absolute;left:5px;top:26px;bottom:-5px;border-left:1.5px solid var(--line)}
+.pj-count{display:flex;align-items:center;gap:6px;margin:0;padding:4px 0 10px 26px;font:var(--c-small);color:var(--c-ink3)}button.pj-count:hover{color:var(--c-ink)}.pj-count svg{width:12px;height:12px}
+.pj-rest{display:grid;grid-template-columns:1fr auto;gap:0 12px;width:100%;padding:4px 0 4px 26px;font:var(--c-words);color:var(--c-ink2)}
 .pj-rest-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pj-rest b{font:var(--c-small);font-weight:500;color:var(--c-ink)}
 .pj-rest[data-whole]{position:relative;padding:5px 0 9px 26px}.pj-rest[data-whole] .pj-rest-name{font:var(--c-small);color:var(--c-ink3)}
@@ -102,8 +110,10 @@
 .pj-folded .pj-head{margin-bottom:0}
 .pj-says{display:block;width:100%;color:var(--c-ink2);font:var(--c-words)}.pj-says small{font:var(--c-small);color:var(--c-ink3)}.pj-says[class] .c-said{margin:0}
 .pj-says b{font-weight:500;margin-right:8px;color:var(--c-failed)}
-.pj-says .c-said[data-asks]{color:var(--c-waits)}
+.pj-says .c-said[data-asks]{color:var(--c-waits)}.pj-says[data-is=failed] .c-said{color:var(--c-failed)}
 
 .pj-foot{display:flex;justify-content:flex-end;gap:24px;padding-top:32px;font:var(--c-small);color:var(--c-ink3)}
-.pj-foot button{font:inherit;color:var(--c-ink2)}.pj-foot button:hover{color:var(--c-ink)}.pj-foot span button:not(:last-child)::after{content:", ";white-space:pre}
+:is(.pj-foot,.pj-back) button{font:inherit;color:var(--c-ink2)}:is(.pj-foot,.pj-back) button:hover{color:var(--c-ink)}.pj-folded .pj-back{font:var(--c-small);color:var(--c-ink3)}.pj-back button:not(:last-child)::after{content:", ";white-space:pre}
 @media (prefers-reduced-motion:reduce){.pj-col,.pj-acts{transition:none}}
+/* no word alone on the last line */
+.pj .c-said,.pj-talk>span>span,.pj-order span{text-wrap:pretty}

@@ -343,6 +343,17 @@ describe('a map laid out before', () => {
   });
 });
 
+it('shows every area that is there, however many tasks the project had, and does not keep the names of all of them', () => {
+  const steady = [area('lone:p', [chat('x')], { kind: 'loose' }), task('long')];
+  let kept = placeMap(steady, ROOM).kept;
+  for (let i = 0; i < 1100; i++) {
+    const b = placeMap([...steady, task(`t${i}`, 0)], ROOM, {}, kept, true); // the one before is finished
+    if (b.areas.length !== 3) expect([i, b.areas.map((x) => x.key)]).toEqual([i, ['lone:p', 'long', `t${i}`]]);
+    kept = b.kept;
+  }
+  expect(kept.order.length).toBeLessThan(510);
+});
+
 describe('an unfolded tree of agents', () => {
   it('stands in columns of about the same length, each from one that the chat started', () => {
     const three = Array.from({ length: 50 }, (_, i) => i % 5 && (i % 5 > 2 ? 2 : 1));

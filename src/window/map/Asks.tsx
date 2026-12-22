@@ -84,7 +84,7 @@ function AllOfIt({ p, of, children }: { p: Pending; of: number; children: ReactN
         Wants to {wantsTo(p.tool)}
         {of > 1 ? ` (1 of ${of})` : ''}
       </p>
-      <ToolInput tool={p.tool} input={p.input} />
+      <ToolInput tool={p.tool} input={p.input} all />
       {children}
     </div>
   );

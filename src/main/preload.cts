@@ -10,6 +10,7 @@ const CH = {
   notify: 'orchestrator:notify',
   needsYou: 'orchestrator:needs-you',
   notesOff: 'orchestrator:notes-off',
+  reader: 'orchestrator:reader',
   lastRun: 'orchestrator:last-run',
   openChat: 'orchestrator:open-chat',
   engineState: 'orchestrator:engine-state',
@@ -40,6 +41,10 @@ const bridge: OrchestratorBridge = {
   onNotesOff: (listener) => {
     void (ipcRenderer.invoke(CH.notesOff) as Promise<NotesOff | null>).then(listener);
     return listen<NotesOff | null>(CH.notesOff, listener);
+  },
+  onReader: (listener) => {
+    void (ipcRenderer.invoke(CH.reader) as Promise<boolean>).then(listener);
+    return listen<boolean>(CH.reader, listener);
   },
   lastRun: () => ipcRenderer.invoke(CH.lastRun) as Promise<string | null>,
   onOpenChat: (listener) => listen<unknown>(CH.openChat, (id) => typeof id === 'string' && listener(id)),

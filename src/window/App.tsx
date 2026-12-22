@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useReducer, useRef, us
 import type { Chat, Id, Message, RuleScope, TakenOver, TrailOf, TranscriptPart, WindowCommandBody } from '../shared/protocol';
 import type { EngineState, OrchestratorBridge } from '../main/bridge';
 import { ImportDialog, NewChatDialog, NewProjectDialog, RemoveProjectDialog } from './components/dialogs';
+import { taken } from './allowGuard';
 import { AllProjects } from './components/AllProjects';
 import { StatusBar, Tree, runningCount } from './components/chrome';
 import { Home, type HomeAct } from './components/Home';
@@ -39,6 +40,7 @@ import { preview } from './markdown';
 import { Model, STILL_READING, awaitsAnswer, goesOnNow, isRunning, readNow, withoutProject } from './model';
 import { wholeTask } from './trail';
 import type { PaletteAction } from './palette';
+import { keepFocus } from './focus';
 import { heldAgain, matchShortcut } from './shortcuts';
 import type { Connection, ConnectionStatus } from './state/client';
 import { initialState, reduce, sameScope } from './state/reducer';
@@ -106,6 +108,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   }, [finds]);
   const [toast, setToast] = useState<Toast | null>(null);
   const [undos, setUndos] = useState<Toast[]>([]); // one per removal, newest first: each keeps its Undo for its whole time
+  const removed = undos.find((t) => t.pause); // Cmd+Z brings it back, before what was moved on the map (which has its own steps)
   const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project' | 'first' | 'remove'>('dialog', '', (d) => d === 'new'); // with what he typed in it
   const [removing, setRemoving] = useSession<Id | null>('removing', null); // the project that 'remove' asks about
   const [recordOf, setRecordOf] = useState<Id | null>(null); // the project that a record is asked of
@@ -700,6 +703,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     addEventListener('keydown', once, true); // before everything else that takes keys
     return () => removeEventListener('keydown', once, true);
   }, []);
+  useEffect(keepFocus, []);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -763,6 +767,10 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         }
         case 'zoom':
         case 'undo': {
+          if (hit.kind === 'undo' && removed) {
+            e.preventDefault();
+            return removed.undo?.();
+          }
           if (!mapShows || (NEXT && hit.kind === 'undo')) return; // nothing is carried by hand on the new map
           e.preventDefault();
           if (NEXT) return zoomNext(hit.kind === 'zoom' ? hit.dir : 'fit');
@@ -1021,8 +1029,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         {undos.map((t) => (
           <div key={t.id} className="toast" role="status" onMouseEnter={t.pause} onMouseLeave={t.resume} onFocus={t.pause} onBlur={t.resume}>
             <span>{t.text}</span>
-            <Button small onClick={t.undo}>
-              Undo
+            <Button small aria-keyshortcuts={t === removed ? 'Meta+Z' : undefined} onClick={t.undo}>
+              Undo{t === removed && <kbd>⌘Z</kbd>}
             </Button>
           </div>
         ))}
@@ -1114,9 +1122,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         return goTask(a.projectId, a.taskId);
       case 'allow':
       case 'deny':
-        return answer(a.chatId, a.requestId, a.do === 'allow');
+        return taken(answer(a.chatId, a.requestId, a.do === 'allow'));
       case 'answer':
-        return run({ type: 'answer_question', chatId: a.chatId, requestId: a.requestId, answers: a.answers }).then(() => dispatch({ type: 'permission_answered', chatId: a.chatId, requestId: a.requestId }));
+        return taken(run({ type: 'answer_question', chatId: a.chatId, requestId: a.requestId, answers: a.answers }).then(() => dispatch({ type: 'permission_answered', chatId: a.chatId, requestId: a.requestId })));
       case 'stop':
         return void run({ type: 'stop_chat', chatId: a.chatId }, `Stopped ${a.name}`).catch(() => {});
       case 'restart':
@@ -1175,7 +1183,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     onOpenChat: open,
     onFullChat: openFull,
     onOpenAgent: openAgent,
-    onAnswer: (chatId, requestId, allow) => void answer(chatId, requestId, allow).catch(() => {}), // run said why
+    onAnswer: (chatId, requestId, allow) => taken(answer(chatId, requestId, allow)), // run said why
     onReply: (chatId, requestId, answers) => onHome({ do: 'answer', chatId, requestId, answers }),
     onStop: (id) => void run({ type: 'stop_chat', chatId: id }, `Stopped ${model.chat(id)?.name ?? 'the chat'}`),
     onRestart: (id) => void run({ type: 'restart_chat', chatId: id }, `Restarting ${model.chat(id)?.name ?? 'the chat'}`),
@@ -1245,6 +1253,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             sideWidth={side.covers}
             onOpen={openThing}
             onBlank={() => (side.shown ? side.onShut() : panel && shutAll())}
+            onBeyond={(id) => toItsMap({ kind: 'chat', id })}
+            onMessages={() => showLog(true)}
             acts={{ ...chatActs, ...taskActs }}
             run={run}
             conn={conn}

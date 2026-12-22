@@ -9,7 +9,7 @@ import { ASK } from '../../components/MergeBox';
 import { Button } from '../../components/parts';
 import type { Model } from '../../model';
 import { sameWorkOf } from '../../sameWork';
-import { useDraft } from '../../state/drafts';
+import { sendDraft, useDraft } from '../../state/drafts';
 import { Mark } from './Mark';
 import { MergeButton } from './MergeButton';
 import type { Finishing } from './useFinish';
@@ -207,22 +207,27 @@ function CopyBranch({ name }: { name: string }) {
 }
 
 // One sentence, and the one who wrote the code goes on.
-function SendBack({ model, run, t, coder, lead, summary, merging }: EndProps) {
-  const [text, setText] = useDraft(`task:back:${t.id}`, '');
-  const [sending, setSending] = useState(false);
+function SendBack(p: EndProps) {
+  const { model, coder, lead } = p;
   const c = coder ?? lead;
   const who = takerOf(c, c ? model.infoOf(c) : null);
   if (!who.to) return who.why ? <p className="t-back t-quiet">{who.why}</p> : null;
-  const { to } = who;
+  return <Back key={who.to.id} {...p} to={who.to} />; // words begun for one chat never go to another
+}
+
+function Back({ model, run, t, summary, merging, to }: EndProps & { to: Chat }) {
+  const draft = `task:back:${t.id}:${to.id}`;
+  const [text, setText] = useDraft(draft, '');
+  const [sending, setSending] = useState(false);
   const name = to.name.length > 24 ? 'its chat' : to.name;
   const fresh = !summary && merging.m?.step === 'empty'; // nothing to send back yet
   const off = !text.trim() || sending || model.offline;
   const send = () => {
     if (off) return;
     setSending(true);
+    const sent = sendDraft(draft); // the field is empty at once: what he types meanwhile stays, and what was sent does not come back
     run({ type: 'send', chatId: to.id, text: text.trim() }, `Sent to ${to.name}`)
-      .then(() => setText(''))
-      .catch(() => {}) // said by run; the words stay
+      .then(sent.taken, sent.refused) // refused, as run says: the words come back
       .finally(() => setSending(false));
   };
   return (
@@ -245,8 +250,8 @@ function SendBack({ model, run, t, coder, lead, summary, merging }: EndProps) {
           if (!e.repeat) send();
         }}
       />
-      <Button type="submit" disabled={off}>
-        {sending ? 'Sending…' : fresh ? 'Send' : 'Send back'}
+      <Button type="submit" disabled={off} title={`To ${to.name}`}>
+        <span className="t-to">{sending ? 'Sending…' : `${fresh ? 'Send' : 'Send back'} to ${to.name}`}</span>
       </Button>
     </form>
   );

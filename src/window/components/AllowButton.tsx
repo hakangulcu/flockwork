@@ -18,6 +18,7 @@ export interface AllowButtonProps {
 function placeOf(el: Element): Place | null {
   if (!el.checkVisibility({ visibilityProperty: true })) return null;
   const { left, top, right, bottom } = el.getBoundingClientRect();
+  if (bottom <= 0 || top >= innerHeight || right <= 0 || left >= innerWidth) return null; // beside the window: the map does not follow the keyboard
   return [left * devicePixelRatio, top * devicePixelRatio, right * devicePixelRatio, bottom * devicePixelRatio];
 }
 
@@ -26,7 +27,7 @@ function placeOf(el: Element): Place | null {
 const EVERY = 50; // ms
 const all = new Set<() => void>();
 let ticks: ReturnType<typeof setInterval> | undefined;
-function lookedAt(look: () => void): () => void {
+export function lookedAt(look: () => void): () => void {
   all.add(look);
   ticks ??= setInterval(() => all.forEach((f) => f()), EVERY);
   return () => {
@@ -80,6 +81,7 @@ export function RequestButton({ requestKey, place, small, kind, title, wait, dis
     <Button
       ref={ref}
       type="button"
+      data-acts=""
       kind={kind}
       small={small}
       disabled={disabled}

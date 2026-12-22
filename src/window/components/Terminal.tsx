@@ -10,6 +10,7 @@ import { Model, askedTo, awaitsAnswer, clock, isRunning, shortPath, stepText } f
 import { buildRows, duration, mainArg, onlyLooks, todosOf, toolName, type Row, type ToolCall, type ToolItem } from '../rows';
 import { sayIn, useBeside } from '../state/live';
 import type { Tab } from '../state/tab';
+import { taken } from '../allowGuard';
 import { Composer, DiffView, FirstMessage, Folded, Img, Long, PermissionCard, QuestionCard, ShellRow, inputOf, useUnfolded, writeTo, type Run } from './chat';
 import { Gap, useLines } from './Gap';
 import { accColor } from './icons';
@@ -39,7 +40,7 @@ export function ViewTabs({ c, tab, onTab }: { c: Chat; tab: Tab; onTab(tab: Tab)
       }}
     >
       {tabs.map((t) => (
-        <button key={t} type="button" role="tab" aria-selected={t === tab} aria-controls={`view-${c.id}`} tabIndex={t === tab ? 0 : -1} onClick={() => onTab(t)}>
+        <button key={t} type="button" role="tab" aria-selected={t === tab} data-out={t === tab || undefined} title={t === 'terminal' ? '⌘T leaves it, to here' : undefined} aria-controls={`view-${c.id}`} tabIndex={t === tab ? 0 : -1} onClick={() => onTab(t)}>
           {TABS[t]}
           {t === 'agents' && <span className="n"> {c.agents!.length}</span>}
         </button>
@@ -77,7 +78,7 @@ export function Terminal(props: {
   const answer = (requestId: string, allow: boolean) =>
     void run({ type: 'answer_permission', chatId: c.id, requestId, allow }).then(() => onAnswered(c.id, requestId));
   const answerQuestion = (requestId: string, answers: Record<string, string> | null) =>
-    void run({ type: 'answer_question', chatId: c.id, requestId, answers }).then(() => onAnswered(c.id, requestId));
+    taken(run({ type: 'answer_question', chatId: c.id, requestId, answers }).then(() => onAnswered(c.id, requestId)));
   const last = events?.at(-1)?.seq ?? 0;
   const say = useCallback((command: string, text: string) => sayIn(c.id, { after: last, command, text }), [c.id, last]);
   const stops = c.state === 'working' || c.state === 'waiting_for_chat';
@@ -366,8 +367,11 @@ function Working({ model, c }: { model: Model; c: Chat }) {
     <div className="ln1 busy" role="status">
       <span className="sign">✻</span>
       <div>
-        {what}… {shown}
-        {!c.shell && !c.openElsewhere && ' · esc to stop'}
+        {what}…{' '}
+        <span aria-hidden="true">
+          {shown /* a new time each second is not said each second */}
+          {!c.shell && !c.openElsewhere && ' · esc to stop'}
+        </span>
       </div>
     </div>
   );

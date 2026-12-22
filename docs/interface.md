@@ -8,9 +8,19 @@ Home, All projects, the map of a project and what opens at the right are new, an
 
 - **Home** says what waits for you, what is at work and what came out since you looked. A question can be answered right there.
 - **All projects** has a column for each project: your order, who works on it with how many agents, and the results. Press a project's name to go to its map.
-- **The map** shows one project: you, the chats you gave work to, the chats and agents they lead, and what they write to each other. Drag to move it, pinch or `⌘+` and `⌘−` to zoom, `⌘0` to fit.
+- **The map** shows one project: you, the chats you gave work to, the chats and agents they lead, and what they write to each other. Drag to move it, pinch or `⌘+` and `⌘−` to zoom, `⌘0` to fit. A right click on a card, an agent, a team or a talk shows what can be done with it. A chat of another project that this one talks with stands beside it, small and grey, and a task that is ready to merge says so on the card of the chat that leads it.
 - **The side** opens over the right edge of every page and nothing of the page moves: a chat with its real terminal, an agent, a team, the messages of two chats, a task. **On the map** shows the same thing on its map. `Escape` goes back one step.
 - A colour says whose model it is: orange Claude, blue Gemini. Yellow waits for you, red failed. The colour and the sign chosen for an account show in the earlier look only.
+
+![The map of a project: you, the leads you gave work to, and two chats of a task that ask you something, with buttons on their cards](look-map.png)
+
+![A chat with 85 agents at work in two teams; only the agents that went silent have their names](look-agents.png)
+
+![A chat open at the right, over its map: what you asked, what it did, the agents it called and the messages it sent](look-chat.png)
+
+![A task open at the right, over Home: what came out, what was checked, and Merge into main](look-task.png)
+
+![All projects: a column for each, with your order, who leads whom and what they write to each other](look-projects.png)
 
 | Earlier | Now |
 |---|---|
@@ -23,7 +33,7 @@ Home, All projects, the map of a project and what opens at the right are new, an
 | What is left of each account | The bottom line, as before |
 | The next chat that waits | `⌘J`, on every page |
 
-The new map cannot do these yet; the earlier look has them: drag tasks and put them in groups, with undo; areas of tasks and folding them; **Start** and **Dismiss** of a suggested task on the map (they are in the task's side); chats of another project that this one talks with.
+The new map cannot do these yet; the earlier look has them: drag tasks and put them in groups, with undo; areas of tasks and folding them; **Start** and **Dismiss** of a suggested task on the map (they are in the task's side).
 
 ## Home, the map and the top bar
 
@@ -221,7 +231,8 @@ They are never captured inside text fields, dialogs or a CLI's own screen.
 | `Cmd+N` | Open **New chat**; `Return` in it starts the chat |
 | `Cmd+,` | Open **Settings** |
 | `Cmd+0` / `Cmd++` / `Cmd+-` | Fit or zoom the map; elsewhere, the size of everything |
-| `Cmd+Z` | On the map of a project: take back what you moved last |
+| `Cmd+Z` | Take back what you just removed, while its **Undo** shows; else, on the map of a project, what you moved last |
+| `Cmd+T` | Leave a CLI's own screen, which gets all other keys: to the chat, or to the button above the screen |
 | `Cmd+Option+[` / `Cmd+Option+]` | Fold or unfold every open task in the project |
 | Arrow keys, `Enter` | On Home: go through the cards and lines, and open one. On the map: go from card to card along the tree, open the chat. In the sidebar: move and fold rows |
 | `+` / `-` / `0` | On the map: zoom, fit |

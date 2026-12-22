@@ -65,6 +65,7 @@ describe('panel sizes', () => {
     expect(more.own).toBeCloseTo(1.2);
     expect(zoomFor(more, more.is, 1440).is).toBeCloseTo(1.2); // a smaller window: only the user's part is left
     expect(zoomFor(more, 1, 4693)).toEqual(large); // ⌘0
+    expect(zoomFor(more, 1, 4693, true)).toEqual(more); // right after a load the page can say 1 for a moment: that is not ⌘0
   });
 
   it('the projects stand as the user dragged them, a new one last, and those of others behind the own', () => {

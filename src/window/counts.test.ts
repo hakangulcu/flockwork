@@ -1,8 +1,19 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import type { Chat, ChatAgent } from '../shared/protocol';
+import { StatusBar } from './components/chrome';
+import { tabsOf } from './components/TopBar';
 import { atWorkWords, countOf } from './counts';
+import { makeDemo } from './demo/data';
 import { DemoEngine } from './demo/engine';
+import { withSideDay } from './demo/side-day';
+import { homeNow, piecesOf } from './home-new/brought';
+import { newModel, valuesOf } from './map/next/wings/model';
+import { sync, topOf } from './map/next/wings/world';
 import { Model } from './model';
+import { columnsOf } from './projects/columns';
+import { initialState, reduce } from './state/reducer';
 
 const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
 const plain = (over: Partial<Chat>): Chat => ({ ...app.chats[0]!, taskId: null, state: 'idle', screenWaits: undefined, needs: undefined, quietSince: null, found: undefined, agents: [], limitResetsAt: null, ...over }) as Chat;
@@ -26,4 +37,31 @@ it.each<[string, Partial<Chat>, [waits: number, chats: number, agents: number]]>
 
 it('says them in one way', () => {
   expect([atWorkWords({ chats: 1, agents: 2 }), atWorkWords({ chats: 0, agents: 1 }), atWorkWords({ chats: 0, agents: 0 })]).toEqual(['1 chat and 2 agents at work', '1 agent at work', '']);
+});
+
+it('the tabs, the bottom line, Home, All projects and the maps say the same numbers of one day', () => {
+  const now = Date.now();
+  const { app: day, transcripts } = withSideDay(makeDemo(now), false, now).events.reduce(reduce, initialState);
+  const model = new Model(day!, transcripts, new Set(), now);
+  const { waits, chats, agents } = countOf(model);
+  expect([waits.length > 1, chats > 1, agents > 1]).toEqual([true, true, true]);
+
+  const bar = renderToStaticMarkup(createElement(StatusBar, { model, needs: waits.length, status: 'open', engineNote: '', onNeeds() {}, onSetup() {}, children: null })).replace(/<[^>]*>/g, '');
+  expect(bar).toContain(`${chats} chats at work${waits.length} wait for you`);
+  const home = homeNow(model, piecesOf(model), new Date(now).toISOString());
+  expect([home.title, home.lines[0]]).toEqual([`${waits.length} chats wait for you`, expect.stringContaining(atWorkWords({ chats, agents }))]);
+
+  const tabs = tabsOf(model, model.projects);
+  const columns = columnsOf(model, new Map());
+  const heads = model.projects.map((p) => {
+    const m = newModel(valuesOf(() => '1'), () => 0, now);
+    sync(m, { app: day!, transcripts, project: p.id }, now);
+    return topOf(m, countOf(model, model.chats.filter((c) => c.projectId === p.id)));
+  });
+  const sum = (list: number[]) => list.reduce((n, x) => n + x, 0);
+  expect(sum(tabs.map((t) => t.needs))).toBe(waits.length);
+  expect(columns.map((c) => c.waits)).toEqual(tabs.map((t) => t.needs));
+  expect([sum(columns.map((c) => c.chats)), sum(columns.map((c) => c.agents))]).toEqual([chats, agents]);
+  expect(heads.map((h) => Number(/^\d+/.exec(h.title)?.[0] ?? 0))).toEqual(columns.map((c) => c.chats));
+  heads.forEach((h, i) => tabs[i]!.needs > 1 && expect(h.asks!.text).toBe(`${tabs[i]!.needs} chats wait for you`));
 });
