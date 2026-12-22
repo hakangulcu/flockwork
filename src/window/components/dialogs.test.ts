@@ -16,6 +16,24 @@ it('a request offers no Allow until it is known that all of it can be read', () 
   expect(buttons({ command: 'npm test' })).toEqual(['See what', 'Deny']);
 });
 
+it('a request shows where, why, for whom and what it does around the whole command, and the words of a chat as such', () => {
+  const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
+  const lead = app.chats[0]!;
+  const about = {
+    place: 'Shop · Fix login',
+    folder: '/Users/me/shop',
+    branch: 'task/fix-login',
+    why: { text: 'It is safe\u202e', from: 'text' as const },
+    order: { from: lead.id, text: 'Publish it' },
+    waits: [lead.id],
+    facts: ['Pushes to origin (github.com/a/b)'],
+    tellsAll: false,
+  };
+  const html = renderToStaticMarkup(createElement(PermissionCard, { requestId: 'c:1', tool: 'Bash', input: { command: 'git push' }, model: new Model(app, {}), about, onAnswer() {} }));
+  const texts = html.replace(/<[^>]+>/g, '|').replace(/\|+/g, '|');
+  expect(texts).toBe(`|Asks you|Wants to run a command|Shop · Fix login, on task/fix-login|It wrote before this: “|It is safe⟨U+202E⟩|”|git push|Pushes to origin (github.com/a/b)|The app cannot tell all that this does.|${lead.name} asked: “|Publish it|”|${lead.name} waits for its answer|See what|Deny|`);
+});
+
 it('New task keeps the branch picked in a project over a reload, and never offers it in another project', () => {
   const demo = new DemoEngine(0);
   const app = (demo as unknown as { app: ConstructorParameters<typeof Model>[0] }).app;

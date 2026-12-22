@@ -308,7 +308,7 @@ describe('claude adapter', () => {
       turns: [
         [
           { ask: { request_id: 'req-1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'touch x' } } } },
-          { ask: { request_id: 'req-2', request: { subtype: 'can_use_tool', tool_name: 'Write', input: { file_path: 'y' } } } },
+          { ask: { request_id: 'req-2', request: { subtype: 'can_use_tool', tool_name: 'Write', input: { file_path: 'y' }, agent_id: 'a1' } } },
           result(),
         ],
       ],
@@ -324,6 +324,7 @@ describe('claude adapter', () => {
     ]);
     chat.answerPermission('req-1', true);
     await waitFor((e) => e.type === 'item' && e.item.type === 'permission_request' && e.item.requestId === 'req-2');
+    expect(events.at(-1)).toMatchObject({ call: { byAgent: true } });
     chat.answerPermission('req-2', false);
     await waitFor((e) => e.type === 'turn_end');
 

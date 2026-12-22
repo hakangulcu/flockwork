@@ -172,7 +172,7 @@ function ownLine({ item }: TranscriptEvent, inner: Set<string>): boolean {
   if (item.type === 'tool_call' && item.subagentOf) inner.add(item.callId);
   if (item.type === 'tool_call') return !item.subagentOf;
   if (item.type === 'tool_result') return !inner.has(item.callId);
-  return item.type === 'note' ? !!cutOf(item.text) : !['shell', 'shell_end', 'permission_closed', 'subagent'].includes(item.type);
+  return item.type === 'note' ? !!cutOf(item.text) : !['shell', 'shell_end', 'permission_about', 'permission_closed', 'subagent'].includes(item.type);
 }
 
 // Behind the end of a turn, a note or an error is no part of it: it tells of that end, or of the chat at rest.
@@ -1823,6 +1823,7 @@ export function* trailDetail(src: TrailSource, rows: TrailRows, whole = false): 
         break;
       case 'thinking':
       case 'turn_end':
+      case 'permission_about':
       case 'permission_closed':
         break;
       default:

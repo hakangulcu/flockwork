@@ -48,8 +48,8 @@ function Asks({ model, c, run, onAnswered }: ChatFootProps) {
   const [p, q] = [open[0], asks[0]];
   const answered = (requestId: string) => () => onAnswered(c.id, requestId);
   if (p) {
-    const { requestId, tool, input } = p;
-    return <PermissionCard requestId={`${c.id}:${requestId}`} tool={tool} input={input} of={open.length + asks.length} onAnswer={(allow) => void run({ type: 'answer_permission', chatId: c.id, requestId, allow }).then(answered(requestId))} />;
+    const { requestId, tool, input, about } = p;
+    return <PermissionCard model={model} about={about} requestId={`${c.id}:${requestId}`} tool={tool} input={input} of={open.length + asks.length} onAnswer={(allow) => void run({ type: 'answer_permission', chatId: c.id, requestId, allow }).then(answered(requestId))} />;
   }
   if (!q) return null;
   const { requestId, questions, raw } = q;

@@ -15,6 +15,7 @@ import type {
   Provider,
   RuleSet,
   Task,
+  RequestAbout,
   TranscriptEvent,
   TranscriptItem,
   UserQuestion,
@@ -209,6 +210,7 @@ export interface Pending {
   requestId: string;
   tool: string;
   input: unknown;
+  about?: RequestAbout; // where, why, for whom, and what it does; the app's own requests have none
 }
 
 export interface OpenQuestion {
@@ -862,7 +864,8 @@ export class Model {
     let turnFrom = 0; // seq of the last turn boundary
     for (const e of events) {
       const it = e.item;
-      if (it.type === 'permission_request') open.push({ requestId: it.requestId, tool: it.tool, input: it.input });
+      if (it.type === 'permission_request') open = [...open.filter((p) => p.requestId !== it.requestId), { requestId: it.requestId, tool: it.tool, input: it.input, about: it.about }];
+      else if (it.type === 'permission_about') open = open.map((p) => (p.requestId === it.requestId ? { ...p, about: it.about } : p));
       else if (it.type === 'permission_closed') open = open.filter((p) => p.requestId !== it.requestId);
       else if (it.type === 'question') asks.push({ requestId: it.requestId, questions: it.questions, raw: it.raw ?? null });
       else if (it.type === 'question_answered') asks = asks.filter((q) => q.requestId !== it.requestId);

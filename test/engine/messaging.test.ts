@@ -1773,6 +1773,66 @@ describe('hand over master', () => {
 });
 
 describe('permission requests', () => {
+  it('a request says where it runs, why, for whom, who waits for it, and what the disk and git know of it', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Coder: 'Claude Personal' }, { task: true });
+    const hold = gate();
+    h.scripts.set('Lead', async (_p, ctx) => (await ctx.call('ask', { chat: 'Coder', message: 'Clean up and publish the import fix.\nAll of it.', summary: 'Publish the import fix' })).text);
+    h.scripts.set('Coder', async () => {
+      await hold.promise;
+      return 'done';
+    });
+    await say('Lead', 'go');
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Coder'), 'Coder in a turn');
+    const { cwd, id } = h.chat('Coder');
+    fs.mkdirSync(path.join(cwd, 'out/deep'), { recursive: true });
+    for (const file of ['out/deep/a', 'note.txt']) fs.writeFileSync(path.join(cwd, file), 'x');
+    const item = (x: TranscriptItem, call?: { byAgent?: boolean }) => h.proc('Coder').emit({ type: 'item', item: x, ...(call ? { call } : {}) });
+    const items = () => h.events.flatMap((e) => (e.type === 'transcript' && e.event.chatId === id ? [e.event.item] : []));
+    let n = 0;
+    // What it says at once, and what it says when git has answered.
+    const about = (command: string, more: object = {}, call?: { byAgent?: boolean }) => {
+      item({ type: 'permission_request', requestId: `about-${++n}`, tool: 'Bash', input: { command, ...more } }, call);
+      const asked = items().at(-1)!;
+      return asked.type === 'permission_request' ? asked.about! : null!;
+    };
+    const later = () => h.waitFor(() => items().find((x) => x.type === 'permission_about' && x.requestId === `about-${n}`), 'what git says').then((x) => (x.type === 'permission_about' ? x.about : null!));
+    item({ type: 'assistant_text', text: 'The fix is **ready**. Now I clean up and push `main`:' });
+    const first = {
+      place: 'Demo · fix-import',
+      folder: cwd,
+      branch: 'task/fix-import',
+      why: { text: 'Now I clean up and push main:', from: 'text' },
+      order: { from: h.chat('Lead').id, text: 'Publish the import fix' },
+      waits: [h.chat('Lead').id],
+      facts: ['Pushes to a remote'],
+      tellsAll: false,
+    };
+    expect(about('rm -rf out note.txt README.md && git push')).toEqual(first);
+    expect(await later()).toEqual({ ...first, facts: ['Deletes files that git does not know: out and note.txt', `Pushes to origin (${h.origin})`], tellsAll: true });
+    fs.writeFileSync(path.join(cwd, 'README.md'), 'changed');
+    about('git reset --hard');
+    expect(await later()).toMatchObject({ facts: ['Discards changes that are not committed: README.md'], tellsAll: true });
+    expect(about(`cd "${h.repo}" && npm run migrate`, { description: 'Run the migration' })).toMatchObject({ place: 'Demo, main folder', branch: 'main', why: { text: 'Run the migration', from: 'call' }, facts: ['Runs in the main folder of Demo'], tellsAll: false });
+    expect(about('cd /tmp && ls', {}, { byAgent: true })).toMatchObject({ place: expect.stringMatching(/^Outside the project: .*tmp$/), branch: null, why: null, order: null });
+    // Not certain where: never the chat's own folder.
+    expect(about('cd "$ROOT" && node wipe.js')).toMatchObject({ place: 'Starts in Demo · fix-import; the app cannot tell in which folder it goes on', branch: null });
+    expect(about(`ls; cd ${h.repo}; node wipe.js`).place).toBe('Starts in Demo · fix-import; goes on in Demo, main folder');
+    // One path that nobody may look at takes nothing else away.
+    fs.mkdirSync(path.join(cwd, 'locked'), { mode: 0 });
+    expect(about('sudo rm -rf locked/x')).toMatchObject({ place: 'Demo · fix-import', facts: ['Runs as administrator'], tellsAll: false });
+    fs.chmodSync(path.join(cwd, 'locked'), 0o700);
+    // The engine goes on while git answers, however much a line asks.
+    const from = performance.now();
+    about('git push;'.repeat(500) + Array.from({ length: 60 }, (_, i) => `rm f${i};`).join(''));
+    expect(performance.now() - from).toBeLessThan(1_500);
+    // An earlier command may have left its shell somewhere else: what a relative path means is not certain any more.
+    item({ type: 'tool_call', callId: 'c1', name: 'Bash', input: { command: 'cd out && ls' }, subagentOf: null });
+    item({ type: 'tool_result', callId: 'c1', ok: true, text: 'deep' });
+    expect(about('rm -rf deep note.txt')).toMatchObject({ place: 'The app cannot tell in which folder: an earlier command changed it', facts: [], tellsAll: false });
+    hold.open();
+  });
+
   it('a chat with two open requests needs permission until the last one is answered', async () => {
     h = await startHarness();
     await h.setup({ Chat: 'Claude Work' });

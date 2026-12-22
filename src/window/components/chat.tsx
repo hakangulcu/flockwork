@@ -2,7 +2,7 @@
 // a message, images and diffs.
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ImageCache } from '../state/images';
-import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type FileDiff, type Id, type ImageRef, type ImportChatsResult, type TranscriptEvent, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
+import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type FileDiff, type Id, type ImageRef, type ImportChatsResult, type RequestAbout, type TranscriptEvent, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
 import { fold as foldLetters } from '../../shared/text';
 import { appWords, readIncoming, senderOf } from '../exchanges';
 import { preview } from '../markdown';
@@ -19,6 +19,7 @@ import { Icon, accColor } from './icons';
 import { ALLOW_HOLD_MS } from '../allowGuard';
 import { AllowButton, RequestButton } from './AllowButton';
 import { Markdown } from './Markdown';
+import { Facts, ForWhom, Place, Why, factsOf } from './RequestAbout';
 import { ToolInput } from './writePreview';
 import { useCut } from './useCut';
 import { Actions, Button, Chip, IconButton, Input, MessageBar, Textarea } from './parts';
@@ -541,6 +542,8 @@ interface PermissionProps {
   tool: string;
   input: unknown;
   of?: number; // so many wait, this one first
+  model?: Model;
+  about?: RequestAbout;
   onAnswer(allow: boolean): void;
 }
 // A card for each request: one that was opened must not leave the next one open.
@@ -548,10 +551,15 @@ export const PermissionCard = (props: PermissionProps) => <Permission key={props
 
 // Allow only for what can be read: it stands there when all of the request does. Else "See what" opens all of it, and Allow
 // takes a press once the user has seen its end. The buttons stay in view while the text scrolls.
-function Permission({ requestId, tool, input, of = 1, onAnswer }: PermissionProps) {
+function Permission({ requestId, tool, input, of = 1, model, about, onAnswer }: PermissionProps) {
   const [all, setAll] = useState(false);
   const [box, cut] = useCut<HTMLDivElement>(`${tool} ${inputText(tool, input)}`);
-  const whole = !cut && !writePreview(tool, input)?.rest.length;
+  // Where it runs and what it does count as much as the command: what of it is cut off was not read.
+  const facts = about ? factsOf(about) : [];
+  const known = `${about?.place} ${facts.join(' ')}`;
+  const [placeBox, placeCut] = useCut<HTMLDivElement>(known);
+  const [factsBox, factsCut] = useCut<HTMLDivElement>(known);
+  const whole = !cut && !(about && placeCut) && !(facts.length && factsCut) && !writePreview(tool, input)?.rest.length;
   const [seen, setSeen] = useState(false); // all of it, down to its end
   const text = useRef<HTMLDivElement | null>(null);
   const both = useCallback((el: HTMLDivElement | null) => {
@@ -574,7 +582,7 @@ function Permission({ requestId, tool, input, of = 1, onAnswer }: PermissionProp
     const ro = new ResizeObserver(look);
     ro.observe(text.current!);
     return () => ro.disconnect();
-  }, [all]);
+  }, [all, known]); // git may answer while it is open
   useEscape(all, card, () => setAll(false)); // back to the short card only
   return (
     <div className="permit" ref={card} tabIndex={-1} role="group" aria-label={`Asks you: wants to ${wantsTo(tool)}`}>
@@ -583,17 +591,35 @@ function Permission({ requestId, tool, input, of = 1, onAnswer }: PermissionProp
         {of > 1 && <small>1 of {of}</small>}
       </div>
       <h3>Wants to {wantsTo(tool)}</h3>
+      {about && !all && (
+        <div className="about" ref={placeBox}>
+          <Place about={about} />
+        </div>
+      )}
+      {about && <Why about={about} />}
       <div
         className={all ? 'req all' : cut ? 'req short cut' : 'req short'}
         ref={both}
         tabIndex={all ? 0 : undefined}
         onScroll={all ? look : undefined}
       >
+        {about && all && (
+          <div className="about">
+            <Place about={about} />
+            <Facts about={about} />
+          </div>
+        )}
         <ToolInput tool={tool} input={input} all={all} />
       </div>
+      {about && !all && facts.length > 0 && (
+        <div className="about" ref={factsBox}>
+          <Facts about={about} />
+        </div>
+      )}
+      {about && <ForWhom about={about} name={(id) => model?.chat(id)?.name ?? 'a chat that is gone'} />}
       <Actions>
         {all || whole ? (
-          <AllowButton requestKey={`${requestId}:${all}`} disabled={all && !seen} onAllow={() => onAnswer(true)} />
+          <AllowButton requestKey={`${requestId}:${all}:${known}`} disabled={all && !seen} onAllow={() => onAnswer(true)} />
         ) : (
           <Button kind="filled" aria-expanded={false} title="All that it asks for, and Allow or Deny" onClick={() => open(true)}>
             See what
