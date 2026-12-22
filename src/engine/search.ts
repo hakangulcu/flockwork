@@ -63,9 +63,10 @@ export class ChatSearcher {
     };
   }
 
-  start(): void {
+  // after: what is to be done first. A search does not wait for it.
+  start(after: Promise<unknown> = Promise.resolve()): void {
     this.compare();
-    this.next(IDLE_MS);
+    void after.then(() => this.timer ?? this.next(IDLE_MS));
   }
 
   shutdown(): void {
