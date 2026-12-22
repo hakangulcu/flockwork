@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from 'react';
 import type { Chat, ChatAgent, TranscriptEvent } from '../../shared/protocol';
 import { nameOf } from '../../shared/says';
 import { startedBy, workingAgents } from '../agents';
+import { AgentMenu } from '../calm/find/ThingMenus';
 import { resultLine } from '../../shared/result';
 import { Row, Sign, Time, lasted } from '../calm/parts';
 import { Long, setUnfolded, type Run } from '../components/chat';
@@ -47,7 +48,7 @@ export function AgentSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing,
       </Frame>
     );
   return (
-    <Frame s={s} thing={thing} name={a.name} who={who} about={<p className="s-words" data-silent={isSilent(a, model.now, c.agents) || undefined}>{[standsOf(a, model.now, c.agents), a.run?.name].filter(Boolean).join(' · ')}</p>}>
+    <Frame s={s} thing={thing} name={a.name} who={who} ways={<AgentMenu c={c} a={a} onGo={s.onGo} />} about={<p className="s-words" data-silent={isSilent(a, model.now, c.agents) || undefined}>{[standsOf(a, model.now, c.agents), a.run?.name].filter(Boolean).join(' · ')}</p>}>
       <Did s={s} thing={thing} c={c} a={a} by={up && 'callId' in up ? up.name : nameOf(c)} />
       {foot}
     </Frame>

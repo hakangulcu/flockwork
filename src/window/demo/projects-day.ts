@@ -11,6 +11,8 @@ const OLD = ['Tidy the release script', 'Eski kayıtları temizle', 'Yazdırma g
 const SAID = ['All 14 have the new names, in the code and in the docs.', 'The cause is found: the cache was read before it was written.', 'Üç dosyadan ikisi hazır, sonuncusu testte.', 'Two prices were rounded twice, both are mended.', 'Every example runs again.'];
 const JOBS = ['Read the error log of last night', 'Check the currency table', 'Find every caller of parseDate', 'Write the failing test first', 'Compare the two exports', 'Try the upgrade on a copy', 'Test on a slow network', 'Rename the settings keys', 'Read the docs of the API'];
 
+const ORDERS: Record<string, string> = { harbor: 'Work without a network by Friday. Nothing may get lost.', atlas: 'Filtreler bugün bitsin, import gece çalışsın.', 'little-shop': 'Every screen in dark, and the costs of each day.', tooling: 'Bring payments to version 5 this week. Nothing may change on old receipts.' };
+
 interface Who {
   n: string;
   a?: 'w' | 'p' | 'g';
@@ -39,6 +41,7 @@ const BUSY: Record<string, { who: Who[]; talks?: [from: string, to: string, text
       { n: 'Search filters', a: 'g', asks: 'Keep the old token table for one more release?', agents: [2, 0], min: 6 },
       { n: 'Filter tests', by: 'Search filters', waits: 'Search filters', says: 'The cases for the old table are ready.', min: 12 },
     ],
+    talks: [['Nightly import', 'Search filters', 'The import writes the new table from tonight', 7]],
   },
   'little-shop': {
     who: [
@@ -88,7 +91,7 @@ export function withProjects(data: DemoData, day: ProjectsDay, now = Date.now())
         step: w.asks || w.waits || w.crashed ? null : { text: 'Running npm test', since: ago(1) },
         quietSince: w.quiet ? ago(w.quiet) : null,
         lastTurnAt: ago(min),
-        words: { seq: 9, asked: { text: `Please look at this: ${w.n}`, at: ago(90) }, orderAt: ago(90), answeredAt: ago(min), userAt: ago(90), ...(w.says && { said: { text: w.says, at: ago(min) } }), ...(w.asks && { asks: { id: 'q', text: w.asks, at: ago(min) } }), ...(w.crashed && { failed: { text: 'the CLI ended with code 1.', at: ago(min) } }) },
+        words: { seq: 9, asked: { text: ORDERS[p.name] ?? 'Look at this one, please.', at: ago(w.by ? 95 : 90), ...(w.by && { byChat: true as const }) }, orderAt: ago(90), answeredAt: ago(min), userAt: ago(90), ...(w.says && { said: { text: w.says, at: ago(min) } }), ...(w.asks && { asks: { id: 'q', text: w.asks, at: ago(min) } }), ...(w.crashed && { failed: { text: 'the CLI ended with code 1.', at: ago(min) } }) },
       });
       if (w.agents) c.agents = Array.from({ length: w.agents[0] + w.agents[1] }, (_, i) => agent(c.id, i, i % 2 === 1 ? i < 2 * w.agents![1] : i >= 2 * w.agents![0]));
       chats.push(c);

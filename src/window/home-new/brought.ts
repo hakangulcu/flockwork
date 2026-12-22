@@ -351,7 +351,7 @@ export function homeNow(model: Model, pieces: Piece[], lookedAt: string): HomeNo
 
 function titleOf(waiting: readonly Waiting[]): string {
   const [first] = waiting;
-  if (!first) return 'Nobody waits for you';
+  if (!first) return 'No question is open';
   if (waiting.length > 1) return `${inWords(waiting.length)} wait for you`;
   return first.failed ? 'One chat does not go on' : first.card.kind === 'question' ? 'One question for you' : 'One chat waits for you';
 }
@@ -378,7 +378,7 @@ function accountLines(model: Model): string[] {
   return model.accounts.flatMap((a) => {
     if (a.provider === 'local' || !model.usableAccounts.includes(a)) return [];
     const until = fullUntil(model, a);
-    if (until !== null) return [`${a.name} is used up${until ? ` until ${resetTime(until, model.now).replace(/^at /, '')}` : ''}.`];
+    if (until !== null) return [`${a.name} is full${until ? ` until ${resetTime(until, model.now).replace(/^at /, '')}` : ''}.`];
     const low = limitsText(a, model.limits(a.id), model.now).parts.filter((w) => w.left < LOW_LEFT && (!w.resetsAt || Date.parse(w.resetsAt) > model.now)).sort((x, y) => x.left - y.left)[0];
     return low ? [`${a.name} has ${low.left}% left of its ${low.label === 'week' ? 'week' : '5 hours'}${low.resetsAt ? `, until ${resetTime(low.resetsAt, model.now).replace(/^at /, '')}` : ''}.`] : [];
   });

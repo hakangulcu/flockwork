@@ -1,0 +1,60 @@
+import { describe, expect, it } from 'vitest';
+import type { AppState } from '../../../shared/protocol';
+import { makeDemo } from '../../demo/data';
+import { withSideDay } from '../../demo/side-day';
+import { Model } from '../../model';
+import { allOf, find, fit, fold, marksOf, wordsIn } from './found';
+import { chatEntries } from './menu';
+
+const first = withSideDay(makeDemo()).events[0]!;
+const app: AppState = first.type === 'snapshot' ? first.state : (undefined as never);
+const modelOf = (state: AppState) => new Model(state, {}, new Set(), Date.now());
+const listOf = (model: Model) => allOf({ model, projects: model.projects, view: 'all', shut: true, hasFolded: false, hasUnfolded: false, needingCount: 0 });
+
+describe('the search', () => {
+  const all = listOf(modelOf(app));
+  const top = (typed: string) => find(all, typed)[0]?.rows[0]?.name;
+
+  it('finds without accents, capitals and the dots of the Turkish i, and marks the letters as they stand', () => {
+    expect(fold('İÇERİK ışığı Şema')).toBe('icerik isigi sema');
+    const name = 'Kargo SAYFASI ışıkları';
+    expect(marksOf(name, wordsIn('sayfasi isik')).map(([a, b]) => name.slice(a, b))).toEqual(['SAYFASI', 'ışık']);
+  });
+
+  it('puts the best name first, also by the first letters of its words, and an agent by what its chat is called', () => {
+    expect(top('coord')).toBe('Coordinator');
+    expect(find(all, 'fl')[0]!.rows.map((x) => x.name)).toEqual(['Refund flow', 'Frontend lead']);
+    expect(top('turkce')).toMatch(/^Look at Türkçe metinler/);
+    expect(find(all, 'coordinator failed').map((g) => g.rows[0]!.is)).toEqual(['failed']);
+    expect(find(all, 'nobody is called this')).toEqual([]);
+  });
+
+  it('opens what it found, and answers nothing', () => {
+    const [asks] = find(all, 'release text')[0]!.rows;
+    expect(asks).toMatchObject({ needs: true, thing: { kind: 'chat', id: 's-perm2' } });
+    expect(asks!.action).toBeUndefined();
+  });
+
+  it('shows with nothing typed who waits for him first, and says how many more there are', () => {
+    const groups = find(all, '');
+    expect(groups.map((g) => g.is)).toEqual(['waits', 'work', 'lately', 'project', 'do']);
+    expect(groups[0]!.rows.every((x) => x.needs)).toBe(true);
+    const agents = find(all, 'look at').find((g) => g.is === 'agent')!;
+    expect(agents.rows.length + agents.more).toBe(14);
+    expect(find(all, 'look at', new Set(['agent'])).find((g) => g.is === 'agent')!.rows).toHaveLength(14);
+  });
+
+  it('needs each word somewhere', () => {
+    expect(fit({ own: 'refund flow', rest: 'harbor claude work' }, ['refund', 'harbor'])).toBe(4);
+    expect(fit({ own: 'refund flow', rest: 'harbor claude work' }, ['refund', 'atlas'])).toBeNull();
+  });
+});
+
+it('the menu of a chat has eight entries at most, and removing it is the last', () => {
+  const model = modelOf(app);
+  for (const c of model.chats) {
+    const entries = chatEntries(model, c, { opens: 4, unfold: true }).flat();
+    expect(entries.length).toBeLessThanOrEqual(8);
+    expect(entries.at(-1)!.key).toBe('remove');
+  }
+});

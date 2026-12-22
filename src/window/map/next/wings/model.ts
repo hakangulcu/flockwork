@@ -67,6 +67,7 @@ export interface Agent {
 export interface Squad {
   key: string;
   flow: boolean; // a step of one piece of work
+  past: MapAgent[]; // that are only counted
   list: Agent[];
 }
 export interface Part {
@@ -126,6 +127,7 @@ export interface Chat {
   last: number;
   agents: Agent[];
   done: Agent[]; // the newest first
+  past: MapAgent[]; // those that ended before all that are drawn: they are counted
   teams: Team[];
   groups: Group[];
   up: Record<Wing, Agent[]>;
@@ -229,7 +231,7 @@ export type Colour = (typeof COLOURS)[number];
 
 // The numbers of values.css by their names there.
 export const NUMBERS = [
-  'window', 'type-name', 'type-words', 'type-small', 'type-least', 'card-w', 'card-pad', 'card-r', 'him-r', 'line-lead', 'line-talk', 'line-agent', 'ink-lead', 'ink-agent', 'ink-lead-light', 'ink-agent-light', 'dim',
+  'window', 'type-name', 'type-words', 'type-small', 'type-least', 'card-w', 'card-pad', 'card-r', 'him-r', 'line-lead', 'line-talk', 'line-agent', 'gap-many', 'many', 'ink-lead', 'ink-agent', 'ink-lead-light', 'ink-agent-light', 'dim',
   'say', 'foot', 'gap', 'talk-open', 'talk-shut', 'type-newest', 'row', 'order', 'lane', 'list', 'mark', 'steps', 'wing', 'wing-many', 'bend', 'name-w', 'name-w-many',
   'dots', 'head', 'note-w', 'notes', 'new', 'type-team', 'him-wing', 'him-bare', 'him-many', 'kids-wing', 'kids-bare', 'fork', 'silent', 'fresh', 'stay',
 ] as const;
@@ -258,6 +260,7 @@ export interface Model {
   older: { id: Id; name: string }[];
   order: Id[]; // of his chats, from above
   unfolded: Id | null;
+  offline: boolean; // the engine is gone: what stands here is what was
   first: Id | null; // where one looks when it opens: who asks him, then who failed, then where most goes on
   byId: Map<Id, Chat | Agent>;
   /* the window */
@@ -300,7 +303,7 @@ export interface Model {
 
 export function newModel(v: Values, measure: Model['measure'], now: number): Model {
   return {
-    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, chats: [], roots: [], agents: [], talks: new Map(), older: [], order: [], unfolded: null, first: null, byId: new Map(), VW: 1400, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, all: false, near: 1, aim: null, back: null,
+    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, chats: [], roots: [], agents: [], talks: new Map(), older: [], order: [], unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, all: false, near: 1, aim: null, back: null,
     seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), joined: null, hits: [],
   };
 }
@@ -326,12 +329,15 @@ export function ease<K extends string>(m: Model, o: { [P in K]?: number }, k: K,
 }
 
 export const isLive = (a: Agent): boolean => a.st === 'work' || a.st === 'failed';
-export const isSilent = (m: Model, a: Agent): boolean => a.st === 'work' && a.last !== null && m.now - a.last > one(m, 'silent') * MIN;
+export const isSilent = (m: Model, a: Agent): boolean => !m.offline && a.st === 'work' && a.last !== null && m.now - a.last > one(m, 'silent') * MIN;
 // Its agents are dots, and only those with news have words.
 export const calm = (m: Model, c: Chat): boolean => c.big && !m.names;
 export const talkOf = (m: Model, a: Chat, b: Chat): Talk | undefined => m.talks.get(a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`);
-export function countOf(list: readonly Agent[]): Count {
+// more: those that ended and are too many to be drawn. While the engine is gone nobody knows who is at work.
+export function countOf(m: Model, list: readonly Agent[], more: readonly MapAgent[] = []): Count {
   const n: Count = { work: 0, done: 0, stopped: 0, failed: 0 };
   for (const a of list) n[a.st]++;
+  for (const a of more) n[a.state === 'done' ? 'done' : 'stopped']++;
+  if (m.offline) n.work = 0;
   return n;
 }

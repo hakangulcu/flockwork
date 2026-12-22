@@ -35,6 +35,7 @@ function drawn(m: Model) {
     textAlign: 'left',
     globalAlpha: 1,
     strokeStyle: '',
+    fillStyle: '',
     beginPath: () => (path = []),
     moveTo: (x: number, y: number) => path.push([x, y]),
     lineTo: (x: number, y: number) => path.push([x, y]),
@@ -44,6 +45,10 @@ function drawn(m: Model) {
         const [t, u] = [i / 40, 1 - i / 40];
         path.push([u ** 3 * x0 + 3 * u * u * t * a + 3 * u * t * t * c + t ** 3 * x, u ** 3 * y0 + 3 * u * u * t * b + 3 * u * t * t * d + t ** 3 * y]);
       }
+    },
+    // Ground over a line: it stops there.
+    fillRect(x: number, y: number, w: number, h: number) {
+      if (g.fillStyle === 'ground') for (const l of lines) l.points = l.points.filter((p) => p[0] < x || p[0] > x + w || p[1] < y || p[1] > y + h);
     },
     stroke: () => path.length > 20 && g.globalAlpha > 0.2 && lines.push({ colour: g.strokeStyle, points: path }),
     fillText(s: string, x: number, y: number) {
@@ -88,6 +93,7 @@ it('opens at full size on the chat where most goes on, counts what lies outside,
     for (let n = 0; n < 400 && look(m); n++) layout(m);
   }
   expect(outside(m)).toEqual([]);
+  expect(drawn(m).words.filter((x) => x.size < 12)).toEqual([]);
 });
 
 it('keeps everybody in his place when an agent comes', () => {
@@ -101,6 +107,23 @@ it('keeps everybody in his place when an agent comes', () => {
   const now = spots();
   expect(now.size).toBe(was.size + 1);
   for (const [id, at] of was) expect([id, now.get(id)]).toEqual([id, at]);
+});
+
+it('counts also those that are not drawn, and says nothing is known while the engine is gone', () => {
+  const day = dayOf('swarm', NOW);
+  const lead = day.app.chats.find((c) => c.id === 'lead')!;
+  const over = (lead.agents ?? []).find((a) => a.state === 'done')!;
+  const agents = [...(lead.agents ?? []), ...Array.from({ length: 150 }, (_, i) => ({ ...over, id: `past${i}`, endedAt: new Date(NOW - 9e6 - i).toISOString() }))];
+  const app = { ...day.app, chats: day.app.chats.map((c) => (c === lead ? { ...c, agents } : c)) };
+  const done = agents.filter((a) => a.state === 'done').length;
+  const m = open({ ...day, app }, 1720, 980);
+  const said = () => drawn(m).words.map((w) => w.s);
+  expect(said().some((s) => s.startsWith(`${done} finished`))).toBe(true);
+  sync(m, { app, transcripts: day.transcripts, project: 'shop', offline: true }, NOW + 1000);
+  sync(m, { app, transcripts: day.transcripts, project: 'shop', offline: true }, NOW + 30 * 60_000);
+  m.alive = false;
+  expect(said().filter((s) => /at work|silent|asks you/i.test(s))).toEqual([]);
+  expect(said()).toContain('Not known');
 });
 
 it('moves words apart just as far as they need, and keeps them in order', () => {

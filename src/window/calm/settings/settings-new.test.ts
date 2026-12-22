@@ -13,19 +13,19 @@ const app = (day: AccountsDay | null, empty = false) => {
 };
 const inHours = (h: number) => new Date(Date.now() + h * 3600_000).toISOString();
 
-it('the use of an account is said for what counts now: the week first, what is used up before it, a window that is over not at all', () => {
+it('what is left of an account is said for what counts now: the week first, what is full before it, a window that is over not at all', () => {
   const state = app(null);
   const a = state.accounts[0]!;
   const says = (l: Partial<AccountLimits>) => {
     state.limits = [{ accountId: a.id, weekly: null, fiveHour: null, updatedAt: inHours(0), ...l }];
-    return useWords(new Model(state, {}), a).map((x) => x.replace(/ again .*/, ' again'));
+    return useWords(new Model(state, {}), a).map((x) => x.replace(/ (resets|until) .*/, ' $1'));
   };
   const week = { usedPct: 60, resetsAt: inHours(50) };
-  expect(says({ weekly: week, fiveHour: { usedPct: 20, resetsAt: inHours(2) } })).toEqual(['60% of the week used, free again', '20% of these 5 hours used, free again']);
-  expect(says({ weekly: week, fiveHour: { usedPct: 100, resetsAt: inHours(2) } })).toEqual(['These 5 hours are used up, free again', '60% of the week used, free again']);
-  expect(says({ weekly: week, fiveHour: { usedPct: 90, resetsAt: inHours(-1) } })).toEqual(['60% of the week used, free again']);
-  expect(says({ weekly: week, blockedUntil: inHours(3) })[0]).toBe('Full, free again'); // its vendor refused it
-  expect(says({ reported: false })).toEqual(['Its use is not reported']);
+  expect(says({ weekly: week, fiveHour: { usedPct: 20, resetsAt: inHours(2) } })).toEqual(['40% of the week left, resets', '80% of these 5 hours left, resets']);
+  expect(says({ weekly: week, fiveHour: { usedPct: 100, resetsAt: inHours(2) } })).toEqual(['These 5 hours are full, resets', '40% of the week left, resets']);
+  expect(says({ weekly: week, fiveHour: { usedPct: 90, resetsAt: inHours(-1) } })).toEqual(['40% of the week left, resets']);
+  expect(says({ weekly: week, blockedUntil: inHours(3) })[0]).toBe('Full until'); // its vendor refused it
+  expect(says({ reported: false })).toEqual(['It does not say how much is left']);
 });
 
 it('the first steps go from the account to the folder, and make room as soon as there is a chat or a project', () => {
