@@ -63,7 +63,10 @@ const list = (dir: string): string[] => (fs.existsSync(dir) ? fs.readdirSync(dir
 export const claudeRoot = (configDir: string | null, home: string): string => configDir ?? path.join(home, '.claude');
 const claudeFolder = (cwd: string): string => fs.realpathSync(cwd).replace(/[^a-zA-Z0-9]/g, '-');
 // Lines that the CLI writes as the user's, and no one gave it.
-const REPORT = /^\s*<(task-notification|agent-message)\b/; // as a line of the user's it begins a turn; in one, it is an attachment
+// What a subagent in the background brings, as a line of the user's: its report begins a turn (in one that runs, it is an
+// attachment). Behind that comes a notice, which the CLI answers by itself. Before 2.1.354 there was only the notice.
+const REPORT = /<agent-message from="([^"]+)"/;
+const NOTICE = /^\s*<task-notification>[^]*?<task-id>([^<]+)</;
 const NO_PROMPT = /^\s*(<task-notification>|<agent-message|<command-|<local-command|<system-reminder>|\[Request interrupted)/;
 
 // Every session of an account in one of these folders. roots: the folders of all accounts, as a chat can come from another.
@@ -81,15 +84,29 @@ function claudeSession(root: string, file: string, roots: string[]): FileSession
   const from = all.find((l) => l.type === 'derived-from')?.sourceSessionId;
   const old = new Set<unknown>(from ? roots.flatMap((r) => lines(path.join(r, 'projects', path.basename(path.dirname(file)), `${from}.jsonl`)).flatMap((l) => l.uuid ?? [])) : []);
   let order: string | null = null;
+  const reported = new Set<string>(); // agents whose notice is still to come
+  let woken = false; // no word of the model since the report
+  const wakes = (text: string, at: string) => {
+    if (!woken) s.wakes.push({ text, at, order });
+    woken = true;
+    s.end = 'cut';
+  };
   const heard = (text: string, at: string) => {
     order = orderIn(text) ?? order;
     s.prompts.push({ text, at, order });
     s.end = 'cut';
+    woken = false;
   };
   for (const l of all) {
     const copied = old.has(l.uuid);
     const at = String(l.timestamp ?? '');
-    if (l.isSidechain || l.isMeta) continue;
+    if (l.isSidechain) continue;
+    if (l.type === 'user' && l.origin?.handback && !copied) {
+      const text = textOf(l.message?.content);
+      reported.add(REPORT.exec(text)?.[1] ?? '');
+      wakes(text, at);
+    }
+    if (l.isMeta) continue;
     if (l.type === 'user') {
       const content = l.message?.content;
       for (const b of Array.isArray(content) ? content : []) {
@@ -97,17 +114,18 @@ function claudeSession(root: string, file: string, roots: string[]): FileSession
         if (call) Object.assign(call, { result: textOf(b.content), failed: b.is_error === true });
       }
       const text = textOf(Array.isArray(content) ? content.filter((b: Json) => b.type === 'text') : content);
-      if (!copied && REPORT.test(text)) {
-        s.wakes.push({ text, at, order });
-        s.end = 'cut';
-      }
+      const about = NOTICE.exec(text)?.[1];
+      if (about && !copied && !reported.delete(about)) wakes(text, at);
       if (!text.trim() || NO_PROMPT.test(text)) continue;
       if (copied) order = orderIn(text) ?? order;
       else heard(text, at);
     } else if (l.type === 'attachment' && l.attachment?.type === 'queued_command' && l.attachment.commandMode !== 'task-notification') {
       const text = textOf(l.attachment.prompt);
+      const from = REPORT.exec(text)?.[1];
+      if (from) reported.add(from);
       if (!copied && text.trim() && !NO_PROMPT.test(text)) heard(text, at);
     } else if (l.type === 'assistant' && !copied) {
+      woken = false;
       if (l.error === 'rate_limit' || l.apiErrorStatus === 429) s.end = 'limit';
       if (l.message?.model === '<synthetic>') continue;
       for (const b of l.message?.content ?? []) {

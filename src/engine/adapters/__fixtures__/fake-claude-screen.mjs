@@ -10,7 +10,8 @@
 // orders?: a file (fake-orders.mjs): a prompt that names one of its orders does that; it also runs without --settings, as in a
 // terminal of the user's, takes the prompt that ends its command line, also with -p, and asks for trust once per folder and
 // account. Its subagents go to the background, and each report is a turn of its own, unless the call or the app's hook says
-// run_in_background: false. An account whose settings.json names an ANTHROPIC_BASE_URL is at its limit when that says so.
+// run_in_background: false. From version 2.1.354 on a report is a line of its own, and a notice that nobody answers follows
+// its turn; before, that notice was the report. An account whose settings.json names an ANTHROPIC_BASE_URL is at its limit when that says so.
 // What a prompt does is its first word: BROKEN writes a line that is not JSON and one of an unknown shape before its answer, RENAMED answers in a line of an
 // unknown type, HOLD works until Esc, MUTE does so without a word, RUN does so with a command that
 // needs no permission, ASK wants permission for a command (any key but Esc is yes, on the screen), SOON does so after 600 ms, QUESTION asks the user ("1" on the screen), LIMIT hits the account's limit once, ERR ends in an API error, CHILD
@@ -139,15 +140,15 @@ async function screen() {
     await run(prompt);
   }
 
-  async function run(prompt) {
+  async function run(prompt, lines = [prompt]) {
     let ended;
     const stopped = new Promise((resolve) => (ended = resolve));
     turn = { prompt, spoke: false, stop: () => ended('stopped') };
     status('busy');
     const word = prompt.trim().split(/\s/)[0];
-    if (word !== 'MUTE') user(prompt);
+    if (word !== 'MUTE') for (const l of lines) notices.has(l) ? user(`Another Claude session sent a message:\n${l}`, { isMeta: true, promptSource: 'system', origin: { kind: 'peer', from: 'a subagent', handback: true } }) : user(l);
     const order = orderIn(prompt) ?? (scenario.orders && prompt.includes('[From the app]') ? lastOrder() : null);
-    const report = scenario.orders && prompt.startsWith('<task-notification>');
+    const report = isReport(prompt);
     const how = await Promise.race([stopped, report ? (running.length ? 'I wait for the others.' : later) : order ? obey(order) : work(word, prompt)]);
     const { spoke } = turn;
     turn = null;
@@ -184,12 +185,13 @@ async function screen() {
         : undefined,
     );
     draw();
+    for (const l of lines) if (notices.has(l)) user(notices.get(l), { promptSource: 'system', origin: { kind: 'task-notification' } });
     ends = false;
     const next = waiting.splice(0);
     // A report is a turn of its own, before what a user or a chat wrote meanwhile.
-    const reports = scenario.orders ? next.filter((p) => p.startsWith('<task-notification>')) : [];
-    waiting.unshift(...next.filter((p) => reports.length && !reports.includes(p)));
-    if (next.length) await run((reports.length ? reports : next).join('\n'));
+    const reports = next.filter(isReport);
+    waiting.unshift(...next.filter((p) => reports.length && !isReport(p)));
+    if (next.length) await run((reports.length ? reports : next).join('\n'), reports.length ? reports : undefined);
   }
   const close = () => {
     dialog = null;
@@ -199,6 +201,8 @@ async function screen() {
   /* ---------- orders (fake-orders.mjs) ---------- */
 
   const orderIn = ordersOf(scenario);
+  const isReport = (prompt) => !!scenario.orders && /^<(task-notification|agent-message)\b/.test(prompt);
+  const notices = new Map(); // of a report: what the CLI writes behind its turn
   let later = ''; // what an order says once its agents in the background have reported
   // A moved chat is told to go on: with the last thing it was asked, which stands in the lines it took along.
   const lastOrder = () =>
@@ -301,15 +305,19 @@ async function screen() {
       write({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: 'Async agent launched successfully.' }] }] }, toolUseResult: launched });
       void agentWorks({ job, id }, me, meta, keep).then(({ text }) => {
         running = running.filter((r) => r.id !== me.agent_id);
-        return take(`<task-notification>\n<task-id>${me.agent_id}</task-id>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>\n<result>${text}</result>\n</task-notification>`);
+        const notice = `<task-notification>\n<task-id>${me.agent_id}</task-id>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>\n<result>${text}</result>\n</task-notification>`;
+        if (scenario.version < '2.1.354') return take(notice);
+        notices.set(handback(me, text), notice);
+        return take(handback(me, text));
       });
       return null;
     }
     const { text } = await agentWorks({ job, id }, me, meta, keep);
     await hook('PostToolUse', { tool_name: 'Agent', tool_input: input, tool_use_id: id, tool_response: { status: 'completed', agentId: me.agent_id }, ...by });
     hears([{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: by ? text : "This agent's report was delivered to you as a message" }] }], by);
-    return `<agent-message from="${me.agent_id}">\n[Subagent hand-back] The report follows:\n  ${text}\n</agent-message>`;
+    return handback(me, text);
   }
+  const handback = (me, text) => `<agent-message from="${me.agent_id}">\n[Subagent hand-back] The report follows:\n  ${text}\n</agent-message>`;
   async function agentWorks({ job }, me, meta, keep) {
     await uses('Read', { file_path: path.join(process.cwd(), 'README.md') }, async () => (await sleep(300 + Math.random() * 700), { text: 'read' }), me);
     if (job.agents) await startAgents(job.agents, { ...me, depth: meta.spawnDepth });

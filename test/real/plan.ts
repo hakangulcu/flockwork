@@ -80,7 +80,7 @@ const readers = (repo: RepoKey, behind = false) => {
     text:
       `Start ${files.length} subagents side by side in one step, each of type Explore with model haiku, one for each of these files: ${files.join(', ')}. ` +
       `Name each "Lines of <file name>". The whole job of each: read its file once and answer with its number of lines. ${behind ? 'Give every call of the Agent tool run_in_background: true.' : WAITS} ${goOn} ` +
-      (behind ? 'Each report comes to you as a message: answer it with the one word "waiting", and the last one with the sum as one number.' : 'Wait for all of them, then reply with the sum as one number.') +
+      (behind ? 'Never use SendMessage. After each report, write only the word waiting as your own reply here; after the last one, the sum as one number.' : 'Wait for all of them, then reply with the sum as one number.') +
       ' Start no other subagents, ask no other chat, change no file.',
     does: [{ agents: files.map(reads).map((job) => (behind ? { ...job, waits: undefined } : job)) }] as Step[],
   };

@@ -21,7 +21,7 @@ export function makeFakeMac(dir: string): FakeMac {
   const common = { orders: at('fake/orders.json'), record: at('fake/record.jsonl'), trust: true };
   const claude = {
     ...common,
-    version: '2.1.353',
+    version: '2.1.354',
     authStatus: { loggedIn: true, authMethod: 'claude.ai', email: 'someone@example.com', subscriptionType: 'max' },
     init: { models: [{ value: 'haiku', displayName: 'Haiku', description: 'Haiku 5.5', supportsEffort: true, supportedEffortLevels: ['low', 'medium', 'high'] }] },
     usageStdout: JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'Current session: 12% used\nCurrent week (all models): 30% used' }),
