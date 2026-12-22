@@ -99,7 +99,7 @@
 /* its chats: a line for each, or only their names in a row */
 .chats{display:block;color:var(--second);white-space:nowrap}.chats.airy{padding-top:10px}.chats b{font-weight:400;overflow:hidden;text-overflow:ellipsis}.chats .working b{color:var(--text)}.chats .waiting :is(b,span){color:var(--needs)}.chats :is(.crashed,.limit) :is(b,span){color:var(--stuck)}
 .chats.lines>span{display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--s8)}.lines b{flex:0 1 auto}.lines b+span{flex:1;margin-left:var(--s4);overflow:hidden;text-overflow:ellipsis}.lines time{flex:none;margin-left:auto}
-.lines :has(>.below) b{flex:1}.lines .below{flex:none;width:100%;padding-left:20px;overflow:hidden;text-overflow:ellipsis}
+.lines :has(>.below) b{flex:1}.lines .below{flex:none;width:100%;padding-left:20px;overflow:hidden;text-overflow:ellipsis}.lines .two{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;height:44px;white-space:normal;overflow-wrap:anywhere}
 .names{display:flex;flex-wrap:wrap;column-gap:var(--s12)}.names>span{display:flex;align-items:center;gap:var(--s8);max-width:100%}
 .far-area.slim .same-size{display:flex;align-items:center;padding:0 var(--s12)}.far-area.slim .same-size>span{flex:1;display:flex;flex-wrap:wrap;column-gap:var(--s12);min-height:22px}.far-area.slim .how{max-width:100%}
 

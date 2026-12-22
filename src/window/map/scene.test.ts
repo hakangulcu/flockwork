@@ -141,8 +141,11 @@ describe('an area seen from far', () => {
 
   it('has a line for each chat where they fit, else their names, and says how many have no place', () => {
     const at = (w: number, h: number) => showsIn(sight, w, h);
-    expect(at(320, 200)).toMatchObject({ as: 'lines', does: ['beside', 'beside', 'beside', 'beside'], more: 0 });
-    expect(at(180, 300).does[1]).toBe('below'); // it would be cut beside the name
+    expect(at(320, 200)).toMatchObject({ as: 'lines', does: Array(4).fill({ at: 'beside' }), more: 0 });
+    expect(at(180, 300).does[1]).toEqual({ at: 'below', text: 'Running npm test' }); // it would be cut beside the name
+    const counts = { ...sight, text: '2 of 4 at work', chats: [{ ...sight.chats[1]!, does: '12 agents at work, 2 failed' }] };
+    expect(showsIn(counts, 120, 130)).toMatchObject({ text: '2 of 4', does: [null] });
+    expect(showsIn(counts, 220, 110)).toMatchObject({ text: '2 of 4 at work', does: [{ at: 'beside', text: '12 agents' }] });
     expect(at(320, 110)).toMatchObject({ as: 'names', more: 0 });
     expect(at(150, 140)).toMatchObject({ as: 'names', more: 3 });
     expect(at(60, 40)).toMatchObject({ does: [], more: 0 });
