@@ -253,8 +253,9 @@ export interface AskRec {
 }
 
 // A message on its way to a chat. The one rule: its stored message is 'queued' until the chat's own model has said or done
-// something after it was handed over (tookUp), or the turn it was sent into ended without an error (onTurnEnd). Everything
-// else that ends a turn, the chat or the engine puts it in front of the next turn (restore). Twice, rather than never.
+// something after it was handed over (tookUp), or the turn it was sent into, or the CLI's own part of that which read it,
+// ended without an error (tellsRead). Everything else that ends a turn, the chat or the engine puts it in front of the next
+// turn (restore). Twice, rather than never.
 export interface Delivery {
   text: string;
   from: Id | 'user';
@@ -2448,6 +2449,9 @@ export class Engine {
       case 'works':
         this.tookUp(chat, r);
         return;
+      case 'answered':
+        this.tellsRead(r, event.waits);
+        return;
       case 'compacted':
         this.setTold(chat, RULES_UNSURE);
         return;
@@ -3103,9 +3107,13 @@ export class Engine {
     return r.inTurn && r.turn === turn && !r.stopping && !r.interrupting;
   }
 
-  // The turn ended without an error, or the CLI said which of these the model has seen: the rest counts as delivered.
-  private tellsRead(r: Runtime): void {
-    for (const d of r.sentNow.splice(0)) this.setMessageStatus(d.messageId, 'delivered');
+  // The turn ended without an error, or the CLI said which of these the model has seen: the rest counts as delivered. Not
+  // what still waits in the CLI.
+  private tellsRead(r: Runtime, waits: readonly string[] = []): void {
+    const there = new Set(waits.map((t) => t.trim()));
+    const read = r.sentNow.filter((d) => !there.has(d.text.trim()));
+    r.sentNow = r.sentNow.filter((d) => !read.includes(d));
+    for (const d of read) this.setMessageStatus(d.messageId, 'delivered');
   }
 
   private noReplyText(chat: Chat, r: Runtime): string {

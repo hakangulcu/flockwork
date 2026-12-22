@@ -918,6 +918,7 @@ export class ClaudeChat implements ChatProcess {
     const replays = !this.untaken.has(this.promptUuid);
     if (this.untaken.size > 0 && replays && !this.interrupted) {
       if (resultText) this.earlier.push(resultText);
+      if (!isError) this.emit({ type: 'answered', waits: [...this.unseen, ...this.untaken.values()] });
       return;
     }
     this.untaken.clear();
