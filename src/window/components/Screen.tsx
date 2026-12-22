@@ -2,7 +2,7 @@
 // this draws it and sends the keys. Nothing here reads the screen: what the chat does is in the transcript.
 import '@xterm/xterm/css/xterm.css';
 import { Terminal as Xterm } from '@xterm/xterm';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { keysOf } from '../../engine/adapters/screen-keys';
 import { OWN_REQUESTS, type Chat, type Id } from '../../shared/protocol';
 import { startsOnScreen } from '../../shared/screen';
@@ -36,6 +36,11 @@ export function NoScreen({ model, c }: { model: Model; c: Chat }) {
 }
 
 const HINT_MS = 400;
+
+// May a CLI that starts take the keys? Not from a field that the user types in, nor from anything else that the user went to
+// since the chat opened: what is typed there would go into the chat. from: where the keys were when it opened.
+export const mayTakeKeys = (at: Element | null, from: Element | null): boolean =>
+  !at?.matches('input, textarea, select, [contenteditable]') && (!at || at === from || at.matches('body, section.cp *'));
 
 // A Gemini chat that ran outside while it is on show here may be one of many background runs of a script: a CLI of the app
 // between two of them would hold its session. It starts when the user wants it, or opens the chat the next time.
@@ -89,6 +94,11 @@ export function Screen(props: {
   const asks = model.infoOf(c).open.filter((o) => OWN_REQUESTS.includes(o.tool));
   const cli = model.account(c.accountId).provider === 'gemini' ? 'Antigravity' : 'Claude';
   const { theme } = useLook();
+  // The user opened the chat here: then its screen takes the keys at once.
+  const opens = useRef(true);
+  const from = useRef(document.activeElement);
+  useEffect(() => void (opens.current = false), []);
+  const takesKeys = useCallback(() => opens.current || mayTakeKeys(document.activeElement, from.current), []);
   return (
     <>
       {asks.map((o) => (
@@ -101,7 +111,7 @@ export function Screen(props: {
         />
       ))}
       {c.runs === 'screen' ? (
-        <Live c={c} run={run} draft={props.draft} onDrafted={props.onDrafted} />
+        <Live c={c} run={run} takesKeys={takesKeys} draft={props.draft} onDrafted={props.onDrafted} />
       ) : starts || c.state === 'starting' ? (
         <div className="screen" style={{ background: THEMES[theme].background, color: THEMES[theme].foreground }}>
           <p>Starting {cli}…</p>
@@ -124,7 +134,7 @@ export function Screen(props: {
   );
 }
 
-function Live({ c, run, draft, onDrafted }: { c: Chat; run: Run; draft: string; onDrafted(): void }) {
+function Live({ c, run, takesKeys, draft, onDrafted }: { c: Chat; run: Run; takesKeys(): boolean; draft: string; onDrafted(): void }) {
   const box = useRef<HTMLDivElement>(null);
   const type = useRef((_data: string) => {});
   const [other, setOther] = useState(false); // drawn for the size of another view
@@ -173,8 +183,17 @@ function Live({ c, run, draft, onDrafted }: { c: Chat; run: Run; draft: string; 
       term.options = drawnAs();
       if (!replaying) fit();
     });
+    // The Enter that opened the chat goes on here, as a key press or, held down, as more of them. It is not meant for the CLI.
+    let pressed = false; // a key went down here
+    const arrives = () => (pressed = false);
+    el.addEventListener('focusin', arrives);
     term.attachCustomKeyEventHandler((e) => {
       if (e.isComposing) return true; // the input method's
+      if (e.type === 'keydown' && !e.repeat) pressed = true;
+      if (!pressed && e.type !== 'keyup') {
+        e.preventDefault();
+        return false;
+      }
       const size = sizeKey(e);
       if (size !== null) {
         e.preventDefault();
@@ -211,6 +230,8 @@ function Live({ c, run, draft, onDrafted }: { c: Chat; run: Run; draft: string; 
       term.write(drawn.data, () => {
         replaying--;
         fit();
+        // The terminal said this while the picture was drawn, when nothing it says goes out.
+        if (!replaying && term.modes.sendFocusMode && document.hasFocus() && el.contains(document.activeElement)) type.current('\x1b[I');
       });
     });
     term.onData((data) => {
@@ -261,13 +282,14 @@ function Live({ c, run, draft, onDrafted }: { c: Chat; run: Run; draft: string; 
     });
     seen.observe(el);
     send({ type: 'open_screen', chatId: c.id });
-    term.focus();
+    if (takesKeys()) term.focus();
     return () => {
       off();
       offLook();
       clearTimeout(timer);
       clearTimeout(hint);
       seen.disconnect();
+      el.removeEventListener('focusin', arrives);
       el.removeEventListener('keydown', keys);
       el.removeEventListener('paste', paste, true);
       el.removeEventListener('dragover', over);
@@ -277,7 +299,7 @@ function Live({ c, run, draft, onDrafted }: { c: Chat; run: Run; draft: string; 
       term.dispose();
       send({ type: 'close_screen', chatId: c.id });
     };
-  }, [c.id, run]);
+  }, [c.id, run, takesKeys]);
   // A text the app prepared goes into the CLI's line; the user sends it.
   useEffect(() => {
     if (!draft) return;
