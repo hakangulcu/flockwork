@@ -571,6 +571,7 @@ export class Engine {
         liveChatsFor: (id) =>
           [...this.chats.values()].filter((c) => c.accountId === id && !c.found && (!c.taskId || this.tasks.get(c.taskId)?.status !== 'done')),
         stopChat: (chat, why) => this.stopChat(chat, why),
+        signsOut: (account, stopped) => this.atLimit.signsOut(account, stopped),
         abortAccountWork: (id) => this.abortAccountWork(id),
         clearAccountLimits: (id) => this.readings.forget(id),
         onSignedIn: (a) => this.dropStaleIdleProcesses(a.id),
@@ -902,6 +903,7 @@ export class Engine {
         this.log(`${this.who(chat.id, chat)} was cut off in its turn when the app or its engine ended`);
       } else if ((chat.state === 'account_limit' && !chat.limitResetsAt) || chat.state === 'starting') {
         // Without a reset time the next turn finds out again. A start had no turn yet.
+        if (chat.state === 'account_limit') this.atLimit.drop(chat);
         chat.state = 'idle';
       }
       chat.waitingFor = null;
@@ -3410,6 +3412,7 @@ export class Engine {
     if (r.interrupting) throw new ToolError(`"${name}" is being interrupted already.`);
     r.interrupting = true;
     r.cut = r.turn;
+    this.atLimit.interrupted(target.id);
     const step = this.doing(target);
     const was = step ? `It was ${step[0]!.toLowerCase()}${step.slice(1)}, for ${span(this.now() - Date.parse(target.step!.since))}. ` : '';
     this.newMessage({ from: caller.id, to: target.id, kind: 'interrupt', text: args.reason, status: 'delivered' });
@@ -4313,6 +4316,7 @@ export class Engine {
         if (!shown(n.id, true)) this.transcript(chat.id, n.from === 'app' ? { type: 'note', text: n.text } : { type: 'user_text', text: n.text, from: n.from, messageId: n.id });
       }
     }
+    this.atLimit.turnBegins(chat.id, [...r.given]);
     r.telling = null;
     const news = takesNotes ? this.rulesNews(chat, r) : null;
     if (news) {
@@ -7215,6 +7219,7 @@ export class Engine {
         const m = this.store.getMessage(d.messageId);
         if (m) this.saveMessage({ ...m, to: to.id });
       }
+      this.atLimit.givenAgain([d.messageId]);
       this.deliver(to, { ...d, restored: false }); // work for the heir now, also what waited through a restart
     }
     for (const q of questions) {
@@ -7735,6 +7740,7 @@ export class Engine {
         if (r.queue.some((d) => d.restored && d.from !== 'user')) {
           const last = r.queue.findLast((d) => !d.shell);
           if (last) last.restored = false;
+          this.atLimit.givenAgain(r.queue.map((d) => d.messageId));
         }
         this.ensureProcess(chat);
         return chat;

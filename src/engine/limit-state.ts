@@ -6,11 +6,14 @@
 // none: at no limit.
 //   the user writes    It goes in. Do the rules let the chat move, and its account reads as full: choosing.
 //   a chat writes      The same. Without such a rule it is refused when the chat's model is known to be full.
-//   stop, room, restart, the account goes: nothing here.
+//   the rest: nothing here.
 //
 // choosing, for a cut turn: the app looks for an account.
 //   the user writes    It waits for the end of the move and comes after the cut turn. No room: refused, with the reason.
 //   a chat writes      The same.
+//   the user moves it  It goes on there, once, and the look is over. Did that move fail, the look goes on.
+//   the user types     On its own screen, which starts a turn here. Is that one cut too, the two go on as one. Does the look end
+//                      while it runs, who asked is told so, and the cut turn waits (below).
 //   stop               Nothing moves. Asks that the turn was to answer fail, its messages wait for the next turn.
 //   room               Nothing besides: the look goes on.
 //   restart            The turn was cut by it: its messages wait for the next turn, and nothing moves.
@@ -20,6 +23,9 @@
 //   the user writes    It shares this look and goes in where that ends. No room: it goes in here, as a try, if the chat stood
 //                      at its limit before; else it is refused.
 //   a chat writes      It shares this look. No room: refused, with the time of the reset.
+//   the user moves it  The message goes in there. What waited starts nothing, as below.
+//   a turn begins      A reading showed room here after all, or the user types. Does it hit the limit, the look is over and the
+//                      chat waits (below).
 //   stop               What was to go in is refused, and nothing moves.
 //   room               Nothing besides: the look goes on.
 //   restart            What was to go in is refused. What waited waits on (below).
@@ -28,6 +34,7 @@
 // moving: its CLI has ended or ends, and none starts. At a limit, for one of the two above; or as the user wants it.
 //   the user writes    It waits for the end and goes in then, after a cut turn; for a move that began for a message, with it.
 //   a chat writes      The same.
+//   the user moves it  Refused: it moves already.
 //   stop               The chat stays on its account.
 //   room               Nothing.
 //   restart            The chat stays on its account.
@@ -37,23 +44,33 @@
 //   the user writes    The brake is off. The rules let the chat move: choosing. Else it goes in, as a try, after the messages
 //                      that waited. Of a cut turn it says nothing.
 //   a chat writes      The rules let the chat move: choosing, and a cut turn goes on before it. Else it is refused.
-//   stop               What waits starts nothing any more: messages go in front of the next one, a cut turn is not named.
+//   the user moves it  It is at no limit there and starts nothing: messages go in front of the next one, and a cut turn does
+//                      not go on. Did the app look for room for what waits just then, the user hears that it did not go on.
+//   the user switches  With "go on": what waits goes on, a message or else the cut turn. Without: as a move.
+//     its model
+//   stop               What waits is over (below).
 //   room               That is: a reset time passes, a reading shows it, an account is signed in. With the rules, and work that
-//                      waits, the chat goes on by itself, here or where there is room, as the brake allows. Without them:
-//                      - its reset time passes: the user hears what waits;
-//                      - a reading shows room before that: it is at no limit, and what waits stays there with no word of it;
-//                      - it has no reset time: messages are tried each limitRetryMs, a cut turn never, with no word of it.
+//                      waits, the chat goes on by itself, here or where there is room, as the brake allows. Without them it is at
+//                      no limit, starts nothing, and the user hears what waits. With no reset time and no news of room, messages
+//                      are tried each limitRetryMs; a cut turn is not: after that time the user hears once that it waits. "Goes on by itself" is said of
+//                      a chat only once it has begun to, and not if it stands at a limit again by then.
 //   restart            With a reset time it waits on; one that passed meanwhile starts nothing, and the user hears what waits.
-//                      Without one it is at no limit, and what waited is as after a stop.
-//   the account goes   Signed out in the app while the chat's CLI lives: it is stopped. Else it waits on, and may go on
-//                      elsewhere; here only once the account is signed in again.
+//                      Without one it is at no limit, starts nothing, and the user hears once what waits.
+//   the account goes   Signed out in the app while the chat's CLI lives: it is stopped, and the user hears what is not done.
+//                      Else it waits on, and may go on elsewhere; here only once the account is signed in again.
+//
+// What was stopped, or interrupted by the chat's master, is over: it never starts by itself again and is not named as waiting.
+// That is the turn with the messages it began with, also when it was the app's own for a cut turn, or when its limit comes only
+// then; and at a stop all that waits in the chat. Those messages go in front of the chat's next turn. They count again once a
+// turn takes them, or the user starts the chat again for what other chats sent it, or hands them over with a master. What else
+// waits in an interrupted chat stays as it was.
 //
 // Not a state of its own:
 // - The limit that a turn hit counts from the turn's end on (Hit). Until then a message goes into the turn, and in front of
-//   the prompt to go on; a stop or a quit ends it all there.
+//   the prompt to go on; a stop or a quit ends it all there, and an interrupt by its master the turn.
 // - What else holds a chat is asked when it matters, as it changes elsewhere: a stop, a session open in a terminal, a question
 //   to the user, a task that is done (goesOnAlone). For a merge of its task only `afterMerge` is kept: its end moves the chat.
-import type { Id } from '../shared/protocol.js';
+import type { Account, Id } from '../shared/protocol.js';
 import type { AskRec, Delivery, Job, TurnFor } from './engine.js';
 import { modelLimitLabel } from './handover.js';
 
@@ -66,7 +83,7 @@ export type LimitState =
 // 'fresh': a new session on its own account. A move for a limit whose errand is gone was stopped: its CLI still ends.
 export interface Move {
   why: 'user' | 'limit' | 'fresh';
-  to: string; // the account's name, for the log
+  to: Account;
 }
 
 // What a chat looks for an account for: a turn that a limit cut, or (look) what waits in it or is about to come. Both only
@@ -98,6 +115,7 @@ export interface HeldTurn {
   turnFor: TurnFor;
   fromAccountName: string;
   failed?: string; // why it did not move
+  joined?: HeldTurn; // the two in one, once a second turn was cut
 }
 
 // The limit that the running turn hit, until its end: the chat may move then.
@@ -123,7 +141,7 @@ export function changed(state: LimitState, part: Partial<ReturnType<typeof parts
 export function inWords(s: LimitState): string {
   const { move, errand, wait } = partsOf(s);
   const what = errand?.cut ? 'its cut turn' : errand ? 'what waits or comes' : null;
-  if (move) return `moves to ${move.to} (${{ user: 'by the user', fresh: 'a new session', limit: what ? `for ${what}` : 'stopped' }[move.why]})`;
+  if (move) return `moves to ${move.to.name} (${{ user: 'by the user', fresh: 'a new session', limit: what ? `for ${what}` : 'stopped' }[move.why]})`;
   if (what) return `looks for an account for ${what}`;
   if (!wait) return 'at no limit';
   return [

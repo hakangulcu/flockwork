@@ -24,8 +24,17 @@ interface GoesOn {
   to: Promise<Account | null>;
 }
 
+// Work that waits at a limit whose time is over, and starts nothing: the user has to write.
+type WaitsOn = Omit<GoesOn, 'to'> & { account: string };
+
+interface Turn {
+  given: readonly Id[]; // the messages it began with
+  cut: boolean; // a cut one waited then
+}
+
 interface ChatAtLimit {
   state: LimitState;
+  turn: Turn; // the last one
   hit: Hit | null; // belongs to the running turn, whatever state the chat was in when it began
   waiters: (() => void)[]; // messages that wait for the end of a move (moveSettled)
   goingOn: boolean; // a move that then starts what waits in it is under way, also after a stop, until its look has ended
@@ -75,16 +84,21 @@ export interface LimitsHost {
 export class AtLimit {
   private readonly all = new Map<Id, ChatAtLimit>();
   private readonly cutChats: Set<Id>; // chats held at a limit in the middle of a turn, kept for the next start
+  // Messages of turns that were interrupted or stopped, kept for the next start. They go in front of the chat's next turn, but
+  // start none and are not named as waiting, until a turn takes them up again.
+  private readonly ended: Set<Id>;
+  private readonly dropped = new Map<Id, { cut: boolean; who: string; turn: Turn }>(); // the start of the app took them off their limit (drop)
 
   constructor(private readonly host: LimitsHost) {
     this.cutChats = new Set(JSON.parse(host.store.setting('limitCuts') ?? '[]') as Id[]);
+    this.ended = new Set(JSON.parse(host.store.setting('limitEnded') ?? '[]') as Id[]);
   }
 
   private of(chatId: Id): ChatAtLimit {
     let c = this.all.get(chatId);
     if (!c) {
       const brake = new Brake(this.host.limitRetryMs, () => this.host.now());
-      this.all.set(chatId, (c = { state: NONE, hit: null, waiters: [], goingOn: false, told: false, cutWaits: false, brake }));
+      this.all.set(chatId, (c = { state: NONE, turn: { given: [], cut: false }, hit: null, waiters: [], goingOn: false, told: false, cutWaits: false, brake }));
     }
     return c;
   }
@@ -121,6 +135,18 @@ export class AtLimit {
     if (cut) this.cutChats.add(chatId);
     else this.cutChats.delete(chatId);
     this.host.store.putSetting('limitCuts', JSON.stringify([...this.cutChats]));
+  }
+
+  private endWork(messageIds: readonly Id[]): void {
+    for (const id of messageIds) this.ended.add(id);
+    for (const id of this.ended) if (this.host.store.getMessage(id)?.status !== 'queued') this.ended.delete(id); // it was read
+    this.host.store.putSetting('limitEnded', JSON.stringify([...this.ended]));
+  }
+
+  // A turn has these messages, or the user gives them to a chat once more.
+  givenAgain(messageIds: readonly (Id | null)[]): void {
+    const any = messageIds.filter((id) => id && this.ended.delete(id)).length > 0;
+    if (any) this.host.store.putSetting('limitEnded', JSON.stringify([...this.ended]));
   }
 
   private who(chat: Chat): string {
@@ -161,10 +187,39 @@ export class AtLimit {
 
   /* ---------- what the engine tells ---------- */
 
-  // The app starts. A limit without a reset time is not kept: the next turn finds out again.
+  // The app starts.
   load(chat: Chat): void {
     const { limitResetsAt: resetsAt } = chat;
     if (resetsAt) this.holdAtLimit(chat, resetsAt, this.cutChats.has(chat.id), chat.limitModel ?? null, { missed: Date.parse(resetsAt) <= this.host.now() });
+  }
+
+  // The same, for a chat at a limit without a reset time. That is not kept: the next turn finds out again. What waits in the
+  // chat starts nothing, and the user hears so, once: it is stored as at no limit from here on.
+  drop(chat: Chat): void {
+    if (!this.dropped.size) setTimeout(() => this.tellDropped(), 1_000).unref(); // all of them are loaded by then
+    this.dropped.set(chat.id, { cut: this.cutChats.has(chat.id), who: this.whatIsFull(chat, chat.limitModel ?? null), turn: this.of(chat.id).turn });
+    this.keepCut(chat.id, false);
+  }
+
+  // It has no turn, and none is about to begin: also where its CLI was started again at the limit, by a new setting or the user.
+  private rests(chat: Chat): boolean {
+    const r = this.host.runtime(chat.id);
+    return chat.state === 'account_limit' || (['idle', 'finished_unread', 'starting'].includes(chat.state) && !r.inTurn && r.queue.every((d) => d.restored));
+  }
+
+  // The same, no turn began since that one, and the user's word would start one.
+  private restsSince(chat: Chat, turn: Turn): boolean {
+    return this.rests(chat) && this.of(chat.id).turn === turn && !chat.openElsewhere && !this.host.doneText(chat);
+  }
+
+  private tellDropped(): void {
+    const waits = new Map<string, Chat[]>();
+    for (const [id, { cut, who, turn }] of this.dropped) {
+      const chat = this.host.chats.get(id);
+      if (chat && this.restsSince(chat, turn) && (cut || this.hasWork(null, this.host.runtime(id)))) waits.set(who, [...(waits.get(who) ?? []), chat]);
+    }
+    this.dropped.clear();
+    if (!this.host.closing()) for (const [who, chats] of waits) this.tellNoReset(who, chats);
   }
 
   closes(chatId: Id): void {
@@ -189,7 +244,7 @@ export class AtLimit {
       const account = this.host.accounts.get(chat.accountId);
       if (account) void readings.refreshLimits(account);
     }
-    const cut = r.inTurn && !r.given;
+    const cut = (r.inTurn && !r.given && !r.interrupting) || !!this.cutTurn(chat.id)?.cut; // an interrupted turn does not go on; one that was cut before it still does
     const canHandover = !r.stopping && !r.interrupting && chat.state !== 'stopped' && !chat.openElsewhere && !this.host.doneText(chat) && this.handoverEnabled(chat);
     if (canHandover && this.host.heldByMerge(chat)) {
       this.host.failPending(chat.id, this.waitForMerge(chat, r, { resetsAt, model, cut }));
@@ -199,7 +254,8 @@ export class AtLimit {
     } else {
       // Handover is off (or not eligible): everything waiting on this chat is answered now, not when the limit resets.
       this.setLimit(chat, r, resetsAt, cut, undefined, model);
-      this.host.failPending(chat.id, this.limitText(chat)!);
+      this.host.failPending(chat.id, this.atLimitText(chat, { resetsAt, model }));
+      this.limitText(chat); // the reset that it names may have passed already: what waits is named then
     }
   }
 
@@ -216,11 +272,31 @@ export class AtLimit {
     return hit;
   }
 
+  // A turn begins with these messages.
+  turnBegins(chatId: Id, given: readonly Id[]): void {
+    this.of(chatId).turn = { given, cut: !!this.wait(chatId)?.cut };
+    this.givenAgain(given);
+  }
+
+  // Its master ends the running turn for good: whatever limit it hit or still hits, it does not go on. What else waits does.
+  interrupted(chatId: Id): void {
+    const c = this.of(chatId);
+    c.hit = null;
+    if (!this.cutTurn(chatId)) c.cutWaits = false; // it was this turn that went on with a cut one
+    this.endWork([...c.turn.given, ...(this.host.runtime(chatId).given ?? [])]);
+    this.endCut(chatId, c.turn.cut);
+  }
+
+  private endCut(chatId: Id, cut = false): void {
+    const wait = this.wait(chatId);
+    if (wait && wait.cut !== cut) this.change(chatId, { wait: { ...wait, cut } });
+  }
+
   // Such a turn is over: all that waits on it waits for the chat to go on elsewhere.
   turnCut(chat: Chat, r: Runtime, hit: Hit): void {
     const activeJobs = r.jobs.filter((j) => j.active);
     for (const j of activeJobs) j.active = false;
-    const held: HeldTurn = {
+    let held: HeldTurn = {
       ...hit,
       turnWaiters: r.turnWaiters.splice(0),
       questions: r.questions.splice(0),
@@ -231,6 +307,12 @@ export class AtLimit {
       fromAccountName: this.host.accountOf(chat).name,
     };
     r.given = null;
+    // The user wrote on its screen during the look for a turn that was cut before: from here on the two are one.
+    const before = this.cutTurn(chat.id);
+    if (before) {
+      if (!before.given !== !held.given) this.of(chat.id).cutWaits = true; // one of them had begun its work, and goes on with it
+      held = before.joined = bothCut(before, held);
+    }
     this.change(chat.id, { errand: errandOf(held, this.look(chat.id)) });
     this.host.saveChat(chat);
     r.turnEnded?.();
@@ -261,18 +343,23 @@ export class AtLimit {
   freshTry(chatId: Id): void {
     const c = this.of(chatId);
     if (c.brake.fresh()) c.told = false;
-    c.cutWaits = false;
+    if (!this.cutTurn(chatId)) c.cutWaits = false; // else it goes on where that turn does
   }
 
+  // Neither its turn nor what waits in it starts by itself any more.
   stopped(chatId: Id): void {
-    this.of(chatId).hit = null;
-    const { errand, wait } = partsOf(this.of(chatId).state);
+    const c = this.of(chatId);
+    c.hit = null;
+    c.cutWaits = false;
+    this.endWork(this.host.store.queuedTo(chatId).map((m) => m.id));
+    this.endCut(chatId);
+    const { errand, wait } = partsOf(c.state);
     // It does not move any more: a later message begins its own look.
     this.change(chatId, { errand: errandOf(errand?.cut ?? null, null), wait: wait?.afterMerge ? { ...wait, afterMerge: false } : wait });
   }
 
   moveBegins(chatId: Id, why: Move['why'], to: Account): void {
-    this.change(chatId, { move: { why, to: to.name } });
+    this.change(chatId, { move: { why, to } });
   }
 
   // It is on another account now, and at no limit there. Part of the store's transaction that moves it.
@@ -285,10 +372,21 @@ export class AtLimit {
     chat.limitModel = null;
   }
 
-  // The move is over, on whatever account.
+  // The move is over, on whatever account. When the user moved it while the app looked for an account for its cut turn, that
+  // goes on there: their choice ends the look.
   moveEnds(chatId: Id): void {
+    const { move, errand } = partsOf(this.of(chatId).state);
+    const chat = this.host.chats.get(chatId);
     this.change(chatId, { move: null });
-    this.moveOver(chatId);
+    if (move?.why === 'limit') return this.moveOver(chatId);
+    if (errand?.cut && move?.why === 'user' && chat?.accountId === move.to.id && !this.host.closing()) {
+      try {
+        this.goOnWith(chat, errand.cut, move);
+      } catch (err) {
+        this.handoverBroke(chat, errand.cut, err);
+      }
+    }
+    this.wake(chatId);
   }
 
   // Nothing more comes of its cut turn: who waits on it.
@@ -304,8 +402,20 @@ export class AtLimit {
 
   // Lets go who waits for the end of a move, if none is under way any more.
   moveOver(chatId: Id): void {
-    if (this.inMove(chatId)) return;
+    if (!this.inMove(chatId)) this.wake(chatId);
+  }
+
+  private wake(chatId: Id): void {
     for (const goOn of this.of(chatId).waiters.splice(0)) goOn();
+  }
+
+  private woken(chatId: Id): Promise<void> {
+    return new Promise((goOn) => this.of(chatId).waiters.push(goOn));
+  }
+
+  // The end of a move that the user began while the app looked for an account.
+  private async theirMove(chatId: Id): Promise<void> {
+    while (this.isMoving(chatId) && !this.host.closing()) await this.woken(chatId);
   }
 
   // Waits until the chat is in no such move. Returns why a cut turn did not move, or null.
@@ -313,8 +423,9 @@ export class AtLimit {
     let held: HeldTurn | null = null;
     while (this.inMove(chat.id)) {
       held = this.cutTurn(chat.id);
-      await new Promise<void>((goOn) => this.of(chat.id).waiters.push(goOn));
+      await this.woken(chat.id);
     }
+    while (held?.joined) held = held.joined;
     return held?.failed ?? null;
   }
 
@@ -404,13 +515,14 @@ export class AtLimit {
   // An account was read (LimitReadings): who waited for its room, or for the time of its reset.
   read(accountId: Id, clears: boolean, models: ReadonlySet<string>, atStart: boolean): void {
     const held = (chat: Chat) => chat.accountId === accountId && chat.state === 'account_limit';
+    const waits: WaitsOn[] = [];
     for (const frees of [(m?: string | null) => !m && clears, (m?: string | null) => !!m && models.has(m)]) {
       for (const chat of this.host.chats.values()) {
         if (!held(chat) || !frees(chat.limitModel)) continue;
-        const r = this.host.runtime(chat.id);
-        if (!this.wait(chat.id)?.missed && !this.goesOnAlone(chat, r)) this.clearLimit(chat, r); // limitOver and roomAgain see to those
+        if (!this.wait(chat.id)?.missed && !this.goesOnAlone(chat, this.host.runtime(chat.id))) this.lift(chat, waits); // limitOver and roomAgain see to those
       }
     }
+    void this.tellRoom([], waits);
     // Fill missing reset times for chats waiting on this account or on one of its models.
     for (const chat of this.host.chats.values()) {
       if (!held(chat) || chat.limitResetsAt) continue;
@@ -427,11 +539,12 @@ export class AtLimit {
   // Clears a single model's block on this account (e.g. after a turn with that model succeeded early) and frees chats waiting on it.
   private clearModelBlocked(accountId: Id, model: string): void {
     if (!this.host.readings.clearModel(accountId, model)) return;
+    const waits: WaitsOn[] = [];
     for (const chat of this.host.chats.values()) {
       if (chat.accountId !== accountId || chat.state !== 'account_limit' || chat.limitModel !== model) continue;
-      const r = this.host.runtime(chat.id);
-      if (!this.goesOnAlone(chat, r)) this.clearLimit(chat, r);
+      if (!this.goesOnAlone(chat, this.host.runtime(chat.id))) this.lift(chat, waits);
     }
+    void this.tellRoom([], waits);
     this.roomAgain();
   }
 
@@ -441,13 +554,14 @@ export class AtLimit {
     if (host.closing() || host.accounts.get(account.id) !== account) return;
     if (host.cannotRun(account) || host.readings.accountFull(account.id).full) return;
     this.roomAgain(atStart);
+    const waits: WaitsOn[] = [];
     for (const chat of host.chats.values()) {
       if (chat.state !== 'account_limit' || host.doneText(chat) || host.heldByMerge(chat)) continue;
       const r = host.runtime(chat.id);
       if (this.holdsStart(chat.id) || r.stopping || host.atWork(r) || r.interrupting) continue;
       if (this.wait(chat.id)?.missed || this.goesOnAlone(chat, r)) continue; // limitOver and roomAgain see to those
       if (chat.accountId === account.id) {
-        if (!chat.limitModel || !host.readings.modelFull(account.id, chat.limitModel).full) this.clearLimit(chat, r);
+        if (!chat.limitModel || !host.readings.modelFull(account.id, chat.limitModel).full) this.lift(chat, waits);
         continue;
       }
       const rules = host.rulesFor(chat);
@@ -456,6 +570,30 @@ export class AtLimit {
       this.of(chat.id).brake.tried.delete(account.id);
       void this.lazyHandoverAndRun(chat);
     }
+    void this.tellRoom([], waits);
+  }
+
+  // Takes a chat off its limit where the rules do not let the app go on with what waits in it: `waits` tells the user.
+  private lift(chat: Chat, waits: WaitsOn[]): void {
+    const r = this.host.runtime(chat.id);
+    const wait = this.wait(chat.id);
+    if (wait && this.rests(chat) && this.hasWork(wait, r)) {
+      const room = this.handoverEnabled(chat) ? this.roomFor(chat, wait.model) : null;
+      waits.push({ chat, what: this.waitsIn(chat, r), model: wait.model, account: room?.name ?? this.accountName(chat, 'The account') });
+    }
+    this.clearLimit(chat, r);
+  }
+
+  // The user signs this account out, which stops these chats. What waited in them does not go on, and is not done.
+  signsOut(account: Account, stopped: Chat[]): void {
+    const waits = stopped.filter((c) => c.state === 'account_limit' && this.hasWork(this.wait(c.id), this.host.runtime(c.id)));
+    if (!waits.length) return;
+    const them = waits.length > 1 ? 'them' : 'it';
+    this.host.notify(
+      waits[0]!,
+      `Signing out of ${account.name} stopped ${waits.length} chat${waits.length > 1 ? 's' : ''} with work waiting`,
+      `Not done yet: ${waits.map((c) => this.waitsIn(c, this.host.runtime(c.id))).join(', ')}. Sign in to ${account.name} again or move ${them} to another account, then write to ${them} to go on.`,
+    );
   }
 
   // The rules let the app go on with what waits in this chat at its limit, and nothing but the limit is in the way.
@@ -466,8 +604,10 @@ export class AtLimit {
   }
 
   private hasWork(wait: Wait | null, r: Runtime): boolean {
-    return !!wait?.cut || r.queue.some((d) => !d.shell);
+    return !!wait?.cut || r.queue.some(this.isWork);
   }
+
+  private readonly isWork = (d: Delivery): boolean => !d.shell && !(d.messageId && this.ended.has(d.messageId));
 
   // Where the work that waits in this chat could go on now: on its own account if that has room, else on the one the rules
   // pick. After a try of the app's own that hit a limit again, the accounts that have not refused the chat come first.
@@ -538,8 +678,13 @@ export class AtLimit {
         return own;
       }
       this.holdForRoom(chat); // until it has moved
-      await this.lazyHandoverAndRun(chat, true, true);
-      if (chat.accountId !== own.id) return this.host.accounts.get(chat.accountId) ?? null;
+      const [what, { turn }] = [this.waitsIn(chat, r), c];
+      if (await this.lazyHandoverAndRun(chat, true, true)) return this.host.accounts.get(chat.accountId) ?? null;
+      if (chat.accountId !== own.id) {
+        // The user moved it meanwhile, or the account that it moved to was signed out just then: nothing has started.
+        if (this.restsSince(chat, turn) && c.state.kind === 'none') this.host.notify(chat, `${chat.name} did not go on by itself`, writeTo([what]));
+        return null;
+      }
       if (this.goesOnAlone(chat, r) && !this.roomFor(chat, model)) {
         takeBack(); // that account turned out to be full: nothing was started
         this.holdForRoom(chat);
@@ -576,17 +721,27 @@ export class AtLimit {
   }
 
   private waitsIn(chat: Chat, r: Runtime): string {
-    const n = r.queue.filter((d) => !d.shell).length;
+    const n = r.queue.filter(this.isWork).length;
     return `${chat.name} (${n ? `${n} message${n > 1 ? 's' : ''}` : 'cut off in its turn'})`;
   }
 
+  private whatIsFull(chat: Chat, model: string | null): string {
+    const account = this.accountName(chat, 'Its account');
+    return model ? `${modelLimitLabel(model)} on ${account}` : account;
+  }
+
+  // Work waits at a limit that does not say its end, and nothing starts it but the user.
+  private tellNoReset(who: string, chats: Chat[]): void {
+    const title = chats.length > 1 ? `${chats.length} chats wait at their limit` : `${chats[0]!.name} waits at its limit`;
+    const what = chats.map((c) => this.waitsIn(c, this.host.runtime(c.id)));
+    this.host.notify(chats[0]!, title, `${who} does not say when it can work again. ${writeTo(what)}`);
+  }
+
   // One notification for all that an account's room did: who goes on by itself and where, and whose work waits for the user.
-  private async tellRoom(on: GoesOn[], waits: (Omit<GoesOn, 'to'> & { account: string })[]): Promise<void> {
-    const went: typeof waits = [];
-    for (const g of on) {
-      const to = await g.to;
-      if (to) went.push({ ...g, account: to.name });
-    }
+  private async tellRoom(on: GoesOn[], waits: WaitsOn[]): Promise<void> {
+    const to = await Promise.all(on.map((g) => g.to));
+    // Not one that stands at a limit again by now, or could not start, or was stopped: the user has heard of that.
+    const went = on.flatMap((g, i): WaitsOn[] => (to[i] && !['account_limit', 'crashed', 'stopped'].includes(g.chat.state) ? [{ ...g, account: to[i].name }] : []));
     const all = [...went, ...waits];
     if (!all.length || this.host.closing()) return;
     const accounts = [...new Set(all.map((w) => w.account))];
@@ -596,20 +751,22 @@ export class AtLimit {
       const chats = went.filter((w) => w.account === account).map((w) => w.what);
       return `${chats.join(', ')} ${chats.length > 1 ? 'go on by themselves' : 'goes on by itself'} on ${account}.`;
     });
-    const wait = waits.length ? [`Work waits in ${waits.map((w) => w.what).join(', ')}. Write to ${waits.length > 1 ? 'them' : 'it'} to go on.`] : [];
+    const wait = waits.length ? [writeTo(waits.map((w) => w.what))] : [];
     this.host.notify(all[0]!.chat, `${models.length === 1 && models[0] ? `${modelLimitLabel(models[0])} on ${where}` : where} can work again`, [...goOn, ...wait].join(' '));
   }
 
   // The limit's time has passed. Where the rules let the app go on, waiting work goes on by itself (roomAgain). Else one that
   // has reset starts nothing: the user hears which chats of the account have work waiting. Without a reset time nobody knows:
-  // a chat with work waiting tries again; one without waits for new work.
+  // a chat with messages waiting tries again. A cut turn does not: the user hears that it waits. One without either waits for
+  // new work.
   private limitOver(chat: Chat): void {
     const { host } = this;
     const r = host.runtime(chat.id);
     const wait = this.wait(chat.id);
     if (!wait || host.closing()) return;
     if (!wait.resetsAt && !this.goesOnAlone(chat, r)) {
-      const last = r.queue.findLast((d) => !d.shell);
+      const last = r.queue.findLast(this.isWork);
+      if (chat.state === 'account_limit' ? !last && wait.cut : this.rests(chat) && this.hasWork(wait, r)) this.tellNoReset(this.whatIsFull(chat, wait.model), [chat]);
       if (chat.state !== 'account_limit' || !last) return;
       this.clearLimit(chat, r);
       last.restored = false;
@@ -620,16 +777,10 @@ export class AtLimit {
     host.readings.dropExpired(chat.accountId);
     const on: GoesOn[] = [];
     this.roomAgain(wait.missed, on); // missed: the app has just started
-    const waits: Parameters<typeof this.tellRoom>[1] = [];
+    const waits: WaitsOn[] = [];
     for (const c of host.chats.values()) {
       const limit = this.wait(c.id);
-      if (c.accountId !== chat.accountId || !limit?.resetsAt || limit.until > now) continue;
-      const cr = host.runtime(c.id);
-      if (c.state === 'account_limit' && this.hasWork(limit, cr)) {
-        const room = this.handoverEnabled(c) ? this.roomFor(c, limit.model) : null;
-        waits.push({ chat: c, what: this.waitsIn(c, cr), model: limit.model, account: (room ?? host.accounts.get(c.accountId))?.name ?? 'The account' });
-      }
-      this.clearLimit(c, cr);
+      if (c.accountId === chat.accountId && limit?.resetsAt && limit.until <= now) this.lift(c, waits);
     }
     void this.tellRoom(on, waits);
   }
@@ -818,6 +969,10 @@ export class AtLimit {
       if (abortIfStopped()) return;
       // A try of the app's own that did no work ends here: the next one is not before tryAt, on whatever account.
       target = c.brake.trying() ? null : await this.pickNextAccount(chat, held.model);
+      if (isHeld() && this.isMoving(chat.id)) {
+        await this.theirMove(chat.id);
+        continue; // it goes on there (moveEnds), or that move failed
+      }
       if (abortIfStopped()) return;
       if (!target) {
         const { told } = c;
@@ -860,7 +1015,14 @@ export class AtLimit {
       }
     }
     if (!isHeld() || host.closing() || host.chats.get(chat.id) !== chat || chat.state === 'stopped' || r.stopping) return;
+    this.goOnWith(chat, held, { why: 'limit', to: target });
+  }
 
+  // The chat goes on with its cut turn, on the account that it was moved to.
+  private goOnWith(chat: Chat, held: HeldTurn, moved: Move): void {
+    const { host } = this;
+    const c = this.of(chat.id);
+    const r = host.runtime(chat.id);
     this.change(chat.id, { errand: errandOf(null, this.look(chat.id)) });
     this.moveOver(chat.id); // what waited for this comes after what is queued here
     for (const j of held.activeJobs) j.active = true;
@@ -883,7 +1045,7 @@ export class AtLimit {
       const leftover = allWaiters.filter((a) => !matched.has(a));
       if (c.cutWaits) {
         // The turn that did no work was itself to go on with a cut one.
-        resume.push(goOnAfterMove(held.model, held.fromAccountName, target, held.turnFor, leftover[0] ?? null));
+        resume.push(goOnAfterMove(held.model, held.fromAccountName, moved, held.turnFor, leftover[0] ?? null));
         r.questions.push(...leftover.slice(1));
       } else if (resume.length) {
         // Only the last delivery in the batch triggers the turn; earlier ones ride in front of it as restored.
@@ -893,7 +1055,7 @@ export class AtLimit {
         // A prompt without a stored message id (e.g. typed on screen): carry waiters on one continuation prompt.
         const who = held.model ? `${modelLimitLabel(held.model)} on ${held.fromAccountName}` : held.fromAccountName;
         resume.push({
-          text: `[From the app] ${who} hit its limit before your turn started, so you were moved to ${target.name}. Please go on with your last message.`,
+          text: `[From the app] ${who} hit its limit before your turn started, so you were moved to ${moved.to.name}. Please go on with your last message.`,
           from: held.turnFor === 'user' ? 'user' : 'app',
           waiter: leftover[0] ?? null,
           messageId: null,
@@ -911,7 +1073,7 @@ export class AtLimit {
         if (d.messageId) r.shown.add(d.messageId);
         resume.push({ ...d, waiter: null, restored: true });
       }
-      resume.push(goOnAfterMove(held.model, held.fromAccountName, target, held.turnFor, openWaiters[0] ?? null));
+      resume.push(goOnAfterMove(held.model, held.fromAccountName, moved, held.turnFor, openWaiters[0] ?? null));
       c.cutWaits = true;
       r.questions.push(...openWaiters.slice(1), ...openQuestions);
     }
@@ -980,7 +1142,7 @@ export class AtLimit {
           if (still?.blocked && !told()) {
             why = wasStopped
               ? this.noRoomText(chat, this.nextReset(chat, still.model) ?? still.resetsAt, still.model)
-              : this.stopAtNoLimit(chat, r, false, still.resetsAt, still.model);
+              : this.stopAtNoLimit(chat, r, !!this.wait(chat.id)?.cut, still.resetsAt, still.model);
           }
         } else if (by && block.model && !told()) {
           if (wasStopped) why = this.atLimitText(chat, block);
@@ -1044,7 +1206,7 @@ export class AtLimit {
     const { cut = false, model = null } = this.wait(chat.id) ?? {};
     const from = this.accountName(chat, 'unknown');
     const moved = await this.tryLazyHandover(chat);
-    if (moved && cut && !other) this.runHeld(chat, r, goOnAfterMove(model, from, this.host.accountOf(chat), r.turnFor));
+    if (moved && cut && !other) this.runHeld(chat, r, goOnAfterMove(model, from, { why: 'limit', to: this.host.accountOf(chat) }, r.turnFor));
     return moved;
   }
 
@@ -1060,7 +1222,7 @@ export class AtLimit {
     if (host.atWork(r) || r.interrupting || r.userQuestions.size > 0 || r.permissionRequests.size > r.pairs.size) return false;
     const block = this.chatLimitBlock(chat);
     if (!block.blocked) return false;
-    const { tried } = this.of(chat.id).brake;
+    const { turn, brake: { tried } } = this.of(chat.id);
     const canRun = (id: Id) => host.accounts.has(id) && !host.cannotRun(host.accounts.get(id)!);
     tried.add(chat.accountId);
     for (;;) {
@@ -1069,7 +1231,12 @@ export class AtLimit {
         host.log(`looking for an account for ${this.who(chat)} failed: ${appError(err)}`);
         return null;
       });
+      if (this.isMoving(chat.id)) {
+        await this.theirMove(chat.id);
+        if (chat.accountId === from) continue; // it only began a new session, or that move failed
+      }
       if (!target || chat.accountId !== from) return false; // or it has moved meanwhile
+      if (this.of(chat.id).turn !== turn && this.wait(chat.id)) return false; // what this was for went in, and hit the limit: that waits now
       if (host.closing() || host.chats.get(chat.id) !== chat || isStopped() || host.doneText(chat) || host.heldByMerge(chat)) return false;
       try {
         await host.move(chat, target, { limitModel: block.model, quiet });
@@ -1090,52 +1257,55 @@ export class AtLimit {
     else void this.lazyHandoverAndRun(chat, true);
   }
 
-  // Starts what was kept in the chat at its limit, which starts no turn by itself. goOn: the prompt for a cut turn.
-  private runHeld(chat: Chat, r: Runtime, goOn: Delivery | null): void {
+  // Starts what was kept in the chat at its limit, which starts no turn by itself. goOn: the prompt for a cut turn. Is there any?
+  private runHeld(chat: Chat, r: Runtime, goOn: Delivery | null): boolean {
     const next = r.queue.findIndex((d) => !d.restored);
     if (goOn) {
       r.queue.splice(next < 0 ? r.queue.length : next, 0, goOn); // in front of what came since
       this.of(chat.id).cutWaits = true;
     } else if (next < 0) {
-      const last = r.queue.findLast((d) => !d.shell);
+      const last = r.queue.findLast(this.isWork);
       if (last) last.restored = false;
     }
-    this.runQueue(chat, r);
+    return this.runQueue(chat, r);
   }
 
-  private runQueue(chat: Chat, r: Runtime): void {
-    if (r.queue.some((d) => !d.restored)) this.host.run(chat);
+  private runQueue(chat: Chat, r: Runtime): boolean {
+    const starts = r.queue.some((d) => !d.restored);
+    if (starts) this.host.run(chat);
+    return starts;
   }
 
-  // held: what waits in it was kept at its limit and starts no turn by itself. quiet: the caller tells the user.
-  async lazyHandoverAndRun(chat: Chat, held = false, quiet = false): Promise<void> {
+  // held: what waits in it was kept at its limit and starts no turn by itself. quiet: the caller tells the user. Did it move,
+  // and go on with what waits in it?
+  async lazyHandoverAndRun(chat: Chat, held = false, quiet = false): Promise<boolean> {
     const { host } = this;
     const c = this.of(chat.id);
     const r = host.runtime(chat.id);
     this.limitText(chat); // a limit whose time has passed may let it go on by itself first
-    if (c.goingOn) return; // that move goes on with all that waits
+    if (c.goingOn) return false; // that move goes on with all that waits
     const other = this.look(chat.id); // who began that move puts the prompt to go on
     const { cut = false, model = null } = this.wait(chat.id) ?? {};
     const from = host.accountOf(chat).name;
     c.goingOn = true;
     const moved = await this.tryLazyHandover(chat, quiet).finally(() => (c.goingOn = false));
-    if (host.closing() || host.chats.get(chat.id) !== chat || chat.state === 'stopped' || r.stopping || host.doneText(chat)) return;
+    if (host.closing() || host.chats.get(chat.id) !== chat || chat.state === 'stopped' || r.stopping || host.doneText(chat)) return false;
     if (!moved && held && !quiet && this.goesOnAlone(chat, r)) this.holdForRoom(chat); // as the rules are now
     // A move that runs already goes on with all that waits. What came for a held chat meanwhile hears of the limit below.
-    if (!moved && ((held && !r.queue.some((d) => !d.restored)) || this.isMoving(chat.id))) return;
+    if (!moved && ((held && !r.queue.some((d) => !d.restored)) || this.isMoving(chat.id))) return false;
     if (moved) {
       const current = host.accounts.get(chat.accountId);
-      if (!current || host.cannotRun(current)) return;
-      if (held || cut) this.runHeld(chat, r, cut && !other ? goOnAfterMove(model, from, current, r.turnFor) : null);
-      else this.runQueue(chat, r);
-      return;
+      if (!current || host.cannotRun(current)) return false;
+      if (!held && !cut) return this.runQueue(chat, r);
+      return this.runHeld(chat, r, cut && !other ? goOnAfterMove(model, from, { why: 'limit', to: current }, r.turnFor) : null);
     }
     const blocked = this.chatLimitBlock(chat);
     if (blocked.blocked) {
-      host.failPending(chat.id, this.stopAtNoLimit(chat, r, cut, blocked.resetsAt, blocked.model));
+      host.failPending(chat.id, this.stopAtNoLimit(chat, r, cut || !!this.wait(chat.id)?.cut, blocked.resetsAt, blocked.model));
     } else {
       this.runQueue(chat, r);
     }
+    return false;
   }
 
   /* ---------- another model ---------- */
@@ -1155,24 +1325,42 @@ export class AtLimit {
     this.freshTry(chat.id);
     if (!resume || this.host.closing() || this.host.doneText(chat) || this.host.heldByMerge(chat)) return false;
     this.host.restore(chat);
-    const last = r.queue.findLast((d) => !d.shell);
+    const last = r.queue.findLast(this.isWork);
     if (last) {
       last.restored = false;
     } else if (was.cut) {
       const account = this.host.accountOf(chat);
       const label = account.models.find((m) => m.id === chat.model)?.label ?? chat.model;
       r.queue.push(goOnPrompt(`${modelLimitLabel(was.model)} on ${account.name} hit its limit in the middle of your turn, so the user switched you to ${label}.`, 'user'));
+      this.of(chat.id).cutWaits = true;
     }
     return true;
   }
 }
 
+const writeTo = (what: string[]): string => `Work waits in ${what.join(', ')}. Write to ${what.length > 1 ? 'them' : 'it'} to go on.`;
+
 const clock = (at: number): string => new Date(at).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 
 // For a turn that was cut after it had done some work.
-function goOnAfterMove(model: string | null, from: string, to: Account, turnFor: TurnFor, waiter: AskRec | null = null): Delivery {
+function goOnAfterMove(model: string | null, from: string, { why, to }: Move, turnFor: TurnFor, waiter: AskRec | null = null): Delivery {
   const who = model ? `${modelLimitLabel(model)} on ${from}` : `Your previous account (${from})`;
-  return goOnPrompt(`${who} hit its limit in the middle of your turn, so the app moved you to ${to.name}.`, turnFor, waiter);
+  return goOnPrompt(`${who} hit its limit in the middle of your turn, so the ${why === 'user' ? 'user' : 'app'} moved you to ${to.name}.`, turnFor, waiter);
+}
+
+// Two turns of one session, cut one after the other while the app looked for an account for the first: all that waits on
+// either waits on both. given: what of the two the model had not begun; null when it had begun both.
+function bothCut(a: HeldTurn, b: HeldTurn): HeldTurn {
+  return {
+    ...b,
+    cut: a.cut || b.cut,
+    given: a.given || b.given ? [...(a.given ?? []), ...(b.given ?? [])] : null,
+    turnWaiters: [...a.turnWaiters, ...b.turnWaiters],
+    questions: [...a.questions, ...b.questions],
+    during: [...a.during, ...b.during],
+    sentNow: [...a.sentNow, ...b.sentNow],
+    activeJobs: [...a.activeJobs, ...b.activeJobs],
+  };
 }
 
 function goOnPrompt(why: string, turnFor: TurnFor, waiter: AskRec | null = null): Delivery {
