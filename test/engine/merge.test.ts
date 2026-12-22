@@ -246,6 +246,10 @@ describe('without a remote', () => {
     git(t.worktreePath, 'checkout', '-q', '-b', 'elsewhere');
     expect((await mergeState(t)).blocker).toMatchObject({ text: 'the worktree is on elsewhere, not on task/x', ask: 'commit' });
     git(t.worktreePath, 'checkout', '-q', t.branch);
+    const inner = path.join(t.worktreePath, '.claude/worktrees/s');
+    git(t.worktreePath, 'worktree', 'add', '-q', '-b', 'sub', inner);
+    write(inner, 'two.txt', 'x');
+    expect((await mergeState({ ...t, codeWorktreePath: inner })).blocker).toMatchObject({ text: `the worktree at ${inner} has uncommitted changes`, items: ['two.txt'], ask: 'commit' });
     git(repo, 'checkout', '-q', '-b', 'other');
     const gone = path.join(root, 'gone');
     git(repo, 'worktree', 'add', '-q', gone, 'main');
