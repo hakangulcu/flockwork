@@ -48,7 +48,7 @@ export interface FinderDeps {
   leave(chats: Chat[]): void;
   closed(chat: Chat): void; // one off the map is not open now
   drop(chat: Chat): boolean; // the app's copy; false: it stays, for what only the app has of it
-  pastMessages(chat: Chat): Promise<void>;
+  pastMessages(): Promise<void>; // of all found chats whose past is not read yet, whoever brought them in
   log(line: string): void;
 }
 
@@ -134,21 +134,20 @@ export class ChatFinder {
     const depth = (s: OpenSession) => (byPid.has(s.pid) ? started.depth(byPid.get(s.pid)!) : 0);
     all.sort((a, b) => depth(a.s) - depth(b.s)); // a chat before those that it started
 
-    const fresh: Chat[] = [];
     for (const { adapter, s } of all) {
       const p = byPid.get(s.pid);
       const caller = p ? started.callerOf(p, s.accountId) : null;
       if (!s.sessionId || (s.headless && !caller)) continue;
       const known = { ...s, sessionId: s.sessionId };
       if (s.headless) this.late.set(`${p!.pid} ${p!.startedAt}`, { s: known, process: p!, adapter, until: Date.now() + LATE_MS });
-      if (s.accountId) await this.take(adapter, { ...known, accountId: s.accountId }, p, caller, fresh);
+      if (s.accountId) await this.take(adapter, { ...known, accountId: s.accountId }, p, caller);
       if (!this.goesOn()) return;
     }
-    await this.takeLate(byPid, fresh);
+    await this.takeLate(byPid);
     if (!this.goesOn()) return;
     await started.settle(processes);
     // Once all of them are here: a message belongs to two.
-    for (const chat of fresh) if (this.goesOn()) await this.deps.pastMessages(chat);
+    await this.deps.pastMessages();
   }
 
   private goesOn(): boolean {
@@ -156,11 +155,10 @@ export class ChatFinder {
   }
 
   // Shows one session, with what the chat that started it asked it.
-  private async take(adapter: Adapter, s: Known, p: Process | undefined, caller: Chat | null, fresh: Chat[]): Promise<void> {
+  private async take(adapter: Adapter, s: Known, p: Process | undefined, caller: Chat | null): Promise<void> {
     const { started, chatWith } = this.deps;
-    const chat = await this.found(adapter, s, caller).catch((err: unknown) => this.logOnce(`showing an open chat failed: ${appError(err)}`));
+    await this.found(adapter, s, caller).catch((err: unknown) => this.logOnce(`showing an open chat failed: ${appError(err)}`));
     if (!this.goesOn()) return;
-    if (chat) fresh.push(chat);
     const shown = chatWith(s.accountId, s.sessionId);
     if (!shown || !p || !s.headless) return;
     started.ran(shown, p);
@@ -168,36 +166,32 @@ export class ChatFinder {
   }
 
   // The runs that ended before they were on the map: their session files say whose they are.
-  private async takeLate(byPid: ReadonlyMap<number, Process>, fresh: Chat[]): Promise<void> {
+  private async takeLate(byPid: ReadonlyMap<number, Process>): Promise<void> {
     for (const [key, { s, process, adapter, until }] of this.late) {
       if (byPid.get(process.pid)?.startedAt === process.startedAt) continue;
       if (Date.now() > until) this.late.delete(key);
       const accounts = this.deps.accounts().filter((a) => this.deps.adapterOf(a) === adapter);
       const owner = s.accountId ?? accounts.find((a) => existsSync(adapter.sessionFile?.(a, s.sessionId, s.cwd) ?? ''))?.id;
       const caller = owner ? this.deps.started.callerOf(process, owner) : null;
-      if (owner && caller) await this.take(adapter, { ...s, accountId: owner }, process, caller, fresh);
+      if (owner && caller) await this.take(adapter, { ...s, accountId: owner }, process, caller);
       if (!this.goesOn()) return;
     }
   }
 
-  // The new chat, if there is one now.
-  private async found(adapter: Adapter, s: Known, caller: Chat | null): Promise<Chat | null> {
+  private async found(adapter: Adapter, s: Known, caller: Chat | null): Promise<void> {
     const here = this.deps.foundChats().find((c) => c.accountId === s.accountId && c.sessionId === s.sessionId);
-    if (here) {
-      await this.deps.shown(here, s);
-      return null;
-    }
+    if (here) return this.deps.shown(here, s);
     const key = `${s.accountId} ${s.sessionId}`;
-    if ((!caller && (this.noPlace.get(key) ?? 0) > this.deps.now()) || this.deps.holds(s.accountId, s.sessionId)) return null;
+    if ((!caller && (this.noPlace.get(key) ?? 0) > this.deps.now()) || this.deps.holds(s.accountId, s.sessionId)) return;
     const account = this.deps.accounts().find((a) => a.id === s.accountId);
     const chat = account && (await adapter.describeSession?.(account, s));
-    if (!chat) return null; // nothing is written yet
+    if (!chat) return; // nothing is written yet
     const place = caller ?? (await this.folderOf(chat.cwd));
     if (!place) {
       this.noPlace.set(key, this.deps.now() + NO_PLACE_MS);
-      return null;
+      return;
     }
-    return this.goesOn() ? this.deps.show(s, chat, place) : null;
+    if (this.goesOn()) await this.deps.show(s, chat, place);
   }
 
   // The repository of a folder, also when that is a worktree of it, else the folder itself; the nearest one that is still
