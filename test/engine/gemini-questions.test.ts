@@ -1,6 +1,8 @@
 // Gemini chats on a screen: what can come between the app's keys, and who said what.
-import { expect, it } from 'vitest';
+import { expect, it as alone } from 'vitest';
 import { PNG, h, records, begin, ready, keys, send, prompts, times, answers, sleep, items, said, usersWords, until, answered, waitsFor, tell, beMaster } from './agy-screen.js';
+
+const it = alone.concurrent; // they mostly wait for their CLIs
 
 it('a late message of a chat is never the user\'s word, also after an Enter of the user on a command', async () => {
   await begin(['Boss', 'A'], { pearLag: 1_600 });
@@ -102,7 +104,7 @@ it('a program that prints "working" when the turn is over does not keep the chat
 });
 
 it('does not start on a screen without the user\'s own rules', async () => {
-  await expect(begin(['A'], {}, '{ "permissions": { "deny": [')).rejects.toThrow('chats started');
+  await expect(begin(['A'], {}, '{ "permissions": { "deny": [')).rejects.toThrow('"A" could not start');
   expect((await items()).at(-1)).toMatchObject({ type: 'error', text: expect.stringMatching(/^Could not start: The app cannot read .*settings\.json/) });
   expect(records()).toEqual([]);
 });

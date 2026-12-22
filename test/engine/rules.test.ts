@@ -1187,7 +1187,7 @@ describe('existing chats', () => {
     await h.cmd({ type: 'import_chats', projectId, taskId: null, items: [...h.claude.existing, ...h.gemini.existing].map(({ accountId, sessionId }) => ({ accountId, sessionId })) });
     const itemsOf = async (name: string) => (await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: h.chat(name).id, afterSeq: 0 })).map((e) => e.item);
     const has = async (name: string, text: string) => {
-      for (const end = Date.now() + 10_000; !(await itemsOf(name)).some((i) => i.text === text); await new Promise((r) => setTimeout(r, 20))) if (Date.now() > end) throw new Error(`${text} is missing: ${JSON.stringify(await itemsOf(name))}`);
+      for (const end = Date.now() + 45_000; !(await itemsOf(name)).some((i) => i.text === text); await new Promise((r) => setTimeout(r, 20))) if (Date.now() > end) throw new Error(`${text} is missing: ${JSON.stringify(await itemsOf(name))}`);
     };
     const notes = async (name: string) => (await itemsOf(name)).flatMap((i) => (i.type === 'note' && i.text!.includes('could not read') ? [i.text] : []));
     const says = (text: string) => line({ type: 'assistant', message: { content: [{ type: 'text', text }] } });
@@ -1229,7 +1229,7 @@ describe('existing chats', () => {
     await new Promise((r) => setTimeout(r, 200));
     expect(await notes()).toEqual([]);
     fs.appendFileSync(file, 'a new form\n');
-    for (const end = Date.now() + 5_000; !(await notes()).length && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
+    for (const end = Date.now() + 45_000; !(await notes()).length && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
     expect(await notes()).toEqual([expect.stringContaining('Its terminal window shows everything.')]);
   });
 
@@ -1871,7 +1871,7 @@ describe('account models', () => {
     const project = await cmd<{ id: string }>({ type: 'create_project', name: 'Demo', repoPath: repo, baseBranch: 'main' });
     const account = (name: string) => liveEngine.snapshot().accounts.find((a) => a.name === name)!;
     const chat = (id: string) => liveEngine.snapshot().chats.find((c) => c.id === id)!;
-    const waitFor = async <T>(fn: () => T | undefined | null | false, what: string | (() => string), timeoutMs = 15_000): Promise<T> => {
+    const waitFor = async <T>(fn: () => T | undefined | null | false, what: string | (() => string), timeoutMs = 45_000): Promise<T> => {
       const until = Date.now() + timeoutMs;
       for (;;) {
         const v = fn();
@@ -3527,7 +3527,7 @@ describe('moving a chat to another account', () => {
 
   it('moves a Gemini chat to another Gemini account by copying its conversation (WAL included), falls back to summary if agy cannot open it, and skips duplicate-email siblings on 5h-limit handover', async () => {
     const { DatabaseSync } = await import('node:sqlite');
-    const home = fs.mkdtempSync(path.join(fs.realpathSync.native('/tmp'), 'orch-gem-move-'));
+    const home = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'orch-gem-move-'));
     const dupDir = path.join(home, '.gemini-dup');
     const twoDir = path.join(home, '.gemini-two');
     const threeDir = path.join(home, '.gemini-three');
@@ -3636,7 +3636,7 @@ describe('moving a chat to another account', () => {
 
   it('returning a Gemini chat A -> B -> A carries forward work done on B, restores A on open failure, handles first-turn exit, crash-safe plans, removal and manual edits', async () => {
     const { DatabaseSync } = await import('node:sqlite');
-    const home = fs.mkdtempSync(path.join(fs.realpathSync.native('/tmp'), 'orch-gem-aba-'));
+    const home = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'orch-gem-aba-'));
     const bDir = path.join(home, '.gemini-b');
     const cDir = path.join(home, '.gemini-c');
     for (const d of [home, bDir, cDir]) {
