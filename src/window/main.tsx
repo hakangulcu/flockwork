@@ -68,6 +68,10 @@ async function start() {
     const { NextMapPage } = await import('./demo/NextMapPage');
     return render(<NextMapPage which={params.get('map-next')!} play={params.has('play')} />);
   }
+  if (info.mode === 'demo' && params.has('map-states')) {
+    const { MapStatesPage } = await import('./demo/MapStatesPage');
+    return render(<MapStatesPage which={params.get('map-states')!} />);
+  }
   const day = params.get('day');
   const homeDay = HOME_DAYS.find((d) => d === params.get('home'));
   const conn: Connection =

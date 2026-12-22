@@ -3,11 +3,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Chat } from '../../shared/protocol';
 import { nameOf } from '../../shared/says';
-import { ChatFoot } from '../components/ChatFoot';
+import { ChatFoot } from '../calm/chat/ChatFoot';
+import { Conversation } from '../calm/chat/Conversation';
 import { ChatMenu } from '../calm/find/ChatMenu';
 import { Know } from '../components/ChatView';
 import { Screen, hasScreen, useFollowed } from '../components/Screen';
-import { Talk } from '../components/Talk';
 import { IconButton } from '../components/parts';
 import { ago } from '../model';
 import { useSession } from '../state/session';
@@ -88,7 +88,7 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
     >
       <div className="s-chat cp" ref={box} data-both={both || undefined} style={both ? ({ '--term': `${s.width}px` } as React.CSSProperties) : undefined}>
         <div className="s-said" hidden={own} role="log" aria-live="off" aria-label={`What ${nameOf(c)} and you wrote`}>
-          <Talk key={thing.seq ?? ''} model={model} c={c} run={run} place={thing.seq} mem={lineIn({ kind: 'chat', id: c.id })} writes onOpenChat={(id) => s.onGo({ kind: 'chat', id })} />
+          <Conversation key={thing.seq ?? ''} model={model} c={c} run={run} place={thing.seq} mem={lineIn({ kind: 'chat', id: c.id })} onGo={s.onGo} />
         </div>
         {terminal && (
           <div className="s-term" hidden={!own && !both} aria-label={`The terminal of ${nameOf(c)}`}>
