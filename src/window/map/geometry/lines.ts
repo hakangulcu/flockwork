@@ -41,6 +41,7 @@ export function draw(places: Places, lines: readonly Line[], before: Drawing = {
   for (let pass = 0; pass < 2; pass++) {
     for (const { l, a, b } of anew) {
       const old = tracks.get(l.id);
+      if (old && ways.alone(old.path)) continue;
       if (old) ways.mark(old.path, a, b, -1);
       const path = ways.find(a, b, l.kind);
       if (!path) continue;

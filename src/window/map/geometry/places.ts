@@ -190,7 +190,8 @@ function settled(bodies: readonly Body[], ties: Ties, before: Places, g: Ground,
   const fresh = (id: string) => !now.has(id);
   const roots = family.order.filter((id) => fresh(id) && !(leader.has(id) && fresh(leader.get(id)!)));
   const free = new Set(family.order.filter(fresh));
-  const blocks = roots.map((id) => ({ id, ...blockOf(id, by, led, free, talks, order, g) }));
+  const rows = sideBySide(roots, led, free, talks, order);
+  const blocks = roots.map((id) => ({ id, ...blockOf(id, by, rows, talks, g) }));
   const tied = (b: Block) => {
     let sum = 0;
     for (const t of talks) if ((b.at.has(t.from) && now.has(t.to)) || (b.at.has(t.to) && now.has(t.from))) sum += t.much ?? 1;
@@ -218,18 +219,17 @@ function boundsOf(all: readonly Rect[]): Rect {
   return { x, y, w: r - x, h: b - y };
 }
 
-// The leader over the middle, those it leads in as many rows as fill the window best, who talk with each other side by side.
-function blockOf(id: string, by: ReadonlyMap<string, Body>, led: ReadonlyMap<string, string[]>, free: ReadonlySet<string>, talks: readonly Talk[], order: Places, g: Ground): Block {
+// The leader over the middle, those it leads in as many rows as fill the window best.
+function blockOf(id: string, by: ReadonlyMap<string, Body>, rows: ReadonlyMap<string, readonly string[]>, talks: readonly Talk[], g: Ground): Block {
   const { w, h } = by.get(id)!;
   const room = g.gap + g.spare;
-  const kids = (led.get(id) ?? []).filter((k) => free.has(k)).map((k) => blockOf(k, by, led, free, talks, order, g));
-  if (!kids.length) return { w, h, at: new Map([[id, { x: 0, y: 0, w, h }]]) };
-  const row = sideBySide(kids, talks, order);
+  const row = (rows.get(id) ?? []).map((k) => blockOf(k, by, rows, talks, g));
+  if (!row.length) return { w, h, at: new Map([[id, { x: 0, y: 0, w, h }]]) };
   // Between two who talk there is room for their words, where a line between them goes across.
   const words = (a: string, b: string) => Math.max(room, ...talks.flatMap((t) => ((t.from === a && t.to === b) || (t.from === b && t.to === a) ? [t.room ?? 0] : [])));
   const after = (a: Block, b: Block) => (g.flow === 'down' ? words(first(a), first(b)) : room);
   const wide = (r: readonly Block[]) => r.reduce((sum, b, i) => sum + Math.ceil(b.w) + (i ? after(r[i - 1]!, b) : 0), 0);
-  const deep = g.flow === 'down' ? room : Math.max(...kids.map((k) => words(id, first(k))));
+  const deep = g.flow === 'down' ? room : Math.max(...row.map((k) => words(id, first(k))));
   let best: { rows: Block[][]; w: number; h: number } | null = null;
   let least = Infinity;
   for (let n = 1; n <= Math.ceil(Math.sqrt(row.length)); n++) {
@@ -268,40 +268,80 @@ function inRows(all: readonly Block[], n: number, room: number, long: number): B
   return rows;
 }
 
-// Changes places in a row as long as those who talk come nearer to each other by it.
-function sideBySide(kids: readonly Block[], talks: readonly Talk[], order: Places): Block[] {
-  const x = (b: Block) => {
-    const r = order[first(b)];
-    return r ? r.x + r.w / 2 : Infinity;
+// In which order those stand that someone leads: first as they stood, or came. Then they change places as long as those who
+// talk come nearer to each other by it. From the top down, so that one who talks with somebody far to the left stands left.
+function sideBySide(roots: readonly string[], led: ReadonlyMap<string, string[]>, free: ReadonlySet<string>, talks: readonly Talk[], order: Places): Map<string, string[]> {
+  const rows = new Map<string, string[]>();
+  const up = new Map<string, string>();
+  const under = new Map<string, string[]>(); // all below one, and itself
+  const place = new Map<string, number>(); // in its row
+  const x = (id: string) => (order[id] ? order[id].x + order[id].w / 2 : Infinity);
+  const collect = (id: string): string[] => {
+    const kids = (led.get(id) ?? []).filter((k) => free.has(k)).map((k, i) => ({ k, i, x: x(k) }));
+    const row = kids.sort((a, b) => (a.x === b.x ? a.i - b.i : a.x - b.x)).map(({ k }) => k);
+    rows.set(id, row);
+    row.forEach((k, i) => (up.set(k, id), place.set(k, i)));
+    const all = [id, ...row.flatMap(collect)];
+    under.set(id, all);
+    return all;
   };
-  const row = kids.map((b, i) => ({ b, i, x: x(b) })).sort((a, b) => (a.x === b.x ? a.i - b.i : a.x - b.x)).map(({ b }) => b);
-  const n = row.length;
-  if (n < 3) return row;
-  const much = row.map(() => new Float64Array(n));
-  let any = false;
-  const where = new Map(row.flatMap((b, i) => [...b.at.keys()].map((id) => [id, i] as const)));
-  for (const t of talks) {
-    const [a, b] = [where.get(t.from), where.get(t.to)];
-    if (a === undefined || b === undefined || a === b) continue;
-    much[a]![b]! += t.much ?? 1;
-    much[b]![a]! += t.much ?? 1;
-    any = true;
-  }
-  if (!any) return row;
-  const at = row.map((_, i) => i); // who stands there
-  for (let pass = 0; pass < 6; pass++) {
-    let changed = false;
-    for (let i = 0; i < n; i++) {
-      for (let j = i + 1; j < n; j++) {
-        const [a, b] = [much[at[i]!]!, much[at[j]!]!];
-        let gain = 0;
-        for (let k = 0; k < n; k++) if (k !== i && k !== j) gain += (a[at[k]!]! - b[at[k]!]!) * (Math.abs(i - k) - Math.abs(j - k));
-        if (gain <= 1e-9) continue;
-        [at[i], at[j]] = [at[j]!, at[i]!];
-        changed = true;
+  roots.forEach(collect);
+  const ties = new Map<string, { to: string; much: number }[]>();
+  const tie = (from: string, to: string, much: number) => {
+    const l = ties.get(from);
+    if (l) l.push({ to, much });
+    else ties.set(from, [{ to, much }]);
+  };
+  for (const t of talks) if (under.has(t.from) && under.has(t.to)) tie(t.from, t.to, t.much ?? 1), tie(t.to, t.from, t.much ?? 1);
+  const line = (id: string) => {
+    const l = [id];
+    for (let at = up.get(id); at !== undefined; at = up.get(at)) l.push(at);
+    return l.reverse();
+  };
+  // -1: `b` stands further left than `a`, where their lines of leaders part.
+  const side = (a: string, b: string) => {
+    const [p, q] = [line(a), line(b)];
+    let i = 0;
+    while (i < p.length && p[i] === q[i]) i++;
+    return i && i < p.length && i < q.length ? Math.sign(place.get(q[i]!)! - place.get(p[i]!)!) : 0;
+  };
+  const arrange = (id: string): void => {
+    const row = rows.get(id)!;
+    const n = row.length;
+    const where = new Map(row.flatMap((k, i) => under.get(k)!.map((m) => [m, i] as const)));
+    const much = row.map(() => new Float64Array(n));
+    const pull = new Float64Array(n); // to the right
+    let any = false;
+    for (const [m, i] of n > 1 ? where : []) {
+      for (const t of ties.get(m) ?? []) {
+        const j = where.get(t.to);
+        if (j === i) continue;
+        any = true;
+        if (j !== undefined) much[i]![j]! += t.much;
+        else pull[i]! += t.much * side(m, t.to);
       }
     }
-    if (!changed) break;
-  }
-  return at.map((i) => row[i]!);
+    if (any) {
+      const at = row.map((_, i) => i); // who stands there
+      let changed = true;
+      for (let pass = 0; changed && pass < 6; pass++) {
+        changed = false;
+        for (let i = 0; i < n; i++) {
+          for (let j = i + 1; j < n; j++) {
+            const [a, b] = [much[at[i]!]!, much[at[j]!]!];
+            let gain = (pull[at[i]!]! - pull[at[j]!]!) * (j - i);
+            for (let k = 0; k < n; k++) if (k !== i && k !== j) gain += (a[at[k]!]! - b[at[k]!]!) * (Math.abs(i - k) - Math.abs(j - k));
+            if (gain <= 1e-9) continue;
+            [at[i], at[j]] = [at[j]!, at[i]!];
+            changed = true;
+          }
+        }
+      }
+      rows.set(id, at.map((i) => row[i]!));
+      rows.get(id)!.forEach((k, i) => place.set(k, i));
+    }
+    rows.get(id)!.forEach(arrange);
+  };
+  roots.forEach(arrange);
+  return rows;
 }
