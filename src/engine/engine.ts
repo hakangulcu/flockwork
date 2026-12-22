@@ -206,10 +206,10 @@ const NEED_CHARS = 300;
 // How often the remote is asked whether a task's branch was merged: the timer, and so a project where a chat waits for a
 // merge; any other one; and at most after looks that failed.
 const MERGE_LOOK = { firstMs: 15_000, waitingMs: 60_000, usualMs: 5 * 60_000 };
-const GIVEN_BEFORE = '[From the app] You may have read this message already: the turn it came into was cut when the app ended, and no reply to it went out.';
-const LEFT_LOOK_MS = 3_000; // the CLIs that a dead engine left wait at most this long for their end
 const MERGE_LOOK_MAX_MS = 60 * 60_000;
 const WARM_MS = 60 * 60_000; // Claude keeps a main chat's cache one hour
+const GIVEN_BEFORE = '[From the app] You may have read this message already: the turn it came into was cut when the app ended, and no reply to it went out.';
+const LEFT_LOOK_MS = 3_000; // the CLIs that a dead engine left wait at most this long for their end
 
 export interface ToolResult {
   text: string;

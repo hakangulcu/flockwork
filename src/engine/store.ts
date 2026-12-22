@@ -2,7 +2,7 @@
 // Records are stored as JSON next to the few columns that queries need.
 
 import { DatabaseSync } from 'node:sqlite';
-import { closeSync, fsyncSync, mkdirSync, openSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import type {
   Account,
@@ -165,13 +165,12 @@ const parse = <T>(row: Row | undefined): T | undefined => (row ? (JSON.parse(Str
 export class Store {
   readonly db: DatabaseSync;
   private inAtomic = false;
-  private keepNow = false; // this transaction holds something that must outlive a power cut
-  private wal: number | null = null;
+  private keepNow = false; // this transaction holds something that must not be lost
 
   // NORMAL: a write does not wait for the disk, so the engine does not stand still while the disk is busy. An end of the
   // app, also a kill, loses nothing. A power cut or a crash of macOS can take the last writes, always the newest ones and
   // never a part of a transaction: a chat then reads a message twice. What must not be lost waits for the disk (keep).
-  constructor(private dataDir: string) {
+  constructor(dataDir: string) {
     mkdirSync(dataDir, { recursive: true });
     this.db = new DatabaseSync(path.join(dataDir, 'orchestrator.db'));
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 2000;');
@@ -199,16 +198,14 @@ export class Store {
 
   close(): void {
     this.db.close();
-    if (this.wal !== null) closeSync(this.wal);
-    this.wal = null;
   }
 
-  // Waits until the disk has all that was written so far. The journal stays the same file while the database is open.
+  // Waits until the disk has all that was written so far: a write that waits takes those before it with it, and this one
+  // changes nothing. Not Node's fsync, which also empties the drive's own cache, 20 ms and more each time.
   private keep(): void {
     if (this.inAtomic) return void (this.keepNow = true);
     this.keepNow = false;
-    this.wal ??= openSync(path.join(this.dataDir, 'orchestrator.db-wal'), 'r');
-    fsyncSync(this.wal);
+    this.db.exec(`PRAGMA synchronous = FULL; PRAGMA user_version = ${this.schemaVersion}; PRAGMA synchronous = NORMAL;`);
   }
 
   // Writes that belong together: an engine that dies in between leaves all of them or none. An error undoes nothing, as
