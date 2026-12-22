@@ -4,7 +4,8 @@
 @keyframes q-in{from{transform:translateY(6px);opacity:0}}
 @media (prefers-reduced-motion:reduce){[data-pages=new] dialog.ui-dialog{animation:none}}
 [data-pages=new] dialog.ui-dialog:is(.wide,.ask,.q-new,.q-hand){width:min(640px,calc(100vw - 32px));padding:24px var(--c-side-pad) 22px}
-[data-pages=new] dialog.ui-dialog::backdrop{background:light-dark(rgb(30 36 44/.28),rgb(6 7 8/.55))}
+[data-pages=new] dialog.ui-dialog:is(.q-new,.q-hand){width:min(680px,calc(100vw - 32px))}
+[data-pages=new] dialog.ui-dialog::backdrop{background:var(--c-veil)}
 [data-pages=new] .ui-dialog>header{margin-bottom:16px}[data-pages=new] .ui-dialog>header h2{font:var(--c-top);overflow-wrap:anywhere}
 [data-pages=new] .ui-dialog>header .ui-icon-button{align-self:flex-start;margin:-3px -9px 0 0}
 
@@ -31,9 +32,11 @@
 .q-asked{display:grid;grid-template-columns:72px minmax(0,1fr);gap:0 14px;margin-top:18px}
 .q-word{font:var(--c-small);line-height:32px;color:var(--c-ink3)}
 .q-picks{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-height:32px}.q-picks>*{max-width:260px}
-.q-note{margin-top:7px;font:var(--c-small);color:var(--c-ink2);overflow-wrap:anywhere}.q-note[data-full]{color:var(--c-failed)}
+.q-note{margin-top:7px;font:var(--c-small);color:var(--c-ink2);overflow-wrap:anywhere}.q-note+.q-note{margin-top:2px}.q-note[data-full]{color:var(--c-ink)}
 .q-note .c-link{margin-left:4px;font:inherit;color:var(--c-ink);font-weight:500}
-.q-new .q-what{min-height:104px;max-height:40vh;padding:12px 14px!important;resize:none;field-sizing:content}
+.q-new .q-what{min-height:104px;max-height:28vh;padding:12px 14px!important;resize:none;field-sizing:content}
+.q-new .ui-actions.end{position:sticky;bottom:-22px;margin:12px 0 -22px!important;padding:10px 0 22px;background:var(--c-card)}
+[data-pages=new] .ui-dialog.sure code{word-break:normal;overflow-wrap:anywhere}
 .q-new .ui-bar{margin-top:18px}
 .q-folded{font:var(--c-small);color:var(--c-ink3);margin-right:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .q-new .ui-actions .at-start{margin-right:0}.q-new .ui-actions:not(:has(.q-folded)) .at-start{margin-right:auto}
@@ -43,7 +46,7 @@
 /* accounts, or chats, side by side; the chosen one has the edge of the ink */
 .q-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px}
 .q-tiles:has(>:is(:nth-child(3),:nth-child(5),:nth-child(6),:nth-child(9)):last-child){grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
-.q-tile{position:relative;display:block;padding:8px 12px 9px;border:1px solid var(--c-edge);border-radius:var(--c-r-tip);cursor:default}
+.q-tile{position:relative;display:block;padding:8px 11px 9px;border:1px solid var(--c-edge);border-radius:var(--c-r-tip);cursor:default}
 .q-tile:hover{border-color:var(--c-ink3)}
 .q-tile:has(:checked){border-color:var(--c-ink);box-shadow:inset 0 0 0 .6px var(--c-ink);background:color-mix(in srgb,var(--c-ink) 4%,transparent)}
 .q-tile:has(:focus-visible){outline:2px solid var(--c-ink2);outline-offset:2px}.q-tile:has(:disabled){opacity:.6}
@@ -51,10 +54,11 @@
 .q-tile .c-who{display:flex;font:var(--c-words);font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .q-tile b{display:block;font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.q-tile b+.c-who{font:var(--c-small)}
 :is(.q-tile,.q-now) small{display:block;font:var(--c-small);color:var(--c-ink2)}:is(.q-tile,.q-now) small[data-is=unknown]{color:var(--c-ink3)}
-:is(.q-tile,.q-now) small[data-is=full]{color:var(--c-failed)}:is(.q-tile,.q-now) small[data-is=low]{color:var(--c-ink);font-weight:600}
+/* a full account is not a failure: strong, not red, as in the foot */
+:is(.q-tile,.q-now) small:is([data-is=low],[data-is=full]){color:var(--c-ink);font-weight:600}
 .q-now{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;min-height:32px}.q-names{padding-top:6px;overflow-wrap:anywhere}
-.q-hand form>.q-note{margin:12px 0 0 86px}.q-off{margin-top:18px;color:var(--c-ink1)}
-@media (max-width:560px){.q-asked{grid-template-columns:1fr}.q-more>.ui-check,.q-more>.q-note,.q-two,.q-hand form>.q-note{margin-left:0}}
+.q-off{margin-top:18px;color:var(--c-ink1)}
+@media (max-width:560px){.q-asked{grid-template-columns:1fr}.q-more>.ui-check,.q-more>.q-note,.q-two{margin-left:0}}
 
 /* a list of chats or folders: lines on the ground of the dialog, parted by a hair */
 [data-pages=new] .ui-dialog .repos{padding:0;background:none}

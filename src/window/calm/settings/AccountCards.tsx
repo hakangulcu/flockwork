@@ -1,4 +1,4 @@
-// The accounts in Settings: a card for each, in the colour of its vendor, with how much of it is used in words. A press on a
+// The accounts in Settings: a card for each, in the colour of its vendor, with how much of it is left in words. A press on a
 // card leads to all that can be done with the account.
 import { useState } from 'react';
 import type { Account, Id, RemovedAccount } from '../../../shared/protocol';
@@ -53,7 +53,7 @@ export function AccountCards({ model, run, onGo }: { model: Model; run: Run; onG
 export function Use({ a, model }: { a: Account; model: Model }) {
   const said = useWords(model, a);
   return said.length ? (
-    <ul className="cs-use" aria-label={`Use of ${a.name}`}>
+    <ul className="cs-use" aria-label={`Limits of ${a.name}`}>
       {said.map((x) => (
         <li key={x}>{x}</li>
       ))}

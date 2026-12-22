@@ -10,7 +10,7 @@ import * as days from './next-day';
 const wants = (id: string) =>
   id === 'q' ? (
     <Button small>Move to Claude Work</Button>
-  ) : (
+  ) : id !== 'u' && id !== 'l2' ? null : (
     <Actions>
       <Button small kind="filled">
         Allow

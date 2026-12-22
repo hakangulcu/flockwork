@@ -19,12 +19,12 @@ import { TrailView } from './components/Trail';
 import { OpenTrail } from './components/TrailButton';
 import { Settings, placeName, type Section, type SettingsAt } from './components/Settings';
 import { FirstSteps } from './calm/settings/FirstSteps';
+import { EmptyProject } from './calm/settings/EmptyProject';
 import { isNew } from './calm/settings/first';
 import { MapView } from './map/MapView';
-import type { ChatActs } from './map/chatItems';
-import { ChatWants } from './map/next/ChatWants';
+import { overChat } from './map/next/over/Over';
+import type { OverActs } from './map/next/over/state';
 import type { WingsHandle } from './map/next/wings';
-import { wantOf } from './map/scene';
 import { OpenSide } from './side/OpenSide';
 import { chatsOf, type Thing } from './side/thing';
 import { useSide } from './side/useSide';
@@ -241,6 +241,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     () => client.app && client.app.projects.filter((p) => hidden.has(p.id)).reduce((a, p) => withoutProject(a, p.id), client.app),
     [client.app, hidden],
   );
+  // The map paints from the state itself: a removed chat goes at once, as everywhere.
+  const mapApp = useMemo(() => (app && hidden.size ? { ...app, chats: app.chats.filter((c) => !hidden.has(c.id)) } : app), [app, hidden]);
   // Not connected: the last state stays on screen, but no chat is shown as working or waiting.
   const offline = demo === null && status !== 'open';
   const seen = useSeen(client.app && !offline ? client.app.chats : null, looking);
@@ -446,6 +448,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     setStartingTasks((x) => new Set([...x, id]));
     void run({ type: 'start_suggested_task', taskId: id }, `${model?.task(id)?.name ?? 'The task'} started`)
       .then(() => {
+        if (NEXT) return openThing({ kind: 'task', id });
         leaveSettings(() => {
           toMap();
           setSel('t:' + id);
@@ -473,12 +476,11 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     );
   };
   const goTask = (projectId: Id, taskId: Id) => {
+    if (NEXT) return openThing({ kind: 'task', id: taskId });
     leaveSettings(() => {
-      if (!NEXT) {
-        toMap();
-        setView(projectId);
-        setFitKey((k) => k + 1);
-      }
+      toMap();
+      setView(projectId);
+      setFitKey((k) => k + 1);
       setSel('t:' + taskId);
       setPanel('task');
     }, 'open the task');
@@ -507,6 +509,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     }, 'show that on the map');
   };
   const openTask = (taskId: Id) => {
+    if (NEXT) return openThing({ kind: 'task', id: taskId });
     leaveSettings(() => {
       toMap();
       const projectId = model?.task(taskId)?.projectId;
@@ -958,7 +961,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const offbar = offline && (
     <MessageBar
       className="offbar"
-      tone="needs"
+      tone={!NEXT ? 'needs' : engine?.state === 'failed' ? 'stuck' : undefined}
       actions={
         engine?.state === 'failed' && bridge ? (
           <>
@@ -999,13 +1002,13 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const logHeight = clampSize(logSize, LOG_HEIGHT, logRoom);
   const sideRoom = sideLimits(width, treeOpen);
   const sideWidth = clampSize(sideSize, sideWidthOf(width), sideRoom);
-  const onMap = NEXT && side.shown && chatsOf(model, side.shown)[0]?.projectId;
+  const onMap = NEXT && side.shown && (side.shown.kind === 'task' ? model.task(side.shown.id) : chatsOf(model, side.shown)[0])?.projectId;
   const overlay = NEXT && side.shown ? side.covers : panelOpen && width <= NARROW ? sideWidth : 0;
 
   // Nothing of a project is on the map (its chats may be in done tasks): the map says what to do next.
+  const noChats = view !== 'all' && !model.chats.some((c) => c.projectId === view && model.live(c));
   const emptyProject =
-    view !== 'all' &&
-    !model.chats.some((c) => c.projectId === view && model.live(c)) &&
+    noChats &&
     !model.tasks.some((t) => t.projectId === view && (t.status === 'open' || t.status === 'suggested'));
   // No account can run a chat: say so before the user tries.
   const noAccount = model.offline || model.usableAccounts.length
@@ -1137,12 +1140,13 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     </main>
   );
   // What a chat's card on the map can have done.
-  const chatActs: ChatActs = {
+  const chatActs: OverActs = {
     model,
     onOpenChat: open,
     onFullChat: openFull,
     onOpenAgent: openAgent,
     onAnswer: answer,
+    onReply: (chatId, requestId, answers) => onHome({ do: 'answer', chatId, requestId, answers }),
     onStop: (id) => void run({ type: 'stop_chat', chatId: id }, `Stopped ${model.chat(id)?.name ?? 'the chat'}`),
     onRestart: (id) => void run({ type: 'restart_chat', chatId: id }, `Restarting ${model.chat(id)?.name ?? 'the chat'}`),
     onMove: (id, accountId) => void run({ type: 'move_chat_account', chatId: id, accountId }, `Moved ${model.chat(id)?.name ?? 'the chat'} to ${model.account(accountId).name}`),
@@ -1158,7 +1162,10 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const overMap = (
     <>
       {offbar}
-      {emptyProject && (
+      {noChats && NEXT && (
+        <EmptyProject before={model.tasks.some((t) => t.projectId === view && t.status === 'done')} noAccount={noAccount} onSettings={openSetup} onChat={openNewChat} onTask={openNewTask} />
+      )}
+      {emptyProject && !NEXT && (
         <div className="over pass">
           <Empty title={model.tasks.some((t) => t.projectId === view && t.status === 'done') ? 'Nothing open here' : 'Nothing here yet'}>
           <p>
@@ -1194,7 +1201,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         <Suspense>
           <NextMap
             ref={nextMap}
-            app={app!}
+            app={mapApp!}
             transcripts={client.transcripts}
             project={shown}
             offline={offline}
@@ -1202,10 +1209,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             sideWidth={side.covers}
             onOpen={openThing}
             onBlank={() => (side.shown ? side.onShut() : panel && shutAll())}
-            wants={(id) => {
-              const c = model.chat(id);
-              return c && wantOf(model, c) ? <ChatWants acts={chatActs} c={c} /> : null;
-            }}
+            wants={(id) => overChat(chatActs, id)}
           />
         </Suspense>
         {overMap}
@@ -1261,6 +1265,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         onNewProject={() => setDialog('project')}
         onProjectSettings={(id) => openSettings('p:' + id)}
         onRecord={setRecordOf}
+        onNewChatIn={(id) => openNew({ project: id })}
+        onRemoveProject={askRemoveProject}
         onList={NEXT ? () => setTreeOpen(!treeOpen) : undefined}
         list={treeOpen}
         onImport={() => setDialog('existing')}
@@ -1337,7 +1343,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
                   onAct={onHome}
                   onMerges={setMerges}
                 >
-                  {offbar}
+                  {engineNote && offbar}
                   {toastBox}
                 </NextHome>
               </Suspense>
@@ -1432,6 +1438,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
               {...side}
               thing={side.shown}
               model={model}
+              conn={conn}
+              tasks={{ starting: startingTasks, onStart: startSuggested, onNewChat: newChatIn }}
               run={run}
               goOn={goOn}
               project={shown}

@@ -114,7 +114,7 @@ import { AtLimit, type Refusal } from './limits.js';
 import { LimitReadings, type LIMITS_POLL } from './limit-readings.js';
 import { paceLine, paceNews } from './pace.js';
 import { Tally } from './tally.js';
-import { isNumber, mapOf, saved } from './saved.js';
+import { isNumber, isText, listOf, mapOf, saved } from './saved.js';
 import { ImageStore, inspectImage } from './images.js';
 import { Screens, type Viewer } from './screens.js';
 import { Sleep } from './sleep.js';
@@ -480,6 +480,7 @@ function effortUpTo(level: Effort, account: Account, model: string): Effort | nu
 }
 
 const short = (id: string): string => id.slice(0, 8);
+const isOwed = (v: unknown): v is [Id, 'owed' | 'waits' | 'limit'] => Array.isArray(v) && isText(v[0]) && ['owed', 'waits', 'limit'].includes(v[1]);
 const LOOK_COLORS: Account['look']['color'][] = ['blue', 'orange', 'green', 'teal', 'purple', 'gray'];
 const LOOK_ICONS: Account['look']['icon'][] = ['briefcase', 'person', 'star', 'diamond', 'circle', 'server'];
 
@@ -990,6 +991,7 @@ export class Engine {
       cannotRun: (a) => this.cannotRun(a),
       separate: (id) => this.isAccountSeparate(id),
       canMove: (from, to) => this.canAccountsMove(from, to),
+      companyForbids: (from, to) => (accountsCanMove(from, to, (id) => this.accountGroup(id)) ? this.policy.moving(from, to) : null),
       assertMayWrite: (by, chat) => {
         this.caller(by.id); // may have been stopped, or moved to a local model, while this call was checked
         const wall = this.chatWallReason(by.accountId, chat.accountId);
@@ -1183,7 +1185,7 @@ export class Engine {
     this.tally.cutByEnd(cutByEnd);
     this.onEvent((e) => this.tally.hears(e));
     // A tell that still waits, or that a turn read which a limit cut, gets its reply later. Nothing comes of any other one.
-    for (const [id, state] of JSON.parse(this.store.setting('owedTells') ?? '[]') as [Id, 'owed' | 'waits' | 'limit'][]) {
+    for (const [id, state] of listOf(saved(this.store, 'owedTells'), isOwed)) {
       const m = this.store.getMessage(id);
       const chat = m && this.chats.get(m.to);
       if (!chat || !['queued', 'delivered'].includes(m.status)) continue;
@@ -2480,7 +2482,7 @@ export class Engine {
   // The folders that a chat was in before it was taken into another one: what it knows from there stays under their rules.
   // Kept for the chat, and for each of its sessions, which can come into the app again as another chat.
   private cameFrom(chat: Pick<Chat, 'id' | 'sessionId'>): string[] {
-    return [chat.id, chat.sessionId].flatMap((id) => (id ? (JSON.parse(this.store.setting(`from:${id}`) ?? '[]') as string[]) : []));
+    return [chat.id, chat.sessionId].flatMap((id) => (id ? listOf(saved(this.store, `from:${id}`), isText) : []));
   }
 
   private keepFrom(chat: Chat, folders: string[]): void {
@@ -2638,7 +2640,7 @@ export class Engine {
       if (r.startGen !== gen) throw new Error('Stopped before it started.');
       const blocked = this.cannotRun(account) ?? this.rulesFor(chat.projectId, chat.taskId).closed?.[account.provider];
       if (blocked) throw new Error(blocked);
-      await this.assertRanHere(chat);
+      if (chat.sessionId) await this.assertRanHere(chat);
       if (r.startGen !== gen) throw new Error('Stopped before it started.');
       this.settleFork(chat);
       let handoff = this.store.handoff(chat.id);
@@ -4331,9 +4333,9 @@ export class Engine {
         at: m.at,
         byLocal: m.byLocal,
         ...(m.from === chat.id ? { to: nameOf(m.to) } : {}),
-        ...(m.from !== chat.id ? {} : m.status === 'queued' ? { state: 'not read yet' } : m.status === 'failed' ? { state: 'not delivered' } : m.kind === 'tell' && !hasReply(this.store, m.id) ? { state: 'delivered, no reply so far' } : {}),
+        ...(m.status === 'answered' ? { state: 'answered' } : m.from !== chat.id ? {} : m.status === 'queued' ? { state: 'not read yet' } : m.status === 'failed' ? { state: 'not delivered' } : m.kind === 'tell' && !hasReply(this.store, m.id) ? { state: 'delivered, no reply so far' } : {}),
       }));
-    const rules = this.rulesFor(chat.projectId, chat.taskId);
+    const rules = this.rulesOf(chat);
     const brief = buildHandoverBrief(
       {
         chat,
@@ -5324,6 +5326,7 @@ export class Engine {
     const hidden = this.hiddenReason(this.rulesOf(caller), target);
     if (hidden) throw new ToolError(`Refused: "${target.name}" is hidden from you because ${hidden}.`);
     // A rule holds for the chat wherever it lives: its own scope may ban its account, whatever the caller's allows.
+    if (this.policy.on) await this.policy.askAgain(this.accountOf(target));
     const own = this.policy.refusal(target) ?? accountRefusal(this.rulesFor(target.projectId, target.taskId), this.accountOf(target));
     if (own) throw new ToolError(`Refused: "${target.name}" may not run under its own rules: ${own}.`);
     if (await this.stillOpenElsewhere(target, false)) {
@@ -6143,7 +6146,9 @@ export class Engine {
     const caller = this.caller(chatId);
     const task = args.taskId ? this.taskOf(caller, args.taskId) : caller.taskId ? this.tasks.get(caller.taskId) : undefined;
     // The rules of the task the chat opens in hold for it.
-    const rules = this.rulesFor(caller.projectId, task?.id ?? null);
+    // So do those of the folders that its opener knows from: what it tells the new chat is not to get past them.
+    const known = [caller.cwd, ...this.cameFrom(caller)];
+    const rules = this.rulesFor(caller.projectId, task?.id ?? null, ...(this.policy.on ? known : []));
     const visibleAccounts = [...this.accounts.values()].filter((a) => this.canChatsTalk(caller.accountId, a.id));
     const names = visibleAccounts.map((a) => a.name).join(', ');
     let account: Account | undefined;
@@ -6180,7 +6185,10 @@ export class Engine {
       account = this.atLimit.accountToOpen(account, rules, defaultModel, (id) => this.canChatsTalk(caller.accountId, id));
     }
     const refusal = accountRefusal(rules, account);
-    if (refusal) throw new ToolError(`Refused: ${refusal}.`);
+    if (refusal) {
+      void this.policy.askAgain(account); // for the next try
+      throw new ToolError(`Refused: ${refusal}.`);
+    }
     this.assertRunnable(account, (m) => new ToolError(m));
     const closed = task && this.taskClosed(task);
     if (closed) throw new ToolError(closed);
@@ -6241,6 +6249,8 @@ export class Engine {
       card,
       openReason: args.reason,
     });
+    const usual = [this.projects.get(caller.projectId)?.repoPath, caller.taskId ? this.tasks.get(caller.taskId)?.worktreePath : null];
+    this.keepFrom(chat, known.filter((f) => !usual.includes(f)));
     if (args.coder && task) {
       task.coderChatId = chat.id;
       this.saveTask(task);
@@ -7093,8 +7103,9 @@ export class Engine {
   }
 
   // The same for a chat that is there, with what it is set to. What runs goes on while the company's rules cannot be read.
-  private assertMayWork(chat: Chat): void {
+  private async assertMayWork(chat: Chat): Promise<void> {
     if (this.policy.broken && this.runtime(chat.id).inTurn) return;
+    if (this.policy.on) await this.policy.askAgain(this.accountOf(chat));
     const why = this.policy.refusal(chat);
     if (why) throw new Error(`Refused: ${why}.`);
     this.assertAllowed(chat.projectId, chat.taskId, this.accountOf(chat));
@@ -7129,7 +7140,7 @@ export class Engine {
     const waited = this.atLimit.inMove(chat.id);
     const refusal = await this.atLimit.whyNot(chat, null);
     if (refusal) throw new Error(refusal.why);
-    this.assertMayWork(chat);
+    await this.assertMayWork(chat);
     if (!r.proc && !existsSync(chat.cwd)) {
       throw new Error(`"${chat.name}" cannot start: its folder ${chat.cwd} is gone${chat.taskId ? ' (Finish removed the task worktree)' : ''}.`);
     }
@@ -8320,6 +8331,7 @@ export class Engine {
         const project = this.ownProject(cmd.projectId);
         const account = this.accounts.get(cmd.accountId);
         if (!account) throw new Error(`No account ${cmd.accountId}`);
+        if (this.policy.on) await this.policy.askAgain(account);
         this.assertAllowed(project.id, cmd.taskId, account);
         this.assertRunnable(account);
         const badName = nameProblem(cmd.name.trim());
@@ -8428,7 +8440,7 @@ export class Engine {
         if (await this.stillOpenElsewhere(chat)) throw new Error(`"${chat.name}" is open elsewhere: read only until it is closed there.`);
         const done = this.doneText(chat);
         if (done) throw new Error(done);
-        this.assertMayWork(chat);
+        await this.assertMayWork(chat);
         this.assertRunnable(this.accountOf(chat));
         if (!existsSync(chat.cwd)) throw new Error(`"${chat.name}" cannot start: its folder ${chat.cwd} is gone.`);
         // The user starts it on purpose: what other chats sent it meanwhile is its first turn, all of it in the order it was
@@ -8793,7 +8805,7 @@ export class Engine {
       }
       case 'set_chats_cross_account': {
         if (cmd.on && this.policy.broken) throw new Error(`Refused: ${this.policy.broken}.`);
-        if (cmd.on && !this.policy.acrossAccounts) throw new Error('Refused: the company\'s rules do not let chats write to chats on another account.');
+        if (cmd.on && this.policy.noCrossing) throw new Error(`Refused: ${this.policy.noCrossing}.`);
         const wasOn = this.chatsCrossAccount;
         this.chatsCrossAccount = cmd.on;
         this.store.putSetting('chatsCrossAccount', cmd.on ? 'true' : 'false');
