@@ -10,7 +10,7 @@ export interface Limits {
 export const LOG_HEIGHT = 180;
 export const SIDE_WIDTH = 400;
 export const NARROW = 1080; // up to this window width the side panel floats over the map (as in styles.css)
-const NO_TREE = 860; // up to this width the chat tree is hidden (as in styles.css)
+export const NO_TREE = 860; // up to this width the chat tree is hidden (as in styles.css)
 const TREE = 256;
 const MAP_HEIGHT = 170; // the map always keeps at least this much
 const MAP_WIDTH = 320; // beside the side panel

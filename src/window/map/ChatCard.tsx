@@ -27,7 +27,7 @@ export const ChatCard = memo(function ChatCard({ model, c, x, y, w, drawn, picke
   const a = model.account(c.accountId);
   const quiet = ['done', 'new', 'paused'].includes(model.dot(c));
   return (
-    <div className={['chat', quiet && 'quiet', picked && 'picked', own && 'own', fade && 'fade'].filter(Boolean).join(' ')} style={{ left: x, top: y, width: w, height: CARD_H }} onContextMenu={(e) => act.menu(e, c)}>
+    <div className={['chat', quiet && 'quiet', picked && 'picked', own && 'kin', fade && 'fade'].filter(Boolean).join(' ')} style={{ left: x, top: y, width: w, height: CARD_H }} onContextMenu={(e) => act.menu(e, c)}>
       <button className="stop" data-at={c.id} tabIndex={-1} aria-label={`${c.name}, ${a.name}, ${model.label(c)}`} aria-pressed={picked} title={about(model, c)} onClick={() => act.open(c)} onDoubleClick={() => act.full(c)}>
         <span>
           <Sign is={signOf(model, c)} />

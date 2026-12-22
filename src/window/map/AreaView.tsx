@@ -3,8 +3,7 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
 import { AllowButton } from '../components/AllowButton';
-import { Own } from '../components/icons';
-import { Button, Chip, IconButton, Sign } from '../components/parts';
+import { AccountIcon, Button, Chip, IconButton, Sign } from '../components/parts';
 import { ToolInput } from '../components/writePreview';
 import { Model, alternateModel, freeMoveAccount, inputText, modelLimitLabel, shortPath, wantsTo, writePreview, type Pending, type Shape } from '../model';
 import { chatsTitle } from '../taskFold';
@@ -254,11 +253,12 @@ function Offer({ model, a, box, starting, sel, act }: AreaProps) {
   const task = a.task!;
   const by = model.named(task.suggestedBy);
   return (
-    <section className={'area offer' + (sel === `t:${task.id}` ? ' picked' : '')} style={place(box)} aria-label={`Suggested task: ${task.name}`}>
+    <section className={'area suggested' + (sel === `t:${task.id}` ? ' picked' : '')} style={place(box)} aria-label={`Suggested task: ${task.name}`}>
       <header>
         <button className="name" title={`${task.name}\nClick for its details`} onClick={() => act.task(task.id)}>
           {task.name}
         </button>
+        <Chip>Suggested</Chip>
       </header>
       <p title={task.reason ?? ''}>{task.reason}</p>
       <footer>
@@ -268,7 +268,11 @@ function Offer({ model, a, box, starting, sel, act }: AreaProps) {
         <Button title="Not this task" disabled={starting} onClick={() => act.dismissTask(task.id)}>
           Dismiss
         </Button>
-        <span className="none">{by ? <>Suggested by <Own account={model.account(by.accountId)} /> {by.name}</> : 'Suggested by a chat'}</span>
+        {by && (
+          <span className="by" title={`Suggested by ${by.name}`}>
+            <AccountIcon account={model.account(by.accountId)} /> <span>{by.name}</span>
+          </span>
+        )}
       </footer>
     </section>
   );

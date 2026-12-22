@@ -25,7 +25,7 @@ import { takeScreen } from './state/screens';
 import { useSeen } from './state/seen';
 import { forget, useSession } from './state/session';
 import { useFolds } from './state/folds';
-import { LOG_HEIGHT, NARROW, SIDE_WIDTH, clampSize, logLimits, mapWidth, sideLimits, usePanelSize, useShown } from './state/sizes';
+import { LOG_HEIGHT, NARROW, NO_TREE, SIDE_WIDTH, clampSize, logLimits, mapWidth, sideLimits, usePanelSize, useShown } from './state/sizes';
 import { fetchTranscript, heldThrough } from './state/transcript';
 import { Actions, Button, Empty, MessageBar } from './components/parts';
 
@@ -485,6 +485,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           return;
         }
         case 'find': {
+          if (width <= NO_TREE) return;
           e.preventDefault();
           setTreeOpen(true);
           setFinds((n) => n + 1);
@@ -826,7 +827,10 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         onGo={go}
         onOpenChat={open}
         onAnswer={answer}
-        onToggleNeedsOnly={() => setNeedsOnly((x) => !x)}
+        onToggleNeedsOnly={() => {
+          setNeedsOnly(!needsOnly);
+          if (!needsOnly) setTreeOpen(true);
+        }}
         onPalette={() => setPaletteOpen(true)}
         onRules={() => {
           setPanel('rules');
@@ -1007,6 +1011,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
               view={view}
               tree={treeOpen}
               log={logOpen}
+              overlay={overlay}
               onTree={() => setTreeOpen(!treeOpen)}
               onLog={() => setLogOpen(!logOpen)}
               onZoom={(dir) => setZoomCmd((z) => ({ dir, seq: (z?.seq ?? 0) + 1 }))}

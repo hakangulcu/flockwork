@@ -4,9 +4,10 @@ import { LastSaid } from '../components/messages';
 import { Button, IconButton } from '../components/parts';
 import type { Model } from '../model';
 
-export function MapBar({ model, view, tree, log, onTree, onLog, onZoom }: { model: Model; view: string; tree: boolean; log: boolean; onTree(): void; onLog(): void; onZoom(dir: 'in' | 'out' | 'fit'): void }) {
+// `overlay`: how much of its right end the side panel covers.
+export function MapBar({ model, view, tree, log, overlay, onTree, onLog, onZoom }: { model: Model; view: string; tree: boolean; log: boolean; overlay: number; onTree(): void; onLog(): void; onZoom(dir: 'in' | 'out' | 'fit'): void }) {
   return (
-    <footer className="map-bar">
+    <footer className="map-bar" style={overlay ? { paddingRight: overlay } : undefined}>
       <Button className="to-tree" aria-pressed={tree} title={`${tree ? 'Hide' : 'Show'} the list of all chats (⌘F finds one)`} onClick={onTree}>
         Chats
       </Button>

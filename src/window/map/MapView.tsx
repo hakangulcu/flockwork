@@ -552,7 +552,7 @@ export function MapView(props: MapProps) {
             })}
             <svg className="lines">
               {[...board.areas.flatMap((a) => a.boss), ...board.links].map((l) => (
-                <path key={`${l.from} ${l.to}`} className={'boss' + (chosen && (l.from === chosen || l.to === chosen) ? ' own' : '')} data-p={`${l.from} ${l.to}`} d={round(l.pts)} />
+                <path key={`${l.from} ${l.to}`} className={'boss' + (chosen && (l.from === chosen || l.to === chosen) ? ' kin' : '')} data-p={`${l.from} ${l.to}`} d={round(l.pts)} />
               ))}
               {talks.map((x, i) => line(x, lines[i]!))}
               <g ref={flyRef} />

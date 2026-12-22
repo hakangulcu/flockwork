@@ -4,7 +4,7 @@
 .world{--least:12px;--tiny:max(var(--small),var(--least));--plain:max(var(--normal),var(--least));--head:max(var(--title),var(--least));--sign:max(12px,var(--least));position:absolute;left:0;top:0;transform-origin:0 0;font-size:var(--plain);line-height:max(20px,calc(var(--least)*1.4));user-select:none;-webkit-user-select:none}
 .world.ease{transition:transform var(--slow)}
 .world :is(.near,.far){position:absolute;inset:0}
-.world .ui-sign{width:var(--sign);height:var(--sign)}.world :is(.ui-button,.name){font-size:var(--plain)}.world .ui-chip{font-size:var(--tiny)}.world .own{font-size:var(--tiny)}
+.world .ui-sign{width:var(--sign);height:var(--sign)}.world :is(.ui-button,.name){font-size:var(--plain)}.world .ui-chip{font-size:var(--tiny)}
 
 /* ---------- the areas ---------- */
 .area,.band{position:absolute;left:0;top:0;border-radius:var(--r-area);background:var(--area);transition:transform var(--slow),height var(--slow)}
@@ -16,13 +16,13 @@
 .area>header .name{margin-right:auto}.area .more{display:flex;align-items:center;gap:var(--s4);flex:none;max-width:0;opacity:0;overflow:hidden;transition:opacity var(--fast)}.area:hover .more,.more:focus-within,.more.on{max-width:none;opacity:1}
 .area>footer{position:absolute;inset:auto var(--s20) var(--s16);display:flex;align-items:center;gap:var(--s8);height:32px;font-size:var(--tiny);white-space:nowrap}
 .area>footer>.ui-button.text:first-child{margin-left:calc(-1*var(--s8))}.area>footer>b{overflow:hidden;text-overflow:ellipsis}
-.world :is(.none,.talk){color:var(--second);overflow:hidden;text-overflow:ellipsis}.talk:hover{color:var(--text);text-decoration:underline}.none .own{margin:0 var(--s4)}
+.world :is(.none,.talk){color:var(--second);overflow:hidden;text-overflow:ellipsis}.talk:hover{color:var(--text);text-decoration:underline}
 .quiet.lnk{flex:none;color:var(--second)}.area>footer>.quiet:not(:first-child){margin-left:auto}
 /* one line for all of it */
 .slim>button{display:flex;align-items:center;gap:var(--s12);width:100%;height:100%;padding:0 var(--s20);border-radius:var(--r-area);white-space:nowrap;transition:background var(--fast)}.slim>button:hover{background:var(--hover)}
 .slim :is(strong,span){overflow:hidden;text-overflow:ellipsis}.slim strong{flex:0 1 auto}.slim span{flex:0 1 auto;color:var(--second);font-size:var(--tiny)}
 /* a task that a chat suggested */
-.offer{box-shadow:inset 0 0 0 1px var(--line)}.offer>p{position:absolute;inset:56px var(--s20) auto;color:var(--second);font-size:var(--tiny);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.suggested{box-shadow:inset 0 0 0 1px var(--line)}.suggested .by{display:flex;align-items:center;gap:var(--s8);color:var(--second)}.by span:last-child{overflow:hidden;text-overflow:ellipsis}.suggested>p{position:absolute;inset:56px var(--s20) auto;color:var(--second);font-size:var(--tiny);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 /* what a chat asks to do, and all of it over the map */
 .request{flex:1;position:relative}.request>button{display:flex;gap:var(--s8);max-width:100%;height:32px;align-items:center;color:var(--second)}.request code{font-size:var(--tiny);overflow:hidden;text-overflow:ellipsis}.request>button:hover code{color:var(--link)}
 .request .path{direction:rtl;text-align:left} /* cut at its start: the file's name shows */
@@ -40,7 +40,7 @@
 .chat.quiet{background:none;box-shadow:inset 0 0 0 1px var(--card)}.chat.quiet strong{color:var(--second);font-weight:500}.chat.quiet>.ui-icon-button{background:var(--area)}
 .chat.picked{box-shadow:0 0 0 2px var(--fill)}
 /* a chat is chosen, or an account: the others step back */
-.chosen .chat:not(.own),.chat.fade{background:none;box-shadow:inset 0 0 0 1px var(--card)}.chosen .chat:not(.own) strong,.chat.fade :is(strong,.says){color:var(--faint);font-weight:400}
+.chosen .chat:not(.kin),.chat.fade{background:none;box-shadow:inset 0 0 0 1px var(--card)}.chosen .chat:not(.kin) strong,.chat.fade :is(strong,.says){color:var(--faint);font-weight:400}
 
 /* ---------- its agents ---------- */
 .foot{--in:var(--s20);--by:2px;position:absolute;padding-top:var(--s8);transition:left var(--slow),top var(--slow)}
@@ -58,8 +58,8 @@
 .cols{--in:var(--s24);--by:-10px;display:flex;gap:var(--s16)}.cols>div{flex:1}.cols .an{padding-left:var(--s8)}
 
 /* ---------- the lines ---------- */
-.world svg.lines{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}.lines path{fill:none;stroke-linejoin:round;stroke-linecap:round}
-.boss{stroke:var(--line);stroke-width:1.5}.boss.own{stroke:var(--second)}.chosen .boss:not(.own){opacity:.5}
+.world svg.lines{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}.world .lines path{fill:none;stroke-linejoin:round;stroke-linecap:round}
+.boss{stroke:var(--line);stroke-width:1.5}.boss.kin{stroke:var(--second)}.chosen .boss:not(.kin){opacity:.5}
 .talks{cursor:pointer}.talks path{stroke:var(--second);stroke-width:calc(var(--least)/6);stroke-dasharray:.1px calc(var(--least)/2)}.talks path.hit{stroke:transparent;stroke-width:16;stroke-dasharray:none;pointer-events:stroke}
 .talks:is(:hover,.hot) path:not(.hit),.chosen .talks path:not(.hit){stroke:var(--link)}
 
@@ -77,3 +77,4 @@
 /* ---------- under the map ---------- */
 .map-bar{display:flex;align-items:center;gap:var(--s16);flex:none;height:40px;padding:0 var(--s32);color:var(--second)}.map-bar>.zoom{display:flex;align-items:center}
 .last-said{display:flex;align-items:center;gap:var(--s12);flex:1;height:32px;font-size:var(--small);white-space:nowrap}.last-said>span:first-child{overflow:hidden;text-overflow:ellipsis}.last-said>:not(:first-child){flex:none}.last-said:hover>span:first-child{color:var(--text)}.last-said svg.ic{width:12px;height:12px}
+@media (max-width:860px){.map-bar>.to-tree{display:none}}
