@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { orderOf, sentenceOf, sentencesIn, short } from './sentence.js';
+import { askedAtEnd, orderOf, sentenceOf, sentencesIn, short } from './sentence.js';
 
 // Invented answers in the shapes that real ones have: [what it is, the answer, the sentence]. null: it holds none. With a
 // `~` in front the sentence is only the best there is and tells nothing.
@@ -114,3 +114,31 @@ it.each(ORDERS)('an order in one sentence: %s', (_what, order, sentence) => {
   const found = orderOf(order);
   expect(found && (found.kind === 'tells' ? '' : '~') + found.text).toBe(sentence);
 });
+
+// [what it is, the end of an answer, what it asks]. null: nothing.
+const ASKED: [string, string, string | null][] = [
+  ['a question', 'All 61 tests pass. Shall I merge it into **main**?', 'Shall I merge it into main?'],
+  ['a question alone in bold', 'All 61 tests pass.\n\n**Shall I merge it?**', 'Shall I merge it?'],
+  ['a question in a point', 'Open:\n- The menu is too long.\n- Which colour do you want for `a.link`?', 'Which colour do you want for a.link?'],
+  ['a wide question mark', 'テストは通りました。マージしますか？', 'マージしますか？'],
+  ['a question in brackets, a smile behind it', 'Menü bitti. Bir sonrakine geçeyim mi (arama)? 🙂', 'Bir sonrakine geçeyim mi (arama)?'],
+  ['a question over code', 'Shall I run this?\n\n```sh\nnpm run build\n```', 'Shall I run this?'],
+  ['a question over a list of files', 'Shall I commit these?\n\n- `src/menu.ts`\n- [the list](docs/list.md)\n- docs/a.md: new', 'Shall I commit these?'],
+  ['a question over a quote', 'Is this the line you mean?\n\n> The menu is short.', 'Is this the line you mean?'],
+  ['a question far down a long answer', `${'The list is sorted.\n\n'.repeat(2000)}Shall I merge it?`, 'Shall I merge it?'],
+  ['it waits for his yes', 'The branch is ready. I am waiting for your yes before I push it.', 'I am waiting for your yes before I push it.'],
+  ['the same in Turkish', 'Dal hazır. Göndermek için onayını bekliyorum.', 'Göndermek için onayını bekliyorum.'],
+  ['another one', 'Plan bu. Söylersen başlarım.', 'Söylersen başlarım.'],
+  ['a question before the end', 'Shall I merge it? I would wait for the review.', null],
+  ['a question that it answers', 'Why did it fail? The date was read as text.', null],
+  ['a question of somebody else', 'The page now asks: "Do you want to go on?"', null],
+  ['a question in code', 'I added the text `Do you want to go on?`.\nIt ends with `go on?`', null],
+  ['a question in a code block', 'The new text:\n\n```\nGo on?\n```', null],
+  ['a question in a quote', 'The customer writes this.\n\n> Can I pay later?', null],
+  ['it waits for another', 'I am waiting for your yes no longer: Mate has it. I wait for the tests.', null],
+  ['his yes that came', 'It was waiting for your answer, which has come.', null],
+  ['the words in quotation marks', 'The card says "Waiting for your answer" now.', null],
+  ['an offer', 'If you want another colour, tell me.', null],
+];
+
+it.each(ASKED)('the end of an answer: %s', (_what, text, asks) => expect(askedAtEnd(text)).toBe(asks));

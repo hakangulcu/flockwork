@@ -830,6 +830,10 @@ export class Engine {
     this.words = new Words({
       store: this.store,
       getChat: (id) => this.chats.get(id),
+      forUser: (chat) => {
+        const r = this.runtimes.get(chat.id);
+        return r?.inTurn ? this.isForUser(chat, r) : undefined;
+      },
       save: (chat) => this.saveChat(chat),
       iso: () => this.iso(),
       closing: () => this.closing,
@@ -3315,6 +3319,10 @@ export class Engine {
     }
   }
 
+  private isForUser(chat: Chat, r: Runtime): boolean {
+    return r.turnFor === 'user' || (r.turnFor === 'own' && (!chat.parentId || !!(this.chats.get(chat.parentId) ?? this.removed.get(chat.parentId))?.found));
+  }
+
   private onTurnEnd(chat: Chat, r: Runtime, { resultText, earlierText, error, usage }: Extract<ChatProcessEvent, { type: 'turn_end' }>): void {
     this.settleFork(chat);
     const { contextTokens, contextWindow } = usage;
@@ -3371,7 +3379,7 @@ export class Engine {
       r.contextWarned75 = false;
     }
     // Only a turn for the user (or a chat that no other one manages, going on with its own job) is news for the user.
-    const forUser = r.turnFor === 'user' || (r.turnFor === 'own' && (!chat.parentId || !!(this.chats.get(chat.parentId) ?? this.removed.get(chat.parentId))?.found));
+    const forUser = this.isForUser(chat, r);
     const limited = this.atLimit.turnEnded(chat, !error);
     // A turn that ended on a ticket has not finished the job: it waits for that answer and wakes with it.
     const waiting = r.outgoing.filter((a) => !a.done && !a.parked).at(-1)?.to ?? null;
@@ -8555,6 +8563,7 @@ export class Engine {
       case 'close_need': {
         const chat = this.chat(cmd.chatId);
         chat.needs = chat.needs?.filter((n) => n.id !== cmd.needId);
+        if (chat.words?.ends?.id === cmd.needId) chat.words = { ...chat.words, ends: undefined };
         this.saveChat(chat);
         return null;
       }
