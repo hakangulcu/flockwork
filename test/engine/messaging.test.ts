@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import fs, { cpSync, mkdtempSync } from 'node:fs';
+import fs, { appendFileSync, cpSync, mkdtempSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,6 +7,7 @@ import { FAKE_AGY, FAKE_CLAUDE, scenario } from '../../src/engine/adapters/__fix
 import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import { geminiBrainDir, geminiCliDir } from '../../src/engine/adapters/gemini-common.js';
+import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { Store } from '../../src/engine/store.js';
 import { GIVE_WORK, GO_ON, type TranscriptItem } from '../../src/shared/protocol.js';
@@ -3079,9 +3080,10 @@ describe('a message that waits', () => {
 
   // The chat's next process is the real adapter with a fake CLI: what it sends is in the shape the CLI sends it. agy's
   // home is a folder of the test's own.
-  function realCli(provider: 'claude' | 'gemini', turns: unknown[][]): (() => string[]) & { letAgentsEnd: () => void } {
+  function realCli(provider: 'claude' | 'gemini', turns: unknown[][]): (() => string[]) & { letAgentsEnd: () => void; brain: string } {
     const home = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
-    const s = scenario(home, { sessionId: 's1', configOptions: [], turns, brain: geminiBrainDir({ configDir: null }, home) });
+    const brain = geminiBrainDir({ configDir: null }, home);
+    const s = scenario(home, { sessionId: 's1', configOptions: [], turns, brain });
     const command = { command: process.execPath, commandArgs: [provider === 'claude' ? FAKE_CLAUDE : FAKE_AGY, s.file] };
     const real = provider === 'claude' ? createClaudeAdapter(command) : createGeminiAdapter({ ...command, home });
     h[provider].start = (o) => real.start({ ...o, screen: null }) as never;
@@ -3090,7 +3092,7 @@ describe('a message that waits', () => {
         const text = r.method === 'session/prompt' ? r.params.prompt[0].text : r.message?.type === 'user' ? r.message.message.content : null;
         return text ? [text as string] : [];
       });
-    return Object.assign(prompts, { letAgentsEnd: s.letAgentsEnd });
+    return Object.assign(prompts, { letAgentsEnd: s.letAgentsEnd, brain });
   }
 
   it('of a Claude turn that ends in an API error comes back, and an ask in it fails with the error', async () => {
@@ -3171,7 +3173,8 @@ describe('a message that waits', () => {
   });
 
   it('of a Gemini chat without a screen shows the subagents it starts: named by their job, with their own calls, at work until they report', async () => {
-    h = await startHarness();
+    let clock = Date.now();
+    h = await startHarness({ quietMs: 20_000, quietCheckMs: 10, now: () => clock });
     await h.setup({ G: 'Gemini' });
     await end('a stop', 'G');
     // As agy 1.6.1 writes them: the subagent's file beside the chat's session, and its own log. Its first word is a call.
@@ -3196,12 +3199,18 @@ describe('a message that waits', () => {
         { subagent: kid },
         { update: { sessionUpdate: 'tool_call_update', toolCallId: 'inv', status: 'completed' } },
         { update: { sessionUpdate: 'agent_message_chunk', messageId: 'm', content: { type: 'text', text: 'it counts' } } },
+        { hold: true },
       ],
     ]);
     const agents = () => h.chat('G').agents ?? [];
     await send('G', 'count');
     await h.waitFor(() => agents()[0]?.step === 'Running ls', 'the subagent at work');
     expect(agents()).toMatchObject([{ id: 'kid-1', callId: 'inv', parentId: null, name: 'File counter', state: 'working' }]);
+    // What it writes is a sign of the chat, also what is no step.
+    clock += 25_000;
+    await h.waitFor(() => h.chat('G').quietSince, 'nobody writes');
+    appendFileSync(logOf(cli.brain, 'kid-1'), `${JSON.stringify({ type: 'SYSTEM_MESSAGE', status: 'DONE', content: 'a word to it' })}\n`);
+    await h.waitFor(() => !h.chat('G').quietSince, 'a sign of the subagent');
     cli.letAgentsEnd();
     await h.waitFor(() => agents()[0]?.state === 'done', 'its report');
     const items = (await h.cmd<{ item: TranscriptItem }[]>({ type: 'get_transcript', chatId: h.chat('G').id, afterSeq: 0 })).map((e) => e.item);

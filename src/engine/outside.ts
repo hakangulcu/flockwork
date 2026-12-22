@@ -244,7 +244,8 @@ interface WatchEntry {
   watcherIno: number | null;
   debounceTimer: NodeJS.Timeout | null;
   lastStatSize: number;
-  lastSign: number;
+  lastSign: number; // of the session file
+  agentsSign: number; // of its agents: when one last wrote
   status: OutsideStatus | null;
   waits: boolean; // for the user, or for a command behind its turn: no silence to report
   caughtUp: boolean;
@@ -599,6 +600,7 @@ export class OutsideFollower {
       debounceTimer: null,
       lastStatSize: cursor?.offset ?? -1,
       lastSign: cursor ? Math.min(now, Math.max(Date.parse(cursor.lastAt) || 0, cursor.lastActivityMs ?? 0) || now) : now,
+      agentsSign: 0,
       status: null,
       waits: false,
       caughtUp: true,
@@ -658,7 +660,10 @@ export class OutsideFollower {
     const slept = now - this.lastTickAt - this.followPollMs;
     this.lastTickAt = now;
     for (const entry of [...this.watched.values()]) {
-      if (slept > SLEEP_GAP_MS) entry.lastSign += slept;
+      if (slept > SLEEP_GAP_MS) {
+        entry.lastSign += slept;
+        entry.agentsSign += slept;
+      }
       const chat = this.deps.getChat(entry.chatId);
       if (!chat || !this.shouldWatch(chat)) {
         this.stopWatching(entry.chatId);
@@ -893,9 +898,8 @@ export class OutsideFollower {
       const changed = tree.follow(item);
       if (agy.past) return void agy.past.push({ at: agents.when ?? at, item });
       this.deps.appendTranscriptAt(now.id, new Date(this.deps.now()).toISOString(), item);
-      entry.lastSign = this.deps.now();
       if (changed) this.showAgents(now, tree);
-    }, (line) => follows() && !agy.past && this.deps.unreadable(chat, [line]));
+    }, (line) => follows() && !agy.past && this.deps.unreadable(chat, [line]), (when) => this.agentsWrote(entry, when));
     agents.since = since ?? Date.now() - SILENT_MS;
     const agy: AgyAgents = { agents, tree, calls: new Map(), past: [] };
     entry.agy = agy;
@@ -963,8 +967,12 @@ export class OutsideFollower {
       });
       entry.cursor = next;
     }
-    if (entries.length) entry.lastSign = this.deps.now();
+    this.agentsWrote(entry, claude.wroteMs);
     if (changed) this.showAgents(chat, claude.tree);
+  }
+
+  private agentsWrote(entry: WatchEntry, at: number): void {
+    entry.agentsSign = Math.max(entry.agentsSign, Math.min(this.deps.now(), at || 0));
   }
 
   private toldAgents(chatId: Id): ToldAgents {
@@ -1011,7 +1019,10 @@ export class OutsideFollower {
       step = { text: agentsAtWork(agents), since: entry.agentsSince };
     }
     const state: Chat['state'] = step ? 'working' : 'idle';
-    const quiet: IsoTime | null = step && !entry.waits && now - entry.lastSign >= this.quietMs ? new Date(entry.lastSign).toISOString() : null;
+    // What its agents wrote is not known before the first look at them.
+    const looked = !cursor.file || !!entry.claude || !!entry.agy;
+    const sign = Math.max(entry.lastSign, entry.agentsSign);
+    const quiet: IsoTime | null = step && !entry.waits && looked && now - sign >= this.quietMs ? new Date(sign).toISOString() : null;
 
     const moved = chat.state !== state;
     const changed = chat.step?.text !== step?.text || chat.step?.since !== step?.since || chat.quietSince !== quiet;
