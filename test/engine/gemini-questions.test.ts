@@ -53,7 +53,9 @@ it.each(['paste', 'send', 'listed', 'esc'] as const)('a question that opens on %
   await waitsFor('It asks for your permission');
   if (asksOn === 'send') await h.waitFor(() => records().some((r) => r.kind === 'listed'), 'listed');
   await sleep(800);
-  expect(answers()).toEqual([]);
+  // The Ctrl+U after that Esc can be on its way by then: it answers nothing.
+  const got = () => answers().filter((key) => asksOn !== 'esc' || key !== '\x15');
+  expect(got()).toEqual([]);
   await keys('1');
   const expected = asksOn === 'paste' ? 2 : 1;
   await ready(expected);
@@ -63,7 +65,7 @@ it.each(['paste', 'send', 'listed', 'esc'] as const)('a question that opens on %
   }, 'the line cleared');
   await send('TOOL now');
   await until('the call', async () => (await said()).some((t) => t.startsWith('called: ')));
-  expect(answers()).toEqual(['1']);
+  expect(got()).toEqual(['1']);
 });
 
 it('what the user types after the trust question is kept, and is no part of what the app types', async () => {

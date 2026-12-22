@@ -42,7 +42,7 @@ import { StringDecoder } from 'node:string_decoder';
 import * as acp from '@agentclientprotocol/sdk';
 import { isAuthError } from '../../shared/clean.js';
 import type { Account, Effort, ExistingChat, FileDiff, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
-import { EFFORTS, EventHub, StderrTail, chatEnv, findCli, imageNote, nearest, parseLine, parseVersion, slashName, killTree, runCommand, stopProcess, withEmptyDir, withTimeout } from './common.js';
+import { EFFORTS, EventHub, StderrTail, chatEnv, findCli, imageNote, nearest, parseLine, parseVersion, removeDir, slashName, killTree, runCommand, stopProcess, withEmptyDir, withTimeout } from './common.js';
 import { runAuthCommand, startAuthPty } from './auth-pty.js';
 import { lineDiff } from './diff.js';
 import { geminiBrainDir, geminiEnv, geminiHome, inspectSecondaryGemini, isSecondaryGemini, syncSecondaryGeminiConfig } from './gemini-common.js';
@@ -125,7 +125,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
     let ptyPid: number | null = null;
     const onExit = () => {
       if (ptyPid !== null) ownGeminiPids.delete(ptyPid);
-      fs.rmSync(dir, { recursive: true, force: true });
+      removeDir(dir);
     };
     try {
       const gitFolder = options.repoGitFolder ? gitFolderOf(o.cwd) : null;

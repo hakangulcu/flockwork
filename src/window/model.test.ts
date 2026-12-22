@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { GIVE_WORK, GO_ON, type AppState, type Chat, type ChatAgent, type ChatState, type Message, type Project, type RuleSet, type TranscriptItem } from '../shared/protocol';
 import { agentTree } from './agents';
 import { makeDemo } from './demo/data';
-import { Model, accountBlocked, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, goesOnNow, handoverForMode, isRunning, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, seenNow, taskRun, writePreview, withoutProject } from './model';
+import { Model, accountBlocked, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, goesOnNow, handoverForMode, isRunning, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, tellTimesAs, seenNow, taskRun, writePreview, withoutProject } from './model';
+import { span } from '../shared/describe';
 import { needsDetail } from './triage';
 import { WAITS_FOR_USER } from '../shared/describe';
 import { shortName } from './components/icons';
@@ -282,7 +283,7 @@ describe('rules for a new chat', () => {
   it('merge as the engine does: the lower level wins, and the dialog says why an account is left out', () => {
     const rules = [set({ level: 'app' }, { allowedProviders: ['claude'] }), set({ level: 'project', projectId: 'p-web' }, { allowedProviders: ['claude', 'gemini'] })];
     expect(accountBlocked(effectiveRules(rules, 'p-web', null), gemini)).toBeNull();
-    expect(accountBlocked(effectiveRules(rules, 'p-docs', null), gemini)).toBe('Gemini is not allowed by the app rules');
+    expect(accountBlocked(effectiveRules(rules, 'p-docs', null), gemini)).toBe('Gemini is not allowed by your settings');
     const project = [set({ level: 'project', projectId: 'p-web' }, { allowedProviders: ['claude'] })];
     expect(accountBlocked(effectiveRules(project, 'p-web', null), gemini)).toBe('Gemini is not allowed in this project');
   });
@@ -300,6 +301,18 @@ describe('the window', () => {
     const outsideWorking = { ...idle[0]!, openElsewhere: true, state: 'working' as const, step: { text: 'Running vitest', since: at } };
     expect([isWorking(outsideWorking), isRunning(outsideWorking), taskRun([outsideWorking])]).toEqual([true, false, 'Done']);
     expect(new Model({ ...s.app!, chats: [outsideWorking] }, {}, new Set(), NOW).infoOf(outsideWorking).doing).toBe('Running vitest');
+  });
+
+  it('draws again only the cards that an event is about', () => {
+    const news = (after: ClientState) => {
+      const [was, now] = [s, after].map((x) => new Model(x.app!, x.transcripts, new Set(), NOW, x.answered)) as [Model, Model];
+      return now.chats.filter((c) => c !== was.chat(c.id) || !now.showsSame(was, c)).map((c) => c.id);
+    };
+    const message: Message = { id: 'new', from: 'c-tlead', to: 'c-tcode', kind: 'ask', text: 'x', replyTo: null, status: 'queued', reason: null, at };
+    expect(news(reduce(s, { type: 'message', message }))).toEqual(['c-tcode']);
+    expect(news(add(s, { type: 'assistant_text', text: 'x' }))).toEqual(['c-tcode']);
+    expect(news(setState(s, 'idle'))).toEqual(['c-tcode']);
+    expect(news({ ...s, app: { ...s.app! } })).toEqual([]);
   });
 
   it('marks read a chat that finishes while its panel is open, and only while the window shows', () => {
@@ -361,7 +374,7 @@ describe('the window', () => {
     const gemini: Chat = { ...c, accountId: 'acc-gemini', cwd: '/Users/demo/.orchestrator/worktrees/x' };
     expect(whyNoScreen(m, gemini)).toContain('trust');
     expect(whyNoScreen(m, { ...c, runs: 'plain' })).toContain('started without a screen');
-    expect(whyNoScreen(new Model({ ...on, ownScreen: { ...on.ownScreen, claude: false } }, {}, new Set(), NOW), c)).toContain('Setup > Claude chats');
+    expect(whyNoScreen(new Model({ ...on, ownScreen: { ...on.ownScreen, claude: false } }, {}, new Set(), NOW), c)).toContain('Settings > Chats > Claude chats');
   });
 
   it('a removed or hidden chat is in no list, its chats sit under its master, and old messages still name it', () => {
@@ -471,6 +484,10 @@ describe('the window', () => {
     // Switching to Stop or Not set here clears the list or rule.
     expect(handoverForMode({ mode: 'most_weekly', accounts: ['acc-work'] }, 'off', allowed)).toEqual({ mode: 'off', accounts: [] });
     expect(handoverForMode({ mode: 'most_weekly', accounts: ['acc-work'] }, '', allowed)).toBeNull();
+    // A project or a task that sets nothing, or Stop, starts from the accounts that take over above it, not from all.
+    const app = { mode: 'most_weekly', accounts: ['acc-personal', 'acc-blocked'] } as const;
+    expect(handoverForMode(null, 'order', allowed, { ...app, accounts: [...app.accounts] })).toEqual({ mode: 'order', accounts: ['acc-personal'] });
+    expect(handoverForMode({ mode: 'off', accounts: [] }, 'order', allowed, { ...app, accounts: [...app.accounts] })).toEqual({ mode: 'order', accounts: ['acc-personal'] });
   });
 
   it('handles per-model limits in the window without marking the account full, naming the model and offering another model on the same account', () => {
@@ -529,6 +546,10 @@ describe('the window', () => {
     expect(freeMoveAccount(bothFull, chat)).toBeNull();
   });
 
+  it('says a long time in days', () => {
+    expect([14 * 60_000, 40 * 3_600_000, 87 * 3_600_000].map(span)).toEqual(['14 min', '40 h', '3 days']);
+  });
+
   it('formats resetTime with time only today, weekday within 6 days, and date beyond 6 days', () => {
     // Sunday Dec 20, 2026 12:00 Brussels (UTC+1 -> 11:00Z).
     const base = Date.parse('2026-12-20T11:00:00Z');
@@ -544,6 +565,13 @@ describe('the window', () => {
     // In eight days (Mon Dec 28, 16:00 Brussels = 15:00Z): includes month and day.
     const in8 = resetTime('2026-12-28T15:00:00Z', base, tz);
     expect(in8).toMatch(/Dec.*28|28.*Dec/);
+    // As the Mac writes times: 24 hours, or 12 without a zero before them.
+    const early = '2026-12-20T00:04:00Z';
+    tellTimesAs('en-BE-u-hc-h23');
+    expect([resetTime(early, base, tz), resetTime('2026-12-23T00:04:00Z', base, tz)]).toEqual(['at 01:04', 'Wed 01:04']);
+    tellTimesAs('en-US-u-hc-h12');
+    expect(resetTime(early, base, tz)).toMatch(/^at 1:04\sAM$/);
+    tellTimesAs();
   });
 
   it('shortens account names unambiguously and skips duplicate-email Gemini siblings in freeMoveAccount', () => {

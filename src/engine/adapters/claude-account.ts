@@ -9,7 +9,7 @@ import { DrawnRows } from './pty-screen.js';
 
 const LOOK_MS = 100;
 const MENU_MS = 1_000; // a menu that has just opened takes no key yet, and is drawn by then
-const TAKES_MS = 5_000; // the CLI asks the second one, or goes on, within this after an answer
+const TAKES_MS = 5_000; // the CLI shows an arrow, asks the second one, or goes on, within this
 
 const BELONGS = 'This session belongs to another account';
 const SHARES = 'Continuing this conversation in a new account shares its history, including the files that Claude read, with that account.';
@@ -47,7 +47,7 @@ export class AccountQuestion {
   private openedAt: number | null = null; // when the CLI said that it waits
   private seenAt: number | null = null; // when the question stood there first
   private lastAt = 0; // and last
-  private pressed: { to: number; at: number } | null = null; // an arrow that the screen may not show yet
+  private pressed: { from: number; to: number; at: number } | null = null; // an arrow that the screen may not show yet
 
   // login: who the app knows to be signed in there.
   constructor(
@@ -103,13 +103,13 @@ export class AccountQuestion {
     const { pointer } = asked;
     if (this.pressed && pointer !== this.pressed.to) {
       // One arrow at a time, and never a second for one that got lost: both could still come, and the Enter would take
-      // another line.
-      if (now - this.pressed.at > MENU_MS) this.end();
+      // another line. A busy Mac can take a while to show it.
+      if (pointer !== this.pressed.from || now - this.pressed.at > TAKES_MS) this.end();
       return;
     }
     const way = Math.sign(COPY[this.step]! - pointer);
     if (way) {
-      this.pressed = { to: pointer + way, at: now };
+      this.pressed = { from: pointer, to: pointer + way, at: now };
       return this.cli.press(way > 0 ? '\x1b[B' : '\x1b[A');
     }
     this.login = asked.login; // the second one must name the same

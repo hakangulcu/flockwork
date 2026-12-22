@@ -178,13 +178,13 @@ export function parseGeminiLines(
           step = null;
           continue;
         }
+        const calls = callsIn(l, sessionId, server);
         if (emit && typeof l.thinking === 'string' && l.thinking.trim()) {
           entries.push({ at, key, item: { type: 'thinking', text: capText(l.thinking, TEXT_MAX) } });
         }
         if (emit && typeof l.content === 'string' && l.content.trim()) {
-          entries.push({ at, key, item: { type: 'assistant_text', text: capText(l.content, TEXT_MAX) } });
+          entries.push({ at, key, item: { type: 'assistant_text', text: capText(l.content, TEXT_MAX), ...(calls.length || pending.length ? { goesOn: true as const } : {}) } });
         }
-        const calls = callsIn(l, sessionId, server);
         if (calls.length || l.content) turn.said();
         const since = doneAt(i, at); // the call starts once the model has made it
         for (const call of calls) {

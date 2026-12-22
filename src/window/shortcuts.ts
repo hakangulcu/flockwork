@@ -2,11 +2,12 @@
 // real CLI screens (xterm), or open dialogs.
 
 export type Shortcut =
-  | { kind: 'tab'; index: number } // Cmd+1..9 (0-based)
+  | { kind: 'tab'; index: number } // Cmd+1..9 (0-based): home, the map, then the projects
   | { kind: 'palette' } // Cmd+K
   | { kind: 'needs' } // Cmd+J
   | { kind: 'find' } // Cmd+F
   | { kind: 'new_chat' } // Cmd+N
+  | { kind: 'settings' } // Cmd+,
   | { kind: 'zoom'; dir: 'in' | 'out' | 'fit' } // Cmd+= / Cmd++ / Cmd+- / Cmd+0
   | { kind: 'fold_all'; fold: boolean }; // Cmd+Option+[ / Cmd+Option+]
 
@@ -27,6 +28,13 @@ const BLOCKED_TARGET = 'input, textarea, select, [contenteditable]:not([contente
 export function isTypingTarget(target: EventTarget | null): boolean {
   if (!target || typeof (target as Element).closest !== 'function') return false;
   return !!(target as Element).closest(BLOCKED_TARGET);
+}
+
+// A key that is held down comes again and again. Enter would press the same button each time, or one that has the focus since,
+// and Escape would shut one thing after the other. Lines in a text, and a CLI on its own screen, do get them all.
+export function heldAgain(e: Pick<KeyboardEvent, 'key' | 'repeat' | 'target'>): boolean {
+  const inside = (sel: string) => typeof (e.target as Element | null)?.closest === 'function' && !!(e.target as Element).closest(sel);
+  return e.repeat && ((e.key === 'Enter' && !inside('textarea, [contenteditable]')) || (e.key === 'Escape' && !inside('.xterm')));
 }
 
 export function matchShortcut(e: KeyLike, dialogOpen: boolean): Shortcut | null {
@@ -54,5 +62,6 @@ export function matchShortcut(e: KeyLike, dialogOpen: boolean): Shortcut | null 
   if (k === 'j') return { kind: 'needs' };
   if (k === 'f') return { kind: 'find' };
   if (k === 'n') return { kind: 'new_chat' };
+  if (k === ',') return { kind: 'settings' };
   return null;
 }

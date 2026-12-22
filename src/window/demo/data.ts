@@ -45,6 +45,8 @@ export interface DemoData {
   tick?(chats: Chat[], step: number): Chat[]; // the chats that changed by the next step
   older: Message[]; // what get_messages returns: the messages the snapshot left out
   existing: Record<Id, ExistingChat[]>; // what list_existing_chats returns, per account
+  lookedAt?: string; // when its user last looked
+  ready?: Id[]; // the only tasks with work to merge; missing: every one has some
 }
 
 export function makeDemo(now = Date.now()): DemoData {
@@ -737,5 +739,5 @@ export function makeDemo(now = Date.now()): DemoData {
     ],
   };
 
-  return { events: [{ type: 'snapshot', state }, ...transcripts], live, older, existing };
+  return { events: [{ type: 'snapshot', state }, ...transcripts], live, older, existing, lookedAt: ago(95) };
 }

@@ -1,44 +1,43 @@
-// The New chat dialog and the Existing chats dialog.
+// The dialogs that start something: a chat, a task, a project, an import. Each asks one question, says in a sentence what will
+// happen, and keeps what is seldom chosen behind More choices.
 import { useEffect, useRef, useState } from 'react';
 import type { OrchestratorBridge } from '../../main/bridge';
 import type { Effort, ExistingChat, Id, ImportChatFailure, ImportChatItem, ImportChatsResult, PermissionMode, Project, RepoEntry, WindowCommandBody } from '../../shared/protocol';
 import { permissionLabel } from '../../shared/local';
-import { accountProblem } from '../../shared/protocol';
 import { onlyAnswers } from '../../shared/ranks';
 import { slug } from '../../shared/slug';
-import { Model, accountBlocked, ago, effectiveRules, isRunning, modelLabelOf, shortPath } from '../model';
+import { accountWords, problemOf } from '../accountWords';
+import { ACCEPT_EDITS_NOTE, GEMINI_ASK_FIRST } from '../chatSettings';
+import { Model, accountBlocked, accountIsFull, ago, effectiveRules, isRunning, modelLabelOf, shortPath } from '../model';
 import { BranchPicker } from './BranchPicker';
+import { Choose, type Option } from './choose';
 import { FilterList } from './FilterList';
-import { Icon, Own } from './icons';
-import { ACCEPT_EDITS_NOTE, GEMINI_ASK_FIRST } from './chat';
-import { useSession } from '../state/session';
-import { idOf, openNewChat, taskOfPlace } from './newChat';
+import { Own } from './icons';
+import { forget, useSession } from '../state/session';
+import { idOf, nameFrom, noAccountHere, openNewChat, taskOfPlace } from './newChat';
+import { AccountIcon, Actions, Button, Check, Chip, Dialog, Field, Input, MessageBar, Segments, Select, Textarea } from './parts';
 
 type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
 
-function useModal(onClose: () => void) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const d = ref.current!;
-    if (!d.open) d.showModal();
-    const close = () => onClose();
-    d.addEventListener('close', close);
-    return () => d.removeEventListener('close', close);
-  }, [onClose]);
-  return ref;
-}
+// The project it is about, as words in a sentence.
+const ProjectChoice = ({ model, value, onChoose }: { model: Model; value: Id; onChoose(id: Id): void }) => (
+  <Choose start menu="Projects" label="Project" value={value} options={model.ownProjects.map((p) => ({ value: p.id, label: p.name }))} onChoose={onChoose} />
+);
 
-export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetup }: {
+export function NewChatDialog({ model, projectId: first, run, onClose, onOpened, onSetup }: {
   model: Model;
   projectId: Id;
   run: Run;
   onClose(): void;
   onOpened(chatId: Id): void;
-  onSetup(): void;
+  onSetup(place: string): void; // the page of Settings that decides
 }) {
-  const ref = useModal(onClose);
+  const ref = useRef<HTMLDialogElement>(null);
+  // The fields survive a page reload; App forgets them when the dialog closes, all but what it should do.
+  const [picked, setPicked] = useSession<Id>('newchat:project', '');
+  const projectId = model.ownProjects.some((p) => p.id === picked) ? picked : first;
+  const project = model.project(projectId);
   const managers = model.chats.filter((c) => c.projectId === projectId && model.live(c) && !onlyAnswers(model.account(c.accountId)));
-  // The fields survive a page reload; App forgets them when the dialog closes.
   const [name, setName] = useSession('newchat:name', '');
   const [where, setWhere] = useSession('newchat:where', '');
   const [msg, setMsg] = useSession('newchat:msg', '');
@@ -46,8 +45,8 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
   const [coder, setCoder] = useSession('newchat:coder', false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [moreOpen, setMoreOpen] = useState(false);
-  const made = useRef<{ taskId: Id | null }>({ taskId: null }); // a task a failed try already made
+  const [more, setMore] = useState(false);
+  const made = useRef<Record<Id, Id>>({}); // by project: a task that a failed try already made
   const under = managers.find((c) => c.id === where);
   const openTasks = model.openTasks(projectId);
   const place = taskOfPlace(where, under?.taskId ?? null);
@@ -61,20 +60,13 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
   const blocked = [
     ...new Set([
       ...model.accounts.flatMap((a) => {
-        const p = accountProblem(a);
-        return p ? [`${a.name}: ${p.what.replace(`${a.name} is `, '')}, see Setup`] : [];
+        const p = problemOf(a);
+        return p ? [`${a.name}: ${p.what.replace(`${a.name} is `, '')}, see Settings`] : [];
       }),
       ...model.usableAccounts.map((a) => accountBlocked(rules, a)).filter((x): x is string => !!x),
     ]),
   ];
-  // Nothing to offer: why, in words a newcomer can act on.
-  const none = !model.accounts.length
-    ? 'No Claude Code or Antigravity CLI was found on this Mac.'
-    : !model.usableAccounts.length
-      ? 'No account can run a chat yet: ' + model.accounts.map((a) => accountProblem(a)?.what ?? `${a.name} is being checked`).join('; ') + '.'
-      : !accounts.length
-        ? 'The rules here allow none of your accounts. ' + blocked.join('. ') + '.'
-        : null;
+  const none = noAccountHere(model, rules, projectId, placeTask?.id ?? null);
   const [accountId, setAccountId] = useSession<Id>('newchat:account', '');
   const acc = accounts.find((a) => a.id === accountId) ?? accounts.find((a) => a.id === rules.accountId) ?? accounts[0];
   const [modelId, setModelId] = useSession('newchat:model', '');
@@ -102,10 +94,14 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
       : isGemini && mode === 'accept_edits'
         ? 'manual'
         : mode;
+  const called = name.trim() || nameFrom(msg);
+  const writes = canCode && coder;
 
   const submit = async () => {
-    if (none || !acc) return setError(none ?? 'No account is offered here.');
+    if (busy) return;
+    if (none || !acc) return setError(none?.text ?? 'No account is offered here.');
     if (!mi) return setError(`The models of ${acc.name} are still being read. Try again in a moment.`);
+    if (place === '+' && !called) return setError('Say what it should do, in words: the new task and its branch are named after it.');
     setBusy(true);
     setError('');
     try {
@@ -115,8 +111,8 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
           projectId,
           where: under ? under.id : where === '+' || where.startsWith('t:') ? where : '',
           underTaskId: under?.taskId ?? null,
-          coder: canCode && coder,
-          name: name.trim() || 'New chat',
+          coder: writes,
+          name: called || 'New chat',
           accountId: acc.id,
           model: mi.id,
           effort: eff,
@@ -125,6 +121,7 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
         },
         made.current,
       );
+      forget('newchat:'); // it is started: nothing of it is offered again
       ref.current?.close();
       if (id) onOpened(id);
     } catch (e) {
@@ -134,153 +131,165 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
     }
   };
 
-  const stuck = !!none || !acc || !mi;
-  const showMore = moreOpen || stuck;
-  const roleLabel = canCode && coder ? 'writes the code' : 'reads only';
-  const modeLabel = permissionLabel(effectiveMode);
-  const summaryParts = [mi?.label ?? (acc ? 'loading models…' : null), eff, modeLabel, roleLabel].filter(Boolean).join(' · ');
+  // What will happen, in one line, before Start.
+  const coderOf = model.chat(placeTask?.coderChatId);
+  const happens =
+    (place === '+'
+      ? `${writes ? 'It writes code' : 'It only reads, and the task is made for it'}, on a new branch from ${project?.baseBranch ?? 'the base branch'}.`
+      : writes
+        ? `It writes the code of ${placeTask!.name}, on its branch.`
+        : coderOf
+          ? `It only reads. ${coderOf.name} writes the code of this task.`
+          : 'It only reads and answers. To change code, start it as a new task.') + (name.trim() ? ` It is called ${name.trim()}.` : '');
+  const places: Option<string>[] = [
+    { value: '', label: 'On its own', note: 'Only reads' },
+    { value: '+', label: 'A new task', note: 'Writes code on its own branch' },
+    ...openTasks.map((t, i) => ({ value: 't:' + t.id, label: `In ${t.name}`, note: t.coderChatId ? 'Only reads' : 'Has no chat that writes code yet', line: i === 0 })),
+    ...managers.map((c, i) => ({ value: c.id, label: `Under ${c.name}`, note: c.taskId ? model.task(c.taskId)?.name : 'Only reads', line: i === 0 })),
+  ];
 
   return (
-    <dialog ref={ref}>
-      <h2>New chat</h2>
+    <Dialog ref={ref} title="What should it do?" className="ask" onClose={onClose}>
       <form
         className="form"
         onSubmit={(e) => {
           e.preventDefault();
           void submit();
         }}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter' || !e.metaKey) return;
+          e.preventDefault();
+          void submit();
+        }}
       >
-        <label className="w">
-          What is it for?
-          <input autoFocus required maxLength={40} placeholder="Codebase questions" value={name} onChange={(e) => setName(e.target.value)} />
-        </label>
-        <label className="w">
-          Where
-          <select
-            value={where}
-            onChange={(e) => {
-              setWhere(e.target.value);
-              // A new task is where code gets written: its first chat writes it unless the user unticks that.
-              if (e.target.value === '+') setCoder(true);
-            }}
-          >
-            <option value="">Shared, on its own (reads only)</option>
-            {openTasks.map((t) => (
-              <option key={t.id} value={'t:' + t.id}>
-                In {t.name}, on its own
-              </option>
-            ))}
-            {managers.map((c) => (
-              <option key={c.id} value={c.id}>
-                Under {c.name}
-                {c.taskId ? ` (${model.task(c.taskId)?.name ?? ''})` : ''}
-              </option>
-            ))}
-            <option value="+">In a new task (writes code)</option>
-          </select>
-        </label>
-        <label className="w">
-          First message
-          <textarea placeholder="Optional" value={msg} onChange={(e) => setMsg(e.target.value)} />
-        </label>
-        <button
-          type="button"
-          className="fold-line w"
-          aria-expanded={showMore}
-          aria-controls="newchat-opts"
-          onClick={() => setMoreOpen((o) => !o)}
-        >
-          <Icon name="chevron" />
-          <span className="fold-sum">
-            {acc ? <Own account={acc} /> : <span className="err-inline">No account</span>}
-            <span>{summaryParts}</span>
-          </span>
-          <span className="fold-act">{showMore ? 'Hide' : 'Change'}</span>
-        </button>
-        {showMore && (
-          <div id="newchat-opts" className="form w fold-box">
-            {none && (
-              <div className="hint" role="alert">
-                <span>{none} Setup says what to install or sign in to.</span>
-                <button
-                  type="button"
-                  className="btn main"
-                  onClick={() => {
-                    ref.current?.close();
-                    onSetup();
-                  }}
-                >
-                  Open Setup
-                </button>
-              </div>
+        <Textarea
+          className="w big"
+          autoFocus
+          rows={4}
+          aria-label="What should it do?"
+          placeholder="A question or a job, in your words. Leave it empty to write to it later."
+          value={msg}
+          onChange={(e) => setMsg(e.target.value)}
+          onFocus={(e) => e.target.setSelectionRange(e.target.value.length, e.target.value.length)}
+        />
+        <div className="w">
+          <div className="says">
+            Works in{' '}
+            <ProjectChoice
+              model={model}
+              value={projectId}
+              onChoose={(id) => {
+                setPicked(id);
+                if (where !== '+') setWhere('');
+              }}
+            />{' '}
+            {where === '+' ? 'as ' : under ? 'under ' : placeTask ? 'in ' : ''}
+            <Choose
+              start
+              shown={where === '+' ? 'a new task' : (under?.name ?? placeTask?.name ?? 'on its own')}
+              menu="Where it works"
+              label="Place"
+              value={where === '' || under || openTasks.some((t) => 't:' + t.id === where) || where === '+' ? where : ''}
+              options={places}
+              onChoose={(to) => {
+                setWhere(to);
+                // A new task is where code gets written: its first chat writes it unless the user unticks that.
+                if (to === '+') setCoder(true);
+              }}
+            />{' '}
+            {!none && (
+              <>
+                on{' '}
+                <Choose
+                  start
+                  menu="Accounts"
+                  label="Account"
+                  value={acc?.id}
+                  options={accounts.map((a) => ({ value: a.id, label: a.name, lead: <AccountIcon account={a} />, note: accountIsFull(model.limits(a.id), model.now) ? accountWords(model, a).text : undefined }))}
+                  onChoose={setAccountId}
+                />{' '}
+                with{' '}
+                <Choose start menu="Models" label="Model" value={mi?.id} shown={mi ? undefined : 'loading models…'} options={(acc?.models ?? []).map((m) => ({ value: m.id, label: m.label }))} onChoose={setModelId} />
+              </>
             )}
-            <label>
-              Account
-              <select value={acc?.id ?? ''} onChange={(e) => setAccountId(e.target.value)}>
-                {accounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Model
-              <select value={mi?.id ?? ''} onChange={(e) => setModelId(e.target.value)}>
-                {acc?.models.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {blocked.length > 0 && <p className="note w">{blocked.map((b) => b + '.').join(' ')}</p>}
-            <label>
+          </div>
+          {!none && <p className="note">{happens}</p>}
+        </div>
+        {none && (
+          <MessageBar
+            className="w"
+            tone="needs"
+            role="alert"
+            actions={
+              <Button
+                type="button"
+                onClick={() => {
+                  ref.current?.close();
+                  onSetup(none.place);
+                }}
+              >
+                Open Settings
+              </Button>
+            }
+          >
+            {none.text}
+          </MessageBar>
+        )}
+        {more && (
+          <div id="newchat-opts" className="form w">
+            <Field className="w">
+              Name
+              <Input maxLength={40} placeholder={called || 'New chat'} value={name} onChange={(e) => setName(e.target.value)} />
+            </Field>
+            <Field>
               Effort
-              <select value={eff ?? ''} disabled={!mi?.efforts.length} onChange={(e) => setEffort(e.target.value as Effort)}>
+              <Select value={eff ?? ''} disabled={!mi?.efforts.length} onChange={(e) => setEffort(e.target.value as Effort)}>
                 {!mi?.efforts.length && <option value="">Not offered</option>}
                 {mi?.efforts.map((x) => (
                   <option key={x} value={x}>
                     {x}
                   </option>
                 ))}
-              </select>
-            </label>
-            <label>
+              </Select>
+            </Field>
+            <Field>
               Permissions
-              <select value={effectiveMode} onChange={(e) => setMode(e.target.value as PermissionMode)}>
-                {!isLocal && <option value="auto">Auto</option>}
-                {!isGemini && <option value="accept_edits">Accept edits</option>}
-                <option value="manual">Ask first</option>
-              </select>
-            </label>
+              <Select value={effectiveMode} onChange={(e) => setMode(e.target.value as PermissionMode)}>
+                {!isLocal && <option value="auto">{permissionLabel('auto')}</option>}
+                {!isGemini && <option value="accept_edits">{permissionLabel('accept_edits')}</option>}
+                <option value="manual">{permissionLabel('manual')}</option>
+              </Select>
+            </Field>
             {effectiveMode === 'accept_edits' && <p className="note w">{ACCEPT_EDITS_NOTE}</p>}
-            {acc?.provider === 'gemini' && effectiveMode === 'manual' && <p className="note w">{GEMINI_ASK_FIRST}</p>}
+            {isGemini && effectiveMode === 'manual' && <p className="note w">{GEMINI_ASK_FIRST}</p>}
             {canCode && (
-              <label className="check w">
-                <input type="checkbox" checked={coder} onChange={(e) => setCoder(e.target.checked)} />
-                <span>
-                  Answers for the code
-                  <small>The one chat that writes code in this task, in its worktree. Every other chat reads only: its edit tools are off.</small>
-                </span>
-              </label>
+              <Check className="w" checked={coder} onChange={(e) => setCoder(e.target.checked)}>
+                Answers for the code
+                <small>The one chat that writes code in this task, in its worktree. Every other chat reads only: its edit tools are off.</small>
+              </Check>
             )}
-            {acc?.provider === 'gemini' && !(canCode && coder) && (
-              <p className="note w">Reads only: the app refuses its edits, but this edit block is not checked for Gemini yet.</p>
-            )}
+            {isGemini && !writes && <p className="note w">Reads only: the app refuses its edits, but this edit block is not checked for Gemini yet.</p>}
+            {!none && blocked.length > 0 && <p className="note w">{blocked.map((b) => b + '.').join(' ')}</p>}
           </div>
         )}
-        {error && <p className="err">{error}</p>}
-        <div className="end">
-          <button type="button" className="btn" onClick={() => ref.current?.close()}>
+        {error && (
+          <p className="err" role="alert">
+            {error}
+          </p>
+        )}
+        <Actions end className="w">
+          <Button type="button" className="at-start" aria-expanded={more} aria-controls={more ? 'newchat-opts' : undefined} onClick={() => setMore(!more)}>
+            {more ? 'Fewer choices' : 'More choices'}
+          </Button>
+          <Button type="button" onClick={() => ref.current?.close()}>
             Cancel
-          </button>
-          <button className="btn main" disabled={busy}>
-            Open chat
-          </button>
-        </div>
+          </Button>
+          <Button kind="filled" title="⌘Return" disabled={busy || !!none}>
+            {busy ? 'Starting…' : 'Start'}
+          </Button>
+        </Actions>
       </form>
-    </dialog>
+    </Dialog>
   );
 }
 
@@ -299,7 +308,7 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
   onClose(): void;
   onOpened(chatId: Id): void;
 }) {
-  const ref = useModal(onClose);
+  const ref = useRef<HTMLDialogElement>(null);
   const [list, setList] = useState<ExistingChat[] | null>(null);
   const [proj, setProj] = useState<Id>(projectId ?? model.ownProjects[0]?.id ?? '');
   const [scope, setScope] = useState<'project' | 'all'>(projectId ? 'project' : 'all');
@@ -317,6 +326,7 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
   const [customName, setCustomName] = useState('');
   const [customKnows, setCustomKnows] = useState('');
   const [coder, setCoder] = useState(false);
+  const [more, setMore] = useState(false);
   const [forkOpen, setForkOpen] = useState(true);
   const [error, setError] = useState('');
   const [failures, setFailures] = useState<{ imported: number; failed: ImportChatFailure[] } | null>(null);
@@ -443,8 +453,7 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
   };
 
   return (
-    <dialog ref={ref} className="import">
-      <h2>Import</h2>
+    <Dialog ref={ref} title="Which chats should come in?" wide className="ask import" onClose={onClose}>
       <form
         className="form"
         onSubmit={(e) => {
@@ -454,16 +463,17 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
       >
         <div className="w imp-bar">
           {proj && (
-            <div className="seg" role="group" aria-label="Folder filter">
-              <button type="button" aria-pressed={scope === 'project'} onClick={() => pickScope('project')}>
-                This project{list ? ` (${projectCount})` : ''}
-              </button>
-              <button type="button" aria-pressed={scope === 'all'} onClick={() => pickScope('all')}>
-                All folders{list ? ` (${eligible.length})` : ''}
-              </button>
-            </div>
+            <Segments
+              label="Folder filter"
+              value={scope}
+              onChoose={pickScope}
+              options={[
+                { value: 'project', label: `This project${list ? ` (${projectCount})` : ''}` },
+                { value: 'all', label: `All folders${list ? ` (${eligible.length})` : ''}` },
+              ]}
+            />
           )}
-          <input
+          <Input
             type="search"
             autoFocus
             className="imp-find"
@@ -475,13 +485,13 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
         </div>
         {model.accounts.length > 1 && (
           <div className="w pills" role="group" aria-label="Account filter">
-            <button type="button" className="mini" aria-pressed={accountFilter === 'all'} onClick={() => setAccountFilter('all')}>
+            <Button small type="button" aria-pressed={accountFilter === 'all'} onClick={() => setAccountFilter('all')}>
               All accounts
-            </button>
+            </Button>
             {model.accounts.map((a) => (
-              <button key={a.id} type="button" className="mini" aria-pressed={accountFilter === a.id} onClick={() => setAccountFilter(a.id)}>
+              <Button small key={a.id} type="button" aria-pressed={accountFilter === a.id} onClick={() => setAccountFilter(a.id)}>
                 <Own account={a} />
-              </button>
+              </Button>
             ))}
           </div>
         )}
@@ -518,12 +528,12 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
                   <span className="meta">
                     <Own account={acc} />
                     <code title={x.cwd}>{shortPath(x.cwd)}</code>
-                    {x.branch && <i className="tag">{isLinkedWorktree ? `worktree · ${x.branch}` : x.branch}</i>}
+                    {x.branch && <Chip small>{isLinkedWorktree ? `worktree · ${x.branch}` : x.branch}</Chip>}
                     {x.model && <i>{modelLabelOf(x.model, acc.models)}</i>}
                     <i>{ago(x.lastUsedAt, model.now)}</i>
-                    {taskMatch && <i className="tag">In {taskMatch.name}</i>}
-                    {x.removedChat && <i className="tag">Removed: {x.removedChat}</i>}
-                    {x.openElsewhere && <i className="tag ro2">Open elsewhere</i>}
+                    {taskMatch && <Chip small>In {taskMatch.name}</Chip>}
+                    {x.removedChat && <Chip small>Removed: {x.removedChat}</Chip>}
+                    {x.openElsewhere && <Chip small>Open elsewhere</Chip>}
                   </span>
                 </div>
               </button>
@@ -535,77 +545,60 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
             <span>
               Also selected (hidden by filter): {hiddenSelected.map((x) => x.title).join(', ')}
             </span>
-            <button
-              type="button"
-              className="mini"
-              onClick={() => setSelected((prev) => new Set([...prev].filter((k) => foundKeys.has(k))))}
-            >
+            <Button small type="button" onClick={() => setSelected((prev) => new Set([...prev].filter((k) => foundKeys.has(k))))}>
               Unselect hidden
-            </button>
+            </Button>
           </div>
         )}
         {(removedCount > 0 || showRemoved) && (
-          <label className="check w">
-            <input type="checkbox" checked={showRemoved} onChange={(e) => setShowRemoved(e.target.checked)} />
-            <span>Show removed app chats{removedCount ? ` (${removedCount})` : ''}</span>
-          </label>
+          <Check className="w" checked={showRemoved} onChange={(e) => setShowRemoved(e.target.checked)}>Show removed app chats{removedCount ? ` (${removedCount})` : ''}</Check>
         )}
-        <label>
-          Project
-          <select
-            value={proj}
-            onChange={(e) => {
-              setProj(e.target.value);
-              setTask('');
-              setTaskPickedByUser(false);
-              setCoder(false);
-            }}
-          >
-            {model.ownProjects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Where
-          <select
-            value={task}
-            onChange={(e) => {
-              setTask(e.target.value);
-              setTaskPickedByUser(true);
-              setCoder(false);
-            }}
-          >
-            <option value="">Shared</option>
-            {tasks.map((t) => (
-              <option key={t.id} value={t.id}>
-                In {t.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        {single && (
+        <div className="w">
+          <p className="says">
+            {selectedItems.length > 1 ? 'They go' : 'It goes'} to{' '}
+            <ProjectChoice
+              model={model}
+              value={proj}
+              onChoose={(id) => {
+                setProj(id);
+                setTask('');
+                setTaskPickedByUser(false);
+                setCoder(false);
+              }}
+            />{' '}
+            <Choose
+              start
+              menu="Where in the project"
+              label="Place"
+              value={taskObj ? task : ''}
+              shown={taskObj ? `in ${taskObj.name}` : 'outside its tasks'}
+              options={[{ value: '', label: 'Outside its tasks' }, ...tasks.map((t, i) => ({ value: t.id, label: `In ${t.name}`, line: i === 0 }))]}
+              onChoose={(to) => {
+                setTask(to);
+                setTaskPickedByUser(true);
+                setCoder(false);
+              }}
+            />
+          </p>
+          <p className="note">What the CLI keeps of a chat stays as it is.</p>
+        </div>
+        {single && more && (
           <>
-            <label>
+            <Field>
               Name
-              <input value={customName} placeholder={single.name ?? single.title} onChange={(e) => setCustomName(e.target.value)} />
-            </label>
-            <label>
+              <Input value={customName} placeholder={single.name ?? single.title} onChange={(e) => setCustomName(e.target.value)} />
+            </Field>
+            <Field>
               What it knows
-              <input value={customKnows} placeholder="From its title and recent messages" onChange={(e) => setCustomKnows(e.target.value)} />
-            </label>
-            {canCode && (
-              <label className="check w">
-                <input type="checkbox" checked={coder} onChange={(e) => setCoder(e.target.checked)} />
-                <span>
-                  Answers for the code
-                  <small>This chat writes code in {taskObj?.name}.</small>
-                </span>
-              </label>
-            )}
+              <Input value={customKnows} placeholder="From its title and recent messages" onChange={(e) => setCustomKnows(e.target.value)} />
+            </Field>
           </>
+        )}
+        {single && canCode && (
+          <Check className="w" checked={coder} onChange={(e) => setCoder(e.target.checked)}>
+            Answers for the code
+            <small>This chat writes code in {taskObj?.name}.</small>
+          </Check>
         )}
         {openElsewhereClaudeInPlace.length > 0 && (
           <fieldset className="imp-open w">
@@ -614,11 +607,11 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
                 ? `${openElsewhereClaudeInPlace.length} selected Claude chats are open elsewhere`
                 : 'This Claude chat is open elsewhere'}
             </legend>
-            <label className="check">
+            <label className="ui-check">
               <input type="radio" name="imp-fork-open" checked={forkOpen} onChange={() => setForkOpen(true)} />
               <span>Copy so I can write now</span>
             </label>
-            <label className="check">
+            <label className="ui-check">
               <input type="radio" name="imp-fork-open" checked={!forkOpen} onChange={() => setForkOpen(false)} />
               <span>Follow live (read only until closed there)</span>
             </label>
@@ -662,45 +655,55 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
           </div>
         )}
         {error && <p className="err">{error}</p>}
-        <div className="end">
-          {selectedItems.length > 0 && (
-            <span className="note imp-sel">
-              {selectedItems.length} selected{hiddenSelected.length ? ` (${hiddenSelected.length} hidden)` : ''}
-            </span>
+        <Actions end className="w">
+          {single ? (
+            <Button type="button" className="at-start" aria-expanded={more} onClick={() => setMore(!more)}>
+              {more ? 'Fewer choices' : 'More choices'}
+            </Button>
+          ) : (
+            selectedItems.length > 0 && (
+              <span className="note at-start">
+                {selectedItems.length} selected{hiddenSelected.length ? ` (${hiddenSelected.length} hidden)` : ''}
+              </span>
+            )
           )}
-          <button type="button" className="btn" onClick={() => ref.current?.close()}>
+          <Button type="button" onClick={() => ref.current?.close()}>
             Cancel
-          </button>
-          <button className="btn main" disabled={!selectedItems.length || !proj || busy}>
+          </Button>
+          <Button kind="filled" disabled={!selectedItems.length || !proj || busy}>
             {busy ? 'Importing…' : selectedItems.length > 1 ? `Import ${selectedItems.length} chats` : 'Import'}
-          </button>
-        </div>
+          </Button>
+        </Actions>
       </form>
-    </dialog>
+    </Dialog>
   );
 }
 
 // A task is one coding job with its own worktree: a branch task/<name> from the newest origin/<base>.
-export function NewTaskDialog({ model, projectId, run, onClose, onCreated }: {
+export function NewTaskDialog({ model, projectId: first, run, onClose, onCreated }: {
   model: Model;
   projectId: Id;
   run: Run;
   onClose(): void;
   onCreated(taskId: Id): void;
 }) {
-  const ref = useModal(onClose);
+  const ref = useRef<HTMLDialogElement>(null);
+  const [in_, setIn] = useSession<Id>('newtask:project', '');
+  const projectId = model.ownProjects.some((p) => p.id === in_) ? in_ : first;
   const project = model.project(projectId);
   const [name, setName] = useSession('newtask:name', '');
-  const [picked, setPicked] = useSession(`newtask:base:${projectId}`, ''); // per project: never another one's branch
-  const base = picked || (project?.baseBranch ?? 'main');
+  const [bases, setBases] = useSession<Record<Id, string>>('newtask:base', {}); // per project: never another one's branch
+  const base = bases[projectId] || (project?.baseBranch ?? 'main');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   const submit = async () => {
+    if (busy) return;
     setBusy(true);
     setError('');
     try {
       const id = idOf(await run({ type: 'create_task', projectId, name: name.trim(), baseBranch: base.trim() }));
+      forget('newtask:');
       ref.current?.close();
       if (id) onCreated(id);
     } catch (e) {
@@ -711,8 +714,7 @@ export function NewTaskDialog({ model, projectId, run, onClose, onCreated }: {
   };
 
   return (
-    <dialog ref={ref} aria-label="New task">
-      <h2>New task{project ? ` in ${project.name}` : ''}</h2>
+    <Dialog ref={ref} title="What is the task?" className="ask" onClose={onClose}>
       <form
         className="form"
         onSubmit={(e) => {
@@ -720,55 +722,62 @@ export function NewTaskDialog({ model, projectId, run, onClose, onCreated }: {
           void submit();
         }}
       >
-        <label className="w">
-          What is the job?
-          <input autoFocus required maxLength={60} placeholder="Add dark mode" value={name} onChange={(e) => setName(e.target.value)} />
-        </label>
-        <BranchPicker wide run={run} from={{ projectId }} value={base} onChange={setPicked} />
-        <p className="note w">
-          Makes branch <code>task/{name.trim() ? slug(name) : 'name'}</code> from the newest {base} (the remote's, if the project has one) in its own worktree
-          {project?.setupCommand ? `, and runs "${project.setupCommand}" there` : ''}
-          {project?.copyFiles.length ? `, with ${project.copyFiles.join(', ')} copied in` : ''}.
-        </p>
-        {error && <p className="err">{error}</p>}
-        <div className="end">
-          <button type="button" className="btn" onClick={() => ref.current?.close()}>
-            Cancel
-          </button>
-          <button className="btn main" disabled={busy}>
-            {busy ? 'Making the worktree…' : 'Create task'}
-          </button>
+        <Input className="w big" autoFocus required maxLength={60} aria-label="What is the task?" placeholder="Add dark mode" value={name} onChange={(e) => setName(e.target.value)} />
+        <div className="w">
+          <div className="says">
+            In <ProjectChoice model={model} value={projectId} onChoose={setIn} /> from the branch{' '}
+            <BranchPicker start run={run} from={{ projectId }} value={base} onChange={(b) => setBases((all) => ({ ...all, [projectId]: b }))} />
+          </div>
+          <p className="note">
+            It gets a branch of its own, <code>task/{name.trim() ? slug(name) : 'name'}</code>, in its own copy of the code
+            {project?.setupCommand ? `, where "${project.setupCommand}" runs first` : ''}
+            {project?.copyFiles.length ? `, with ${project.copyFiles.join(', ')} copied in` : ''}. {base || 'The base branch'} stays as it is. No chat starts yet.
+          </p>
         </div>
+        {error && (
+          <p className="err" role="alert">
+            {error}
+          </p>
+        )}
+        <Actions end className="w">
+          <Button type="button" onClick={() => ref.current?.close()}>
+            Cancel
+          </Button>
+          <Button kind="filled" disabled={busy}>
+            {busy ? 'Making the worktree…' : 'Create task'}
+          </Button>
+        </Actions>
       </form>
-    </dialog>
+    </Dialog>
   );
 }
 
 // Before a project with working chats or open tasks leaves the app: what stops, and what stays where.
 export function RemoveProjectDialog({ model, project, onClose, onRemove }: { model: Model; project: Project; onClose(): void; onRemove(): void }) {
-  const ref = useModal(onClose);
+  const ref = useRef<HTMLDialogElement>(null);
   const stops = model.chats.filter((c) => c.projectId === project.id && isRunning(c)).length;
   const trees = model.openTasks(project.id).flatMap((t) => t.worktreePath ?? []);
   const folders = trees.length === 1 ? trees : [...new Set(trees.map((t) => t.replace(/\/[^/]+$/, '')))];
   return (
-    <dialog ref={ref} className="sure">
-      <h2>Remove {project.name}?</h2>
-      {stops > 0 && <p>{stops === 1 ? '1 working chat stops.' : `${stops} working chats stop.`}</p>}
+    <Dialog ref={ref} title={`Remove ${project.name}?`} className="sure" onClose={onClose}>
+      <p>
+        It leaves the app{stops > 0 ? `, and ${stops === 1 ? 'its working chat stops' : `its ${stops} working chats stop`}` : ''}. Its folder and branches stay as they are; add it again to bring it all back.
+      </p>
       {trees.length > 0 && (
         <p>
           {trees.length === 1 ? 'The worktree of its open task stays' : `The worktrees of its ${trees.length} open tasks stay`} on disk:{' '}
           <code>{folders.map(shortPath).join(', ')}</code>
         </p>
       )}
-      <div className="end">
-        <button type="button" className="btn" autoFocus onClick={() => ref.current?.close()}>
+      <Actions end className="w">
+        <Button type="button" autoFocus onClick={() => ref.current?.close()}>
           Cancel
-        </button>
-        <button type="button" className="btn main" onClick={onRemove}>
+        </Button>
+        <Button kind="danger" type="button" onClick={onRemove}>
           Remove project
-        </button>
-      </div>
-    </dialog>
+        </Button>
+      </Actions>
+    </Dialog>
   );
 }
 
@@ -782,7 +791,7 @@ export function NewProjectDialog({ bridge, run, onClose, onCreated, onOpen }: {
   onCreated(projectId: Id): void;
   onOpen(projectId: Id): void; // a repository that already is a project
 }) {
-  const ref = useModal(onClose);
+  const ref = useRef<HTMLDialogElement>(null);
   const [name, setName] = useSession('newproject:name', '');
   const [repoPath, setRepoPath] = useSession('newproject:repo', '');
   const [baseBranch, setBaseBranch] = useSession('newproject:base', '');
@@ -832,6 +841,7 @@ export function NewProjectDialog({ bridge, run, onClose, onCreated, onOpen }: {
     setError('');
     try {
       const id = idOf(await run({ type: 'create_project', name: name.trim(), repoPath, baseBranch: baseBranch.trim() }));
+      forget('newproject:');
       ref.current?.close();
       if (id) onCreated(id);
     } catch (e) {
@@ -842,8 +852,7 @@ export function NewProjectDialog({ bridge, run, onClose, onCreated, onOpen }: {
   };
 
   return (
-    <dialog ref={ref}>
-      <h2>New project</h2>
+    <Dialog ref={ref} title="Which folder should chats work in?" className="ask" onClose={onClose}>
       <form
         className="form"
         onSubmit={(e) => {
@@ -866,7 +875,7 @@ export function NewProjectDialog({ bridge, run, onClose, onCreated, onOpen }: {
                 <span>
                   <code title={r.path}>{shortPath(r.path)}</code>
                   {r.lastUsedAt && <i>{ago(r.lastUsedAt, Date.now())}</i>}
-                  {r.projectId && <i className="tag">Already added</i>}
+                  {r.projectId && <Chip small>Already added</Chip>}
                 </span>
               </>
             )}
@@ -875,39 +884,41 @@ export function NewProjectDialog({ bridge, run, onClose, onCreated, onOpen }: {
             {repos && !listed.length && <p className="note">No git repositories were found in the usual places on this Mac. Choose the folder yourself.</p>}
           </FilterList>
         </div>
-        {bridge ? (
-          <button type="button" className="btn other" onClick={() => void pickFolder()}>
-            Choose another folder…
-          </button>
-        ) : (
-          <label className="w">
+        {!bridge && (
+          <Field className="w">
             Another folder
-            <input placeholder="/Users/you/code/web-app" onBlur={(e) => e.target.value.trim() && choose(e.target.value.trim())} />
-          </label>
+            <Input placeholder="/Users/you/code/web-app" onBlur={(e) => e.target.value.trim() && choose(e.target.value.trim())} />
+          </Field>
         )}
-        <label>
-          Name
-          <input required maxLength={40} disabled={!repoPath} value={name} onChange={(e) => setName(e.target.value)} />
-        </label>
-        {repoPath ? (
-          <BranchPicker run={run} from={{ repoPath }} value={baseBranch} onChange={setBaseBranch} />
-        ) : (
-          <label>
-            Base branch
-            <input disabled />
-          </label>
+        {repoPath && (
+          <>
+            <Field className="w">
+              Name
+              <Input required maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
+            </Field>
+            <div className="w">
+              <div className="says">
+                New tasks start from <BranchPicker start run={run} from={{ repoPath }} value={baseBranch} onChange={setBaseBranch} />
+              </div>
+              <p className="note">Each task works on a branch and a copy of its own. Adding the project changes nothing in the folder.</p>
+            </div>
+          </>
         )}
-        <p className="note w">Tasks branch off the base branch, each in its own worktree.</p>
         {error && <p className="err">{error}</p>}
-        <div className="end">
-          <button type="button" className="btn" onClick={() => ref.current?.close()}>
+        <Actions end className="w">
+          {bridge && (
+            <Button type="button" className="at-start" onClick={() => void pickFolder()}>
+              Another folder…
+            </Button>
+          )}
+          <Button type="button" onClick={() => ref.current?.close()}>
             Cancel
-          </button>
-          <button className="btn main" disabled={busy || !repoPath || !baseBranch}>
+          </Button>
+          <Button kind="filled" disabled={busy || !repoPath || !baseBranch}>
             Add project
-          </button>
-        </div>
+          </Button>
+        </Actions>
       </form>
-    </dialog>
+    </Dialog>
   );
 }

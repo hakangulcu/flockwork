@@ -1,11 +1,11 @@
 // A fake interactive `claude` for tests: runs in a pseudo-terminal, fires the hooks of --settings, and writes a transcript
 // and its entry in <config>/sessions, in the order the real one does (2.1.352).
 // Usage: node fake-claude-screen.mjs <scenario.json> <claude args...>
-// Scenario: { record, trust?: true (asks first; "y" or Enter is yes, "2" is no, arrows move), fails?: true (it ends before it has started), noHooks?: true, slowHook?: ms before a prompt's hook,
+// Scenario: { record, trust?: true (asks first; "y" or Enter is yes, "2" is no, arrows move), fails?: true (it ends before it has started), noHooks?: true, slowHook?: ms before a prompt's hook (its answer can block the prompt),
 // losesEnter?: true (the first one after a paste), slowKeys?: ms until it looks at a key, asksAfter?: ms from a PreToolUse's
 // answer to the question on the screen; the app hears of it as much later, asksAccount?: { option?: other words for
 // "continue", reads?: other words for "read," in the second question, again?: true } (a fork asks whether to copy the session
-// to this account, in two questions as 2.1.353 drew them; again: both of them twice) }. It records each start, the keys it got, each
+// to this account, in two questions as 2.1.353 drew them; again: both of them twice), vim?: true (the first Esc only leaves its INSERT mode) }. It records each start, the keys it got, each
 // prompt it took, each tool that was let go and each command that runs.
 // orders?: a file (fake-orders.mjs): a prompt that names one of its orders does that; it also runs without --settings, as in a
 // terminal of the user's, takes the prompt that ends its command line, also with -p, and asks for trust once per folder and
@@ -16,9 +16,9 @@
 // unknown type, HOLD works until Esc, MUTE does so without a word, RUN does so with a command that
 // needs no permission, ASK wants permission for a command (any key but Esc is yes, on the screen), SOON does so after 600 ms, QUESTION asks the user ("1" on the screen), LIMIT hits the account's limit once, ERR ends in an API error, CHILD
 // starts a command that outlives the turn, AGENT starts a subagent that starts another one, and calls again when it is
-// refused, BACK <ms> (anywhere) starts two in the background, of which one starts one too; they report after so long, AGENTS runs a tree of agents until the file <record>.end is there (with
+// refused, BACK <ms> (anywhere) starts two in the background, of which one starts one too; they report after so long (without <ms>, once <record>.end is there), AGENTS runs a tree of agents until the file <record>.end is there (with
 // the word "behind" the turn does not wait for them, and the CLI goes on by itself once they are done), anything else is answered with "done: <prompt>". /menu opens a menu (Esc closes
-// it), /mode auto and /model <id> set these, /resume <id> opens a session, and /clear and /exit do what they do.
+// it), /menu 2 one of two levels, "?" in an empty line the help (Esc closes that too, and the status does not tell it), /mode auto and /model <id> set these, /resume <id> opens a session, and /clear and /exit do what they do.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -48,6 +48,8 @@ async function screen() {
   let stash = null;
   let dialog = null; // takes the keys: (key) => void
   let turn = null; // { prompt, stop() }
+  let over = scenario.vim ? 1 : 0; // what takes an Esc before the turn does, and shows in no status
+  let escaped = false; // Esc came before the turn, while the prompt's hook was asked
   let waiting = []; // messages taken during the turn
   let ends = false; // its last hooks run
   let cost = 0;
@@ -133,17 +135,20 @@ async function screen() {
     });
 
   async function take(prompt) {
+    escaped = false;
     record({ kind: 'prompt', prompt });
     if (scenario.slowHook) await new Promise((resolve) => setTimeout(resolve, scenario.slowHook));
-    await hook('UserPromptSubmit', { prompt });
+    const answer = await hook('UserPromptSubmit', { prompt });
+    if (answer && JSON.parse(answer).decision === 'block') return record({ kind: 'blocked', prompt });
     if (turn || ends) return void waiting.push(prompt);
-    await run(prompt);
+    await run(prompt, [prompt], escaped);
   }
 
-  async function run(prompt, lines = [prompt]) {
+  async function run(prompt, lines = [prompt], stop = false) {
     let ended;
     const stopped = new Promise((resolve) => (ended = resolve));
     turn = { prompt, spoke: false, stop: () => ended('stopped') };
+    if (stop) turn.stop();
     status('busy');
     const word = prompt.trim().split(/\s/)[0];
     if (word !== 'MUTE') for (const l of lines) notices.has(l) ? user(`Another Claude session sent a message:\n${l}`, { isMeta: true, promptSource: 'system', origin: { kind: 'peer', from: 'a subagent', handback: true } }) : user(l);
@@ -195,7 +200,7 @@ async function screen() {
   }
   const close = () => {
     dialog = null;
-    status('idle');
+    status(turn ? 'busy' : 'idle');
   };
 
   /* ---------- orders (fake-orders.mjs) ---------- */
@@ -376,7 +381,8 @@ async function screen() {
       };
       const calls = [await start({}), await start({})];
       await start({ agent_id: 'a1', agent_type: 'Explore' });
-      const work = new Promise((resolve) => setTimeout(resolve, Number(/BACK (\d+)/.exec(prompt)[1])));
+      const ms = /BACK (\d+)/.exec(prompt)?.[1];
+      const work = ms ? new Promise((resolve) => setTimeout(resolve, Number(ms))) : until('end');
       if (!calls[0].goesOn) {
         // In the foreground, as 2.1.353 does it on a screen: the agents end, their calls have results, and then each report
         // comes as a prompt of the same turn. An agent of the CLI's own stops after the turn.
@@ -608,7 +614,8 @@ async function screen() {
     if (command === '/model') return void ((model = rest), statusLine());
     if (command === '/menu') {
       status('waiting');
-      dialog = (key) => key === '\x1b' && close();
+      let levels = Number(rest ?? 1);
+      dialog = (key) => key === '\x1b' && !--levels && close();
       return;
     }
     return take(text);
@@ -623,9 +630,12 @@ async function screen() {
     else if (k === '\r') {
       if (line.endsWith('\\')) line = `${line.slice(0, -1)}\n`;
       else return enter();
-    } else if (k === '\x1b') turn?.stop();
+    } else if (k === '?' && !line) over = 1;
+    else if (k === '\x1b' && over) over = 0;
+    else if (k === '\x1b') turn ? turn.stop() : (escaped = true);
     else if (k === '\x03' && turn) turn.stop(); // the draft stays
     else if (k === '\x03') line = '';
+    else if (k === '\x15') line = line.slice(0, line.endsWith('\n') ? -1 : line.lastIndexOf('\n') + 1);
     else if (k === '\x13') [line, stash] = [stash ?? '', line];
     else if (k === '\x7f') line = line.slice(0, -1);
     else line += k;

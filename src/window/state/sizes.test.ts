@@ -4,11 +4,12 @@ import { makeDemo } from '../demo/data';
 import { Model } from '../model';
 import { buildPaletteItems, filterPalette, resolvePaletteSelection, stepPaletteSelection } from '../palette';
 import { handoverRulesForNewAccount, handoverRulesMissing, rulesEqual, withAccountInHandover } from '../rulesHelper';
-import { matchShortcut } from '../shortcuts';
+import { heldAgain, matchShortcut } from '../shortcuts';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
-import { needsDetail, stableOrder } from '../triage';
+import { needsDetail } from '../triage';
 import { initialState, reduce } from './reducer';
-import { LOG_HEIGHT, SIDE_WIDTH, clampSize, logLimits, parseFolded, pruneFolded, sideLimits } from './sizes';
+import { foldByHand, prune, quietNow, slimAreas } from './folds';
+import { LOG_HEIGHT, SIDE_WIDTH, clampSize, logLimits, sideLimits } from './sizes';
 
 describe('panel sizes', () => {
   it('a chosen size shows as far as the window has room, and a broken one as the usual size', () => {
@@ -24,21 +25,38 @@ describe('panel sizes', () => {
 
   it('the side panel leaves a strip of the map at every window width, also with a size from a bigger window', () => {
     for (const width of [480, 640, 860, 861, 900, 1080, 1081, 1440]) {
-      const tree = width > 860 ? 246 : 0; // hidden below that
-      expect(width - tree - clampSize(5000, SIDE_WIDTH, sideLimits(width)), `map left at ${width}`).toBeGreaterThanOrEqual(120);
+      const tree = width > 860 ? 256 : 0; // hidden below that
+      expect(width - tree - clampSize(5000, SIDE_WIDTH, sideLimits(width, true)), `map left at ${width}`).toBeGreaterThanOrEqual(120);
     }
     expect(clampSize(5000, SIDE_WIDTH, sideLimits(320))).toBe(300); // only the panel's own minimum wins over the map
     expect(clampSize(10, SIDE_WIDTH, sideLimits(1440))).toBeGreaterThanOrEqual(280);
   });
 
-  it('parses folded task ids safely and prunes finished, removed, suggested, or removed-project tasks', () => {
-    expect(parseFolded(['t1', 't1', 42, '', null, 't2'])).toEqual(['t1', 't2']);
-    expect(parseFolded('broken')).toEqual([]);
-    const live = new Set(['t-open']);
-    // t-done (finished), t-gone (removed), t-proj-gone (removed project), t-sugg (suggested) are all dropped.
-    expect(pruneFolded(['t-open', 't-done', 't-gone', 't-proj-gone', 't-sugg'], live)).toEqual(['t-open']);
-    const unchanged = ['t-open'];
-    expect(pruneFolded(unchanged, live)).toBe(unchanged);
+  it('an area that went quiet folds, but one the user opened stays open and one they folded stays folded, until it is gone', () => {
+    const none = { folded: [], opened: [] };
+    expect([...slimAreas(none, new Set(['quiet']))]).toEqual(['quiet']);
+    const opened = foldByHand(none, ['quiet'], false);
+    expect(slimAreas(opened, new Set(['quiet'])).size).toBe(0);
+    const folded = foldByHand(opened, ['quiet', 'busy'], true);
+    expect([...slimAreas(folded, new Set())]).toEqual(['quiet', 'busy']);
+    expect(prune(folded, (k) => k === 'busy')).toEqual({ folded: ['busy'], opened: [] });
+    expect(prune(folded, () => true)).toBe(folded);
+  });
+
+  it('no area folds under the pointer, nor one the user is in; what is folded there stays so', () => {
+    const [was, next] = [new Set(['a', 'b']), new Set(['b', 'c', 'd'])];
+    const keys = (over: boolean, looks: boolean, inUse: string[] = []) => [...quietNow(was, next, { over, looks, inUse })];
+    expect(keys(false, false)).toEqual(['b', 'c', 'd']);
+    expect(keys(false, false, ['b', 'c'])).toEqual(['b', 'd']);
+    expect(keys(true, true)).toEqual(['a', 'b']); // nothing changes while the pointer moves
+    expect(keys(true, false)).toEqual(['b']);
+  });
+
+  it('a key that is held presses a button once and shuts one thing, but still writes lines and still reaches a CLI', () => {
+    const on = (...inside: string[]) => ({ closest: (sel: string) => (inside.some((x) => sel.split(', ').includes(x)) ? {} : null) }) as unknown as EventTarget;
+    const held = (key: string, target: EventTarget, repeat = true) => heldAgain({ key, repeat, target });
+    expect([held('Enter', on('button')), held('Escape', on('button')), held('Escape', on('textarea'))]).toEqual([true, true, true]);
+    expect([held('Enter', on('button'), false), held('Enter', on('textarea')), held('Escape', on('.xterm')), held('ArrowDown', on('button'))]).toEqual([false, false, false, false]);
   });
 
   it('matches window shortcuts and ignores keys in text fields, xterm screens, and dialogs', () => {
@@ -57,6 +75,7 @@ describe('panel sizes', () => {
     expect(matchShortcut(key('k'), false)).toEqual({ kind: 'palette' });
     expect(matchShortcut(key('f'), false)).toEqual({ kind: 'find' });
     expect(matchShortcut(key('n'), false)).toEqual({ kind: 'new_chat' });
+    expect(matchShortcut(key(','), false)).toEqual({ kind: 'settings' });
     expect(matchShortcut(key('0'), false)).toEqual({ kind: 'zoom', dir: 'fit' });
     expect(matchShortcut(key('='), false)).toEqual({ kind: 'zoom', dir: 'in' });
     expect(matchShortcut(key('+', { shiftKey: true }), false)).toEqual({ kind: 'zoom', dir: 'in' });
@@ -104,8 +123,9 @@ describe('panel sizes', () => {
     expect(found.some((x) => x.id === 'proj:p-docs')).toBe(true);
 
     // Exact label match beats substring match and actions are findable.
-    const rules = filterPalette(items, 'rules');
-    expect(rules[0]).toMatchObject({ kind: 'action', label: 'Rules' });
+    expect(filterPalette(items, 'settings')[0]).toMatchObject({ kind: 'action', label: 'Settings' });
+    expect(filterPalette(items, 'rules')[0]).toMatchObject({ kind: 'action', label: 'Settings' }); // by its old names too
+    expect(filterPalette(items, 'setup')[0]).toMatchObject({ kind: 'action', label: 'Settings' });
 
     // Selection is tracked by item id: stays on the same item when rows arrive/leave above it, falls back to first if gone.
     const list = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
@@ -131,6 +151,12 @@ describe('panel sizes', () => {
     const approvedAt = t0 + 2_000;
     expect(mayAllow({ shownAt: t0, lastAllowAt: approvedAt }, { detail: 1 }, approvedAt + ALLOW_HOLD_MS - 1)).toBe(false);
     expect(mayAllow({ shownAt: t0, lastAllowAt: approvedAt }, { detail: 1 }, approvedAt + ALLOW_HOLD_MS)).toBe(true);
+  });
+
+  it('counts a press only when it began on the same action, after the short moment', () => {
+    const t0 = 10_000;
+    const press = (key: string, beganAt: number) => mayAllow({ shownAt: t0, lastAllowAt: 0 }, { detail: 1, key: 'stop', began: { key, at: t0 + beganAt } }, t0 + 5_000);
+    expect([press('stop', ALLOW_HOLD_MS), press('restart', ALLOW_HOLD_MS), press('stop', ALLOW_HOLD_MS - 1)]).toEqual([true, false, false]);
   });
 
   it('detects unsaved Rules edits and finds active limit-handover rules missing an account', () => {
@@ -162,14 +188,7 @@ describe('panel sizes', () => {
     expect(updated.handover?.accounts).toEqual(['acc-work', 'acc-personal']);
   });
 
-  it('triage queue keeps existing row order stable under the mouse as chats arrive and leave, and exposes full command text', () => {
-    // Existing items stay in place; newly arrived items append to the end; resolved items drop cleanly.
-    const o1 = stableOrder(['c1', 'c2', 'c3'], ['c3', 'c1', 'c4', 'c2']);
-    expect(o1).toEqual(['c1', 'c2', 'c3', 'c4']);
-    const o2 = stableOrder(o1, ['c4', 'c1', 'c5']);
-    expect(o2).toEqual(['c1', 'c4', 'c5']);
-    expect(stableOrder(o2, ['c1', 'c4', 'c5'])).toBe(o2);
-
+  it('what a chat needs has the request itself', () => {
     // Full command is exposed without truncation for permission requests.
     const now = Date.parse('2026-12-17T12:00:00Z');
     const state = makeDemo(now).events.reduce(reduce, initialState);

@@ -3,14 +3,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { Chat, ChatAgent, Id } from '../../shared/protocol';
 import { agentDot, agentState, agentTree, workingAgents } from '../agents';
+import { countsText } from '../map/tray';
 import type { Model } from '../model';
 import { agentRows, duration, type Row } from '../rows';
+import { agentsText } from '../taskFold';
 import { Long, type Run } from './chat';
+import { Icon } from './icons';
 import { Markdown } from './Markdown';
 import { Line, Tool } from './Terminal';
 import { Transcript } from './Transcript';
-
-const dot = (a: ChatAgent) => 'st ' + agentDot(a);
+import { Button, Chip, Sign } from './parts';
 
 export function Agents(props: { model: Model; c: Chat; run: Run; agentId: Id | null; onAgent(id: Id | null): void }) {
   const { c } = props;
@@ -27,13 +29,13 @@ export function Agents(props: { model: Model; c: Chat; run: Run; agentId: Id | n
   if (one) return <OneAgent key={one.id} {...props} a={one} took={took(one)} />;
   return (
     <div className="scroll agents">
+      <p className="ag-sum">{[agentsText(agents.length), countsText(agents)].filter(Boolean).join(', ')}</p>
       {agentTree(agents).map(({ agent: a, depth }) => (
-        <button key={a.id} className="ag" style={{ '--d': Math.min(depth, 6) } as React.CSSProperties} title={`Open ${a.name}`} onClick={() => props.onAgent(a.id)}>
-          <i className={dot(a)} />
+        <button key={a.id} className={`ag ${a.state}`} style={{ '--d': Math.min(depth, 6) } as React.CSSProperties} title={[a.name, a.kind !== a.name && a.kind].filter(Boolean).join(', ')} onClick={() => props.onAgent(a.id)}>
+          <Sign is={agentDot(a)} />
           <b>{a.name}</b>
-          {a.kind && a.kind !== a.name && <span className="tag">{a.kind}</span>}
+          <span>{a.step ?? agentState(a).replace(/^./, (s) => s.toUpperCase())}</span>
           <time>{took(a)}</time>
-          <small>{a.step ?? agentState(a).replace(/^./, (s) => s.toUpperCase())}</small>
         </button>
       ))}
     </div>
@@ -65,12 +67,13 @@ function OneAgent({ model, c, run, a, took, onAgent }: { model: Model; c: Chat; 
   return (
     <>
       <div className="agh">
-        <button className="mini" title="All agents of this chat" onClick={() => onAgent(null)}>
-          ← All
-        </button>
-        <i className={dot(a)} />
+        <Button small title="All agents of this chat" onClick={() => onAgent(null)}>
+          <Icon name="back" />
+          All
+        </Button>
+        <Sign is={agentDot(a)} />
         <b>{a.name}</b>
-        {a.kind && a.kind !== a.name && <span className="tag">{a.kind}</span>}
+        {a.kind && a.kind !== a.name && <Chip small>{a.kind}</Chip>}
         <p>
           Started by{' '}
           {by ? (

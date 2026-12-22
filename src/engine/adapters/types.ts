@@ -197,6 +197,8 @@ export interface ChatProcess {
   canRestart?(): boolean; // nothing would be lost: no turn, no background task, nothing half typed
   // End the current turn and the command that runs in it, keep the chat. Returns the sendNow texts the CLI had not read.
   interrupt(): Promise<string[]>;
+  // Which of those the CLI runs by itself now, as its next turn: right after an interrupt, where it cannot give them back.
+  goesOnWith?(): string[];
   // End the turn, the process and everything it runs; the session can be continued later. Resolves when all is gone.
   stop(): Promise<void>;
   kill(): Promise<void>; // for a stop that takes too long: ends the process and everything below it, in any group

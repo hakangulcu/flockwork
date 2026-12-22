@@ -30,10 +30,10 @@ export function useSession<T>(key: string, initial: T): [T, (next: T | ((prev: T
   return [value, set];
 }
 
-// Drop every saved value whose key starts with `prefix` (a closed dialog's fields).
-export function forget(prefix: string): void {
+// Drop every saved value whose key starts with `prefix` (a closed dialog's fields), except those in `keep`.
+export function forget(prefix: string, keep: readonly string[] = []): void {
   for (let i = sessionStorage.length - 1; i >= 0; i--) {
     const k = sessionStorage.key(i);
-    if (k?.startsWith(prefix)) sessionStorage.removeItem(k);
+    if (k?.startsWith(prefix) && !keep.includes(k)) sessionStorage.removeItem(k);
   }
 }

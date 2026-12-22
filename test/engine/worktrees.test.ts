@@ -254,7 +254,10 @@ describe('time limits', () => {
     const hook = path.join(repo, '.git', 'hooks', 'post-checkout');
     const pid = path.join(root, 'pid');
     writeFileSync(hook, `#!/bin/sh\nsleep 30 &\necho $! > '${pid}'\nwait\n`, { mode: 0o755 });
-    await expect(make('x', { limits: { write: 1_000 } })).rejects.toThrow(/^Making the worktree timed out after 1 s\. .*Nothing was left behind/);
+    // On a busy Mac the hook can take longer than that to come this far.
+    for (let s = 1; !existsSync(pid) && s < 16; s *= 2) {
+      await expect(make('x', { limits: { write: s * 1_000 } })).rejects.toThrow(new RegExp(`^Making the worktree timed out after ${s} s\\. .*Nothing was left behind`));
+    }
     expect(existsSync(pid)).toBe(true);
     expect(alive(pid)).toBe(false);
     expect([readdirSync(path.join(root, 'wt', 'p')), git(repo, 'branch', '--list', 'task/*'), git(repo, 'worktree', 'list').split('\n').length]).toEqual([[], '', 1]);

@@ -32,7 +32,8 @@ export async function begin(chats: string[] = ['A'], cli: Record<string, unknown
   if (!cli.trust && !cli.asksAfter && !cli.asksOn) await ready(chats.length);
 }
 // The app has opened /mcp and closed it again.
-export const ready = (n: number) => h.waitFor(() => records().filter((r) => r.kind === 'keys' && r.data === '\x1b').length >= n, 'the screens');
+export const escs = () => typed().flatMap((t) => t.match(/\x1b(?![[m])/g) ?? []).length;
+export const ready = (n: number) => h.waitFor(() => escs() >= n, 'the screens');
 export const keys = (data: string, chat = 'A') => h.cmd({ type: 'type_screen', chatId: h.chat(chat).id, data });
 export const send = (text: string, chat = 'A') => h.cmd({ type: 'send', chatId: h.chat(chat).id, text });
 export const prompts = () => records().flatMap((r) => (r.kind === 'prompt' ? [r.prompt.trim()] : []));
@@ -40,11 +41,16 @@ export const times = (word: string) => prompts().join('\n').split(word).length -
 // The keys that went to a question of agy's, without a paste and Alt+M: one that was on its way when it opened does nothing there.
 export const answers = () => records().flatMap((r) => (r.kind === 'answer' && r.key !== '\x1bm' && !r.key.startsWith('\x1b[200~') ? [r.key] : []));
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-export const typedAndSent = (word: string) =>
-  h.waitFor(() => {
-    const keys = records().flatMap((r) => (r.kind === 'keys' ? [r.data as string] : []));
-    return keys[keys.findIndex((k) => k.includes(word)) + 1] === '\x1bm';
-  }, 'sent');
+// Per agy, and as one text: a busy one reads at once what was typed one after the other.
+const typed = () => {
+  const by = new Map<number, string>();
+  for (const r of records()) if (r.kind === 'keys') by.set(r.pid, (by.get(r.pid) ?? '') + r.data);
+  return [...by.values()];
+};
+export const typedAndSent = (word: string) => {
+  const sent = new RegExp(`${word}[^\\x1b]*\\x1b\\[201~\\x1bm`);
+  return h.waitFor(() => typed().some((t) => sent.test(t)), 'sent');
+};
 export const starts = () => records().filter((r) => r.kind === 'start');
 export const items = async (chat = 'A') =>
   ((await h.engine.handleCommand({ id: 'x', type: 'get_transcript', chatId: h.chat(chat).id, afterSeq: 0 })) as { item: TranscriptItem }[]).map((e) => e.item);
@@ -58,7 +64,8 @@ export const until = async (what: string, test: () => Promise<boolean>) => {
   }
 };
 export const answered = (text: string, chat = 'A') => until(text, async () => (await said(chat)).includes(text) && h.chat(chat).state === 'finished_unread');
-export const holds = (text = 'HOLD on') => h.waitFor(() => prompts().at(-1) === text && h.chat('A').step?.text.includes('sleep 99'), 'its command');
+// The last prompt but the news that Boss gets of A meanwhile.
+export const holds = (text = 'HOLD on') => h.waitFor(() => prompts().findLast((p) => !p.startsWith('[Note from the app]')) === text && h.chat('A').step?.text.includes('sleep 99'), 'its command');
 export const waitsFor = (words: string) => h.waitFor(() => h.chat('A').screenWaits?.includes(words), words);
 export const status = (text: string) => h.engine.snapshot().messages.find((m) => m.text === text)?.status;
 export const tell = (message: string) => h.engine.toolTell(h.chat('Boss').id, { chat: 'A', message, reason: 'news' });
