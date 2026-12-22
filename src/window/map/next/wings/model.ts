@@ -2,6 +2,7 @@
 // object that lives as long as the map; each frame moves it a step nearer to where it wants to be.
 import type { Laid } from '../hands/column';
 import type { Bunch, Held } from '../hands/places';
+import type { Known, Shown } from './lettering';
 import type { MapAgent, MapChat, Team } from '../../../../shared/map-data';
 import type { Id, Message, Provider } from '../../../../shared/protocol';
 
@@ -218,7 +219,7 @@ export interface Msg {
   of: Message;
   sent?: number; // on the clock of the map, when it left while one looked
 }
-// Words of a talk as they stand there; they give way to the next ones.
+// Words of a talk, in lines.
 export interface Saying {
   key: string;
   msg: Msg | null;
@@ -227,7 +228,6 @@ export interface Saying {
   weight: number;
   large: boolean;
   lh: number;
-  a: number;
 }
 export interface Talk {
   key: string;
@@ -363,7 +363,8 @@ export interface Model {
   names: boolean; // all names, also of those without news
   newest: Map<string, Msg>; // the newest word around each lead
   loud: Set<Id>; // chats whose line from their lead is a talk now
-  sayings: Map<string, Saying>;
+  sayings: Map<string, Shown>; // the words on the lines as they come and go
+  lettering: Known | null; // where they have their places (lettering.ts); null: all are looked for anew
   joined: Set<string> | null; // what stays lit
   hits: [id: string, x: number, y: number, w: number, h: number][];
 }
@@ -372,7 +373,7 @@ export function newModel(v: Values, measure: Model['measure'], now: number): Mod
   return {
     shows: null,
     v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], opened: null, mid: null, laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, all: false, over: false, near: 1, aim: null, back: null,
-    seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, rows: 0, rowsOf: null, recount: false, fresh: false, counted: { news: '', key: '', now: -Infinity, clock: -Infinity }, lost: -Infinity, free: null, loose: 0, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, head: 34, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, keyed: false, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), joined: null, hits: [],
+    seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, rows: 0, rowsOf: null, recount: false, fresh: false, counted: { news: '', key: '', now: -Infinity, clock: -Infinity }, lost: -Infinity, free: null, loose: 0, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, head: 34, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, keyed: false, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), lettering: null, joined: null, hits: [],
   };
 }
 

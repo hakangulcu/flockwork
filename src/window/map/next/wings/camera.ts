@@ -16,7 +16,7 @@ export const SMALL = 0.93; // it opens as large as it was drawn, and never small
 const FULL = 1;
 
 // What the map wants to show by itself: all of it if that can be read, else the part where most goes on, at full size.
-function wanted(m: Model): Look {
+export function wanted(m: Model): Look {
   const f = fitted(m);
   m.over = !m.all && f[0] < SMALL;
   if (!m.over) return f;
@@ -119,6 +119,7 @@ export const anew = (m: Model) => {
 export function settle(m: Model, soft = false): void {
   if (!m.auto) return;
   for (const c of m.chats) c.kept = 0;
+  if (!soft) m.lettering = null;
   const [was, alive]: [Look, boolean] = [[m.k, m.tx, m.ty], m.alive];
   m.alive = false;
   m.rows = 0; // its size is chosen without the list
