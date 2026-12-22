@@ -65,8 +65,9 @@ class El {
 
 let root: { render(x: ReactNode): void; unmount(): void };
 let body: El;
+const heard: ((e: object) => void)[] = []; // what listens for a press anywhere on the page
 beforeAll(async () => {
-  const doc: Record<string, unknown> = { nodeType: 9, addEventListener() {}, removeEventListener() {}, visibilityState: 'visible', hasFocus: () => true };
+  const doc: Record<string, unknown> = { nodeType: 9, addEventListener: (type: string, f: (e: object) => void) => void (type === 'pointerdown' && heard.push(f)), removeEventListener() {}, visibilityState: 'visible', hasFocus: () => true };
   doc.createElement = (name: string) => new El(name.toUpperCase(), doc);
   doc.createElementNS = (_: string, name: string) => new El(name, doc);
   doc.createTextNode = (text: string) => Object.assign(new El('#text', doc), { nodeType: 3, nodeValue: text });
@@ -109,7 +110,7 @@ const places: Record<string, Draw> = {
   },
   'a card of the map': async (id, command, sent, facts) => {
     const { overChat } = await import('../map/next/over/Over');
-    return overChat({ model: modelOf(id, command, facts), onAnswer: (_: string, requestId: string, allow: boolean) => sent(requestId, allow) } as never, 'u');
+    return overChat({ model: modelOf(id, command, facts), onOpenChat() {}, onAnswer: (_: string, requestId: string, allow: boolean) => sent(requestId, allow) } as never, 'u');
   },
   'the foot of a chat': async (id, command, sent, facts) => {
     const { Asks } = await import('./ChatFoot');
@@ -129,7 +130,9 @@ const ask = async (place: string, id: string, command: string, facts?: string[])
 };
 const button = (name: string) => body.all().find((x) => x.nodeName === 'BUTTON' && x.textContent === name)!;
 const click = (x: El, detail = 1) => act(async () => void (x.props.disabled || x.props.onClick!({ detail, preventDefault() {}, stopPropagation() {} })));
-const press = async (name: string, detail = 1) => {
+// at: where the pointer is, when that matters.
+const press = async (name: string, detail = 1, at?: number) => {
+  if (at !== undefined) for (const f of heard) f({ clientX: at, clientY: 0, target: button(name) });
   if (!button(name).props.disabled) button(name).props.onPointerDown!();
   await click(button(name), detail);
 };
@@ -223,6 +226,27 @@ it.each(Object.keys(places))('%s: what the app learns of a request after it was 
   await read();
   await press('Allow');
   expect(sent).toEqual([['r1', true]]);
+});
+
+it.each(['Home', 'a card of the map'])('%s: "Do not allow" takes no press of a pointer that only wanted to read all of it, wherever the card moves', async (place) => {
+  Object.assign(page, { full: 2000, cut: 0 });
+  await ask(place, 'r1', 'a long command');
+  await act(async () => void vi.advanceTimersByTime(5000));
+  await press('Read all of it', 1, 300);
+  // The side opens, the card moves, and the other button is under the pointer: each press after a rest that Allow accepts.
+  for (let i = 0; i < 4; i++) {
+    await later();
+    await press('Do not allow', 1, 303);
+  }
+  expect(sent).toEqual([]);
+  await press('Do not allow', 1, 340); // he went there
+  expect(sent).toEqual([['r1', false]]);
+  await press('Read all of it', 1, 300);
+  await later();
+  await later();
+  await later();
+  await press('Do not allow', 1, 300); // or he waited
+  expect(sent).toHaveLength(2);
 });
 
 const earlier: Record<string, (answer: (allow: boolean) => void) => Promise<ReactNode>> = {

@@ -2,7 +2,7 @@
 // a task and can change while the user looks (Stop, Restart, Move, Merge …). A double click, a held key, or a press that was
 // meant for what stood there before does nothing.
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { ALLOW_HOLD_MS, getLastAllowAt, markAllowAt, mayAllow, standing, type Place, type Stood } from '../allowGuard';
+import { ALLOW_HOLD_MS, getLastAllowAt, isStray, markAllowAt, mayAllow, standing, type Place, type PressAt, type Stood } from '../allowGuard';
 import { Button, type ButtonKind } from './parts';
 
 export interface AllowButtonProps {
@@ -38,6 +38,22 @@ export function lookedAt(look: () => void): () => void {
   };
 }
 
+// The last press anywhere: a card or the side can bring one of these buttons under a pointer that pressed something else. After
+// one that does not count nothing counts there before a rest, so pressing on and on never gets through.
+let pressed: PressAt | null = null;
+let stray = false;
+if (typeof document !== 'undefined')
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      const on = (e.target as Element | null)?.closest?.('button, a, [role=button]');
+      const now = { x: e.clientX, y: e.clientY, at: Date.now(), what: on?.textContent ?? '' };
+      stray = isStray(pressed, now);
+      pressed = stray ? { ...now, what: '\0' } : now;
+    },
+    true,
+  );
+
 export const AllowButton = ({ onAllow, ...rest }: AllowButtonProps) => (
   <RequestButton kind="filled" title={rest.disabled ? 'Read it to its end first' : undefined} wait={rest.disabled ? undefined : 'Wait a moment before allowing'} onPress={onAllow} {...rest}>
     Allow
@@ -58,7 +74,7 @@ export function RequestButton({ requestKey, place, small, kind, className, title
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   const stood = useRef<Stood | null>(null);
-  const began = useRef<{ key: string; at: number } | null>(null);
+  const began = useRef<{ key: string; at: number; stray?: boolean } | null>(null);
   const [armed, setArmed] = useState(false);
   const key = `${requestKey} ${place ?? ''}`;
   const now = useRef(key);
@@ -72,9 +88,9 @@ export function RequestButton({ requestKey, place, small, kind, className, title
     return lookedAt(look);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const begin = () => {
+  const begin = (byPointer: boolean) => {
     since();
-    began.current = { key, at: Date.now() };
+    began.current = { key, at: Date.now(), stray: byPointer && stray };
   };
   const check = (detail: number, repeat: boolean) => mayAllow({ shownAt: since(), lastAllowAt: getLastAllowAt() }, { detail, repeat, key, began: began.current }, Date.now());
 
@@ -91,15 +107,15 @@ export function RequestButton({ requestKey, place, small, kind, className, title
       title={armed ? title : (wait ?? title)}
       onKeyDown={(e) => {
         if (e.key !== 'Enter' && e.key !== ' ') return;
-        if (!e.repeat) begin();
+        if (!e.repeat) begin(false);
         if (e.repeat || !check(0, e.repeat)) {
           e.preventDefault();
           e.stopPropagation();
         }
       }}
-      onPointerDown={begin}
+      onPointerDown={() => begin(true)}
       onClick={(e) => {
-        const takes = check(e.detail, false);
+        const takes = !began.current?.stray && check(e.detail, false);
         began.current = null;
         if (!takes) {
           e.preventDefault();

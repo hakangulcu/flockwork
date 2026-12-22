@@ -40,6 +40,18 @@ export function standing(was: Stood | null, key: string, place: Place | null, no
   return was?.key === key && place.every((v, i) => Math.abs(v - was.place[i]!) <= 2) ? was : { key, place, since: now };
 }
 
+// A press of the mouse somewhere on the page, and the words of what it was on.
+export interface PressAt {
+  x: number;
+  y: number;
+  at: number;
+  what: string;
+}
+export const STRAY_MS = 2000;
+// Whether this press was still meant for what the pointer pressed before: something else came under it, and it has neither
+// moved away nor rested. The same words again (Allow, then Allow of the next request) are no stray press; the hold is for those.
+export const isStray = (before: PressAt | null, now: PressAt): boolean => !!before && before.what !== now.what && now.at - before.at < STRAY_MS && Math.hypot(now.x - before.x, now.y - before.y) <= 8;
+
 // Module-level timestamp of the last answer across all these buttons, so a second request
 // taking the same spot (or sliding under the mouse) cannot be answered by a stray second press.
 let lastApprovedAt = 0;
