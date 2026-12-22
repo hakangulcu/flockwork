@@ -24,7 +24,7 @@ export function chatItems(p: ChatActs, c: Chat, openTrail: (of: TrailOf) => void
     c.state === 'crashed' && { label: 'Restart', title: 'Starts its CLI again; the chat keeps what it knew', onPick: () => p.onRestart(c.id) },
     alt && { label: `Use ${alt.label}`, onPick: () => p.onSwitchModel(c.id, alt.id) },
     next && { label: `Move to ${next.name}`, onPick: () => p.onMove(c.id, next.id) },
-    c.state === 'account_limit' && { label: 'Settings for limits', title: 'Choose what chats do when an account is full', onPick: () => p.onRules(c.id) },
+    c.state === 'account_limit' && { label: 'Settings for limits', title: 'Choose what chats do when an account is used up', onPick: () => p.onRules(c.id) },
     'line',
     { label: 'Remove', title: `Takes it off the map and out of the lists.${c.found ? ' It does not come back by itself.' : ''} Its session stays on this Mac: Import can bring it back.`, onPick: () => p.onRemove(c.id) },
   ];

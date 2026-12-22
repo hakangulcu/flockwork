@@ -54,7 +54,7 @@
 .q-tile .c-who{display:flex;font:var(--c-words);font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .q-tile b{display:block;font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.q-tile b+.c-who{font:var(--c-small)}
 :is(.q-tile,.q-now) small{display:block;font:var(--c-small);color:var(--c-ink2)}:is(.q-tile,.q-now) small[data-is=unknown]{color:var(--c-ink3)}
-/* a full account is not a failure: strong, not red, as in the foot */
+/* an account that is used up is not a failure: strong, not red, as in the foot */
 :is(.q-tile,.q-now) small:is([data-is=low],[data-is=full]){color:var(--c-ink);font-weight:600}
 .q-now{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;min-height:32px}.q-names{padding-top:6px;overflow-wrap:anywhere}
 .q-off{margin-top:18px;color:var(--c-ink1)}
