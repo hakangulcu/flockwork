@@ -36,7 +36,7 @@ const drawn = (s: ClientState, since: string, says = none) => {
   vi.stubGlobal('innerHeight', 900);
   const text = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
   const html = renderToStaticMarkup(createElement(Home, { model: modelOf(s), conn: {} as never, since, noAccount: null, onAct: () => {}, onMerges: () => {} }));
-  const lines = [...html.matchAll(/<article[^>]*>(.*?)<\/article>/gs)].map(([, x]) => ({ text: text(x!), buttons: [...x!.matchAll(/<button[^>]*class="ui-button([^"]*)"[^>]*>(.*?)<\/button>/gs)].map((b) => text(b[2]!) + (b[1]!.includes('filled') ? '*' : '')) }));
+  const lines = [...html.matchAll(/<article[^>]*>(.*?)<\/article>/gs)].map(([, x]) => ({ text: text(x!), buttons: [...x!.matchAll(/<button[^>]*class="ui-button([^"]*)"[^>]*>(.*?)<\/button>/gs)].map((b) => text(b[2]!) + (b[1]!.includes('filled') ? '*' : '')), waits: [...x!.matchAll(/<button[^>]*class="ui-button[^"]*cooling"[^>]*>(.*?)<\/button>/gs)].map((b) => text(b[1]!)) }));
   return { text: text(html), lines };
 };
 const agent = (n: number, state: ChatAgent['state'], min = 1): ChatAgent => ({ id: `a${n}`, parentId: null, callId: `a${n}`, name: 'Read', kind: 'Explore', state, step: null, startedAt: ago(9), endedAt: state === 'working' ? null : ago(min) });
@@ -78,6 +78,11 @@ describe('needs you', () => {
     expect(card(heavy)).toMatchObject({ word: 'Wants to run a command', text: 'npm run index:rebuild', pending: { short: true } });
     expect(asks('Bash', { command: 'x'.repeat(5000) }).pending).toMatchObject({ requestId: 'r', short: false });
     expect(asks('WebFetch', { url: 'https://a.example' }).pending).toMatchObject({ short: false });
+    // Only a tool that the CLI has for its files changes a file; any other is called by its own name, and all that it gets can be read.
+    expect(asks('Write', { file_path: `${heavy.app!.chats.find((c) => c.id === coder)!.cwd}/src/a.ts`, content: 'x' })).toMatchObject({ word: 'Wants to change a.ts', text: 'src/a.ts' });
+    const merge = asks('mcp__github__create_or_update_file', { owner: 'acme', repo: 'prod', path: 'deploy.yml', content: 'replicas: 0' });
+    expect(merge).toMatchObject({ word: 'Wants to use mcp__github__create_or_update_file', pending: { short: false } });
+    for (const part of ['acme', 'prod', 'deploy.yml', 'replicas: 0']) expect(merge.text).toContain(part);
     // Lines and spaces stay; what is no plain space, or cannot be seen, does not pass for one.
     expect(asks('Bash', { command: 'ls   -a\n\trm \u202e~ fr-\u00a0\u200b' }).text).toBe('ls   -a\n\trm ⟨U+202E⟩~ fr-⟨U+00A0⟩⟨U+200B⟩');
   });
@@ -113,7 +118,10 @@ it('has a line for each chat that needs the user, with its reason in words; Stop
   expect(line('Coder in Push alerts')).toMatchObject({ text: expect.stringContaining('Asks a question Keep the old token table for one more release?'), buttons: ['Answer'] });
   expect(line('Plan the week')).toMatchObject({ text: expect.stringContaining('Waits in the Claude app') });
   expect(line('Coder in Schema checks')).toMatchObject({ text: expect.stringContaining('Crashed The CLI ended with code 1.') });
-  expect(line('Coder in Checkout errors')).toEqual({ text: expect.stringContaining('Stuck Nothing new for 14 min, last: npm run test:browser'), buttons: ['Look', 'Stop'] });
+  expect(line('Coder in Checkout errors')).toMatchObject({ text: expect.stringContaining('Stuck Nothing new for 14 min, last: npm run test:browser'), buttons: ['Look', 'Stop'] });
+  expect(line('Coder in Schema checks')!.buttons).toEqual(['Look', 'Restart*']); // what was "Look" is still that when a stuck chat crashes
+  // What does something takes no press at once: another line or another button may just have come there.
+  expect([...new Set(lines.flatMap((l) => l.waits))].sort()).toEqual(['Restart', 'Stop']);
 });
 
 it('folds what is more than about eight into one line that says what they want', () => {

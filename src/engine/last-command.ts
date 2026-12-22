@@ -7,7 +7,7 @@ const SHELLS = new Set(['Bash', 'run_command']); // Claude's, then agy's
 
 // These end with 1 when they find nothing, or a difference: an answer, no failure.
 const ANSWERS = /^(?:z?[ef]?grep|rg|diff|cmp|test|\[\[?|pgrep|pkill|lsof|which|type|command\s+-[vV])(?:\s|$)/;
-const GIT_ANSWERS = /^git\s+(?:-[cC]\s+\S+\s+|-\S+\s+)*(?:grep\s|config\s|check-ignore\s|merge-base\s.*--is-ancestor|diff\S*\s.*--(?:quiet|exit-code|no-index))/;
+const GIT_ANSWERS = /^git\s+(?:-[cC]\s+\S+\s+|-(?![cC]\s)\S+\s+)*(?:grep\s|config\s|check-ignore\s|merge-base\s.*--is-ancestor|diff\S*\s.*--(?:quiet|exit-code|no-index))/;
 // What can stand before the command itself: a bracket, a word of the shell, a variable, or a command that runs another one.
 const BEFORE = /^(?:[({!]+\s*|(?:if|then|elif|else|while|until|do)\s+|\w+=\S*(?:\s+|$)|(?:xargs|env|time|timeout|nice|nohup|sudo|exec|builtin|command(?!\s+-[vV]))\s+(?:-(?:n|I|P|L|s|k|u|g)\s+\S+\s+|-\S+\s+|\d\S*\s+)*|find\s.*\s-exec(?:dir)?\s+)/;
 
@@ -29,7 +29,7 @@ function mayAnswer(command: string): boolean {
   let text = command
     .replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\n|$)/g, '$3')
     // Quoted text is one word, whatever stands in it.
-    .replace(/\\([\s\S])|'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|(?<=^|\s)#.*/g, (all, sign?: string, one?: string, two?: string) => {
+    .replace(/\\([\s\S])|'([^']*)'|"((?:\\[\s\S]|[^"\\])*)"|(?<=^|\s)#.*/g, (_all, sign?: string, one?: string, two?: string) => {
       if (sign !== undefined) return sign === '\n' ? ' ' : /\w/.test(sign) ? sign : '_';
       const said = one ?? two;
       return said === undefined ? '' : /^[\w./-]+$/.test(said) ? said : two?.includes('$(') ? OUTPUT : '_';

@@ -21,7 +21,7 @@ export const tabsOf = (model: Model, projects: readonly Project[]): ProjectTab[]
   projects.map((p) => {
     const chats = model.chats.filter((c) => c.projectId === p.id && model.live(c));
     const needs = chats.filter((c) => model.needsYou(c)).length;
-    const problem = model.problem(chats.filter((c) => !model.task(c.taskId)?.merged));
+    const problem = model.problem(chats);
     // The tick only where nothing is left to look at.
     const is = model.offline ? 'offline' : chats.some((c) => isWorking(c) && !model.needsYou(c)) ? 'working' : needs ? 'waiting' : problem ? 'problem' : chats.length ? 'done' : 'new';
     return { id: p.id, name: p.name, found: p.found, is, needs, ...(is === 'problem' ? { says: `Done, ${problem}` } : {}) };

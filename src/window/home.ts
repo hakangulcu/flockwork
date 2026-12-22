@@ -4,7 +4,7 @@ import type { Account, Chat, Id, MergeState, Project, Task, UserQuestion } from 
 import { accountProblem } from '../shared/protocol';
 import { agentsAtWork } from '../shared/describe';
 import { workingAgents } from './agents';
-import { LOW_LEFT, Model, accountIsFull, asksThere, clock, failedAgents, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, modelIsFull, modelLimitLabel, resetTime, span, stepText, wantsTo, writePreview, type Shape } from './model';
+import { LOW_LEFT, Model, accountIsFull, asksThere, clock, failedAgents, fileOf, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, modelIsFull, modelLimitLabel, resetTime, span, stepText, wantsTo, type Shape } from './model';
 import { literal, textIsAll } from './literal';
 import { asSettings } from './settingsName';
 import { agentsText } from './taskFold';
@@ -124,8 +124,8 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
       const p = info.open[0];
       if (!p && c.screenWaits) return { ...card, word: 'Waits on its screen', text: asSettings(c.screenWaits), open: 'See what it asks' };
       if (!p) return { ...card, word: 'Wants your permission', text: 'Open it to see for what.' };
-      const said = literal(inputText(p.input));
-      const file = writePreview(p.tool, p.input)?.path;
+      const said = literal(inputText(p.tool, p.input));
+      const file = fileOf(p.tool, p.input);
       const wants = p.tool === 'run_command' ? 'run a command' : file ? `change ${literal(file.split('/').at(-1)!)}` : wantsTo(p.tool);
       return { ...card, word: `Wants to ${wants}`, text: file ? literal(file.startsWith(`${c.cwd}/`) ? file.slice(c.cwd.length + 1) : file) : said, pending: { requestId: p.requestId, tool: p.tool, input: p.input, short: textIsAll(p.tool) && said.length <= SHORT } };
     }

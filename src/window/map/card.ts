@@ -2,8 +2,8 @@
 // without them. The layout takes the fullest that has room; a card draws what fits in the height it got. Pure.
 // The numbers here and the lines of .chat in map.css go together.
 import type { Chat, Id } from '../../shared/protocol';
-import { literal, textIsAll } from '../literal';
-import { Model, asksThere, foundPlace, inputText, isWorking, shortPath, span, stepText, wantsTo, writePreview, type Pending } from '../model';
+import { literal } from '../literal';
+import { Model, asksThere, fileOf, foundPlace, inputText, isWorking, shortPath, span, stepText, wantsTo, type Pending } from '../model';
 import { countsOf } from '../taskFold';
 import { CARD_W } from './layout';
 import { restsSince, saysOf, wantOf, type Want } from './scene';
@@ -57,12 +57,12 @@ export function wordsOf(model: Model, c: Chat, drawn: boolean): Words {
   };
 }
 
-const pathOf = (p: Pending): string | null => (textIsAll(p.tool) ? null : (writePreview(p.tool, p.input)?.path ?? (/^\S*\/\S*$/.test(inputText(p.input)) ? inputText(p.input) : null)));
+const pathOf = (p: Pending): string | null => fileOf(p.tool, p.input);
 
 // What a request is about, as its card shows it: nothing in it hides or stands elsewhere than where it runs.
 export function requestOf(p: Pending): { path: boolean; text: string } {
   const path = pathOf(p);
-  return { path: !!path, text: literal(path ? shortPath(path) : inputText(p.input)) };
+  return { path: !!path, text: literal(path ? shortPath(path) : inputText(p.tool, p.input)) };
 }
 const codeLines = (p: Pending) => (requestOf(p).path ? 1 : Math.min(CODE, linesIn(requestOf(p).text, 'code', INNER - 16)));
 

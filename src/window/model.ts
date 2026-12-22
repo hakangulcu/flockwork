@@ -166,13 +166,29 @@ export const describeTool = (name: string, input: unknown): string => describe(n
 // What a permission request is for, after "wants to", and one that is no longer open.
 export const wantsTo = (tool: string): string => (tool === 'Bash' ? 'run a command' : tool === GIVE_WORK ? 'give another chat work' : tool === GO_ON ? 'go on writing to another chat' : `use ${tool}`);
 export const askedTo = (tool: string, input: unknown): string =>
-  OWN_REQUESTS.includes(tool) ? `Asked you: ${inputText(input)}` : `Asked to ${tool === 'Bash' ? 'run' : 'use'} ${inputText(input)}`;
+  OWN_REQUESTS.includes(tool) ? `Asked you: ${inputText(tool, input)}` : `Asked to ${tool === 'Bash' ? 'run' : `use ${tool}:`} ${inputText(tool, input)}`;
 
-export function inputText(input: unknown): string {
+// The tools with which a CLI itself changes a file: Claude's, then agy's. Only of these the app knows what their words mean:
+// what a tool of another server does with a "path" and a "content", its name says, and all that it gets.
+const FILE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'write_to_file', 'replace_file_content', 'multi_replace_file_content', 'edit_file']);
+
+// The file that a request wants to change.
+export function fileOf(tool: string, input: unknown): string | null {
+  if (!FILE_TOOLS.has(tool)) return null;
+  // Claude: file_path. agy 1.6.0: Path (or TargetFile).
   const i = (input ?? {}) as Record<string, unknown>;
-  if (typeof i.question === 'string' && Object.keys(i).length === 1) return i.question;
-  if (typeof i.command === 'string') return i.command;
-  if (typeof i.file_path === 'string') return i.file_path;
+  return [i.file_path, i.filePath, i.path, i.Path, i.TargetFile, i.AbsolutePath].find((x): x is string => typeof x === 'string') ?? null;
+}
+
+// What a request is about: the question, the command or the file, else all that the tool gets.
+export function inputText(tool: string, input: unknown): string {
+  const i = (input ?? {}) as Record<string, unknown>;
+  if (OWN_REQUESTS.includes(tool) && typeof i.question === 'string') return i.question;
+  if ((tool === 'Bash' || tool === 'run_command') && typeof i.command === 'string') return i.command;
+  return fileOf(tool, input) ?? allOf(input);
+}
+
+export function allOf(input: unknown): string {
   try {
     return JSON.stringify(input);
   } catch {
@@ -394,11 +410,11 @@ export function lineDiff(a: string, b: string): DiffRow[] {
 
 // What an ask-first Write or Edit would do to its file: a Write's first lines, an Edit's lines out and in.
 export function writePreview(tool: string, input: unknown, first = 8): { path: string | null; edit: boolean; head: DiffRow[]; rest: DiffRow[]; total: number } | null {
-  if (!/write|edit|create|replace/i.test(tool)) return null;
+  if (!FILE_TOOLS.has(tool)) return null;
+  const path = fileOf(tool, input);
   const i = (input ?? {}) as Record<string, unknown>;
   const str = (...xs: unknown[]) => xs.find((x): x is string => typeof x === 'string');
-  // Claude: file_path, old_string, new_string, content. agy 1.6.0: Path (or TargetFile), Target, Replacement, CodeContent.
-  const path = str(i.file_path, i.filePath, i.path, i.notebook_path, i.Path, i.TargetFile, i.AbsolutePath) ?? null;
+  // Claude: old_string, new_string, content. agy 1.6.0: Target, Replacement, CodeContent.
   const pairs = (Array.isArray(i.edits) ? (i.edits as Record<string, unknown>[]) : [i]).flatMap((e) => {
     const was = str(e?.old_string, e?.oldString, e?.old_text, e?.Target, e?.TargetContent);
     const now = str(e?.new_string, e?.newString, e?.new_text, e?.newText, e?.Replacement, e?.ReplacementContent);
@@ -645,11 +661,13 @@ export class Model {
     if (sign === 'limit' && c.limitModel) return `${modelLimitLabel(c.limitModel)} limit`;
     return SIGNS[sign].label;
   }
-  // What went wrong in the turns of these chats that are over, as far as the app knows it for sure: agents that failed, and a
-  // last command that did. '' when nothing did; what a chat writes about its work is never read. It stays until the chat
-  // gets its next message, also once the user has seen it.
+  // What went wrong in the work of these chats (a task's, a project's, or one alone), as far as the app knows it for sure:
+  // agents that failed, and a last command that did. '' when nothing did, and as long as one of them works or needs the user:
+  // then that is what counts. What a chat writes about its work is never read. It stays until the chat gets its next message,
+  // also once the user has seen it; what was merged is settled.
   problem(chats: readonly Chat[]): string {
-    const over = chats.filter((c) => ['done', 'unread'].includes(this.sign(c)));
+    if (chats.some((c) => isWorking(c) || this.needsYou(c))) return '';
+    const over = chats.filter((c) => ['done', 'unread'].includes(this.sign(c)) && !this.task(c.taskId)?.merged);
     const agents = failedAgents(over);
     const commands = [...new Set(over.flatMap((c) => c.failedCommand ?? []))];
     const [first] = commands;

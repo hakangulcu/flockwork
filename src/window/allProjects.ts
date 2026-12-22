@@ -36,8 +36,7 @@ function taskCard(model: Model, a: AreaData, ready: string | undefined): MiniCar
   const needs = a.chats.filter((c) => model.needsYou(c)).length;
   const works = a.chats.filter(isWorking).length;
   const [only] = a.chats;
-  // At rest, and not all of it went well. What was merged is settled.
-  const problem = !needs && !works && ['done', 'unread'].includes(state.is) && !a.task?.merged ? model.problem(a.chats) : '';
+  const problem = model.problem(a.chats);
   const failed = failedAgents(a.chats);
   // On a small card the end of its line is cut: what failed stands first.
   const says =

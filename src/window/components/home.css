@@ -13,10 +13,12 @@
 .hm-need{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s12);height:calc(var(--s8)*8)}
 .hm-need+:is(.hm-need,.hm-quiet){border-top:1px solid color-mix(in srgb,var(--line) 55%,transparent)}.hm-needs>.hm-quiet{margin:0;padding:var(--s8) 0}
 .hm-need>div{position:relative;flex:1}.hm-need>.ui-actions{flex:none;flex-wrap:nowrap;margin-right:calc(-1*var(--s8))}
+.hm-act{display:grid;min-width:calc(var(--s8)*11)}.hm-act>.text{justify-content:flex-end}.hm-act>.filled{margin-right:var(--s8)}
 .hm-need .hm-name{display:flex;align-items:baseline;gap:var(--s8);width:100%;outline:0}.hm-need .hm-name::after{content:"";position:absolute;inset:0} /* all but the buttons opens the chat */
 .hm-need .hm-name :is(b,small){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hm-need .hm-name b{flex:0 1 auto}.hm-need .hm-name small{flex:1 1 0;min-width:30%}
-.hm-why{display:flex;align-items:baseline;gap:var(--s8)}.hm-why>.ui-word{flex:0 1 auto;max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hm-why>div{flex:0 1 auto;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden;overflow-wrap:anywhere;color:var(--second)}.hm-why>.hm-code{color:var(--text);font:var(--small)/var(--s20) var(--mono)}
+.hm-why{display:flex;align-items:baseline;gap:var(--s8)}.hm-why>.ui-word{flex:none;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hm-why>div{flex:0 1 auto;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;overflow:hidden;overflow-wrap:anywhere;color:var(--second)}.hm-why>.hm-code{color:var(--text);font:var(--small)/var(--s20) var(--mono)}
 .hm-need.hm-wide{height:auto;min-height:calc(var(--s8)*8);max-height:480px;padding:var(--s12) 0;overflow:hidden auto}
+.hm-wide .hm-why>.ui-word{white-space:normal;overflow-wrap:anywhere}
 .hm-need>.hm-all{flex:none;width:100%;padding-left:calc(var(--s12)*3 + var(--s32))}.hm-all pre{margin:0}.hm-all .ask-top{display:none}.hm-all .permit{gap:var(--s16);margin:0;padding:0;background:none}.hm-all>.ui-actions{margin-top:var(--s12)}
 
 /* The lines of a list share their columns: a name is whole while there is room, and what each does stands in line. */

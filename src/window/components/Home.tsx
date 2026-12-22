@@ -1,12 +1,13 @@
 // The home screen: what needs the user and what is at work; beside it what happened since they last looked and what is left of
 // the limits. home.ts works out what there is; here it is drawn. Each part is drawn again only when its own data changed, and
 // nothing that arrives moves what the user points at.
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { OWN_REQUESTS, type Id, type Project } from '../../shared/protocol';
 import type { Connection } from '../state/client';
 import { useMerges } from '../state/merges';
 import { useSession } from '../state/session';
 import { MOST_NEEDS, counted, foldedText, holdRows, homeOf, inWords, mergeAsks, placeCards, readyText, share, type FoundFolder, type HomeState, type Left, type Merges, type NeedCard, type ReadyTask, type SinceRow, type Slots, type WorkRow } from '../home';
+import { ALLOW_HOLD_MS } from '../allowGuard';
 import { Model, clock, shortPath } from '../model';
 import { AllowButton, RequestButton } from './AllowButton';
 import { QuestionCard } from './chat';
@@ -55,6 +56,7 @@ export function Home({ model, conn, since, noAccount, onAct, onMerges, children 
     latest.current(a);
   }, []);
 
+  const strays = useStrays();
   const [narrow, setNarrow] = useState(innerWidth < NARROW);
   const box = useCallback((el: HTMLElement | null) => {
     if (!el) return;
@@ -68,7 +70,16 @@ export function Home({ model, conn, since, noAccount, onAct, onMerges, children 
 
   return (
     <div className="hm-box">
-      <main className="hm" aria-label="Home" ref={box} onKeyDown={arrows} onClickCapture={(e) => (e.target as Element).closest('.trail-go') && leaveFrom(e.target as Element)}>
+      <main
+        className="hm"
+        aria-label="Home"
+        ref={box}
+        onKeyDown={arrows}
+        onClickCapture={(e) => {
+          if (strays(e)) e.stopPropagation();
+          else if ((e.target as Element).closest('.trail-go')) leaveFrom(e.target as Element);
+        }}
+      >
         <div className={narrow ? 'hm-in narrow' : 'hm-in'}>
           {h.folders && !model.offline ? (
             <FirstStart folders={h.folders} model={model} noAccount={noAccount} act={act} />
@@ -80,6 +91,21 @@ export function Home({ model, conn, since, noAccount, onAct, onMerges, children 
       {children}
     </div>
   );
+}
+
+// A press can bring something else under the pointer: "Show all" the next lines, "Less" the ones below. A second press at the
+// same place is not meant for that, until the pointer moved or a moment went by.
+function useStrays() {
+  const last = useRef<{ on: Element; x: number; y: number; at: number } | null>(null);
+  return useCallback((e: MouseEvent<HTMLElement>): boolean => {
+    const on = (e.target as Element).closest('button');
+    if (!on || !e.detail) return false; // a key goes where the focus is
+    const { clientX: x, clientY: y } = e;
+    const was = last.current;
+    if (was && was.on !== on && Date.now() - was.at < ALLOW_HOLD_MS && Math.hypot(x - was.x, y - was.y) < 8) return true;
+    last.current = { on, x, y, at: Date.now() };
+    return false;
+  }, []);
 }
 
 // The arrow keys go through the cards and lines: to the next and the one before, whatever group they are in.
@@ -96,18 +122,13 @@ function arrows(e: React.KeyboardEvent<HTMLElement>) {
   next.scrollIntoView({ block: 'nearest' });
 }
 
-// Whether the user points at a part of Home, or the keyboard is in it: until they leave, nothing in it moves. A plain click
-// leaves the focus on a button, which holds nothing.
+// Whether the user points at a part of Home, or the keyboard is in it: until they leave, nothing in it moves, also while they
+// are in another app and the pointer still rests here. A plain click leaves the focus on a button, which holds nothing.
 function useHold() {
   const box = useRef<HTMLDivElement>(null);
   const [over, setOver] = useState(false);
   const [keys, setKeys] = useState(false);
   const look = useCallback(() => setKeys(!!box.current?.contains(document.activeElement) && !!document.activeElement?.matches('input,textarea,select,:focus-visible')), []);
-  useEffect(() => {
-    const away = () => setOver(false);
-    addEventListener('blur', away);
-    return () => removeEventListener('blur', away);
-  }, []);
   return {
     held: over || keys,
     look,
@@ -195,6 +216,7 @@ const NO_SLOTS: Slots = { slots: [], rest: [], folded: false, all: false };
 
 const Needs = memo(function Needs({ cards, place, all, onAll, box, look, act }: { cards: NeedCard[]; place: Slots; all: boolean; onAll(all: boolean): void; box: RefObject<HTMLElement | null>; look(): void; act: Act }) {
   const [wide, setWide] = useState<Id | null>(null); // the line that shows a whole question or command
+  const tall = useRef<{ place: number; height: number } | null>(null); // its height: its place keeps that when it goes
   // The line with the focus is gone: go on at the next one, not at the top of the window.
   const focused = useRef(-1);
   useLayoutEffect(() => {
@@ -221,7 +243,7 @@ const Needs = memo(function Needs({ cards, place, all, onAll, box, look, act }: 
     >
       {place.slots.map((id, i) => {
         const card = id && byId.get(id);
-        return card ? <Need key={card.id} card={card} place={i} wide={wide === card.id} onWide={setWide} act={act} /> : <div key={`gone-${i}`} className="hm-need" aria-hidden="true" />;
+        return card ? <Need key={card.id} card={card} place={i} wide={wide === card.id} tall={tall} onWide={setWide} act={act} /> : <div key={`gone-${i}`} className="hm-need" aria-hidden="true" style={tall.current?.place === i ? { height: tall.current.height } : undefined} />;
       })}
       {(place.folded || (all && cards.length > MOST_NEEDS + 1)) && (
         <div className="hm-quiet">
@@ -237,18 +259,35 @@ const Needs = memo(function Needs({ cards, place, all, onAll, box, look, act }: 
   );
 });
 
-const Need = memo(function Need({ card: c, place, wide, onWide, act }: { card: NeedCard; place: number; wide: boolean; onWide(id: Id | null): void; act: Act }) {
+const Need = memo(function Need({ card: c, place, wide, tall, onWide, act }: { card: NeedCard; place: number; wide: boolean; tall: RefObject<{ place: number; height: number } | null>; onWide(id: Id | null): void; act: Act }) {
   const open = () => act({ do: 'chat', chatId: c.id });
   const line = useRef<HTMLElement>(null);
   const widen = (on: boolean) => {
     line.current?.focus({ preventScroll: true }); // the button that was pressed goes: Escape still finds the line
     onWide(on ? c.id : null);
   };
+  useLayoutEffect(() => {
+    if (!wide) {
+      if (tall.current?.place === place) tall.current = null;
+      return;
+    }
+    const el = line.current!;
+    const ro = new ResizeObserver(() => (tall.current = { place, height: el.offsetHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [wide, place, tall]);
   const p = c.pending;
   // Allow only for what can be read: all of it stands on this line, or the user opened it.
   const [text, cut] = useCut<HTMLElement>(c.text);
   const answers = p && ((p.short && !cut) || wide);
   const key = p && `${c.id}:${p.requestId}`;
+  const does = (what: string, label: string, title: string | undefined, a: HomeAct) => (
+    <span className="hm-act">
+      <RequestButton requestKey={`${c.id}:${what}`} place={place} kind={what === 'stop' ? 'text' : 'filled'} title={title} onPress={() => act(a)}>
+        {label}
+      </RequestButton>
+    </span>
+  );
   const buttons = (
     <Actions>
       {answers && (
@@ -264,23 +303,12 @@ const Need = memo(function Need({ card: c, place, wide, onWide, act }: { card: N
           {p ? 'See what' : 'Answer'}
         </Button>
       )}
-      {c.can === 'restart' && (
-        <Button kind="filled" title="Starts its CLI again. The chat keeps what it knew." onClick={() => act({ do: 'restart', chatId: c.id, name: c.name })}>
-          Restart
-        </Button>
-      )}
-      {c.move && (
-        <Button kind="filled" onClick={() => act({ do: 'move', chatId: c.id, accountId: c.move!.id, to: c.move!.name, name: c.name })}>
-          Move to {c.move.name}
-        </Button>
-      )}
       {wide && <Button onClick={() => widen(false)}>Less</Button>}
       {(wide || !(c.ask || p)) && <Button onClick={open}>{c.open}</Button>}
-      {c.can === 'stop' && (
-        <Button title="Ends its turn and stops it. It goes on when you write to it." onClick={() => act({ do: 'stop', chatId: c.id, name: c.name })}>
-          Stop
-        </Button>
-      )}
+      {/* What does something comes last and is always as wide: "Look" stays where it is when a stuck chat crashes. */}
+      {c.can === 'stop' && does('stop', 'Stop', 'Ends its turn and stops it. It goes on when you write to it.', { do: 'stop', chatId: c.id, name: c.name })}
+      {c.can === 'restart' && does('restart', 'Restart', 'Starts its CLI again. The chat keeps what it knew.', { do: 'restart', chatId: c.id, name: c.name })}
+      {c.move && does(`move:${c.move.id}`, `Move to ${c.move.name}`, undefined, { do: 'move', chatId: c.id, accountId: c.move.id, to: c.move.name, name: c.name })}
     </Actions>
   );
   return (

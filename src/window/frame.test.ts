@@ -2,7 +2,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { Chat, Message } from '../shared/protocol';
+import type { Chat, Message, Task } from '../shared/protocol';
 import { boxOf, foldOf } from './allProjects';
 import { TopBar, tabsOf, type ProjectTab } from './components/TopBar';
 import { Tree } from './components/chrome';
@@ -123,6 +123,20 @@ describe('all projects', () => {
     expect(card({}, {})).toEqual(['done', 'Ready to merge']);
     expect(card({}, { failedCommand: 'npm test' })).toEqual(['problem', 'npm test failed, ready to merge']);
     expect(card({ state: 'working' }, { state: 'idle', agents })).toEqual(['working', '1 agent failed, 2 of 3 at work']);
+  });
+
+  it('has the sign of a problem where the tab of the project has it, and only there', () => {
+    const s = day();
+    const task = s.app!.tasks.find((t) => t.name === 'Price rounding')!;
+    const signs = (other: Partial<Chat>, merged: Task['merged'] = null) => {
+      const chats = s.app!.chats.filter((c) => c.taskId === task.id).map((c) => ({ ...c, step: null, waitingFor: null, agents: [], state: 'idle' as const, ...(c.id === task.coderChatId ? { failedCommand: 'npm test' } : other) }));
+      const model = modelOf({ ...s.app!, chats, tasks: [{ ...task, merged }] });
+      const project = model.project(task.projectId)!;
+      return [tabsOf(model, [project])[0]!.is, boxOf(model, project, new Map()).cards[0]!.is].map((is) => is === 'problem');
+    };
+    for (const state of ['idle', 'waiting_for_chat', 'stopped'] as const) expect(signs({ state }), state).toEqual([true, true]);
+    for (const state of ['working', 'asked_you'] as const) expect(signs({ state }), state).toEqual([false, false]);
+    expect(signs({}, { at: '2026-12-17T10:00:00Z' } as Task['merged'])).toEqual([false, false]);
   });
 
   it('folds what is calm only as far as what needs the user would be out of sight', () => {
