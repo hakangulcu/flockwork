@@ -202,6 +202,39 @@ it('counts a chat in the worktree of a task to that task, not as its coder, and 
   expect(h.engine.snapshot().projects).toHaveLength(1);
 });
 
+it('counts for a task only what a session did since it came into it, and leaves the task before it what it did there', async () => {
+  const dir = repo('code/app');
+  const old = (uuid: string, content: unknown, type = 'assistant') => ({ type, uuid, cwd: dir, timestamp: new Date(clock - 10 * DAY).toISOString(), message: { role: type, model: 'claude-opus-5-5', content } });
+  const test = (n: string) => [old(`${n}u`, [{ type: 'tool_use', id: n, name: 'Bash', input: { command: 'npm test' } }]), old(`${n}r`, [{ type: 'tool_result', tool_use_id: n, content: '      Tests  9 passed (9)' }], 'user')];
+  write(fileOf('s-1', dir), old('1', 'Fix the invoices', 'user'), ...test('t1'), answered('3', 'Done.'));
+  await start();
+  const { id: projectId } = await h.cmd<{ id: string }>({ type: 'create_project', name: 'App', repoPath: dir, baseBranch: 'main' });
+  const task = async (name: string) => (await h.cmd<{ id: string }>({ type: 'create_task', projectId, name })).id;
+  const [first, second] = [await task('first'), await task('second')];
+  const trail = async (taskId: string) => {
+    const { steps, notes, summary } = await h.cmd<Trail>({ type: 'get_trail', of: { taskId } });
+    return { orders: steps.filter((s) => s.kind === 'order').map((s) => s.text), checks: summary.checks.length, notes };
+  };
+  const accountId = h.account('Claude Work').id;
+  const { id: chatId, name } = await h.cmd<{ id: string; name: string }>({ type: 'continue_chat', accountId, sessionId: 's-1', projectId, taskId: first });
+  const outside = [expect.stringContaining('outside this task')];
+  expect(await trail(first)).toEqual({ orders: [], checks: 0, notes: outside });
+
+  clock += MINUTE;
+  h.scripts.set(name, () => 'Paid');
+  await h.cmd({ type: 'send', chatId, text: 'Pay them' });
+  await h.waitFor(() => h.turns.some((t) => t.result === 'Paid') && h.chat(name).state !== 'working', 'the turn');
+  clock += MINUTE;
+  const { sessionId, cwd } = h.chat(name);
+  session(sessionId!, cwd, 'Pay them');
+  await h.cmd({ type: 'remove_chat', chatId });
+  clock += MINUTE;
+  expect(await h.cmd({ type: 'continue_chat', accountId, sessionId: sessionId!, projectId, taskId: second })).toMatchObject({ id: chatId, taskId: second });
+  expect(await trail(first)).toEqual({ orders: ['Pay them'], checks: 0, notes: outside });
+  expect(await trail(second)).toEqual({ orders: [], checks: 0, notes: outside });
+  expect(h.engine.snapshot().tasks.find((t) => t.id === first)!.log.at(-1)!.text).toContain(`went on without this task: "${name}"`);
+});
+
 it('keeps a closed chat for 30 minutes, brings the same one back when it is opened again, and drops its copy after 14 days', async () => {
   const dir = repo('code/app');
   session('s-1', dir, 'Fix the login');

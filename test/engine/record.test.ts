@@ -125,6 +125,10 @@ it('hides a secret in every form that chats write one, and leaves other words al
     ...['pwd', 'passwd', 'pass', 'passphrase', 'db_pass', 'DB_PASS', 'secretKey', 'password2', 'şifre'].flatMap((k) => [`${k}=${X}`, `${k}: ${X}`, `${k} = ${X}`, `"${k}": "${X}"`, `'${k}' => '${X}'`]),
     `{\\"password\\":\\"${X}\\"}`, `{\\\\\\"password\\\\\\":\\\\\\"${X}\\\\\\"}`, `password: "my ${X}"`, `password: correct horse ${X}`, `password=a&b${X}&c`, `password: |\n  a\n  ${X}\nnext`, `Password:\n${X}`, `**Password:** ${X}`, `token is ${X}`, `password ${X}`,
     'api key 9f86d081884c7d659a2feaa0c55adS3cret', `const token = "${X}"`, `https://a.b/x?token=${X}&b=1`,
+    // A name that begins like a key, a pair of name and value, and tables.
+    ...['aws_secret_access_key', 'secret_access_key', 'npm_config_password', 'secret_token'].flatMap((k) => [`${k}=abcdef1!S3cret`, `${k}: abcdef1!S3cret`, `${k} = abcdef1!S3cret`, `"${k}":"abcdef1!S3cret"`]),
+    `{"name": "password", "value": "${X}"}`, `{\\"name\\": \\"DB_PASS\\", \\"value\\": \\"${X}\\"}`, `{"value": "${X}", "key": "api_key"}`, `- name: DB_URL\n  value: ${X}`, `<add key="password" value="${X}"/>`, `<password>${X}</password>`,
+    `| password | ${X} |`, `| Password | my ${X} | x |`, `| **DB_PASS** | \`${X}\` |`, `password | ${X}`, `| user | password | note |\n|---|:---:|---|\n| bob | ${X} | a |\n| eve | my ${X} | b |`,
     // Commands.
     `curl -u admin:${X} https://x.io`, `curl -su 'admin:${X}' https://x.io`, `curl -H "x-api-key: ${X}" https://a.b`, `mysql -u root -p${X} db`, `mysqldump --password ${X}`, `sshpass -p ${X} ssh x`, `sshpass -p '${X} two${X}' ssh x`, `redis-cli -a ${X}`, `docker login -u me -p ${X}`,
     `echo ${X} | docker login --password-stdin`, `machine x login me password ${X}`, `machine x\n  login me\n  password ${X}`, `postgres://u:Sup3r@S3cret!@h/db`, `postgres://u:Sup/S3cret@h/db`,
@@ -138,7 +142,7 @@ it('hides a secret in every form that chats write one, and leaves other words al
 
   for (const x of [
     '98fd16a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6', '0b6f3a52-1c7e-4a0e-9d53-6f2f7a1c9b10', '/Users/me/code/web-app/src/components/UserSettingsPage2.tsx', 'TestUserLoginWithTwoFactorAuthentication2', 'git commit -m "Fix the login of the author" && git push',
-    'Fix the keyboard: arrows move', 'npm test -- --run src/a.test.ts', 'The passed tests: 12', 'Look at https://github.com/a/b/pull/12?x=1', 'a compass and a token bucket',
+    'Fix the keyboard: arrows move', '| name | value |\n|---|---|\n| height | 12 |', '{"name": "height", "value": "12 px"}', 'npm test -- --run src/a.test.ts', 'The passed tests: 12', 'Look at https://github.com/a/b/pull/12?x=1', 'a compass and a token bucket',
   ]) expect(hide(x)).toBe(x);
   expect(hide('the value-of-mine-1 is here', ['value-of-mine-1'])).toBe('the [secret] is here');
 });
@@ -291,6 +295,39 @@ it('counts the orders whose account nobody knows any more, when one is kept sepa
   expect(r.md).toContain('2 orders left out: their account is not known');
   expect(r.md).toContain('at least 105 tokens in');
   expect(r.facts.at(-1)).toMatchObject({ tokens: { atLeast: true } });
+});
+
+it('says what a command did: not done when it went on in the background, and no push where nothing was pushed', async () => {
+  chat('A');
+  const bash = (id: string, command: string, text = 'ok', input = {}) => [call(id, 'Bash', { command, ...input }), back(id, text)];
+  lines(
+    'A', user('Go'),
+    ...bash('1', 'npm test'),
+    ...bash('2', 'npm run dev', 'Command running in background with ID: b1', { run_in_background: true }),
+    ...bash('3', 'npm run build', 'some lines\nCommand was moved to the background (ID: b2) after running for 120s.'),
+    ...bash('4', 'git commit -m "then git push; git merge"'),
+    ...bash('5', 'git push --dry-run origin main'),
+    ...bash('6', 'echo "git push"; git stash push'),
+    ...bash('7', "git commit -F - <<'EOF'\nFirst\ngit push\nEOF"),
+    ...bash('8', 'cd /r && git -C "my dir" push origin main # git merge x'),
+    says('ok'), end(),
+  );
+  const r = await record({ texts: true });
+  expect(r.of('command').map((c) => [String(c.command).slice(0, 14), c.state])).toEqual([['npm test', 'done'], ['npm run dev', 'background'], ['npm run build', 'background'], ['git push --dry', 'done'], ['echo "git push', 'done']]);
+  expect(r.of('git').map((c) => c.does)).toEqual([['commit'], ['commit'], ['push']]);
+  expect(r.md).toContain('5 commands run (2 went on in the background; their end is not known); 3 git commands: commit, push');
+  expect(r.md).toContain('- Ran `npm run dev`, went on in the background; its end is not known');
+});
+
+it('does not stand still when many chats are left out', async () => {
+  chat('Open', { taskId: null });
+  for (let i = 0; i < 1_500; i++) chat(`left ${i}`, { name: `Fix ${i % 2 ? 'the' : 'a'} login of customer ${i}`, accountId: 's', taskId: null });
+  lines('left 3', user('x'), says('ok'), end('s'));
+  lines('Open', user(`${'Fix the words of a customer. '.repeat(300)} Look at Fix the login of customer 77, and Fix the login of customer 779x`), says('ok'), end());
+  const from = performance.now();
+  const r = await record({ texts: true });
+  expect(performance.now() - from).toBeLessThan(1_500); // one expression of all names takes 18 s
+  expect(r.md).toContain('Look at [left out], and Fix the login of customer 779x');
 });
 
 it('takes the result of a tell from the turn that read it', async () => {

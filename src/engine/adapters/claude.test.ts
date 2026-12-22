@@ -105,7 +105,7 @@ describe('claude adapter', () => {
     });
     const chat = await start();
     const { events, waitFor } = recorder(chat);
-    const canSleep = (scheduled = false) => chat.canSleep!({ contextTokens: null, scheduled: () => scheduled });
+    const canSleep = (scheduled = false) => chat.canSleep!({ contextTokens: null, permissionMode: 'manual', scheduled: () => scheduled });
     chat.prompt('One');
     expect(canSleep()).toBe(false);
     await waitFor((e) => e.type === 'state' && e.state === 'idle');
@@ -114,6 +114,29 @@ describe('claude adapter', () => {
     chat.prompt('Two');
     await waitFor((e) => e.type === 'state' && e.state === 'idle');
     expect([canSleep(), canSleep(true)]).toEqual([true, false]);
+  });
+
+  it('cannot be ended in another mode than the app would start it in: plan mode would be gone', async () => {
+    const init = (permissionMode: string) => ({ out: { type: 'system', subtype: 'init', session_id: SID, permissionMode } });
+    const calls = (name: string) => [assistant([{ type: 'tool_use', id: name, name, input: {} }]), toolResult(name, 'ok')];
+    const { start } = setup({
+      turns: [
+        [init('default'), ...calls('EnterPlanMode'), result()],
+        [init('plan'), result()],
+        [init('plan'), ...calls('ExitPlanMode'), result()],
+        [init('acceptEdits'), result()],
+      ],
+    });
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    const can = async () => {
+      events.length = 0;
+      chat.prompt('Go');
+      await waitFor((e) => e.type === 'state' && e.state === 'idle');
+      return chat.canSleep!({ contextTokens: null, permissionMode: 'manual', scheduled: () => false });
+    };
+    expect([await can(), await can(), await can(), await can()]).toEqual([false, false, true, false]);
+    expect(chat.canSleep!({ contextTokens: null, permissionMode: 'accept_edits', scheduled: () => false })).toBe(true);
   });
 
   it('maps a turn of stream-json to transcript items and events', async () => {

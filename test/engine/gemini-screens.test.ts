@@ -426,3 +426,21 @@ it('an idle agy is ended after a while, but not with something half typed, and g
   expect(prompts()).toEqual(['one', 'two']);
   expect(starts().at(-1).args.join(' ')).toContain(h.chat('A').sessionId);
 });
+
+it('an idle agy stays in another mode than the app would start it in, and once a permission was answered on its screen', async () => {
+  let clock = Date.now();
+  await begin(['A', 'B'], {}, {}, { now: () => clock });
+  h.gemini.onSessionFile = createGeminiAdapter({ home: home(), command: 'false' }).sessionFile;
+  await Promise.all([send('one'), send('ASK rm x', 'B')]);
+  await answered('done: one');
+  await keys('\x1b[Z'); // from auto to plan
+  await h.waitFor(() => h.chat('B').screenWaits?.includes('permission'), 'the question');
+  await keys('1', 'B');
+  await answered('allowed', 'B');
+  await sleep(1_600); // the user types no more
+  const engine = h.engine as unknown as { checkQuiet(): void };
+  engine.checkQuiet();
+  clock += SLEEP_AFTER_MS;
+  for (let i = 0; i < 2; i++) engine.checkQuiet();
+  expect(['A', 'B'].map((chat) => h.chat(chat).runs)).toEqual(['screen', 'screen']);
+});

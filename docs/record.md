@@ -20,7 +20,7 @@ While it writes, the files have hidden names that end in `.partial`. They get th
 
 The app takes out what it can know as a secret, and when it is not sure it takes out more:
 
-- what stands behind a name such as `password`, `pwd`, `passphrase`, `DB_PASS`, `token`, `api key`, `secret` or `şifre`, with `:` or `=`, in quotes, in JSON and in JSON inside a text;
+- what stands behind a name such as `password`, `pwd`, `passphrase`, `DB_PASS`, `token`, `api key`, `secret` or `şifre`, with `:` or `=`, in quotes, in JSON and in JSON inside a text, as a pair of `"name"` and `"value"`, in XML, and in the row or the column of a table;
 - values of environment variables: `NAME=value`, `export`, `set -x`, `docker run -e`, `"env": { … }` and `env:` in YAML;
 - passwords in commands (`curl -u`, `mysql -p`, `sshpass -p`, `docker login -p` and others), in addresses (`user:password@host`) and in `.netrc` lines;
 - `Cookie`, `Set-Cookie` and `Authorization` lines, private keys, webhook addresses of Slack and others;
@@ -43,6 +43,7 @@ The app takes out what it can know as a secret, and when it is not sure it takes
 - **An account that is not known any more**: the chat moved more than once, and the order is older than its last two moves. This is said only when no account is kept separate.
 - **Delivered; what came of it is not known**: a chat told another one something, and the turn that read it has not ended or its end is missing. Otherwise the result of a tell is that of the turn that read it, which can have been about something else too.
 - **Probably**: the app is not sure which chat started this one with a command.
+- **Went on in the background; its end is not known**: a command that the chat did not wait for. The app sees that it was started, not how it ended.
 - **Not done**: it was stopped, or the app did not see its end.
 - Files that a command changed are not counted, because only edit tools report them.
 
@@ -62,7 +63,7 @@ Version 1. Each line is a JSON object, and `fact` says what it is. Times are UTC
 | `order` | `id`; `kind`: `order` (from the user, or the app itself), `ask`, `tell`, or `command` (a command of a chat ran the other one); `at`; `by` (a chat, `user` or `app`); `to`; `partOf` (the order it was given for, when that is in the file); `probably`; `state`: `done`, `failed`, `stopped`, `working`, `waiting`, `queued` or `delivered`; `ms`; `tokens` (`input`, `output`, `atLeast`); `ranOn` (a list of `account` and `model`, in order); `fromSessionFile`; `whole` (`false`: too long, a part is missing); `notes`; with texts `text` and `answer` |
 | `agent` | `order`, `kind`, `state`, `ms`; with texts `name` |
 | `file` | `order`, `edits`, lines `added` and `removed`; with texts `path` |
-| `command` | `order`, `runs`, `state`; with texts `command` |
+| `command` | `order`, `runs`, `state` (`background`: it went on in the background, and its end is not known); with texts `command` |
 | `git` | the same for a command that commits, merges or pushes, and `does`, for example `["commit", "push"]` |
 | `opened` | `at`, `by`, `chat`; with texts `why` |
 | `merge` | `at`, `task`, `branch` and `into` (`null`: left out), `commit` (the last commit of its own) |
