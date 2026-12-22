@@ -31,8 +31,9 @@ const OPENS = new Set(['if', 'while', 'until', 'for', '{']);
 const CLOSES = new Set(['fi', 'done', '}']);
 const GOES_ON = new Set(['then', 'elif', 'else', 'do', '!', 'time']);
 const NOT_READ = new Set(['case', 'esac', 'select', 'function', 'coproc', 'repeat', 'foreach', 'always']);
-const SETS_NAMES = new Set(['export', 'declare', 'typeset', 'local', 'readonly', 'read', 'unset', 'set', 'shift', 'getopts', 'mapfile', 'readarray', 'let']);
+export const SETS_NAMES = new Set(['export', 'declare', 'typeset', 'local', 'readonly', 'read', 'unset', 'set', 'shift', 'getopts', 'mapfile', 'readarray', 'let']);
 const RUNS_HERE = new Set(['source', '.', 'eval']); // in this shell: whatever it does to the folder and the names holds
+const RENAMES = new Set(['alias', 'hash', 'enable', 'disable']); // a name may mean something else from there on
 const DEEPEST = 20;
 
 // The commands in the order in which they stand, and the folder the shell is in after them. A command counts when the line
@@ -44,7 +45,7 @@ export function readShell(line: string, place: ShellPlace): { commands: Command[
     const cwd = new Reader(line, place, commands, 0).all();
     return { commands, cwd };
   } catch (err) {
-    if (err instanceof Unsure) return null;
+    if (err instanceof Unsure || err instanceof RangeError) return null;
     throw err;
   }
 }
@@ -57,7 +58,8 @@ class Reader {
   private maybe = false; // behind && or ||: runs only when what stands before it says so
   private changed = false; // the folder or a name changed there
   private piped = false;
-  private bodies: { end: string; tabs: boolean }[] = []; // here-documents whose text begins at the next line
+  private subs = 0;
+  private bodies: { end: string; tabs: boolean; plain: boolean }[] = []; // here-documents whose text begins at the next line
 
   constructor(
     private readonly src: string,
@@ -129,26 +131,34 @@ class Reader {
     }
   }
 
+  // A command runs here that is not read.
+  private hidden(): void {
+    this.out.push({ words: [{ text: null, known: '', glob: false, raw: '' }], writes: [], cwd: this.cwd });
+  }
+
   private skipBodies(): void {
-    for (const { end, tabs } of this.bodies.splice(0)) {
+    for (const { end, tabs, plain } of this.bodies.splice(0)) {
       for (;;) {
         if (this.i >= this.src.length) return;
         const to = this.src.indexOf('\n', this.i);
         const line = this.src.slice(this.i, to < 0 ? undefined : to);
         this.i = to < 0 ? this.src.length : to + 1;
         if ((tabs ? line.replace(/^\t+/, '') : line) === end) break;
+        if (!plain && /\$\(|`/.test(line)) this.hidden();
       }
     }
   }
 
   // ( … ), $( … ) and <( … ): a shell of its own, so nothing it does to its folder or names stays.
   private sub(): void {
-    if (this.bodies.length) throw new Unsure();
+    if (this.bodies.length || this.subs >= DEEPEST) throw new Unsure();
+    this.subs++;
     const { cwd, names, inside, maybe, changed, piped } = this;
     Object.assign(this, { names: new Map(names), inside: 0, maybe: false, changed: false, piped: false });
     this.list(true);
     if (this.inside) throw new Unsure();
     Object.assign(this, { cwd, names, inside, maybe, changed, piped, bodies: [] });
+    this.subs--;
   }
 
   private nested(src: string): void {
@@ -183,6 +193,7 @@ class Reader {
       const end = /\s\]\](?=[\s;&|)]|$)/g;
       end.lastIndex = this.i;
       if (!end.exec(this.src)) throw new Unsure();
+      if (/\$\(|`/.test(this.src.slice(this.i, end.lastIndex))) this.hidden();
       this.i = end.lastIndex;
       return;
     }
@@ -202,7 +213,7 @@ class Reader {
         const to = this.word();
         if (!to.raw) throw new Unsure();
         const op = redirect.replace(/^[\d&]+/, '');
-        if (op === '<<' || op === '<<-') this.bodies.push({ end: to.raw.replace(/['"\\]/g, ''), tabs: op === '<<-' });
+        if (op === '<<' || op === '<<-') this.bodies.push({ end: to.raw.replace(/['"\\]/g, ''), tabs: op === '<<-', plain: /['"\\]/.test(to.raw) });
         else if (op.startsWith('>') && !(op === '>&' && /^(?:\d+|-)$/.test(to.raw))) writes.push(to);
         continue;
       }
@@ -224,6 +235,7 @@ class Reader {
     if (words.length || writes.length) this.out.push({ words, writes, cwd: here });
     if (!words.length) return this.change(sets);
     const name = words[0]!.text;
+    if (name !== null && RENAMES.has(name)) throw new Unsure();
     if (name === null || RUNS_HERE.has(name)) {
       if (name === 'eval' && words.length === 2 && words[1]!.text !== null) this.nested(words[1]!.text);
       this.forget();

@@ -1,34 +1,44 @@
-// What the user needs to answer a permission request where they read it: above the command where it runs and why, below it
-// what the app knows that it does, and for whom. A chat can choose much of this text, so it shows with every sign
-// that hides or turns the order written out.
-import type { Id, RequestAbout } from '../../shared/protocol';
+// What the user needs to answer a permission request where they read it: where it runs and what the app knows that it does,
+// and in quotes why and for whom. A chat can choose much of this text, so it shows with every sign that hides or turns the
+// order written out.
+import { NOT_ALL, type Id, type RequestAbout } from '../../shared/protocol';
 import { literal } from '../literal';
 
-export function WhereAndWhy({ about: { place, folder, branch, why } }: { about: RequestAbout }) {
+export const factsOf = ({ facts, tellsAll }: RequestAbout): string[] => [...facts, ...(tellsAll ? [] : [NOT_ALL])];
+
+export function Place({ about: { place, folder, branch } }: { about: RequestAbout }) {
   return (
-    <div className="about">
-      <p className="literal" title={literal(folder)}>
-        {literal(place)}
-        {branch && `, on ${literal(branch)}`}
-      </p>
-      {why && (
-        <p className="quoted" title={literal(why.text)}>
-          {why.from === 'call' ? 'Its reason' : 'It wrote before this'}: “<bdi>{literal(why.text)}</bdi>”
-        </p>
-      )}
-    </div>
+    <p className="literal" title={literal(folder)}>
+      {literal(place)}
+      {branch && `, on ${literal(branch)}`}
+    </p>
   );
 }
 
-export function DoesAndFor({ about: { facts, order, waits }, name }: { about: RequestAbout; name(id: Id): string }) {
-  if (!facts.length && !order && !waits.length) return null;
+export function Facts({ about }: { about: RequestAbout }) {
+  return factsOf(about).map((f) => (
+    <p key={f} className={f === NOT_ALL ? undefined : 'fact literal'}>
+      {literal(f)}
+    </p>
+  ));
+}
+
+export function Why({ about: { why } }: { about: RequestAbout }) {
   return (
-    <div className="about">
-      {facts.map((f) => (
-        <p key={f} className="fact literal">
-          {literal(f)}
+    why && (
+      <div className="about quotes">
+        <p className="quoted" title={literal(why.text)}>
+          {why.from === 'call' ? 'Its reason' : 'It wrote before this'}: “<bdi>{literal(why.text)}</bdi>”
         </p>
-      ))}
+      </div>
+    )
+  );
+}
+
+export function ForWhom({ about: { order, waits }, name }: { about: RequestAbout; name(id: Id): string }) {
+  if (!order && !waits.length) return null;
+  return (
+    <div className="about quotes">
       {order && (
         <p className="quoted" title={literal(order.text)}>
           {order.from === 'user' ? 'You asked' : `${name(order.from)} asked`}: “<bdi>{literal(order.text)}</bdi>”

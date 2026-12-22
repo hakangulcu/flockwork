@@ -4937,16 +4937,22 @@ export class Engine {
     for (const r of this.runtimes.values()) for (const [id, p] of [...r.pairs]) if (p.tool === GO_ON && which(p)) this.answerPair(r, id, true, false, word);
   }
 
-  // The request itself shows whatever happens here.
-  private aboutRequest(chat: Chat, r: Runtime, { tool, input }: { tool: string; input: unknown }, call: RequestCall = {}): { about?: RequestAbout } {
+  // What stands beside a request: at once, and again when git has answered, while the request is open. The request itself
+  // shows whatever happens here.
+  private aboutRequest(chat: Chat, r: Runtime, { requestId, tool, input }: { requestId: string; tool: string; input: unknown }, call: RequestCall = {}): { about?: RequestAbout } {
+    const failed = (err: unknown) => this.log(`${this.who(chat.id)}: what a request is about could not be read: ${appError(err)}`);
     try {
       const asks = [...r.turnWaiters, ...r.questions, ...r.during.map((x) => x.rec), ...r.jobs.filter((j) => j.active).flatMap((j) => j.askers)];
       const waits = [...new Set(asks.filter((a) => !a.done && !a.late).map((a) => a.from))];
       const [projects, tasks] = [[...this.projects.values()], [...this.tasks.values()]];
       const events = this.store.lastTranscriptEvents(chat.id, EVENTS_READ);
-      return { about: aboutRequest({ chat, tool, input, call, project: this.project(chat.projectId), projects, tasks, home: this.home, events, message: (id) => this.store.getMessage(id), waits }) };
+      const { about, more } = aboutRequest({ chat, tool, input, call, project: this.project(chat.projectId), projects, tasks, home: this.home, events, message: (id) => this.store.getMessage(id), waits });
+      more?.then((now) => {
+        if (this.chats.has(chat.id) && r.permissionRequests.has(requestId) && JSON.stringify(now) !== JSON.stringify(about)) this.transcript(chat.id, { type: 'permission_about', requestId, about: now });
+      }).catch(failed);
+      return { about };
     } catch (err) {
-      this.log(`${this.who(chat.id)}: what a request is about could not be read: ${appError(err)}`);
+      failed(err);
       return {};
     }
   }

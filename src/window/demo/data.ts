@@ -609,6 +609,7 @@ export function makeDemo(now = Date.now()): DemoData {
       order: { from: 'c-tlead', text: 'Sort tool names before caching.' },
       waits: [],
       facts: [],
+      tellsAll: false,
     },
   });
   say('c-tres', 46, from('c-tlead', 'Find where most input tokens go across recent runs.'), ...agent('s2', 'Check tool descriptions', 'Explore', 'Measure token count per section of the system prompt.'), ...answered('s2', 'Tool schemas take 41% of every prompt.'));

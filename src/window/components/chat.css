@@ -85,8 +85,8 @@ pre.out{margin:var(--s4) 0;padding:var(--s8) var(--s12);border-radius:var(--r-ca
 .cp-body>.permit>:is(.req,.ask-all){flex:0 1 auto;min-height:40px}.cp-body>.permit>:is(.req.all,.ask-all){overflow-y:auto}
 .ask-all{display:flex;flex-direction:column;gap:var(--s12);margin:-3px;padding:3px}
 .ask-top{display:flex;align-items:center;gap:var(--s12);color:var(--second)}
-/* where the card has no room for these lines they scroll: the command and the buttons keep their place */
-.cp-body>.permit>.about{flex:0 99 auto;min-height:0;overflow-y:auto}.about>p{flex:none}
+/* where the card has no room: first the quotes go, then the command gets short, and last what it does; what is cut there takes the place of Allow */
+.cp-body>.permit>.about{flex:0 1 auto;min-height:0;overflow:hidden}.cp-body>.permit>.about.quotes{flex-shrink:9999}.cp-body>.permit>.req{flex-shrink:99}.about>p{flex:none}.req>.about{margin-bottom:var(--s12)}
 .about{display:flex;flex-direction:column;gap:var(--s4);color:var(--second);font-size:var(--small)}.about .fact{color:var(--text)}.about .quoted{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .permit :is(code,pre){overflow-wrap:anywhere}.permit pre{margin:0;line-height:20px;white-space:pre-wrap}
 /* a command as it is: its lines, all its spaces, and its signs in the order in which they run */
@@ -107,7 +107,7 @@ pre.out{margin:var(--s4) 0;padding:var(--s8) var(--s12);border-radius:var(--r-ca
 .cmds b{font:500 var(--small)/20px var(--mono)}.cmds .hint2{margin-left:var(--s8);color:var(--second);font:var(--small) var(--mono)}.cmds small{display:block;color:var(--second);font-family:var(--font);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cmds .note{padding:var(--s8) var(--s12)}
 .pasted{display:flex;gap:var(--s12);flex-wrap:wrap;margin-bottom:var(--s12)}.pasted span{position:relative}.pasted img{display:block;width:56px;height:56px;object-fit:cover;border-radius:var(--r-card)}.pasted button{position:absolute;top:-8px;right:-8px;border-radius:var(--r-round);background:var(--float);box-shadow:var(--shadow)}
 
-@media (max-height:560px){.cp-body>.permit{gap:var(--s8);max-height:max(60%,168px);margin:0;padding:var(--s12) var(--s16)}.cp-body>.permit .quoted{display:none}.cp-body>.say:not(.term){padding-bottom:var(--s8)}}
+@media (max-height:560px){.cp-body>.permit{gap:var(--s8);max-height:max(60%,168px);margin:0;padding:var(--s12) var(--s16)}.cp-body>.permit>.quotes{display:none}.cp-body>.say:not(.term){padding-bottom:var(--s8)}}
 
 /* ---------- its agents, and the chats of a task: a name, and under it what it does or found ---------- */
 .agents{display:flex;flex-direction:column;padding:0 calc(var(--in) - var(--s12)) var(--s16)}.ag-sum{flex:none;padding:var(--s4) var(--s12) var(--s8);color:var(--second);font-size:var(--small)}.ag-sum>.ui-button:first-child{margin-left:calc(-1*var(--s8))}

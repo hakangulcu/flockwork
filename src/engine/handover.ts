@@ -343,6 +343,7 @@ function formatTranscriptItem(item: TranscriptItem, nameOf: (id: string) => stri
     case 'turn_end':
     case 'subagent':
     case 'permission_request':
+    case 'permission_about':
     case 'permission_closed':
       return null;
   }

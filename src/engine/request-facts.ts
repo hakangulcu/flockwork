@@ -1,20 +1,22 @@
 // What a permission request does, as far as the app can state it without guessing: facts about its target, in plain words.
-// The list is closed. It never says that something is harmless, and no fact means only that the app has none to state: a
-// script, a program or a tool of another server does what it does. When in doubt it says nothing.
+// The list is closed. It never says that something is harmless. Where anything is left out (a script, a program, a word that
+// only the shell knows, a third fact) it says that too: `tellsAll` is false. When in doubt it says less.
 import path from 'node:path';
 import { toolArgs } from '../shared/describe.js';
-import { readShell, type Command, type Word } from './shell-read.js';
+import { readShell, SETS_NAMES, type Word } from './shell-read.js';
 
 export const MOST_FACTS = 2;
 
-// What the disk and git say. A path that the app may not look at has kind null and no names.
+// What the disk and git say. null (kind: undefined) is always "not known": it may not look there, cannot, or git has not
+// answered yet.
 export interface Disk {
-  real(p: string): string; // without symbolic links, also when the end of it is not there
-  kind(p: string): 'folder' | 'file' | null;
-  names(dir: string): string[];
+  real(p: string): string | null; // without symbolic links, also when the end of it is not there
+  kind(p: string): 'folder' | 'file' | null | undefined; // null: nothing is there
+  names(dir: string): string[] | null;
   root(p: string): string | null; // the checkout (main folder or worktree) it lies in
-  unknown(paths: string[]): string[]; // the files at or below these that git does not have, a whole folder as one; none outside a repository
-  remote(dir: string, name: string | null, push: boolean): { name: string; url: string } | null; // null: the one git takes by itself
+  unknown(paths: string[]): string[] | null; // the files at or below these that git does not have, a whole folder as one
+  changed(dir: string, paths: string[], head: boolean): string[] | null; // the files there with changes that are not staged (head: not committed)
+  remote(dir: string, name: string | null, push: boolean): { name: string; urls: string[] } | null; // name null: the one git takes by itself
 }
 
 export interface Ground {
@@ -28,12 +30,14 @@ export interface Ground {
 
 export interface RequestFacts {
   facts: string[]; // the weightiest first, at most MOST_FACTS
-  runsIn: string | null; // the folder that a command goes to before it does anything else
+  tellsAll: boolean;
+  folders: (string | null)[]; // that its commands run in, in their order; null: one that is not certain
 }
 
 // The weightiest first.
-const ORDER = ['admin', 'main-delete', 'unknown', 'outside-delete', 'main-write', 'push', 'settings', 'outside-write', 'main-run', 'network'] as const;
+const ORDER = ['admin', 'main-delete', 'unknown', 'discard', 'outside-delete', 'main-write', 'push', 'settings', 'outside-write', 'main-run', 'network'] as const;
 type Kind = (typeof ORDER)[number];
+const IS_PATH: readonly Kind[] = ['main-delete', 'unknown', 'discard', 'outside-delete', 'main-write', 'outside-write'];
 
 const inside = (child: string, parent: string): boolean => child === parent || child.startsWith(parent === '/' ? '/' : `${parent}/`);
 const isText = (x: unknown): x is string => typeof x === 'string' && !!x;
@@ -50,23 +54,35 @@ export function requestFacts(tool: string, input: unknown, ground: Ground): Requ
   const facts = new Facts(ground);
   const i = toolArgs(input);
   const command = commandOf(tool, input);
-  let runsIn: string | null = null;
-  if (command !== null) runsIn = facts.line(command, ground.cwd);
+  if (command !== null) facts.line(command, ground.cwd);
   else if (CHANGES_FILE.has(tool)) {
     const file = [i.file_path, i.notebook_path, i.TargetFile, i.Path, i.AbsolutePath].find(isText);
     if (file && (path.isAbsolute(file) || ground.cwd)) facts.write(path.resolve(ground.cwd ?? '/', file));
+    else facts.untold();
   } else if (tool === 'WebSearch' || tool === 'search_web') facts.add('network');
   else if (tool === 'WebFetch' || tool === 'read_url_content') facts.visits([i.url, i.Url].find(isText) ?? '');
-  return { facts: facts.said(), runsIn };
+  else facts.untold();
+  return facts.said();
 }
 
 // The folder a shell is in after a command that ran in `cwd`; null: not certain.
 export const folderAfter = (command: string, cwd: string | null, home: string, disk: Disk): string | null =>
   readShell(command, { cwd, home, isFolder: (dir) => disk.kind(dir) === 'folder' })?.cwd ?? null;
 
+interface Push {
+  name: string | null;
+  where: string; // '' when it is not known
+  force: boolean;
+}
+
 class Facts {
   private readonly found = new Map<Kind, Set<string>>();
-  private forced = false;
+  private readonly pushes: Push[] = [];
+  private readonly folders: (string | null)[] = [];
+  private tellsAll = true;
+  private readdressed = false; // the line changes where git's remotes lead
+  private switched = false; // it changes the branch, and so which remote git takes by itself
+  private before = 0; // commands read so far: they may have changed what the disk says now
 
   constructor(private readonly ground: Ground) {}
 
@@ -76,7 +92,11 @@ class Facts {
     this.found.set(kind, all);
   }
 
-  said(): string[] {
+  untold(): void {
+    this.tellsAll = false;
+  }
+
+  said(): RequestFacts {
     const { ownIs, main } = this.ground;
     const own = `the ${ownIs}'s folder`;
     const place = `the main folder of ${main?.project}`;
@@ -84,29 +104,41 @@ class Facts {
       admin: () => 'Runs as administrator',
       'main-delete': (x) => `Deletes in ${place}: ${x}`,
       unknown: (x) => `Deletes files that git does not know${x && `: ${x}`}`,
+      discard: (x) => `Discards changes that are not committed${x ? `: ${x}` : ', if there are any'}`,
       'outside-delete': (x) => `Deletes outside ${own}: ${x}`,
       'main-write': (x) => `Writes in ${place}: ${x}`,
-      push: (x) => `Pushes to ${x || 'a remote'}${this.forced ? ', by force' : ''}`,
+      push: (x) => `Pushes to ${x}`,
       settings: (x) => `Changes the settings of ${x}`,
       'outside-write': (x) => `Writes outside ${own}: ${x}`,
       'main-run': () => `Runs in ${place}`,
       network: (x) => `Uses the network${x && `: ${x}`}`,
     };
-    return ORDER.flatMap((kind) => {
+    for (const { name, where, force } of this.pushes) {
+      const to = this.readdressed ? `${name || 'a remote'}, whose address this line changes` : name && where ? `${name} (${where})` : name || where || 'a remote';
+      this.add('push', `${to}${force ? ', by force' : ''}`);
+    }
+    const all = ORDER.flatMap((kind) => {
       const what = this.found.get(kind);
-      return what ? [texts[kind](listed([...what], !['push', 'network', 'settings'].includes(kind)))] : [];
-    }).slice(0, MOST_FACTS);
+      return what ? [texts[kind](listed([...what], IS_PATH.includes(kind)))] : [];
+    });
+    return { facts: all.slice(0, MOST_FACTS), tellsAll: this.tellsAll && all.length <= MOST_FACTS, folders: this.folders.filter((f, i, list) => list.indexOf(f) === i) };
   }
 
-  line(command: string, cwd: string | null): string | null {
+  line(command: string, cwd: string | null): void {
     const { home, disk } = this.ground;
     const read = readShell(command, { cwd, home, isFolder: (dir) => disk.kind(dir) === 'folder' });
-    if (!read) return null;
-    for (const c of read.commands) {
-      for (const to of c.writes) for (const p of this.paths(to, c.cwd)) this.write(p);
-      if (c.words.length) this.command(c.words, c.cwd);
+    if (!read) {
+      this.folders.push(cwd, null);
+      return this.untold();
     }
-    return read.commands.find((c) => c.words[0]?.text !== 'cd')?.cwd ?? null;
+    if (/\bGIT_[A-Z_]+=/.test(command)) this.readdressed = true;
+    for (const c of read.commands) {
+      const name = c.words[0]?.text;
+      const nested = c.words.length ? this.command(c.words, c.cwd) : false;
+      for (const to of c.writes) for (const p of this.paths(to, c.cwd)) this.write(p);
+      if (!nested && (c.writes.length || !name || !(name === 'cd' || SETS_NAMES.has(name)))) this.folders.push(c.cwd);
+      this.before++;
+    }
   }
 
   write(p: string): void {
@@ -116,110 +148,172 @@ class Facts {
   visits(url: string): void {
     const host = hostOf(url);
     if (host) this.add('network', host);
+    else if (!isLocalUrl(url)) this.untold();
   }
 
   private touches(given: string, how: 'write' | 'delete'): void {
     if (/^\/dev\/(?:null|zero|tty|std(?:in|out|err)|fd\/\d+)$/.test(given)) return;
     const { own, home, disk } = this.ground;
     const p = how === 'delete' ? this.itself(given) : disk.real(given);
+    if (p === null) return this.untold();
     const mine = own.find((dir) => inside(p, dir));
-    const name = mine ? path.relative(mine, p) || '.' : shown(p, home);
+    const name = mine ? path.relative(mine, p) || 'all of it' : shown(p, home);
     const settings = [given, p].map((x) => settingsIn(x, home)).find(Boolean);
-    if (settings) this.add('settings', `${settings}: ${name}`);
+    if (settings) {
+      this.add('settings', `${settings}: ${name}`);
+      if (settings.startsWith('git')) this.readdressed = true;
+    }
     if (mine) return;
-    if (this.inMain(p)) this.add(`main-${how}`, path.relative(this.ground.main!.path, p) || '.');
+    if (this.inMain(p)) this.add(`main-${how}`, path.relative(this.ground.main!.path, p) || 'all of it');
     else if (!settings) this.add(`outside-${how}`, name);
   }
 
   // Another worktree can lie in the main folder: that is not touched then.
-  private inMain(p: string): boolean {
+  private inMain(p: string | null): boolean {
     const { main, disk, own } = this.ground;
-    return !!main && !own.some((dir) => inside(p, dir)) && inside(p, main.path) && disk.root(p) === main.path;
+    return !!p && !!main && !own.some((dir) => inside(p, dir)) && inside(p, main.path) && disk.root(p) === main.path;
   }
 
   private deletes(paths: string[]): void {
-    const { own, home, disk } = this.ground;
+    if (!paths.length) return;
     for (const p of paths) this.touches(p, 'delete');
-    for (const file of paths.length ? disk.unknown(paths).map((x) => this.itself(x)) : []) {
-      const mine = own.find((dir) => inside(file, dir));
-      this.add('unknown', mine ? path.relative(mine, file) : shown(file, home));
-    }
+    const files = this.ground.disk.unknown(paths);
+    if (!files) return this.untold();
+    for (const file of files) this.add('unknown', this.nameOf(this.itself(file) ?? file));
+  }
+
+  private nameOf(p: string): string {
+    const mine = this.ground.own.find((dir) => inside(p, dir));
+    return mine ? path.relative(mine, p) || 'all of it' : shown(p, this.ground.home);
   }
 
   // A link is deleted itself, not what it leads to.
-  private itself(p: string): string {
-    return path.join(this.ground.disk.real(path.dirname(p)), path.basename(p));
+  private itself(p: string): string | null {
+    const dir = this.ground.disk.real(path.dirname(p));
+    return dir && path.join(dir, path.basename(p));
   }
 
   // The files that a word names; none when only the shell knows.
   private paths(word: Word | undefined, cwd: string | null): string[] {
+    const { disk } = this.ground;
     const text = word?.text;
-    if (!text || (cwd === null && !path.isAbsolute(text))) return [];
-    const p = path.resolve(cwd ?? '/', text);
+    if (text === '' || !word) return [];
+    const p = text && (cwd !== null || path.isAbsolute(text)) ? this.resolved(cwd ?? '/', text) : null;
+    if (!p) {
+      this.untold();
+      return [];
+    }
     if (!word.glob) return [p];
     const [dir, pattern] = [path.dirname(p), path.basename(p)];
-    if (/[*?[]/.test(dir) || pattern.includes('[')) return [];
-    const fits = new RegExp(`^${pattern.replace(/[.+^${}()|\\\]]/g, '\\$&').replace(/\*+/g, '.*').replace(/\?/g, '.')}$`, 's');
-    return this.ground.disk.names(dir).filter((n) => fits.test(n) && (pattern.startsWith('.') || !n.startsWith('.'))).map((n) => path.join(dir, n));
+    const names = /[*?[]/.test(dir) || pattern.includes('[') ? null : disk.names(dir);
+    if (!names) this.untold();
+    return (names ?? []).filter((n) => (pattern.startsWith('.') || !n.startsWith('.')) && fits(pattern, n)).map((n) => path.join(dir, n));
   }
 
-  private command(all: Word[], cwd: string | null): void {
+  // "link/.." is what stands above the target of the link.
+  private resolved(cwd: string, text: string): string | null {
+    if (!/(?:^|\/)\.\.(?:\/|$)/.test(text)) return path.resolve(cwd, text);
+    let at: string | null = path.isAbsolute(text) ? '/' : cwd;
+    for (const part of text.split('/')) {
+      if (at === null) return null;
+      if (part === '..') {
+        const real = this.ground.disk.real(at);
+        at = real && path.dirname(real);
+      } else at = path.join(at, part);
+    }
+    return at;
+  }
+
+  // Whether it only runs a line of its own, which was read too.
+  private command(all: Word[], cwd: string | null): boolean {
     const words = this.unwrapped(all);
-    if (!words?.length || words[0]!.text === null) return;
+    if (!words) this.untold();
+    if (!words?.length) return false;
+    if (words[0]!.text === null) {
+      this.untold();
+      return false;
+    }
     const name = words[0]!.text.replace(/^\/(?:usr\/|usr\/local\/|opt\/homebrew\/)?s?bin\//, '');
     const args = words.slice(1);
     const { main, disk } = this.ground;
-    if (cwd && cwd !== this.ground.cwd && !STAYS.has(name) && main && this.inMain(disk.real(cwd))) this.add('main-run');
+    const looks = STAYS.has(name) || SETS_NAMES.has(name);
+    if (cwd && cwd !== this.ground.cwd && !looks && main && this.inMain(disk.real(cwd))) this.add('main-run');
+    if (looks || LOOKS.has(name)) return false;
+    // What is not in quotes may be an option, or several.
+    if (args.some((w) => w.text === null && !w.raw.startsWith('"'))) this.untold();
     const plain = args.filter((w) => !w.raw.startsWith('-'));
-    const last = plain.at(-1);
-    const has = (...options: string[]) => args.some((w) => options.includes(w.text ?? ''));
-    const short = (letter: string) => args.some((w) => new RegExp(`^-[A-Za-z]*${letter}`).test(w.text ?? ''));
+    const { has, short } = options(args);
     const write = (list: (Word | undefined)[]) => list.flatMap((w) => this.paths(w, cwd)).forEach((p) => this.write(p));
     switch (name) {
       case 'git':
-        return this.git(args, cwd);
+        this.git(args, cwd);
+        return false;
+      case 'eval':
+        if (args.length !== 1 || args[0]!.text === null) this.untold();
+        return args.length === 1 && args[0]!.text !== null;
       case 'sh':
       case 'bash':
       case 'zsh':
       case 'dash': {
         const at = args.findIndex((w) => /^-[a-z]*c$/.test(w.text ?? ''));
         const line = at >= 0 && args.slice(0, at).every((w) => w.text?.startsWith('-')) ? args[at + 1]?.text : null;
-        if (line) this.line(line, cwd);
-        return;
+        if (!line) break;
+        this.line(line, cwd);
+        return true;
       }
       case 'rm':
       case 'unlink': {
-        if (has('--help')) return;
         const whole = short('[rR]') || has('--recursive');
-        return this.deletes(
-          afterOptions(args)
-            .flatMap((w) => this.paths(w, cwd))
-            .filter((p) => (whole ? disk.kind(p) : disk.kind(p) === 'file')),
-        );
+        const found: string[] = [];
+        for (const w of afterOptions(args)) {
+          for (const p of this.paths(w, cwd)) {
+            const kind = disk.kind(p);
+            // With a slash at its end, a link is what it leads to.
+            const it = whole && /\/\.?$/.test(w.text ?? '') ? disk.real(p) : p;
+            if (kind === undefined || it === null || (kind === null && this.before)) this.untold();
+            else if (kind === 'file' || (kind && whole)) found.push(it);
+          }
+        }
+        this.deletes(found);
+        return false;
       }
       case 'touch':
-        return short('[trdA]') ? undefined : write(plain);
+        if (short('[trdA]')) break;
+        write(plain);
+        return false;
       case 'tee':
-        return write(plain);
+        write(plain);
+        return false;
       case 'mkdir':
-        if (short('m') || has('--mode')) return;
-        return plain.flatMap((w) => this.paths(w, cwd)).filter((p) => disk.kind(p) !== 'folder').forEach((p) => this.write(p));
+        if (short('m') || has('--mode')) break;
+        plain.flatMap((w) => this.paths(w, cwd)).filter((p) => disk.kind(p) !== 'folder').forEach((p) => this.write(p));
+        return false;
       case 'mv': // takes them away from where they are, too
-        return plain.length > 1 && !short('t') ? write(plain) : undefined;
+        if (plain.length < 2 || short('t')) break;
+        write(plain);
+        return false;
       case 'cp':
       case 'ln':
       case 'ditto':
-        return plain.length > 1 && !short('t') ? write([last]) : undefined;
+        if (plain.length < 2 || short('t')) break;
+        write([plain.at(-1)]);
+        return false;
       case 'sed': {
-        if (!args.some((w) => /^(?:-[a-zA-Z]*i|--in-place)/.test(w.text ?? ''))) return;
-        const files = plain.filter((w) => w.text !== '').slice(short('[ef]') ? 0 : 1);
+        if (!args.some((w) => /^(?:-[a-zA-Z]*i|--in-place)/.test(w.text ?? ''))) {
+          if (short('f') || args.some((w) => w.text === null || /(?:^|[;{}\d$/gpI\s])[we]\s|\/[gpI\d]*e/.test(w.text))) break;
+          return false;
+        }
         // The program of sed can look like a path.
-        return files.flatMap((w) => this.paths(w, cwd)).filter((p) => disk.kind(p) === 'file').forEach((p) => this.write(p));
+        const files = plain.filter((w) => w.text !== '').slice(short('[ef]') ? 0 : 1).flatMap((w) => this.paths(w, cwd));
+        files.filter((p) => disk.kind(p) === 'file').forEach((p) => this.write(p));
+        if (files.some((p) => disk.kind(p) !== 'file')) break;
+        return false;
       }
       case 'dd': {
         const to = args.find((w) => w.text?.startsWith('of=') && !w.raw.includes('~'))?.text!.slice(3);
-        if (to && (cwd || path.isAbsolute(to))) this.write(path.resolve(cwd ?? '/', to));
-        return;
+        if (!to || !(cwd || path.isAbsolute(to))) break;
+        this.write(path.resolve(cwd ?? '/', to));
+        return false;
       }
       case 'curl':
       case 'wget': {
@@ -227,16 +321,17 @@ class Facts {
         args.forEach((w, n) => {
           const before = args[n - 1]?.text ?? '';
           if (n && file.test(before) && w.text !== '-') return write([w]);
-          if (/^(?:https?|ftp):\/\//i.test(w.known) && (!before.startsWith('-') || GOES_BEFORE_URL.test(before))) this.visits(w.text ?? hostKnown(w.known));
+          if (/^(?:https?|ftp):\/\//i.test(w.known) && (!before.startsWith('-') || BEFORE_URL.test(before))) return this.visits(w.text ?? hostKnown(w.known));
+          // What it sends, or anything else that is not read here.
+          if (!BEFORE_URL.test(w.text ?? '') && !file.test(w.text ?? '') && !/^(?:-X|--request|-H|--header|-m|--max-time)$/.test(w.text ?? '') && !/^(?:-X|--request|-H|--header|-m|--max-time)$/.test(before)) this.untold();
         });
-        return;
+        return false;
       }
       case 'ssh': {
-        if (short('[GVQO]')) return;
         const n = args.findIndex((w, k) => !w.raw.startsWith('-') && !/^-[a-zA-Z0-9]*[BbcDEeFIiJLlmopRSWw]$/.test(args[k - 1]?.text ?? ''));
         const host = args[n]?.text?.replace(/^ssh:\/\//, '').replace(/^.*@/, '').replace(/[:/].*$/, '');
-        if (host && !isHere(host)) this.add('network', host);
-        return;
+        if (host && !isHere(host) && !short('[GVQO]')) this.add('network', host);
+        break; // what it does there
       }
       case 'scp':
       case 'sftp':
@@ -245,15 +340,26 @@ class Facts {
           const host = /^(?:[\w.-]+@)?([\w.-]+):(?!\/\/)/.exec(w.known)?.[1];
           if (host && !isHere(host)) this.add('network', host);
         }
-        return;
+        break;
       case 'gh':
         if (['pr', 'issue', 'api', 'run', 'release', 'workflow', 'search'].includes(args[0]?.text ?? '') && args.length > 1 && !has('--help', '-h')) this.add('network');
-        return;
+        break;
       case 'claude':
-        if ((args[0]?.text === 'mcp' && ['add', 'add-json', 'remove'].includes(args[1]?.text ?? '')) || (args[0]?.text === 'config' && ['set', 'add', 'remove'].includes(args[1]?.text ?? ''))) {
-          if (!has('--help', '-h')) this.add('settings', 'Claude Code');
-        }
+        if (!((args[0]?.text === 'mcp' && ['add', 'add-json', 'remove'].includes(args[1]?.text ?? '')) || (args[0]?.text === 'config' && ['set', 'add', 'remove'].includes(args[1]?.text ?? '')))) break;
+        if (!has('--help', '-h')) this.add('settings', 'Claude Code');
+        return false;
+      case 'find':
+        if (args.some((w) => w.text === null || /^-(?:exec|ok|delete|fprint|fls)/.test(w.text))) break;
+        return false;
+      case 'sort':
+        if (args.some((w) => /^-(?:[a-zA-Z]*o|-o|-co)/.test(w.text ?? ''))) break;
+        return false;
+      case 'uniq':
+        if (plain.length > 1) break;
+        return false;
     }
+    this.untold();
+    return false;
   }
 
   // Without what only stands around a command: sudo, env, timeout and the like. Null: it cannot tell what runs.
@@ -273,11 +379,18 @@ class Facts {
         let user = 'root';
         for (; words[n]?.raw.startsWith('-') || /^\w+=/.test(words[n]?.raw ?? ''); n++) {
           const option = words[n]!.text ?? '';
+          if (option === '--') {
+            n++;
+            break;
+          }
           if (option === '-u' || option === '--user') user = words[++n]?.text ?? '';
           else if (/^--user=/.test(option)) user = option.slice(7);
-          else if (!/^(?:-[EHnSbsi]+|--(?:preserve-env(?:=.*)?|set-home|non-interactive|stdin|background|shell|login)|\w+=.*)$/s.test(option)) return null; // it only asks, or changes more
+          else if (!/^(?:-[AEHnSbsi]+|--(?:preserve-env(?:=.*)?|set-home|non-interactive|stdin|background|shell|login|askpass)|\w+=.*)$/s.test(option)) return null; // it only asks, or changes more
         }
-        if (user === 'root' && (words[n] || words.slice(1, n).some((w) => /^-\w*[si]|^--(?:shell|login)$/.test(w.text ?? '')))) this.add('admin');
+        const shell = words.slice(1, n).some((w) => /^-\w*[si]|^--(?:shell|login)$/.test(w.text ?? ''));
+        if (user === 'root' && (words[n] || shell)) this.add('admin');
+        else this.untold();
+        if (shell) return null;
         words = words.slice(n);
       } else return words;
     }
@@ -286,59 +399,125 @@ class Facts {
   private git(all: Word[], cwd: string | null): void {
     let dir = cwd;
     let n = 0;
+    let set = false;
     for (; all[n]?.raw.startsWith('-'); n++) {
       const option = all[n]!.text;
       if (option === '-C') dir = this.paths(all[++n], dir)[0] ?? null;
-      else if (option === '-c') n++;
-      else if (option === null || /^--(?:git-dir|work-tree|namespace|exec-path|help|version)/.test(option)) return;
+      else if (option === '-c') {
+        n++;
+        set = true;
+      } else if (option === null || !/^(?:-p|-P|--no-pager|--paginate|--no-optional-locks|--literal-pathspecs)$/.test(option)) return this.untold();
     }
     const sub = all[n]?.text;
     const args = all.slice(n + 1);
-    if (!sub || args.some((w) => w.text === '--help' || w.text === '-h')) return;
-    const { disk, own } = this.ground;
+    const { has, short } = options(args);
+    if (!sub) return this.untold();
+    if (has('--help')) return;
+    if (set) this.untold();
+    const { disk, own, home } = this.ground;
     const place = dir && disk.real(dir);
     if (place && dir !== cwd && !own.some((x) => inside(place, x))) {
       if (this.inMain(place)) this.add('main-run');
       else if (GIT_WRITES.has(sub)) this.touches(place, 'write');
     }
-    const has = (...options: string[]) => args.some((w) => options.includes(w.text ?? ''));
-    const short = (letter: string) => args.some((w) => new RegExp(`^-[A-Za-z]*${letter}`).test(w.text ?? ''));
-    const plain = args.filter((w, k) => !w.raw.startsWith('-') && !['-o', '--push-option', '--receive-pack', '--upload-pack', '--depth', '-b', '-B', '--branch', '--repo', '-j', '--jobs', '--reference', '--origin'].includes(args[k - 1]?.text ?? ''));
+    const plain = args.filter((w, k) => !w.raw.startsWith('-') && !['-o', '--push-option', '--receive-pack', '--upload-pack', '--depth', '-b', '-B', '--branch', '--repo', '-j', '--jobs', '--reference', '--origin', '-m', '--message', '-F'].includes(args[k - 1]?.text ?? ''));
+    if (GIT_LOOKS.has(sub)) {
+      if (args.some((w) => /^--(?:output|ext-diff|open-files|textconv)|^-O/.test(w.known))) this.untold();
+      return;
+    }
     switch (sub) {
+      case 'add':
+      case 'commit':
+        return;
       case 'push': {
-        if (has('--dry-run') || short('n') || (plain[0]?.text === null && !plain[0].raw.startsWith('"'))) return; // that may be an option
-        const remote = this.remote(plain[0], dir, true);
-        this.forced ||= short('f') || args.some((w) => /^--force(?!-if-includes)/.test(w.known)) || plain.slice(1).some((w) => w.known.startsWith('+'));
-        return this.add('push', remote ? remoteName(remote, this.ground.home) : undefined);
+        if (has('--dry-run') || short('n')) return;
+        const first = plain[0];
+        if (args.some((w) => w.text === null)) this.untold();
+        if (first?.text === null && !first.raw.startsWith('"')) return; // that may be an option
+        this.readdressed ||= set;
+        const force = short('f') || args.some((w) => /^--(?:force(?!-if-includes)|mirror)/.test(w.known)) || plain.slice(1).some((w) => w.known.startsWith('+'));
+        const remote = this.remote(first, dir, true);
+        this.pushes.push({ name: remote?.name || null, where: remote?.urls.map((u) => remotePlace(u, home)).filter(Boolean).join(' and ') ?? '', force });
+        return remote?.urls.length ? undefined : this.untold();
       }
-      case 'fetch':
       case 'pull':
+        this.untold(); // what it merges
+      // falls through
+      case 'fetch':
       case 'ls-remote': {
-        if (has('--dry-run', '--all', '--multiple')) return;
+        if (has('--dry-run')) return;
+        if (set || this.readdressed || has('--all', '--multiple')) return this.untold();
         const remote = this.remote(plain[0], dir, false);
-        return remote ? this.visits(remote.url) : undefined;
+        return remote?.urls.length ? remote.urls.forEach((u) => this.visits(u)) : this.untold();
       }
       case 'clone':
         this.visits(plain[0]?.text ?? '');
         return this.paths(plain[1], dir).forEach((p) => this.write(p));
       case 'worktree':
-        return plain[0]?.text === 'add' ? this.paths(plain[1], dir).forEach((p) => this.write(p)) : undefined;
+        if (plain[0]?.text === 'add') return this.paths(plain[1], dir).forEach((p) => this.write(p));
+        return plain[0]?.text === 'list' ? undefined : this.untold();
       case 'clean':
-        return (short('f') || has('--force')) && !short('n') && !has('--dry-run') ? this.add('unknown') : undefined;
+        if (short('n') || has('--dry-run')) return;
+        return short('f') || has('--force') ? this.add('unknown') : this.untold();
       case 'config':
         return this.gitConfig(args, dir);
+      case 'remote': {
+        const verb = plain[0]?.text;
+        if (plain.length === 0 || verb === 'get-url' || (verb === 'show' && !plain[1])) return;
+        if (!['add', 'set-url', 'rename', 'remove', 'rm', 'set-head', 'set-branches'].includes(verb ?? '')) return this.untold();
+        this.readdressed = true;
+        return this.add('settings', `git in this repository: remote ${plain[1]?.text ?? ''}`.trimEnd());
+      }
+      case 'reset':
+        if (has('--hard')) this.discards(dir, null, true);
+        if (!has('--hard') || plain.length) this.untold(); // it moves the branch, or takes files from the index
+        return;
+      case 'checkout': {
+        this.switched = true;
+        const at = args.findIndex((w) => w.raw === '--');
+        if (at >= 0 || plain.some((w) => w.text === '.')) {
+          const from = (at >= 0 ? args.slice(0, at) : plain.slice(0, plain.findIndex((w) => w.text === '.'))).some((w) => !w.raw.startsWith('-'));
+          return this.discards(dir, (at >= 0 ? args.slice(at + 1) : plain.filter((w) => w.text === '.')).flatMap((w) => this.paths(w, dir)), from);
+        }
+        if (short('f') || has('--force')) this.discards(dir, null, true);
+        return has('-b') && !has('-f', '--force') ? undefined : this.untold(); // a branch or a file: only git knows
+      }
+      case 'switch':
+        this.switched = true;
+        if (short('f') || has('--force', '--discard-changes')) return this.discards(dir, null, true);
+        return short('C') ? this.untold() : undefined;
+      case 'restore':
+        if ((has('--staged') || short('S')) && !(has('--worktree') || short('W'))) return;
+        return this.discards(dir, plain.filter((w, k) => !['-s', '--source'].includes(args[args.indexOf(plain[k]!) - 1]?.text ?? '')).flatMap((w) => this.paths(w, dir)), args.some((w) => /^(?:-s|--source|--staged|-S)/.test(w.known)));
+      case 'branch':
+      case 'tag':
+        return !plain.length && args.every((w) => /^(?:-[avrl]+|--(?:list|all|remotes|show-current|verbose|merged|no-merged|sort=.*|format=.*))$/.test(w.text ?? '')) ? undefined : this.untold();
+      case 'stash':
+        return ['list', 'show'].includes(plain[0]?.text ?? '') ? undefined : this.untold();
     }
+    this.untold();
   }
 
-  private remote(word: Word | undefined, dir: string | null, push: boolean): { name: string; url: string } | null {
+  // paths null: all files of the checkout.
+  private discards(dir: string | null, paths: string[] | null, head: boolean): void {
+    if (paths && !paths.length) return;
+    const { disk } = this.ground;
+    const files = dir && !this.before ? disk.changed(dir, paths ?? [], head) : null; // a command before it may have changed more
+    if (!files) this.add('discard');
+    else for (const file of files) this.add('discard', this.nameOf(this.itself(file) ?? file));
+  }
+
+  private remote(word: Word | undefined, dir: string | null, push: boolean): { name: string; urls: string[] } | null {
     if (word && !word.text) return null;
+    if (!word && this.switched) return null;
     const { disk, home } = this.ground;
-    if (word?.text && /[:/]/.test(word.text)) return { name: '', url: word.text.startsWith('.') && dir ? shown(path.resolve(dir, word.text), home) : word.text };
-    return (dir && disk.remote(dir, word?.text ?? null, push)) || (word?.text ? { name: word.text, url: '' } : null);
+    const name = word?.text ?? null;
+    if (name?.startsWith('.') && dir) return { name: '', urls: [shown(path.resolve(dir, name), home)] };
+    return (dir && disk.remote(dir, name, push)) || (name && !/[:/]/.test(name) ? { name, urls: [] } : null);
   }
 
   private gitConfig(args: Word[], dir: string | null): void {
-    if (args.some((w) => w.text === null && w.raw.startsWith('-'))) return;
+    if (args.some((w) => w.text === null)) this.untold();
     const option = (w: Word | undefined) => w?.text ?? '';
     const file = args.findIndex((w) => /^(?:-f|--file)$/.test(option(w)));
     const rest = args.filter((w, n) => !w.raw.startsWith('-') && !/^(?:-f|--file|--type|--default|--blob|--comment|--value|--url)$/.test(option(args[n - 1])));
@@ -346,22 +525,45 @@ class Facts {
     if (said.some((o) => /^(?:--get|--list|-l$|--show-|--blob|--name-only)/.test(o)) || ['get', 'list'].includes(option(rest[0]))) return;
     const verb = ['set', 'unset', 'edit', 'rename-section', 'remove-section'].includes(option(rest[0]));
     if (!verb && rest.length < 2 && !said.some((o) => /^(?:--unset|--add|--replace-all|--rename-section|--remove-section|--edit|-e$)/.test(o))) return;
-    if (file >= 0 || said.some((o) => o.startsWith('--file='))) return this.paths(args[file + 1], file >= 0 ? dir : null).forEach((p) => this.write(p));
     const key = option(rest[verb ? 1 : 0]);
+    if (!/^(?:user|commit|color|core\.(?!ssh|git)|init|merge|diff|alias|fetch|pull)\b/i.test(key)) this.readdressed = true;
+    if (file >= 0) return this.paths(args[file + 1], dir).forEach((p) => this.write(p));
+    if (said.some((o) => o.startsWith('--file='))) return this.untold();
     const whose = said.includes('--global') ? 'git' : said.includes('--system') ? 'git for every user of this Mac' : 'git in this repository';
     this.add('settings', key ? `${whose}: ${key}` : whose);
   }
 }
 
 // These do nothing to the folder they stand in.
-const STAYS = new Set(['cd', 'echo', 'printf', 'export', 'set', 'true', 'false', ':', 'exit', 'test', '[', 'sleep']);
+const STAYS = new Set(['cd', 'echo', 'printf', 'true', 'false', ':', 'exit', 'test', '[', 'sleep']);
+// These only read, whatever their options say.
+const LOOKS = new Set(['basename', 'cat', 'cmp', 'cut', 'df', 'diff', 'dirname', 'du', 'file', 'grep', 'head', 'id', 'jq', 'ls', 'nl', 'ps', 'pwd', 'realpath', 'stat', 'tail', 'tr', 'type', 'uname', 'wc', 'which', 'whoami']);
+const GIT_LOOKS = new Set(['blame', 'cat-file', 'describe', 'diff', 'for-each-ref', 'grep', 'log', 'ls-files', 'ls-tree', 'merge-base', 'rev-list', 'rev-parse', 'shortlog', 'show', 'status']);
 const GIT_WRITES = new Set(['add', 'am', 'apply', 'checkout', 'cherry-pick', 'clean', 'commit', 'merge', 'mv', 'pull', 'rebase', 'reset', 'restore', 'revert', 'rm', 'switch']);
-const GOES_BEFORE_URL = /^(?:-[sSLfkIvgi#0-9O]+|--(?:silent|show-error|location|fail|insecure|head|verbose|include|compressed|url|quiet|remote-name|no-verbose)|-[qncv]+(?:O-)?)$/;
+const BEFORE_URL = /^(?:-[sSLfkIvgi#0-9O]+|--(?:silent|show-error|location|fail|insecure|head|verbose|include|compressed|url|quiet|remote-name|no-verbose)|-[qncv]+(?:O-)?)$/;
+
+const options = (args: Word[]) => ({
+  has: (...list: string[]) => args.some((w) => list.includes(w.text ?? '')),
+  short: (letter: string) => args.some((w) => new RegExp(`^-[A-Za-z]*${letter}`).test(w.text ?? '')),
+});
 
 const afterOptions = (args: Word[]): Word[] => {
   const end = args.findIndex((w) => w.raw === '--');
   return end < 0 ? args.filter((w) => !w.raw.startsWith('-')) : [...args.slice(0, end).filter((w) => !w.raw.startsWith('-')), ...args.slice(end + 1)];
 };
+
+// Whether a name fits a pattern of * and ?. Goes back to the last * only, so a long pattern takes no longer.
+export function fits(pattern: string, name: string): boolean {
+  let [p, n, star, from] = [0, 0, -1, 0];
+  while (n < name.length) {
+    if (pattern[p] === '*') [star, from] = [p++, n];
+    else if (pattern[p] === '?' || (p < pattern.length && pattern[p] === name[n])) [p, n] = [p + 1, n + 1];
+    else if (star >= 0) [p, n] = [star + 1, ++from];
+    else return false;
+  }
+  while (pattern[p] === '*') p++;
+  return p === pattern.length;
+}
 
 // "a and 3 more". Where something goes is never cut, a long path in its middle.
 function listed(all: string[], paths: boolean): string {
@@ -388,6 +590,16 @@ function settingsIn(p: string, home: string): string | null {
 
 const isHere = (host: string): boolean => /^(?:localhost|.*\.localhost|127(?:\.\d+){3}|0\.0\.0\.0|\[?::1\]?)$/i.test(host);
 
+// A path, or an address on this Mac.
+const isLocalUrl = (url: string): boolean => {
+  if (/^(?:\/|\.{0,2}\/|~\/|file:)/.test(url)) return true;
+  try {
+    return isHere(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+};
+
 // The computer that an address leads to; null: this one, or not certain.
 function hostOf(url: string): string | null {
   const far = /^(?:https?|ftp|ssh|git|wss?):\/\//i.test(url);
@@ -406,14 +618,12 @@ function hostOf(url: string): string | null {
 // Of an address that ends in what only the shell knows: as far as its host, when that is whole.
 const hostKnown = (known: string): string => /^[a-z]+:\/\/[^/?#]+(?=[/?#])/i.exec(known)?.[0] ?? '';
 
-// "origin (github.com/x/y)". An address can hold a password: only its host and path show.
-function remoteName({ name, url }: { name: string; url: string }, home: string): string {
+// "github.com/x/y". An address can hold a password: only its host and path show.
+function remotePlace(url: string, home: string): string {
   const host = hostOf(url);
-  let where = '';
   if (host) {
     const at = /^[a-z]+:\/\//i.test(url) ? new URL(url).pathname : url.slice(url.indexOf(':') + 1);
-    where = `${host}/${at.replace(/^\/+/, '').replace(/\.git\/?$/, '')}`;
-  } else if (path.isAbsolute(url)) where = shown(url, home);
-  else if (/^~\//.test(url)) where = url;
-  return name && where ? `${name} (${where})` : name || where;
+    return `${host}/${at.replace(/^\/+/, '').replace(/\.git\/?$/, '')}`;
+  }
+  return path.isAbsolute(url) ? shown(url, home) : /^~\//.test(url) ? url : '';
 }
