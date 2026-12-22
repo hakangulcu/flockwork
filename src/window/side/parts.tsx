@@ -39,7 +39,7 @@ export interface SideProps {
   onRemove(chatId: Id): void;
   onApp(what: 'new' | 'resume', c: Chat): void;
   onOlder(): Promise<void>; // older letters of all chats
-  tasks: { starting: ReadonlySet<Id>; onStart(taskId: Id): void; onNewChat(taskId: Id): void }; // starting: suggested ones being started
+  tasks: { starting: ReadonlySet<Id>; onStart(taskId: Id): void; onDismiss(taskId: Id): void; onNewChat(taskId: Id): void }; // starting: suggested ones being started
 }
 
 export const vendorOf = (model: Model, c: Chat): Vendor => {

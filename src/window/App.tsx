@@ -1439,7 +1439,15 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
               thing={side.shown}
               model={model}
               conn={conn}
-              tasks={{ starting: startingTasks, onStart: startSuggested, onNewChat: newChatIn }}
+              tasks={{
+                starting: startingTasks,
+                onStart: startSuggested,
+                onDismiss: (id) => {
+                  side.onBack();
+                  void run({ type: 'dismiss_task', taskId: id }, `${model.task(id)?.name ?? 'The task'} dismissed`).catch(() => {});
+                },
+                onNewChat: newChatIn,
+              }}
               run={run}
               goOn={goOn}
               project={shown}
