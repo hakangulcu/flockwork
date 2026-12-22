@@ -121,7 +121,7 @@ export interface Chat {
   his: boolean; // he started it
   kids: Chat[];
   born: number;
-  ends: { at: number; text: string }[]; // who it wrote with that is not on this map: in another project, or not found
+  ends: { at: number; text: string }[]; // who it wrote with and the engine did not find
   says: Say[]; // the last ones, the newest last
   order: Say | null; // what he told it last
   asks: string | null; // what it asks him

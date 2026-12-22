@@ -377,18 +377,15 @@ function talksOf(m: Model, app: MapState, project: Id, now: number): void {
     if (list) list.push(msg);
     else lists.set(key, [msg]);
   }
-  // A chat of another project, or one that was closed and nobody found: no place here, but its name on the card.
-  const others = new Map(app.chats.map((c) => [c.id, c]));
+  // A chat that was closed and nobody found has no place here, but its name on the card.
   const ends = new Map<Chat, Map<string, { at: number; text: string }>>();
   for (const x of app.messages) {
     if (x.kind === 'note' || x.kind === 'shell' || x.status === 'dropped' || x.status === 'failed') continue;
     for (const [here, there, word] of [[x.from, x.to, 'to'], [x.to, x.from, 'from']] as const) {
       const c = m.byId.get(here);
-      const o = others.get(there);
-      if (c?.is !== 'chat' || (!there.startsWith(NOT_FOUND) && (!o || o.projectId === project))) continue;
-      const name = o ? `${nameOf(o)}, in ${app.projects?.find((q) => q.id === o.projectId)?.name ?? 'another project'}` : `${there.slice(NOT_FOUND.length)}, not found`;
+      if (c?.is !== 'chat' || !there.startsWith(NOT_FOUND)) continue;
       const mine = ends.get(c) ?? new Map<string, { at: number; text: string }>();
-      ends.set(c, mine.set(there, { at: Date.parse(x.at), text: `${word} ${name}` }));
+      ends.set(c, mine.set(there, { at: Date.parse(x.at), text: `${word} ${there.slice(NOT_FOUND.length)}, not found` }));
     }
   }
   for (const c of m.chats) c.ends = [...(ends.get(c)?.values() ?? [])].sort((a, b) => b.at - a.at);
@@ -401,6 +398,7 @@ function talksOf(m: Model, app: MapState, project: Id, now: number): void {
     const before = new Map(old?.list.map((x) => [x.of, x]));
     const list = (lists.get(t.key) ?? []).map((x) => before.get(x.of) ?? x);
     const [first, second] = a.born <= b.born ? [a, b] : [b, a];
+    list.sort((x, y) => x.at - y.at);
     m.talks.set(t.key, { key: t.key, a: first, b: second, list, count: Math.max(list.length, t.sent + t.got), last: Date.parse(t.lastAt), now: false });
   }
 }

@@ -140,7 +140,7 @@ it('counts also those that are not drawn, and says nothing is known while the en
 
 it('names on the card who a chat wrote with that has no place on this map', () => {
   const day = dayOf('led', NOW);
-  const said = { ...day.app.messages[0]!, id: 'x1', from: 'l1', to: 'not-found:Billing helper', at: new Date(NOW - 60_000).toISOString() };
+  const said = { ...day.app.messages[0]!, id: 'x1', from: 's', to: 'not-found:Billing helper', at: new Date(NOW - 60_000).toISOString() };
   const m = open({ ...day, app: { ...day.app, messages: [...day.app.messages, said] } }, 2560, 1300);
   expect(drawn(m).words.filter((w) => w.s.startsWith('to Billing helper, not found'))).toHaveLength(1);
 });

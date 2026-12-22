@@ -1,6 +1,7 @@
 // Draws the map as it stands now (layout.ts), as one looks at it (camera.ts). Sizes are given for the map; no word gets smaller
 // on the screen than --m-type-least. Colour says who it is; yellow only: waits for him; red only: failed.
 import { signOf } from '../../../calm/parts';
+import { foundPlace } from '../../../model';
 import { bend, reading } from './calm';
 import { HALVES, MIN, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, one, level, mix, smooth, wide, type Agent, type Chat, type Colour, type Model, type Msg, type Saying, type Talk } from './model';
 import { agentCurve, at, half, leadCurves, part, talkCurves, tripCurves, winged, type Curve } from './paths';
@@ -208,7 +209,10 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     // While the last word is on its way the line still shows the one before.
     const shown = last?.sent !== undefined && m.clock - last.sent < 950 ? (t.list.at(-2) ?? last) : last;
     const [a, b] = shown ? [shown.from, shown.to] : [t.a, t.b];
-    const way = talkCurves(m, a, b);
+    const all = talkCurves(m, a, b);
+    // On the part that several talks share only the newest is drawn.
+    const newer = lead && [...m.talks.values()].some((q) => q !== t && q.now && leadOf(q) === lead && q.last > t.last);
+    const way = newer && all.length > 1 ? (a === lead ? all.slice(1) : all.slice(0, -1)) : all;
     // Among many chats an old talk between two that stand apart shows when one points at it, or at one of the two.
     const bent = !lead && (way.length > 1 || Math.abs(way[0]![0] - way[0]![2]) > 1);
     if (bent && !now && !hot && m.chats.length > one(m, 'many') && ![t.a.id, t.b.id].some(isOn)) return;
@@ -422,11 +426,12 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.clip();
     sign(c, L + 6.5, yy - 4.5, 6.5, a);
     text(c.account, L + 20, yy, small, 500, vendor(c), 'left', a);
+    // Where it runs when that is outside the app, and for whom it works.
     const by = c.parent ? short(c.parent) : c.by;
-    if (by) {
-      const x1 = L + 28 + width(m, c.account, small, 500);
-      if (width(m, `for ${by}`, small) <= R - width(m, t.st.text, small) - 16 - x1) text(`for ${by}`, x1, yy, small, 400, C.ink2, 'left', a);
-    }
+    const x1 = L + 28 + width(m, c.account, small, 500);
+    const place = c.now.found || c.now.openElsewhere ? `in ${foundPlace(c.now as Parameters<typeof foundPlace>[0], 'your')}` : '';
+    const beside = [place && by ? `${place}, for ${by}` : '', place, by ? `for ${by}` : ''].find((s) => s && width(m, s, small) <= R - width(m, t.st.text, small, 600) - 16 - x1);
+    text(beside, x1, yy, small, 400, C.ink2, 'left', a);
     text(t.st.text, R, yy, small, asks || t.st.k === 'failed' || t.st.k === 'limit' ? 600 : 400, asks ? C.waits : t.st.k === 'failed' ? C.failed : t.st.k === 'limit' ? C.ink : C.ink3, 'right', a);
     yy += 6;
     for (const s of t.name) text(s, L, (yy += 24 * Z), one(m, 'type-name'), 600, C.ink, 'left', a);
@@ -778,7 +783,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   g.lineCap = 'round';
   leads();
   for (const a of m.agents) agentLine(a);
-  for (const t of m.talks.values()) talkLine(t);
+  for (const t of [...m.talks.values()].sort((a, b) => a.last - b.last)) talkLine(t);
   for (const t of m.talks.values()) talk(t);
   trips();
   for (const c of m.chats) card(c);
