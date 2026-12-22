@@ -133,7 +133,7 @@ import {
 import { accountRefusal, emptyRuleSet, mergeRules, type MergedRules } from './rules.js';
 import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager } from './ranks.js';
-import { APP_QUIT, ENDED_HERE, INTERRUPTED_HERE, interruptedBy, type TurnCut } from '../shared/cuts.js';
+import { APP_QUIT, ENDED_HERE, INTERRUPTED_HERE, OTHER_SESSION, interruptedBy, type TurnCut } from '../shared/cuts.js';
 import { onlyAnswers } from '../shared/ranks.js';
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../shared/arranged.js';
 import { scopeKey, type BriefSource, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
@@ -2820,7 +2820,7 @@ export class Engine {
       if (branched) {
         this.transcript(chat.id, { type: 'note', text: 'You branched this session on its screen: it still knows everything above.' });
       } else {
-        this.transcript(chat.id, { type: 'note', text: 'You went to another session on its screen: what is above is not in its context any more.' });
+        this.transcript(chat.id, { type: 'note', text: OTHER_SESSION });
         chat.contextTokens = null;
         this.setTold(chat, RULES_UNSURE);
       }
@@ -7191,6 +7191,7 @@ export class Engine {
     Object.assign(chat, { parentId: null, ...place, isCoder: false, openReason: null, state: 'idle', step: null, quietSince: null, removedAt: null, found: null, closedAt: null, leftAt: null });
     this.removed.delete(chat.id);
     this.chats.set(chat.id, chat);
+    this.words.catchUp(chat);
     this.saveChat(chat);
     return chat;
   }
@@ -7258,6 +7259,7 @@ export class Engine {
     }
     this.freeTeams(chats);
     this.emit({ type: 'snapshot', state: this.snapshot() });
+    for (const c of chats) this.words.catchUp(c);
     for (const c of chats) if (c.openElsewhere) this.outside.watch(c, { catchUp: true });
     return project;
   }

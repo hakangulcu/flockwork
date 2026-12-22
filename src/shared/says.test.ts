@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { OTHER_SESSION } from './cuts.js';
 import type { Chat, ChatWords, Message, TranscriptItem } from './protocol.js';
 import { agentsSay, chatSays, heard, isNew, lineOf, nameOf, taskSays } from './says.js';
 
@@ -36,8 +37,21 @@ const CASES: [string, Chat, string | null][] = [
   ['an error that it got over', chat({}, [9, ORDER], [8, { type: 'error', text: 'The connection was lost.' }], [6, DONE]), 'The price list is sorted by name, and the filter still works as before.'],
   ['a limit', chat({ state: 'account_limit', limitResetsAt: ago(-60) }, [9, ORDER]), 'Claude Work is used up until today at 13:00.'],
   ['its last command failed', chat({ failedCommand: 'npm test' }, [9, ORDER], [6, DONE]), 'The command “npm test” failed.'],
-  ['a short word after a real answer', chat({}, [40, ORDER], [20, DONE], [9, order('ok')], [8, answer('Understood.')]), 'Its last answer, 11:40: The price list is sorted by name, and the filter still works as before.'],
-  ['a short word at the end of the same work', chat({}, [40, ORDER], [20, DONE], [19, call('x')], [18, result('x')], [8, answer('All done.')]), 'The price list is sorted by name, and the filter still works as before. (20 min ago)'],
+  ['no, after an older answer', chat({}, [40, ORDER], [20, DONE], [9, order('Is the branch merged?')], [8, answer('No.')]), 'Its answer to “Is the branch merged?”: No.'],
+  ['not yet', chat({}, [40, ORDER], [20, DONE], [9, order('Is the branch merged?')], [8, answer('Henüz değil.')]), 'Its answer to “Is the branch merged?”: Henüz değil.'],
+  ['one Turkish verb', chat({}, [40, ORDER], [20, DONE], [9, order('Merge the branch into main.')], [8, answer('Birleştirilemedi.')]), 'Its answer to “Merge the branch into main.”: Birleştirilemedi.'],
+  ['done, to an order', chat({}, [40, ORDER], [20, answer('The branch is not pushed yet, as I wait for your yes.')], [9, order('Push the branch now.')], [8, answer('Done.')]), 'Its answer to “Push the branch now.”: Done.'],
+  ['one word after an older answer', chat({}, [40, ORDER], [20, DONE], [9, order('Reply with the single word FIG.')], [8, answer('FIG')]), 'You asked: Reply with the single word FIG.'],
+  ['only a table after an older answer', chat({}, [40, ORDER], [20, DONE], [9, order('Show me the numbers.')], [8, answer('| a | b |\n|---|---|\n| 1 | 2 |')]), 'The price list is sorted by name, and the filter still works as before. (20 min ago)'],
+  ['two calls open in a terminal', chat(there, [9, ORDER], [7, call('x')], [6, call('y', 'Bash', { command: 'rm -r old' })]), 'It asks you something.'],
+  ['two calls, one of them over', chat(there, [9, ORDER], [7, call('x')], [6, call('y', 'Bash', { command: 'rm -r old' })], [5, result('x')]), 'It wants to run: rm -r old'],
+  ['a call beside one of an agent', chat(there, [9, ORDER], [7, { ...call('x'), subagentOf: 'z' } as TranscriptItem], [6, call('y')]), 'It asks you something.'],
+  ['only an agent', chat(there, [9, ORDER], [7, call('x', 'Agent', { prompt: 'Look.' })]), 'It asks you something.'],
+  ['a message of another chat outside after its answer', chat({ state: 'working' }, [40, ORDER], [20, DONE], [5, { type: 'note', text: 'Message from "Lead": Sort it by price as well.' }]), 'Its last answer, 11:40: The price list is sorted by name, and the filter still works as before.'],
+  ['another session on its screen', chat({}, [40, ORDER], [20, DONE], [5, { type: 'note', text: OTHER_SESSION }]), null],
+  ['a short word after a real answer', chat({}, [40, ORDER], [20, DONE], [9, order('ok')], [8, answer('Understood.')]), 'The price list is sorted by name, and the filter still works as before. (20 min ago)'],
+  ['an announcement after a real answer', chat({ state: 'working' }, [40, ORDER], [20, DONE], [9, order('Sort it by price as well.')], [8, answer('Let me look at the price file.')]), 'Its last answer, 11:40: The price list is sorted by name, and the filter still works as before.'],
+  ['a short word at the end of the same work', chat({}, [40, ORDER], [20, DONE], [19, call('x')], [18, result('x')], [8, answer('Got it.')]), 'The price list is sorted by name, and the filter still works as before. (20 min ago)'],
   ['an answer from before the newest order', chat({ state: 'working' }, [40, ORDER], [20, DONE], [2, order('Now sort it by price as well.')]), 'Its last answer, 11:40: The price list is sorted by name, and the filter still works as before.'],
   ['at work, a moment ago', chat({ state: 'working' }, [9, ORDER], [4, answer('The filter reads the name twice, so I take that out first.')], [3, call('x')]), 'The filter reads the name twice, so I take that out first.'],
   ['at work, long ago', chat({ state: 'working' }, [30, ORDER], [17, answer('The filter reads the name twice, so I take that out first.')], [16, call('x')]), 'The filter reads the name twice, so I take that out first. (17 min ago)'],
@@ -57,6 +71,13 @@ describe('the line under a name', () => {
     expect(chatSays(chat({ state: 'stopped' }, [9, ORDER], [4, middle], [3, cut]), around)!.goesOn).toBe(true);
     expect(chatSays(chat({}, [9, ORDER], [5, call('x')], [4, DONE]), around)!.goesOn).toBeUndefined();
   });
+});
+
+it('does not say that the user asked what a command of another chat did', () => {
+  const words = heard(undefined, ORDER, ago(9), 1, true);
+  const run = chat({ found: 'command', words });
+  expect(line(run)).toBe('It was asked: Sort the price list by name.');
+  expect(words.userAt).toBeUndefined();
 });
 
 describe('the line of a task', () => {

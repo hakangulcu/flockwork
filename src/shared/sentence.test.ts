@@ -12,15 +12,15 @@ const ANSWERS: [string, string, string | null][] = [
   ['a short one, then points', 'The PR is open: https://example.test/shop/pull/4\n\n- **Tests:** all 61 pass. No conflict.\n- **Merge:** yours', 'The PR is open. Tests: all 61 pass.'],
   ['an agreeing word first', "You're right. The second refund was rounded twice.", 'The second refund was rounded twice.'],
   ['a glad word first', 'Perfect! All three shops now send one order number.', 'All three shops now send one order number.'],
-  ['several of them', 'Great, thanks! Done. The invoice page loads in half the time.', 'The invoice page loads in half the time.'],
+  ['several of them', 'Great, thanks! Understood. The invoice page loads in half the time.', 'The invoice page loads in half the time.'],
   ['only one word', 'Understood.', '~Understood.'],
   ['only one word, Turkish', 'Tamam.', '~Tamam.'],
   ['a report with a title', '# Report\n\n## Summary\n\nThe import is twice as fast as before. Memory stays the same.\n\n## Details\n\n- `parse.ts`: reads in parts', 'The import is twice as fast as before. Memory stays the same.'],
   ['a title in bold', '**Result**\n\nThe login works on both sites.', 'The login works on both sites.'],
   ['a title that tells it, then a table', '## All 14 checks pass on the new branch\n\n| check | result |\n|---|---|\n| lint | ok |', 'All 14 checks pass on the new branch'],
-  ['an intro, then a list', 'Here is what I did:\n\n- Renamed the 14 pages and their links\n- Removed the old menu', 'Renamed the 14 pages and their links'],
+  ['an intro, then a list', 'Here is what I did:\n\n- Renamed the 14 pages and their links\n- Removed the old menu', 'Here is what I did: Renamed the 14 pages and their links'],
   ['a list with an intro that tells it', 'Two of the five shops still fail:\n1. Bakery\n2. Books', 'Two of the five shops still fail'],
-  ['a heading word with a colon', 'What changed:\n- **Cart**: the total counts the discount once', 'Cart: the total counts the discount once'],
+  ['a heading word with a colon', 'What changed:\n- **Cart**: the total counts the discount once', 'What changed: Cart: the total counts the discount once'],
   ['only a list', '1. The form keeps what was typed.\n2. The button says what it does.', 'The form keeps what was typed.'],
   ['a list of tasks', '- [x] The price list is sorted by name\n- [ ] Search', 'The price list is sorted by name'],
   ['code first', '```ts\nconst a = 1; // The answer is one.\n```\n\nThis line sets the number of shops.', 'This line sets the number of shops.'],
@@ -45,9 +45,21 @@ const ANSWERS: [string, string, string | null][] = [
   ['an announcement, then a finding', 'Now let me look at the totals. The discount is counted twice in `cart.ts`.', 'The discount is counted twice in cart.ts.'],
   ['Turkish', 'Üç dalın hepsi bitti ve incelendi. Sırada birleştirme var.', 'Üç dalın hepsi bitti ve incelendi. Sırada birleştirme var.'],
   ['Turkish, agreeing first', 'Haklısın, özür dilerim. İkinci iade iki kez yuvarlanıyordu.', 'İkinci iade iki kez yuvarlanıyordu.'],
-  ['Turkish with a counted thing', "Testler 3. adımda duruyor, 14. satırda hata var. Düzeltiyorum.", 'Testler 3. adımda duruyor, 14. satırda hata var.'],
+  ['Turkish with a counted thing', "Testler 3. adımda duruyor, 14. satırda hata var. Düzeltiyorum.", 'Testler 3. adımda duruyor, 14. satırda hata var. Düzeltiyorum.'],
   ['a Turkish announcement', 'Şimdi fiyat dosyasını kontrol ediyorum. İndirim iki kez sayılıyor.', 'İndirim iki kez sayılıyor.'],
-  ['a Turkish intro', 'İşte özet:\n- Sepet toplamı artık doğru\n- Menü sadeleşti', 'Sepet toplamı artık doğru'],
+  ['a Turkish intro', 'İşte özet:\n- Sepet toplamı artık doğru\n- Menü sadeleşti', 'İşte özet: Sepet toplamı artık doğru'],
+  ['no, and why', 'No. The branch still has a conflict in the price list, so I left it alone.', 'No. The branch still has a conflict in the price list, so I left it alone.'],
+  ['only no, Turkish', 'Olmadı.', 'Olmadı.'],
+  ['a quote of the user, then the answer', '> Can you delete the old menu?\n\nThe old menu is still used by two shops, so I kept it.', 'The old menu is still used by two shops, so I kept it.'],
+  ['a quote after an agreeing word', 'Understood.\n\n> The old menu is gone from all shops.', '~Understood.'],
+  ['a title that says the list is not done', '**Not done:**\n- The filter for the price list\n- The search', 'Not done: The filter for the price list'],
+  ['a title over a paragraph that is not done', '## Still open\n\nThe filter for the price list and the search in it.', 'Still open: The filter for the price list and the search in it.'],
+  ['an intro that says the list failed', 'Here is what I could not repair:\n1. The filter for the price list', 'Here is what I could not repair: The filter for the price list'],
+  ['a point that says so of the ones below it', '- Failed:\n  - The filter for the price list\n- The search has a test now', 'Failed: The filter for the price list'],
+  ['only open points', '- [ ] The price list is sorted by name\n  and by price\n- [ ] The search works', null],
+  ['a sign that it failed', '- ❌ All tests pass in Safari on the phone', '❌ All tests pass in Safari on the phone'],
+  ['struck out', '~~All shops have a country now.~~ Two shops still have no country.', 'Two shops still have no country.'],
+  ['a short one, then what is not done', 'The PR is open.\n\n**Not done:**\n- The filter for the price list', 'The PR is open. Not done: The filter for the price list'],
   ['a line and signs only', '---\n\n***\n\n🎉', null],
   ['nothing', '  \n ', null],
 ];
@@ -72,7 +84,7 @@ it.each(ENDS)('finds the ends in: %s', (text, sentences) => expect(sentencesIn(t
 describe('one sentence of an answer', () => {
   it.each(ANSWERS)('%s', (_what, answer, sentence) => {
     const found = sentenceOf(answer);
-    expect(found && (found.tells ? '' : '~') + found.text).toBe(sentence);
+    expect(found && (found.kind === 'tells' || found.kind === 'verdict' ? '' : '~') + found.text).toBe(sentence);
   });
 
   it('cuts a very long one between two words', () => {
@@ -100,5 +112,5 @@ const ORDERS: [string, string, string | null][] = [
 
 it.each(ORDERS)('an order in one sentence: %s', (_what, order, sentence) => {
   const found = orderOf(order);
-  expect(found && (found.tells ? '' : '~') + found.text).toBe(sentence);
+  expect(found && (found.kind === 'tells' ? '' : '~') + found.text).toBe(sentence);
 });

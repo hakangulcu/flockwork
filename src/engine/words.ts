@@ -2,7 +2,7 @@
 // tells something, what it asks, what the user asked it for. Worked out once per line, as the line comes, whoever wrote it:
 // the app's own chats, and those that are found in terminals and in the Claude app. What the rules are stands in shared/says.ts.
 import type { Chat, Id, TranscriptEvent } from '../shared/protocol.js';
-import { heard } from '../shared/says.js';
+import { heard, skipped } from '../shared/says.js';
 import { orderOf } from '../shared/sentence.js';
 import { onlyBegins, plainName, wordsOf } from './letters.js';
 import type { Store } from './store.js';
@@ -51,7 +51,7 @@ export class Words {
     const n = (this.came.get(chatId) ?? 0) + 1;
     this.came.set(chatId, n);
     if (this.behind.has(chatId) || n > AT_ONCE || (chat.words?.seq ?? 0) !== seq - 1) return this.catchUp(chat);
-    const next = heard(chat.words, item, at, seq);
+    const next = heard(chat.words, item, at, seq, chat.found === 'command');
     if (next !== chat.words) this.changed.add(chatId);
     chat.words = next;
     if (item.type === 'user_text') this.nameOf(chat);
@@ -85,7 +85,10 @@ export class Words {
 
   private read(chat: Chat): boolean {
     try {
-      for (const { item, at, seq } of this.deps.store.saidSince(chat.id, chat.words?.seq ?? 0)) chat.words = heard(chat.words, item, at, seq);
+      for (const { item, at, seq } of this.deps.store.saidSince(chat.id, chat.words?.seq ?? 0)) {
+        if (seq !== (chat.words?.seq ?? 0) + 1) skipped((chat.words ??= { seq }));
+        chat.words = heard(chat.words, item, at, seq, chat.found === 'command');
+      }
       const last = this.deps.store.lastSeq(chat.id);
       if (!last) return false;
       chat.words = { ...chat.words, seq: last };
@@ -121,5 +124,5 @@ export function wholeName(name: string, first: () => string | null): string | nu
   const next = /^\S*(?:\s+\S+)?/.exec(flat.slice(cut.length))![0];
   if (!signed && (!next || cut.length + next.length <= CUT_AT)) return null; // it would have had room: the user's own words
   const whole = orderOf(order);
-  return whole?.tells ? whole.text + (number ?? '') : null;
+  return whole?.kind === 'tells' ? whole.text + (number ?? '') : null;
 }

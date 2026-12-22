@@ -2,7 +2,7 @@
 // which. The engine keeps the few words it needs of each chat (Chat.words, made by `heard` from the lines of its transcript),
 // so that a page can show all chats without loading their transcripts. Pure.
 import { span, toolArgs, WAITS_FOR_USER } from './describe.js';
-import { cutOf, ENDED_HERE, INTERRUPTED_HERE, INTERRUPTED_THERE } from './cuts.js';
+import { cutOf, ENDED_HERE, INTERRUPTED_HERE, INTERRUPTED_THERE, OTHER_SESSION } from './cuts.js';
 import { OWN_REQUESTS, type Chat, type ChatAgent, type ChatWords, type Id, type IsoTime, type Message, type TranscriptItem } from './protocol.js';
 import { orderOf, plain, sentenceOf, short } from './sentence.js';
 
@@ -18,9 +18,11 @@ export interface Says {
   chatId: Id; // whose sentence it is: of a task, one of its chats
   // It is from the middle of work that goes on or was cut: no result, and a page must not show it like one.
   goesOn?: true;
-  // It said this before it got its newest order: put the time in front, so that nobody reads it as the state of that one.
+  // Its last answer, from before it got its newest order: put the time in front, so that nobody reads it as the state of that.
   old?: true;
-  before?: true; // it wrote something after this, but no more than "Understood."
+  before?: true; // it answered after this, but with no more than "Understood." or a table: put the age behind it
+  to?: string; // the text is only "No." or "Done.": this is what it answers
+  byChat?: true; // you-asked, to: not the user asked it, but a command of another chat
 }
 
 export interface Around {
@@ -40,7 +42,8 @@ function asksNow(c: Chat): Omit<Says, 'chatId'> | null {
   const there = asksOutside(c);
   if (there || c.state === 'asked_you' || c.state === 'needs_permission') {
     if (w?.asks) return { kind: 'asks', text: w.asks.text, at: w.asks.at, quoted: !w.asks.byApp };
-    if (there) return { kind: 'asks', text: w?.call?.text ?? 'It asks you something.', at: c.step!.since, quoted: false };
+    const [call, ...others] = w?.calls ?? []; // which of several waits, nobody says
+    if (there) return { kind: 'asks', text: (!others.length && call?.text) || 'It asks you something.', at: c.step!.since, quoted: false };
     // It asked in its text: the sentence with the question mark is in its last answer.
     if (c.state === 'asked_you' && w?.said) return { kind: 'asks', text: w.said.text, at: w.said.at, quoted: true };
     return { kind: 'asks', text: c.state === 'asked_you' ? 'It asks you something.' : 'It wants your permission.', at: null, quoted: false };
@@ -62,8 +65,10 @@ function failedNow(c: Chat, { now = Date.now(), account, until }: Around): Omit<
 export function chatSays(c: Chat, around: Around = {}): Says | null {
   const first = asksNow(c) ?? failedNow(c, around);
   if (first) return { ...first, text: c.taskId && !first.quoted ? first.text.replace(/^It (?=wants |has |asks )/, () => `${c.name} `) : first.text, chatId: c.id }; // in a task one must know who
-  const { said, asked, orderAt = '', answeredAt = '' } = c.words ?? {};
-  if (!said || (said.weak && asked)) return asked ? { kind: 'you-asked', text: asked.text, at: asked.at, quoted: true, chatId: c.id } : null;
+  const { said, asked, orderAt = '', answeredAt = '', shortAt = '' } = c.words ?? {};
+  const by = asked?.byChat ? { byChat: true as const } : {};
+  const toThat = !!said && !!asked && asked.at === orderAt && said.at >= orderAt;
+  if (!said || (asked && (said.weak || (said.word && toThat)))) return asked ? { kind: 'you-asked', text: asked.text, at: asked.at, quoted: true, chatId: c.id, ...by } : null;
   return {
     kind: 'said',
     text: said.text,
@@ -71,7 +76,8 @@ export function chatSays(c: Chat, around: Around = {}): Says | null {
     quoted: true,
     chatId: c.id,
     ...(said.midWork || works(c) ? { goesOn: true as const } : {}),
-    ...(said.at < orderAt ? { old: true as const } : said.at < answeredAt ? { before: true as const } : {}),
+    ...(said.at < shortAt ? { before: true as const } : said.at < orderAt ? { old: true as const } : said.at < answeredAt ? { before: true as const } : {}),
+    ...(said.verdict && toThat ? { to: asked.text, ...by } : {}),
   };
 }
 
@@ -79,8 +85,9 @@ const AGED = 10 * 60_000; // what it said while it works is news for so long
 
 // All of it as the line under a name, with the age where the sentence alone would mislead.
 export function lineOf(s: Says, { now = Date.now(), clock }: Around = {}): string {
-  if (s.kind === 'you-asked') return `You asked: ${s.text}`;
+  if (s.kind === 'you-asked') return `${s.byChat ? 'It was asked' : 'You asked'}: ${s.text}`;
   if (s.kind !== 'said' || !s.at) return s.text;
+  if (s.to) return `Its answer to “${s.to}”: ${s.text}`;
   if (s.old) return `Its last answer, ${clock?.(s.at) ?? `${span(now - Date.parse(s.at))} ago`}: ${s.text}`;
   return s.before || (s.goesOn && now - Date.parse(s.at) >= AGED) ? `${s.text} (${span(now - Date.parse(s.at))} ago)` : s.text;
 }
@@ -126,7 +133,7 @@ export function isNew(chats: readonly Chat[], { now = Date.now(), merged = false
 function newOf(c: Chat, now: number): boolean {
   const { answeredAt, userAt, orderBy } = c.words ?? {};
   if (!answeredAt || c.state === 'stopped' || c.found === 'command' || (orderBy === 'chat' && !c.unread) || now - Date.parse(answeredAt) >= NEWS_FOR) return false;
-  return [c.lookedAt, userAt, c.stoppedAt].every((at) => !at || at < answeredAt);
+  return (!userAt || userAt <= answeredAt) && [c.lookedAt, c.stoppedAt].every((at) => !at || at < answeredAt);
 }
 
 /* ---------- its agents ---------- */
@@ -153,6 +160,8 @@ export function agentsSay({ agents = [], words }: { agents?: readonly { state: s
 /* ---------- what is kept of a chat ---------- */
 
 const QUESTIONS = new Set(['AskUserQuestion', 'ask_question']);
+const AGENTS = new Set(['Task', 'Agent', 'invoke_subagent']);
+const FROM_CHAT = /^Message from (?:"[^\n]*?"|another Claude chat): /; // of another chat outside the app, as claude-history.ts writes it
 const FILES = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'write_to_file', 'replace_file_content', 'multi_replace_file_content', 'edit_file']);
 
 function wants(tool: string, input: unknown): string {
@@ -173,42 +182,43 @@ function questionIn(questions: unknown): string | null {
   return list.length ? short(list.join(' ')) : null;
 }
 
-// Its words after one more line of its transcript. The same object when nothing changed that a page shows (`call` and `seq`
-// change in place: they go out with the next step).
-export function heard(was: ChatWords | undefined, item: TranscriptItem, at: IsoTime, seq: number): ChatWords {
+// Its words after one more line of its transcript. The same object when nothing changed that a page shows (`calls` and `seq`
+// change in place: they go out with the next step). byChat: a command of another chat runs it, so no prompt is the user's.
+export function heard(was: ChatWords | undefined, item: TranscriptItem, at: IsoTime, seq: number, byChat = false): ChatWords {
   const w = was ?? { seq };
   w.seq = seq;
   switch (item.type) {
     case 'user_text': {
-      const { asks, failed: _failed, ...rest } = w;
-      delete rest.call;
-      const own = asks?.own ? { asks } : {}; // the app's own request outlives the turn
-      if (item.from === 'app') return { ...rest, ...own };
-      if (item.from !== 'user') return { ...rest, ...own, orderAt: at, orderBy: 'chat' };
+      const rest = asked(w);
+      if (item.from === 'app') return rest;
+      if (item.from !== 'user') return { ...rest, orderAt: at, orderBy: 'chat' };
       const order = orderOf(item.text);
-      return { ...rest, ...own, orderAt: at, orderBy: 'user', userAt: at, ...(order?.tells ? { asked: { text: order.text, at } } : {}) };
+      return { ...rest, orderAt: at, orderBy: byChat ? 'chat' : 'user', ...(byChat ? {} : { userAt: at }), ...(order?.kind === 'tells' ? { asked: { text: order.text, at, ...(byChat ? { byChat: true as const } : {}) } } : {}) };
     }
     case 'assistant_text': {
-      const found = sentenceOf(item.text);
       if (!item.text.trim()) return w;
-      const { failed: _failed, call: _call, ...rest } = w;
+      const found = sentenceOf(item.text);
+      const { failed: _failed, ...rest } = w;
       const next: ChatWords = { ...rest, answeredAt: at };
-      if (found && (found.tells || !w.said || w.said.weak)) next.said = { text: found.text, at, ...(item.goesOn ? { midWork: true as const } : {}), ...(found.tells ? {} : { weak: true as const }) };
+      const weak = !found || found.kind === 'heard' || found.kind === 'announces';
+      if (weak && found?.kind !== 'announces') next.shortAt = at;
+      if (found && (!weak || !w.said || w.said.weak)) next.said = { text: found.text, at, ...(item.goesOn ? { midWork: true as const } : {}), ...(weak ? { weak: true as const } : {}), ...(found.kind === 'verdict' ? { verdict: true as const } : found.kind === 'word' ? { word: true as const } : {}) };
       return next;
     }
     case 'tool_call': {
+      const agents = item.subagentOf !== null || AGENTS.has(item.name);
+      if (!w.calls?.some((c) => c.id === item.callId)) w.calls = [...(w.calls ?? []), { id: item.callId, ...(agents ? {} : { text: wants(item.name, item.input) }) }].slice(-50);
       if (item.subagentOf) return w;
-      const asked = QUESTIONS.has(item.name) ? questionIn((toolArgs(item.input) as { questions?: unknown }).questions) : null;
-      w.call = { id: item.callId, text: wants(item.name, item.input) };
+      const question = QUESTIONS.has(item.name) ? questionIn((toolArgs(item.input) as { questions?: unknown }).questions) : null;
       const said = w.said && !w.said.midWork && w.said.at >= (w.orderAt ?? '') ? { said: { ...w.said, midWork: true as const } } : {};
-      return asked ? { ...w, ...said, asks: { text: asked, at, id: item.callId } } : 'said' in said ? { ...w, ...said } : w;
+      return question ? { ...w, ...said, asks: { text: question, at, id: item.callId } } : 'said' in said ? { ...w, ...said } : w;
     }
     case 'tool_result':
-      if (w.call?.id === item.callId) delete w.call;
+      if (w.calls) w.calls = w.calls.filter((c) => c.id !== item.callId);
       return closed(w, item.callId);
     case 'question': {
-      const asked = questionIn(item.questions);
-      return { ...w, asks: { text: asked ?? 'It asks you something.', at, id: item.requestId, ...(asked ? {} : { byApp: true as const }) } };
+      const question = questionIn(item.questions);
+      return { ...w, asks: { text: question ?? 'It asks you something.', at, id: item.requestId, ...(question ? {} : { byApp: true as const }) } };
     }
     case 'permission_request':
       if (w.asks && !w.asks.own) return w; // the oldest one first, as the page shows them
@@ -217,14 +227,17 @@ export function heard(was: ChatWords | undefined, item: TranscriptItem, at: IsoT
     case 'permission_closed':
       return closed(w, item.requestId);
     case 'turn_end': {
-      delete w.call;
+      ownCallsOver(w);
       const { asks, ...rest } = w;
       const next = asks && !asks.own ? rest : w;
       return item.cut ? cut(next) : next;
     }
     case 'note': {
+      if (item.text === OTHER_SESSION) return { seq, ...(w.name ? { name: w.name } : {}), userAt: at }; // what is above is not its past any more
+      if (FROM_CHAT.test(item.text)) return { ...asked(w), orderAt: at, orderBy: w.orderBy ?? 'chat' }; // one that the user gives work too stays theirs
       const how = cutOf(item.text);
       if (!how) return w;
+      ownCallsOver(w);
       const byUser = [INTERRUPTED_THERE, INTERRUPTED_HERE, ENDED_HERE].includes(item.text);
       return byUser ? { ...cut(w), userAt: at } : cut(w);
     }
@@ -235,6 +248,20 @@ export function heard(was: ChatWords | undefined, item: TranscriptItem, at: IsoT
   }
 }
 
+// It was asked something new: what it asked and what failed before is over. The app's own request outlives the turn.
+function asked(w: ChatWords): ChatWords {
+  ownCallsOver(w);
+  const { asks, failed: _failed, ...rest } = w;
+  return asks?.own ? { ...rest, asks } : rest;
+}
+// Those of its agents go on after its turn.
+function ownCallsOver(w: ChatWords): void {
+  if (w.calls) w.calls = w.calls.filter((c) => c.id && c.text === undefined);
+}
+// Lines were left out before the next one: a call can be open that nobody sees here.
+export const skipped = (w: ChatWords | undefined): void => {
+  if (w && !w.calls?.some((c) => !c.id)) w.calls = [...(w.calls ?? []), { id: '' }];
+};
 const closed = (w: ChatWords, id: Id): ChatWords => {
   if (w.asks?.id !== id) return w;
   const { asks: _asks, ...rest } = w;

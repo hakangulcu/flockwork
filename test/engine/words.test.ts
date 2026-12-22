@@ -72,12 +72,36 @@ it('keeps them of a chat in a terminal, line by line and over a restart, and of 
   await h.waitFor(() => h.chat('Own').state === 'finished_unread' && h.chat('Own').words?.said, 'the answer');
   expect(chatSays(h.chat('Own'))).toMatchObject({ kind: 'said', text: 'The menu fits on small screens now, also with long names.' });
 
+  // Another chat on this Mac writes to it: what it said before that is not about the message.
+  write({ ...said('9', '<cross-session-message from="uds:/tmp/a.sock">Look at the prices too.</cross-session-message>'), isMeta: true, origin: { kind: 'peer', from: 'uds:/tmp/a.sock', msg_id: 'm-1', verifiedPeerPid: 1, name: 'Lead', body: 'Look at the prices too.' } });
+  await h.waitFor(() => says()?.old, 'the message counts as an order');
+  write(wrote('10', [{ type: 'text', text }]), { type: 'system', uuid: '11', subtype: 'turn_duration', durationMs: 5 });
+  await h.waitFor(() => says() && !says()!.old, 'its answer to that');
+
+  // The user goes to another session on the screen of a chat: nothing of the one before stands under it.
+  h.proc('Own').emit({ type: 'session', sessionId: 'another' });
+  await h.waitFor(() => !chatSays(h.chat('Own')), 'no word of the session before');
+
+  // A project that comes back has the words of its chats, also of a version that kept none.
+  h.scripts.set('Own', (_p, ctx) => (ctx.emit({ type: 'item', item: { type: 'assistant_text', text: 'The menu has a search now, also on the phone.' } }), 'ok'));
+  await h.cmd({ type: 'send', chatId: h.chat('Own').id, text: 'Add a search.' });
+  await h.waitFor(() => h.chat('Own').state === 'finished_unread' && chatSays(h.chat('Own')), 'the second answer');
+  expect(isNew([h.chat('Own')])).toBe(true);
+  const { name, repoPath, baseBranch } = h.engine.snapshot().projects.find((p) => p.id === projectId)!;
+  const { id: ownId } = h.chat('Own');
+  const own = (h.engine as unknown as { chats: Map<string, { words?: object }> }).chats.get(ownId)!;
+  await h.cmd({ type: 'remove_project', projectId });
+  delete own.words;
+  await h.cmd({ type: 'create_project', name, repoPath, baseBranch });
+  await h.waitFor(() => chatSays(h.chat('Own')), 'its words again');
+  expect(chatSays(h.chat('Own'))!.text).toBe('The menu has a search now, also on the phone.');
+
   await h.close(true);
   h = open = await startHarness(opts);
   await h.waitFor(() => found(), 'the chat after a restart');
   expect(says()!.text).toBe(text);
   expect(isNew([found()])).toBe(true);
-  expect(isNew([h.chat('Own')])).toBe(true);
+  expect(chatSays(h.chat('Own'))!.text).toBe('The menu has a search now, also on the phone.');
 });
 
 it('finds them in a store from before, where the last order stands behind a thousand lines of work', () => {
