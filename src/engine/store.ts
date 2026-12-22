@@ -7,20 +7,21 @@ import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { setImmediate as breath } from 'node:timers/promises';
 import { isLong, packed, unpacked } from './packed.js';
-import type {
-  Account,
-  AccountLimits,
-  Chat,
-  Id,
-  IsoTime,
-  Message,
-  PairCount,
-  Project,
-  RuleScope,
-  RuleSet,
-  Task,
-  TranscriptEvent,
-  TranscriptItem,
+import {
+  NOT_FOUND,
+  type Account,
+  type AccountLimits,
+  type Chat,
+  type Id,
+  type IsoTime,
+  type Message,
+  type PairCount,
+  type Project,
+  type RuleScope,
+  type RuleSet,
+  type Task,
+  type TranscriptEvent,
+  type TranscriptItem,
 } from '../shared/protocol.js';
 import { copyBefore, copyThere, dropOldCopies, newerData } from './store-copy.js';
 import type { AsideItem, GeminiSessionFingerprint } from './adapters/gemini-common.js';
@@ -367,6 +368,10 @@ export class Store {
     this.every('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(key, value);
   }
 
+  settingsFrom(prefix: string): { key: string; value: string }[] {
+    return (this.db.prepare('SELECT key, value FROM settings WHERE key >= ? AND key < ?').all(prefix, `${prefix}\uffff`) as Row[]).map((r) => ({ key: String(r.key), value: String(r.value) }));
+  }
+
   /* projects, tasks, chats */
 
   listProjects(): Project[] {
@@ -414,7 +419,7 @@ export class Store {
   // Who the chat wrote with: chats, 'user' or 'app'. Not what a command of one chat asked another: the CLI's files have it.
   wroteWith(id: Id): string[] {
     const rows = this.db.prepare(`SELECT DISTINCT json_extract(data, '$.from') AS a, to_id AS b FROM messages WHERE (to_id = ? OR json_extract(data, '$.from') = ?) AND id NOT LIKE '${RUN_ID}%'`).all(id, id) as Row[];
-    return rows.map((r) => String(r.a === id ? r.b : r.a));
+    return rows.map((r) => String(r.a === id ? r.b : r.a)).filter((other) => !other.startsWith(NOT_FOUND));
   }
 
   // The chats with a message that the app made: all but what two chats in terminals told each other (peers.ts) and what a
@@ -571,7 +576,7 @@ export class Store {
       this.db
         .prepare(
           `SELECT ${FROM} AS a, to_id AS b, COUNT(*) AS n, MIN(json_extract(data, '$.at')) AS first, MAX(json_extract(data, '$.at')) AS last FROM messages
-           WHERE kind NOT IN ('note', 'shell') AND ${FROM} NOT IN ('user', 'app', to_id) AND to_id NOT IN ('user', 'app') GROUP BY a, b`,
+           WHERE kind NOT IN ('note', 'shell') AND ${FROM} NOT IN ('user', 'app', to_id) AND to_id NOT IN ('user', 'app') AND to_id NOT LIKE '${NOT_FOUND}%' AND ${FROM} NOT LIKE '${NOT_FOUND}%' GROUP BY a, b`,
         )
         .all() as Row[]
     ).map((r) => ({ from: String(r.a), to: String(r.b), n: Number(r.n), first: String(r.first), last: String(r.last) }));
@@ -651,14 +656,18 @@ export class Store {
   private packSome(): void {
     if (!this.db.isOpen) return;
     const until = performance.now() + PACK_MS;
-    this.atomic(() => {
-      while (this.toPack.length && performance.now() < until) {
-        const { chatId, seq, item } = this.toPack.shift()!;
-        const { text, later } = packed(item);
-        if (later) void later.then((short) => this.db.isOpen && this.putPacked(chatId, seq, short)).catch(() => {});
-        else this.putPacked(chatId, seq, text);
-      }
-    });
+    try {
+      this.atomic(() => {
+        while (this.toPack.length && performance.now() < until) {
+          const { chatId, seq, item } = this.toPack.shift()!;
+          const { text, later } = packed(item);
+          if (later) void later.then((short) => this.db.isOpen && this.putPacked(chatId, seq, short)).catch(() => {});
+          else this.putPacked(chatId, seq, text);
+        }
+      });
+    } catch {
+      this.toPack.length = 0; // a full disk: these lines stay as they are
+    }
     if (this.toPack.length) setImmediate(() => this.packSome());
   }
 

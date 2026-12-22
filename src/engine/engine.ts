@@ -165,6 +165,7 @@ import { Links } from './links.js';
 import { ChatSearcher } from './search.js';
 import { processTable, type ProcessTable } from './process-table.js';
 import { clock } from './times.js';
+import { LostEnds } from './lost-ends.js';
 import { PeerMessages } from './peers.js';
 import { allUnpacked } from './packed.js';
 import { OutsideFollower, ranOutside, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
@@ -568,6 +569,7 @@ export class Engine {
   private readonly started: StartedChats;
   private readonly peers: PeerMessages;
   private readonly links: Links;
+  private readonly lostEnds: LostEnds;
   private readonly finder: ChatFinder;
   private readonly sameWork: SameWorkWatch;
   private readonly search: ChatSearcher;
@@ -751,12 +753,13 @@ export class Engine {
     );
     const claudeApp = new ClaudeApp(this.home, this.store);
     const leftChat = (sessionId: string) => this.leftChats().find((c) => c.sessionId === sessionId);
+    const holds = (sessionId: string) => this.sessionTaken(sessionId) || !!leftChat(sessionId) || [...this.chats.values()].some((c) => c.sessionId === sessionId);
     const closed = new ClosedChats({
       now: () => this.now(),
       on: () => this.showOpenChats && !this.closing,
       accounts: () => [...this.accounts.values()].filter((a) => a.provider === 'claude'),
       adapterOf: (a) => this.adapters[a.provider],
-      holds: (sessionId) => this.sessionTaken(sessionId) || !!leftChat(sessionId) || [...this.chats.values()].some((c) => c.sessionId === sessionId),
+      holds,
       inClaudeApp: async (sessionId) => !!(await claudeApp.idOf(sessionId)),
       folderOf: (cwd) => this.finder.folderOf(cwd),
       show: (s, listed, folder) => this.showFound(s, listed, folder, listed.lastUsedAt),
@@ -782,7 +785,26 @@ export class Engine {
       },
       options.openElsewhereCheckMs,
     );
+    this.lostEnds = new LostEnds(
+      {
+        home: this.home,
+        store: this.store,
+        now: () => this.now(),
+        on: () => this.showOpenChats,
+        accounts: () => [...this.accounts.values()].filter((a) => a.provider === 'claude'),
+        holds,
+        open: (msgId) => this.peers.isOpen(msgId),
+        found: async (lost, sessionId) => {
+          await bring(sessionId);
+          if (!holds(sessionId)) this.peers.notFound(lost.msgId);
+        },
+        notFound: (lost) => this.peers.notFound(lost.msgId),
+        log: (line) => this.log(line),
+      },
+      options.openElsewhereCheckMs && options.openElsewhereCheckMs * 5,
+    );
     this.peers = new PeerMessages({
+      lost: (message) => this.lostEnds.add(message),
       app: claudeApp,
       left: () => this.leftChats(),
       bring,
@@ -1211,6 +1233,7 @@ export class Engine {
     this.sameWork.start();
     void seen.then(() => this.called.cut());
     this.links.start();
+    this.peers.resume();
     void this.pastOfEarlierImports();
     void this.betterNames().catch((err: unknown) => this.log(`naming the chats from outside failed: ${appError(err)}`));
   }
@@ -2062,6 +2085,7 @@ export class Engine {
     this.finder.shutdown();
     this.links.shutdown();
     const looked = this.sameWork.shutdown();
+    this.lostEnds.shutdown();
     clearInterval(this.quietTimer);
     this.policy.stop();
     for (const t of this.mergeTimers) clearInterval(t);

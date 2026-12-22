@@ -174,7 +174,7 @@ export async function claudeOutsideStatus(sessionId: string): Promise<OutsideSta
 
 export async function listClaudeChats(account: Account, home: string, ownPids: ReadonlySet<number>): Promise<ExistingChat[]> {
   const root = account.configDir ? expandHome(account.configDir, home) : path.join(home, '.claude');
-  const files = await sessionFiles(path.join(root, 'projects'));
+  const files = await claudeSessionFiles(path.join(root, 'projects'));
   const running = await runningSessions(recordDirs([account], home), ownPids);
 
   // Deduplicate by sessionId so a staged fork copy in another folder never appears alongside the original.
@@ -212,7 +212,7 @@ export async function listClaudeChats(account: Account, home: string, ownPids: R
   return [...byId.values()].map((v) => v.chat).sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt));
 }
 
-async function sessionFiles(projectsDir: string): Promise<string[]> {
+export async function claudeSessionFiles(projectsDir: string): Promise<string[]> {
   const folders = await fs.promises.readdir(projectsDir, { withFileTypes: true }).catch(() => []);
   const lists = await Promise.all(
     folders
@@ -874,8 +874,7 @@ export async function readClaudePeers(account: Account, home: string, sessionId:
     let lines: string[] = [];
     for await (const here of chunksFromEnd(handle, size)) {
       lines = [...linesWith(PEER_LINE, here).filter((l) => IS_LINE.test(l)), ...lines];
-      const first = here.indexOf('"timestamp":"');
-      if (first >= 0 && Date.parse(here.toString('latin1', first + 13, first + 37)) < sinceMs) break;
+      if (firstTime(here) < sinceMs) break;
     }
     // Some at a time: the engine serves its chats in between.
     const found: ImportedTranscriptEntry[] = [];
@@ -890,6 +889,37 @@ export async function readClaudePeers(account: Account, home: string, sessionId:
   } finally {
     await handle.close();
   }
+}
+
+const MESSAGE_ID = [Buffer.from('"msg_id":"')];
+
+// The ids of the messages over a local socket that a session sent and got, from the end of its file back to a time, or to
+// where the last look at it ended. A text that only quotes such a line has its quotes escaped. Read only.
+export async function messageIdsIn(file: string, from: number, sinceMs: number): Promise<{ sent: string[]; received: string[] }> {
+  const out = { sent: [] as string[], received: [] as string[] };
+  const handle = await fs.promises.open(file, 'r');
+  try {
+    const { size } = await handle.stat();
+    let at = size;
+    for await (const here of chunksFromEnd(handle, size)) {
+      for (const line of linesWith(MESSAGE_ID, here)) {
+        const id = IS_LINE.test(line) && /"msg_id":"([\w-]+)"/.exec(line)?.[1];
+        if (id) out[line.includes('"kind":"peer"') ? 'received' : 'sent'].push(Buffer.from(id).toString()); // a string of its own, not a part of the line
+      }
+      at -= here.length;
+      const first = firstTime(here);
+      if (at <= from || first < sinceMs) break;
+    }
+    return out;
+  } finally {
+    await handle.close();
+  }
+}
+
+// When the first line with a time in it was written. NaN: none has one.
+function firstTime(lines: Buffer): number {
+  const at = lines.indexOf('"timestamp":"');
+  return at < 0 ? NaN : Date.parse(lines.toString('latin1', at + 13, at + 37));
 }
 
 function validCost(value: unknown): number | null {
