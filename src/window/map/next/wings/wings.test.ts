@@ -4,11 +4,13 @@ import { expect, it, vi } from 'vitest';
 import type { Message } from '../../../../shared/protocol';
 import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-day';
 import { spread } from './calm';
-import { look, outside, settle, zoomTo } from './camera';
+import { look, outside, settle, show, unreveal, zoomTo } from './camera';
 import { layout, sized } from './layout';
-import { COLOURS, newModel, valuesOf, type Model } from './model';
+import { COLOURS, newModel, valuesOf, type Chat, type Model } from './model';
 import { paint, type Palette } from './paint';
-import { sync } from './world';
+import { half } from './paths';
+import { width, wrap } from './text';
+import { joinedTo, sync } from './world';
 
 vi.stubGlobal('Path2D', class {});
 const NOW = Date.now();
@@ -29,6 +31,8 @@ function open(day: Day, w: number, h: number): Model {
 type Word = { s: string; x0: number; x1: number; y0: number; y1: number; size: number };
 function drawn(m: Model) {
   const words: Word[] = [];
+  const covered: string[] = [];
+  let card: [number, number, number, number] | null = null;
   const lines: { colour: string; points: [number, number][] }[] = [];
   let path: [number, number][] = [];
   const g = {
@@ -47,6 +51,11 @@ function drawn(m: Model) {
         path.push([u ** 3 * x0 + 3 * u * u * t * a + 3 * u * t * t * c + t ** 3 * x, u ** 3 * y0 + 3 * u * u * t * b + 3 * u * t * t * d + t ** 3 * y]);
       }
     },
+    roundRect: (x: number, y: number, w: number, h: number) => (card = [x, y, x + w, y + h]),
+    fill() {
+      if (card && g.fillStyle === 'card') for (const a of words) if (a.x0 < card[2] && a.x1 > card[0] && a.y0 < card[3] && a.y1 > card[1]) covered.push(a.s);
+      card = null;
+    },
     // Ground over a line: it stops there.
     fillRect(x: number, y: number, w: number, h: number) {
       if (g.fillStyle === 'ground') for (const l of lines) l.points = l.points.filter((p) => p[0] < x || p[0] > x + w || p[1] < y || p[1] > y + h);
@@ -62,13 +71,18 @@ function drawn(m: Model) {
   const all = new Proxy(g, { get: (o, key) => (key in o ? o[key as keyof typeof o] : () => {}), set: (o, key, v) => Reflect.set(o, key, v) });
   layout(m);
   paint(m, all as unknown as CanvasRenderingContext2D, colours, 1, false);
-  return { words, lines };
+  return { words, lines, covered };
 }
 
 const DAYS: Case[] = ['swarm', 'alone', 'four', 'many', 'led', 'rest', 'three', 'stress'];
+// The same with one more chat of his own, so that his lines bend beside the names.
+const two = (which: Case): Day => newChat(dayOf(which, NOW), null);
 const SIZES = [[1720, 980], [2560, 1300], [1440, 900]] as const;
-it.each(DAYS.flatMap((d) => SIZES.map(([w, h]) => [d, w, h] as const)))('%s at %i x %i: every word can be read, none lies on another one or on a line', (which, w, h) => {
-  const { words, lines } = drawn(open(dayOf(which, NOW), w, h));
+it.each([...DAYS, 'swarm+'].flatMap((d) => SIZES.map(([w, h]) => [d, w, h] as const)))('%s at %i x %i: every word can be read, none lies on another one, on a line, or under a card or the head', (which, w, h) => {
+  const m = open(which === 'swarm+' ? two('swarm') : dayOf(which as Case, NOW), w, h);
+  const { words, lines, covered } = drawn(m);
+  expect(covered).toEqual([]);
+  if (which.startsWith('swarm')) expect(words.filter((x) => x.x0 < m.top.right && x.y0 < m.top.bottom).map((x) => x.s)).toEqual([]);
   expect(words.length).toBeGreaterThan(3);
   expect(words.filter((x) => x.size < 12).map((x) => x.s)).toEqual([]);
   const twice = words.flatMap((a, i) => words.slice(i + 1).filter((b) => a.x0 < b.x1 - 1 && b.x0 < a.x1 - 1 && a.y0 < b.y1 && b.y0 < a.y1).map((b) => `${a.s} / ${b.s}`));
@@ -127,6 +141,13 @@ it('counts also those that are not drawn, and says nothing is known while the en
   expect(said()).toContain('Not known');
 });
 
+it('names on the card who a chat wrote with that has no place on this map', () => {
+  const day = dayOf('led', NOW);
+  const said = { ...day.app.messages[0]!, id: 'x1', from: 's', to: 'not-found:Billing helper', at: new Date(NOW - 60_000).toISOString() };
+  const m = open({ ...day, app: { ...day.app, messages: [...day.app.messages, said] } }, 2560, 1300);
+  expect(drawn(m).words.filter((w) => w.s.startsWith('to Billing helper, not found'))).toHaveLength(1);
+});
+
 it('moves words apart just as far as they need, and keeps them in order', () => {
   const at = (y: number) => ({ y, h: 40, p: 0 });
   const out = spread([at(100), at(110), at(300)], 0, 400, 10);
@@ -145,4 +166,77 @@ it('keeps the line of a question open until it is answered, and says how long th
   };
   expect(words(true)).toMatch(/Which tax counts for a voucher\?.*Not answered for 42 min/);
   expect(words(false, [{ ...ask, id: 'then', from: to!.id, to: from!.id, kind: 'answer', replyTo: 'open', text: 'That of the goods.' }])).not.toContain('answered for');
+});
+
+it('cuts a name of one long word where its card ends', () => {
+  const m = open(dayOf('alone', NOW), 1440, 900);
+  for (const l of wrap(m, 'x'.repeat(200), 18, 600, 272, 4)) expect(width(m, l.replace('\u200b', ''), 18, 600)).toBeLessThanOrEqual(272);
+});
+
+/* ---------- the side beside it ---------- */
+
+function rest(m: Model): void {
+  m.alive = true;
+  m.dt = 1 / 30;
+  for (let i = 0; i < 400; i++) (layout(m), look(m));
+}
+const view = (m: Model) => [m.k, m.tx, m.ty].map((n) => Math.round(n * 100) / 100);
+function press(m: Model, id: string, covered: number): [left: number, right: number] {
+  const c = m.byId.get(id) as Chat;
+  if (c.agents.length) m.unfolded = id;
+  show(m, id, covered);
+  rest(m);
+  return [(c.x - half(m)) * m.k + m.tx, (c.x + half(m)) * m.k + m.tx];
+}
+
+it.each([[1728, 1117], [1440, 900], [1020, 700]])('brings what was opened clear of the side with its name in sight, also when it unfolds there or the map is large: %i x %i', (width, height) => {
+  for (const id of ['l', 'p', 'q', 'u'])
+    for (const large of [1, 1.25]) {
+      const m = open(dayOf('led', NOW), width, height);
+      rest(m);
+      if (large > 1) zoomTo(m, large);
+      rest(m);
+      const [left, right] = press(m, id, 700);
+      const room = width - 700;
+      expect([id, large, left >= 23]).toEqual([id, large, true]);
+      if (right - left <= room - 48) expect([id, large, right <= room - 23]).toEqual([id, large, true]);
+    }
+});
+
+it('shows the map as if nothing had been open, once the side is shut in a window of another size', () => {
+  for (const [w, h, w2, h2] of [[1728, 1117, 1100, 700], [1100, 700, 1728, 1117]] as const) {
+    const after = (id: string | null) => {
+      const m = open(dayOf('led', NOW), w, h);
+      m.unfolded = 'u';
+      rest(m);
+      if (id) press(m, id, 700);
+      sized(m, w2, h2);
+      settle(m);
+      if (id) expect(press(m, id, 700)[0]).toBeGreaterThanOrEqual(23);
+      unreveal(m);
+      rest(m);
+      return [m.level, ...view(m).map((n) => Math.round(n))];
+    };
+    expect([w, ...after('u')]).toEqual([w, ...after(null)]);
+  }
+});
+
+it('zooms from where the map is, also right after the side is shut', () => {
+  const m = open(dayOf('led', NOW), 1440, 900);
+  rest(m);
+  const before = view(m);
+  m.dt = 1 / 30;
+  show(m, 'u', 700);
+  for (let i = 0; i < 3; i++) (layout(m), look(m));
+  unreveal(m);
+  rest(m);
+  zoomTo(m, 1.25);
+  rest(m);
+  expect(m.tx).toBeCloseTo(720 - (720 - before[1]!) * 1.25, 0);
+});
+
+it('leaves the map lit when a chat is open that is not on it', () => {
+  const m = open(dayOf('led', NOW), 1440, 900);
+  expect(joinedTo(m, 'gone')).toBeNull();
+  expect(joinedTo(m, 'p')).toContain('l');
 });

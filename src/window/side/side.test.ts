@@ -4,7 +4,7 @@ import { Model } from '../model';
 import { aroundOf, isSilent, standsOf } from './around';
 import { countOf, lettersOf, lineOf } from './letters';
 import { back, begin, further, shownOf, still } from './path';
-import type { Thing } from './thing';
+import { projectOf, type Thing } from './thing';
 
 const NOW = Date.parse('2026-12-22T14:00:00Z');
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -68,4 +68,9 @@ test('a letter leads to its line in a chat of 19,000 lines without reading all o
   // One from outside the app has no id: the first line of its sender from then on.
   expect(await lineOf(letter('n', 'a', 'b', 0, { at: all[8_990]!.at }), [], read)).toBe(9_001);
   expect(await lineOf(letter('o', 'c', 'b', 0, { at: all[8_990]!.at }), [], read)).toBe(null);
+});
+
+test('everything that is open has a way to the map of its project, a task also before it has a chat', () => {
+  const model = modelOf({ tasks: [{ id: 't', projectId: 'q', status: 'open' }] as AppState['tasks'], chats: [chat('a'), chat('b')] });
+  expect([{ kind: 'task', id: 't' } as Thing, A, TALK, { kind: 'you' } as Thing].map((t) => projectOf(model, t))).toEqual(['q', 'p', 'p', undefined]);
 });

@@ -5,13 +5,14 @@
 //   layout.ts  where each stands       paths.ts   the curves             text.ts   words and lines of words
 //   camera.ts  how one looks at it     paint.ts   draws all of it        values.css   every size, distance and time by name
 // It draws while something moves, and rests otherwise.
+import { NOBODY_WAITS } from '../../../counts';
 import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type Ref } from 'react';
 import { events, type MapState } from '../../../../shared/map-data';
 import type { Id, TranscriptEvent } from '../../../../shared/protocol';
 import type { Thing } from '../../../side/thing';
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
-import { fit, goTo, look, outside, pan, reveal, settle, slideTo, unreveal, zoomAt, zoomTo } from './camera';
+import { fit, goTo, look, outside, pan, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
 import { layout, sized } from './layout';
 import { COLOURS, newModel, one, valuesOf, type Chat, type Model } from './model';
 import { paint, type Palette } from './paint';
@@ -27,6 +28,7 @@ export interface WingsProps {
   app: MapState;
   transcripts: Readonly<Record<Id, readonly TranscriptEvent[]>>;
   project: Id;
+  counts?: { waits: readonly { id: string }[]; chats: number; agents: number; reads: boolean }; // who waits and who is at work, as all pages count it; else the map counts
   offline?: boolean; // the state is old
   opened: Thing | null; // it stays lit with all it is joined to, the rest steps back
   sideWidth?: number; // px at the right that the side covers
@@ -51,6 +53,12 @@ export const Wings = memo(function Wings(props: WingsProps) {
   return <OneMap key={props.project} {...props} />;
 });
 
+// A task has no place of its own: its lead is lit, with all it is joined to.
+function leadOf(app: WingsProps['app'], taskId: string): Thing | null {
+  const its = app.chats.filter((c) => c.taskId === taskId);
+  const lead = its.find((c) => !its.some((x) => x.id === c.parentId));
+  return lead ? { kind: 'chat', id: lead.id } : null;
+}
 // What is open, by the name it has on the map; and back.
 function idOf(t: Thing | null): string | null {
   if (!t) return null;
@@ -77,7 +85,7 @@ function coloursOf(el: HTMLElement): Palette {
   return { ...all, dark: r + g + b < 384 };
 }
 
-function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0, onOpen, onBlank, onMenu, keeps, wants, children }: WingsProps) {
+function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, onOpen, onBlank, onMenu, keeps, wants, children }: WingsProps) {
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -90,6 +98,8 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
   const [free, setFree] = useState(false);
   const [edges, setEdges] = useState<ReturnType<typeof outside>>([]);
   const askers = useRef(new Map<Id, HTMLElement>());
+  const covered = useRef(0);
+  covered.current = sideWidth;
 
   /* ---------- the picture ---------- */
 
@@ -165,6 +175,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
       sized(m, el.clientWidth, el.clientHeight);
       run.current.shown = true;
       settle(m);
+      if (m.sel && covered.current) show(m, m.sel, covered.current);
       wake();
     });
     eye.observe(root.current!);
@@ -193,6 +204,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
     sync(m, { app, transcripts, project, offline, keeps }, now);
     if (were > m.chats.length) m.seen = null;
     m.joined = joinedTo(m, m.sel);
+    if (!were && m.chats.length && !m.auto) m.auto = true; // he moved an empty map
     // In its first moments it opens again with what came later, without a movement.
     if (m.VW && (!were !== !m.chats.length || (m.auto && m.clock < OPENS))) settle(m);
     drawAgain();
@@ -259,7 +271,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
     [point],
   );
 
-  const sel = idOf(opened);
+  const sel = idOf(opened?.kind === 'task' ? leadOf(app, opened.id) : opened);
   useLayoutEffect(() => {
     const m = model.current!;
     m.sel = sel;
@@ -272,12 +284,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
     }
     m.joined = joinedTo(m, sel);
     if (!sel) unreveal(m);
-    else if (sideWidth) {
-      const o = m.byId.get(sel);
-      const t = m.talks.get(sel);
-      if (o) reveal(m, o.x, o.y, o.is === 'agent' ? 170 : half(m), sideWidth);
-      else if (t) reveal(m, Math.max(t.a.x, t.b.x), (t.a.y + t.b.y) / 2, half(m), sideWidth);
-    }
+    else if (sideWidth) show(m, sel, sideWidth);
     wake();
   }, [sel, sideWidth, wake]);
 
@@ -331,7 +338,11 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
       if (id) open(id);
       else blank();
     });
-    on('pointercancel', () => (drag = null));
+    on('pointercancel', () => {
+      drag = null;
+      run.current.dragged = false;
+      el.style.cursor = '';
+    });
     on('pointerleave', () => point(null));
     on('dblclick', (e) => {
       const o = m.byId.get(pick(e) ?? '');
@@ -371,7 +382,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
       },
       show: (id: Id) => act((m) => {
         const o = m.byId.get(id);
-        if (o) reveal(m, o.x, o.y, o.is === 'agent' ? 170 : half(m), 0);
+        if (o) show(m, id, covered.current);
       }),
     };
   }, [wake]);
@@ -380,7 +391,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
   /* ---------- what is HTML ---------- */
 
   const m = model.current;
-  const say = m ? topOf(m) : null;
+  const say = m ? topOf(m, counts) : null;
   const many = (list: readonly { id: string }[], all: string) => () => open(list.length === 1 ? list[0]!.id : all);
   const asking: [Chat, ReactNode][] = m && wants ? m.chats.map((c): [Chat, ReactNode] => [c, wants(c.id)]).filter(([, x]) => x) : [];
   if (m) for (const c of m.chats) if (c.askH && !asking.some(([x]) => x === c)) c.askH = 0;
@@ -402,7 +413,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
                 {say.asks.text}
               </button>
             ) : (
-              !offline && !say.failed && !say.limits && <span>No question is open</span>
+              !offline && !counts?.reads && !say.failed && !say.limits && <span>{NOBODY_WAITS}</span>
             )}
             {say.failed > 0 && (
               <button className="c-link" data-is="failed" onClick={many([...failedOnes(m), ...m.chats.filter((c) => c.now.state === 'crashed')], 'failed')}>

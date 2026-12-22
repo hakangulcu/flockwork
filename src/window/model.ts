@@ -172,6 +172,9 @@ const CUT_OFF = 'Cut off when the app quit: your last message may not have been 
 
 export const describeTool = (name: string, input: unknown): string => describe(name, input, preview);
 
+// In place of what is counted, while the first look at the open chats goes on (AppState.readsOpenChats).
+export const STILL_READING = 'Still reading the chats on this Mac';
+
 // What a permission request is for, after "wants to", and one that is no longer open.
 export const wantsTo = (tool: string): string => (tool === 'Bash' ? 'run a command' : tool === GIVE_WORK ? 'give another chat work' : tool === GO_ON ? 'go on writing to another chat' : `use ${tool}`);
 export const askedTo = (tool: string, input: unknown): string =>

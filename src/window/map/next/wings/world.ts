@@ -1,5 +1,6 @@
 // Who is on the map: from the state of the app to chats, agents and talks. Whoever was there stays the same object and keeps his
 // place; who is new comes behind the others. No sizes and no drawing here.
+import { STILL_READING } from '../../../model';
 import { asksHim, atWork, talks, teams, wordsOf, works, type MapAgent, type MapChat, type MapEvent, type MapState } from '../../../../shared/map-data';
 import type { Chat as Protocol, Id, Message, TranscriptEvent } from '../../../../shared/protocol';
 import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Squad, type Talk, type Trip, type Wing, isSilent, one } from './model';
@@ -15,6 +16,7 @@ export interface Input {
   keeps?: ReadonlySet<Id>; // chats that never become older ones
 }
 
+const NOT_FOUND = 'not-found:'; // the id of a chat that the engine did not find begins so; the name the other side gave follows
 const SAYS = 14; // sentences that are kept of a chat
 const FEW = 9; // up to so many agents stand on one side
 const MANY = 12; // from here on a chat has many: one line for each, and a list of what came out
@@ -183,9 +185,9 @@ const stands = (m: Model, id: string) => m.byId.has(id) || m.talks.has(id) || id
 function newChat(now: MapChat, vis: number): Chat {
   const born = Date.parse(now.createdAt);
   return {
-    is: 'chat', id: now.id, now, name: now.name, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, says: [], order: null, asks: null, works: false, last: born, agents: [], done: [], past: [], teams: [], groups: [],
+    is: 'chat', id: now.id, now, name: now.name, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, ends: [], says: [], order: null, asks: null, works: false, last: born, agents: [], done: [], past: [], teams: [], groups: [],
     up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, brief: { L: false, R: false },
-    t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], foot: [] },
+    t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], end: '', foot: [] },
     open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, askH: 0, askY: 0, U: 0, D: 0, sU: 0, sD: 0, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
   };
 }
@@ -377,6 +379,18 @@ function talksOf(m: Model, app: MapState, project: Id, now: number): void {
     if (list) list.push(msg);
     else lists.set(key, [msg]);
   }
+  // A chat that was closed and nobody found has no place here, but its name on the card.
+  const ends = new Map<Chat, Map<string, { at: number; text: string }>>();
+  for (const x of app.messages) {
+    if (x.kind === 'note' || x.kind === 'shell' || x.status === 'dropped' || x.status === 'failed') continue;
+    for (const [here, there, word] of [[x.from, x.to, 'to'], [x.to, x.from, 'from']] as const) {
+      const c = m.byId.get(here);
+      if (c?.is !== 'chat' || !there.startsWith(NOT_FOUND)) continue;
+      const mine = ends.get(c) ?? new Map<string, { at: number; text: string }>();
+      ends.set(c, mine.set(there, { at: Date.parse(x.at), text: `${word} ${there.slice(NOT_FOUND.length)}, not found` }));
+    }
+  }
+  for (const c of m.chats) c.ends = [...(ends.get(c)?.values() ?? [])].sort((a, b) => b.at - a.at);
   const was = m.talks;
   m.talks = new Map();
   for (const t of talks(app, project, now)) {
@@ -386,7 +400,8 @@ function talksOf(m: Model, app: MapState, project: Id, now: number): void {
     const before = new Map(old?.list.map((x) => [x.of, x]));
     const list = (lists.get(t.key) ?? []).map((x) => before.get(x.of) ?? x);
     const [first, second] = a.born <= b.born ? [a, b] : [b, a];
-    const asked = t.owed.findLast((x) => (m.byId.get(x.from) as Chat).now.waitingFor === x.by);
+    list.sort((x, y) => x.at - y.at);
+    const asked = t.owed.findLast((x) => (m.byId.get(x.from) as Chat | undefined)?.now.waitingFor === x.by);
     m.talks.set(t.key, { key: t.key, a: first, b: second, list, count: Math.max(list.length, t.sent + t.got), last: Date.parse(t.lastAt), owed: list.find((x) => x.of.id === asked?.messageId) ?? null, now: false });
   }
 }
@@ -441,7 +456,7 @@ export function joinedTo(m: Model, id: string | null): Set<string> | null {
     on.add(`done:${o.id}`).add(o.parent?.id ?? 'you');
     for (const x of [...o.agents, ...o.kids]) on.add(x.id);
     for (const x of m.talks.values()) if (x.a === o || x.b === o) on.add(x.a.id).add(x.b.id).add(x.key);
-  }
+  } else if (id !== 'older') return null; // it is not on this map: nothing steps back for it
   return on;
 }
 
@@ -476,15 +491,17 @@ export interface Top {
   silent: string | null;
 }
 export const doneIn = (c: Chat): number => c.done.length + c.past.filter((a) => a.state === 'done').length;
-export function topOf(m: Model): Top {
-  const work = m.chats.filter((c) => c.works).length;
-  const agents = countOf(m, m.agents).work;
+// at: who waits and who is at work, as all pages count it (counts.ts).
+export function topOf(m: Model, at?: { waits: readonly { id: Id }[]; chats: number; agents: number; reads: boolean }): Top {
+  const work = at?.chats ?? m.chats.filter((c) => c.works).length;
+  const agents = at?.agents ?? countOf(m, m.agents).work;
   const asks = m.chats.filter((c) => c.asks !== null);
+  const waits = at?.waits.length ?? asks.length;
   const silent = silentOnes(m);
   const who = work < m.chats.length ? `${work} of ${plural(m.chats.length, 'chat')}` : plural(work, 'chat');
   return {
-    title: m.offline ? 'Who is at work is not known' : work ? `${who}${agents ? ` and ${plural(agents, 'agent')}` : ''} at work` : m.chats.length ? 'Nobody is at work' : 'Nothing has started yet',
-    asks: asks[0] ? { id: asks[0].id, text: asks.length > 1 ? `${asks.length} chats wait for you` : `${short(asks[0])} asks you` } : null,
+    title: m.offline ? 'Who is at work is not known' : at?.reads ? STILL_READING : work ? `${who}${agents ? ` and ${plural(agents, 'agent')}` : ''} at work` : m.chats.length ? 'Nobody is at work' : 'Nothing has started yet',
+    asks: asks[0] ? { id: asks[0].id, text: waits > 1 ? `${waits} chats wait for you` : `${short(asks[0])} asks you` } : null,
     limits: m.chats.filter((c) => c.now.state === 'account_limit').length,
     failed: m.agents.filter((a) => a.st === 'failed').length + m.chats.filter((c) => c.now.state === 'crashed').length,
     silent: silent.length > 1 ? `${silent.length} agents silent for more than ${one(m, 'silent')} min` : silent[0] ? `One agent silent for ${lasted(m.now - silent[0].last!)}` : null,

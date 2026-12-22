@@ -397,3 +397,13 @@ it('says at an account when it will be full at this pace, and nothing once that 
   const old = new Model({ ...model.app }, {}, new Set(), NOW + 20 * 60_000);
   expect([l(old), paceWords(old, a)]).toEqual([[], []]);
 });
+
+it('says that it still reads the chats on this Mac in place of how many work, until it has read them', () => {
+  const { state, since } = day('calm');
+  const reads: ClientState = { ...state, app: { ...state.app!, readsOpenChats: true } };
+  expect(drawn(reads, since).text).toContain('Still reading the chats on this Mac.');
+  expect(drawn(reads, since).text).not.toMatch(/(is|are) at work/);
+  const read = drawn(reduce(reads, { type: 'open_chats_read' }), since).text;
+  expect(read).toBe(drawn(state, since).text);
+  expect(read).toMatch(/(is|are) at work/);
+});

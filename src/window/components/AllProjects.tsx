@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Id, Project } from '../../shared/protocol';
 import { CARD_W, GAP, boxOf, foldOf, type MiniCard, type ProjectBox } from '../allProjects';
-import type { Model } from '../model';
+import { STILL_READING, type Model } from '../model';
 import { useSession } from '../state/session';
 import { Icon, accColor, shortName } from './icons';
 import { Button, Sign } from './parts';
@@ -83,7 +83,7 @@ export function AllProjects({ model, projects, ready, onOpenChat, onTask, onMap,
             <section key={b.id} className={cards.length ? 'ap-one' : 'ap-one none'} aria-label={b.name}>
               <header>
                 <h2 title={b.found ? 'Here while a chat is open in its folder' : undefined}>{b.name}</h2>
-                <p>{b.needs > 0 && <b>{b.needs} {b.needs === 1 ? 'needs' : 'need'} you</b>}{b.needs > 0 && ', '}{countsOf(b, model.offline)}</p>
+                <p>{b.needs > 0 && <b>{b.needs} {b.needs === 1 ? 'needs' : 'need'} you</b>}{b.needs > 0 && ', '}{model.app.readsOpenChats && !model.offline ? STILL_READING : countsOf(b, model.offline)}</p>
                 {(more > 0 || open.includes(b.id)) && (
                   <Button aria-expanded={more <= 0} onClick={() => setOpen((l) => (l.includes(b.id) ? l.filter((x) => x !== b.id) : [...l, b.id]))}>
                     {more > 0 ? (cards.length ? `${more} more` : `Show ${more}`) : 'Show fewer'}
