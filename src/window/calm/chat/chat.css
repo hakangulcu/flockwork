@@ -92,4 +92,6 @@ button.k-line:hover,button.k-line:hover b{color:var(--c-ink)}button.k-line:hover
   aside.c-side>header{padding-top:8px;padding-bottom:10px}aside.c-side>header h2{margin-top:0;font-size:17px;line-height:22px;-webkit-line-clamp:1}
   .k-ask,.s-chat .k-asks>.permit{margin-top:4px;padding:8px 16px 10px}.s-chat .permit .req{margin-top:8px;padding:8px 12px}.s-chat .permit .ui-actions{margin-top:10px}.k-foot{padding-bottom:6px}
 }
+/* a low window with large text: the card keeps the height that its buttons need, and what does not fit scrolls */
+@media (max-height:560px){.c-side:has(.k-foot)>header{padding-top:8px}.c-side:has(.k-foot)>header:not(:has(.s-faces)){padding-bottom:8px}.k-foot:has(>:is(.k-ask,.k-asks)){overflow-y:auto;padding-bottom:6px}.k-foot>:is(.k-ask,.k-asks){min-height:148px}.k-ask,.s-chat .k-asks>.permit{margin-top:4px;padding:8px 14px 10px}.s-chat .permit .ask-top{display:none}.c-side .k-asks h3{margin-top:0}.s-chat .permit .req{margin-top:6px}.s-chat .permit .ui-actions{margin-top:8px}.s-chat .k-now{height:28px}}
 @media (prefers-reduced-motion:reduce){.k-line u,.k-now>i{animation:none}}

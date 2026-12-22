@@ -15,7 +15,7 @@ import { Icon } from './icons';
 import { AccountIcon, Actions, Area, Button, Card, Empty, Sign, Word } from './parts';
 import { TrailButton } from './TrailButton';
 import { useCut } from './useCut';
-import { ToolInput } from './writePreview';
+import { AllowRead, WholeRequest, useRead } from './WholeRequest';
 import './home.css';
 
 export type HomeAct =
@@ -280,6 +280,7 @@ const Need = memo(function Need({ card: c, place, wide, tall, onWide, act }: { c
   // Allow only for what can be read: all of it stands on this line, or the user opened it.
   const [text, cut] = useCut<HTMLElement>(c.text);
   const answers = p && ((p.short && !cut) || wide);
+  const reading = useRead(wide && p ? p : null);
   const key = p && `${c.id}:${p.requestId}`;
   const does = (what: string, label: string, title: string | undefined, a: HomeAct) => (
     <span className="hm-act">
@@ -292,7 +293,11 @@ const Need = memo(function Need({ card: c, place, wide, tall, onWide, act }: { c
     <Actions>
       {answers && (
         <>
-          <AllowButton requestKey={key!} place={place} onAllow={() => act({ do: 'allow', chatId: c.id, requestId: p.requestId })} />
+          {wide ? (
+            <AllowRead reading={reading} requestKey={`${key} ${place}`} onAllow={() => act({ do: 'allow', chatId: c.id, requestId: p.requestId })} />
+          ) : (
+            <AllowButton requestKey={`${key} ${c.text}`} place={place} onAllow={() => act({ do: 'allow', chatId: c.id, requestId: p.requestId })} />
+          )}
           <RequestButton requestKey={key!} place={place} onPress={() => act({ do: 'deny', chatId: c.id, requestId: p.requestId })}>
             Deny
           </RequestButton>
@@ -348,7 +353,7 @@ const Need = memo(function Need({ card: c, place, wide, tall, onWide, act }: { c
           {c.ask ? (
             <QuestionCard id={`${c.id}:${c.ask.requestId}`} questions={c.ask.questions} raw={c.ask.raw} onAnswer={(a) => act({ do: 'answer', chatId: c.id, requestId: c.ask!.requestId, answers: a })} />
           ) : (
-            p && <ToolInput tool={p.tool} input={p.input} all />
+            p && <WholeRequest className="hm-read" reading={reading} tool={p.tool} input={p.input} />
           )}
           {buttons}
         </div>

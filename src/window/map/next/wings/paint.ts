@@ -537,10 +537,12 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     // Where it runs when that is outside the app, and for whom it works.
     const by = c.parent ? short(c.parent, c) : c.by;
     const x1 = L + 28 + width(m, c.account, small, 500);
+    // A long time does not lie on the account; the card says it below.
+    const st = width(m, t.st.text, small, 600) > R - x1 ? t.st.text.split(' until ')[0]! : t.st.text;
     const place = c.now.found || c.now.openElsewhere ? `in ${foundPlace(c.now as Parameters<typeof foundPlace>[0], 'your')}` : '';
-    const beside = [place && by ? `${place}, for ${by}` : '', place, by ? `for ${by}` : ''].find((s) => s && width(m, s, small) <= R - width(m, t.st.text, small, 600) - 16 - x1);
+    const beside = [place && by ? `${place}, for ${by}` : '', place, by ? `for ${by}` : ''].find((s) => s && width(m, s, small) <= R - width(m, st, small, 600) - 16 - x1);
     text(beside, x1, yy, small, 400, C.ink2, 'left', a);
-    text(t.st.text, R, yy, small, asks || t.st.k === 'failed' || t.st.k === 'limit' ? 600 : 400, asks ? C.waits : t.st.k === 'failed' ? C.failed : t.st.k === 'limit' ? C.ink : C.ink3, 'right', a);
+    text(st, R, yy, small, asks || t.st.k === 'failed' || t.st.k === 'limit' ? 600 : 400, asks ? C.waits : t.st.k === 'failed' ? C.failed : t.st.k === 'limit' ? C.ink : C.ink3, 'right', a);
     yy += 6;
     for (const s of t.name) text(s, L, (yy += 24 * Z), one(m, 'type-name'), 600, C.ink, 'left', a);
     for (const s of t.about) text(s, L, (yy += 20 * Z), words, 400, C.ink2, 'left', a);

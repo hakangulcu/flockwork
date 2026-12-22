@@ -21,9 +21,12 @@ const FAR = 50; // from the card to the first bow
 const EDGE = 40; // of the card, above and below its middle, where curves begin
 const R = 4; // room for a dot
 
+const over = (d: Dot) => d.is === 'done' || d.is === 'stopped';
+// Where there is no room for all, those that are over go first.
+export const upTo = (room: number, dots: readonly Dot[]): readonly Dot[] => (dots.length > room ? [...dots.filter((d) => !over(d)), ...dots.filter(over)].slice(0, room) : dots);
+
 export function wingOf(them: readonly Dot[]): Wing {
-  const room = BOWS * MOST;
-  const all = them.length > room ? [...them.filter((d) => d.is !== 'done' && d.is !== 'stopped'), ...them.filter((d) => d.is === 'done' || d.is === 'stopped')].slice(0, room) : them;
+  const all = upTo(BOWS * MOST, them);
   const bows = Math.ceil(all.length / MOST);
   const rows = Math.min(all.length, MOST);
   const h = rows * STEP + 2 * R;

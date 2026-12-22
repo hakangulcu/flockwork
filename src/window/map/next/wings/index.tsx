@@ -506,7 +506,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
           {x}
         </Ask>
       ))}
-      <div ref={top} className="wings-top" role="status">
+      <div ref={top} className="wings-top" role="status" data-covers>
         <h1>{say?.title}</h1>
         {m && say && m.chats.length > 0 && (
           <p>
