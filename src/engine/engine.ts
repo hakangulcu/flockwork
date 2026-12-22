@@ -1530,7 +1530,7 @@ export class Engine {
   // both sides, and drops what is on its way.
   private closeWalledAsks(why: string): void {
     // Most often no wall stands anywhere, and when an account is full, many chats move at once.
-    if (this.chatsCrossAccount && [...this.accounts.keys(), ...this.removedAccounts.keys()].every((id) => this.accountGroup(id) === 'default')) return;
+    if (this.chatsCrossAccount && this.policy.acrossAccounts && [...this.accounts.keys(), ...this.removedAccounts.keys()].every((id) => this.accountGroup(id) === 'default')) return;
     this.called.prune();
     const asks = new Map<Id, AskRec[]>(); // by who is asked
     for (const x of this.runtimes.values()) for (const rec of [...x.outgoing, ...x.left]) asks.set(rec.to, [...(asks.get(rec.to) ?? []), rec]);

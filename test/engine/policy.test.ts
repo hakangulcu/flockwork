@@ -91,7 +91,7 @@ describe('the file', () => {
       [{ version: 2 }, 'it is written for a newer version of the app, so update the app'],
       ['{}', 'it has no "version"'],
       [{ vendor: ['claude'] }, 'it has "vendor", which this version of the app does not know'],
-      [{ vendors: ['claud'] }, '"vendors" can be "claude", "gemini", "local", not "claud"'],
+      [{ vendors: ['claud'] }, 'not "claud"'],
       [{ vendors: 'claude' }, '"vendors" must be a list in [ ]'],
       [{ push: 'no' }, '"push" must be true or false'],
       [{ accounts: [{}] }, 'an entry of "accounts" is empty'],

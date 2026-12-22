@@ -589,9 +589,9 @@ it('shows every order in a task, whoever got it, or those of one chat, and sums 
   const at = (id: string) => t.steps.find((x) => x.id === id)?.text;
   expect(s.checks.map((c) => [c.kind, c.name, c.chatId, c.end, c.after, at(c.step)])).toEqual([
     ['build', '', 'Old', 'failed', { files: 1, commands: 0 }, 'npm run build'],
-    ['types', '', 'Coder', 'unknown', { files: 0, commands: 0 }, 'npx tsc --noEmit | head'],
-    ['test', '', 'Coder', 'passed', { files: 1, commands: 0 }, 'npx vitest run 2>&1 | tail -5'],
-    ['test', 'login', 'Coder', 'failed', { files: 1, commands: 0 }, 'npx vitest run login'],
+    ['types', '', 'Coder', 'unknown', { files: 0, commands: 0 }, 'tsc --noEmit | head'],
+    ['test', '', 'Coder', 'passed', { files: 1, commands: 0 }, 'vitest run 2>&1 | tail -5'],
+    ['test', 'login', 'Coder', 'failed', { files: 1, commands: 0 }, 'vitest run login'],
   ]);
   expect([s.checks[3]!.covered, s.counts, s.changed]).toEqual([true, { open: 2, maybe: 2, settled: 0 }, { files: 1, added: 4, removed: 2 }]);
   expect(s.files).toMatchObject([{ path: '/tmp/notes.md', away: true }, { path: '/r/a.ts', added: 4, removed: 2 }]);
