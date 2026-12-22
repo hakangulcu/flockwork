@@ -8,7 +8,7 @@ import { processStart } from './common.js';
 import { createGeminiAdapter, type GeminiAdapterOptions } from './gemini.js';
 import { geminiBrainDir, geminiEnv, hooksAreWeaker, prepareGeminiCopy, setSecondaryGeminiSharing, syncSecondaryGeminiConfig } from './gemini-common.js';
 import { writeChatFolder } from './gemini-config.js';
-import { geminiSubagentIds, logOf, readGeminiTranscript } from './gemini-log.js';
+import { geminiSubagentIds, logOf, readGeminiTranscript, resultOf } from './gemini-log.js';
 import { geminiOpenElsewhereIds, ownGeminiPids } from './gemini-presence.js';
 import { FAKE_AGY, account, imageSaver, recorder, scenario, tempDir } from './__fixtures__/harness.js';
 import { isSessionLoadError, type ChatProcess, type ChatProcessEvent, type StartOptions } from './types.js';
@@ -382,12 +382,13 @@ describe('gemini adapter', () => {
     const { events, waitFor } = recorder(chat);
     chat.prompt('Run it');
     await waitFor((e) => e.type === 'turn_end');
-    const results = events.flatMap((e) => (e.type === 'item' && e.item.type === 'tool_result' ? [[e.item.callId, e.item.ok]] : []));
+    const results = events.flatMap((e) => (e.type === 'item' && e.item.type === 'tool_result' ? [[e.item.callId, e.item.ok, e.item.exitCode]] : []));
     expect(results).toEqual([
-      ['s1', false],
-      ['s2', false],
-      ['s3', true],
+      ['s1', false, 1],
+      ['s2', false, 2],
+      ['s3', true, undefined],
     ]);
+    expect(resultOf({ callId: 's4', name: 'run_command', args: {} }, { content: 'no such file', exit_code: 2 })).toMatchObject({ ok: false, exitCode: 2 }); // on its own screen
   });
 
   it('a subagent that rested and is written to again ends again, also when it says no word to its parent', async () => {

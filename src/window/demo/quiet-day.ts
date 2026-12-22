@@ -88,7 +88,7 @@ export function withQuietDay(data: DemoData, now = Date.now()): DemoData {
     const where = `/Users/demo/.orchestrator/worktrees/${branch.slice(5)}`;
     const of = { taskId: `q-t${i}`, cwd: where };
     const projectId = projects[i]!.id;
-    chats.push(chat(`q-t${i}-lead`, 'Lead', 'acc-work', projectId, { ...of, lastTurnAt: ago((2 + i) * DAY) }), chat(`q-t${i}-code`, 'Coder', 'acc-gemini', projectId, { ...of, parentId: `q-t${i}-lead`, isCoder: true, lastTurnAt: ago((2 + i) * DAY + 5) }));
+    chats.push(chat(`q-t${i}-lead`, 'Lead', 'acc-work', projectId, { ...of, lastTurnAt: ago((2 + i) * DAY) }), chat(`q-t${i}-code`, 'Coder', 'acc-gemini', projectId, { ...of, parentId: `q-t${i}-lead`, isCoder: true, lastTurnAt: ago((2 + i) * DAY + 5), ...(i ? { failedCommand: 'npm run lint' } : {}) }));
     return { id: `q-t${i}`, projectId, name, status: 'open', baseBranch: 'main', worktreePath: where, branch, codeBranch: branch, codeWorktreePath: where, coderChatId: `q-t${i}-code`, suggestedBy: null, reason: null, log: [], createdAt: ago(6 * DAY) };
   });
 

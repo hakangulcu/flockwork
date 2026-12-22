@@ -23,6 +23,7 @@ interface Who {
   crashed?: string;
   agents?: number;
   failed?: number;
+  broke?: string; // the last command of its turn, which failed
   found?: 'terminal' | 'command';
   rest?: number; // minutes since its last turn
 }
@@ -66,7 +67,7 @@ const SHOP: Work[] = [
 // Arranged by hand.
 const PHONE: Work[] = [
   { t: 'Push alerts', at: [0, 0], who: [{ n: 'Lead', a: 'p', asks: 'Keep the old token table for one more release?' }, { n: 'Coder', a: 'w', by: 'Lead', waits: 'Lead' }] },
-  { t: 'Offline mode', at: [22, 0], who: [{ n: 'Lead', a: 'w', waits: 'Coder' }, { n: 'Coder', a: 'w', by: 'Lead', does: 'Editing sync.ts', agents: 4 }, { n: 'Tester', a: 'g', by: 'Lead', said: 'Two cases fail offline', rest: 8 }] },
+  { t: 'Offline mode', at: [22, 0], who: [{ n: 'Lead', a: 'w', waits: 'Coder' }, { n: 'Coder', a: 'w', by: 'Lead', does: 'Editing sync.ts', agents: 4 }, { n: 'Tester', a: 'g', by: 'Lead', said: 'Two cases fail offline', broke: 'npm test -- offline', rest: 8 }] },
   { t: 'New sign-in', g: 'Version 5', at: [57, 3.5], who: [{ n: 'Lead', a: 'p', waits: 'Coder' }, { n: 'Coder', a: 'w', by: 'Lead', does: 'Editing session.ts' }, { n: 'Designer', a: 'g', by: 'Lead', does: 'Reading the sketches' }] },
   { t: 'Upgrade the payment library to version 5', g: 'Version 5', at: [57, 29], who: [{ n: 'Lead', a: 'w', waits: 'Coder' }, { n: 'Coder', a: 'g', by: 'Lead', does: 'Running npm test' }] },
   { t: 'Dark theme', who: [{ n: 'Coder', a: 'w', said: 'All screens done', rest: 200 }] },
@@ -76,7 +77,7 @@ const DATA: Work[] = [
   { t: 'Nightly import', who: [{ n: 'Lead', a: 'w', waits: 'Coder' }, { n: 'Coder', a: 'p', by: 'Lead', crashed: 'The CLI ended with code 1.' }] },
   { t: 'Late events', who: [{ n: 'Lead', a: 'g', asks: 'How long do we wait for late events?' }, { n: 'Coder', a: 'w', by: 'Lead', waits: 'Lead' }] },
   { t: 'Access rules', who: [{ n: 'Lead', a: 'w', waits: 'Coder' }, { n: 'Coder', a: 'w', by: 'Lead', does: 'Editing roles.sql', agents: 3 }, { n: 'Tester', a: 'p', by: 'Lead', does: 'Running pytest' }] },
-  { t: 'Cost report', who: [{ n: 'Coder', a: 'g', said: 'The report is in reports/cost.md', rest: 180 }] },
+  { t: 'Cost report', who: [{ n: 'Coder', a: 'g', said: 'The report is in reports/cost.md', broke: 'npm run lint', rest: 180 }] },
   { t: 'Schema checks', who: [{ n: 'Lead', a: 'w', rest: 300 }, { n: 'Coder', a: 'g', by: 'Lead', rest: 310 }] },
   { t: null, who: [{ n: 'Compare two queues', a: 'p', found: 'terminal', does: 'Reading queue.ts' }, { n: 'Query helper', a: 'w', does: 'Reading schema.sql' }, { n: 'On-call log', a: 'g', rest: 400 }] },
 ];
@@ -155,6 +156,7 @@ export function withMapDay(data: DemoData, now = Date.now(), size: number | 'few
         step: x.does ? { text: x.does, since: ago(x.quiet ?? n % 4) } : null,
         quietSince: x.quiet ? ago(x.quiet) : null,
         ...(x.agents ? { agents: agentsOf(id, x.agents, x.failed ?? 0) } : {}),
+        ...(x.broke ? { failedCommand: x.broke } : {}),
         card: { knows: x.n.toLowerCase(), sendMe: 'One question per message.', asksUserFirst: 'Pushing.' },
         contextTokens: 30_000 + 11_000 * (n % 20),
         contextWindow: x.a === 'g' ? 1_000_000 : 400_000,

@@ -117,7 +117,7 @@ function sourceOf(store: Store, { chat, task, chats, worktreesOf, leftOf }: Know
       for (const c of chats()) {
         if (c.taskId === id) own.push(c.id);
         else if (c.leftTask?.id === id) left.set(c.id, c.leftTask.at);
-        // Before 37 Finish did not say whom it let go: one that worked in the worktree was one of them.
+        // Before 39 Finish did not say whom it let go: one that worked in the worktree was one of them.
         else if (t.status === 'done' && c.found && !c.taskId && !c.leftTask && folders.some((f) => inside(f, c.cwd))) left.set(c.id, t.log.at(-1)?.at ?? t.createdAt);
       }
       return { chats: [...own, ...left.keys()], folders, left, ...((t.status === 'done' && !folders.length) || leftOf(t) > left.size ? { unsure: true as const } : {}) };

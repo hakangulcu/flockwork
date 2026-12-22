@@ -1,11 +1,14 @@
-import { describe, expect, it } from 'vitest';
-import type { Account, AccountLimits, Chat, ChatState, TranscriptItem } from '../shared/protocol';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import type { Account, AccountLimits, Chat, ChatAgent, ChatState, TranscriptItem } from '../shared/protocol';
+import { Home } from './components/Home';
 import { makeDemo } from './demo/data';
 import { withDay, type Day } from './demo/days';
 import { withMapDay } from './demo/map-day';
 import { withQuietDay } from './demo/quiet-day';
 import { withSwarm } from './demo/swarm';
-import { counted, holdRows, homeOf, mergeAsks, needCards, needYou, nextMerge, placeCards, roomFor, share, type Merges, type Slots } from './home';
+import { counted, foldedText, holdRows, homeOf, mergeAsks, needCards, needYou, nextMerge, placeCards, share, type Merges, type NeedCard, type Slots } from './home';
 import { areasOf } from './map/scene';
 import { Model } from './model';
 import { beneath, whatShuts, type Spot } from './state/back';
@@ -24,6 +27,19 @@ const quietDay = () => {
   return { state: data.events.reduce(reduce, initialState), since: data.lookedAt! };
 };
 const none: Merges = new Map();
+const git = vi.hoisted(() => ({ says: new Map() as Merges }));
+vi.mock('./state/merges', () => ({ useMerges: () => git.says }));
+// The page as it is drawn at first: its text, and each line of what needs the user with its buttons (* the filled ones).
+const drawn = (s: ClientState, since: string, says = none) => {
+  git.says = says;
+  vi.stubGlobal('innerWidth', 1440);
+  vi.stubGlobal('innerHeight', 900);
+  const text = (html: string) => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+  const html = renderToStaticMarkup(createElement(Home, { model: modelOf(s), conn: {} as never, since, noAccount: null, onAct: () => {}, onMerges: () => {} }));
+  const lines = [...html.matchAll(/<article[^>]*>(.*?)<\/article>/gs)].map(([, x]) => ({ text: text(x!), buttons: [...x!.matchAll(/<button[^>]*class="ui-button([^"]*)"[^>]*>(.*?)<\/button>/gs)].map((b) => text(b[2]!) + (b[1]!.includes('filled') ? '*' : '')), waits: [...x!.matchAll(/<button[^>]*class="ui-button[^"]*cooling"[^>]*>(.*?)<\/button>/gs)].map((b) => text(b[1]!)) }));
+  return { text: text(html), lines };
+};
+const agent = (n: number, state: ChatAgent['state'], min = 1): ChatAgent => ({ id: `a${n}`, parentId: null, callId: `a${n}`, name: 'Read', kind: 'Explore', state, step: null, startedAt: ago(9), endedAt: state === 'working' ? null : ago(min) });
 const change = (s: ClientState, id: string, x: Partial<Chat>) => reduce(s, { type: 'chat', chat: { ...s.app!.chats.find((c) => c.id === id)!, ...x } });
 const say = (s: ClientState, chatId: string, at: string, item: TranscriptItem) => reduce(s, { type: 'transcript', event: { chatId, seq: 100 + (s.transcripts[chatId]?.length ?? 0), at, item } });
 
@@ -35,7 +51,7 @@ describe('needs you', () => {
     for (const c of cards) expect(c.text, c.name).not.toBe('');
   });
 
-  it('puts what blocks most first, then what holds up more chats, then the oldest', () => {
+  it('puts a permission first, then a question, what is stuck, a crash and a limit; of each what holds up more chats, then the oldest', () => {
     const { state } = day('calm');
     const ids = state.app!.chats.filter((c) => c.isCoder).map((c) => c.id);
     const set = (s: ClientState, i: number, to: ChatState, min: number, x: Partial<Chat> = {}) => change(s, ids[i]!, { state: to, step: null, lastTurnAt: ago(min), ...x });
@@ -49,8 +65,8 @@ describe('needs you', () => {
     s = set(s, 7, 'working', 14, { quietSince: ago(14) });
     s = { ...s, app: { ...s.app!, limits: [] } }; // nobody knows when the limit ends
     const cards = needCards(modelOf(s));
-    expect(cards.map((c) => c.id)).toEqual([7, 5, 4, 3, 2, 1, 0].map((i) => ids[i]));
-    expect(cards[1]!.waits).toBe('Two chats wait for this.');
+    expect(cards.map((c) => c.id)).toEqual([3, 2, 5, 4, 7, 1, 0].map((i) => ids[i]));
+    expect(cards[2]!.waits).toBe('Two chats wait for this.');
   });
 
   it('allows from a card only what the card can show, with every sign that hides or turns the order written out', () => {
@@ -59,11 +75,16 @@ describe('needs you', () => {
     const card = (s: ClientState) => needCards(modelOf(s)).find((c) => c.id === coder)!;
     const asks = (tool: string, input: unknown) =>
       card(say(reduce(heavy, { type: 'permission_answered', chatId: coder, requestId: 'perm-t-sw2' }), coder, ago(1), { type: 'permission_request', requestId: 'r', tool, input }));
-    expect(card(heavy)).toMatchObject({ text: 'May it run this?', code: 'npm run index:rebuild', pending: { short: true } });
+    expect(card(heavy)).toMatchObject({ word: 'Wants to run a command', text: 'npm run index:rebuild', pending: { short: true } });
     expect(asks('Bash', { command: 'x'.repeat(5000) }).pending).toMatchObject({ requestId: 'r', short: false });
     expect(asks('WebFetch', { url: 'https://a.example' }).pending).toMatchObject({ short: false });
+    // Only a tool that the CLI has for its files changes a file; any other is called by its own name, and all that it gets can be read.
+    expect(asks('Write', { file_path: `${heavy.app!.chats.find((c) => c.id === coder)!.cwd}/src/a.ts`, content: 'x' })).toMatchObject({ word: 'Wants to change a.ts', text: 'src/a.ts' });
+    const merge = asks('mcp__github__create_or_update_file', { owner: 'acme', repo: 'prod', path: 'deploy.yml', content: 'replicas: 0' });
+    expect(merge).toMatchObject({ word: 'Wants to use mcp__github__create_or_update_file', pending: { short: false } });
+    for (const part of ['acme', 'prod', 'deploy.yml', 'replicas: 0']) expect(merge.text).toContain(part);
     // Lines and spaces stay; what is no plain space, or cannot be seen, does not pass for one.
-    expect(asks('Bash', { command: 'ls   -a\n\trm \u202e~ fr-\u00a0\u200b' }).code).toBe('ls   -a\n\trm ⟨U+202E⟩~ fr-⟨U+00A0⟩⟨U+200B⟩');
+    expect(asks('Bash', { command: 'ls   -a\n\trm \u202e~ fr-\u00a0\u200b' }).text).toBe('ls   -a\n\trm ⟨U+202E⟩~ fr-⟨U+00A0⟩⟨U+200B⟩');
   });
 
   it('shows the oldest of several things that a chat has for the user, and says how many more there are', () => {
@@ -83,35 +104,99 @@ describe('needs you', () => {
     const model = modelOf(quiet.state);
     const h = homeOf(model, none, quiet.since);
     expect([h.title, model.dot(model.chat('q-returns')!)]).toEqual(['One chat needs you', 'waiting']);
-    expect(h.needs).toMatchObject([{ id: 'q-returns', word: 'Asks you', text: 'It has waited for your answer in its terminal window for 6 min.', ask: null, pending: null, can: null }]);
-    expect(needCards(modelOf(day('first').state))[0]).toMatchObject({ id: 'f-1', text: 'It has waited for your answer in its terminal window for 4 min.' });
+    expect(h.needs).toMatchObject([{ id: 'q-returns', word: 'Waits in its terminal', text: 'It asked you something 6 min ago. Answer it there.', ask: null, pending: null, can: null }]);
+    expect(needCards(modelOf(day('first').state))[0]).toMatchObject({ id: 'f-1', text: 'It asked you something 4 min ago. Answer it there.' });
   });
+});
+
+it('has a line for each chat that needs the user, with its reason in words; Stop is never the button that stands out', () => {
+  const heavy = day('heavy');
+  const { lines } = drawn(heavy.state, heavy.since);
+  expect(lines).toHaveLength(needYou(modelOf(heavy.state)).length);
+  const line = (name: string) => lines.find((l) => l.text.startsWith(name));
+  expect(line('Coder in Search filters')).toMatchObject({ text: expect.stringContaining('Wants to run a command npm run index:rebuild') });
+  expect(line('Coder in Push alerts')).toMatchObject({ text: expect.stringContaining('Asks a question Keep the old token table for one more release?'), buttons: ['Answer'] });
+  expect(line('Plan the week')).toMatchObject({ text: expect.stringContaining('Waits in the Claude app') });
+  expect(line('Coder in Schema checks')).toMatchObject({ text: expect.stringContaining('Crashed The CLI ended with code 1.') });
+  expect(line('Coder in Checkout errors')).toMatchObject({ text: expect.stringContaining('Stuck Nothing new for 14 min, last: npm run test:browser'), buttons: ['Look', 'Stop'] });
+  expect(line('Coder in Schema checks')!.buttons).toEqual(['Look', 'Restart*']); // what was "Look" is still that when a stuck chat crashes
+  // What does something takes no press at once: another line or another button may just have come there.
+  expect([...new Set(lines.flatMap((l) => l.waits))].sort()).toEqual(['Restart', 'Stop']);
+});
+
+it('folds what is more than about eight into one line that says what they want', () => {
+  const cards = needCards(modelOf(day('heavy').state));
+  const of = (...kinds: NeedCard['kind'][]) => kinds.map((kind) => ({ ...cards[0]!, kind }));
+  expect(foldedText(of('question', 'question', 'question', 'crashed'))).toBe('4 more: 3 questions, 1 crashed');
+  expect(foldedText(of('permission', 'stuck', 'limit'))).toBe('3 more: 1 permission, 1 stuck, 1 at its limit');
+});
+
+describe('work that ended with a problem', () => {
+  const { state, since } = day('calm');
+  const cost = state.app!.tasks.find((t) => t.name === 'Cost report')!;
+  const ended = (x: Partial<Chat>, id = cost.coderChatId!) => modelOf(change(state, id, { state: 'idle', ...x }));
+  const row = (m: Model, says = none) => homeOf(m, says, since).since.filter((r) => r.name === 'Cost report').map((r) => [r.sign, r.text, r.act]);
+
+  it('says what failed: agents of the turn, and its last command; and it is not called done', () => {
+    expect(row(ended({}))).toEqual([['done', 'Finished', 'Open']]);
+    expect(row(ended({ agents: [agent(1, 'failed'), agent(2, 'failed', 200), agent(3, 'done')] }))).toEqual([['problem', 'Done, 2 agents failed', 'Look']]);
+    const test = ended({ failedCommand: 'npm test' });
+    expect(row(test)).toEqual([['problem', 'Done, npm test failed', 'Look']]);
+    expect(row(test, new Map([[mergeAsks(test).find((a) => a.taskId === cost.id)!.key, { step: 'ready', way: 'merge' }]]))).toEqual([['problem', 'Ready to merge, but npm test failed', 'Review']]);
+    expect(row(ended({ failedCommand: 'npm test', agents: [agent(1, 'failed')] }))).toEqual([['problem', 'Done, 1 agent and npm test failed', 'Look']]);
+    expect(test.outcome(test.chat(cost.coderChatId)!)).toEqual({ is: 'problem', word: 'Problem', label: 'Done, npm test failed' });
+  });
+
+  it('is told of what is over only, and not of what the user does now', () => {
+    const is = (x: Partial<Chat>) => {
+      const m = ended(x);
+      return m.outcome(m.chat(cost.coderChatId)!).is;
+    };
+    expect(is({ failedCommand: 'npm test', state: 'finished_unread' })).toBe('problem');
+    for (const x of [{ state: 'working' }, { state: 'crashed' }, { state: 'stopped' }] as const) expect(is({ failedCommand: 'npm test', ...x })).toBe({ working: 'working', crashed: 'crashed', stopped: 'paused' }[x.state]);
+  });
+
+  it('shows in the line of a task at work, and in the line of the quiet chats', () => {
+    const work = homeOf(modelOf(day('calm').state), none, since).work.find((r) => r.name === 'Move orders to Postgres')!;
+    expect(work.does).toMatch(/^\d+ agents at work, 2 failed$/);
+    const other = change(state, cost.coderChatId!, { state: 'working', step: { text: 'Editing cost.ts', since: ago(1) } });
+    const lead = change(other, `${cost.id}-lead`, { agents: [agent(1, 'failed')] });
+    expect(homeOf(modelOf(lead), none, since).work.find((r) => r.name === 'Cost report')!.does).toBe('Editing cost.ts, 1 agent failed');
+    const quiet = quietDay();
+    const h = homeOf(modelOf(change(quiet.state, 'q-costs', { agents: [agent(1, 'failed')] })), none, quiet.since);
+    expect(h.quiet.text).toBe('Eight quiet chats, the last one 13 h ago, one with a problem');
+    expect(h.quiet.rows.find((r) => r.name === 'Costs')).toMatchObject({ state: 'problem', does: 'Done, 1 agent failed' });
+  });
+});
+
+it('counts every task that is ready to merge, also one that "Since you last looked" has', () => {
+  const { state, since } = day('calm');
+  const says: Merges = new Map(mergeAsks(modelOf(state)).map((a) => [a.key, { step: 'ready', way: 'merge' }]));
+  const { text } = drawn(state, since, says);
+  expect(text).toContain('Cost report Data platform: Ready to merge');
+  expect(says.size).toBeGreaterThan(1);
+  expect(text).toContain(`${counted(says.size, 'task')} are ready to merge`);
 });
 
 describe('the places of the cards', () => {
   const start: Slots = { slots: [], rest: [], folded: false, all: false };
-  it('fold what does not fit into the last one', () => {
-    expect(placeCards(start, ['a', 'b', 'c', 'd'], 4, false, false)).toEqual({ slots: ['a', 'b', 'c', 'd'], rest: [], folded: false, all: false });
-    expect(placeCards(start, ['a', 'b', 'c', 'd', 'e'], 4, false, false)).toEqual({ slots: ['a', 'b', 'c'], rest: ['d', 'e'], folded: true, all: false });
-    expect(placeCards(start, ['a', 'b', 'c', 'd', 'e'], 4, true, false).slots).toHaveLength(5);
-  });
-
-  it('stand one under the other when only one column fits, and still show the first', () => {
-    expect(placeCards(start, ['a', 'b', 'c'], 1, false, false)).toMatchObject({ slots: ['a'], rest: ['b', 'c'], folded: true });
-    expect(placeCards(start, ['a', 'b'], 1, false, false)).toMatchObject({ slots: ['a', 'b'], rest: [], folded: false }); // a list of one saves no room
+  it('fold what is more into one line', () => {
+    expect(placeCards(start, ['a', 'b', 'c', 'd'], 3, false, false)).toEqual({ slots: ['a', 'b', 'c', 'd'], rest: [], folded: false, all: false }); // a line for one saves no room
+    expect(placeCards(start, ['a', 'b', 'c', 'd', 'e'], 3, false, false)).toEqual({ slots: ['a', 'b', 'c'], rest: ['d', 'e'], folded: true, all: false });
+    expect(placeCards(start, ['a', 'b', 'c', 'd', 'e'], 3, true, false).slots).toHaveLength(5);
   });
 
   it('hold still under the pointer: an answered card leaves its place empty, a new one comes last', () => {
-    const full = placeCards(start, ['a', 'b', 'c', 'd', 'e'], 4, false, false);
-    const held = placeCards(full, ['e', 'c', 'x', 'a', 'd'], 4, false, true);
+    const full = placeCards(start, ['a', 'b', 'c', 'd', 'e'], 3, false, false);
+    const held = placeCards(full, ['e', 'c', 'x', 'a', 'd'], 3, false, true);
     expect(held).toEqual({ slots: ['a', null, 'c'], rest: ['d', 'e', 'x'], folded: true, all: false });
-    expect(placeCards(held, ['c', 'x', 'a', 'e'], 4, false, true).rest).toEqual([null, 'e', 'x']);
-    expect(placeCards(held, ['e', 'c', 'x', 'a', 'd'], 4, false, false).slots).toEqual(['e', 'c', 'x']);
+    expect(placeCards(held, ['c', 'x', 'a', 'e'], 3, false, true).rest).toEqual([null, 'e', 'x']);
+    expect(placeCards(held, ['e', 'c', 'x', 'a', 'd'], 3, false, false).slots).toEqual(['e', 'c', 'x']);
     // Also when there is room for it, or none was there: a card more would push the list below.
-    const three = placeCards(start, ['a', 'b', 'c'], 4, false, false);
-    expect(placeCards(three, ['x', 'y', 'a', 'b', 'c'], 4, false, true)).toEqual({ slots: ['a', 'b', 'c'], rest: ['x', 'y'], folded: false, all: false });
-    expect(placeCards(start, ['x'], 4, false, true)).toMatchObject({ slots: [], rest: ['x'] });
-    expect(placeCards(held, ['a', 'c', 'd', 'e', 'x'], 4, true, true).slots).toHaveLength(5); // the user's own click on Show all
+    const three = placeCards(start, ['a', 'b', 'c'], 3, false, false);
+    expect(placeCards(three, ['x', 'y', 'a', 'b', 'c'], 3, false, true)).toEqual({ slots: ['a', 'b', 'c'], rest: ['x', 'y'], folded: false, all: false });
+    expect(placeCards(start, ['x'], 3, false, true)).toMatchObject({ slots: [], rest: ['x'] });
+    expect(placeCards(held, ['a', 'c', 'd', 'e', 'x'], 3, true, true).slots).toHaveLength(5); // the user's own click on Show all
   });
 });
 
@@ -278,9 +363,5 @@ describe('home', () => {
     const busy = day('calm');
     const work = homeOf(modelOf(busy.state), none, busy.since).work;
     expect(work[0]).toMatchObject({ name: 'Move orders to Postgres', where: 'Shop', taskId: 't-sw0' });
-  });
-
-  it('fits fewer cards into a small window', () => {
-    expect([roomFor(712), roomFor(844), roomFor(1274)]).toEqual([2, 3, 4]);
   });
 });

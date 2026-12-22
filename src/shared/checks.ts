@@ -377,7 +377,7 @@ export function shorten(text: string, head: number, tail: number, sign = ''): st
   const to = next > 0 && next < text.length ? next : text.length - tail;
   return [text.slice(0, from).trimEnd(), sign, tellingLines(text.slice(from, to)), text.slice(to)].filter(Boolean).join('\n');
 }
-// Before 37 the app kept only the start of what a chat outside printed. Whether that went on in the background stood at the end.
+// Before 39 the app kept only the start of what a chat outside printed. Whether that went on in the background stood at the end.
 const NO_END = /… \(truncated\)\s*$/;
 
 // "echo exit $?" right behind it, or the same of the first one in a pipe: then its own number is in the output.
