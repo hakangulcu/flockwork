@@ -38,6 +38,7 @@ export interface TallyDeps {
   sessionFile(accountId: Id, sessionId: string, cwd: string): string | null; // of a chat, where its CLI keeps it
   emit(event: EngineEvent): void;
   log?(line: string): void;
+  busy?(): boolean; // the engine reads the open chats for the first time: the files of the agents wait
 }
 
 // A session whose agents may still write. A chat that moved has two for a while: what they use is of the account it ran on.
@@ -347,7 +348,7 @@ export class Tally {
   }
 
   private async look(): Promise<void> {
-    if (this.looking) return;
+    if (this.looking || this.deps.busy?.()) return;
     this.looking = true;
     for (const [key, s] of this.sources) {
       if (this.closed) break;
