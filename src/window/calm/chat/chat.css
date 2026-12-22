@@ -81,7 +81,6 @@ button.k-line:hover,button.k-line:hover b{color:var(--c-ink)}button.k-line:hover
 .s-chat .permit .ask-all{flex:0 1 auto;min-height:48px;margin-top:0;overflow-y:auto}.s-chat .permit .q>small{color:var(--c-ink2)}
 .s-chat .permit .opts{grid-template-columns:1fr;gap:8px}.s-chat .permit .opt{padding:9px 15px;border:1px solid var(--c-edge);border-radius:10px;background:var(--c-card);font:var(--c-words)}.s-chat .permit .opt:hover{border-color:var(--c-waits-edge)}.s-chat .permit .opt[aria-pressed=true]{border-color:var(--c-ink);box-shadow:inset 0 0 0 1px var(--c-ink)}
 .s-chat .permit .ui-input{background:none;border:0;border-bottom:1px solid var(--c-edge);border-radius:0;padding:0 2px}
-.s-write{overflow:hidden}
 
 /* what goes on below fades out until its end is in sight */
 @property --k-fade{syntax:"<length>";inherits:false;initial-value:0px}
