@@ -7,8 +7,9 @@ import { ALLOW_HOLD_MS, markAllowAt } from '../allowGuard';
 import { stateDay } from '../demo/map-states';
 import { Model } from '../model';
 
-// Every box is as high as the window; `full` is how high all of what it holds is, `top` where the box begins.
-const page = { full: 0, top: 0 };
+// Every box is as high as the window; `full` is how high all of what it holds is, `cut` how much of it the page that
+// scrolls it cuts off above.
+const page = { full: 0, cut: 0 };
 class El {
   nodeType = 1;
   namespaceURI = 'http://www.w3.org/1999/xhtml';
@@ -26,6 +27,7 @@ class El {
   constructor(public nodeName: string, public ownerDocument: unknown) {}
   get tagName() { return this.nodeName; }
   get scrollHeight() { return page.full; }
+  get parentElement() { return this.parentNode; }
   get firstChild(): El | null { return this.childNodes[0] ?? null; }
   get lastChild(): El | null { return this.childNodes.at(-1) ?? null; }
   get firstElementChild(): El | null { return this.firstChild; }
@@ -48,7 +50,7 @@ class El {
   all(): El[] { return [this, ...this.childNodes.flatMap((x) => x.all())]; }
   get props() { return (this as unknown as Record<string, Record<string, (e?: object) => void>>)[Object.keys(this).find((k) => k.startsWith('__reactProps'))!]!; }
   checkVisibility() { return true; }
-  getBoundingClientRect() { return { left: 0, top: page.top, right: 80, bottom: page.top + 800, height: 800 }; }
+  getBoundingClientRect() { return { left: 0, top: this === body ? page.cut : 0, right: 80, bottom: 800, height: 800 }; }
   querySelector() { return null; }
   querySelectorAll() { return []; }
   setAttribute() {}
@@ -68,10 +70,10 @@ beforeAll(async () => {
   doc.createElementNS = (_: string, name: string) => new El(name, doc);
   doc.createTextNode = (text: string) => Object.assign(new El('#text', doc), { nodeType: 3, nodeValue: text });
   body = new El('DIV', doc);
-  Object.assign(doc, { body, activeElement: body, documentElement: new El('HTML', doc), defaultView: globalThis });
+  Object.assign(doc, { body: new El('BODY', doc), activeElement: null, documentElement: new El('HTML', doc), defaultView: globalThis });
   const store = { getItem: () => null, setItem() {}, removeItem() {}, length: 0, key: () => null };
   const none = class { observe() {} unobserve() {} disconnect() {} };
-  const globals: Record<string, unknown> = { window: globalThis, document: doc, HTMLIFrameElement: none, ResizeObserver: none, localStorage: store, sessionStorage: store, innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1, addEventListener() {}, removeEventListener() {}, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, CSS: { escape: String }, IS_REACT_ACT_ENVIRONMENT: true };
+  const globals: Record<string, unknown> = { window: globalThis, document: doc, HTMLIFrameElement: none, getComputedStyle: (x: El) => ({ overflowY: x === body ? 'auto' : 'visible' }), ResizeObserver: none, localStorage: store, sessionStorage: store, innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1, addEventListener() {}, removeEventListener() {}, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, CSS: { escape: String }, IS_REACT_ACT_ENVIRONMENT: true };
   for (const [k, v] of Object.entries(globals)) vi.stubGlobal(k, v);
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: Date.parse('2026-12-22T14:00:00Z') });
 });
@@ -136,11 +138,11 @@ const toEnd = async () => {
 };
 
 it.each(Object.keys(places))('%s: Allow allows once all was in sight, Deny denies, and no press counts for another request', async (place) => {
-  Object.assign(page, { full: 100, top: -60 });
+  Object.assign(page, { full: 100, cut: 60 });
   await ask(place, 'r0', 'ls');
   await later();
-  await press('Allow'); // its first lines are over the edge of the window
-  Object.assign(page, { full: 2000, top: 0 });
+  await press('Allow'); // its first lines are cut off
+  Object.assign(page, { full: 2000, cut: 0 });
   await ask(place, 'r1', 'a long command');
   await later();
   await press('Allow'); // its end was not in sight
