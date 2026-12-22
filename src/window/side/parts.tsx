@@ -128,7 +128,7 @@ export function Body({ thing, children }: { thing: Thing; children: ReactNode })
   );
 }
 
-export function Foot({ children, to }: { children: ReactNode; to?: ReactNode }) {
+export function Foot({ children, to }: { children?: ReactNode; to?: ReactNode }) {
   return (
     <footer className="s-foot">
       <p>{children}</p>
