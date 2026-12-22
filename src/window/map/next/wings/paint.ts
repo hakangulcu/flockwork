@@ -143,8 +143,15 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
 
   /* ---------- 3. who talks with whom: the loudest line. Its one head points to who got the last word ---------- */
 
-  function arrow(way: readonly Curve[], colour: string, alpha: number, wide: number): void {
+  // Without a head when nobody knows who spoke last.
+  function arrow(way: readonly Curve[], colour: string, alpha: number, wide: number, head: boolean): void {
     const w = Math.max(wide, 1.4 / k);
+    if (!head) {
+      g.globalAlpha = alpha;
+      g.strokeStyle = colour;
+      g.lineWidth = w * k;
+      return stroke(way);
+    }
     const e = way.at(-1)!;
     const [dx, dy] = [e[6] - e[4], e[7] - e[5]];
     const d = Math.hypot(dx, dy) || 1;
@@ -201,7 +208,12 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     // While the last word is on its way the line still shows the one before.
     const shown = last?.sent !== undefined && m.clock - last.sent < 950 ? (t.list.at(-2) ?? last) : last;
     const [a, b] = shown ? [shown.from, shown.to] : [t.a, t.b];
-    if (now || hot || !lead) arrow(talkCurves(m, a, b), now && shown ? vendor(a) : C.ink, alpha * (now || hot ? 1 : inkLead), (now ? one(m, 'line-talk') + Math.min(2.2, t.count * 0.06) : one(m, 'line-talk', 1)) * (hot ? 1.25 : 1));
+    const way = talkCurves(m, a, b);
+    if (now || hot || !lead) arrow(way, now && shown ? vendor(a) : C.ink, alpha * (now || hot ? 1 : m.chats.length > one(m, 'many') && way.length === 1 && Math.abs(way[0]![0] - way[0]![2]) > 1 ? inkLead / 2 : inkLead), (now ? one(m, 'line-talk') + Math.min(2.2, t.count * 0.06) : one(m, 'line-talk', 1)) * (hot ? 1.25 : 1), !!shown);
+    if (!lead) {
+      const p = at(way[0]!, 0.5);
+      hit(t.key, p[0] - 12, p[1] - 24, 24, 48);
+    }
   }
   // The words stand on the ground: a line that comes by from elsewhere stops at them.
   function talk(t: Talk): void {
@@ -429,9 +441,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   // From far away: its name, and how many work for it.
   const drawnAt = Math.round(k * 50) / 50;
   const farName = (c: Chat, p: number, n: number) => {
-    const [f, f2, h] = [Math.min(40, p / k), Math.min(28, 12.5 / k), c.h!];
+    const [f, f2, h] = [p / k, 12.5 / k, c.h!];
     const top = n ? f2 * 1.35 : 0;
-    const lines = wrapAt(m, c.name.split(': ')[0]!, f, 600, 2 * H - 32, Math.max(1, Math.floor((h - 4 / k - top) / (f * 1.22))), drawnAt);
+    const lines = wrapAt(m, c.name.split(': ')[0]!, f, 600, 2 * H - Math.min(32, 10 / k), Math.max(1, Math.floor((h - 4 / k - top) / (f * 1.22))), drawnAt);
     const high = lines.length * f * 1.22 + top;
     return { f, f2, lines, high, fits: high <= h - (lines.length > 2 ? 3 : 6) / k && !lines.at(-1)?.endsWith('…') };
   };
@@ -441,7 +453,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     let n = c.t.n.work;
     if (n && !farName(c, farSize, n).fits) n = 0;
     const { f, f2, lines, high } = farName(c, farSize, n);
-    const [x, y] = [c.x - H + 18, c.y - high / 2];
+    if (c.h! * k < 14) return; // no room for a word one can read
+    const [x, y] = [c.x - H + Math.min(18, 5 / k), c.y - high / 2];
     g.textAlign = 'left';
     g.globalAlpha = alpha;
     g.fillStyle = C.ink;
@@ -469,7 +482,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     if (!c.listOn || c.listH! < 20) return;
     const lh = 27 * Z;
     const top = c.y + c.h! / 2 + 38;
-    text(`${c.done.length} finished${c.t.n.stopped ? `, ${c.t.n.stopped} stopped` : ''}`, L, top, small, 600, C.ink2, 'left', alpha * lit(c.id));
+    text(`${c.t.n.done} finished${c.t.n.stopped ? `, ${c.t.n.stopped} stopped` : ''}`, L, top, small, 600, C.ink2, 'left', alpha * lit(c.id));
     const seen = new Set<string>();
     for (const { id, agent: a, lines, under, result, y: to, h } of c.list) {
       seen.add(id);
@@ -485,7 +498,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       hit(id, c.x - H, y - 19, 2 * H, h);
     }
     for (const id of c.rows.keys()) if (!seen.has(id)) c.rows.delete(id);
-    const more = c.done.length - c.listN;
+    const more = c.t.n.done - c.listN;
     if (more <= 0) return;
     const last = c.list.at(-1);
     const [id, y] = [`done:${c.id}`, top + lh + (last ? last.y + last.h : 0)];
@@ -512,7 +525,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   // Folded: the dots, and how many they are.
   function folded(c: Chat): void {
     const alpha = c.vis * near * (1 - c.open);
-    const list = foldedWords(c);
+    const list = foldedWords(m, c);
     list.forEach((s, i) => {
       const colour = s.endsWith('failed') ? C.failed : s.endsWith('finished') ? C.ink3 : C.ink2;
       const lines = c.kids.length ? c.foldH + 20 : 5 - (list.length - 1) * 9;
@@ -625,7 +638,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   function heads(c: Chat): void {
     // As much as there is room for, what matters first.
     const counts = (l: readonly Agent[], room: number) => {
-      const n = countOf(l);
+      const n = countOf(m, l);
       const all = [n.work && `${n.work} at work`, n.failed && `${n.failed} failed`, n.done && `${n.done} finished`, n.stopped && `${n.stopped} stopped`].filter(Boolean);
       while (all.length > 1 && width(m, all.join(', '), small) > room) all.pop();
       return all.join(', ');
@@ -700,7 +713,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const lh = Math.max(20 * q, 16 / k);
       const y = c.y + (up ? -(p.head + 34 * Z) : p.head + 22 * Z);
       const x = c.x + sg * (c.bow.L - bend(m, up ? p.head : p.head + 30) + 16);
-      const n = countOf(p.squad.list);
+      const n = countOf(m, p.squad.list, p.squad.past);
       // Not "18 of 24": the engine forgets those that ended long ago, so nobody knows how many there were.
       const how = [n.work && `${n.work} at work`, n.failed && `${n.failed} failed`, n.done && `${n.done} finished`, n.stopped && `${n.stopped} stopped`];
       note(p.squad.key, x, y - (up ? lh - 20 * q : 0), one(m, 'type-team'), 600, C.ink, align, alpha);
