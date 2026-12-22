@@ -293,15 +293,15 @@ describe('outside chat annotation and card', () => {
 
 it('calls a chat whose first message begins with a path, a command or a link by its words, else by its file', () => {
   for (const [message, name] of [
-    ['/Users/me/Desktop/shop/.local/plan-for-search.md read this and say what is missing', 'Read this and say what is missing'],
-    ["'/Users/me/My Files/plan.md' ~/notes.md: compare the two", 'Compare the two'],
+    ['/Users/me/Desktop/shop/.local/plan-for-search.md read this and say what is missing', 'read this and say what is missing'],
+    ["'/Users/me/My Files/plan.md' ~/notes.md: compare the two", 'compare the two'],
     ['/Users/me/My\\ Files/old\\ plan.md', 'old plan.md'],
-    ['/review the last commit', 'The last commit'],
+    ['/review the last commit', 'the last commit'],
     ['/compact', 'compact'],
-    ['https://example.com/issues/2041?tab=1#c3\n\nfix this', 'Fix this'],
+    ['https://example.com/issues/2041?tab=1#c3\n\nfix this', 'fix this'],
     ['https://example.com/issues/2041?tab=1', '2041'],
     ['https://example.com/', 'example.com'],
-    ['@src/pay.ts src/refunds.ts why is this slow?', 'Why is this slow?'],
+    ['@src/pay.ts src/refunds.ts why is this slow?', 'why is this slow?'],
     ['read/write locks: explain them', 'read/write locks: explain them'],
     ['read /Users/me/a.md', 'read /Users/me/a.md'],
   ] as const)

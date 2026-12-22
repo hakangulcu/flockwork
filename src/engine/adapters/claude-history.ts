@@ -15,7 +15,7 @@ import { describeTool } from '../../shared/describe.js';
 import type { Account, ExistingChat } from '../../shared/protocol.js';
 import { EDIT_TOOLS, claudeConfigRoot, encodeClaudeFolder, findTranscript, num, toolResult } from './claude-common.js';
 import { INTERRUPTED_THERE } from '../../shared/cuts.js';
-import { wordsOf } from '../letters.js';
+import { onlyBegins, wordsOf } from '../letters.js';
 import { appendSeenKeys, capText, expandHome, isPidAlive, lineHash, realPath, runsPrint, sanitizeValue, type Process } from './common.js';
 import type { DescribedSession, FollowCursor, ImportedTranscript, ImportedTranscriptEntry, OpenSession, OutsideStatus, PeerLine } from './types.js';
 import { CLAUDE_FILE_LINES, NOT_JSON, TurnLines, failedOn, type TurnState, type UnreadableLine } from './unreadable.js';
@@ -330,11 +330,13 @@ async function readChat(file: string, folder?: string, asked = false): Promise<(
     if (!cwd) return null;
     if (!asked && entrypoint === 'sdk-cli' && TEMP_FOLDER.test(cwd)) return null;
 
+    // The Claude app writes the beginning of the first message as a title, cut: that is none of its own.
+    const own = [customTitle, aiTitle].find((t) => t && !(firstMessage && onlyBegins(t, firstMessage)));
     return {
       sessionId: path.basename(file, '.jsonl'),
       cwd,
-      title: customTitle ?? aiTitle ?? (firstMessage ? shorten(wordsOf(firstMessage)) : UNTITLED),
-      own: !!(customTitle ?? aiTitle),
+      title: own ?? (firstMessage ? shorten(wordsOf(firstMessage)) : UNTITLED),
+      own: !!own,
       first: firstMessage && firstMessage.slice(0, FIRST_CHARS),
       model,
       lastUsedAt: mtime.toISOString(),

@@ -223,7 +223,8 @@ it('lets the chat of a terminal go at once when that goes on with another sessio
   write(fileOf('s-2', dir), said(dir, 'c1', '<command-name>/clear</command-name>'));
   await h.waitFor(() => h.chat('app-7f'), 'the new one');
   const { id } = h.chat('app-7f');
-  write(fileOf('s-2', dir), said(dir, 'c2', 'Write the docs'));
+  // A title that is only the cut beginning of the message, as the Claude app writes one, is none of its own.
+  write(fileOf('s-2', dir), said(dir, 'c2', 'Write the docs'), { type: 'custom-title', customTitle: 'Write the d...' });
   await h.waitFor(() => h.chat('Write the docs'), 'its title');
   // Its own title, once it has one, says more than the first message. A later one changes nothing: chats know it by its name.
   write(fileOf('s-2', dir), said(dir, 'c3', 'And the tests'), { type: 'ai-title', aiTitle: 'Docs and tests' });
@@ -238,27 +239,37 @@ it('lets the chat of a terminal go at once when that goes on with another sessio
 it('gives chats from an earlier version the better name too, but not those that the user named', async () => {
   const dir = repo('code/app');
   const order = `${home}/code/app/docs/plan-for-the-new-search.md read this and say what is missing`;
-  const old = order.slice(0, 60); // what the app made of it
-  for (const sid of ['s-1', 's-2', 's-3']) session(sid, dir, order);
+  const start4 = '/Users/alice/Desktop/orchestrator/.local/handoff/START.md dosyasını oku ve aynen uygula. Bu turda hiçbir şeyi değiştirme.';
+  const start5 = 'Order S4. Start 3 subagents side by side in one step, each of them reads one file.';
+  // What the app made of each.
+  const old = [order.slice(0, 60), `${order.slice(0, 60)} (2)`, 'Order S4', '/Users/alice/Desktop/orchestrator/.local/handoff/START.md d.', 'Order S4. Start 3 subagents side by side in one step, each o'];
+  for (const [i, message] of [order, order, start5, start4, start5].entries()) session(`s-${i + 1}`, dir, message);
   write(fileOf('s-2', dir), { type: 'ai-title', aiTitle: 'Gaps in the search plan' });
+  write(fileOf('s-4', dir), { type: 'custom-title', customTitle: '/Users/alice/Desktop/orchestrator/.local/handoff/START.md d...' });
   await start();
   const { id: projectId } = await h.cmd<{ id: string }>({ type: 'create_project', name: 'App', repoPath: dir, baseBranch: 'main' });
   const accountId = h.account('Claude Work').id;
   await open('s-1', dir);
   await h.waitFor(() => chats().length === 1, 'the chat');
-  const { imported } = await h.cmd<{ imported: { id: string }[] }>({ type: 'import_chats', projectId, taskId: null, items: [{ accountId, sessionId: 's-2' }, { accountId, sessionId: 's-3', name: 'Search' }] });
+  const { imported } = await h.cmd<{ imported: { id: string }[] }>({ type: 'import_chats', projectId, taskId: null, items: [{ accountId, sessionId: 's-2' }, { accountId, sessionId: 's-3', name: 'Order S4' }, { accountId, sessionId: 's-4' }, { accountId, sessionId: 's-5' }] });
   const ids = [chats().find((c) => c.sessionId === 's-1')!.id, ...imported.map((c) => c.id)];
   const names = () => ids.map((id) => chats().find((c) => c.id === id)!.name);
-  expect(names()).toEqual(['Read this and say what is missing', 'Gaps in the search plan', 'Search']);
+  const better = [
+    'read this and say what is missing',
+    'Gaps in the search plan',
+    'Order S4',
+    'dosyasını oku ve aynen uygula. Bu turda hiçbir şeyi…',
+    'Order S4. Start 3 subagents side by side in one step, each…',
+  ];
+  expect(names()).toEqual(better);
   const { dataDir } = h;
   await h.close(true);
   const store = new Store(dataDir);
   store.putSetting('betterNames', '');
-  for (const [i, c] of store.listChats().filter((x) => x.id !== ids[2]).entries()) store.putChat({ ...c, name: i ? `${old} (2)` : old });
+  for (const c of store.listChats()) store.putChat({ ...c, name: old[ids.indexOf(c.id)]! });
   store.close();
   await start();
-  await h.waitFor(() => names()[0] === 'Read this and say what is missing' && names()[1] === 'Gaps in the search plan', 'the better names');
-  expect(names()[2]).toBe('Search');
+  await h.waitFor(() => names().every((n, i) => n === better[i]), 'the better names');
 });
 
 // What Claude Code keeps of an agent: a file about it, which it replaces as a whole, and the agent's own transcript.

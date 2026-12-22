@@ -28,9 +28,16 @@ export function wordsOf(message: string): string {
     rest = rest.slice(lead[0].length).replace(/^[\s'"`>)\].,:;\u2013\u2014-]+/, '');
   }
   if (!first) return rest;
-  if (/[\p{L}\p{N}]/u.test(rest)) return rest[0]!.toUpperCase() + rest.slice(1);
+  if (/[\p{L}\p{N}]/u.test(rest)) return rest;
   const parts = first.replace(/^[a-z][a-z\d+.-]*:\/\//i, '').replace(/[?#].*$/, '').replace(/\\(.)/g, '$1').replace(/[/,:;.)>]+$/, '');
   return parts.split('/').at(-1)!.replace(/^@/, '') || first;
+}
+
+// Whether a title or a name is only the beginning of this message, also when it was cut and ends in dots or a part of them.
+export function onlyBegins(title: string, message: string): boolean {
+  const flat = (text: string) => plainName(text.replace(/\s+/g, ' '));
+  const bare = flat(title).replace(/[\s.…]+$/, '');
+  return !!bare && flat(message).startsWith(bare);
 }
 
 // Two names that look the same have the same key.
