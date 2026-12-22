@@ -9,7 +9,8 @@
 // prompt it took, each tool that was let go and each command that runs.
 // orders?: a file (fake-orders.mjs): a prompt that names one of its orders does that; it also runs without --settings, as in a
 // terminal of the user's, takes the prompt that ends its command line, also with -p, and asks for trust once per folder and
-// account. An account whose settings.json names an ANTHROPIC_BASE_URL is at its limit when that says so.
+// account. Its subagents go to the background, and each report is a turn of its own, unless the call or the app's hook says
+// run_in_background: false. An account whose settings.json names an ANTHROPIC_BASE_URL is at its limit when that says so.
 // What a prompt does is its first word: BROKEN writes a line that is not JSON and one of an unknown shape before its answer, RENAMED answers in a line of an
 // unknown type, HOLD works until Esc, MUTE does so without a word, RUN does so with a command that
 // needs no permission, ASK wants permission for a command (any key but Esc is yes, on the screen), SOON does so after 600 ms, QUESTION asks the user ("1" on the screen), LIMIT hits the account's limit once, ERR ends in an API error, CHILD
@@ -47,6 +48,7 @@ async function screen() {
   let dialog = null; // takes the keys: (key) => void
   let turn = null; // { prompt, stop() }
   let waiting = []; // messages taken during the turn
+  let ends = false; // its last hooks run
   let cost = 0;
   let pending = '';
   let mounted = false; // before this, keys go into the line and an Enter is lost
@@ -55,6 +57,7 @@ async function screen() {
   let afterStop = null;
   // Forked/branched lines held until the first write (or normal exit), as Claude Code 2.1.353 creates fork files late.
   let pendingForkLines = null;
+  if (scenario.orders) process.on('uncaughtException', (err) => (record({ kind: 'broke', error: `${err.stack} ${err.cause ?? ''}` }), process.exit(1)));
   record({ kind: 'start', args, pid: process.pid, settings, secret: JSON.stringify(process.env).includes('Bearer') });
 
   // Encode cwd under <root>/projects/ the same way Claude Code and prepareFork do.
@@ -97,12 +100,21 @@ async function screen() {
     fs.writeFileSync(entry, JSON.stringify({ pid: process.pid, sessionId: session, status: s, ...more }));
   };
   const draw = () => prints || process.stdout.write(`\r\x1b[K> ${line}`);
+  // A command of the app's. It may end before it has read what it gets.
+  const command = (line, input) => {
+    try {
+      return execFileSync('/bin/sh', ['-c', line], { input, encoding: 'utf8' });
+    } catch (err) {
+      if (err.code !== 'EPIPE') throw err;
+      return err.stdout;
+    }
+  };
   const hook = async (event, body = {}) => {
     if (scenario.noHooks || !settings.hooks) return '';
     const payload = JSON.stringify({ session_id: session, transcript_path: transcript(), permission_mode: mode, hook_event_name: event, ...body });
     const [h, also] = settings.hooks[event]?.[0].hooks ?? [];
-    if (also) record({ kind: 'context', agent: body.agent_id, ...JSON.parse(execFileSync('/bin/sh', ['-c', also.command], { input: payload, encoding: 'utf8' })).hookSpecificOutput });
-    if (h?.type === 'command') execFileSync('/bin/sh', ['-c', h.command], { input: payload });
+    if (also) record({ kind: 'context', agent: body.agent_id, ...JSON.parse(command(also.command, payload)).hookSpecificOutput });
+    if (h?.type === 'command') command(h.command, payload);
     if (h?.type !== 'http') return '';
     const answer = await fetch(h.url, { method: 'POST', headers: { 'content-type': 'application/json', ...h.headers }, body: payload, signal: body.signal });
     return answer.text();
@@ -123,7 +135,7 @@ async function screen() {
     record({ kind: 'prompt', prompt });
     if (scenario.slowHook) await new Promise((resolve) => setTimeout(resolve, scenario.slowHook));
     await hook('UserPromptSubmit', { prompt });
-    if (turn) return void waiting.push(prompt);
+    if (turn || ends) return void waiting.push(prompt);
     await run(prompt);
   }
 
@@ -135,9 +147,11 @@ async function screen() {
     const word = prompt.trim().split(/\s/)[0];
     if (word !== 'MUTE') user(prompt);
     const order = orderIn(prompt) ?? (scenario.orders && prompt.includes('[From the app]') ? lastOrder() : null);
-    const how = await Promise.race([stopped, order ? obey(order) : work(word, prompt)]);
+    const report = scenario.orders && prompt.startsWith('<task-notification>');
+    const how = await Promise.race([stopped, report ? (running.length ? 'I wait for the others.' : later) : order ? obey(order) : work(word, prompt)]);
     const { spoke } = turn;
     turn = null;
+    ends = !!scenario.orders;
     dialog = null;
     if (how === 'limit') await hook('StopFailure', { error: 'rate_limit', last_assistant_message: "You've hit your limit" });
     else if (how === 'fable_limit') {
@@ -153,7 +167,7 @@ async function screen() {
       else line = prompt;
     } else {
       if (word === 'RENAMED') write({ type: 'model_reply', message: { content: how } });
-      else if (order) speaks([{ type: 'text', text: how }]), prints && process.stdout.write(how);
+      else if (order || report) speaks([{ type: 'text', text: how }]), prints && process.stdout.write(how);
       else says({ type: 'text', text: how });
       await hook('Stop', { last_assistant_message: how, background_tasks: running });
       await afterStop?.();
@@ -170,8 +184,12 @@ async function screen() {
         : undefined,
     );
     draw();
+    ends = false;
     const next = waiting.splice(0);
-    if (next.length) await run(next.join('\n'));
+    // A report is a turn of its own, before what a user or a chat wrote meanwhile.
+    const reports = scenario.orders ? next.filter((p) => p.startsWith('<task-notification>')) : [];
+    waiting.unshift(...next.filter((p) => reports.length && !reports.includes(p)));
+    if (next.length) await run((reports.length ? reports : next).join('\n'));
   }
   const close = () => {
     dialog = null;
@@ -181,6 +199,7 @@ async function screen() {
   /* ---------- orders (fake-orders.mjs) ---------- */
 
   const orderIn = ordersOf(scenario);
+  let later = ''; // what an order says once its agents in the background have reported
   // A moved chat is told to go on: with the last thing it was asked, which stands in the lines it took along.
   const lastOrder = () =>
     [...fs.readFileSync(transcript(), 'utf8').split('\n').filter(Boolean)]
@@ -234,22 +253,37 @@ async function screen() {
         fs.writeFileSync(file, text);
         return { text: 'File created successfully' };
       }),
-    agents: (jobs) => startAgents(jobs, null),
+    agents: (jobs) => startAgents(jobs, null), // true: they go on behind the turn
   };
   // Agents that work side by side, and what they start; by: the agent whose they are.
   async function startAgents(jobs, by) {
-    let calls = jobs.map((job) => ({ job, id: `toolu_${randomUUID()}`, input: { description: job.name, prompt: job.prompt, subagent_type: job.agents ? 'general-purpose' : 'Explore', model: 'haiku' } }));
+    let calls = jobs.map((job) => ({ job, id: `toolu_${randomUUID()}`, input: { description: job.name, prompt: job.prompt, subagent_type: job.agents ? 'general-purpose' : 'Explore', model: 'haiku', ...(job.waits ? { run_in_background: false } : {}) } }));
+    let behind = false;
+    const reports = [];
     // The app may name chats that know it, and refuse once: the same call again goes through.
     while (calls.length) {
       speaks(calls.map(({ id, input }) => ({ type: 'tool_use', id, name: 'Agent', input })), by);
       const answers = [];
       for (const c of calls) answers.push(await hook('PreToolUse', { tool_name: 'Agent', tool_input: c.input, tool_use_id: c.id, ...by }));
-      const refused = answers.map((a) => (a && JSON.parse(a).hookSpecificOutput?.permissionDecision === 'deny' ? JSON.parse(a).hookSpecificOutput.permissionDecisionReason : null));
-      await Promise.all(calls.map((c, i) => (refused[i] ? hears([{ type: 'tool_result', tool_use_id: c.id, content: refused[i], is_error: true }], by) : oneAgent(c, by))));
+      const told = answers.map((a) => (a && JSON.parse(a).hookSpecificOutput) || {});
+      const refused = told.map((t) => (t.permissionDecision === 'deny' ? t.permissionDecisionReason : null));
+      await Promise.all(
+        calls.map(async (c, i) => {
+          if (refused[i]) return hears([{ type: 'tool_result', tool_use_id: c.id, content: refused[i], is_error: true }], by);
+          const waits = (told[i].updatedInput ?? c.input).run_in_background === false;
+          if (by || waits) return reports.push(await oneAgent(c, by));
+          behind = true;
+          await oneAgent(c, by, true);
+        }),
+      );
       calls = calls.filter((_, i) => refused[i]).map((c) => ({ ...c, id: `toolu_${randomUUID()}` }));
     }
+    // What the chat waited for comes as messages of the same turn.
+    if (!by) for (const prompt of reports) await hook('UserPromptSubmit', { prompt }), write({ type: 'attachment', attachment: { type: 'queued_command', prompt } });
+    return behind;
   }
-  async function oneAgent({ job, id, input }, by) {
+  // Resolves with its report; in the background, once it has started.
+  async function oneAgent({ job, id, input }, by, behind) {
     const me = { agent_id: `a${randomUUID().replaceAll('-', '').slice(0, 16)}`, agent_type: input.subagent_type };
     const meta = { agentType: me.agent_type, description: job.name, toolUseId: id, spawnDepth: by ? by.depth + 1 : 1, ...(by ? { parentAgentId: by.agent_id } : {}) };
     const keep = (m) => {
@@ -260,14 +294,30 @@ async function screen() {
     hears(job.prompt, me);
     await sleep(30);
     keep(meta);
+    if (behind) {
+      const launched = { isAsync: true, status: 'async_launched', agentId: me.agent_id };
+      running = [...running, { id: me.agent_id, type: 'subagent', status: 'running' }];
+      await hook('PostToolUse', { tool_name: 'Agent', tool_input: input, tool_use_id: id, tool_response: launched });
+      write({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: 'Async agent launched successfully.' }] }] }, toolUseResult: launched });
+      void agentWorks({ job, id }, me, meta, keep).then(({ text }) => {
+        running = running.filter((r) => r.id !== me.agent_id);
+        return take(`<task-notification>\n<task-id>${me.agent_id}</task-id>\n<tool-use-id>${id}</tool-use-id>\n<status>completed</status>\n<result>${text}</result>\n</task-notification>`);
+      });
+      return null;
+    }
+    const { text } = await agentWorks({ job, id }, me, meta, keep);
+    await hook('PostToolUse', { tool_name: 'Agent', tool_input: input, tool_use_id: id, tool_response: { status: 'completed', agentId: me.agent_id }, ...by });
+    hears([{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text: by ? text : "This agent's report was delivered to you as a message" }] }], by);
+    return `<agent-message from="${me.agent_id}">\n[Subagent hand-back] The report follows:\n  ${text}\n</agent-message>`;
+  }
+  async function agentWorks({ job }, me, meta, keep) {
     await uses('Read', { file_path: path.join(process.cwd(), 'README.md') }, async () => (await sleep(300 + Math.random() * 700), { text: 'read' }), me);
     if (job.agents) await startAgents(job.agents, { ...me, depth: meta.spawnDepth });
     const text = `${job.name}: 12`;
     speaks([{ type: 'text', text }], me);
     await hook('SubagentStop', { ...me, last_assistant_message: text });
     keep({ ...meta, finished: true });
-    await hook('PostToolUse', { tool_name: 'Agent', tool_input: input, tool_use_id: id, tool_response: { status: 'completed', agentId: me.agent_id }, ...by });
-    hears([{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }] }], by);
+    return { text };
   }
   // The account's own settings can name another place for the model: is it at its limit there?
   async function atLimit() {
@@ -283,6 +333,7 @@ async function screen() {
       return 'limit';
     }
     if (prints) await sleep(PRINT_MS);
+    later = order.says;
     return follow(order, obeys, orderIn);
   }
 

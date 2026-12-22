@@ -1,7 +1,8 @@
 // What both fakes on a screen do when their scenario names a file of orders (test/real/): a prompt that names one, such as
 // "Order S1", is done step by step, with the tools, subagents and commands that a real chat would use for it.
 // The file: { "<id>": { does: [step, ...], says: the reply } }. A step is { ask: { chat, message } }, { askMany: [{ chat, message },
-// ...] }, { agents: [{ name, prompt, agents? }, ...] } (side by side; `agents`: what it starts itself), { run: a command }
+// ...] }, { agents: [{ name, prompt, agents?, waits? }, ...] } (side by side; `agents`: what it starts itself; waits: not in
+// the background), { run: a command }
 // or { write: { file, text } }.
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -16,7 +17,7 @@ export function ordersOf(scenario) {
   return (text) => orders[/^Order ([A-Z]\d+)\./m.exec(text)?.[1]]; // in the middle of a line, a note or another order quotes one
 }
 
-// cli: { tool(name, input): the text of the app's tool, agents(jobs), command(line), write(file, text) }
+// cli: { tool(name, input): the text of the app's tool, agents(jobs): true if they go on in the background, command(line), write(file, text) }
 export async function follow(order, cli, orderIn) {
   const call = async (name, input) => {
     let text = await cli.tool(name, input);
@@ -28,7 +29,7 @@ export async function follow(order, cli, orderIn) {
   for (const step of order.does) {
     if (step.ask) await call('ask', { ...step.ask, ...why });
     if (step.askMany) await call('ask_many', { asks: step.askMany.map((a) => ({ ...a, ...why })) });
-    if (step.agents) await cli.agents(step.agents);
+    if (step.agents && (await cli.agents(step.agents)) === true) return 'I wait for them.'; // it says the rest when they have reported
     if (step.run) await cli.command(step.run);
     if (step.write) await cli.write(step.write.file, step.write.text);
   }
@@ -48,15 +49,15 @@ export const shell = (line) =>
 
 // Has the user trusted this folder for this account? Kept in a file, as the CLIs do.
 export function trustedIn(file, folder) {
-  const all = () => (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : []);
-  return { yes: all().includes(folder), keep: () => fs.writeFileSync(file, JSON.stringify([...all(), folder])) };
+  const all = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n') : [];
+  return { yes: all.includes(folder), keep: () => fs.appendFileSync(file, `${folder}\n`) }; // several of them write at once
 }
 
 export const PRINT_MS = 3_000; // so long a run with -p takes, at the least
 
 /* ---------- agy's subagents, as 1.6.1 writes them ---------- */
 
-export const spent = { input_tokens: 900, cache_read_tokens: 15_000, output_tokens: 80 }; // by one reply
+export const spent = { model: 'gemini-helium-low', input_tokens: 900, cache_read_tokens: 15_000, output_tokens: 80 }; // by one reply
 
 // Side by side: each has a session of its own and a file beside the session `by` that started it, and tells that one what it
 // found. log(entry, session): writes a line into the log of a session.
