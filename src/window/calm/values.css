@@ -7,9 +7,9 @@
 @property --c-line{syntax:"<color>";inherits:true;initial-value:#333}
 @property --c-edge{syntax:"<color>";inherits:true;initial-value:#444}
 @property --c-ink{syntax:"<color>";inherits:true;initial-value:#edeff1}
-@property --c-ink1{syntax:"<color>";inherits:true;initial-value:#cdd1d6}
-@property --c-ink2{syntax:"<color>";inherits:true;initial-value:#b2b8bf}
-@property --c-ink3{syntax:"<color>";inherits:true;initial-value:#959ca4}
+@property --c-ink1{syntax:"<color>";inherits:true;initial-value:#d6dade}
+@property --c-ink2{syntax:"<color>";inherits:true;initial-value:#bec4ca}
+@property --c-ink3{syntax:"<color>";inherits:true;initial-value:#a4abb3}
 @property --c-claude{syntax:"<color>";inherits:true;initial-value:#f0895c}
 @property --c-gemini{syntax:"<color>";inherits:true;initial-value:#6aa5ff}
 @property --c-codex{syntax:"<color>";inherits:true;initial-value:#4fc58c}
@@ -30,7 +30,7 @@
   /* on any surface: under the pointer, chosen */
   --c-hover:light-dark(rgb(25 26 28/.05),rgb(255 255 255/.06));--c-pick:light-dark(rgb(25 26 28/.09),rgb(255 255 255/.11));
   /* words: what matters, names, sentences, times and what is over; and what cannot be pressed now */
-  --c-ink:light-dark(#191a1c,#edeff1);--c-ink1:light-dark(#35383c,#cdd1d6);--c-ink2:light-dark(#4b4f54,#b2b8bf);--c-ink3:light-dark(#5f6368,#959ca4);--c-off:light-dark(#8a8d91,#6d747b);
+  --c-ink:light-dark(#191a1c,#edeff1);--c-ink1:light-dark(#35383c,#d6dade);--c-ink2:light-dark(#4b4f54,#bec4ca);--c-ink3:light-dark(#5f6368,#a4abb3);--c-off:light-dark(#8a8d91,#6d747b);
   /* who it is */
   --c-claude:light-dark(#b54400,#f0895c);--c-gemini:light-dark(#1f5fd0,#6aa5ff);--c-codex:light-dark(#0f7446,#4fc58c);
   /* what calls him: broken; a word, an edge and a breath of yellow; the one filled button and the words on it */

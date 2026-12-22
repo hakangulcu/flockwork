@@ -2,7 +2,7 @@
 // a task and can change while the user looks (Stop, Restart, Move, Merge …). A double click, a held key, or a press that was
 // meant for what stood there before does nothing.
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { ALLOW_HOLD_MS, getLastAllowAt, markAllowAt, mayAllow, standing, type Place, type Stood } from '../allowGuard';
+import { ALLOW_HOLD_MS, getLastAllowAt, isStray, markAllowAt, mayAllow, standing, type Place, type PressAt, type Stood } from '../allowGuard';
 import { Button, type ButtonKind } from './parts';
 
 export interface AllowButtonProps {
@@ -38,6 +38,35 @@ export function lookedAt(look: () => void): () => void {
   };
 }
 
+// The last press anywhere: a card, the side or the next request can bring one of these buttons under who pressed something else.
+let pressed: PressAt | null = null;
+const KEYS = { x: -1000, y: -1000 };
+const actionOf = new WeakMap<Element, () => string>();
+const note = (target: EventTarget | null, x: number, y: number) => {
+  const el = (target as Element | null)?.closest('button, a, [role=button]') ?? null;
+  const now = { x, y, at: Date.now(), on: (el && actionOf.get(el)?.()) ?? el };
+  pressed = { ...now, stray: isStray(pressed, now) };
+};
+if (typeof document !== 'undefined') {
+  document.addEventListener('pointerdown', (e) => note(e.target, e.clientX, e.clientY), true);
+  document.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key === 'Enter' || e.key === ' ') note(e.target, KEYS.x, KEYS.y);
+      else if (pressed?.x === KEYS.x) pressed = null; // he went on with Tab or an arrow
+    },
+    true,
+  );
+}
+// Whether a press on it now would be a stray one.
+function shutBy(el: Element, on: string): boolean {
+  if (!pressed) return false;
+  const { x, y } = pressed;
+  const { left, top, right, bottom } = el.getBoundingClientRect();
+  const here = x === KEYS.x ? document.activeElement === el : x >= left && x <= right && y >= top && y <= bottom;
+  return here && isStray(pressed, { x, y, at: Date.now(), on });
+}
+
 export const AllowButton = ({ onAllow, ...rest }: AllowButtonProps) => (
   <RequestButton kind="filled" title={rest.disabled ? 'Read it to its end first' : undefined} wait={rest.disabled ? undefined : 'Wait a moment before allowing'} onPress={onAllow} {...rest}>
     Allow
@@ -58,7 +87,7 @@ export function RequestButton({ requestKey, place, small, kind, className, title
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   const stood = useRef<Stood | null>(null);
-  const began = useRef<{ key: string; at: number } | null>(null);
+  const began = useRef<{ key: string; at: number; stray?: boolean } | null>(null);
   const [armed, setArmed] = useState(false);
   const key = `${requestKey} ${place ?? ''}`;
   const now = useRef(key);
@@ -66,15 +95,18 @@ export function RequestButton({ requestKey, place, small, kind, className, title
 
   const since = () => (stood.current = standing(stood.current, now.current, placeOf(ref.current!), Date.now()))?.since ?? Date.now();
   // It only looks as if it waits: what counts is asked at the press.
+  const action = () => `${now.current} ${ref.current!.textContent}`;
+  const look = () => setArmed(Date.now() - since() >= ALLOW_HOLD_MS && !shutBy(ref.current!, action()));
   useLayoutEffect(() => {
-    const look = () => setArmed(Date.now() - since() >= ALLOW_HOLD_MS);
+    actionOf.set(ref.current!, action);
     look();
     return lookedAt(look);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const begin = () => {
     since();
-    began.current = { key, at: Date.now() };
+    began.current = { key, at: Date.now(), stray: !!pressed?.stray };
+    look();
   };
   const check = (detail: number, repeat: boolean) => mayAllow({ shownAt: since(), lastAllowAt: getLastAllowAt() }, { detail, repeat, key, began: began.current }, Date.now());
 
@@ -92,14 +124,14 @@ export function RequestButton({ requestKey, place, small, kind, className, title
       onKeyDown={(e) => {
         if (e.key !== 'Enter' && e.key !== ' ') return;
         if (!e.repeat) begin();
-        if (e.repeat || !check(0, e.repeat)) {
+        if (e.repeat || began.current?.stray || !check(0, e.repeat)) {
           e.preventDefault();
           e.stopPropagation();
         }
       }}
       onPointerDown={begin}
       onClick={(e) => {
-        const takes = check(e.detail, false);
+        const takes = !(e.detail && began.current?.stray) && check(e.detail, false); // without detail it was a key, asked above, or neither
         began.current = null;
         if (!takes) {
           e.preventDefault();

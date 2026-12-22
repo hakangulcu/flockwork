@@ -1,6 +1,6 @@
 // How much of an account is left, in sentences: Settings, and wherever an account is shown by itself.
 import { limitsText, clock, resetTime, type Model } from '../../model';
-import { nextThere, paceWords, usedUpNow, usedUpUntil } from '../../accountWords';
+import { nextThere, paceWords, triesAgain, usedUpNow, usedUpUntil } from '../../accountWords';
 import { fullUntil } from '../../home';
 import type { Account } from '../../../shared/protocol';
 
@@ -25,7 +25,7 @@ export function useWords(model: Model, a: Account): string[] {
     const none = now.filter((p) => p.left === 0);
     // Refused by its vendor, though no limit says that it is used up, or not for so long.
     const refused = none.some((p) => (p.resetsAt ?? '') === until) ? [] : [`U${out.slice(1)}`];
-    said.splice(none.length, 0, ...refused, nextThere(model, !!until).replace(/\.$/, ''));
+    said.splice(none.length, 0, ...refused, nextThere(model, !!until, undefined, triesAgain(model, a)).replace(/\.$/, ''));
   }
   if (!out) said.push(...paceWords(model, a).map((p) => `At this pace ${p.limit.model ? `${p.label} is ` : ''}${p.short}`));
   if (!said.length) return [none === 'limits not reported' ? 'It does not say how much is left' : 'What is left is not known yet'];

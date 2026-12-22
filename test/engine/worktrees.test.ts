@@ -165,6 +165,20 @@ describe('what Finish also finds', () => {
     expect(existsSync(t.path)).toBe(true);
   });
 
+  it('a file that is written after the last look, just before git removes the worktree', async () => {
+    const t = await make('x');
+    const late = path.join(t.path, 'notes.md');
+    const bin = path.join(root, 'bin');
+    mkdirSync(bin);
+    const gitPath = execFileSync('/bin/sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    writeFileSync(path.join(bin, 'git'), `#!/bin/sh\ncase "$*" in "worktree remove"*) echo 'an hour of work' > '${late}';; esac\nexec '${gitPath}' "$@"\n`, { mode: 0o755 });
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    const r = await finish(t.path);
+    vi.unstubAllEnvs();
+    expect(existsSync(late) && readFileSync(late, 'utf8')).toBe('an hour of work\n');
+    expect(r).toMatchObject({ removed: false, blockers: [{ text: expect.stringContaining('git did not remove it') }] });
+  });
+
   it('a git operation in progress, whose stash is in the worktree\'s own git folder', async () => {
     const t = await make('x');
     commit(t.path, 'a.txt');
@@ -419,7 +433,7 @@ describe('time limits', () => {
       await expect(make('x', { limits: { write: s * 1_000 } })).rejects.toThrow(new RegExp(`^Making the worktree timed out after ${s} s\\. .*Nothing was left behind`));
     }
     expect(existsSync(pid)).toBe(true);
-    expect(alive(pid)).toBe(false);
+    await vi.waitFor(() => expect(alive(pid)).toBe(false), 5_000); // it let go of its output; the system clears its number a moment later
     expect([readdirSync(path.join(root, 'wt', 'p')), git(repo, 'branch', '--list', 'task/*'), git(repo, 'worktree', 'list').split('\n').length]).toEqual([[], '', 1]);
     rmSync(hook);
     expect((await make('x')).branch).toBe('task/x');

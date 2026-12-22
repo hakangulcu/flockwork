@@ -26,13 +26,13 @@ it('Allow and Deny reach the chat whose card they stand on, for the request that
   expect(did.mock.calls).toEqual([['onAnswer', 'u', 'r1', true], ['onAnswer', 's', 'other', false]]);
 });
 
-it('a card gives up to two short answers, a press on one is the answer; what is longer or cut opens the side and never allows', () => {
+it('a card gives up to two short answers, a press on one is the answer; what is longer, cut or has a second line opens the side and never allows', () => {
   const day = stateDay('asks', NOW);
   const { did, over } = actsOf(day);
   const { question, options } = over('q').ask!.questions[0]!;
   expect(over('q').presses.map((p) => p.label)).toEqual(options.map((o) => o.label));
   press(over('q'), options[1]!.label);
-  for (const more of [{ multiSelect: true }, { options: [...options, { label: 'Weder noch', description: '' }] }, { options: [{ label: 'Nur in der Kopie, die der Kunde bekommt', description: '' }] }]) {
+  for (const more of [{ multiSelect: true }, { options: [options[0]!, { ...options[1]!, description: 'Auch in alten Kopien' }] }, { options: [...options, { label: 'Weder noch', description: '' }] }, { options: [{ label: 'Nur in der Kopie, die der Kunde bekommt', description: '' }] }]) {
     const other = stateDay('asks', NOW);
     say(other, 'q', { type: 'question', requestId: 'q2', questions: [{ question, options, header: '', multiSelect: false, ...more }] });
     other.transcripts['q'] = other.transcripts['q']!.filter((e) => (e.item as { requestId?: string }).requestId !== 'q1');

@@ -56,10 +56,10 @@ export function whenOf(iso: string, now: number): string {
 
 const NONE = { word: '', said: '', text: '', place: '', pending: null, facts: [], ask: null, of: 1, notes: [], presses: [], cut: [] };
 
-// Up to two answers that stand beside each other in one row of a card: a press on one is the answer. More or longer ones, and
-// several questions, stand in the side.
-export function shortAnswers({ questions: [q, ...more] }: OpenQuestion): readonly { label: string; description: string }[] {
-  if (!q || more.length || q.multiSelect || q.options.length > 2) return [];
+// Up to two answers that stand beside each other in one row of a card: a press on one is the answer. More or longer ones, those
+// with a second line, for which a card has no room, and several questions stand in the side.
+export function shortAnswers({ questions: [q, ...more] }: OpenQuestion): readonly { label: string }[] {
+  if (!q || more.length || q.multiSelect || q.options.length > 2 || q.options.some((o) => o.description.trim())) return [];
   return q.options.reduce((n, o) => n + o.label.length, 0) <= 30 ? q.options : [];
 }
 
@@ -83,7 +83,7 @@ export function overOf(acts: OverActs, c: Chat): Over | null {
 
   if (card.pending && request) {
     const { requestId } = request;
-    const { place, facts } = readWith(model, c, request);
+    const { place, facts } = readWith(c.cwd, request);
     const no = () => acts.onAnswer(c.id, requestId, false);
     return {
       ...over,
@@ -108,7 +108,7 @@ export function overOf(acts: OverActs, c: Chat): Over | null {
   if (card.ask) {
     const { requestId, questions } = card.ask;
     const all: Press = { is: 'main', label: 'Answer', go: () => acts.onOpenChat(c.id) };
-    const short = shortAnswers(card.ask).map(({ label, description }): Press => ({ is: 'other', label, title: description || undefined, go: () => acts.onReply(c.id, requestId, { [questions[0]!.question]: label }) }));
+    const short = shortAnswers(card.ask).map(({ label }): Press => ({ is: 'other', label, go: () => acts.onReply(c.id, requestId, { [questions[0]!.question]: label }) }));
     return { ...over, key: requestId, word: '', ask: card.ask, of: asks.length, notes: asks.length > 1 ? [] : waits, presses: short.length ? short : [all], cut: [all] };
   }
   const look: Press = { is: 'main', label: ours && card.kind === 'question' ? 'Answer' : 'See what it asks', go: () => acts.onOpenChat(c.id) };

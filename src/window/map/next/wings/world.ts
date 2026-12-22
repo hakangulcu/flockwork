@@ -5,7 +5,7 @@ import { asksHim, atWork, talks, teams, wordsOf, works, type MapAgent, type MapC
 import type { Chat as Protocol, Id, Message, TranscriptEvent } from '../../../../shared/protocol';
 import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Squad, type Talk, type Trip, type Wing, isSilent, one } from './model';
 import { clockOf } from '../../../calm/parts';
-import { FAILED, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, usedUp } from '../../../../shared/says';
+import { FAILED, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, silentFor, usedUp } from '../../../../shared/says';
 import { type Arranged, BUNCH } from '../hands/places';
 import { beyondOf, farKey } from './beyond';
 import { clean } from './text';
@@ -80,7 +80,7 @@ export const why = (a: Agent): string => doing(a) || (a.now.result ? clean(a.now
 export function when(m: Model, at: number): string {
   return Math.abs(m.now - at) < 6 * 24 * 60 * MIN ? clock(at) : new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 }
-const untilThen = (m: Model, c: Chat): string => usedUp(c.now.limitResetsAt ? when(m, Date.parse(c.now.limitResetsAt)) : '');
+const untilThen = (m: Model, c: Chat): string => usedUp(c.now.limitResetsAt && !c.now.limitGuess ? when(m, Date.parse(c.now.limitResetsAt)) : '');
 // What stands at the top right of its card.
 // Who needs him steps back for nothing.
 export const calls = (o: Chat | Agent | undefined): boolean => o?.is === 'chat' && (o.asks !== null || o.now.state === 'crashed');
@@ -90,7 +90,7 @@ export function stateOf(m: Model, c: Chat): ChatState {
   if (c.now.state === 'crashed') return { k: 'failed', text: FAILED };
   if (c.now.state === 'account_limit') return { k: 'limit', text: cap(untilThen(m, c)) };
   const quiet = m.now - c.last;
-  if (c.works) return { k: 'works', text: quiet < one(m, 'silent') * MIN ? 'At work' : `Silent for ${lasted(quiet)}` };
+  if (c.works) return { k: 'works', text: quiet < one(m, 'silent') * MIN ? 'At work' : silentFor(lasted(quiet)) };
   if (c.now.state === 'waiting_for_chat') {
     const other = m.byId.get(c.now.waitingFor ?? '');
     return { k: 'rests', text: `Waits for ${other?.is === 'chat' ? short(other, c) : 'a chat'}` };

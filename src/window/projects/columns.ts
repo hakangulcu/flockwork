@@ -187,6 +187,20 @@ export function firstOf(c: Column): { is: 'asks' | 'failed'; chatId: Id; name: s
 
 export const flat = (pieces: readonly Piece[]): Piece[] => pieces.flatMap((x) => [x, ...flat(x.kids)]);
 
+// How he looks at a talk: 'away', nothing that he sees moves with it; 'points', his pointer is in its column.
+export type Looks = 'away' | 'sees' | 'points';
+// Above which chats the talk is drawn open. was: null when he comes in.
+export function openTalks(was: readonly Id[] | null, talks: readonly { id: Id; open: boolean }[], looks: (id: Id) => Looks): Id[] {
+  return talks
+    .filter((t) => {
+      const is = was ? was.includes(t.id) : t.open;
+      if (is === t.open) return is;
+      const how = looks(t.id);
+      return how === 'away' ? t.open : is || how === 'sees'; // it opens slowly while he looks, and never closes then
+    })
+    .map((t) => t.id);
+}
+
 // Who talks with whom: between two that stand one below the other it is a line, with all others a sentence under the lower one.
 function join(model: Model, project: Id, all: readonly Piece[], spoken: Around['spoken']): void {
   const at = new Map(all.map((x, i) => [x.id, i]));
@@ -201,7 +215,7 @@ function join(model: Model, project: Id, all: readonly Piece[], spoken: Around['
         if (t.ageMs >= DAY) continue;
         const [last, other] = row.down ? [all[place]!, x] : [x, all[place]!];
         x.talk = { ...row, by: { name: last.name, vendor: last.vendor }, open: !!t.last && t.ageMs < NEWS && t.sent + t.got > 1 }; // one letter alone is no talk
-        if (x.talk.open) x.talk.before = letterOf(model, other, last.id, t.lastAt);
+        if (row.count > 1) x.talk.before = letterOf(model, other, last.id, t.lastAt);
         continue;
       }
       const other = model.named(id);

@@ -44,6 +44,9 @@ export const modelOn = (model: string | null | undefined, account: string): stri
 // A chat whose CLI ended with an error, on every page. Why stands behind it or in the sentence below.
 export const FAILED = 'Failed';
 export const failedFor = (why: string | null | undefined): string => (why ? `${FAILED}: ${why}` : `${FAILED}.`);
+// One at work without a sign for long. Not "stuck": it may only be slow.
+export const SILENT = 'Silent';
+export const silentFor = (time: string): string => `${SILENT} for ${time}`;
 
 const agentsOf = (c: Chat, state: ChatAgent['state']): ChatAgent[] => (c.agents ?? []).filter((a) => a.state === state);
 const rests = (c: Chat): boolean => c.state === 'idle' || c.state === 'finished_unread';
@@ -68,8 +71,8 @@ function asksNow(c: Chat): Omit<Says, 'chatId'> | null {
 
 function failedNow(c: Chat, { now = Date.now(), account, until }: Around): Omit<Says, 'chatId'> | null {
   const why = c.words?.failed;
-  if (c.quietSince) return { kind: 'failed', text: `No answer for ${span(now - Date.parse(c.quietSince))}.`, at: c.quietSince, quoted: false };
-  if (c.state === 'account_limit') return { kind: 'failed', text: `${modelOn(c.limitModel, account?.(c.accountId) ?? 'its account').replace(/^i/, 'I')} is ${usedUp(c.limitResetsAt && until ? until(c.limitResetsAt) : '')}.`, at: c.lastTurnAt, quoted: false };
+  if (c.quietSince) return { kind: 'failed', text: `${silentFor(span(now - Date.parse(c.quietSince)))}.`, at: c.quietSince, quoted: false };
+  if (c.state === 'account_limit') return { kind: 'failed', text: `${modelOn(c.limitModel, account?.(c.accountId) ?? 'its account').replace(/^i/, 'I')} is ${usedUp(c.limitResetsAt && !c.limitGuess && until ? until(c.limitResetsAt) : '')}.`, at: c.lastTurnAt, quoted: false };
   if (c.state === 'crashed' || (why && !works(c))) return { kind: 'failed', text: failedFor(why?.text), at: why?.at ?? c.lastTurnAt, quoted: false };
   if (c.failedCommand && !works(c)) return { kind: 'failed', text: `The command “${short(plain(`\`${c.failedCommand.split('\n')[0]!}\``), 80)}” failed.`, at: c.lastTurnAt, quoted: false };
   return null;
@@ -123,7 +126,7 @@ const ONLY_READY = [
   new RegExp(`^(?:(?:it|this|that|everything|all(?: of it)?|the (?:task|work|branch|change|code))(?:['’]s| is| are) (?:all |now )?|all )?${ENDS}(?: and ${ENDS})?(?: now| here)?(?: (?:for (?:you|your review|review|the merge)|to (?:be merged|merge|push|review)))?[.!]?$`, 'i'),
   /^(?:(?:hepsi|her şey|iş|görev|artık|şimdi|senin için) )*(?:hazır|bitti|tamamlandı|tamamdır|tamam)[.!]?$/iu,
 ];
-export const onlyReady = (text: string): boolean => ONLY_READY.some((r) => r.test(text.trim()));
+export const onlyReady = (text: string): boolean => text.length < 160 && ONLY_READY.some((r) => r.test(plain(text).trim()));
 
 // The same for a task or any other work of several chats: what waits or failed, else what its lead said last or the line for
 // the user (Message.summary) in what its chats wrote each other since. When that is only "It is ready": what its coder said. messages: those of the app.

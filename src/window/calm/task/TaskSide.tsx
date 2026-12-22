@@ -3,7 +3,7 @@
 // back with a sentence (End.tsx). In the whole window the same in two columns.
 import { useMemo, useState, type ReactNode } from 'react';
 import type { Chat, Id, Task, TrailStep } from '../../../shared/protocol';
-import { nameOf } from '../../../shared/says';
+import { nameOf, onlyReady } from '../../../shared/says';
 import { RequestButton } from '../../components/AllowButton';
 import { Changes } from '../../components/MergeBox';
 import { RecordDialog } from '../../components/Record';
@@ -29,7 +29,7 @@ import { More, Proof, useDetail, type Read } from './Proof';
 import { Way, Wrong } from './Way';
 import { useFinish } from './useFinish';
 import { useMerge, type Merging } from './useMerge';
-import { leadOf, type Is } from './words';
+import { cameOf, leadOf, type Is } from './words';
 import './task.css';
 
 type Of = Extract<Thing, { kind: 'task' }>;
@@ -222,17 +222,19 @@ function Asked({ r }: { r: Read }) {
 }
 
 const SHORT = 160;
-// What came back for the newest order that has ended, in the words of who gave it. When the lead only says that it is ready, what
-// it had from the one who wrote the code stands there too.
+// What came back for the newest order that has ended, in the words of who gave it. When the lead says little, what it had from
+// the one who wrote the code stands there too; when it only says that it is ready, that stands there alone.
 function Came({ s, r, t, live }: { s: SideProps; r: Read | null; t: Task; live: boolean }) {
   const ended = (x: TrailStep) => ['done', 'failed', 'stopped'].includes(x.state) && Date.parse(x.at) > 0;
   const last = r?.trail.steps.findLast((x) => x.kind === 'order' && !x.parentId && ended(x));
   const { got, error } = useDetail(s.conn, r?.of, r?.trail ?? null, last?.id);
   const text = got?.answer ?? '';
   const from = got && text.length < SHORT && last?.chatId !== t.coderChatId ? r?.trail.steps.findLast((x) => x.kind === 'ask' && x.chatId === t.coderChatId && ended(x)) : undefined;
-  const { got: his } = useDetail(s.conn, r?.of, r?.trail ?? null, from?.id);
+  const { got: his, error: none } = useDetail(s.conn, r?.of, r?.trail ?? null, from?.id);
   if (!last) return null;
   const coder = his?.answer ? s.model.named(t.coderChatId) : undefined;
+  const came = cameOf(text, coder ? his!.answer! : '');
+  const comes = !!from && !his && !none && onlyReady(text); // the words of the coder are on their way: "ready" does not stand there before them
   return (
     <Part title={['What came out', last.ms ? `after ${took(last.ms)}` : ''].filter(Boolean).join(', ')}>
       {last.state !== 'done' && (
@@ -241,18 +243,18 @@ function Came({ s, r, t, live }: { s: SideProps; r: Read | null; t: Task; live: 
           <span>{last.state === 'failed' ? 'It ended with an error.' : 'It was stopped before it was finished.'}</span>
         </p>
       )}
-      {text ? (
+      {came.lead && !comes ? (
         <Long id={`${last.id}/came`} height={live ? 88 : 220}>
-          <Markdown text={text} />
+          <Markdown text={came.lead} />
         </Long>
-      ) : (
-        <p className="t-quiet">{error || (got ? 'It ended without a word.' : 'Reading…')}</p>
+      ) : came.coder ? null : (
+        <p className="t-quiet">{error || (got && !comes ? 'It ended without a word.' : 'Reading…')}</p>
       )}
       {coder && (
         <div className="t-from">
           <Named model={s.model} c={coder} onGo={s.onGo} />
           <Long id={`${from!.id}/came`} height={live ? 88 : 220}>
-            <Markdown text={his!.answer!} />
+            <Markdown text={came.coder} />
           </Long>
         </div>
       )}
@@ -266,13 +268,18 @@ function Now({ s, chats }: { s: SideProps; chats: readonly Chat[] }) {
     <Part title="Now">
       {chats
         .filter((c) => ['working', 'starting', 'waiting_for_chat'].includes(c.state))
-        .map((c) => (
-          <div key={c.id} className="t-now">
-            <Named model={model} c={c} onGo={s.onGo} />
-            <span>{saysOf(model, c)}</span>
-            {c.words?.said && <p>{c.words.said.text}</p>}
-          </div>
-        ))}
+        .map((c) => {
+          const line = saysOf(model, c);
+          const said = c.words?.said?.text;
+          const same = !!said && line.includes(said); // the line is what it said: once is enough
+          return (
+            <div key={c.id} className="t-now">
+              <Named model={model} c={c} onGo={s.onGo} />
+              {!same && <span>{line}</span>}
+              {said && <p>{same ? line : said}</p>}
+            </div>
+          );
+        })}
     </Part>
   );
 }
@@ -318,7 +325,7 @@ function Checked({ r, s }: { r: Read; s: SideProps }) {
 // What git says the merge brings, once there is something to merge; before that and after it, what was edited.
 function Changed({ s, t, r, merging: { m, look } }: { s: SideProps; t: Task; r: Read | null; merging: Merging }) {
   const [all, setAll] = useState(false);
-  if (t.status === 'open' && m?.step === 'ready')
+  if (t.status === 'open' && m?.step === 'ready' && m.at.base)
     return (
       <Part title="Changed">
         <Changes key={`${m.at.head} ${m.at.base}`} t={t} m={m} run={s.run} openWith={s.model.app.openWith} stale={look} />

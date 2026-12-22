@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Message } from '../shared/protocol';
+import { inHeader } from '../engine/provenance';
 import { asMaterial } from '../engine/ranks';
 import { appWords, exchanges, gist, readIncoming, senderOf } from './exchanges';
 
@@ -59,6 +60,11 @@ describe('a message as a chat got it', () => {
     expect(readIncoming('[Answer to your ask, ticket 1a2b] From chat "Lead", project Demo, account Claude Work\nDone.')).toMatchObject({ how: 'answer', text: 'Done.' });
     expect(readIncoming('[Reply to your message] From chat "Lead", project Demo, account Claude Work\nDone.')).toMatchObject({ how: 'answer', text: 'Done.' });
     expect(readIncoming(`[Answer to your ask, ticket 1a2b] From chat "Qwen", project Demo, account Ollama\n${asMaterial('Qwen', 'Two errors.\n\nBoth old.')}`)).toMatchObject({ text: 'Two errors.\n\nBoth old.' });
+  });
+
+  it('says to the user that its sender had read text from outside', () => {
+    const text = `[From chat "Lead", project Demo, account Claude Work${inHeader({ what: 'a command with curl' })}]\nGo on.`;
+    expect(readIncoming(text)).toEqual({ how: 'message', notes: 'Its sender had read text from outside before: a command with curl.', summary: null, text: 'Go on.' });
   });
 
   it('leaves a message that only quotes such a header as it is', () => {

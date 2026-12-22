@@ -60,10 +60,10 @@ describe('the areas of a project', () => {
 });
 
 describe('the words on a card', () => {
-  it('say who it waits for, that it is stuck, and how many agents work when those have no room', () => {
+  it('say who it waits for, that it is silent, and how many agents work when those have no room', () => {
     const agents = [agent('x'), agent('y'), agent('z', 'done')];
     const model = modelOf([chat('a', { state: 'waiting_for_chat', waitingFor: 'b' }), chat('b', { state: 'working', quietSince: ago(14) }), chat('c', { state: 'working', agents })]);
-    expect(model.chats.slice(0, 3).map((c) => saysOf(model, c))).toEqual(['Waits for b', 'Nothing new for 14 min', '2 agents at work']);
+    expect(model.chats.slice(0, 3).map((c) => saysOf(model, c))).toEqual(['Waits for b', 'Silent for 14 min', '2 agents at work']);
     expect(saysOf(model, model.chat('c')!, true)).not.toContain('agents');
   });
 
@@ -81,7 +81,7 @@ describe('the words on a card', () => {
 });
 
 it('a request has no Allow until it is known that all of it can be read, and shows signs that cannot be seen', () => {
-  const html = renderToStaticMarkup(createElement(Asks, { id: 'a', p: { requestId: 'r', tool: 'Bash', input: { command: 'ls \u202e~' } }, of: 1, onMore() {}, onAnswer() {} }));
+  const html = renderToStaticMarkup(createElement(Asks, { id: 'a', cwd: '/r', p: { requestId: 'r', tool: 'Bash', input: { command: 'ls \u202e~' } }, of: 1, onMore() {}, onAnswer() {} }));
   expect(html).toContain('>See what<');
   expect(html).not.toContain('>Allow<');
   expect(html).toContain('ls ⟨U+202E⟩~');

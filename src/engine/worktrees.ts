@@ -11,6 +11,7 @@ import path from 'node:path';
 import type { FinishBlocker } from '../shared/protocol.js';
 import { slug } from '../shared/slug.js';
 import { gitCommand } from './git-command.js';
+import { GIT_FILE, readPlain } from './plain-file.js';
 import { runShell, type ShellRun } from './shell.js';
 import { submoduleWork } from './submodules.js';
 import { killTree } from './adapters/common.js';
@@ -519,7 +520,7 @@ export function ownGitDir(worktree: string): string | null {
   try {
     const dotGit = path.join(worktree, '.git');
     if (statSync(dotGit).isDirectory()) return dotGit;
-    const m = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, 'utf8'));
+    const m = /^gitdir:\s*(.+)$/m.exec(readPlain(dotGit, GIT_FILE));
     return m ? path.resolve(worktree, m[1]!.trim()) : null;
   } catch {
     return null;
@@ -529,7 +530,7 @@ export function ownGitDir(worktree: string): string | null {
 export function readCopies(worktree: string): Record<string, string> {
   const dir = ownGitDir(worktree);
   try {
-    return dir ? (JSON.parse(readFileSync(path.join(dir, COPIES_FILE), 'utf8')) as Record<string, string>) : {};
+    return dir ? (JSON.parse(readPlain(path.join(dir, COPIES_FILE))) as Record<string, string>) : {};
   } catch {
     return {};
   }

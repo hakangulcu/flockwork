@@ -1,8 +1,12 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { Account, AccountLimits, Chat, ChatAgent, ChatState, TranscriptItem } from '../shared/protocol';
+import { NO_PLACE, type Account, type AccountLimits, type Chat, type ChatAgent, type ChatState, type RequestAbout, type TranscriptItem } from '../shared/protocol';
 import { leftWords, paceWords } from './accountWords';
+import { warningOf } from './calm/dialogs/limits';
+import { allOf } from './calm/find/found';
+import { useWords } from './calm/settings/use';
+import { alertsOf } from './chatNow';
 import { StatusBar } from './components/chrome';
 import { Home } from './components/Home';
 import { makeDemo } from './demo/data';
@@ -10,6 +14,7 @@ import { withDay, type Day } from './demo/days';
 import { withMapDay } from './demo/map-day';
 import { withQuietDay } from './demo/quiet-day';
 import { withSwarm } from './demo/swarm';
+import { homeNow, piecesOf } from './home-new/brought';
 import { counted, foldedText, holdRows, homeOf, mergeAsks, needCards, needYou, nextMerge, placeCards, share, type Merges, type NeedCard, type Slots } from './home';
 import { areasOf } from './map/scene';
 import { Model, clock, resetTime, tellTimesAs, troubleOf } from './model';
@@ -53,7 +58,7 @@ describe('needs you', () => {
     for (const c of cards) expect(c.text, c.name).not.toBe('');
   });
 
-  it('puts a permission first, then a question, what is stuck, a crash and a limit; of each what holds up more chats, then the oldest', () => {
+  it('puts a permission first, then a question, what is silent, a crash and a limit; of each what holds up more chats, then the oldest', () => {
     const { state } = day('calm');
     const ids = state.app!.chats.filter((c) => c.isCoder).map((c) => c.id);
     const set = (s: ClientState, i: number, to: ChatState, min: number, x: Partial<Chat> = {}) => change(s, ids[i]!, { state: to, step: null, lastTurnAt: ago(min), ...x });
@@ -75,11 +80,16 @@ describe('needs you', () => {
     const heavy = day('heavy').state;
     const coder = 't-sw2-code';
     const card = (s: ClientState) => needCards(modelOf(s)).find((c) => c.id === coder)!;
-    const asks = (tool: string, input: unknown) =>
-      card(say(reduce(heavy, { type: 'permission_answered', chatId: coder, requestId: 'perm-t-sw2' }), coder, ago(1), { type: 'permission_request', requestId: 'r', tool, input }));
+    const asks = (tool: string, input: unknown, about?: RequestAbout) =>
+      card(say(reduce(heavy, { type: 'permission_answered', chatId: coder, requestId: 'perm-t-sw2' }), coder, ago(1), { type: 'permission_request', requestId: 'r', tool, input, about }));
     expect(card(heavy)).toMatchObject({ word: 'Wants to run a command', text: 'npm run index:rebuild', pending: { short: true } });
     expect(asks('Bash', { command: 'x'.repeat(5000) }).pending).toMatchObject({ requestId: 'r', short: false });
     expect(asks('WebFetch', { url: 'https://a.example' }).pending).toMatchObject({ short: false });
+    // What the app knows of it is no part of the line: it is read first, where all of it stands.
+    const cwd = heavy.app!.chats.find((c) => c.id === coder)!.cwd;
+    const about = { place: 'Shop · Search', folder: cwd, branch: null, why: null, order: null, waits: [], facts: [], tellsAll: false };
+    const says = (more: Partial<RequestAbout>) => asks('Bash', { command: 'git push' }, { ...about, ...more }).pending!.short;
+    expect([says({}), says({ facts: ['Pushes to origin'] }), says({ folder: '/elsewhere' }), says({ place: NO_PLACE })]).toEqual([true, false, false, false]);
     // Only a tool that the CLI has for its files changes a file; any other is called by its own name, and all that it gets can be read.
     expect(asks('Write', { file_path: `${heavy.app!.chats.find((c) => c.id === coder)!.cwd}/src/a.ts`, content: 'x' })).toMatchObject({ word: 'Wants to change a.ts', text: 'src/a.ts' });
     const merge = asks('mcp__github__create_or_update_file', { owner: 'acme', repo: 'prod', path: 'deploy.yml', content: 'replicas: 0' });
@@ -120,7 +130,7 @@ it('has a line for each chat that needs the user, with its reason in words; Stop
   expect(line('Coder in Push alerts')).toMatchObject({ text: expect.stringContaining('Asks a question Keep the old token table for one more release?'), buttons: ['Answer'] });
   expect(line('Plan the week')).toMatchObject({ text: expect.stringContaining('Waits in the Claude app') });
   expect(line('Coder in Schema checks')).toMatchObject({ text: expect.stringContaining('Failed The CLI ended with code 1.') });
-  expect(line('Coder in Checkout errors')).toMatchObject({ text: expect.stringContaining('Stuck Nothing new for 14 min, last: npm run test:browser'), buttons: ['Look', 'Stop'] });
+  expect(line('Coder in Checkout errors')).toMatchObject({ text: expect.stringContaining('Silent Nothing new for 14 min, last: npm run test:browser'), buttons: ['Look', 'Stop'] });
   expect(line('Coder in Schema checks')!.buttons).toEqual(['Look', 'Restart*']); // what was "Look" is still that when a stuck chat crashes
   // What does something takes no press at once: another line or another button may just have come there.
   expect([...new Set(lines.flatMap((l) => l.waits))].sort()).toEqual(['Restart', 'Stop']);
@@ -130,7 +140,7 @@ it('folds what is more than about eight into one line that says what they want',
   const cards = needCards(modelOf(day('heavy').state));
   const of = (...kinds: NeedCard['kind'][]) => kinds.map((kind) => ({ ...cards[0]!, kind }));
   expect(foldedText(of('question', 'question', 'question', 'crashed'))).toBe('4 more: 3 questions, 1 failed');
-  expect(foldedText(of('permission', 'stuck', 'limit'))).toBe('3 more: 1 permission, 1 stuck, 1 at its limit');
+  expect(foldedText(of('permission', 'stuck', 'limit'))).toBe('3 more: 1 permission, 1 silent, 1 at its limit');
 });
 
 describe('work that ended with a problem', () => {
@@ -408,6 +418,32 @@ it('names the day of what is not today: until when an account is used up, and wh
   const at = (days: number) => new Date(2026, 11, 22 - days, 14, 5).toISOString();
   expect([0, 1, 6, 7].map((days) => clock(at(days), new Date(2026, 11, 22, 15).getTime()))).toEqual(['14:05', 'Mon 14:05', 'Wed 14:05', '15 Dec, 14:05']);
   tellTimesAs();
+});
+
+it('no page names the next try of the app as the end of a limit, and each says when that try is where there is one', () => {
+  const { state } = day('calm');
+  const soon = ago(-5);
+  const rule = (accounts: string[]) => ({ scope: { level: 'app' as const }, allowedAccounts: null, allowedProviders: null, mayPublish: null, maxChatAgeMinutes: null, text: '', defaults: { accountId: null, model: null, effort: null }, handover: { mode: 'order' as const, accounts } });
+  const searched = (model: Model, c: Chat) => allOf({ model, projects: model.projects, view: 'all', shut: true, hasFolded: false, hasUnfolded: false, needingCount: 0 }).find((f) => f.id === `chat ${c.id}`)!.says();
+  const says = (accounts: string[], key?: string) => {
+    const block = { blockedUntil: soon, blockedAt: ago(0), blockedGuess: true as const };
+    const limits: AccountLimits = { accountId: 'acc-work', fiveHour: { usedPct: 20, resetsAt: ago(-60) }, weekly: null, updatedAt: ago(5), reported: true, ...(key ? { models: { [key]: { resetsAt: null, ...block } } } : block) };
+    const c = { ...state.app!.chats.find((x) => x.accountId === 'acc-work' && !x.removedAt && !x.found)!, state: 'account_limit' as const, limitModel: key ?? null, limitResetsAt: soon, limitGuess: true as const };
+    const app = { ...state.app!, rules: [rule(accounts)], limits: [limits], chats: [c] };
+    const m = new Model(app, {}, new Set(), NOW);
+    const [a, home] = [m.account('acc-work'), homeOf(m, none, ago(0))];
+    const model = key && a.models.find((x) => x.label.toLowerCase().includes(key))?.id;
+    return { search: searched(m, c), card: home.needs.map((n) => n.text).join() || alertsOf(m, c)[0]!.text, left: home.left.find((x) => x.id === a.id)!.note, warns: warningOf(m, a, model)!.text, ...(key ? {} : { line: home.line, brought: homeNow(m, piecesOf(m, none, new Set()), ago(0)).lines.join(' '), settings: useWords(m, a).join('. ') }) };
+  };
+  const tries = `The app tries again ${resetTime(soon, NOW)}`;
+  for (const key of [undefined, 'sonnet']) {
+    const [alone, not] = [says(['acc-work'], key), says([], key)];
+    for (const text of [...Object.values(alone), ...Object.values(not)]) expect(text).toMatch(/used up(?! until)/i);
+    for (const [page, text] of Object.entries(alone)) if (page !== 'line' && page !== 'search') expect(text, page).toContain(tries);
+    for (const text of Object.values(not)) expect(text).not.toContain('tries again');
+  }
+  const known = { ...state.app!.chats.find((x) => x.accountId === 'acc-work' && !x.removedAt && !x.found)!, state: 'account_limit' as const, limitModel: null, limitResetsAt: soon };
+  expect(searched(new Model({ ...state.app!, chats: [known] }, {}, new Set(), NOW), known)).toBe(`Claude Work is used up until ${clock(soon, NOW)}.`);
 });
 
 it('says at an account when it will be used up at this pace, and nothing once that is old', () => {

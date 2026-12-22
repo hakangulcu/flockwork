@@ -43,7 +43,7 @@ describe('his chats', () => {
     expect([returns!.since, returns!.question]).toEqual(['I found them. All 214 came in through the old return form, which did not ask for a country.', 'What shall I do with the 214 returns that have no country?']);
     expect([pdf!.who, pdf!.question, pdf!.about!.place]).toEqual(['Invoice coder', 'npx playwright test tests/invoice-pdf.spec.ts --project=chromium --headed', 'In /Users/demo/.orchestrator/worktrees/invoices-as-pdf'.replace(/\/Users\/[^/]+/, '~')]);
     expect([units!.question, units!.where, units!.choices[0]!.options.map((o) => o.label)]).toEqual(['Which one is the default for a new user?', 'your terminal', ['Metric', 'What the phone is set to']]);
-    expect([slow!.failed, slow!.question, slow!.card.can]).toEqual([true, 'The program was ended from outside, code 137.', 'restart']);
+    expect([slow!.is, slow!.question, slow!.card.can]).toEqual(['failed', 'The program was ended from outside, code 137.', 'restart']);
   });
 });
 
@@ -182,12 +182,24 @@ describe('what stands under his name', () => {
   });
 });
 
+const drawn = (s: ClientState, since: string) => {
+  const none = () => {};
+  return renderToStaticMarkup(createElement(HomeNew, { model: modelOf(s), conn: {} as never, since, noAccount: null, opened: null, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: none, onMerges: none }));
+};
+
+it('marks the card of a chat that failed, not of one that is only silent, also once he has seen it', () => {
+  const { s, since } = day('asks');
+  const html = drawn(change(s, 'h-photos', { quietSince: ago(14) }), since);
+  const lineOf = (id: string) => new RegExp(`<article[^>]*data-item="${id}"[^>]*data-line="(\\w+)"`).exec(html)?.[1];
+  expect(['h-slow', 'h-photos', 'h-returns'].map(lineOf)).toEqual(['failed', 'silent', 'waits']);
+  const seen = new Model(s.app!, s.transcripts, new Set(), NOW, s.answered, false, ['h-slow crashed']);
+  expect(piece(piecesOf(seen), 'h-slow')).toMatchObject({ is: 'rests', failed: true });
+});
+
 it('answers only on the card that is open, and has no Allow before its command was seen to fit', () => {
   const { s, since } = day('asks');
   const draw = (state: ClientState) => {
-    const none = () => {};
-    const html = renderToStaticMarkup(createElement(HomeNew, { model: modelOf(state), conn: {} as never, since, noAccount: null, opened: null, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: none, onMerges: none }));
-    return [...html.matchAll(/<article[^>]*>(.*?)<\/article>/gs)].map(([, x]) => ({ name: /c-name">(.*?)</.exec(x!)?.[1], buttons: [...x!.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map((b) => b[1]).filter((b) => ['Allow', 'Deny', 'Read all of it', 'Do not allow', 'Answer', 'Read it and answer', 'Restart'].includes(b!)) }));
+    return [...drawn(state, since).matchAll(/<article[^>]*>(.*?)<\/article>/gs)].map(([, x]) => ({ name: /c-name">(.*?)</.exec(x!)?.[1], buttons: [...x!.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map((b) => b[1]).filter((b) => ['Allow', 'Deny', 'Read all of it', 'Do not allow', 'Answer', 'Read it and answer', 'Restart'].includes(b!)) }));
   };
   expect(draw(s).filter((x) => x.buttons.length)).toEqual([
     { name: 'Invoices as PDF', buttons: ['Read all of it', 'Do not allow'] },

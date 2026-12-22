@@ -1,10 +1,10 @@
-// Days to look at All projects with (?projects=three, five, one, hidden, agents, eleven, idle): every name and word here is made up.
+// Days to look at All projects with (?projects=three, five, one, hidden, agents, eleven, idle, talk): every name and word here is made up.
 // 'full' is the size of a real one, and it runs (full-day.ts).
-import type { AppState, Chat, ChatAgent, Id, Message, Project, TranscriptEvent } from '../../shared/protocol';
+import type { AppState, Chat, ChatAgent, EngineEvent, Id, Message, Project, TranscriptEvent } from '../../shared/protocol';
 import type { DemoData } from './data';
 import { FULL, MANY, runs } from './full-day';
 
-export const DAYS = ['three', 'five', 'one', 'hidden', 'agents', 'eleven', 'idle', 'full'] as const;
+export const DAYS = ['three', 'five', 'one', 'hidden', 'agents', 'eleven', 'idle', 'talk', 'full'] as const;
 export type ProjectsDay = (typeof DAYS)[number];
 
 const MIN = 60_000;
@@ -60,6 +60,17 @@ const BUSY: Record<string, { who: Who[]; talks?: [from: string, to: string, text
   'docs-site': { who: [{ n: 'Preview of the docs', runs: 'npm run docs:build -- --out /tmp/docs-preview --base /preview/\nnpx serve /tmp/docs-preview', min: 3 }] },
   tooling: { who: [{ n: 'Upgrade the payment library to version 5', a: 'g', says: 'The cause is found: the cache was read before it was written.', agents: [4, 3] }] },
 };
+// 'talk': long words, three that talk, one that has been silent for ten minutes soon, and one to which a letter comes after 25 s.
+const TALKS: Record<string, [from: string, to: string, text: string, min: number][]> = {
+  harbor: [
+    ['Offline sync', 'Sign-in flow', 'Which roles are there, and may a member of two teams have two of them?', 9.7],
+    ['Sign-in flow', 'Offline sync', 'Owner, admin and member. A member of two teams has the higher one of both, on every page and in every export', 9.4],
+    ['Sign-in flow', 'Crash on resume', 'Do you still change resume.ts?', 3],
+    ['Crash on resume', 'Sign-in flow', 'No, it is yours.', 2],
+  ],
+  atlas: [['Search filters', 'Nightly import', 'Which table do I read tomorrow?', 31], ['Nightly import', 'Search filters', 'The import writes the new table from tonight', 27]],
+  'little-shop': [['Dark theme', 'Cost report', 'src/window/report/DayTotalsByPersonAndProject.tsx is mine', 3], ['Cost report', 'Dark theme', 'Look at src/window/report/DayTotalsByPersonAndProject.tsx', 2]],
+};
 const SWARM: Who[] = [
   { n: 'Find and prove every fault before the release', says: '31 areas are read, 54 are still open. Nine faults are proved so far; two of them lose data, and both have a test that fails.', agents: [85, 0] },
   { n: 'Release notes', a: 'g', by: 'Find and prove every fault before the release', says: 'The notes hold what is proved, and nothing else.', min: 5 },
@@ -70,7 +81,7 @@ export function withProjects(data: DemoData, day: ProjectsDay, now = Date.now())
   if (snap?.type !== 'snapshot') return data;
   const { state } = snap;
   const ago = (min: number) => new Date(now - min * MIN).toISOString();
-  const names = NAMES.slice(0, { three: 3, five: 5, one: 1, hidden: 4, agents: 2, eleven: 11, idle: 3, full: 6 }[day]);
+  const names = NAMES.slice(0, { three: 3, five: 5, one: 1, hidden: 4, agents: 2, eleven: 11, idle: 3, talk: 5, full: 6 }[day]);
   const projects: Project[] = names.map((name) => ({ id: name, name, repoPath: `/Users/demo/code/${name}`, baseBranch: 'main', setupCommand: null, copyFiles: [] }));
   const accounts = { w: 'acc-work', p: 'acc-personal', g: 'acc-gemini' };
   const like = state.chats[0]!;
@@ -103,9 +114,9 @@ export function withProjects(data: DemoData, day: ProjectsDay, now = Date.now())
       chats.push(c);
     }
   }
-  for (const p of projects) for (const [from, to, text, min] of busy(p.name).length ? (BUSY[p.name]?.talks ?? []) : [])
+  for (const p of projects) for (const [from, to, text, min] of busy(p.name).length ? ((day === 'talk' ? TALKS[p.name] : BUSY[p.name]?.talks) ?? []) : [])
     if (chats.some((c) => c.name === from) && chats.some((c) => c.name === to)) messages.push({ id: `m${messages.length}`, from: idOf(from), to: idOf(to), kind: 'tell', text, summary: text, replyTo: null, status: 'delivered', reason: null, at: ago(min) } as Message);
-  const many = { three: [31, 24, 18], five: [96, 71, 58, 41, 24], one: [12], hidden: [31, 24, 18, 9], agents: [22, 14], idle: [31, 24, 18], eleven: [31, 58, 62, 112, 24, 9, 7, 5, 3, 2, 1], full: MANY }[day];
+  const many = { three: [31, 24, 18], five: [96, 71, 58, 41, 24], one: [12], hidden: [31, 24, 18, 9], agents: [22, 14], idle: [31, 24, 18], talk: [96, 71, 58, 41, 24], eleven: [31, 58, 62, 112, 24, 9, 7, 5, 3, 2, 1], full: MANY }[day];
   projects.forEach((p, k) => {
     for (let i = 0; i < many[k]!; i++) {
       const min = k * 700 + 60 + i * i * 47 + i * 300;
@@ -113,10 +124,14 @@ export function withProjects(data: DemoData, day: ProjectsDay, now = Date.now())
       chats.push(chat(p.id, `${OLD[(i + 5 * k) % OLD.length]}${i < OLD.length ? '' : ` ${1 + Math.floor(i / OLD.length)}`}`, { accountId: Object.values(accounts)[i % 3]!, createdAt: ago(min + 60), lastTurnAt: ago(min), words: { seq: 9, answeredAt: ago(min), orderAt: ago(min + 30), said: { text: SAID[(i + k) % SAID.length]!, at: ago(min) } }, lookedAt: fresh ? ago(min + 40) : ago(1) }));
     }
   });
+  const letter = (app: AppState, n: number): EngineEvent => {
+    const last = messages.find((m) => m.text.startsWith('The import writes'))!;
+    return n ? { type: 'chat', chat: app.chats[0]! } : { type: 'message', message: { ...last, id: 'later', text: 'The old table goes on Friday', summary: 'The old table goes on Friday', at: new Date().toISOString() } };
+  };
   const next: AppState = { ...state, projects, tasks: [], chats, messages, removedChats: [], messagesHidden: 0, pairs: [] };
   // Its question has answers to pick.
   const asker = chats.find((c) => c.state === 'asked_you');
   const question = asker && { type: 'question' as const, requestId: 'q', questions: [{ header: 'Old tokens', question: asker.words!.asks!.text, multiSelect: false, options: [{ label: 'Yes, for one release', description: '' }, { label: 'No', description: '' }] }] };
   const lines = chats.flatMap((c): TranscriptEvent[] => (c.state === 'needs_permission' ? [{ chatId: c.id, seq: 1, at: ago(3), item: { type: 'permission_request', requestId: 'r', tool: 'Bash', input: { command: BUSY['docs-site']!.who[0]!.runs } } }] : c === asker ? [{ chatId: c.id, seq: 1, at: ago(6), item: question! }] : c.state === 'crashed' ? [{ chatId: c.id, seq: 1, at: ago(40), item: { type: 'error' as const, text: 'The CLI ended with code 1.' } }] : []));
-  return { ...data, events: [{ type: 'snapshot', state: next }, ...lines.map((event) => ({ type: 'transcript' as const, event }))], live: [[]], tick: undefined, ...(day === 'full' && runs(chats, messages, now)) };
+  return { ...data, events: [{ type: 'snapshot', state: next }, ...lines.map((event) => ({ type: 'transcript' as const, event }))], live: [[]], tick: undefined, ...(day === 'full' && runs(chats, messages, now)), ...(day === 'talk' && { stream: { everyMs: 25_000, next: letter } }) };
 }
