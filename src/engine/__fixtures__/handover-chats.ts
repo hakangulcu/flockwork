@@ -104,6 +104,7 @@ function cutCoder(): HandoverBriefInput {
     openAsks: [],
     recentMessages: [],
     transcript: s.events,
+    partial: false,
     orders: { events: s.events.filter((e) => e.item.type === 'user_text'), fromStart: true, gap: false },
     code: {
       at: '2026-12-20T15:30:00Z', folder: '/wt/basket', branch: 'task/coupons', base: 'origin/main', uncommitted: ['src/BasketPage.tsx', 'src/BasketPage.test.tsx', 'src/legacy/price.ts'],
@@ -155,6 +156,7 @@ function movedTwice(): HandoverBriefInput {
     ],
     waiting: 1,
     transcript: s.events,
+    partial: false,
     orders: { events: s.events.filter((e) => e.item.type === 'user_text'), fromStart: true, gap: false },
     code: { at: '2026-12-20T08:20:00Z', folder: '/wt/basket', problem: 'timed out after 5 seconds', branch: null, base: 'main', uncommitted: [], commits: null, moreCommits: false, committed: [], unpushed: null, unfinished: null },
     rules: { text: '', mayPublish: false },
@@ -183,6 +185,7 @@ function outsideReader(): HandoverBriefInput {
     openAsks: [],
     recentMessages: [],
     transcript: s.events,
+    partial: true,
     orders: { events: s.events.filter((e) => e.item.type === 'user_text'), fromStart: false, gap: false },
     historyPath: '/home/u/.claude/projects/-repo-basket/s9.jsonl',
     why: 'user',

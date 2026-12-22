@@ -3945,6 +3945,7 @@ export class Engine {
         ranLocal: this.ranLocal(chat),
         waiting: unread.filter((m) => m.from === 'user' || (m.from !== 'app' && !!this.visiblePeer(viewerAccountId, m.from))).length,
         transcript,
+        partial: records.partial,
         orders,
         code,
         rules: { text: rules.text, mayPublish: rules.mayPublish },

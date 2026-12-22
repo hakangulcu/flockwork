@@ -19,6 +19,7 @@ export interface Orders {
 
 export interface BriefRecords {
   events: TranscriptEvent[]; // the newest lines of the transcript, oldest first
+  partial: boolean; // earlier ones are not here
   orders: Orders;
 }
 
@@ -47,7 +48,8 @@ export function briefRecords(store: Store, chatId: Id): BriefRecords {
   const first = newest.length < NEWEST ? [] : told('ASC', FIRST).filter((e) => e.seq < newest[0]!.seq);
   const begin = db.prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? ORDER BY seq LIMIT 3').all(chatId) as Row[];
   const cutOff = begin.map(parse).some(({ item }) => item.type === 'note' && LEFT_OUT.test(item.text));
-  return { events: events.reverse(), orders: { events: [...first, ...newest], fromStart: !cutOff, gap: first.length > 0 } };
+  events.reverse();
+  return { events, partial: cutOff || (events[0]?.seq ?? 1) > 1, orders: { events: [...first, ...newest], fromStart: !cutOff, gap: first.length > 0 } };
 }
 
 // What the chat sent to others that they have not read yet, oldest first.
@@ -81,7 +83,7 @@ const COMMITS = 20;
 export async function readCode(folder: string, baseBranch: string, at: IsoTime): Promise<CodeFacts> {
   const facts: CodeFacts = { at, folder, branch: null, base: baseBranch, uncommitted: [], commits: null, moreCommits: false, committed: [], unpushed: null, unfinished: null };
   const ask = (...args: string[]) => git(folder, args, { limitMs: GIT_MS });
-  const [status, remote] = await Promise.all([ask('status', '--porcelain', '--branch', '-z', '--untracked-files=normal'), remoteOf(folder, baseBranch)]);
+  const status = await ask('status', '--porcelain', '--branch', '-z', '--untracked-files=normal');
   if (!status.ok) return { ...facts, problem: status.err };
   const [head = '', ...tokens] = status.raw.split('\0').filter(Boolean);
   const on = /^## (?:No commits yet on )?(.+?)(?:\.\.\.(\S+)(?: \[(.*)\])?)?$/.exec(head);
@@ -92,6 +94,7 @@ export async function readCode(folder: string, baseBranch: string, at: IsoTime):
     if (/[RC]/.test(tokens[i]!.slice(0, 2))) i++; // a rename or copy carries its old path next
   }
   facts.unfinished = inProgress(folder);
+  const remote = await remoteOf(folder, baseBranch);
   const theirs = remote ? `refs/remotes/${remote}/${baseBranch}` : '';
   const ref = theirs && (await hasRef(folder, theirs)) ? theirs : `refs/heads/${baseBranch}`;
   if (ref === theirs) facts.base = `${remote}/${baseBranch}`;
@@ -155,7 +158,7 @@ export interface LastTurn {
 
 const flat = (text: string): string => text.replace(/[\s\x85]+/g, ' ').trim();
 const CHECK = /\b(?:tests?|vitest|jest|mocha|playwright|pytest|tox|tsc|typecheck|type-check|lint|eslint|biome|ruff|mypy|build|checks?|verify|cargo|vet|gradlew?|mvn|xcodebuild|make|rspec)\b/i;
-const BACKGROUND = /\b(?:running|runs on) in the background\b|\brunning in background\b/i;
+const BACKGROUND = /^(?:Command|It|Process)\b[^\n]{0,120}\bbackground\b/i; // the CLIs' own words in place of a result
 const CHAIN = /[|;\n]/; // its exit code can hide an error of an earlier part
 const GOES_ON = /^\[From the app\] .*(?:Continue from where you left off|Please go on with your last message)/s;
 const LAST_WORDS = 3; // reports
@@ -173,13 +176,13 @@ const fileOf = (input: unknown): string | null => {
   const f = [i.file_path, i.notebook_path, i.filePath, i.path, i.Path, i.TargetFile, i.AbsolutePath].find((x) => typeof x === 'string' && x);
   return typeof f === 'string' ? f : null;
 };
-const lastLines = (text: string): string => flat(text.trimEnd().split('\n').filter((l) => l.trim()).slice(-3).join(' / '));
+const lastLines = (text: string): string => flat(text.slice(-4_000).trimEnd().split('\n').filter((l) => l.trim()).slice(-3).join(' / '));
 
 function howEnded(command: string, result: Call['result'], check: boolean): string {
   if (!result) return 'no end seen: not known';
   if (result.refused) return 'refused by the user, so it did not run';
-  if (BACKGROUND.test(result.text)) return 'left running in the background: its end is not known';
   if (!result.ok) return 'ended with an error';
+  if (BACKGROUND.test(result.text)) return 'left running in the background: its end is not known';
   return check && CHAIN.test(command) ? 'ended without an error, which for several commands in one speaks only for the last' : 'ended without an error';
 }
 

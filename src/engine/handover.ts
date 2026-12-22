@@ -283,6 +283,7 @@ export interface HandoverBriefInput {
   waiting?: number; // messages to the chat that it has not read
   ranLocal?: boolean; // the chat was on a local model at some time
   transcript: TranscriptEvent[]; // oldest first
+  partial?: boolean; // earlier lines of it are not here; missing: not known
   orders?: Orders; // all that the chat was told; missing: what the transcript has of it
   code?: CodeFacts; // of a coder's worktree; missing: git was not asked
   rules?: { text: string; mayPublish: boolean }; // the user's, as they are now
@@ -616,6 +617,7 @@ export function buildHandoverBrief(input: HandoverBriefInput, nameOf: (id: strin
   if (input.historyPath) {
     header.push(`The full earlier session history can be read on disk at: ${input.historyPath}${work.sinceFresh ? ' (only since the chat last started with a summary like this one)' : ''}`);
   }
+  if (input.partial !== false) header.push('The app read only the newest part of the transcript for this: earlier answers, changes and commands may be missing.');
   header.push(input.project ? `Project: ${input.project.name} (folder: ${chat.cwd})` : `Folder: ${chat.cwd}`);
   if (input.task) {
     const branch = input.task.codeBranch ?? input.task.branch;
