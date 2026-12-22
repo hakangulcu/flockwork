@@ -13,7 +13,7 @@ import { Model, asksThere, inputText, shortPath, wantsTo, writePreview, type Cha
 import { diffStats, fold, type Row, type ToolCall } from '../rows';
 import { appCommand, commandsOf, type Answer, type Choice } from '../slash';
 import { useBeside } from '../state/live';
-import { useSession } from '../state/session';
+import { ownWords, sendDraft, useDraft } from '../state/drafts';
 import { LoadLines, present } from '../state/transcript';
 import { Icon, Mark, accColor } from './icons';
 import { ALLOW_HOLD_MS } from '../allowGuard';
@@ -189,7 +189,7 @@ interface ComposerProps {
 
 export function Composer(props: ComposerProps) {
   const { model, c, run, drafted, onDrafted, term } = props;
-  const [draft, setDraft] = useSession(`composer:${c.id}`, '');
+  const [draft, setDraft] = useDraft(`composer:${c.id}`, '');
   const [images, setImages] = usePasted(c.id);
   const [{ note, good }, setSaid] = useState({ note: '', good: false });
   const setNote = (text: string, ok = false) => setSaid({ note: text, good: ok });
@@ -290,10 +290,10 @@ export function Composer(props: ComposerProps) {
     if (shell) {
       // The one place a shell command comes from: the user's own Enter.
       if (text === '!') return;
-      setDraft('');
+      const { taken, refused } = sendDraft(`composer:${c.id}`);
       setNote('');
-      run({ type: 'run_shell', chatId: c.id, command: text.slice(1) }, false).catch((e: unknown) => {
-        setDraft((d) => d || text);
+      run({ type: 'run_shell', chatId: c.id, command: text.slice(1) }, false).then(taken, (e: unknown) => {
+        refused();
         tell(text, why(e), false);
       });
       return;
@@ -303,14 +303,14 @@ export function Composer(props: ComposerProps) {
     if (answers?.hidden) return setNote('Not sent: it asks you a question too, and would take this as the answer. Allow or deny the request first, then you see the question.');
     if (answers && Date.now() - asked.current.at < ALLOW_HOLD_MS) return setNote('Not sent: it has just asked you something. Send again to answer it with this.');
     const sent = images;
-    setDraft('');
+    const { taken, refused } = sendDraft(`composer:${c.id}`);
     setImages(() => []);
     setNote('');
-    run({ type: 'send', chatId: c.id, text, ...(sent.length ? { images: sent.map(({ mimeType, data }) => ({ mimeType, data })) } : {}) }, props.onSay && false).catch((e: unknown) => {
+    run({ type: 'send', chatId: c.id, text, ...(sent.length ? { images: sent.map(({ mimeType, data }) => ({ mimeType, data })) } : {}) }, props.onSay && false).then(taken, (e: unknown) => {
       props.onSay?.(text.split('\n')[0]!, why(e));
-      if (props.onSay && text.startsWith('/') && !sent.length) return; // a command the app does not run: its line says why
+      if (props.onSay && text.startsWith('/') && !sent.length) return taken(); // a command the app does not run: its line says why
       // Refused (a command the app does not run, an image too large): the text and images come back to fix.
-      setDraft((d) => d || text);
+      refused();
       setImages((list) => (list.length ? list : sent));
     });
   };
@@ -536,11 +536,11 @@ export function Composer(props: ComposerProps) {
 const SHELL_LINES = 16;
 
 // "! npm test" and what it printed: the last lines while it runs, the first ones when it is done.
-export function ShellRow({ c, row }: { c: Chat; row: Extract<Row, { kind: 'shell' }> }) {
+export function ShellRow({ c, row, run }: { c: Chat; row: Extract<Row, { kind: 'shell' }>; run: Run }) {
   const live = useBeside(c.id).live.shell;
   const runs = !row.end && c.shell?.id === row.id;
   const { end } = row;
-  const how = runs ? 'Running. Esc ends it.' : !end ? 'It was cut off.' : end.ended ? `${end.ended}.` : end.exitCode ? `Exit code ${end.exitCode}` : end.text ? null : 'No output';
+  const how = runs ? 'Running.' : !end ? 'It was cut off.' : end.ended ? `${end.ended}.` : end.exitCode ? `Exit code ${end.exitCode}` : end.text ? null : 'No output';
   const text = runs ? (live ?? '').trimEnd().split('\n').slice(-SHELL_LINES).join('\n') : (end?.text ?? '');
   return (
     <div className="row sh">
@@ -550,11 +550,22 @@ export function ShellRow({ c, row }: { c: Chat; row: Extract<Row, { kind: 'shell
       </div>
       <div className="got">
         {text && <Folded plus id={row.key} text={text} lines={SHELL_LINES} />}
-        {how && <p className={end && (end.exitCode || end.ended) ? 'bad' : 'note'}>{how}</p>}
+        {how && (
+          <p className={end && (end.exitCode || end.ended) ? 'bad' : 'note'}>
+            {how} {runs && <EndCommand c={c} run={run} />}
+          </p>
+        )}
       </div>
     </div>
   );
 }
+
+// Esc ends it too, but only while the message box has the keys.
+export const EndCommand = ({ c, run }: { c: Chat; run: Run }) => (
+  <Button small type="button" title={`End “${c.shell?.command}” and all it started`} onClick={() => void run({ type: 'stop_shell', chatId: c.id }).catch(() => {})}>
+    End the command
+  </Button>
+);
 
 /* ---------- cards ---------- */
 
@@ -620,8 +631,9 @@ function Permission({ requestId, tool, input, about, of = 1, whole: at1, onAnswe
 
 // A question the chat asked the user: pick an option (or several), or write an own answer (here or in the
 // message box), or skip it. One that could not be read shows raw, with Skip only: the chat waits for an answer.
-// What was picked so far survives the card unmounting (a long transcript draws only the rows in view).
-const drafts = new Map<string, { picked: Record<number, string[]>; own: Record<number, string> }>();
+// What was picked so far survives the card unmounting (a long transcript draws only the rows in view), his own words a restart too:
+// App lets go of them once the engine has the answer.
+const choices = new Map<string, Record<number, string[]>>();
 
 interface QuestionProps {
   id: string; // of the chat and its request
@@ -636,27 +648,21 @@ export const QuestionCard = (props: QuestionProps) => <Question key={props.id} {
 
 function Question(props: QuestionProps) {
   const { id, questions, raw, of = 1, field, onAnswer } = props;
-  const [picked, setPickedState] = useState<Record<number, string[]>>(() => drafts.get(id)?.picked ?? {});
-  const [own, setOwnState] = useState<Record<number, string>>(() => drafts.get(id)?.own ?? {});
+  const [picked, setPickedState] = useState<Record<number, string[]>>(() => choices.get(id) ?? {});
+  const [own, setOwn] = useDraft<Record<number, string>>(ownWords(id.slice(0, id.indexOf(':')), questions), {});
   const setPicked = (f: (p: Record<number, string[]>) => Record<number, string[]>) =>
     setPickedState((p) => {
       const next = f(p);
-      drafts.set(id, { picked: next, own: drafts.get(id)?.own ?? {} });
-      return next;
-    });
-  const setOwn = (f: (p: Record<number, string>) => Record<number, string>) =>
-    setOwnState((p) => {
-      const next = f(p);
-      drafts.set(id, { picked: drafts.get(id)?.picked ?? {}, own: next });
+      choices.set(id, next);
       return next;
     });
   const answerOf = (i: number) => own[i]?.trim() || (picked[i] ?? []).join(', ');
   const ready = questions.length > 0 && questions.every((_, i) => answerOf(i));
   const [shownAt] = useState(Date.now);
-  // What he wrote goes only when it arrived.
-  const send = (answers: Record<string, string> | null) => void Promise.resolve(onAnswer(answers)).then((ok) => ok && drafts.delete(id));
+  // What he picked goes only when it arrived; App does the same with his own words.
+  const send = (answers: Record<string, string> | null) => void Promise.resolve(onAnswer(answers)).then((ok) => ok && choices.delete(id));
   const one = questions.length === 1;
-  const [below] = useState(() => !!field && one && !drafts.get(id)?.own[0]); // what was typed into its own field stays there
+  const [below] = useState(() => !!field && one && !own[0]); // what was typed into its own field stays there
   const pick = (i: number, q: UserQuestion, label: string) => {
     if (Date.now() - shownAt < ALLOW_HOLD_MS) return; // a click for what stood here before
     setPicked((p) => {
