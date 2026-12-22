@@ -18,6 +18,8 @@ import { SidePanel, type Panel } from './components/SidePanel';
 import { TrailView } from './components/Trail';
 import { OpenTrail } from './components/TrailButton';
 import { Settings, placeName, type Section, type SettingsAt } from './components/Settings';
+import { FirstSteps } from './calm/settings/FirstSteps';
+import { isNew } from './calm/settings/first';
 import { MapView } from './map/MapView';
 import type { ChatActs } from './map/chatItems';
 import { ChatWants } from './map/next/ChatWants';
@@ -675,6 +677,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           e.preventDefault();
           side.onBack();
         }
+        else if (NEXT && treeOpen) setTreeOpen(false); // it lies over the page
         else if (shuts === 'tree') tree!.shut();
         else if (shuts === 'over') shutOver();
         else if (shuts === 'full') {
@@ -707,7 +710,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           return;
         }
         case 'find': {
-          if (width <= NO_TREE || settings || page === 'home') return;
+          if (width <= NO_TREE || settings || (!NEXT && page === 'home')) return;
           e.preventDefault();
           setTreeOpen(true);
           setFinds((n) => n + 1);
@@ -1101,10 +1104,17 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   };
   const viewTasks = shown !== 'all' ? model.openTasks(shown) : [];
   const ready = new Map(merges.size ? readyTasks(model, merges).map((t) => [t.taskId, `Ready to ${t.push ? 'push' : 'merge'}`]) : []);
-  const hasFolded = viewTasks.some((t) => folded.has(t.id));
-  const hasUnfolded = viewTasks.some((t) => !folded.has(t.id));
+  const hasFolded = !NEXT && viewTasks.some((t) => folded.has(t.id));
+  const hasUnfolded = !NEXT && viewTasks.some((t) => !folded.has(t.id));
+  // Home and All projects, before there is anything to show on them.
+  const firstSteps = NEXT && isNew(model) && (
+    <FirstSteps model={model} run={run} onAccount={(id) => openSettings('a:' + id)} onSettings={openSetup} onFolder={() => setDialog('first')}>
+      {offbar}
+      {toastBox}
+    </FirstSteps>
+  );
   // All projects, before there is one.
-  const nothing = (
+  const nothing = firstSteps || (
     <main className="map" aria-label="Live map">
       {offbar}
       <div className="over">
@@ -1253,6 +1263,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         onRecord={setRecordOf}
         onNewChatIn={(id) => openNew({ project: id })}
         onRemoveProject={askRemoveProject}
+        onList={NEXT ? () => setTreeOpen(!treeOpen) : undefined}
+        list={treeOpen}
         onImport={() => setDialog('existing')}
         onHistory={openHistory}
         onPalette={() => setPaletteOpen(true)}
@@ -1260,7 +1272,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       />
       <div className="body" ref={bodyRef}>
         <Mended at={`${page} ${view} ${!!settings} ${!!trailOf} ${fullChat?.id}`} onBroken={(is) => (broken.current = is)}>
-          {page === 'map' && treeOpen && <Tree
+          {(NEXT || page === 'map') && treeOpen && <Tree
             model={model}
             view={view}
             sel={sel}
@@ -1311,7 +1323,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             />
           )}
           <div className="mid" hidden={!!fullChat}>
-            {page === 'home' && NEXT && (
+            {page === 'home' && firstSteps}
+            {page === 'home' && NEXT && !firstSteps && (
               <Suspense>
                 <NextHome
                   model={model}
@@ -1459,13 +1472,18 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       </div>
       <StatusBar hidden={!!settings} model={model} needs={needing.length} status={status} engineNote={engineNote} onNeeds={nextNeeding} onSetup={openSetup}>
         <Waiting model={model} log={logShows} onOpenChat={open} onLog={showLog} />
+        {NEXT && demo !== null && (
+          <Button small title={`Recorded sample events, not your chats. ${demo}`} onClick={() => openSettings('share')}>
+            Demo data
+          </Button>
+        )}
       </StatusBar>
       {demo === null && lastRun && (
         <MessageBar className="at-end" onDismiss={() => setLastRun(null)}>
           {lastRun}
         </MessageBar>
       )}
-      {demo !== null && (
+      {!NEXT && demo !== null && (
         <MessageBar
           className="at-end proto"
           actions={
@@ -1491,6 +1509,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             forget('newchat:', TYPED);
           }}
           onOpened={openSoon}
+          onSay={say}
           onSetup={(place) => (place ? openSettings(place, 'permissions') : openSetup())}
         />
       )}
@@ -1565,6 +1584,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           run={run}
           onClose={() => setDialog('')}
           onOpened={openSoon}
+          onSay={say}
         />
       )}
     </LoadLines>

@@ -47,6 +47,8 @@ export function TopBar(props: {
   onRecord(id: Id): void;
   onNewChatIn?(id: Id): void;
   onRemoveProject?(id: Id): void;
+  list?: boolean; // the list of all chats shows
+  onList?(): void;
   onImport(): void;
   onHistory(): void;
   onPalette(): void;
@@ -184,6 +186,7 @@ export function TopBar(props: {
   ];
   const more: MenuItem[] = [
     { label: 'Find or do anything', keys: '⌘K', onPick: props.onPalette },
+    ...(props.onList ? [{ label: props.list ? 'Hide the list of chats' : 'List of chats', keys: '⌘F', onPick: props.onList }] : []),
     { label: 'Import chats', onPick: props.onImport },
     { label: 'History', title: 'Chats that were open on this Mac and are closed now', onPick: props.onHistory },
     { label: 'Settings', keys: '⌘,', title: 'Accounts, limits, permissions, chats, projects and look', onPick: props.onSettings },

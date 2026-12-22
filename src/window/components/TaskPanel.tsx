@@ -3,7 +3,7 @@ import { useState } from 'react';
 import type { FinishResult, Id, Task } from '../../shared/protocol';
 import { accountText } from '../accountWords';
 import { Model, clock, shortPath, tok } from '../model';
-import { editorOf, openLines, useLink } from '../openIn';
+import { openLines, useLink, withOpen } from '../openIn';
 import { saysOf, signOf } from '../map/scene';
 import { sameWorkOf } from '../sameWork';
 import { chatUrgency, chatsText } from '../taskFold';
@@ -101,17 +101,18 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
   const started = isOpen || t.status === 'done';
   const record: MenuItem = { label: 'Write a record…', title: 'Who gave which work to whom, and what came of it, as two files', onPick: () => setRecording(true) };
   const opens: MenuItem[] = openLines(model.app.openWith, run, { taskId: t.id }, t.worktreePath, link);
-  const items: MenuItem[] = isOpen
+  const own: MenuItem[] = isOpen
     ? [
-        ...opens,
-        ...(opens.length ? (['line'] as const) : []),
         { label: folded ? 'Unfold on the map' : 'Fold on the map', title: 'Also in the list of chats', onPick: () => onToggleFold(t.id) },
         record,
         'line',
         { label: 'Stop everyone', title: 'Stops every chat in this task', disabled: !running, onPick: () => void run({ type: 'stop_task', taskId: t.id }, `Stopped everyone in ${t.name}`) },
         { label: 'Finish task', title: 'Removes its copy of the code. Asks first, and checks that nothing would be lost', disabled: asking || !!kept, onPick: () => setAsking(true) },
       ]
-    : [...opens, ...(started ? [...(opens.length ? (['line'] as const) : []), record] : [])];
+    : started
+      ? [record]
+      : [];
+  const items = withOpen(opens, own); // what ends it is the last
   return (
     <section className="cp" aria-label={`Task ${t.name}`}>
       <PanelHead name={t.name} where={`${{ open: 'Task', done: 'Done task', suggested: 'Suggested task', dismissed: 'Dismissed task' }[t.status]} in ${model.project(t.projectId)?.name ?? 'a removed project'}`}>
@@ -219,7 +220,7 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
         ) : null}
         {isOpen && t.worktreePath && t.branch && (
           <div hidden={asking && !kept}>
-            <MergeBox t={t} coder={coder} run={run} same={sameWorkOf(model, t)} editor={editorOf(model.app.openWith)} onFinish={kept ? undefined : () => setAsking(true)} />
+            <MergeBox t={t} coder={coder} run={run} same={sameWorkOf(model, t)} openWith={model.app.openWith} onFinish={kept ? undefined : () => setAsking(true)} />
           </div>
         )}
         {started && (
