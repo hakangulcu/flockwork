@@ -889,7 +889,9 @@ it('shows a chat that another one started through scripts under it, with one ask
   expect(beta).toMatchObject({ parentId: h.chat('Alpha').id, projectId: h.chat('Alpha').projectId, taskId, isCoder: false, unread: false });
   expect(beta.found).toBeTruthy();
   expect(messages()[0]).toMatchObject({ from: h.chat('Alpha').id, to: beta.id, status: 'delivered', reason: 'Its agent "Critic" ran the command.' });
-  write(file, { type: 'assistant', uuid: 'a0', message: { model: 'sonnet', stop_reason: 'tool_use', content: [{ type: 'text', text: 'Let me look' }, { type: 'tool_use', id: 't', name: 'Read', input: {} }] } }, result('t', 'text'), answered('a1', 'The plan is fine'));
+  write(file, { type: 'assistant', uuid: 'a0', message: { model: 'sonnet', stop_reason: 'tool_use', content: [{ type: 'text', text: 'Let me look' }, { type: 'tool_use', id: 't', name: 'Read', input: {} }] } }, result('t', 'text'));
+  // What the user types into the turn is no prompt of its own: the ask stays open.
+  write(file, { type: 'attachment', uuid: 'q', attachment: { type: 'queued_command', prompt: 'look at the dates too', commandMode: 'prompt', origin: { kind: 'human' } } }, answered('a1', 'The plan is fine'));
   first.close();
   await h.waitFor(() => messages().length === 2, 'the answer');
   expect(exchanged()).toEqual([['ask', '<task>Review the plan</task>', 'answered'], ['answer', 'The plan is fine', '']]);

@@ -792,7 +792,7 @@ export class OutsideFollower {
     if (prev?.floor) {
       const { floor, gate } = prev;
       const ownTo = gate ? loadFollowCursor(this.deps.store, chat.id)?.ownTo : undefined; // the CLI can have ended during this read
-      const prompt = gate && mode === 'append' ? fresh.findIndex((e) => e.item.type === 'user_text') : -1;
+      const prompt = gate && mode === 'append' ? fresh.findIndex((e) => e.item.type === 'user_text' && !e.item.within) : -1;
       if (gate || prev.own || mode === 'replace') {
         fresh = fresh.filter((e, i) => e.at > floor || (prompt >= 0 && i >= prompt));
         if (mode === 'replace') unreadable = unreadable.filter((u) => u.at > floor);
@@ -813,7 +813,7 @@ export class OutsideFollower {
       if (own === 'idle' && fresh.length) {
         // The app's own CLI has the session open too. A prompt that is not the app's came from outside: that CLI does not
         // know it and would go on from before it.
-        if (!fresh.some((e) => e.item.type === 'user_text')) fresh = [];
+        if (!fresh.some((e) => e.item.type === 'user_text' && !e.item.within)) fresh = [];
         else if (chat.runs === 'screen' && Date.now() - read.mtimeMs < TYPED_MS) return false;
         else this.deps.endOwnCli(chat);
       }

@@ -536,7 +536,7 @@ export function parseClaudeLines(
         const text = !isMeta && commandMode === 'prompt' && (origin?.kind ?? 'human') === 'human' ? asTyped(prompt, m.attachment) : '';
         if (text && emit) {
           userPrompts.push(text);
-          entries.push({ at, key, item: { type: 'user_text', text: capText(text, TEXT_MAX), from: 'user' }, meanwhile: true });
+          entries.push({ at, key, item: { type: 'user_text', text: capText(text, TEXT_MAX), from: 'user', within: true } });
         }
         continue;
       }
@@ -767,7 +767,7 @@ async function* linesFromEnd(handle: fs.promises.FileHandle, size: number): Asyn
 }
 
 // What starts a turn: a prompt of the user's or a message of another chat.
-export const isOrder = ({ item, peer, meanwhile }: ImportedTranscriptEntry): boolean => (item.type === 'user_text' && !meanwhile) || peer?.side === 'received';
+export const isOrder = ({ item, peer }: ImportedTranscriptEntry): boolean => (item.type === 'user_text' && !item.within) || peer?.side === 'received';
 
 const ORDER_WITHIN = 64 * 1024 * 1024;
 const SAYS_HOW_IT_ENDED = /"type":"(?:user|attachment|queue-operation)"/;

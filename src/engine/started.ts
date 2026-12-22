@@ -282,6 +282,7 @@ export class StartedChats {
 
   private line(k: Runs, { seq, at, item }: TranscriptEvent): void {
     if (item.type === 'user_text') {
+      if (item.within) return;
       this.close(k);
       if (item.from !== 'user') return;
       const ms = Date.parse(at);
