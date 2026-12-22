@@ -727,9 +727,9 @@ function byTheClock() {
   };
   return { begin, work, resets };
 }
-const warned = () => told().filter((t) => t.startsWith('Work will be full at '));
+const warned = () => told().filter((t) => t.startsWith('Work will be used up at about '));
 
-it('a limit that will be full before it resets: said once, to who has a chat at work that stops there, and kept over a restart', async () => {
+it('a limit that will be used up before it resets: said once, to who has a chat at work that stops there, and kept over a restart', async () => {
   const { begin, work, resets } = byTheClock();
   const pace = () => h.engine.snapshot().limits.find((l) => l.accountId === h.account('Work').id)!.pace;
   const listed = () => JSON.parse(h.engine.toolListChats(id('Other')).text).limitsLeft.map((l: { fullAtThisPace?: string }) => l.fullAtThisPace);
