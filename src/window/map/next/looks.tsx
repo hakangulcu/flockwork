@@ -1,5 +1,5 @@
-// THE LOOK GOES HERE, and into looks.css. One component per kind of thing: props in, markup out. No state, no effects, no
-// places; what stands here now is plain on purpose.
+// The plain look, and what any look is: a MapLook. One component per kind of thing: props in, markup out. No effects, no
+// places. The real one is made beside it (look/) and goes into <MapNext look>; this one stays for tests and measurements.
 //
 // - Things (You, Lead, Chat, Team, Agent, Older) are HTML. Their size `near` is measured off the screen and gives the box, with
 //   the width that their CSS says; `middle` and `far` have to fit into that box. The box can be a little larger than asked for.
@@ -7,19 +7,37 @@
 // - Lines are SVG, in px of the map. Words stand on them in HTML, measured too; `short`: there was no room for all of them.
 // - [data-touch] on what surrounds each of these says on, near or off (touch.ts): fade and lift with CSS alone.
 // - [data-grip] is where a thing is taken to be carried. Buttons in a thing work as buttons.
-import type { ReactNode } from 'react';
+import { createContext, type ReactNode } from 'react';
 import { ago } from '../../model';
-import type { Way } from '../geometry/travel';
-import type { Size } from '../stage/sight';
+import { wayOf, type Way } from '../geometry/travel';
+import type { Drawn } from '../geometry/types';
+import type { Pad, Size, Steps } from '../stage/sight';
 import { useClock } from './clock';
+import { lay } from './ground';
 import type { AgentThing, ChatThing, LeadLine, Move, OlderThing, Result, TalkLine, TeamThing, Thing, Tie, You } from './scene';
 import './looks.css';
 
-export const RADIUS = 10; // of the corners of a line, also for what travels along it
-
-interface Look<T> {
+export interface Look<T> {
   thing: T;
   size: Size;
+}
+export interface OnWay<T> {
+  tie: T;
+  way: Way; // `d` for a path, at(share) for a point on it with its direction
+  size: Size;
+}
+
+// Made once, outside every component: another object draws and measures all of the map again.
+export interface MapLook {
+  Thing(p: Look<Thing>): ReactNode;
+  Line(p: OnWay<Tie>): ReactNode; // SVG
+  Words(p: { tie: Tie; short: boolean }): ReactNode; // around those of a talk is a button
+  Mover(p: { is: Move['is']; n: number }): ReactNode; // what moves along a line, its middle on the line. n: so many at once
+  Tools(p: { fit(): void; zoom(by: number): void; tidy(): void }): ReactNode;
+  lay: typeof lay; // where all stands. A design with a form of its own brings its own: pure, and `was` itself when nothing changed
+  way(drawn: Drawn, tie: Tie): Way; // how a line goes through the points of `lay`; what moves follows it
+  steps: Steps; // from which zoom on `middle` and `near` show
+  pad: Pad; // what tools cover, and the air round the map
 }
 
 function YouLook({ thing }: Look<You>) {
@@ -117,7 +135,7 @@ function ResultLook({ result }: { result: Result }) {
   );
 }
 
-export function LookOf({ thing: t, size }: Look<Thing>): ReactNode {
+function ThingLook({ thing: t, size }: Look<Thing>): ReactNode {
   switch (t.kind) {
     case 'you':
       return <YouLook thing={t} size={size} />;
@@ -136,12 +154,6 @@ export function LookOf({ thing: t, size }: Look<Thing>): ReactNode {
 
 /* ---------- lines, in SVG ---------- */
 
-interface OnWay<T> {
-  tie: T;
-  way: Way; // `d` for a path, at(share) for a point on it with its direction
-  size: Size;
-}
-
 function LeadLineLook({ tie, way }: OnWay<LeadLine>) {
   return <path className="nx-lead" d={way.d} data-works={tie.works || undefined} />;
 }
@@ -158,12 +170,12 @@ function TalkLineLook({ tie, way }: OnWay<TalkLine>) {
   );
 }
 
-export function LineLookOf({ tie, way, size }: OnWay<Tie>): ReactNode {
+function LineLook({ tie, way, size }: OnWay<Tie>): ReactNode {
   return tie.kind === 'leads' ? <LeadLineLook tie={tie} way={way} size={size} /> : <TalkLineLook tie={tie} way={way} size={size} />;
 }
 
-// In what is a button around it, when it is a talk. They stand there at every size: .stage-world[data-size=far] hides them.
-export function WordsLook({ tie, short }: { tie: Tie; short: boolean }) {
+// They stand there at every size: .stage-world[data-size=far] hides them.
+function WordsLook({ tie, short }: { tie: Tie; short: boolean }) {
   return (
     <span className="nx-words" data-short={short || undefined}>
       {tie.kind === 'talks' && tie.count > 1 && <b>{tie.count} </b>}
@@ -174,8 +186,7 @@ export function WordsLook({ tie, short }: { tie: Tie; short: boolean }) {
 
 /* ---------- on its way, and the tools ---------- */
 
-// What moves along a line. Its middle is on the line. n: so many at once.
-export function MoverLook({ is, n }: { is: Move['is']; n: number }) {
+function MoverLook({ is, n }: { is: Move['is']; n: number }) {
   return (
     <span className="nx-mover" data-is={is}>
       {n > 1 && n}
@@ -183,7 +194,7 @@ export function MoverLook({ is, n }: { is: Move['is']; n: number }) {
   );
 }
 
-export function ToolsLook({ fit, zoom, tidy }: { fit(): void; zoom(by: number): void; tidy(): void }) {
+function ToolsLook({ fit, zoom, tidy }: { fit(): void; zoom(by: number): void; tidy(): void }) {
   return (
     <div className="nx-tools">
       <button onClick={tidy}>Tidy up</button>
@@ -203,3 +214,16 @@ export function Age({ at }: { at: string | null }) {
   const now = useClock();
   return at ? <time dateTime={at}>{ago(at, now)}</time> : null;
 }
+
+export const PLAIN: MapLook = {
+  Thing: ThingLook,
+  Line: LineLook,
+  Words: WordsLook,
+  Mover: MoverLook,
+  Tools: ToolsLook,
+  lay,
+  way: (drawn) => wayOf(drawn.pts, 10),
+  steps: { middle: 0.35, near: 0.6 },
+  pad: { left: 24, top: 16, right: 24, bottom: 56 },
+};
+export const LookContext = createContext(PLAIN);

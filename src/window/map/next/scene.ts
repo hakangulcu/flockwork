@@ -2,7 +2,8 @@
 // What did not change is the same object as last time, so it is neither drawn nor measured nor laid out again.
 import { WAITS_FOR_USER } from '../../../shared/describe';
 import { atWork, asksHim, pairKey, talks, teams, wordsOf, works, type MapAgent, type MapChat, type MapEvent, type MapState, type Team, type Work } from '../../../shared/map-data';
-import type { Id, IsoTime, Provider } from '../../../shared/protocol';
+import type { Id, IsoTime, Provider, TranscriptEvent } from '../../../shared/protocol';
+import { resultLine } from '../../../shared/result';
 
 /* ---------- things: each has a place ---------- */
 
@@ -270,6 +271,24 @@ function ordersOf(s: MapState): Map<Id, Order> {
   const out = new Map<Id, Order>();
   for (const m of s.messages) if (m.from === 'user' && m.kind === 'user' && !m.byApp && m.status !== 'dropped' && m.status !== 'failed') out.set(m.to, { words: wordsOf(m), at: m.at });
   return out;
+}
+
+/* ---------- what a chat said last ---------- */
+
+const sentences = new WeakMap<readonly TranscriptEvent[], string>();
+// The same object while nobody said anything new: then nothing at all is worked out again for a new line of a transcript.
+export function lastSaid(all: Readonly<Record<Id, readonly TranscriptEvent[]>>, was: Record<Id, string>): Record<Id, string> {
+  const out: Record<Id, string> = {};
+  for (const [id, lines] of Object.entries(all)) {
+    let text = sentences.get(lines);
+    if (text === undefined) {
+      const item = lines.findLast((e) => e.item.type === 'assistant_text')?.item;
+      sentences.set(lines, (text = item?.type === 'assistant_text' ? resultLine(item.text) : ''));
+    }
+    if (text) out[id] = text;
+  }
+  const keys = Object.keys(out);
+  return keys.length === Object.keys(was).length && keys.every((k) => out[k] === was[k]) ? was : out;
 }
 
 /* ---------- what stays the same ---------- */

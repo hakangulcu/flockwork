@@ -1,10 +1,10 @@
 // What is on its way along the lines. It goes along the line as it is drawn: when that gets another way, it goes on from where
 // it is; when the line leaves, so does it. The same news on the same line while one is still on its way is counted on that one.
-import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { memo, use, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import type { Pt } from '../geometry/types';
 import type { Way } from '../geometry/travel';
 import { travel, type Trip } from '../stage/travel';
-import { MoverLook } from './looks';
+import { LookContext } from './looks';
 import type { Move } from './scene';
 
 const MOST = 24; // at once: more than that nobody can follow, and what they did shows anyway
@@ -36,6 +36,7 @@ export const Trips = memo(function Trips({ ref, ways }: { ref?: Ref<TripsHandle>
 });
 
 function One({ going, way, onEnd }: { going: Going; way: Way | undefined; onEnd(key: string): void }) {
+  const { Mover } = use(LookContext);
   const el = useRef<HTMLDivElement>(null);
   const trip = useRef<Trip | null>(null);
   const until = useRef(0);
@@ -65,7 +66,7 @@ function One({ going, way, onEnd }: { going: Going; way: Way | undefined; onEnd(
   useEffect(() => () => trip.current?.stop(), []);
   return (
     <div ref={el} className="nx-trip" aria-hidden="true">
-      <MoverLook is={going.is} n={going.n} />
+      <Mover is={going.is} n={going.n} />
     </div>
   );
 }
