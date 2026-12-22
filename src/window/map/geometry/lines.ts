@@ -56,8 +56,8 @@ export function draw(places: Places, lines: readonly Line[], before: Drawing = {
   // Where some came too close to each other, they look for another way.
   for (let turn = 0, now = laid; turn < TURNS && now.close.length; turn++) {
     const all = [...new Set(now.close.map((c) => drawn[c.line]!))];
-    const fresh = all.filter((l) => !tracks.get(l.id)!.was); // the others only when it is among themselves
-    const again = fresh.length ? fresh : all;
+    const fresh = all.filter((l) => !tracks.get(l.id)!.was); // the others only when that does not help
+    const again = fresh.length && turn < 2 ? fresh : all;
     now.close.forEach((c) => ways.avoid(c.leg));
     for (const l of again) {
       const { path, a, b, words } = tracks.get(l.id)!;

@@ -366,6 +366,7 @@ export class Ways {
       }
       return cross * CROSS + (turn ? BEND : 0) + (l + r + e ? JOIN : 0);
     };
+    const faces = [facing(this.boxes[a]!, this.boxes[b]!, false), facing(this.boxes[a]!, this.boxes[b]!, true)];
     let best = Infinity;
     let end = -1;
     while (hn) {
@@ -395,6 +396,10 @@ export class Ways {
       const d = s & 3;
       if (goal[node] === tick && goalSide[node] !== d) {
         const side = goalSide[node]! ^ 2;
+        // Straight on all the way from the other body: only where the two stand opposite each other.
+        let from = side === d && !faces[d & 1] ? s : -1;
+        while (from >= 0 && (from & 3) === d) from = prev[from]!;
+        if (side === d && !faces[d & 1] && from < 0) continue;
         const total = c + goalCost[node]! + turnCost(s, side === d ? 0 : ((side - d) & 3) === 1 ? 1 : -1);
         if (total < best) {
           best = total;
@@ -455,6 +460,13 @@ export class Ways {
     legs.at(-1)!.to = this.beside(b, into);
     return { legs, out, into };
   }
+}
+
+// Whether a straight line down, or across, can join the two, away from their corners.
+function facing(a: Rect, b: Rect, down: boolean): boolean {
+  const [p, l, q, m] = down ? [a.x, a.w, b.x, b.w] : [a.y, a.h, b.y, b.h];
+  const [i, k] = [Math.min(INSET, l / 4), Math.min(INSET, m / 4)];
+  return Math.ceil(Math.max(p + i, q + k)) <= Math.floor(Math.min(p + l - i, q + m - k));
 }
 
 // Where each leg goes, as a side. The first leaves its body, the last goes into one.
