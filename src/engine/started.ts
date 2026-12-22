@@ -94,16 +94,30 @@ export class StartedChats {
   private readonly known = new Map<string, Id>(); // process -> the chat it held last
   private readonly oldClis = new Map<string, Id>(); // process -> chat: the CLIs of an engine that died
   cutCommands: readonly CutCommand[] = []; // of these chats, without a result
+  cutKnown: Promise<void> = Promise.resolve(); // all of them are read
 
   constructor(private readonly deps: StartedDeps) {
     this.kept = JSON.parse(deps.store.setting(KEPT) ?? '[]') as Runs[];
   }
 
-  // The engine that ran these CLIs died.
-  engineDied(left: readonly { pid: number; startedAt: string; chatId: Id }[]): void {
+  // The engine that ran these CLIs died. One chat in each round of the event loop, as up to 2,000 lines of it are read: the
+  // window opens meanwhile. Who looks for started chats waits for cutKnown.
+  readCuts(left: readonly { pid: number; startedAt: string; chatId: Id }[], closing: () => boolean, failed: (err: unknown) => void): void {
+    this.engineDied(left, []);
+    const last = new Map(left.map((x) => [x.chatId, this.deps.store.lastSeq(x.chatId)])); // what comes from now on was not cut
+    this.cutKnown = (async () => {
+      for (const [chatId, seq] of last) {
+        await new Promise(setImmediate);
+        if (closing()) return;
+        this.engineDied([], [chatId], seq);
+      }
+    })().catch(failed);
+  }
+
+  engineDied(left: readonly { pid: number; startedAt: string; chatId: Id }[], chats: Iterable<Id> = new Set(left.map((x) => x.chatId)), last = Infinity): void {
     for (const p of left) this.oldClis.set(keyOf(p), p.chatId);
-    this.cutCommands = [...new Set(left.map((x) => x.chatId))].flatMap((by) => {
-      const items = this.deps.store.lastTranscriptEvents(by, CALLS);
+    const cut = [...chats].flatMap((by) => {
+      const items = this.deps.store.lastTranscriptEvents(by, CALLS).filter((e) => e.seq <= last);
       const over = new Set(items.flatMap(({ item }) => (item.type === 'tool_result' && !runsBehind(item.text) ? [item.callId] : [])));
       const end = Date.parse(items.at(-1)?.at ?? '');
       return items.filter(({ at }) => end - Date.parse(at) <= CALL_MS).flatMap(({ at, item }) => {
@@ -111,6 +125,7 @@ export class StartedChats {
         return command ? [{ by, callId: item.callId, command, text: plain(command), at: Date.parse(at) }] : [];
       });
     });
+    this.cutCommands = [...this.cutCommands, ...cut];
   }
 
   // May this process stand below a CLI? Cheap, to ask no more of the others.

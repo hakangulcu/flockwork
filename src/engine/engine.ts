@@ -937,7 +937,7 @@ export class Engine {
       if ((m.kind === 'ask' || m.kind === 'tell') && this.onlyAnswers(this.chats.get(m.from) ?? this.removed.get(m.from))) this.store.putMessage({ ...m, status: 'failed', statusReason: ORDER_DROPPED });
     }
     const left = this.store.listProcesses();
-    this.started.engineDied(left);
+    this.started.readCuts(left, () => this.closing, (err) => this.log(`reading what an engine that died left running failed: ${appError(err)}`));
     // What was on its way when the engine stopped. A restart spends no tokens, so nothing is started now: what no chat
     // has read goes in front of its next turn. A delivered ask whose answer never came was cut with its target's turn: it
     // failed, and the asker reads a note on its next turn instead of being woken.

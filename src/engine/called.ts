@@ -106,6 +106,8 @@ export class CalledChats {
   async cut(): Promise<void> {
     try {
       const { started, store } = this.deps;
+      await started.cutKnown;
+      if (this.deps.closing()) return;
       const cuts = started.cutCommands.filter((c) => RUNS_PROMPT.test(c.command));
       const looked = Number(store.setting(LOOKED) ?? 0);
       const fresh = cuts.filter((c) => c.at > looked);

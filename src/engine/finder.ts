@@ -112,6 +112,7 @@ export class ChatFinder {
     const processes = await this.deps.processes();
     if (!processes.length) return;
     const { started } = this.deps;
+    await started.cutKnown;
     const byPid = new Map(processes.map((p) => [p.pid, p]));
     const all: { adapter: Adapter; s: OpenSession }[] = [];
     for (const [adapter, accounts] of byProvider) {
