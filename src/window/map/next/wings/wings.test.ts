@@ -1019,15 +1019,15 @@ it('keeps the place of the card that he moved, and none of a group elsewhere tha
   expect([into, new Set(Object.keys(act!.places!))]).toEqual(['g', new Set([a.id, b.id, d.id])]);
 });
 
-it.each(['swarm', 'many', 'stress'] as const)('%s: after many drops anywhere no card lies on another one, and no line comes out of a strange card', (which) => {
+it.each([['swarm', 7, 12], ['many', 7, 12], ['stress', 7, 12], ['stress', 174_218, 8]] as const)('%s, %i: after many drops anywhere no card lies on another one, and no line comes out of a strange card', (which, first, drops) => {
   const day = dayOf(which, NOW);
   const m = open(day, 2324, 1300);
   rest(m);
   byHand(m);
-  let seed = 7;
+  let seed: number = first;
   const any = (n: number) => ((seed = (seed * 16807) % 2147483647) / 2147483647) * n;
   let places: Places = {};
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < drops; i++) {
     const c = m.chats[Math.floor(any(m.chats.length))]!;
     places = kept(drag(m, c.id, any(3000) - 1000 - c.x, any(3000) - c.y).act, places);
     put(m, day, places);
