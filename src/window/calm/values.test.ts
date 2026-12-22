@@ -20,13 +20,11 @@ function colour(name: string, dark: boolean): Rgba {
   return [+rgb[1]!, +rgb[2]!, +rgb[3]!, +(rgb[4] ?? 1)];
 }
 const over = ([r, g, b, a]: Rgba, on: Rgba): Rgba => [r, g, b].map((v, i) => v * a + on[i]! * (1 - a)).concat(1) as Rgba;
-function light([r, g, b]: Rgba): number {
-  const [x, y, z] = [r, g, b].map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)) as [number, number, number];
-  return 0.2126 * x + 0.7152 * y + 0.0722 * z;
-}
+const linear = (v: number) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+const light = ([r, g, b]: Rgba) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
 function contrast(a: Rgba, b: Rgba): number {
-  const [hi, lo] = [light(a), light(b)].sort((x, y) => y - x) as [number, number];
-  return (hi + 0.05) / (lo + 0.05);
+  const [x, y] = [light(a) + 0.05, light(b) + 0.05];
+  return Math.max(x, y) / Math.min(x, y);
 }
 
 const WHO = ['--c-claude', '--c-gemini', '--c-codex'];
@@ -62,7 +60,7 @@ describe.each([
   it('a card lies apart from the ground, its edge from both, and the words step down evenly', () => {
     const [ground, card] = [of('--c-ground'), of('--c-card')];
     expect(contrast(card, ground)).toBeGreaterThan(1.1);
-    const [line, edge] = ['--c-line', '--c-edge'].map((n) => contrast(over(of(n), card), card)) as [number, number];
+    const [line, edge] = [contrast(over(of('--c-line'), card), card), contrast(over(of('--c-edge'), card), card)];
     expect(line).toBeGreaterThan(1.2);
     expect(edge).toBeGreaterThan(line * 1.25);
     const steps = ['--c-ink', '--c-ink1', '--c-ink2', '--c-ink3'].map((n) => contrast(of(n), card));
