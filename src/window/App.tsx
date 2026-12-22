@@ -446,6 +446,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     setStartingTasks((x) => new Set([...x, id]));
     void run({ type: 'start_suggested_task', taskId: id }, `${model?.task(id)?.name ?? 'The task'} started`)
       .then(() => {
+        if (NEXT) return openThing({ kind: 'task', id });
         leaveSettings(() => {
           toMap();
           setSel('t:' + id);
@@ -473,12 +474,11 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     );
   };
   const goTask = (projectId: Id, taskId: Id) => {
+    if (NEXT) return openThing({ kind: 'task', id: taskId });
     leaveSettings(() => {
-      if (!NEXT) {
-        toMap();
-        setView(projectId);
-        setFitKey((k) => k + 1);
-      }
+      toMap();
+      setView(projectId);
+      setFitKey((k) => k + 1);
       setSel('t:' + taskId);
       setPanel('task');
     }, 'open the task');
@@ -507,6 +507,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     }, 'show that on the map');
   };
   const openTask = (taskId: Id) => {
+    if (NEXT) return openThing({ kind: 'task', id: taskId });
     leaveSettings(() => {
       toMap();
       const projectId = model?.task(taskId)?.projectId;
@@ -999,7 +1000,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const logHeight = clampSize(logSize, LOG_HEIGHT, logRoom);
   const sideRoom = sideLimits(width, treeOpen);
   const sideWidth = clampSize(sideSize, sideWidthOf(width), sideRoom);
-  const onMap = NEXT && side.shown && chatsOf(model, side.shown)[0]?.projectId;
+  const onMap = NEXT && side.shown && (side.shown.kind === 'task' ? model.task(side.shown.id) : chatsOf(model, side.shown)[0])?.projectId;
   const overlay = NEXT && side.shown ? side.covers : panelOpen && width <= NARROW ? sideWidth : 0;
 
   // Nothing of a project is on the map (its chats may be in done tasks): the map says what to do next.
@@ -1433,6 +1434,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
               {...side}
               thing={side.shown}
               model={model}
+              conn={conn}
+              tasks={{ starting: startingTasks, onStart: startSuggested, onNewChat: newChatIn }}
               run={run}
               goOn={goOn}
               project={shown}
