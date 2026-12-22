@@ -134,6 +134,7 @@ import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager } from './ranks.js';
 import { APP_QUIT, ENDED_HERE, INTERRUPTED_HERE, interruptedBy, type TurnCut } from '../shared/cuts.js';
 import { onlyAnswers } from '../shared/ranks.js';
+import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../shared/arranged.js';
 import { scopeKey, type BriefSource, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
 import { defaultBranch, findRepos, gitPlace, inTempFolder, listBranches } from './repos.js';
@@ -1888,8 +1889,24 @@ export class Engine {
   }
 
   private saveTask(task: Task): void {
+    const project = this.projects.get(task.projectId);
+    const left = !!project && (task.status === 'done' || task.status === 'dismissed') && leaveMap(project, this.onMap(project), task);
     this.store.putTask(task);
     if (this.tasks.has(task.id)) this.emit({ type: 'task', task: { ...task } });
+    if (left) this.saveMap(project);
+  }
+
+  private onMap(project: Project): Task[] {
+    return [...this.tasks.values()].filter((t) => t.projectId === project.id && (t.status === 'open' || t.status === 'suggested'));
+  }
+
+  // How the user arranged a project's map, with the tasks that came into a group or left one: all of it or none is kept.
+  private saveMap(project: Project, tasks: readonly Task[] = []): void {
+    this.store.atomic(() => {
+      for (const t of tasks) this.saveTask(t);
+      this.store.putProject(project);
+      this.emit({ type: 'project', project: { ...project } });
+    });
   }
 
   private saveMessage(message: Message): Message {
@@ -5929,6 +5946,14 @@ export class Engine {
     };
   }
 
+  private groupName(given: string): string {
+    const name = String(given).trim();
+    if (!name) throw new Error('A group needs a name.');
+    const badName = nameProblem(name);
+    if (badName) throw new Error(badName);
+    return name;
+  }
+
   private taskLog(task: Task, level: TaskLogEntry['level'], text: string): void {
     task.log = [...task.log, { at: this.iso(), level, text }].slice(-200);
   }
@@ -5957,6 +5982,8 @@ export class Engine {
         signal: this.quitting.signal,
       }).finally(() => this.making.delete(project.id));
       task.status = 'open';
+      const suggested = this.tasks.get(task.id) ?? this.removedTasks.get(task.id);
+      if (suggested) task.groupId = suggested.groupId; // the user may have put it into a group since it began to start
       task.worktreePath = made.path;
       task.branch = made.branch;
       task.codeBranch = made.branch;
@@ -7546,6 +7573,34 @@ export class Engine {
         this.store.putProject(project);
         this.emit({ type: 'project', project: { ...project } });
         return project;
+      }
+      case 'arrange_map': {
+        const project = this.project(cmd.projectId);
+        this.saveMap(project, arrange(project, this.onMap(project), cmd));
+        return null;
+      }
+      case 'make_group': {
+        const project = this.ownProject(cmd.projectId);
+        const group = makeGroup(project, randomUUID(), this.groupName(cmd.name), cmd.place);
+        this.saveMap(project);
+        return group;
+      }
+      case 'rename_group': {
+        const project = this.project(cmd.projectId);
+        renameGroup(project, cmd.groupId, this.groupName(cmd.name));
+        this.saveMap(project);
+        return null;
+      }
+      case 'remove_group': {
+        const project = this.project(cmd.projectId);
+        this.saveMap(project, removeGroup(project, this.onMap(project), cmd.groupId));
+        return null;
+      }
+      case 'tidy_map': {
+        const project = this.project(cmd.projectId);
+        tidy(project);
+        this.saveMap(project);
+        return null;
       }
       case 'list_repos':
         return findRepos({
