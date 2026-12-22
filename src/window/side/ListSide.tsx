@@ -31,7 +31,7 @@ export function TeamSide({ s, thing, c }: { s: SideProps; thing: ListOf<'team'>;
         <Some title={one ? '' : 'Finished'} of={newest(of('done'))} s={s} />
         <Some title={one ? '' : 'At work'} of={work} s={s} />
         <Some title={one ? '' : 'Stopped'} of={newest(of('stopped'))} s={s} />
-        {!all.length && <p className="s-none">These agents left the list when their chat got its next order.</p>}
+        {!all.length && <p className="s-none">These agents are no longer listed. What they brought is in the chat.</p>}
       </Body>
       <Foot to={<Go onClick={() => s.onGo({ kind: 'chat', id: c.id })}>{goTo(c)}</Go>}>Only {nameOf(c)} can write to them.</Foot>
     </Frame>

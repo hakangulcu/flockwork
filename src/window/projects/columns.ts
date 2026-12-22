@@ -133,8 +133,21 @@ function columnOf(model: Model, app: MapState, p: Model['projects'][number], { r
       out.failed += Number(is === 'failed');
     }
   }
-  const all = flat(pieces);
+  let all = flat(pieces);
   join(model, p.id, all, spoken);
+  if (!was) {
+    // When he comes in, who asks stands first, then what failed. Two that talk one below the other stay together.
+    const blocks: Piece[][] = [];
+    for (const x of pieces) x.talk ? blocks.at(-1)!.push(x) : blocks.push([x]);
+    const rank = (block: Piece[]) => ['asks', 'failed'].findIndex((is) => flat(block).some((x) => x.is === is)) >>> 0;
+    const order = blocks.toSorted((a, b) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0)).flat();
+    if (order.some((x, i) => x !== pieces[i])) {
+      pieces.splice(0, pieces.length, ...order);
+      all = flat(pieces);
+      for (const x of all) x.talk = x.beyond = null;
+      join(model, p.id, all, spoken);
+    }
+  }
   for (const { id } of all) {
     const asked = model.chat(id)?.words?.asked;
     if (asked && !asked.byChat && asked.at > (out.order?.at ?? '')) out.order = { text: asked.text, at: asked.at, chatId: id };

@@ -1,9 +1,10 @@
 // Draws the map as it stands now (layout.ts), as one looks at it (camera.ts). Sizes are given for the map; no word gets smaller
 // on the screen than --m-type-least. Colour says who it is; yellow only: waits for him; red only: failed.
 import { signOf } from '../../../calm/parts';
+import { farKey } from './beyond';
 import { foundPlace } from '../../../model';
 import { bend, reading } from './calm';
-import { HALVES, MIN, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, one, level, mix, smooth, wide, type Agent, type Chat, type Colour, type Model, type Msg, type Saying, type Talk } from './model';
+import { HALVES, MIN, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, one, level, mix, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Saying, type Talk } from './model';
 import { agentCurve, at, half, leadCurves, part, talkCurves, tripCurves, winged, type Curve } from './paths';
 import { clean, font, grown, width, widthAt, wrap, wrapAt } from './text';
 import { foldedWords } from './layout';
@@ -23,7 +24,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const ink = m.v[C.dark ? 'ink-agent' : 'ink-agent-light'];
   const Z = m.Z;
   const H = half(m);
-  const vendor = (c: Chat) => (C as unknown as Record<string, string>)[c.vendor ?? ''] ?? C.ink2;
+  const vendor = (c: Pick<Chat, 'vendor'>) => (C as unknown as Record<string, string>)[c.vendor ?? ''] ?? C.ink2;
   const lit = (...ids: string[]) => (m.joined && !ids.some((i) => m.joined!.has(i)) ? one(m, 'dim') : 1);
   const both = (a: string, b: string) => Math.min(lit(a), lit(b));
   const isOn = (id: string) => id === m.hov || id === m.sel;
@@ -94,7 +95,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.lineTo(X(x + 4.2 * s), Y(y - 3.6 * s));
     g.stroke();
   }
-  function sign(c: Chat, x: number, y: number, r: number, alpha: number): void {
+  function sign(c: Pick<Chat, 'vendor'>, x: number, y: number, r: number, alpha: number): void {
     const { d, line } = signOf(c.vendor);
     g.save();
     g.globalAlpha = alpha;
@@ -305,7 +306,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const said = o.msg!;
       const n = o.lines.length;
       const y = above ? p.y - 16 * Z - (n - 1) * o.lh : p.y + 44 * Z + o.size * 0.2;
-      const who = said.from === p ? `to ${short(said.to)}` : `from ${short(said.from)}`;
+      const who = said.from === p ? `to ${short(said.to, p)}` : `from ${short(said.from, p)}`;
       const whole = `${who}, ${since(m, t, said)}`;
       const newer = t.now && said === last;
       const title = width(m, whole, small, 500) <= w ? whole : wrap(m, who, small, 500, w, 1)[0]!;
@@ -318,6 +319,37 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     if (wing) return say(last, true);
     say(lastOf(t, p), true);
     say(lastOf(t, c), false);
+  }
+
+  // With a chat of another project: the same line with the last word on it, and that chat as a small quiet card at its end.
+  function beyond(f: Far): void {
+    const { here: c, now, lines } = f;
+    const [key, d] = [farKey(f), f.below ? 1 : -1];
+    const alpha = lit(key) * c.vis;
+    const [x, y0] = [c.x - H + 34, c.y + (d * c.h!) / 2];
+    const y1 = y0 + d * f.long;
+    const [from, to] = f.mine === false ? [y1, y0] : [y0, y1];
+    const hot = isOn(key);
+    arrow([[x, from, x, lerp(from, to, 0.33), x, lerp(from, to, 0.67), x, to]], now && f.mine !== null ? vendor(f.mine ? c : f) : C.ink, alpha * (now || hot ? 1 : inkLead), (now ? one(m, 'line-talk') : one(m, 'line-talk', 1)) * (hot ? 1.25 : 1), f.mine !== null);
+    const top = Math.min(y0, y1) + 31 * Z;
+    lines.forEach((l, i) => text(l, x + 25, top + i * 20 * Z, words, now ? 500 : 400, now ? C.ink : C.ink2, 'left', alpha * near));
+    text(f.count > 1 || !lines.length ? `${plural(f.count, 'message')}, the last at ${when(m, f.last)}` : when(m, f.last), x + 25, top + lines.length * 20 * Z, small, 400, C.ink3, 'left', alpha * near);
+    hit(key, x - 14, Math.min(y0, y1) + 4, 2 * H - 20, f.long - 8);
+
+    const [id, w, y] = [`beyond:${key}`, 2 * H - 40, f.below ? y1 : y1 - f.h];
+    box(c.x - H, y, w, f.h, one(m, 'card-r'));
+    g.globalAlpha = alpha;
+    g.fillStyle = C.ground;
+    g.fill();
+    g.strokeStyle = isOn(id) ? vendor(f) : C.edge;
+    g.lineWidth = 1;
+    g.stroke();
+    const L = c.x - H + one(m, 'card-pad');
+    const room = w - 2 * one(m, 'card-pad');
+    sign(f, L + 6.5, y + 22 * Z, 6.5, alpha * near);
+    text(wrap(m, `In ${f.project}`, small, 400, room - 20, 1)[0], L + 20, y + 26.5 * Z, small, 400, C.ink2, 'left', alpha * near);
+    text(wrap(m, f.name, words, 500, room, 1)[0], L, y + 47 * Z, words, 500, C.ink1, 'left', alpha * near);
+    hit(id, c.x - H, y, w, f.h);
   }
 
   /* ---------- 4. on its way: an order, words, a result ---------- */
@@ -439,7 +471,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     sign(c, L + 6.5, yy - 4.5, 6.5, a);
     text(c.account, L + 20, yy, small, 500, vendor(c), 'left', a);
     // Where it runs when that is outside the app, and for whom it works.
-    const by = c.parent ? short(c.parent) : c.by;
+    const by = c.parent ? short(c.parent, c) : c.by;
     const x1 = L + 28 + width(m, c.account, small, 500);
     const place = c.now.found || c.now.openElsewhere ? `in ${foundPlace(c.now as Parameters<typeof foundPlace>[0], 'your')}` : '';
     const beside = [place && by ? `${place}, for ${by}` : '', place, by ? `for ${by}` : ''].find((s) => s && width(m, s, small) <= R - width(m, t.st.text, small, 600) - 16 - x1);
@@ -813,6 +845,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   for (const a of m.agents) agentLine(a);
   for (const t of [...m.talks.values()].sort((a, b) => a.last - b.last)) talkLine(t);
   for (const t of m.talks.values()) talk(t);
+  for (const f of m.far) beyond(f);
   trips();
   for (const c of m.chats) card(c);
   for (const c of m.chats) {

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { Chat, TrailStep, TrailSummary } from '../../../shared/protocol';
-import { takerOf, testsOf, wayOf } from './words';
+import { leadOf, takerOf, testsOf, wayOf } from './words';
 
 const at = '2026-12-22T10:00:00Z';
 const summary: TrailSummary = { checks: [], files: [], changed: { files: 0, added: 0, removed: 0 }, problems: [], counts: { open: 0, maybe: 0, settled: 0 }, decisions: [] };
@@ -37,4 +37,12 @@ it('sends a task back only to a chat that takes the words as an order, not as th
   expect(takerOf(c, none).to).toBe(c);
   expect(takerOf(c, { open: [], asks: [{ requestId: 'q', questions: [], raw: null }] } as never).to).toBeNull();
   expect(takerOf({ ...c, openElsewhere: true }, none).to).toBeNull();
+});
+
+it('takes the same chat for the lead whatever its chats do now, so that a sentence does not change its reader', () => {
+  const c = (id: string, createdAt: string, x: Partial<Chat> = {}) => ({ id, createdAt, parentId: null, closedAt: null, ...x }) as Chat;
+  const [planner, reviewer, coder] = [c('planner', '2026-12-22T09:00:00Z'), c('reviewer', '2026-12-22T10:00:00Z'), c('coder', '2026-12-22T08:00:00Z', { parentId: 'planner' })];
+  expect(leadOf([planner, reviewer, coder])).toBe(planner);
+  expect(leadOf([reviewer, coder, planner])).toBe(planner); // sorted by who needs him most
+  expect(leadOf([reviewer, coder, { ...planner, closedAt: '2026-12-22T11:00:00Z' }])).toBe(reviewer);
 });

@@ -1219,6 +1219,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             sideWidth={side.covers}
             onOpen={openThing}
             onBlank={() => (side.shown ? side.onShut() : panel && shutAll())}
+            onBeyond={(id) => toItsMap({ kind: 'chat', id })}
+            onMessages={() => showLog(true)}
             acts={{ ...chatActs, ...taskActs }}
             run={run}
             conn={conn}
