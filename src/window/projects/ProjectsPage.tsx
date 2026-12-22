@@ -2,6 +2,7 @@
 // that started it; on the same line follows what came out. columns.ts says what there is, kept.ts which are whole.
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Id, Project } from '../../shared/protocol';
+import { silentFor } from '../../shared/says';
 import { Card, Said, Sign, Time, lasted } from '../calm/parts';
 import { Icon } from '../components/icons';
 import { Menu } from '../components/parts';
@@ -605,7 +606,7 @@ function Plain({ x, now, act }: { x: Piece; now: number; act: Doing }) {
 function Small({ x, now }: { x: Piece; now: number }) {
   const n = x.agents.working;
   const silent = x.agents.dots.filter((d) => d.is === 'late').length; // the hollow ones
-  const small = x.is === 'quiet' ? `Silent for ${lasted(now - Date.parse(x.since!))}${x.does && `. ${x.does}`}` : x.is === 'limit' ? x.next : x.is === 'waits' && x.waitsFor ? `Waits for ${x.waitsFor}` : '';
+  const small = x.is === 'quiet' ? `${silentFor(lasted(now - Date.parse(x.since!)))}${x.does && `. ${x.does}`}` : x.is === 'limit' ? x.next : x.is === 'waits' && x.waitsFor ? `Waits for ${x.waitsFor}` : '';
   const age = !small && x.at && now - Date.parse(x.at) >= OLD ? `${lasted(now - Date.parse(x.at))} ago` : '';
   if (!n && !small && !age && !x.place) return null;
   return (

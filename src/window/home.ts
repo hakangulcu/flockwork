@@ -7,7 +7,7 @@ import { presentAgents } from '../shared/says';
 import { workingAgents } from './agents';
 import { LOW_LEFT, Model, STILL_READING, accountIsFull, asksThere, clock, failedAgents, fileOf, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, modelIsFull, modelLimitLabel, resetTime, span, stepText, wantsTo, type Shape } from './model';
 import { literal, textIsAll } from './literal';
-import { FAILED } from '../shared/says';
+import { FAILED, SILENT } from '../shared/says';
 import { limitWords, modelUsedUp, paceWords, usedUpNow, usedUpUntil } from './accountWords';
 import { asSettings } from './settingsName';
 import { agentsText } from './taskFold';
@@ -31,7 +31,7 @@ export const needYou = (model: Model): Chat[] => model.chats.filter((c) => model
 const KINDS = {
   permission: ['permission', 'permissions'],
   question: ['question', 'questions'],
-  stuck: ['stuck', 'stuck'],
+  stuck: ['silent', 'silent'],
   crashed: ['failed', 'failed'],
   limit: ['at its limit', 'at their limit'],
   cut: ['cut off', 'cut off'],
@@ -146,7 +146,7 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
       const last = c.step && stepText(c)!.replace(/^Running (?!a )/, '');
       return {
         ...card,
-        word: 'Stuck',
+        word: SILENT,
         shape: 'crashed',
         text: `Nothing new for ${span(model.now - Date.parse(c.quietSince!))}${last ? `, last: ${last === c.step!.text ? lower(last) : last}` : ''}`,
         can: ours ? 'stop' : null,

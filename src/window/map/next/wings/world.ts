@@ -5,7 +5,7 @@ import { asksHim, atWork, talks, teams, wordsOf, works, type MapAgent, type MapC
 import type { Chat as Protocol, Id, Message, TranscriptEvent } from '../../../../shared/protocol';
 import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Squad, type Talk, type Trip, type Wing, isSilent, one } from './model';
 import { clockOf } from '../../../calm/parts';
-import { FAILED, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, usedUp } from '../../../../shared/says';
+import { FAILED, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, silentFor, usedUp } from '../../../../shared/says';
 import { beyondOf, farKey } from './beyond';
 import { clean } from './text';
 
@@ -81,7 +81,7 @@ export function stateOf(m: Model, c: Chat): ChatState {
   if (c.now.state === 'crashed') return { k: 'failed', text: FAILED };
   if (c.now.state === 'account_limit') return { k: 'limit', text: cap(untilThen(m, c)) };
   const quiet = m.now - c.last;
-  if (c.works) return { k: 'works', text: quiet < one(m, 'silent') * MIN ? 'At work' : `Silent for ${lasted(quiet)}` };
+  if (c.works) return { k: 'works', text: quiet < one(m, 'silent') * MIN ? 'At work' : silentFor(lasted(quiet)) };
   if (c.now.state === 'waiting_for_chat') {
     const other = m.byId.get(c.now.waitingFor ?? '');
     return { k: 'rests', text: `Waits for ${other?.is === 'chat' ? short(other, c) : 'a chat'}` };
