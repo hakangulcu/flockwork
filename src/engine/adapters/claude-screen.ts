@@ -32,13 +32,13 @@ import { permissionRank } from '../../shared/local.js';
 import type { Effort, ImageRef, LimitWindow, PermissionMode, SlashCommand } from '../../shared/protocol.js';
 import { AccountQuestion } from './claude-account.js';
 import { ClaudeAgents } from './claude-agents.js';
-import { EDIT_TOOLS, QUESTION_TOOL, epochToIso, findTranscript, num, ownPids, toQuestions, toolResult, type Json } from './claude-common.js';
+import { EDIT_TOOLS, QUESTION_TOOL, epochToIso, findTranscript, num, ownPids, startsInMode, toQuestions, toolResult, type Json } from './claude-common.js';
 import type { HookCall } from './claude-hooks.js';
 import { InputLine } from './claude-line.js';
 import { parseClaudeLimit } from './claude-usage.js';
 import { ASKS_FIRST, CliScreen, INTERRUPTED, TRUST, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
-import { parseLine, slashName } from './common.js';
-import { TOOL_TIMEOUT_MS, type ChatProcess, type PromptImage } from './types.js';
+import { parseLine, realPath, slashName } from './common.js';
+import { TOOL_TIMEOUT_MS, type ChatAtRest, type ChatProcess, type PromptImage } from './types.js';
 import { CLAUDE_FILE_LINES, TurnLines, failedOn } from './unreadable.js';
 
 export const SCREEN_ENV = { CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: String(TOOL_TIMEOUT_MS), CLAUDE_CODE_DISABLE_AGENT_VIEW: '1', CLAUDE_CODE_FORK_SUBAGENT: '0', COLORTERM: 'truecolor' };
@@ -135,6 +135,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   // 'cut': nobody knows what it left, because its turn was cut or it went to another session.
   private planned: number | 'unsaid' | 'cut' = 'unsaid';
   private granted = false; // the user gave this process a folder, or a yes on its screen: a new one may not know of it
+  private mode: string | null = null; // as it last named it
+  private folder: string | null = null; // where its shell stands
 
   private cost: number | null = null;
   private costSoFar: number | null; // null: what it says next
@@ -226,11 +228,14 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     return this.ready && !this.turnOpen && !this.background && this.line.clear && !this.justTyped() && this.status() !== 'waiting';
   }
 
-  // Its own word, that it is idle, also covers a command behind its turn ('shell'). Of a plan mode the app knows only "manual".
-  canSleep({ contextTokens, scheduled }: { contextTokens: number | null; scheduled(): boolean }): boolean {
-    if (this.mayPlan || this.granted || contextTokens === null || contextTokens >= LONG_TOKENS) return false;
+  // Its own word, that it is idle, also covers a command behind its turn ('shell').
+  canSleep({ contextTokens, permissionMode, scheduled }: ChatAtRest): boolean {
+    if (this.granted || contextTokens === null || contextTokens >= LONG_TOKENS) return false;
+    if (this.mayPlan || (this.mode && !startsInMode(this.mode, permissionMode))) return false;
+    if (this.folder && this.options.cwd && realPath(this.folder) !== realPath(this.options.cwd)) return false;
     if (this.planned === 'unsaid' ? scheduled() : this.planned !== 0) return false;
-    return this.canRestart() && this.status() === 'idle';
+    const now = this.entry();
+    return this.canRestart() && now?.status === 'idle' && !now.bridgeSessionId; // Remote Control: the user goes on from elsewhere
   }
 
   async interrupt(): Promise<string[]> {
@@ -511,6 +516,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.readTranscript();
     if (!this.ready) this.started();
     if (main) this.settings({ mode: body.permission_mode });
+    if (main && typeof body.cwd === 'string') this.folder = body.cwd;
     const callId = String(body.tool_use_id);
     switch (event) {
       case 'SessionStart':
@@ -662,7 +668,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   // Tells the engine what the user changed on the screen: what differs from what the CLI said before.
   private settings(now: { model?: unknown; effort?: unknown; mode?: unknown }, label?: unknown): void {
     const was = { ...this.shown };
-    if (typeof now.mode === 'string') this.mayPlan = now.mode === 'plan';
+    if (typeof now.mode === 'string') this.mayPlan = (this.mode = now.mode) === 'plan';
     if (typeof now.model === 'string' && !this.mayPlan) this.shown.model = now.model;
     if (typeof now.effort === 'string') this.shown.effort = now.effort;
     if (typeof now.mode === 'string') {
@@ -1028,9 +1034,13 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   // What the CLI says of itself: idle, busy or waiting. Null before it has started, and after its end.
   private status(): string | null {
+    const status = this.entry()?.status;
+    return typeof status === 'string' ? status : null;
+  }
+
+  private entry(): Json | null {
     try {
-      const entry = JSON.parse(readFileSync(path.join(this.options.configRoot, 'sessions', `${this.pty.pid}.json`), 'utf8')) as Json;
-      return typeof entry.status === 'string' ? entry.status : null;
+      return JSON.parse(readFileSync(path.join(this.options.configRoot, 'sessions', `${this.pty.pid}.json`), 'utf8')) as Json;
     } catch {
       return null;
     }
