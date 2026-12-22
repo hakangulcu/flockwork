@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 51;
+export const PROTOCOL_VERSION = 52;
 
 /* ---------- basics ---------- */
 
@@ -408,6 +408,28 @@ export interface ChatMoved {
   mode: 'fork' | 'brief';
 }
 
+// The few words of a chat that the engine keeps for a page. Not to be shown as they are: chatSays, taskSays, nameOf and isNew
+// in says.ts read them.
+export interface ChatWords {
+  seq: number; // the line of its transcript up to which they go
+  name?: { of: string; text: string }; // the first sentence of its first order, while its name (`of`) is only the start of that
+  asked?: { text: string; at: IsoTime; byChat?: true }; // the user's last order, in one sentence. byChat: a command of another chat gave it
+  orderAt?: IsoTime; // its newest order, whoever gave it
+  orderBy?: 'user' | 'chat';
+  // The last sentence it wrote that tells something. midWork: it went on after it, or was cut. weak: there is no better one.
+  // verdict: its whole answer was "No." or "Done.". word: it was one other word.
+  said?: { text: string; at: IsoTime; midWork?: true; weak?: true; verdict?: true; word?: true };
+  shortAt?: IsoTime; // when it last answered without a sentence, as with "Understood."
+  answeredAt?: IsoTime; // when it last wrote anything
+  userAt?: IsoTime; // when the user last wrote to it or interrupted it, here or outside
+  // What it asks the user now, all its questions. byApp: in the app's words. own: one of OWN_REQUESTS.
+  asks?: { text: string; at: IsoTime; id: Id; byApp?: true; own?: true };
+  // Its tool calls that have no result yet, as requests: outside, one may wait for the user's yes. Without a text: an agent, or
+  // a call of one. An empty id: lines were left out, so there may be more.
+  calls?: { id: Id; text?: string }[];
+  failed?: { text: string; at: IsoTime }; // the error after which nothing came
+}
+
 export interface Chat {
   id: Id;
   name: string;
@@ -477,6 +499,8 @@ export interface Chat {
   limitResetsAt: IsoTime | null; // while state is 'account_limit': when the account or model limit resets, if known
   limitModel?: string | null; // while state is 'account_limit': model family (e.g. 'fable') when only that model is full, not the whole account
   unread: boolean;
+  lookedAt?: IsoTime; // when the user last had it open in the window. Missing: never (isNew in says.ts)
+  words?: ChatWords; // what a page says of it without its transcript (says.ts). Missing: nothing was said yet
   openReason: string | null; // why its master opened a new chat instead of using an open one
   // Its slash commands as the CLI last reported them (Claude: initialize and init; Gemini: available_commands_update),
   // minus the ones the app refuses. Empty until the chat has run once.

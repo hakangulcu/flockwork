@@ -143,7 +143,7 @@ import { accountRefusal, emptyRuleSet, mergeRules, type MergedRules } from './ru
 import { POLICY_FILE, Policy, allowedMode, allowedModel, policyModel } from './policy.js';
 import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager } from './ranks.js';
-import { APP_QUIT, ENDED_HERE, INTERRUPTED_HERE, interruptedBy, type TurnCut } from '../shared/cuts.js';
+import { APP_QUIT, ENDED_HERE, INTERRUPTED_HERE, OTHER_SESSION, interruptedBy, type TurnCut } from '../shared/cuts.js';
 import { onlyAnswers } from '../shared/ranks.js';
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../shared/arranged.js';
 import { pastKey, scopeKey, type BriefSource, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
@@ -169,6 +169,7 @@ import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
 import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, pushTask, pushedLink, type TaskBranch, type Work } from './merge.js';
 import { SameWorkWatch } from './overlap.js';
 import { Unreadable } from './unreadable.js';
+import { Words } from './words.js';
 import {
   baseBranchProblem,
   branchNameProblem,
@@ -556,6 +557,7 @@ export class Engine {
   readonly auth: AccountAuth;
   readonly outside: OutsideFollower;
   private readonly unreadable: Unreadable;
+  private readonly words: Words;
   private readonly called: CalledChats;
   private readonly started: StartedChats;
   private readonly peers: PeerMessages;
@@ -795,6 +797,14 @@ export class Engine {
       who: (chat) => this.who(chat.id, chat),
       note: (chat, text) => this.transcript(chat.id, { type: 'note', text }),
       notify: (chat, title, body) => this.notify(chat, title, body),
+      log: (line) => this.log(line),
+    });
+    this.words = new Words({
+      store: this.store,
+      getChat: (id) => this.chats.get(id),
+      save: (chat) => this.saveChat(chat),
+      iso: () => this.iso(),
+      closing: () => this.closing,
       log: (line) => this.log(line),
     });
     this.outside = new OutsideFollower(
@@ -1177,6 +1187,7 @@ export class Engine {
     this.keepTold();
     for (const p of this.emptyFound()) this.dropProject(p);
     this.search.start();
+    this.words.start([...this.chats.values(), ...this.removed.values()]);
     this.finder.start(); // first: what it read serves the follower's look too
     // What a CLI started ends with it, so the app looks once before that.
     const seen = Promise.race([this.finder.look(), new Promise((resolve) => setTimeout(resolve, LEFT_LOOK_MS).unref())]);
@@ -2221,7 +2232,9 @@ export class Engine {
       // agy may give a title where the name is missing, and that can hold the command.
       this.log(`${this.who(chatId)} asks for permission: ${/^[\w.:-]{1,100}$/.test(item.tool) ? item.tool : 'a tool without a name'} (request ${item.requestId.slice(-8)})`);
     } else if (item.type === 'permission_closed') this.log(`${this.who(chatId)}: request ${item.requestId.slice(-8)} was answered on its screen or withdrawn`);
-    this.emit({ type: 'transcript', event: this.store.appendTranscript(chatId, at, item) });
+    const event = this.store.appendTranscript(chatId, at, item);
+    this.emit({ type: 'transcript', event });
+    this.words.follow(event);
   }
 
   private runtime(chatId: Id): Runtime {
@@ -3153,7 +3166,7 @@ export class Engine {
       if (branched) {
         this.transcript(chat.id, { type: 'note', text: 'You branched this session on its screen: it still knows everything above.' });
       } else {
-        this.transcript(chat.id, { type: 'note', text: 'You went to another session on its screen: what is above is not in its context any more.' });
+        this.transcript(chat.id, { type: 'note', text: OTHER_SESSION });
         chat.contextTokens = null;
         this.setTold(chat, RULES_UNSURE);
       }
@@ -7250,6 +7263,7 @@ export class Engine {
       this.removed.delete(before.id);
       this.chats.set(before.id, before);
       Object.assign(before, { ...there, closedAt: null, leftAt: null });
+      this.words.catchUp(before);
       this.saveChat(before);
       this.outside.watch(before, { catchUp: true });
       return before;
@@ -7526,6 +7540,7 @@ export class Engine {
     else for (const e of pastLines(transcript)) this.store.appendTranscript(chat.id, e.at, e.item);
     this.tally.read(chat, transcript?.entries ?? [], runsOn);
     ranOutside(chat, 1, chat.found || chat.openElsewhere ? null : this.store.lastSeq(chat.id));
+    this.words.catchUp(chat);
     this.saveChat(chat);
     this.keepCost(sessionId, transcript);
     if (chat.sessionId === sessionId && transcript?.cursor) saveFollowCursor(this.store, chat.id, transcript.cursor);
@@ -7640,6 +7655,7 @@ export class Engine {
     Object.assign(chat, { parentId: null, ...place, isCoder: false, openReason: null, state: 'idle', step: null, quietSince: null, removedAt: null, found: null, runsOn: undefined, closedAt: null, leftAt: null });
     this.removed.delete(chat.id);
     this.chats.set(chat.id, chat);
+    this.words.catchUp(chat);
     this.saveChat(chat);
     return chat;
   }
@@ -7707,6 +7723,7 @@ export class Engine {
     }
     this.freeTeams(chats);
     this.emit({ type: 'snapshot', state: this.snapshot() });
+    for (const c of chats) this.words.catchUp(c);
     for (const c of chats) if (c.openElsewhere) this.outside.watch(c, { catchUp: true });
     return project;
   }
@@ -8448,6 +8465,7 @@ export class Engine {
       case 'mark_read': {
         const chat = this.chat(cmd.chatId);
         chat.unread = false;
+        chat.lookedAt = [this.iso(), chat.words?.answeredAt ?? ''].sort().at(-1)!; // a session file can be ahead of this clock
         if (chat.state === 'finished_unread') chat.state = 'idle';
         this.saveChat(chat);
         return null;

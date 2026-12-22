@@ -671,6 +671,35 @@ export class Store {
     };
   }
 
+  // What says how a chat stands, of the lines after this one, oldest first: its newest texts with all between them that is no
+  // call, the user's last orders, and the last lines of all kinds. Only the beginning of the others is read, as a result can
+  // be long.
+  saidSince(chatId: Id, after: number): TranscriptEvent[] {
+    const orders = this.db
+      .prepare("SELECT seq FROM transcript WHERE chat_id = ? AND seq > ? AND json_extract(item, '$.type') IN ('user_text', 'turn_end') AND json_extract(item, '$.from') = 'user' ORDER BY seq DESC LIMIT 3")
+      .all(chatId, after) as Row[];
+    const seqs = new Set(orders.map((r) => Number(r.seq)));
+    const heads = this.db.prepare('SELECT seq, substr(item, 1, 40) AS head FROM transcript WHERE chat_id = ? AND seq > ? ORDER BY seq DESC LIMIT 2000').iterate(chatId, after) as Iterable<Row>;
+    let n = 0;
+    let texts = 0;
+    for (const { seq, head } of heads) {
+      const type = /^\{"type":"(\w+)"/.exec(String(head))?.[1] ?? '';
+      if (n++ < 40 || !['tool_call', 'tool_result', 'thinking', 'subagent'].includes(type)) seqs.add(Number(seq));
+      if (type === 'assistant_text' && ++texts >= 15) break;
+    }
+    const one = this.db.prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq = ?');
+    const rows = [...seqs].sort((a, b) => a - b).map((seq) => one.get(chatId, seq) as Row);
+    return rows.map((r) => ({ chatId, seq: Number(r.seq), at: String(r.at), item: unpacked(String(r.item)) }));
+  }
+
+  // The first thing the user or another chat wrote to it.
+  firstOrder(chatId: Id): string | null {
+    const row = this.db
+      .prepare("SELECT json_extract(item, '$.text') AS text FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') IN ('user_text', 'turn_end') AND json_extract(item, '$.type') = 'user_text' ORDER BY seq LIMIT 1")
+      .get(chatId) as Row | undefined;
+    return row ? String(row.text) : null;
+  }
+
   // The newest `limit` transcript events of a chat, oldest first.
   lastTranscriptEvents(chatId: Id, limit: number): TranscriptEvent[] {
     return (
