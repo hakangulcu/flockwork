@@ -4762,6 +4762,8 @@ export class Engine {
     if (!chat) return;
     if (!this.doneText(chat)) this.restore(chat);
     else for (const d of this.waiting(chatId)) this.undelivered(chat, d.messageId, reason);
+    // Who told it something that no turn got yet hears it too: they were told that it arrives now, or soon.
+    for (const { messageId: id } of r.queue) if (id && !r.toldBy.has(id) && this.store.getMessage(id)?.kind === 'tell') r.toldBy.set(id, 'owed');
     this.replyToTells(chat, r, { why: reason }, new Set(recs.map((a) => a.from)));
   }
 

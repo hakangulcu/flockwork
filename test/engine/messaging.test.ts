@@ -973,6 +973,35 @@ describe('a message to a chat in a turn, more than one at a time', () => {
     expect((await h.waitFor(() => turnsOf('Lead')[2], 'Lead gets the reply')).prompt).toContain('done after all');
   });
 
+  it.each(['cannot start', 'crashes', 'is stopped'])('a tell that no turn has read yet when its chat %s: the teller hears why, once, and that it waits', async (what) => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Coder: 'Gemini' });
+    if (what === 'cannot start') {
+      const { dataDir } = h;
+      await h.close(true);
+      h = await startHarness({ dataDir });
+      h.gemini.startGate = Promise.reject(new Error('spawn failed'));
+      h.gemini.startGate.catch(() => {});
+    } else {
+      h.scripts.set('Coder', () => new Promise<string>(() => {}));
+      await say('Coder', 'long job');
+      await h.holdForUser('Coder');
+    }
+    h.scripts.set('Lead', async (p, ctx) => (p === 'go' ? (await ctx.call('tell', { chat: 'Coder', message: 'THE JOB' })).text : 'read'));
+    await say('Lead', 'go');
+    await h.waitFor(resultOf('Lead'), 'told');
+    if (what === 'crashes') h.proc('Coder').emit({ type: 'exit', code: 1, error: 'boom' });
+    if (what === 'is stopped') await h.cmd({ type: 'stop_chat', chatId: h.chat('Coder').id });
+    // In its running turn, when that has not ended yet, or as a new one.
+    const hears = () => [...h.proc('Lead').sentNow, ...h.turns.filter((t) => t.chat === 'Lead').slice(1).map((t) => t.prompt)];
+    await h.waitFor(() => hears().length, 'Lead hears');
+    await new Promise((r) => setTimeout(r, 50));
+    const why = { 'cannot start': '"Coder" could not start.', crashes: '"Coder" crashed before it answered.', 'is stopped': 'The user stopped "Coder".' }[what];
+    expect(hears()).toEqual([
+      `[No reply to your message to "Coder"] ${why} It had not begun with your message, which waits for its next turn: do not send it again.`,
+    ]);
+  });
+
   it('the reply to a tell of a master that handed its role over goes to the heir', async () => {
     h = await startHarness();
     const { projectId } = await h.setup({ Lead: 'Claude Work', Heir: 'Claude Work' });
