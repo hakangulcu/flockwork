@@ -692,7 +692,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           return;
         }
         case 'find': {
-          if (width <= NO_TREE || settings || page === 'home') return;
+          if (width <= NO_TREE || settings || (!NEXT && page === 'home')) return;
           e.preventDefault();
           setTreeOpen(true);
           setFinds((n) => n + 1);
@@ -1236,6 +1236,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         onNewProject={() => setDialog('project')}
         onProjectSettings={(id) => openSettings('p:' + id)}
         onRecord={setRecordOf}
+        onList={NEXT ? () => setTreeOpen(!treeOpen) : undefined}
+        list={treeOpen}
         onImport={() => setDialog('existing')}
         onHistory={openHistory}
         onPalette={() => setPaletteOpen(true)}
@@ -1243,7 +1245,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       />
       <div className="body" ref={bodyRef}>
         <Mended at={`${page} ${view} ${!!settings} ${!!trailOf} ${fullChat?.id}`} onBroken={(is) => (broken.current = is)}>
-          {page === 'map' && treeOpen && <Tree
+          {(NEXT || page === 'map') && treeOpen && <Tree
             model={model}
             view={view}
             sel={sel}
@@ -1446,13 +1448,18 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       </div>
       <StatusBar hidden={!!settings} model={model} needs={needing.length} status={status} engineNote={engineNote} onNeeds={nextNeeding} onSetup={openSetup}>
         <Waiting model={model} log={logShows} onOpenChat={open} onLog={showLog} />
+        {NEXT && demo !== null && (
+          <Button small title={`Recorded sample events, not your chats. ${demo}`} onClick={() => openSettings('share')}>
+            Demo data
+          </Button>
+        )}
       </StatusBar>
       {demo === null && lastRun && (
         <MessageBar className="at-end" onDismiss={() => setLastRun(null)}>
           {lastRun}
         </MessageBar>
       )}
-      {demo !== null && (
+      {!NEXT && demo !== null && (
         <MessageBar
           className="at-end proto"
           actions={
