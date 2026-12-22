@@ -2,6 +2,7 @@
 // side panel that shows one exchange as a short conversation; and, in the bottom line, the ones that wait for an answer.
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { Id, Message, MessageKind } from '../../shared/protocol';
+import { outsideSaid } from '../../shared/describe';
 import { gist, senderOf, type Exchange, type ExchangeState } from '../exchanges';
 import { firstSentence, preview } from '../markdown';
 import { Model, ago, clock, span } from '../model';
@@ -327,6 +328,7 @@ function Said({ model, m, fold }: { model: Model; m: Message; fold: number }) {
       <Long key={m.id} id={'m:' + m.id} height={fold}>
         {m.from === 'user' ? <div className="txt">{m.text}</div> : <Markdown text={m.text} />}
       </Long>
+      {m.readOutside && <p className="note">{outsideSaid(m.readOutside)}</p>}
     </section>
   );
 }

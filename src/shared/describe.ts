@@ -1,4 +1,5 @@
 // What a tool call does, in a few words: on the cards, and in what chats are told about a chat that gives no sign.
+import type { OutsideText } from './protocol.js';
 
 const basename = (p: unknown): string => (typeof p === 'string' ? (p.split('/').pop() ?? p) : 'a file');
 const oneLine = (text: string): string => text.replace(/[\s\x85]+/g, ' ').trim();
@@ -48,6 +49,10 @@ export const span = (ms: number): string => {
   const s = Math.max(1, Math.round(ms / 1000));
   return s < 60 ? `${s} ${s === 1 ? 'second' : 'seconds'}` : s < 3600 ? `${Math.round(s / 60)} min` : s < 48 * 3600 ? `${Math.round(s / 3600)} h` : `${Math.floor(s / 86_400)} days`;
 };
+
+// Of a message whose sender had text from outside in its work, for the user.
+export const outsideSaid = ({ what, sure }: OutsideText): string =>
+  sure ? `Its sender had read text from outside before: ${what}.` : `Its sender had used ${what} before: the app does not know whether that reads text from outside.`;
 
 // The step of a chat outside the app that asks the user something there.
 export const WAITS_FOR_USER = 'Waiting for your answer in its terminal window';

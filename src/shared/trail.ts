@@ -9,7 +9,7 @@
 // - A turn of the app has an end, which says how it ended. Only for what ran outside is that taken from its last line.
 import type { Chat, FileDiff, Id, IsoTime, Message, Trail, TrailDetail, TrailKind, TrailOf, TrailRows, TrailState, TrailStep, TrailTag, TranscriptEvent, TranscriptItem } from './protocol.js';
 import { cutOf, type TurnCut } from './cuts.js';
-import { describeTool, toolArgs } from './describe.js';
+import { describeTool, outsideSaid, toolArgs } from './describe.js';
 
 export interface TrailSource {
   chat(id: Id): Chat | undefined; // also one that is not in the app any more
@@ -1004,7 +1004,7 @@ class Builder {
     if (m.kind === 'ask' || m.kind === 'tell') return yield* this.asked(m, owner, depth + 1, doubt);
     const kind = ({ open_chat: 'opened', new_task: 'task', interrupt: 'interrupt' } as Partial<Record<Message['kind'], TrailKind>>)[m.kind];
     if (!kind) return;
-    this.put({ id: `m:${m.id}`, parentId: owner, kind, chatId: m.to === 'user' ? step.chatId : m.to, by: m.from, text: gist(m), state: 'done', at: m.at, ms: null, tags: ['decision'], ...(m.reason ? { why: m.reason } : {}), rows: { chatId: step.chatId, ranges: [], messageId: m.id } });
+    this.put({ id: `m:${m.id}`, parentId: owner, kind, chatId: m.to === 'user' ? step.chatId : m.to, by: m.from, text: gist(m), state: 'done', at: m.at, ms: null, tags: ['decision'], ...(m.reason ? { why: m.reason } : {}), ...(m.readOutside ? { notes: [outsideSaid(m.readOutside)] } : {}), rows: { chatId: step.chatId, ranges: [], messageId: m.id } });
   }
 
   // A chat that was asked, told or run, and what it did for that.
@@ -1028,6 +1028,7 @@ class Builder {
     };
     this.put(step);
     if (m.reason) isRun(m) ? note(step, m.reason) : (step.why = m.reason);
+    if (m.readOutside) note(step, outsideSaid(m.readOutside));
     if (doubt) note(step, doubt);
     if (++this.parts > MAX_PARTS || this.left <= 0) {
       step.more = true;

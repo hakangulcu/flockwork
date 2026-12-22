@@ -5,7 +5,7 @@ import type { ChatAgent, TranscriptItem } from '../shared/protocol.js';
 import { describeTool } from '../shared/describe.js';
 
 // The calls that start an agent: Claude's, then agy's.
-const STARTS = new Set(['Agent', 'Task', 'invoke_subagent']);
+export const STARTS = new Set(['Agent', 'Task', 'invoke_subagent']);
 
 export class AgentTree {
   private list: ChatAgent[] = [];

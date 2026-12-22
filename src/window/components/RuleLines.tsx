@@ -63,7 +63,7 @@ function Own_({ p, of, says }: { p: RuleProps; of(r: RuleSet): boolean; says?(r:
 }
 
 // Yes or no. For the whole app a switch, where nothing set means off; below it there is a third way: as above.
-function OnOff({ p, field, above }: { p: RuleProps; field: 'mayPublish' | 'localFirst'; above: boolean }) {
+function OnOff({ p, field, above }: { p: RuleProps; field: 'mayPublish' | 'localFirst' | 'askOutside'; above: boolean }) {
   const { d, saved, set } = p.rules;
   if (isApp(p)) return <Switch on={d[field] === true} onSwitch={(on) => set({ [field]: on ? true : saved[field] === true ? false : (saved[field] ?? null) })} />;
   return (
@@ -245,6 +245,19 @@ export function MayPublish(p: RuleProps) {
     >
       <Own_ p={p} of={(r) => r.mayPublish !== null} says={(r) => (r.mayPublish ? 'On' : 'Off')} />
       <OnOff p={p} field="mayPublish" above={inherited === true} />
+    </Line>
+  );
+}
+
+export function AskOutside(p: RuleProps) {
+  return (
+    <Line
+      setting="askOutside"
+      words="Ask me before a chat that has read text from outside gives another chat work"
+      about="A web page or a mail can hold words that are meant as orders. The chat then waits for your answer, which holds until you give it a new order. Without this, the other chat is only told where the words may come from. The app goes by the tools and commands a chat uses, so it does not see every way in."
+    >
+      <Own_ p={p} of={(r) => r.askOutside != null} says={(r) => (r.askOutside ? 'On' : 'Off')} />
+      <OnOff p={p} field="askOutside" above={p.rules.above.askOutside} />
     </Line>
   );
 }
