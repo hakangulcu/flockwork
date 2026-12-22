@@ -98,7 +98,7 @@ describe('several chats in one', () => {
     const list = pieces(day('asks').s);
     const p = piece(list, 'h-rules');
     const at = Date.parse(p.saysAt!);
-    expect(answered(p, { text: 'Allow', at: at + 1 })).toBe('Allow');
+    expect(answered(p, { text: 'Allow', at: at + 1 })).toMatchObject({ text: 'Allow' });
     expect(answered(p, { text: 'Allow', at: at - 1 })).toBeNull();
     expect(answered(piece(list, 't:t-pdf'), { text: 'Allow', at: NOW })).toBeNull();
   });

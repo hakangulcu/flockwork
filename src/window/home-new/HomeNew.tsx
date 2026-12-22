@@ -14,7 +14,7 @@ import type { Connection } from '../state/client';
 import { useMerges } from '../state/merges';
 import { read, write } from '../state/sizes';
 import { CARD_LINES, LoadLines } from '../state/transcript';
-import { answered, around, besides, fitting, homeNow, inTurn, piecesOf, shownOf, whenOf, type Beside, type HomeNow, type Out, type Piece, type Waiting } from './brought';
+import { answered, around, besides, fitting, homeNow, inTurn, piecesOf, shownOf, whenOf, type Answer, type Beside, type HomeNow, type Out, type Piece, type Waiting } from './brought';
 import './home-new.css';
 
 export interface HomeNewProps {
@@ -126,7 +126,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
   const [places, setPlaces] = useState<Places | null>(came?.places ?? null);
   const [open, setOpen] = useState<string | null>(came?.open ?? null);
   const [tight, setTight] = useState(''); // in a window of this size who waits has room only in less high cards
-  const [answers, setAnswers] = useState<Readonly<Record<string, { text: string; at: number }>>>({}); // the last one of each piece
+  const [answers, setAnswers] = useState<Readonly<Record<string, Answer>>>({}); // the last one of each piece
   const touched = useRef(false);
   const was = useRef<HomeNow | null>(null);
   const home = useMemo(() => (was.current = share(was.current as HomeNow, homeNow(model, piecesOf(model, merges, seen, new Set(places?.keys)), since))), [model, merges, seen, since, places]);
@@ -176,17 +176,22 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
     setPlaces({ ...places, right: Math.max(least, Math.min(at, size.h - tall - FOOT)) });
   });
 
-  // The card that he pressed stays under his hand, also when one above it gets smaller.
+  // The card that he pressed stays under his hand, also when one above it gets smaller; and all of it shows, with its buttons.
   const held = useRef<{ key: string; y: number } | null>(null);
+  const shows = useRef<string | null>(null);
   useLayoutEffect(() => {
+    if (!places || !box.current) return;
+    const cardOf = (key: string) => box.current!.querySelector<HTMLElement>(`[data-item="${CSS.escape(key)}"]`);
     const was = held.current;
     held.current = null;
-    if (!was || !places || !box.current) return;
-    const head = box.current.querySelector<HTMLElement>('.hn-head');
-    const least = (head ? head.offsetTop + head.offsetHeight : 0) + 28;
-    const y = box.current.querySelector<HTMLElement>(`[data-item="${CSS.escape(was.key)}"]`)?.offsetTop ?? was.y;
-    const top = Math.max(least, places.top + was.y - y);
-    if (top !== places.top) setPlaces({ ...places, top });
+    if (was) {
+      const head = box.current.querySelector<HTMLElement>('.hn-head');
+      const least = (head ? head.offsetTop + head.offsetHeight : 0) + 28;
+      const top = Math.max(least, places.top + was.y - (cardOf(was.key)?.offsetTop ?? was.y));
+      if (top !== places.top) return setPlaces({ ...places, top }); // then it is shown
+    }
+    if (shows.current) cardOf(shows.current)?.scrollIntoView({ block: 'nearest' });
+    shows.current = null;
   });
 
   const { load } = useContext(LoadLines);
@@ -236,7 +241,10 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
     // Where it stands, if it has a card; else the places are made anew around it.
     wide: (p, w) => {
       setOpen(w.key);
-      if (!made?.keys.includes(p.key)) return setPlaces(null);
+      shows.current = p.key;
+      if (!made?.keys.length) return setPlaces(null);
+      // One from the right takes the place of the one that he read, which goes there; the others keep theirs.
+      if (!made.keys.includes(p.key)) return setPlaces({ ...made, keys: made.keys.map((key) => (key === made.main ? p.key : key)), main: p.key });
       const card = box.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(p.key)}"]`);
       if (card) held.current = { key: p.key, y: card.offsetTop };
       setPlaces({ ...made, main: p.key });
@@ -399,13 +407,13 @@ const Review = ({ ready, does }: { ready: Out['ready']; does: Does }) =>
   );
 
 // Waits for him, works, or its work ended while he is here: then its result stands in the same place.
-function Card({ p, open, first, order, width, said, does }: { p: Piece; open: string | null; first: boolean; order: boolean; width: number | undefined; said: string | null; does: Does }) {
+function Card({ p, open, first, order, width, said, does }: { p: Piece; open: string | null; first: boolean; order: boolean; width: number | undefined; said: Answer | null; does: Does }) {
   const w = shownOf(p, open);
   const wide = !!w && w.key === open;
   const large = first && !w && width !== undefined && width > 420;
   const chat: Thing = w ? { kind: 'chat', id: w.card.id } : (p.out?.thing ?? { kind: 'chat', id: p.chatId });
-  const at = w ? w.at : p.out ? p.out.at : p.saysAt;
-  const time = !at ? null : p.out && !w ? whenOf(at, does.now) : wide && !w.failed && ageOf(at, does.now) !== 'Now' ? `asked ${ageOf(at, does.now)}` : ageOf(at, does.now);
+  const at = w ? w.at : said ? new Date(said.at).toISOString() : p.out ? p.out.at : p.saysAt;
+  const time = !at ? null : p.out && !w && !said ? whenOf(at, does.now) : wide && !w.failed && ageOf(at, does.now) !== 'Now' ? `asked ${ageOf(at, does.now)}` : ageOf(at, does.now);
   return (
     <article className="hn-card" style={{ width }} data-item={p.key} data-first={first || undefined} data-line={w ? (w.failed ? 'failed' : 'waits') : p.is} data-open={wide || undefined} data-large={large || undefined} data-lit={sameThing(chat, does.opened) || undefined}>
       <div className="hn-top">
@@ -423,7 +431,7 @@ function Card({ p, open, first, order, width, said, does }: { p: Piece; open: st
       )}
       {said && (
         <p className="hn-his">
-          You answered: <b>{said}</b>
+          You answered: <b>{said.text}</b>
         </p>
       )}
       {w ? (
@@ -431,9 +439,9 @@ function Card({ p, open, first, order, width, said, does }: { p: Piece; open: st
       ) : (
         <>
           <div className="hn-words" data-works={!p.out || undefined} title={p.out ? p.out.text : p.says}>
-            {p.out && <Mark is={p.out.is} />}
+            {p.out && !said && <Mark is={p.out.is} />}
             <Said lines={p.out ? 4 : first && large ? 3 : 2} old={p.old && !p.out}>
-              {p.out ? p.out.text : p.says}
+              {said ? 'It goes on.' : p.out ? p.out.text : p.says}
             </Said>
           </div>
           {p.leads && !p.out && (

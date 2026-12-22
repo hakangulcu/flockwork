@@ -182,7 +182,8 @@ function waitingOf(model: Model, c: Chat, card: NeedCard, inTask: boolean): Omit
   const { said, orderAt = '' } = c.words ?? {};
   const there = asksThere(c) || ((!!c.found || c.openElsewhere) && !card.pending && !card.ask && card.kind === 'question');
   const asked = says?.kind === 'asks' ? says.text : '';
-  const question = card.ask?.questions.length ? card.ask.questions.map((q) => q.question).join(' ') : card.pending || !asked ? card.text : asked;
+  const why = card.text.startsWith('Open the chat') && says?.kind === 'failed' ? says.text : ''; // the window has not read its lines yet
+  const question = card.ask?.questions.length ? card.ask.questions.map((q) => q.question).join(' ') : card.pending || !asked ? why || card.text : asked;
   return {
     key: `${c.id}:${card.pending?.requestId ?? card.ask?.requestId ?? c.words?.asks?.id ?? card.kind}`,
     card,
@@ -404,7 +405,8 @@ function movedLines(model: Model, lookedAt: string): string[] {
   return [...to].map(([text, n]) => `${count(n, 'chat')} ${text}`);
 }
 
+export type Answer = { text: string; at: number };
 // What he answered on a card stands there until the chat says something new. While something of it waits it does not: he may
 // not have answered that one, or his answer did not arrive.
-export const answered = (p: Piece, last: { text: string; at: number } | undefined): string | null =>
-  last && !p.waits.length && (!p.saysAt || Date.parse(p.saysAt) <= last.at) ? last.text : null;
+export const answered = (p: Piece, last: Answer | undefined): Answer | null =>
+  last && !p.waits.length && (!p.saysAt || Date.parse(p.saysAt) <= last.at) ? last : null;

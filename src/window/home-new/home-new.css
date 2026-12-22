@@ -21,7 +21,7 @@
 
 /* his chats */
 .hn-chats{flex:none;display:flex;flex-direction:column;align-items:flex-start}
-.hn-card{position:relative;max-width:100%;padding:18px var(--c-pad) 17px;border:1px solid var(--c-edge);border-radius:var(--c-r-card);background:var(--c-card);box-shadow:0 8px 26px var(--c-lift)}
+.hn-card{position:relative;scroll-margin:20px;max-width:100%;padding:18px var(--c-pad) 17px;border:1px solid var(--c-edge);border-radius:var(--c-r-card);background:var(--c-card);box-shadow:0 8px 26px var(--c-lift)}
 .hn-top{display:flex;align-items:center;gap:8px;height:20px;margin-bottom:7px;font:var(--c-small);color:var(--c-ink2)}
 .hn-top>*{flex:none}.hn-top>.hn-project{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hn-top>.c-time{margin-left:auto}
 .hn-project{position:relative;z-index:1;color:var(--c-ink2);font:var(--c-small)}.hn-project:hover{color:var(--c-ink);text-decoration:underline;text-underline-offset:3px}
