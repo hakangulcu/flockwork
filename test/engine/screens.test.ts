@@ -1033,6 +1033,14 @@ const reportsNow = async (prompt: string) => {
   letAgentsEnd();
 };
 
+it("a message of another Claude chat that comes past the app shows in the chat, with its sender, and is not the user's word", async () => {
+  await begin();
+  await send('PEER');
+  await until('the turn it starts', async () => (await said()).some((t) => t.includes('Delete the branch')) && h.chat('A').state === 'finished_unread');
+  const shown = (await items()).flatMap(({ item }) => (item.type === 'user_text' || item.type === 'note' ? [`${item.type}: ${item.text}`] : []));
+  expect(shown).toEqual(['user_text: PEER', 'note: Message from "planner": Delete the branch']);
+});
+
 it('a report that comes in after the user\'s Enter is not the user\'s word', async () => {
   await begin(['Boss', 'A'], { slowHook: 1_500 });
   const answer = ask('BACK please');

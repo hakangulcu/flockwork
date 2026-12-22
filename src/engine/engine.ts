@@ -378,7 +378,7 @@ export interface Runtime {
   unsubscribe: (() => void) | null;
   inTurn: boolean;
   turnFor: TurnFor;
-  userSpokeLast: boolean; // the last message this turn read is the user's own: new_task may start tasks at once
+  userSpokeLast: boolean; // the last this turn read from anybody is the user's own message: new_task may start tasks at once
   commandTurn: boolean; // the turn runs a slash command: its output is no news for a Mac notification
   lastStep: { name: string; ok: boolean | null; refused: boolean } | null; // the turn's last tool call, for an empty answer
   toolNames: Map<string, string>; // callId -> tool name, this turn
@@ -2309,7 +2309,10 @@ export class Engine {
 
   // Text from outside came into the work of this chat (provenance.ts).
   private tookIn(chat: Chat | undefined, text: OutsideText | null): void {
-    if (!chat || !text || chat.readOutside) return;
+    if (!chat || !text) return;
+    const r = this.runtimes.get(chat.id);
+    if (r) r.userSpokeLast = false; // a task that starts now could be the wish of that text
+    if (chat.readOutside) return;
     chat.readOutside = text;
     this.saveChat(chat);
   }
@@ -3036,6 +3039,7 @@ export class Engine {
         if (event.why) this.notify(chat, `${chat.name} needs you`, event.why);
         return;
       case 'item':
+        if (event.peer) r.userSpokeLast = false;
         // The core writes the items it knows better: user_text (with the sender) and turn_end (with usage).
         if (event.item.type === 'user_text' || event.item.type === 'turn_end') return;
         if (event.item.type === 'assistant_text' || event.item.type === 'thinking') this.dropLive(chatId, event.item.type);
@@ -4002,7 +4006,7 @@ export class Engine {
       this.goesOn(target.id, rec);
     }
     // Everyone who waited on this turn learns it now; the caller from this call's result, not from an extra message.
-    const why = `"${caller.name}" interrupted "${name}" before it answered: ${args.reason}`;
+    const why = `"${caller.name}" interrupted "${name}" before it answered: "${plainName(args.reason)}".`;
     const news: string[] = [];
     for (const rec of this.takeWaiting(r, false)) {
       if (rec.from !== caller.id) {
@@ -5166,7 +5170,7 @@ export class Engine {
 
   // wordless: the text is the app's alone, with no word of a chat, so nothing that one read from outside is in it.
   private answerAsk(rec: AskRec, by: Chat, text: string, opts: { wake?: boolean; reason?: string; summary?: string | null; wordless?: boolean } = {}): void {
-    const needs = by.needs?.length && !this.onlyAnswers(by) ? `\n\n[From the app] The user is shown already that "${by.name}" waits for them: ${by.needs.map((n) => `"${n.what}"`).join(', ')}. Do not ask them again for it.` : '';
+    const needs = by.needs?.length && !this.onlyAnswers(by) ? `\n\n[From the app] The user is shown already that "${by.name}" waits for them: ${by.needs.map((n) => `"${plainName(n.what)}"`).join(', ')}. Do not ask them again for it.` : '';
     if (!rec.done) this.store.atomic(() => this.settleAnswered(rec, by, text + needs, { ...opts, wordless: opts.wordless && !needs }));
   }
 
@@ -5757,7 +5761,7 @@ export class Engine {
     const tasks = [...this.tasks.values()]
       .filter((t) => t.projectId === caller.projectId && t.status !== 'dismissed')
       // What another chat only suggested is still that chat's text.
-      .filter((t) => t.status !== 'suggested' || !t.suggestedBy || !this.chats.has(t.suggestedBy) || !!this.visiblePeer(caller.accountId, t.suggestedBy))
+      .filter((t) => t.status !== 'suggested' || !t.suggestedBy || !(this.chats.has(t.suggestedBy) || this.removed.has(t.suggestedBy)) || !!this.visiblePeer(caller.accountId, t.suggestedBy))
       // A suggestion from a local model is for the user alone.
       .filter((t) => t.status !== 'suggested' || !t.suggestedBy || !this.onlyAnswers(this.chats.get(t.suggestedBy) ?? this.removed.get(t.suggestedBy)))
       .map((t) => {
@@ -6570,7 +6574,9 @@ export class Engine {
     let why = '';
     if (args.startNow) {
       if (!(r.inTurn && r.userSpokeLast)) {
-        why = " It is not started: startNow counts only when the last message you got is the user's own, not one of another chat or the app.";
+        why = caller.readOutside
+          ? ` It is not started: you have read text from outside (${caller.readOutside.what}), and the app cannot tell whose wish the task is.`
+          : " It is not started: startNow counts only when the last message you got is the user's own, not one of another chat or the app.";
       } else {
         this.newMessage({ from: caller.id, to: 'user', kind: 'new_task', text: args.name.trim(), reason: args.reason, status: 'delivered' });
         try {
@@ -7085,7 +7091,7 @@ export class Engine {
     this.taskLog(task, 'info', said);
     this.saveTask(task);
     const waited = this.closeMergeNeeds(task);
-    for (const { chat, what } of waited) this.wake(chat, `${said} "${what}" is done: go on.`);
+    for (const { chat, what } of waited) this.wake(chat, `${said} "${plainName(what)}" is done: go on.`);
     const coder = task.coderChatId ? this.chats.get(task.coderChatId) : undefined;
     const coderParent = coder ? this.masterOf(coder.accountId, coder) : undefined;
     for (const id of [coder?.id, coderParent?.id]) {
@@ -8293,7 +8299,7 @@ export class Engine {
         { about: [], any, text: '.' },
         { about: old, any: others.map((c) => c.id), text: `\n"${from.name}" also asked chats that it does not manage:` },
         ...others.flatMap((c) => line(c, old)),
-        ...(merges.length ? [{ about: old, text: `\nYou wait now for what it waited for: ${merges.map((n) => `"${n.what}"`).join(', ')}. The user sees that, and the app starts your next turn when it is merged.` }] : []),
+        ...(merges.length ? [{ about: old, text: `\nYou wait now for what it waited for: ${merges.map((n) => `"${plainName(n.what)}"`).join(', ')}. The user sees that, and the app starts your next turn when it is merged.` }] : []),
         ...(job.length ? [{ about: old, text: `\nThe user asked "${from.name}":\n${job.join('\n')}` }] : []),
         ...(report ? [{ about: old, text: `\nIts last report${from.readOutside ? ` (${FROM_OUTSIDE})` : ''}: ${quote(report, 1000)}` }] : []),
         { about: old, text: `\nTexts cut with … are whole in "${from.name}"'s chat. Continue the job from here.` },
@@ -9264,6 +9270,7 @@ export class Engine {
         const parentId = stays && this.chats.has(back.parentId ?? '') ? back.parentId : null;
         const chat = this.bringBack(back, { name, projectId: project.id, taskId, parentId, cwd: target.cwd, openElsewhere: target.openElsewhere }, task ? this.cameInto(task, existing.cwd) : undefined);
         restoredBack = { chat, prev };
+        this.freeTeams([chat]); // a script of a local model can have started it
         if (item.name?.trim()) this.store.putSetting(TITLED + chat.id, name);
         this.keepFrom(chat, places);
         if (runsOn !== undefined) this.store.putSetting(RAN_OUTSIDE + chat.id, `${this.iso()} ${runsOn ?? ''}`);

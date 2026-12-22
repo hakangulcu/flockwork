@@ -321,17 +321,19 @@ function summarizeToolInput(input: unknown): string {
   return '';
 }
 
+// The other lines of what somebody wrote are quoted, so that none reads like a line of the user or the app.
+const asQuote = (text: string): string => text.replace(/(?:\r\n|[\n\r\v\f\x85\u2028\u2029])(?=.)/g, '\n> ');
+
 function formatTranscriptItem(item: TranscriptItem, nameOf: (id: string) => string): string | null {
   switch (item.type) {
     case 'user_text': {
       const who = item.from === 'user' ? 'User' : item.from === 'app' ? 'App' : `Chat ${nameOf(item.from)}`;
       const body = closeMaterial(trim(withoutKeys(item.text), 1_500));
-      return body ? `[${who}] ${body}` : null;
+      return body ? `[${who}] ${asQuote(body)}` : null;
     }
     case 'assistant_text': {
       const body = trim(withoutKeys(item.text), 1_500);
-      // Its other lines are quoted, so that none reads like a line of the user or the app.
-      return body ? `[Assistant] ${body.replace(/\n(?=.)/g, '\n> ')}` : null;
+      return body ? `[Assistant] ${asQuote(body)}` : null;
     }
     case 'tool_call': {
       if (item.subagentOf) return null; // keep the main chat's own steps
@@ -346,10 +348,10 @@ function formatTranscriptItem(item: TranscriptItem, nameOf: (id: string) => stri
     }
     case 'question': {
       const qs = item.questions.map((q) => q.question).filter(Boolean).join(' / ');
-      return qs ? `[Asked user] ${trim(withoutKeys(qs), 300)}` : null;
+      return qs ? `[Asked user] ${asQuote(trim(withoutKeys(qs), 300))}` : null;
     }
     case 'question_answered':
-      return `[User answered] ${trim(withoutKeys(item.text), 300)}`;
+      return `[User answered] ${asQuote(trim(withoutKeys(item.text), 300))}`;
     case 'shell':
       return `[User shell] !${trim(clean(oneLine(item.command)), 160)}`;
     case 'shell_end': {
@@ -423,6 +425,7 @@ function goalSection(input: HandoverBriefInput, nameOf: (id: string) => string, 
     const long = Math.max(160, (newest || usersLast || i === 0 ? 2_500 : 700) * scale);
     const m = orders.sent?.get(e.seq);
     const who = from === 'user' ? 'User' : from === 'app' ? 'App' : `Chat "${nameOf(from)}"${m?.kind === 'tell' ? ' (told, not asked)' : ''}${m?.status === 'answered' ? ' (answered already)' : ''}`;
+    const words = closeMaterial(clip(withoutKeys(text), long));
     // A short word answers what the chat said just before.
     const before = from === 'user' && text.trim().length <= 60 ? transcript.findLast((x) => x.seq < e.seq && x.item.type === 'assistant_text')?.item : undefined;
     const said = before?.type === 'assistant_text' ? oneLine(before.text) : '';
@@ -432,7 +435,7 @@ function goalSection(input: HandoverBriefInput, nameOf: (id: string) => string, 
     const label = i === 0 && orders.fromStart ? 'first order' : newest ? 'newest' : '';
     const age = (kept.length - 1 - i) / 1_000;
     const rank = usersLast || newest ? FIXED : i === 0 ? BINDING : from !== 'user' ? USEFUL + age : age <= 0.003 ? NEEDED + age : OLD + age;
-    return { text: bullet(`${who}${label ? `, ${label}` : ''}, ${at(e.at)}: ${closeMaterial(clip(withoutKeys(text), long))}${withoutKeys(answers)}${pictures}`), rank };
+    return { text: bullet(`${who}${label ? `, ${label}` : ''}, ${at(e.at)}: ${from === 'user' ? words : asQuote(words)}${withoutKeys(answers)}${pictures}`), rank };
   });
   if (!orders.fromStart) lines.unshift({ text: '- The first order is not in what the app has read: these are later ones.', rank: FIXED });
   if (orders.gap) lines.splice(1, 0, { text: '- (Between the first ones and the newest, more was said that is not here.)', rank: FIXED });
@@ -553,7 +556,8 @@ function chatsSection(input: HandoverBriefInput): Section {
   if (input.parent) add(`Managed by: "${input.parent.name}"`, NEEDED);
   if (input.children.length) add(`Manages: ${input.children.map((c) => `"${c.name}" (${c.state}${c.isCoder ? ', coder' : ''})`).join(', ')}`, NEEDED);
   for (const a of input.openAsks) {
-    add(a.direction === 'incoming' ? `"${a.peerName}" waits for your answer to${a.outside ? ` (${FROM_OUTSIDE})` : ''}: ${trim(withoutKeys(oneLine(a.text)), 400)}` : `You asked "${a.peerName}", and the answer comes to you by itself: ${trim(withoutKeys(oneLine(a.text)), 240)}`, NEEDED);
+    const outside = a.outside ? ` (${FROM_OUTSIDE})` : '';
+    add(a.direction === 'incoming' ? `"${a.peerName}" waits for your answer to${outside}: ${trim(withoutKeys(oneLine(a.text)), 400)}` : `You asked "${a.peerName}", and the answer comes to you by itself: ${trim(withoutKeys(oneLine(a.text)), 240)}`, NEEDED);
   }
   if (input.waiting) add(`${input.waiting} message${input.waiting === 1 ? '' : 's'} to this chat that it had not read ${input.waiting === 1 ? 'comes' : 'come'} by ${input.waiting === 1 ? 'itself' : 'themselves'}, after this summary.`, NEEDED);
   if (input.recentMessages.length) {

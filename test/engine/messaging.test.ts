@@ -977,7 +977,7 @@ describe('a message to a chat in a turn, more than one at a time', () => {
     await h.waitFor(resultOf('Other', 1), 'Other heard');
     await new Promise((r) => setTimeout(r, 50));
     expect(turnsOf('Lead')).toHaveLength(1);
-    expect(turnsOf('Other').slice(1).map((t) => t.prompt)).toEqual([expect.stringContaining('"Lead" interrupted "Kid" before it answered: stuck')]);
+    expect(turnsOf('Other').slice(1).map((t) => t.prompt)).toEqual([expect.stringContaining('"Lead" interrupted "Kid" before it answered: "stuck"')]);
   });
 
   it('a told turn that fails before any work tells the teller its message waits, and the turn that reads it replies', async () => {
@@ -1117,7 +1117,7 @@ describe('a message to a chat in a turn, more than one at a time', () => {
     ['is stopped', 'The user stopped "Busy".'],
     ['crashes', '"Busy" crashed before it answered.'],
     ['hits its limit', /at its limit/],
-    ['is interrupted', /^"Boss" interrupted "Busy" before it answered: wrong job/],
+    ['is interrupted', /^"Boss" interrupted "Busy" before it answered: "wrong job"/],
     ['hands its role over', 'Heir answers: which port?'],
   ])('the asker gets exactly one result when the chat that read its question %s', async (what, expected) => {
     h = await startHarness();
