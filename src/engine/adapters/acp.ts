@@ -19,8 +19,8 @@ export interface AcpProgram {
   // The ids of its session config options, as session/new lists them. One that the session does not have is passed over when
   // the chat opens, and is an error when the user changes it. mode null: its mode goes by session/set_mode instead.
   optionIds: { model: string; effort: string; mode: string | null };
-  // Its own mode for the app's mode. readOnly: a chat that may not change files needs the mode in which the
-  // program asks before every change, whatever `mode` says: the app refuses there, and it can refuse only what it is asked.
+  // Its own mode for the app's mode. readOnly: a chat that may not change files needs the mode in which the program asks before
+  // every change, whatever `mode` says: the app refuses there, and it can refuse only what it is asked.
   mode(mode: PermissionMode, readOnly: boolean): string;
   // How a message gets into a turn that runs; ACP has no way for it.
   // 'prompt': by a second session/prompt, which it reads at its next step. The earlier request must then end without ending the turn.
