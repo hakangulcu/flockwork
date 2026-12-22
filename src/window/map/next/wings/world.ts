@@ -3,12 +3,13 @@
 import { STILL_READING } from '../../../model';
 import { asksHim, atWork, talks, teams, wordsOf, works, type MapAgent, type MapChat, type MapEvent, type MapState } from '../../../../shared/map-data';
 import type { Chat as Protocol, Id, Message, TranscriptEvent } from '../../../../shared/protocol';
-import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Squad, type Talk, type Trip, type Wing, isSilent, one } from './model';
+import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Saying, type Squad, type Talk, type Trip, type Wing, isSilent, level, one, wide } from './model';
 import { clockOf } from '../../../calm/parts';
 import { FAILED, SILENT, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, silentFor, usedUp } from '../../../../shared/says';
+import { rowsOf } from '../hands/column';
 import { type Arranged, BUNCH } from '../hands/places';
 import { beyondOf, farKey } from './beyond';
-import { clean } from './text';
+import { clean, wrap } from './text';
 
 export interface Input {
   app: MapState;
@@ -213,26 +214,25 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
   m.joins = arranged?.joins ?? m.joins;
   for (const id of m.picked) if (!m.byId.has(id)) m.picked = new Set([...m.picked].filter((x) => m.byId.has(x)));
   m.places = arranged?.places ?? m.places;
+  // One looks first at who asks him, then at what failed, then where most goes on.
+  const urgent = (c: Chat): number => (c.asks !== null ? 1e6 : c.now.state === 'crashed' ? 1e5 : c.agents.filter(isLive).length + (c.works ? 0.5 : 0));
+  const most = (l: readonly Chat[]) => [...l].sort((a, b) => urgent(b) - urgent(a) || b.last - a.last)[0]?.id ?? null;
+  if (!m.first || !m.byId.has(m.first) || m.clock < OPENS) m.first = most(chats);
+  inOrder(m);
   const old = new Map(m.bunches.map((g) => [g.id, g.frame]));
-  for (const c of chats) [c.away, c.bunch] = [m.places.has(c.id), null];
+  for (const c of chats) c.bunch = null;
   m.bunches = (arranged?.groups ?? []).flatMap(({ id, name, chats: ids }) => {
     const all = chats.filter((c) => ids.includes(c.id));
     const own = all.filter((c) => {
       for (let p = c.parent; p; p = p.parent) if (all.includes(p)) return m.places.has(c.id);
       return true;
     });
-    for (const c of own) [c.away, c.bunch] = [true, id];
+    for (const c of own) c.bunch = id;
     return own.length ? [{ id, name, all: ids, chats: own, frame: old.get(id) ?? { x: 0, y: 0, w: 0, h: 0 } }] : [];
   });
-  // One looks first at who asks him, then at what failed, then where most goes on.
-  const urgent = (c: Chat): number => (c.asks !== null ? 1e6 : c.now.state === 'crashed' ? 1e5 : c.agents.filter(isLive).length + (c.works ? 0.5 : 0));
-  const most = (l: readonly Chat[]) => [...l].sort((a, b) => urgent(b) - urgent(a) || b.last - a.last)[0]?.id ?? null;
-  if (!m.first || !m.byId.has(m.first) || m.clock < OPENS) m.first = most(chats);
-  // His chats stand in the order of their news when the map opens; who comes later stands above the others.
-  const news = (c: Chat): number => (tree(c).some((x) => x.id === m.first) ? 6e15 : tree(c).some((x) => x.asks !== null) ? 4e15 : tree(c).some((x) => x.works) ? 2e15 : 0) + Math.max(...tree(c).map((x) => x.last));
-  const place = new Map(m.clock < OPENS ? [] : m.order.map((id, i) => [id, i]));
-  m.roots.sort((a, b) => (place.get(a.id) ?? -1) - (place.get(b.id) ?? -1) || news(b) - news(a));
-  m.order = m.roots.map((c) => c.id);
+  const rows = rowsOf(m.roots, m.mid?.id ?? null, m.places, m.bunches.map((g) => ({ id: g.id, chats: g.chats.map((c) => c.id) })));
+  const column = (id: Id | '') => (rows.get(id) ?? []).map((e) => m.byId.get(e.id) as Chat);
+  for (const c of chats) [c.led, c.away] = [column(c.id), !column(c.parent?.id ?? '').includes(c)];
   // One chat shows who its agents are: the one he pressed, else the first of those that have some.
   const open = m.unfolded ? m.byId.get(m.unfolded) : undefined;
   if (open?.is !== 'chat' || !open.agents.length || (m.clock < OPENS && !m.sel)) m.unfolded = most(chats.filter((c) => c.agents.length));
@@ -252,6 +252,43 @@ function stand(m: Model): void {
   m.aim = null;
 }
 
+// His chats: who leads most stands in the middle (4 for each chat, 1 for each agent). Around it, by turns below and above, two who
+// lead others, two who lead nobody, and so on, each by the time of its start. Kept while the map is open; who is new comes
+// outermost, on the side with fewer.
+function inOrder(m: Model): void {
+  const leads = (c: Chat) => c.kids.length * 4 + c.agents.length + c.past.length;
+  const born = [...m.roots].sort((a, b) => a.born - b.born);
+  const all = new Map(m.roots.map((c) => [c.id, c]));
+  if (m.clock < OPENS || !m.mid) {
+    const most = born.reduce<Chat | null>((a, b) => (leads(b) > (a ? leads(a) : 0) ? b : a), null);
+    m.roots = born;
+    if (born.length < 3 || !most) m.mid = born.length ? { id: born[(born.length - 1) >> 1]!.id, y: 0 } : null;
+    else {
+      const [some, none] = [true, false].map((x) => born.filter((c) => c !== most && c.kids.length > 0 === x)) as [Chat[], Chat[]];
+      const row = [most];
+      for (let n = 0; some.length || none.length; n++) for (const c of (n % 2 ? none : some).splice(0, 2)) row.length % 2 ? row.push(c) : row.unshift(c);
+      m.roots = row;
+      m.mid = { id: most.id, y: 0 };
+    }
+  } else {
+    // Did the one in the middle go, then the one above it is the middle now, where it stands.
+    if (!all.has(m.mid.id)) {
+      const i = m.order.indexOf(m.mid.id);
+      const id = m.order.slice(0, i).findLast((x) => all.has(x)) ?? m.order.slice(i).find((x) => all.has(x));
+      m.mid = id === undefined ? null : { id, y: m.laid?.at.get(id)?.y ?? 0 };
+    }
+    m.roots = m.order.flatMap((id) => all.get(id) ?? []);
+    for (const c of born) {
+      if (m.roots.includes(c)) continue;
+      const above = m.roots.findIndex((x) => x.id === m.mid?.id);
+      if (above >= 0 && above < m.roots.length - 1 - above) m.roots.unshift(c);
+      else m.roots.push(c);
+    }
+    m.mid ??= m.roots[0] ? { id: m.roots[0].id, y: 0 } : null;
+  }
+  m.order = m.roots.map((c) => c.id);
+}
+
 export const OPENS = 1500; // ms of its own clock in which it still finds its order
 const tree = (c: Chat): Chat[] => [c, ...c.kids.flatMap(tree)];
 const stands = (m: Model, id: string) => m.byId.has(id) || m.talks.has(id) || m.far.some((f) => farKey(f) === id.replace(/^beyond:/, '')) || id === 'you' || id === 'older' || id.startsWith('done:') || m.bunches.some((g) => BUNCH + g.id === id);
@@ -261,8 +298,8 @@ function newChat(now: MapChat, vis: number): Chat {
   return {
     is: 'chat', id: now.id, now, name: now.name, role: now.name, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, ends: [], says: [], order: null, asks: null, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
     up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, low: { L: 0, R: 0 }, brief: { L: false, R: false },
-    away: false, bunch: null, broken: false, t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], end: '', foot: [] },
-    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, kept: 0, askH: 0, askY: 0, U: 0, D: 0, sU: 0, sD: 0, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
+    away: false, bunch: null, led: [], t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], end: '', foot: [] },
+    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, kept: 0, askH: 0, askY: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
   };
 }
 
@@ -500,6 +537,28 @@ export function newest(m: Model): void {
 }
 // What a talk is about now: the question that is still open, else its last word.
 export const latest = (t: Talk): Msg | undefined => t.owed ?? t.list.at(-1);
+export const isLarge = (m: Model, t: Talk, msg: Msg): boolean => m.newest.get(around(t)) === msg && m.now - msg.at < one(m, 'large') * MIN && m.chats.length <= one(m, 'many'); // among many no letter is louder than a name
+// What somebody said: large when it is the newest around that lead, and whole in any case.
+export function saying(m: Model, msg: Msg, room: number, large: boolean, last: boolean): Omit<Saying, 'a'> {
+  const words = one(m, 'type-words');
+  let size = large ? level(m, 'type-newest') : words;
+  let weight = large || last ? 600 : 400;
+  let lines = wrap(m, msg.text, size, weight, room, 3);
+  if (large && lines.at(-1)?.endsWith('…')) [size, weight, lines] = [words, 600, wrap(m, msg.text, words, 600, room, 5)];
+  return { key: `${msg.at}|${size}|${weight}`, msg, lines, size, weight, large, lh: (size > words ? size * 1.3 : 20) * m.Z };
+}
+// How far apart two stand below each other that talk: far while they do, so that the last words of both stand between them.
+export function talkRoom(m: Model, t: Talk): number {
+  const last = latest(t);
+  if (!last || !t.now) return level(m, 'talk-shut') * m.Z;
+  const other = lastOf(t, last.to);
+  const high = (msg: Msg | null) => {
+    if (!msg) return 0;
+    const { lines, lh } = saying(m, msg, wide(m, 'card-w') * m.Z - 81, msg === last && isLarge(m, t, msg), msg === last);
+    return lines.length * lh + 34 * m.Z;
+  };
+  return Math.max(level(m, 'talk-open') * m.Z * (other ? 1 : 0.6), high(last) + high(other) + 34 * m.Z);
+}
 // When it was said, or how long it waits for its answer.
 export function since(m: Model, t: Talk, msg: Msg): string {
   const ms = m.now - msg.at;

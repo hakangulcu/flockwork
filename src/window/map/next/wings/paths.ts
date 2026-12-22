@@ -1,5 +1,6 @@
 // The curves of the map: from a chat to its agents, from him to the leads and on to those they lead, between two that talk.
 import { calm, clamp, lerp, talkOf, wide, type Agent, type Chat, type Model, type Trip } from './model';
+import { talkRoom } from './world';
 
 export type Curve = [number, number, number, number, number, number, number, number]; // of Bézier: from, two hands, to
 export const at = (p: Curve, u: number): [number, number] => {
@@ -91,12 +92,13 @@ function bent(all: readonly Pt[]): Curve[] {
 // To a chat that he moved: out at the side, along where no card stands, and in at its side. A line behind another card would come
 // out of that one and say something untrue: when the way to the side is taken it goes over or under what stands there, or in
 // from above or below.
-function around(m: Model, x0: number, y0: number, c: Chat, from: Chat | null): Curve[] {
+function around(m: Model, y0: number, c: Chat, from: Chat | null): Curve[] {
   const H = half(m);
+  const [mid, wide1] = from ? [from.x, H] : [m.him.x, m.v['him-r'][0]!];
   // Where both stand below each other the line goes out and in at the right.
-  const s = from && c.x + H < from.x - H ? -1 : 1;
-  const beside = from && s > 0 && c.x - H < from.x + H + 24;
-  const a = from ? from.x + s * H : x0;
+  const s = c.x + H < mid - wide1 ? -1 : 1;
+  const beside = s > 0 && c.x - H < mid + wide1 + 24;
+  const a = mid + s * wide1;
   const b = beside ? c.x + H : c.x - s * H;
   const side = beside ? 1 : -s; // of the chat where it comes in
   const others = [...m.chats.filter((q) => q !== c && q !== from && q.vis > 0.3).map((q) => (q.open > 0.5 ? wingsOf(m, q) : boxOf(m, q, 4))), ...m.bunches.map((g): Box => [g.frame.x, g.frame.y + 6, g.frame.x + 2 * H, g.frame.y + m.head - 10])];
@@ -120,11 +122,15 @@ function around(m: Model, x0: number, y0: number, c: Chat, from: Chat | null): C
   const [top, foot] = [c.y - c.h! / 2, c.y + c.h! / 2];
   const hit = way.slice(1).flatMap((p, i) => meets(way[i]!, p));
   if (!hit.length) return bent(way);
-  const rows = [...new Set([[0, top, 0, foot] as Box, ...hit].flatMap(([, t, , d]) => [t - 8, d + 8, t - 17, d + 17]).map(Math.round))];
+  const rows = (all: readonly Box[]) => [...new Set(all.flatMap(([, t, , d]) => [t - 8, d + 8, t - 17, d + 17]).map(Math.round))];
+  const over = (t: number, row: number, way = side, end = c.x + way * H) => take([[a, y0], [t, y0], [t, row], [end + way * 17, row], [end + way * 17, c.y], [end, c.y]], t);
+  const near = rows([[0, top, 0, foot], ...hit]);
   for (const t of lanes) {
-    for (const row of rows) take([[a, y0], [t, y0], [t, row], [b + side * 17, row], [b + side * 17, c.y], [b, c.y]], t);
+    for (const row of near) over(t, row);
     for (const [row, edge] of [[top - 17, top], [foot + 17, foot]] as const) take([[a, y0], [t, y0], [t, row], [c.x - H + 34, row], [c.x - H + 34, edge]], t);
   }
+  // Still behind something: over or under whatever stands on the map, and in at either side.
+  if (least >= 5000) for (const t of lanes.toSorted((p, q) => Math.abs(p - a) - Math.abs(q - a)).slice(0, 24)) for (const row of rows(others)) (over(t, row), over(t, row, -side));
   return bent(way);
 }
 
@@ -139,7 +145,7 @@ function past(m: Model, way: Curve[], c: Chat, from: Chat | null, any = false): 
     return false;
   };
   if (!there.length || !way.some(meets)) return way;
-  return from ? around(m, 0, from.y, c, from) : around(m, m.him.x + m.v['him-r'][0]!, m.him.y, c, null);
+  return from ? around(m, from.y, c, from) : around(m, m.him.y, c, null);
 }
 
 // With something moved a way takes looking for. It is kept until something stands elsewhere.
@@ -148,7 +154,7 @@ export function moved(m: Model): void {
   if (!m.places.size && !m.bunches.length) return;
   const at = [
     m.him.x, m.him.y, m.near < 0.5,
-    ...m.chats.flatMap((c) => [c.x, c.y, c.h, c.ext.L, c.ext.R, c.U, c.D, c.open > 0.5, c.vis > 0.3, c.away, c.broken]),
+    ...m.chats.flatMap((c) => [c.x, c.y, c.h, c.ext.L, c.ext.R, c.U, c.D, c.open > 0.5, c.vis > 0.3, c.away]),
     ...m.bunches.flatMap((g) => [g.frame.x, g.frame.y]),
   ].join();
   if (known.get(m)?.at !== at) known.set(m, { at, ways: new Map() });
@@ -163,7 +169,7 @@ function kept(m: Model, id: string, find: () => Curve[]): Curve[] {
 export const leadCurves = (m: Model, c: Chat): Curve[] => kept(m, c.id, () => lead(m, c));
 function lead(m: Model, c: Chat): Curve[] {
   const x = m.him.x + m.v['him-r'][0]!;
-  if (c.away) return c.parent ? around(m, 0, c.parent.y, c, c.parent) : around(m, x, m.him.y, c, null);
+  if (c.away) return c.parent ? around(m, c.parent.y, c, c.parent) : around(m, m.him.y, c, null);
   return past(m, c.parent ? fork(m, c.parent.x + half(m), c.parent.y, c, false) : m.roots.length > 3 ? trunk(m, c) : fork(m, x, m.him.y, c, true), c, c.parent);
 }
 
@@ -173,20 +179,27 @@ export function talkCurves(m: Model, a: Chat, b: Chat): Curve[] {
   return kept(m, `${a.id}|${b.id}`, () => talk(m, a, b));
 }
 function talk(m: Model, a: Chat, b: Chat): Curve[] {
+  if (inLine(m, a, b)) {
+    const d = b.y > a.y ? 1 : -1;
+    const x = a.x - half(m) + 34;
+    return [straight(x, a.y + (d * a.h!) / 2, x, b.y - (d * b.h!) / 2)];
+  }
   const row = a.parent === b.parent ? (a.parent ? a.parent.kids : m.roots) : [];
   const apart = Math.abs(row.indexOf(a) - row.indexOf(b));
-  if (a.away || b.away || (row.length && apart === 1 && (b.y > a.y ? b : a).broken)) return around(m, 0, a.y, b, a);
+  if (a.away || b.away || apart === 1) return around(m, a.y, b, a);
   return past(m, betweenTwo(m, a, b, row.length ? apart : 0), b, a, true);
+}
+// One stands exactly below the other, nobody between them, and there is room for what they say also where he put one of them.
+export function inLine(m: Model, a: Chat, b: Chat): boolean {
+  const H = half(m);
+  const t = talkOf(m, a, b);
+  if (Math.abs(a.x - b.x) > 1) return false;
+  if ((a.away || b.away) && Math.abs(a.y - b.y) - (a.h! + b.h!) / 2 < (t ? talkRoom(m, t) * 0.9 : 0)) return false;
+  return !m.chats.some((q) => q !== a && q !== b && q.vis > 0.3 && Math.abs(q.x - a.x) < 2 * H && (q.y - a.y) * (q.y - b.y) < 0);
 }
 // apart: how many steps in their row; 0: they are not in one.
 function betweenTwo(m: Model, a: Chat, b: Chat, apart: number): Curve[] {
   const H = half(m);
-  if (apart === 1) {
-    const d = b.y > a.y ? 1 : -1;
-    const x = a.x - H + 34;
-    const [y0, y1] = [a.y + (d * (a.h ?? 0)) / 2, b.y - (d * (b.h ?? 0)) / 2];
-    return [[x, y0, x, lerp(y0, y1, 0.33), x, lerp(y0, y1, 0.67), x, y1]];
-  }
   if (Math.abs(a.x - b.x) < 40) {
     const s = winged(m, a, 'R') || winged(m, b, 'R') ? -1 : 1;
     const [x0, x1, q] = [a.x + s * H, b.x + s * H, 60 + apart * 16];

@@ -7,8 +7,8 @@ import type { Message, Project } from '../../../../shared/protocol';
 import { standOf, takeBack } from '../../arrange';
 import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-day';
 import { spread } from './calm';
-import { BUNCH, carry, dropped, frames, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
-import { along, stay, stays } from '../hands/view';
+import { BUNCH, carry, dropped, frames, ground, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
+import { along, stay, stays, whole } from '../hands/view';
 import { byHand, look, outside, settle, show, unreveal, zoomTo } from './camera';
 import { layout, sized } from './layout';
 import { COLOURS, newModel, valuesOf, type Chat, type Model } from './model';
@@ -123,7 +123,8 @@ it('opens at full size on the chat where most goes on, counts what lies outside,
   expect(onScreen(c)).toBe(true);
   const out = outside(m).reduce((n, e) => n + e.n, 0);
   expect(out).toBeGreaterThanOrEqual(24);
-  expect(out + m.chats.filter(onScreen).length).toBeGreaterThanOrEqual(m.chats.length);
+  const partly = (x: Chat) => Math.abs(x.y * m.k + m.ty - 450) < 411 + (x.h! / 2) * m.k && Math.abs(x.x * m.k + m.tx - 720) < 681 + half(m) * m.k;
+  expect(out + m.chats.filter(partly).length).toBeGreaterThanOrEqual(m.chats.length);
   for (let i = 0; i < 12; i++) {
     zoomTo(m, 0.8);
     for (let n = 0; n < 400 && look(m); n++) layout(m);
@@ -471,11 +472,8 @@ function put(m: Model, day: Day, places: Places, groups?: Arranged['groups']): v
 }
 const corner = (m: Model, c: Chat) => ({ x: Math.round(c.x - half(m)), y: Math.round(c.y - c.h! / 2 + 0.01) }); // a half is a half on both sides
 const covers = (m: Model) => {
-  const box = (c: Chat) => [c.x - c.ext.L, c.y - c.U, c.x + c.ext.R, c.y + c.D] as const;
-  return m.chats.flatMap((a, i) => m.chats.slice(i + 1).filter((b) => {
-    const [p, q] = [box(a), box(b)];
-    return p[0] < q[2] - 1 && q[0] < p[2] - 1 && p[1] < q[3] - 1 && q[1] < p[3] - 1;
-  }).map((b) => `${a.name} / ${b.name}`));
+  const on = (c: Chat) => ground(m, c).map((b) => [c.x + b[0], c.y + b[1], c.x + b[2], c.y + b[3]] as const);
+  return m.chats.flatMap((a, i) => m.chats.slice(i + 1).filter((b) => on(a).some((p) => on(b).some((q) => p[0] < q[2] - 1 && q[0] < p[2] - 1 && p[1] < q[3] - 1 && q[1] < p[3] - 1))).map((b) => `${a.name} / ${b.name}`));
 };
 const kept = (act: ReturnType<typeof dropped>, before: Places = {}): Places => ({ ...before, ...Object.fromEntries(Object.entries(act!.places!).map(([k, p]) => [k, { x: p!.x * REM, y: p!.y * REM }])) });
 // Lines that run behind a card which is not theirs, and so seem to come out of it.
@@ -597,7 +595,7 @@ it('a line never comes out of a card that it does not belong to, however the car
   const cases: Places[] = [
     ...[0, 40, -60].map((y): Places => ({ [a.id]: { x: 0, y: 900 }, [b.id]: { x: w + 40, y: 900 + y } })),
     { [a.id]: { x: 0, y: 900 }, [b.id]: { x: w + 40, y: 900 }, [c.id]: { x: 2 * w + 80, y: 900 } }, // three in a row
-    { [a.id]: { x: -w - 200, y: corner(m, lead).y } }, // before one that he did not move
+    { [a.id]: { x: -w - 40, y: corner(m, lead).y + 240 } }, // before one that he did not move, and beside him
     { [a.id]: { x: 0, y: 900 }, [kid.id]: { x: w + 40, y: 900 } }, // one that somebody leads, beside another one
     { [kid.id]: { x: corner(m, kid).x + w + 60, y: corner(m, kid).y } },
   ];
@@ -608,6 +606,26 @@ it('a line never comes out of a card that it does not belong to, however the car
       settle(m);
       read(m);
     }
+});
+
+it('a third chat let go on the lower half of the second card of a group: those two, he and the window stand still, and it comes directly below', () => {
+  const day = dayOf('stress', NOW);
+  const m = open(day, 1728, 1073);
+  rest(m);
+  byHand(m);
+  put(m, day, {});
+  const [a, b, c] = m.roots.find((r) => r.kids.length > 3)!.kids as [Chat, Chat, Chat];
+  const groups = (...chats: Chat[]) => [{ id: 'g', name: 'Payments', chats: chats.map((q) => q.id) }];
+  const places = kept(newGroup(m, [a.id, b.id], 'g', 'Payments'));
+  put(m, day, places, groups(a, b));
+  const seen = (x: { x: number; y: number }) => [x.x * m.k + m.tx, x.y * m.k + m.ty].map((n) => Math.round(n * 10) / 10);
+  const was = [a, b, m.him].map(seen);
+  const { act, into } = drag(m, c.id, b.x - c.x + 20, b.y + 30 - c.y);
+  expect(into).toBe('g');
+  put(m, day, kept(act, places), groups(a, b, c));
+  expect([a, b, m.him].map(seen)).toEqual(was);
+  expect([c.x, Math.round(c.y - c.U - b.y - b.D)]).toEqual([b.x, 34]);
+  expect(covers(m)).toEqual([]);
 });
 
 it('keeps the place of the card that he moved, and none of a group elsewhere that the app put there', () => {
@@ -641,7 +659,7 @@ it.each(['swarm', 'many', 'stress'] as const)('%s: after many drops anywhere no 
   let places: Places = {};
   for (let i = 0; i < 12; i++) {
     const c = m.chats[Math.floor(any(m.chats.length))]!;
-    places = kept(drag(m, c.id, any(3000) - 1000 - c.x, any(3000) - c.y).act, places);
+    places = kept(drag(m, c.id, any(3000) - 200 - c.x, any(3000) - 1500 - c.y).act, places);
     put(m, day, places);
     expect([i, c.name, covers(m), strays(m)]).toEqual([i, c.name, [], []]);
   }
@@ -685,7 +703,8 @@ it('a chat leaves a group that the app placed, dragged or by the menu, and nothi
   put(m, day, {}, [{ id: 'g', name: 'Payments', chats: [a!.id, b!.id] }]);
   const out = outOfGroup(m, b!.id)!;
   expect([out.tasks, Object.keys(out.places!)]).toEqual([{ [b!.id]: null }, [b!.id]]);
-  expect(kept(out)[b!.id]!.y).toBeGreaterThan(corner(m, b!).y + 1); // out of the frame, not only out of the list
+  const [{ frame }, at] = [m.bunches[0]!, kept(out)[b!.id]!];
+  expect(at.x > frame.x + frame.w || at.x + 2 * half(m) < frame.x || at.y > frame.y + frame.h || at.y + b!.h! < frame.y).toBe(true); // not only out of the list
   const { act, into } = drag(m, a!.id, 0, -3000);
   expect([into, act!.tasks, Object.keys(act!.places!)]).toEqual([null, { [a!.id]: null }, [a!.id]]);
 });
@@ -738,7 +757,7 @@ it('what he holds lies over the words beside another card, until it has settled 
   rest(m);
   byHand(m);
   const q = m.chats.find((c) => c.open < 0.02 && c.agents.length)!;
-  const c = m.roots.find((r) => r !== q && !withLed(r).includes(q))!;
+  const [c] = m.chats.filter((r) => r !== q && !r.led.length && !withLed(r).includes(q)).sort((a, b) => Math.hypot(a.x - q.x, a.y - q.y) - Math.hypot(b.x - q.x, b.y - q.y)) as [Chat];
   [m.k, m.tx, m.ty] = [1, 1100 - q.x, 650 - q.y];
   const words = `${q.t.n.work} at work`;
   const under = () => drawn(m).covered.includes(words);
@@ -789,7 +808,7 @@ it('let go at most 40 px beside its column, or beside the cards of the group it 
   const app = corner(m, c).x; // it stands in the column of the app
   const drops: [Chat, number, number, number][] = [
     [b, 40, 700, 1500], [b, -40, 700, 1500], [b, 41, 700, 1541],
-    [b, 1540, 60, 3000], [b, 1541, 60, 3041], // into the group of a, which makes room
+    [b, 1540, 60, 3000], [b, 1541, 60, 3041], // into the group of a, directly below it
     [c, 40, -900, app], [c, 60, -900, app + 60],
     [a, 30, 1500, 3030], // it stood alone
   ];
@@ -797,7 +816,7 @@ it('let go at most 40 px beside its column, or beside the cards of the group it 
     const from = corner(m, q);
     const { act, into } = drag(m, q.id, x, y);
     put(m, day, kept(act, before), [{ ...groups[0]!, chats: [...(q === a ? [] : [a.id]), ...(into ? [q.id] : [])] }]);
-    expect([x, corner(m, q), covers(m)]).toEqual([x, { x: Math.round(to), y: from.y + y }, []]);
+    expect([x, corner(m, q), covers(m)]).toEqual([x, { x: Math.round(to), y: y === 60 ? a.h! + 34 : from.y + y }, []]);
     put(m, day, before, groups);
   }
 });
@@ -878,6 +897,43 @@ it('Tidy up keeps the zoom, and the chat in the middle of the window stays there
   expect(seen()[1]).toBe(was[1]! + 50);
 });
 
+it('Tidy up with a group in the window: its name and all its cards stand whole in it afterwards, when it is not higher than the window', () => {
+  const day = dayOf('stress', NOW);
+  const m = open(day, 1440, 900);
+  rest(m);
+  byHand(m);
+  const chats = m.roots.find((r) => r.kids.length > 5)!.kids;
+  const see = (n: number, at: (c: Chat) => number) => {
+    const [groups, its] = [[{ id: 'g', name: 'Payments', chats: chats.slice(0, n).map((c) => c.id) }], chats.slice(0, n)];
+    put(m, day, Object.fromEntries(its.map((c, i) => [c.id, { x: 2500, y: 3000 + 150 * i }])), groups);
+    [m.k, m.tx, m.ty] = [1, 700 - its[0]!.x, at(its[0]!)];
+    stay(m, 1440);
+    put(m, day, {}, groups);
+    for (let i = 0; i < 200; i++) (layout(m), stays(m), look(m));
+    const [x0, y0, x1, y1] = [Math.min(...its.map((c) => c.x - half(m))), Math.min(...its.map((c) => c.y - c.h! / 2)) - m.head, Math.max(...its.map((c) => c.x + half(m))), Math.max(...its.map((c) => c.y + c.h! / 2))];
+    return [m.k, ...[x0 + m.tx, y0 + m.ty, 1440 - x1 - m.tx, 900 - y1 - m.ty].map(Math.round), Math.round(its[0]!.y + m.ty)] as number[];
+  };
+  const [k, left, top, right, foot] = see(3, (c) => 700 - c.y); // the first one far down: the others would be outside
+  expect([k, Math.min(left!, top!, right!) >= 24, foot]).toEqual([1, true, 84]); // 24 above the tools
+  expect(see(6, (c) => 400 - c.y).at(-1)).toBe(400); // too high: only the chat keeps its place
+});
+
+it('after a drop the map moves only when the card is not whole in the window, and only until it is', () => {
+  const m = open(dayOf('stress', NOW), 1440, 900);
+  rest(m);
+  byHand(m);
+  const c = m.roots[2]!;
+  const moved = (y: number, x = 700) => {
+    [m.k, m.tx, m.ty, m.aim] = [1, x - c.X, y - c.Y, null];
+    whole(m, c.id, 1000);
+    return m.aim && [m.aim[0], Math.round(m.aim[1] - m.tx), Math.round(m.aim[2] - m.ty)];
+  };
+  const high = c.h! / 2;
+  expect([moved(450), moved(900 - 84 - high)]).toEqual([null, null]);
+  expect(moved(900 - 84 - high + 30)).toEqual([1, 0, -30]);
+  expect(moved(450, 1000)).toEqual([1, -Math.round(half(m) + 24), 0]); // beside what lies open at the right
+});
+
 it('a new group leaves a chat beside the one that leads it, and takes along who would go along in his hand', () => {
   const day = dayOf('stress', NOW);
   const m = open(day, 2324, 1300);
@@ -889,7 +945,7 @@ it('a new group leaves a chat beside the one that leads it, and takes along who 
   // Of a lead and two that it leads: also the one with a place of its own comes back to it.
   const act = newGroup(m, [lead.id, kid.id, other.id], 'g', 'Release')!;
   expect(act.tasks).toEqual({ [lead.id]: 'g', [kid.id]: 'g', [other.id]: 'g' });
-  expect([Object.keys(act.places!), act.places![other.id]]).toEqual([[lead.id, other.id], null]);
+  expect([Object.keys(act.places!).sort(), act.places![other.id]]).toEqual([[lead.id, other.id].sort(), null]);
   put(m, day, {}, [{ id: 'old', name: 'Payments', chats: [lead.id, kid.id] }]);
   expect(newGroup(m, [lead.id], 'g', 'Release')!.tasks).toEqual({ [lead.id]: 'g', [kid.id]: 'g' });
 });

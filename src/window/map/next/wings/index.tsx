@@ -11,7 +11,7 @@ import { events, type MapState } from '../../../../shared/map-data';
 import type { Id, TranscriptEvent } from '../../../../shared/protocol';
 import type { Thing } from '../../../side/thing';
 import { BUNCH, carry, lift, type Arranged, type Held } from '../hands/places';
-import { along, stay, stays } from '../hands/view';
+import { along, stay, stays, whole } from '../hands/view';
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
@@ -61,6 +61,7 @@ export interface WingsHandle {
 
 const BEAT = 15_000; // ages go on by themselves
 const WHEEL = 0.01;
+const placesOf = (m: Model): string => JSON.stringify([...m.places]);
 
 // Another project is another map.
 export const Wings = memo(function Wings(props: WingsProps) {
@@ -133,9 +134,15 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     const [w, h] = [Math.round(m.VW * sharp), Math.round(m.VH * sharp)];
     if (el.width !== w || el.height !== h) [el.width, el.height] = [w, h];
     const carried = r.along();
-    layout(m);
-    stays(m);
-    const goes = look(m) || carried;
+    // What he let go is told to the map a frame or two later: until then nothing goes back to where it was.
+    const waits = !!m.dropped && m.clock < m.dropped.until && m.dropped.places === placesOf(m);
+    if (!waits) {
+      layout(m);
+      stays(m);
+      if (m.dropped && m.dropped.places !== placesOf(m)) whole(m, m.dropped.id, m.VW - covered.current);
+      m.dropped = null;
+    }
+    const goes = look(m) || carried || waits;
     paint(m, el.getContext('2d', { alpha: false })!, colours.current!, sharp, r.dragged);
     if (reach.current) reach.current.style.transform = `translate(${m.tx}px,${m.ty}px) scale(${m.k})`;
     for (const [id, box] of askers.current) {
@@ -410,6 +417,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
         if (drag.id && call.current.onDrop && !m.offline) m.held = lift(m, drag.id);
         if (m.held) {
           byHand(m);
+          m.clock = Math.max(m.clock, OPENS); // what he moves something in has found its order
+          m.dropped = null;
           drag.holds = true;
         }
       }
@@ -436,7 +445,10 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       el.style.cursor = '';
       if (m.held) {
         const { held } = m;
-        if (was) call.current.onDrop?.(m, held);
+        if (was) {
+          m.dropped = { id: held.id, places: placesOf(m), until: m.clock + 250 };
+          call.current.onDrop?.(m, held);
+        }
         return letGo();
       }
       if (!was || was.far || was.over) return;

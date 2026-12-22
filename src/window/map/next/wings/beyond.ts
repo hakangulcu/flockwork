@@ -61,6 +61,8 @@ export function farRoom(m: Model, c: Chat): void {
     f.long = (62 + f.lines.length * 20) * m.Z;
     f.h = 62 * m.Z;
     const all = c.h! / 2 + f.long + f.h;
+    const at = f.below ? 'dn' : 'up';
+    c.card[at] = Math.max(c.card[at], all);
     if (f.below) c.D = Math.max(c.D, all);
     else c.U = Math.max(c.U, all);
   }
