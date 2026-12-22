@@ -36,6 +36,7 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { isAuthError } from '../../shared/clean.js';
 import type { Account, Effort, LimitWindow, ModelInfo, TranscriptItem } from '../../shared/protocol.js';
 import { EFFORTS, chatEnv, findCli, nearest, parseLine, parseVersion, removeDir, runCommand, withEmptyDir } from './common.js';
 import { listAcpChats, startAcpChat, startAcpProcess, type AcpAside, type AcpProgram, type AcpSink } from './acp.js';
@@ -51,9 +52,6 @@ import { loadPty } from './pty-screen.js';
 import type { AccountProbe, Adapter, ChatProcess, LimitsRead, StartOptions } from './types.js';
 
 export const TESTED_AGY_VERSIONS = ['1.6.0', '1.6.1', '1.6.2'];
-// What agy prints when no one is signed in; matched loosely, as no agy version's exact text is pinned here. Anything
-// else that fails says nothing about the sign-in.
-const SIGNED_OUT = /not (signed|logged) in|please (sign|log) ?in|unauthenticated|not authenticated/i;
 // An agy that does not know `usage` or `--json` at all: distinct from transient failures or being signed out.
 const UNSUPPORTED_USAGE =
   /(?:unknown|unrecognized|invalid|unexpected)\s+(?:sub)?(?:command|option|argument|flag)|not a (?:valid )?(?:sub)?command|flag provided but not defined|no such command/i;
@@ -215,7 +213,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
         }
         let signedOut = false;
         const listed = await listModels(agy, account, dir, probeOpts?.signal).catch((error: Error) => {
-          signedOut = SIGNED_OUT.test(error.message);
+          signedOut = isAuthError(error.message); // anything else that fails says nothing about the sign-in
           return null;
         });
         // Signed out only when agy says so; a timeout, an outage or an empty list leaves it unknown (null).
@@ -457,7 +455,7 @@ export function parseAgyLoginStatus(stdout: string, stderr: string, code: number
     const m = /Signed in as\s+([^\s()]+)/i.exec(stdout);
     if (m) return { signedIn: true, email: m[1]!.replace(/[.,;:]+$/, '') || null };
   }
-  if (SIGNED_OUT.test(`${stderr}\n${stdout}`)) return { signedIn: false, email: null };
+  if (isAuthError(`${stderr}\n${stdout}`)) return { signedIn: false, email: null };
   return null;
 }
 
