@@ -126,7 +126,7 @@ const ONLY_READY = [
   new RegExp(`^(?:(?:it|this|that|everything|all(?: of it)?|the (?:task|work|branch|change|code))(?:['’]s| is| are) (?:all |now )?|all )?${ENDS}(?: and ${ENDS})?(?: now| here)?(?: (?:for (?:you|your review|review|the merge)|to (?:be merged|merge|push|review)))?[.!]?$`, 'i'),
   /^(?:(?:hepsi|her şey|iş|görev|artık|şimdi|senin için) )*(?:hazır|bitti|tamamlandı|tamamdır|tamam)[.!]?$/iu,
 ];
-export const onlyReady = (text: string): boolean => ONLY_READY.some((r) => r.test(text.trim()));
+export const onlyReady = (text: string): boolean => text.length < 160 && ONLY_READY.some((r) => r.test(plain(text).trim()));
 
 // The same for a task or any other work of several chats: what waits or failed, else what its lead said last or the line for
 // the user (Message.summary) in what its chats wrote each other since. When that is only "It is ready": what its coder said. messages: those of the app.

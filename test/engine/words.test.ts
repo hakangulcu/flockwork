@@ -101,6 +101,7 @@ it('keeps them of a chat in a terminal, line by line and over a restart, and of 
   const store = new Store(h.dataDir); // of a version that did not know the tags of the CLI
   const old = store.listChats().find((c) => c.id === ownId)!;
   store.putChat({ ...old, words: { ...old.words!, asked: { text: '<bash-input>npm test</bash-input>', at: old.words!.asked!.at } } });
+  store.putSetting('tagsRead', '');
   store.close();
   h = open = await startHarness(opts);
   await h.waitFor(() => found(), 'the chat after a restart');
@@ -155,6 +156,37 @@ it('keeps the question that a message to the user ended with, not one that a cha
   const need = await h.waitFor(() => h.chat('Gamma').state === 'finished_unread' && h.chat('Gamma').words?.ends && h.chat('Gamma').needs?.[0], 'its need');
   await h.cmd({ type: 'close_need', chatId: id, needId: need.id });
   expect([h.chat('Gamma').needs, endedAsking(h.chat('Gamma'))]).toEqual([[], null]);
+});
+
+it('keeps a Seen over a restart, also of a chat whose sentence names a tag of the CLI', async () => {
+  const opts = { home, dataDir: path.join(home, 'data') };
+  h = open = await startHarness(opts);
+  await h.setup({ Alpha: 'Claude Work', Beta: 'Claude Work' });
+  const text = 'I strip `<bash-stdout>` from the words now. Shall I merge it?';
+  for (const name of ['Alpha', 'Beta']) {
+    h.scripts.set(name, (_p, ctx) => (ctx.emit({ type: 'item', item: { type: 'assistant_text', text } }), text));
+    await h.cmd({ type: 'send', chatId: h.chat(name).id, text: 'Strip the tags.' });
+    await h.waitFor(() => endedAsking(h.chat(name)), `the question of ${name}`);
+  }
+  await h.cmd({ type: 'close_need', chatId: h.chat('Alpha').id, needId: h.chat('Alpha').words!.ends!.id });
+
+  // The second time as after a version that kept the tags: then the words are read once more.
+  for (const again of [false, true]) {
+    await h.close(true);
+    if (again) {
+      const store = new Store(opts.dataDir);
+      store.putSetting('tagsRead', '');
+      store.close();
+    }
+    h = open = await startHarness(opts);
+    for (const name of ['Alpha', 'Beta']) await h.waitFor(() => h.chat(name).words?.said, `the words of ${name}`);
+    expect(['Alpha', 'Beta'].map((name) => endedAsking(h.chat(name))?.text ?? null)).toEqual([null, 'Shall I merge it?']);
+  }
+  await h.close(true);
+  open = undefined;
+  const store = new Store(opts.dataDir);
+  expect(store.setting('tagsRead')).toBeTruthy(); // so it is not done at every start
+  store.close();
 });
 
 it('finds them in a store from before, where the last order stands behind a thousand lines of work', () => {
