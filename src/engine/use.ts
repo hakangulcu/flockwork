@@ -23,6 +23,7 @@ export type Window = keyof typeof LENGTHS;
 export interface UseRow {
   id: string; // of the reply, or of the turn
   chatId: Id;
+  taskId: Id | null; // that the chat worked in then: it keeps what was used in it when the chat goes on elsewhere
   accountId: Id;
   at: number;
   input: number | null; // null: the CLI did not say
@@ -44,11 +45,17 @@ export interface Mark {
   resetsAt: number;
 }
 
+// A chat in one of its tasks, or in none.
+export interface Part {
+  chatId: Id;
+  taskId: Id | null;
+}
+
 export interface UseRows {
   get(id: string): UseRow | undefined;
   put(row: UseRow): void;
   mark(mark: Mark): void;
-  work(chatId: Id, accountId: Id, slot: number, ms: number): void; // more of it
+  work(of: Part, accountId: Id, slot: number, ms: number): void; // more of it
 }
 
 // What one chat used on one account, in one slot or in a longer time.
@@ -70,6 +77,8 @@ export const bookedOn = (accountId: Id | null): Id => accountId ?? NO_ACCOUNT;
 
 const cell = (): Cell => ({ told: false, input: 0, output: 0, cached: null, cost: 0, unpriced: false, gaps: false, agents: null, ms: 0 });
 const plus = (a: number | null, b: number | null): number | null => (b === null ? a : (a ?? 0) + b);
+const tenth = (n: number | null) => n && Math.round(n * 10) / 10;
+const partKey = (p: Part): string => `${p.chatId} ${p.taskId ?? ''}`;
 const slotOf = (at: number): number => Math.floor(at / SLOT_MS);
 
 function add(to: Cell, c: Cell): void {
@@ -96,10 +105,10 @@ export function weekStart(now: number): number {
 }
 
 export class UseBook {
-  private readonly cells = new Map<Id, Map<Id, Map<number, Cell>>>(); // chat, account, slot
-  private readonly sums = new Map<Id, Map<string, { accountId: Id | null; first: number; sum: Cell }>>(); // of these, since a time: they grow with them
+  private readonly cells = new Map<string, { of: Part; accounts: Map<Id, Map<number, Cell>> }>(); // by part, account, slot
+  private readonly sums = new Map<string, Map<string, { accountId: Id | null; first: number; sum: Cell }>>(); // of these, since a time: they grow with them
   private readonly marks = new Map<string, Mark>();
-  private readonly working = new Map<Id, { accountId: Id; at: number }>();
+  private readonly working = new Map<Id, { of: Part; accountId: Id; at: number }>();
   private ticked: number;
 
   constructor(
@@ -109,10 +118,17 @@ export class UseBook {
     this.ticked = now;
   }
 
-  // As it was kept.
-  load(cells: Iterable<{ chatId: Id; accountId: Id; slot: number; used: Partial<Cell> }>, marks: Iterable<Mark>): void {
-    for (const { chatId, accountId, slot, used } of cells) this.grow(chatId, accountId, slot, used);
-    for (const m of marks) this.marks.set(`${m.accountId} ${m.window}`, m);
+  // As it was kept. What comes in before all of it was loaded adds up with it.
+  loadMark(m: Mark): void {
+    this.marks.set(`${m.accountId} ${m.window}`, m);
+  }
+
+  loadWork(of: Part, accountId: Id, slot: number, ms: number): void {
+    this.grow(of, accountId, slot, { ms });
+  }
+
+  load(row: UseRow): void {
+    if (!(row.fixed && row.input === 0 && row.output === 0)) this.count(row); // a reply that a turn has claimed says nothing of its own
   }
 
   // One reply, or one turn. False: it was known already.
@@ -135,7 +151,7 @@ export class UseBook {
   }
 
   // These replies are in a turn that counts already. An agent that began with a copy of the chat has them in its file too.
-  claim(ids: readonly string[], of: Pick<UseRow, 'chatId' | 'accountId' | 'at'>): void {
+  claim(ids: readonly string[], of: Pick<UseRow, 'chatId' | 'taskId' | 'accountId' | 'at'>): void {
     for (const id of ids) {
       const old = this.rows.get(id);
       if (old && (old.fixed || old.chatId !== of.chatId)) continue;
@@ -147,53 +163,55 @@ export class UseBook {
 
   private count(r: UseRow): void {
     const none = r.input === null && r.output === null;
-    this.grow(r.chatId, r.accountId, slotOf(r.at), none ? { gaps: true } : { told: true, input: r.input ?? 0, output: r.output ?? 0, cached: r.cached, cost: r.cost ?? 0, unpriced: r.cost === null, agents: r.agent ? new Set([r.agent]) : null });
+    this.grow(r, r.accountId, slotOf(r.at), none ? { gaps: true } : { told: true, input: r.input ?? 0, output: r.output ?? 0, cached: r.cached, cost: r.cost ?? 0, unpriced: r.cost === null, agents: r.agent ? new Set([r.agent]) : null });
   }
 
-  private grow(chatId: Id, accountId: Id, slot: number, by: Partial<Cell>): void {
+  private grow({ chatId, taskId }: Part, accountId: Id, slot: number, by: Partial<Cell>): void {
     const more = { ...cell(), ...by };
-    const accounts = this.cells.get(chatId) ?? new Map<Id, Map<number, Cell>>();
-    this.cells.set(chatId, accounts);
+    const key = partKey({ chatId, taskId });
+    let part = this.cells.get(key);
+    if (!part) this.cells.set(key, (part = { of: { chatId, taskId }, accounts: new Map() }));
+    const { accounts } = part;
     const slots = accounts.get(accountId) ?? new Map<number, Cell>();
     accounts.set(accountId, slots);
     const was = slots.get(slot);
     if (was) add(was, more);
     else slots.set(slot, more);
-    for (const s of this.sums.get(chatId)?.values() ?? []) if (slot >= s.first && (!s.accountId || s.accountId === accountId)) add(s.sum, more);
+    for (const s of this.sums.get(key)?.values() ?? []) if (slot >= s.first && (!s.accountId || s.accountId === accountId)) add(s.sum, more);
   }
 
   /* ---------- time at work ---------- */
 
   // A chat works from here on, or does not any more. True: that is new.
-  sees(chatId: Id, accountId: Id, works: boolean, now: number): boolean {
-    const was = this.working.get(chatId);
-    if (was && works && was.accountId === accountId) return false;
-    if (was) this.worked(chatId, was, now);
-    if (works) this.working.set(chatId, { accountId, at: now });
-    else this.working.delete(chatId);
+  sees(of: Part, accountId: Id, works: boolean, now: number): boolean {
+    const was = this.working.get(of.chatId);
+    if (was && works && was.accountId === accountId && was.of.taskId === of.taskId) return false;
+    if (was) this.worked(was, now);
+    if (works) this.working.set(of.chatId, { of, accountId, at: now });
+    else this.working.delete(of.chatId);
     return works || !!was;
   }
 
   // About once a minute.
   tick(now: number): void {
-    for (const [id, w] of this.working) {
-      this.worked(id, w, now);
+    for (const w of this.working.values()) {
+      this.worked(w, now);
       w.at = now;
     }
     if (slotOf(now) !== slotOf(this.ticked)) {
       const first = slotOf(now - KEPT_MS);
-      for (const accounts of this.cells.values()) for (const slots of accounts.values()) for (const slot of slots.keys()) if (slot < first) slots.delete(slot);
+      for (const { accounts } of this.cells.values()) for (const slots of accounts.values()) for (const slot of slots.keys()) if (slot < first) slots.delete(slot);
     }
     this.ticked = now;
   }
 
-  private worked(chatId: Id, { accountId, at }: { accountId: Id; at: number }, now: number): void {
+  private worked({ of, accountId, at }: { of: Part; accountId: Id; at: number }, now: number): void {
     const to = now - this.ticked > SLEPT_MS ? Math.max(at, this.ticked) : now;
     for (let from = at; from < to; ) {
       const slot = slotOf(from);
       const ms = Math.min(to, (slot + 1) * SLOT_MS) - from;
-      this.grow(chatId, accountId, slot, { ms });
-      this.rows.work(chatId, accountId, slot, ms);
+      this.grow(of, accountId, slot, { ms });
+      this.rows.work(of, accountId, slot, ms);
       from += ms;
     }
   }
@@ -225,26 +243,26 @@ export class UseBook {
 
   /* ---------- the answer ---------- */
 
-  private sum(chatId: Id, accountId: Id | null, from: number): Cell {
-    let sums = this.sums.get(chatId);
-    if (!sums) this.sums.set(chatId, (sums = new Map()));
+  private sum(part: string, accountId: Id | null, from: number): Cell {
+    let sums = this.sums.get(part);
+    if (!sums) this.sums.set(part, (sums = new Map()));
     const key = `${accountId ?? ''} ${from}`;
     const known = sums.get(key);
     if (known) return known.sum;
     if (sums.size > MANY_SUMS) sums.clear(); // of days and windows that are over
     const out = cell();
     const first = slotOf(from);
-    for (const [account, slots] of this.cells.get(chatId) ?? []) if (!accountId || account === accountId) for (const [slot, c] of slots) if (slot >= first) add(out, c);
+    for (const [account, slots] of this.cells.get(part)?.accounts ?? []) if (!accountId || account === accountId) for (const [slot, c] of slots) if (slot >= first) add(out, c);
     sums.set(key, { accountId, first, sum: out });
     return out;
   }
 
-  // How many percent of the whole limit each chat of the account took, for those windows where that can be said.
-  private shares(now: number): Map<Id, Map<Id, UseShare>> {
-    const out = new Map<Id, Map<Id, UseShare>>();
+  // How many percent of the whole limit each part took of the account, for those windows where that can be said.
+  private shares(now: number): Map<string, Map<Id, UseShare>> {
+    const out = new Map<string, Map<Id, UseShare>>();
     for (const m of this.marks.values()) {
       if (m.resetsAt <= now) continue;
-      const parts = [...this.cells].flatMap(([id, accounts]) => (accounts.has(m.accountId) ? [[id, this.sum(id, m.accountId, m.from)] as const] : []));
+      const parts = [...this.cells].flatMap(([id, { accounts }]) => (accounts.has(m.accountId) ? [[id, this.sum(id, m.accountId, m.from)] as const] : []));
       if (parts.some(([, c]) => c.gaps)) continue;
       // What it cost says best how much of a limit something takes, but only when all of it is known.
       const priced = parts.every(([, c]) => !c.unpriced);
@@ -263,43 +281,38 @@ export class UseBook {
     return out;
   }
 
-  state(now: number, taskOf: (chatId: Id) => Id | null): UseState {
+  state(now: number): UseState {
     const [day, week] = [dayStart(now), weekStart(now)];
     const shares = this.shares(now);
-    const round = (s: Iterable<UseShare>): UseShare[] => {
-      const tenth = (n: number | null) => n && Math.round(n * 10) / 10;
-      return [...s].map((x) => ({ ...x, week: tenth(x.week), fiveHours: tenth(x.fiveHours) }));
+    const group = () => {
+      const all = new Map<Id, { today: Cell; week: Cell; shares: Map<Id, UseShare> }>();
+      return {
+        add(id: Id, today: Cell, sinceMonday: Cell, share: Iterable<UseShare> = []) {
+          const g = all.get(id) ?? { today: cell(), week: cell(), shares: new Map<Id, UseShare>() };
+          all.set(id, g);
+          add(g.today, today);
+          add(g.week, sinceMonday);
+          for (const s of share) {
+            const was = g.shares.get(s.accountId);
+            g.shares.set(s.accountId, { accountId: s.accountId, week: plus(was?.week ?? null, s.week), fiveHours: plus(was?.fiveHours ?? null, s.fiveHours) });
+          }
+        },
+        list: () => [...all].map(([id, g]) => ({ id, today: sumOf(g.today), week: sumOf(g.week), shares: [...g.shares.values()].map((x) => ({ ...x, week: tenth(x.week), fiveHours: tenth(x.fiveHours) })) })),
+      };
     };
-    const tasks = new Map<Id, { today: Cell; week: Cell; shares: Map<Id, UseShare> }>();
-    const accounts = new Map<Id, { today: Cell; week: Cell }>();
-    const chats: UseState['chats'] = [];
-    for (const [chatId, by] of this.cells) {
-      const mine = { today: this.sum(chatId, null, day), week: this.sum(chatId, null, week) };
-      const share = shares.get(chatId);
-      if (!mine.week.told && !mine.week.gaps && !mine.week.ms && !share) continue;
-      chats.push({ chatId, today: sumOf(mine.today), week: sumOf(mine.week), shares: round(share?.values() ?? []) });
-      for (const accountId of by.keys()) {
-        if (accountId === NO_ACCOUNT) continue;
-        const a = accounts.get(accountId) ?? { today: cell(), week: cell() };
-        accounts.set(accountId, a);
-        add(a.today, this.sum(chatId, accountId, day));
-        add(a.week, this.sum(chatId, accountId, week));
-      }
-      const taskId = taskOf(chatId);
-      if (!taskId) continue;
-      const t = tasks.get(taskId) ?? { today: cell(), week: cell(), shares: new Map<Id, UseShare>() };
-      tasks.set(taskId, t);
-      add(t.today, mine.today);
-      add(t.week, mine.week);
-      for (const s of share?.values() ?? []) {
-        const was = t.shares.get(s.accountId);
-        t.shares.set(s.accountId, { accountId: s.accountId, week: plus(was?.week ?? null, s.week), fiveHours: plus(was?.fiveHours ?? null, s.fiveHours) });
-      }
+    const [chats, tasks, accounts] = [group(), group(), group()];
+    for (const [key, { of, accounts: on }] of this.cells) {
+      const mine = [this.sum(key, null, day), this.sum(key, null, week)] as const;
+      const share = shares.get(key);
+      if (!mine[1].told && !mine[1].gaps && !mine[1].ms && !share) continue;
+      chats.add(of.chatId, ...mine, share?.values());
+      if (of.taskId) tasks.add(of.taskId, ...mine, share?.values());
+      for (const accountId of on.keys()) if (accountId !== NO_ACCOUNT) accounts.add(accountId, this.sum(key, accountId, day), this.sum(key, accountId, week));
     }
     return {
-      chats,
-      tasks: [...tasks].map(([taskId, t]) => ({ taskId, today: sumOf(t.today), week: sumOf(t.week), shares: round(t.shares.values()) })),
-      accounts: [...accounts].map(([accountId, a]) => ({ accountId, today: sumOf(a.today), week: sumOf(a.week) })),
+      chats: chats.list().map(({ id, ...x }) => ({ chatId: id, ...x })),
+      tasks: tasks.list().map(({ id, ...x }) => ({ taskId: id, ...x })),
+      accounts: accounts.list().map(({ id, today, week: w }) => ({ accountId: id, today, week: w })),
     };
   }
 }
