@@ -13,47 +13,64 @@ const FEW = 12;
 type Problem = TrailSummary['problems'][number];
 
 export function Way({ s, r }: { s: SideProps; r: Read }) {
-  const { trail } = r;
-  const { problems, counts, decisions } = trail.summary;
+  const { decisions } = r.trail.summary;
   const [all, setAll] = useState(false);
-  const [settled, setSettled] = useState(false);
-  const lines = wayOf(trail);
-  const shown = all ? lines : lines.slice(-FEW); // the newest: the oldest stands above, as his order
-  const listed = new Set(lines.map((l) => l.step.id));
-  const open = problems.filter((p) => !p.settled && !listed.has(p.step));
-  const done = problems.filter((p) => p.settled);
+  const lines = wayOf(r.trail);
+  if (lines[0]?.step.kind === 'order' && lines[0].step.by === 'user') lines.shift(); // it stands above, whole
+  const shown = all ? lines : lines.slice(-FEW); // the newest
   const allowed = decisions.filter((d) => d.kind === 'allowed').length;
   return (
-    <>
-      <section>
-        <div className="t-h">
-          <h3>On the way</h3>
-          <button className="s-link" title="Every chat and agent that worked on it, and each step in full" onClick={() => r.onStep('')}>
-            Every step
-          </button>
-        </div>
-        <More of={lines.length} few={FEW} all={all} onAll={setAll} />
-        <ol className="t-way">
-          {shown.map((l) => (
-            <Line key={l.key} s={s} r={r} l={l} answer={decisions.find((d) => d.step === l.step.id)} />
-          ))}
-        </ol>
-        {allowed > 0 && <p className="t-quiet">You allowed {allowed === 1 ? 'one command' : `${allowed} commands`} on the way.</p>}
-      </section>
-      <section>
-        <h3>{counts.open + counts.maybe ? 'Not settled' : 'Went wrong'}</h3>
-        {!open.length && !counts.open && <p className="t-quiet">{counts.settled ? 'Nothing is open.' : trail.summary.partial ? 'Nothing failed in what was read.' : 'Nothing failed.'}</p>}
-        {open.map((p) => (
-          <Trouble key={p.step + p.text} s={s} r={r} p={p} is={p.maybe ? 'open' : 'bad'} />
+    <section>
+      <div className="t-h">
+        <h3>On the way</h3>
+        <button className="s-link" title="Every chat and agent that worked on it, and each step in full" onClick={() => r.onStep('')}>
+          Every step
+        </button>
+      </div>
+      {!lines.length && <p className="t-quiet">Nobody else was asked, and nothing was committed.</p>}
+      {lines.length > FEW && (
+        <button className="s-link t-more t-before" aria-expanded={all} onClick={() => setAll(!all)}>
+          {all ? 'Only the last ones' : `${lines.length - FEW} earlier`}
+        </button>
+      )}
+      <ol className="t-way">
+        {shown.map((l) => (
+          <Line key={l.key} s={s} r={r} l={l} answer={decisions.find((d) => d.step === l.step.id)} />
         ))}
-        {counts.settled > 0 && (
-          <button className="s-link t-more" aria-expanded={settled} onClick={() => setSettled(!settled)}>
-            {counts.settled} settled on the way
-          </button>
-        )}
-        {settled && done.map((p) => <Trouble key={p.step + p.text} s={s} r={r} p={p} is="good" />)}
-      </section>
-    </>
+      </ol>
+      {allowed > 0 && <p className="t-quiet">You allowed {allowed} {allowed === 1 ? 'command' : 'commands'} on the way.</p>}
+    </section>
+  );
+}
+
+const LISTED = 5;
+// What failed and never worked after that, then what may have; what is settled stands behind its number.
+export function Wrong({ s, r }: { s: SideProps; r: Read }) {
+  const { checks, problems, counts, partial } = r.trail.summary;
+  const [all, setAll] = useState(false);
+  const [settled, setSettled] = useState(false);
+  const above = new Set(checks.filter((c) => c.end === 'failed').map((c) => c.step));
+  const unsettled = problems.filter((p) => !p.settled);
+  const open = unsettled.filter((p) => !above.has(p.step)); // a failed check stands under Checked already
+  const same = unsettled.length - open.length;
+  const total = counts.open + counts.maybe - same;
+  return (
+    <section>
+      <h3>{total + same ? 'Went wrong, not settled' : 'Went wrong'}</h3>
+      {same > 0 && <p className="t-quiet">{same === 1 ? 'The failed check above.' : `The ${same} failed checks above.`}</p>}
+      {!total && !same && <p className="t-quiet">{counts.settled ? 'Nothing is open.' : partial ? 'Nothing failed in what was read.' : 'Nothing failed.'}</p>}
+      {(all ? open : open.slice(0, LISTED)).map((p) => (
+        <Trouble key={p.step + p.text} s={s} r={r} p={p} is={p.maybe ? 'open' : 'bad'} />
+      ))}
+      <More of={total} few={LISTED} all={all} onAll={setAll} />
+      {all && total > open.length && <p className="t-quiet">Only {open.length} are listed. Every step has the others.</p>}
+      {counts.settled > 0 && (
+        <button className="s-link t-more" aria-expanded={settled} onClick={() => setSettled(!settled)}>
+          {counts.settled} settled on the way
+        </button>
+      )}
+      {settled && problems.filter((p) => p.settled).map((p) => <Trouble key={p.step + p.text} s={s} r={r} p={p} is="good" />)}
+    </section>
   );
 }
 
@@ -124,7 +141,7 @@ function Line({ s, r, l, answer }: { s: SideProps; r: Read; l: WayLine; answer?:
       case 'command':
       case 'file':
       case 'tool':
-        return [<>{who(x.chatId)}, failed</>, x.kind === 'file' ? shortPath(inFolder(x.text, model.named(x.chatId)?.cwd)) : x.text, true];
+        return [<>{who(x.chatId)} {x.kind === 'file' ? 'could not change' : 'ran, and it failed'}</>, x.kind === 'file' ? shortPath(inFolder(x.text, model.named(x.chatId)?.cwd)) : x.text, true];
       default:
         return [who(x.chatId), x.text];
     }
