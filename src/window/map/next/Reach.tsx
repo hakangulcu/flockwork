@@ -1,0 +1,82 @@
+// The keyboard and a screen reader on a map that is painted on a canvas: over each thing lies an empty button with its name.
+// The arrows go to the next one in that direction, Enter or Space opens it, Escape goes back. The mouse does not feel any of
+// it. Whoever paints the map moves `ref` with it (transform: translate and scale) and draws which one has the focus.
+import { memo, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import type { Rect } from '../layout';
+import { near, type Dir } from '../view';
+
+export interface Reached extends Rect {
+  id: string;
+  name: string; // what a screen reader says
+}
+export interface ReachProps {
+  ref?: Ref<HTMLDivElement>;
+  bodies: readonly Reached[]; // in px of the map, in the order they are read. The same list while nothing changed
+  opened: string | null;
+  onPoint(id: string | null): void; // the keyboard came to it, or left the map
+  onOpen(id: string): void;
+  onBack(): void; // only while something is opened
+}
+
+const DIRS: Partial<Record<string, Dir>> = { ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' };
+const ALL = { position: 'absolute', left: 0, top: 0, width: 0, height: 0, transformOrigin: '0 0', pointerEvents: 'none', contain: 'layout style' } as const;
+const ONE = { position: 'absolute', left: 0, top: 0, padding: 0, border: 0, background: 'none', outline: 'none', pointerEvents: 'none' } as const;
+
+export const Reach = memo(function Reach({ ref, bodies, opened, onPoint, onOpen, onBack }: ReachProps) {
+  const own = useRef<HTMLDivElement>(null);
+  const [stop, setStop] = useState<string | null>(null); // the one that Tab goes to
+  const focused = useRef<string | null>(null);
+  const tab = bodies.some((b) => b.id === stop) ? stop : bodies[0]?.id;
+  const buttonOf = (id: string) => own.current?.querySelector<HTMLElement>(`[data-reach="${CSS.escape(id)}"]`);
+  const idOf = (e: { target: EventTarget }) => (e.target as HTMLElement).dataset.reach;
+
+  // Who had the focus has left the map: the keyboard goes on from the first one, and not from the top of the window.
+  useLayoutEffect(() => {
+    const id = focused.current;
+    if (!id || bodies.some((b) => b.id === id)) return;
+    focused.current = null;
+    if (tab && (!document.activeElement || document.activeElement === document.body)) buttonOf(tab)?.focus({ preventScroll: true });
+    else onPoint(null);
+  }, [bodies]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const id = idOf(e);
+    if (!id || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    const dir = DIRS[e.key];
+    if (dir) {
+      const to = near(Object.fromEntries(bodies.map((b) => [b.id, b])), id, dir);
+      if (to) buttonOf(to)?.focus({ preventScroll: true });
+    } else if (e.key === 'Escape' && opened) onBack();
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  const onFocus = (e: React.FocusEvent) => {
+    const id = idOf(e);
+    if (!id) return;
+    focused.current = id;
+    setStop(id);
+    if (e.target.matches(':focus-visible')) onPoint(id);
+  };
+  const onBlur = (e: React.FocusEvent) => {
+    focused.current = null;
+    if (!own.current?.contains(e.relatedTarget)) onPoint(null); // to the next one it goes at once
+  };
+  const onClick = (e: React.MouseEvent) => {
+    const id = idOf(e);
+    if (id) onOpen(id);
+  };
+  return (
+    <div ref={ref} style={ALL}>
+      <div ref={own} role="group" aria-label="Live map" onKeyDown={onKeyDown} onFocus={onFocus} onBlur={onBlur} onClick={onClick}>
+        {bodies.map((b) => (
+          <One key={b.id} body={b} tab={b.id === tab} opened={b.id === opened} />
+        ))}
+      </div>
+    </div>
+  );
+});
+
+const One = memo(function One({ body: b, tab, opened }: { body: Reached; tab: boolean; opened: boolean }) {
+  return <button type="button" data-reach={b.id} aria-label={b.name} aria-current={opened || undefined} tabIndex={tab ? 0 : -1} style={{ ...ONE, width: b.w, height: b.h, transform: `translate(${b.x}px,${b.y}px)` }} />;
+});

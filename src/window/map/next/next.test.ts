@@ -1,11 +1,13 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import { events } from '../../../shared/map-data';
 import { come, dayOf, give, newChat, say, step, write, type Case, type Day } from '../../demo/next-day';
 import { judge } from '../geometry/check/measure';
 import type { Size } from '../geometry/types';
-import { lastSaid } from './index';
 import { drawnOf, lay, roomFor, type Laid } from './ground';
-import { movesOf, neighbours, sceneOf, type Scene } from './scene';
+import { Reach } from './Reach';
+import { lastSaid, movesOf, neighbours, sceneOf, type Scene } from './scene';
 import { Touch } from './touch';
 import { sent } from './Trips';
 
@@ -106,4 +108,15 @@ it('gives a box that grows at once, and does not go up and down with every word'
   expect(roomFor({ w: 299, h: 80 }, box)).toBe(box);
   expect(roomFor({ w: 299, h: 140 }, box)).toEqual({ w: 300, h: 140 });
   expect(roomFor({ w: 299, h: 40 }, box)).toEqual({ w: 300, h: 40 });
+});
+
+it('puts a button with a name over each thing of a painted map, and one of them is where Tab goes', () => {
+  const bodies = sees(dayOf('alone')).things.map((t, i) => ({ id: t.id, name: t.name, x: i * 100, y: 0, w: 80, h: 40 }));
+  const html = renderToStaticMarkup(createElement(Reach, { bodies, opened: 'lead', onPoint() {}, onOpen() {}, onBack() {} }));
+  expect(html.match(/tabindex="0"/g)).toHaveLength(1);
+  expect(html).toContain('aria-label="You. Nobody waits for you"');
+  const [task, app] = [{ id: 't', name: 'Late refunds', status: 'open' }, dayOf('alone').app];
+  const lead = sees({ app: { ...app, tasks: [task as (typeof app.tasks)[number]], chats: app.chats.map((c) => ({ ...c, name: 'Lead', taskId: 't' })) }, transcripts: {} }).things[1]!;
+  expect(lead.name).toMatch(/^Lead, Late refunds, at work/); // many are called Lead
+  expect(html).toMatch(/aria-label="Why are two prices[^"]*at work[^"]*"/);
 });

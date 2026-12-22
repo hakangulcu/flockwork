@@ -2,7 +2,7 @@
 // looked for in short stretches: the engine serves the chats in between.
 import { setImmediate as breath } from 'node:timers/promises';
 import type { Chat, Id, PartOf, TranscriptEvent, TranscriptItem, TranscriptPart } from '../shared/protocol.js';
-import { unpacked } from './packed.js';
+import { lengthOf, unpacked } from './packed.js';
 import type { Store } from './store.js';
 
 type Row = Record<string, unknown>;
@@ -50,9 +50,6 @@ export async function readPart(store: Store, chat: Chat, of: PartOf): Promise<Tr
   return { events, lead: bySeq([...lead, ...counts]), asked: await h.asked(first) };
 }
 
-// As the window gets it: a long result is packed in its line.
-const sizeOf = (r: Row, { item }: TranscriptEvent): number => Math.max(String(r.item).length, item.type === 'tool_result' ? item.text.length : 0);
-
 class History {
   private since = performance.now();
 
@@ -79,7 +76,7 @@ class History {
     let chars = 0;
     for (const r of this.store.db.prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?').iterate(this.id, whole(before), limit + MORE) as Iterable<Row>) {
       const e = this.event(r);
-      chars += sizeOf(r, e);
+      chars += lengthOf(String(r.item), e.item);
       if (out.length && chars > CHARS) break;
       out.push(e);
       if (out.length >= limit && BEGINS.has(e.item.type)) break;
@@ -91,7 +88,7 @@ class History {
     let chars = 0;
     for (const r of this.store.db.prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq > ? ORDER BY seq LIMIT ?').iterate(this.id, after, limit) as Iterable<Row>) {
       const e = this.event(r);
-      chars += sizeOf(r, e);
+      chars += lengthOf(String(r.item), e.item);
       if (out.length && chars > CHARS) break;
       out.push(e);
     }
@@ -212,8 +209,9 @@ class History {
     let chars = 0;
     while (seqs.length && events.length < AGENT_LINES && chars < CHARS) {
       const r = one.get(this.id, seqs.pop()!) as Row;
-      chars += String(r.item).length;
-      events.push(this.event(r));
+      const e = this.event(r);
+      chars += lengthOf(String(r.item), e.item);
+      events.push(e);
       for (let up = ups.get(Number(r.seq)); up; up = ups.get(mine.get(up)!)) lead.add(mine.get(up)!);
     }
     return { events: events.reverse(), lead: [...lead].filter((seq) => seq > 0).map((seq) => this.event(one.get(this.id, seq) as Row)).sort((a, b) => a.seq - b.seq), more: seqs.length > 0, through: last };

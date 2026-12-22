@@ -11,6 +11,9 @@ export const OTHER_SESSION = 'You went to another session on its screen: what is
 export const APP_QUIT = 'Stopped when the app quit; your last message may not have been handled.';
 export const interruptedBy = (name: string, reason: string): string => `"${name}" interrupted this turn: ${reason}`;
 
+// What Claude Code writes where the user pressed Esc, also as the result of a call that waited.
+export const cutByUser = (text: string): boolean => text.startsWith('[Request interrupted by user');
+
 export function cutOf(note: string): TurnCut | null {
   if (note === APP_QUIT) return 'quit';
   if (note === ENDED_HERE) return 'stopped';

@@ -1,0 +1,12 @@
+// The new pages (Home, All projects, the map, the side), or the earlier ones, for as long as those are still here: a switch in
+// Settings. Read once: the window loads again to change it.
+import { read, write } from './sizes';
+
+const KEY = 'look:earlier';
+export const NEXT = read(KEY) !== true;
+if (NEXT && globalThis.document) document.documentElement.dataset.pages = 'new'; // the colours of all the rest, see calm/frame.css
+
+export function setEarlier(on: boolean): void {
+  write(KEY, on || null);
+  location.reload();
+}
