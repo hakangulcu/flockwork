@@ -1109,6 +1109,7 @@ it.each(['{"cut', 'null', `{"Work":{"fiveHour":{"resetsAt":${Date.parse(FAR)}}}}
   });
   await work(5);
   expect(h.engine.snapshot().limits.find((l) => l.accountId === account)!.fiveHour!.usedPct).toBe(53);
+});
 
 const HOUR = 3_600_000;
 const soon = (ms: number) => new Date(Date.now() + ms).toISOString();
@@ -1146,6 +1147,38 @@ it.each([['with a reset time', FAR], ['without one', null]])('while it waits, an
   expect(await tell('Other', 'A', 'some news')).toMatch(/is at its limit|No allowed account/); // only the user's word is a try
   await wait(300);
   expect([at('A'), prompts('A').length]).toEqual(['Work', 4]);
+  expect((await transcript('A')).filter((i) => i.type === 'note' && /^Work reads as full until .* may use paid extra usage/.test(i.text))).toHaveLength(1);
+});
+
+it('a try that worked counts for that limit only: at the next one the user first hears that there is no room', async () => {
+  await h.close();
+  let shift = 0;
+  await start({ now: () => Date.now() + shift });
+  await h.setup({ A: 'Work', Other: 'Personal' });
+  await rule('order');
+  looked.open();
+  full = {};
+  limited('A');
+  const both = async (fiveHour: number, resetsAt: string) => {
+    reads({ Work: { fiveHour }, Personal: { fiveHour } }, resetsAt);
+    await Promise.all([read('Work'), read('Personal')]);
+  };
+  const goesIn = async (text: string, n: number) => {
+    await send('A', text);
+    await h.waitFor(() => done('A') === n, 'its turn');
+    await wait();
+  };
+  await both(100, soon(HOUR));
+  await failure(send('A', 'one'));
+  await goesIn('two', 1);
+  shift = 2 * HOUR; // that limit is over
+  await both(5, soon(4 * HOUR));
+  await goesIn('three', 2);
+  shift = 3 * HOUR;
+  await both(100, soon(4 * HOUR));
+  expect(await failure(send('A', 'four'))).toMatch(/^No allowed account has limit left/);
+  await wait();
+  expect(done('A')).toBe(2);
 });
 
 it('does not go to an account where its own model is full: not with a cut turn, which waits for the first one with room for it, and not as a new chat', async () => {
@@ -1169,6 +1202,8 @@ it('does not go to an account where its own model is full: not with a cut turn, 
   await h.cmd({ type: 'set_rules', rules: { ...rules, defaults: { ...rules.defaults, accountId: h.account('Work').id } } });
   h.engine.toolOpenChat(id('A'), { name: 'New', purpose: 'helps', reason: 'test' });
   expect(at('New')).toBe('Third');
+  h.engine.toolOpenChat(id('A'), { name: 'Named', purpose: 'helps', reason: 'test', model: 'haiku' });
+  expect(at('Named')).toBe('Personal'); // only Sonnet is full there
 });
 
 it('names the reset of another account as that, not as the reset of its own', async () => {
