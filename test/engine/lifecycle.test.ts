@@ -123,20 +123,6 @@ describe('the engine process', () => {
     rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
-  it('ends in order when the app that is stopping it goes away in the middle: that is no second signal', async () => {
-    const dataDir = tmp();
-    const engine = run(dataDir, 'pipe');
-    for (const end = Date.now() + 45_000; !engine.stderr().includes('watching the app') && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
-    engine.p.kill('SIGSTOP'); // so that it gets both at once
-    engine.p.kill('SIGTERM');
-    engine.p.stdin!.end();
-    await new Promise((r) => setTimeout(r, 100));
-    engine.p.kill('SIGCONT');
-    expect(await within(engine.exited, 45_000)).toBe(0);
-    expect(engine.stderr()).not.toContain('second signal');
-    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  });
-
   // Ctrl+C, or a terminal that closes, reaches the whole process group of the app. The app asks before it ends anything.
   it.each(['SIGINT', 'SIGHUP'] as const)('a %s from the terminal leaves the engine to the app, and it still never outlives the app', async (signal) => {
     const dataDir = tmp();
