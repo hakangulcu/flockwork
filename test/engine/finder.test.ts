@@ -948,7 +948,7 @@ it('keeps one message when a fork of its sender is read before the other chat tu
   const from = h.chat('s-plan').id;
   await open('s-fork-1', dir);
   await h.waitFor(() => h.chat('s-fork-1'), 'the first fork');
-  await looks(600);
+  await looks();
   expect(all()).toMatchObject([{ id, from, to: 'not-found:ghost' }]);
   session('s-ghost', dir, 'Ghost');
   write(fileOf('s-ghost', dir), gets('1', 'Are you there?'));
@@ -956,7 +956,7 @@ it('keeps one message when a fork of its sender is read before the other chat tu
   await h.waitFor(() => all().some((m) => m.to === h.chat('Ghost')?.id), 'its chat');
   await open('s-fork-2', dir);
   await h.waitFor(() => h.chat('s-fork-2'), 'the second fork');
-  await looks(600);
+  await looks();
   expect(all()).toMatchObject([{ id, from, to: h.chat('Ghost').id }]);
 });
 
