@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 36;
+export const PROTOCOL_VERSION = 49;
 
 /* ---------- basics ---------- */
 
@@ -468,6 +468,20 @@ export interface Message {
   at: IsoTime;
 }
 
+// What stands beside a permission request: how things were when it came. All texts are plain, in one line, and can hold what
+// a chat chose (a path, its own words): the window shows them as `literal`.
+export interface RequestAbout {
+  place: string; // the folder it runs in, as the user knows it: "Shop · Fix login, in packages/api", "Outside the project: ~/x"
+  folder: string; // the same folder, whole
+  branch: string | null; // checked out there
+  // The chat's own words. 'call': it wrote them for this request; 'text': the last sentence it wrote before it.
+  why: { text: string; from: 'call' | 'text' } | null;
+  order: { from: Id | 'user'; text: string } | null; // what it works on: the last thing it was given to do, and by whom
+  waits: Id[]; // the chats whose asks it answers with this work
+  // At most two things that the request does, the weightiest first. None says nothing: the app may not be able to tell.
+  facts: string[];
+}
+
 // The tool name of a permission request by the app itself: may this Ask first chat give an Auto chat work? Its input is
 // { question }.
 export const GIVE_WORK = 'give_work';
@@ -499,7 +513,8 @@ export type TranscriptItem =
   | { type: 'tool_result'; callId: string; ok: boolean; text: string; images?: ImageRef[]; diffs?: FileDiff[]; refused?: true }
   // agentId, kind: with 'started', as the CLI gives them; text: with 'done', its answer. An agent that ended can start again.
   | { type: 'subagent'; callId: string; status: 'started' | 'progress' | 'done' | 'failed'; description: string; agentId?: string; kind?: string; text?: string }
-  | { type: 'permission_request'; requestId: string; tool: string; input: unknown }
+  // about: what the user needs to decide where they read it. Missing: a request of the app itself, or from before 49.
+  | { type: 'permission_request'; requestId: string; tool: string; input: unknown; about?: RequestAbout }
   | { type: 'permission_closed'; requestId: string; allow?: boolean } // allow: the user's answer in the app; else it was answered on the chat's own screen, or withdrawn by its CLI
   // the chat asked the user (Claude: AskUserQuestion); raw is the tool input when it could not be read as questions
   | { type: 'question'; requestId: string; questions: UserQuestion[]; raw?: string }

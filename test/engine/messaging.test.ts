@@ -1749,6 +1749,47 @@ describe('hand over master', () => {
 });
 
 describe('permission requests', () => {
+  it('a request says where it runs, why, for whom, who waits for it, and what the disk and git know of it', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Coder: 'Claude Personal' }, { task: true });
+    const hold = gate();
+    h.scripts.set('Lead', async (_p, ctx) => (await ctx.call('ask', { chat: 'Coder', message: 'Clean up and publish the import fix.\nAll of it.', summary: 'Publish the import fix' })).text);
+    h.scripts.set('Coder', async () => {
+      await hold.promise;
+      return 'done';
+    });
+    await say('Lead', 'go');
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Coder'), 'Coder in a turn');
+    const { cwd, id } = h.chat('Coder');
+    fs.mkdirSync(path.join(cwd, 'out/deep'), { recursive: true });
+    for (const file of ['out/deep/a', 'note.txt']) fs.writeFileSync(path.join(cwd, file), 'x');
+    const item = (x: TranscriptItem, call?: { byAgent?: boolean }) => h.proc('Coder').emit({ type: 'item', item: x, ...(call ? { call } : {}) });
+    let n = 0;
+    const about = (command: string, more: object = {}, call?: { byAgent?: boolean }) => {
+      item({ type: 'permission_request', requestId: `about-${++n}`, tool: 'Bash', input: { command, ...more } }, call);
+      const asked = h.events.flatMap((e) => (e.type === 'transcript' && e.event.chatId === id && e.event.item.type === 'permission_request' ? [e.event.item] : [])).at(-1)!;
+      expect(asked.requestId).toBe(`about-${n}`);
+      return asked.about!;
+    };
+    item({ type: 'assistant_text', text: 'The fix is **ready**. Now I clean up and push `main`:' });
+    expect(about('rm -rf out note.txt README.md && git push')).toEqual({
+      place: 'Demo · fix-import',
+      folder: cwd,
+      branch: 'task/fix-import',
+      why: { text: 'Now I clean up and push main:', from: 'text' },
+      order: { from: h.chat('Lead').id, text: 'Publish the import fix' },
+      waits: [h.chat('Lead').id],
+      facts: ['Deletes files that git does not know: note.txt and out', `Pushes to origin (${h.origin})`],
+    });
+    expect(about(`cd "${h.repo}" && npm run migrate`, { description: 'Run the migration' })).toMatchObject({ place: 'Demo, main folder', branch: 'main', why: { text: 'Run the migration', from: 'call' }, facts: ['Runs in the main folder of Demo'] });
+    expect(about('cd /tmp && ls', {}, { byAgent: true })).toMatchObject({ place: expect.stringMatching(/^Outside the project: .*tmp$/), branch: null, why: null });
+    // An earlier command may have left its shell somewhere else: what a relative path means is not certain any more.
+    item({ type: 'tool_call', callId: 'c1', name: 'Bash', input: { command: 'cd out && ls' }, subagentOf: null });
+    item({ type: 'tool_result', callId: 'c1', ok: true, text: 'deep' });
+    expect(about('rm -rf deep note.txt').facts).toEqual([]);
+    hold.open();
+  });
+
   it('a chat with two open requests needs permission until the last one is answered', async () => {
     h = await startHarness();
     await h.setup({ Chat: 'Claude Work' });

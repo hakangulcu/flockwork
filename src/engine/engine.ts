@@ -50,6 +50,7 @@ import {
   type Project,
   type Provider,
   type RemovedAccount,
+  type RequestAbout,
   type RuleSet,
   type SetupState,
   type SharingPlan,
@@ -82,6 +83,7 @@ import {
   type DescribedSession,
   type OpenSession,
   type PromptImage,
+  type RequestCall,
 } from './adapters/types.js';
 import { commandRefusal, refusals, usableCommands } from './commands.js';
 import { claudeConfigRoot, findTranscript, hasTranscript, prepareFork, removeStagedFork } from './adapters/claude-common.js';
@@ -137,6 +139,7 @@ import { onlyAnswers } from '../shared/ranks.js';
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../shared/arranged.js';
 import { scopeKey, type BriefSource, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
+import { aboutRequest, EVENTS_READ } from './request-about.js';
 import { defaultBranch, findRepos, gitPlace, inTempFolder, listBranches } from './repos.js';
 import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatName, defaultImportedCard, fromFirstWords, modelKey, prepareImportTarget, resolveImportedModel } from './import.js';
 import { CalledChats } from './called.js';
@@ -2521,7 +2524,7 @@ export class Engine {
         if (event.item.type === 'user_text' || event.item.type === 'turn_end') return;
         if (event.item.type === 'assistant_text' || event.item.type === 'thinking') this.dropLive(chatId, event.item.type);
         else if (event.item.type === 'tool_call' && !event.item.subagentOf) this.dropLive(chatId);
-        this.transcript(chatId, event.item);
+        this.transcript(chatId, event.item.type === 'permission_request' ? { ...event.item, ...this.aboutRequest(chat, r, event.item, event.call) } : event.item);
         this.followStep(chat, r, event.item);
         if (r.agents.follow(event.item)) this.showAgents(chat, r);
         if (event.item.type === 'tool_call') {
@@ -4920,6 +4923,20 @@ export class Engine {
 
   private letGoOn(which: (p: PairRequest) => boolean, word?: { to: Chat; starts: boolean }): void {
     for (const r of this.runtimes.values()) for (const [id, p] of [...r.pairs]) if (p.tool === GO_ON && which(p)) this.answerPair(r, id, true, false, word);
+  }
+
+  // The request itself shows whatever happens here.
+  private aboutRequest(chat: Chat, r: Runtime, { tool, input }: { tool: string; input: unknown }, call: RequestCall = {}): { about?: RequestAbout } {
+    try {
+      const asks = [...r.turnWaiters, ...r.questions, ...r.during.map((x) => x.rec), ...r.jobs.filter((j) => j.active).flatMap((j) => j.askers)];
+      const waits = [...new Set(asks.filter((a) => !a.done && !a.late).map((a) => a.from))];
+      const [projects, tasks] = [[...this.projects.values()], [...this.tasks.values()]];
+      const events = this.store.lastTranscriptEvents(chat.id, EVENTS_READ);
+      return { about: aboutRequest({ chat, tool, input, call, project: this.project(chat.projectId), projects, tasks, home: this.home, events, message: (id) => this.store.getMessage(id), waits }) };
+    } catch (err) {
+      this.log(`${this.who(chat.id)}: what a request is about could not be read: ${appError(err)}`);
+      return {};
+    }
   }
 
   // Shows the user the request, and returns the target on a yes. The call, which runs since then, waits no longer than its

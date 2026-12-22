@@ -714,7 +714,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     }
     // State first: a listener that answers at once must find the chat waiting.
     this.setState('needs_permission');
-    this.item({ type: 'permission_request', requestId, tool, input });
+    const { cwd, agent_id: agent } = call.body;
+    this.emit({ type: 'item', item: { type: 'permission_request', requestId, tool, input }, call: { ...(typeof cwd === 'string' ? { cwd } : {}), byAgent: !!agent } });
   }
 
   private answer(requestId: string, decision: Json): void {
