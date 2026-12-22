@@ -104,7 +104,6 @@ export interface Card {
   name: string[];
   about: string[];
   say: string[];
-  before: string[]; // the sentence before the last one, where there is room
   foot: { text: string; is: 'work' | 'over' | 'failed' }[];
 }
 
@@ -197,6 +196,18 @@ export interface Msg {
   to: Chat;
   text: string;
   of: Message;
+  sent?: number; // on the clock of the map, when it left while one looked
+}
+// Words of a talk as they stand there; they give way to the next ones.
+export interface Saying {
+  key: string;
+  msg: Msg | null;
+  lines: string[];
+  size: number;
+  weight: number;
+  large: boolean;
+  lh: number;
+  a: number;
 }
 export interface Talk {
   key: string;
@@ -205,7 +216,7 @@ export interface Talk {
   list: Msg[]; // those the window has, the newest last
   count: number;
   last: number;
-  rows: Map<Msg, Eased>;
+  now: boolean; // one of them spoke a moment ago
 }
 export interface Trip {
   path: { order: Chat } | { back: Chat } | { result: Agent } | { from: Chat; to: Chat };
@@ -218,8 +229,8 @@ export type Colour = (typeof COLOURS)[number];
 
 // The numbers of values.css by their names there.
 export const NUMBERS = [
-  'window', 'type-name', 'type-words', 'type-small', 'type-talk', 'type-least', 'card-w', 'card-pad', 'card-r', 'him-r', 'line-lead', 'line-talk', 'line-agent', 'ink-lead', 'ink-agent', 'ink-lead-light', 'ink-agent-light', 'dim',
-  'say', 'foot', 'gap', 'talk-once', 'talk-much', 'talk-room', 'row', 'order', 'lane', 'list', 'mark', 'steps', 'wing', 'wing-many', 'bend', 'name-w', 'name-w-many',
+  'window', 'type-name', 'type-words', 'type-small', 'type-least', 'card-w', 'card-pad', 'card-r', 'him-r', 'line-lead', 'line-talk', 'line-agent', 'gap-many', 'many', 'ink-lead', 'ink-agent', 'ink-lead-light', 'ink-agent-light', 'dim',
+  'say', 'foot', 'gap', 'talk-open', 'talk-shut', 'type-newest', 'row', 'order', 'lane', 'list', 'mark', 'steps', 'wing', 'wing-many', 'bend', 'name-w', 'name-w-many',
   'dots', 'head', 'note-w', 'notes', 'new', 'type-team', 'him-wing', 'him-bare', 'him-many', 'kids-wing', 'kids-bare', 'fork', 'silent', 'fresh', 'stay',
 ] as const;
 export type Values = Record<(typeof NUMBERS)[number], number[]>;
@@ -247,6 +258,7 @@ export interface Model {
   older: { id: Id; name: string }[];
   order: Id[]; // of his chats, from above
   unfolded: Id | null;
+  first: Id | null; // where one looks when it opens: who asks him, then who failed, then where most goes on
   byId: Map<Id, Chat | Agent>;
   /* the window */
   VW: number;
@@ -279,14 +291,17 @@ export interface Model {
   hov: string | null;
   sel: string | null;
   names: boolean; // all names, also of those without news
+  newest: Map<string, Msg>; // the newest word around each lead
+  loud: Set<Id>; // chats whose line from their lead is a talk now
+  sayings: Map<string, Saying>;
   joined: Set<string> | null; // what stays lit
   hits: [id: string, x: number, y: number, w: number, h: number][];
 }
 
 export function newModel(v: Values, measure: Model['measure'], now: number): Model {
   return {
-    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, chats: [], roots: [], agents: [], talks: new Map(), older: [], order: [], unfolded: null, byId: new Map(), VW: 1400, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, all: false, near: 1, aim: null, back: null,
-    seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, sel: null, names: false, joined: null, hits: [],
+    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, chats: [], roots: [], agents: [], talks: new Map(), older: [], order: [], unfolded: null, first: null, byId: new Map(), VW: 1400, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, all: false, near: 1, aim: null, back: null,
+    seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), joined: null, hits: [],
   };
 }
 
@@ -298,7 +313,7 @@ export const smooth = (a: number, b: number, x: number): number => {
 };
 // Between a small and a large window; one that has a value for each level; one of several.
 export const mix = (m: Model, a: number, b: number): number => lerp(a, b, m.F);
-export const wide = (m: Model, n: keyof Values): number => mix(m, m.v[n][0]!, m.v[n][1]!);
+export const wide = (m: Model, n: keyof Values): number => (m.level && m.v[n][2] !== undefined ? m.v[n][2] : mix(m, m.v[n][0]!, m.v[n][1]!));
 export const level = (m: Model, n: keyof Values): number => m.v[n][m.level]!;
 export const one = (m: Model, n: keyof Values, i = 0): number => m.v[n][i]!;
 

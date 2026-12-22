@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { endsOf, onlyRuns, readCommand, tellingLines } from './checks.js';
+import { endsOf, onlyRuns, readCommand, shorten, tellingLines } from './checks.js';
 
 const VITEST = (failed = 0) => ` Test Files  ${failed ? `${failed} failed | ` : ''}2 passed (${2 + failed})\n      Tests  9 passed (9)`;
 // "test passed" for a command, how its CLI saw it end, and what it printed.
@@ -111,6 +111,8 @@ it('says "passed" of tests only when the output shows that at least one ran and 
     ['npm test', VITEST(), '> echo "no tests yet"\n\nno tests yet', ' Tasks:    0 successful, 0 total\nNo tasks were executed as part of this run.', '> tsc -p test\n'],
   ] as const) {
     if (some) expect([command, says(command, true, some)]).toEqual([command, 'test passed']);
+    // Also when the app kept only the lines of a long output that tell.
+    if (some) expect([command, says(command, true, shorten(`${'x y\n'.repeat(400)}${some}\n${'x y\n'.repeat(400)}`, 60, 40))]).toEqual([command, 'test passed']);
     for (const out of none) expect([command, out, says(command, true, out)]).toEqual([command, out, 'test unknown']);
   }
 });

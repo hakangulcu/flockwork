@@ -16,7 +16,7 @@ export function PolicyLines({ policy }: { policy: PolicyState | null | undefined
     <>
       {policy.problem && <MessageBar tone="stuck">{policy.problem[0]!.toUpperCase() + policy.problem.slice(1)}.</MessageBar>}
       {policy.lines.map((l) => (
-        <Line key={l.words} words={l.words} about={from}>
+        <Line key={l.words} words={l.words} hint="Fixed by your company." about={from}>
           {l.value} (fixed)
         </Line>
       ))}

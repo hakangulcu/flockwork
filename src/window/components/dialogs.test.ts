@@ -11,8 +11,9 @@ import { spanOf } from './Record';
 afterEach(() => vi.unstubAllGlobals());
 
 it('a request offers no Allow until it is known that all of it can be read', () => {
-  const buttons = (input: unknown) => [...renderToStaticMarkup(createElement(PermissionCard, { requestId: 'c:1', tool: 'Bash', input, onAnswer() {} })).matchAll(/<button[^>]*>([^<]*)</g)].map((m) => m[1]);
-  expect(buttons({ command: 'npm test' })).toEqual(['See what', 'Deny']);
+  const buttons = (whole?: boolean) => [...renderToStaticMarkup(createElement(PermissionCard, { requestId: 'c:1', tool: 'Bash', input: { command: 'npm test' }, whole, onAnswer() {} })).matchAll(/<button([^>]*)>([^<]*)</g)].map((m) => (/ disabled=/.test(m[1]!) ? `(${m[2]})` : m[2]));
+  expect(buttons()).toEqual(['See what', 'Deny']);
+  expect(buttons(true)).toEqual(['(Allow)', 'Deny']); // all of it shows at once: until its end was in sight
 });
 
 it('New task keeps the branch picked in a project over a reload, and never offers it in another project', () => {
