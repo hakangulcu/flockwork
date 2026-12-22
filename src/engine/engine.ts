@@ -115,7 +115,7 @@ import { AtLimit, type Refusal } from './limits.js';
 import { LimitReadings, type LIMITS_POLL } from './limit-readings.js';
 import { paceLine, paceNews } from './pace.js';
 import { Tally } from './tally.js';
-import { isNumber, mapOf, saved } from './saved.js';
+import { isNumber, isText, listOf, mapOf, saved } from './saved.js';
 import { ImageStore, inspectImage } from './images.js';
 import { Screens, type Viewer } from './screens.js';
 import { Sleep } from './sleep.js';
@@ -377,7 +377,7 @@ export interface Runtime {
   sentNow: Delivery[]; // what was given to the CLI during this turn
   // The tells its turns got, until their tellers have a reply, also over a restart (keepTold). 'waits': a turn that got it did
   // nothing with it, and the teller knows. 'limit': it waits for the end of a limit, and the teller knows that.
-  toldBy: Map<Id, 'owed' | 'waits' | 'limit'>;
+  toldBy: Map<Id, Owed>;
   given: Id[] | null; // what this turn's prompt and the results of its calls carried; null once the model went on with it
   failed: Set<Id | null>; // messages put back by a turn that ended in an error: they start no other turn before the user writes
   shown: Set<Id>; // messages given to a turn that did nothing with them: the transcript has them already
@@ -456,6 +456,8 @@ const GEMINI_RESULT_BYTES = 9_000;
 
 export const STOPPED_YOU = 'The user stopped you: nothing you call is carried out any more.';
 
+type Owed = 'owed' | 'waits' | 'limit';
+const isOwed = (v: unknown): v is [Id, Owed] => Array.isArray(v) && isText(v[0]) && ['owed', 'waits', 'limit'].includes(v[1]);
 const newToken = (): string => randomBytes(24).toString('hex');
 const sameToken = (mine: string, given: string): boolean => {
   const [a, b] = [Buffer.from(mine), Buffer.from(given)];
@@ -517,6 +519,7 @@ export class Engine {
   private readonly atLimit: AtLimit;
   private readonly sleep: Sleep;
   private toldKept = ''; // what the store has of toldBy
+  private lostAt = -Infinity; // when the disk last did not take what was written
   private readonly projects = new Map<Id, Project>();
   private readonly tasks = new Map<Id, Task>();
   private readonly chats = new Map<Id, Chat>(); // the chats in the app; a removed one is only in `removed`
@@ -604,6 +607,7 @@ export class Engine {
     this.stopTimeoutMs = options.stopTimeoutMs ?? 5_000;
     this.now = options.now ?? Date.now;
     this.log = options.log ?? (() => {});
+    this.store.onLost = (err) => this.notKept(err);
     this.worktreesDir = options.worktreesDir ?? worktreesRoot();
     this.home = options.home ?? os.homedir();
     this.images = options.imagesDir ? new ImageStore(options.imagesDir) : null;
@@ -1205,11 +1209,12 @@ export class Engine {
         return (account && this.adapters[account.provider]?.sessionFile?.(account, sessionId, cwd)) ?? null;
       },
       emit: (event) => this.emit(event),
+      log: (line) => this.log(line),
     });
     this.tally.cutByEnd(cutByEnd);
     this.onEvent((e) => this.tally.hears(e));
     // A tell that still waits, or that a turn read which a limit cut, gets its reply later. Nothing comes of any other one.
-    for (const [id, state] of JSON.parse(this.store.setting('owedTells') ?? '[]') as [Id, 'owed' | 'waits' | 'limit'][]) {
+    for (const [id, state] of listOf(saved(this.store, 'owedTells'), isOwed)) {
       const m = this.store.getMessage(id);
       const chat = m && this.chats.get(m.to);
       if (!chat || !['queued', 'delivered'].includes(m.status)) continue;
@@ -1252,7 +1257,7 @@ export class Engine {
       this.log(`ending the CLI or shell command of ${this.who(chatId)} (pid ${pid}), left by an engine that died`);
       await killTree({ pid });
     }
-    if (!this.closing) this.store.dropProcess(pid);
+    if (!this.closing) this.forgetPid(pid);
   }
 
   setMcpBase(base: string): void {
@@ -1508,7 +1513,7 @@ export class Engine {
     const id = pair.find((x) => this.isAccountSeparate(x))!;
     const apart = this.accountConfig(id)?.name;
     const back = this.accounts.has(id) ? '' : `add ${apart} back to the app and `;
-    throw new Error(`${where}, and ${apart} is kept separate. Go on with it in the Claude app, or ${back}turn off "Keep it separate from the other accounts" for ${apart} in Setup.`);
+    throw new Error(`${where}, and ${apart} is kept separate. Go on with it in the Claude app, or ${back}turn off "Keep it separate from the other accounts" for ${apart} in Settings.`);
   }
 
   // The same for a chat of the app, which may have gone on in the Claude app since it last ran here.
@@ -2155,10 +2160,24 @@ export class Engine {
   }
 
   // Ends a process the engine no longer uses, with everything it started: killed when its stop fails or takes too long.
+  // Never rejects: the chat's next start and the quit wait for it.
   private async end(chatId: Id, proc: ChatProcess): Promise<void> {
     await this.whileEnding(chatId, this.endNow(chatId, proc));
     const chat = this.chats.get(chatId);
-    if (chat) this.outside.ownTurnOver(chat);
+    try {
+      if (chat) this.outside.ownTurnOver(chat);
+    } catch (err) {
+      this.log(`keeping where the turn of ${this.who(chatId)} ended failed: ${appError(err)}`);
+    }
+  }
+
+  // Its process has ended. One that stays in the list does no harm: the next engine looks whether it is the same process.
+  private forgetPid(pid: number | null | undefined): void {
+    try {
+      if (pid) this.store.dropProcess(pid);
+    } catch (err) {
+      this.log(`forgetting the ended process ${pid} failed: ${appError(err)}`);
+    }
   }
 
   private async whileEnding(chatId: Id, ends: Promise<void>): Promise<void> {
@@ -2188,7 +2207,7 @@ export class Engine {
       this.log(`${this.who(chatId)} did not stop within ${this.stopTimeoutMs} ms; ending it and every process below it`);
       await proc.kill().catch((err: unknown) => this.log(`killing ${this.who(chatId)} failed: ${appError(err)}`));
     }
-    if (proc.pid) this.store.dropProcess(proc.pid);
+    this.forgetPid(proc.pid);
   }
 
   // Kept on disk, so the next engine can end this CLI or shell command if this one dies.
@@ -2530,7 +2549,7 @@ export class Engine {
   // The folders that a chat was in before it was taken into another one: what it knows from there stays under their rules.
   // Kept for the chat, and for each of its sessions, which can come into the app again as another chat.
   private cameFrom(chat: Pick<Chat, 'id' | 'sessionId'>): string[] {
-    return [chat.id, chat.sessionId].flatMap((id) => (id ? (JSON.parse(this.store.setting(`from:${id}`) ?? '[]') as string[]) : []));
+    return [chat.id, chat.sessionId].flatMap((id) => (id ? listOf(saved(this.store, `from:${id}`), isText) : []));
   }
 
   private keepFrom(chat: Chat, folders: string[]): void {
@@ -2616,6 +2635,22 @@ export class Engine {
     for (const n of paceNews(limits, account, this.chats.values(), this.now(), (c, model) => !moves(c, model), elsewhere)) {
       if (this.readings.paces.tell(accountId, n.p)) this.notify(n.chat, n.title, n.body);
     }
+  }
+
+  // The chats go on, and only the engine's memory has what they do. Told once, not with every line that is lost.
+  private notKept(err: unknown): void {
+    const told = this.now() - this.lostAt < 60_000;
+    this.lostAt = this.now();
+    if (told || this.closing) return;
+    this.log(`what the chats do is not kept: ${appError(err)}`);
+    const why = (err as { errstr?: string } | null)?.errstr;
+    const full = why === 'database or disk is full';
+    this.emit({
+      type: 'notify',
+      chatId: '', // about no chat
+      title: full ? 'The disk is full' : 'The app cannot save',
+      body: `What your chats write now is not kept in the app${full ? '. Free some space on this Mac' : why ? `: ${why}` : ''}.`,
+    });
   }
 
   /* ---------- chat processes ---------- */
@@ -3116,7 +3151,19 @@ export class Engine {
         this.clearPermissions(r, 'You crashed');
         this.clearStep(chat, r);
         r.turnEnded?.();
-        if (r.stopping) return;
+        if (r.stopping) {
+          // Only when the stop broke off, as the disk was full: else it has let go of the CLI. It is finished here.
+          this.atLimit.stopped(chatId);
+          chat.state = 'stopped';
+          chat.stoppedAt = this.iso();
+          chat.needs = [];
+          chat.waitingFor = null;
+          this.leaveAsks(chat, r, 'stopped');
+          this.failPending(chatId, `The user stopped "${chat.name}".`);
+          if (wasInTurn) this.endsCut(chatId, 'stopped');
+          this.saveChat(chat);
+          return;
+        }
         this.leaveAsks(chat, r, 'crashed');
         chat.state = 'crashed';
         chat.waitingFor = null;
@@ -3992,7 +4039,7 @@ export class Engine {
       // It may not have read what was sent during the turn: rather twice than never.
       again(r.sentNow.splice(0));
       r.killed = proc.kill().then(
-        () => void (proc.pid && this.store.dropProcess(proc.pid)),
+        () => this.forgetPid(proc.pid),
         (err: unknown) => this.log(`killing ${this.who(target.id)} failed: ${appError(err)}`),
       );
       if (r.queue.some((d) => !d.restored)) this.ensureProcess(target);
@@ -4386,9 +4433,9 @@ export class Engine {
         at: m.at,
         byLocal: m.byLocal,
         ...(m.from === chat.id ? { to: nameOf(m.to) } : {}),
-        ...(m.from !== chat.id ? {} : m.status === 'queued' ? { state: 'not read yet' } : m.status === 'failed' ? { state: 'not delivered' } : m.kind === 'tell' && !hasReply(this.store, m.id) ? { state: 'delivered, no reply so far' } : {}),
+        ...(m.status === 'answered' ? { state: 'answered' } : m.from !== chat.id ? {} : m.status === 'queued' ? { state: 'not read yet' } : m.status === 'failed' ? { state: 'not delivered' } : m.kind === 'tell' && !hasReply(this.store, m.id) ? { state: 'delivered, no reply so far' } : {}),
       }));
-    const rules = this.rulesFor(chat.projectId, chat.taskId);
+    const rules = this.rulesOf(chat);
     const brief = buildHandoverBrief(
       {
         chat,
@@ -7704,6 +7751,11 @@ export class Engine {
   private async stopChat(chat: Chat, why = `The user stopped "${chat.name}".`): Promise<void> {
     const r = this.runtime(chat.id);
     r.stopping = true;
+    const proc = r.proc;
+    const start = r.startPromise;
+    // Before anything is written: on a full disk that fails, and then nothing else would end the CLI. The next start waits
+    // for this, also for one that is still starting.
+    if (proc || start) r.killed = Promise.all([r.killed, (proc ? Promise.resolve(proc) : start!).then((p) => p && this.end(chat.id, p))]);
     this.atLimit.stopped(chat.id);
     this.releaseLocalSlot(chat.id, chat.accountId);
     // Before anything is told to others: from here on nothing it calls counts, and nothing wakes it.
@@ -7714,8 +7766,6 @@ export class Engine {
       this.leaveAsks(chat, r, 'stopped');
       this.failPending(chat.id, why);
     });
-    const proc = r.proc;
-    const start = r.startPromise;
     r.proc = null;
     if (r.inTurn) this.endsCut(chat.id, 'stopped');
     r.inTurn = false;
@@ -7731,9 +7781,6 @@ export class Engine {
     if (proc || start) {
       r.oldToken = r.token;
       r.token = newToken();
-      // The next start waits for this, also for one that is still starting.
-      const started = proc ? Promise.resolve(proc) : start!;
-      r.killed = Promise.all([r.killed, started.then((p) => p && this.end(chat.id, p))]);
       chat.stopping = true;
     }
     chat.waitingFor = null;
