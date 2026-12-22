@@ -338,9 +338,9 @@ it('ends the agents of a chat with its terminal, and takes none of them for aliv
   const dir = repo('code/app');
   session('s-1', dir, 'Fix the login');
   write(fileOf('s-1', dir), said(dir, 'u1', 'Again'), calls('c-a', 'Agent', { description: 'x' }));
+  const cli = await open('s-1', dir); // first: an agent that wrote before this process began has ended with an earlier one
   const a = agentOf('s-1', dir, 'a', { toolUseId: 'c-a' });
   a.does(runs('a-1', 'npm test'));
-  const cli = await open('s-1', dir);
   await start();
   await h.waitFor(() => h.chat('Fix the login'), 'the chat');
   await saw('Fix the login', ['- > a: working, Running npm test']);
