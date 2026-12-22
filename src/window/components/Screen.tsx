@@ -11,6 +11,7 @@ import { forReader, screenKeys } from '../focus';
 import { Model } from '../model';
 import { CONTRAST, THEMES, USUAL, fontOf, lookNow, onLook, setLook, useLook } from '../state/look';
 import { onScreen } from '../state/screens';
+import { isOpened, openedByHim } from '../state/opened';
 import { heldByDrag } from '../state/sizes';
 import { PermissionCard, type Run } from './chat';
 import { Button, MessageBar } from './parts';
@@ -86,7 +87,13 @@ export function Screen(props: {
 }) {
   const { model, c, run } = props;
   const [failed, setFailed] = useState(false);
-  const starts = !props.rests && !c.runs && c.state !== 'starting' && !BUSY.includes(c.state) && !failed && !model.offline;
+  const [, look] = useState(0);
+  const could = !props.rests && !c.runs && c.state !== 'starting' && !BUSY.includes(c.state) && !failed && !model.offline;
+  const starts = could && isOpened(c.id);
+  const wake = () => {
+    openedByHim(c.id);
+    look((n) => n + 1);
+  };
   const start = () => run({ type: 'restart_chat', chatId: c.id }).catch(() => setFailed(true));
   useEffect(() => {
     if (starts) void start();
@@ -117,6 +124,21 @@ export function Screen(props: {
       ) : starts || c.state === 'starting' ? (
         <div className="screen" style={{ background: THEMES[theme].background, color: THEMES[theme].foreground }}>
           <p>Starting {cli}…</p>
+        </div>
+      ) : could ? (
+        <div
+          className="screen"
+          role="button"
+          tabIndex={0}
+          style={{ background: THEMES[theme].background, color: THEMES[theme].foreground, cursor: 'pointer' }}
+          onClick={wake}
+          onKeyDown={(e) => {
+            if (e.repeat || e.metaKey || e.ctrlKey || !/^(.|Enter|Backspace|Arrow\w+)$/u.test(e.key)) return;
+            e.preventDefault();
+            wake();
+          }}
+        >
+          <p>Press to go on. {cli} does not run yet.</p>
         </div>
       ) : (
         <>
