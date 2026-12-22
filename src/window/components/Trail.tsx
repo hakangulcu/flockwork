@@ -5,11 +5,12 @@ import type { Chat, EngineEvent, Id, Trail, TrailDetail, TrailOf, TrailStep } fr
 import { appWords, gist, readIncoming } from '../exchanges';
 import { firstSentence, preview } from '../markdown';
 import { Model, askedTo, clock, shortPath, tok } from '../model';
-import { agentAnswers, buildRows, diffStats, toolName, windowRange, type Row, type ToolCall } from '../rows';
+import { buildRows, diffStats, toolName, windowRange, type Row, type ToolCall } from '../rows';
 import { callKind } from '../../shared/trail';
 import type { Connection } from '../state/client';
 import { FILTERS, STATE_DOT, STATE_WORDS, courseOf, didOf, inFolder, isPart, isRun, lineOf, opensAt, took, trailLines, verbOf, whyFailed, workText, type CourseLine, type TrailFilter, type TrailLine } from '../trail';
 import { DiffView, Img, Long, type Run } from './chat';
+import { useAnswers, useEnds } from './Gap';
 import { Icon } from './icons';
 import { Markdown } from './Markdown';
 import { Who } from './messages';
@@ -303,9 +304,10 @@ export function Course({ model, c, conn }: { model: Model; c: Chat; conn: Connec
   const of = useMemo(() => ({ chatId: c.id }), [c.id]);
   const { trail, error } = useTrail(conn, of);
   const openTrail = useOpenTrail();
-  const events = model.transcripts[c.id];
-  const answers = useMemo(() => agentAnswers(events ?? []), [events]);
   const lines = useMemo(() => (trail ? courseOf(trail) : []), [trail]);
+  const steps = lines.map((l) => l.step);
+  const answers = useAnswers(model, c, steps.flatMap((s) => (s.kind === 'agent' && s.state !== 'working' ? (s.rows?.agent ?? []) : [])));
+  const said = useEnds(model, c, [], steps.flatMap((s) => (s.kind === 'question' ? (s.rows?.ranges[1]?.slice(0, 1) ?? []) : [])));
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   useLayoutEffect(() => {
@@ -322,7 +324,7 @@ export function Course({ model, c, conn }: { model: Model; c: Chat; conn: Connec
     }
     if (s.kind === 'agent') return firstSentence(s.rows?.agent?.map((id) => answers.get(id)).findLast(Boolean) ?? '');
     const seq = s.kind === 'question' ? s.rows?.ranges[1]?.[0] : undefined;
-    const e = seq === undefined ? undefined : events?.find((x) => x.seq === seq)?.item;
+    const e = seq === undefined ? undefined : said.find((x) => x.seq === seq)?.item;
     return e?.type === 'question_answered' ? preview(e.text) : '';
   };
   return (

@@ -29,6 +29,7 @@ import { GIVE_WORK, GO_ON, OWN_REQUESTS, accountProblem } from '../shared/protoc
 import { exchanges, type Exchange } from './exchanges';
 import { preview } from './markdown';
 import { asSettings } from './settingsName';
+import { askedOf, present, type Past } from './state/transcript';
 
 const MIN = 60_000;
 
@@ -487,6 +488,7 @@ export class Model {
     private readonly answered: Record<Id, { requestId: string; seq: number }[]> = {},
     readonly offline = false, // not connected: nothing is shown as working or waiting
     private readonly seen: readonly string[] = [], // see troubleOf
+    readonly past: Record<Id, Past> = {}, // of the lines that the window does not hold
   ) {
     for (const c of [...app.removedChats, ...app.chats.filter((x) => hidden.has(x.id))]) this.goneById.set(c.id, c);
     // The chats of a hidden one show under its own master meanwhile, where they go once it is removed.
@@ -666,6 +668,7 @@ export class Model {
       this.now - was.now < MIN / 4 &&
       this.offline === was.offline &&
       this.transcripts[c.id] === was.transcripts[c.id] &&
+      this.past[c.id] === was.past[c.id] &&
       this.answered[c.id] === was.answered[c.id] &&
       this.failed(c) === was.failed(c) &&
       !this.gotSince(was.app.messages).has(c.id) &&
@@ -789,10 +792,15 @@ export class Model {
     return full[0]?.resetsAt ?? null;
   }
 
+  // The newest lines of a chat, with the older ones that still count.
+  linesOf(id: Id): TranscriptEvent[] {
+    return present(this.transcripts[id] ?? [], this.past[id]);
+  }
+
   infoOf(c: Chat): ChatInfo {
     const hit = this.info.get(c.id);
     if (hit) return hit;
-    const events = this.transcripts[c.id] ?? [];
+    const events = this.linesOf(c.id);
     const items = events.map((e) => e.item);
     // Permission requests of the current turn minus the ones answered in it. Only a chat in
     // needs_permission has any: the engine keeps that state until the last one is answered,
@@ -818,7 +826,7 @@ export class Model {
     asks = this.offline || (c.state !== 'asked_you' && c.state !== 'needs_permission') ? [] : asks.filter((q) => !answered.has(q.requestId));
     // Jobs it was given: messages in its transcript, or the log's messages when the transcript is not loaded.
     const sent = this.app.messages.filter((m) => m.to === c.id && (m.kind === 'ask' || m.kind === 'tell' || m.kind === 'open_chat' || m.kind === 'user')).length;
-    const jobs = Math.max(sent, items.filter((i) => i.type === 'user_text').length);
+    const jobs = Math.max(sent, askedOf(this.transcripts[c.id] ?? [], this.past[c.id]));
     // What outlived a quit, a stop or a limit waits for its next turn, which nothing starts by itself.
     const waits = this.offline || isRunning(c) || c.openElsewhere ? 0 : this.app.messages.filter((m) => m.to === c.id && m.status === 'queued' && m.from !== 'app').length;
     const need = this.offline ? null : needOf(c);

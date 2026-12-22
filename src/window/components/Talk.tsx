@@ -7,6 +7,7 @@ import { Model, askedTo, awaitsAnswer, clock, isRunning, shortPath } from '../mo
 import { buildRows, duration, groupLabel, mainArg, toolName, type ToolCall, type ToolItem } from '../rows';
 import { alone, sayOf, seqOf, talkRows, type Step, type Steps, type TalkRow } from '../steps';
 import { DiffView, FirstMessage, Folded, FromChat, Img, ShellRow, inputOf, isUnfolded, setUnfolded, useUnfolded, type Run } from './chat';
+import { Gap, useLines } from './Gap';
 import { Icon } from './icons';
 import { Markdown } from './Markdown';
 import { Sign } from './parts';
@@ -14,12 +15,12 @@ import { TrailButton } from './TrailButton';
 import { Transcript } from './Transcript';
 
 // place: the line to show first.
-export function Talk({ model, c, run, place, onOpenChat }: { model: Model; c: Chat; run: Run; place?: number; onOpenChat(id: Id): void }) {
-  const events = model.transcripts[c.id];
+export function Talk({ model, c, run, place: from, onOpenChat }: { model: Model; c: Chat; run: Run; place?: number; onOpenChat(id: Id): void }) {
+  const { events, lead, place, end, begin, fill } = useLines(model, c, from);
   // A chat between turns, stopped or crashed runs no tool: a call left without a result shows as stopped.
   const live = isRunning(c) || awaitsAnswer(c) || (c.openElsewhere && c.state === 'working');
   const agents = workingAgents(c).map((x) => x.callId).join('\n');
-  const built = useMemo(() => buildRows(events ?? [], live, [], new Set(agents.split('\n'))), [events, live, agents]);
+  const built = useMemo(() => buildRows(events ?? [], live, [], new Set(agents.split('\n')), lead), [events, live, agents, lead]);
   const info = model.infoOf(c);
   const waiting = [...info.open, ...info.asks].map((x) => x.requestId).join('\n');
   const [folds, folded] = useReducer((n: number) => n + 1, 0);
@@ -27,19 +28,20 @@ export function Talk({ model, c, run, place, onOpenChat }: { model: Model; c: Ch
   const { rows, goal } = useMemo(() => {
     const wait = new Set(waiting.split('\n'));
     const goal = place !== undefined && came ? talkRows(built, wait).findLast((r) => seqOf(r.key) <= place)?.key : undefined;
-    return { goal, rows: talkRows(built, wait, (key) => key === goal || isUnfolded(key)) };
+    return { goal, rows: talkRows(built, wait, (r) => r.key === goal || opened(r)) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [built, waiting, folds, place, came]);
 
-  const unfold = (key: string, on: boolean) => {
+  const unfold = (row: Steps, on: boolean) => {
     if (!on) setCame(false);
-    setUnfolded(key, on);
+    if (on) setUnfolded(row.key, true);
+    else for (const key of namesOf(row)) setUnfolded(key, false);
     folded();
   };
   const draw = (row: TalkRow): React.ReactNode => {
     switch (row.kind) {
       case 'steps':
-        return <StepsRow row={row} run={run} open={row.key === goal || isUnfolded(row.key)} onOpen={(on) => unfold(row.key, on)} />;
+        return <StepsRow row={row} run={run} open={row.key === goal || opened(row)} onOpen={(on) => unfold(row, on)} />;
       case 'step':
         return (
           <div className={row.last ? 'step last' : 'step'}>
@@ -84,6 +86,8 @@ export function Talk({ model, c, run, place, onOpenChat }: { model: Model; c: Ch
         );
       case 'shell':
         return <ShellRow c={c} row={row} />;
+      case 'gap':
+        return <Gap gap={row} fill={fill} onBegin={begin} />;
       case 'error':
         return (
           <p className="row wrong">
@@ -102,10 +106,14 @@ export function Talk({ model, c, run, place, onOpenChat }: { model: Model; c: Ch
         );
     }
   };
-  return <Transcript rows={rows} draw={draw} place={place} empty={<FirstMessage model={model} c={c} loading={!events} />} />;
+  return <Transcript rows={rows} draw={draw} place={place} end={end} empty={<FirstMessage model={model} c={c} loading={!events} />} />;
 }
 
 /* ---------- its steps ---------- */
+
+// Steps are named after the first one, and older lines can put more in front of it.
+const namesOf = (row: Steps) => row.steps.map((s) => `st:${s.key}`);
+const opened = (row: Steps) => namesOf(row).some(isUnfolded);
 
 const SIGN = { running: ['working', 'Running'], ok: ['done', 'Done'], failed: ['crashed', 'Failed'], stopped: ['new', 'Stopped before it finished'] } as const;
 const Status = ({ status }: { status: ToolCall['status'] }) => <Sign is={SIGN[status][0]} title={SIGN[status][1]} />;

@@ -153,6 +153,23 @@ describe('chat view rows', () => {
     expect(rows[4]).toMatchObject({ command: 'sleep 9', end: null });
   });
 
+  it('shows where lines are missing, and says nothing of what they may hold', () => {
+    const at = (from: number, items: TranscriptItem[]) => events(items).map((e, i) => ({ ...e, seq: from + i }));
+    const list = [
+      ...at(1, [{ type: 'user_text', text: 'go', from: 'user' }, call('1', 'Bash', { command: 'first' }), done('1'), call('2', 'Bash', { command: 'cut here' })]),
+      // Another process gave the same ids; the call of the first result is among the missing lines.
+      ...at(50, [done('3', 'late'), call('1', 'Bash', { command: 'second' }), done('1', 'second result'), call('k', 'Read', {}, 'agent'), done('k'), { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null }]),
+    ];
+    const lead = at(20, [call('agent', 'Agent', { prompt: 'look' }), { type: 'subagent', callId: 'agent', status: 'started', description: 'Look' }]);
+    const show = (l: TranscriptEvent[], older = lead) => buildRows(l, true, [], new Set(), older).map((r) => (r.kind === 'gap' ? `gap ${r.after}-${r.before}` : r.kind === 'tool' ? `${r.tool.callId}:${r.tool.result ?? r.tool.children.length}` : r.kind));
+    expect(show(list)).toEqual(['user', '1:ok', 'gap 4-50', '1:second result', 'agent:1', 'turn']);
+    expect(show(list.slice(4), [])[0]).toBe('gap 0-50');
+    // Once they are all there, each stands in its place.
+    const between = [...at(5, [done('2', 'mine'), { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null }, call('3', 'Bash', { command: 'long' })]), ...at(8, Array.from({ length: 12 }, () => ({ type: 'assistant_text', text: 'x' }) as TranscriptItem)), ...lead, ...at(22, Array.from({ length: 28 }, () => ({ type: 'assistant_text', text: 'x' }) as TranscriptItem))];
+    const whole = show([...list.slice(0, 4), ...between, ...list.slice(4)]).filter((r) => r !== 'text');
+    expect(whole).toEqual(['user', '1:ok', '2:mine', 'turn', '3:late', 'agent:1', '1:second result', 'turn']);
+  });
+
   it('draws only the rows in view of a 5,000-row transcript, keeping the space of the others', () => {
     const heights = Array.from({ length: 5000 }, (_, i) => (i % 7 === 0 ? 120 : 28));
     const total = heights.reduce((a, b) => a + b, 0);

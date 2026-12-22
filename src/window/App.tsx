@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import type { Chat, Id, Message, RuleScope, TakenOver, TrailOf, WindowCommandBody } from '../shared/protocol';
+import type { Chat, Id, Message, RuleScope, TakenOver, TrailOf, TranscriptPart, WindowCommandBody } from '../shared/protocol';
 import type { EngineState, OrchestratorBridge } from '../main/bridge';
 import { ImportDialog, NewChatDialog, NewProjectDialog, RemoveProjectDialog } from './components/dialogs';
 import { AllProjects } from './components/AllProjects';
@@ -35,7 +35,7 @@ import { inOrder, keepLastProject, lastProject, useTabOrder } from './state/tabs
 import { useFolds } from './state/folds';
 import { tabOf, type Tab } from './state/tab';
 import { LOG_HEIGHT, NARROW, NO_TREE, clampSize, logLimits, mapWidth, sideLimits, sideWidthOf, usePanelSize, useShown } from './state/sizes';
-import { fetchTranscript, heldThrough } from './state/transcript';
+import { CARD_LINES, LoadLines, PANEL_LINES, tooLong, type Loader } from './state/transcript';
 import { Actions, Button, Empty, MessageBar } from './components/parts';
 
 interface OpenTrail {
@@ -97,11 +97,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [sideSize, setSideSize] = usePanelSize('panel');
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const toastId = useRef(0);
-  const loaded = useRef(new Set<Id>());
+  const loaded = useRef(new Map<Id, number>()); // how many lines of each chat were asked for since the engine's last snapshot
   const mid = useRef<React.ReactNode>(null);
   const broken = useRef(false); // the middle of the page could not be drawn
-  const transcriptsRef = useRef(client.transcripts);
-  transcriptsRef.current = client.transcripts;
   // The chat open in the panel now: its notifications are not shown while the window has focus.
   const openChatRef = useRef<Id | null>(null);
   // Settings lie over Home or the map. path: the places that led to the one that shows, so Escape goes back through them.
@@ -222,10 +220,10 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const offline = demo === null && status !== 'open';
   const seen = useSeen(client.app && !offline ? client.app.chats : null, looking);
   const model = useMemo(
-    () => (app ? new Model(app, client.transcripts, hidden, Date.now(), client.answered, offline, seen) : null),
+    () => (app ? new Model(app, client.transcripts, hidden, Date.now(), client.answered, offline, seen, client.past) : null),
     // tick refreshes times and warm or cold
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [app, client.transcripts, client.answered, hidden, tick, offline, seen],
+    [app, client.transcripts, client.past, client.answered, hidden, tick, offline, seen],
   );
   // Home is about all projects. The map is a project's; for all of them there is a page of its own.
   const shown = page === 'home' ? 'all' : (view ?? 'all');
@@ -243,17 +241,28 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     if (own.some((p) => p.id === shown)) keepLastProject(shown);
   }, [shown, own.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const reading = useRef<Id | null>(null);
+  const lines = useMemo<Loader>(() => {
+    const read: Loader['read'] = (chatId, of) => conn.send({ type: 'get_transcript_part', chatId, of }) as Promise<TranscriptPart>;
+    return {
+      reading,
+      read,
+      load: (chatId, of, only) =>
+        read(chatId, of).then((part) => {
+          if (only && !only()) return;
+          dispatch({ type: 'transcript_part', chatId, part, newest: 'before' in of && of.before === null, only: !!only });
+        }),
+    };
+  }, [conn]);
+  // Its newest lines. After a reconnect they join what the window had.
   const loadTranscript = useCallback(
-    (chatId: Id) => {
-      if (loaded.current.has(chatId)) return;
-      loaded.current.add(chatId);
-      // Only what the window does not hold yet (after a reconnect it keeps what it had).
-      fetchTranscript((body) => conn.send(body), chatId, heldThrough(transcriptsRef.current[chatId])).then(
-        (events) => dispatch({ type: 'transcript_batch', events }),
-        () => loaded.current.delete(chatId),
-      );
+    (chatId: Id, limit = PANEL_LINES) => {
+      const had = loaded.current.get(chatId) ?? 0;
+      if (had >= limit) return;
+      loaded.current.set(chatId, limit);
+      lines.load(chatId, { before: null, limit }).catch(() => loaded.current.get(chatId) === limit && loaded.current.delete(chatId));
     },
-    [conn],
+    [lines],
   );
 
   // A chat panel restored after a reload needs its transcript.
@@ -266,9 +275,23 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     if (status !== 'open' || !app) return;
     // Crashed and unread chats too: their cards say what happened (the crash, a turn the quit cut off).
     for (const c of app.chats) {
-      if ((awaitsAnswer(c) || c.state === 'crashed' || c.state === 'finished_unread') && !(client.transcripts[c.id]?.length)) loadTranscript(c.id);
+      if (awaitsAnswer(c) || c.state === 'crashed' || c.state === 'finished_unread') loadTranscript(c.id, CARD_LINES);
     }
-  }, [app, status, client.transcripts, loadTranscript]);
+  }, [app, status, loadTranscript]);
+  // Every chat tells the window what it does, for days: of those that nobody looks at only the newest lines stay.
+  const letGo = useRef(new Set<Id>());
+  useEffect(() => {
+    if (status !== 'open') return;
+    for (const id of tooLong(client.transcripts, reading.current)) {
+      if (letGo.current.has(id)) continue;
+      letGo.current.add(id);
+      loaded.current.delete(id); // to be read again when it opens
+      void lines
+        .load(id, { before: null, limit: CARD_LINES }, () => reading.current !== id)
+        .catch(() => {})
+        .finally(() => letGo.current.delete(id));
+    }
+  }, [client.transcripts, panel, sel, status, lines]);
 
   // A chat that finishes while you look at it is read.
   useEffect(() => {
@@ -1096,6 +1119,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
 
   return (
     <OpenTrail value={openTrail}>
+    <LoadLines value={lines}>
       <TopBar
         at={settings || trailOf ? null : page === 'home' ? 'home' : view}
         projects={tabsOf(model, projects)}
@@ -1332,6 +1356,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           onOpened={openSoon}
         />
       )}
+    </LoadLines>
     </OpenTrail>
   );
 }

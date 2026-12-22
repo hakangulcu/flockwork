@@ -1,8 +1,8 @@
 // Parts of a chat that its views share: the composer (with the "/" menu and images), permission and question cards, who sent
 // a message, images and diffs.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ImageCache } from '../state/images';
-import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type FileDiff, type Id, type ImageRef, type ImportChatsResult, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
+import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type FileDiff, type Id, type ImageRef, type ImportChatsResult, type TranscriptEvent, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
 import { appWords, readIncoming, senderOf } from '../exchanges';
 import { preview } from '../markdown';
 import { answerTo } from '../chatNow';
@@ -12,6 +12,7 @@ import { diffStats, fold, type Row, type ToolCall } from '../rows';
 import { appCommand, commandsOf, type Answer, type Choice } from '../slash';
 import { useBeside } from '../state/live';
 import { useSession } from '../state/session';
+import { LoadLines, present } from '../state/transcript';
 import { Icon, accColor } from './icons';
 import { ALLOW_HOLD_MS } from '../allowGuard';
 import { AllowButton, RequestButton } from './AllowButton';
@@ -191,7 +192,7 @@ export function Composer(props: ComposerProps) {
   const [pick, setPick] = useState(0);
   const [menuShut, setMenuShut] = useState(false);
   const [list, setList] = useState<{ command: string; title: string; choices: Choice[] } | null>(null); // "/model" asks which
-  const past = useRef<{ at: number; text: string } | null>(null); // the line that arrow up brought back
+  const past = useRef<{ fromEnd: number; text: string } | null>(null); // the line that arrow up brought back
   const box = useRef<HTMLTextAreaElement>(null);
   // A chat that opens is ready to be written to, unless the user is typing somewhere else.
   useEffect(() => {
@@ -309,23 +310,51 @@ export function Composer(props: ComposerProps) {
     });
   };
 
-  // The user's own lines in this chat, oldest first, as they would type them.
-  const lines = () =>
-    (model.transcripts[c.id] ?? [])
-      .flatMap(({ item }) => (item.type === 'user_text' && item.from === 'user' && item.text ? [item.text] : item.type === 'shell' ? [`!${item.command}`] : []))
-      .filter((x, i, all) => x !== all[i + 1]);
+  // The user's own lines in this chat, oldest first, as they would type them: those of the lines that are held without a gap,
+  // and in front of them the ones that arrow up asked for.
+  const older = useRef<TranscriptEvent[]>([]);
+  const mine = () => {
+    const held = present(model.transcripts[c.id] ?? []);
+    const first = held[0]?.seq ?? 1;
+    const all = [...older.current.filter((e) => e.seq < first), ...held];
+    return {
+      from: Math.min(first, older.current[0]?.seq ?? first),
+      lines: all
+        .flatMap(({ item }) => (item.type === 'user_text' && item.from === 'user' && item.text ? [item.text] : item.type === 'shell' ? [`!${item.command}`] : []))
+        .filter((x, i, list) => x !== list[i + 1]),
+    };
+  };
+  const asking = useRef(false);
+  const { read } = useContext(LoadLines);
   // True: the key brought a line back (or went past the newest one).
   const recall = (key: string): boolean => {
     const back = past.current?.text === draft ? past.current : null;
     if (key === 'ArrowUp' ? draft && !back : !back) return false;
-    const all = lines();
-    const i = key === 'ArrowUp' ? (back?.at ?? all.length) - 1 : back!.at + 1;
-    if (i < 0) return true;
-    const text = all[i] ?? '';
-    past.current = text ? { at: i, text } : null;
-    setDraft(text);
-    setMenuShut(true);
+    const { lines, from } = mine();
+    const last = back ? back.fromEnd : 0; // counted from the newest one, as older ones come in front
+    const next = key === 'ArrowUp' ? last + 1 : last - 1;
+    if (next > lines.length) {
+      if (from <= 1 || asking.current) return true;
+      asking.current = true;
+      read(c.id, { own: from })
+        .then(({ events }) => {
+          if (!events.length) return void (older.current = [{ chatId: c.id, seq: 1, at: '', item: { type: 'note', text: '' } }, ...older.current]); // no more of them
+          older.current = [...events, ...older.current];
+          // Still where the key was pressed: this is what it asked for.
+          if (box.current && box.current.value === draft) show(next);
+        })
+        .catch(() => {})
+        .finally(() => (asking.current = false));
+      return true;
+    }
+    show(next);
     return true;
+  };
+  const show = (fromEnd: number) => {
+    const text = mine().lines.at(-fromEnd) ?? '';
+    past.current = fromEnd && text ? { fromEnd, text } : null;
+    setDraft(fromEnd ? text : '');
+    setMenuShut(true);
   };
   // True: there was something here for Esc to close or end; else it belongs to the view around it.
   const escape = (): boolean => {

@@ -785,6 +785,8 @@ export class DemoEngine implements Connection {
         return null;
       case 'get_transcript':
         return (this.state.transcripts[body.chatId] ?? []).filter((e) => e.seq > body.afterSeq);
+      case 'get_transcript_part': // the window has all of it from the start
+        return { events: this.state.transcripts[body.chatId] ?? [], lead: [], asked: 0 };
       case 'get_trail':
         return demoTrail(this.state, body.of, body.rows, body.whole);
       case 'get_messages': {

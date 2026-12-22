@@ -47,7 +47,7 @@ export function needsDetail(model: Model, c: Chat): {
     };
   }
   if (c.state === 'crashed') {
-    const items = model.transcripts[c.id] ?? [];
+    const items = model.linesOf(c.id);
     const err = [...items].reverse().find((e) => e.item.type === 'error')?.item;
     return {
       headline: 'Crashed',

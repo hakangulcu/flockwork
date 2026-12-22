@@ -59,7 +59,7 @@ function kindOf(model: Model, c: Chat): Kind {
 function neededAt(model: Model, c: Chat, kind: Kind): number {
   const { open, asks } = model.infoOf(c);
   const requestId = kind === 'permission' ? open[0]?.requestId : asks[0]?.requestId;
-  const asked = requestId && model.transcripts[c.id]?.findLast((e) => (e.item.type === 'permission_request' || e.item.type === 'question') && e.item.requestId === requestId)?.at;
+  const asked = requestId && model.linesOf(c.id).findLast((e) => (e.item.type === 'permission_request' || e.item.type === 'question') && e.item.requestId === requestId)?.at;
   const at = kind === 'stuck' ? c.quietSince : asked || (asksThere(c) ? c.step?.since : null) || (kind === 'question' ? c.needs?.[0]?.at : null) || c.lastTurnAt || c.createdAt;
   return at ? Date.parse(at) : model.now;
 }
@@ -331,7 +331,7 @@ export function sinceLook(model: Model, chats: readonly Chat[], since: string, r
     if (c.moved?.why === 'limit' && news(c.moved.at)) row('moved', 'moved', c, `${model.account(c.moved.fromAccountId).name} was full, it went on in ${model.account(c.accountId).name}`, c.moved.at, null);
     const failed = (c.agents ?? []).filter((a) => a.state === 'failed' && news(a.endedAt));
     if (failed.length) row('agents', 'failed', c, `${failed.length} of ${c.agents!.length} agents failed${isWorking(c) ? ', the chat went on' : ''}`, failed.map((a) => a.endedAt!).sort().at(-1)!, 'Look');
-    const broke = c.state === 'crashed' ? (model.transcripts[c.id]?.findLast((e) => e.item.type === 'error')?.at ?? c.lastTurnAt) : null;
+    const broke = c.state === 'crashed' ? (model.linesOf(c.id).findLast((e) => e.item.type === 'error')?.at ?? c.lastTurnAt) : null;
     if (news(broke)) row('crashed', 'failed', c, 'Crashed', broke, 'Look');
   }
   return rows.sort((a, b) => b.at.localeCompare(a.at) || a.key.localeCompare(b.key));
