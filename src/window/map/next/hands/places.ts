@@ -109,7 +109,7 @@ export function stand(m: Model, line: readonly Chat[], lay: (c: Chat) => void): 
     if (p) shift(c, p.x + H, p.y + c.h! / 2);
   }
   // Within a group: who has a place stands there, the others below.
-  const units: { box: Box[]; chats: Chat[]; loose: boolean }[] = [];
+  const units: { top: number; box: Box[]; chats: Chat[]; loose: boolean }[] = []; // top: seen from near, so that their order is the same from far
   for (const g of m.bunches) {
     const at = [...g.chats].sort((a, b) => Number(m.places.has(b.id)) - Number(m.places.has(a.id)) || a.Y - b.Y);
     const box: Box[] = [];
@@ -120,16 +120,16 @@ export function stand(m: Model, line: readonly Chat[], lay: (c: Chat) => void): 
       box.push(...ground(c));
     }
     const [x0, y0, x1, y1] = around(box);
-    units.push({ box: [[x0, y0 - m.head, x1, y1]], chats: at, loose: !m.places.has(at[0]!.id) });
+    units.push({ top: y0 - HEAD, box: [[x0, y0 - m.head, x1, y1]], chats: at, loose: !m.places.has(at[0]!.id) });
   }
-  for (const c of away) if (c.bunch === null) units.push({ box: ground(c), chats: [c], loose: false });
+  for (const c of away) if (c.bunch === null) units.push({ top: boxOf(c)[1], box: ground(c), chats: [c], loose: false });
   const there: Box[] = [];
   const put = ({ box, chats }: (typeof units)[number], y: number) => {
     y += down(box.map((b) => by(b, 0, y)), there).y;
     for (const c of chats) shift(c, 0, y);
     there.push(...box.map((b) => by(b, 0, y)));
   };
-  for (const u of units.filter((u) => !u.loose).sort((a, b) => a.box[0]![1] - b.box[0]![1])) put(u, 0);
+  for (const u of units.filter((u) => !u.loose).sort((a, b) => a.top - b.top)) put(u, 0);
   if (line.length) flow(line, there);
   // Groups that he never moved, or tidied up, follow below the column.
   let low = line.length ? around(line.flatMap((c) => ground(c)))[3] + ROOM : 0;

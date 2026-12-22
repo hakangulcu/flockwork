@@ -566,6 +566,22 @@ it('a chat that he put beside a group of the app keeps its place when another on
   expect(Math.round(kept(out)[a.id]!.x)).toBeGreaterThan(corner(m, a).x);
 });
 
+it('a card that he put above his group stays above it when all of a large map is seen', () => {
+  let day = dayOf('stress', NOW);
+  for (let i = 0; i < 3; i++) day = newChat(day, null);
+  const m = open(day, 1200, 700);
+  rest(m);
+  const [a, b, c] = m.roots.filter((r) => !r.kids.length && !r.agents.length) as [Chat, Chat, Chat];
+  const high = a.h! + 40;
+  put(m, day, { [a.id]: { x: 0, y: 0 }, [b.id]: { x: 0, y: high }, [c.id]: { x: 0, y: 3 * high } }, [{ id: 'g', name: 'Payments', chats: [b.id, c.id] }]);
+  const order = () => [a, b, c].sort((p, q) => p.y - q.y).map((q) => q.id);
+  expect(order()).toEqual([a.id, b.id, c.id]);
+  m.auto = m.all = true;
+  settle(m);
+  expect(m.head).toBeGreaterThan(200); // so much room its name takes now
+  expect([order(), covers(m)]).toEqual([[a.id, b.id, c.id], []]);
+});
+
 it.each([[1440, 900], [1200, 700]])('the name of each group can be read and pressed when all of a large map is seen: %i x %i', (w, h) => {
   const day = dayOf('stress', NOW);
   const m = open(day, w, h);
