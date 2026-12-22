@@ -740,3 +740,23 @@ it('names the reset of another account as that, not as the reset of its own', as
   expect(await failure(send('A', 'the job'))).toBe(`No allowed account has room for Sonnet (earliest reset ${when}). Switch to another model on Work to continue.`);
   expect(await tell('Other', 'A', 'some news')).toContain(`A's model (Sonnet) on Work is at its limit, and Personal is free again at ${personal}`);
 });
+
+it.each(['its model, and the account is full by now', 'the 5 hours, and the week is full too'])('without the rules: a reset gives no word that it can work again while something else there is still full (%s)', async (which) => {
+  await rule('off');
+  const [reset, later] = [soon(500), soon(HOUR)];
+  h.scripts.set('A', (_p, ctx) => {
+    ctx.emit({ type: 'works' });
+    if (which.startsWith('its model')) ctx.emit({ type: 'account_limit', resetsAt: reset, model: 'sonnet' });
+    else {
+      ctx.emit({ type: 'limits', fiveHour: { usedPct: 100, resetsAt: reset }, weekly: { usedPct: 100, resetsAt: later } });
+      ctx.emit({ type: 'account_limit', resetsAt: reset });
+    }
+    return '';
+  });
+  await send('A', 'the job');
+  await h.waitFor(() => h.chat('A').state === 'account_limit', 'it waits');
+  if (which.startsWith('its model')) h.proc('B').emit({ type: 'account_limit', resetsAt: later });
+  await wait(1_800);
+  expect(h.chat('A')).toMatchObject({ state: 'account_limit', limitResetsAt: later, limitModel: null });
+  expect(told().filter((t) => t.includes('can work again'))).toEqual([]);
+});

@@ -573,12 +573,21 @@ export class AtLimit {
     void this.tellRoom([], waits);
   }
 
-  // Takes a chat off its limit where the rules do not let the app go on with what waits in it: `waits` tells the user.
+  // Takes a chat off its limit where the rules do not let the app go on with what waits in it: `waits` tells the user. Not
+  // while something else is full for it here, and no other account has room.
   private lift(chat: Chat, waits: WaitsOn[]): void {
     const r = this.host.runtime(chat.id);
     const wait = this.wait(chat.id);
+    const room = wait && this.handoverEnabled(chat) ? this.roomFor(chat, wait.model) : null;
+    const still = room ? null : this.fullHere(chat);
+    if (wait && still) {
+      // That limit is over, but another one there is not: it waits on for that.
+      this.holdAtLimit(chat, still.resetsAt, wait.cut, still.model);
+      chat.limitResetsAt = still.resetsAt;
+      chat.limitModel = still.model;
+      return this.host.saveChat(chat);
+    }
     if (wait && this.rests(chat) && this.hasWork(wait, r)) {
-      const room = this.handoverEnabled(chat) ? this.roomFor(chat, wait.model) : null;
       waits.push({ chat, what: this.waitsIn(chat, r), model: wait.model, account: room?.name ?? this.accountName(chat, 'The account') });
     }
     this.clearLimit(chat, r);
@@ -832,14 +841,18 @@ export class AtLimit {
       const wait = this.wait(chat.id);
       return { blocked: true, resetsAt: wait?.resetsAt ?? null, model: wait?.model ?? null };
     }
-    const full = this.host.readings.accountFull(chat.accountId);
-    if (full.full) return { blocked: true, resetsAt: full.resetsAt, model: null };
+    const full = this.fullHere(chat);
+    return full ? { blocked: true, ...full } : { blocked: false, resetsAt: null, model: null };
+  }
+
+  // What is full for it on its own account, by what is known: all of it, or its model.
+  private fullHere(chat: Chat): { resetsAt: string | null; model: string | null } | null {
+    const { readings } = this.host;
+    const account = readings.accountFull(chat.accountId);
+    if (account.full) return { resetsAt: account.resetsAt, model: null };
     const model = this.chatModelKey(chat);
-    if (model) {
-      const mFull = this.host.readings.modelFull(chat.accountId, model);
-      if (mFull.full) return { blocked: true, resetsAt: mFull.resetsAt, model };
-    }
-    return { blocked: false, resetsAt: null, model: null };
+    const full = readings.modelFull(chat.accountId, model);
+    return full.full ? { resetsAt: full.resetsAt, model } : null;
   }
 
   // Refreshes stale standalone limit readings (e.g. Gemini's agy usage or Claude /usage) for candidate accounts, then picks the next account.
