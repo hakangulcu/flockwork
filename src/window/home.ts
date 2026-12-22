@@ -6,6 +6,7 @@ import { agentsAtWork } from '../shared/describe';
 import { workingAgents } from './agents';
 import { LOW_LEFT, Model, accountIsFull, asksThere, clock, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, modelIsFull, modelLimitLabel, resetTime, span, stepText, type Shape } from './model';
 import { literal, textIsAll } from './literal';
+import { paceWords } from './accountWords';
 import { asSettings } from './settingsName';
 import { needsDetail } from './triage';
 
@@ -343,6 +344,7 @@ export interface Left {
   id: Id;
   account: Pick<Account, 'name' | 'look'>;
   windows: { left: number; what: string; resets: string; low: boolean }[]; // the week first
+  pace: string[]; // which of them will be full before it resets
   note: string; // why there is no number, or since when it is old
 }
 
@@ -353,7 +355,7 @@ const weekday = (iso: string, now: number) => {
 
 export function whatIsLeft(model: Model): Left[] {
   return model.accounts.map((a) => {
-    const of = { id: a.id, account: { name: a.name, look: a.look } };
+    const of = { id: a.id, account: { name: a.name, look: a.look }, pace: [] };
     const problem = accountProblem(a);
     if (problem) return { ...of, windows: [], note: `${problem.what[0]!.toUpperCase()}${problem.what.slice(1)}.` };
     if (a.provider === 'local') return { ...of, windows: [], note: 'Runs on your own machine, without a limit.' };
@@ -364,7 +366,7 @@ export function whatIsLeft(model: Model): Left[] {
     const blocked = l?.blockedUntil && Date.parse(l.blockedUntil) > model.now && windows.every((w) => w.left > 0) ? `Full until ${clock(l.blockedUntil)}.` : '';
     const models = Object.keys(l?.models ?? {}).filter((k) => modelIsFull(l, k, model.now)).map((k) => `${modelLimitLabel(k)} is full.`);
     const none = text.none === 'limit not known yet' ? 'Not known yet: it says so with its next turn.' : text.none ? 'It does not say how much is left.' : '';
-    return { ...of, windows, note: [none, blocked, ...models, text.asOf ? `As of ${clock(text.asOf)}.` : ''].filter(Boolean).join(' ') };
+    return { ...of, windows, pace: paceWords(model, a).map((p) => p.says), note: [none, blocked, ...models, text.asOf ? `As of ${clock(text.asOf)}.` : ''].filter(Boolean).join(' ') };
   });
 }
 
@@ -387,7 +389,7 @@ function hasRoom(model: Model, a: Account): boolean {
   const l = model.limits(a.id);
   if (!l || !model.usableAccounts.includes(a) || accountIsFull(l, model.now) || !limitsText(a, l, model.now).parts.length) return false;
   const windows = windowsNow(model, a);
-  return windows.every((w) => w.left >= LOW_LEFT) && (!windows.length || model.now - Date.parse(l.updatedAt) <= STALE);
+  return windows.every((w) => w.left >= LOW_LEFT) && !paceWords(model, a).length && (!windows.length || model.now - Date.parse(l.updatedAt) <= STALE);
 }
 
 // What goes on: how many chats work, and what the user should know about the accounts.

@@ -103,9 +103,10 @@ import {
 import { logOf } from './adapters/gemini-log.js';
 import { EFFORTS, isPidAlive, killTree, listProcesses, nearest, processStart, realPath, slashName, type Process } from './adapters/common.js';
 import { appError, factsIn, isAuthError } from '../shared/clean.js';
-import { buildHandoverBrief, mapModelAndEffort, modelLimitLabel } from './handover.js';
+import { buildHandoverBrief, mapModelAndEffort, modelLimitLabel, pickHandoverAccount } from './handover.js';
 import { AtLimit } from './limits.js';
 import { LimitReadings, type LIMITS_POLL } from './limit-readings.js';
+import { paceLine, paceNews } from './pace.js';
 import { ImageStore, inspectImage } from './images.js';
 import { Screens, type Viewer } from './screens.js';
 import { accountKey, normalizeLocalConfig, normalizedAccountKey, parseHiddenAccounts, parseRemovedAccounts, pickNewAccountLook, sameAccount, unusableAccountFolders, type AccountEntry } from './accounts.js';
@@ -806,7 +807,10 @@ export class Engine {
         account: (id) => this.accounts.get(id),
         adapterOf: (a) => this.adapters[a.provider],
         emit: (event) => this.emit(event),
-        read: (accountId, clears, models, atStart) => this.atLimit.read(accountId, clears, models, atStart),
+        read: (accountId, clears, models, atStart) => {
+          this.tellPace(accountId);
+          this.atLimit.read(accountId, clears, models, atStart);
+        },
       },
       options.limitsPoll,
     );
@@ -2190,6 +2194,22 @@ export class Engine {
 
   private notify(chat: Chat, title: string, body: string): void {
     this.emit({ type: 'notify', chatId: chat.id, title, body });
+  }
+
+  // An account that will soon be full, once, if that stops a chat at work: not one that the rules then move to another account.
+  private tellPace(accountId: Id): void {
+    const [limits, account] = [this.limits.get(accountId), this.accounts.get(accountId)];
+    if (!limits?.pace || !account) return;
+    const moves = (chat: Chat, model: string | null) =>
+      !chat.openElsewhere && !chat.found && !this.isAccountSeparate(accountId) &&
+      !!pickHandoverAccount({
+        rules: this.rulesFor(chat.projectId, chat.taskId), currentAccountId: accountId, currentProvider: account.provider, accounts: this.accounts, limits: this.limits,
+        triedAccounts: new Set(), cannotRun: (a) => this.cannotRun(a), isWalled: (from, to) => !this.canAccountsMove(from, to), now: this.now(),
+        requiredModel: model, currentModel: chat.model, currentEffort: chat.effort,
+      });
+    for (const n of paceNews(limits, account, this.chats.values(), this.now(), (c, model) => !moves(c, model))) {
+      if (this.readings.paces.tell(accountId, n.p)) this.notify(n.chat, n.title, n.body);
+    }
   }
 
   /* ---------- chat processes ---------- */
@@ -5091,7 +5111,8 @@ export class Engine {
       const l = this.limits.get(a.id);
       const left = (w: AccountLimits['fiveHour'] | undefined) =>
         w ? { leftPct: Math.max(0, 100 - w.usedPct), resetsAt: w.resetsAt } : l ? 'not reported' : 'not known yet';
-      return { account: a.name, provider: a.provider, fiveHour: left(l?.fiveHour), weekly: left(l?.weekly), models };
+      const fullAtThisPace = paceLine(l, this.now());
+      return { account: a.name, provider: a.provider, fiveHour: left(l?.fiveHour), weekly: left(l?.weekly), ...(fullAtThisPace ? { fullAtThisPace } : {}), models };
     });
     const unusable = visibleAccounts.filter((a) => !usable.includes(a));
     const cannotRun = unusable.length ? { accountsThatCannotRun: unusable.map((a) => ({ account: a.name, why: this.cannotRun(a) })) } : {};

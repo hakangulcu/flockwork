@@ -697,3 +697,55 @@ it('with the rule off, a chat on an account that reads as full still gets a mess
   await h.waitFor(() => prompts('A').length === 2, 'both turns');
   expect(at('A')).toBe('Work');
 });
+
+it('a limit that will be full before it resets: said once, to who has a chat at work that stops there, and kept over a restart', async () => {
+  const { dataDir } = h;
+  await h.close(true);
+  let now = Date.now();
+  const resets = new Date(now + 300 * 60_000).toISOString();
+  const begin = async () => {
+    await start({ dataDir, now: () => now });
+    h.claude.readLimits = async (a) => ({ fiveHour: { usedPct: used[a.name] ?? 5, resetsAt: resets }, weekly: { usedPct: 5, resetsAt: FAR } });
+  };
+  const work = async (minutes: number) => {
+    for (let m = 0; m < minutes; m += 5) {
+      now += 5 * 60_000;
+      used.Work! += 3;
+      await read('Work');
+    }
+  };
+  const pace = () => h.engine.snapshot().limits.find((l) => l.accountId === h.account('Work').id)!.pace;
+  const warned = () => told().filter((t) => t.startsWith('Work will be full at '));
+  const listed = () => JSON.parse(h.engine.toolListChats(id('Other')).text).limitsLeft.map((l: { fullAtThisPace?: string }) => l.fullAtThisPace);
+  used = { Work: 50 };
+  await begin();
+  const turn = gate();
+  h.scripts.set('A', () => turn.promise.then(() => 'done'));
+  await send('A', 'the job');
+  await h.waitFor(() => h.chat('A').state === 'working', 'its turn');
+
+  await work(40); // the rule moves A to Personal then
+  expect(pace()).toMatchObject([{ window: 'fiveHour', model: null, resetsAt: resets }]);
+  expect(listed()).toEqual([expect.stringMatching(/^fiveHour at \S+Z, in \d+ min$/), undefined]);
+  expect(warned()).toEqual([]);
+  await rule('off');
+  await work(10);
+  expect(warned()).toEqual([expect.stringMatching(/A works on it\./)]);
+  await work(10);
+  expect(warned()).toHaveLength(1);
+  turn.open();
+  await h.waitFor(() => done('A'), 'its end');
+
+  await h.close(true);
+  await begin();
+  h.scripts.set('A', () => new Promise(() => {}));
+  await send('A', 'more');
+  await h.waitFor(() => h.chat('A').state === 'working', 'its turn');
+  await work(10);
+  expect(pace()).toHaveLength(1);
+  expect(warned()).toEqual([]);
+  // At the limit it is no forecast any more.
+  used.Work = 97;
+  await work(5);
+  expect(pace()).toBeUndefined();
+});

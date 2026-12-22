@@ -10,7 +10,7 @@ The window opens on **Home**. Its first lines say how many chats need you, how m
 - **At work now**: one list of the tasks and of the chats outside them, each with its project, what it does and for how long. A chat in a terminal says so, and stands in the same group as on the map: in its task, among those in your terminals or in the Claude app, or with the shared chats. Chats at rest are in one line below ("Eight quiet chats, the last one 13 h ago"); **Show** lists them.
 - Beside it, or below in a narrow window: **Since you last looked**, with what finished, failed, was merged or went on in another account while the window was not in front for more than five minutes. It is read from how things stand now, so something that already went on again is not in it.
 - Which tasks are **ready to merge**, or to push when the project has a remote. The app asks git about a task once its coder rests.
-- **What you can still use**: what is left of each account's limits, and when they reset. What is low is yellow.
+- **What you can still use**: what is left of each account's limits, and when they reset. What is low is yellow, and so is a limit that will be full before it resets at the present pace, with the time.
 
 Nothing moves under the pointer. While it is on a column of Home, or the keyboard is in it, every line and card keeps its place: one that is over says so, and what is new waits until the pointer leaves. The title counts it at once, with **Show the new one** beside it.
 
@@ -20,7 +20,7 @@ A click opens the chat or task on the map of its project; `Esc` closes what you 
 
 **All projects** has an area for each project, with a small card for each of its tasks and of its chats outside tasks: its state and the accounts in it. What needs you comes first in each and has a yellow edge; quiet chats are only counted. Where not all fits, the cards get smaller and some are under **n more**, so that you see what needs you without scrolling. A click goes to the task or chat on its map.
 
-**The bottom line** says the same on every page, always for all projects: how many chats work and how many need you (a click goes to the next one, in whichever project it is), and how many messages wait for an answer. What needs you in one project is on its tab. A click on the messages lists only those that wait: who asks whom, what, since when, and what the one who is asked does now; a click on one opens that chat. **Show all messages** has the others. At its right is what each account has left of its tightest limit, in yellow from 15% down; point at it for the rest.
+**The bottom line** says the same on every page, always for all projects: how many chats work and how many need you (a click goes to the next one, in whichever project it is), and how many messages wait for an answer. What needs you in one project is on its tab. A click on the messages lists only those that wait: who asks whom, what, since when, and what the one who is asked does now; a click on one opens that chat. **Show all messages** has the others. At its right is what each account has left of its tightest limit, in yellow from 15% down, and when it will be full if that comes before the reset; point at it for the rest.
 
 On a wide window the text and all else is larger: by a seventh from 2,000 points on, by a third from 3,400 on. `Cmd++` and `Cmd+-` change it further, except on the map, which they zoom.
 
