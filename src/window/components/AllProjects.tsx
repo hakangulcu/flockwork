@@ -33,8 +33,6 @@ export function AllProjects({ model, projects, ready, onOpenChat, onTask, onMap,
     look();
     const ro = new ResizeObserver(look);
     ro.observe(el);
-    if (lastCard) el.querySelector<HTMLElement>(`[data-card="${CSS.escape(lastCard)}"]`)?.focus();
-    lastCard = '';
     return () => ro.disconnect();
   }, []);
 
@@ -64,6 +62,9 @@ export function AllProjects({ model, projects, ready, onOpenChat, onTask, onMap,
   }, [boxes, over, place]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     last.current = drawn;
+    if (!lastCard || !size.height) return;
+    document.querySelector<HTMLElement>(`[data-card="${CSS.escape(lastCard)}"]`)?.focus();
+    lastCard = '';
   });
 
   const go = (b: ProjectBox, c: MiniCard) => {

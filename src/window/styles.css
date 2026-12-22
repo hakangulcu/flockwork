@@ -155,7 +155,7 @@ dialog.pal{width:min(600px,calc(100vw - var(--s32)));max-height:min(70vh,560px);
 .status>*{flex:none}.status>span{display:flex;gap:var(--s8);align-items:center}.status button:hover{color:var(--text)}.status :is(.need,.need:hover,.conn,.low){color:var(--needs)}.status>.ui-button{color:inherit;margin:0 calc(-1*var(--s8));font-weight:400}
 /* the accounts give way first; they scroll */
 .lims{display:flex;align-items:center;gap:var(--s20);flex:0 1 auto!important;margin-left:auto;overflow:auto hidden;scrollbar-width:none}
-.lim{display:inline-flex;gap:var(--s8);align-items:center;flex:none;height:24px}.lim .own{font-weight:400}.lim .low{font-weight:600}.lim .own svg.ic{width:14px;height:14px}
+.lim{display:inline-flex;gap:var(--s8);align-items:center;flex:none;height:24px}.lim .own{font-weight:400}.lim .low{font-weight:600}.lim i{font-style:normal}.lim .own svg.ic{width:14px;height:14px}
 .ui-drop.up>.ui-pop{top:auto;bottom:calc(100% + var(--s8))}
 .waits{width:min(480px,calc(100vw - var(--s40)));padding:var(--s16);white-space:normal;color:var(--text);font-size:var(--normal)}.waits>h2{margin-bottom:var(--s8)}.waits>.ui-button{margin:var(--s8) 0 0 calc(-1*var(--s8))}
 .waits ul{max-height:min(400px,50vh);margin:0 calc(-1*var(--s8));padding:0;overflow-y:auto;list-style:none}
@@ -164,6 +164,6 @@ dialog.pal{width:min(600px,calc(100vw - var(--s32)));max-height:min(70vh,560px);
 
 /* ---------- less room (the widths are in state/sizes.ts too) ---------- */
 @media (max-width:1280px){.lim .asof{display:none}}
-@media (max-width:1080px){.status,.lims{gap:0 var(--s16)}.status{padding:0 var(--s16)}
+@media (max-width:1080px){.status,.lims{gap:0 var(--s16)}.status{padding:0 var(--s16)}.lim{gap:var(--s4)}.lim :not(.low,.out)>i{display:none}
   .side{position:absolute;right:0;top:0;bottom:0;z-index:8;max-width:100%;border-color:var(--back);box-shadow:-8px 0 0 var(--back)}}
 @media (max-width:860px){.tree{display:none}.log,.cv{margin-left:var(--s8)}}

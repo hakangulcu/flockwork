@@ -53,10 +53,10 @@ describe('all projects', () => {
   it('folds what is calm only as far as what needs the user would be out of sight', () => {
     const project = (needs: number) => ({ cards: Array.from({ length: 6 }, (_, i) => ({ needs: i < needs })) });
     const laptop = [5, 808] as const; // cards beside each other at 1440 x 900, and the height of the page
-    expect(foldOf([project(1), project(0), project(0), project(0), project(0)], ...laptop)).toEqual({ tight: false, rows: Array(5).fill(Infinity) });
-    expect(foldOf([1, 0, 1].map(project), ...laptop)).toEqual({ tight: true, rows: Array(3).fill(Infinity) });
-    expect(foldOf([1, 1, 1, 1, 1].map(project), ...laptop)).toEqual({ tight: true, rows: [1, 1, 1, 1, 1] });
-    expect(foldOf([0, 0, 0, 1, 6].map(project), 3, 676)).toEqual({ tight: true, rows: [0, 0, 0, 1, 2] });
+    expect(foldOf([project(1), project(0), project(0), project(0), project(0)], ...laptop)).toEqual({ tight: false, rows: [2, 2, 2, 2, 2] });
+    expect(foldOf([1, 0, 1].map(project), ...laptop)).toEqual({ tight: true, rows: [2, 2, 2] });
+    expect(foldOf([1, 1, 1, 1, 1].map(project), ...laptop)).toEqual({ tight: true, rows: [2, 1, 1, 1, 2] });
+    expect(foldOf([0, 0, 0, 1, 6].map(project), 3, 676)).toEqual({ tight: true, rows: [1, 1, 0, 1, 2] });
   });
 });
 

@@ -78,11 +78,11 @@ const TIGHT = { edge: 12, top: 40, card: 74, gap: 8, end: 20 };
 
 export interface Fold {
   tight: boolean; // smaller cards
-  rows: number[]; // of each project's cards; Infinity: all
+  rows: number[]; // of each project's cards that show
 }
 
-// All of it, in smaller cards if need be, while what needs the user is in sight that way. Else each project has one row, or as many as need the user; and
-// when that is too much, a project in which nothing does has only its title.
+// All of it, while what needs the user is in sight that way. Else smaller cards, and of each project as many rows as leave it
+// in sight: those that need the user, then one of every project, then the next ones.
 export function foldOf(boxes: readonly { cards: readonly Pick<MiniCard, 'needs'>[] }[], cols: number, height: number): Fold {
   const needing = boxes.map((b) => Math.ceil(b.cards.filter((c) => c.needs).length / cols));
   const all = boxes.map((b) => Math.ceil(b.cards.length / cols));
@@ -95,8 +95,13 @@ export function foldOf(boxes: readonly { cards: readonly Pick<MiniCard, 'needs'>
       return seen;
     });
   };
-  if (inSight(all, AIRY)) return { tight: false, rows: boxes.map(() => Infinity) };
-  if (inSight(all, TIGHT)) return { tight: true, rows: boxes.map(() => Infinity) };
-  const one = needing.map((n) => n || 1);
-  return { tight: true, rows: inSight(one.map((n, i) => Math.min(n, all[i]!)), TIGHT) ? one : needing };
+  if (inSight(all, AIRY)) return { tight: false, rows: all };
+  const rows = [...needing];
+  for (let n = 1; n <= Math.max(...all); n++)
+    boxes.forEach((_, i) => {
+      if (rows[i]! >= Math.min(n, all[i]!)) return;
+      rows[i]!++;
+      if (!inSight(rows, TIGHT)) rows[i]!--;
+    });
+  return { tight: true, rows };
 }

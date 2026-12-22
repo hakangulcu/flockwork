@@ -528,7 +528,8 @@ function Left({ a, model, onSetup }: { a: Account; model: Model; onSetup(): void
       <Own account={a} all={model.accounts} />
       {least && (
         <span className={least.left === 0 ? 'out' : least.left < LOW ? 'low' : undefined}>
-          {least.label} {least.left === 0 ? 'full' : `${least.left}%${least.left < LOW ? ' left' : ''}`}
+          <i>{least.label} </i>
+          {least.left === 0 ? 'full' : `${least.left}%${least.left < LOW ? ' left' : ''}`}
         </span>
       )}
       {l.asOf && <span className="asof">as of {clock(l.asOf)}</span>}
