@@ -37,7 +37,7 @@ const CAPABILITY_LABEL: Record<SharingCapability, string> = {
   tools: 'Skills, plugins and tools',
   sessions: 'Its chats in terminals and those of the main account see each other',
   chatsCrossAccount: 'Chats may write to chats on another account',
-  handover: 'Chats of a full account may go on here',
+  handover: 'Chats of an account that is used up may go on here',
   otherChats: 'Claude chats in your terminals work for each other',
 };
 
@@ -140,7 +140,7 @@ function SharingLines({ of: { provider, isSecondary, sharing, isQueued }, choice
         </>
       )}
       {provider !== 'local' && !c.separate && (
-        <Line setting="handover" words="Chats of a full account may go on here" about="With a copy of the session, or a summary where that is not possible. It turns this on for the whole app if it was off.">
+        <Line setting="handover" words="Chats of an account that is used up may go on here" about="With a copy of the session, or a summary where that is not possible. It turns this on for the whole app if it was off.">
           <Switch disabled={disabled} on={c.handover === true} onSwitch={(handover) => onChange({ handover })} />
         </Line>
       )}

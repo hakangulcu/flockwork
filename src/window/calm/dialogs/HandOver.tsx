@@ -28,7 +28,7 @@ export function HandOver({ model, c, what, run, onClose }: { model: Model; c: Ch
   const to = all.find((x) => x.id === picked) ?? all.find((x) => x.id === first) ?? all[0];
   const off = what === 'account' ? account.off : all.length ? null : 'No other chat of this project or task can take them.';
   const next = what === 'account' ? accounts.find((a) => a.id === to?.id) : undefined;
-  const warning = next && warningOf(model, next);
+  const warning = next && warningOf(model, next, undefined, c);
   const copies = !!next && next.provider === from.provider && (from.provider === 'claude' || from.provider === 'gemini');
   const kids = model.kids(c.id).filter((x) => model.live(x) && x.id !== to?.id);
   useEffect(() => ref.current?.querySelector<HTMLElement>('input:checked')?.focus(), []); // Enter does it, the arrow keys choose

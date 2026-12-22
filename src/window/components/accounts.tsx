@@ -500,7 +500,7 @@ export function AccountNotes({ a, model, run }: { a: Account; model: Model; run:
         const last = i === missing.length - 1;
         await run(
           { type: 'set_rules', rules: withAccountInHandover(missing[i]!, a.id) },
-          last ? `${a.name} can now take over when a limit is full` : false,
+          last ? `${a.name} can now take over when a limit is used up` : false,
         );
       }
     } catch {
@@ -521,7 +521,7 @@ export function AccountNotes({ a, model, run }: { a: Account; model: Model; run:
             </Button>
           }
         >
-          <span title={`Not chosen under “When an account is full” (${missing.map((r) => scopeLabel(model, r.scope)).join(', ')})`}>When another account is full, chats do not go on here.</span>
+          <span title={`Not chosen under “When an account is used up” (${missing.map((r) => scopeLabel(model, r.scope)).join(', ')})`}>When another account is used up, chats do not go on here.</span>
         </MessageBar>
       )}
     </>
@@ -1089,7 +1089,7 @@ export function AddAccountForm({
           </Check>
           {handoverRules.length > 0 && (
             <Check className="w" checked={takeOver} onChange={(e) => setTakeOver(e.target.checked)}>
-              Chats may go on here when another account is full
+              Chats may go on here when another account is used up
               <small>Where that is on: {handoverRules.map((r) => scopeLabel(model, r.scope)).join(', ')}.</small>
             </Check>
           )}

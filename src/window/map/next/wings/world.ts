@@ -5,7 +5,7 @@ import { asksHim, atWork, talks, teams, wordsOf, works, type MapAgent, type MapC
 import type { Chat as Protocol, Id, Message, TranscriptEvent } from '../../../../shared/protocol';
 import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Squad, type Talk, type Trip, type Wing, isSilent, one } from './model';
 import { clockOf } from '../../../calm/parts';
-import { chatSays, nameIn, nameOf } from '../../../../shared/says';
+import { chatSays, nameIn, nameOf, nameParts, usedUp } from '../../../../shared/says';
 import { beyondOf, farKey } from './beyond';
 import { clean } from './text';
 
@@ -47,10 +47,9 @@ const time = (iso: string | null | undefined): number | null => (iso ? Date.pars
 
 /* ---------- words ---------- */
 
-// A name before a colon is the name; the rest says what it is about.
+// With its task before it, it is not split.
 export function parts(c: Chat): [name: string, about: string] {
-  const m = c.name === c.role ? /^(.{2,40}?): (.+)$/.exec(c.name) : null;
-  return m ? [m[1]!, cap(m[2]!)] : [c.name, ''];
+  return c.name === c.role ? nameParts(c.name) : [c.name, ''];
 }
 // What he typed can come with tags of the CLI around it.
 const bare = (s: string): string => s.replace(/<\/?[a-z][\w-]*(\s[^>]*)?>/gi, ' ').replace(/\s+/g, ' ').trim() || s;
@@ -77,7 +76,7 @@ export function stateOf(m: Model, c: Chat): ChatState {
   if (m.offline) return { k: 'rests', text: 'Not known' };
   if (c.asks !== null) return { k: 'asks', text: 'Asks you' };
   if (c.now.state === 'crashed') return { k: 'failed', text: 'Failed' };
-  if (c.now.state === 'account_limit') return { k: 'limit', text: `At its limit${c.now.limitResetsAt ? ` until ${when(m, Date.parse(c.now.limitResetsAt))}` : ''}` };
+  if (c.now.state === 'account_limit') return { k: 'limit', text: cap(usedUp(c.now.limitResetsAt ? when(m, Date.parse(c.now.limitResetsAt)) : '')) };
   const quiet = m.now - c.last;
   if (c.works) return { k: 'works', text: quiet < one(m, 'silent') * MIN ? 'At work' : `Silent for ${lasted(quiet)}` };
   if (c.now.state === 'waiting_for_chat') {
@@ -505,12 +504,12 @@ export interface Top {
   silent: string | null;
 }
 export const doneIn = (c: Chat): number => c.done.length + c.past.filter((a) => a.state === 'done').length;
-// at: who waits and who is at work, as all pages count it (counts.ts).
-export function topOf(m: Model, at?: { waits: readonly { id: Id }[]; chats: number; agents: number; reads: boolean }): Top {
+// at: who asks him and who is at work, as all pages count it (counts.ts). What failed stands beside it, and is counted only there.
+export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; chats: number; agents: number; reads: boolean }): Top {
   const work = at?.chats ?? m.chats.filter((c) => c.works).length;
   const agents = at?.agents ?? countOf(m, m.agents).work;
   const asks = m.chats.filter((c) => c.asks !== null);
-  const waits = at?.waits.length ?? asks.length;
+  const waits = at?.asks.length ?? asks.length;
   const silent = silentOnes(m);
   const who = work < m.chats.length ? `${work} of ${plural(m.chats.length, 'chat')}` : plural(work, 'chat');
   return {
