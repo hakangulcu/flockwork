@@ -17,14 +17,15 @@ const stamp = path.join(out, 'Orchestrator.app.from'); // what the app was made 
 
 // What the app loads, however it is started: the build in this checkout. Finder, Spotlight and the Dock give no PATH of the
 // user's, and without it the hooks of their CLIs may not run. So it is asked from their shell, and without it nothing starts.
+// SIGKILL: an interactive zsh ignores SIGTERM.
 const LOADER = `import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { app, dialog } from 'electron';
 const folder = path.resolve(import.meta.dirname, '../../../../..');
 try {
-  if (!process.argv.includes('dist/main/main.js')) {
-    const env = execFileSync(process.env.SHELL || '/bin/zsh', ['-ilc', '/usr/bin/env'], { encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'] });
-    process.env.PATH = /^PATH=(.+)$/m.exec(env)[1];
+  if (!process.argv.some((a) => a.endsWith('dist/main/main.js'))) {
+    const env = execFileSync(process.env.SHELL || '/bin/zsh', ['-ilc', 'echo its-env; /usr/bin/env'], { encoding: 'utf8', timeout: 10_000, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'ignore'] });
+    process.env.PATH = /^its-env\\n[^]*?^PATH=(.+)$/m.exec(env)[1];
   }
   await import(path.join(folder, 'dist/main/main.js'));
 } catch (e) {
