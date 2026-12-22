@@ -125,6 +125,7 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
     const name = task?.name ?? nameOf(lead);
     const project = { id: lead.projectId, name: model.project(lead.projectId)?.name ?? '' };
     const shown = chats.find((c) => c.id === says?.chatId) ?? lead;
+    const told = chats.find((c) => c.id === says?.over?.chatId); // who only said to him that it is ready
     const { provider } = model.account(lead.accountId);
     const piece: Piece = {
       key,
@@ -147,9 +148,9 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
       ready: (task && ready.get(task.id)) ?? null,
     };
     if (piece.is === 'rests') {
-      piece.out = endOf(model, piece, shown, says, opened);
+      piece.out = endOf(model, told ? { ...piece, by: nameOf(shown) } : piece, shown, says, opened, told);
       // Others of the same task that answered him too: what he has not read of them has a line of its own.
-      const others = model.offline || task?.merged ? [] : chats.filter((c) => c !== shown && isNew([c], { now: model.now }));
+      const others = model.offline || task?.merged ? [] : chats.filter((c) => c !== shown && c !== told && isNew([c], { now: model.now }));
       piece.inside.push(...others.flatMap((c) => {
         const own = chatSays(c, around);
         return own ? [endOf(model, { ...piece, key: c.id, name: nameOf(c), by: name, ready: null }, c, own, opened)] : [];
@@ -222,23 +223,23 @@ function choicesOf(model: Model, c: Chat): UserQuestion[] {
 const outOf = (chat: Chat, x: Omit<Out, 'marks' | 'ready'>): Out => ({ marks: [chat.id], ready: null, ...x });
 
 // What a piece ended with: its last words, its error, or that he stopped it.
-function endOf(model: Model, p: Pick<Piece, 'key' | 'name' | 'project' | 'taskId' | 'ready'> & { by?: string }, shown: Chat, says: Says | null, opened: ReadonlySet<string>): Out {
+function endOf(model: Model, p: Pick<Piece, 'key' | 'name' | 'project' | 'taskId' | 'ready'> & { by?: string }, shown: Chat, says: Says | null, opened: ReadonlySet<string>, told = shown): Out {
   const stopped = shown.state === 'stopped' && says?.kind !== 'failed';
   const failed = says?.kind === 'failed';
-  const at = (stopped && shown.stoppedAt) || says?.at || shown.lastTurnAt || shown.createdAt;
+  const at = (stopped && shown.stoppedAt) || says?.over?.at || says?.at || shown.lastTurnAt || shown.createdAt;
   const key = `${p.key}:${at}`;
   const merged = !!model.task(p.taskId)?.merged;
   return {
     key,
     is: failed ? 'failed' : stopped ? 'stopped' : says ? 'came' : 'made',
-    isNew: !model.offline && !opened.has(key) && isNew([shown], { now: model.now, merged }),
+    isNew: !model.offline && !opened.has(key) && isNew([told], { now: model.now, merged }),
     text: stopped ? (shown.stoppedAt ? 'You stopped it.' : 'It was stopped.') : !says ? 'It has not said anything yet.' : says.old ? lineOf({ ...says, old: undefined }) : lineOf({ ...says, before: undefined, goesOn: undefined }),
     name: p.name,
     by: p.by ?? '',
     project: p.project.name,
     at,
     thing: { kind: 'chat', id: shown.id },
-    marks: [shown.id],
+    marks: [told.id],
     ready: p.ready,
   };
 }
@@ -401,8 +402,11 @@ function movedLines(model: Model, lookedAt: string): string[] {
   return [...to].map(([text, n]) => `${count(n, 'chat')} ${text}`);
 }
 
-export type Answer = { text: string; at: number };
+export type Answer = { text: string; at: number; restart?: true }; // restart: no answer, he started it again
 // What he answered on a card stands there until the chat says something new. While something of it waits it does not: he may
 // not have answered that one, or his answer did not arrive.
 export const answered = (p: Piece, last: Answer | undefined): Answer | null =>
   last && !p.waits.length && (!p.saysAt || Date.parse(p.saysAt) <= last.at) ? last : null;
+
+// He has pressed Restart and the chat still stands there as before: it takes a moment, and when it fails App says why.
+export const restarts = (w: Waiting, last: Answer | undefined, now: number): boolean => w.failed && !!last?.restart && now - last.at < 10_000;

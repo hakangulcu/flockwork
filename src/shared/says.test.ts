@@ -98,6 +98,16 @@ describe('the line of a task', () => {
     const asks = { ...coder, taskId: 't', state: 'needs_permission' as const, words: heard({ ...coder.words! }, { type: 'permission_request', requestId: 'p', tool: 'Bash', input: { command: 'npm test' } }, ago(1), 9) };
     expect(taskSays([lead, asks], [told(1)], around)).toMatchObject({ kind: 'asks', chatId: 'coder', text: 'Coder wants to run: npm test' });
   });
+
+  it('is the result of the coder when the lead only says that it is ready', () => {
+    const ended = chat({ id: 'coder', name: 'Coder', isCoder: true, parentId: 'lead' }, [28, order('Do it.', 'lead')], [4, answer('A refund now goes back over all cards of an order.')]);
+    const says = (text: string, coder = ended) => taskSays([chat({ id: 'lead', name: 'Lead' }, [30, ORDER], [2, answer(text)]), coder], [], around);
+    for (const text of ['It is ready for you.', 'Done.', 'Everything is done and ready to merge.', 'Hazır.', 'Görev bitti.'])
+      expect(says(text)).toMatchObject({ chatId: 'coder', text: 'A refund now goes back over all cards of an order.', over: { chatId: 'lead', at: ago(2) } });
+    // What tells something stays, and so does the lead's word when nobody has a better one.
+    for (const text of ['It is ready, but two tests fail.', 'The list is sorted.', 'No.']) expect(says(text)).toMatchObject({ chatId: 'lead' });
+    expect(says('It is ready for you.', { ...ended, state: 'working' })).toMatchObject({ chatId: 'lead' });
+  });
 });
 
 describe('new for the user', () => {

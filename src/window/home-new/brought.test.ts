@@ -88,6 +88,14 @@ describe('several chats in one', () => {
     ]);
   });
 
+  it('a task whose lead only says that it is ready has the words of its coder, and a press reads that of the lead', () => {
+    const two = rests(rests({ ...day('asks').s, transcripts: {} as ClientState['transcripts'] }, 'h-pdf-lead', 2, 'It is ready for you.'), 'h-pdf-code', 4, 'An invoice can be loaded as PDF.');
+    const s = change(two, 'h-pdf-code', { unread: false }, { orderBy: 'chat' });
+    const p = piece(pieces(s), 't:t-pdf');
+    expect(p.out).toMatchObject({ text: 'An invoice can be loaded as PDF.', by: 'Invoice coder', at: ago(2), isNew: true, marks: ['h-pdf-lead'], thing: { kind: 'chat', id: 'h-pdf-code' } });
+    expect(p.inside).toEqual([]);
+  });
+
   it('who leads others says his own words under his name', () => {
     const { s } = day('work');
     const p = piece(pieces(change(s, 'h-design', {}, { said: { text: 'The page holds.', at: ago(0) }, answeredAt: ago(0) })), 'h-lead');

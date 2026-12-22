@@ -14,7 +14,7 @@ import type { Connection } from '../state/client';
 import { useMerges } from '../state/merges';
 import { read, write } from '../state/sizes';
 import { CARD_LINES, LoadLines } from '../state/transcript';
-import { answered, around, besides, fitting, homeNow, inTurn, piecesOf, shownOf, whenOf, type Answer, type Beside, type HomeNow, type Out, type Piece, type Waiting } from './brought';
+import { answered, around, besides, fitting, homeNow, inTurn, piecesOf, restarts, shownOf, whenOf, type Answer, type Beside, type HomeNow, type Out, type Piece, type Waiting } from './brought';
 import './home-new.css';
 
 export interface HomeNewProps {
@@ -251,6 +251,10 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
       if (ok) setAnswers((x) => ({ ...x, [p.key]: { text: said, at: Date.now() } }));
       return ok;
     },
+    restart: (p, a) => {
+      setAnswers((x) => ({ ...x, [p.key]: { text: '', at: Date.now(), restart: true } }));
+      onAct(a);
+    },
     // Where it stands, if it has a card; else the places are made anew around it.
     wide: (p, w) => {
       setOpen(w.key);
@@ -311,7 +315,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
               {empty ? (
                 <First noAccount={noAccount} chooses={!!model.app.setup && !model.app.setup.completedAt} does={does} />
               ) : (
-                cards.map((p) => <Card key={p.key} p={p} open={wanted} first={p.key === main} order={!alone && p.key === main} width={room.narrow ? undefined : isWide(p) ? room.main : room.card} said={answered(p, answers[p.key])} does={does} />)
+                cards.map((p) => <Card key={p.key} p={p} open={wanted} first={p.key === main} order={!alone && p.key === main} width={room.narrow ? undefined : isWide(p) ? room.main : room.card} said={answered(p, answers[p.key])} last={answers[p.key]} does={does} />)
               )}
             </section>
           )}
@@ -337,6 +341,7 @@ interface Does {
   map(projectId: string): void;
   act(a: HomeAct): void;
   answer(p: Piece, said: string, a: HomeAct): Promise<boolean>;
+  restart(p: Piece, a: HomeAct): void;
   wide(p: Piece, w: Waiting): void;
 }
 
@@ -424,7 +429,7 @@ const Review = ({ ready, does }: { ready: Out['ready']; does: Does }) =>
   );
 
 // Waits for him, works, or its work ended while he is here: then its result stands in the same place.
-function Card({ p, open, first, order, width, said, does }: { p: Piece; open: string | null; first: boolean; order: boolean; width: number | undefined; said: Answer | null; does: Does }) {
+function Card({ p, open, first, order, width, said, last, does }: { p: Piece; open: string | null; first: boolean; order: boolean; width: number | undefined; said: Answer | null; last: Answer | undefined; does: Does }) {
   const w = shownOf(p, open);
   const wide = !!w && w.key === open;
   const large = first && !w && width !== undefined && width > 420;
@@ -448,17 +453,23 @@ function Card({ p, open, first, order, width, said, does }: { p: Piece; open: st
       )}
       {said && (
         <p className="hn-his">
-          You answered: <b>{said.text}</b>
+          {said.restart ? (
+            'You restarted it.'
+          ) : (
+            <>
+              You answered: <b>{said.text}</b>
+            </>
+          )}
         </p>
       )}
       {w ? (
-        <Asks p={p} w={w} wide={wide} does={does} />
+        restarts(w, last, does.now) ? <p className="hn-question">Restarting…</p> : <Asks p={p} w={w} wide={wide} does={does} />
       ) : (
         <>
           <div className="hn-words" data-works={!p.out || undefined} title={p.out ? p.out.text : p.says}>
             {p.out && !said && <Mark is={p.out.is} />}
             <Said lines={p.out ? 4 : first && large ? 3 : 2} old={p.old && !p.out}>
-              {said ? 'It goes on.' : p.out ? p.out.text : p.says}
+              {said ? (said.restart && p.is === 'rests' ? 'It is open again. Write to it to go on.' : 'It goes on.') : p.out ? p.out.text : p.says}
             </Said>
           </div>
           {p.leads && !p.out && (
@@ -544,7 +555,7 @@ function Ask({ p, w, does }: { p: Piece; w: Waiting; does: Does }) {
             </RequestButton>
           )}
           {card.can === 'restart' && (
-            <RequestButton requestKey={`${card.id}:restart`} kind="filled" title="Starts its CLI again. The chat keeps what it knew." onPress={() => does.act({ do: 'restart', chatId: card.id, name })}>
+            <RequestButton requestKey={`${card.id}:restart`} kind="filled" title="Starts its CLI again. The chat keeps what it knew." onPress={() => does.restart(p, { do: 'restart', chatId: card.id, name })}>
               Restart
             </RequestButton>
           )}
