@@ -8040,7 +8040,7 @@ export class Engine {
       case 'get_trail':
         return readTrail(this.store, (id) => this.chats.get(id) ?? this.removed.get(id), cmd.of, cmd.rows, cmd.whole);
       case 'search_chats':
-        return this.search.search(cmd.text);
+        return this.search.search(cmd.text, from);
       case 'get_image':
         if (!this.images) throw new Error('This engine keeps no images.');
         return this.images.read(cmd.imageId);
