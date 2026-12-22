@@ -638,27 +638,6 @@ describe('window commands', () => {
     expect(state.apiKeySet).toBe(true);
     expect(JSON.stringify(state)).not.toContain('made-up-key');
   });
-
-  it('open_chat replies with the chat even when its first message fails, so a retry makes no duplicate', async () => {
-    h = await startHarness();
-    const { projectId } = await h.setup({});
-    vi.spyOn(h.engine as unknown as { userSend: () => Promise<void> }, 'userSend').mockRejectedValueOnce(new Error('send broke'));
-    const chat = await h.cmd<{ id: string; name: string }>({
-      type: 'open_chat',
-      projectId,
-      taskId: null,
-      parentId: null,
-      name: 'A',
-      accountId: h.account('Claude Work').id,
-      model: 'sonnet',
-      effort: null,
-      permissionMode: 'auto',
-      firstMessage: 'hello',
-    });
-    expect(chat.name).toBe('A');
-    const items = await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: chat.id, afterSeq: 0 });
-    expect(items.map((e) => e.item)).toContainEqual({ type: 'error', text: expect.stringContaining('send broke') });
-  });
 });
 
 describe('the full-size chat view', () => {

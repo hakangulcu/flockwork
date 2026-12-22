@@ -5,7 +5,7 @@ Reference for running Orchestrator, managing accounts and limits, checking where
 ## Requirements
 
 - macOS.
-- Node.js 22.16 or newer, and npm.
+- Node.js 22.13 or newer, and npm.
 - git, for tasks (each task has its own git branch and worktree).
 - Claude Code (`claude`), installed and signed in. Install it as Anthropic's "Set up Claude Code" page says, then run `claude` in a terminal and type `/login`. Tested with Claude Code `2.1.352` to `2.1.354`; other versions usually work, and Settings tells you when yours is not a tested one.
 - Optional: the Antigravity CLI (`agy`) for Gemini chats, from Google's Antigravity page, signed in with `agy`. Tested with `agy` `1.6.0`, `1.6.1` and `1.6.2`.
@@ -99,7 +99,7 @@ Before you delete the app, open **Settings > Accounts > Change** at each account
 - **Folders of local models**: `~/.claude-local-<name>` holds the sessions of the chats on that model. Delete it when you no longer need them.
 - **Chat sessions** stay where each CLI stores them, like terminal chats: Claude's in `~/.claude*/projects`, `agy`'s under `~/.gemini`. They appear in each CLI's own resume list.
 - **`agy` tool caches**: `agy` saves the app's tool descriptions in `~/.gemini/antigravity-cli/mcp/`, under `orchestrator` and `orchestrator_orchestrator`. Delete those two folders to remove them.
-- **Task worktrees and branches**: worktrees live in `~/.orchestrator/worktrees`, and their `task/<name>` branches live in your repositories. **Finish task** in the app removes a task's worktree when nothing in it is unsaved, unpushed or unmerged (a squash or rebase merge counts as merged). Otherwise the task stays open and shows what is in the way; **Finish anyway** closes it while keeping the worktree, and **Reopen task** takes it up again. Branches are never deleted by the app. To remove the rest by hand, run `git worktree remove <path>` in the repository, then `git branch -D task/<name>`.
+- **Task worktrees and branches**: worktrees live in `~/.orchestrator/worktrees`, and their `task/<name>` branches live in your repositories. **Finish task** in the app removes a task's worktree when nothing in it is unsaved, unpushed or unmerged (a squash or rebase merge counts as merged) and no chat that you have open in a terminal or another app is working in it. Otherwise the task stays open and shows what is in the way; **Finish anyway** closes it while keeping the worktree, and **Reopen task** takes it up again. Branches are never deleted by the app. To remove the rest by hand, run `git worktree remove <path>` in the repository, then `git branch -D task/<name>`.
 - **The `orch` command**: one small file, usually `~/.local/bin/orch`. **Remove** at its line in **Settings > Chats** deletes it, or delete it yourself.
 - **Lines in your shell's file**: only if you clicked **Add them** in **Settings > Chats > Typing `claude` or `agy` in a terminal opens the chat here too**. They are one block between two marker lines in `~/.zshrc` (for bash: `~/.bash_profile`, `~/.bash_login` or `~/.profile`, the first that is there). **Remove** in the same place takes out exactly that block, or delete it yourself. The app changes nothing else in your shell's settings.
 - **The data folder**: delete `~/Library/Application Support/Orchestrator` to forget every project, chat, rule and message.

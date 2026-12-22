@@ -220,7 +220,6 @@ const parse = <T>(row: Row | undefined): T | undefined => (row ? (JSON.parse(Str
 
 export class Store {
   readonly db: DatabaseSync;
-  onLost: (err: unknown) => void = () => {}; // a transaction was not kept: the disk is full, for example
   readonly written = new Set<Id>(); // chats with new lines, until the search has read them
   private readonly file: string;
   updated: string | null = null; // what was done with the data of an older version, for the log
@@ -230,7 +229,7 @@ export class Store {
   private lastItem: { item: TranscriptItem; text: string } | null = null; // the line that was written last
   private packedMs = 0; // spent on packing in this transaction
   private readonly toPack: { chatId: Id; seq: number; item: TranscriptItem }[] = []; // stored as they are, for want of time
-  private readonly seqs = new Map<Id, number>(); // the last line of each transcript, also one that was not kept: the window has it
+  private readonly seqs = new Map<Id, number>(); // the last line of each transcript: only this process writes them
 
   // NORMAL: a write does not wait for the disk, so the engine does not stand still while the disk is busy. An end of the
   // app, also a kill, loses nothing. A power cut or a crash of macOS can take the last writes, always the newest ones and
@@ -316,34 +315,13 @@ export class Store {
     this.every('BEGIN').run();
     this.packedMs = 0;
     this.inAtomic = true;
-    let result: T;
     try {
-      result = write();
-    } catch (err) {
-      try {
-        this.commit(err);
-      } catch {
-        // the first error says what went wrong
-      }
-      throw err;
-    }
-    this.commit();
-    return result;
-  }
-
-  // On a full disk the commit is what fails. SQLite may have taken the whole transaction back before it, for `first`.
-  private commit(first?: unknown): void {
-    this.inAtomic = false;
-    try {
-      if (!this.db.isTransaction) throw first ?? new Error('SQLite took the transaction back.');
+      return write();
+    } finally {
+      this.inAtomic = false;
       this.every('COMMIT').run();
-    } catch (err) {
-      this.keepNow = false;
-      if (this.db.isTransaction) this.db.exec('ROLLBACK'); // else no other could begin
-      this.onLost(err);
-      throw err;
+      if (this.keepNow) this.keep();
     }
-    if (this.keepNow) this.keep();
   }
 
   /* accounts: the key (provider + config folder) keeps an account's id stable when the user renames it */
@@ -748,6 +726,17 @@ export class Store {
       .prepare(`SELECT json_extract(item, '$.messageId') AS id FROM transcript WHERE ${ofType("'user_text', 'turn_end'")} AND json_extract(item, '$.type') = 'user_text' AND seq < (SELECT max(seq) FROM transcript WHERE ${ofType("'assistant_text', 'tool_call', 'thinking'")} AND json_extract(item, '$.subagentOf') IS NULL)`)
       .all(chatId, chatId) as Row[];
     return new Set(rows.flatMap((r) => (r.id ? [String(r.id)] : [])));
+  }
+
+  // The permission requests since the end of the chat's last turn that nothing closed.
+  openPermissions(chatId: Id): string[] {
+    const ofType = (type: string) => `chat_id = ? AND json_extract(item, '$.type') = '${type}'`;
+    const since = `seq > (SELECT COALESCE(MAX(seq), 0) FROM transcript WHERE ${ofType('turn_end')} AND json_extract(item, '$.type') IN ('user_text', 'turn_end'))`;
+    const id = `json_extract(item, '$.requestId')`;
+    const rows = this.db
+      .prepare(`SELECT ${id} AS id FROM transcript WHERE ${ofType('permission_request')} AND ${since} AND ${id} NOT IN (SELECT ${id} FROM transcript WHERE ${ofType('permission_closed')} AND ${since})`)
+      .all(chatId, chatId, chatId, chatId) as Row[];
+    return rows.map((r) => String(r.id));
   }
 
   // What the transcript of a chat has of its agents: their calls and results ("<type> <call id>"), and the last state of each.

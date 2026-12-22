@@ -66,7 +66,7 @@ const FACTS: [RegExp, string][] = [
   [/^Not delivered: this turn /, 'the turn answers an ask of that chat'],
 ];
 
-const AUTH_EXPIRED = /not (?:signed|logged) in|run \/login|authentication_(?:error|failed)|oauth token (?:has )?(?:expired|been revoked)|unauthenticated|not authenticated/i;
+const AUTH_EXPIRED = /not (?:signed|logged) in|please (?:sign|log) ?in|run \/login|authentication_(?:error|failed)|oauth token (?:has )?(?:expired|been revoked)|unauthenticated|not authenticated/i;
 
 export function isAuthError(text: string): boolean {
   return AUTH_EXPIRED.test(text);
@@ -86,19 +86,13 @@ export function factsIn(text: string, where: string): string {
 const aboutCode = (message: string): string | undefined =>
   /^(?:Cannot (?:read|set) properties of (?:undefined|null)(?: \((?:reading|setting) '[\w$]{1,60}'\))?|(?:\(intermediate value\)|[\w$.]){1,120} is not (?:defined|iterable|a function|a constructor))(?=$|[ .])/.exec(message)?.[0];
 
-// SQLite's own words for the kind of its error ("database or disk is full"): the same for all, without a value.
-const sqliteSays = (err: unknown): string | undefined => {
-  const { code, errstr } = err as { code?: string; errstr?: string };
-  return code === 'ERR_SQLITE_ERROR' ? errstr : undefined;
-};
-
 // An error of the app itself: what the system said, or its class and where in the code it happened. Any other message can
 // hold a value.
 export function appError(err: unknown): string {
   if (!(err instanceof Error)) return 'something that is not an Error was thrown';
   const { message, stack = '', code } = err as NodeJS.ErrnoException;
   if ('syscall' in err && /^E[A-Z0-9_]+$/.test(String(code))) return message;
-  const said = aboutCode(message) ?? sqliteSays(err);
+  const said = aboutCode(message);
   const at = stack.indexOf(message); // the frames come after it, and it may hold lines that look like one
   const frames = at < 0 ? [] : stack.slice(at + message.length).split('\n').filter((l) => /^\s+at /.test(l));
   const name = ERROR_CLASS.exec(err.name)?.[0] ?? 'Error';

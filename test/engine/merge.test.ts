@@ -2,8 +2,8 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { abortMerge, compareLink, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, pushTask, type MergeOptions, type TaskBranch } from '../../src/engine/merge.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { abortMerge, compareLink, mergeChanges, mergeDiff, mergedWork, type MergeOptions, mergeState, mergeTask, pushTask, type TaskBranch, unsureSubmodules } from '../../src/engine/merge.js';
 import { makeWorktree } from '../../src/engine/worktrees.js';
 import { git, makeRepo, pushFromElsewhere } from './harness.js';
 
@@ -245,11 +245,65 @@ describe('without a remote', () => {
     git(t.worktreePath, 'checkout', '-q', '-b', 'elsewhere');
     expect((await mergeState(t)).blocker).toMatchObject({ text: 'the worktree is on elsewhere, not on task/x', ask: 'commit' });
     git(t.worktreePath, 'checkout', '-q', t.branch);
+    const inner = path.join(t.worktreePath, '.claude/worktrees/s');
+    git(t.worktreePath, 'worktree', 'add', '-q', '-b', 'sub', inner);
+    write(inner, 'two.txt', 'x');
+    expect((await mergeState({ ...t, codeWorktreePath: inner })).blocker).toMatchObject({ text: `the worktree at ${inner} has uncommitted changes`, items: ['two.txt'], ask: 'commit' });
     git(repo, 'checkout', '-q', '-b', 'other');
     const gone = path.join(root, 'gone');
     git(repo, 'worktree', 'add', '-q', gone, 'main');
     rmSync(gone, { recursive: true });
     expect((await mergeState(t)).blocker).toMatchObject({ text: `main is checked out in a folder that is gone: ${gone}`, ask: null });
+  });
+
+  it('keeps back a submodule commit that nobody else could get, until it is pushed or in the user\'s own copy', async () => {
+    const lib = path.join(root, 'lib.git');
+    git(root, 'clone', '-q', '--bare', origin, lib);
+    const allow = ['-c', 'protocol.file.allow=always'];
+    git(repo, ...allow, 'submodule', '--quiet', 'add', lib, 'lib');
+    git(repo, 'commit', '-q', '-m', 'sub');
+    await start('x');
+    git(t.worktreePath, ...allow, 'submodule', '--quiet', 'update', '--init');
+    const inTask = path.join(t.worktreePath, 'lib');
+    commit(inTask, 'fix.txt');
+    git(t.worktreePath, 'commit', '-q', '-am', 'bump lib');
+    const made = at('HEAD', inTask);
+    expect((await mergeState(t)).blocker).toMatchObject({ text: expect.stringContaining('only its worktree has'), items: [`lib: ${made.slice(0, 7)}`], ask: null });
+    git(path.join(repo, 'lib'), 'fetch', '-q', inTask, 'HEAD');
+    expect((await mergeState(t)).step).toBe('ready');
+    git(repo, 'remote', 'add', 'origin', origin); // with a push, that copy helps nobody
+    git(repo, 'fetch', '-q');
+    expect((await mergeState(t)).step).toBe('blocked');
+    git(inTask, 'push', '-q', 'origin', 'HEAD:refs/heads/fix');
+    expect((await mergeState(t)).step).toBe('ready');
+  });
+
+  it('asks the remote of a submodule when no branch here has the commit, and keeps nothing back when that settles nothing', async () => {
+    const lib = path.join(root, 'lib.git');
+    git(root, 'clone', '-q', '--bare', origin, lib);
+    const allow = ['-c', 'protocol.file.allow=always'];
+    git(repo, ...allow, 'submodule', '--quiet', 'add', lib, 'lib');
+    git(repo, 'commit', '-q', '-m', 'sub');
+    await start('x');
+    git(t.worktreePath, ...allow, 'submodule', '--quiet', 'update', '--init');
+    const inTask = path.join(t.worktreePath, 'lib');
+    const bump = (file: string) => {
+      commit(inTask, file);
+      git(t.worktreePath, 'commit', '-q', '-am', `lib with ${file}`);
+    };
+    // As a clone of one branch (shallow = true): a push of another one leaves no ref here.
+    git(inTask, 'config', 'remote.origin.fetch', '+refs/heads/main:refs/remotes/origin/main');
+    bump('one.txt');
+    git(inTask, 'push', '-q', 'origin', 'HEAD:refs/heads/fix');
+    expect((await mergeState(t)).step).toBe('ready');
+    expect(await unsureSubmodules(t, (await mergeState(t)).at)).toBeNull();
+    bump('two.txt');
+    expect((await mergeState(t)).step).toBe('blocked');
+    bump('three.txt');
+    git(inTask, 'remote', 'set-url', 'origin', path.join(root, 'not-there'));
+    const { step, at: shown } = await mergeState(t);
+    expect(step).toBe('ready');
+    expect(await unsureSubmodules(t, shown)).toContain(`lib at ${at('HEAD', inTask).slice(0, 7)}`);
   });
 
   it('a merge commit that fails, is slow or is cancelled leaves everything as it was', async () => {
@@ -443,6 +497,13 @@ describe('with a remote', () => {
     await push(); // refused, and told by the state
     expect((await mergeState(t)).blocker).toMatchObject({ text: 'task/x on origin has commits that are not here', ask: 'pull' });
     expect(at('task/x', origin)).toBe(at('HEAD', other));
+  });
+
+  it('says what to do when the base is gone on the remote, as after its merge', async () => {
+    await start('x', true);
+    commit(t.worktreePath, 'a.txt');
+    git(repo, 'update-ref', '-d', 'refs/remotes/origin/main');
+    expect((await mergeState(t)).blocker).toMatchObject({ text: 'there is no branch origin/main', fix: expect.stringContaining('`git push origin task/x`') });
   });
 
   it('gives the reason of a refused, slow or cancelled push, without the login in the address', async () => {

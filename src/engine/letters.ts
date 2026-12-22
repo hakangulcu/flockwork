@@ -50,7 +50,7 @@ export function onlyBegins(title: string, message: string): boolean {
 export const nameKey = (name: string): string => name.normalize('NFKC').replace(HIDDEN, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
 // The words that the app's markers begin with, as they are compared: small letters, without the spaces.
-const MARKERS = ['fromchat', 'notefromtheapp', 'fromtheapp', 'answertoyourask', 'youraskticket', 'outputofthelocalmodel', 'endofoutput'];
+const MARKERS = ['fromchat', 'notefromtheapp', 'fromtheapp', 'answertoyourask', 'youraskticket', 'outputofthelocalmodel', 'endofoutput', 'replytoyourmessage', 'noreplytoyourmessage', 'noreplyyettoyourmessage', 'beforeithadeveryanswer', 'thenitsfinalreply'];
 
 // Cyrillic and Greek letters that look like the Latin ones in the markers, and brackets that look like square ones.
 const ALIKE = new Map<string, string>();
@@ -78,6 +78,10 @@ function kindOf(code: number): string {
   }
   return kind;
 }
+
+// A reply, behind what the same chat replied before it had every answer.
+export const inOrder = (said: ReadonlySet<string>, reply: string): string =>
+  said.size ? `[Before it had every answer it waited for]\n${[...said].join('\n\n')}\n\n[Then, its final reply]\n${reply}` : reply;
 
 // Where the marker ends that the line at `start` opens like: its words first in a square bracket, with no word before it. It can
 // be broken over lines. Else -1, known at the first letter that no marker goes on with: a long text costs one look at each line.
@@ -110,7 +114,7 @@ function markerEnd(text: string, start: number): number {
       } else if (whole) {
         if (k !== '*') return at;
       } else if (words) {
-        if (k === '"' || k === "'" || (k === ',' && words !== 'yourask')) return -1;
+        if (k === '"' || k === "'" || (k === ',' && words !== 'yourask' && words !== 'then')) return -1;
       } else if (k === '[' || k === ']') {
         if (broken) return -1; // the later line is looked at by itself
         open = k === '[';

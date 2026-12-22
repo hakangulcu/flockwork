@@ -12,6 +12,7 @@ import {
   LOCAL_CONTEXT_WARN_PCT,
   LOCAL_MAX_TURN_REFUSALS,
   contextPct,
+  permissionLabel,
   permissionRank,
 } from '../shared/local.js';
 import {
@@ -35,6 +36,7 @@ import {
   type ExistingChat,
   type TakenOver,
   type CoderJob,
+  type FinishBlocker,
   type FinishResult,
   type ImportChatFailure,
   type ImportChatItem,
@@ -70,6 +72,7 @@ import {
 } from '../shared/protocol.js';
 import { AgentTree } from './agents.js';
 import { LastCommand } from './last-command.js';
+import { Stricter } from './stricter.js';
 import { agentsAtWork, describeTool, span } from '../shared/describe.js';
 import { startsOnScreen } from '../shared/screen.js';
 import {
@@ -145,7 +148,7 @@ import { accountsBehind, type Side } from './walls.js';
 import { GROK_OFF, GrokGate } from './grok-gate.js';
 import { accountRefusal, emptyRuleSet, mergeRules, type MergedRules } from './rules.js';
 import { POLICY_FILE, Policy, allowedMode, allowedModel, policyModel } from './policy.js';
-import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
+import { inOrder, nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager } from './ranks.js';
 import { APP_QUIT, ENDED_HERE, INTERRUPTED_HERE, OTHER_SESSION, interruptedBy, type TurnCut } from '../shared/cuts.js';
 import { onlyAnswers } from '../shared/ranks.js';
@@ -172,7 +175,7 @@ import { allUnpacked } from './packed.js';
 import { OutsideFollower, ranOutside, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
 import { Opener, isLinked, type Programs } from './open-in.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
-import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, pushTask, pushedLink, type TaskBranch, type Work } from './merge.js';
+import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, pushTask, pushedLink, unsureSubmodules, type TaskBranch, type Work } from './merge.js';
 import { SameWorkWatch } from './overlap.js';
 import { Unreadable } from './unreadable.js';
 import { Words } from './words.js';
@@ -318,6 +321,14 @@ export interface Job {
   turnFor: TurnFor; // of the turn that left it
 }
 
+// A tell that a turn of the chat has read, until its teller has the reply. It waits only for the asks of its own turns: the one
+// that read it, and those that read news on these asks.
+interface ToldJob {
+  said: string[]; // what those turns replied so far, in front of the reply (as AskRec.said)
+  needs: AskRec[]; // the asks they made
+  active: boolean; // the current turn is one of them
+}
+
 // Whom a turn works for. 'user': the user started it or wrote during it. 'own': it goes on with its own job, woken by
 // the answer to one of its tickets or by another chat's tell (a worker's report). 'chat': it answers another chat's ask.
 export type TurnFor = 'user' | 'own' | 'chat';
@@ -378,6 +389,7 @@ export interface Runtime {
   // The tells its turns got, until their tellers have a reply, also over a restart (keepTold). 'waits': a turn that got it did
   // nothing with it, and the teller knows. 'limit': it waits for the end of a limit, and the teller knows that.
   toldBy: Map<Id, 'owed' | 'waits' | 'limit'>;
+  toldJobs: Map<Id, ToldJob>; // not kept over a restart
   given: Id[] | null; // what this turn's prompt and the results of its calls carried; null once the model went on with it
   failed: Set<Id | null>; // messages put back by a turn that ended in an error: they start no other turn before the user writes
   shown: Set<Id>; // messages given to a turn that did nothing with them: the transcript has them already
@@ -517,7 +529,6 @@ export class Engine {
   private readonly atLimit: AtLimit;
   private readonly sleep: Sleep;
   private toldKept = ''; // what the store has of toldBy
-  private lostAt = -Infinity; // when the disk last did not take what was written
   private readonly projects = new Map<Id, Project>();
   private readonly tasks = new Map<Id, Task>();
   private readonly chats = new Map<Id, Chat>(); // the chats in the app; a removed one is only in `removed`
@@ -567,6 +578,7 @@ export class Engine {
   readonly outside: OutsideFollower;
   private readonly unreadable: Unreadable;
   private readonly words: Words;
+  private readonly stricter = new Stricter({ waits: (chat, proc, why) => this.onProcessEvent(chat.id, proc, { type: 'waits', why }), drain: (id) => this.drain(id) });
   private readonly called: CalledChats;
   private readonly started: StartedChats;
   private readonly peers: PeerMessages;
@@ -605,7 +617,6 @@ export class Engine {
     this.stopTimeoutMs = options.stopTimeoutMs ?? 5_000;
     this.now = options.now ?? Date.now;
     this.log = options.log ?? (() => {});
-    this.store.onLost = (err) => this.notKept(err);
     this.worktreesDir = options.worktreesDir ?? worktreesRoot();
     this.home = options.home ?? os.homedir();
     this.images = options.imagesDir ? new ImageStore(options.imagesDir) : null;
@@ -817,6 +828,8 @@ export class Engine {
       accounts: () => [...this.accounts.values()],
       saveMessage: (m) => void this.saveMessage(m),
       offer: (chat, sessionId) => this.called.offer(chat, sessionId),
+      now: () => this.now(),
+      written: async (sessionId, since) => (await Promise.all([...this.accounts.values()].filter((a) => a.provider === 'claude').map((a) => this.adapters.claude?.peerLines?.(a, sessionId, since) ?? []))).flat(),
       log: (line) => this.log(line),
     });
     this.unreadable = new Unreadable({
@@ -850,6 +863,7 @@ export class Engine {
         getAdapter: (p) => this.adapters[p],
         ownCli: (id) => this.ownCli(id),
         endOwnCli: (chat) => this.endIdle(chat),
+        moved: (chat) => this.finder.moved(chat.id),
         locked: (chat) => {
           if (chat.state === 'stopped') this.stoppedOutside.add(chat.id);
           this.atLimit.clearLimit(chat, this.runtime(chat.id));
@@ -1081,6 +1095,9 @@ export class Engine {
     for (const chat of stored) {
       chat.removedAt ??= null; // chats stored before Remove lack it
       if (chat.found) this.sinceOlderVersion(chat, used!.has(chat.id));
+      const last = this.store.lastTranscriptItem(chat.id);
+      // Nobody can answer what its last CLI asked: it must not stand in front of what the next one asks.
+      if (!chat.found) for (const requestId of this.store.openPermissions(chat.id)) if (!requestId.startsWith(PAIR)) this.store.appendTranscript(chat.id, this.iso(), { type: 'permission_closed', requestId });
       if (chat.removedAt || chat.leftAt || this.removedProjects.has(chat.projectId)) {
         chat.stopping = false; // its project may come back, with its chats stopped (returnProject)
         chat.stoppedAt ??= new Date(this.now()).toISOString();
@@ -1097,7 +1114,8 @@ export class Engine {
         }
       }
       chat.openRequests = [];
-      const between = ['waiting_for_chat', 'needs_permission'].includes(chat.state) && this.store.lastTranscriptItem(chat.id)?.type === 'turn_end';
+      // Unless an agent of its still worked and waited for an answer: that was cut.
+      const between = ['waiting_for_chat', 'needs_permission'].includes(chat.state) && last?.type === 'turn_end' && !last.open?.length;
       if (chat.openElsewhere) {
         // An outside chat kept running when this app quit; the follower catches up its live state next.
         chat.state = 'idle';
@@ -1254,7 +1272,7 @@ export class Engine {
       this.log(`ending the CLI or shell command of ${this.who(chatId)} (pid ${pid}), left by an engine that died`);
       await killTree({ pid });
     }
-    if (!this.closing) this.forgetPid(pid);
+    if (!this.closing) this.store.dropProcess(pid);
   }
 
   setMcpBase(base: string): void {
@@ -2158,24 +2176,10 @@ export class Engine {
   }
 
   // Ends a process the engine no longer uses, with everything it started: killed when its stop fails or takes too long.
-  // Never rejects: the chat's next start and the quit wait for it.
   private async end(chatId: Id, proc: ChatProcess): Promise<void> {
     await this.whileEnding(chatId, this.endNow(chatId, proc));
     const chat = this.chats.get(chatId);
-    try {
-      if (chat) this.outside.ownTurnOver(chat);
-    } catch (err) {
-      this.log(`keeping where the turn of ${this.who(chatId)} ended failed: ${appError(err)}`);
-    }
-  }
-
-  // Its process has ended. One that stays in the list does no harm: the next engine looks whether it is the same process.
-  private forgetPid(pid: number | null | undefined): void {
-    try {
-      if (pid) this.store.dropProcess(pid);
-    } catch (err) {
-      this.log(`forgetting the ended process ${pid} failed: ${appError(err)}`);
-    }
+    if (chat) this.outside.ownTurnOver(chat);
   }
 
   private async whileEnding(chatId: Id, ends: Promise<void>): Promise<void> {
@@ -2205,7 +2209,7 @@ export class Engine {
       this.log(`${this.who(chatId)} did not stop within ${this.stopTimeoutMs} ms; ending it and every process below it`);
       await proc.kill().catch((err: unknown) => this.log(`killing ${this.who(chatId)} failed: ${appError(err)}`));
     }
-    this.forgetPid(proc.pid);
+    if (proc.pid) this.store.dropProcess(proc.pid);
   }
 
   // Kept on disk, so the next engine can end this CLI or shell command if this one dies.
@@ -2361,6 +2365,7 @@ export class Engine {
         during: [],
         sentNow: [],
         toldBy: new Map(),
+        toldJobs: new Map(),
         given: null,
         failed: new Set(),
         shown: new Set(),
@@ -2635,22 +2640,6 @@ export class Engine {
     }
   }
 
-  // The chats go on, and only the engine's memory has what they do. Told once, not with every line that is lost.
-  private notKept(err: unknown): void {
-    const told = this.now() - this.lostAt < 60_000;
-    this.lostAt = this.now();
-    if (told || this.closing) return;
-    this.log(`what the chats do is not kept: ${appError(err)}`);
-    const why = (err as { errstr?: string } | null)?.errstr;
-    const full = why === 'database or disk is full';
-    this.emit({
-      type: 'notify',
-      chatId: '', // about no chat
-      title: full ? 'The disk is full' : 'The app cannot save',
-      body: `What your chats write now is not kept in the app${full ? '. Free some space on this Mac' : why ? `: ${why}` : ''}.`,
-    });
-  }
-
   /* ---------- chat processes ---------- */
 
   private instructionsFor(chat: Chat): string {
@@ -2921,8 +2910,9 @@ export class Engine {
     if (!set.length) return null;
     return Promise.all(set.map((apply) => apply()))
       .then((done) => {
-        if (done.includes('restart')) r.restart = true;
-        else this.policy.took(chat, { model, mode: permissionMode });
+        if (!done.includes('restart')) return this.policy.took(chat, { model, mode: permissionMode });
+        r.restart = true;
+        this.stricter.owed(chat, runs.permissionMode);
       })
       .catch((err: unknown) => this.log(`setting what changed while ${this.who(chat.id, chat)} started failed: ${appError(err)}`))
       .then(() => (r.proc === proc ? (this.setLate(chat, r, proc, { model, effort, permissionMode }) ?? undefined) : undefined));
@@ -2971,7 +2961,7 @@ export class Engine {
           if (event.answer) this.userSpoke(chat, r);
           this.transcript(chatId, { type: 'question_answered', requestId: event.requestId, text: event.answer || 'Closed on its screen.' });
         }
-        if (r.permissionRequests.delete(event.requestId)) this.transcript(chatId, { type: 'permission_closed', requestId: event.requestId });
+        if (r.permissionRequests.delete(event.requestId)) this.transcript(chatId, { type: 'permission_closed', requestId: event.requestId, ...(event.allow === undefined ? {} : { allow: event.allow }) });
         this.afterAnswer(chat, r);
         return;
       }
@@ -2981,6 +2971,7 @@ export class Engine {
         if (event.effort) Object.assign(chat, { effort: event.effort, effortByUser: true });
         if (event.permissionMode) this.setMode(chat, event.permissionMode);
         this.policy.took(chat, { ...(event.model ? { model: chat.model } : {}), ...(event.permissionMode ? { mode: event.permissionMode } : {}) });
+        if (event.permissionMode) this.stricter.over(chat, proc);
         this.saveChat(chat);
         this.policy.obey(chat, before);
         return;
@@ -3074,6 +3065,7 @@ export class Engine {
           outputTokens: event.usage.outputTokens,
           ...this.ranOn(chatId),
           ...cutAs(this.atLimit.cutsTurn(chat) ? 'limit' : r.interrupting || event.error === INTERRUPTED_HERE ? 'interrupted' : r.refusalStopped ? 'stopped' : event.error ? 'error' : null),
+          ...(event.open?.length ? { open: event.open } : {}),
         });
         this.tally.turn(chat, event.usage, r.commandTurn ? 'command' : this.atLimit.cutsTurn(chat) ? 'limit' : 'model');
         this.onTurnEnd(chat, r, event);
@@ -3149,19 +3141,7 @@ export class Engine {
         this.clearPermissions(r, 'You crashed');
         this.clearStep(chat, r);
         r.turnEnded?.();
-        if (r.stopping) {
-          // Only when the stop broke off, as the disk was full: else it has let go of the CLI. It is finished here.
-          this.atLimit.stopped(chatId);
-          chat.state = 'stopped';
-          chat.stoppedAt = this.iso();
-          chat.needs = [];
-          chat.waitingFor = null;
-          this.leaveAsks(chat, r, 'stopped');
-          this.failPending(chatId, `The user stopped "${chat.name}".`);
-          if (wasInTurn) this.endsCut(chatId, 'stopped');
-          this.saveChat(chat);
-          return;
-        }
+        if (r.stopping) return;
         this.leaveAsks(chat, r, 'crashed');
         chat.state = 'crashed';
         chat.waitingFor = null;
@@ -3184,6 +3164,7 @@ export class Engine {
     r.unsubscribe = null;
     r.proc = null;
     r.restart = false;
+    this.stricter.over(chat, null);
     this.unreadable.ended(chat);
     this.screens.ended(chat.id);
     chat.runs = chat.screenWaits = null;
@@ -3384,7 +3365,7 @@ export class Engine {
     }
   }
 
-  private onTurnEnd(chat: Chat, r: Runtime, { resultText, earlierText, error, usage }: Extract<ChatProcessEvent, { type: 'turn_end' }>): void {
+  private onTurnEnd(chat: Chat, r: Runtime, { resultText, earlierText, error, open = [], usage }: Extract<ChatProcessEvent, { type: 'turn_end' }>): void {
     this.settleFork(chat);
     const { contextTokens, contextWindow } = usage;
     const hit = this.atLimit.takeHit(chat.id);
@@ -3393,7 +3374,7 @@ export class Engine {
       r.sendingBrief = false;
       r.lastStep = null;
       r.toolNames.clear();
-      this.clearPermissions(r);
+      this.clearPermissions(r, undefined, []);
       this.clearStep(chat, r);
       const at = this.now();
       chat.lastTurnAt = new Date(at).toISOString();
@@ -3418,7 +3399,7 @@ export class Engine {
       r.given = null;
       r.sendingBrief = false;
     } else this.tookUp(chat, r);
-    this.clearPermissions(r);
+    this.clearPermissions(r, undefined, open);
     this.clearStep(chat, r);
     const at = this.now();
     chat.lastTurnAt = new Date(at).toISOString();
@@ -3445,7 +3426,7 @@ export class Engine {
     // A turn that ended on a ticket has not finished the job: it waits for that answer and wakes with it.
     const waiting = r.outgoing.filter((a) => !a.done && !a.parked).at(-1)?.to ?? null;
     const goesOn = !limited && (!!r.over || r.agents.working > 0); // its agents do, or what they brought back does
-    chat.state = limited ? 'account_limit' : r.needsPermission ? 'needs_permission' : waiting ? 'waiting_for_chat' : goesOn ? 'working' : forUser || chat.unread ? 'finished_unread' : 'idle';
+    chat.state = limited ? 'account_limit' : r.needsPermission ? 'needs_permission' : r.userQuestions.size ? 'asked_you' : waiting ? 'waiting_for_chat' : goesOn ? 'working' : forUser || chat.unread ? 'finished_unread' : 'idle';
     chat.waitingFor = waiting;
     if (!error && !r.interrupting && !refusalStopped) chat.failedCommand = r.lastCommand.failed; // what cut the turn may have ended it
     if (forUser && !waiting && !goesOn) chat.unread = true;
@@ -3468,6 +3449,7 @@ export class Engine {
     // The turn's result answers every ask it was started for or goes on with, and any circle question the chat ended its
     // turn without asking back; not yet those it can only answer with what an ask of this turn still brings.
     const replied = !!(earlierText?.trim() || resultText.trim());
+    const { opened } = r;
     const answered = this.finishJobs(chat, r, whole, replied);
     // An asker that gets this result in a live call needs no ticket wake with the same text.
     const live = new Set(answered.filter((a) => a.call).map((a) => a.from));
@@ -3481,7 +3463,7 @@ export class Engine {
       if (!replied) this.sendHeld(rec);
       const same = rec.call ? answered.filter((a) => a.from === rec.from) : [rec];
       const said = new Set(same.flatMap((a) => a.said ?? []));
-      const text = said.size ? `[Before it had every answer it waited for]\n${[...said].join('\n\n')}\n\n[Then, its final reply]\n${whole}` : whole;
+      const text = inOrder(said, whole);
       const missing = [...new Set(same.flatMap((a) => a.missing ?? []))];
       this.answerAsk(rec, chat, [text, ...missing].join('\n\n'), { wake: !(rec.call === null && live.has(rec.from)) });
     }
@@ -3498,9 +3480,10 @@ export class Engine {
     }
     if (!r.interrupting) {
       this.tellsRead(r);
-      // A turn that ended on a ticket has not finished what it was told: the turn that reads that answer replies.
-      const end = error ? { why: `"${chat.name}" ended its turn with an error${this.onlyAnswers(chat) ? '.' : `: ${error}`}` } : { text: whole };
-      if (error || !this.awaitsAnswer(r)) this.replyToTells(chat, r, end, new Set(answered.map((a) => a.from)));
+      this.workedOn(r, opened);
+      const knows = new Set(answered.map((a) => a.from));
+      if (error) this.replyToTells(chat, r, { why: `"${chat.name}" ended its turn with an error${this.onlyAnswers(chat) ? '.' : `: ${error}`}` }, knows);
+      else this.replyToTells(chat, r, { text: whole, done: this.toldDone(r, replied ? whole : null) }, knows);
     }
     r.turnEnded?.();
 
@@ -3572,6 +3555,7 @@ export class Engine {
   private goesOn(chatId: Id, ask: AskRec): void {
     const r = this.runtimes.get(chatId);
     const chat = this.chats.get(chatId);
+    if (r?.inTurn) for (const j of r.toldJobs.values()) if (j.needs.includes(ask)) j.active = true;
     for (const j of r?.jobs.filter((x) => x.needs.includes(ask)) ?? []) {
       if (r!.inTurn) {
         j.active = true;
@@ -3659,12 +3643,22 @@ export class Engine {
   }
 
   // The app's own request stays open after the turn, as nothing in the CLI waits for it, unless `closes` says why not.
-  private clearPermissions(r: Runtime, closes?: string): void {
+  // stays: at the end of a turn, the CLI's requests that outlive it, as its transcript says too. Else what closes is written.
+  private clearPermissions(r: Runtime, closes?: string, stays?: string[]): void {
     if (closes) this.leavePairs(r, closes);
     for (const w of this.heldCalls(r)) w.answer('later');
-    r.permissionRequests = new Set(r.pairs.keys());
-    r.needsPermission = r.pairs.size > 0;
-    r.userQuestions.clear();
+    const chatId = [...this.runtimes].find(([, x]) => x === r)?.[0];
+    for (const requestId of r.permissionRequests) {
+      if (r.pairs.has(requestId) || stays?.includes(requestId)) continue;
+      r.permissionRequests.delete(requestId);
+      if (!stays && chatId) this.transcript(chatId, { type: 'permission_closed', requestId });
+    }
+    r.needsPermission = r.permissionRequests.size > 0;
+    for (const requestId of r.userQuestions.keys()) {
+      if (stays?.includes(requestId)) continue;
+      r.userQuestions.delete(requestId);
+      if (!stays && chatId) this.transcript(chatId, { type: 'question_answered', requestId, text: 'Closed: the chat waits for no answer any more.' });
+    }
   }
 
   // The calls of this chat that wait for the user's answer to the app's own requests, also to one on another chat's card.
@@ -4037,7 +4031,7 @@ export class Engine {
       // It may not have read what was sent during the turn: rather twice than never.
       again(r.sentNow.splice(0));
       r.killed = proc.kill().then(
-        () => this.forgetPid(proc.pid),
+        () => void (proc.pid && this.store.dropProcess(proc.pid)),
         (err: unknown) => this.log(`killing ${this.who(target.id)} failed: ${appError(err)}`),
       );
       if (r.queue.some((d) => !d.restored)) this.ensureProcess(target);
@@ -4808,8 +4802,8 @@ export class Engine {
     // What is restored goes in with the next message and starts no turn. A slash command must be a whole prompt: it gets its
     // own turn first, after the user's messages from before it. Not what just failed: it would fail for ever.
     let i = r.queue.findIndex((d) => !d.restored);
-    if (i < 0) return;
-    if (this.policy.on && this.policy.stale(chat)) return this.restartProcess(chat, r); // also with a draft or a background task there: no turn starts as it runs now
+    if (i >= 0 && this.policy.on && this.policy.stale(chat)) return this.restartProcess(chat, r); // also with a draft or a background task there: no turn starts as it runs now
+    if (this.stricter.holds(chat, r.proc, i >= 0, this.atWork(r)) || i < 0) return;
     if (!this.acquireLocalSlot(chat)) return;
     const command = r.queue.findIndex((d, n) => (d.restored ? !r.failed.has(d.messageId) : n === i) && slashName(d.text));
     if (command >= 0) i = r.queue.slice(0, command).findLastIndex((d) => d.from === 'user' && !d.shell && !slashName(d.text) && !r.failed.has(d.messageId));
@@ -4868,7 +4862,9 @@ export class Engine {
     // goes after that one.
     const command = !!slashName(d.text);
     const before = r.queue.findIndex((q) => q.restored && slashName(q.text) && !r.failed.has(q.messageId));
-    const restored = command || (typed && !d.text) ? [] : r.queue.slice(0, before < 0 ? undefined : before).filter((q) => q.restored && !slashName(q.text));
+    // What the CLI has begun by itself, or in a mode the user has taken from it, gets nothing more.
+    const alone = typed && (!d.text || !!this.stricter.looser(chat));
+    const restored = command || alone ? [] : r.queue.slice(0, before < 0 ? undefined : before).filter((q) => q.restored && !slashName(q.text));
     r.queue = r.queue.filter((q) => !restored.includes(q));
     const all = [...restored, ...also, d];
     r.turnFor = all.some((q) => q !== d && q.from === 'user' && !q.shell) ? 'user' : turnFor(d);
@@ -4877,6 +4873,7 @@ export class Engine {
     r.lastStep = null;
     r.toolNames.clear();
     r.sentNow = [];
+    this.workedOn(r, r.opened); // of a turn that a limit cut: this one goes on with it
     r.opened = [];
     r.lastSign = this.now();
     r.calls.clear();
@@ -4906,7 +4903,7 @@ export class Engine {
     // Going on with a job for other chats is no news for the user, as the turn that left it was not.
     const jobs = r.jobs.filter((j) => j.active);
     if (r.turnFor === 'own' && jobs.length && jobs.every((j) => j.turnFor === 'chat')) r.turnFor = 'chat';
-    const takesNotes = !command && !(typed && !d.text);
+    const takesNotes = !command && !alone;
     const brief = takesNotes ? this.currentBrief(chat, r) : undefined; // before the transcript gets what this turn reads
     // Notes about the user's messages to this chat's managed chats, and other news that is worth no turn of its own; not what
     // still waits in the queue.
@@ -4933,7 +4930,7 @@ export class Engine {
     }
     for (const q of all) if (q.text && !q.shell && !q.shown && !shown(q.messageId, q.restored !== undefined)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.byApp ? 'app' : q.from, ...(q.images ? { images: q.images.refs } : {}), ...withId(q.messageId) });
     this.updateWaiting(chat.id); // it works on something else now than the answer of a ticket
-    if (!chat.waitingFor && !r.needsPermission) chat.state = this.begun(r) ? 'working' : 'starting';
+    if (!chat.waitingFor && !r.needsPermission && !r.userQuestions.size) chat.state = this.begun(r) ? 'working' : 'starting';
     this.saveChat(chat);
     try {
       if (!typed) r.proc!.prompt(text, images.length ? images : undefined);
@@ -5096,8 +5093,9 @@ export class Engine {
     rec.call = { resolve };
     rec.turn = this.runtime(rec.from).turn;
     rec.timer = setTimeout(() => this.ticket(rec), this.callWaitMs(this.chats.get(rec.from)) - (Date.now() - since));
-    // A call the chat gave up on (its CLI ended the request) becomes a ticket.
-    signal?.addEventListener('abort', () => this.ticket(rec), { once: true });
+    // A call the chat gave up on (its CLI ended the request) becomes a ticket, also when that was before the ask went out.
+    if (signal?.aborted) this.ticket(rec);
+    else signal?.addEventListener('abort', () => this.ticket(rec), { once: true });
     this.updateWaiting(rec.from);
     return result;
   }
@@ -5154,7 +5152,7 @@ export class Engine {
     return `[Answer to your ask, ticket ${short(ticket)}] ${this.header(by).slice(1, -1)}\n${text}`;
   }
 
-  private withSaid(rec: AskRec, reason: string): string {
+  private withSaid(rec: Pick<AskRec, 'to' | 'said'>, reason: string): string {
     const by = this.chats.get(rec.to) ?? this.removed.get(rec.to);
     if (rec.said && by && this.onlyAnswers(by)) return `${reason}\n${asMaterial(by.name, rec.said.join('\n\n'))}`;
     return rec.said ? `${reason}\nBefore that, "${this.chats.get(rec.to)?.name ?? this.removed.get(rec.to)?.name ?? rec.to}" had replied:\n${rec.said.join('\n\n')}` : reason;
@@ -5297,6 +5295,8 @@ export class Engine {
     if (!chat) return;
     if (!this.doneText(chat)) this.restore(chat);
     else for (const d of this.waiting(chatId)) this.undelivered(chat, d.messageId, reason);
+    // Who told it something that no turn got yet hears it too: they were told that it arrives now, or soon.
+    for (const { messageId: id } of r.queue) if (id && !r.toldBy.has(id) && this.store.getMessage(id)?.kind === 'tell') r.toldBy.set(id, 'owed');
     this.replyToTells(chat, r, { why: reason }, new Set(recs.map((a) => a.from)));
   }
 
@@ -5369,13 +5369,22 @@ export class Engine {
   }
 
   // Who a chat means by a name. After a hand-over it still knows the old lead's: what belongs to an ask that the heir holds
-  // now goes to the heir. A ticket says which ask it is; else its asker's name does.
+  // now goes to the heir. A ticket says which ask it is; else its asker's name does. A name is looked up in the chat's own
+  // project first (findChat): when who gave it this work is a namesake elsewhere, the chat has to say which of them it means.
   private meant(caller: Chat, ref: string, ticket?: string): string {
     const r = this.runtime(caller.id);
     const open = [...r.during.map((x) => x.rec), ...r.turnWaiters, ...r.questions, ...r.jobs.flatMap((j) => j.askers)].filter((a) => !a.done);
     const asked = ticket && open.find((a) => short(a.id) === short(ticket.trim()));
     if (asked) return asked.from;
     const named = (id: Id) => id === ref || nameKey((this.chats.get(id) ?? this.removed.get(id))?.name ?? '') === nameKey(ref);
+    const tellers = [...r.toldBy.keys()].flatMap((id) => (r.queue.some((d) => d.messageId === id) ? [] : (this.store.getMessage(id)?.from ?? [])));
+    const gaveWork = this.chats.has(ref) ? [] : [...new Set([...open.map((a) => a.from), ...tellers])].filter(named).flatMap((id) => this.chats.get(id) ?? []);
+    const other = gaveWork.length ? this.findChat(caller, ref) : null;
+    const namesakes = gaveWork.filter((c) => c !== other && this.canChatsTalk(caller.accountId, c.accountId));
+    if (other && namesakes.length) {
+      const where = (c: Chat) => `project ${plainName(this.projects.get(c.projectId)?.name ?? '')}: ${c.id}`;
+      throw new ToolError(`Not sent: more than one chat is named "${ref}". Who gave you work you have not finished is in ${namesakes.map(where).join(', and in ')}. The one in your own project is in ${where(other)}. Call again with the id of the one you mean.`);
+    }
     return open.some((a) => named(a.from)) ? ref : (open.find((a) => a.was?.some(named))?.from ?? ref);
   }
 
@@ -5838,7 +5847,7 @@ export class Engine {
           tr,
           waiting,
           `${need}:\n${args.summary ? `${USER_LINE}${args.summary}\n` : ''}${args.message}\n\n` +
-            `Answer with ask(chat: "${caller.name}", message: ...): that call then returns the answer to your ask to "${waitedOn}"${several ? ' and to the others that wait' : ''}.`,
+            `Answer with ask(chat: "${this.refFor(target, caller)}", message: ...): that call then returns the answer to your ask to "${waitedOn}"${several ? ' and to the others that wait' : ''}.`,
         );
         this.endIfAsked(self, asked, rec);
         return result;
@@ -5849,8 +5858,10 @@ export class Engine {
     sent?.(rec);
     const d: Delivery = { text: this.letter(caller, args.message, args.summary), from: caller.id, waiter: rec, messageId: message.id };
     // A local model has no tool to answer with in the middle of its turn.
-    if (this.goesIn(target.id, tr) && !this.onlyAnswers(target)) this.askNow(caller, target, d, rec);
-    else this.deliver(target, d);
+    if (this.goesIn(target.id, tr) && !this.onlyAnswers(target)) {
+      this.tellsFirst(caller, target);
+      this.askNow(caller, target, d, rec);
+    } else this.deliver(target, d);
     this.endIfAsked(self, asked, rec);
     return result;
   }
@@ -5958,7 +5969,13 @@ export class Engine {
   // Does a message for this chat go into its running turn? Not while it waits for the user (their answer comes first) or
   // runs a slash command (the CLI would take the text as part of it): then it waits for the turn to end.
   private goesIn(chatId: Id, r: Runtime): boolean {
-    return !!r.proc && r.inTurn && !r.interrupting && !r.needsPermission && r.userQuestions.size === 0 && !r.commandTurn && !this.atLimit.isAtLimit(chatId) && !(this.policy.on && this.policy.stale(this.chat(chatId)));
+    return this.takesMore(chatId, r) && !r.needsPermission && r.userQuestions.size === 0 && !r.commandTurn && !this.atLimit.isAtLimit(chatId);
+  }
+
+  // May anything more go into its running turn, whoever it is from? Not when its CLI still runs in a looser mode than the
+  // user has chosen since, or the company's rules allow: that is for the next turn, after the restart.
+  private takesMore(chatId: Id, r: Runtime): boolean {
+    return !!r.proc && r.inTurn && !r.interrupting && !this.stricter.looser(this.chat(chatId)) && !(this.policy.on && this.policy.stale(this.chat(chatId)));
   }
 
   // Ends every waiting call of a chat, `first` with this text: its CLI reads nothing before the last one returns. The asks
@@ -6162,10 +6179,40 @@ export class Engine {
     return true;
   }
 
-  // Does a turn of this chat still follow that reads the answer to an ask of its own? Not counting a chat that gives no sign:
-  // it may hang for ever (as in finishJobs).
-  private awaitsAnswer(r: Runtime): boolean {
-    return r.queue.some((d) => d.answerTo) || r.outgoing.some((a) => !a.done && !a.call && !a.parked && !this.chats.get(a.to)?.quietSince);
+  // The tells of this sender that wait for the end of the target's turn go into it now: its question, which goes in, came later.
+  private tellsFirst(from: Chat, target: Chat): void {
+    const tr = this.runtime(target.id);
+    const mine = tr.queue.filter((q) => q.from === from.id);
+    if (!mine.every((q) => !q.waiter && !q.answerTo && !q.restored && !!q.messageId && this.store.getMessage(q.messageId)?.kind === 'tell')) return;
+    tr.queue = tr.queue.filter((q) => !mine.includes(q));
+    for (const d of mine) if (this.sendInto(target, d)) tr.toldBy.set(d.messageId!, 'owed');
+    this.keepTold();
+  }
+
+  // The turn made these asks: they belong to the tells it read, and to those it went on with.
+  private workedOn(r: Runtime, opened: AskRec[]): void {
+    for (const id of r.toldBy.keys()) {
+      if (this.store.getMessage(id)?.status === 'queued') continue;
+      const job = r.toldJobs.get(id) ?? { said: [], needs: [], active: true };
+      r.toldJobs.set(id, job);
+      if (job.active) job.needs.push(...opened.filter((a) => !job.needs.includes(a)));
+    }
+  }
+
+  // The tells that this turn's end replies to, each with the chats whose answers the reply lacks. The others still need the
+  // answer to an ask: what the turn replied goes with their reply. A chat that gives no sign holds nobody (as in finishJobs).
+  private toldDone(r: Runtime, reply: string | null): Map<Id, Chat[]> {
+    const done = new Map<Id, Chat[]>();
+    const unread = new Set(r.queue.map((d) => d.answerTo));
+    for (const [id, job] of r.toldJobs) {
+      const runs = job.needs.filter((a) => r.outgoing.includes(a) && !a.call && !a.parked);
+      const quiet = runs.flatMap((a) => this.chats.get(a.to) ?? []).filter((c) => c.quietSince);
+      const waits = job.needs.some((a) => unread.has(a)) || quiet.length < runs.length || (runs.length > 0 && !job.active);
+      if (!waits) done.set(id, [...new Set(quiet)]);
+      else if (job.active && reply) job.said.push(reply);
+      job.active = false;
+    }
+    return done;
   }
 
   // What a chat was told is over: its reply goes back to each teller once, as the answer to the last tell it read from it,
@@ -6173,30 +6220,51 @@ export class Engine {
   // error, a stop, a crash, a limit, an interrupt), and the teller reads why, once also for a tell that the chat did nothing
   // with: that one waits, and the turn that reads it replies. Not to `knows`, who got this end in another way, nor of a limit
   // to who knows that the tell waits for its end. A tell that a turn held back has a replyTo, and a reply is an answer:
-  // neither gets a reply.
-  private replyToTells(chat: Chat, r: Runtime, end: { text: string } | { why: string }, knows: ReadonlySet<Id>): void {
-    const last = new Map<Id, Message>();
+  // neither gets a reply. `done`: see toldDone.
+  private replyToTells(chat: Chat, r: Runtime, end: { text: string; done: Map<Id, Chat[]> } | { why: string }, knows: ReadonlySet<Id>): void {
+    const last = new Map<Id, Message>(); // of those a turn has read, if there is one
+    const unread = new Map<Id, Message[]>();
+    const said = new Map<Id, Set<string>>();
+    const lacks = new Map<Id, Set<Chat>>();
     const goesOn = 'why' in end && this.atLimit.goesOnAlone(chat, r); // the turn that ends what a limit cut replies
     for (const [id, state] of [...r.toldBy]) {
+      if ('text' in end && !end.done.has(id)) continue;
       const m = this.store.getMessage(id);
       const waits = m?.status === 'queued' || (goesOn && m?.status === 'delivered');
-      if (!waits) r.toldBy.delete(id);
-      else if ('text' in end || state === 'waits' || (state === 'limit' && chat.state === 'account_limit')) continue;
+      const before = (!waits && r.toldJobs.get(id)?.said) || [];
+      if (!waits) {
+        r.toldBy.delete(id);
+        r.toldJobs.delete(id);
+      } else if ('text' in end || state === 'waits' || (state === 'limit' && chat.state === 'account_limit')) continue;
       else r.toldBy.set(id, 'waits');
-      if (m && (waits || m.status === 'delivered') && !m.replyTo && !knows.has(m.from)) last.set(m.from, m);
+      if (m && (waits || m.status === 'delivered') && !m.replyTo && !knows.has(m.from)) {
+        const queued = m.status === 'queued';
+        if (queued) unread.set(m.from, [...(unread.get(m.from) ?? []), m]);
+        if (!queued || (last.get(m.from)?.status ?? 'queued') === 'queued') last.set(m.from, m);
+        said.set(m.from, new Set([...(said.get(m.from) ?? []), ...before]));
+        lacks.set(m.from, new Set([...(lacks.get(m.from) ?? []), ...('text' in end ? end.done.get(id)! : [])]));
+      }
     }
     for (const tell of last.values()) {
       const teller = this.chats.get(tell.from);
       if (!teller || !this.canChatsTalk(teller.accountId, chat.accountId)) continue;
+      const before = said.get(teller.id)!;
       const m = this.store.atomic(() => {
         if ('why' in end) {
-          const begun = tell.status === 'queued' ? ' It had not begun with your message, which waits for its next turn: do not send it again.' : '';
+          const waiting = unread.get(teller.id) ?? [];
+          const both = waiting.length > 0 && tell.status !== 'queued';
+          const names = (list: Message[]) => (both || list.length > 1 ? ` ${list.map((x) => JSON.stringify(x.text.slice(0, 200))).join(', ')}` : '');
+          const lost = both && !goesOn ? ` It had begun with your message${names([tell])}: no reply to that one comes.` : '';
+          const begun = !waiting.length ? '' : waiting.length > 1
+            ? `${lost} It had not begun with your messages${names(waiting)}, which wait for its next turn: do not send them again.`
+            : `${lost} It had not begun with your message${names(waiting)}, which waits for its next turn: do not send it again.`;
           const later = goesOn ? ' It goes on by itself when an account has room, and its reply comes to you then.' : '';
-          const text = `[No reply ${goesOn ? 'yet ' : ''}to your message to "${chat.name}"] ${end.why}${begun}${later}`;
+          const why = `[No reply ${goesOn ? 'yet ' : ''}to your message to "${chat.name}"] ${end.why}${begun}${later}`;
+          const text = this.withSaid({ to: chat.id, ...(before.size ? { said: [...before] } : {}) }, why);
           return this.newMessage({ from: chat.id, to: teller.id, kind: 'note', text, replyTo: tell.id, status: 'queued' });
         }
         this.setMessageStatus(tell.id, 'answered');
-        return this.newMessage({ from: chat.id, to: teller.id, kind: 'answer', text: end.text, replyTo: tell.id, status: 'queued' });
+        return this.newMessage({ from: chat.id, to: teller.id, kind: 'answer', text: [inOrder(before, end.text), ...[...lacks.get(teller.id)!].map((c) => this.missingText(c, chat))].join('\n\n'), replyTo: tell.id, status: 'queued' });
       });
       const text = m.kind === 'answer' ? this.answerLetter(chat, tell.id, this.onlyAnswers(chat) ? asMaterial(chat.name, m.text) : m.text) : m.text;
       const d: Delivery = { text, from: chat.id, waiter: null, messageId: m.id };
@@ -6720,12 +6788,9 @@ export class Engine {
         await setup.done;
       }
       await this.endShells((id) => this.chats.get(id)?.taskId === task.id, 'The task was finished');
-      for (const c of this.chats.values()) {
-        if (!c.found || c.taskId !== task.id) continue;
-        this.intoTask(c, { taskId: null, cwd: c.cwd }); // it goes on where the user has it open
-        this.saveChat(c);
-      }
-      await Promise.all([...this.chats.values()].filter((c) => c.taskId === task.id).map((c) => this.stopChat(c, `The user stopped "${c.name}" to finish the task "${task.name}".`)));
+      // One that went on elsewhere meanwhile is not stopped, so that the second look sees it work.
+      const goesOn = (c: Chat) => !!check && c.openElsewhere && c.state === 'working';
+      await Promise.all([...this.chats.values()].filter((c) => c.taskId === task.id && !c.found && !goesOn(c)).map((c) => this.stopChat(c, `The user stopped "${c.name}" to finish the task "${task.name}".`)));
       if (this.closing) throw new Error('The app is closing.');
       // Checked again: a chat may have written something until it stopped.
       const out = check && (await this.finishStep(task, { deleteIgnored: opts.deleteIgnored, fetched: true }));
@@ -6735,6 +6800,11 @@ export class Engine {
       if (out?.removed) {
         task.worktreePath = null;
         task.codeWorktreePath = null;
+      }
+      for (const c of this.chats.values()) {
+        if (!c.found || c.taskId !== task.id) continue;
+        this.intoTask(c, { taskId: null, cwd: c.cwd }); // it goes on where the user has it open
+        this.saveChat(c);
       }
       this.store.atomic(() => {
         task.status = 'done';
@@ -6752,6 +6822,22 @@ export class Engine {
     }
   }
 
+  // The chats open outside the app that work in the task's worktree: the app cannot stop them, and the folder would go under
+  // their hands. Found by their folder too, as one that was in the task may be in none now.
+  private async workingIn(task: Task): Promise<FinishBlocker[]> {
+    const dir = real(task.worktreePath!);
+    const found: FinishBlocker[] = [];
+    for (const c of [...this.chats.values()]) {
+      if (c.taskId !== task.id && !inside(real(c.cwd), dir)) continue;
+      const works = c.openElsewhere && c.state === 'working';
+      // The app follows no chat of a done task, so it cannot see whether this one works.
+      const unseen = !works && task.status === 'done' && c.taskId === task.id && !!c.sessionId && (await this.outside.isOpen(c).catch(() => false));
+      if (works) found.push({ text: `"${c.name}" works in it in ${this.foundIn(c)}`, items: [], fix: 'Wait until it is done, or stop it there.' });
+      if (unseen) found.push({ text: `"${c.name}" is open in it in ${this.foundIn(c)}`, items: [], fix: 'Close it there first.' });
+    }
+    return found;
+  }
+
   // One look at the task's worktree, or its removal.
   private async finishStep(task: Task, opts: Pick<FinishSpec, 'deleteIgnored' | 'checkOnly' | 'fetched'>): Promise<FinishOutcome> {
     await this.codeChecks.get(task.id);
@@ -6765,6 +6851,7 @@ export class Engine {
       codeWorktreePath: task.codeWorktreePath,
       branch: task.branch,
       signal: this.quitting.signal,
+      inUse: () => this.workingIn(task),
       ...opts,
     });
     if (this.closing) throw new Error('The app is closing.');
@@ -7057,6 +7144,7 @@ export class Engine {
       if (state.way !== 'merge' || state.step !== 'ready') return null;
       const changed = this.changedSince(at, state);
       if (changed) return changed;
+      await this.warnOfSubmodules(task, branch, state.at);
       signal.throwIfAborted();
       await mergeTask(branch, state.at, { signal });
       // Said here, as git alone could not tell it of work that only came in from another branch.
@@ -7065,12 +7153,18 @@ export class Engine {
     });
   }
 
+  private async warnOfSubmodules(task: Task, branch: TaskBranch, at: MergeCommits): Promise<void> {
+    const said = await unsureSubmodules(branch, at);
+    if (said) this.taskLog(task, 'warning', said);
+  }
+
   private pushBranch(task: Task, at: MergeCommits): Promise<MergeState> {
     return this.land(task, 'push', async (branch, signal) => {
       const state = await this.lookAtMerge(task);
       if (state.way !== 'push' || state.step !== 'ready') return null;
       const changed = this.changedSince(at, state);
       if (changed) return changed;
+      await this.warnOfSubmodules(task, branch, state.at);
       signal.throwIfAborted();
       await pushTask(branch, state.at.head, { signal });
       const { step } = await mergeState(branch);
@@ -7250,7 +7344,7 @@ export class Engine {
     this.atLimit.clearLimit(chat, r);
     // A command sent during a turn, or anything while its turn is being ended, waits for the end (below); so does what comes
     // after a message that waits.
-    const waits = !!r.proc && ((r.inTurn && (!!command || r.queue.some((q) => q.from === 'user' && !q.shell && !slashName(q.text)))) || r.interrupting || (r.inTurn && this.policy.on && !!this.policy.stale(chat)));
+    const waits = !!r.proc && ((r.inTurn && (!this.takesMore(chat.id, r) || !!command || r.queue.some((q) => q.from === 'user' && !q.shell && !slashName(q.text)))) || r.interrupting);
     const d = this.fromUser(chat, text, images);
     if (!r.proc) {
       if (waited) r.queue.push(d); // after the cut turn and what else waited, in the order it came
@@ -7427,10 +7521,11 @@ export class Engine {
     if (by ? this.chats.get(by.id) !== by || this.chatWith(account.id, s.sessionId) : this.removedProjectAt(folder)) return null;
     if (this.sessionTaken(s.sessionId)) return null;
 
-    const project = this.projects.get((by ?? e).projectId ?? '') ?? [...this.projects.values()].find((p) => !p.found && real(p.repoPath) === real(folder)) ?? (gone ? { id: foundId(folder) } : this.foundProject(folder, branch));
-    const inTask = by ? by.taskId : e.matchingTaskId;
-    const taskId = this.tasks.get(inTask ?? '')?.status === 'open' ? inTask! : null;
     const before = this.foundChat(account.id, s.sessionId);
+    const caller = by && (this.chats.get(before?.parentId ?? '') ?? by); // called by a second chat, it stays with the first
+    const project = this.projects.get((caller ?? e).projectId ?? '') ?? [...this.projects.values()].find((p) => !p.found && real(p.repoPath) === real(folder)) ?? (gone ? { id: foundId(folder) } : this.foundProject(folder, branch));
+    const inTask = caller ? caller.taskId : e.matchingTaskId;
+    const taskId = this.tasks.get(inTask ?? '')?.status === 'open' ? inTask! : null;
     const name = this.freeName(project.id, before?.name ?? e.name ?? e.title, before);
     // Called by a second chat, it stays under the first.
     const parentId = before?.parentId && this.chats.has(before.parentId) ? before.parentId : (by?.id ?? before?.parentId ?? null);
@@ -7446,6 +7541,7 @@ export class Engine {
       this.words.catchUp(before);
       this.saveChat(before);
       this.outside.watch(before, { catchUp: true });
+      this.tidyFound(); // it may have gone from another project
       return before;
     }
     return this.store.atomic(() => {
@@ -7749,11 +7845,6 @@ export class Engine {
   private async stopChat(chat: Chat, why = `The user stopped "${chat.name}".`): Promise<void> {
     const r = this.runtime(chat.id);
     r.stopping = true;
-    const proc = r.proc;
-    const start = r.startPromise;
-    // Before anything is written: on a full disk that fails, and then nothing else would end the CLI. The next start waits
-    // for this, also for one that is still starting.
-    if (proc || start) r.killed = Promise.all([r.killed, (proc ? Promise.resolve(proc) : start!).then((p) => p && this.end(chat.id, p))]);
     this.atLimit.stopped(chat.id);
     this.releaseLocalSlot(chat.id, chat.accountId);
     // Before anything is told to others: from here on nothing it calls counts, and nothing wakes it.
@@ -7764,6 +7855,8 @@ export class Engine {
       this.leaveAsks(chat, r, 'stopped');
       this.failPending(chat.id, why);
     });
+    const proc = r.proc;
+    const start = r.startPromise;
     r.proc = null;
     if (r.inTurn) this.endsCut(chat.id, 'stopped');
     r.inTurn = false;
@@ -7779,6 +7872,9 @@ export class Engine {
     if (proc || start) {
       r.oldToken = r.token;
       r.token = newToken();
+      // The next start waits for this, also for one that is still starting.
+      const started = proc ? Promise.resolve(proc) : start!;
+      r.killed = Promise.all([r.killed, started.then((p) => p && this.end(chat.id, p))]);
       chat.stopping = true;
     }
     chat.waitingFor = null;
@@ -7979,6 +8075,7 @@ export class Engine {
         const m = this.store.getMessage(d.messageId);
         if (m) this.saveMessage({ ...m, to: to.id });
         fr.toldBy.delete(d.messageId); // the heir replies to it
+        fr.toldJobs.delete(d.messageId);
       }
       this.atLimit.givenAgain([d.messageId]);
       this.deliver(to, { ...d, restored: false }); // work for the heir now, also what waited through a restart
@@ -8109,7 +8206,7 @@ export class Engine {
       const parts = this.visibleParts(c.accountId, all);
       const text = parts.map((p) => p.text).join('').trim();
       const m = this.newMessage({ from: 'app', to: c.id, kind: 'note', status: 'queued', text, parts });
-      if (!r.proc || !r.inTurn) return false;
+      if (!this.takesMore(c.id, r) || !r.proc) return false;
       const now = `[Note from the app] ${text}`;
       this.transcript(c.id, { type: 'user_text', text: now, from: 'app', messageId: m.id });
       r.sentNow.push({ text: now, from: to.id, waiter: null, messageId: m.id });
@@ -8170,6 +8267,7 @@ export class Engine {
         }
       }
       done = await r.proc?.setPermissionMode(cmd.mode);
+      if (done === 'restart') this.stricter.owed(chat, r.proc?.runsIn ?? chat.permissionMode);
       this.setMode(chat, cmd.mode);
     }
     if (r.proc && done !== 'restart') this.policy.took(chat, cmd.type === 'set_model' ? { model: cmd.model } : cmd.type === 'set_permission_mode' ? { mode: cmd.mode } : {});
@@ -8182,9 +8280,12 @@ export class Engine {
       return;
     }
 
-    if (done === 'restart' && before !== [chat.model, chat.effort, chat.permissionMode].join()) {
+    // In plan mode the card may have said it already, and the CLI would go back to a looser one.
+    if (done === 'restart' && (before !== [chat.model, chat.effort, chat.permissionMode].join() || this.stricter.looser(chat))) {
       r.restart = true;
-      if (!this.restartIfFree(chat, r)) this.transcript(chat.id, { type: 'note', text: `The new ${{ set_model: 'model', set_effort: 'effort', set_permission_mode: 'permission mode' }[cmd.type]} counts from its next turn: ${acc?.provider === 'grok' ? 'Grok' : 'Claude'} takes it when the app continues the session.` });
+      const looser = this.stricter.looser(chat);
+      const until = looser ? ` Until then it still runs in ${permissionLabel(looser)}, also what you type on its screen; what you send it here waits.` : '';
+      if (!this.restartIfFree(chat, r)) this.transcript(chat.id, { type: 'note', text: `The new ${{ set_model: 'model', set_effort: 'effort', set_permission_mode: 'permission mode' }[cmd.type]} counts from its next turn: ${acc?.provider === 'grok' ? 'Grok' : 'Claude'} takes it when the app continues the session.${until}` });
     }
   }
 
@@ -8506,6 +8607,7 @@ export class Engine {
         }
         if (cmd.requestId.startsWith(PAIR)) throw new Error('That request is not open any more: nothing was sent.');
         if (!r.proc) throw new Error('That chat is not running.');
+        if (!r.permissionRequests.has(cmd.requestId)) throw new Error('That request is not open any more.');
         r.proc.answerPermission(cmd.requestId, cmd.allow);
         this.transcript(cmd.chatId, { type: 'permission_closed', requestId: cmd.requestId, allow: cmd.allow });
         answered();

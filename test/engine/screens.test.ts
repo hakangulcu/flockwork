@@ -650,6 +650,38 @@ it('settings of the map take effect by continuing the session, and those of the 
   await h.waitFor(() => h.chat('A').state === 'finished_unread', 'back to what it was');
 });
 
+it('after Ask first was chosen no message runs in Auto: what cannot go in before the restart waits, and the card says why', async () => {
+  await begin(['A', 'B'], { running: [{ id: 'b1', type: 'shell', status: 'running', command: 'npm run dev' }] });
+  // Each prompt with the mode of the CLI that took it.
+  const ran = () => {
+    const modes = new Map(starts().map((r) => [r.pid, r.args[r.args.indexOf('--permission-mode') + 1]]));
+    return records().flatMap((r) => (r.kind === 'prompt' ? [`${modes.get(r.pid)}: ${r.prompt}`] : []));
+  };
+  const asksFirst = async (chat: string) => {
+    await new Promise((r) => setTimeout(r, 1_600)); // the user types no more
+    await h.cmd({ type: 'set_permission_mode', chatId: h.chat(chat).id, mode: 'manual' });
+    expect((await items(chat)).at(-1)!.item).toMatchObject({ type: 'note', text: expect.stringMatching(/counts from its next turn.*Until then it still runs in Auto/) });
+  };
+  await keys('half ty');
+  await asksFirst('A');
+  await send('one');
+  await h.waitFor(() => h.chat('A').screenWaits?.includes('Clear the line with Ctrl+C'), 'the reason');
+  expect(status('one')).toBe('queued');
+  await keys('\x03');
+  await answered('done: one');
+  expect(h.chat('A').screenWaits).toBeNull();
+
+  await send('start it', 'B');
+  await answered('done: start it', 'B');
+  await asksFirst('B');
+  await send('two', 'B');
+  await h.waitFor(() => h.chat('B').screenWaits?.includes('runs in its background'), 'the reason');
+  await h.cmd({ type: 'stop_chat', chatId: h.chat('B').id });
+  await send('three', 'B');
+  await until('both', async () => ran().join().includes('two') && ran().join().includes('three'));
+  expect(ran().filter((p) => !p.startsWith('manual: '))).toEqual(['auto: start it']);
+});
+
 it('at the account\'s limit the card says so, and the next message closes the CLI\'s own menu', async () => {
   await begin();
   await send('LIMIT');

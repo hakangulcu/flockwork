@@ -37,12 +37,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { exitCode } from '../../shared/checks.js';
+import { isAuthError } from '../../shared/clean.js';
 import type { Account, Effort, LimitWindow, ModelInfo, TranscriptItem } from '../../shared/protocol.js';
 import { EFFORTS, chatEnv, findCli, nearest, parseLine, parseVersion, removeDir, runCommand, withEmptyDir } from './common.js';
 import { listAcpChats, startAcpChat, startAcpProcess, type AcpAside, type AcpProgram, type AcpSink } from './acp.js';
 import { num } from './acp-chat.js';
 import { runAuthCommand, startAuthPty } from './auth-pty.js';
-import { geminiBrainDir, geminiEnv, geminiHome, inspectSecondaryGemini, isSecondaryGemini, syncSecondaryGeminiConfig, usedPct } from './gemini-common.js';
+import { geminiBrainDir, geminiEnv, geminiHome, inspectSecondaryGemini, isSecondaryGemini, ownLimitOf, syncSecondaryGeminiConfig, usedPct } from './gemini-common.js';
 import { GeminiAgents } from './gemini-agents.js';
 import { writeChatFolder } from './gemini-config.js';
 import { firstGeminiPrompt, geminiSubagentIds, logOf, readGeminiTranscript, type Call } from './gemini-log.js';
@@ -52,9 +53,6 @@ import { loadPty } from './pty-screen.js';
 import type { AccountProbe, Adapter, ChatProcess, LimitsRead, StartOptions } from './types.js';
 
 export const TESTED_AGY_VERSIONS = ['1.6.0', '1.6.1', '1.6.2'];
-// What agy prints when no one is signed in; matched loosely, as no agy version's exact text is pinned here. Anything
-// else that fails says nothing about the sign-in.
-const SIGNED_OUT = /not (signed|logged) in|please (sign|log) ?in|unauthenticated|not authenticated/i;
 // An agy that does not know `usage` or `--json` at all: distinct from transient failures or being signed out.
 const UNSUPPORTED_USAGE =
   /(?:unknown|unrecognized|invalid|unexpected)\s+(?:sub)?(?:command|option|argument|flag)|not a (?:valid )?(?:sub)?command|flag provided but not defined|no such command/i;
@@ -113,7 +111,14 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
   async function startOnScreen(agy: string, o: StartOptions, size: { cols: number; rows: number }, share: { settings: boolean; tools: boolean }): Promise<ChatProcess> {
     const { spawn: spawnPty } = loadPty();
     let models = modelsByAccount.get(o.account.id) ?? [];
-    if (o.model && o.model !== 'default' && !models.length) models = await listModels(agy, o.account, home).catch(() => o.account.models);
+    if (o.model && o.model !== 'default' && !models.some((m) => m.id === o.model)) {
+      const listed = await listModels(agy, o.account, home).catch(() => []);
+      // agy would take another model, without a word.
+      if (listed.length && !listed.some((m) => m.id === o.model)) {
+        throw new Error(`agy does not offer model "${o.model}" (it offers: ${listed.map((m) => m.id).join(', ')}).`);
+      }
+      models = listed.length ? listed : models.length ? models : o.account.models;
+    }
     const dir = newChatDir();
     let ptyPid: number | null = null;
     const onExit = () => {
@@ -147,6 +152,8 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
         effort: model ? ((model.slice(o.model.length + 1) || null) as Effort | null) : null,
         permissionMode: o.permissionMode,
         stopGraceMs,
+        modelId: o.model,
+        answersChat: o.answersChat,
         onExit,
       });
     } catch (err) {
@@ -215,7 +222,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
         }
         let signedOut = false;
         const listed = await listModels(agy, account, dir, probeOpts?.signal).catch((error: Error) => {
-          signedOut = SIGNED_OUT.test(error.message);
+          signedOut = isAuthError(error.message); // anything else that fails says nothing about the sign-in
           return null;
         });
         // Signed out only when agy says so; a timeout, an outage or an empty list leaves it unknown (null).
@@ -354,6 +361,7 @@ function agyAcp(o: StartOptions, home: string, onTier: (tier: string) => void): 
     mode: (mode, readOnly) => (mode === 'auto' && !readOnly ? 'auto' : 'default'),
     steer: 'prompt', // checked live, see above
     isLimit: (error) => /quota|rate.?limit|resource.?exhausted|429|limit remaining/i.test(error),
+    limitModel: ownLimitOf,
     mcpTool: (name, input) => (name === 'call_mcp_tool' && typeof input.ServerName === 'string' && typeof input.ToolName === 'string' ? { server: input.ServerName, tool: input.ToolName } : null),
     exitCode: exitCodeOf,
     limits: { command: 'usage', read: parseAgyUsage },
@@ -459,7 +467,7 @@ export function parseAgyLoginStatus(stdout: string, stderr: string, code: number
     const m = /Signed in as\s+([^\s()]+)/i.exec(stdout);
     if (m) return { signedIn: true, email: m[1]!.replace(/[.,;:]+$/, '') || null };
   }
-  if (SIGNED_OUT.test(`${stderr}\n${stdout}`)) return { signedIn: false, email: null };
+  if (isAuthError(`${stderr}\n${stdout}`)) return { signedIn: false, email: null };
   return null;
 }
 

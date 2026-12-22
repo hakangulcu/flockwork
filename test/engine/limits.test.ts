@@ -6,6 +6,7 @@ import type { ChatProcessEvent } from '../../src/engine/adapters/types.js';
 import { normalizedAccountKey } from '../../src/engine/accounts.js';
 import { parseSharingConsent } from '../../src/engine/sharing.js';
 import { Store } from '../../src/engine/store.js';
+import { dayClock } from '../../src/engine/times.js';
 import type { RuleSet, TranscriptItem } from '../../src/shared/protocol.js';
 import { gate, git, startHarness, type Harness, type TurnContext } from './harness.js';
 
@@ -879,7 +880,7 @@ it('no text names a reset time that has passed', async () => {
   expect(await asked).toContain('is at its limit; when it resets is not known');
   await wait();
   const texts = [...told().slice(n), await asked, String(h.chat('A').limitResetsAt)].join('\n');
-  for (const passed of [reset, new Date(reset).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })]) expect(texts).not.toContain(passed);
+  for (const passed of [reset, dayClock(Date.parse(reset))]) expect(texts).not.toContain(passed);
 });
 
 it('when the app closes after a chat has read a tell: who sent it reads that no reply comes, once, and nothing starts', async () => {
@@ -1226,7 +1227,7 @@ it('names the reset of another account as that, not as the reset of its own', as
   const [work, personal] = [soon(117 * HOUR), soon(25 * HOUR)];
   reads({ Work: { sonnetUntil: work }, Personal: { sonnetUntil: personal } });
   await Promise.all(['Work', 'Personal'].map(read));
-  const when = new Date(personal).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  const when = dayClock(Date.parse(personal));
   expect(await failure(send('A', 'the job'))).toBe(`No allowed account has room for Sonnet (earliest reset ${when}). Switch to another model on Work to continue.`);
   expect(await tell('Other', 'A', 'some news')).toContain(`A's model (Sonnet) on Work is at its limit; the first account that it may use has room again at ${personal}`);
 });

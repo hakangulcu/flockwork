@@ -45,8 +45,13 @@ export interface PeerDeps {
   saveMessage(message: Message): void;
   lost(message: Lost): void; // its other chat is not known: the files of closed ones may say it (lost-ends.ts)
   offer(chat: Chat, sessionId: string): void; // a chat outside the app that this one talked to
+  now(): number;
+  written(sessionId: string, sinceMs: number): Promise<ImportedTranscriptEntry[]>; // the messages in the file of a session
   log(line: string): void;
 }
+
+const JUST_NOW_MS = 10_000; // no terminal goes on with another session as soon after a message
+const AROUND_MS = 60_000; // the two sides write a message down within this
 
 interface Half {
   chatId: Id;
@@ -259,7 +264,16 @@ export class PeerMessages {
         ? records.filter((r) => (peer.fromPid !== undefined && r.pid === peer.fromPid) || (!!peer.fromSocket && r.socket === peer.fromSocket))
         : records.filter((r) => r.name === peer.to && isPidAlive(r.pid));
     const ids = new Set(found.map((r) => r.sessionId));
-    return ids.size === 1 ? [...ids][0]! : null;
+    const id = ids.size === 1 ? [...ids][0]! : null;
+    return id && (await this.wasIn(id, atMs, peer.msgId)) ? id : null;
+  }
+
+  // A record names the session that its process has now. After /clear or /resume that need not be the one that had the
+  // message, unless it came just now. What a chat has that the app follows is read anyway: the two sides meet by the id.
+  private async wasIn(sessionId: string, atMs: number, msgId: string): Promise<boolean> {
+    if (!(this.deps.now() - atMs > JUST_NOW_MS)) return true;
+    if (this.deps.chats().some((c) => c.sessionId === sessionId && c.openElsewhere)) return false;
+    return (await this.deps.written(sessionId, atMs - AROUND_MS)).some((e) => e.peer?.msgId === msgId);
   }
 
   private async records(): Promise<SessionRecord[]> {

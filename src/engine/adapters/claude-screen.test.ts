@@ -1,0 +1,109 @@
+// The requests of a Claude chat on a screen, straight from its hooks: whose they are, and what closes them.
+import { mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { afterEach, expect, it, vi } from 'vitest';
+import type { PermissionMode } from '../../shared/protocol.js';
+import { ScreenChat } from './claude-screen.js';
+import { recorder, tempDir } from './__fixtures__/harness.js';
+
+let end: () => void;
+afterEach(() => end());
+
+function begin(permissionMode: PermissionMode = 'manual') {
+  const dir = tempDir();
+  let ended: (e: { exitCode: number }) => void = () => {};
+  const none = { dispose() {} };
+  const pty = { pid: 999_999, cols: 80, rows: 24, write() {}, resize() {}, pause() {}, resume() {}, kill() {}, onData: () => none, onExit: (f: typeof ended) => ((ended = f), none) };
+  const chat = new ScreenChat({ pty: pty as never, sessionId: 's', resumed: false, configRoot: dir, dir, permissionMode, costSoFar: 0, stopGraceMs: 10, saveImage: () => null, commands: async () => [], onExit: () => {} });
+  end = () => ended({ exitCode: 0 });
+  const { events } = recorder(chat);
+  // What the CLI gets back from the hook, once it does.
+  const hook = (event: string, body: Record<string, unknown> = {}) => {
+    const replies: unknown[] = [];
+    chat.onHook({ event, body: { session_id: 's', permission_mode: permissionMode === 'auto' ? 'auto' : 'default', ...body }, reply: (a: unknown) => void replies.push(a ?? 'nothing'), onDropped: () => {} } as never);
+    return replies;
+  };
+  hook('SessionStart', { source: 'startup' });
+  hook('UserPromptSubmit', { prompt: 'go' });
+  const requests = () => events.flatMap((e) => (e.type === 'item' && e.item.type === 'permission_request' ? [e.item.requestId] : []));
+  const closed = () => events.flatMap((e) => (e.type === 'request_closed' ? [requests().indexOf(e.requestId)] : []));
+  const state = () => events.flatMap((e) => (e.type === 'state' ? [e.state] : [])).at(-1);
+  // What the CLI says of itself, as its session file does.
+  const says = (status: string) => {
+    mkdirSync(path.join(dir, 'sessions'), { recursive: true });
+    writeFileSync(path.join(dir, 'sessions', `${pty.pid}.json`), JSON.stringify({ status }));
+  };
+  const ends = () => events.flatMap((e) => (e.type === 'turn_end' ? [e.open?.map((id) => requests().indexOf(id))] : []));
+  const modes = () => events.flatMap((e) => (e.type === 'settings' && e.permissionMode ? [e.permissionMode] : []));
+  return { chat, modes, hook, requests, closed, state, ends, says };
+}
+const test = { tool_name: 'Bash', tool_input: { command: 'npm test' } };
+const agent = (id: string) => ({ agent_id: id, agent_type: 'general-purpose' });
+
+it('a command that ran after Allow closes no other request for the same: not of another agent, nor of the same one', () => {
+  const { chat, hook, requests, closed, state } = begin();
+  hook('PermissionRequest', { ...test, ...agent('one') });
+  const others = [hook('PermissionRequest', { ...test, ...agent('two') }), hook('PermissionRequest', { ...test, ...agent('one') })];
+  chat.answerPermission(requests()[0]!, true);
+  hook('PostToolUse', { ...test, ...agent('one'), tool_use_id: 't1', tool_response: 'ok' });
+  expect([state(), others, closed()]).toEqual(['needs_permission', [[], []], []]);
+  hook('PostToolUse', { ...test, ...agent('one'), tool_use_id: 't2', tool_response: 'ok' }); // this one was allowed on the screen
+  expect([state(), others, closed()]).toEqual(['needs_permission', [[], ['nothing']], [2]]);
+});
+
+it('the request of an agent that works on stays open when the main turn ends, until that agent ends', async () => {
+  const { hook, closed, state, ends } = begin();
+  const two = hook('PermissionRequest', { ...test, ...agent('two') });
+  hook('PermissionRequest', { ...test, ...agent('gone') });
+  hook('Stop', { last_assistant_message: 'It works in the background.', background_tasks: [{ id: 'two', type: 'subagent', status: 'running' }] });
+  await new Promise((r) => setTimeout(r, 1_000)); // its last lines
+  expect([state(), two, closed(), ends()]).toEqual(['needs_permission', [], [1], [[0]]]);
+  hook('SubagentStop', agent('two'));
+  expect([state(), closed()]).toEqual(['idle', [1, 0]]);
+});
+
+it('Ask first chosen in the app is not undone by plan mode, which goes back to Auto by itself, but by a mode the user goes to on the screen', async () => {
+  const { chat, hook, modes } = begin('auto');
+  await chat.setPermissionMode('manual');
+  const says = (permission_mode: string) => hook('PreToolUse', { ...test, permission_mode });
+  chat.screen.type('\x1b[Z');
+  says('plan');
+  says('auto');
+  says('default');
+  says('auto');
+  expect([modes(), chat.runsIn]).toEqual([[], 'auto']);
+  chat.screen.type('\x1b[Z');
+  says('acceptEdits');
+  expect([modes(), chat.runsIn]).toEqual([['accept_edits'], 'accept_edits']);
+});
+
+it('a yes on the screen while an agent asks too: each request closes for its own yes, also the one that outlives the turn', async () => {
+  const { chat, hook, closed, state, ends, says } = begin();
+  const looks = () => new Promise((r) => setTimeout(r, 1_300));
+  says('waiting');
+  const own = hook('PermissionRequest', test);
+  const agents = hook('PermissionRequest', { ...test, ...agent('two') });
+  chat.screen.type('y'); // to the chat's own; now the CLI shows the agent's
+  await looks();
+  expect([state(), own, agents, closed()]).toEqual(['needs_permission', [], [], []]);
+  hook('PostToolUse', { ...test, tool_use_id: 't1', tool_response: 'ok' });
+  hook('Stop', { last_assistant_message: 'It works in the background.', background_tasks: [{ id: 'two', type: 'subagent', status: 'running' }] });
+  await vi.waitFor(() => expect(ends()).toEqual([[1]]), 5_000);
+  expect([state(), own, agents, closed()]).toEqual(['needs_permission', ['nothing'], [], [0]]);
+  chat.screen.type('y');
+  says('shell'); // its command runs, and no hook tells of it yet
+  await vi.waitFor(() => expect([state(), agents, closed()]).toEqual(['idle', ['nothing'], [0, 1]]), 5_000);
+});
+
+it('a yes on the screen closes its request at once, and the end of that command closes no later request for the same', async () => {
+  const { chat, hook, closed, state, says } = begin();
+  says('waiting');
+  hook('PermissionRequest', test);
+  chat.screen.type('y');
+  says('busy');
+  await vi.waitFor(() => expect(closed()).toEqual([0]), 5_000);
+  says('waiting');
+  const second = hook('PermissionRequest', test);
+  hook('PostToolUse', { ...test, tool_use_id: 't1', tool_response: 'ok' }); // of the first
+  expect([state(), second, closed()]).toEqual(['needs_permission', [], [0]]);
+});

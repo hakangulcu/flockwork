@@ -283,6 +283,11 @@ describe('outside chat annotation and card', () => {
       note: 'Gemini does not offer model gemini-unknown-high, so it continues on gemini-4-neon.',
     });
     expect(resolveImportedModel(claudeAcc, 'claude-sonnet-5-5')).toEqual({ model: 'sonnet', effort: null, note: null });
+    expect(resolveImportedModel(claudeAcc, 'claude-sonnet-4-5')).toEqual({
+      model: 'sonnet',
+      effort: null,
+      note: 'Claude Work does not offer model claude-sonnet-4-5, so it continues on Sonnet 5.5.',
+    });
     expect(resolveImportedModel(claudeAcc, 'claude-legacy-1')).toEqual({
       model: 'default',
       effort: null,
