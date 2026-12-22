@@ -35,9 +35,9 @@ export interface RequestFacts {
 }
 
 // The weightiest first.
-const ORDER = ['admin', 'main-delete', 'unknown', 'discard', 'outside-delete', 'main-write', 'push', 'settings', 'outside-write', 'main-run', 'network'] as const;
+const ORDER = ['admin', 'main-delete', 'history', 'unknown', 'discard', 'outside-delete', 'main-write', 'push', 'settings', 'outside-write', 'main-run', 'network'] as const;
 type Kind = (typeof ORDER)[number];
-const IS_PATH: readonly Kind[] = ['main-delete', 'unknown', 'discard', 'outside-delete', 'main-write', 'outside-write'];
+const IS_PATH: readonly Kind[] = ['main-delete', 'history', 'unknown', 'discard', 'outside-delete', 'main-write', 'outside-write'];
 
 const inside = (child: string, parent: string): boolean => child === parent || child.startsWith(parent === '/' ? '/' : `${parent}/`);
 const isText = (x: unknown): x is string => typeof x === 'string' && !!x;
@@ -84,6 +84,7 @@ class Facts {
   private readdressed = false; // the line changes where git's remotes lead
   private elsewhere = false; // a name that is set tells git to work somewhere else
   private switched = false; // it changes the branch, and so which remote git takes by itself
+  private commits = false; // git may have taken files up, or changed them, before what comes next
   private before = 0; // commands read so far: they may have changed what the disk says now
 
   constructor(private readonly ground: Ground) {}
@@ -105,6 +106,7 @@ class Facts {
     const texts: Record<Kind, (what: string) => string> = {
       admin: () => 'Runs as administrator',
       'main-delete': (x) => `Deletes in ${place}: ${x}`,
+      history: (x) => `Deletes a git repository with its history: ${x}`,
       unknown: (x) => `Deletes files that git does not know${x && `: ${x}`}`,
       discard: (x) => `Discards changes that are not committed${x ? `: ${x}` : ', if there are any'}`,
       'outside-delete': (x) => `Deletes outside ${own}: ${x}`,
@@ -138,7 +140,7 @@ class Facts {
       if (c.words.length ? c.sets.length : c.sets.some((n) => !own(n, command))) this.untold();
       c.sets.forEach((n) => this.setsName(n));
       const nested = c.words.length ? this.command(c.words, c.cwd) : false;
-      for (const to of c.writes) for (const p of this.paths(to, c.cwd)) this.write(p);
+      for (const to of c.writes) for (const p of this.paths(to, c.cwd)) to.adds ? this.write(p) : this.replaces(p);
       if (!nested && (c.writes.length || (c.words.length && !name) || (name && !(name === 'cd' || SETS_NAMES.has(name))))) this.folders.push(c.cwd);
       this.before++;
     }
@@ -151,6 +153,12 @@ class Facts {
 
   write(p: string): void {
     this.touches(p, 'write');
+  }
+
+  // What stood in the file is lost, and the request does not show it.
+  private replaces(p: string): void {
+    if (this.ground.disk.kind(p) === 'file' && !/^\/dev\//.test(p)) this.untold();
+    this.write(p);
   }
 
   visits(url: string): void {
@@ -171,6 +179,8 @@ class Facts {
       this.add('settings', `${settings}: ${name}`);
       if (settings.startsWith('git')) this.readdressed = true;
     }
+    // git's own folder and the CLI's: more than settings lies there.
+    if (!settings && (/\/\.(?:git|gemini|claude(?!\/worktrees\/))\/./i.test(`/${name}`) || (how === 'write' && /\/\.git$/i.test(`/${name}`)))) this.untold();
     if (mine) return;
     if (this.inMain(p)) this.add(`main-${how}`, path.relative(this.ground.main!.path, p) || 'all of it');
     else if (!settings) this.add(`outside-${how}`, name);
@@ -184,10 +194,32 @@ class Facts {
 
   private deletes(paths: string[]): void {
     if (!paths.length) return;
-    for (const p of paths) this.touches(p, 'delete');
-    const files = this.ground.disk.unknown(paths);
-    if (!files) return this.untold();
-    for (const file of files) this.add('unknown', this.nameOf(this.itself(file) ?? file));
+    const { disk } = this.ground;
+    const inGit = new Map<string, string[]>(); // by checkout
+    for (const given of paths) {
+      this.touches(given, 'delete');
+      const p = this.itself(given);
+      if (p === null) {
+        this.untold();
+        continue;
+      }
+      const isGit = /^\.git$/i.test(path.basename(p));
+      const dotGit = isGit ? p : path.join(p, '.git');
+      const kind = disk.kind(dotGit);
+      if (kind === 'folder') this.add('history', this.nameOf(dotGit));
+      else if (kind !== null) this.untold(); // a worktree or a submodule
+      if (isGit || /\/\.git\//i.test(p)) continue;
+      const root = disk.root(path.dirname(p)) ?? disk.root(p);
+      if (root) inGit.set(root, [...(inGit.get(root) ?? []), p]);
+    }
+    for (const [root, list] of inGit) {
+      const [unknown, changed] = [disk.unknown(list), disk.changed(root, list, false)];
+      const known = unknown && changed && disk.kind(path.join(root, '.gitmodules')) === null; // of a submodule it says nothing
+      if (!known || (this.commits && unknown.length + changed.length)) this.untold();
+      if (this.commits) continue;
+      for (const file of unknown ?? []) this.add('unknown', this.nameOf(this.itself(file) ?? file));
+      for (const file of changed ?? []) this.add('discard', this.nameOf(this.itself(file) ?? file));
+    }
   }
 
   private nameOf(p: string): string {
@@ -198,7 +230,9 @@ class Facts {
   // A link is deleted itself, not what it leads to.
   private itself(p: string): string | null {
     const dir = this.ground.disk.real(path.dirname(p));
-    return dir && path.join(dir, path.basename(p));
+    if (!dir) return null;
+    const [own, real] = [path.join(dir, path.basename(p)), this.ground.disk.real(p)];
+    return real?.toLowerCase() === own.toLowerCase() ? real : own; // the disk may not tell .GIT from .git
   }
 
   // The files that a word names; none when only the shell knows.
@@ -230,6 +264,20 @@ class Facts {
       } else at = path.join(at, part);
     }
     return at;
+  }
+
+  // What cp and mv put at the last of these: into it, when it is a folder.
+  private puts(words: Word[], cwd: string | null): void {
+    const { disk } = this.ground;
+    const to = words.at(-1)!;
+    const from = words.slice(0, -1).flatMap((w) => this.paths(w, cwd));
+    if (from.some((p) => disk.kind(p) !== 'file')) this.untold(); // what is in it, or that it is not there
+    for (const p of this.paths(to, cwd)) {
+      const kind = disk.kind(p);
+      if (kind === undefined || (kind === null && (to.text?.endsWith('/') || this.before))) this.untold();
+      if (kind === 'folder') from.forEach((f) => this.replaces(path.join(p, path.basename(f))));
+      else this.replaces(p);
+    }
   }
 
   // Whether it only runs a line of its own, which was read too.
@@ -294,7 +342,7 @@ class Facts {
         write(plain);
         return false;
       case 'tee':
-        write(plain);
+        plain.flatMap((w) => this.paths(w, cwd)).forEach((p) => (short('a') ? this.write(p) : this.replaces(p)));
         return false;
       case 'mkdir':
         if (short('m') || has('--mode')) break;
@@ -302,14 +350,17 @@ class Facts {
         return false;
       case 'mv': // takes them away from where they are, too
         if (plain.length < 2 || short('t')) break;
-        write(plain);
+        write(plain.slice(0, -1));
+        this.puts(plain, cwd);
         return false;
       case 'cp':
-      case 'ln':
       case 'ditto':
         if (plain.length < 2 || short('t')) break;
-        write([plain.at(-1)]);
+        this.puts(plain, cwd);
         return false;
+      case 'ln': // what is written through a link later goes somewhere else
+        if (plain.length > 1 && !short('t')) this.puts(plain, cwd);
+        break;
       case 'sed': {
         // Its program can write files and run commands: only the plainest are read.
         const isProgram = (w: Word, n: number) => (has('-e', '-ne') ? /^-n?e$/.test(args[n - 1]?.text ?? '') : w === plain.find((x) => x.text !== ''));
@@ -323,16 +374,21 @@ class Facts {
       case 'dd': {
         const to = args.find((w) => w.text?.startsWith('of=') && !w.raw.includes('~'))?.text!.slice(3);
         if (!to || !(cwd || path.isAbsolute(to))) break;
-        this.write(path.resolve(cwd ?? '/', to));
+        this.replaces(path.resolve(cwd ?? '/', to));
         return false;
       }
       case 'curl':
       case 'wget': {
         const file = name === 'curl' ? /^(?:-[a-zA-Z]*o|--output)$/ : /^(?:-[a-zA-Z]*O|--output-document)$/;
+        // Without a name for it, the file that comes gets one that the other side can choose.
+        if (name === 'curl' ? short('[OJ]') || has('--remote-name') : !args.some((w) => file.test(w.text ?? '') || /^-[a-zA-Z]*O-$/.test(w.text ?? ''))) this.untold();
         args.forEach((w, n) => {
           const before = args[n - 1]?.text ?? '';
-          if (n && file.test(before) && w.text !== '-') return write([w]);
-          if (/^(?:https?|ftp):\/\//i.test(w.known) && (!before.startsWith('-') || BEFORE_URL.test(before))) return this.visits(w.text ?? hostKnown(w.known));
+          if (n && file.test(before) && w.text !== '-') return this.paths(w, cwd).forEach((p) => this.replaces(p));
+          if (/^(?:https?|ftp):\/\//i.test(w.known) && (!before.startsWith('-') || BEFORE_URL.test(before))) {
+            if (w.text === null) this.untold(); // it can carry anything
+            return this.visits(w.text ?? hostKnown(w.known));
+          }
           // What it sends, or anything else that is not read here.
           if (!BEFORE_URL.test(w.text ?? '') && !file.test(w.text ?? '') && !/^(?:-m|--max-time)$/.test(w.text ?? '') && !/^(?:-m|--max-time)$/.test(before)) this.untold();
         });
@@ -441,6 +497,7 @@ class Facts {
       if (this.inMain(place)) this.add('main-run');
       else if (GIT_WRITES.has(sub)) this.touches(place, 'write');
     }
+    if (!GIT_LOOKS.has(sub) && !GIT_KEEPS.has(sub)) this.commits = true;
     const plain = args.filter((w, k) => !isOption(w) && !['-o', '--push-option', '--receive-pack', '--upload-pack', '--depth', '-b', '-B', '--branch', '--repo', '-j', '--jobs', '--reference', '--origin', '-m', '--message', '-F'].includes(args[k - 1]?.text ?? ''));
     if (GIT_LOOKS.has(sub)) {
       if (args.some((w) => /^--(?:ou|op|ext|textc|filt)|^-O/.test(w.known))) this.untold();
@@ -571,6 +628,7 @@ const STAYS = new Set(['cd', 'echo', 'printf', 'true', 'false', ':', 'exit', 'te
 // These only read, whatever their options say.
 const LOOKS = new Set(['basename', 'cat', 'cmp', 'cut', 'df', 'diff', 'dirname', 'du', 'grep', 'head', 'id', 'jq', 'ls', 'nl', 'ps', 'pwd', 'realpath', 'stat', 'tail', 'tr', 'type', 'uname', 'wc', 'which', 'whoami']);
 const GIT_LOOKS = new Set(['blame', 'cat-file', 'describe', 'diff', 'for-each-ref', 'grep', 'log', 'ls-files', 'ls-tree', 'merge-base', 'rev-list', 'rev-parse', 'shortlog', 'show', 'status']);
+const GIT_KEEPS = new Set(['push', 'fetch', 'ls-remote', 'clone', 'config', 'remote', 'worktree']); // the files here, and what is committed
 const GIT_WRITES = new Set(['add', 'am', 'apply', 'checkout', 'cherry-pick', 'clean', 'commit', 'merge', 'mv', 'pull', 'rebase', 'reset', 'restore', 'revert', 'rm', 'switch']);
 const BEFORE_URL = /^(?:-[sSLfkIvgi#0-9O]+|--(?:silent|show-error|location|fail|insecure|head|verbose|include|compressed|url|quiet|remote-name|no-verbose)|-[qncv]+(?:O-)?)$/;
 
@@ -621,14 +679,14 @@ export const shown = (p: string, home: string): string => (inside(p, home) ? `~$
 function settingsIn(p: string, home: string): string | null {
   const inHome = inside(p, home) ? p.slice(home.length + 1) : null;
   if (inHome !== null) {
-    if (/^\.(?:zshrc|zshenv|zprofile|zlogin|zlogout|bashrc|bash_profile|bash_login|bash_logout|profile)$|^\.config\/fish\/./.test(inHome)) return 'your shell';
-    if (/^\.gitconfig$|^\.config\/git\/./.test(inHome)) return 'git';
-    if (/^\.claude[^/]*\.json$|^\.claude[^/]*\/\.claude\.json$/.test(inHome)) return 'Claude Code';
-    if (/^\.gemini[^/]*\/(?:.*\/)?settings\.json$/.test(inHome)) return 'Antigravity';
+    if (/^\.(?:zshrc|zshenv|zprofile|zlogin|zlogout|bashrc|bash_profile|bash_login|bash_logout|profile)$|^\.config\/fish\/./i.test(inHome)) return 'your shell';
+    if (/^\.gitconfig$|^\.config\/git\/./i.test(inHome)) return 'git';
+    if (/^\.claude[^/]*\.json$|^\.claude[^/]*\/\.claude\.json$/i.test(inHome)) return 'Claude Code';
+    if (/^\.gemini[^/]*\/(?:.*\/)?settings\.json$/i.test(inHome)) return 'Antigravity';
   }
-  if (/^(?:\/private)?\/etc\/(?:zshrc|zshenv|zprofile|bashrc|profile|shells|paths(?:\.d\/.+)?)$/.test(p)) return 'the shell for every user of this Mac';
-  if (/\/\.git\/(?:config|hooks\/[^/]+|info\/[^/]+)$/.test(p)) return 'git in that repository';
-  if (/\/\.claude[^/]*\/settings(?:\.local)?\.json$/.test(p)) return 'Claude Code';
+  if (/^(?:\/private)?\/etc\/(?:zshrc|zshenv|zprofile|bashrc|profile|shells|paths(?:\.d\/.+)?)$/i.test(p)) return 'the shell for every user of this Mac';
+  if (/\/\.git\/(?:config|hooks\/[^/]+|info\/[^/]+)$/i.test(p)) return 'git in that repository';
+  if (/\/\.claude[^/]*\/settings(?:\.local)?\.json$/i.test(p)) return 'Claude Code';
   return null;
 }
 

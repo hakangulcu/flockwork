@@ -84,7 +84,10 @@ describe('text from outside', () => {
     more();
     await turn('A');
     expect(said).toEqual([expect.stringMatching(/^Suggested the task "helper" .* not started: you have read text from outside \(the web\)/), expect.stringMatching(/^Started the task "wanted"/)]);
-    expect(h.engine.snapshot().tasks.map((t) => [t.name, t.status])).toEqual([['helper', 'suggested'], ['wanted', 'open']]);
+    expect(h.engine.snapshot().tasks.map((t) => [t.name, t.status, t.reason])).toEqual([
+      ['helper', 'suggested', 'Waits for your Start: the chat has read text from outside since you wrote (the web). the page says so'],
+      ['wanted', 'open', 'the user said so'],
+    ]);
   });
 
   it('is said in the header, which no text and no summary can take back', async () => {

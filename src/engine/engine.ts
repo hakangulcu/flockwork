@@ -6662,11 +6662,13 @@ export class Engine {
         }
       }
     }
-    const task = this.taskRecord(project, args.name, project.baseBranch, 'suggested', caller.id, args.reason);
+    // The user asked for a start and gets a suggestion: they read why.
+    const reason = args.startNow && !r.userSpokeLast && caller.readOutside ? `Waits for your Start: the chat has read text from outside since you wrote (${caller.readOutside.what}). ${args.reason}` : args.reason;
+    const task = this.taskRecord(project, args.name, project.baseBranch, 'suggested', caller.id, reason);
     this.tasks.set(task.id, task);
     this.saveTask(task);
-    this.newMessage({ from: caller.id, to: 'user', kind: 'new_task', text: task.name, reason: args.reason, status: 'delivered' });
-    this.notify(caller, `${caller.name} suggests a task`, `${task.name}: ${args.reason}`.slice(0, 200));
+    this.newMessage({ from: caller.id, to: 'user', kind: 'new_task', text: task.name, reason: reason, status: 'delivered' });
+    this.notify(caller, `${caller.name} suggests a task`, `${task.name}: ${reason}`.slice(0, 200));
     return { text: `Suggested the task "${task.name}" (id ${task.id}). The user starts it from the map.${why}` };
   }
 
