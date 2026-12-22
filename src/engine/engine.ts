@@ -721,10 +721,7 @@ export class Engine {
       options.openElsewhereCheckMs && options.openElsewhereCheckMs * 5,
     );
     this.peers = new PeerMessages({
-      lost: (chat, message) => {
-        const account = this.accounts.get(chat.accountId);
-        this.lostEnds.add({ ...message, file: (account && this.adapters[account.provider]?.sessionFile?.(account, chat.sessionId!, chat.cwd)) ?? null });
-      },
+      lost: (message) => this.lostEnds.add(message),
       app: claudeApp,
       left: () => this.leftChats(),
       bring,

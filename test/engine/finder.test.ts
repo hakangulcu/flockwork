@@ -752,6 +752,58 @@ it('finds the closed chat at the other end of a message by its id in that file, 
   expect(h.engine.snapshot().messages).toHaveLength(2);
 });
 
+const sends = (n: string, to: string, message: string) => [calls(n, 'SendMessage', { to, summary: `S${n}`, message }), gives(n, 'sent', { success: true, message: 'sent', msg_id: `m-${n}` })];
+const gets = (n: string, body: string) => ({ type: 'user', uuid: `got-${n}`, isMeta: true, origin: { kind: 'peer', from: 'uds:/tmp/x.sock', verifiedPeerPid: 999991, msg_id: `m-${n}`, name: 'planner', body }, message: { role: 'user', content: body } });
+
+it('names no chat for a message that a fork has too, also when the app has the first of them or another file lies between', async () => {
+  const [app, web, lib] = [repo('code/app'), repo('code/web'), repo('code/lib')];
+  session('s-out', app, 'Taken out');
+  await open('s-out', app);
+  await start();
+  await h.waitFor(() => h.chat('Taken out'), 'the chat');
+  await h.cmd({ type: 'remove_chat', chatId: h.chat('Taken out').id });
+  session('s-plan', app, 'Planner');
+  write(fileOf('s-plan', app), ...sends('1', 'builder', 'Build it'), ...sends('2', 'tester', 'Test it'));
+  session('s-out-fork', app, 'Fork of the one taken out');
+  for (const sid of ['s-out', 's-out-fork']) write(fileOf(sid, app), gets('2', 'Test it'));
+  for (const [i, [sid, dir]] of ([['s-build-fork', web], ['s-between', lib], ['s-build', web]] as const).entries()) {
+    session(sid, dir, sid);
+    if (dir === web) write(fileOf(sid, dir), gets('1', 'Build it'));
+    fs.utimesSync(fileOf(sid, dir), Date.now() / 1000, Date.now() / 1000 - i);
+  }
+  await open('s-plan', app);
+  await h.waitFor(() => h.engine.snapshot().messages.length === 2, 'both messages');
+  await looks();
+  expect(h.engine.snapshot().messages.map((m) => m.to).sort()).toEqual(['not-found:builder', 'not-found:tester']);
+  expect(chats().map((c) => c.name)).toEqual(['Planner']);
+});
+
+it('keeps one message when a fork of its sender is read before the other chat turns up, and after', async () => {
+  const dir = repo('code/app');
+  for (const sid of ['s-plan', 's-fork-1', 's-fork-2']) {
+    session(sid, dir, sid);
+    write(fileOf(sid, dir), ...sends('1', 'ghost', 'Are you there?'));
+  }
+  await open('s-plan', dir);
+  await start();
+  const all = () => h.engine.snapshot().messages;
+  await h.waitFor(() => all().length, 'the message');
+  const { id } = all()[0]!;
+  const from = h.chat('s-plan').id;
+  await open('s-fork-1', dir);
+  await h.waitFor(() => h.chat('s-fork-1'), 'the first fork');
+  await looks(600);
+  expect(all()).toMatchObject([{ id, from, to: 'not-found:ghost' }]);
+  session('s-ghost', dir, 'Ghost');
+  write(fileOf('s-ghost', dir), gets('1', 'Are you there?'));
+  await open('s-ghost', dir);
+  await h.waitFor(() => all().some((m) => m.to === h.chat('Ghost')?.id), 'its chat');
+  await open('s-fork-2', dir);
+  await h.waitFor(() => h.chat('s-fork-2'), 'the second fork');
+  await looks(600);
+  expect(all()).toMatchObject([{ id, from, to: h.chat('Ghost').id }]);
+});
+
 it('makes a found chat one of the app when the user imports it, with nothing twice', async () => {
   const dir = repo('code/app');
   session('s-1', dir, 'Fix the login');

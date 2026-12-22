@@ -1,10 +1,10 @@
 // The other end of a message that went over a local socket, when that chat was closed before the app ever saw it. The sender's
 // file has only its name, and the CLI's record of it is gone with its process; but the file of each side has the message's id.
-// - Only files are looked into that no chat of the app holds and that were written since the message, those of the same project
-//   first, until every id is found. Each is read once, from its end back to three days ago; which messages it has stays kept
-//   with its size and time, so a start with hundreds of old sessions reads nothing.
-// - Without the id in exactly one file no chat is named: a name alone is a guess. The message then stands with that name in
-//   words, and gets its chat if one turns up.
+// - All files that were written since the message are looked into, each once, from its end back to three days ago. Which messages
+//   it has stays kept with its size and time, so a start with hundreds of old sessions reads nothing.
+// - Without the id in exactly one of them no chat is named: a name alone is a guess, and a fork's file has copies of the lines of
+//   the first. So a file that a chat of the app holds counts too, also of one that the user took out, but does not come in. The
+//   message then stands with that name in words, and gets its chat if one turns up.
 import fs from 'node:fs';
 import path from 'node:path';
 import { appError } from '../shared/clean.js';
@@ -26,7 +26,6 @@ export interface Lost {
   msgId: string;
   side: 'sent' | 'received'; // the one that the app has
   at: IsoTime;
-  file: string | null; // of the chat that has it: its folder comes first
 }
 
 export interface LostDeps {
@@ -94,24 +93,23 @@ export class LostEnds {
     const wanted = [...this.lost.values()];
     if (!wanted.length || !deps.on()) return this.lost.clear();
     const from = Math.min(...wanted.map((l) => Date.parse(l.at))) - SLACK_MS;
-    const near = new Set(wanted.flatMap((l) => (l.file ? [path.basename(path.dirname(l.file))] : [])));
-    const all = await this.files(from);
-    all.sort((a, b) => Number(near.has(b.folder)) - Number(near.has(a.folder)) || b.mtimeMs - a.mtimeMs);
 
     const index = JSON.parse(deps.store.setting(INDEX) ?? '{}') as Record<string, Has>;
     const holder = new Map<string, Set<string>>(); // message and side -> the sessions whose files have it
     const has = (l: Lost) => holder.get(`${l.side === 'sent' ? 'received' : 'sent'} ${l.msgId}`);
     let read = false;
-    for (const [i, f] of all.entries()) {
-      // Of a folder all files are read: a second one with the id is a fork's, and then it is not sure whose it is.
-      if (all[i - 1]?.folder !== f.folder && wanted.every(has)) break;
+    let whole = true;
+    for (const f of await this.files(from)) {
       let known: Has | undefined = index[f.file];
       if (!known || known.size !== f.size || known.mtimeMs !== f.mtimeMs) {
         const grew = known && known.size < f.size ? known : null;
         const since = deps.now() - BACK_MS;
         const more = await messageIdsIn(f.file, grew?.size ?? 0, since).catch(() => null);
         if (this.stopped) return;
-        if (!more) continue;
+        if (!more) {
+          whole = false; // it may have the id too
+          continue;
+        }
         known = { size: f.size, mtimeMs: f.mtimeMs, since: grew?.since ?? since, sent: [...new Set([...(grew?.sent ?? []), ...more.sent])], received: [...new Set([...(grew?.received ?? []), ...more.received])] };
         index[f.file] = known;
         read = true;
@@ -121,11 +119,11 @@ export class LostEnds {
     if (read) deps.store.putSetting(INDEX, JSON.stringify(Object.fromEntries(Object.entries(index).filter(([, h]) => deps.now() - h.mtimeMs < BACK_MS))));
 
     for (const l of wanted) {
-      const sessions = has(l);
+      const [sessionId, second] = has(l) ?? [];
       if (this.stopped) return;
-      if (sessions?.size === 1) {
+      if (whole && sessionId && !second && !deps.holds(sessionId)) {
         this.lost.delete(l.msgId);
-        await deps.found(l, [...sessions][0]!);
+        await deps.found(l, sessionId);
       } else {
         if (++l.tries >= TRIES) this.lost.delete(l.msgId);
         if (l.tries === 1 && deps.open(l.msgId)) deps.notFound(l);
@@ -133,8 +131,8 @@ export class LostEnds {
     }
   }
 
-  // The session files that no chat of the app holds and that were written since.
-  private async files(since: number): Promise<{ file: string; folder: string; sessionId: string; size: number; mtimeMs: number }[]> {
+  // The session files that were written since.
+  private async files(since: number): Promise<{ file: string; sessionId: string; size: number; mtimeMs: number }[]> {
     const roots = new Set(this.deps.accounts().map((a) => realPath(path.join(claudeConfigRoot(a, this.deps.home), 'projects'))));
     const names = (await Promise.all([...roots].map(claudeSessionFiles))).flat();
     const out: Awaited<ReturnType<LostEnds['files']>> = [];
@@ -143,8 +141,7 @@ export class LostEnds {
       while (next < names.length) {
         const file = names[next++]!;
         const st = await fs.promises.stat(file).catch(() => null);
-        const sessionId = path.basename(file, '.jsonl');
-        if (st && st.mtimeMs >= since && !this.deps.holds(sessionId)) out.push({ file, folder: path.basename(path.dirname(file)), sessionId, size: st.size, mtimeMs: st.mtimeMs });
+        if (st && st.mtimeMs >= since) out.push({ file, sessionId: path.basename(file, '.jsonl'), size: st.size, mtimeMs: st.mtimeMs });
       }
     };
     await Promise.all(Array.from({ length: PARALLEL }, worker));

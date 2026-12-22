@@ -4,20 +4,21 @@
 import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import type {
-  Account,
-  AccountLimits,
-  Chat,
-  Id,
-  IsoTime,
-  Message,
-  PairCount,
-  Project,
-  RuleScope,
-  RuleSet,
-  Task,
-  TranscriptEvent,
-  TranscriptItem,
+import {
+  NOT_FOUND,
+  type Account,
+  type AccountLimits,
+  type Chat,
+  type Id,
+  type IsoTime,
+  type Message,
+  type PairCount,
+  type Project,
+  type RuleScope,
+  type RuleSet,
+  type Task,
+  type TranscriptEvent,
+  type TranscriptItem,
 } from '../shared/protocol.js';
 import type { AsideItem, GeminiSessionFingerprint } from './adapters/gemini-common.js';
 
@@ -161,8 +162,6 @@ type Row = Record<string, unknown>;
 // The ids of what a command of one chat asked another begin so (started.ts).
 export const RUN_ID = 'run-';
 export const pastKey = (chatId: Id): string => `past-messages:${chatId}`; // setting: what a chat wrote before the app had it is read
-// A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
-export const NOT_FOUND = 'not-found:';
 const FROM = "json_extract(data, '$.from')";
 
 const parse = <T>(row: Row | undefined): T | undefined => (row ? (JSON.parse(String(row.data)) as T) : undefined);

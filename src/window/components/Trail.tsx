@@ -1,7 +1,7 @@
 // What happened between an order and its result. Left the tree of who worked on it and what each did, right the chosen step
 // in full. It lies over the window, which stays as it was beneath: closing it goes back to where the user was.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { Chat, EngineEvent, Id, Trail, TrailDetail, TrailOf, TrailStep } from '../../shared/protocol';
+import { NOT_FOUND, type Chat, type EngineEvent, type Id, type Trail, type TrailDetail, type TrailOf, type TrailStep } from '../../shared/protocol';
 import { appWords, gist, readIncoming } from '../exchanges';
 import { firstSentence, preview } from '../markdown';
 import { Model, askedTo, clock, shortPath, tok } from '../model';
@@ -480,7 +480,7 @@ function Detail({ model, conn, run, of, trail, step, now, onHistory, onOpenChat,
                 Find it in History
               </Button>
             )}
-            {place && !left && (
+            {place && !left && !place.chatId.startsWith(NOT_FOUND) && (
               <Button small disabled={!target} title={target ? `Open ${target.name} at this place` : 'This chat is not in the app any more: Import can bring it back.'} onClick={() => onOpenChat(place.chatId, place.seq, step.id)}>
                 {target ? 'Open the chat here' : 'The chat was removed'}
               </Button>

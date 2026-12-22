@@ -19,13 +19,13 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { appError } from '../shared/clean.js';
-import type { Account, Chat, Id, IsoTime, Message } from '../shared/protocol.js';
+import { NOT_FOUND, type Account, type Chat, type Id, type IsoTime, type Message } from '../shared/protocol.js';
 import { claudeConfigRoot } from './adapters/claude-common.js';
 import { isPidAlive } from './adapters/common.js';
 import type { ImportedTranscriptEntry, PeerLine } from './adapters/types.js';
 import type { ClaudeApp } from './claude-app.js';
 import type { Lost } from './lost-ends.js';
-import { NOT_FOUND, type Store } from './store.js';
+import type { Store } from './store.js';
 
 const START_SLACK_MS = 1_000; // the record's start time is given to the second
 const SENT_SLACK_MS = 60_000; // the result that says a message went out can be written after the other side has it
@@ -43,7 +43,7 @@ export interface PeerDeps {
   bring(sessionId: string): Promise<void>; // a closed chat comes in, if there is one (closed.ts)
   accounts(): Account[];
   saveMessage(message: Message): void;
-  lost(chat: Chat, message: Omit<Lost, 'file'>): void; // its other chat is not known: the files of closed ones may say it (lost-ends.ts)
+  lost(message: Lost): void; // its other chat is not known: the files of closed ones may say it (lost-ends.ts)
   offer(chat: Chat, sessionId: string): void; // a chat outside the app that this one talked to
   log(line: string): void;
 }
@@ -142,7 +142,8 @@ export class PeerMessages {
       const other = this.known().find((c) => c.id === kept.chatId);
       if (other) return this.make(peer.msgId, peer.side === 'sent' ? [mine, kept] : [kept, mine], kept.message);
     }
-    if (kept?.chatId === chat.id) return; // read again
+    // Read again, or a fork's copy of it: the first that was read keeps it.
+    if (kept && (kept.chatId === chat.id || (kept.side === peer.side && this.known().some((c) => c.id === kept.chatId)))) return;
 
     const sessionId = await this.otherSession(chat.sessionId, Date.parse(at), peer);
     const other = await this.other(sessionId);
@@ -150,12 +151,12 @@ export class PeerMessages {
     if (sessionId) {
       if (other && other.id !== chat.id) {
         const half: Half = { chatId: other.id, side: peer.side === 'sent' ? 'received' : 'sent', summary: null, text: '', at };
-        return this.make(peer.msgId, peer.side === 'sent' ? [mine, half] : [half, mine]);
+        return this.make(peer.msgId, peer.side === 'sent' ? [mine, half] : [half, mine], kept?.message);
       }
       this.deps.offer(chat, sessionId);
     }
-    this.deps.store.putSetting(key, JSON.stringify(mine));
-    if (!sessionId) this.deps.lost(chat, { msgId: peer.msgId, side: peer.side, at });
+    this.deps.store.putSetting(key, JSON.stringify({ ...mine, message: kept?.message }));
+    if (!sessionId) this.deps.lost({ msgId: peer.msgId, side: peer.side, at });
   }
 
   // Those with one side that were there before the engine started.
@@ -163,7 +164,7 @@ export class PeerMessages {
     for (const { key, value } of this.deps.store.settingsFrom(keyOf(''))) {
       const kept = parseKept(value);
       const chat = kept && 'chatId' in kept ? this.known().find((c) => c.id === kept.chatId) : undefined;
-      if (chat) this.deps.lost(chat, { msgId: key.slice(keyOf('').length), side: (kept as Half).side, at: (kept as Half).at });
+      if (chat) this.deps.lost({ msgId: key.slice(keyOf('').length), side: (kept as Half).side, at: (kept as Half).at });
     }
   }
 
@@ -175,11 +176,13 @@ export class PeerMessages {
   // Nobody knows the other chat: the message stands with its name in words, until one turns up that has it too.
   notFound(msgId: string): void {
     const kept = parseKept(this.deps.store.setting(keyOf(msgId)));
-    if (!kept || 'done' in kept || kept.message || !this.known().some((c) => c.id === kept.chatId)) return;
+    if (!kept || 'done' in kept || !this.known().some((c) => c.id === kept.chatId)) return;
+    const stands = kept.message ? this.deps.store.getMessage(kept.message) : undefined;
+    if (stands && kept.chatId === (kept.side === 'sent' ? stands.from : stands.to)) return;
     const there = `${NOT_FOUND}${kept.name ?? ''}`;
     const [from, to] = kept.side === 'sent' ? [kept.chatId, there] : [there, kept.chatId];
     const called = kept.name ? `a chat called "${kept.name}"` : 'another chat';
-    const message: Message = { ...told(from, to, kept.text, kept.summary, kept.at), statusReason: `${kept.side === 'sent' ? 'To' : 'From'} ${called}, which this app did not find.` };
+    const message: Message = { ...told(from, to, kept.text, kept.summary, kept.at), statusReason: `${kept.side === 'sent' ? 'To' : 'From'} ${called}, which this app did not find.`, ...(kept.message ? { id: kept.message } : {}) };
     this.deps.store.atomic(() => {
       this.deps.saveMessage(message);
       this.deps.store.putSetting(keyOf(msgId), JSON.stringify({ ...kept, message: message.id }));

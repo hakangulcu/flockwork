@@ -1,9 +1,9 @@
 // What stands between two chats for as long as the app has them: how many messages went each way, the first and the last time,
 // and which chat of the Claude app started which. For the user's own window only: no chat is told any of it.
 import { appError } from '../shared/clean.js';
-import type { Chat, Id, Message, PairCount } from '../shared/protocol.js';
+import { NOT_FOUND, type Chat, type Id, type Message, type PairCount } from '../shared/protocol.js';
 import type { ClaudeApp } from './claude-app.js';
-import { NOT_FOUND, type Store } from './store.js';
+import type { Store } from './store.js';
 
 const LOOK_MS = 2_000;
 
