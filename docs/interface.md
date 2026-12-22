@@ -2,6 +2,29 @@
 
 Reference for Home, the map, CLI screens inside the app, drawn terminals, live subagents, `!command`, chats that are open outside the app, going on with them here, importing older chats, triage, keyboard shortcuts and chat lifecycle.
 
+## The new look
+
+Home, All projects, the map of a project and what opens at the right are new, and on by default. **Settings, Look, Earlier look** brings the earlier pages back; the window loads again and keeps its place. Where the sections below describe the page Home, All projects, the map or the panel beside it, they describe the earlier look.
+
+- **Home** says what waits for you, what is at work and what came out since you looked. A question can be answered right there.
+- **All projects** has a column for each project: your order, who works on it with how many agents, and the results. Press a project's name to go to its map.
+- **The map** shows one project: you, the chats you gave work to, the chats and agents they lead, and what they write to each other. Drag to move it, pinch or `⌘+` and `⌘−` to zoom, `⌘0` to fit.
+- **The side** opens over the right edge of every page and nothing of the page moves: a chat with its real terminal, an agent, a team, the messages of two chats, a task. **On the map** shows the same thing on its map. `Escape` goes back one step.
+- A colour says whose model it is: orange Claude, blue Gemini. Yellow waits for you, red failed. The colour and the sign chosen for an account show in the earlier look only.
+
+| Earlier | Now |
+|---|---|
+| The list at the left | **…**, List of chats, or `⌘F`, on every page; it lies over the page |
+| The panel of a chat, full size | The side; the arrows at its top right open it over the whole window |
+| The panel of a task | The side; from the list, from the search, from All projects |
+| Messages of all chats | **Messages** in the bottom line, as before |
+| Find or do anything | `⌘K`; it finds agents and words in the chats too |
+| Import chats, History, Settings | **…** at the top right, as before |
+| What is left of each account | The bottom line, as before |
+| The next chat that waits | `⌘J`, on every page |
+
+The new map cannot do these yet; the earlier look has them: drag tasks and put them in groups, with undo; areas of tasks and folding them; **Start** and **Dismiss** of a suggested task on the map (they are in the task's side); chats of another project that this one talks with.
+
 ## Home, the map and the top bar
 
 The window opens on **Home**. Its first lines say how many chats need you, how many work, and which account is full or has less than 15% of its week or of its 5 hours left. Below them it shows, from top to bottom:
