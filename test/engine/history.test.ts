@@ -57,7 +57,8 @@ describe('the parts of a transcript', () => {
     put(...Array.from({ length: 20 }, (_, i) => back(`r${i}`, 'x'.repeat(300_000))), back('huge', 'x'.repeat(3_000_000)));
     expect(seqs((await part({ before: null })).events)).toEqual([21]);
     expect((await part({ before: 21 })).events).toHaveLength(3);
-    put(call('a', null, 'Agent'), agent('a', 'started'), ...Array.from({ length: 20 }, (_, i) => [call(`s${i}`, 'a'), back(`s${i}`, 'x'.repeat(90_000))]).flat()); // each is packed at once
+    put(call('a', null, 'Agent'), agent('a', 'started'));
+    for (let i = 0; i < 20; i++) put(call(`s${i}`, 'a'), back(`s${i}`, 'x'.repeat(90_000))); // each is packed at once
     expect((await part({ agent: 'a' })).events.filter((e) => e.item.type === 'tool_result')).toHaveLength(12);
   });
 

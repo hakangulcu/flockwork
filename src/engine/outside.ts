@@ -74,8 +74,9 @@ export function loadFollowCursor(store: Store, chatId: Id): FollowCursor | null 
   try {
     const parsed = JSON.parse(raw) as Partial<FollowCursor>;
     if (!parsed || typeof parsed.file !== 'string' || typeof parsed.offset !== 'number') return null;
-    const agents = store.setting(`${AGENTS_KEY_PREFIX}${chatId}`);
-    if (agents !== undefined) parsed.agents = (JSON.parse(agents) as FollowCursor['agents'] | null) ?? undefined; // before it was kept apart it stood in the rest
+    // An older version of the app writes them only into the rest: the larger one of each file is where the app is.
+    const apart = JSON.parse(store.setting(`${AGENTS_KEY_PREFIX}${chatId}`) ?? 'null') as FollowCursor['agents'] | null;
+    for (const [name, to] of Object.entries(apart ?? {})) parsed.agents = { ...parsed.agents, [name]: Math.max(to, parsed.agents?.[name] ?? 0) };
     return {
       file: parsed.file,
       dev: Number(parsed.dev ?? 0),
@@ -114,9 +115,8 @@ function floorOf(store: Store, chatId: Id): string | null {
 
 export function saveFollowCursor(store: Store, chatId: Id, cursor: FollowCursor): void {
   floors.get(store)?.set(chatId, cursor.floor ?? null);
-  const { agents, ...rest } = cursor;
-  store.putSetting(`${FOLLOW_KEY_PREFIX}${chatId}`, JSON.stringify(rest));
-  saveAgentOffsets(store, chatId, agents);
+  store.putSetting(`${FOLLOW_KEY_PREFIX}${chatId}`, JSON.stringify(cursor));
+  saveAgentOffsets(store, chatId, cursor.agents);
 }
 
 // Apart from the rest: while agents work it changes every second, and the rest is ten times as long.
