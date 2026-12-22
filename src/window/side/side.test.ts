@@ -37,6 +37,10 @@ test('the words under a name say whom it leads, how its agents stand and with wh
   const words = aroundOf(model, lead);
   expect(words.map((w) => w.text)).toEqual(['Leads design', '2 agents at work', '1 silent', '1 failed', '1 finished', '1 stopped', '3 messages with design']);
   expect(words[1]!.to).toEqual({ kind: 'team', chatId: 'lead', name: '2 agents', agentIds: ['x', 'y'] });
+  // What failed for an earlier order is no news any more, and the list has no room for all of the day.
+  const later = aroundOf(model, { ...lead, agentsFrom: ago(1), agentsMore: 12 });
+  expect([words, later].map((l) => l.find((w) => w.key === 'failed')!.is)).toEqual(['failed', undefined]);
+  expect(later.find((w) => w.key === 'ended')).toMatchObject({ text: '12 more ended today', to: { agentIds: ['x', 'y', 'z', 'f', 's'] } });
 });
 
 test('an agent that waits for its own agents is as silent as they are, and a time of another day has its day', () => {
