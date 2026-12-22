@@ -44,6 +44,7 @@ import { HookServer, statusLineOf, writeSettings } from './claude-hooks.js';
 import { SCREEN_ENV, ScreenChat } from './claude-screen.js';
 import { UNSUPPORTED_CLAUDE_USAGE, parseClaudeLimit, parseClaudeUsageJson } from './claude-usage.js';
 import { EFFORTS, EventHub, StderrTail, findCli, parseVersion, killTree, removeDir, runCommand, stopProcess, withEmptyDir, parseLine } from './common.js';
+import { watchGroup } from './own-group.js';
 import { loadPty } from './pty-screen.js';
 import {
   type AccountProbe,
@@ -311,6 +312,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
         stdio: ['pipe', 'pipe', 'pipe'],
         detached: true, // its own process group, so stop() also ends what the CLI started
       });
+      void watchGroup(child);
       const removeConfig = () => rmSync(config, { force: true });
       child.once('exit', removeConfig);
       child.once('error', removeConfig);

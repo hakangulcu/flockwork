@@ -1,9 +1,11 @@
 // What the terminal view adds to the engine: the user's own shell commands ("!command"), and text shown while it is written.
+import { spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { TranscriptEvent, TranscriptItem } from '../../src/shared/protocol.js';
+import { ENGINE_MARK } from '../../src/engine/adapters/own-group.js';
 import { Store } from '../../src/engine/store.js';
 import { gate, startHarness, type Harness } from './harness.js';
 
@@ -140,14 +142,21 @@ describe('a shell command of the user', () => {
     expect(alive(beta!)).toBe(false);
   });
 
-  it('is ended by the next engine when its own was killed, also what it left in the background; not a group from before the Mac started', async () => {
+  it('is ended by the next engine when its own was killed, also what it left in the background; not the group of another program that has its number now', async () => {
     h = await startHarness();
     await h.setup({ Alpha: 'Claude Work', Beta: 'Claude Work' });
     const store = new Store(h.dataDir);
     let next: Harness | null = null;
+    let stranger: number | undefined;
     try {
-      for (const name of ['Alpha', 'Beta']) await run(name, `sleep 60 & echo $! > '${path.join(h.dataDir, name)}'`);
+      process.env[ENGINE_MARK] = '99999999'; // as the engine that is killed below sets it for all it starts
+      // Not `sleep`: macOS does not show the environment of its own programs.
+      const waits = `'${process.execPath}' -e 'setTimeout(() => {}, 60000)' & echo $!`;
+      for (const name of ['Alpha', 'Beta']) await run(name, `${waits} > '${path.join(h.dataDir, name)}'`);
       const [alpha, beta] = await pids(h.dataDir, 'Alpha', 'Beta');
+      delete process.env[ENGINE_MARK];
+      const other = spawn('/bin/sh', ['-c', `${waits} > '${path.join(h.dataDir, 'other')}'`], { detached: true, stdio: 'ignore' });
+      [stranger] = await pids(h.dataDir, 'other');
       const records = await h.waitFor(() => (store.listProcesses().length === 2 ? store.listProcesses() : null), 'the records');
       await h.waitFor(() => !records.some((r) => alive(r.pid)), 'the shells ended');
       // The data as a killed engine leaves it.
@@ -156,8 +165,9 @@ describe('a shell command of the user', () => {
       copyFileSync(path.join(h.dataDir, 'orchestrator.db'), path.join(copy, 'orchestrator.db'));
       const left = new Store(copy);
       for (const r of records) {
-        const before = r.chatId === h.chat('Beta').id;
-        left.putProcess({ ...r, engine: { pid: 99_999_999, startedAt: before ? 'Sat Jan  1 00:00:00 2000' : r.engine.startedAt } });
+        const engine = { pid: 99_999_999, startedAt: r.engine.startedAt };
+        left.dropProcess(r.pid);
+        left.putProcess({ ...r, pid: r.chatId === h.chat('Beta').id ? other.pid! : r.pid, engine });
       }
       left.close();
       next = await startHarness({ dataDir: copy });
@@ -165,8 +175,10 @@ describe('a shell command of the user', () => {
       for (const name of ['Alpha', 'Beta']) await next.cmd({ type: 'send', chatId: next.chat(name).id, text: 'hi' });
       await next.waitFor(() => next!.turns.length === 2, 'the turns'); // a chat starts only once its leftovers are gone
       expect(next.turns.find((t) => t.chat === 'Alpha')!.prompt).toContain('(The app closed before it was done.)');
-      expect([alpha!, beta!].map(alive)).toEqual([false, true]);
+      expect([alpha!, beta!, stranger!].map(alive)).toEqual([false, true, true]);
     } finally {
+      delete process.env[ENGINE_MARK];
+      if (stranger && alive(stranger)) process.kill(stranger);
       store.close();
       await next?.close();
     }

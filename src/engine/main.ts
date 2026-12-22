@@ -10,6 +10,7 @@ import { appError, oneLine } from '../shared/clean.js';
 import { IN_CHAT, dataDirOf } from '../shared/orch.js';
 import { PROTOCOL_VERSION, type EngineReady } from '../shared/protocol.js';
 import { createAdapters } from './adapters/index.js';
+import { ENGINE_MARK } from './adapters/own-group.js';
 import type { Adapters } from './adapters/types.js';
 import { addAccountEntry, loadAccountEntries, normalizedAccountKey, parseHiddenAccounts, parseRemovedAccounts, removeAccountEntry, updateAccountEntry } from './accounts.js';
 import { openDoor, type Door } from './door.js';
@@ -32,6 +33,7 @@ process.stderr.on('error', () => {});
 async function main(): Promise<void> {
   cleanEnv(process.env);
   void findGit();
+  process.env[ENGINE_MARK] = String(process.pid);
   process.env[IN_CHAT] = '1'; // every chat's commands get it: `orch` refuses there
   // Absolute: the CLIs get files in it by name, and run in the projects' folders.
   const dataDir = dataDirOf(process.env);
