@@ -175,6 +175,17 @@ it('says "at least" of a turn that was cut, by a stop or a crash, unless the CLI
   expect(used(h.engine.snapshot(), task)).toMatchObject({ input: 10 });
 }, 30_000);
 
+it('a turn that a limit cut without a word of its tokens is a gap for Grok, and nothing for Claude, which was refused at once', async () => {
+  h = await startHarness();
+  const store = new Store(path.join(h.dataDir, 'own'));
+  const chat = (id: string) => ({ id, name: id, taskId: null, accountId: id, sessionId: `s-${id}`, createdAt: new Date().toISOString() }) as Chat;
+  const tally = new Tally({ store, now: Date.now, chat: () => undefined, chats: () => [], tasks: new Map(), provider: (id) => id as 'grok', sessionFile: () => null, emit: () => {} });
+  for (const id of ['claude', 'grok']) tally.cut(chat(id), true);
+  expect(tally.state().use!.chats.map((c) => [c.chatId, c.today.gaps])).toEqual([['grok', true]]);
+  tally.shutdown();
+  store.close();
+});
+
 it('counts for a task what a chat used in it: not what it did before it was imported, and also after the task is finished', async () => {
   h = await startHarness();
   const { projectId, taskId } = (await h.setup({}, { task: true })) as { projectId: string; taskId: string };
