@@ -88,7 +88,7 @@ function Parts() {
             value={tab}
             shown={tab === 'terminal' ? 'Claude Work' : 'Gemini'}
             options={[
-              { value: 'terminal', label: 'Claude Work', lead: <AccountIcon account={WORK} />, note: 'Full until 00:10' },
+              { value: 'terminal', label: 'Claude Work', lead: <AccountIcon account={WORK} />, note: 'Used up until 00:10' },
               { value: 'messages', label: 'Gemini', lead: <AccountIcon account={GEMINI} />, line: true },
             ]}
             onChoose={setTab}

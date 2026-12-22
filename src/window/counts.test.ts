@@ -32,7 +32,7 @@ it.each<[string, Partial<Chat>, [waits: number, chats: number, agents: number]]>
   const model = new Model({ ...app, chats: [plain(over)] }, {});
   const c = countOf(model);
   expect([c.waits.length, c.chats, c.agents]).toEqual(counted);
-  expect(countOf(new Model({ ...app, chats: [plain(over)] }, {}, new Set(), Date.now(), undefined, true))).toEqual({ waits: [], chats: 0, agents: 0, reads: false }); // not connected
+  expect(countOf(new Model({ ...app, chats: [plain(over)] }, {}, new Set(), Date.now(), undefined, true))).toEqual({ waits: [], asks: [], chats: 0, agents: 0, reads: false }); // not connected
 });
 
 it('says them in one way', () => {
@@ -47,9 +47,9 @@ it('the tabs, the bottom line, Home, All projects and the maps say the same numb
   expect([waits.length > 1, chats > 1, agents > 1]).toEqual([true, true, true]);
 
   const bar = renderToStaticMarkup(createElement(StatusBar, { model, needs: waits.length, status: 'open', engineNote: '', onNeeds() {}, onSetup() {}, children: null })).replace(/<[^>]*>/g, '');
-  expect(bar).toContain(`${chats} chats at work${waits.length} wait for you`);
+  expect(bar).toContain(`${chats} chats at work${waits.length} need you`);
   const home = homeNow(model, piecesOf(model), new Date(now).toISOString());
-  expect([home.title, home.lines[0]]).toEqual([`${waits.length} chats wait for you`, expect.stringContaining(atWorkWords({ chats, agents }))]);
+  expect([home.title, home.lines[0]]).toEqual([`${waits.length} chats need you`, expect.stringContaining(atWorkWords({ chats, agents }))]);
 
   const tabs = tabsOf(model, model.projects);
   const columns = columnsOf(model, new Map());
@@ -63,5 +63,7 @@ it('the tabs, the bottom line, Home, All projects and the maps say the same numb
   expect(columns.map((c) => c.waits)).toEqual(tabs.map((t) => t.needs));
   expect([sum(columns.map((c) => c.chats)), sum(columns.map((c) => c.agents))]).toEqual([chats, agents]);
   expect(heads.map((h) => Number(/^\d+/.exec(h.title)?.[0] ?? 0))).toEqual(columns.map((c) => c.chats));
-  heads.forEach((h, i) => tabs[i]!.needs > 1 && expect(h.asks!.text).toBe(`${tabs[i]!.needs} chats wait for you`));
+  // A chat that failed needs him, but only a question waits for him: the head of a map counts it once.
+  expect(columns.some((c) => c.failed && c.asks.length > 1)).toBe(true);
+  heads.forEach((h, i) => columns[i]!.asks.length > 1 && expect(h.asks!.text).toBe(`${columns[i]!.asks.length} chats wait for you`));
 });
