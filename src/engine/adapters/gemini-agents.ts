@@ -46,6 +46,7 @@ export class GeminiAgents {
   // before that has ended, with or without a word. when: the time of the line that is read.
   since = 0;
   when: string | null = null;
+  private readonly about = new Map<string, { sign: string; killed: boolean }>(); // what the files about them said last
   private readonly old = new Set<string>(); // subagents of earlier runs of the session: none of these calls started them
 
   constructor(
@@ -227,7 +228,7 @@ export class GeminiAgents {
 
   private descriptor(parent: string, id: string): Json | null {
     try {
-      return JSON.parse(readFileSync(path.join(this.brain, parent, '.system_generated/subagents', `${id}.json`), 'utf8')) as Json;
+      return JSON.parse(readFileSync(this.descriptorFile(parent, id), 'utf8')) as Json;
     } catch {
       return null; // not written yet, or half
     }
@@ -264,7 +265,17 @@ export class GeminiAgents {
     if (parent) this.settle(parent); // it may have waited for this one only
   }
 
+  // Asked at every look and with every line, so the file is read only when it is another one than before.
   private killed({ parent, id }: Child): boolean {
-    return this.descriptor(parent, id)?.state === 'SUBAGENT_STATE_KILLED';
+    const st = statSync(this.descriptorFile(parent, id), { throwIfNoEntry: false });
+    if (!st) return false;
+    const sign = `${st.ino} ${st.size} ${st.mtimeMs}`;
+    let known = this.about.get(id);
+    if (known?.sign !== sign) this.about.set(id, (known = { sign, killed: this.descriptor(parent, id)?.state === 'SUBAGENT_STATE_KILLED' }));
+    return known!.killed;
+  }
+
+  private descriptorFile(parent: string, id: string): string {
+    return path.join(this.brain, parent, '.system_generated/subagents', `${id}.json`);
   }
 }

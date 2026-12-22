@@ -86,6 +86,11 @@ export async function claudeOpenSessions(accounts: readonly Account[], home: str
   return open;
 }
 
+// The processes that have a record. Only these can have a session open.
+export async function claudeOpenSigns(accounts: readonly Account[], home: string, ownPids: ReadonlySet<number>): Promise<string[]> {
+  return (await sessionRecords(recordDirs(accounts, home), true)).filter((r) => !ownPids.has(r.pid) && isPidAlive(r.pid)).map(checkedKey);
+}
+
 // Several accounts can have a file of the session: a chat that moves takes a copy with the same id along, which is the newer
 // file. The process writes to its own, so the last line says it, once it has written one.
 function ownerOf(accounts: readonly Account[], home: string, sessionId: string, cwd: string, p: Process): string | null {
@@ -253,12 +258,23 @@ function freshRecords(dir: string): Promise<Json[]> {
   return next;
 }
 
+// By folder and name: a quiet CLI does not write its record, and there is one for each at every look.
+const readBefore = new Map<string, Map<string, { sign: string; record: Json }>>();
+
 async function readRecords(dir: string): Promise<Json[]> {
   const names = (await fs.promises.readdir(dir).catch(() => [] as string[])).filter((n) => n.endsWith('.json'));
+  const before = readBefore.get(dir);
+  const now: NonNullable<typeof before> = new Map();
+  readBefore.set(dir, now);
   const records = await Promise.all(
     names.map(async (name) => {
       const file = path.join(dir, name);
-      const r = await fs.promises.readFile(file, 'utf8').then((t) => JSON.parse(t) as Json).catch(() => null);
+      const st = await fs.promises.stat(file).catch(() => null);
+      if (!st) return null;
+      const sign = `${st.ino} ${st.size} ${st.mtimeMs}`;
+      const one = before?.get(name);
+      const r = one?.sign === sign ? one.record : await fs.promises.readFile(file, 'utf8').then((t) => JSON.parse(t) as Json).catch(() => null);
+      if (r) now.set(name, { sign, record: r }); // not when it could not be read, or is half written
       return r && typeof r.sessionId === 'string' && typeof r.pid === 'number' ? { ...r, file } : null;
     }),
   );

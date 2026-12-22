@@ -23,6 +23,7 @@ import { QUIET_MS, type Adapter, type FollowCursor, type ImportedTranscriptEntry
 import type { Store } from './store.js';
 
 const FOLLOW_KEY_PREFIX = 'follow:';
+const AGENTS_KEY_PREFIX = 'follow-agents:';
 const DEFAULT_FOLLOW_POLL_MS = 1_000; // behind the file events
 const DEFAULT_LOOK_MS = 2_000;
 const DEFAULT_DEBOUNCE_MS = 150;
@@ -73,6 +74,8 @@ export function loadFollowCursor(store: Store, chatId: Id): FollowCursor | null 
   try {
     const parsed = JSON.parse(raw) as Partial<FollowCursor>;
     if (!parsed || typeof parsed.file !== 'string' || typeof parsed.offset !== 'number') return null;
+    const agents = store.setting(`${AGENTS_KEY_PREFIX}${chatId}`);
+    if (agents !== undefined) parsed.agents = (JSON.parse(agents) as FollowCursor['agents'] | null) ?? undefined; // before it was kept apart it stood in the rest
     return {
       file: parsed.file,
       dev: Number(parsed.dev ?? 0),
@@ -98,8 +101,29 @@ export function loadFollowCursor(store: Store, chatId: Id): FollowCursor | null 
   }
 }
 
+// Of each cursor, as every look asks it of every chat, and a cursor names up to 500 lines it has seen.
+const floors = new WeakMap<Store, Map<Id, string | null>>();
+
+function floorOf(store: Store, chatId: Id): string | null {
+  let known = floors.get(store);
+  if (!known) floors.set(store, (known = new Map()));
+  let floor = known.get(chatId);
+  if (floor === undefined) known.set(chatId, (floor = loadFollowCursor(store, chatId)?.floor ?? null));
+  return floor;
+}
+
 export function saveFollowCursor(store: Store, chatId: Id, cursor: FollowCursor): void {
-  store.putSetting(`${FOLLOW_KEY_PREFIX}${chatId}`, JSON.stringify(cursor));
+  floors.get(store)?.set(chatId, cursor.floor ?? null);
+  const { agents, ...rest } = cursor;
+  store.putSetting(`${FOLLOW_KEY_PREFIX}${chatId}`, JSON.stringify(rest));
+  saveAgentOffsets(store, chatId, agents);
+}
+
+// Apart from the rest: while agents work it changes every second, and the rest is ten times as long.
+function saveAgentOffsets(store: Store, chatId: Id, agents: FollowCursor['agents']): void {
+  const key = `${AGENTS_KEY_PREFIX}${chatId}`;
+  const text = JSON.stringify(agents ?? null);
+  if ((store.setting(key) ?? 'null') !== text) store.putSetting(key, text);
 }
 
 // Filters entries when bringing back a removed chat so already-stored lines are never appended twice.
@@ -527,7 +551,7 @@ export class OutsideFollower {
     const ownUntil = new Map<string, number>();
     for (const c of chats) {
       if (!starting && this.deps.ownCli(c.id) !== 'none') this.ownRan.set(c.id, Date.now());
-      const floor = loadFollowCursor(this.deps.store, c.id)?.floor;
+      const floor = floorOf(this.deps.store, c.id);
       const until = Math.max(floor ? Date.parse(floor) : 0, this.ownRan.get(c.id) ?? 0);
       if (until) ownUntil.set(c.sessionId!, until);
     }
@@ -976,13 +1000,12 @@ export class OutsideFollower {
     if (this.deps.closing() || this.watched.get(chat.id) !== entry) return;
     const known = cursor.agents;
     if (entries.length || unreadable.length || !known || Object.keys(offsets).some((name) => offsets[name] !== known[name])) {
-      const next = { ...cursor, agents: offsets };
       this.deps.store.atomic(() => {
         for (const e of entries) this.deps.appendTranscriptAt(chat.id, e.at, e.item);
         this.deps.unreadable(chat, unreadable);
-        saveFollowCursor(this.deps.store, chat.id, next);
+        saveAgentOffsets(this.deps.store, chat.id, offsets);
       });
-      entry.cursor = next;
+      entry.cursor = { ...cursor, agents: offsets };
     }
     this.agentsWrote(entry, claude.wroteMs);
     if (changed) this.showAgents(chat, claude.tree);

@@ -337,6 +337,9 @@ export interface Adapter {
   // cheap while nothing changes. Throws when it cannot tell. asked: which of those nobody sits at are worth asking for,
   // where that costs something; without it, none.
   openSessions?(accounts: readonly Account[], processes: readonly Process[], asked?: (p: Process) => boolean): Promise<OpenSession[]>;
+  // Cheap, and asked before each of these looks: a text for each of these CLIs that runs, which begins with its pid, and for
+  // what else changes when one starts. A new one says that the list of processes must be read again. Null: it cannot tell.
+  openSigns?(accounts: readonly Account[]): Promise<string[] | null>;
   // One of them, as listExisting gives it. Null: there is nothing to show yet.
   describeSession?(account: Account, session: OpenSession & { sessionId: string }): Promise<DescribedSession | null>;
   // Claude: what a session wrote to other Claude chats, and got from them, since this time (ms).

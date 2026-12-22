@@ -101,6 +101,27 @@ const until = async (done: () => Promise<boolean>, what: string) => {
   for (const end = Date.now() + 45_000; !(await done()); await new Promise((r) => setTimeout(r, 20))) if (Date.now() > end) throw new Error(`waited for ${what}`);
 };
 
+it('reads the list of all processes again only when a CLI has started, and sees at once who ended', async () => {
+  const dir = repo('app');
+  session('s-1', dir, 'First');
+  session('s-2', dir, 'Second');
+  await open('s-1', dir);
+  const first = running.at(-1)!;
+  await start();
+  await h.waitFor(() => h.chat('First'), 'the first');
+  await looks();
+  const before = h.listings.n;
+  await looks();
+  expect(h.listings.n).toBe(before);
+
+  first.kill('SIGKILL'); // its record stays
+  await h.waitFor(() => h.chat('First').closedAt, 'its end');
+  expect(h.listings.n).toBe(before);
+  await open('s-2', dir);
+  await h.waitFor(() => h.chat('Second'), 'the second');
+  expect(h.listings.n).toBe(before + 1);
+});
+
 it('shows what is open in terminals by itself, on its account and in the place of its folder, and follows it', async () => {
   const mine = repo('code/mine');
   const other = repo('code/other');

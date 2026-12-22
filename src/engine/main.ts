@@ -14,6 +14,7 @@ import type { Adapters } from './adapters/types.js';
 import { addAccountEntry, loadAccountEntries, normalizedAccountKey, parseHiddenAccounts, parseRemovedAccounts, removeAccountEntry, updateAccountEntry } from './accounts.js';
 import { openDoor, type Door } from './door.js';
 import { Engine } from './engine.js';
+import { findGit } from './git-command.js';
 import { acquireLock, cleanEnv, watchParent } from './lifecycle.js';
 import { macPrograms } from './open-in.js';
 import { parseOrigins, startServer } from './server.js';
@@ -30,6 +31,7 @@ process.stderr.on('error', () => {});
 
 async function main(): Promise<void> {
   cleanEnv(process.env);
+  void findGit();
   process.env[IN_CHAT] = '1'; // every chat's commands get it: `orch` refuses there
   // Absolute: the CLIs get files in it by name, and run in the projects' folders.
   const dataDir = dataDirOf(process.env);

@@ -4,6 +4,7 @@ import type { Chat, Id, IsoTime, Message, Task, Trail, TrailDetail, TrailOf, Tra
 import { shorten } from '../shared/checks.js';
 import { briefly, buildTrail, trailDetail, type TrailSource } from '../shared/trail.js';
 import { isShell, plainPath } from '../shared/trail-summary.js';
+import { unpacked } from './packed.js';
 import type { Store } from './store.js';
 
 type Row = Record<string, unknown>;
@@ -20,14 +21,13 @@ const LONG = 600; // what a trail needs of a long text
 const LAST = 400; // and of what a command printed also the end, and what lies between that says how a test or a build went
 const COMMAND = 20_000; // a command is read whole: its end can change what its result means
 
-const parse = (chatId: Id, r: Row): TranscriptEvent => ({ chatId, seq: Number(r.seq), at: String(r.at), item: JSON.parse(String(r.item)) as TranscriptItem });
+const parse = (chatId: Id, r: Row): TranscriptEvent => ({ chatId, seq: Number(r.seq), at: String(r.at), item: unpacked(String(r.item)) });
 
 // A line as a trail needs it: long texts cut short, and of a change only which lines came and went.
-function slim(e: TranscriptEvent): TranscriptEvent {
-  const { item } = e;
-  if (item.type === 'tool_result') return { ...e, item: { ...item, text: shorten(item.text, LONG, LAST), ...(item.diffs ? { diffs: item.diffs.map((d) => ({ ...d, hunks: d.hunks.map((h) => ({ ...h, lines: h.lines.map((l) => l.slice(0, 1)) })) })) } : {}) } };
-  if (item.type === 'tool_call') return { ...e, item: { ...item, input: short(item.input, isShell(item.name) ? COMMAND : 2 * LONG) } };
-  return item.type === 'thinking' || item.type === 'subagent' ? { ...e, item: { ...item, text: '' } } : e;
+function slim(item: TranscriptItem): TranscriptItem {
+  if (item.type === 'tool_result') return { ...item, text: shorten(item.text, LONG, LAST), ...(item.diffs ? { diffs: item.diffs.map((d) => ({ ...d, hunks: d.hunks.map((h) => ({ ...h, lines: h.lines.map((l) => l.slice(0, 1)) })) })) } : {}) };
+  if (item.type === 'tool_call') return { ...item, input: short(item.input, isShell(item.name) ? COMMAND : 2 * LONG) };
+  return item.type === 'thinking' || item.type === 'subagent' ? { ...item, text: '' } : item;
 }
 // The length stays in it: two commands that begin alike are not the same one.
 function short(value: unknown, max: number): unknown {
@@ -94,15 +94,16 @@ export function sourceOf(store: Store, { chat, task, chats, worktreesOf, leftOf 
   const sent = (order: string) => db.prepare(`SELECT data FROM messages WHERE ${SENT} = ? AND ${AT} >= ? AND ${AT} <= ? ORDER BY ${AT} ${order}, seq ${order} LIMIT ?`);
   const [oldest, newest] = [sent('ASC'), sent('DESC')];
   // Stops early behind long lines.
-  const load = (chatId: Id, from: number, to: number, limit: number, make: (e: TranscriptEvent) => TranscriptEvent) => {
+  const load = (chatId: Id, from: number, to: number, limit: number, make: (item: TranscriptItem) => TranscriptItem) => {
     const out = { rows: [] as TranscriptEvent[], chars: 0 };
-    let read = 0;
+    let chars = 0;
     for (const r of rows.iterate(chatId, from, end(to), limit) as Iterable<Row>) {
-      const e = make(parse(chatId, r));
+      const all = parse(chatId, r);
+      chars += all.item.type === 'tool_result' ? all.item.text.length : String(r.item).length;
+      const e = { ...all, item: make(all.item) };
       out.rows.push(e);
-      read += String(r.item).length;
       out.chars += e.item.type === 'tool_result' ? e.item.text.length + 300 : Math.min(String(r.item).length, 20_000);
-      if (read > READ_CHARS) break;
+      if (chars > READ_CHARS) break;
     }
     return out;
   };
@@ -135,7 +136,7 @@ export function sourceOf(store: Store, { chat, task, chats, worktreesOf, leftOf 
       const got = pages.read(id, Math.floor((at - 1) / PAGE), at, (a, b) => load(id, a, b, PAGE, slim));
       return got.slice(0, Math.min(limit, to - at + 1));
     },
-    full: (id, from, to, limit) => load(id, from, to, limit, (e) => e).rows,
+    full: (id, from, to, limit) => load(id, from, to, limit, (item) => item).rows,
     marks: (id, from, limit) => marks.all(id, from, limit).map((r) => parse(id, r)),
     markBefore: (id, seq) => {
       const r = before.get(id, end(seq));

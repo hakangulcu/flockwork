@@ -370,6 +370,19 @@ describe('whose command started a run that stands alone after a kill', () => {
     ['a script of the command runs it', 'A', [['cd tools && python3 review-all.py --fast', 1], null, 'python3 review-all.py --fast']],
   ])('%s', (_what, who, args) => expect(callerOf(...args)).toBe(who));
 
+  it('a command that a chat starts after the kill was not cut by it', async () => {
+    const call = (seq: number, command: string) => ({ seq, at: new Date(T).toISOString(), item: { type: 'tool_call', callId: `c${seq}`, name: 'Bash', input: { command }, subagentOf: null } });
+    const lines: Record<string, ReturnType<typeof call>[]> = { A: [call(1, 'make a')], B: [call(1, 'make b')] };
+    const started = new StartedChats({
+      store: { setting: () => undefined, putSetting() {}, lastSeq: (id: string) => lines[id]!.length, lastTranscriptEvents: (id: string) => lines[id] } as never,
+      chat: (id) => ({ id, accountId: 'x' }) as never, chatWith: () => undefined, ownChat: () => undefined, canTalk: () => true, saveMessage() {},
+    });
+    started.readCuts([{ pid: 11, chatId: 'A', startedAt: ps(T) }, { pid: 12, chatId: 'B', startedAt: ps(T) }], () => false, (err) => expect.unreachable(String(err)));
+    lines['B']!.push(call(2, 'make c'));
+    await started.cutKnown;
+    expect(started.cutCommands.map((c) => c.command)).toEqual(['make a', 'make b']);
+  });
+
   it('a process of the user that got the number of an old CLI is not that CLI', () => {
     const lines: Record<string, unknown[]> = { A: [] };
     const started = new StartedChats({
@@ -762,6 +775,15 @@ describe('the agents of an agy chat that have ended', () => {
       agents.look();
       expect(signs).toBe(until + 1);
       expect(items.at(-1)).toMatchObject({ type: 'subagent', status: 'started', callId: ids[0] });
+
+      // Only agy's file about it says that it was killed.
+      const about = path.join(brain, 'chat/.system_generated/subagents');
+      mkdirSync(about, { recursive: true });
+      for (const [state, status] of [['ALIVE', 'started'], ['KILLED', 'failed']]) {
+        writeFileSync(path.join(about, `${ids[0]}.json`), JSON.stringify({ conversationId: ids[0], state: `SUBAGENT_STATE_${state}` }));
+        agents.look();
+        expect(items.at(-1)).toMatchObject({ type: 'subagent', status, callId: ids[0] });
+      }
     } finally {
       agents.close();
     }

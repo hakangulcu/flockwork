@@ -105,7 +105,7 @@ import {
   undoGeminiPlan,
 } from './adapters/gemini-common.js';
 import { logOf } from './adapters/gemini-log.js';
-import { EFFORTS, isPidAlive, killTree, listProcesses, nearest, processStart, realPath, slashName, type Process } from './adapters/common.js';
+import { EFFORTS, isPidAlive, killTree, nearest, processStart, realPath, slashName, type Process } from './adapters/common.js';
 import { appError, factsIn, isAuthError } from '../shared/clean.js';
 import { buildHandoverBrief, mapModelAndEffort, modelLimitLabel, pickHandoverAccount } from './handover.js';
 import { briefRecords, hasReply, readCode, sentUnread, type CodeFacts } from './handover-facts.js';
@@ -158,7 +158,9 @@ import { ClaudeApp } from './claude-app.js';
 import { ClosedChats } from './closed.js';
 import { Links } from './links.js';
 import { ChatSearcher } from './search.js';
+import { processTable, type ProcessTable } from './process-table.js';
 import { PeerMessages } from './peers.js';
+import { allUnpacked } from './packed.js';
 import { OutsideFollower, ranOutside, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
 import { Opener, type Programs } from './open-in.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
@@ -424,7 +426,7 @@ export interface EngineOptions {
   accountsFile?: string | null; // shown in Setup
   // How often chats open elsewhere are checked again, so one opened or closed outside the app is noticed (default 2 s).
   openElsewhereCheckMs?: number;
-  processes?: () => Promise<Process[]>; // every process on this Mac: where chats that are open outside are looked for
+  processes?: ProcessTable; // every process on this Mac: where chats that are open outside are looked for
   // How often watched outside session files are stat-polled alongside fs.watch (default 1 s).
   followPollMs?: number;
   mergeLook?: typeof MERGE_LOOK;
@@ -530,6 +532,8 @@ export class Engine {
   private readonly mergeTimers: NodeJS.Timeout[];
   private readonly looks = new Map<string, { at: number; fails: number }>(); // the last one per project and base branch
   private readonly repoKeys = new Map<string, string>(); // repoKey, by path
+  // normalizedAccountKey, for one round of the event loop: it asks the disk, and one tool call can ask about every chat.
+  private readonly accountKeys = new Map<string, string>();
   private looking: { stop: AbortController; done: Promise<void> } | null = null; // one at a time, in all projects
   private readonly knownNested = new Map<Id, string[]>(); // worktrees under a task's worktree at its last check
   private readonly saveAccount: (entry: AccountEntry) => void;
@@ -680,7 +684,10 @@ export class Engine {
       store: this.store,
       chat: (id) => this.chats.get(id),
       chatWith: (accountId, sessionId) => this.chatWith(accountId, sessionId),
-      ownChat: (pid) => [...this.runtimes].find(([, r]) => r.proc?.pid === pid)?.[0],
+      ownChat: (pid) => {
+        for (const [id, r] of this.runtimes) if (r.proc?.pid === pid) return id;
+        return undefined;
+      },
       canTalk: (a, b) => !this.keptApart(a, b),
       saveMessage: (m) => void this.saveMessage(m),
     });
@@ -845,7 +852,7 @@ export class Engine {
         busy: () => [...this.chats.values()].some((c) => c.state === 'working' && this.accounts.get(c.accountId)?.provider !== 'local'),
         started: this.started,
         chatWith: (accountId, sessionId) => this.chatWith(accountId, sessionId),
-        processes: options.processes ?? listProcesses,
+        processes: options.processes ?? processTable(),
         accounts: () => [...this.accounts.values()].filter((a) => a.provider !== 'local'),
         adapterOf: (a) => this.adapters[a.provider],
         foundChats: () => [...this.chats.values()].filter((c) => c.found),
@@ -1062,7 +1069,7 @@ export class Engine {
       if ((m.kind === 'ask' || m.kind === 'tell') && this.onlyAnswers(this.chats.get(m.from) ?? this.removed.get(m.from))) this.store.putMessage({ ...m, status: 'failed', statusReason: ORDER_DROPPED });
     }
     const left = this.store.listProcesses();
-    this.started.engineDied(left);
+    this.started.readCuts(left, () => this.closing, (err) => this.log(`reading what an engine that died left running failed: ${appError(err)}`));
     // What was on its way when the engine stopped. A restart spends no tokens, so nothing is started now: what no chat
     // has read goes in front of its next turn. A delivered ask whose answer never came was cut with its target's turn: it
     // failed, and the asker reads a note on its next turn instead of being woken.
@@ -1179,6 +1186,13 @@ export class Engine {
     return () => this.listeners.delete(listener);
   }
 
+  // An event as the windows get it. A line of a transcript can be a megabyte long, and was made into JSON to be stored.
+  textOf(event: EngineEvent): string {
+    if (event.type !== 'transcript') return JSON.stringify(event);
+    const { chatId, seq, at, item } = event.event;
+    return `{"type":"transcript","event":{"chatId":${JSON.stringify(chatId)},"seq":${seq},"at":${JSON.stringify(at)},"item":${this.store.itemText(item)}}}`;
+  }
+
   private emit(event: EngineEvent): void {
     for (const l of this.listeners) {
       try {
@@ -1284,7 +1298,13 @@ export class Engine {
   /* ---------- guided setup, account sharing and cross-account isolation ---------- */
 
   private consentFor(account: Pick<Account, 'provider' | 'configDir'>): AccountConsentRecord | undefined {
-    return this.sharingConsent.accounts[normalizedAccountKey(account, this.home)];
+    const name = `${account.provider} ${account.configDir}`;
+    let key = this.accountKeys.get(name);
+    if (key === undefined) {
+      if (!this.accountKeys.size) setImmediate(() => this.accountKeys.clear());
+      this.accountKeys.set(name, (key = normalizedAccountKey(account, this.home)));
+    }
+    return this.sharingConsent.accounts[key];
   }
 
   private accountGroup(accountId: Id): string {
@@ -1469,7 +1489,11 @@ export class Engine {
   // A wall went up, or a chat moved across one: ends the open asks and requests between chats that can no longer talk, tells
   // both sides, and drops what is on its way.
   private closeWalledAsks(why: string): void {
+    // Most often no wall stands anywhere, and when an account is full, many chats move at once.
+    if (this.chatsCrossAccount && [...this.accounts.keys(), ...this.removedAccounts.keys()].every((id) => this.accountGroup(id) === 'default')) return;
     this.called.prune();
+    const asks = new Map<Id, AskRec[]>(); // by who is asked
+    for (const x of this.runtimes.values()) for (const rec of [...x.outgoing, ...x.left]) asks.set(rec.to, [...(asks.get(rec.to) ?? []), rec]);
     for (const target of this.chats.values()) {
       const tr = this.runtimes.get(target.id);
       if (!tr) continue;
@@ -1482,7 +1506,7 @@ export class Engine {
         ...[tr, ...(held ? [held] : [])].flatMap((x) => [...x.turnWaiters, ...x.questions, ...x.during.map((y) => y.rec)]),
         ...[...tr.jobs, ...(held?.activeJobs ?? [])].flatMap((j) => j.askers),
         ...tr.queue.flatMap((d) => d.waiter ?? []),
-        ...[...this.runtimes.values()].flatMap((x) => [...x.outgoing, ...x.left]).filter((rec) => rec.to === target.id),
+        ...(asks.get(target.id) ?? []),
       ]);
       for (const rec of recs) {
         const asker = this.chats.get(rec.from);
@@ -8356,9 +8380,12 @@ export class Engine {
       }
       case 'get_transcript':
         this.chat(cmd.chatId);
-        return this.store.transcriptAfter(cmd.chatId, cmd.afterSeq);
-      case 'get_transcript_part':
-        return readPart(this.store, this.chat(cmd.chatId), cmd.of);
+        return allUnpacked(this.store.transcriptAfter(cmd.chatId, cmd.afterSeq));
+      case 'get_transcript_part': {
+        const part = await readPart(this.store, this.chat(cmd.chatId), cmd.of);
+        await allUnpacked([...part.events, ...part.lead]);
+        return part;
+      }
       case 'get_trail':
         return readTrail(
           this.store,

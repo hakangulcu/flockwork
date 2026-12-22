@@ -2,6 +2,7 @@
 // looked for in short stretches: the engine serves the chats in between.
 import { setImmediate as breath } from 'node:timers/promises';
 import type { Chat, Id, PartOf, TranscriptEvent, TranscriptItem, TranscriptPart } from '../shared/protocol.js';
+import { unpacked } from './packed.js';
 import type { Store } from './store.js';
 
 type Row = Record<string, unknown>;
@@ -49,6 +50,9 @@ export async function readPart(store: Store, chat: Chat, of: PartOf): Promise<Tr
   return { events, lead: bySeq([...lead, ...counts]), asked: await h.asked(first) };
 }
 
+// As the window gets it: a long result is packed in its line.
+const sizeOf = (r: Row, { item }: TranscriptEvent): number => Math.max(String(r.item).length, item.type === 'tool_result' ? item.text.length : 0);
+
 class History {
   private since = performance.now();
 
@@ -61,7 +65,7 @@ class History {
     return (this.store.db.prepare(`SELECT seq, at, item FROM transcript WHERE chat_id = ? AND ${where}`).all(this.id, ...values.map(whole)) as Row[]).map((r) => this.event(r));
   }
   private event(r: Row): TranscriptEvent {
-    return { chatId: this.id, seq: Number(r.seq), at: String(r.at), item: JSON.parse(String(r.item)) as TranscriptItem };
+    return { chatId: this.id, seq: Number(r.seq), at: String(r.at), item: unpacked(String(r.item)) };
   }
   private async pause(): Promise<void> {
     if (performance.now() - this.since < SLICE_MS) return;
@@ -74,9 +78,9 @@ class History {
     const out: TranscriptEvent[] = [];
     let chars = 0;
     for (const r of this.store.db.prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq < ? ORDER BY seq DESC LIMIT ?').iterate(this.id, whole(before), limit + MORE) as Iterable<Row>) {
-      chars += String(r.item).length;
-      if (out.length && chars > CHARS) break;
       const e = this.event(r);
+      chars += sizeOf(r, e);
+      if (out.length && chars > CHARS) break;
       out.push(e);
       if (out.length >= limit && BEGINS.has(e.item.type)) break;
     }
@@ -86,9 +90,10 @@ class History {
     const out: TranscriptEvent[] = [];
     let chars = 0;
     for (const r of this.store.db.prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq > ? ORDER BY seq LIMIT ?').iterate(this.id, after, limit) as Iterable<Row>) {
-      chars += String(r.item).length;
+      const e = this.event(r);
+      chars += sizeOf(r, e);
       if (out.length && chars > CHARS) break;
-      out.push(this.event(r));
+      out.push(e);
     }
     return out;
   }
