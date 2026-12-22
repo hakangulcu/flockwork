@@ -53,7 +53,7 @@ describe('needs you', () => {
     for (const c of cards) expect(c.text, c.name).not.toBe('');
   });
 
-  it('puts a permission first, then a question, what is stuck, a crash and a limit; of each what holds up more chats, then the oldest', () => {
+  it('puts a permission first, then a question, what is silent, a crash and a limit; of each what holds up more chats, then the oldest', () => {
     const { state } = day('calm');
     const ids = state.app!.chats.filter((c) => c.isCoder).map((c) => c.id);
     const set = (s: ClientState, i: number, to: ChatState, min: number, x: Partial<Chat> = {}) => change(s, ids[i]!, { state: to, step: null, lastTurnAt: ago(min), ...x });
@@ -120,7 +120,7 @@ it('has a line for each chat that needs the user, with its reason in words; Stop
   expect(line('Coder in Push alerts')).toMatchObject({ text: expect.stringContaining('Asks a question Keep the old token table for one more release?'), buttons: ['Answer'] });
   expect(line('Plan the week')).toMatchObject({ text: expect.stringContaining('Waits in the Claude app') });
   expect(line('Coder in Schema checks')).toMatchObject({ text: expect.stringContaining('Failed The CLI ended with code 1.') });
-  expect(line('Coder in Checkout errors')).toMatchObject({ text: expect.stringContaining('Stuck Nothing new for 14 min, last: npm run test:browser'), buttons: ['Look', 'Stop'] });
+  expect(line('Coder in Checkout errors')).toMatchObject({ text: expect.stringContaining('Silent Nothing new for 14 min, last: npm run test:browser'), buttons: ['Look', 'Stop'] });
   expect(line('Coder in Schema checks')!.buttons).toEqual(['Look', 'Restart*']); // what was "Look" is still that when a stuck chat crashes
   // What does something takes no press at once: another line or another button may just have come there.
   expect([...new Set(lines.flatMap((l) => l.waits))].sort()).toEqual(['Restart', 'Stop']);
@@ -130,7 +130,7 @@ it('folds what is more than about eight into one line that says what they want',
   const cards = needCards(modelOf(day('heavy').state));
   const of = (...kinds: NeedCard['kind'][]) => kinds.map((kind) => ({ ...cards[0]!, kind }));
   expect(foldedText(of('question', 'question', 'question', 'crashed'))).toBe('4 more: 3 questions, 1 failed');
-  expect(foldedText(of('permission', 'stuck', 'limit'))).toBe('3 more: 1 permission, 1 stuck, 1 at its limit');
+  expect(foldedText(of('permission', 'stuck', 'limit'))).toBe('3 more: 1 permission, 1 silent, 1 at its limit');
 });
 
 describe('work that ended with a problem', () => {

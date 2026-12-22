@@ -3314,7 +3314,7 @@ export class Engine {
         const text = event.error ?? `The process ended with code ${event.code ?? 'unknown'}.`;
         if (wasInTurn) this.endsCut(chatId, 'error');
         this.transcript(chatId, { type: 'error', text });
-        this.notify(chat, `${chat.name} crashed`, text);
+        this.notify(chat, `${chat.name} failed`, text);
         this.failPending(chatId, `"${chat.name}" crashed before it answered.`);
         if (event.error && isAuthError(event.error)) this.auth.onAuthError(chat);
         return;

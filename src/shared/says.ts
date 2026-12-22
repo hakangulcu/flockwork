@@ -42,6 +42,9 @@ export const modelOn = (model: string | null | undefined, account: string): stri
 // A chat whose CLI ended with an error, on every page. Why stands behind it or in the sentence below.
 export const FAILED = 'Failed';
 export const failedFor = (why: string | null | undefined): string => (why ? `${FAILED}: ${why}` : `${FAILED}.`);
+// One at work without a sign for long. Not "stuck": it may only be slow.
+export const SILENT = 'Silent';
+export const silentFor = (time: string): string => `${SILENT} for ${time}`;
 
 const agentsOf = (c: Chat, state: ChatAgent['state']): ChatAgent[] => (c.agents ?? []).filter((a) => a.state === state);
 const works = (c: Chat): boolean => ['starting', 'working', 'waiting_for_chat', 'needs_permission', 'asked_you'].includes(c.state) || agentsOf(c, 'working').length > 0;
@@ -65,7 +68,7 @@ function asksNow(c: Chat): Omit<Says, 'chatId'> | null {
 
 function failedNow(c: Chat, { now = Date.now(), account, until }: Around): Omit<Says, 'chatId'> | null {
   const why = c.words?.failed;
-  if (c.quietSince) return { kind: 'failed', text: `No answer for ${span(now - Date.parse(c.quietSince))}.`, at: c.quietSince, quoted: false };
+  if (c.quietSince) return { kind: 'failed', text: `${silentFor(span(now - Date.parse(c.quietSince)))}.`, at: c.quietSince, quoted: false };
   if (c.state === 'account_limit') return { kind: 'failed', text: `${modelOn(c.limitModel, account?.(c.accountId) ?? 'its account').replace(/^i/, 'I')} is ${usedUp(c.limitResetsAt && until ? until(c.limitResetsAt) : '')}.`, at: c.lastTurnAt, quoted: false };
   if (c.state === 'crashed' || (why && !works(c))) return { kind: 'failed', text: failedFor(why?.text), at: why?.at ?? c.lastTurnAt, quoted: false };
   if (c.failedCommand && !works(c)) return { kind: 'failed', text: `The command “${short(plain(`\`${c.failedCommand.split('\n')[0]!}\``), 80)}” failed.`, at: c.lastTurnAt, quoted: false };
