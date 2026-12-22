@@ -199,6 +199,7 @@ export interface ChatProcess {
   setEffort(effort: Effort): Promise<void | 'restart'>;
   setPermissionMode(mode: PermissionMode): Promise<void | 'restart'>;
   canRestart?(): boolean; // nothing would be lost: no turn, no background task, nothing half typed
+  readonly runsIn?: PermissionMode; // the mode it is in until then
   restartNeeds?(): string | null; // what the user can do so that it can; null: nothing, or only wait
   // End the current turn and the command that runs in it, keep the chat. Returns the sendNow texts the CLI had not read.
   interrupt(): Promise<string[]>;

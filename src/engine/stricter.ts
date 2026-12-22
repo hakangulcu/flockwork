@@ -7,6 +7,7 @@ import type { Chat, Id, PermissionMode } from '../shared/protocol.js';
 import type { ChatProcess } from './adapters/types.js';
 
 const AGAIN_MS = 2_000;
+const AGENTS = 'Its agents still work: it goes in by itself once they are done. If they take too long, stop the chat and write to it again.';
 
 export interface StricterDeps {
   waits(chat: Chat, proc: ChatProcess, why: string | null): void; // shows it on the card
@@ -38,12 +39,12 @@ export class Stricter {
     return mode && permissionRank(mode) > permissionRank(chat.permissionMode) ? mode : null;
   }
 
-  // Asked when a turn could start. some: a message waits for one. atWork: its agents work, and the restart follows them.
+  // Asked when a turn could start. some: a message waits for one. atWork: its agents work, and the restart would end them.
   holds(chat: Chat, proc: ChatProcess, some: boolean, atWork: boolean): boolean {
     const run = this.runs.get(chat.id);
     if (!run) return false;
     const holds = some && !!this.looser(chat);
-    const needs = holds && !atWork ? proc.restartNeeds?.() : null;
+    const needs = !holds ? null : atWork ? AGENTS : proc.restartNeeds?.();
     const why = needs ? `A message waits: ${permissionLabel(chat.permissionMode)} counts only once its CLI has started again. ${needs}` : null;
     // What the CLI itself waits for stays on the card.
     if (why !== chat.screenWaits && (!chat.screenWaits || chat.screenWaits === run.said)) this.deps.waits(chat, proc, why);

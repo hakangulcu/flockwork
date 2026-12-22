@@ -148,6 +148,9 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   private chosen: PermissionMode; // the mode outside of plan mode
   private stricterAt = 0; // when the CLI said, unasked, that it asks (manual or accept_edits)
+  private owed = false; // the user chose a stricter one in the app: it counts after the restart
+  private saidMode = ''; // by the CLI's last hook, in its own words
+  private modeKey = false; // Shift+Tab since the CLI last said another one
   private mayPlan = false; // in plan mode the CLI may use another model, which is no choice of the user
 
   private readonly lookTimer: NodeJS.Timeout;
@@ -220,8 +223,14 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   async setEffort(): Promise<'restart'> {
     return 'restart';
   }
-  async setPermissionMode(): Promise<'restart'> {
+  async setPermissionMode(mode: PermissionMode): Promise<'restart'> {
+    this.owed = permissionRank(mode) < permissionRank(this.chosen);
     return 'restart';
+  }
+
+  // Outside of plan mode: it goes back to that by itself.
+  get runsIn(): PermissionMode {
+    return this.chosen;
   }
 
   canRestart(): boolean {
@@ -317,7 +326,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     if (!this.asks()) this.touched = true;
     this.limitMenu = null; // the user answers it, or has
     if (this.busy && (keys === '\x1b' || keys === '\x03')) this.escaped = true;
-    if (keys.includes('\x1b[Z')) this.mayPlan = true; // Shift+Tab: the next hook tells the mode
+    if (keys.includes('\x1b[Z')) this.mayPlan = this.modeKey = true; // Shift+Tab: the next hook tells the mode
   }
 
   protected blocked(): string | null {
@@ -664,7 +673,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     if (typeof now.mode === 'string') this.mayPlan = now.mode === 'plan';
     if (typeof now.model === 'string' && !this.mayPlan) this.shown.model = now.model;
     if (typeof now.effort === 'string') this.shown.effort = now.effort;
-    if (typeof now.mode === 'string') {
+    if (typeof now.mode === 'string' && this.modeCounts(now.mode)) {
       const mode: PermissionMode = ['auto', 'bypassPermissions'].includes(now.mode)
         ? 'auto'
         : now.mode === 'acceptEdits'
@@ -687,7 +696,17 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       ...(was.effort && effort !== was.effort ? { effort: effort as Effort } : {}),
       ...(mode !== was.mode ? { permissionMode: mode } : {}),
     };
+    if (changed.permissionMode) this.owed = false;
     if (Object.keys(changed).length) this.emit({ type: 'settings', ...changed });
+  }
+
+  // While a stricter mode waits for the restart, only one that the user goes to with Shift+Tab takes its place. Plan mode
+  // does not: from there the CLI goes back to the looser one by itself.
+  private modeCounts(mode: string): boolean {
+    const byKey = mode !== this.saidMode && this.modeKey;
+    if (mode !== this.saidMode) this.modeKey = false;
+    this.saidMode = mode;
+    return !this.owed || (byKey && mode !== 'plan');
   }
 
   // The main model wrote or called a tool. Without a prompt before it, the CLI goes on by itself: it answers what a

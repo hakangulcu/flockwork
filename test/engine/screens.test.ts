@@ -513,11 +513,8 @@ it('after Ask first was chosen no message runs in Auto: what cannot go in before
   await begin(['A', 'B'], { running: [{ id: 'b1', type: 'shell', status: 'running', command: 'npm run dev' }] });
   // Each prompt with the mode of the CLI that took it.
   const ran = () => {
-    const modes = new Map<number, string>();
-    return records().flatMap((r) => {
-      if (r.kind === 'start' && r.settings) modes.set(modes.size, r.args[r.args.indexOf('--permission-mode') + 1]);
-      return r.kind === 'prompt' ? [`${[...modes.values()].at(-1)}: ${r.prompt}`] : [];
-    });
+    const modes = new Map(starts().map((r) => [r.pid, r.args[r.args.indexOf('--permission-mode') + 1]]));
+    return records().flatMap((r) => (r.kind === 'prompt' ? [`${modes.get(r.pid)}: ${r.prompt}`] : []));
   };
   const asksFirst = async (chat: string) => {
     await new Promise((r) => setTimeout(r, 1_600)); // the user types no more
@@ -541,7 +538,7 @@ it('after Ask first was chosen no message runs in Auto: what cannot go in before
   await h.cmd({ type: 'stop_chat', chatId: h.chat('B').id });
   await send('three', 'B');
   await until('both', async () => ran().join().includes('two') && ran().join().includes('three'));
-  expect(ran().filter((p) => p.startsWith('auto'))).toEqual(['auto: start it']);
+  expect(ran().filter((p) => !p.startsWith('manual: '))).toEqual(['auto: start it']);
 });
 
 it('at the account\'s limit the card says so, and the next message closes the CLI\'s own menu', async () => {

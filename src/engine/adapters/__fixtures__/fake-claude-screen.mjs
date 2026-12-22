@@ -136,7 +136,7 @@ async function screen() {
 
   async function take(prompt) {
     escaped = false;
-    record({ kind: 'prompt', prompt });
+    record({ kind: 'prompt', prompt, pid: process.pid });
     if (scenario.slowHook) await new Promise((resolve) => setTimeout(resolve, scenario.slowHook));
     const answer = await hook('UserPromptSubmit', { prompt });
     if (answer && JSON.parse(answer).decision === 'block') return record({ kind: 'blocked', prompt });

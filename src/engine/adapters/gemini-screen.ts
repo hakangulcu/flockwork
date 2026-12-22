@@ -162,8 +162,13 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   async setEffort(): Promise<'restart'> {
     return 'restart';
   }
-  async setPermissionMode(): Promise<'restart'> {
+  async setPermissionMode(mode: PermissionMode): Promise<'restart'> {
+    this.choice.chosen(mode);
     return 'restart';
+  }
+
+  get runsIn(): PermissionMode {
+    return this.choice.runsIn;
   }
 
   canRestart(): boolean {

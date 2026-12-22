@@ -908,7 +908,6 @@ export class Engine {
       }
       chat.openRequests = [];
       // Unless an agent of its still worked and waited for an answer: that was cut.
-      const last = this.store.lastTranscriptItem(chat.id);
       const between = ['waiting_for_chat', 'needs_permission'].includes(chat.state) && last?.type === 'turn_end' && !last.open?.length;
       if (chat.openElsewhere) {
         // An outside chat kept running when this app quit; the follower catches up its live state next.
@@ -4375,7 +4374,9 @@ export class Engine {
     // goes after that one.
     const command = !!slashName(d.text);
     const before = r.queue.findIndex((q) => q.restored && slashName(q.text) && !r.failed.has(q.messageId));
-    const restored = command || (typed && !d.text) ? [] : r.queue.slice(0, before < 0 ? undefined : before).filter((q) => q.restored && !slashName(q.text));
+    // What the CLI has begun by itself, or in a mode the user has taken from it, gets nothing more.
+    const alone = typed && (!d.text || !!this.stricter.looser(chat));
+    const restored = command || alone ? [] : r.queue.slice(0, before < 0 ? undefined : before).filter((q) => q.restored && !slashName(q.text));
     r.queue = r.queue.filter((q) => !restored.includes(q));
     const all = [...restored, ...also, d];
     r.turnFor = all.some((q) => q !== d && q.from === 'user' && !q.shell) ? 'user' : turnFor(d);
@@ -4412,7 +4413,7 @@ export class Engine {
     // Going on with a job for other chats is no news for the user, as the turn that left it was not.
     const jobs = r.jobs.filter((j) => j.active);
     if (r.turnFor === 'own' && jobs.length && jobs.every((j) => j.turnFor === 'chat')) r.turnFor = 'chat';
-    const takesNotes = !command && !(typed && !d.text);
+    const takesNotes = !command && !alone;
     const brief = takesNotes ? this.currentBrief(chat, r) : undefined; // before the transcript gets what this turn reads
     // Notes about the user's messages to this chat's managed chats, and other news that is worth no turn of its own; not what
     // still waits in the queue.
@@ -5462,7 +5463,13 @@ export class Engine {
   // Does a message for this chat go into its running turn? Not while it waits for the user (their answer comes first) or
   // runs a slash command (the CLI would take the text as part of it): then it waits for the turn to end.
   private goesIn(chatId: Id, r: Runtime): boolean {
-    return !!r.proc && r.inTurn && !r.interrupting && !r.needsPermission && r.userQuestions.size === 0 && !r.commandTurn && !this.atLimit.isAtLimit(chatId);
+    return this.takesMore(chatId, r) && !r.needsPermission && r.userQuestions.size === 0 && !r.commandTurn && !this.atLimit.isAtLimit(chatId);
+  }
+
+  // May anything more go into its running turn, whoever it is from? Not when its CLI still runs in a looser mode than the
+  // user has chosen since: that is for the next turn, after the restart.
+  private takesMore(chatId: Id, r: Runtime): boolean {
+    return !!r.proc && r.inTurn && !r.interrupting && !this.stricter.looser(this.chat(chatId));
   }
 
   // Ends every waiting call of a chat, `first` with this text: its CLI reads nothing before the last one returns. The asks
@@ -6658,7 +6665,7 @@ export class Engine {
     this.atLimit.clearLimit(chat, r);
     // A command sent during a turn, or anything while its turn is being ended, waits for the end (below); so does what comes
     // after a message that waits.
-    const waits = !!r.proc && ((r.inTurn && (!!command || r.queue.some((q) => q.from === 'user' && !q.shell && !slashName(q.text)))) || r.interrupting);
+    const waits = !!r.proc && ((r.inTurn && (!this.takesMore(chat.id, r) || !!command || r.queue.some((q) => q.from === 'user' && !q.shell && !slashName(q.text)))) || r.interrupting);
     const d = this.fromUser(chat, text, images);
     if (!r.proc) {
       if (waited) r.queue.push(d); // after the cut turn and what else waited, in the order it came
@@ -7494,7 +7501,7 @@ export class Engine {
       const parts = this.visibleParts(c.accountId, all);
       const text = parts.map((p) => p.text).join('').trim();
       const m = this.newMessage({ from: 'app', to: c.id, kind: 'note', status: 'queued', text, parts });
-      if (!r.proc || !r.inTurn) return false;
+      if (!this.takesMore(c.id, r) || !r.proc) return false;
       const now = `[Note from the app] ${text}`;
       this.transcript(c.id, { type: 'user_text', text: now, from: 'app', messageId: m.id });
       r.sentNow.push({ text: now, from: to.id, waiter: null, messageId: m.id });
@@ -7554,7 +7561,7 @@ export class Engine {
         }
       }
       done = await r.proc?.setPermissionMode(cmd.mode);
-      if (done === 'restart') this.stricter.owed(chat, chat.permissionMode);
+      if (done === 'restart') this.stricter.owed(chat, r.proc?.runsIn ?? chat.permissionMode);
       this.setMode(chat, cmd.mode);
     }
     this.saveChat(chat);
@@ -7566,7 +7573,8 @@ export class Engine {
       return;
     }
 
-    if (done === 'restart' && before !== [chat.model, chat.effort, chat.permissionMode].join()) {
+    // In plan mode the card may have said it already, and the CLI would go back to a looser one.
+    if (done === 'restart' && (before !== [chat.model, chat.effort, chat.permissionMode].join() || this.stricter.looser(chat))) {
       r.restart = true;
       const looser = this.stricter.looser(chat);
       const until = looser ? ` Until then it still runs in ${permissionLabel(looser)}, also what you type on its screen; what you send it here waits.` : '';

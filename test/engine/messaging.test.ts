@@ -140,6 +140,7 @@ describe('asks between chats', () => {
     await h.waitFor(() => h.chat('Asker').state === 'waiting_for_chat', 'Asker waiting');
 
     h.proc('Asker').emit({ type: 'state', state: 'needs_permission' });
+    h.proc('Asker').emit({ type: 'item', item: { type: 'permission_request', requestId: 'r1', tool: 'Bash', input: {} } });
     expect(h.chat('Asker').state).toBe('needs_permission');
     expect(h.events.some((e) => e.type === 'notify' && e.chatId === h.chat('Asker').id)).toBe(true);
     slow.open();
@@ -1799,6 +1800,59 @@ describe('permission requests', () => {
     next.open();
     const items = ((await h.cmd({ type: 'get_transcript', chatId, afterSeq: 0 })) as { item: TranscriptItem }[]).map((e) => e.item);
     expect(items.flatMap((i) => (i.type === 'turn_end' ? [`open: ${i.open ?? 'none'}`] : i.type === 'permission_closed' ? [i.requestId] : []))).toEqual(['open: of the agent', 'open: none', 'of the agent']);
+  });
+
+  it('a request that an older version left open is closed when the app starts: it does not stand in front of a new one', async () => {
+    h = await startHarness();
+    await h.setup({ Chat: 'Claude Work' });
+    const [chatId, { dataDir }] = [h.chat('Chat').id, h];
+    await h.close(true);
+    const store = new Store(dataDir);
+    const asks = (requestId: string): TranscriptItem => ({ type: 'permission_request', requestId, tool: 'Bash', input: {} });
+    const end: TranscriptItem = { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null };
+    for (const item of [asks('of a turn'), end, asks('left'), asks('answered'), { type: 'permission_closed', requestId: 'answered', allow: true }] as TranscriptItem[]) store.appendTranscript(chatId, new Date().toISOString(), item);
+    store.close();
+    h = await startHarness({ dataDir });
+    const items = ((await h.cmd({ type: 'get_transcript', chatId, afterSeq: 0 })) as { item: TranscriptItem }[]).map((e) => e.item);
+    expect(items.flatMap((i) => (i.type === 'permission_closed' ? [i.requestId] : []))).toEqual(['answered', 'left']);
+  });
+
+  let reply: ReturnType<typeof gate>;
+  it.each<[string, () => Promise<unknown>]>([
+    ['the user', () => say('Coder', 'WORD')],
+    ['a tell', () => h.engine.toolTell(h.chat('Other').id, { chat: 'Coder', message: 'WORD', reason: 'news' })],
+    ['an ask', async () => void h.engine.toolAsk(h.chat('Other').id, { chat: 'Coder', message: 'WORD', reason: 'news' }).catch(() => {})],
+    ['the reply to its own tell', async () => reply.open()],
+    ['a note of the app', async () => {
+      h.chat('Coder').parentId = h.chat('Other').id;
+      await h.cmd({ type: 'hand_over_master', fromChatId: h.chat('Other').id, toChatId: h.chat('Heir').id });
+    }],
+  ])('after Ask first was chosen in a turn, %s does not go into that turn, which still runs in Auto, but into the next one', async (from, sends) => {
+    h = await startHarness();
+    await h.setup({ Coder: 'Claude Work', Other: 'Claude Work', Heir: 'Claude Work' });
+    const hold = gate();
+    h.scripts.set('Coder', async () => (await hold.promise, 'done'));
+    await say('Coder', 'go');
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Coder'), 'the turn');
+    const auto = h.proc('Coder');
+    reply = gate();
+    h.scripts.set('Other', async () => (await reply.promise, 'WORD'));
+    if (from === 'the reply to its own tell') await h.engine.toolTell(h.chat('Coder').id, { chat: 'Other', message: 'do it', reason: 'work' });
+    Object.assign(auto, { setPermissionMode: async () => 'restart' });
+    await h.cmd({ type: 'set_permission_mode', chatId: h.chat('Coder').id, mode: 'manual' });
+    await sends();
+    const word = from === 'a note of the app' ? 'handed the master role' : 'WORD';
+    await h.waitFor(() => h.engine.snapshot().messages.some((m) => m.to === h.chat('Coder').id && m.text.includes(word)), 'the message');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(auto.sentNow).toEqual([]);
+    hold.open();
+    if (from === 'a note of the app') {
+      await h.waitFor(() => h.proc('Coder') !== auto, 'started again');
+      await say('Coder', 'next'); // a note alone starts no turn
+    }
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Coder' && t.prompt.includes(word)), 'the next turn');
+    expect(h.proc('Coder')).not.toBe(auto);
+    expect(h.proc('Coder').options.permissionMode).toBe('manual');
   });
 
   it('a question to the user shows as asked_you with a notification, and the answer goes back to the chat', async () => {
