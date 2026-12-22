@@ -112,7 +112,7 @@ function acp(cli, world) {
     for (let next = prompt; next !== null; ) {
       v.begins();
       try {
-        const reply = await chat.take(v, next, world);
+        const reply = await chat.take(v, next, world, next !== prompt);
         v.update({ sessionUpdate: 'agent_message_chunk', messageId: randomUUID(), content: { type: 'text', text: reply } });
         next = chat.waiting.splice(0).join('\n') || null;
       } catch (err) {

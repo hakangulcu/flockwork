@@ -187,7 +187,7 @@ async function onScreen(cli, world) {
       try {
         const { turn } = v;
         void world.limitOf(v.root)?.then(() => turn.abort(new Error('limit')));
-        const reply = await chat.take(v, next, world);
+        const reply = await chat.take(v, next, world, next !== prompt);
         await v.hook('MessageDisplay', { message_id: randomUUID(), index: 0, delta: reply, final: false });
         v.says({ type: 'text', text: reply }, null, true);
         await v.hook('Stop', { last_assistant_message: reply, background_tasks: [] });

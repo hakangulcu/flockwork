@@ -11,6 +11,7 @@ export class Chat {
   asked = new Map(); // ticket -> the messages of a question that came in the middle of a turn
   leftTo = new Set(); // whose question it left in this turn: a tell to them would be the answer
   turn = 0;
+  from = 0; // the first of them that the app counts as one with this: a message that came in a turn and ran after it
   busy = false;
   agentCount = 0;
   working = 0; // agents at work now
@@ -21,8 +22,9 @@ export class Chat {
   }
 
   // One turn. Returns its reply.
-  async take(voice, prompt, world) {
+  async take(voice, prompt, world, goesOn = false) {
     this.turn++;
+    if (!goesOn) this.from = this.turn;
     this.busy = true;
     this.leftTo.clear();
     this.stopped = false; // a chat that the user wrote to after the stop may start it again
