@@ -11,7 +11,7 @@
   .sets nav button{height:34px;margin-left:-1px;padding:0 16px;border-left:2px solid transparent;border-radius:0;font:var(--c-words);color:var(--c-ink2);text-align:left}
   .sets nav button:hover{color:var(--c-ink)}
   .sets nav button[aria-current]{background:none;border-color:var(--c-ink);color:var(--c-ink);font-weight:500}
-  .sets nav button:focus-visible{outline:0;background:var(--hover);color:var(--c-ink)}
+  .sets nav button:focus-visible{outline:0;color:var(--c-ink);text-decoration:underline;text-decoration-color:var(--c-ink3);text-underline-offset:4px}
 
   /* a group is its title and its lines: air parts it from the next one */
   .set-cards{gap:52px;padding-top:26px}
@@ -39,6 +39,7 @@
 
   /* one account */
   .sets .acct-lim{display:none} /* its use stands above, in sentences */
+  .sets [data-card=signin] .acct-top .own{display:none} /* its name is the title of the page */
   .sets .ui-area>.cs-use{margin:0 0 14px}
   .sets .acct-row{padding:11px 0;border-top:1px solid var(--c-line)}
   .sets .auth-box{border:1px solid var(--c-edge);border-radius:var(--c-r-card);background:var(--c-card)}
@@ -50,9 +51,12 @@
   .sg-steps button::after{content:attr(title)}
   .sg-steps button:hover:not(:disabled){background:none;color:var(--c-ink)}
   .sg-steps button[aria-current]{background:none;border-color:var(--c-ink);color:var(--c-ink);font-weight:500}
+  .sg-plans{gap:0}.sg-card{padding:14px 0;border-top:1px solid var(--c-line);border-radius:0;background:none}
+  .sg-ops .sg-op{color:var(--c-ink1)}.sg-ops .sg-op::marker{color:var(--c-ink3)}
   .sg-one{border-top:1px solid var(--c-line)}.sg-one>.st-line{min-height:48px}
   .sg-one.open{margin:0;padding:0 0 8px;border-radius:0;background:none}.sg-one.open .st{margin-left:20px}
-  .sets .ui-actions.sg-foot:has(*){margin:28px 0 0;padding-top:18px;border-top:1px solid var(--c-line)}
+  .sets .sg-foot>.ui-button.text:first-child{margin-left:-8px}
+  .sets .ui-actions.sg-foot{margin:28px 0 0!important;padding-top:18px;border-top:1px solid var(--c-line)}
 }
 @media (max-width:900px){[data-pages=new]{
   .sets{grid-template-columns:minmax(0,1fr);padding:0 24px 40px}
