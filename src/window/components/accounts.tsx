@@ -12,7 +12,7 @@ import {
   validateLocalBaseUrl,
 } from '../../shared/local';
 import { usedAccount, type Account, type Id, type LocalAccountConfig, type LocalProbeResult, type Provider, type RemovedAccount } from '../../shared/protocol';
-import { claudeAccountSlug, geminiAccountSlug, grokAccountSlug, localAccountSlug } from '../../shared/slug';
+import { claudeAccountSlug, codexAccountSlug, geminiAccountSlug, grokAccountSlug, localAccountSlug } from '../../shared/slug';
 import { EXPIRY_WARN_MS, accountWords, canSignIn, problemOf, signInExpired } from '../accountWords';
 import { COLORS, COLOR_WORDS, Model, clock, isRunning, limitsText, resetTime, shortPath, until } from '../model';
 import { handoverRulesForNewAccount, handoverRulesMissing, scopeLabel, withAccountInHandover } from '../rulesHelper';
@@ -118,7 +118,7 @@ export function AccountLines({ model, run, onGo }: { model: Model; run: Run; onG
   );
 }
 
-const ADDS: Record<Provider, string> = { claude: 'Add a Claude account', gemini: 'Add a Gemini account', local: 'Add a local model', grok: 'Add a Grok account' };
+const ADDS: Record<Provider, string> = { claude: 'Add a Claude account', gemini: 'Add a Gemini account', local: 'Add a local model', grok: 'Add a Grok account', codex: 'Add a Codex account' };
 
 export function AddAccountDialog({ what, model, run, onQueue, onAdded, onClose }: { what: Provider; model: Model; run: Run; onQueue?: (draft: { provider: Provider; name: string }) => void; onAdded?(id: Id): void; onClose(): void }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -202,7 +202,7 @@ export function AccountSignInRow({
   const checking = isLocal ? a.installed === null && !a.localStatus : a.installed === null && a.signedIn === null;
   const expired = signInExpired(a, model.now);
   const limits = !isLocal && a.installed !== false && a.signedIn !== false ? limitsText(a, model.limits(a.id), model.now) : null;
-  const cli = a.provider === 'gemini' ? 'agy' : a.provider === 'grok' ? 'grok' : 'claude';
+  const cli = a.provider === 'gemini' ? 'agy' : a.provider === 'grok' ? 'grok' : a.provider === 'codex' ? 'codex' : 'claude';
   const shortProblem = problem
     ? (() => {
         const s = problem.what.startsWith(`${a.name} is `) ? problem.what.slice(a.name.length + 4) : problem.what;
@@ -1000,16 +1000,16 @@ export function AddAccountForm({
   const [more, setMore] = useState(false);
 
   const isGemini = provider === 'gemini';
-  const isGrok = provider === 'grok';
+  const own = provider === 'grok' ? 'Grok' : provider === 'codex' ? 'Codex' : null; // of these an account shares nothing
   const trimmed = name.trim();
   const folder = isGemini
     ? trimmed
       ? `~/.gemini-${geminiAccountSlug(trimmed)}`
       : '~/.gemini-<name>'
-    : isGrok
-      ? trimmed.toLowerCase() === 'grok'
-        ? '~/.grok'
-        : `~/.grok-${trimmed ? grokAccountSlug(trimmed) : '<name>'}`
+    : own
+      ? trimmed.toLowerCase() === provider
+        ? `~/.${provider}`
+        : `~/.${provider}-${trimmed ? (own === 'Grok' ? grokAccountSlug(trimmed) : codexAccountSlug(trimmed)) : '<name>'}`
       : trimmed
         ? `~/.claude-${claudeAccountSlug(trimmed)}`
         : '~/.claude-<name>';
@@ -1052,15 +1052,15 @@ export function AddAccountForm({
           required
           autoFocus
           maxLength={40}
-          placeholder={isGemini ? 'e.g. Gemini Personal' : isGrok ? 'Grok' : 'e.g. Claude Personal'}
+          placeholder={isGemini ? 'e.g. Gemini Personal' : own ? own : 'e.g. Claude Personal'}
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
       </Field>
       <p className="note w">
         It gets a folder of its own, <code>{folder}</code>
-        {isGrok
-          ? `${trimmed.toLowerCase() === 'grok' ? ', the one that Grok uses in your terminal' : ', and shares nothing with other accounts'}.${signIn ? ' Then your browser opens to sign in.' : ''} Grok works only in the projects that you opened for it.`
+        {own
+          ? `${trimmed.toLowerCase() === provider ? `, the one that ${own} uses in your terminal` : ', and shares nothing with other accounts'}.${signIn ? ' Then your browser opens to sign in.' : ''} ${own} works only in the projects that you opened for it.`
           : onQueue
             ? ', once you apply the changes at the end.'
             : `, which uses ${shareRules && shareTools ? 'the settings, rules, skills and tools' : shareRules ? 'the settings and rules' : shareTools ? 'the skills, plugins and tools' : 'nothing'} of ${isGemini ? '~/.gemini' : '~/.claude'}.${signIn ? ' Then your browser opens to sign in.' : ''}`}
@@ -1103,7 +1103,7 @@ export function AddAccountForm({
         </p>
       )}
       <Actions end className="w">
-        {!onQueue && !isGrok && (
+        {!onQueue && !own && (
           <Button type="button" className="at-start" aria-expanded={more} onClick={() => setMore(!more)}>
             {more ? 'Fewer choices' : 'More choices'}
           </Button>
@@ -1123,7 +1123,7 @@ export function SignOutDialog({ a, model, run, onClose }: { a: Account; model: M
   const ref = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const cli = a.provider === 'claude' ? 'claude auth' : a.provider === 'grok' ? 'grok' : 'agy';
+  const cli = a.provider === 'claude' ? 'claude auth' : a.provider === 'grok' ? 'grok' : a.provider === 'codex' ? 'codex' : 'agy';
   const folder = accountFolder(a);
   const stopping = model.chats.filter((c) => c.accountId === a.id && (isRunning(c) || !!c.runs));
   const sharedGemini =

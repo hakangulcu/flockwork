@@ -150,6 +150,9 @@ export function buildInstructions(i: InstructionsInput): string {
     i.account.provider === 'gemini' && i.account.configDir && i.realHome
       ? `The user's real home directory is ${i.realHome}: use absolute paths under ${i.realHome} rather than ~ in file tools (shell commands run with HOME=${i.realHome}, except inside the sandbox where HOME is the account folder).`
       : '',
+    i.account.provider === 'codex' && i.chat.isCoder
+      ? 'Codex keeps .git closed to the commands of its sandbox, also in your worktree: ask to run a git commit outside it, one command at a time, and do not work around a no.'
+      : '',
     ladder(i.localFirst, i.isolated),
     'A chat the user stopped starts again only on the user\'s word: when they write to it, or when they tell you to use it, and you then ask or tell it.',
     'When you cannot go on without the user\'s own word or act (a permission your card keeps for them, a merge, a sign-in), call need_user, also in a turn another chat started: ' +

@@ -374,7 +374,7 @@ describe('the window', () => {
 
   it('a found chat gets no screen of its own, waits for its end there, and any other chat without one says why', () => {
     const c: Chat = { ...chats.find((x) => x.accountId === 'acc-work')!, openElsewhere: false, runs: null };
-    const on = { ...s.app!, ownScreen: { claude: true, gemini: true, local: false, grok: false } };
+    const on = { ...s.app!, ownScreen: { claude: true, gemini: true, local: false, grok: false, codex: false } };
     const m = new Model(on, {}, new Set(), NOW);
     const found: Chat = { ...c, found: 'terminal', closedAt: at };
     expect([hasScreen(m, found), hasScreen(m, c), whyNoScreen(m, c)]).toEqual([false, true, null]); // opening one starts no CLI
