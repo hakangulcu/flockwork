@@ -24,6 +24,12 @@ import type {
 import type { AsideItem, GeminiSessionFingerprint } from './adapters/gemini-common.js';
 import type { CodeFacts } from './handover-facts.js';
 
+// It joins its parts only when it is told to (search.ts): by itself it does a lot of that at once.
+export const SEARCH_TEXT = `
+  CREATE VIRTUAL TABLE IF NOT EXISTS search_text USING fts5 (text, tokenize = 'trigram case_sensitive 1', content = '', contentless_delete = 1, detail = none);
+  INSERT INTO search_text (search_text, rank) VALUES ('automerge', 0), ('crisismerge', 1000);
+`;
+
 // Each entry moves the schema one version up. Append only; never edit a shipped migration.
 const MIGRATIONS: string[] = [
   `
@@ -106,6 +112,20 @@ const MIGRATIONS: string[] = [
   CREATE TABLE IF NOT EXISTS limit_marks (account_id TEXT NOT NULL, period TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (account_id, period));
   CREATE TABLE IF NOT EXISTS task_progress (task_id TEXT PRIMARY KEY, data TEXT NOT NULL);
   `,
+  // For the search in all chats (search.ts), which fills them by itself. search_text has no words, only which three letters
+  // stand in which piece.
+  `
+  CREATE TABLE IF NOT EXISTS search_pieces (
+    id INTEGER PRIMARY KEY,
+    chat_id TEXT NOT NULL,
+    to_seq INTEGER NOT NULL,
+    at TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    lines TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS search_pieces_chat ON search_pieces (chat_id, to_seq);
+  ${SEARCH_TEXT}
+  `,
 ];
 
 export interface ForkHandoff {
@@ -186,6 +206,7 @@ const parse = <T>(row: Row | undefined): T | undefined => (row ? (JSON.parse(Str
 
 export class Store {
   readonly db: DatabaseSync;
+  readonly written = new Set<Id>(); // chats with new lines, until the search has read them
   private inAtomic = false;
   private keepNow = false; // this transaction holds something that must not be lost
 
@@ -511,6 +532,7 @@ export class Store {
   appendTranscript(chatId: Id, at: string, item: TranscriptItem): TranscriptEvent {
     const seq = this.lastSeq(chatId) + 1;
     this.db.prepare('INSERT INTO transcript (chat_id, seq, at, item) VALUES (?, ?, ?, ?)').run(chatId, seq, at, JSON.stringify(item));
+    this.written.add(chatId);
     return { chatId, seq, at, item };
   }
 
@@ -529,6 +551,7 @@ export class Store {
   }
 
   arrived(chatId: Id): void {
+    this.written.add(chatId);
     this.db.prepare('DELETE FROM settings WHERE key = ?').run(AHEAD + chatId);
   }
 

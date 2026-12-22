@@ -4,6 +4,7 @@ import type { Account, AccountSharingState, ApplySharingResult, BranchList, Chat
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../../shared/arranged';
 import { OTHER_CHATS_RULE_BLOCK } from '../../shared/other-chats-rule';
 import { startsOnScreen } from '../../shared/screen';
+import { Findings, lineOf, wordsOf } from '../../shared/search';
 import { claudeAccountSlug, geminiAccountSlug, localAccountSlug } from '../../shared/slug';
 import type { Connection, ConnectionStatus } from '../state/client';
 import { initialState, reduce, type ClientState } from '../state/reducer';
@@ -799,6 +800,16 @@ export class DemoEngine implements Connection {
       case 'write_record':
         if (body.folder !== null && !body.look) throw new Error('This is the demo: it writes no files.');
         return { files: [], orders: 0, apart: [], synced: null };
+      case 'search_chats': {
+        const words = wordsOf(body.text);
+        const found = new Findings();
+        if (!words.some((w) => w.length > 2)) return { chats: [], more: false, unread: 0 };
+        for (const e of Object.values(this.state.transcripts).flat()) {
+          const line = lineOf(e.item);
+          if (line) found.add(e.chatId, e.seq, e.at, line, words);
+        }
+        return { ...found.list(), unread: 0 };
+      }
       case 'get_messages': {
         if (this.olderGiven) return [];
         this.olderGiven = true;

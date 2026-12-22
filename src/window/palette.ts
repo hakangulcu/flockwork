@@ -17,6 +17,7 @@ export type PaletteAction =
   | { type: 'new_project' }
   | { type: 'existing' }
   | { type: 'history' }
+  | { type: 'search_chats'; text: string }
   | { type: 'settings'; section?: Section }
   | { type: 'project_settings' }
   | { type: 'next_needs' }

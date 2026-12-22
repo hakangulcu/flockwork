@@ -13,7 +13,7 @@ import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import type { OpenSession } from '../../src/engine/adapters/types.js';
-import type { Account, RepoEntry, TakenOver, Trail, TranscriptEvent } from '../../src/shared/protocol.js';
+import type { Account, ChatSearch, RepoEntry, TakenOver, Trail, TranscriptEvent } from '../../src/shared/protocol.js';
 import { Store } from '../../src/engine/store.js';
 import { ACCOUNTS, git, startHarness, type Harness, type ToolReply } from './harness.js';
 
@@ -201,6 +201,7 @@ it('keeps a closed chat for 30 minutes, brings the same one back when it is open
   await h.waitFor(() => h.chat('Fix the login').closedAt, 'closed again');
   clock += 31 * MINUTE;
   await h.waitFor(() => !chats().length, 'off the map');
+  expect((await h.cmd<ChatSearch>({ type: 'search_chats', text: '"done."' })).chats).toMatchObject([{ places: [{ text: 'Done.' }] }]); // its lines are still found
   expect(h.engine.snapshot().projects).toEqual([]);
   expect(h.engine.snapshot().removedChats).toMatchObject([{ id, name: 'Fix the login' }]);
 
