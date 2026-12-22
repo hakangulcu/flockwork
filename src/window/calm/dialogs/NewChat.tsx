@@ -138,7 +138,7 @@ export function NewChatForm(p: NewChatLook) {
               <Field>
                 Effort
                 <Select value={p.eff ?? ''} disabled={!mi?.efforts.length} onChange={(e) => p.setEffort(e.target.value as Effort)}>
-                  {!mi?.efforts.length && <option value="">Not offered</option>}
+                  {!mi?.efforts.length && <option value="">This model has none</option>}
                   {mi?.efforts.map((x) => (
                     <option key={x} value={x}>
                       {capital(x)}
@@ -164,11 +164,11 @@ export function NewChatForm(p: NewChatLook) {
             )}
             {p.canCode && (
               <Check checked={p.coder} onChange={(e) => p.setCoder(e.target.checked)}>
-                Answers for the code
-                <small>The one chat that writes code in this task, in its worktree. Every other chat reads only: its edit tools are off.</small>
+                Writes the code
+                <small>Only one chat in a task writes code, in the task's worktree. All others only read.</small>
               </Check>
             )}
-            {gemini && !(p.canCode && p.coder) && <p className="q-note">Reads only: the app refuses its edits, but this edit block is not checked for Gemini yet.</p>}
+            {gemini && !(p.canCode && p.coder) && <p className="q-note">It should only read: the app refuses its edits. That is not tested with Gemini yet.</p>}
             {!none && p.notes.length > 0 && <p className="q-note">{p.notes.map((b) => b + '.').join(' ')}</p>}
           </div>
         )}
