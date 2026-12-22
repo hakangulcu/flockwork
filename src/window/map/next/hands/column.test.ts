@@ -1,0 +1,200 @@
+// Who moves for whom: each line of the table in the design notes of the map, and three sentences that hold for every map.
+import { expect, it } from 'vitest';
+import type { Id } from '../../../../shared/protocol';
+import { lay, letGo, type Bunched, type Laid, type Plan, type Unit } from './column';
+
+const HALF = 160;
+const card = (id: Id, h = 100, kids: Unit[] = []): Unit => ({ id, h, kids, boxes: [[-HALF, -h / 2, HALF, h / 2]], words: kids.length ? [[HALF, -90, 460, 80]] : [], left: HALF, reach: 460 });
+const all = (u: Unit): Unit[] => [u, ...u.kids.flatMap(all)];
+
+// A map as one uses it: it remembers how it stood, as the window does.
+function mapOf(roots: Unit[], x: Partial<Plan> = {}) {
+  const map = {
+    plan: { roots, mid: { id: roots[(roots.length - 1) >> 1]!.id, y: 0 }, half: HALF, places: new Map(), groups: [], head: 34, gap: 40, talks: new Map(), ...x } as Plan,
+    laid: null as unknown as Laid,
+    set: (y: Partial<Plan>) => {
+      map.plan = { ...map.plan, ...y };
+      map.laid = lay(map.plan, map.laid);
+      return map;
+    },
+    y: (id: Id) => Math.round(map.laid.at.get(id)!.y * 10) / 10 + 0,
+    ys: (...ids: Id[]) => ids.map(map.y),
+    // He takes it so far and lets it go. into: the group it comes into.
+    drop: (id: Id, dx: number, dy: number, into: Id | null = null) => {
+      const g = map.plan.groups.find((q) => q.id === id);
+      const ids = g ? g.chats : [id];
+      const its = new Map(ids.map((k) => [k, { x: map.laid.at.get(k)!.x + dx, y: map.laid.at.get(k)!.y + dy }]));
+      const units = new Map(map.plan.roots.flatMap(all).map((u) => [u.id, u]));
+      const hand = new Set(ids.flatMap((k) => all(units.get(k)!).filter((u) => u.id === k || !map.plan.places.has(u.id)).map((u) => u.id)));
+      const put = letGo(map.plan, map.laid, { its, hand, group: g?.id ?? null, into });
+      const groups = g ? map.plan.groups : map.plan.groups.map((q): Bunched => ({ ...q, chats: [...q.chats.filter((k) => k !== id), ...(q.id === into ? [id] : [])] }));
+      return map.set({ groups, places: new Map([...map.plan.places, ...[...put].map(([k, at]) => [k, { x: at.x - HALF, y: at.y - units.get(k)!.h / 2 }] as const)]) });
+    },
+  };
+  return map.set({});
+}
+// Lets it go with its middle there.
+const put = (m: ReturnType<typeof mapOf>, id: Id, x: number, y: number, into: Id | null = null) => m.drop(id, x + HALF - m.laid.at.get(id)!.x, y - m.laid.at.get(id)!.y, into);
+const five = (x: Partial<Plan> = {}) => mapOf(['a', 'b', 'c', 'd', 'e'].map((id) => card(id)), x); // 140 apart, c at 0
+const grown = (m: ReturnType<typeof mapOf>, id: Id, h: number) => m.set({ roots: m.plan.roots.map((u) => (u.id === id ? card(id, h, [...u.kids]) : u)) });
+const pay = (...chats: Id[]) => ({ groups: [{ id: 'pay', chats }] });
+
+it('a chat takes only the height that it needs in each column, and two that talk have the room of their talk, also of two leads', () => {
+  const m = mapOf([card('a', 100, [card('a1'), card('a2')]), card('b'), card('c', 100, [card('c1'), card('c2')])]);
+  expect(m.ys('a', 'b', 'c')).toEqual([-140, 0, 140]); // b stands beside the others' chats
+  expect(m.ys('a1', 'a2', 'c1', 'c2')).toEqual([-210, -70, 70, 210]);
+  m.set({ talks: new Map([['a2|c1', 300]]) });
+  expect(m.y('c1') - m.y('a2')).toBe(400);
+});
+
+it('let go in the column, it stays there: those that it touches go on to their side, and the gap that it left closes', () => {
+  expect(five().drop('d', 0, 12).ys('a', 'b', 'c', 'd', 'e')).toEqual([-280, -140, 0, 152, 292]);
+  // Between b and c, more on b: b goes up and pushes a on; where d was, e comes nearer.
+  expect(five().drop('d', 0, -230).ys('a', 'b', 'd', 'c', 'e')).toEqual([-370, -230, -90, 50, 190]);
+  // There is room below: nobody moves for it.
+  expect(five().drop('a', 0, 800).ys('b', 'c', 'd', 'e', 'a')).toEqual([-140, 0, 140, 280, 520]);
+  // Far to the side with all it leads: only its gap closes.
+  const m = mapOf([card('a'), card('b', 100, [card('k')]), card('c'), card('d')], { mid: { id: 'c', y: 0 } }).drop('b', 2000, 0);
+  expect([m.ys('a', 'b', 'c', 'd'), m.laid.at.get('k')]).toEqual([[-140, -140, 0, 140], { x: 2000 + HALF + 460 + HALF, y: -140 }]);
+  // The middle one: the one above it holds its place, and those below close the gap.
+  expect(five().drop('c', 2000, 0).ys('a', 'b', 'd', 'e')).toEqual([-280, -140, 0, 140]);
+});
+
+it('let go on a card of a group, its middle decides: nobody above moves, and those below step down and keep their new place', () => {
+  const m = () => mapOf(['a', 'b', 'c', 'd', 'x'].map((id) => card(id)), pay('b', 'c')).drop('pay', 1000, 0); // b at -140, c at 0
+  expect(put(m(), 'x', 1000, 30, 'pay').ys('b', 'c', 'x')).toEqual([-140, 0, 134]); // lower: directly behind c
+  expect(put(m(), 'x', 1000, -30, 'pay').ys('b', 'x', 'c')).toEqual([-140, -6, 128]); // higher: behind b, and c behind it
+  const first = put(m(), 'x', 1000, -150, 'pay');
+  expect(first.ys('x', 'b', 'c')).toEqual([-150, -16, 118]); // it is the first now
+  expect([...first.plan.places.keys()].sort()).toEqual(['b', 'c', 'x']);
+  // A group that the app placed counts as placed from then on.
+  const own = mapOf(['a', 'b', 'c', 'd', 'x'].map((id) => card(id)), { ...pay('c', 'd'), mid: { id: 'c', y: 0 } });
+  const [c, d] = own.ys('c', 'd');
+  expect([put(own, 'x', 0, d! + 20, 'pay').ys('c', 'd', 'x'), [...own.plan.places.keys()].sort()]).toEqual([[c, d, d! + 134], ['c', 'd', 'x']]);
+});
+
+it('of two that he placed the upper one stands still, also of two groups; the lower one goes down for as long as that is so', () => {
+  const m = five().drop('a', 1000, 0).drop('e', 1000, -a0()); // a at -280, e lower on it
+  expect(m.ys('a', 'e')).toEqual([-280, -146]);
+  m.drop('b', 1000, -170); // its middle is higher than that of a
+  expect([m.ys('b', 'a', 'e'), m.plan.places.get('a')!.y]).toEqual([[-310, -176, -42], -330]);
+  expect(m.drop('b', 1000, 0).ys('a', 'e')).toEqual([-280, -146]);
+  const two = mapOf(['a', 'b', 'c', 'd', 'e'].map((id) => card(id)), { groups: [{ id: 'g', chats: ['a', 'b'] }, { id: 'h', chats: ['d', 'e'] }] }).drop('g', 1000, 0);
+  const [a, b] = two.ys('a', 'b');
+  expect(two.drop('h', 1000, b! - two.y('d') + 20).ys('a', 'b', 'd')).toEqual([a, b, b! + 100 + 34 + 34]); // with room for its name
+});
+const a0 = () => 540;
+
+it('one that grows keeps its upper left corner when he placed it, and those behind it go outward; nobody passes what he placed', () => {
+  const m = five().drop('d', 0, 12);
+  expect(grown(m, 'd', 200).ys('a', 'b', 'c', 'd', 'e')).toEqual([-280, -140, 0, 202, 392]);
+  // One of the app, with no room before the one that he placed: the middle one gives way by what is missing.
+  expect(grown(five().drop('d', 0, 12), 'c', 200).ys('a', 'b', 'c', 'd', 'e')).toEqual([-368, -228, -38, 152, 292]);
+  // No room between two that he placed: it goes past the outer one.
+  const tight = mapOf(['a', 'b', 'c', 'd', 'e'].map((id) => card(id))).drop('b', 0, 0).drop('e', 0, -200); // e at 80
+  expect(tight.y('d')).toBeGreaterThanOrEqual(80 + 140);
+  grown(tight, 'c', 150);
+  expect([tight.ys('b', 'e'), tight.y('c') < -140 || tight.y('c') > 80]).toEqual([[-140, 80], true]);
+});
+
+it('somebody new moves nobody: he comes outermost, also beyond what he placed there, and in a group below its last card', () => {
+  const m = five().drop('d', 0, 12);
+  const was = m.ys('a', 'b', 'c', 'd', 'e');
+  m.set({ roots: [...m.plan.roots, card('new')] });
+  expect(m.ys('a', 'b', 'c', 'd', 'e', 'new')).toEqual([...was, was[4]! + 140]);
+  const g = mapOf(['a', 'b', 'c', 'd', 'e'].map((id) => card(id)), pay('d', 'e')).drop('pay', 1000, 0);
+  const [d, e] = g.ys('d', 'e');
+  g.set({ roots: [...g.plan.roots, card('new')], ...pay('new', 'd', 'e') });
+  expect(g.ys('d', 'e', 'new')).toEqual([d, e, e! + 134]);
+});
+
+it('a group in which he placed nothing stands in the column where its chat nearest to the middle is, also in one behind his; Tidy up brings it back there', () => {
+  const m = five(pay('a', 'd'));
+  expect(m.ys('b', 'c', 'a', 'd', 'e')).toEqual([-140, 0, 174, 314, 454]);
+  const was = m.ys('a', 'b', 'c', 'd', 'e');
+  m.drop('pay', 900, 300).drop('b', 40, 500);
+  expect(m.ys('a', 'd')).toEqual([474, 614]);
+  expect(m.set({ places: new Map() }).ys('a', 'b', 'c', 'd', 'e')).toEqual(was);
+  // Of two leads: at the one that is nearer to the middle.
+  const led = mapOf([card('a', 100, [card('a1'), card('a2')]), card('b', 100, [card('b1'), card('b2')])], { ...pay('a1', 'b2'), mid: { id: 'b', y: 0 } });
+  expect([led.laid.at.get('a1')!.x, led.y('b1') < led.y('a1'), led.y('b2') - led.y('a1')]).toEqual([led.laid.at.get('b1')!.x, true, 140]);
+  // Each waits for a chat in the other one: both stand somewhere.
+  const ring = mapOf([card('r', 100, [card('b', 100, [card('a')])]), card('s', 100, [card('d', 100, [card('e')])])], { groups: [{ id: 'g', chats: ['a', 'd'] }, { id: 'h', chats: ['b', 'e'] }] });
+  expect(ring.laid.at.size).toBe(6);
+});
+
+/* ---------- any map ---------- */
+
+const boxes = (m: ReturnType<typeof mapOf>) => new Map(m.plan.roots.flatMap(all).map((u) => [u.id, u.boxes.map((b) => [b[0] + m.laid.at.get(u.id)!.x, b[1] + m.laid.at.get(u.id)!.y, b[2] + m.laid.at.get(u.id)!.x, b[3] + m.laid.at.get(u.id)!.y] as const)] as const));
+const lie = (m: ReturnType<typeof mapOf>) => {
+  const b = [...boxes(m)];
+  return b.flatMap(([p, ps], i) => b.slice(i + 1).filter(([, qs]) => ps.some((x) => qs.some((y) => x[0] < y[2] - 1 && y[0] < x[2] - 1 && x[1] < y[3] - 1 && y[1] < x[3] - 1))).map(([q]) => `${p} on ${q}`));
+};
+const inOneColumn = (m: ReturnType<typeof mapOf>, p: Id, q: Id) => Math.abs(m.laid.at.get(p)!.x - m.laid.at.get(q)!.x) < 2 * HALF;
+
+it('200 maps with 10 drops each: what he placed stands still, nobody above moves in a group, the order stays, no card lies on another one, and he does not move', () => {
+  for (let map = 1; map <= 200; map++) {
+    let seed = map * 7919;
+    const any = (n: number) => Math.floor(((seed = (seed * 16807) % 2147483647) / 2147483647) * n);
+    let n = 0;
+    const tree = (deep: number): Unit => {
+      const kids = Array.from({ length: deep ? any(4) : 0 }, () => tree(deep - 1));
+      const u = card(`c${n++}`, 80 + any(160), kids);
+      return any(6) ? u : { ...u, left: HALF + 300, boxes: [...u.boxes, [-HALF - 300, -any(300), -HALF, any(300)]] };
+    };
+    const roots = Array.from({ length: 2 + any(7) }, () => tree(any(3) ? 1 : 2));
+    const ids = roots.flatMap(all).map((u) => u.id);
+    const [p, q, r, s] = Array.from({ length: 4 }, () => ids[any(ids.length)]!) as [Id, Id, Id, Id];
+    const parent = new Map(roots.flatMap(all).flatMap((u) => u.kids.map((k) => [k.id, u.id])));
+    // In a group is nobody whom one in it leads.
+    const apart = (list: Id[]) => [...new Set(list)].filter((id, _, l) => { for (let x = parent.get(id); x; x = parent.get(x)) if (l.includes(x)) return false; return true; });
+    const m = mapOf(roots, { groups: [{ id: 'g', chats: apart([p, q]) }, { id: 'h', chats: apart([r, s].filter((id) => id !== p && id !== q)) }].filter((g) => g.chats.length) });
+    expect([map, lie(m)]).toEqual([map, []]);
+    let { him } = m.laid;
+    for (let i = 0; i < 10; i++) {
+      const g = m.plan.groups[any(m.plan.groups.length)];
+      const own = ids.filter((id) => !m.plan.groups.some((o) => o.chats.includes(id)));
+      const [was, before] = [new Map(m.laid.at), m.plan.places];
+      const known = m.laid.free;
+      let [moved, into]: [Id[], Bunched | null] = [[], null];
+      if (g && any(5) === 0) [moved] = [[...g.chats]], m.drop(g.id, any(800) - 400, any(900) - 450);
+      else {
+        const id = own.length ? own[any(own.length)]! : ids[any(ids.length)]!;
+        const at = was.get(id)!;
+        const on = g && any(2) && !g.chats.includes(id) && apart([...g.chats, id]).length === g.chats.length + 1 ? was.get(g.chats[any(g.chats.length)]!)! : null;
+        const to = on ?? was.get(ids[any(ids.length)]!)!;
+        moved = [id];
+        if (on) into = g!;
+        m.drop(id, to.x - at.x + (on || any(2) ? 0 : any(60) - 30), to.y - at.y + any(240) - 120, into?.id ?? null);
+      }
+      const what = [map, i, moved.join(), into?.id ?? ''];
+      expect([...what, lie(m)]).toEqual([...what, []]);
+      expect([...what, m.laid.him]).toEqual([...what, him]);
+      const now = m.laid.at;
+      // In a group those that stood above the one that he let go stand still.
+      if (into) for (const id of into.chats) if (was.get(id)!.y < now.get(moved[0]!)!.y && now.get(id)!.y < now.get(moved[0]!)!.y) expect([...what, id, now.get(id)!.y + 0]).toEqual([...what, id, was.get(id)!.y + 0]);
+      // What he placed before goes down at most, and only for one that he placed too.
+      for (const [id, at] of before) if (!moved.includes(id) && !into?.chats.includes(id)) expect([...what, id, now.get(id)!.y >= at.y + m.plan.roots.flatMap(all).find((u) => u.id === id)!.h / 2 - 0.01]).toEqual([...what, id, true]);
+      // The others keep the order that he saw.
+      const left = !into && moved.some((id) => !own.includes(id)); // a group that the app placed stands elsewhere without one of its chats
+      const free = left ? [] : [...m.laid.free].filter((id) => known.has(id));
+      for (const [k, x] of free.entries()) for (const y of free.slice(k + 1)) {
+        if (!inOneColumn(m, x, y) || Math.abs(was.get(x)!.x - was.get(y)!.x) >= 2 * HALF) continue;
+        expect([...what, x, y, now.get(x)!.y < now.get(y)!.y]).toEqual([...what, x, y, was.get(x)!.y < was.get(y)!.y]);
+      }
+      // The same again gives the same.
+      expect([...lay(m.plan, m.laid).at]).toEqual([...now]);
+      // One grows, or somebody new comes.
+      const who = ids[any(ids.length)]!;
+      const more = (u: Unit): Unit => ({ ...u, ...(u.id === who && { h: u.h + 90, boxes: [[-HALF, -u.h / 2 - 45, HALF, u.h / 2 + 45], ...u.boxes.slice(1)] }), kids: u.kids.map(more) });
+      if (any(3)) m.set({ roots: m.plan.roots.map(more) });
+      else {
+        m.set({ roots: any(2) ? [...m.plan.roots, card(`c${n}`)] : [card(`c${n}`), ...m.plan.roots] });
+        ids.push(`c${n++}`);
+        for (const [id, at] of now) if (m.laid.free.has(id) || m.plan.places.has(id)) expect([...what, 'new', id, m.laid.at.get(id)]).toEqual([...what, 'new', id, at]);
+      }
+      expect([...what, who, lie(m)]).toEqual([...what, who, []]);
+      him = m.laid.him;
+    }
+  }
+}, 30_000);
