@@ -199,7 +199,7 @@ function close(p: Plan, nodes: readonly Node[], his: ReadonlySet<Id>, gone: { ha
       if (m < 0) return;
       const { id, y } = row[m]!;
       const stood = was?.own.get(id);
-      const to = id === old?.id ? old.y : stood === undefined ? y - y0 : stood - (lead && (was!.own.get(lead) ?? was!.at.get(lead)!.y));
+      const to = id === old?.id ? old.y : stood === undefined ? y - y0 : stood - (lead ? (was!.own.get(lead) ?? was!.at.get(lead)?.y ?? y0) : 0);
       for (const n of row) for (const q of n.all) q.y += y0 + to - y;
     }
     out.set(lead, { id: row[m]!.id, y: row[m]!.y - y0 });
