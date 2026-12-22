@@ -734,7 +734,8 @@ describe('the agents of an agy chat that have ended', () => {
     const brain = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orch-ended-')));
     made.push(brain);
     const items: TranscriptItem[] = [];
-    const agents = new GeminiAgents(brain, 'orchestrator', (item) => items.push(item), () => {});
+    let signs = 0;
+    const agents = new GeminiAgents(brain, 'orchestrator', (item) => items.push(item), () => {}, () => signs++);
     const log = (id: string, line: object) => {
       mkdirSync(path.dirname(logOf(brain, id)), { recursive: true });
       appendFileSync(logOf(brain, id), `${JSON.stringify({ status: 'DONE', created_at: new Date().toISOString(), ...line })}\n`);
@@ -754,8 +755,12 @@ describe('the agents of an agy chat that have ended', () => {
       expect(items.filter((i) => i.type === 'subagent' && i.status === 'done')).toHaveLength(ids.length);
       expect(files() - before).toBeLessThan(5);
 
+      const until = signs;
+      agents.look();
+      expect(signs).toBe(until); // none wrote
       log(ids[0]!, { type: 'USER_INPUT', content: 'once more' });
       agents.look();
+      expect(signs).toBe(until + 1);
       expect(items.at(-1)).toMatchObject({ type: 'subagent', status: 'started', callId: ids[0] });
     } finally {
       agents.close();
