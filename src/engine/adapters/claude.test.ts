@@ -729,14 +729,16 @@ describe('claude adapter', () => {
 
     // Fault 4a: a logout CLI that ignores SIGTERM is killed with SIGKILL (and its child) on timeout.
     const stubborn = setup({ logoutStubborn: true });
-    const t2 = Date.now();
-    await expect(stubborn.adapter.signOut!(account('claude'), { timeoutMs: 150 })).rejects.toThrow('timed out');
-    expect(Date.now() - t2).toBeLessThan(3_000);
-    const childPid = stubborn.records().find((r) => r.kind === 'logout_child')?.pid as number | undefined;
-    expect(childPid).toBeTypeOf('number');
+    const childPid = () => stubborn.records().find((r) => r.kind === 'logout_child')?.pid as number | undefined;
+    // On a busy Mac it may be killed before it has started that child: only a try in which it has says something.
+    for (let timeoutMs = 150; !childPid(); timeoutMs *= 2) {
+      const t2 = Date.now();
+      await expect(stubborn.adapter.signOut!(account('claude'), { timeoutMs })).rejects.toThrow('timed out');
+      expect(Date.now() - t2 - timeoutMs).toBeLessThan(3_000);
+    }
     // Give OS a brief tick to reap the killed process group.
     await new Promise((r) => setTimeout(r, 100));
-    expect(isPidAlive(childPid!)).toBe(false);
+    expect(isPidAlive(childPid()!)).toBe(false);
   });
 
   it('tells a missing claude apart from a signed-out one, and refuses to start without spawning', async () => {

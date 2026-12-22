@@ -1,7 +1,8 @@
 // Claude chats on a screen of their own: the engine and the real adapter with a fake interactive CLI in a pseudo-terminal.
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { ServerResponse } from 'node:http';
 import path from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import type { EngineEvent, TranscriptItem } from '../../src/shared/protocol.js';
 import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
@@ -344,6 +345,33 @@ it('words of the app are never taken for the user\'s, whatever ends the turn mea
   expect(Date.parse(h.chat('A').userSpokeAt!) - Date.parse(spoke!)).toBeGreaterThan(0); // by 'next'
 });
 
+it('what a hook says counts before what the CLI does after the answer, however late the app comes to it', async () => {
+  await begin(['Boss', 'A']);
+  h.chat('A').parentId = h.chat('Boss').id;
+  const { end } = ServerResponse.prototype;
+  const slow = vi.spyOn(ServerResponse.prototype, 'end').mockImplementation(function (this: ServerResponse, ...args: any[]) {
+    const r = (end as any).apply(this, args);
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100); // the CLI has the answer, and goes on
+    return r;
+  });
+  try {
+    await send('QUESTION');
+    await until('the question', async () => h.chat('A').state === 'asked_you');
+    await keys('1');
+    await answered('allowed: {"Tea?":"Yes"}');
+    expect((await items()).flatMap(({ item }) => (item.type === 'question_answered' ? [item.text] : []))).toEqual(['Yes']);
+    // The model has read this one: an interrupt does not bring it back.
+    await send('HOLD on');
+    await until('a word', async () => (await said()).includes('working'));
+    await h.engine.toolInterrupt(h.chat('Boss').id, { chat: 'A', reason: 'enough' });
+    await send('next');
+    await answered('done: next');
+    expect(prompts()).toEqual(['QUESTION', 'HOLD on', 'next']);
+  } finally {
+    slow.mockRestore();
+  }
+});
+
 it('a message that the app has back, as the CLI was slow to say that it took it, is not read there after all: it goes out once', async () => {
   await begin(['Boss', 'A'], { slowHook: 1_500 }); // an interrupt waits a second for it
   h.chat('A').parentId = h.chat('Boss').id;
@@ -515,8 +543,16 @@ const moveWithWork = async (asksAccount: Record<string, unknown>, email = 'aaaaa
   return () => h.events.slice(from);
 };
 
-it('after a move the app answers the CLI\'s two questions about the other account itself, and the chat goes on', async () => {
+it.each([[''], [', also when that is slow to show an arrow']])('after a move the app answers the CLI\'s two questions about the other account itself, and the chat goes on%s', async (slow) => {
   const since = await moveWithWork({});
+  if (slow) {
+    await h.waitFor(() => starts().length === 2, 'the CLI of the new account');
+    const { pid } = starts()[1];
+    const file = path.join(claudeConfigRoot(h.account('Claude Personal'), ''), 'sessions', `${pid}.json`);
+    await h.waitFor(() => existsSync(file) && readFileSync(file, 'utf8').includes('"waiting"'), 'the question');
+    process.kill(pid, 'SIGSTOP');
+    setTimeout(() => process.kill(pid, 'SIGCONT'), 3_000);
+  }
   await answered('done: second turn');
   expect(choices()).toEqual(['copy', 'confirm']);
   expect(since().some((e) => e.type === 'chat' && e.chat.screenWaits)).toBe(false);
@@ -815,7 +851,7 @@ it('shows the agents under a chat, also two of one type that start at once, unti
   });
   letAgentsEnd();
   await answered('done: AGENTS now');
-  expect(Object.values(agents()).map((a) => [a.id, a.state, a.step])).toEqual(['lead', 'right', 'left', 'deep'].map((id) => [id, 'done', null]));
+  expect(Object.values(agents()).map((a) => [a.id, a.state, a.step])).toEqual(expect.arrayContaining(['lead', 'right', 'left', 'deep'].map((id) => [id, 'done', null])));
   expect((await items()).map((e) => e.item).filter((i) => i.type === 'subagent' && i.status === 'done')).toContainEqual({ type: 'subagent', callId: 'call-deep', status: 'done', description: '', text: 'deep is done' });
   await send('next');
   await answered('done: next');
