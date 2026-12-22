@@ -158,6 +158,8 @@ const interruptedBy = (items: TranscriptItem[]): string | null => {
   const note = turn.find((i) => i.type === 'note' && (i.text.includes('" interrupted this turn: ') || i.text === 'You interrupted it on its screen.'));
   return note?.type === 'note' ? note.text : null;
 };
+// The user's own commands are no part of a turn: one may end after the turn was cut off.
+const ofTurn = (i: TranscriptItem) => i.type !== 'shell' && i.type !== 'shell_end';
 const isCutOff = (last: TranscriptItem | undefined) => last?.type === 'note' && last.text.startsWith('Stopped when the app quit');
 const CUT_OFF = 'Cut off when the app quit: your last message may not have been handled';
 
@@ -728,7 +730,7 @@ export class Model {
     return awaitsAnswer(c) || !!c.screenWaits || restsOnYou(c) || this.cutOff(c) || (c.state === 'account_limit' && !this.limitEnds(c));
   }
   private cutOff(c: Chat): boolean {
-    return c.state === 'finished_unread' && isCutOff(this.transcripts[c.id]?.at(-1)?.item);
+    return c.state === 'finished_unread' && isCutOff(this.transcripts[c.id]?.findLast((e) => ofTurn(e.item))?.item);
   }
   // The limit resets at a known time, or the rules let the app move the chat.
   private limitEnds(c: Chat): boolean {
@@ -903,7 +905,7 @@ export class Model {
       case 'starting':
         return 'Starting';
       case 'finished_unread': {
-        if (isCutOff(items.at(-1))) return CUT_OFF;
+        if (isCutOff(items.findLast(ofTurn))) return CUT_OFF;
         const note = interruptedBy(items);
         if (note) return note;
         return lastSaid?.type === 'assistant_text' ? 'Done: ' + preview(lastSaid.text) : 'Done';

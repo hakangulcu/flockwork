@@ -148,6 +148,10 @@ describe('a chat card after a restart', () => {
   it('says a turn the quit cut off was cut off, not finished', () => {
     const cut = setState(add(start(), { type: 'note', text: 'Stopped when the app quit; your last message may not have been handled.' }), 'finished_unread');
     expect(info(cut).doing).toBe('Cut off when the app quit: your last message may not have been handled');
+    // So it is when a command of the user ran in the chat, whose end is recorded after that.
+    const ran = add(cut, { type: 'shell_end', id: 'sh1', exitCode: null, ended: 'The app closed', text: '' });
+    expect(info(ran).doing).toBe(info(cut).doing);
+    expect(new Model(ran.app!, ran.transcripts, new Set(), NOW).needsYou(ran.app!.chats.find((c) => c.id === 'c-tcode')!)).toBe(true);
   });
 
   it('never says a cut call still runs once the chat is read (idle)', () => {
