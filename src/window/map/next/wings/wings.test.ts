@@ -9,7 +9,7 @@ import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-da
 import { canName, spread } from './calm';
 import { BUNCH, carry, dropped, frames, ground, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
 import { along, moreNames, stay, stays, whole } from '../hands/view';
-import { byHand, fit, look, settle, show, unreveal, zoomAt, zoomTo } from './camera';
+import { byHand, fit, hasButtons, look, settle, show, unreveal, zoomAt, zoomTo } from './camera';
 import { canAnswer, closes, isClear, outside, seat } from './edge';
 import { meets } from './beside';
 import { layout, sized } from './layout';
@@ -2274,4 +2274,31 @@ it('invented maps that are cut by their window: words stand whole between the ba
   expect(bad).toEqual([]);
   expect(cut).toBeGreaterThan(30);
   expect(named).toBeGreaterThan(10);
+});
+
+it('near the limit of what can be read a map opens in one way only, whether the buttons of a question are measured before, while it opens or later: its letters can be read', () => {
+  const busy = dayOf('stress', NOW).app.chats[1]!.agents!;
+  const bad: string[] = [];
+  const all = { cut: 0, whole: 0 };
+  for (let n = 5; n < 14; n += 2)
+    for (let h = 700; h <= 1200; h += 50) {
+      const day = crowd(n, { n2: 2 });
+      day.app.chats = day.app.chats.map((c, i) => ({ ...c, agents: i ? [] : busy }));
+      const opened = [0, 1, 2].map((when) => {
+        const m = open(day, 1440, h);
+        const c = m.byId.get('n2') as Chat;
+        if (when > 1) rest(m);
+        if (when > 1) m.opened = -Infinity;
+        for (let i = 0; i < 4; i++) hasButtons(m, c, HIGH * m.Z);
+        if (!when) settle(m);
+        rest(m);
+        drawn(m);
+        if (m.near < 0.9) bad.push(`${n} chats, ${h}, ${when}: ${m.k.toFixed(2)} ${m.KF} ${m.near.toFixed(2)}`);
+        return [m.cut, m.k.toFixed(2)].join(' ');
+      });
+      if (opened[0] !== opened[1]) bad.push(`${n} chats, ${h}: ${opened.join(', ')}`);
+      all[opened[0]!.startsWith('true') ? 'cut' : 'whole']++;
+    }
+  expect(bad).toEqual([]);
+  expect(Math.min(all.cut, all.whole)).toBeGreaterThan(3);
 });

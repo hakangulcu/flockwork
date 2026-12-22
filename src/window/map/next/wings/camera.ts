@@ -149,8 +149,10 @@ function setLevel(m: Model, l: number): void {
 }
 function setScale(m: Model, v: number): void {
   if (v === m.KF) return;
+  const was = m.Z;
   m.KF = v;
   m.Z = grown(m, 14) / 14;
+  for (const c of m.chats) for (const q of ['askH', 'askF'] as const) c[q] *= m.Z / was; // the buttons grow with their card
 }
 // The name of a group is the hand it is moved by: 26 px high, and 5 px from the card, however small the map is.
 const headFor = (m: Model, k: number) => (m.bunches.length ? Math.max(HEAD, 31 / k) : HEAD);
@@ -172,7 +174,7 @@ const measured = (m: Model, lay: () => void): number => {
   anew(m);
   return k;
 };
-const isRead = (m: Model, k: number): boolean => k * grown(m, 14) >= WHOLE;
+const isRead = (m: Model, k: number): boolean => k * grown(m, one(m, 'type-words')) >= WHOLE;
 // Draws it smaller, with letters and cards that grow against it, until all of it is in the window.
 function shrink(m: Model, k: number, lay: () => void): number {
   for (let i = 0, q = steps(k); i < 4 && q < 0.93 && q !== m.KF; i++) {
@@ -260,7 +262,7 @@ export function settle(m: Model, soft = false): void {
 function closer(m: Model, k: number): void {
   m.moving = m.recount = true;
   if (isTall(m)) m.tight = true;
-  if (m.level < 2) return setLevel(m, m.level + 1);
+  if (m.level < 2 && k < 0.9) return setLevel(m, m.level + 1);
   const [cut, KF, tight, head] = asIfStill(m, () => {
     const lay = () => layout(m);
     if (isRead(m, shrink(m, k, lay))) return [false, Math.min(m.KF, steps(k)), m.tight, m.head] as const;
@@ -270,7 +272,16 @@ function closer(m: Model, k: number): void {
   [m.cut, m.tight] = [cut, tight];
   setScale(m, KF);
   m.head = cut ? head : Math.max(m.head, headFor(m, k) * 1.02);
-  if (cut) anew(m);
+  anew(m);
+}
+// The buttons of a question are measured once they stand in the window, so many px of the map. While the map opens it opens again with
+// them: near the limit of what can be read there is one answer, whatever came first.
+export function hasButtons(m: Model, c: Chat, high: number): void {
+  const q = c.folded ? 'askF' : 'askH';
+  if (Math.abs(high - c[q]) <= 1) return;
+  c[q] = high;
+  if (m.auto && opens(m)) settle(m);
+  m.moving = m.recount = true;
 }
 
 // One step. Says true while it moves.
@@ -288,7 +299,7 @@ export function look(m: Model): boolean {
   if (m.auto && to && !m.byName) {
     // A map that is cut is shown whole again once all of it can be read as it stands.
     const k = isCut(m) ? fitted(m)[0] : to[0];
-    const other = isCut(m) ? k >= cutSize(m) : k < 0.86 && (m.level < 2 || steps(k) < m.KF || headFor(m, k) > m.head * 1.05);
+    const other = isCut(m) ? k >= cutSize(m) : !isRead(m, k) || (k < 0.86 && (m.level < 2 || steps(k) < m.KF || headFor(m, k) > m.head * 1.05));
     m.low = other ? m.low + m.dt : 0;
     if (m.low > 0.6) {
       m.low = 0;

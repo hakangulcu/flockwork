@@ -15,7 +15,7 @@ import { along, moreNames, stay, stays, whole } from '../hands/view';
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
-import { byHand, fit, goTo, look, pan, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
+import { byHand, fit, goTo, hasButtons, look, pan, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
 import { canName } from './calm';
 import { canAnswer, closes, isClear, isCut, isLoose, outside, roof, type Edge } from './edge';
 import { layout, sized } from './layout';
@@ -185,11 +185,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const [x0, x1] = [bx, bx + wide].map((x) => (closes(m) ? x : clamp(x, 0, m.VW))) as [number, number];
       const cut = !!c.shut || (isLoose(m) && !isClear(m, x0, by, x1, by + high * s, 0));
       box.style.visibility = seen < 0.02 || other || cut ? 'hidden' : '';
-      const need = high * m.Z;
-      if (!other && Math.abs(need - c[c.folded ? 'askF' : 'askH']) > 1) {
-        c[c.folded ? 'askF' : 'askH'] = need;
-        m.moving = m.recount = true;
-      }
+      if (!other) hasButtons(m, c, high * m.Z);
     }
     const named = m.naming && m.bunches.find((b) => b.id === m.naming!.id);
     if (named) m.naming!.el.style.transform = `translate(${Math.min(...named.chats.map((c) => c.x - half(m))) * m.k + m.tx - 9}px,${(named.frame.y + m.head) * m.k + m.ty - 33}px)`;
@@ -309,7 +305,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     m.top = { right, bottom };
     m.step = { right: 0, below: false };
     m.recount = true;
-    if (!m.alive) settle(m);
+    if (!m.alive || (m.auto && opens(m))) settle(m);
     wake();
   });
 
