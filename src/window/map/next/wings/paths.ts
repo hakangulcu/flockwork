@@ -1,5 +1,6 @@
 // The curves of the map: from a chat to its agents, from him to the leads and on to those they lead, between two that talk.
-import { WINGS, calm, clamp, lerp, talkOf, wide, type Agent, type Chat, type Half, type Model, type Trip } from './model';
+import { WINGS, calm, clamp, lerp, one, talkOf, wide, type Agent, type Chat, type Half, type Model, type Trip } from './model';
+import { width } from './text';
 import { talkRoom } from './world';
 
 export type Curve = [number, number, number, number, number, number, number, number]; // of Bézier: from, two hands, to
@@ -72,29 +73,41 @@ const boxOf = (m: Model, q: Chat, more: number): Box => [q.x - half(m) - more, q
 // With its agents, and what each team is for above them and below: from far away those words are larger than the rest.
 const wingsOf = (m: Model, q: Chat): Box => {
   const words = q.agents.length ? (m.near < 0.5 ? 130 : 76) : 4;
-  return [q.x - q.ext.L - 4, q.y - q.U - words, q.x + q.ext.R + 4, q.y + q.D + words];
+  // A long name can reach beyond the room of its wing.
+  const [l, r] = WINGS.map((w) => Math.max(q.ext[w], ...(calm(m, q) ? [] : q.agents.filter((a) => a.side === w && !a.listed).map((a) => a.rx + 15 + Math.min(a.nw, width(m, a.name, one(m, 'type-words'), 600))))));
+  return [q.x - l! - 4, q.y - q.U - words, q.x + r! + 4, q.y + q.D + words];
 };
 
-// The names on its wings, above and below its own level: along that its lines go out.
+// Nothing hangs on that edge of its card: no list, no chat of another project.
+const bare = (q: Chat, edge: Half): boolean => q.card[edge] <= Math.max(q.h!, q.kept) / 2 + 5;
+// The list under its card, and the names on its wings above and below its own level: along that its lines go out.
 const namesOf = (m: Model, q: Chat): Box[] => {
-  if (!q.agents.length || q.open <= 0.5) return [];
+  const list: Box[] = bare(q, 'dn') ? [] : [[q.x - half(m), q.y + q.h! / 2, q.x + half(m), q.y + q.card.dn]];
+  if (!q.agents.length || q.open <= 0.5) return list;
   const [l, t, r, d] = wingsOf(m, q);
-  return WINGS.filter((w) => winged(m, q, w)).flatMap((w): Box[] => {
+  const names = WINGS.filter((w) => winged(m, q, w)).flatMap((w): Box[] => {
     const [x0, x1] = w === 'L' ? [l, q.x - half(m)] : [q.x + half(m), r];
     return [[x0, t, x1, lineY(q) - 8], [x0, q.y + 8, x1, d]];
   });
+  return [...list, ...names];
 };
-// Nothing hangs on that edge of its card: no list, no chat of another project.
-const bare = (q: Chat, edge: Half): boolean => q.card[edge] <= Math.max(q.h!, q.kept) / 2 + 5;
 
 const BEHIND = 5000; // so much longer may a way be that does not run behind something
 interface Way {
   points: Pt[];
   cost: number;
 }
-const cuts = ([l, t, r, d]: Box, [p, q]: Pt, [u, v]: Pt): boolean => Math.min(p, u) < r && Math.max(p, u) > l && Math.min(q, v) < d && Math.max(q, v) > t;
-const met = (all: readonly Box[], p: readonly Pt[]): Box[] => p.slice(1).flatMap((q, i) => all.filter((o) => cuts(o, p[i]!, q)));
-const long = (p: readonly Pt[]): number => p.slice(1).reduce((sum, q, i) => sum + Math.abs(q[0] - p[i]![0]) + Math.abs(q[1] - p[i]![1]) + 60, 0);
+// Both are asked for thousands of ways in a frame while something moves: no box is taken apart into names here.
+function long(p: readonly Pt[]): number {
+  let sum = 0;
+  for (let i = 1; i < p.length; i++) sum += Math.abs(p[i]![0] - p[i - 1]![0]) + Math.abs(p[i]![1] - p[i - 1]![1]) + 60;
+  return sum;
+}
+function meets(all: readonly Box[], [p, q]: Pt, [u, v]: Pt): Box[] {
+  const [x1, x2, y1, y2] = [Math.min(p, u), Math.max(p, u), Math.min(q, v), Math.max(q, v)];
+  return all.filter((o) => x1 < o[2] && x2 > o[0] && y1 < o[3] && y2 > o[1]);
+}
+const met = (all: readonly Box[], p: readonly Pt[]): Box[] => p.slice(1).flatMap((q, i) => meets(all, p[i]!, q));
 
 // Straight lines from point to point, with round corners.
 function bent(all: readonly Pt[]): Curve[] {
@@ -127,7 +140,7 @@ function around(m: Model, y0: number, c: Chat, from: Chat | null): Curve[] {
   const names = [...namesOf(m, c), ...(from ? namesOf(m, from) : [])];
   const way = beside(m, y0, c, from, others, []);
   if (way.cost < BEHIND && !met(names, way.points).length) return bent(way.points);
-  const ways = [beside(m, y0, c, from, others, names)];
+  const ways = [names.length ? beside(m, y0, c, from, others, names) : way];
   if (from) ways.push(...corners(m, from, c, [...others, ...names]));
   if (c.parent !== from) ways.push(beside(m, y0, c, from, others, names, true));
   return bent(ways.reduce((p, q) => (q.cost < p.cost ? q : p)).points);
@@ -177,7 +190,7 @@ function beside(m: Model, y0: number, c: Chat, from: Chat | null, others: readon
   const take = (p: Pt[], lane: number) => {
     // First how long it is: most ways are out by that alone.
     let cost = Math.abs(lane - first) / 10 + long(p);
-    for (let i = 1; i < p.length && cost < least; i++) cost += BEHIND * all.filter((o) => cuts(o, p[i - 1]!, p[i]!)).length;
+    for (let i = 1; i < p.length && cost < least; i++) cost += BEHIND * meets(all, p[i - 1]!, p[i]!).length;
     if (cost < least) [way, least] = [p, cost];
   };
   for (const t of [first, ...lanes]) if (t === first || free(t)) take([[a, y0], [t, y0], [t, cy], [b, cy]], t);

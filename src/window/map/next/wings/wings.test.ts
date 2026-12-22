@@ -1980,20 +1980,20 @@ it('after a drop the words of a talk stand beside its line as it is drawn, also 
   }
 });
 
-it('the line of a talk never runs through the name of an agent, also when he moves one of the two; of two cards that stand over each other it goes straight from edge to edge', () => {
-  const crewed = crew(0, { work: 2 });
-  const day = { ...crewed, app: { ...crewed.app, messages: spoken('abc', '', [['a', 'b', 3, 'Good']]).app.messages } };
-  // On which side the names stand, and where the second card was let go, from the middle of the first.
-  for (const [wing, x, y, straight] of [['L', -680, 460, false], ['R', 680, 460, false], ['L', -300, 460, true], ['R', 300, 460, true]] as const) {
+it('the line of a talk never runs through the name of an agent or the list of those that finished; of two cards that stand over each other it goes straight from edge to edge', () => {
+  // On which side the names stand, where the other card was let go, from the middle of the first, and how many finished.
+  for (const [wing, x, done, straight] of [['L', -680, 0, false], ['R', 680, 0, false], ['L', -300, 0, true], ['R', 300, 0, true], ['R', 300, 2, false]] as const) {
+    const crewed = crew(done, { work: 2 });
+    const day = { ...crewed, app: { ...crewed.app, messages: spoken('abc', '', [['a', 'c', 3, 'Good']]).app.messages } };
     const m = open(day, 2324, 1189);
-    const [a, b] = ['a', 'b'].map((id) => m.byId.get(id) as Chat) as [Chat, Chat];
+    const [a, c] = ['a', 'c'].map((id) => m.byId.get(id) as Chat) as [Chat, Chat];
     for (const q of a.agents) q.side = wing;
     put(m, day, {});
     byHand(m);
-    put(m, day, kept(drag(m, 'b', a.x + x - b.x, a.y + y - b.y).act));
+    put(m, day, { ...kept(drag(m, 'c', a.x + x - c.x, a.y + 460 - c.y).act), b: { x: 0, y: -900 } });
     const { words, lines } = drawn(m);
-    expect(words.filter((w) => /^Screen \d/.test(w.s))).toHaveLength(2);
-    const way = talkCurves(m, a, b);
+    expect([a.listOn, words.filter((w) => /of working$/.test(w.s)).length]).toEqual([done > 0, 2]);
+    const way = talkCurves(m, a, c);
     expect([wing, x, faults({ words, lines, covered: [] }), way.length === 1 && way[0]![0] === way[0]![6]]).toEqual([wing, x, [], straight]);
   }
 });
