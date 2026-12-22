@@ -129,7 +129,7 @@ export function serializeSharingConsent(store: SharingConsentStore): string {
 }
 
 export function isSecondaryAccount(account: Pick<Account, 'provider' | 'configDir'>, home: string): boolean {
-  if (account.provider === 'local' || account.provider === 'grok' || !account.configDir) return false; // Grok accounts share no files
+  if (account.provider === 'local' || account.provider === 'grok' || account.provider === 'codex' || !account.configDir) return false; // Grok and Codex accounts share no files
   if (account.provider === 'gemini') return isSecondaryGemini(account, home);
   const full = path.resolve(expandHome(account.configDir, home));
   return realPath(full) !== realPath(path.join(home, '.claude'));

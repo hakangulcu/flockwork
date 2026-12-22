@@ -139,6 +139,8 @@ import {
 } from './sharing.js';
 import { accountsBehind, type Side } from './walls.js';
 import { GROK_OFF, GrokGate } from './grok-gate.js';
+import { codexFile, codexHome } from './adapters/codex-log.js';
+import { CODEX_OFF, CodexGate } from './codex-gate.js';
 import { accountRefusal, emptyRuleSet, mergeRules, type MergedRules } from './rules.js';
 import { POLICY_FILE, Policy, allowedMode, allowedModel, policyModel } from './policy.js';
 import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
@@ -427,6 +429,7 @@ export interface EngineOptions {
   authTimeoutMs?: number; // how long a CLI sign-in waits before cancelling (default 5 min)
   accountsFile?: string | null; // shown in Setup
   grokFile?: string | null; // where the user switches Grok on (grok-gate.ts); without it Grok is off
+  codexFile?: string | null; // where the user switches Codex on (codex-gate.ts); without it Codex is off
   // How often chats open elsewhere are checked again, so one opened or closed outside the app is noticed (default 2 s).
   openElsewhereCheckMs?: number;
   processes?: ProcessTable; // every process on this Mac: where chats that are open outside are looked for
@@ -482,6 +485,7 @@ const LOOK_ICONS: Account['look']['icon'][] = ['briefcase', 'person', 'star', 'd
 export class Engine {
   private readonly store: Store;
   private readonly grok: GrokGate;
+  private readonly codex: CodexGate;
   private readonly adapters: Partial<Adapters>;
   private readonly askWaitMs: number;
   private readonly geminiAskWaitMs: number;
@@ -586,7 +590,8 @@ export class Engine {
   constructor(options: EngineOptions) {
     this.store = options.store;
     this.grok = new GrokGate(options.grokFile ?? null, options.home ?? os.homedir());
-    this.adapters = this.grok.guard(options.adapters);
+    this.codex = new CodexGate(options.codexFile ?? null, options.home ?? os.homedir());
+    this.adapters = this.grok.guard(this.codex.guard(options.adapters)); // in this order: Codex's copies the adapters once
     this.askWaitMs = options.askWaitMs ?? ASK_WAIT_MS;
     this.geminiAskWaitMs = Math.min(this.askWaitMs, options.geminiAskWaitMs ?? GEMINI_ASK_WAIT_MS);
     this.askProgressMs = options.askProgressMs ?? ASK_PROGRESS_MS;
@@ -698,7 +703,7 @@ export class Engine {
       },
       { authTimeoutMs: options.authTimeoutMs },
     );
-    this.ownScreen = { claude: this.store.setting('claudeScreen') !== 'off', gemini: this.store.setting('geminiScreen') !== 'off', local: false, grok: false };
+    this.ownScreen = { claude: this.store.setting('claudeScreen') !== 'off', gemini: this.store.setting('geminiScreen') !== 'off', local: false, grok: false, codex: false };
     this.loopBrake = this.store.setting('loopBrake') !== 'off';
     this.opener = options.programs ? new Opener(options.programs, this.store) : null;
     this.showOpenChats = this.store.setting('showOpenChats') !== 'off';
@@ -1288,6 +1293,7 @@ export class Engine {
       return null;
     }
     if (entry.provider === 'grok' && !id && !this.grok.on) return null; // written into accounts.json by hand
+    if (entry.provider === 'codex' && !id && !this.codex.on) return null; // written into accounts.json by hand
     const isSecGem = entry.provider === 'gemini' && isSecondaryGemini(entry, this.home);
     const gemAudit = isSecGem ? inspectSecondaryGemini(entry, this.home) : null;
     const account: Account = {
@@ -1590,7 +1596,7 @@ export class Engine {
       };
     }
     if (!target.newAccount) throw new Error('Sharing plan target needs accountId or newAccount.');
-    if (target.newAccount.provider === 'local' || target.newAccount.provider === 'grok') throw new Error('An account that shares nothing is added directly, not queued for sharing.');
+    if (target.newAccount.provider === 'local' || target.newAccount.provider === 'grok' || target.newAccount.provider === 'codex') throw new Error('An account that shares nothing is added directly, not queued for sharing.');
     const name = target.newAccount.name.trim();
     if (!name || name.length > 60) throw new Error('An account needs a name of 1 to 60 characters.');
     const bad = nameProblem(name);
@@ -2003,6 +2009,7 @@ export class Engine {
       accountsFile: this.accountsFile,
       ownScreen: this.ownScreen,
       grokOn: this.grok.on,
+      codexOn: this.codex.on,
       loopBrake: this.loopBrake,
       showOpenChats: this.showOpenChats,
       openWith: this.opener?.offered(),
@@ -2433,7 +2440,7 @@ export class Engine {
       this.rules.get(`project:${projectId}`),
       taskId ? this.rules.get(`task:${taskId}`) : undefined,
     ]);
-    const rules = { ...merged, closed: { grok: this.grok.refusal(projectId, this.projects) } };
+    const rules = { ...merged, closed: { grok: this.grok.refusal(projectId, this.projects), codex: this.codex.refusal(projectId, this.projects) } };
     const policy = this.policy.at(projectId, taskId, ...cwds);
     return policy ? { ...rules, policy, mayPublish: rules.mayPublish && this.policy.mayPush(policy) } : rules;
   }
@@ -2491,6 +2498,7 @@ export class Engine {
   // Why chats on this account cannot run now, or null: no adapter for its provider, its CLI is missing, signed out, or signing out.
   private cannotRun(account: Account): string | null {
     if (account.provider === 'grok' && !this.grok.on) return `${GROK_OFF}, so chats on ${account.name} cannot run.`;
+    if (account.provider === 'codex' && !this.codex.on) return `${CODEX_OFF}, so chats on ${account.name} cannot run.`;
     if (!this.adapters[account.provider]) return `No ${account.provider} adapter is available in this app, so chats on ${account.name} cannot run.`;
     if (account.auth?.kind === 'signing_out') return `Chats on ${account.name} cannot run while it is signing out.`;
     const problem = accountProblem(account);
@@ -2660,6 +2668,7 @@ export class Engine {
         ...runs,
         readOnly: !chat.isCoder,
         ...(this.policy.on ? { forbids } : {}),
+        ...(account.provider === 'codex' ? { closed: this.codex.closed({ projects: this.projects.values(), tasks: this.tasks.values(), accounts: this.accounts.values() }) } : {}),
         resumeSessionId: fork ? fork.sourceSessionId : chat.sessionId,
         ...(fork ? { forkSession: true, movedHere: fork.sourceAccountId !== account.id } : {}),
         sessionCostUsd: this.sessionCostFor(account, chat, fork),
@@ -3920,6 +3929,7 @@ export class Engine {
     const moveWall = this.moveWallReason(chat.accountId, toAccount.id);
     if (moveWall) throw new Error(moveWall);
     if (opts.why === 'limit' && toAccount.provider === 'grok' && this.accountOf(chat).provider === 'grok') throw new Error('Only the user moves a chat between two Grok accounts.');
+    if (opts.why === 'limit' && toAccount.provider === 'codex' && this.accountOf(chat).provider === 'codex') throw new Error('Only the user moves a chat between two Codex accounts.');
     if (this.atLimit.isMoving(chat.id)) throw new Error(`"${chat.name}" is already moving to another account.`);
     const done = this.doneText(chat);
     if (done) throw new Error(done);
@@ -4337,6 +4347,7 @@ export class Engine {
   private historyFileOf(account: Pick<Account, 'provider' | 'configDir'>, sessionId: string | null, cwd: string): string | null {
     if (!sessionId || account.provider === 'local' || account.provider === 'grok') return null; // where Grok 2 keeps it stands nowhere
     if (account.provider === 'claude') return findTranscript(claudeConfigRoot(account, this.home), sessionId, cwd)?.file ?? null;
+    if (account.provider === 'codex') return codexFile(codexHome(account, this.home), sessionId);
     const p = logOf(geminiBrainDir(account, this.home), sessionId);
     return existsSync(p) ? p : null;
   }
@@ -8042,7 +8053,7 @@ export class Engine {
         this.screens.resize(this.chat(cmd.chatId).id, cmd.cols, cmd.rows, from, cmd.focus === true);
         return null;
       case 'set_own_screen':
-        if (cmd.provider === 'local' || cmd.provider === 'grok') return null;
+        if (cmd.provider === 'local' || cmd.provider === 'grok' || cmd.provider === 'codex') return null;
         this.ownScreen = { ...this.ownScreen, [cmd.provider]: cmd.on };
         this.store.putSetting(`${cmd.provider}Screen`, cmd.on ? 'on' : 'off');
         this.emit({ type: 'own_screen', provider: cmd.provider, on: cmd.on });
@@ -8359,6 +8370,7 @@ export class Engine {
         return adapter.probeUrl(cmd.kind, cmd.baseUrl);
       }
       case 'add_account': {
+        this.codex.assertOn(cmd.provider);
         this.grok.assertOn(cmd.provider);
         this.policy.accountName(cmd.name, null, cmd.provider);
         const added = await this.auth.addAccount(cmd);
@@ -8378,6 +8390,7 @@ export class Engine {
         return null;
       case 'restore_account': {
         this.grok.assertOn(this.removedAccounts.get(cmd.accountId)?.provider);
+        this.codex.assertOn(this.removedAccounts.get(cmd.accountId)?.provider);
         const restored = await this.auth.restoreAccount(cmd.accountId);
         this.emitSetup();
         return restored;
