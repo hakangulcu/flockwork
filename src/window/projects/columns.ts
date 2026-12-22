@@ -1,17 +1,19 @@
 // What All projects shows, from the state of the app: a column for each project. At its top, on one line, those who work, wait
 // or ask, each under the one that started it; on its ground those that rest. No look, no sizes. Pure. ProjectsPage.tsx draws it.
-import { atWork, asksHim, steady, talks, teams, works, type MapAgent, type MapState, type Talk } from '../../shared/map-data';
+import { atWork, asksHim, steady, talks, teams, wordsOf, works, type MapAgent, type MapState, type Talk } from '../../shared/map-data';
 import type { Chat, Id, IsoTime, Provider } from '../../shared/protocol';
 import { chatSays, isNew, nameIn } from '../../shared/says';
 import { lasted } from '../calm/parts';
 import { countOf } from '../counts';
-import type { Model } from '../model';
-import type { Dot } from './wing';
+import { foundPlace, inputText, wantsTo, type Model } from '../model';
+import { upTo, type Dot } from './wing';
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const FRESH = 3 * 60_000; // a talk is bright for so long, as on the map
-const TEAMS = 3; // of a chat, in words
+const NEWS = 10 * 60_000; // for so long the line between two stands open, with their words in it
+const TEAMS = 6; // of a chat, each with its own dots
+const DOTS = 60; // of a team
 const FEW = 8; // up to so many agents at work, their number is enough
 
 // asks: it waits for him, as counts.ts has it. limit: its account is used up, which is no question to him. quiet: at work, but
@@ -23,17 +25,20 @@ export interface Piece {
   name: string;
   vendor: Provider | null;
   account: string;
+  place: string; // "in your terminal", of one that does not run in the app; ''
   is: Is;
   text: string; // one true sentence; '' when it has said nothing yet
+  command: string; // the first line of what it wants to do; ''
   at: IsoTime | null; // when that was said
   since: IsoTime | null; // quiet: the last sign
   until: IsoTime | null; // limit: when its account has room again, if known
   waitsFor: string; // '' or the name of the chat
   agents: { working: number; dots: Dot[] };
   teams: TeamLine[];
-  others: number; // at work in none of these, when there are teams
+  others: string; // '' or "31 more in 5 teams": with the teams, all that are at work
   talk: TalkRow | null; // with the one that stands before it here
   beyond: TalkRow | null; // the last one with somebody who does not
+  under: TalkRow | null; // the same of the one before it, where the talk of the two would be cut in two by it
   kids: Piece[];
 }
 export interface TeamLine {
@@ -42,17 +47,27 @@ export interface TeamLine {
   says: string; // "5 at work, 19 finished"
   odd: string; // '' or who to look at, and why
   agentIds: Id[];
+  dots: readonly Dot[];
+}
+export interface Letter {
+  name: string; // who wrote it
+  vendor: Provider | null;
+  text: string;
+  at: IsoTime;
 }
 export interface TalkRow {
   key: string;
   a: Id;
   b: Id;
   down: boolean; // the last words went to the one that stands lower
-  who: string; // of one beyond: "to Money core, in split-bill"; '' between two that stand there
+  who: string; // of one beyond: "to Money core, in split-bill", below a pair with both names; '' between two that stand there
   text: string;
   at: IsoTime;
   count: number;
   fresh: boolean;
+  by: { name: string; vendor: Provider | null } | null; // who wrote last, between two that stand there
+  open: boolean; // just now
+  before: Letter | null; // open: what the other one wrote last
 }
 export interface Rest {
   id: Id;
@@ -145,7 +160,7 @@ function columnOf(model: Model, app: MapState, p: Model['projects'][number], { r
     if (order.some((x, i) => x !== pieces[i])) {
       pieces.splice(0, pieces.length, ...order);
       all = flat(pieces);
-      for (const x of all) x.talk = x.beyond = null;
+      for (const x of all) x.talk = x.beyond = x.under = null;
       join(model, p.id, all, spoken);
     }
   }
@@ -172,25 +187,44 @@ export const flat = (pieces: readonly Piece[]): Piece[] => pieces.flatMap((x) =>
 // Who talks with whom: between two that stand one below the other it is a line, with all others a sentence under the lower one.
 function join(model: Model, project: Id, all: readonly Piece[], spoken: Around['spoken']): void {
   const at = new Map(all.map((x, i) => [x.id, i]));
+  const both = new Map<TalkRow, string>(); // with the names of both
   all.forEach((x, i) => {
     for (const t of spoken.get(x.id) ?? []) {
       const id = t.a === x.id ? t.b : t.a;
       const place = at.get(id);
       if (place !== undefined && place > i) continue; // it stands under that one
-      const row: TalkRow = { key: t.key, a: t.a, b: t.b, down: t.last?.to === x.id, who: '', text: t.last?.text ?? '', at: t.lastAt, count: t.sent + t.got, fresh: t.ageMs < FRESH };
+      const row: TalkRow = { key: t.key, a: t.a, b: t.b, down: t.last?.to === x.id, who: '', text: t.last?.text ?? '', at: t.lastAt, count: t.sent + t.got, fresh: t.ageMs < FRESH, by: null, open: false, before: null };
       if (place === i - 1) {
-        if (t.ageMs < DAY) x.talk = row;
+        if (t.ageMs >= DAY) continue;
+        const [last, other] = row.down ? [all[place]!, x] : [x, all[place]!];
+        x.talk = { ...row, by: { name: last.name, vendor: last.vendor }, open: !!t.last && t.ageMs < NEWS && t.sent + t.got > 1 }; // one letter alone is no talk
+        if (x.talk.open) x.talk.before = letterOf(model, other, last.id, t.lastAt);
         continue;
       }
       const other = model.named(id);
       if (!other || t.ageMs >= HOUR || (x.beyond && x.beyond.at >= t.lastAt)) continue;
       const where = other.projectId === project ? '' : `, in ${model.project(other.projectId)?.name ?? 'another project'}`;
-      x.beyond = { ...row, who: `${row.down ? 'from' : 'to'} ${nameOf(model, other).replace(/[.,…]+$/, '')}${where}` };
+      const name = `${nameOf(model, other).replace(/[.,…]+$/, '')}${where}`;
+      x.beyond = { ...row, who: `${row.down ? 'from' : 'to'} ${name}` };
+      both.set(x.beyond, row.down ? `${name}, to ${x.name}` : `${x.name} to ${name}`);
     }
+  });
+  // Nothing stands between two that talk: what the upper one has with somebody else comes below the pair.
+  all.forEach((x, i) => {
+    const up = all[i - 1];
+    if (!x.talk || !up?.beyond) return;
+    x.under = { ...up.beyond, who: both.get(up.beyond)! };
+    up.beyond = null;
   });
 }
 
 const nameOf = (model: Model, c: Chat): string => nameIn(c, model.task(c.taskId)); // several tasks stand here, each with its own "Coder"
+
+// The last one that it wrote to that chat, within the hour.
+function letterOf(model: Model, from: Piece, to: Id, until: IsoTime): Letter | null {
+  const m = model.app.messages.findLast((m) => m.from === from.id && m.to === to && m.at <= until && !['note', 'shell'].includes(m.kind) && !['dropped', 'failed'].includes(m.status));
+  return m && Date.parse(until) - Date.parse(m.at) < HOUR ? { name: from.name, vendor: from.vendor, text: wordsOf(m), at: m.at } : null;
+}
 
 function atWorkIn(model: Model, project: Id): { waits: number; chats: number; agents: number } {
   const { waits, chats, agents } = countOf(model, model.chats.filter((c) => c.projectId === project));
@@ -217,29 +251,40 @@ function pieceOf(model: Model, c: Chat, is: Is): Piece {
   const account = model.accountOf(c);
   const groups = teams(c, model.now);
   const working = model.offline ? 0 : groups.reduce((n, t) => n + t.working, 0);
-  const lines = working > FEW ? groups.filter((t) => !t.single && t.working).slice(0, TEAMS) : [];
+  const busy = groups.filter((t) => t.working);
+  const lines = working > FEW ? busy.filter((t) => !t.single).slice(0, TEAMS) : [];
+  const rest = busy.filter((t) => !lines.includes(t));
+  const others = lines.length ? rest.reduce((n, t) => n + t.working, 0) : 0;
   const late = new Set(groups.flatMap((t) => t.odd.map((a) => a.id)));
   const agents = new Map(groups.flatMap((t) => t.agents.map((a) => [a.id, a] as const)));
+  const wants = is === 'asks' && c.state === 'needs_permission' ? model.infoOf(c).open[0] : undefined;
   const waitsFor = is === 'waits' ? model.named(c.waitingFor) : undefined;
+  const dotOf = (id: Id): Dot => {
+    const { state } = agents.get(id)!;
+    return { id, is: state !== 'working' ? state : model.offline ? 'stopped' : late.has(id) ? 'late' : 'working' };
+  };
   return {
     id: c.id,
     name: nameOf(model, c),
     vendor: account.provider,
     account: account.name,
+    place: c.found || c.openElsewhere ? `in ${foundPlace(c, 'your')}` : '',
     is,
-    text: wasCut(model, c) ? 'The app quit in the middle of its turn.' : !says ? (is === 'works' ? (c.step?.text ?? '') : '') : says.kind === 'you-asked' ? `${says.byChat ? 'It was asked' : 'You asked'}: ${says.text}` : says.text,
+    text: wants ? `Wants to ${wantsTo(wants.tool)}` : wasCut(model, c) ? 'The app quit in the middle of its turn.' : !says ? (is === 'works' ? (c.step?.text ?? '') : '') : says.kind === 'you-asked' ? `${says.byChat ? 'It was asked' : 'You asked'}: ${says.text}` : says.text,
+    command: wants ? (inputText(wants.tool, wants.input).trim().split('\n')[0] ?? '') : '',
     at: says?.at ?? null,
     since: is === 'quiet' ? c.quietSince : null,
     until: is === 'limit' ? model.limitReset(c) : null,
     waitsFor: waitsFor ? nameOf(model, waitsFor) : '',
     agents: {
       working,
-      dots: (c.agents ?? []).map(({ id }) => ({ id, is: agents.get(id)!.state !== 'working' ? agents.get(id)!.state : model.offline ? 'stopped' : late.has(id) ? 'late' : 'working' })),
+      dots: (c.agents ?? []).map((a) => dotOf(a.id)),
     },
-    teams: lines.map((t) => ({ key: t.key, name: t.name, says: countsOf(t), odd: oddOf(t.odd, model.now), agentIds: t.agents.map((a) => a.id) })),
-    others: lines.length ? working - lines.reduce((n, t) => n + t.working, 0) : 0,
+    teams: lines.map((t) => ({ key: t.key, name: t.name, says: countsOf(t), odd: oddOf(t.odd, model.now), agentIds: t.agents.map((a) => a.id), dots: upTo(DOTS, t.agents.map((a) => dotOf(a.id))) })),
+    others: others ? `${others} more ${rest.some((t) => t.single) || rest.length < 2 ? 'at work' : `in ${rest.length} teams`}` : '',
     talk: null,
     beyond: null,
+    under: null,
     kids: [],
   };
 }

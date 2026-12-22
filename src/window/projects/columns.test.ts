@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from 'vitest';
-import type { AppState, Chat, Message, Task } from '../../shared/protocol';
+import type { AppState, Chat, ChatAgent, Message, Task } from '../../shared/protocol';
 import { makeDemo } from '../demo/data';
 import { withProjects } from '../demo/projects-day';
 import { Model } from '../model';
@@ -59,11 +59,33 @@ it('leaves everybody in place while he is on the page', () => {
 it('joins two that talk where they stand one below the other, and names the other one elsewhere', () => {
   const [sync, flow] = flat(col('harbor').pieces);
   expect(sync!.talk).toBeNull();
-  expect(flow!.talk).toMatchObject({ text: 'Owner, admin and member', down: false, count: 2 });
+  expect(flow!.talk).toMatchObject({ text: 'Owner, admin and member', down: false, count: 2, by: { name: 'Sign-in flow' }, open: true, before: { name: 'Offline sync', text: 'Which roles are there?' } });
   expect(flat(col('little-shop').pieces).find((x) => x.name === 'Cost report')!.beyond).toMatchObject({ who: 'to Nightly import, in atlas', text: 'Does the importer keep the payer?' });
-  expect(flat(col('atlas').pieces)[0]!.beyond!.who).toBe('from Cost report, in little-shop');
+  // Nothing stands between the two: the letter from the other project comes below them, with both names.
+  const [upper, lower] = flat(col('atlas').pieces);
+  expect([upper!.beyond, lower!.under!.who]).toEqual([null, 'Cost report, in little-shop, to Nightly import']);
+  state = { ...state, messages: state.messages.filter((m) => m.text !== 'Which roles are there?') };
+  expect(flat(col('harbor').pieces)[1]!.talk).toMatchObject({ open: false }); // one letter alone
   state = { ...state, messages: state.messages.map((m): Message => ({ ...m, at: ago(3000) })) };
   expect(flat(col('harbor').pieces).some((x) => x.talk || x.beyond)).toBe(false);
+});
+
+it('gives each of the largest teams its own dots, and says how many are at work beside them', () => {
+  const team = (name: string, n: number) => Array.from({ length: n }, (_, i): ChatAgent => ({ id: `${name}${i}`, parentId: null, callId: `${name}${i}`, name: `${name} ${i + 1}`, kind: 'x', state: i ? 'working' : 'done', step: null, startedAt: ago(9), endedAt: i ? null : ago(1), lastAt: ago(1) }));
+  change('Offline sync', { agents: ['Build', 'Check', 'Read', 'Sort', 'Test', 'Trace', 'Weigh', 'Write'].flatMap((name) => team(name, 4)), found: 'terminal' });
+  const sync = flat(col('harbor').pieces)[0]!;
+  expect(sync.teams.map((t) => [t.says, t.dots.map((d) => d.is).join()])).toEqual(Array(6).fill(['3 at work, 1 finished', 'done,working,working,working']));
+  expect([sync.agents.working, sync.others]).toEqual([24, '6 more in 2 teams']);
+  expect(sync.place).toBe('in your terminal');
+});
+
+it('says of a command what it wants, and its first line', () => {
+  change('Search filters', { state: 'needs_permission' });
+  const id = state.chats.find((c) => c.name === 'Search filters')!.id;
+  const item = { type: 'permission_request' as const, requestId: 'r', tool: 'Bash', input: { command: 'npm run build\nnpm test' } };
+  const model = new Model(state, { [id]: [{ chatId: id, seq: 1, at: ago(1), item }] }, new Set(), NOW);
+  const atlas = columnsOf(model, new Map()).find((c) => c.id === 'atlas')!;
+  expect(flat(atlas.pieces).find((x) => x.id === id)).toMatchObject({ is: 'asks', text: 'Wants to run a command', command: 'npm run build' });
 });
 
 it('tells a chat without a sign from one that broke', () => {

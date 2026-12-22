@@ -1,5 +1,5 @@
 // Days to look at All projects with (?projects=three, five, one, hidden, agents, eleven, idle): every name and word here is made up.
-import type { AppState, Chat, ChatAgent, Id, Message, Project } from '../../shared/protocol';
+import type { AppState, Chat, ChatAgent, Id, Message, Project, TranscriptEvent } from '../../shared/protocol';
 import type { DemoData } from './data';
 
 export const DAYS = ['three', 'five', 'one', 'hidden', 'agents', 'eleven', 'idle'] as const;
@@ -19,6 +19,7 @@ interface Who {
   by?: string;
   says?: string;
   asks?: string;
+  runs?: string; // it asks whether it may run this
   min?: number; // since it said that
   is?: Chat['state'];
   waits?: string;
@@ -42,7 +43,7 @@ const BUSY: Record<string, { who: Who[]; talks?: [from: string, to: string, text
       { n: 'Search filters', a: 'g', asks: 'Keep the old token table for one more release?', agents: [2, 0], min: 6 },
       { n: 'Filter tests', by: 'Search filters', waits: 'Search filters', says: 'The cases for the old table are ready.', min: 12 },
     ],
-    talks: [['Nightly import', 'Search filters', 'The import writes the new table from tonight', 7]],
+    talks: [['Search filters', 'Nightly import', 'Which table do I read tomorrow?', 11], ['Nightly import', 'Search filters', 'The import writes the new table from tonight', 7]],
   },
   'little-shop': {
     who: [
@@ -54,6 +55,7 @@ const BUSY: Record<string, { who: Who[]; talks?: [from: string, to: string, text
     talks: [['Cost report', 'Nightly import', 'Does the importer keep the payer?', 4]],
   },
   'field-notes': { who: [{ n: 'Schema checks', says: 'Two of three parts are done; the last one waits for the test run.' }, { n: 'Labels in German', a: 'g', limit: 95 }] },
+  'docs-site': { who: [{ n: 'Preview of the docs', runs: 'npm run docs:build -- --out /tmp/docs-preview --base /preview/\nnpx serve /tmp/docs-preview', min: 3 }] },
   tooling: { who: [{ n: 'Upgrade the payment library to version 5', a: 'g', says: 'The cause is found: the cache was read before it was written.', agents: [4, 3] }] },
 };
 const SWARM: Who[] = [
@@ -87,10 +89,10 @@ export function withProjects(data: DemoData, day: ProjectsDay, now = Date.now())
       const c = chat(p.id, w.n, {
         accountId: accounts[w.a ?? 'w'],
         parentId: w.by ? idOf(w.by) : null,
-        state: w.asks ? 'asked_you' : w.waits ? 'waiting_for_chat' : w.crashed ? 'crashed' : w.limit ? 'account_limit' : 'working',
+        state: w.runs ? 'needs_permission' : w.asks ? 'asked_you' : w.waits ? 'waiting_for_chat' : w.crashed ? 'crashed' : w.limit ? 'account_limit' : 'working',
         waitingFor: w.waits ? idOf(w.waits) : null,
         limitResetsAt: w.limit ? ago(-w.limit) : null,
-        step: w.asks || w.waits || w.crashed || w.limit ? null : { text: 'Running npm test', since: ago(1) },
+        step: w.runs || w.asks || w.waits || w.crashed || w.limit ? null : { text: 'Running npm test', since: ago(1) },
         quietSince: w.quiet ? ago(w.quiet) : null,
         lastTurnAt: ago(min),
         words: { seq: 9, asked: { text: ORDERS[p.name] ?? 'Look at this one, please.', at: ago(w.by ? 95 : 90), ...(w.by && { byChat: true as const }) }, orderAt: ago(90), answeredAt: ago(min), userAt: ago(90), ...(w.says && { said: { text: w.says, at: ago(min) } }), ...(w.asks && { asks: { id: 'q', text: w.asks, at: ago(min) } }), ...(w.crashed && { failed: { text: 'the CLI ended with code 1.', at: ago(min) } }) },
@@ -110,5 +112,9 @@ export function withProjects(data: DemoData, day: ProjectsDay, now = Date.now())
     }
   });
   const next: AppState = { ...state, projects, tasks: [], chats, messages, removedChats: [], messagesHidden: 0, pairs: [] };
-  return { ...data, events: [{ type: 'snapshot', state: next }], live: [[]], tick: undefined };
+  // Its question has answers to pick.
+  const asker = chats.find((c) => c.state === 'asked_you');
+  const question = asker && { type: 'question' as const, requestId: 'q', questions: [{ header: 'Old tokens', question: asker.words!.asks!.text, multiSelect: false, options: [{ label: 'Yes, for one release', description: '' }, { label: 'No, delete it now', description: '' }] }] };
+  const lines = chats.flatMap((c): TranscriptEvent[] => (c.state === 'needs_permission' ? [{ chatId: c.id, seq: 1, at: ago(3), item: { type: 'permission_request', requestId: 'r', tool: 'Bash', input: { command: BUSY['docs-site']!.who[0]!.runs } } }] : c === asker ? [{ chatId: c.id, seq: 1, at: ago(6), item: question! }] : c.state === 'crashed' ? [{ chatId: c.id, seq: 1, at: ago(40), item: { type: 'error' as const, text: 'The CLI ended with code 1.' } }] : []));
+  return { ...data, events: [{ type: 'snapshot', state: next }, ...lines.map((event) => ({ type: 'transcript' as const, event }))], live: [[]], tick: undefined };
 }

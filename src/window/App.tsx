@@ -1390,6 +1390,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
                   onOrder={setOrder}
                   onNewChat={(id) => openNew({ project: id })}
                   onNewProject={() => setDialog('project')}
+                  acts={chatActs}
                 >
                   {offbar}
                   {toastBox}
