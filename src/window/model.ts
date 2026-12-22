@@ -188,6 +188,19 @@ export function inputText(tool: string, input: unknown): string {
   return fileOf(tool, input) ?? allOf(input);
 }
 
+// What else a request asks for that its command or its change does not show, in words where the app knows it.
+export function asksToo(tool: string, input: unknown): string[] {
+  const i = (input ?? {}) as Record<string, unknown>;
+  if (tool === 'Bash') {
+    const more = Object.entries(i).filter(([k]) => !BASH_SHOWN.has(k) && k !== 'dangerouslyDisableSandbox');
+    return [...(i.dangerouslyDisableSandbox ? ['Runs outside the sandbox'] : []), ...(typeof i.command === 'string' ? more.map(([k, v]) => `${k}: ${allOf(v)}`) : [])];
+  }
+  const edits = Array.isArray(i.edits) ? (i.edits as (Record<string, unknown> | null)[]) : [];
+  return FILE_TOOLS.has(tool) && [i, ...edits].some((e) => e?.replace_all) ? ['Replaces every place where it finds the text'] : [];
+}
+// Its command, and what changes nothing about what that does.
+const BASH_SHOWN = new Set(['command', 'description', 'timeout', 'run_in_background']);
+
 export function allOf(input: unknown): string {
   try {
     return JSON.stringify(input);
