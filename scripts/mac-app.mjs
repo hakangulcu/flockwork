@@ -8,12 +8,30 @@ import { fileURLToPath } from 'node:url';
 import electron from 'electron';
 
 const ID = 'com.hakangulcu.orchestrator'; // macOS keeps the user's permissions under this: never change it
-const RECIPE = 1; // raise it when this file makes the app differently
+const RECIPE = 2; // raise it when this file makes the app differently
 const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister';
 const out = fileURLToPath(new URL('../out', import.meta.url));
 const app = path.join(out, 'Orchestrator.app');
 const binary = path.join(app, 'Contents/MacOS/Electron');
 const stamp = path.join(out, 'Orchestrator.app.from'); // what the app was made from: there only while the app is whole
+
+// What the app loads, however it is started: the build in this checkout. Finder, Spotlight and the Dock give no PATH of the
+// user's, and without it the hooks of their CLIs may not run. So it is asked from their shell, and without it nothing starts.
+const LOADER = `import { execFileSync } from 'node:child_process';
+import path from 'node:path';
+import { app, dialog } from 'electron';
+const folder = path.resolve(import.meta.dirname, '../../../../..');
+try {
+  if (!process.argv.includes('dist/main/main.js')) {
+    const env = execFileSync(process.env.SHELL || '/bin/zsh', ['-ilc', '/usr/bin/env'], { encoding: 'utf8', timeout: 10_000, stdio: ['ignore', 'pipe', 'ignore'] });
+    process.env.PATH = /^PATH=(.+)$/m.exec(env)[1];
+  }
+  await import(path.join(folder, 'dist/main/main.js'));
+} catch (e) {
+  dialog.showErrorBox('Orchestrator could not start', \`Open a terminal in \${folder} and run: npm run app\\n\\n\${e.message}\`);
+  app.exit(1);
+}
+`;
 
 function macApp() {
   const stock = path.resolve(electron, '../../..');
@@ -27,6 +45,10 @@ function macApp() {
     run('cp', '-Rc', stock, next); // -c: a clone, so it takes no disk space of its own
     for (const [key, value] of [['CFBundleIdentifier', ID], ['CFBundleName', 'Orchestrator'], ['CFBundleDisplayName', 'Orchestrator']])
       run('plutil', '-replace', key, '-string', value, path.join(next, 'Contents/Info.plist'));
+    const loads = path.join(next, 'Contents/Resources/app');
+    mkdirSync(loads);
+    writeFileSync(path.join(loads, 'package.json'), JSON.stringify({ name: 'Orchestrator', main: 'main.mjs' }));
+    writeFileSync(path.join(loads, 'main.mjs'), LOADER);
     run('codesign', '--force', '--deep', '--sign', '-', next);
     run('codesign', '--verify', '--deep', '--strict', next);
     rmSync(stamp, { force: true });
