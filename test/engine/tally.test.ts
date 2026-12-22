@@ -2,8 +2,8 @@
 import { appendFileSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import type { AppState, Chat, EngineEvent, Task } from '../../src/shared/protocol.js';
-import type { ImportedTranscriptEntry } from '../../src/engine/adapters/types.js';
+import type { AppState, Chat, EngineEvent, Provider, Task } from '../../src/shared/protocol.js';
+import type { ImportedTranscriptEntry, TurnUsage } from '../../src/engine/adapters/types.js';
 import { Store } from '../../src/engine/store.js';
 import { Tally, lastChange } from '../../src/engine/tally.js';
 import { gate, git, startHarness, type Harness } from './harness.js';
@@ -61,6 +61,18 @@ it('takes a session file that is read again, or copied, only once', async () => 
     ['one', { tokens: { input: 10, output: 34, cached: 100 }, workMs: 0 }],
     ['fork', { tokens: { input: 5, output: 6, cached: 50 }, workMs: 0 }],
   ]);
+  tally.shutdown();
+  store.close();
+});
+
+it('a turn cut at a limit without a reply used nothing on Claude; of the others nobody knows', async () => {
+  h = await startHarness();
+  await h.setup({});
+  const store = new Store(path.join(h.dataDir, 'own'));
+  const chat = (id: string) => ({ id, name: id, taskId: 't', accountId: id, sessionId: `s-${id}` }) as Chat;
+  const tally = new Tally({ store, now: Date.now, chat, chats: () => [], tasks: new Map(), provider: (id) => id as Provider, sessionFile: () => null, emit: () => {} });
+  for (const p of ['claude', 'gemini', 'grok']) tally.turn(chat(p), { inputTokens: null, outputTokens: null } as TurnUsage, 'limit');
+  expect(tally.state().use!.chats.map((c) => [c.chatId, c.today.gaps])).toEqual([['gemini', true], ['grok', true]]);
   tally.shutdown();
   store.close();
 });

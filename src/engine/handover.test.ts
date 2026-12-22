@@ -305,7 +305,7 @@ describe('what a summary may say of the work', () => {
 
   it('gives no key or password to the other vendor', () => {
     const s = new Script().user('use STRIPE_KEY=sk_live_USERUSER1 and MAX_ITEMS=50');
-    s.bash('STRIPE_KEY=sk_live_COMMAND12 npm test', 'DATABASE_URL=postgres://u:HIDDENPASS@db/x\nkey sk_live_OUTPUT1234', false).bash('curl -H "Authorization: Bearer HIDDENBEARER1"', null);
+    s.bash('STRIPE_KEY=sk_live_COMMAND12 npm test', 'DATABASE_URL=postgres://u:HIDDENPASS@db/x\nkey sk_live_OUTPUT1234', false).bash('curl -H "Authorization: Bearer HIDDENBEARER1"', null).bash('curl -u me:HIDDENCURL https://x', 'npm_HIDDENNPMTOKEN123', false);
     const brief = says(s.says('I use sk_live_REPLY12345').add({ type: 'shell', id: 's', command: 'env' }, { type: 'shell_end', id: 's', exitCode: 0, ended: null, text: `${'x '.repeat(3_000)}\nAWS=AKIAHIDDENSHELL12` }).end('limit'));
     expect(brief).not.toMatch(/USERUSER1|COMMAND12|HIDDEN|OUTPUT1234|REPLY12345/);
     expect(brief).toContain('MAX_ITEMS=50');
@@ -1203,7 +1203,8 @@ describe('Keep separate isolation wall', () => {
       await w.settle();
       await w.end(kid);
       await w.engine.handleCommand({ id: 'f', type: 'start_fresh_chat', chatId: kid.id });
-      expect(w.store.handoff(kid.id)!.brief).toContain('LEAD_WORDS');
+      // Its reply went back when the turn ended: this is no open work any more.
+      expect(w.store.handoff(kid.id)!.brief).toMatch(/Chat "Lead" \(told, not asked\) \(answered already\), newest, .*\n +LEAD_WORDS/);
       const before = w.prompts(kid).length;
       await w.tighten();
       await w.say(kid, 'go on');
