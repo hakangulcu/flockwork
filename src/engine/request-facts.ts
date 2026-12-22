@@ -85,6 +85,8 @@ class Facts {
   private elsewhere = false; // a name that is set tells git to work somewhere else
   private switched = false; // it changes the branch, and so which remote git takes by itself
   private readonly sentTo = new Set<string>(); // hosts
+  private wrote = false; // a command of the line wrote a file
+  private mixed = false;
   private stdin: string[] | null = null; // the files whose content the command reads as its input; null: not certain
   private commits = false; // git may have taken files up, or changed them, before what comes next
   private before = 0; // commands read so far: they may have changed what the disk says now
@@ -142,14 +144,10 @@ class Facts {
       this.folders.push(cwd, null);
       return this.untold();
     }
-    let shown: string[] | null = null; // the files that the command before writes out as they are
     for (const c of read.commands) {
       const name = c.words[0]?.text;
-      // zsh joins a file and a pipe.
-      const input = c.input?.raw ? this.paths(c.input, c.cwd) : null;
-      this.stdin = c.input ? (c.piped || !input?.length ? null : input) : c.piped ? shown : null;
-      const files = c.words.slice(1);
-      shown = name === 'cat' && c.pipes && !c.writes.length && files.length && files.every((w) => w.text !== null && !isOption(w)) ? files.flatMap((w) => this.paths(w, c.cwd)) : null;
+      this.stdin = c.input?.raw && !c.piped ? this.paths(c.input, c.cwd) : null;
+      this.mixed = c.piped || this.wrote; // what it sends may be more than a file that it names
       if (c.words.length ? c.sets.length : c.sets.some((n) => !own(n, command))) this.untold();
       c.sets.forEach((n) => this.setsName(n));
       const nested = c.words.length ? this.command(c.words, c.cwd) : false;
@@ -165,6 +163,7 @@ class Facts {
   }
 
   write(p: string): void {
+    this.wrote = true;
     this.touches(p, 'write');
   }
 
@@ -182,12 +181,12 @@ class Facts {
 
   // Never all of it: what is sent can come from an earlier command, and an address can lead on to another.
   private sends(files: string[], more: boolean, hosts: string[]): void {
-    if (!files.length) return;
+    if (!files.length && !more) return;
     this.untold();
     const names = [...new Set(files.map((p) => this.nameOf(this.ground.disk.real(p) ?? p)))];
-    // The chat chooses the order, so each one is named, or their number stands first.
-    const all = more ? [...names, 'more'] : names;
-    const what = all.length > 6 ? `${names.length} files or more` : all.length > 1 ? `${all.slice(0, -1).join(', ')} and ${all.at(-1)}` : all[0]!;
+    // Every one is named or none: the chat chooses their order, and what stands first.
+    if (more || this.mixed || names.length > 6) return;
+    const what = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]!;
     hosts.forEach((host) => this.sentTo.add(host));
     this.add('sends', `${what} to ${hosts[0] ?? 'an address the app cannot read'}`);
   }

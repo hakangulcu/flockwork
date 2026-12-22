@@ -41,6 +41,7 @@ import { Readable, Writable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import * as acp from '@agentclientprotocol/sdk';
 import { isAuthError } from '../../shared/clean.js';
+import { GIT_FILE, readPlain } from '../plain-file.js';
 import type { Account, Effort, ExistingChat, FileDiff, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
 import { EFFORTS, EventHub, StderrTail, chatEnv, findCli, imageNote, nearest, parseLine, parseVersion, removeDir, slashName, killTree, runCommand, stopProcess, withEmptyDir, withTimeout } from './common.js';
 import { runAuthCommand, startAuthPty } from './auth-pty.js';
@@ -539,8 +540,8 @@ function num(value: unknown): number | null {
 // The repository's .git folder when `dir` is one of its worktrees, else null.
 function gitFolderOf(dir: string): string | null {
   try {
-    const own = path.resolve(dir, fs.readFileSync(path.join(dir, '.git'), 'utf8').replace(/^gitdir:\s*/, '').trim());
-    return path.resolve(own, fs.readFileSync(path.join(own, 'commondir'), 'utf8').trim());
+    const own = path.resolve(dir, readPlain(path.join(dir, '.git'), GIT_FILE).replace(/^gitdir:\s*/, '').trim());
+    return path.resolve(own, readPlain(path.join(own, 'commondir'), GIT_FILE).trim());
   } catch {
     return null; // the repository itself, a submodule, or no repository
   }

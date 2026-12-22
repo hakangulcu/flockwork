@@ -17,7 +17,6 @@ export interface Command {
   writes: Word[]; // the files that its output goes to
   input: Word | null; // the file that it reads as its input; with an empty `raw`: not one file
   piped: boolean; // it reads what the command before it writes
-  pipes: boolean; // and what it writes goes to the next one
   cwd: string | null;
 }
 
@@ -142,7 +141,7 @@ class Reader {
 
   // Something stands here that only the shell knows, or a command that is not read.
   private hidden(): void {
-    this.out.push({ words: [{ text: null, known: '', glob: false, raw: '' }], sets: [], writes: [], input: null, piped: false, pipes: false, cwd: this.cwd });
+    this.out.push({ words: [{ text: null, known: '', glob: false, raw: '' }], sets: [], writes: [], input: null, piped: false, cwd: this.cwd });
   }
 
   private skipBodies(): void {
@@ -182,7 +181,7 @@ class Reader {
       this.i++;
       this.sub();
       const writes = this.words().writes;
-      if (writes.length) this.out.push({ words: [], sets: [], writes, input: null, piped: false, pipes: false, cwd: this.cwd });
+      if (writes.length) this.out.push({ words: [], sets: [], writes, input: null, piped: false, cwd: this.cwd });
       return;
     }
     const first = /^(?:[a-z]+|[{}!])(?=[ \t\n;&|()<>]|$)/.exec(this.src.slice(this.i, this.i + 12))?.[0] ?? '';
@@ -258,9 +257,7 @@ class Reader {
       if (word.text === null) this.hidden();
       sets.push([name, word.text === null || word.glob || /^(?:\+|=~)/.test(word.raw.slice(name.length)) ? null : word.text.slice(name.length + 1)]);
     }
-    this.blanks();
-    const pipes = /^\|(?!\|)/.test(this.src.slice(this.i, this.i + 2));
-    if (words.length || writes.length || sets.length) this.out.push({ words, sets: sets.map(([n]) => n), writes, input, piped: this.piped, pipes, cwd: here });
+    if (words.length || writes.length || sets.length) this.out.push({ words, sets: sets.map(([n]) => n), writes, input, piped: this.piped, cwd: here });
     if (!words.length) return this.change(sets);
     const name = words[0]!.text;
     if (name !== null && RENAMES.has(name)) throw new Unsure();

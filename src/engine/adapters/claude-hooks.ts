@@ -9,10 +9,11 @@
 // before them (claude-screen.ts).
 
 import { randomBytes } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import { readPlain } from '../plain-file.js';
 import { READER_SUBAGENT_HOOK, type Json } from './claude-common.js';
 
 export interface HookCall {
@@ -106,7 +107,7 @@ export function writeSettings(dir: string, url: string, secret: string, ownStatu
 export function statusLineOf(cwd: string, configRoot: string): Json | null {
   for (const file of [path.join(cwd, '.claude/settings.local.json'), path.join(cwd, '.claude/settings.json'), path.join(configRoot, 'settings.json')]) {
     try {
-      const line = (JSON.parse(readFileSync(file, 'utf8')) as Json).statusLine;
+      const line = (JSON.parse(readPlain(file)) as Json).statusLine;
       if (line?.type === 'command' && typeof line.command === 'string') return line;
     } catch {
       // not there, or not readable
