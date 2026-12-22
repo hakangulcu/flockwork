@@ -645,7 +645,7 @@ export class Engine {
     this.stopTimeoutMs = options.stopTimeoutMs ?? 5_000;
     this.now = options.now ?? Date.now;
     this.log = options.log ?? (() => {});
-    this.held = new Held(this.store, (line) => this.log(line), (chatId) => this.drain(chatId));
+    this.held = new Held(this.store, (line) => this.log(line), (chatId) => this.roomAgain(chatId));
     this.store.onLost = (err) => {
       this.notKept(err);
       this.held.fails();
@@ -3122,6 +3122,7 @@ export class Engine {
         r.startPromise = null;
         if (err instanceof OpenElsewhere) {
           if (chat.state === 'starting') chat.state = 'idle'; // until its card shows what it does there
+          this.waitsForFreed(chat);
           this.saveChat(chat);
           return;
         }
@@ -5098,12 +5099,31 @@ export class Engine {
         const chat = this.chats.get(chatId);
         const r = chat && this.runtime(chatId);
         const begins = !!r?.proc && !r.inTurn && !r.starting && !r.interrupting && r.queue.some((d) => !d.restored);
-        if (begins && chat?.sessionId && (await this.stillOpenElsewhere(chat))) return; // freed() goes on with it
+        if (begins && chat?.sessionId && (await this.stillOpenElsewhere(chat))) return this.waitsForFreed(chat);
         this.drainNow(chatId);
       } catch (err) {
         this.log(`starting the next turn of ${this.who(chatId)} failed: ${appError(err)}`);
       }
     });
+  }
+
+  // It is open elsewhere: freed() goes on with it. But not with one that is not shown so, as where its own turn ended is not
+  // saved yet (outside.ts): that one is asked again after the next try of the database.
+  private waitsForFreed(chat: Chat): void {
+    if (!chat.openElsewhere) this.held.startsLater(chat.id);
+  }
+
+  // The database takes writes again: what waits in this chat goes, also when its CLI has ended.
+  private roomAgain(chatId: Id): void {
+    const chat = this.chats.get(chatId);
+    const r = chat && this.runtime(chatId);
+    if (!chat || r?.proc || ['stopped', 'crashed', 'account_limit'].includes(chat.state) || !r?.queue.some((d) => !d.restored)) return this.drain(chatId);
+    if (this.held.holdsStart(chatId)) return; // another write has failed since
+    try {
+      this.ensureProcess(chat);
+    } catch (err) {
+      this.log(`starting ${this.who(chatId)} failed: ${appError(err)}`);
+    }
   }
 
   private drainNow(chatId: Id): void {

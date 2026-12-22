@@ -65,6 +65,12 @@ export class Held {
     return this.failing;
   }
 
+  // This chat could not go on, as a write failed: after the next try, and never at once, also when the database took others.
+  startsLater(chatId: Id): void {
+    this.fails();
+    this.starts.add(chatId);
+  }
+
   // After a write that failed: until it may be tried again. Never, once the app quits.
   takesAgain(): Promise<void> {
     this.fails();
