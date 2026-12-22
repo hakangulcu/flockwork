@@ -53,15 +53,15 @@ export function markAllowAt(now: number): void {
 }
 
 // A request as it is drawn now: its text, the size of the box that shows it, how high all of it is, how far it is scrolled, and
-// how much of the box is cut off over its upper and under its lower edge, by the window or by what it stands in.
+// whether the upper and the lower edge of the box are in sight: not cut off, and nothing lies over them.
 export interface Sight {
   what: string;
   width: number;
   height: number;
   full: number;
   top: number;
-  over: number;
-  under: number;
+  above: boolean;
+  below: boolean;
 }
 export interface ReadTo {
   at: Sight;
@@ -74,8 +74,8 @@ export interface ReadTo {
 // what he sees. At another size its end must be in sight again: a box can get its width late.
 export function readOn(was: ReadTo | null, at: Sight): ReadTo {
   const shows = at.width > 0 && at.height > 0;
-  const start = shows && at.top + at.over < 8;
-  const end = shows && at.full - at.top - at.height + at.under < 8;
+  const start = shows && at.above && at.top < 8;
+  const end = shows && at.below && at.full - at.top - at.height < 8;
   const text = !!was && was.at.what === at.what;
   const same = text && was.at.width === at.width && was.at.height === at.height && was.at.full === at.full;
   if (!same) return { at, start: start || (text && was.start), end, turn: (was?.turn ?? 0) + 1 };

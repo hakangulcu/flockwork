@@ -43,12 +43,16 @@ import type { PaletteAction } from './palette';
 import { keepFocus } from './focus';
 import { heldAgain, matchShortcut } from './shortcuts';
 import type { Connection, ConnectionStatus } from './state/client';
-import { initialState, oldestInLine, reduce, sameScope } from './state/reducer';
+import { initialState, oldestInLine, reduce, sameScope, type ClientAction } from './state/reducer';
 import { takeLive } from './state/live';
 import { takeScreen } from './state/screens';
 import { together } from './state/together';
+import { commandOf, forgetLeaving, keepLeaving, leaving, stillThere, type Leaving } from './state/leaving';
+import { turns, type Turns } from './state/turns';
 import { useSeen } from './state/seen';
-import { forget, useSession } from './state/session';
+import { useArrival } from './state/arrival';
+import { forgetDrafts, ownWords, setDraft } from './state/drafts';
+import { always, forget, useSession } from './state/session';
 import { inOrder, keepLastProject, lastProject, projectForNew, useTabOrder } from './state/tabs';
 import { useFolds } from './state/folds';
 import { useKept } from './projects/kept';
@@ -81,15 +85,20 @@ const TOAST_MS = 6000; // also how long Undo works
 
 // lookedAt: when the demo's user last looked.
 export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: string | null; bridge?: OrchestratorBridge; lookedAt?: string }) {
-  const [client, dispatch] = useReducer(reduce, initialState);
+  const [client, give] = useReducer(reduce, initialState);
+  const waits = useRef<Turns>(null); // events that nobody waits for: they come in together
+  const dispatch = useCallback((a: ClientAction) => {
+    waits.current?.now();
+    give(a);
+  }, []);
   const [status, setStatus] = useState<ConnectionStatus>('connecting');
-  // These survive a reload (the app reloads the page when the engine restarts on a new port).
-  const [page, setPage] = useSession<Page>('page', 'home');
-  const [cameFrom, setCameFrom] = useSession<'home' | 'all' | null>('cameFrom', null); // what is on the map was opened there: Escape goes back
-  const [view, setView] = useSession<string | null>('view', null);
-  const [sel, setSel] = useSession<string | null>('sel', null);
-  const [panel, setPanel] = useSession<Panel>('panel', '');
-  const [full, setFull] = useSession<boolean>('full', false); // the chat in the panel shows full size
+  // These survive a reload (the app reloads the page when the engine restarts on a new port), and with `always` a restart.
+  const [page, setPage] = useSession<Page>('page', 'home', always);
+  const [cameFrom, setCameFrom] = useSession<'home' | 'all' | null>('cameFrom', null, always); // what is on the map was opened there: Escape goes back
+  const [view, setView] = useSession<string | null>('view', null, always);
+  const [sel, setSel] = useSession<string | null>('sel', null, always);
+  const [panel, setPanel] = useSession<Panel>('panel', '', always);
+  const [full, setFull] = useSession<boolean>('full', false, always); // the chat in the panel shows full size
   const [only, setOnly] = useState<Id | null>(null);
   const [needsOnly, setNeedsOnly] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -108,7 +117,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [toast, setToast] = useState<Toast | null>(null);
   const [undos, setUndos] = useState<Toast[]>([]); // one per removal, newest first: each keeps its Undo for its whole time
   const removed = undos.find((t) => t.pause); // Cmd+Z brings it back, before what was moved on the map (which has its own steps)
-  const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project' | 'first' | 'remove'>('dialog', '');
+  const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project' | 'first' | 'import' | 'remove'>('dialog', '', (d) => d === 'new'); // with what he typed in it
   const [removing, setRemoving] = useSession<Id | null>('removing', null); // the project that 'remove' asks about
   const [recordOf, setRecordOf] = useState<Id | null>(null); // the project that a record is asked of
   const [engine, setEngine] = useState<EngineState | null>(null);
@@ -116,7 +125,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [draftFor, setDraftFor] = useState<{ chatId: Id; text: string } | null>(null);
   const [fitKey, setFitKey] = useState(0);
   const [showKey, setShowKey] = useState(0);
-  const [hidden, setHidden] = useState<ReadonlySet<Id>>(new Set()); // chats and projects on their way out, until Undo is over
+  const [hidden, setHidden] = useState<ReadonlySet<Id>>(new Set()); // chats, projects and suggested tasks on their way out, until Undo is over
+  const connected = useRef(false);
   const [olderBusy, setOlderBusy] = useState(false);
   const [tick, setTick] = useState(0);
   const [width, setWidth] = useState(() => innerWidth);
@@ -158,6 +168,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [agentOf, setAgentOf] = useState<{ chatId: Id; agentId: Id | null } | null>(null);
   const looking = settings ? null : openChat; // not while Settings lie over it
   openChatRef.current = looking;
+  const shownChat = useRef(openChat); // also while Settings lie over it
+  shownChat.current = openChat;
   // The trail of an order lies over all this. Going anywhere else ends it; Esc shows what was there.
   const here = [page, view, sel, panel, full].join(' ');
   const [trail, setTrail] = useState<OpenTrail | null>(null);
@@ -183,9 +195,12 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
 
   // Every command goes through here: errors show as a toast, a success text if given.
   const run = useCallback(
-    (body: WindowCommandBody, done?: string | false) =>
-      conn.send(body).then(
+    (body: WindowCommandBody, done?: string | false) => {
+      const c = body.type === 'answer_question' ? latest.current?.chat(body.chatId) : undefined;
+      const questions = body.type === 'answer_question' && c && latest.current!.infoOf(c).asks.find((q) => q.requestId === body.requestId)?.questions;
+      return conn.send(body).then(
         (data) => {
+          if (questions) forgetDrafts(ownWords(c!.id, questions));
           if (done) say(done);
           return data;
         },
@@ -193,18 +208,21 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           if (done !== false) say(e instanceof Error ? e.message : String(e));
           throw e;
         },
-      ),
+      );
+    },
     [conn, say],
   );
 
   useEffect(() => {
+    const all = (waits.current = turns(give));
     const news = together((events) => {
       for (const e of events) {
         const lost = takeLive(e);
         if (lost) void conn.send({ type: 'get_live', chatId: lost }).catch(() => {}); // not connected: the next snapshot brings it
+        if (e.type === 'reply') all.now(); // who waits for it goes on with what the engine said before it
         if (e.type === 'live' || e.type === 'reply' || e.type === 'notify') continue;
         if (e.type === 'snapshot') loaded.current.clear();
-        dispatch(e);
+        all.take(e, shownChat.current);
         if (e.type === 'account_removed') setOnly((cur) => (cur === e.accountId ? null : cur));
       }
     });
@@ -217,11 +235,15 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         bridge?.notify({ chatId: e.chatId, title: e.title, body: preview(asSettings(e.body)) });
       }
     });
-    const offStatus = conn.onStatus(setStatus);
+    const offStatus = conn.onStatus((s) => {
+      connected.current = s === 'open';
+      setStatus(s);
+    });
     const offEngine = bridge?.onEngineState(setEngine);
     return () => {
       off();
       news.stop();
+      all.stop();
       offStatus();
       offEngine?.();
     };
@@ -249,11 +271,11 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     return () => ro.disconnect();
   }, []);
 
-  // A project on its way out is not there any more for anything below.
-  const app = useMemo(
-    () => client.app && client.app.projects.filter((p) => hidden.has(p.id)).reduce((a, p) => withoutProject(a, p.id), client.app),
-    [client.app, hidden],
-  );
+  // A project or a suggested task on its way out is not there any more for anything below.
+  const app = useMemo(() => {
+    const all = client.app && client.app.projects.filter((p) => hidden.has(p.id)).reduce((a, p) => withoutProject(a, p.id), client.app);
+    return all && all.tasks.some((t) => hidden.has(t.id)) ? { ...all, tasks: all.tasks.filter((t) => !hidden.has(t.id)) } : all;
+  }, [client.app, hidden]);
   // The map paints from the state itself: a removed chat goes at once, as everywhere.
   const mapApp = useMemo(() => (app && hidden.size ? { ...app, chats: app.chats.filter((c) => !hidden.has(c.id)) } : app), [app, hidden]);
   // Not connected: the last state stays on screen, but no chat is shown as working or waiting.
@@ -376,6 +398,26 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   useEffect(() => {
     if (app && (view === null || (view !== 'all' && !app.projects.some((p) => p.id === view)))) setView('all');
   }, [app, view, setView]);
+
+  const lost = !!app && !app.readsOpenChats && ((panel === 'chat' && !app.chats.some((c) => c.id === sel)) || (panel === 'task' && !app.tasks.some((t) => 't:' + t.id === sel && t.status !== 'dismissed')));
+  useArrival(client.app, { page, view, cameFrom, whole: side.whole }, {
+    opens: (NEXT && !!side.shown) || (panel !== '' && !(panel === 'chat' && !app?.chats.some((c) => c.id === sel)) && !lost),
+    gone: (NEXT && side.gone) || lost,
+    onHome: () => {
+      side.clear('home');
+      setPage('home');
+      setCameFrom(null);
+      setSel(null);
+      setPanel('');
+      setFull(false);
+    },
+    onBack: (at) => {
+      setPage(at.page);
+      setView(at.view);
+      setCameFrom(at.cameFrom);
+      side.onWhole(at.whole);
+    },
+  });
 
   const toMap = useCallback(() => {
     setCameFrom(page === 'home' ? 'home' : view === 'all' ? 'all' : null);
@@ -542,8 +584,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   };
   // The New chat dialog, with what is already known filled in; without a project, first the one that makes one.
   const openNew = (fields: { project?: Id; where?: string; coder?: boolean; account?: Id } = {}) => {
-    forget('newchat:', TYPED);
-    for (const [k, v] of Object.entries(fields)) sessionStorage.setItem(`newchat:${k}`, JSON.stringify(v));
+    forgetDrafts('newchat:', TYPED);
+    for (const [k, v] of Object.entries(fields)) setDraft(`newchat:${k}`, v);
     setDialog(own.length ? 'new' : 'first');
   };
   const openNewChat = () => openNew();
@@ -807,8 +849,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     setUndos((all) => [{ id, text, undo: () => void press() }, ...all]);
   };
 
-  // Hides a chat or a project at once and sends its command when the undo time is over, so Undo has nothing to restore.
-  // If the command fails, it shows again (and run() says why). Hovering or focusing the toast pauses the timer.
+  // Hides a chat, a project or a suggested task at once and sends its command when the undo time is over, so Undo has nothing to
+  // restore. If the command fails, it shows again (and run() says why). Hovering or focusing the toast pauses the timer.
   const hideThen = (id: Id, text: string, commit: () => Promise<unknown>, undone: () => void) => {
     const show = () =>
       setHidden((h) => {
@@ -854,15 +896,60 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     setUndos((all) => [{ id: toastOf, text, undo, pause, resume: start }, ...all]);
   };
 
+  // The same for what must also happen when the window goes before Undo is over: the next one sends it then.
+  const underway = useRef(new Set<Id>());
+  const leave = (l: Leaving, text: string, undone: () => void) => {
+    underway.current.add(l.id);
+    if (demo === null) keepLeaving(l);
+    const over = () => {
+      underway.current.delete(l.id);
+      forgetLeaving(l.id);
+    };
+    hideThen(
+      l.id,
+      text,
+      () =>
+        run(commandOf(l)).then(over, (e: unknown) => {
+          if (connected.current) over(); // the engine refused it
+          else underway.current.delete(l.id); // it never heard of it
+          throw e;
+        }),
+      () => {
+        over();
+        undone();
+      },
+    );
+  };
+  const there = !!client.app;
+  useEffect(() => {
+    if (demo !== null || status !== 'open' || !client.app) return;
+    for (const l of leaving()) {
+      if (underway.current.has(l.id)) continue;
+      if (stillThere(client.app, l)) leave(l, `${l.name} ${l.type === 'dismiss_task' ? 'dismissed' : 'removed'}`, () => {});
+      else forgetLeaving(l.id);
+    }
+  }, [status, there, demo]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const dismiss = (taskId: Id) => {
+    const t = model?.task(taskId);
+    if (!t) return;
+    const open = !NEXT && panel === 'task' && sel === 't:' + taskId; // the side leaves out what is hidden, and has it again on Undo
+    if (open) shutAll();
+    leave({ type: 'dismiss_task', id: taskId, name: t.name }, `${t.name} dismissed`, () => {
+      if (!open) return;
+      setSel('t:' + taskId);
+      setPanel('task');
+    });
+  };
+
   const remove = (chatId: Id) => {
     const c = model?.named(chatId); // also one of the history that left the map
     if (!c) return;
     const was = openChat === chatId ? { full } : null; // its panel or full view closes with it, and comes back on Undo
     if (was || sel === chatId) shutAll();
-    hideThen(
-      chatId,
-      c.found ? `${c.name} removed. It will not come back by itself.` : isRunning(c) ? `${c.name} removed; it stops in a moment` : `${c.name} removed`,
-      () => run({ type: 'remove_chat', chatId }),
+    leave(
+      { type: 'remove_chat', id: chatId, name: c.name },
+      c.found ? `${c.name} removed. It will not come back by itself.` : isRunning(c) || c.shell ? `${c.name} removed; it stops in a moment` : `${c.name} removed`,
       () => {
         if (!was) return;
         if (NEXT) return open(chatId);
@@ -883,16 +970,15 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       setSel(null);
       setPanel('');
     }
-    hideThen(
-      projectId,
+    leave(
+      { type: 'remove_project', id: projectId, name: p.name },
       p.found ? `${p.name} removed. It and its chats will not come back by themselves.` : stops ? `${p.name} removed; its chats stop in a moment` : `${p.name} removed`,
-      () => run({ type: 'remove_project', projectId }),
       () => shown && setView(projectId),
     );
   };
   // Asks first only when something is going on in it.
   const askRemoveProject = (projectId: Id) => {
-    const busy = model?.chats.some((c) => c.projectId === projectId && isRunning(c)) || model?.openTasks(projectId).length;
+    const busy = model?.chats.some((c) => c.projectId === projectId && (isRunning(c) || c.shell)) || model?.openTasks(projectId).length;
     if (busy) {
       setRemoving(projectId);
       setDialog('remove');
@@ -1266,7 +1352,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             onToggleFold={toggleFold}
             starting={startingTasks}
             onStartSuggested={startSuggested}
-            onDismissSuggested={(id) => void run({ type: 'dismiss_task', taskId: id }, `${model.task(id)?.name ?? 'The task'} dismissed`)}
+            onDismissSuggested={dismiss}
             onBlank={() => (sel || panel) && shutAll()}
             toast={overMap}
           />
@@ -1395,6 +1481,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
                   onOrder={setOrder}
                   onNewChat={(id) => openNew({ project: id })}
                   onNewProject={() => setDialog('project')}
+                  acts={chatActs}
                 >
                   {offbar}
                   {toastBox}
@@ -1452,6 +1539,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             onToggleFold={toggleFold}
             starting={startingTasks}
             onStartTask={startSuggested}
+            onDismissTask={dismiss}
             onNewChatIn={newChatIn}
           />
           {NEXT && (
@@ -1463,10 +1551,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
               tasks={{
                 starting: startingTasks,
                 onStart: startSuggested,
-                onDismiss: (id) => {
-                  side.onBack();
-                  void run({ type: 'dismiss_task', taskId: id }, `${model.task(id)?.name ?? 'The task'} dismissed`).catch(() => {});
-                },
+                onDismiss: dismiss,
                 onNewChat: newChatIn,
               }}
               run={run}
@@ -1541,14 +1626,14 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           run={run}
           onClose={() => {
             setDialog('');
-            forget('newchat:', TYPED);
+            forgetDrafts('newchat:', TYPED);
           }}
           onOpened={openSoon}
           onSay={say}
           onSetup={(place) => (place ? openSettings(place, 'permissions') : openSetup())}
         />
       )}
-      {(dialog === 'project' || dialog === 'first') && (
+      {(dialog === 'project' || dialog === 'first' || dialog === 'import') && (
         <NewProjectDialog
           bridge={bridge}
           run={run}
@@ -1561,6 +1646,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
               if (settings) return openSettings('p:' + id);
               go(id);
               if (dialog === 'first') setDialog('new');
+              if (dialog === 'import') setDialog('existing');
             }, 50);
             say('Project added');
           }}
@@ -1620,6 +1706,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           onClose={() => setDialog('')}
           onOpened={openSoon}
           onSay={say}
+          onNewProject={() => setDialog('import')}
         />
       )}
     </LoadLines>

@@ -19,7 +19,7 @@ import { COLOURS, newModel, one, valuesOf, type Chat, type Model } from './model
 import { paint, type Palette } from './paint';
 import { half } from './paths';
 import { forget } from './text';
-import { doneIn, failedOnes, joinedTo, OPENS, plural, readerOf, send, silentOnes, sync, topOf } from './world';
+import { calls, doneIn, failedOnes, joinedTo, OPENS, plural, readerOf, sameHere, send, silentOnes, sync, topOf } from './world';
 import '../../../calm/values.css';
 import '../../../calm/parts.css';
 import './values.css';
@@ -129,7 +129,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const s = m.Z * m.k;
       box.style.width = `${(2 * half(m) - 2 * one(m, 'card-pad')) / m.Z}px`;
       box.style.transform = `translate(${(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx}px,${(c.y + c.askY) * m.k + m.ty}px) scale(${s})`;
-      const seen = (m.joined && !m.joined.has(id) ? 0.25 : c.vis) * m.near;
+      const seen = (m.joined && !m.joined.has(id) && !calls(c) ? one(m, 'dim') : c.vis) * m.near;
       box.style.opacity = String(seen);
       box.style.visibility = seen < 0.02 ? 'hidden' : '';
       const need = box.offsetHeight * m.Z;
@@ -140,6 +140,9 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     }
     m.alive = true;
     setFree(!m.auto || m.over);
+    // Also while something on the map still moves: with chats at work it seldom comes to rest.
+    const out = outside(m);
+    setEdges((was) => (JSON.stringify(was) === JSON.stringify(out) ? was : out));
     if (goes || m.moving || m.still < 11) return wake();
     r.last = 0;
     // At rest: what the keyboard can go to stands where it is drawn.
@@ -149,8 +152,6 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const b = at.get(id);
       return b ? [{ id, name, x: b[0], y: b[1], w: b[2], h: b[3] }] : [];
     });
-    const out = outside(m);
-    setEdges((was) => (JSON.stringify(was) === JSON.stringify(out) ? was : out));
     setBodies((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const wake = useCallback(() => {
@@ -199,14 +200,15 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
 
   /* ---------- who is there, and what just happened ---------- */
 
+  const seen = useRef({ app, transcripts, project });
+  if (!sameHere(seen.current, { app, transcripts, project })) seen.current = { app, transcripts, project };
+  const here = seen.current;
   const before = useRef<MapState | null>(null);
-  const said = useRef(transcripts);
-  said.current = transcripts;
   const take = useCallback(() => {
     const m = model.current!;
     const now = Date.now();
     const were = m.chats.length;
-    sync(m, { app, transcripts, project, offline, keeps }, now);
+    sync(m, { ...here, offline, keeps }, now);
     if (were > m.chats.length) m.seen = null;
     m.joined = joinedTo(m, m.sel);
     if (!were && m.chats.length && !m.auto) m.auto = true; // he moved an empty map
@@ -214,7 +216,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     if (m.VW && (!were !== !m.chats.length || (m.auto && m.clock < OPENS))) settle(m);
     drawAgain();
     wake();
-  }, [app, transcripts, project, offline, keeps, wake]);
+  }, [here, offline, keeps, wake]);
   useLayoutEffect(take, [take]);
   useEffect(() => {
     const timer = setInterval(() => {
@@ -224,11 +226,11 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   }, [take]);
   useEffect(() => {
     const was = before.current;
-    before.current = app;
-    if (!was || was === app || offline || document.hidden || !model.current!.alive) return;
-    send(model.current!, events(was, app, Date.now(), said.current));
+    before.current = here.app;
+    if (!was || was === here.app || offline || document.hidden || !model.current!.alive) return;
+    send(model.current!, events(was, here.app, Date.now(), here.transcripts));
     wake();
-  }, [app, offline, wake]);
+  }, [here, offline, wake]);
 
   // The sentence at the top left: the map steps aside for it.
   useLayoutEffect(() => {
@@ -419,7 +421,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
           {x}
         </Ask>
       ))}
-      <div ref={top} className="wings-top" role="status">
+      <div ref={top} className="wings-top" role="status" data-covers>
         <h1>{say?.title}</h1>
         {m && say && m.chats.length > 0 && (
           <p>
