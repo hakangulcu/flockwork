@@ -997,7 +997,7 @@ it('reads what a chat wrote with others also when a command that names it brough
   write(fileOf(worker, dir), gets('1', 'Build it'), ...sends('2', 'uds:/tmp/x.sock', 'Built'));
   await start();
   const written = () => h.engine.snapshot().messages.filter((m) => m.kind === 'tell').map((m) => [m.text, m.from, m.to]).sort();
-  await h.waitFor(() => h.chat('Worker')?.parentId, 'the chat that the command names');
+  await h.waitFor(() => h.chat('Worker')?.parentId && h.chat('Lead'), 'the chat that the command names');
   const [lead, w] = [h.chat('Lead').id, h.chat('Worker').id];
   await h.waitFor(() => written().filter(([, , to]) => !to!.startsWith('not-found')).length === 2, 'both messages');
   expect(written()).toEqual([['Build it', lead, w], ['Built', w, lead]]);
