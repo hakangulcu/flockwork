@@ -8,7 +8,8 @@ import { matchShortcut } from '../shortcuts';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { needsDetail, stableOrder } from '../triage';
 import { initialState, reduce } from './reducer';
-import { LOG_HEIGHT, SIDE_WIDTH, clampSize, logLimits, parseFolded, pruneFolded, sideLimits } from './sizes';
+import { foldByHand, prune, slimAreas } from './folds';
+import { LOG_HEIGHT, SIDE_WIDTH, clampSize, logLimits, sideLimits } from './sizes';
 
 describe('panel sizes', () => {
   it('a chosen size shows as far as the window has room, and a broken one as the usual size', () => {
@@ -25,20 +26,21 @@ describe('panel sizes', () => {
   it('the side panel leaves a strip of the map at every window width, also with a size from a bigger window', () => {
     for (const width of [480, 640, 860, 861, 900, 1080, 1081, 1440]) {
       const tree = width > 860 ? 256 : 0; // hidden below that
-      expect(width - tree - clampSize(5000, SIDE_WIDTH, sideLimits(width)), `map left at ${width}`).toBeGreaterThanOrEqual(120);
+      expect(width - tree - clampSize(5000, SIDE_WIDTH, sideLimits(width, true)), `map left at ${width}`).toBeGreaterThanOrEqual(120);
     }
     expect(clampSize(5000, SIDE_WIDTH, sideLimits(320))).toBe(300); // only the panel's own minimum wins over the map
     expect(clampSize(10, SIDE_WIDTH, sideLimits(1440))).toBeGreaterThanOrEqual(280);
   });
 
-  it('parses folded task ids safely and prunes finished, removed, suggested, or removed-project tasks', () => {
-    expect(parseFolded(['t1', 't1', 42, '', null, 't2'])).toEqual(['t1', 't2']);
-    expect(parseFolded('broken')).toEqual([]);
-    const live = new Set(['t-open']);
-    // t-done (finished), t-gone (removed), t-proj-gone (removed project), t-sugg (suggested) are all dropped.
-    expect(pruneFolded(['t-open', 't-done', 't-gone', 't-proj-gone', 't-sugg'], live)).toEqual(['t-open']);
-    const unchanged = ['t-open'];
-    expect(pruneFolded(unchanged, live)).toBe(unchanged);
+  it('an area that went quiet folds, but one the user opened stays open and one they folded stays folded, until it is gone', () => {
+    const none = { folded: [], opened: [] };
+    expect([...slimAreas(none, new Set(['quiet']))]).toEqual(['quiet']);
+    const opened = foldByHand(none, ['quiet'], false);
+    expect(slimAreas(opened, new Set(['quiet'])).size).toBe(0);
+    const folded = foldByHand(opened, ['quiet', 'busy'], true);
+    expect([...slimAreas(folded, new Set())]).toEqual(['quiet', 'busy']);
+    expect(prune(folded, (k) => k === 'busy')).toEqual({ folded: ['busy'], opened: [] });
+    expect(prune(folded, () => true)).toBe(folded);
   });
 
   it('matches window shortcuts and ignores keys in text fields, xterm screens, and dialogs', () => {

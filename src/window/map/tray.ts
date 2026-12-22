@@ -1,145 +1,70 @@
-// The agents under a card: each a node under the one that started it, and seven or more under one parent a cluster of
-// dots. Pure: takes a chat, returns boxes and lines in the card's own space (0,0 is its bottom left corner).
-//
-// They stand in a tray that hangs under the card. Its room has a few fixed heights and only grows while the chat's turn
-// runs, so that agents come and go without moving other chats or lines. The smallest room lies in the gap the layout
-// leaves under every card. What does not fit folds into clusters, the deepest level first.
+// The agents of a chat, as the map draws them. Under its card: up to six are a line each, more are a cluster of dots with
+// their count and the failed ones by name. Unfolded they are the whole tree, below all cards of the area. Pure.
 import type { Chat, ChatAgent, Id } from '../../shared/protocol';
 import { workingAgents } from '../agents';
-import { AGENTS_FOOT, W, type Pt } from './layout';
+import { countsOf } from '../taskFold';
+import { LINE } from './layout';
 
-export interface TrayBox {
-  key: Id; // the agent, or for a cluster and a title: the group (the agent that started it; '' for the chat)
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-export interface AgentNode extends TrayBox {
-  a: ChatAgent;
-  under: number; // agents below the deepest level that is drawn
-}
-export interface AgentGroup extends TrayBox {
-  agents: ChatAgent[]; // with those they started, in the order they started
-  cols: number; // dots in a row
-}
-export interface Tray {
-  of: Chat;
-  open: readonly Id[];
-  runs: boolean;
-  room: number; // what the layout keeps free under the card
-  pitch: number; // from one dot to the next
-  nodes: AgentNode[];
-  clusters: AgentGroup[];
-  titles: AgentGroup[]; // over a group the user unfolded
-  lines: Pt[][];
+export const CLUSTER = 7; // so many are a cluster
+const LEVELS = 3; // of a tree; what is deeper is counted
+export const DOT = 12;
+const DOT_COLS = 11; // what the narrowest card has room for
+const TOP = 8; // between the card and its agents
+const NAMED = 2; // failed ones by name
+
+export interface AgentLine {
+  key: Id;
+  depth: number;
+  a: ChatAgent | null; // null: a group that is folded, or the ones too many
+  group: ChatAgent[]; // that group; for an agent what it started below the last level
 }
 
-export const CLUSTER = 7;
-const LEVELS = 3;
-const ROOMS = [AGENTS_FOOT, 146, 242]; // one, three and five rows
-const ROW = 96; // and by two rows more, only for what the user unfolded
-const NODE = 40;
-const GAP = 8;
-const TITLE = 20;
-const RIGHT = W - 6;
-const NONE: readonly Id[] = [];
-const left = (level: number) => 6 + 10 * level;
-
-interface Kid {
-  a: ChatAgent;
-  kids: Kid[];
-  size: number; // it and everything under it
-}
-
-function tree(agents: readonly ChatAgent[]): Kid[] {
-  const byId = new Map(agents.map((a): [Id, Kid] => [a.id, { a, kids: [], size: 1 }]));
-  const roots: Kid[] = [];
-  for (const k of byId.values()) (byId.get(k.a.parentId ?? '')?.kids ?? roots).push(k);
-  const sum = (k: Kid): number => (k.size = k.kids.reduce((n, x) => n + sum(x), 1));
-  roots.forEach(sum);
-  return roots;
-}
-
-const ids = (group: Kid[]): Id[] => group.flatMap((k) => [k.a.id, ...ids(k.kids)]);
-
-type Drawn = Pick<Tray, 'pitch' | 'nodes' | 'clusters' | 'titles' | 'lines'> & { h: number };
-
-// Groups from level `fold` on are clusters, but for those the user unfolded and those that take one row anyway.
-function draw(roots: Kid[], agents: readonly ChatAgent[], open: readonly Id[], fold: number, pitch: number): Drawn {
-  const out: Drawn = { pitch, nodes: [], clusters: [], titles: [], lines: [], h: 0 };
-  const put = (group: Kid[], key: Id, level: number, from: number): number => {
-    const x = left(level);
-    const w = RIGHT - x;
-    const trunk = x - 6;
-    let y = from;
-    let last = from;
-    // The next row: a line from the trunk into the top of each box in it.
-    const row = (h: number, ...xs: number[]) => {
-      const top = y + GAP;
-      last = top - GAP / 2;
-      for (const bx of xs) out.lines.push([[trunk, last], [bx + 11, last], [bx + 11, top]]);
-      y = top + h;
-      return top;
-    };
-    const all = () => {
-      const has = new Set(ids(group));
-      return agents.filter((a) => has.has(a.id));
-    };
-    const folds = group.length > 2 || group.some((k) => k.kids.length);
-    if (folds && !open.includes(key) && (group.length >= CLUSTER || level >= fold)) {
-      const list = all();
-      const cols = Math.floor((w - 12) / pitch);
-      const h = TITLE + Math.ceil(list.length / cols) * pitch + 4;
-      out.clusters.push({ key, x, y: row(h, x), w, h, agents: list, cols });
-    } else {
-      if (folds && open.includes(key)) out.titles.push({ key, x, y: row(TITLE, x), w, h: TITLE, agents: all(), cols: 0 });
-      const half = (w - 6) / 2;
-      for (let i = 0; i < group.length; i++) {
-        const k = group[i]!;
-        const under = level === LEVELS ? k.size - 1 : 0;
-        const next = group[i + 1];
-        const pair = !k.kids.length && !!next && !next.kids.length; // two that started none stand beside each other
-        const top = row(NODE, x);
-        out.nodes.push({ key: k.a.id, a: k.a, under, x, y: top, w: pair ? half : w, h: NODE });
-        if (pair) {
-          const x2 = x + half + 6;
-          out.lines.push([[trunk, last], [x2 + 11, last], [x2 + 11, top]]);
-          out.nodes.push({ key: next.a.id, a: next.a, under: 0, x: x2, y: top, w: half, h: NODE });
-          i++;
-        }
-        if (k.kids.length && level < LEVELS) y = put(k.kids, k.a.id, level + 1, y);
-      }
+// The tree, a line each. `open`: the groups the user unfolded, by the agent that started them.
+export function linesOf(agents: readonly ChatAgent[], open: readonly Id[] = []): AgentLine[] {
+  const ids = new Set(agents.map((a) => a.id));
+  const under = new Map<Id | null, ChatAgent[]>();
+  for (const a of agents) {
+    const by = a.parentId && a.parentId !== a.id && ids.has(a.parentId) ? a.parentId : null;
+    under.set(by, [...(under.get(by) ?? []), a]);
+  }
+  const all = (id: Id): ChatAgent[] => (under.get(id) ?? []).flatMap((a) => [a, ...all(a.id)]);
+  const out: AgentLine[] = [];
+  const add = (by: Id | null, depth: number) => {
+    for (const a of under.get(by) ?? []) {
+      const kids = under.get(a.id) ?? [];
+      out.push({ key: a.id, depth, a, group: depth === LEVELS - 1 ? all(a.id) : [] });
+      if (depth === LEVELS - 1 || !kids.length) continue;
+      if (kids.length >= CLUSTER && !open.includes(a.id)) out.push({ key: `${a.id}/`, depth: depth + 1, a: null, group: all(a.id) });
+      else add(a.id, depth + 1);
     }
-    out.lines.push([[trunk, from], [trunk, last]]);
-    return y;
   };
-  out.h = put(roots, '', 1, 0) + 2;
+  add(null, 0);
   return out;
 }
 
-const roomFor = (h: number): number => ROOMS.find((r) => h <= r) ?? ROOMS.at(-1)! + ROW * Math.ceil((h - ROOMS.at(-1)!) / ROW);
+export interface Foot {
+  h: number; // with the gap above it
+  as: 'lines' | 'cluster' | 'count';
+  failed: ChatAgent[]; // by name in a cluster
+}
 
 const IN_TURN: Chat['state'][] = ['starting', 'working', 'needs_permission', 'asked_you', 'waiting_for_chat'];
 
-// `open`: the groups of this chat the user unfolded. `was`: its tray before.
-export function trayOf(c: Chat, open: readonly Id[] = NONE, was?: Tray): Tray | null {
-  if (!c.agents?.length) return null;
-  if (was?.of === c && was.open === open) return was;
-  const runs = IN_TURN.includes(c.state) || workingAgents(c).length > 0;
-  // At rest the agents step back into the smallest room, as smaller dots.
-  const [most, pitch] = runs ? [ROOMS.at(-1)!, 13] : [ROOMS[0]!, 8];
-  const roots = tree(c.agents);
-  const at = (fold: number, p: number) => draw(roots, c.agents!, open, fold, p);
-  const fold = [LEVELS + 1, 3, 2].find((f) => at(f, pitch).h <= most) ?? 1;
-  const base = at(fold, pitch);
-  const room = Math.max(roomFor(base.h), was?.runs && runs && was.open === open ? was.room : 0);
-  const { h: _, ...drawn } = [16, 13].filter((p) => p > pitch).map((p) => at(fold, p)).find((d) => d.h <= room) ?? base;
-  return { of: c, open, runs, room, ...drawn };
+// The ways its agents can show under its card, the fullest first: the layout takes the first that has room. After the turn
+// only their count is left.
+export function feetOf(c: Chat): Foot[] {
+  const n = c.agents?.length ?? 0;
+  if (!n) return [];
+  const count: Foot = { h: TOP + LINE, as: 'count', failed: [] };
+  if (!IN_TURN.includes(c.state) && !workingAgents(c).length) return [count];
+  if (n < CLUSTER) return [{ h: TOP + n * LINE, as: 'lines', failed: [] }, ...(n > 1 ? [count] : [])];
+  const dots: Foot = { h: TOP + 2 * 12 + 20 + 8 + Math.ceil(n / DOT_COLS) * DOT, as: 'cluster', failed: [] };
+  const failed = c.agents!.filter((a) => a.state === 'failed').slice(0, NAMED);
+  return [...(failed.length ? [{ ...dots, h: dots.h + 4 + failed.length * LINE, failed }] : []), dots, count];
 }
+export const footIn = (c: Chat, room: number): Foot | undefined => feetOf(c).find((f) => f.h <= room);
 
-export const countsOf = (agents: readonly ChatAgent[]) => {
-  const n = { working: 0, done: 0, failed: 0 };
-  for (const a of agents) n[a.state]++;
-  return n;
-};
+export function countsText(agents: readonly ChatAgent[]): string {
+  const { done, failed } = countsOf(agents);
+  return [failed && `${failed} failed`, done && `${done} done`].filter(Boolean).join(', ');
+}

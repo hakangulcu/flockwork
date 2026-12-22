@@ -4,10 +4,11 @@ import type { TrailOf } from '../../shared/protocol';
 import { Button, IconButton } from './parts';
 
 export const OpenTrail = createContext<(of: TrailOf) => void>(() => {});
+export const useOpenTrail = () => useContext(OpenTrail);
 
 // row: the key of a row of the chat, which ends in the number of its line. icon: where there is no room for the words.
 export function TrailButton({ of, row, icon, large }: { of: TrailOf; row?: string; icon?: boolean; large?: boolean }) {
-  const open = useContext(OpenTrail);
+  const open = useOpenTrail();
   const seq = row && Number(/\d+$/.exec(row)?.[0]);
   const rest = {
     type: 'button',

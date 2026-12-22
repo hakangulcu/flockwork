@@ -631,6 +631,16 @@ export class Model {
     const said = [this.word(c), 'Account limit,'].find((w) => doing.startsWith(w) && /^([:,\s]|$)/.test(doing.slice(w.length)));
     return said ? doing.slice(said.length).replace(/^[:,]?\s*/, '') : doing;
   }
+  // The chats with a message to them that is new or changed since `was`. It keeps no earlier model, only its messages.
+  private readonly news = new Map<readonly Message[], Set<Id>>();
+  private gotSince(was: readonly Message[]): Set<Id> {
+    let to = this.news.get(was);
+    if (!to) {
+      const [now, then] = [new Set(this.app.messages), new Set(was)];
+      this.news.set(was, (to = new Set([...this.app.messages.filter((m) => !then.has(m)), ...was.filter((m) => !now.has(m))].map((m) => m.to))));
+    }
+    return to;
+  }
   // Whether a chat's card shows the same as with an earlier model: everything it reads besides the chat itself.
   showsSame(was: Model, c: Chat): boolean {
     const { app } = this;
@@ -639,7 +649,7 @@ export class Model {
       this.offline === was.offline &&
       this.transcripts[c.id] === was.transcripts[c.id] &&
       this.answered[c.id] === was.answered[c.id] &&
-      app.messages === was.app.messages &&
+      !this.gotSince(was.app.messages).has(c.id) &&
       app.accounts === was.app.accounts &&
       app.limits === was.app.limits &&
       app.rules === was.app.rules &&

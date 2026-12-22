@@ -16,7 +16,7 @@ import { Icon, accColor } from './icons';
 import { AllowButton } from './AllowButton';
 import { Markdown } from './Markdown';
 import { ToolInput } from './writePreview';
-import { Meter } from '../map/MapView';
+import { Meter } from './Meter';
 import { useShort } from '../state/sizes';
 import { Actions, Button, Chip, Field, IconButton, Input, MessageBar, Select, Textarea } from './parts';
 

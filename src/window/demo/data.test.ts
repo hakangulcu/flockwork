@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { EngineEvent } from '../../shared/protocol';
-import { mapInput, mapMessages } from '../map/MapView';
-import { build, chooseLayout, crosses, pairs, shapes } from '../map/layout';
+import { crosses, placeMap, route, sceneOf } from '../map/layout';
+import { areasOf, mapAreas, quietAreas, talksOf } from '../map/scene';
 import { Model } from '../model';
 import { initialState, reduce } from '../state/reducer';
 import { withCrowd } from './crowd';
 import { makeDemo } from './data';
 import { DemoEngine } from './engine';
+import { withMapDay } from './map-day';
 import { withSwarm } from './swarm';
 
 // Demo data is typed against protocol.ts (npm run typecheck); these tests check it hangs together,
@@ -18,6 +19,8 @@ describe.each([
   ['demo data with the busy project', withCrowd(makeDemo(T), T)],
   ['demo data with the busy project in a task', withCrowd(makeDemo(T), T, true)],
   ['the demo at full work', withSwarm(makeDemo(T), T)],
+  ['a whole day', withMapDay(makeDemo(T), T)],
+  ['a day with 200 chats', withMapDay(makeDemo(T), T, 200)],
 ])('%s', (_, demo) => {
   const state = demo.events.reduce(reduce, initialState);
   const app = state.app!;
@@ -50,24 +53,16 @@ describe.each([
     }
   });
 
-  it('lays out every project without cards overlapping, and draws no line through a card it does not connect', () => {
+  it('has a place for every chat on the map of its project, with no line through a card or a text', () => {
     const model = new Model(app, state.transcripts, new Set(), T);
-    for (const view of ['all', ...app.projects.map((p) => p.id)]) {
-      const input = mapInput(model, view);
-      const ps = pairs(input, mapMessages(model));
-      for (const shape of shapes(input)) {
-        const L = build(input, ps, shape);
-        const boxes = Object.entries(L.pos);
-        for (const [i, [ka, a]] of boxes.entries())
-          for (const [kb, b] of boxes.slice(i + 1)) {
-            const apart = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
-            expect(apart, `${view} ${JSON.stringify(shape)}: ${ka} and ${kb} overlap`).toBe(true);
-          }
-        for (const r of L.rs) for (const p of r.pts) expect(Number.isFinite(p[0]) && Number.isFinite(p[1])).toBe(true);
-      }
-      const L = chooseLayout(input, ps, { width: 1194, height: 676 });
-      const others = (own: string[]) => Object.entries(L.pos).filter(([k]) => !own.includes(k)).map(([, b]) => ({ ...b, h: b.h + (b.foot ?? 0) }));
-      for (const r of L.rs) expect(crosses(r.pts, others([r.p.from, r.p.to])), `${view}: line ${r.p.k}`).toBe(false);
+    for (const p of app.projects) {
+      const areas = areasOf(model, p);
+      const board = placeMap(mapAreas(model, areas, quietAreas(model), new Set()), 1440);
+      const { cards, solids, ...scene } = sceneOf(board);
+      const there = board.areas.flatMap((a) => [...Object.keys(a.cards), ...a.hidden]);
+      expect(there.sort()).toEqual(app.chats.filter((c) => c.projectId === p.id && model.live(c)).map((c) => c.id).sort());
+      const talks = talksOf(model, p.id).filter((x) => cards[x.from] && cards[x.to]);
+      for (const [i, pts] of route({ cards, solids, ...scene }, talks.map((x) => [x.from, x.to])).entries()) expect(pts && !crosses(pts, solids.map((r) => ({ x: r.x + 1, y: r.y + 1, w: r.w - 2, h: r.h - 2 }))), `${p.name}: ${talks[i]!.text}`).toBe(true);
     }
   });
 });

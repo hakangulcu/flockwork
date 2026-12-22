@@ -1,5 +1,5 @@
 // Rollup status and attention summary for a task, shared by folded map cards, the chat tree, and TaskPanel.
-import type { Chat } from '../shared/protocol';
+import type { Chat, ChatAgent } from '../shared/protocol';
 import { workingAgents } from './agents';
 import { Model, isQuiet, isWorking, type Shape } from './model';
 
@@ -47,6 +47,13 @@ export function alertReason(model: Model, c: Chat): string {
 
 // Consistent chat-count label and tooltip wording across sidebar, folded cards, and project cards.
 export const chatsText = (n: number) => `${n} ${n === 1 ? 'chat' : 'chats'}`;
+export const agentsText = (n: number) => `${n} ${n === 1 ? 'agent' : 'agents'}`;
+
+export function countsOf(agents: readonly ChatAgent[]): Record<ChatAgent['state'], number> {
+  const n = { working: 0, done: 0, failed: 0 };
+  for (const a of agents) n[a.state]++;
+  return n;
+}
 
 export function chatsTitle(chats: readonly Chat[], where: string): string {
   const w = chats.filter(isWorking).length;

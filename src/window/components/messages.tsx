@@ -62,11 +62,46 @@ function Title({ model, m, view }: { model: Model; m: Message; view?: string }) 
 
 const ROWS = 40; // drawn at once; "Show older" adds as many
 
+// What was said here, the newest first: on all projects between them, else to or from a chat of this one.
+export function saidIn(model: Model, view: string): Exchange[] {
+  const proj = (id: Side) => (id === 'user' ? null : (model.named(id)?.projectId ?? null));
+  return model.exchanges.filter((e) => {
+    const m = (e.ask ?? e.answer)!;
+    const a = proj(m.from);
+    const b = proj(m.to);
+    if (view === 'all') return a !== null && b !== null && a !== b;
+    return a === view || b === view;
+  });
+}
+// The newest of it in one line: "Coder asked Tester: Which cases fail?"
+export function LastSaid({ model, view }: { model: Model; view: string }) {
+  const all = saidIn(model, view);
+  const e = all[0];
+  if (!e) return <span>No messages yet</span>;
+  const m = (e.ask ?? e.answer)!;
+  const name = (id: Side) => (id === 'user' ? 'you' : id === 'app' ? 'the app' : (model.named(id)?.name ?? 'a closed chat'));
+  const who = name(senderOf(m));
+  const waiting = all.filter((x) => x.state === 'waiting').length;
+  return (
+    <>
+      <span>
+        Last: {who} {VERB[m.kind]}
+        {m.kind === 'new_task' ? '' : ` ${name(m.to)}`}: {gist(m)}
+      </span>
+      <time dateTime={e.at}>{ago(e.at, model.now)}</time>
+      {waiting > 0 && (
+        <Chip small title="Questions waiting for an answer">
+          {waiting} waiting
+        </Chip>
+      )}
+    </>
+  );
+}
+
 export function Log(props: {
   model: Model;
   view: string;
   picked: Id | null; // the exchange open in the side panel
-  shut: boolean;
   height: number;
   limits: Limits;
   onHeight(height: number | null): void;
@@ -75,60 +110,45 @@ export function Log(props: {
   onToggle(): void;
   onOlder(): void;
 }) {
-  const { model, view, shut } = props;
+  const { model, view } = props;
   const [rows, setRows] = useState({ view, n: ROWS });
   const n = rows.view === view ? rows.n : ROWS;
-  const proj = (id: Side) => (id === 'user' ? null : (model.named(id)?.projectId ?? null));
-  const all = model.exchanges.filter((e) => {
-    const m = (e.ask ?? e.answer)!;
-    const a = proj(m.from);
-    const b = proj(m.to);
-    if (view === 'all') return a !== null && b !== null && a !== b;
-    return a === view || b === view;
-  });
+  const all = saidIn(model, view);
   const list = all.slice(0, n);
-  const waiting = all.filter((e) => e.state === 'waiting').length;
   const hidden = model.app.messagesHidden;
   return (
-    <section className={'log' + (shut ? ' shut' : '')} style={shut ? undefined : { height: props.height }} aria-label="Messages">
-      {!shut && <Splitter edge="top" label="Height of the Messages panel" size={props.height} limits={props.limits} onSize={props.onHeight} />}
-      <header onClick={props.onToggle} title={shut ? 'Show messages' : 'Hide messages'}>
+    <section className="log" style={{ height: props.height }} aria-label="Messages">
+      <Splitter edge="top" label="Height of the Messages panel" size={props.height} limits={props.limits} onSize={props.onHeight} />
+      <header onClick={props.onToggle} title="Hide messages">
         <strong>Messages</strong>
-        {shut && waiting > 0 && (
-          <Chip small title="Questions waiting for an answer">
-            {waiting} waiting
-          </Chip>
-        )}
         <span className="where">
           {view === 'all' ? 'Between projects' : 'In ' + (model.project(view)?.name ?? '')}
           {hidden > 0 && ` · ${hidden} older ${hidden === 1 ? 'message is' : 'messages are'} hidden`}
         </span>
-        <IconButton small icon={shut ? 'up' : 'down'} aria-expanded={!shut} label={`${shut ? 'Show' : 'Hide'} messages`} />
+        <IconButton small icon="down" aria-expanded label="Hide messages" />
       </header>
-      {!shut && (
-        <div className="rows">
-          {list.map((e) => (
-            <Entry key={e.id} model={model} e={e} view={view} on={props.picked === e.id} onPick={() => props.onPick(e.id)} />
-          ))}
-          {!list.length && (
-            <p className="note">
-              {hidden > 0 ? 'None of the newest messages is from here.' : 'No messages yet. When chats write to each other, you see it here and on the map.'}
-            </p>
-          )}
-          {(all.length > n || hidden > 0) && (
-            <Button
-              small
-              disabled={props.loadingOlder}
-              onClick={() => {
-                setRows({ view, n: n + ROWS });
-                if (all.length < n + ROWS && hidden > 0) props.onOlder(); // the rest is still with the engine
-              }}
-            >
-              {props.loadingOlder ? 'Reading older messages…' : 'Show older'}
-            </Button>
-          )}
-        </div>
-      )}
+      <div className="rows">
+        {list.map((e) => (
+          <Entry key={e.id} model={model} e={e} view={view} on={props.picked === e.id} onPick={() => props.onPick(e.id)} />
+        ))}
+        {!list.length && (
+          <p className="note">
+            {hidden > 0 ? 'None of the newest messages is from here.' : 'No messages yet. When chats write to each other, you see it here and on the map.'}
+          </p>
+        )}
+        {(all.length > n || hidden > 0) && (
+          <Button
+            small
+            disabled={props.loadingOlder}
+            onClick={() => {
+              setRows({ view, n: n + ROWS });
+              if (all.length < n + ROWS && hidden > 0) props.onOlder(); // the rest is still with the engine
+            }}
+          >
+            {props.loadingOlder ? 'Reading older messages…' : 'Show older'}
+          </Button>
+        )}
+      </div>
     </section>
   );
 }

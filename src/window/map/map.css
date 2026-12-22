@@ -1,0 +1,79 @@
+/* The map: areas with their cards, the lines between, and what is seen from far. layout.ts places them, MapView.tsx moves
+   them all. --least: 12 px on the screen at the size the map shows now, so that no text is ever smaller. */
+.map{flex:1;position:relative;overflow:hidden;cursor:grab;touch-action:none}.map.pan{cursor:grabbing}
+.world{--least:12px;--tiny:max(var(--small),var(--least));--plain:max(var(--normal),var(--least));--head:max(var(--title),var(--least));--sign:max(12px,var(--least));position:absolute;left:0;top:0;transform-origin:0 0;font-size:var(--plain);line-height:max(20px,calc(var(--least)*1.4));user-select:none;-webkit-user-select:none}
+.world.ease{transition:transform var(--slow)}
+.world :is(.near,.far){position:absolute;inset:0}
+.world .ui-sign{width:var(--sign);height:var(--sign)}.world :is(.ui-button,.name){font-size:var(--plain)}.world .ui-chip{font-size:var(--tiny)}.world .own{font-size:var(--tiny)}
+
+/* ---------- the areas ---------- */
+.area,.band{position:absolute;left:0;top:0;border-radius:var(--r-area);background:var(--area);transition:transform var(--slow),height var(--slow)}
+/* what is out of sight is not laid out */.area{content-visibility:auto}.area:has(.ask-pop){z-index:5;content-visibility:visible}.area.picked{box-shadow:0 0 0 2px var(--fill)}
+.area>header,.band>header{position:absolute;inset:var(--s20) var(--s20) auto;display:flex;align-items:center;gap:var(--s12);height:24px;white-space:nowrap}
+.band>header>.ui-button{margin:0 calc(-1*var(--s8)) 0 auto}
+.world .name{flex:0 1 auto;font-size:var(--head);font-weight:600;line-height:24px;overflow:hidden;text-overflow:ellipsis}button.name:hover{color:var(--link)}
+/* what one can do with it shows when the mouse or the keyboard is there; its state keeps its place at the end */
+.area>header .name{margin-right:auto}.area .more{display:flex;align-items:center;gap:var(--s4);flex:none;max-width:0;opacity:0;overflow:hidden;transition:opacity var(--fast)}.area:hover .more,.more:focus-within,.more.on{max-width:none;opacity:1}
+.area>footer{position:absolute;inset:auto var(--s20) var(--s16);display:flex;align-items:center;gap:var(--s8);height:32px;font-size:var(--tiny);white-space:nowrap}
+.area>footer>.ui-button.text:first-child{margin-left:calc(-1*var(--s8))}.area>footer>b{overflow:hidden;text-overflow:ellipsis}
+.world :is(.none,.talk){color:var(--second);overflow:hidden;text-overflow:ellipsis}.talk:hover{color:var(--text);text-decoration:underline}.none .own{margin:0 var(--s4)}
+.quiet.lnk{flex:none;color:var(--second)}.area>footer>.quiet:not(:first-child){margin-left:auto}
+/* one line for all of it */
+.slim>button{display:flex;align-items:center;gap:var(--s12);width:100%;height:100%;padding:0 var(--s20);border-radius:var(--r-area);white-space:nowrap;transition:background var(--fast)}.slim>button:hover{background:var(--hover)}
+.slim :is(strong,span){overflow:hidden;text-overflow:ellipsis}.slim strong{flex:0 1 auto}.slim span{flex:0 1 auto;color:var(--second);font-size:var(--tiny)}
+/* a task that a chat suggested */
+.offer{box-shadow:inset 0 0 0 1px var(--line)}.offer>p{position:absolute;inset:56px var(--s20) auto;color:var(--second);font-size:var(--tiny);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+/* what a chat asks to do, and all of it over the map */
+.request{flex:1;position:relative}.request>button{display:flex;gap:var(--s8);max-width:100%;height:32px;align-items:center;color:var(--second)}.request code{font-size:var(--tiny);overflow:hidden;text-overflow:ellipsis}.request>button:hover code{color:var(--link)}
+.request .path{direction:rtl;text-align:left} /* cut at its start: the file's name shows */
+.ask-pop{position:absolute;left:0;bottom:calc(100% + var(--s4));z-index:20;width:max-content;min-width:256px;max-width:400px;max-height:280px;padding:var(--s12) var(--s16);border-radius:var(--r-area);background:var(--float);box-shadow:var(--shadow);overflow:auto;cursor:auto;white-space:normal;user-select:text;-webkit-user-select:text}
+.ask-pop p{margin-bottom:var(--s4);color:var(--needs);font-weight:500}.ask-pop :is(code,pre){display:block;margin:0;font-size:var(--tiny);white-space:pre-wrap;overflow-wrap:anywhere}.ask-pop summary{font-size:var(--tiny)}
+
+/* ---------- a chat ---------- */
+.chat{position:absolute;border-radius:var(--r-card);background:var(--card);transition:left var(--slow),top var(--slow)}
+.chat .stop{display:flex;flex-direction:column;justify-content:center;width:100%;height:100%;padding:0 var(--s16);border-radius:inherit;white-space:nowrap;transition:background var(--fast)}.chat .stop:hover{background:var(--hover)}
+.chat .stop>span:first-child{display:flex;align-items:center;gap:var(--s8);padding-right:var(--s24)}.chat strong{overflow:hidden;text-overflow:ellipsis}
+.world .says{color:var(--second);font-size:var(--tiny);overflow:hidden;text-overflow:ellipsis}
+.chat>.ui-account{position:absolute;right:var(--s16);top:14px}
+.chat>.ui-icon-button{position:absolute;right:var(--s8);bottom:var(--s4);background:var(--card);opacity:0}.chat:is(:hover,:focus-within)>.ui-icon-button{opacity:1}
+/* it is over */
+.chat.quiet{background:none;box-shadow:inset 0 0 0 1px var(--card)}.chat.quiet strong{color:var(--second);font-weight:500}.chat.quiet>.ui-icon-button{background:var(--area)}
+.chat.picked{box-shadow:0 0 0 2px var(--fill)}
+/* a chat is chosen, or an account: the others step back */
+.chosen .chat:not(.own),.chat.fade{background:none;box-shadow:inset 0 0 0 1px var(--card)}.chosen .chat:not(.own) strong,.chat.fade :is(strong,.says){color:var(--faint);font-weight:400}
+
+/* ---------- its agents ---------- */
+.foot{--in:var(--s20);--by:2px;position:absolute;padding-top:var(--s8);transition:left var(--slow),top var(--slow)}
+.al{padding-left:calc(var(--in)*var(--d));position:relative}
+.an{display:flex;align-items:center;gap:var(--s8);width:100%;height:28px;padding:0 var(--s8) 0 var(--s16);border-radius:var(--s8);font-size:var(--tiny);white-space:nowrap}.an:hover{background:var(--hover)}
+.an :is(b,span){overflow:hidden;text-overflow:ellipsis}.an b{flex:0 1 auto;font-weight:400}.an>span{flex:0 1000 auto;color:var(--second)}.an.failed>span{flex:none;color:var(--stuck)}.an.done b{color:var(--second)}
+.foot>.an b,.cluster>.an:first-child b,.al>[aria-expanded] b{flex:none;font-weight:500}
+/* who started it: a line from the sign above */
+.al.in::before{content:"";position:absolute;left:calc(var(--in)*var(--d) + var(--by));bottom:13px;width:10px;height:calc(var(--up)*28px - 8px);border:solid var(--line);border-width:0 0 1.5px 1.5px;border-radius:0 0 0 6px;pointer-events:none}
+.cluster{padding:var(--s12) 0;border-radius:var(--r-card);background:var(--card)}.cluster .ui-dots{padding-left:var(--s12)}
+.cluster>.an{padding-left:var(--s12)}.cluster>.an:first-child{height:20px;margin-bottom:var(--s8)}.cluster>.an:first-child:hover{background:none;text-decoration:underline}.cluster .ui-dots+.an{margin-top:var(--s4)}
+/* all of them, below the cards */
+.agent-tree{position:absolute;padding:var(--s12) var(--s8);border-radius:var(--r-card);background:var(--card);white-space:nowrap}
+.agent-tree>header{display:flex;align-items:center;gap:var(--s8);height:24px;margin-bottom:12px;padding-left:var(--s8)}.agent-tree>header span{flex:1;color:var(--second);font-size:var(--tiny);overflow:hidden;text-overflow:ellipsis}
+.cols{--in:var(--s24);--by:-10px;display:flex;gap:var(--s16)}.cols>div{flex:1}.cols .an{padding-left:var(--s8)}
+
+/* ---------- the lines ---------- */
+.world svg.lines{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}.lines path{fill:none;stroke-linejoin:round;stroke-linecap:round}
+.boss{stroke:var(--line);stroke-width:1.5}.boss.own{stroke:var(--second)}.chosen .boss:not(.own){opacity:.5}
+.talks{cursor:pointer}.talks path{stroke:var(--second);stroke-width:calc(var(--least)/6);stroke-dasharray:.1px calc(var(--least)/2)}.talks path.hit{stroke:transparent;stroke-width:16;stroke-dasharray:none;pointer-events:stroke}
+.talks:is(:hover,.hot) path:not(.hit),.chosen .talks path:not(.hit){stroke:var(--link)}
+
+/* ---------- from far ---------- */
+/* The far map comes in over the near one, which then goes: at no moment is there less than one of them. */
+.world .far{opacity:0;visibility:hidden;content-visibility:hidden;transition:opacity var(--slow),visibility 0s .2s,content-visibility 0s .2s allow-discrete}
+.world:is([data-far],.all) .far{opacity:1;visibility:visible;content-visibility:visible;transition:opacity var(--slow)}
+.world[data-far]:not(.all) .near{visibility:hidden;content-visibility:hidden;transition:visibility 0s .2s,content-visibility 0s .2s allow-discrete}
+.far-card{position:absolute;left:0;top:0;display:grid;grid-template-columns:auto minmax(0,1fr);align-content:center;align-items:center;column-gap:var(--s12);padding:0 var(--s16);border-radius:var(--r-card);background:var(--card);font-size:var(--plain);white-space:nowrap;transition:transform var(--slow)}
+.far-card strong{overflow:hidden;text-overflow:ellipsis}.far-card .says{grid-column:2;display:block;height:max(20px,calc(var(--least)*1.4))}.far-card .says .ui-sign{margin-right:var(--s8);vertical-align:-1px}
+.far-card:hover{box-shadow:0 0 0 1px var(--line)}.far-card:has(>.ui-sign:is(.waiting)){box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--needs) 60%,transparent)}.far-card:has(>.ui-sign:is(.crashed,.limit)){box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--stuck) 60%,transparent)}
+.far-card.whole{align-content:start;padding:var(--s20);border-radius:var(--r-area);background:var(--area)}.far-card.slim{align-content:center;padding:0 var(--s20)}.far-card.picked{box-shadow:0 0 0 2px var(--fill)}
+.far-card.slim .says,.world[data-tiny] .far-card:not(.whole) .says{display:none}
+
+/* ---------- under the map ---------- */
+.map-bar{display:flex;align-items:center;gap:var(--s16);flex:none;height:40px;padding:0 var(--s32);color:var(--second)}.map-bar>.zoom{display:flex;align-items:center}
+.last-said{display:flex;align-items:center;gap:var(--s12);flex:1;height:32px;font-size:var(--small);white-space:nowrap}.last-said>span:first-child{overflow:hidden;text-overflow:ellipsis}.last-said>:not(:first-child){flex:none}.last-said:hover>span:first-child{color:var(--text)}.last-said svg.ic{width:12px;height:12px}

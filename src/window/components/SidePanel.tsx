@@ -4,7 +4,7 @@ import type { Chat, Effort, FinishResult, Id, LimitHandoverMode, Project, Provid
 import { LOOP_MESSAGES } from '../../shared/protocol';
 import { RANKS_RULE } from '../../shared/ranks';
 import { agentState } from '../agents';
-import { RemoveButton } from '../map/MapView';
+import { RemoveButton } from './RemoveButton';
 import { Model, accountBlocked, askedTo, clock, describeTool, effectiveRules, handoverForMode, inputText, shortPath, tok, type ChatInfo } from '../model';
 import { rulesEqual, scopeLabel } from '../rulesHelper';
 import { chatUrgency } from '../taskFold';

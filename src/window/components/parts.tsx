@@ -1,7 +1,7 @@
 // The parts every screen is put together from. Their look is in parts.css, in the named values of look.css; ?parts in the
 // demo shows them all. A part takes what its HTML element takes (title, disabled, onClick, ref …) besides what is listed.
 // Beside the main button of a group stand text buttons: one `filled` per group.
-import { useCallback, useEffect, useId, useImperativeHandle, useRef, useState, type ComponentPropsWithRef, type ReactNode, type Ref } from 'react';
+import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type ReactNode, type Ref } from 'react';
 import type { Account } from '../../shared/protocol';
 import type { Shape } from '../model';
 import { Icon, accColor, type IconName } from './icons';
@@ -107,23 +107,52 @@ export function useDrop<E extends HTMLElement = HTMLDivElement>() {
 
 export type MenuItem = { label: string; keys?: string; title?: string; disabled?: boolean; onPick(): void } | 'line';
 
+// The arrow keys walk through a menu.
+const step = (list: HTMLElement | null) => (e: React.KeyboardEvent) => {
+  const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  const all = [...(list?.querySelectorAll<HTMLElement>('button:enabled') ?? [])];
+  if (!by || !all.length) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const at = all.indexOf(document.activeElement as HTMLElement);
+  all[at < 0 ? (by > 0 ? 0 : all.length - 1) : (at + by + all.length) % all.length]!.focus();
+};
+
+function MenuList({ label, items, onPicked, ...rest }: { label: string; items: readonly MenuItem[]; onPicked(): void } & ComponentPropsWithRef<'div'>) {
+  return (
+    <div className="ui-menu" role="menu" aria-label={label} {...rest}>
+      {items.map((x, i) =>
+        x === 'line' ? (
+          <hr key={i} />
+        ) : (
+          <button
+            key={x.label}
+            type="button"
+            role="menuitem"
+            title={x.title}
+            disabled={x.disabled}
+            onClick={() => {
+              onPicked();
+              x.onPick();
+            }}
+          >
+            <span>{x.label}</span>
+            {x.keys && <kbd>{x.keys}</kbd>}
+          </button>
+        ),
+      )}
+    </div>
+  );
+}
+
 // A button with a menu under it. With an icon it is an icon button, and `label` is its name. The menu ends where the button
 // ends; `start`: it starts where the button starts, for one at the left.
 export function MenuButton({ label, icon, items, kind, title, start }: { label: string; icon?: IconName; items: readonly MenuItem[]; kind?: ButtonKind; title?: string; start?: boolean }) {
   const { ref, open, setOpen } = useDrop();
   const list = useRef<HTMLDivElement>(null);
   const button = { 'aria-haspopup': 'menu', 'aria-expanded': open, title: title ?? label, onClick: () => setOpen(!open) } as const;
-  const step = (e: React.KeyboardEvent) => {
-    const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-    const all = [...(list.current?.querySelectorAll<HTMLElement>('button:enabled') ?? [])];
-    if (!by || !all.length) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const at = all.indexOf(document.activeElement as HTMLElement);
-    all[at < 0 ? (by > 0 ? 0 : all.length - 1) : (at + by + all.length) % all.length]!.focus();
-  };
   return (
-    <div className={cx('ui-drop', start && 'start')} ref={ref} onKeyDown={open ? step : undefined}>
+    <div className={cx('ui-drop', start && 'start')} ref={ref} onKeyDown={open ? (e) => step(list.current)(e) : undefined}>
       {icon ? (
         <IconButton icon={icon} label={label} {...button} />
       ) : (
@@ -132,32 +161,39 @@ export function MenuButton({ label, icon, items, kind, title, start }: { label: 
           <Icon name="down" />
         </Button>
       )}
-      {open && (
-        <div className="ui-menu" role="menu" aria-label={label} ref={list}>
-          {items.map((x, i) =>
-            x === 'line' ? (
-              <hr key={i} />
-            ) : (
-              <button
-                key={x.label}
-                type="button"
-                role="menuitem"
-                title={x.title}
-                disabled={x.disabled}
-                onClick={() => {
-                  setOpen(false);
-                  x.onPick();
-                }}
-              >
-                <span>{x.label}</span>
-                {x.keys && <kbd>{x.keys}</kbd>}
-              </button>
-            ),
-          )}
-        </div>
-      )}
+      {open && <MenuList label={label} items={items} ref={list} onPicked={() => setOpen(false)} />}
     </div>
   );
+}
+
+// The same menu at a point of the window, as after a right click. back: it was shut with Escape.
+export function Menu({ label, items, at, onClose }: { label: string; items: readonly MenuItem[]; at: { x: number; y: number }; onClose(back: boolean): void }) {
+  const list = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  useLayoutEffect(() => {
+    const el = list.current!;
+    // Under and right of the point, unless the window ends there.
+    el.style.left = `${Math.max(8, Math.min(at.x, innerWidth - el.offsetWidth - 8))}px`;
+    el.style.top = `${Math.max(8, Math.min(at.y, innerHeight - el.offsetHeight - 8))}px`;
+    el.querySelector<HTMLElement>('button:enabled')?.focus();
+    const down = (e: Event) => el.contains(e.target as Node) || close.current(false);
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' && e.key !== 'Tab') return;
+      e.preventDefault();
+      e.stopPropagation(); // shuts this only
+      close.current(true);
+    };
+    document.addEventListener('mousedown', down);
+    document.addEventListener('wheel', down);
+    document.addEventListener('keydown', key, true);
+    return () => {
+      document.removeEventListener('mousedown', down);
+      document.removeEventListener('wheel', down);
+      document.removeEventListener('keydown', key, true);
+    };
+  }, [at]);
+  return <MenuList label={label} items={items} ref={list} style={{ position: 'fixed', right: 'auto' }} onPicked={() => onClose(false)} onKeyDown={(e) => step(list.current)(e)} onClick={(e) => e.stopPropagation()} />;
 }
 
 /* ---------- state, number, account ---------- */

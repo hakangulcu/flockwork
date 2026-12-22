@@ -4,7 +4,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
 import { workingAgents } from '../agents';
-import { RemoveButton } from '../map/MapView';
+import { RemoveButton } from './RemoveButton';
 import { Model, askedTo, awaitsAnswer, clock, isRunning, shortPath } from '../model';
 import { buildRows, duration, groupLabel, mainArg, toolName, type Row, type ToolCall, type ToolItem } from '../rows';
 import { Called, ChatAbout, Composer, ComposerFooter, DiffView, FirstMessage, Folded, Img, FromChat, LimitBanner, Needs, PermissionCard, QuestionCard, ShellRow, inputOf, writeTo, type Run } from './chat';

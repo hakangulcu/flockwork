@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { DemoEngine } from '../demo/engine';
 import { Model } from '../model';
-import { Meter } from '../map/MapView';
+import { Meter } from './Meter';
 import { ChatAbout, Composer } from './chat';
 import { ImportDialog, NewTaskDialog, initialImportScope } from './dialogs';
 

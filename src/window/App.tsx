@@ -12,6 +12,7 @@ import { SidePanel, type Panel } from './components/SidePanel';
 import { TrailView } from './components/Trail';
 import { OpenTrail } from './components/TrailButton';
 import { SetupGuide } from './components/SetupGuide';
+import { MapBar } from './map/MapBar';
 import { MapView } from './map/MapView';
 import { preview } from './markdown';
 import { Model, awaitsAnswer, goesOnNow, isRunning, readNow, withoutProject } from './model';
@@ -23,7 +24,8 @@ import { takeLive } from './state/live';
 import { takeScreen } from './state/screens';
 import { useSeen } from './state/seen';
 import { forget, useSession } from './state/session';
-import { LOG_HEIGHT, NARROW, SIDE_WIDTH, clampSize, logLimits, sideLimits, useFoldedTasks, useLogShut, usePanelSize } from './state/sizes';
+import { useFolds } from './state/folds';
+import { LOG_HEIGHT, NARROW, SIDE_WIDTH, clampSize, logLimits, mapWidth, sideLimits, usePanelSize, useShown } from './state/sizes';
 import { fetchTranscript, heldThrough } from './state/transcript';
 import { Actions, Button, Empty, MessageBar } from './components/parts';
 
@@ -54,11 +56,15 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const [only, setOnly] = useState<Id | null>(null);
   const [needsOnly, setNeedsOnly] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [shut, setShut] = useLogShut();
-  const { folded, toggle: toggleFoldId, setMany: setFoldedMany, prune: pruneFoldedIds } = useFoldedTasks();
-  const [foldEvent, setFoldEvent] = useState<{ taskId: Id | null; seq: number }>({ taskId: null, seq: 0 });
+  const [logOpen, setLogOpen] = useShown('log:open');
+  const [treeOpen, setTreeOpen] = useShown('tree:open');
+  const [foldEvent, setFoldEvent] = useState({ key: '', seq: 0, all: 0 }); // the last area folded or opened by hand; all: how often all were
   const [zoomCmd, setZoomCmd] = useState<{ dir: 'in' | 'out' | 'fit'; seq: number } | null>(null);
   const filterRef = useRef<HTMLInputElement>(null);
+  const [finds, setFinds] = useState(0); // Cmd+F: once the tree shows, its filter takes the keys
+  useEffect(() => {
+    if (finds) filterRef.current?.select();
+  }, [finds]);
   const [toast, setToast] = useState<Toast | null>(null);
   const [undos, setUndos] = useState<Toast[]>([]); // one per removal, newest first: each keeps its Undo for its whole time
   const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project' | 'first' | 'task' | 'remove'>('dialog', '');
@@ -195,6 +201,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [app, client.transcripts, client.answered, hidden, tick, offline, seen],
   );
+  const { folded, opened, quiet, fold, over } = useFolds(model, client.app);
   // Where a new chat or task goes: the project shown, or the user's first one.
   const projectForNew = (view && view !== 'all' && !model?.project(view)?.found ? view : model?.ownProjects[0]?.id) ?? '';
 
@@ -248,14 +255,6 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
     const t = setTimeout(() => ids.forEach((chatId) => dispatch({ type: 'start_settled', chatId })), 4000);
     return () => clearTimeout(t);
   }, [client.held]);
-
-  // Prune stale folded task ids when tasks finish, are removed, stay suggested, or their project is removed.
-  useEffect(() => {
-    if (!client.app) return;
-    const liveProjects = new Set(client.app.projects.map((p) => p.id));
-    const openTaskIds = new Set(client.app.tasks.filter((t) => t.status === 'open' && liveProjects.has(t.projectId)).map((t) => t.id));
-    pruneFoldedIds(openTaskIds);
-  }, [client.app, pruneFoldedIds]);
 
   const running = client.app && !offline ? runningCount(client.app.chats) : 0; // what a quit stops, so hidden ones too
   useEffect(() => bridge?.setRunningCount(demo ? 0 : running), [bridge, running, demo]);
@@ -363,23 +362,19 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
       setPanel('task');
     }, 'open the task');
   };
-  const toggleFold = (taskId: Id, all = false) => {
-    const task = model?.task(taskId);
-    if (!task || task.status !== 'open') return;
-    setFoldEvent((e) => ({ taskId, seq: e.seq + 1 }));
-    if (all) {
-      const openIds = model!.openTasks(task.projectId).map((t) => t.id);
-      setFoldedMany(openIds, !folded.has(taskId));
-    } else {
-      toggleFoldId(taskId);
-    }
+  // A task, or the chats outside tasks: one line on the map and in the tree, or all of it.
+  const toggleFold = (key: string, all = false) => {
+    const task = model?.task(key);
+    const keys = all && task ? model!.openTasks(task.projectId).map((t) => t.id) : [key];
+    setFoldEvent((e) => ({ key, seq: e.seq + 1, all: e.all + (keys.length > 1 ? 1 : 0) }));
+    fold(keys, !folded.has(key));
   };
-  const foldAllInView = (fold: boolean) => {
+  const foldAllInView = (on: boolean) => {
     if (!model || !view || view === 'all') return;
     const openIds = model.openTasks(view).map((t) => t.id);
-    if (!openIds.some((id) => folded.has(id) !== fold)) return;
-    setFoldEvent((e) => ({ taskId: openIds[0] ?? null, seq: e.seq + 1 }));
-    setFoldedMany(openIds, fold);
+    if (!openIds.some((id) => folded.has(id) !== on)) return;
+    setFoldEvent((e) => ({ key: '', seq: e.seq + 1, all: e.all + 1 }));
+    fold(openIds, on);
   };
   const newChatIn = (taskId: Id) => {
     forget('newchat:');
@@ -490,11 +485,9 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           return;
         }
         case 'find': {
-          const el = filterRef.current;
-          if (!el || el.offsetParent === null) return;
           e.preventDefault();
-          el.focus();
-          el.select();
+          setTreeOpen(true);
+          setFinds((n) => n + 1);
           return;
         }
         case 'new_chat': {
@@ -726,7 +719,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
   const panelOpen = panel !== '' && (panel !== 'chat' || !!model.chat(sel)) && (panel !== 'message' || !!exchange);
   const logRoom = logLimits(bodyHeight);
   const logHeight = clampSize(logSize, LOG_HEIGHT, logRoom);
-  const sideRoom = sideLimits(width);
+  const sideRoom = sideLimits(width, treeOpen);
   const sideWidth = clampSize(sideSize, panel === 'chat' && term ? Math.round(width * 0.42) + 16 : SIDE_WIDTH, sideRoom);
   const overlay = panelOpen && width <= NARROW ? sideWidth : 0;
 
@@ -810,7 +803,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         return;
       }
       case 'toggle_log':
-        setShut(!shut);
+        setLogOpen(!logOpen);
         return;
       case 'fold_all':
         foldAllInView(a.fold);
@@ -846,7 +839,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         onNew={openNewChat}
       />
       <div className="body" ref={bodyRef}>
-        <Tree
+        {treeOpen && <Tree
           model={model}
           view={view}
           sel={sel}
@@ -864,7 +857,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           onNeedsOnly={setNeedsOnly}
           history={panel === 'history'}
           onHistory={() => (panel === 'history' ? shutAll() : openHistory())}
-        />
+        />}
         {fullChat && (
           <ChatView
             key={fullChat.id}
@@ -922,9 +915,13 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
           <MapView
             model={model}
             view={view}
+            room={mapWidth(width, treeOpen)}
             sel={sel}
             only={only}
             folded={folded}
+            opened={opened}
+            quiet={quiet}
+            onOver={over}
             foldEvent={foldEvent}
             zoomCmd={zoomCmd}
             overlay={overlay}
@@ -945,6 +942,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             onStartSuggested={startSuggested}
             onDismissSuggested={(id) => void run({ type: 'dismiss_task', taskId: id }, `${model.task(id)?.name ?? 'The task'} dismissed`)}
             onAnswer={answer}
+            onStop={(id) => void run({ type: 'stop_chat', chatId: id }, `Stopped ${model.chat(id)?.name ?? 'the chat'}`)}
             onRestart={(id) => void run({ type: 'restart_chat', chatId: id }, `Restarting ${model.chat(id)?.name ?? 'the chat'}`)}
             onMove={(id, accountId) =>
               void run(
@@ -991,19 +989,29 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
             }
           />
           )}
-          <Log
+          {logOpen && <Log
             model={model}
             view={view}
             picked={exchange?.id ?? null}
-            shut={shut}
             height={logHeight}
             limits={logRoom}
             onHeight={setLogSize}
             loadingOlder={olderBusy}
             onPick={pickMessage}
-            onToggle={() => setShut(!shut)}
+            onToggle={() => setLogOpen(false)}
             onOlder={older}
-          />
+          />}
+          {model.projects.length > 0 && (
+            <MapBar
+              model={model}
+              view={view}
+              tree={treeOpen}
+              log={logOpen}
+              onTree={() => setTreeOpen(!treeOpen)}
+              onLog={() => setLogOpen(!logOpen)}
+              onZoom={(dir) => setZoomCmd((z) => ({ dir, seq: (z?.seq ?? 0) + 1 }))}
+            />
+          )}
         </div>
         <SidePanel
           model={model}
@@ -1121,7 +1129,7 @@ export function App({ conn, demo, bridge }: { conn: Connection; demo: string | n
         <Palette
           model={model}
           view={view}
-          shut={shut}
+          shut={!logOpen}
           hasFolded={hasFolded}
           hasUnfolded={hasUnfolded}
           needingCount={needing.length}
