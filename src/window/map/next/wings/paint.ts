@@ -542,8 +542,10 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const [L, R, alpha] = [c.x - H + 22, c.x + H - 22, c.vis * c.inside * near * (c.lone ? 1 : c.open)];
     if (c.lone) {
       let y = c.y + c.h! / 2 + 34;
-      for (const s of c.says.slice(0, -1).slice(-4).reverse()) {
-        const lines = wrap(m, s.text, words, 400, 2 * H - 100, 3);
+      const all = c.says.slice(0, -1).slice(-4).reverse();
+      const room = Math.min(2 * H - 100, R - L - 14 - Math.max(0, ...all.map((s) => width(m, when(m, s.at), small)))); // the time beside them may have its day
+      for (const s of all) {
+        const lines = wrap(m, s.text, words, 400, room, 3);
         lines.forEach((l, i) => text(l, L, y + i * 20 * Z, words, 400, C.ink2, 'left', alpha));
         text(when(m, s.at), R, y, small, 400, C.ink3, 'right', alpha);
         y += lines.length * 20 * Z + 16;

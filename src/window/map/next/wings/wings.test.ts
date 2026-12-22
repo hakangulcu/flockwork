@@ -128,6 +128,16 @@ it.each([...DAYS, 'swarm+'].flatMap((d) => SIZES.map(([w, h]) => [d, w, h] as co
   read(open(beyond(day, ['x1', chats[0]!.id, 4], [chats.at(-1)!.id, 'x2', 200], ['x3', chats[1 % chats.length]!.id, 9]), w, h));
 });
 
+it('just after midnight, when a time of yesterday has its day before it, what one chat alone said stands clear of its times', () => {
+  const now = new Date(NOW).setHours(0, 20, 0, 0);
+  vi.setSystemTime(now);
+  try {
+    for (const [w, h] of SIZES) read(open(dayOf('alone', now), w, h, now));
+  } finally {
+    vi.setSystemTime(NOW);
+  }
+});
+
 it('opens with letters that he can read on the chat where most goes on, counts what lies outside, and shows all of it only when asked', () => {
   let day = dayOf('swarm', NOW);
   for (let i = 0; i < 30; i++) day = newChat(day, null);
