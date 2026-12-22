@@ -621,6 +621,48 @@ it('who goes along in his hand leaves the group with the one he took, and one Un
   }
 });
 
+it('let go at most 40 px beside its column, or beside the cards of the group it comes into, a card stands in line with them; farther away, or where there is no column, it stays there', () => {
+  let day = dayOf('stress', NOW);
+  for (let i = 0; i < 4; i++) day = newChat(day, null);
+  const m = open(day, 2324, 1300);
+  rest(m);
+  byHand(m);
+  const [a, b, c, d] = m.roots.filter((r) => !r.kids.length && !r.agents.length) as [Chat, Chat, Chat, Chat];
+  const groups = [{ id: 'g', name: 'Payments', chats: [a.id] }];
+  const before = { [a.id]: { x: 3000, y: 0 }, [b.id]: { x: 1500, y: 0 }, [d.id]: { x: 1500, y: 2000 } };
+  put(m, day, before, groups);
+  const app = corner(m, c).x; // it stands in the column of the app
+  const drops: [Chat, number, number, number][] = [
+    [b, 40, 700, 1500], [b, -40, 700, 1500], [b, 41, 700, 1541],
+    [b, 1540, 60, 3000], [b, 1541, 60, 3041], // into the group of a, which makes room
+    [c, 40, -900, app], [c, 60, -900, app + 60],
+    [a, 30, 1500, 3030], // it stood alone
+  ];
+  for (const [q, x, y, to] of drops) {
+    const from = corner(m, q);
+    const { act, into } = drag(m, q.id, x, y);
+    put(m, day, kept(act, before), [{ ...groups[0]!, chats: [...(q === a ? [] : [a.id]), ...(into ? [q.id] : [])] }]);
+    expect([x, corner(m, q), covers(m)]).toEqual([x, { x: Math.round(to), y: from.y + y }, []]);
+    put(m, day, before, groups);
+  }
+});
+
+it('a new group leaves a chat beside the one that leads it, and takes along who would go along in his hand', () => {
+  const day = dayOf('stress', NOW);
+  const m = open(day, 2324, 1300);
+  rest(m);
+  byHand(m);
+  const lead = m.roots.find((c) => c.kids.length)!;
+  const [kid, other] = lead.kids as [Chat, Chat];
+  put(m, day, { [other.id]: { x: 3000, y: 0 } });
+  // Of a lead and two that it leads: also the one with a place of its own comes back to it.
+  const act = newGroup(m, [lead.id, kid.id, other.id], 'g', 'Release')!;
+  expect(act.tasks).toEqual({ [lead.id]: 'g', [kid.id]: 'g', [other.id]: 'g' });
+  expect([Object.keys(act.places!), act.places![other.id]]).toEqual([[lead.id, other.id], null]);
+  put(m, day, {}, [{ id: 'old', name: 'Payments', chats: [lead.id, kid.id] }]);
+  expect(newGroup(m, [lead.id], 'g', 'Release')!.tasks).toEqual({ [lead.id]: 'g', [kid.id]: 'g' });
+});
+
 it('a chat that he put beside a group of the app keeps its place when another one leaves that group', () => {
   const day = newChat(dayOf('stress', NOW), null);
   const m = open(day, 2324, 1300);
