@@ -1,7 +1,8 @@
 // The step before Finish in the task panel: brings the task's branch into its base, or pushes it when the project has a
 // remote. What it shows is read from git again whenever the task or its coder changes, or the window gets the focus.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Chat, CoderJob, FileDiff, MergeChanges, MergeFile, MergeState, Task, WindowCommandBody } from '../../shared/protocol';
+import type { Chat, CoderJob, FileDiff, MergeChanges, MergeFile, MergeState, OpenWith, Task, WindowCommandBody } from '../../shared/protocol';
+import { fileLine, type OpenLine } from '../openIn';
 import { DiffView } from './chat';
 import { RequestButton } from './AllowButton';
 import { useCopy } from './Markdown';
@@ -12,7 +13,7 @@ type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
 const ASK: Record<CoderJob, string> = { commit: 'Ask the coder to commit', merge: 'Let the coder resolve it', pull: 'Let the coder merge them' };
 
 // onFinish: the task can be closed from here, the main thing to do once its work is in.
-export function MergeBox({ t, coder, run, editor, onFinish }: { t: Task; coder: Chat | undefined; run: Run; editor?: string; onFinish?(): void }) {
+export function MergeBox({ t, coder, run, openWith, onFinish }: { t: Task; coder: Chat | undefined; run: Run; openWith?: OpenWith; onFinish?(): void }) {
   const [m, setM] = useState<MergeState | null>(null);
   const [error, setError] = useState('');
   const [doing, setDoing] = useState<'merge' | 'push' | 'look' | 'ask' | null>(null);
@@ -135,7 +136,7 @@ export function MergeBox({ t, coder, run, editor, onFinish }: { t: Task; coder: 
           note={changed ? `Nothing was ${push ? 'pushed' : 'merged'}: it changed after you looked. This is how it is now.` : undefined}
           filesTitle={`It conflicts with ${m.base} in:`}
           after={push && (m.step === 'pushed' || m.link) ? <Copy text={m.link ?? m.branch} note={m.link ? 'Open this page to start the pull request:' : 'Start the pull request from this branch:'} /> : null}
-          below={m.step === 'ready' && <Changes key={`${m.at.head} ${m.at.base}`} t={t} m={m} run={run} editor={editor} stale={look} />}
+          below={m.step === 'ready' && <Changes key={`${m.at.head} ${m.at.base}`} t={t} m={m} run={run} openWith={openWith} stale={look} />}
         >
           {m.step === 'ready' && (
             <RequestButton key={m.way} requestKey={`${t.id}:${m.way}:${m.at.head}:${m.at.base}`} kind="filled" disabled={!!doing} onPress={() => act(m.way, { type: push ? 'push_task' : 'merge_task', taskId: t.id, at: m.at })}>
@@ -153,7 +154,7 @@ const FILES = 8; // shown before "Show all"
 const counted = (count: number, what: string) => `${count.toLocaleString('en')} ${what}${count === 1 ? '' : 's'}`;
 
 // What the button brings in. It stands below the button, which so stays where it is while this loads and unfolds.
-function Changes({ t, m, run, editor, stale }: { t: Task; m: MergeState; run: Run; editor?: string; stale: () => void }) {
+function Changes({ t, m, run, openWith, stale }: { t: Task; m: MergeState; run: Run; openWith?: OpenWith; stale: () => void }) {
   const [c, setC] = useState<MergeChanges | null>(null);
   const [error, setError] = useState('');
   const [all, setAll] = useState(false);
@@ -197,7 +198,7 @@ function Changes({ t, m, run, editor, stale }: { t: Task; m: MergeState; run: Ru
       </p>
       <ul>
         {files.map((f, no) => (
-          <File key={f.path} f={f} editor={editor} onEdit={() => void run({ type: 'open_in', of: { taskId: t.id }, what: 'editor', file: { at, no } }).catch(() => {})} id={`merge ${at.head} ${at.base} ${f.path}`} diff={diff} />
+          <File key={f.path} f={f} open={fileLine(openWith, run, t.id, f.path, { at, no })} id={`merge ${at.head} ${at.base} ${f.path}`} diff={diff} />
         ))}
       </ul>
       {fold && (
@@ -210,7 +211,7 @@ function Changes({ t, m, run, editor, stale }: { t: Task; m: MergeState; run: Ru
   );
 }
 
-function File({ f, id, editor, onEdit, diff }: { f: MergeFile; id: string; editor?: string; onEdit(): void; diff: (path: string) => Promise<FileDiff | null> }) {
+function File({ f, id, open: opens, diff }: { f: MergeFile; id: string; open: OpenLine | null; diff: (path: string) => Promise<FileDiff | null> }) {
   const [open, setOpen] = useState(false);
   const [d, setD] = useState<FileDiff | null>(null);
   const [error, setError] = useState('');
@@ -241,9 +242,9 @@ function File({ f, id, editor, onEdit, diff }: { f: MergeFile; id: string; edito
         )}
       </button>
       {open && f.from && <p className="note">Was {f.from}</p>}
-      {open && editor && f.kind !== 'deleted' && (
-        <Button small onClick={onEdit}>
-          Open in {editor}
+      {open && opens && f.kind !== 'deleted' && (
+        <Button small title={opens.title} onClick={opens.onPick}>
+          {opens.label}
         </Button>
       )}
       {open && (d ? <DiffView diff={d} id={id} /> : <p className="note">{error || none || 'Reading…'}</p>)}

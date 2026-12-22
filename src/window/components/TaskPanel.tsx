@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import type { FinishResult, Id, Task } from '../../shared/protocol';
 import { Model, clock, shortPath, tok } from '../model';
-import { editorOf, openLines, useLink } from '../openIn';
+import { openLines, useLink, withOpen } from '../openIn';
 import { saysOf, signOf } from '../map/scene';
 import { chatUrgency, chatsText } from '../taskFold';
 import type { Run } from './chat';
@@ -92,16 +92,15 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
   const isOpen = t.status === 'open';
   const started = isOpen || t.status === 'done';
   const opens: MenuItem[] = openLines(model.app.openWith, run, { taskId: t.id }, t.worktreePath, link);
-  const items: MenuItem[] = isOpen
+  const own: MenuItem[] = isOpen
     ? [
-        ...opens,
-        ...(opens.length ? (['line'] as const) : []),
         { label: 'Stop everyone', title: 'Stops every chat in this task', disabled: !running, onPick: () => void run({ type: 'stop_task', taskId: t.id }, `Stopped everyone in ${t.name}`) },
         { label: 'Finish task', title: 'Asks first, and checks that nothing would be lost', disabled: asking || !!kept, onPick: () => setAsking(true) },
         'line',
         { label: folded ? 'Unfold on the map' : 'Fold on the map', title: 'Also in the list of chats', onPick: () => onToggleFold(t.id) },
       ]
-    : opens;
+    : [];
+  const items = withOpen(own, opens);
   return (
     <section className="cp" aria-label={`Task ${t.name}`}>
       <PanelHead name={t.name} where={`${{ open: 'Task', done: 'Done task', suggested: 'Suggested task', dismissed: 'Dismissed task' }[t.status]} in ${model.project(t.projectId)?.name ?? 'a removed project'}`}>
@@ -202,7 +201,7 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
         ) : null}
         {isOpen && t.worktreePath && t.branch && (
           <div hidden={asking && !kept}>
-            <MergeBox t={t} coder={coder} run={run} editor={editorOf(model.app.openWith)} onFinish={kept ? undefined : () => setAsking(true)} />
+            <MergeBox t={t} coder={coder} run={run} openWith={model.app.openWith} onFinish={kept ? undefined : () => setAsking(true)} />
           </div>
         )}
         {started && (
