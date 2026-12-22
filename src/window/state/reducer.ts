@@ -1,6 +1,6 @@
 // Applies engine events to the window's copy of the engine state. Pure: no I/O, no time.
 import type { AppState, Chat, EngineEvent, Id, Message, RuleScope, TranscriptEvent, TranscriptPart } from '../../shared/protocol';
-import { merge, takePart, type Past } from './transcript';
+import { merge, shortened, takePart, type Past } from './transcript';
 
 // The window keeps at most this many messages (the engine's snapshot size); older ones count as hidden.
 export const MESSAGE_CAP = 500;
@@ -22,6 +22,7 @@ export type ClientAction =
   | EngineEvent
   | { type: 'older_messages'; messages: Message[] } // reply to get_messages
   | { type: 'transcript_part'; chatId: Id; part: TranscriptPart; newest?: boolean; only?: boolean } // reply to get_transcript_part
+  | { type: 'shorten'; open: readonly (Id | null)[] } // of all chats but these only the newest lines stay
   | { type: 'permission_answered'; chatId: Id; requestId: string } // the engine took the answer
   | { type: 'start_settled'; chatId: Id }; // a chat held as starting is shown as the engine has it
 
@@ -179,6 +180,20 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
       const { chatId: id } = action;
       const { events, past } = takePart({ events: state.transcripts[id] ?? [], past: state.past[id] }, action.part, action.newest, action.only);
       return { ...state, transcripts: { ...state.transcripts, [id]: events }, past: past ? { ...state.past, [id]: past } : state.past };
+    }
+    case 'shorten': {
+      const [transcripts, past] = [{ ...state.transcripts }, { ...state.past }];
+      let less = false;
+      for (const [id, events] of Object.entries(state.transcripts)) {
+        if (action.open.includes(id)) continue;
+        const chat = app.chats.find((c) => c.id === id);
+        const now = chat && shortened({ events, past: past[id] }, chat.openRequests?.map((r) => r.requestId));
+        if (now?.events === events) continue;
+        less = true;
+        if (now) [transcripts[id], past[id]] = [now.events, now.past!];
+        else for (const of of [transcripts, past]) delete of[id]; // it left the app
+      }
+      return less ? { ...state, transcripts, past } : state;
     }
     case 'permission_answered': {
       const list = state.answered[action.chatId] ?? [];

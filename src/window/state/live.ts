@@ -56,7 +56,8 @@ export function takeLive(e: EngineEvent): Id | null {
     const { type } = e.event.item;
     if (type === 'assistant_text' || type === 'thinking') finish(e.event.chatId, type);
     else if (type === 'shell_end') finish(e.event.chatId, 'shell');
-  } else if (e.type === 'snapshot') {
+  } else if (e.type === 'chat' && (e.chat.removedAt || e.chat.leftAt)) chats.delete(e.chat.id);
+  else if (e.type === 'snapshot') {
     texts.clear();
     for (const [id, c] of chats) chats.set(id, { ...c, live: {} });
     for (const l of listeners) l(null);
