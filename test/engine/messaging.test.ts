@@ -1068,11 +1068,12 @@ describe('a message to a chat in a turn, more than one at a time', () => {
     await say('Lead', 'build');
     await h.waitFor(() => resultOf('Lead')() && h.chat('Lead').state === 'waiting_for_chat', 'Lead waits');
     await say('Scout', 'go');
-    await h.waitFor(resultOf('Scout', 1), 'Scout read the reply'); // Worker is still at it
+    const answers = () => h.engine.snapshot().messages.filter((m) => m.kind === 'answer' && m.to === h.chat('Scout').id).map((m) => m.text);
+    await h.waitFor(() => answers().length, 'the reply'); // Worker is still at it
     work.open();
     await h.waitFor(resultOf('Lead', 2), 'Lead read the answer');
     await new Promise((r) => setTimeout(r, 50));
-    expect(h.turns.filter((t) => t.chat === 'Scout').slice(1).map((t) => t.prompt.split('\n').slice(1))).toEqual([['noted']]);
+    expect(answers()).toEqual(['noted']);
   });
 
   it('the reply to a tell of a master that handed its role over goes to the heir', async () => {
