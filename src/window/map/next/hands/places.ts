@@ -37,6 +37,7 @@ export const HEAD = 34; // for the name of a group, seen from near: m.head is wh
 const boxOf = (c: Chat, x = c.X, y = c.Y): Box => [x - c.ext.L, y - c.U, x + c.ext.R, y + c.D];
 const around = (all: readonly Box[]): Box => [Math.min(...all.map((b) => b[0])), Math.min(...all.map((b) => b[1])), Math.max(...all.map((b) => b[2])), Math.max(...all.map((b) => b[3]))];
 const rect = ([x, y, x1, y1]: Box): Rect => ({ x, y, w: x1 - x, h: y1 - y });
+export const OLDER = 26; // from him down to the line that says how many older chats there are
 const by = (b: Box, x: number, y: number): Box => [b[0] + x, b[1] + y, b[2] + x, b[3] + y];
 
 export const withLed = (c: Chat): Chat[] => [c, ...c.led.flatMap(withLed)];
@@ -50,7 +51,7 @@ function planOf(m: Model): Plan {
   const unit = (c: Chat): Unit => ({ id: c.id, kids: c.kids.map(unit), boxes: ground(m, c), left: c.ext.L, reach: reach(m, c), h: c.h ?? 0 });
   // Beside a wing there is room for what he said; before a bare card it needs some.
   const n = m.roots.length;
-  const you = { left: n > 1 ? one(m, 'him-r') + (n > 3 ? 66 : wide(m, 'fork')) + 12 : wide(m, 'him-wing'), card: wide(m, n > 1 ? 'him-many' : 'him-bare'), r: one(m, 'him-r') };
+  const you = { left: n > 1 ? one(m, 'him-r') + (n > 3 ? 66 : wide(m, 'fork')) + 12 : wide(m, 'him-wing'), card: wide(m, n > 1 ? 'him-many' : 'him-bare'), r: one(m, 'him-r'), foot: m.older.length ? OLDER + 4 : 0 };
   return {
     roots: m.roots.map(unit), mid: m.mid, half: half(m), places: m.places, head: m.head, gap: level(m, 'gap'), you,
     groups: m.bunches.map((g) => ({ id: g.id, chats: g.chats.map((c) => c.id) })),
