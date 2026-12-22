@@ -1,6 +1,6 @@
 // The areas of the map: a task or the chats outside tasks with their cards, a folded one as a slim line, a suggested task.
 import { memo } from 'react';
-import type { Id } from '../../shared/protocol';
+import { usedAccount, type Id } from '../../shared/protocol';
 import { AccountIcon, Button, Chip, IconButton, Sign, Word } from '../components/parts';
 import { Model, shortPath } from '../model';
 import { chatsTitle } from '../taskFold';
@@ -75,7 +75,7 @@ export const AreaView = memo(function AreaView(props: AreaProps) {
       </header>
       {a.chats.map((c) => {
         const card = box.cards[c.id];
-        return card && <ChatCard key={c.id} model={model} c={c} x={card.x - box.x} y={card.y - box.y} w={card.w} h={card.h} open={!!box.trees[c.id]} picked={sel === c.id} fade={!!props.only && c.accountId !== props.only} act={act} />;
+        return card && <ChatCard key={c.id} model={model} c={c} x={card.x - box.x} y={card.y - box.y} w={card.w} h={card.h} open={!!box.trees[c.id]} picked={sel === c.id} fade={!!props.only && usedAccount(c) !== props.only} act={act} />;
       })}
       {a.chats.map((c) => box.trees[c.id] && <AgentTree key={c.id} c={c} x={box.trees[c.id]!.x - box.x} y={box.trees[c.id]!.y - box.y} box={box.trees[c.id]!} open={props.unfolded[c.id]} onAgent={(id) => act.agent(c, id)} onFold={(group) => act.foldAgents(c, group)} />)}
       {!a.chats.length ? (
@@ -122,7 +122,7 @@ function Offer({ model, a, box, starting, sel, act }: AreaProps) {
         </Button>
         {by && (
           <span className="by" title={`Suggested by ${by.name}`}>
-            <AccountIcon account={model.account(by.accountId)} /> <span>{by.name}</span>
+            <AccountIcon account={model.accountOf(by)} /> <span>{by.name}</span>
           </span>
         )}
       </footer>

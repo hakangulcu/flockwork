@@ -6,8 +6,9 @@ import { agentDot, agentState, agentTree, startedBy, workFirst, workingAgents } 
 import { countsText } from '../map/tray';
 import { firstSentence } from '../markdown';
 import type { Model } from '../model';
-import { agentAnswers, agentRows, duration, type Row } from '../rows';
+import { agentRows, duration, type Row } from '../rows';
 import { Long, type Run } from './chat';
+import { Gap, useAgentLines, useAnswers } from './Gap';
 import { Icon } from './icons';
 import { Markdown } from './Markdown';
 import { Line, Tool } from './Terminal';
@@ -28,8 +29,7 @@ export function Agents(props: { model: Model; c: Chat; run: Run; agentId: Id | n
     return () => clearInterval(t);
   }, [works]);
   const took = (a: ChatAgent) => duration(a.startedAt, a.endedAt ?? new Date(Math.max(now, Date.parse(a.startedAt))).toISOString()).replace(/\.\d/, '');
-  const events = model.transcripts[c.id];
-  const found = useMemo(() => agentAnswers(events ?? []), [events]);
+  const found = useAnswers(model, c, agents.flatMap((a) => (a.state === 'done' ? [a.callId] : [])));
   const one = agents.find((a) => a.id === props.agentId);
   if (one) return <OneAgent key={one.id} {...props} a={one} took={took(one)} />;
   const counts = ([['working', 'at work'], ['failed', 'failed'], ['done', 'done']] as const)
@@ -81,17 +81,18 @@ export function Agents(props: { model: Model; c: Chat; run: Run; agentId: Id | n
 }
 
 function OneAgent({ model, c, run, a, took, onAgent }: { model: Model; c: Chat; run: Run; a: ChatAgent; took: string; onAgent(id: Id | null): void }) {
-  const events = model.transcripts[c.id];
+  const { events, before, fill } = useAgentLines(model, c, a.callId);
   const working = workingAgents(c).map((x) => x.callId).join('\n');
   const { job, rows, answer } = useMemo(() => agentRows(events ?? [], a, new Set(working.split('\n'))), [events, a.callId, a.state, working]); // eslint-disable-line react-hooks/exhaustive-deps
   const all = useMemo<Row[]>(
-    () => [...(job ? [{ kind: 'text' as const, key: `${a.id}/job`, text: job }] : []), ...rows, ...(answer ? [{ kind: 'text' as const, key: `${a.id}/answer`, text: answer }] : [])],
-    [job, rows, answer, a.id],
+    () => [...(job ? [{ kind: 'text' as const, key: `${a.id}/job`, text: job }] : []), ...(before ? [{ kind: 'gap' as const, key: `${a.id}/gap:${before}`, before, after: 0 }] : []), ...rows, ...(answer ? [{ kind: 'text' as const, key: `${a.id}/answer`, text: answer }] : [])],
+    [job, rows, answer, a.id, before],
   );
   const by = c.agents?.find((x) => x.id === a.parentId);
   const draw = (row: Row): React.ReactNode => {
     if (row.kind === 'tool') return <Tool t={row.tool} run={run} />;
     if (row.kind === 'group') return row.tools.map((t) => <Tool key={t.key} t={t} run={run} />);
+    if (row.kind === 'gap') return <Gap gap={row} fill={fill} />;
     if (row.kind !== 'text') return null;
     const isJob = row.key === `${a.id}/job`;
     return (

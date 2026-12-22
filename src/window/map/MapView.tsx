@@ -223,7 +223,7 @@ export function MapView(props: MapProps) {
   const links = linksOf(talks, (id) => areaOf.get(id), chosen);
   const linkKey = JSON.stringify(links.map((l) => [l.key, l.talks[0]!.from, l.talks[0]!.to]));
   const ways = useMemo(() => waysOf(board, links, bosses), [board, bosses, linkKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const lines: Drawn[] = links.flatMap((l, i) => (ways[i] ? [{ link: l, pts: ways[i], color: accColor(model.account(model.chat(l.talks[0]!.from)!.accountId)), icon: model.account(model.chat(l.talks[0]!.from)!.accountId).look.icon, by: model.chat(l.talks[0]!.from)!.name, hot: l.talks.some(isPicked) }] : []));
+  const lines: Drawn[] = links.flatMap((l, i) => (ways[i] ? [{ link: l, pts: ways[i], color: accColor(model.accountOf(model.chat(l.talks[0]!.from)!)), icon: model.accountOf(model.chat(l.talks[0]!.from)!).look.icon, by: model.chat(l.talks[0]!.from)!.name, hot: l.talks.some(isPicked) }] : []));
 
   /* ---------- moving it ---------- */
 
@@ -452,9 +452,10 @@ export function MapView(props: MapProps) {
     if (!m || !p || !flyRef.current) return;
     const back = ![ends![0], ends![2]].includes(p.dataset.p);
     const len = p.getTotalLength();
+    const from = model.chat(m.from);
     const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
     dot.setAttribute('r', '5');
-    dot.setAttribute('fill', accColor(model.account(model.chat(m.from)?.accountId ?? '')));
+    dot.setAttribute('fill', accColor(from ? model.accountOf(from) : model.account('')));
     flyRef.current.append(dot);
     const t0 = performance.now();
     let raf = 0;
@@ -554,7 +555,7 @@ export function MapView(props: MapProps) {
           { label: 'Open', onPick: () => p.onOpenChat(c.id) },
           asks && { label: 'Deny', title: `Wants to ${wantsTo(asks.tool)}`, onPick: () => p.onAnswer(c.id, asks.requestId, false) },
           { label: 'Full size', title: 'Or a double click on its card', onPick: () => p.onFullChat(c.id) },
-          { label: 'What happened', title: 'What happened between its last order and the result', onPick: () => openTrail({ chatId: c.id }) },
+          { label: 'What happened', title: 'What happened in its task, or, outside a task, between its last order and the result', onPick: () => openTrail({ chatId: c.id }) },
           !!c.agents?.length && { label: 'Its agents', onPick: () => p.onOpenAgent(c.id, null) },
           c.found ? { label: c.closedAt ? 'Continue here' : 'Continue here…', title: c.closedAt ? 'Goes on with it in the app, on its real screen' : 'Shows the ways to go on here', onPick: () => (c.closedAt ? p.onContinue(c.id) : p.onOpenChat(c.id)) } : null,
           wantOf(p.model, c) === 'stuck' && !c.found && !c.openElsewhere && { label: 'Stop', title: 'Ends its turn. It keeps what it knew: write to it to go on.', onPick: () => p.onStop(c.id) },

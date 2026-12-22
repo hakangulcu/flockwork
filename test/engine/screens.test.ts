@@ -1,5 +1,5 @@
 // Claude chats on a screen of their own: the engine and the real adapter with a fake interactive CLI in a pseudo-terminal.
-import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { ServerResponse } from 'node:http';
 import path from 'node:path';
 import { afterEach, expect, it as alone, vi } from 'vitest';
@@ -11,6 +11,7 @@ import { isPidAlive } from '../../src/engine/adapters/common.js';
 import { scenario, tempDir } from '../../src/engine/adapters/__fixtures__/harness.js';
 import type { Viewer } from '../../src/engine/screens.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
+import { SLEEP_AFTER_MS } from '../../src/engine/sleep.js';
 import { perTest, startHarness, type Harness } from './harness.js';
 
 const FAKE = path.join(import.meta.dirname, '../../src/engine/adapters/__fixtures__/fake-claude-screen.mjs');
@@ -20,7 +21,7 @@ const { own, shared } = perTest<{ h: Harness; records: () => any[]; letAgentsEnd
 const { h, records, letAgentsEnd, logged } = shared;
 afterEach(() => own.h?.close());
 
-async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {}, engine: { interruptMs?: number } = {}): Promise<void> {
+async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {}, engine: { interruptMs?: number; policyCheckMs?: number; now?: () => number } = {}): Promise<void> {
   const home = tempDir();
   const accounts = [
     { name: 'Claude Work', provider: 'claude' as const, configDir: path.join(home, 'work'), look: { color: 'blue' as const, icon: 'briefcase' as const } },
@@ -188,6 +189,68 @@ it('a CLI that the app ends at the question before the start does not leave its 
   await h.waitFor(() => h.chat('A').screenWaits, 'the question again');
   await keys('\r');
   await answered('done: hello');
+});
+
+it('an idle CLI is ended after a while, but not one that would lose something, and goes on in the same session', async () => {
+  let clock = Date.now();
+  await begin(['A'], {}, { now: () => clock });
+  h.claude.onSessionFile = createClaudeAdapter({ command: 'false' }).sessionFile;
+  const look = () => (h.engine as unknown as { checkQuiet(): void }).checkQuiet();
+  const rest = () => {
+    look();
+    clock += SLEEP_AFTER_MS;
+    look();
+  };
+  const stays = (why: string) => {
+    rest();
+    expect(h.chat('A').runs, why).toBe('screen');
+  };
+  const typedNoMore = () => new Promise((r) => setTimeout(r, 1_600));
+  await send('one');
+  await answered('done: one');
+  await keys('half');
+  await typedNoMore();
+  stays('half typed');
+  await keys('\x03');
+  await keys('/mode plan\r');
+  await send('two');
+  await answered('done: two');
+  stays('in plan mode');
+  await keys('/mode auto\r');
+  await send('HOLD on');
+  await h.waitFor(() => prompts().includes('HOLD on'), 'its turn');
+  await keys('\x1b');
+  await h.waitFor(() => h.chat('A').state !== 'working', 'the end');
+  await typedNoMore();
+  stays('its turn was cut: it did not say what it left');
+  await send('three');
+  await answered('done: three');
+  rest();
+  expect(h.chat('A').runs).toBeNull();
+  await h.waitFor(() => !isPidAlive(starts()[0].pid), 'the end of the CLI');
+
+  await send('CRON four');
+  await answered('done: CRON four');
+  expect(starts()).toHaveLength(2);
+  expect(starts()[1].args.join(' ')).toContain(`--resume ${h.chat('A').sessionId}`);
+  expect(prompts()).toEqual(['one', 'two', 'HOLD on', 'three', 'CRON four']);
+  stays('a prompt is planned');
+});
+
+it('an idle CLI stays while its shell is in another folder, or Remote Control is on: a new one would know of neither', async () => {
+  let clock = Date.now();
+  await begin(['A', 'B', 'C'], {}, { now: () => clock });
+  h.claude.onSessionFile = createClaudeAdapter({ command: 'false' }).sessionFile;
+  await Promise.all([send('CD sub', 'A'), send('one', 'B'), send('one', 'C')]);
+  await answered('done: CD sub', 'A');
+  await Promise.all([answered('done: one', 'B'), answered('done: one', 'C')]);
+  await keys('/remote-control\r', 'B');
+  await new Promise((r) => setTimeout(r, 1_600)); // the user types no more
+  const look = () => (h.engine as unknown as { checkQuiet(): void }).checkQuiet();
+  look();
+  clock += SLEEP_AFTER_MS;
+  for (let i = 0; i < 3; i++) look();
+  expect(['A', 'B', 'C'].map((chat) => h.chat(chat).runs)).toEqual(['screen', 'screen', null]);
 });
 
 it('a CLI that cannot start says why, without what only a terminal understands', async () => {
@@ -689,7 +752,7 @@ it('"No screen" in Setup starts the next chats without one', async () => {
   await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
   await h.cmd({ type: 'restart_chat', chatId: h.chat('A').id });
   await h.waitFor(() => h.chat('A').runs === 'plain', 'runs');
-  expect(h.engine.snapshot().ownScreen).toEqual({ claude: false, gemini: true, local: false });
+  expect(h.engine.snapshot().ownScreen).toMatchObject({ claude: false, gemini: true, local: false });
 });
 
 it('a permission that opens while the app types an image is not answered by that, and the message goes out once after it', async () => {
@@ -943,21 +1006,38 @@ it('an agent that ended and is woken in the same turn goes on after it, and its 
 
 it('Esc, a crash and a stop leave no agent working, and a restart of the engine none at all', async () => {
   await begin();
-  const over = () => Object.values(agents()).length === 4 && Object.values(agents()).every((a) => a.state === 'failed' && a.endedAt && !a.step);
+  const over = (as: 'failed' | 'stopped') => Object.values(agents()).length === 4 && Object.values(agents()).every((a) => a.state === as && a.endedAt && !a.step);
   await send('AGENTS now');
   await inTree();
   await keys('\x1b');
-  await h.waitFor(over, 'ended by Esc');
+  await h.waitFor(() => over('stopped'), 'ended by Esc');
   await send('AGENTS behind');
   await h.waitFor(() => h.chat('A').step?.text === '4 agents at work' && agents().deep?.step === 'Running npm test', 'the agents');
   process.kill(starts().at(-1)!.pid, 'SIGKILL');
-  await h.waitFor(() => h.chat('A').state === 'crashed' && over(), 'the crash');
+  await h.waitFor(() => h.chat('A').state === 'crashed' && over('failed'), 'the crash');
   await send('AGENTS behind');
   await h.waitFor(() => h.chat('A').step?.text === '4 agents at work' && agents().deep?.step === 'Running npm test', 'the agents');
   await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
-  expect(over()).toBe(true);
+  expect(over('stopped')).toBe(true);
   const { dataDir } = h;
   await h.close(true);
   own.h = await startHarness({ dataDir });
   expect(h.chat('A').agents).toBeUndefined();
+});
+
+it("a model that the company's rules forbid is chosen on its screen, and no turn runs on it", async () => {
+  await begin(['A'], {}, { policyCheckMs: 20 });
+  writeFileSync(path.join(h.dataDir, 'policy.json'), '{ "version": 1, "models": ["sonnet"] }');
+  await h.waitFor(() => h.engine.snapshot().policy?.lines.length, 'the rules');
+  for (const i of [1, 2]) {
+    const before = starts().length;
+    await keys(`/model haiku\rTELL ${i}`); // with a draft it does not start again by itself
+    await until('the model to be put back', async () => (await items()).filter(({ item }) => item.type === 'note' && item.text.startsWith('Back on sonnet')).length === i);
+    await expect(keys('\r')).rejects.toThrow('The app starts this chat again, because the company\'s rules allow only the models sonnet, not "haiku". Type it again in a moment.');
+    await h.waitFor(() => starts().length > before && h.chat('A').runs === 'screen' && h.chat('A').state !== 'starting', 'it to start again');
+    expect(starts().at(-1).args.join(' ')).toContain('--model sonnet');
+    await send(`GO ${i}`);
+    await answered(`done: GO ${i}`);
+  }
+  expect(prompts()).toEqual(['GO 1', 'GO 2']);
 });

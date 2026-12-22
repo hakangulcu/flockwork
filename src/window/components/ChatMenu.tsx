@@ -1,11 +1,13 @@
 // The band on top of a chat, with its account and its model: a click opens one menu with all that is seldom used. How it works,
 // its memory, and what else can be done with it. A line with an arrow opens its choices in the same place; Escape goes back, then shuts it.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { Chat, Id } from '../../shared/protocol';
+import { usedAccount, type Chat, type Id } from '../../shared/protocol';
 import { stopOf } from '../chatNow';
 import { heirsOf, keptLines, memoryOf, mergeTarget, settingsOf, type Setting } from '../chatSettings';
 import { useEscape } from '../escape';
+import { accountText } from '../accountWords';
 import { Model, isWorking, knowsParts } from '../model';
+import { openLines, useLink } from '../openIn';
 import type { Run } from './chat';
 import { Icon, accColor } from './icons';
 
@@ -20,7 +22,8 @@ export function ChatMenu(props: {
   onUnfoldTask?(): void; // its task is folded on the map
 }) {
   const { model, c, run } = props;
-  const a = model.account(c.accountId);
+  const a = model.accountOf(c);
+  const link = useLink(run, model.task(c.taskId), c.state);
   const [open, setOpen] = useState(false);
   const [page, setPage] = useState<Page | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -74,7 +77,7 @@ export function ChatMenu(props: {
   const uses = model.modelLabel(c);
   return (
     <div className="ui-drop cp-drop" ref={box}>
-      <button type="button" className="cp-band" style={{ '--c': accColor(a) } as React.CSSProperties} aria-haspopup="menu" aria-expanded={open} aria-label={`${a.name}, ${uses}: settings of ${c.name}, and more`} title="Account, model, memory, and what else can be done with this chat" onClick={() => (open ? shut(false) : setOpen(true))}>
+      <button type="button" className="cp-band" style={{ '--c': accColor(a) } as React.CSSProperties} aria-haspopup="menu" aria-expanded={open} aria-label={`${a.name}, ${uses}: settings of ${c.name}, and more`} title={`${usedAccount(c) ? '' : `${accountText(model, c)}. `}Account, model, memory, and what else can be done with this chat`} onClick={() => (open ? shut(false) : setOpen(true))}>
         <Icon name={a.look.icon} />
         <b>{a.name}</b>
         <span>{uses}</span>
@@ -89,7 +92,7 @@ export function ChatMenu(props: {
           onKeyDown={onKeyDown}
           onClickCapture={(e) => e.detail > 1 && e.stopPropagation()} // the second click of a double one is not for the page it opened
         >
-          {page ? <Choices {...props} page={page} onBack={() => setPage(null)} onShut={() => shut(true)} /> : <All {...props} onPage={go} onShut={() => shut(false)} />}
+          {page ? <Choices {...props} page={page} onBack={() => setPage(null)} onShut={() => shut(true)} /> : <All {...props} link={link} onPage={go} onShut={() => shut(false)} />}
         </div>
       )}
     </div>
@@ -124,7 +127,7 @@ const Item = ({ line: x, value }: { line: Line; value?: string }) => (
 
 type MenuProps = Parameters<typeof ChatMenu>[0];
 
-function All({ model, c, run, onMerge, onRemove, onUnfoldTask, onPage, onShut }: MenuProps & { onPage(page: Page): void; onShut(): void }) {
+function All({ model, c, run, link, onMerge, onRemove, onUnfoldTask, onPage, onShut }: MenuProps & { link: string | null; onPage(page: Page): void; onShut(): void }) {
   const memory = memoryOf(model, c);
   const up = model.chat(c.parentId);
   const target = mergeTarget(model, c);
@@ -145,12 +148,14 @@ function All({ model, c, run, onMerge, onRemove, onUnfoldTask, onPage, onShut }:
       onPick: does(() => onRemove(c.id)),
     },
   ];
+  const opens: Line[] = openLines(model.app.openWith, run, { chatId: c.id }, c.cwd, link).map((x) => ({ ...x, onPick: does(x.onPick) }));
   // As they were when it opened, the texts too: a longer one would push the lines under it.
   const [first] = useState(() => {
     const kids = model.managed(c.id).length;
     const knows = knowsParts(c.card?.knows ?? '');
     return {
       lines,
+      opens,
       found: !!c.found,
       memory: `${memory.more}${knows.length ? ` It knows: ${knows.join(', ')}.` : ''}${c.card?.asksUserFirst ? ` It asks you first: ${c.card.asksUserFirst}` : ''}`,
       role: [
@@ -191,6 +196,13 @@ function All({ model, c, run, onMerge, onRemove, onUnfoldTask, onPage, onShut }:
           <Item key={x.key} line={x} />
         ))}
       </Group>
+      {first.opens.length > 0 && (
+        <Group title="Its folder">
+          {keptLines(first.opens, opens).map((x) => (
+            <Item key={x.key} line={x} />
+          ))}
+        </Group>
+      )}
       <Group title="This chat">
         {first.role && <p className="say-small">{first.role}</p>}
         {kept.filter(others).map((x) => (

@@ -56,7 +56,7 @@ export function alertsOf(model: Model, c: Chat): Alert[] {
   if (isQuiet(c)) out.push({ key: 'quiet', tone: 'stuck', text: `Nothing new for ${span(model.now - Date.parse(c.quietSince!)).replace(/ min$/, ' minutes')}.${c.step ? ` Last step: ${stepText(c)}` : ''}` });
   if (c.found) return out; // the rest it says where it is open
   if (c.state === 'crashed') {
-    const why = model.transcripts[c.id]?.findLast((e) => e.item.type === 'error')?.item;
+    const why = model.linesOf(c.id).findLast((e) => e.item.type === 'error')?.item;
     out.push({ key: 'crashed', tone: 'stuck', text: `${why?.type === 'error' ? ended(`Crashed: ${asSettings(why.text)}`) : 'It crashed.'} After a restart it still knows what it knew.` });
   }
   if (c.state === 'account_limit') {

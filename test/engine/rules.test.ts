@@ -1048,7 +1048,7 @@ describe('existing chats', () => {
     const file = path.join(srcDir, `${sid}.jsonl`);
 
     const line = (obj: Record<string, unknown>) => JSON.stringify(obj) + '\n';
-    // Include >2.2 MB of earlier filler so import truncates to the 2 MB tail and live following reads only from the byte offset.
+    // Include >2.2 MB of filler, which hides nothing, and live following reads only from the byte offset.
     const filler = line({ type: 'progress', pad: 'p'.repeat(1_000) }).repeat(2_300);
     const firstTurn =
       filler +
@@ -1068,7 +1068,7 @@ describe('existing chats', () => {
     const chatId = imp.imported[0]!.id;
     expect(h.engine.outside.watchedCount).toBe(1);
     const itemsOf = async () => (await h.cmd<{ item: { type: string; text?: string; name?: string; diffs?: { path: string }[] } }[]>({ type: 'get_transcript', chatId, afterSeq: 0 })).map((e) => e.item);
-    expect((await itemsOf()).map((i) => i.type)).toEqual(['note', 'user_text', 'assistant_text']);
+    expect((await itemsOf()).map((i) => i.type)).toEqual(['user_text', 'assistant_text']);
     expect(h.chat('Live Claude')).toMatchObject({ state: 'idle', unread: false, contextTokens: 100 });
 
     // Complete the half-written line -> appears once and sets card to working/Thinking.
@@ -1122,8 +1122,8 @@ describe('existing chats', () => {
     expect(h.chat('Live Claude')).toMatchObject({ step: null, quietSince: null, unread: false });
     expect(h.events.filter((e) => e.type === 'notify')).toEqual([]);
     const afterTurn2 = await itemsOf();
-    expect(afterTurn2.map((i) => i.type)).toEqual(['note', 'user_text', 'assistant_text', 'user_text', 'tool_call', 'tool_result', 'assistant_text']);
-    expect(afterTurn2[5]!.diffs?.[0]?.path).toBe('src/app.ts');
+    expect(afterTurn2.map((i) => i.type)).toEqual(['user_text', 'assistant_text', 'user_text', 'tool_call', 'tool_result', 'assistant_text']);
+    expect(afterTurn2[4]!.diffs?.[0]?.path).toBe('src/app.ts');
 
     // Compact + atomic file replacement (shrunk new inode keeping last line + 1 new line) must not duplicate anything.
     const tmp = `${file}.tmp`;

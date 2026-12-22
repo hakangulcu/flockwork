@@ -184,7 +184,7 @@ export interface SameWorkDeps {
   chat(id: Id): Chat | undefined;
   repoOf(repoPath: string): Promise<string>;
   leadOf(chat: Chat): Chat; // the chat that manages it, or the chat itself
-  canTalk(a: Id, b: Id): boolean; // no wall between the two accounts
+  canTalk(a: Chat, b: Chat): boolean; // no wall between the accounts that they use, and both are known
   saveMessage(m: Message): void;
   // Takes back a note that its chat has not read. False: a turn has it already.
   takeBack(m: Message): boolean;
@@ -499,7 +499,7 @@ export class SameWorkWatch {
       if (s.usual) continue;
       const chats = s.sides.flatMap((x) => (x.chatId && this.deps.chat(x.chatId)) || []);
       for (const lead of new Set(chats.map((c) => this.deps.leadOf(c)))) {
-        if (lead.found || !chats.every((c) => this.deps.canTalk(lead.accountId, c.accountId))) continue;
+        if (lead.found || !chats.every((c) => this.deps.canTalk(lead, c))) continue;
         wanted.set(lead.id, [...(wanted.get(lead.id) ?? []), s]);
       }
     }

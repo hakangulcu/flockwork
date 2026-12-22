@@ -1,16 +1,21 @@
 // One task beside the map: what it is, where it stands with one main button, and who works on it. The rest is in its menu.
 import { useState } from 'react';
 import type { FinishResult, Id, Task } from '../../shared/protocol';
+import { accountText } from '../accountWords';
 import { Model, clock, shortPath, tok } from '../model';
+import { openLines, useLink, withOpen } from '../openIn';
 import { saysOf, signOf } from '../map/scene';
 import { sameWorkOf } from '../sameWork';
 import { chatUrgency, chatsText } from '../taskFold';
+import { progressText, useText } from '../taskUse';
 import type { Run } from './chat';
 import { RequestButton } from './AllowButton';
 import { Own } from './icons';
 import { PanelHead } from './PanelHead';
+import { RecordDialog } from './Record';
 import { MergeBox } from './MergeBox';
 import { Actions, Button, Card, IconButton, MenuButton, Sign, type MenuItem } from './parts';
+import { TrailButton } from './TrailButton';
 
 export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded, onToggleFold, starting, onStartTask, t }: {
   model: Model;
@@ -30,8 +35,10 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
   const running = cs.some((c) => c.state !== 'stopped' && c.state !== 'idle' && c.state !== 'finished_unread' && c.state !== 'crashed');
   const by = model.named(t.suggestedBy);
   const coder = model.chat(t.coderChatId);
+  const link = useLink(run, t, coder?.state);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [recording, setRecording] = useState(false);
   // The last entry of a done task is what Finish did with its worktree.
   const finished = t.status === 'done' ? t.log.at(-1) : undefined;
   // The code is in another worktree than the task's own (paths compared without macOS's /private prefix).
@@ -89,21 +96,31 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
     </>
   );
   const isOpen = t.status === 'open';
+  const use = useText(model, t.id);
+  const progress = isOpen ? progressText(model, t.id) : null;
   const started = isOpen || t.status === 'done';
-  const items: MenuItem[] = isOpen
+  const record: MenuItem = { label: 'Write a record…', title: 'Who gave which work to whom, and what came of it, as two files', onPick: () => setRecording(true) };
+  const opens: MenuItem[] = openLines(model.app.openWith, run, { taskId: t.id }, t.worktreePath, link);
+  const own: MenuItem[] = isOpen
     ? [
         { label: 'Stop everyone', title: 'Stops every chat in this task', disabled: !running, onPick: () => void run({ type: 'stop_task', taskId: t.id }, `Stopped everyone in ${t.name}`) },
         { label: 'Finish task', title: 'Asks first, and checks that nothing would be lost', disabled: asking || !!kept, onPick: () => setAsking(true) },
         'line',
         { label: folded ? 'Unfold on the map' : 'Fold on the map', title: 'Also in the list of chats', onPick: () => onToggleFold(t.id) },
+        'line',
+        record,
       ]
-    : [];
+    : started
+      ? [record]
+      : [];
+  const items = withOpen(own, opens);
   return (
     <section className="cp" aria-label={`Task ${t.name}`}>
       <PanelHead name={t.name} where={`${{ open: 'Task', done: 'Done task', suggested: 'Suggested task', dismissed: 'Dismissed task' }[t.status]} in ${model.project(t.projectId)?.name ?? 'a removed project'}`}>
         {items.length > 0 && <MenuButton icon="more" label={`More of ${t.name}`} items={items} />}
         <IconButton icon="close" label="Close" title="Close (Esc)" onClick={onClose} />
       </PanelHead>
+      {recording && <RecordDialog of={{ taskId: t.id }} name={t.name} run={run} onClose={() => setRecording(false)} />}
       <div className="scroll tk">
         <p className="tk-what">
           {started ? (
@@ -118,7 +135,7 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
             <>
               {by && (
                 <>
-                  Suggested by <Own account={model.account(by.accountId)} /> <b>{by.name}</b>.{' '}
+                  Suggested by <Own account={model.accountOf(by)} /> <b>{by.name}</b>.{' '}
                 </>
               )}
               {t.reason}
@@ -137,6 +154,12 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
             </Actions>
             <p className="note">Start makes its worktree: a branch task/… from the newest {t.baseBranch}.</p>
           </>
+        )}
+        {started && (use || progress) && (
+          <p className="tk-other" title={[progress?.more, use?.more].filter(Boolean).join('\n')}>
+            {progress?.stalled && <Sign is="waiting" />}{' '}
+            {[progress?.text, use?.text].filter(Boolean).join('. ')}.
+          </p>
         )}
         {started && otherCode && (
           <p className="tk-other">
@@ -198,21 +221,24 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
         ) : null}
         {isOpen && t.worktreePath && t.branch && (
           <div hidden={asking && !kept}>
-            <MergeBox t={t} coder={coder} run={run} same={sameWorkOf(model, t)} onFinish={kept ? undefined : () => setAsking(true)} />
+            <MergeBox t={t} coder={coder} run={run} same={sameWorkOf(model, t)} openWith={model.app.openWith} onFinish={kept ? undefined : () => setAsking(true)} />
           </div>
         )}
         {started && (
           <>
             <div className="tk-h" title={cs.length ? `${tok(cs.reduce((s, c) => s + (c.contextTokens ?? 0), 0))} tokens in the memory of its chats` : undefined}>
               <h3>{cs.length ? chatsText(cs.length) : 'No chats yet'}</h3>
-              {isOpen && <Button onClick={() => onNewChatIn(t.id)}>New chat</Button>}
+              <Actions>
+                {cs.length > 0 && <TrailButton of={{ taskId: t.id }} large />}
+                {isOpen && <Button onClick={() => onNewChatIn(t.id)}>New chat</Button>}
+              </Actions>
             </div>
             {cs.map((c) => (
-              <button key={c.id} className="two-lines" title={[model.account(c.accountId).name, model.modelLabel(c), model.ctxText(c)].filter(Boolean).join(', ')} onClick={() => onOpenChat(c.id)}>
+              <button key={c.id} className="two-lines" title={[accountText(model, c), model.modelLabel(c), model.ctxText(c)].filter(Boolean).join(', ')} onClick={() => onOpenChat(c.id)}>
                 <Sign is={signOf(model, c)} title={model.label(c)} />
                 <b>{c.name}</b>
                 <small>
-                  <Own account={model.account(c.accountId)} all={model.accounts} />
+                  <Own account={model.accountOf(c)} all={model.accounts} />
                   <span>
                     · {c.isCoder && 'writes code · '}
                     {saysOf(model, c)}

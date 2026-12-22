@@ -52,7 +52,7 @@ export interface OrchestratorBridge {
   onEngineState(listener: (state: EngineState) => void): () => void;
   retryEngine(): void; // after 'failed': try to start the engine again
   useDemo(): void; // after 'failed', on the user's choice: reload with demo data
-  pickFolder(): Promise<string | null>; // a native folder picker: the folder's path; null when cancelled
+  pickFolder(what?: 'record'): Promise<string | null>; // a native folder picker, for a repository or where a record goes: the folder's path; null when cancelled
   // Told now, on every change and when the app is started again; null when there is none.
   onNewBuild(listener: (build: NewBuild | null) => void): () => void;
   orchCommand(action: OrchAction): Promise<OrchCommand>; // rejects with why it did not work

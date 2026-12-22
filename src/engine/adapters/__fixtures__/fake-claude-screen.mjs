@@ -12,13 +12,13 @@
 // account. Its subagents go to the background, and each report is a turn of its own, unless the call or the app's hook says
 // run_in_background: false. From version 2.1.354 on a report is a line of its own, and a notice that nobody answers follows
 // its turn; before, that notice was the report. An account whose settings.json names an ANTHROPIC_BASE_URL is at its limit when that says so.
-// What a prompt does is its first word: BROKEN writes a line that is not JSON and one of an unknown shape before its answer, RENAMED answers in a line of an
+// What a prompt does is its first word: BROKEN writes a line that is not JSON and one of an unknown shape before its answer, CRON plans a prompt for later, CD <folder> leaves its shell there, RENAMED answers in a line of an
 // unknown type, HOLD works until Esc, MUTE does so without a word, RUN does so with a command that
 // needs no permission, ASK wants permission for a command (any key but Esc is yes, on the screen), SOON does so after 600 ms, QUESTION asks the user ("1" on the screen), LIMIT hits the account's limit once, ERR ends in an API error, CHILD
 // starts a command that outlives the turn, AGENT starts a subagent that starts another one, and calls again when it is
 // refused, BACK <ms> (anywhere) starts two in the background, of which one starts one too; they report after so long (without <ms>, once <record>.end is there), AGENTS runs a tree of agents until the file <record>.end is there (with
 // the word "behind" the turn does not wait for them, and the CLI goes on by itself once they are done), anything else is answered with "done: <prompt>". /menu opens a menu (Esc closes
-// it), /menu 2 one of two levels, "?" in an empty line the help (Esc closes that too, and the status does not tell it), /mode auto and /model <id> set these, /resume <id> opens a session, and /clear and /exit do what they do.
+// it), /menu 2 one of two levels, "?" in an empty line the help (Esc closes that too, and the status does not tell it), /mode auto and /model <id> set these, /remote-control turns that on, /resume <id> opens a session, and /clear and /exit do what they do.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -57,6 +57,9 @@ async function screen() {
   let mounted = false; // before this, keys go into the line and an Enter is lost
   let limited = '';
   let running = []; // agents that outlive the turn
+  let crons = []; // prompts for later
+  let shellAt = process.cwd(); // the folder that its shell stands in
+  let bridge = null; // Remote Control
   let afterStop = null;
   // Forked/branched lines held until the first write (or normal exit), as Claude Code 2.1.353 creates fork files late.
   let pendingForkLines = null;
@@ -64,8 +67,8 @@ async function screen() {
   record({ kind: 'start', args, pid: process.pid, settings, secret: JSON.stringify(process.env).includes('Bearer') });
 
   // Encode cwd under <root>/projects/ the same way Claude Code and prepareFork do.
-  const folder = fs.realpathSync(process.cwd()).replace(/[^a-zA-Z0-9]/g, '-');
-  const transcript = () => path.join(root, 'projects', folder, `${session}.jsonl`);
+  const inProjects = fs.realpathSync(process.cwd()).replace(/[^a-zA-Z0-9]/g, '-');
+  const transcript = () => path.join(root, 'projects', inProjects, `${session}.jsonl`);
   const flushFork = () => {
     if (!pendingForkLines) return;
     const lines = pendingForkLines;
@@ -100,7 +103,7 @@ async function screen() {
   const status = (s) => {
     fs.mkdirSync(path.dirname(entry), { recursive: true });
     const more = scenario.orders ? { cwd: process.cwd(), procStart, kind: 'interactive', entrypoint: prints ? 'sdk-cli' : 'cli', updatedAt: Date.now() } : {};
-    fs.writeFileSync(entry, JSON.stringify({ pid: process.pid, sessionId: session, status: s, ...more }));
+    fs.writeFileSync(entry, JSON.stringify({ pid: process.pid, sessionId: session, status: s, ...(bridge && { bridgeSessionId: bridge }), ...more }));
   };
   const draw = () => prints || process.stdout.write(`\r\x1b[K> ${line}`);
   // A command of the app's. It may end before it has read what it gets.
@@ -114,7 +117,7 @@ async function screen() {
   };
   const hook = async (event, body = {}) => {
     if (scenario.noHooks || !settings.hooks) return '';
-    const payload = JSON.stringify({ session_id: session, transcript_path: transcript(), permission_mode: mode, hook_event_name: event, ...body });
+    const payload = JSON.stringify({ session_id: session, transcript_path: transcript(), cwd: shellAt, permission_mode: mode, hook_event_name: event, ...body });
     const [h, also] = settings.hooks[event]?.[0].hooks ?? [];
     if (also) record({ kind: 'context', agent: body.agent_id, ...JSON.parse(command(also.command, payload)).hookSpecificOutput });
     if (h?.type === 'command') command(h.command, payload);
@@ -175,7 +178,7 @@ async function screen() {
       if (word === 'RENAMED') write({ type: 'model_reply', message: { content: how } });
       else if (order || report) speaks([{ type: 'text', text: how }]), prints && process.stdout.write(how);
       else says({ type: 'text', text: how });
-      await hook('Stop', { last_assistant_message: how, background_tasks: running });
+      await hook('Stop', { last_assistant_message: how, background_tasks: running, session_crons: crons });
       await afterStop?.();
       afterStop = null;
       write({ type: 'system', subtype: 'turn_duration' });
@@ -427,6 +430,8 @@ async function screen() {
       await (behind ? until('started') : null);
     }
     if (word === 'WAKE') await wake();
+    if (word === 'CD') shellAt = path.join(shellAt, prompt.slice(3));
+    if (word === 'CRON') crons = [{ id: 'c1', schedule: '0 9 * * *', recurring: true, prompt }];
     if (word === 'SOON') await new Promise((resolve) => setTimeout(resolve, 600));
     if (word === 'ASK' || word === 'SOON' || word === 'QUESTION') return ask(word, prompt);
     await hook('MessageDisplay', { message_id: randomUUID(), index: 0, delta: 'done', final: false });
@@ -625,6 +630,7 @@ async function screen() {
       return hook('SessionStart', { source: 'compact' }).then(() => record({ kind: 'compacted' }));
     }
     if (command === '/mode') return void (mode = rest);
+    if (command === '/remote-control') return void ((bridge = 'session_1'), status('idle'));
     if (command === '/model') return void ((model = rest), statusLine());
     if (command === '/menu') {
       status('waiting');

@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { GIVE_WORK, GO_ON, type AppState, type Chat, type ChatAgent, type ChatState, type Message, type Project, type RuleSet, type TranscriptItem } from '../shared/protocol';
 import { agentTree } from './agents';
+import { accountText } from './accountWords';
+import { boxOf } from './allProjects';
 import { makeDemo } from './demo/data';
+import { withSwarm } from './demo/swarm';
+import { needCards } from './home';
+import { areasOf } from './map/scene';
+import { sightOf } from './map/sight';
 import { Model, accountBlocked, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, goesOnNow, handoverForMode, inputText, isRunning, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, tellTimesAs, seenNow, taskRun, writePreview, withoutProject } from './model';
 import { span } from '../shared/describe';
 import { sameWorkOf } from './sameWork';
@@ -368,7 +374,7 @@ describe('the window', () => {
 
   it('a found chat gets no screen of its own, waits for its end there, and any other chat without one says why', () => {
     const c: Chat = { ...chats.find((x) => x.accountId === 'acc-work')!, openElsewhere: false, runs: null };
-    const on = { ...s.app!, ownScreen: { claude: true, gemini: true, local: false } };
+    const on = { ...s.app!, ownScreen: { claude: true, gemini: true, local: false, grok: false } };
     const m = new Model(on, {}, new Set(), NOW);
     const found: Chat = { ...c, found: 'terminal', closedAt: at };
     expect([hasScreen(m, found), hasScreen(m, c), whyNoScreen(m, c)]).toEqual([false, true, null]); // opening one starts no CLI
@@ -600,6 +606,24 @@ describe('the window', () => {
     const m = new Model({ ...app, accounts: all, limits: [], chats: [gemChat] }, {}, new Set(), NOW);
     expect(freeMoveAccount(m, gemChat)?.id).toBe(gemPersonal.id);
   });
+});
+
+it('a chat in the Claude app counts for no account, unless its session file says which one', () => {
+  const data = withSwarm(makeDemo(NOW), NOW);
+  const { app } = data.events.reduce(reduce, initialState);
+  const chat = app!.chats.find((c) => c.found === 'claude_app')!;
+  const seen = (runsOn?: string | null) => {
+    const model = new Model({ ...app!, chats: [{ ...chat, runsOn }] }, {}, new Set(), NOW, {});
+    const [c] = model.chats;
+    const project = model.project(chat.projectId)!;
+    return [accountText(model, c!), needCards(model)[0]!.where, sightOf(model, areasOf(model, project)[0]!, undefined).accounts.map((a) => a.text), boxOf(model, project, new Map()).cards[0]!.who.map((w) => w.account.name)];
+  };
+  const project = app!.projects.find((p) => p.id === chat.projectId)!.name;
+  const unknown = ['In the Claude app, may run on another account', `${project}, in the Claude app`, ['In the Claude app 1'], ['In the Claude app']];
+  expect(seen()).toEqual(unknown);
+  expect(seen(null)).toEqual(unknown);
+  const work = app!.accounts.find((a) => a.id === 'acc-work')!;
+  expect(seen(work.id)).toEqual([work.name, `${project}, ${work.name}, in the Claude app`, [`${shortName(work, app!.accounts)} 1`], [work.name]]);
 });
 
 it('two chats at the same work: each side reads what the other one did', () => {

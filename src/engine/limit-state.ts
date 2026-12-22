@@ -5,7 +5,8 @@
 //
 // none: at no limit.
 //   the user writes    It goes in. Do the rules let the chat move, and its account reads as full: choosing.
-//   a chat writes      The same. Without such a rule it is refused when the chat's model is known to be full.
+//   a chat writes      The same. Without such a rule it is refused when the chat's model is known to be full. (Wherever a
+//                      limit has a message refused, a tell is not: it waits in the chat, and who sent it hears so.)
 //   the rest: nothing here.
 //
 // choosing, for a cut turn: the app looks for an account.
@@ -42,18 +43,21 @@
 //
 // waits: it stands at its limit. Work may wait in it: a turn that was cut, or messages.
 //   the user writes    The brake is off. The rules let the chat move: choosing. Else it goes in, as a try, after the messages
-//                      that waited. Of a cut turn it says nothing.
+//                      that waited. Of a cut turn it says nothing. The same when they start it again ("Start it") and another
+//                      chat's message waits. A CLI that starts here for any other reason changes nothing: it stands at its limit.
 //   a chat writes      The rules let the chat move: choosing, and a cut turn goes on before it. Else it is refused.
 //   the user moves it  It is at no limit there and starts nothing: messages go in front of the next one, and a cut turn does
 //                      not go on. Did the app look for room for what waits just then, the user hears that it did not go on.
+//                      But with the rules a tell that came during the wait goes in, and the other messages with it.
 //   the user switches  With "go on": what waits goes on, a message or else the cut turn. Without: as a move.
 //     its model
 //   stop               What waits is over (below).
 //   room               That is: a reset time passes, a reading shows it, an account is signed in. With the rules, and work that
 //                      waits, the chat goes on by itself, here or where there is room, as the brake allows. Without them it is at
 //                      no limit, starts nothing, and the user hears what waits. With no reset time and no news of room, messages
-//                      are tried each limitRetryMs; a cut turn is not: after that time the user hears once that it waits. "Goes on by itself" is said of
-//                      a chat only once it has begun to, and not if it stands at a limit again by then.
+//                      are tried each limitRetryMs; a cut turn is not, nor a tell that came during the wait: after that time
+//                      the user hears once that it waits. "Goes on by itself" is said of a chat only once it has begun to, and
+//                      not if it stands at a limit again by then.
 //   restart            With a reset time it waits on; one that passed meanwhile starts nothing, and the user hears what waits.
 //                      Without one it is at no limit, starts nothing, and the user hears once what waits.
 //   the account goes   Signed out in the app while the chat's CLI lives: it is stopped, and the user hears what is not done.
@@ -222,13 +226,10 @@ export class Brake {
     this.tryAt = 0;
   }
 
-  // True: the app had started it by itself.
-  fresh(): boolean {
-    const started = this.startAt > 0;
+  fresh(): void {
     this.tried.clear();
     this.refusedAt.clear();
     this.tryAt = this.startAt = 0;
     this.early = false;
-    return started;
   }
 }

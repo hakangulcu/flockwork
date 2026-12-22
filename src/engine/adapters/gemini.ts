@@ -36,6 +36,7 @@ import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { exitCode } from '../../shared/checks.js';
 import type { Account, Effort, LimitWindow, ModelInfo, TranscriptItem } from '../../shared/protocol.js';
 import { EFFORTS, chatEnv, findCli, nearest, parseLine, parseVersion, removeDir, runCommand, withEmptyDir } from './common.js';
 import { listAcpChats, startAcpChat, startAcpProcess, type AcpAside, type AcpProgram, type AcpSink } from './acp.js';
@@ -45,7 +46,7 @@ import { geminiBrainDir, geminiEnv, geminiHome, inspectSecondaryGemini, isSecond
 import { GeminiAgents } from './gemini-agents.js';
 import { writeChatFolder } from './gemini-config.js';
 import { firstGeminiPrompt, geminiSubagentIds, logOf, readGeminiTranscript, type Call } from './gemini-log.js';
-import { geminiOpenElsewhereIds, geminiOpenSessions, geminiOpenSince, ownGeminiPids, type GeminiPresenceOptions } from './gemini-presence.js';
+import { geminiOpenElsewhereIds, geminiOpenSessions, geminiOpenSigns, geminiOpenSince, ownGeminiPids, type GeminiPresenceOptions } from './gemini-presence.js';
 import { AGY_SCREEN_ENV, GeminiScreen } from './gemini-screen.js';
 import { loadPty } from './pty-screen.js';
 import type { AccountProbe, Adapter, ChatProcess, LimitsRead, StartOptions } from './types.js';
@@ -322,6 +323,8 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
 
     openSessions: (accounts, processes, asked) => geminiOpenSessions(accounts, home, processes, options.presence, asked),
 
+    openSigns: (accounts) => geminiOpenSigns(accounts, home, command(), options.presence),
+
     openSince: geminiOpenSince,
 
     async describeSession(account, { sessionId, cwd }) {
@@ -351,7 +354,7 @@ function agyAcp(o: StartOptions, home: string, onTier: (tier: string) => void): 
     mode: (mode, readOnly) => (mode === 'auto' && !readOnly ? 'auto' : 'default'),
     steer: 'prompt', // checked live, see above
     isLimit: (error) => /quota|rate.?limit|resource.?exhausted|429|limit remaining/i.test(error),
-    mcpTool: (input) => (typeof input.ServerName === 'string' && typeof input.ToolName === 'string' ? { server: input.ServerName, tool: input.ToolName } : null),
+    mcpTool: (_name, input) => (typeof input.ServerName === 'string' && typeof input.ToolName === 'string' ? { server: input.ServerName, tool: input.ToolName } : null),
     exitCode: exitCodeOf,
     limits: { command: 'usage', read: parseAgyUsage },
     opened(answer) {
@@ -370,7 +373,7 @@ function agyAcp(o: StartOptions, home: string, onTier: (tier: string) => void): 
 // agy marks a shell command "completed" when it ran, whatever it exited with: a nonzero exit is a failure.
 function exitCodeOf(u: Json, text: string): number {
   const code = u.rawOutput && typeof u.rawOutput === 'object' ? (u.rawOutput.exitCode ?? u.rawOutput.exit_code) : undefined;
-  return typeof code === 'number' ? code : Number(/^Command exited with code (-?\d+)/.exec(text.trimStart())?.[1] ?? 0);
+  return typeof code === 'number' ? code : (exitCode(text) ?? 0);
 }
 
 // The subagents a chat starts, each in a session of its own: agy tells of them only in their logs, also after the turn.
@@ -386,7 +389,7 @@ class AgyAgents implements AcpAside {
       to.item(item);
       if (item.type === 'subagent' && item.status === 'started') this.look(); // also one that was woken: its end may be no line
     };
-    this.agents = new GeminiAgents(brain, server, said, (line) => to.unreadable(line), () => to.alive());
+    this.agents = new GeminiAgents(brain, server, said, (line) => to.unreadable(line), () => to.alive(), (by) => to.used(by));
   }
 
   opened(sessionId: string): void {

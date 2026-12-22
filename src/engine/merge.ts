@@ -136,6 +136,15 @@ export function compareLink(remoteUrl: string, base: string, branch: string): st
   return `https://github.com/${enc(m[1]!)}/${enc(m[2]!)}/compare/${enc(base)}...${enc(branch)}?expand=1`;
 }
 
+const linkOn = async (remote: string, t: Pick<TaskBranch, 'repoPath' | 'baseBranch' | 'branch'>) =>
+  compareLink((await git(t.repoPath, ['remote', 'get-url', '--push', remote])).out.split('\n')[0]!, t.baseBranch, t.branch);
+
+// That page for a branch that is on the remote, as last fetched; else null.
+export async function pushedLink(t: Pick<TaskBranch, 'repoPath' | 'baseBranch' | 'branch'>): Promise<string | null> {
+  const remote = await remoteOf(t.repoPath, t.baseBranch);
+  return remote && (await commitOf(t.repoPath, `refs/remotes/${remote}/${t.branch}`)) ? linkOn(remote, t) : null;
+}
+
 // Kept per pair of commits: after a busy time on the base it takes many git commands, and the panel asks often.
 const landedBefore = new Map<string, boolean>();
 async function hasLanded(repo: string, { head, base }: MergeCommits, signal?: AbortSignal): Promise<boolean> {
@@ -287,7 +296,7 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
 
   const tracking = `refs/remotes/${remote}/${t.branch}`;
   const there = remote ? await commitOf(repo, tracking) : '';
-  if (there) state.link = compareLink((await git(repo, ['remote', 'get-url', '--push', remote!])).out.split('\n')[0]!, t.baseBranch, t.branch);
+  if (there) state.link = await linkOn(remote!, t);
   state.behind = !(await holds(repo, head, at.base));
   state.commits = Number((await git(repo, ['rev-list', '--count', head, '--not', ...(remote ? [`--remotes=${remote}`] : [at.base])])).out) || 0;
 

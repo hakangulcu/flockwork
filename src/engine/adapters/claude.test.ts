@@ -1,9 +1,11 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import readline from 'node:readline';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CLAUDE_SHARED_ITEMS, createClaudeAccountFolder } from '../accounts.js';
 import { claudeArgs, claudeEnv, encodeClaudeFolder, prepareFork, removeStagedFork } from './claude-common.js';
+import { writeSettings } from './claude-hooks.js';
 import { listClaudeChats, readClaudeSessionCost, readClaudeTranscript } from './claude-history.js';
 import { parseClaudeReset, parseClaudeUsageJson } from './claude-usage.js';
 import { ScreenChat } from './claude-screen.js';
@@ -90,6 +92,50 @@ describe('claude adapter', () => {
     chat.prompt('Hi');
     await waitFor((e) => e.type === 'item' && e.item.type === 'subagent' && e.item.status === 'done');
     expect(events.flatMap((e) => (e.type === 'item' && e.item.type === 'subagent' ? [e.item.status] : e.type === 'state' ? [e.state] : []))).toEqual(['working', 'started', 'idle', 'done']);
+  });
+
+  it('can be ended after a turn, but not while a command runs behind it, or once it planned a prompt for later', async () => {
+    const task = (subtype: string, extra: object) => ({ out: { type: 'system', subtype, tool_use_id: 'toolu_B', ...extra } });
+    const { start } = setup({
+      turns: [
+        [task('task_started', { task_id: 'b1', task_type: 'local_bash', is_backgrounded: true }), result()],
+        [task('background_tasks_changed', { tasks: [] }), task('task_started', { task_id: 'b2', task_type: 'local_bash', is_backgrounded: false }), result()],
+      ],
+    });
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    const canSleep = (scheduled = false) => chat.canSleep!({ contextTokens: null, permissionMode: 'manual', scheduled: () => scheduled });
+    chat.prompt('One');
+    expect(canSleep()).toBe(false);
+    await waitFor((e) => e.type === 'state' && e.state === 'idle');
+    expect(canSleep()).toBe(false);
+    events.length = 0;
+    chat.prompt('Two');
+    await waitFor((e) => e.type === 'state' && e.state === 'idle');
+    expect([canSleep(), canSleep(true)]).toEqual([true, false]);
+  });
+
+  it('cannot be ended in another mode than the app would start it in: plan mode would be gone', async () => {
+    const init = (permissionMode: string) => ({ out: { type: 'system', subtype: 'init', session_id: SID, permissionMode } });
+    const calls = (name: string) => [assistant([{ type: 'tool_use', id: name, name, input: {} }]), toolResult(name, 'ok')];
+    const { start } = setup({
+      turns: [
+        [init('default'), ...calls('EnterPlanMode'), result()],
+        [init('plan'), result()],
+        [init('plan'), ...calls('ExitPlanMode'), result()],
+        [init('acceptEdits'), result()],
+      ],
+    });
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    const can = async () => {
+      events.length = 0;
+      chat.prompt('Go');
+      await waitFor((e) => e.type === 'state' && e.state === 'idle');
+      return chat.canSleep!({ contextTokens: null, permissionMode: 'manual', scheduled: () => false });
+    };
+    expect([await can(), await can(), await can(), await can()]).toEqual([false, false, true, false]);
+    expect(chat.canSleep!({ contextTokens: null, permissionMode: 'accept_edits', scheduled: () => false })).toBe(true);
   });
 
   it('maps a turn of stream-json to transcript items and events', async () => {
@@ -631,6 +677,25 @@ describe('claude adapter', () => {
     expect(await turnCost(0.3, 0.02)).toEqual([0.02, 0.02]); // a CLI that counts from zero again
   });
 
+  it('is not brought down by a CLI that ends before it was asked anything', async () => {
+    const real = readline.createInterface;
+    vi.spyOn(readline, 'createInterface').mockImplementationOnce(((o: readline.ReadLineOptions) => {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 300); // the CLI is over before the app writes to it
+      return real(o);
+    }) as typeof real);
+    const thrown: unknown[] = [];
+    const caught = (err: unknown) => void thrown.push(err);
+    process.prependListener('uncaughtException', caught);
+    try {
+      const adapter = createClaudeAdapter({ command: '/usr/bin/false', home: tempDir() });
+      expect(await adapter.probe(account('claude'))).toMatchObject({ installed: true, signedIn: null });
+      await new Promise((r) => setTimeout(r, 50));
+    } finally {
+      process.off('uncaughtException', caught);
+    }
+    expect(thrown).toEqual([]);
+  });
+
   it('probes the account without a model call', async () => {
     const signedIn = setup({
       init: {
@@ -925,7 +990,7 @@ describe('claude adapter', () => {
         message: { role: 'user', content: 'This session is being continued from a previous conversation...' },
       }),
       // >256 KB trailing noise after the last assistant line so listClaudeChats misses model,
-      // while readClaudeTranscript's 2 MB tail still recovers it.
+      // while readClaudeTranscript still recovers it.
       JSON.stringify({ type: 'progress', pad: 'z'.repeat(300_000) }),
       // Earlier valid cost-state, newer valid cost-state, then invalid ones that must be ignored.
       JSON.stringify({ type: 'cost-state', sessionId: 'main-1', totalCostUSD: 0.42 }),
@@ -950,7 +1015,7 @@ describe('claude adapter', () => {
 
     const tr = await readClaudeTranscript(acc, home, 'main-1');
     expect(tr).not.toBeNull();
-    expect(tr!.truncated).toBe(true);
+    expect(tr!.truncated).toBe(false); // the padding is nothing that the app uses
     expect(tr!.model).toBe('claude-sonnet-5-5');
     expect(tr!.costUsd).toBeCloseTo(1.200292, 6);
     expect(readClaudeSessionCost(mainFile)).toBeCloseTo(1.200292, 6);
@@ -966,9 +1031,9 @@ describe('claude adapter', () => {
       ].join('\n') + '\n',
     );
     expect(readClaudeSessionCost(buriedFile)).toBeCloseTo(0.75, 6);
-    expect(tr!.userPrompts).toEqual(['fix token refresh']);
-    expect(tr!.entries.map((e) => e.item.type)).toEqual(['user_text', 'thinking', 'tool_call', 'tool_result', 'assistant_text']);
-    const result = tr!.entries[3]!.item;
+    expect(tr!.userPrompts).toEqual(['early prompt', 'fix token refresh']);
+    expect(tr!.entries.map((e) => e.item.type)).toEqual(['user_text', 'user_text', 'thinking', 'tool_call', 'tool_result', 'assistant_text']);
+    const result = tr!.entries[4]!.item;
     expect(result.type).toBe('tool_result');
     if (result.type === 'tool_result') {
       expect(result.text.length).toBeLessThan(4100);
@@ -977,6 +1042,51 @@ describe('claude adapter', () => {
       expect(result.diffs?.[0]?.path).toBe('auth.ts');
     }
     expect(await readClaudeTranscript(acc, home, '../escape')).toBeNull();
+  });
+
+  it("reads back to the user's orders of the last day, past all that the CLI copies into the session file", async () => {
+    const home = tempDir();
+    const dir = path.join(home, '.claude', 'projects', '-work-app');
+    fs.mkdirSync(dir, { recursive: true });
+    const now = Date.parse('2026-12-22T12:00:00.000Z');
+    let n = 0;
+    const order = (min: number, text: unknown) => {
+      const timestamp = new Date(now - min * 60_000).toISOString();
+      const uuid = `u${n++}`;
+      const data = 'iVBORw0K'.repeat(20_000);
+      const says = (id: string, stop_reason: string, block: object) => ({ type: 'assistant', uuid: `${uuid}-${id}`, timestamp, message: { model: 'claude-opus-5-6', stop_reason, content: [block] } });
+      return [
+        { type: 'user', uuid, timestamp, origin: { kind: 'human' }, message: { role: 'user', content: text } },
+        // The request as it was sent, and what else stands there once per request.
+        { type: 'api-request-blob', sessionId: SID, hash: uuid, message: { role: 'user', content: [{ type: 'text', text: 'x'.repeat(300_000) }] } },
+        { parentUuid: uuid, isSidechain: false, attachment: { type: 'prompt_snapshot', systemPrompt: ['y'.repeat(100_000)] }, type: 'attachment', uuid: `${uuid}-p`, timestamp },
+        says('a', 'tool_use', { type: 'tool_use', id: `t-${uuid}`, name: 'Read', input: { file_path: '/a.png' } }),
+        { type: 'user', uuid: `${uuid}-r`, timestamp, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t-${uuid}`, content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data } }] }] }, toolUseResult: { type: 'image', file: { base64: data } } },
+        says('b', 'end_turn', { type: 'text', text: 'Seen' }),
+      ];
+    };
+    const read = async (id: string, ...lines: object[]) => {
+      fs.writeFileSync(path.join(dir, `${id}.jsonl`), lines.map((l) => JSON.stringify(l) + '\n').join(''));
+      const t = (await readClaudeTranscript(account('claude'), home, id))!;
+      return { ...t, orders: t.entries.flatMap(({ item }) => (item.type === 'user_text' ? [item.text] : [])) };
+    };
+    const many = (count: number, min: (i: number) => number, name: string) => Array.from({ length: count }, (_, i) => order(min(i), `${name} ${i}`)).flat();
+    const names = (count: number, name: string, from = 0) => Array.from({ length: count }, (_, i) => `${name} ${i + from}`);
+    // Written while the chat worked, and with a reminder of the CLI in front.
+    const middle = { parentUuid: 'x', isSidechain: false, attachment: { type: 'queued_command', prompt: 'And the logout', commandMode: 'prompt', origin: { kind: 'human' }, humanTurn: true }, type: 'attachment', uuid: 'q', timestamp: new Date(now).toISOString() };
+    const reminded = [{ type: 'text', text: '<system-reminder>\nThe plan is open.\n</system-reminder>' }, { type: 'text', text: 'Take the plan' }];
+    const day = await read('day', { type: 'mode', mode: 'auto' }, ...many(12, (i) => 600 - i, 'Order'), ...order(2, reminded), ...order(1, 'Fix the login'), middle);
+    expect(day).toMatchObject({ truncated: false, orders: [...names(12, 'Order'), 'Take the plan', 'Fix the login', 'And the logout'] });
+    expect(day.entries.filter(({ item }) => item.type === 'tool_result')).toHaveLength(14);
+    expect(day.cursor!.offset).toBe(fs.statSync(path.join(dir, 'day.jsonl')).size);
+
+    // Of a longer one the last 20 orders, and all of the last day, from an order on; and it says that there was more.
+    const DAY = 24 * 60;
+    const long = await read('long', ...many(30, (i) => (30 - i) * DAY, 'Day'));
+    expect(long).toMatchObject({ truncated: true, orders: names(20, 'Day', 10) });
+    expect(long.entries[0]!.item).toMatchObject({ type: 'user_text', text: 'Day 10' });
+    const busy = await read('busy', ...order(4 * DAY, 'Before'), ...order(3 * DAY, 'Long ago'), ...many(30, (i) => 60 - i, 'Now'));
+    expect(busy).toMatchObject({ truncated: true, orders: ['Long ago', ...names(30, 'Now')] });
   });
 
   it("never passes a parent Claude Code session's variables to a chat", () => {
@@ -1044,6 +1154,15 @@ describe('claude adapter', () => {
     removeStagedFork(srcFile, srcFile);
     expect(fs.existsSync(srcFile)).toBe(true);
 
+    // A long session (it is copied in another way): what one of the two gets afterwards is not in the other.
+    fs.writeFileSync(srcFile, `${'x'.repeat(99)}\n`.repeat(90_000));
+    fs.utimesSync(srcFile, 1, 1);
+    const long = prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: srcRoot, sessionId: SID, srcCwd: cwdA, dstCwd: cwdB })!.stagedPath!;
+    expect(fs.readFileSync(long).equals(fs.readFileSync(srcFile))).toBe(true);
+    expect(fs.statSync(long).mtimeMs).toBeGreaterThan(Date.now() - 60_000);
+    fs.appendFileSync(long, 'more\n');
+    expect(fs.statSync(srcFile).size).toBe(9_000_000);
+
     // Missing source returns null.
     expect(prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: dstRoot, sessionId: 'missing-id', srcCwd: cwdA, dstCwd: cwdA })).toBeNull();
 
@@ -1063,6 +1182,15 @@ describe('claude adapter', () => {
     };
     expect(claudeArgs(baseOpts, SID, '/tmp/mcp.json')).toEqual(expect.arrayContaining(['--resume', SID, '--fork-session']));
     expect(claudeArgs({ ...baseOpts, resumeSessionId: null }, SID, '/tmp/mcp.json')).not.toContain('--fork-session');
+  });
+
+  it("refuses by itself what the company's rules forbid: a push, also of a coder, and Auto chosen on its screen", () => {
+    const dir = tempDir();
+    const o: StartOptions = { account: account('claude'), cwd: dir, model: 'sonnet', effort: null, permissionMode: 'manual', readOnly: false, resumeSessionId: null, instructions: '', mcp: MCP, saveImage: () => null };
+    const args = claudeArgs({ ...o, forbids: { push: true } }, SID, null);
+    expect(args[args.indexOf('--disallowedTools') + 1]).toBe('Bash(git push:*),Bash(gh pr create:*)');
+    const settings = JSON.parse(fs.readFileSync(writeSettings(dir, 'http://127.0.0.1:1', 'secret', null, false, true), 'utf8'));
+    expect(settings).toMatchObject({ disableAutoMode: 'disable', permissions: { disableBypassPermissionsMode: 'disable' } });
   });
 
   it('costs a forked session from the source session total instead of double-charging it', async () => {
