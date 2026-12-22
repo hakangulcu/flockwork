@@ -24,9 +24,11 @@ export function TeamSide({ s, thing, c }: { s: SideProps; thing: ListOf<'team'>;
   const work = of('working').filter((x) => !quiet.includes(x));
   const more = all.length === c.agents?.length ? (c.agentsMore ?? 0) : 0; // of the whole chat: those the list has no room for
   const said = [!/^\d/.test(thing.name) && count(all.length, 'agent', MANY), of('working').length && `${of('working').length} at work`, of('done').length && `${of('done').length} finished`, of('failed').length && `${of('failed').length} failed`, of('stopped').length && `${of('stopped').length} stopped`, more && `${more} more ended today`];
+  const title = thing.name.split(', ');
+  const news = said.filter((x) => x && !title.some((t) => x === t || x === `${t} today`)).length > 0; // else the title says all of it
   const one = new Set(all.map((x) => x.a.state)).size === 1; // the line above says already which ones
   return (
-    <Frame s={s} thing={thing} name={thing.name} who={<Of model={model} c={c} onGo={s.onGo} />} about={<p className="s-words">{said.filter(Boolean).join(' · ')}</p>}>
+    <Frame s={s} thing={thing} name={thing.name} who={<Of model={model} c={c} onGo={s.onGo} />} about={news && <p className="s-words">{said.filter(Boolean).join(' · ')}</p>}>
       <Body thing={thing}>
         <Some title="Failed" of={newest(of('failed'))} s={s} />
         <Some title="Silent for more than 6 min" of={quiet} s={s} />

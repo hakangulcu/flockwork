@@ -36,7 +36,9 @@ function open(day: Day, w: number, h: number): Model {
   return m;
 }
 type Word = { s: string; x0: number; x1: number; y0: number; y1: number; size: number };
-function drawn(m: Model) {
+const drawn = (m: Model) => (layout(m), drawnAs(m));
+// As it stands: without another step of the layout.
+function drawnAs(m: Model) {
   const words: Word[] = [];
   const covered: string[] = [];
   let card: [number, number, number, number] | null = null;
@@ -76,7 +78,6 @@ function drawn(m: Model) {
     },
   };
   const all = new Proxy(g, { get: (o, key) => (key in o ? o[key as keyof typeof o] : () => {}), set: (o, key, v) => Reflect.set(o, key, v) });
-  layout(m);
   paint(m, all as unknown as CanvasRenderingContext2D, colours, 1, false);
   return { words, lines, covered };
 }
@@ -302,6 +303,32 @@ it('the name of a team stands over those who are left of it, not on another team
   expect(said(m)).toEqual(expect.arrayContaining(['Fault hunt', '1 at work', 'Second look', '2 at work', '3 agents finished']));
 });
 
+it.each([[1440, 900, 0], [1440, 640, 2]])('what is said beside the name of an agent ends before the words under him, whole or not at all: %i x %i, level %i', (w, h, level) => {
+  const day = dayOf('three', NOW);
+  const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
+  const names = ['Prices', 'Photo sizes', 'Return labels', 'Gift cards', 'Tax rules', 'Old orders', 'Delivery page', 'Shelf plan', 'Winter coats', 'Voucher text', 'Search words', 'Red boxes']; // no team: they stand at both sides
+  const agents = names.map((name, i): MapAgent => ({ id: `w${i}`, parentId: null, callId: '', name, kind: 'researcher', state: 'working', step: 'Compares both lists with the invoice of the shop, line by line, and says which of the prices differ', startedAt: at(60), endedAt: null, lastAt: at(i % 3 ? 1 : 9) }));
+  const m = open({ ...day, app: { ...day.app, chats: day.app.chats.slice(0, 1).map((c) => ({ ...c, state: 'working' as const, agents })) } }, w, h);
+  const c = m.chats[0]!;
+  m.older = ['x', 'y', 'z'].map((id) => ({ id, name: id }));
+  m.level = level;
+  layout(m);
+  byHand(m);
+  [m.k, m.tx, m.ty] = [1, 0, 0];
+  const x = m.him.x;
+  let near = 0;
+  // Whatever height he has beside it: each agent at the left stands at that of the words under him once.
+  for (let y = c.y - 330; y <= c.y + 230; y += 4) {
+    [m.him.y, m.tx, m.ty] = [y, 200 - x, 300 - y];
+    const { words } = drawnAs(m);
+    const older = words.find((q) => q.s === '3 older chats')!;
+    const beside = words.filter((q) => q.y0 < older.y1 && q.y1 > older.y0 && q.x0 > 100 && q.x1 < c.x - half(m) + m.tx - 40 && q !== older);
+    near += beside.length;
+    expect(beside.filter((q) => q.x0 < older.x1 + 11.9).map((q) => `${y - c.y} ${q.s}`)).toEqual([]);
+  }
+  expect(near).toBeGreaterThan(4);
+});
+
 it('a chat alone on the map keeps its agents beside it and has no list', () => {
   const day = crew(6, { work: 1 });
   const m = fitted({ ...day, app: { ...day.app, chats: day.app.chats.slice(0, 1) } }, 900, 560);
@@ -356,6 +383,30 @@ it('when chats come the list loses its rows from the end and then goes, and the 
   expect([seen.size > 1, had, said(m).includes('5 finished')]).toEqual([true, [], true]);
   const back = [10, 30, 66, 68, 70, 72, 74].map((s) => later(m, six(), s).length);
   expect(back).toEqual([0, 0, 0, 0, 1, 1, 2]);
+});
+
+it('when a chat unfolds each row of its list comes once the card below has made room for it, and only then it can be pressed', () => {
+  const m = fitted(six(), 2324, 1189);
+  const all = ['a', 'c', 'd'].map((id) => m.byId.get(id) as Chat).sort((p, q) => p.y - q.y);
+  for (const [c, back] of [[all[0]!, all[2]!], [all[1]!, all[0]!]] as const) {
+    m.unfolded = back.id;
+    rest(m);
+    m.dt = 1 / 60;
+    m.unfolded = c.id;
+    recountRows(m);
+    const [bad, came]: [string[], number[]] = [[], []];
+    for (let i = 0; i < 90; i++) {
+      const { words } = drawn(m);
+      look(m);
+      const tops = m.chats.filter((q) => q !== c && q.y > c.y && Math.abs(q.x - c.x) < 2 * half(m)).flatMap((q) => ground(m, q).map((b) => (q.y + b[1]) * m.k + m.ty));
+      const list = words.filter((w) => w.y0 > (c.y + c.h! / 2) * m.k + m.ty && w.x0 > (c.x - half(m)) * m.k + m.tx && w.x1 < (c.x + half(m)) * m.k + m.tx && w.y0 < Math.min(...tops) + 200 && /finished|cut|Screen|more/.test(w.s));
+      bad.push(...list.filter((w) => w.y1 > Math.min(...tops) - 8 && w.y0 < Math.min(...tops)).map((w) => `${i} ${w.s}`));
+      came.push(m.hits.filter(([id]) => c.list.some((o) => o.id === id)).length);
+    }
+    expect([c.id, bad]).toEqual([c.id, []]);
+    expect([came[0], came.at(-1), came.every((n, i) => !i || n >= came[i - 1]!)]).toEqual([0, c.list.length, true]);
+    expect(c.list.length).toBeGreaterThan(1);
+  }
 });
 
 it('the rows are counted only when something changed, not in the frame in which it came, and not again in each frame while the map glides', () => {
