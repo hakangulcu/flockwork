@@ -2008,6 +2008,33 @@ it('along the line of a lead a long name and the time stand whole, in two rows i
   expect(seen.alone).toBeGreaterThan(0);
 });
 
+it('words along the line of a lead keep clear of its agents, 24 from their names and dots: else they read as words of one of them', () => {
+  const r = random(31);
+  const near: string[] = [];
+  const stood = { words: 0, title: 0 };
+  for (let n = 0; n < 160; n++) {
+    const { m, his, led, said, places } = invented(r, n);
+    const day = spoken(his, led, [...said, ['b', led[0]!, 30, TOLD[n % 5]!], [led[0]!, 'b', 2, TOLD[(n + 1) % 5]!]]);
+    const like = dayOf('stress', NOW).app.chats.flatMap((c) => c.agents ?? [])[0]!;
+    const agents = (id: string) => Array.from({ length: [2, 5, 9, 16, 30][n % 5]! }, (_, i) => ({ ...like, id: `${id}w${i}`, name: `Agent ${i} reads the list`, state: 'working' as const, endedAt: null }));
+    // The lead has them; or another one, and so those of the lead are folded.
+    put(m, { ...day, app: { ...day.app, chats: day.app.chats.map((c) => ({ ...c, agents: c.id === 'b' ? agents('b') : c.id === 'a' && n % 3 === 0 ? [...agents('a'), ...agents('a2')] : [] })) } }, n % 2 ? places : {});
+    if (n % 4 > 1) byHand(m);
+    const { words } = drawn(m);
+    const [k, tx, ty] = [m.k, m.tx, m.ty];
+    const names = words.filter((w) => /^Agent \d+|reads the list$/.test(w.s)).map((w) => [w.s, w.x0, w.y0, w.x1, w.y1] as const);
+    const dots = m.agents.filter((a) => a.app > 0.5 && a.hp !== undefined && !a.listed && a.chat.inside > 0.5).map((a) => [`dot of ${a.id}`, a.gx * k + tx - 3 * k, a.gy * k + ty - 3 * k, a.gx * k + tx + 3 * k, a.gy * k + ty + 3 * k] as const);
+    for (const { block: b } of m.sayings.values()) {
+      if (!/^b:(up|dn)$/.test(b.id)) continue;
+      stood[b.whole ? 'words' : 'title']++;
+      const box = [b.box[0] * k + tx, b.box[1] * k + ty, b.box[2] * k + tx, b.box[3] * k + ty] as const;
+      for (const [s, x0, y0, x1, y1] of [...names, ...dots]) if (x0 < box[2] + 23 * k && x1 > box[0] - 23 * k && y0 < box[3] + 23 * k && y1 > box[1] - 23 * k) near.push(`${n}: "${b.rows.map((q) => q.s).join(' ')}" and ${s}`);
+    }
+  }
+  expect(near).toEqual([]);
+  expect([stood.words > 20, stood.title > 0]).toEqual([true, true]);
+});
+
 // Only what is wrong with the words on its lines: what he holds lies over cards, and lines go on behind them.
 const ofLines = (m: Model, d: ReturnType<typeof drawnAs>): string[] => {
   const own = new Set([...m.sayings.values()].flatMap(({ block }) => block.rows.map((q) => q.s)));

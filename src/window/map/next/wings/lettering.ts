@@ -8,7 +8,7 @@ import { KEPT, along, boxAt, isAlone, lineOf, meets, over, placeOf, stands, type
 import { wanted } from './camera';
 import { closes, isClear, rests } from './edge';
 import { foldedWords } from './layout';
-import { calm, level, mix, one, wide, type Chat, type Colour, type Look, type Model, type Msg, type Talk } from './model';
+import { calm, isLive, level, mix, one, wide, type Agent, type Chat, type Colour, type Look, type Model, type Msg, type Talk } from './model';
 import { elsewhere, half, inLine, leadCurves, lineY, talkCurves, winged, type Curve } from './paths';
 import { width, wrap } from './text';
 import { cap, isLarge, lastOf, latest, leadOf, plural, saying, short, since, when } from './world';
@@ -102,6 +102,7 @@ const STILL = 6; // px a second: slower than this it stands, for the eye
 const CHANGED = 1.5; // px that something stands elsewhere than when places were looked for
 const COUNT = 2; // the form that says only how many messages; along the line of a lead: only whom and when
 const NUMBER = 3; // there: only how many messages
+const TEAM = 24; // px from words along the line of a lead to its agents, else they read as words of one of them
 const [ROOM, WIRE] = [8, 6]; // px from words in their own room to cards and to lines
 const [OUT, IN] = [8, 4.2]; // how fast words go and come: 0.13 s and 0.24 s
 
@@ -183,6 +184,24 @@ function thingsOf(m: Model): Thing[] {
   for (const { frame: f, chats } of m.bunches) {
     const x = Math.min(...chats.map((c) => c.x - H));
     out.push({ id: '', box: [x, f.y, x + 2 * H, f.y + m.head] });
+  }
+  return out;
+}
+export const isHidden = (m: Model, a: Agent): boolean => a.app < 0.02 || a.hp === undefined || (a.chat.open < 0.02 && !isLive(a)) || (a.chat.open > 0.98 && !calm(m, a.chat) && !!a.indent && a.hp < 2);
+// The dots at the right of a chat, and the names beside them, each as far as the wing goes.
+function agentsOf(m: Model, c: Chat): Box[] {
+  const out: Box[] = [];
+  const names = c.open > 0.5;
+  for (const a of c.agents) {
+    if (a.sg < 0 || a.app < 0.5 || isHidden(m, a)) continue;
+    out.push([a.gx - 4, a.gy - 4, a.gx + 4, a.gy + 4]);
+    if (!names) continue;
+    if (calm(m, c)) {
+      if (a.note && (a.na ?? 0) > 0.02) out.push([a.gx, c.y + a.ny! - a.note.h / 2, c.x + c.ext.R, c.y + a.ny! + a.note.h / 2]);
+    } else if (a.w! > 0.5) {
+      const high = Math.max(8.5 * (a.nl ?? 1) + 4 * m.Z, a.hp! / 2 - 4);
+      out.push([a.gx, a.y - high, c.x + c.ext.R, a.y + high]);
+    }
   }
   return out;
 }
@@ -513,7 +532,8 @@ function placed(m: Model, known: Known, talks: TalkLine[], look: boolean, tries:
     const owner = o.of === 'you' ? o.id : o.of;
     const others = [...things.filter((b) => (b.lane ? o.beside.length === 1 && whose.has(b.id) : !whose.has(b.id))), ...own.filter((b) => b.id !== owner)];
     const lines = lasting.filter((l) => l.id !== o.line?.id);
-    const free = (some: readonly Block[], card: number) => some.every((b) => !others.some((t) => over(b.box, t.box, card)) && !(o.line && meets(o.line, b.box, WIRE - 1)) && !lines.some((l) => meets(l, b.box, WIRE - 1, o.line)));
+    const team = look && o.beside.length === 1 && o.of !== 'you' ? agentsOf(m, o.beside[0]!) : [];
+    const free = (some: readonly Block[], card: number) => some.every((b) => !team.some((t) => over(b.box, t, TEAM)) && !others.some((t) => over(b.box, t.box, card)) && !(o.line && meets(o.line, b.box, WIRE - 1)) && !lines.some((l) => meets(l, b.box, WIRE - 1, o.line)));
     let got: Way | undefined;
     if (had?.side === 'own') for (const way of o.own()) if (way.place.form === had.form && way.place.u === had.u && free(way.blocks, KEPT)) got = way;
     // What it has is kept, unless there is room for more of its words.

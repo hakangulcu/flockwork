@@ -9,7 +9,7 @@ import { closed, closes, ends, farOut, isLoose, isSeen, seat, stands } from './e
 import { HALVES, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, one, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Talk } from './model';
 import { agentCurve, at, half, leadCurves, part, tripCurves, type Curve } from './paths';
 import { over, type Box } from './beside';
-import { headed, inSight, lettering, shownNow, thick, type Shown, type TalkLine } from './lettering';
+import { headed, inSight, isHidden, lettering, shownNow, thick, type Shown, type TalkLine } from './lettering';
 import { roofOf } from './rows';
 import { clean, font, grown, width, widthAt, wrap, wrapAt } from './text';
 import { foldedWords } from './layout';
@@ -176,7 +176,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
 
   /* ---------- 2. who works for whom: even at work, dotted when silent for long ---------- */
 
-  const hidden = (a: Agent) => a.app < 0.02 || a.hp === undefined || (a.chat.open < 0.02 && !isLive(a)) || (a.chat.open > 0.98 && !calm(m, a.chat) && a.indent && a.hp < 2);
+  const hidden = (a: Agent) => isHidden(m, a);
   function agentLine(a: Agent): void {
     if (hidden(a)) return;
     const [hot, quiet, live] = [isOn(a.id), isSilent(m, a), isLive(a)];
