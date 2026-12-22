@@ -1,6 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
+import { EvenShards } from './test/run.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url));
 
@@ -17,6 +18,9 @@ export default defineConfig({
     include: ['src/**/*.test.ts', 'test/**/*.test.ts'],
     exclude: ['**/node_modules/**', 'dist/**', '.claude/**'],
     environment: 'node',
-    testTimeout: 20_000, // the engine tests run real git and real processes, slow on a busy Mac
+    globalSetup: `${root}test/run.ts`,
+    sequence: { sequencer: EvenShards },
+    testTimeout: 60_000, // the engine tests run real git and real processes, slow on a busy Mac; a wait of theirs that fails says so before
+    hookTimeout: 60_000,
   },
 });
