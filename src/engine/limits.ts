@@ -906,7 +906,9 @@ export class AtLimit {
       cannotRun: (a) => host.cannotRun(a),
       isWalled: (fromId, toId) => !host.canMove(fromId, toId) || !mayTalk(toId),
       now: host.now(),
-      ...(accountFull ? {} : { requiredModel: key, currentModel: model, currentEffort: rules.defaults.effort }),
+      requiredModel: accountFull ? null : key,
+      currentModel: model,
+      currentEffort: rules.defaults.effort,
     });
     return picked ?? account;
   }

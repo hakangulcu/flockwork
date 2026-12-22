@@ -163,16 +163,13 @@ export function pickHandoverAccount(input: PickHandoverInput): Account | null {
     if (input.cannotRun(account)) continue;
     const lim = input.limits.get(id);
     if (isAccountFull(lim, input.now).full) continue;
-    if (input.requiredModel) {
-      if (isModelFull(lim, input.requiredModel, input.now).full) continue;
-      if (currentAccount && input.currentModel) {
-        const mapped = mapModelAndEffort(currentAccount, account, input.currentModel, input.currentEffort ?? null, input.rules);
-        if (!sameModelFamily(currentAccount, input.currentModel, account, mapped.model)) continue;
-        const mappedKey = claudeModelKey(mapped.model, account.models);
-        if (mappedKey && isModelFull(lim, mappedKey, input.now).full) continue;
-      } else if (input.currentProvider !== null && account.provider !== input.currentProvider) {
-        continue;
-      }
+    if (isModelFull(lim, input.requiredModel, input.now).full) continue;
+    if (currentAccount && input.currentModel) {
+      const mapped = mapModelAndEffort(currentAccount, account, input.currentModel, input.currentEffort ?? null, input.rules);
+      if (input.requiredModel && !sameModelFamily(currentAccount, input.currentModel, account, mapped.model)) continue;
+      if (isModelFull(lim, claudeModelKey(mapped.model, account.models), input.now).full) continue; // the model it would have there
+    } else if (input.requiredModel && input.currentProvider !== null && account.provider !== input.currentProvider) {
+      continue;
     }
     eligible.push({
       account,

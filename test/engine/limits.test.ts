@@ -697,3 +697,36 @@ it('with the rule off, a chat on an account that reads as full still gets a mess
   await h.waitFor(() => prompts('A').length === 2, 'both turns');
   expect(at('A')).toBe('Work');
 });
+
+const HOUR = 3_600_000;
+const soon = (ms: number) => new Date(Date.now() + ms).toISOString();
+// What a reading says of an account from here on: how full its 5 hours are, and until when Sonnet is full there.
+function reads(says: Record<string, { fiveHour?: number; sonnetUntil?: string }>, resetsAt = FAR): void {
+  h.claude.readLimits = async ({ name }) => {
+    const { fiveHour = 5, sonnetUntil } = says[name] ?? {};
+    return { fiveHour: { usedPct: fiveHour, resetsAt }, weekly: { usedPct: 5, resetsAt: FAR }, ...(sonnetUntil ? { models: { sonnet: { usedPct: 100, resetsAt: sonnetUntil } } } : {}) };
+  };
+}
+
+it('does not go to an account where its own model is full: not with a cut turn, which waits for the first one with room for it, and not as a new chat', async () => {
+  await h.close();
+  await start({ accounts: [...ACCOUNTS, { ...ACCOUNTS[1]!, name: 'Third', configDir: '~/.claude-third' }] });
+  await h.setup({ A: 'Work', B: 'Work' });
+  const [hour, days] = [soon(HOUR), soon(72 * HOUR)];
+  reads({ Personal: { sonnetUntil: days } });
+  await Promise.all(['Work', 'Personal', 'Third'].map(read));
+  full = { Work: hour };
+  for (const name of ['A', 'B']) limited(name);
+  await rule('order', ['Personal']);
+  await send('A', 'the job');
+  await h.waitFor(() => h.chat('A').state === 'account_limit', 'it waits');
+  expect([at('A'), h.chat('A').limitResetsAt]).toEqual(['Work', hour]);
+  await rule('order', ['Personal', 'Third']);
+  await send('B', 'the job');
+  await h.waitFor(() => done('B'), 'it goes on');
+  expect([at('B'), told().filter((t) => t.startsWith('B moved to ')).length]).toEqual(['Third', 1]);
+  const rules = h.engine.snapshot().rules.find((r) => r.scope.level === 'app')!;
+  await h.cmd({ type: 'set_rules', rules: { ...rules, defaults: { ...rules.defaults, accountId: h.account('Work').id } } });
+  h.engine.toolOpenChat(id('A'), { name: 'New', purpose: 'helps', reason: 'test' });
+  expect(at('New')).toBe('Third');
+});
