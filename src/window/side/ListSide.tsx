@@ -23,7 +23,7 @@ export function TeamSide({ s, thing, c }: { s: SideProps; thing: ListOf<'team'>;
   const quiet = of('working').filter((x) => isSilent(x.a, model.now, c.agents));
   const work = of('working').filter((x) => !quiet.includes(x));
   const more = all.length === c.agents?.length ? (c.agentsMore ?? 0) : 0; // of the whole chat: those the list has no room for
-  const said = [!/^\d/.test(thing.name) && `${count(all.length, 'agent', MANY)}${more ? ` and ${more} more` : ''}`, of('working').length && `${of('working').length} at work`, of('done').length && `${of('done').length} finished`, of('failed').length && `${of('failed').length} failed`, of('stopped').length && `${of('stopped').length} stopped`];
+  const said = [!/^\d/.test(thing.name) && count(all.length, 'agent', MANY), of('working').length && `${of('working').length} at work`, of('done').length && `${of('done').length} finished`, of('failed').length && `${of('failed').length} failed`, of('stopped').length && `${of('stopped').length} stopped`, more && `${more} more ended today`];
   const one = new Set(all.map((x) => x.a.state)).size === 1; // the line above says already which ones
   return (
     <Frame s={s} thing={thing} name={thing.name} who={<Of model={model} c={c} onGo={s.onGo} />} about={<p className="s-words">{said.filter(Boolean).join(' · ')}</p>}>

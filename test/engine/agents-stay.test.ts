@@ -1,7 +1,7 @@
 // What the agents of a chat brought back stays with it for the day: past its next message, and over a restart of the app.
 import { afterEach, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
-import type { ChatAgent, EngineEvent, TranscriptItem } from '../../src/shared/protocol.js';
+import { PROTOCOL_VERSION, type ChatAgent, type EngineEvent, type TranscriptItem } from '../../src/shared/protocol.js';
 import { startHarness, type Harness } from './harness.js';
 
 let h: Harness | undefined;
@@ -54,7 +54,7 @@ for (const account of ['Claude Work', 'Gemini'])
 it('tells a window at each step of the chat only that its agents are as it has them', async () => {
   h = await startHarness();
   await h.setup({ Lead: 'Claude Work' });
-  const ws = new WebSocket(`ws://127.0.0.1:${h.server.port}/?token=${h.token}`);
+  const ws = new WebSocket(`ws://127.0.0.1:${h.server.port}/?token=${h.token}&protocol=${PROTOCOL_VERSION}`);
   let agents: ChatAgent[] | undefined; // as a window keeps them
   let steps = 0;
   let large = 0;
