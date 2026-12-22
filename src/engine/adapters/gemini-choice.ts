@@ -23,6 +23,7 @@ export class AgyChoice {
   private shown: Shown | null = null;
   private mode: PermissionMode;
   private unasked = false; // it asks first now, and no key of the user's came before that
+  private owed = false; // the user chose to be asked, in the app: that counts after the restart
   private readonly startedAt: number;
 
   constructor(
@@ -31,6 +32,15 @@ export class AgyChoice {
   ) {
     this.mode = start.mode;
     this.startedAt = now();
+  }
+
+  // The user chose this one in the app.
+  chosen(mode: PermissionMode): void {
+    this.owed = mode !== 'auto' && this.mode === 'auto';
+  }
+
+  get runsIn(): PermissionMode {
+    return this.mode;
   }
 
   // lastKey: when the user last pressed one, since the chat takes keys. Null: nothing is new.
@@ -56,9 +66,10 @@ export class AgyChoice {
     if (mode === 'plan') return this.mode;
     if (mode !== 'auto') {
       if (this.mode === 'auto') this.unasked = !byUser;
+      if (this.owed && !byUser) return this.mode; // it can go back by itself
       return 'manual'; // also accept-edits, which is between the two that the map knows
     }
     // Asking less is the user's choice: a key comes before it, or it only goes back to what the user had chosen.
-    return byUser || this.unasked ? 'auto' : this.mode;
+    return byUser || (this.unasked && !this.owed) ? 'auto' : this.mode;
   }
 }

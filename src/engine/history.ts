@@ -151,15 +151,18 @@ class History {
         break;
       }
     }
-    // A question or a request of the CLI is over with its turn; the app's own ones stay.
+    // A question or a request of the CLI is over with its turn, but for those of agents that work on; the app's own ones stay.
     const own = new Set(chat.openRequests?.map((r) => r.requestId));
-    if (!own.size && chat.state !== 'needs_permission' && chat.state !== 'asked_you') return out;
+    const waits = chat.state === 'needs_permission' || chat.state === 'asked_you';
+    const before = (events.findLast((e) => e.item.type === 'turn_end') ?? ended)?.item;
+    if (waits && before?.type === 'turn_end') for (const id of before.open ?? []) own.add(id);
+    if (!own.size && !waits) return out;
     const turn = has('turn_end') ? first : (ended?.seq ?? 0);
     if (turn < first) for await (const e of this.over(REQUESTS, [], first, turn + 1)) out.push(e);
-    for (const e of [...events, ...out]) if (e.item.type === 'permission_request') own.delete(e.item.requestId);
+    for (const e of [...events, ...out]) if (e.item.type === 'permission_request' || e.item.type === 'question') own.delete(e.item.requestId);
     if (!own.size) return out;
-    for await (const e of this.over(`${TYPE} = 'permission_request'`, [], Math.min(first, turn + 1))) {
-      if (e.item.type !== 'permission_request' || !own.delete(e.item.requestId)) continue;
+    for await (const e of this.over(`${TYPE} IN ('permission_request', 'question')`, [], Math.min(first, turn + 1))) {
+      if ((e.item.type !== 'permission_request' && e.item.type !== 'question') || !own.delete(e.item.requestId)) continue;
       out.push(e);
       if (!own.size) break;
     }
