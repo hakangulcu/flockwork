@@ -10,6 +10,7 @@ const FORGET = 10 * 60_000; // away for so long: the map may be put in order aga
 
 interface Place {
   kept?: Kept;
+  placed?: readonly string[]; // what stood where the user had put it
   at: number; // when it was last on screen
 }
 const places = new Map<string, Place>();

@@ -38,6 +38,9 @@ export class Desk {
     private back: (to: Before) => void,
   ) {}
 
+  get busy(): boolean {
+    return this.open > 0;
+  }
   now(project: Project, tasks: Task[]): Shown {
     return this.ahead?.project.id === project.id ? this.ahead : { project, tasks };
   }

@@ -161,9 +161,11 @@ export function MapView(props: MapProps) {
   const last = useRef<{ view: string; seq: string; board?: Board }>({ view: '', seq: '' });
   // The map is put in order for the part of it that one sees then; a list or a panel that opens changes nothing.
   const seq = `${turn} ${props.foldEvent.all} ${box.win}`;
-  const holds = last.current.view === view ? last.current.seq === seq : isFresh(view);
   const mine = useArranged(model, project, props.run, (to) => hands.current.standAs(to));
   const { arranged } = mine;
+  // Another window tidied up: this one shows the same order.
+  const tidied = !mine.busy && !Object.keys(arranged.placed).length && !!placeOf(view).placed?.some((k) => areas.some((a) => a.key === k));
+  const holds = !tidied && (last.current.view === view ? last.current.seq === seq : isFresh(view));
   const arrangedKey = JSON.stringify(arranged);
   const measured = box.height > 0;
   const board = useMemo(() => {
@@ -171,7 +173,7 @@ export function MapView(props: MapProps) {
     const b = keepSame(last.current.view === view ? last.current.board : undefined, placeMap(input, { width: area.width || room, height: box.height || innerHeight }, arranged, placeOf(view).kept ?? { ...EMPTY, order: orderOf(view) }, holds));
     if (!measured) return b; // nobody sees this one: how high the map is comes right after it
     last.current = { view, seq, board: b };
-    keepPlace(view, { kept: b.kept });
+    keepPlace(view, { kept: b.kept, placed: Object.keys(arranged.placed) });
     return b;
   }, [inputKey, view, seq, arrangedKey, measured, drops]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -374,7 +376,7 @@ export function MapView(props: MapProps) {
   };
   // As it stood before something: also what the app itself had put somewhere.
   const standAs = (to: Before) => {
-    keepPlace(to.projectId, { kept: to.kept });
+    keepPlace(to.projectId, { kept: to.kept, placed: [] });
     if (to.view) keepLook(to.projectId, { ...to.view, fitted: false }, area);
     if (to.projectId !== view || !worldRef.current) return;
     glide(worldRef.current);

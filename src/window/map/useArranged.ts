@@ -23,6 +23,7 @@ export function useArranged(model: Model, project: Project | undefined, run: Run
 
   const key = JSON.stringify(now && [now.project.groups, now.project.places, now.tasks.map((t) => [t.id, t.groupId])]);
   return {
+    busy: desk.busy, // what the user did here is on its way to the engine
     arranged: useMemo(() => (now ? arrangedOf(now.project, now.tasks) : NONE), [key]), // eslint-disable-line react-hooks/exhaustive-deps
     put: (act: Arrange, kept: Kept, said?: string) => void desk.put(map(), act, kept, said),
     // Resolves to what can be taken back; null: there was nothing to tidy, or it was refused.
