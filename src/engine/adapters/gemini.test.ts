@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { createGeminiAccountFolder } from '../accounts.js';
 import { processStart } from './common.js';
 import { createGeminiAdapter, type GeminiAdapterOptions } from './gemini.js';
-import { geminiEnv, hooksAreWeaker, prepareGeminiCopy, setSecondaryGeminiSharing, syncSecondaryGeminiConfig } from './gemini-common.js';
+import { geminiBrainDir, geminiEnv, hooksAreWeaker, prepareGeminiCopy, setSecondaryGeminiSharing, syncSecondaryGeminiConfig } from './gemini-common.js';
 import { writeChatFolder } from './gemini-config.js';
 import { geminiSubagentIds, logOf, readGeminiTranscript } from './gemini-log.js';
 import { geminiOpenElsewhereIds, ownGeminiPids } from './gemini-presence.js';
@@ -57,7 +57,7 @@ function setup(body: Record<string, unknown>, options: GeminiAdapterOptions = {}
     return chat;
   };
   const requests = (method: string) => sc.records().filter((r) => r.kind === 'request' && r.method === method).map((r) => r.params);
-  return { adapter, start, records: sc.records, requests, dir, images };
+  return { adapter, start, records: sc.records, letAgentsEnd: sc.letAgentsEnd, requests, dir, images };
 }
 
 // The id of the latest permission request a chat reported.
@@ -389,6 +389,33 @@ describe('gemini adapter', () => {
       ['s3', true],
     ]);
   });
+
+  it('a subagent that rested and is written to again ends again, also when it says no word to its parent', async () => {
+    const home = tempDir();
+    const reports = [{ type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'send_message', args: { Recipient: 'gem-1', Message: 'there are 3' } }] }, { type: 'GENERIC', content: 'Message sent' }, { type: 'PLANNER_RESPONSE', content: 'told it' }];
+    const woken = [{ type: 'SYSTEM_MESSAGE', content: '[Message] timestamp=now sender=gem-1 priority=MESSAGE_PRIORITY_HIGH content=and the folders?' }, { type: 'PLANNER_RESPONSE', content: 'I leave it at that' }];
+    const setUp = setup(
+      {
+        brain: geminiBrainDir({ configDir: null }, home),
+        turns: [
+          [
+            { update: { sessionUpdate: 'tool_call', toolCallId: 'inv', name: 'invoke_subagent', title: 'invoke_subagent', status: 'in_progress', rawInput: { Role: 'Counter' } } },
+            { subagent: { id: 'kid-1', role: 'Counter', lines: [{ type: 'USER_INPUT', content: 'count' }, ...reports], later: woken } },
+            { update: { sessionUpdate: 'tool_call_update', toolCallId: 'inv', status: 'completed' } },
+          ],
+        ],
+      },
+      { home },
+    );
+    const chat = await setUp.start();
+    const { events } = recorder(chat);
+    const said = () => events.flatMap((e) => (e.type === 'item' && e.item.type === 'subagent' ? [e.item.status] : []));
+    chat.prompt('count');
+    await vi.waitFor(() => expect(said()).toEqual(['started', 'done']), 5_000);
+    await new Promise((r) => setTimeout(r, 600)); // nothing of it works: the adapter looks no more
+    setUp.letAgentsEnd();
+    await vi.waitFor(() => expect(said()).toEqual(['started', 'done', 'started', 'done']), 8_000);
+  }, 20_000);
 
   it('gives agy a message while a command runs; the turn ends once, with the last open prompt, and loses no answer', async () => {
     const say = (id: string, text: string) => ({ update: { sessionUpdate: 'agent_message_chunk', messageId: id, content: { type: 'text', text } } });

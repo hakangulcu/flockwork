@@ -618,7 +618,11 @@ class GeminiChat implements ChatProcess {
     private readonly onTier: (tier: string) => void,
     brain: string,
   ) {
-    this.agents = new GeminiAgents(brain, options.mcp.name, (item) => this.item(item), (line) => this.unreadable(line));
+    const said = (item: TranscriptItem) => {
+      this.item(item);
+      if (item.type === 'subagent' && item.status === 'started') this.lookAtAgents(); // also one that was woken: its end may be no line
+    };
+    this.agents = new GeminiAgents(brain, options.mcp.name, said, (line) => this.unreadable(line));
     this.permissionMode = options.permissionMode;
     this.instructionsPending = !options.resumeSessionId && options.instructions.trim() !== '';
     child.stderr.on('data', (d) => this.stderr.push(d));

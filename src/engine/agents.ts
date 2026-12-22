@@ -90,7 +90,8 @@ export class AgentTree {
       for (let at: ChatAgent | undefined = a; at && !keep.has(at.id); at = this.list.find((x) => x.id === at!.parentId)) keep.add(at.id);
     this.list = this.list.filter((a) => keep.has(a.id));
     for (const [callId, id] of this.others) if (!keep.has(id)) this.others.delete(callId);
-    for (const callId of this.starts.keys()) if (!this.of(callId)) this.starts.delete(callId);
+    // An agent that works on may have just called another, which has not started yet.
+    for (const [callId, { by }] of this.starts) if (!this.of(callId) && !(by && this.of(by))) this.starts.delete(callId);
   }
 
   // Their CLI ended, or says that none of them runs; true when one was still working.
