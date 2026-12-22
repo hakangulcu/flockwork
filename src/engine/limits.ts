@@ -1007,7 +1007,7 @@ export class AtLimit {
       return `${limitModel ? `${modelLimitLabel(limitModel)} on ${account}` : account} hit its limit again. The app tries again at ${clock(this.nextTry(chat, reset, limitModel))}.`;
     }
     const company = this.companyStops(chat, limitModel);
-    if (company) return `${company}${when ? `; ${account} resets ${when}` : ''}.`;
+    if (company) return `${company}${named ? `; ${account} resets ${clock(Date.parse(named))}` : ''}.`;
     if (limitModel) {
       return `No allowed account has room for ${modelLimitLabel(limitModel)}${earliest}. Switch to another model on ${account} to continue.`;
     }

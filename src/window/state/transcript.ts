@@ -105,12 +105,15 @@ export function shortened(held: Lines, waits: readonly string[] = []): Lines {
   const inTurn = !has('turn_end');
   const ended = lastOf('turn_end');
   if (inTurn) add(ended);
+  // Of the requests from before the turn only the app's own wait on, and those of agents that work on after it.
+  const last = (kept.findLast((e) => e.item.type === 'turn_end') ?? ended)?.item;
+  const stays = new Set([...waits, ...((last?.type === 'turn_end' && last.open) || [])]);
   for (const e of old) {
     const { item } = e;
-    const asks = item.type === 'permission_request' || item.type === 'permission_closed' || item.type === 'question' || item.type === 'question_answered';
-    // Where the turn began, and what it asked; an own request of the app stays longer.
+    const asks = item.type === 'permission_request' || item.type === 'permission_about' || item.type === 'permission_closed' || item.type === 'question' || item.type === 'question_answered';
+    // Where the turn began, and what it asked.
     if (inTurn && (e.seq === (ended?.seq ?? 0) + 1 || (asks && e.seq > (ended?.seq ?? 0)))) lead.add(e);
-    else if (item.type === 'permission_request' && waits.includes(item.requestId)) lead.add(e);
+    else if (asks && stays.has(item.requestId)) lead.add(e);
   }
   return { events: kept, past: { lead: [...lead].sort((a, b) => a.seq - b.seq), before: Math.max(was.before, kept[0]!.seq), asked: askedOf(gone, held.past) } };
 }
