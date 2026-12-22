@@ -11,7 +11,7 @@ import { normalizedAccountKey, type AccountEntry } from '../../src/engine/accoun
 import type { Engine, Runtime } from '../../src/engine/engine.js';
 import type { HeldTurn, LimitState } from '../../src/engine/limit-state.js';
 import type { Store } from '../../src/engine/store.js';
-import { Promises } from './limits-promises.js';
+import { GO_ON, Promises } from './limits-promises.js';
 
 export interface Code {
   Engine: typeof Engine;
@@ -412,7 +412,10 @@ class World {
     queued: (id) => this.store.queuedTo(id),
     given: (id) => atLimit(this.life.engine, id).r?.given ?? [],
     looks: (id) => atLimit(this.life.engine, id).look || !!atLimit(this.life.engine, id).cut,
-    holdsCut: (id) => !!atLimit(this.life.engine, id).cut || atLimit(this.life.engine, id).cutWaits,
+    holdsCut: (id) => {
+      const { r, cut, cutWaits } = atLimit(this.life.engine, id);
+      return !!cut || cutWaits || !!r?.queue.some((d) => GO_ON.test(d.text));
+    },
     heard: (id) => {
       const m = this.store.getMessage(id)!;
       return (['queued', 'delivered'] as const).some((status) => this.store.messagesTo(m.from, 'note', status).some((n) => n.replyTo === id));

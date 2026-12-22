@@ -6,13 +6,13 @@
 import type { Chat, EngineEvent, Id, Message } from '../../src/shared/protocol.js';
 
 const SOON = 15_000; // a CLI takes a while to start, and to end before a move
-const GO_ON = /and finish your reply\.$/; // the app's prompt for a turn that was cut ends so
+export const GO_ON = /and finish your reply\.$/; // the app's prompt for a turn that was cut ends so
 const TAKE_UP = /go on with your last message\.$/; // and for one that was refused, of which there is no message
 // A note rides along with the next turn, or is news on what the chat asked ("[Your ask, …]"): that may start a turn too.
 const isWork = (m: Message | undefined): boolean => !!m && m.kind !== 'note';
 const starts = (m: Message | undefined): boolean => isWork(m) || !!m?.text.startsWith('[');
-// A local model has one place, and the card of a chat that waits for it says so.
-const inLine = (chat: Chat | undefined): boolean => !!chat?.step?.text.startsWith('Waiting for ');
+// Its card says why it does not start: a local model has one place, or the user has its session open in a terminal.
+const cardSays = (chat: Chat | undefined): boolean => !!chat && (chat.openElsewhere || !!chat.step?.text.startsWith('Waiting for '));
 const WAITS = /(\w+) \((?:cut off in its turn|\d+ messages?)\)/g;
 
 interface Seen {
@@ -147,7 +147,7 @@ export class Promises {
         if (s.cut && !s.cutTold) s.owed.add('cut');
       } else if (s.state === 'account_limit') s.named = false;
       s.state = e.chat.state;
-      if (inLine(e.chat)) s.goesOn = null;
+      if (cardSays(e.chat)) s.goesOn = null;
     }
     if (e.type === 'notify') {
       const not = /^(\w+) (could not start|hit the .*limit)$/.exec(e.title); // the user reads why it does not after all
@@ -172,7 +172,7 @@ export class Promises {
   end(): void {
     for (const [name, s] of this.all) {
       const chat = this.look().chat(name);
-      if (!chat || !['idle', 'finished_unread', 'account_limit'].includes(chat.state) || chat.openElsewhere || inLine(chat) || this.look().looks(chat.id)) continue;
+      if (!chat || !['idle', 'finished_unread', 'account_limit'].includes(chat.state) || cardSays(chat) || this.look().looks(chat.id)) continue;
       if (chat.state === 'account_limit' ? s.limit : s.named) continue;
       const left = [...s.owed].filter((id) => (id === 'cut' ? s.cut : this.look().message(id)?.status === 'queued' && !this.look().heard(id)));
       if (left.length) this.breaks(`3: nobody heard of what waits in ${name} (${chat.state}): ${left.map((id) => (id === 'cut' ? id : this.look().message(id)!.text.slice(0, 60))).join(', ')}`);
@@ -184,7 +184,7 @@ export class Promises {
       if (!s.goesOn || Date.now() - s.goesOn.at < SOON) continue;
       const chat = this.look().chat(name);
       if (chat && this.look().looks(chat.id)) continue;
-      if (!inLine(chat)) this.breaks(`2: ${name} did not start since ${((s.goesOn.at - this.began) / 1000).toFixed(3)}: ${s.goesOn.said}`);
+      if (!cardSays(chat)) this.breaks(`2: ${name} did not start since ${((s.goesOn.at - this.began) / 1000).toFixed(3)}: ${s.goesOn.said}`);
       s.goesOn = null;
     }
   }

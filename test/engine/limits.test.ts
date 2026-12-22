@@ -505,7 +505,7 @@ it('while a cut turn waits without the rules and without a reset time: it starts
   expect(prompts('A')).toHaveLength(2);
 });
 
-it.each(['a new setting starts its CLI again', 'the user has it go on with another model, and that is full too'])('while a cut turn waits without the rules and without a reset time: the user hears how to go on, also when %s', async (which) => {
+it.each(['a new setting starts its CLI again', 'a new setting does, and the CLI is slow to start', 'the user has it go on with another model, and that is full too'])('while a cut turn waits without the rules and without a reset time: the user hears how to go on, also when %s', async (which) => {
   await h.close();
   await start({ limitRetryMs: 150 });
   h.claude.readLimits = async () => null; // nothing says when
@@ -520,10 +520,13 @@ it.each(['a new setting starts its CLI again', 'the user has it go on with anoth
   await send('A', 'the job');
   await h.waitFor(() => h.turns[0]?.result === '', 'the cut');
   await wait(10);
+  const slow = gate();
+  if (which.includes('slow')) h.claude.startGate = slow.promise;
   if (!resume) h.proc('A').setModel = (async () => 'restart') as never; // as Gemini's does
   await h.cmd({ type: 'set_model', chatId: id('A'), model: 'haiku', resume });
   const how = () => told().filter((t) => t.endsWith('Work waits in A (cut off in its turn). Write to it to go on.'));
   await h.waitFor(() => how().length, 'the word');
+  slow.open();
   await wait(200);
   expect([prompts('A').slice(1), how().length]).toEqual([resume ? [GO_ON] : [], 1]);
 });

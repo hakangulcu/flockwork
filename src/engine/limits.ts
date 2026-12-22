@@ -201,9 +201,15 @@ export class AtLimit {
     this.keepCut(chat.id, false);
   }
 
-  // No turn began since that one, and the user's word would start one.
+  // It has no turn, and none is about to begin: also where its CLI was started again at the limit, by a new setting or the user.
+  private rests(chat: Chat): boolean {
+    const r = this.host.runtime(chat.id);
+    return chat.state === 'account_limit' || (['idle', 'finished_unread', 'starting'].includes(chat.state) && !r.inTurn && r.queue.every((d) => d.restored));
+  }
+
+  // The same, no turn began since that one, and the user's word would start one.
   private restsSince(chat: Chat, turn: Turn): boolean {
-    return (atRest(chat) || chat.state === 'account_limit') && this.of(chat.id).turn === turn && !chat.openElsewhere && !this.host.doneText(chat);
+    return this.rests(chat) && this.of(chat.id).turn === turn && !chat.openElsewhere && !this.host.doneText(chat);
   }
 
   private tellDropped(): void {
@@ -571,7 +577,7 @@ export class AtLimit {
   private lift(chat: Chat, waits: WaitsOn[]): void {
     const r = this.host.runtime(chat.id);
     const wait = this.wait(chat.id);
-    if (wait && (chat.state === 'account_limit' || atRest(chat)) && this.hasWork(wait, r)) {
+    if (wait && this.rests(chat) && this.hasWork(wait, r)) {
       const room = this.handoverEnabled(chat) ? this.roomFor(chat, wait.model) : null;
       waits.push({ chat, what: this.waitsIn(chat, r), model: wait.model, account: room?.name ?? this.accountName(chat, 'The account') });
     }
@@ -760,7 +766,7 @@ export class AtLimit {
     if (!wait || host.closing()) return;
     if (!wait.resetsAt && !this.goesOnAlone(chat, r)) {
       const last = r.queue.findLast(this.isWork);
-      if (chat.state === 'account_limit' ? !last && wait.cut : atRest(chat) && this.hasWork(wait, r)) this.tellNoReset(this.whatIsFull(chat, wait.model), [chat]);
+      if (chat.state === 'account_limit' ? !last && wait.cut : this.rests(chat) && this.hasWork(wait, r)) this.tellNoReset(this.whatIsFull(chat, wait.model), [chat]);
       if (chat.state !== 'account_limit' || !last) return;
       this.clearLimit(chat, r);
       last.restored = false;
@@ -1330,9 +1336,6 @@ export class AtLimit {
     return true;
   }
 }
-
-// Not at its limit in the user's eyes: its CLI was started again there, by a new setting or by the user, and no turn came.
-const atRest = (chat: Chat): boolean => chat.state === 'idle' || chat.state === 'finished_unread';
 
 const writeTo = (what: string[]): string => `Work waits in ${what.join(', ')}. Write to ${what.length > 1 ? 'them' : 'it'} to go on.`;
 
