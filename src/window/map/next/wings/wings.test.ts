@@ -11,7 +11,7 @@ import { paint, type Palette } from './paint';
 import { farKey, farY } from './beyond';
 import { half } from './paths';
 import { width, wrap } from './text';
-import { OPENS, joinedTo, short, sync } from './world';
+import { joinedTo, short, sync } from './world';
 
 vi.stubGlobal('Path2D', class {});
 const NOW = Date.now();
@@ -252,24 +252,6 @@ it.each([[1728, 1117], [1440, 900], [1020, 700]])('brings what was opened clear 
     }
 });
 
-it('shows the map as if nothing had been open, once the side is shut in a window of another size', () => {
-  for (const [w, h, w2, h2] of [[1728, 1117, 1100, 700], [1100, 700, 1728, 1117]] as const) {
-    const after = (id: string | null) => {
-      const m = open(dayOf('led', NOW), w, h);
-      m.unfolded = 'u';
-      rest(m);
-      if (id) press(m, id, 700);
-      sized(m, w2, h2);
-      settle(m);
-      if (id) expect(press(m, id, 700)[0]).toBeGreaterThanOrEqual(23);
-      unreveal(m);
-      rest(m);
-      return [m.level, ...view(m).map((n) => Math.round(n))];
-    };
-    expect([w, ...after('u')]).toEqual([w, ...after(null)]);
-  }
-});
-
 it('brings the card he pressed clear of the sentence at the top left', () => {
   for (const day of ['led', 'swarm'] as const) {
     const m = open(dayOf(day, NOW), 1440, 900);
@@ -310,7 +292,6 @@ it('nothing moves that he did not touch when he answered one', () => {
     const asked = open(day, w, h);
     const where = () => asked.chats.map((c) => [c.id, Math.round(c.x * asked.k + asked.tx), Math.round(c.y * asked.k + asked.ty)]);
     asked.chats.find((c) => c.id === 'u')!.askH = 140;
-    asked.clock = OPENS; // it has found its order
     rest(asked);
     const was = where();
     sync(asked, { app: to('u', { state: 'working', openRequests: undefined, needs: undefined }), transcripts: day.transcripts, project: 'shop' }, NOW + 1000);

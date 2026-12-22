@@ -315,9 +315,7 @@ export function MapView(props: MapProps) {
         v.hold = true;
       } else if (!sel && v.back) {
         const { of, ...from } = v.back; // not when a message is read in its place
-        const other = v.fitted && of !== `${box.exact} ${seq}`; // it was put in order for the part beside the chat
-        to = other ? fit(board, area) : from;
-        if (other) setTurn((n) => n + 1);
+        to = v.fitted && of !== `${box.exact} ${seq}` ? fit(board, area) : from;
         v.back = null;
       }
     }

@@ -303,7 +303,7 @@ export interface Model {
   over: boolean; // it is larger than the window
   near: number; // 0: from so far that only names can be read
   aim: Look | null;
-  back: { auto: boolean; look: Look; room: string } | null; // room: the window it was seen in
+  back: { auto: boolean; look: Look } | null;
   shows: { id: string; covered: number } | null; // what was opened, until it stands clear of the side
   seen: [number, number, number, number] | null; // what was ever in sight since it was fitted: the map does not breathe
   step: { right: number; below: boolean }; // how it makes room for the words at the top left

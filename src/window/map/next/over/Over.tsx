@@ -67,7 +67,7 @@ function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
   if (answer !== null) return <Told>{answer}</Told>;
   return (
     <div className="ov" data-is={tone} role="group" aria-label={`${nameIn(c, acts.model.task(c.taskId))} ${SAYS[tone]}`}>
-      {said && <Said old>{said}</Said>}
+      {said && <Said old lines={1}>{said}</Said>}
       {word && <p className="ov-word">{word}</p>}
       {text && (
         <p className={ask ? 'ov-text ov-question' : 'ov-text'} ref={question} title={unread ? text : undefined}>

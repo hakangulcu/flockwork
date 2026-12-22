@@ -1,5 +1,7 @@
 // The right panel: one chat, one exchange between chats, one task, or the history.
+import { useLayoutEffect, useRef } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
+import { focusBack } from '../focus';
 import { Model } from '../model';
 import type { Connection } from '../state/client';
 import type { Limits } from '../state/sizes';
@@ -60,8 +62,23 @@ export function SidePanel(props: PanelProps) {
     body = <ExchangePanel model={model} e={model.exchange(sel.slice(2))!} onOpenChat={props.onOpenChat} close={<Close onClose={props.onClose} />} />;
   else if (panel === 'history')
     body = <History model={model} view={props.view} busy={props.goOn.busy} onContinue={props.goOn.onContinue} onRemove={props.onRemove} onImport={props.onImport} close={<Close onClose={props.onClose} />} />;
+  // What opens has the keys, at its name, and what opened it has them again afterwards. A chat gives them to its text field itself.
+  const box = useRef<HTMLElement>(null);
+  const from = useRef<Element | null>(null);
+  const opened = body && panel !== 'chat' ? `${panel} ${sel}` : '';
+  useLayoutEffect(() => {
+    if (!opened) return;
+    const now = document.activeElement;
+    if (!box.current!.contains(now)) from.current = now;
+    const head = box.current!.querySelector<HTMLElement>('h2');
+    if (head && !now?.matches('input,textarea,select')) {
+      head.tabIndex = -1;
+      head.focus({ preventScroll: true });
+    }
+    return () => focusBack(from.current);
+  }, [opened]);
   return (
-    <aside className="side" style={{ width: props.width }} aria-label="Details" hidden={!body}>
+    <aside ref={box} className="side" style={{ width: props.width }} aria-label="Details" hidden={!body}>
       <Splitter edge="left" label="Width of the details panel" size={props.width} limits={props.limits} onSize={props.onWidth} />
       {body}
     </aside>

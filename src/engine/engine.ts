@@ -1238,6 +1238,7 @@ export class Engine {
       },
       emit: (event) => this.emit(event),
       log: (line) => this.log(line),
+      busy: () => this.finder.reads,
     });
     this.tally.cutByEnd(cutByEnd);
     this.onEvent((e) => this.tally.hears(e));
@@ -1252,9 +1253,9 @@ export class Engine {
     }
     this.keepTold();
     for (const p of this.emptyFound()) this.dropProject(p);
-    this.search.start();
     this.words.start([...this.chats.values(), ...this.removed.values()]);
     const read = this.finder.start(); // first: what it read serves the follower's look too
+    this.search.start(read);
     if (this.finder.reads) void read.then(() => !this.closing && this.emit({ type: 'open_chats_read' }));
     // What a CLI started ends with it, so the app looks once before that.
     const seen = Promise.race([this.finder.look(), new Promise((resolve) => setTimeout(resolve, LEFT_LOOK_MS).unref())]);
