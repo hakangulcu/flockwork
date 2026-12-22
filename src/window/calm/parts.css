@@ -1,0 +1,17 @@
+/* The small parts of the new language. Values: values.css. */
+.c-page{background:var(--c-ground);color:var(--c-ink);font:var(--c-words)}
+.c-sign{flex:none;color:var(--c-ink2);overflow:visible}
+.c-who{display:inline-flex;align-items:center;gap:7px;font:var(--c-small);font-weight:500;color:var(--c-ink2)}
+[data-vendor=claude]{color:var(--c-claude)}[data-vendor=gemini]{color:var(--c-gemini)}[data-vendor=codex]{color:var(--c-codex)}
+.c-card{display:block;width:100%;padding:18px var(--c-pad);border:1px solid var(--c-edge);border-radius:var(--c-r-card);background:var(--c-card);color:var(--c-ink);font:var(--c-words);text-align:left;box-shadow:0 8px 26px var(--c-lift)}
+button.c-card:hover{border-color:var(--c-ink3)}
+.c-card[data-asks]{border:1.6px solid var(--c-waits-edge);background:linear-gradient(var(--c-waits-tint) 0 0),var(--c-card)}
+.c-name{display:block;font:var(--c-name);overflow-wrap:anywhere}
+.c-said{color:var(--c-ink);overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden}
+.c-said[data-old]{color:var(--c-ink2)}.c-said[data-asks]{font-weight:500}
+.c-time{font:var(--c-small);color:var(--c-ink3);font-variant-numeric:tabular-nums;white-space:nowrap}
+.c-row{display:grid;grid-template-columns:48px 1fr;gap:0 12px;width:100%;padding:11px 0;border-top:1px solid var(--c-line);font:var(--c-words);text-align:left}
+.c-row:first-child,h3+.c-row{border-top:0}
+.c-row p{overflow-wrap:anywhere}.c-row .c-more{margin-top:2px;color:var(--c-ink2);font-size:13.5px;white-space:pre-line}
+button.c-row:hover p:first-child{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--c-edge)}
+.c-link{color:var(--c-ink2);border-bottom:1px solid var(--c-edge)}.c-link:hover{color:var(--c-ink)}.c-link[data-is=asks]{color:var(--c-waits)}.c-link[data-is=failed]{color:var(--c-failed)}

@@ -1,0 +1,82 @@
+/* Every dialog and question box in the new look. Values: calm/values.css. Only behind the switch: the earlier look keeps its own. */
+[data-pages=new] dialog.ui-dialog{--r-card:var(--c-r-control);--r-area:var(--c-r-tip);--well:var(--c-ground);--card:var(--c-ground);
+  width:min(480px,calc(100vw - 32px));max-height:min(88vh,860px);padding:24px var(--c-side-pad) 22px;border:1px solid var(--c-edge);border-radius:var(--c-r-card);background:var(--c-card);color:var(--c-ink);font:var(--c-words);box-shadow:var(--c-side-lift);animation:q-in .18s cubic-bezier(.2,.8,.2,1)}
+@keyframes q-in{from{transform:translateY(6px);opacity:0}}
+@media (prefers-reduced-motion:reduce){[data-pages=new] dialog.ui-dialog{animation:none}}
+[data-pages=new] dialog.ui-dialog:is(.wide,.ask,.q-new,.q-hand){width:min(640px,calc(100vw - 32px));padding:24px var(--c-side-pad) 22px}
+[data-pages=new] dialog.ui-dialog:is(.q-new,.q-hand){width:min(680px,calc(100vw - 32px))}
+[data-pages=new] dialog.ui-dialog::backdrop{background:var(--c-veil)}
+[data-pages=new] .ui-dialog>header{margin-bottom:16px}[data-pages=new] .ui-dialog>header h2{font:var(--c-top);overflow-wrap:anywhere}
+[data-pages=new] .ui-dialog>header .ui-icon-button{align-self:flex-start;margin:-3px -9px 0 0}
+
+/* what one types into and chooses from: an edge, no filled block */
+[data-pages=new] .ui-dialog .ui-input{border-color:var(--c-edge);background:var(--c-ground);font:var(--c-words)}
+[data-pages=new] .ui-dialog .ui-input:hover:not(:disabled){border-color:var(--c-ink3)}
+[data-pages=new] .ui-dialog .ui-input:focus-visible{outline:1.5px solid var(--c-ink2);outline-offset:-1px}
+[data-pages=new] .ui-dialog ::placeholder{color:var(--c-ink3)}
+[data-pages=new] .ui-dialog :is(.ui-field,.ui-field>small,.ui-check small,.note,.pickl .meta){font:var(--c-small);color:var(--c-ink2)}
+[data-pages=new] .ui-dialog .ui-check{color:var(--c-ink)}
+[data-pages=new] .ui-dialog .err{color:var(--c-failed);overflow-wrap:anywhere}
+[data-pages=new] .ui-dialog .ui-actions.end{margin-top:22px}
+[data-pages=new] .ui-dialog .ui-actions .ui-button:not(.filled,.danger){color:var(--c-ink2)}[data-pages=new] .ui-dialog .ui-actions .ui-button:not(.filled,.danger):hover{color:var(--c-ink)}
+
+/* choices in a line: a small box each, so that they are seen as such */
+[data-pages=new] .ui-dialog :is(.q-picks,.says) .pick{height:32px;padding:0 10px;border:1px solid var(--c-edge);color:var(--c-ink);font:var(--c-words);font-weight:500}
+[data-pages=new] .ui-dialog :is(.q-picks,.says) .pick:hover{border-color:var(--c-ink3);background:none}
+[data-pages=new] .ui-dialog :is(.q-picks,.says) .pick svg.ic{color:var(--c-ink3)}
+[data-pages=new] .ui-dialog .says{gap:8px;color:var(--c-ink2)}
+[data-pages=new] .ui-dialog .pick-pop{border:1px solid var(--c-edge)}
+[data-pages=new] .ui-dialog .pick-list button{gap:16px}
+
+/* a word at the left, what is chosen for it at the right */
+.q-asked{display:grid;grid-template-columns:72px minmax(0,1fr);gap:0 14px;margin-top:18px}
+.q-word{font:var(--c-small);line-height:32px;color:var(--c-ink3)}
+.q-picks{display:flex;flex-wrap:wrap;gap:8px;align-items:center;min-height:32px}.q-picks>*{max-width:260px}
+.q-note{margin-top:7px;font:var(--c-small);color:var(--c-ink2);overflow-wrap:anywhere}.q-note+.q-note{margin-top:2px}.q-note[data-full]{color:var(--c-ink)}
+.q-note .c-link{margin-left:4px;font:inherit;color:var(--c-ink);font-weight:500}
+.q-new .q-what{min-height:104px;max-height:28vh;padding:12px 14px!important;resize:none;field-sizing:content}
+.q-new .ui-actions.end{position:sticky;bottom:-22px;margin:12px 0 -22px!important;padding:10px 0 22px;background:var(--c-card)}
+[data-pages=new] .ui-dialog.sure code{word-break:normal;overflow-wrap:anywhere}
+.q-new .ui-bar{margin-top:18px}
+.q-folded{font:var(--c-small);color:var(--c-ink3);margin-right:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.q-new .ui-actions .at-start{margin-right:0}.q-new .ui-actions:not(:has(.q-folded)) .at-start{margin-right:auto}
+.q-more{margin-top:20px;padding-top:2px;border-top:1px solid var(--c-line)}.q-more>.ui-check,.q-more>.q-note{margin:14px 0 0 86px}
+.q-two{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:14px 0 0 86px}
+
+/* accounts, or chats, side by side; the chosen one has the edge of the ink */
+.q-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px}
+.q-tiles:has(>:is(:nth-child(3),:nth-child(5),:nth-child(6),:nth-child(9)):last-child){grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+.q-tile{position:relative;display:block;padding:8px 11px 9px;border:1px solid var(--c-edge);border-radius:var(--c-r-tip);cursor:default}
+.q-tile:hover{border-color:var(--c-ink3)}
+.q-tile:has(:checked){border-color:var(--c-ink);box-shadow:inset 0 0 0 .6px var(--c-ink);background:color-mix(in srgb,var(--c-ink) 4%,transparent)}
+.q-tile:has(:focus-visible){outline:2px solid var(--c-ink2);outline-offset:2px}.q-tile:has(:disabled){opacity:.6}
+.q-tile input{position:absolute;opacity:0;pointer-events:none}
+.q-tile .c-who{display:flex;font:var(--c-words);font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.q-tile b{display:block;font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.q-tile b+.c-who{font:var(--c-small)}
+:is(.q-tile,.q-now) small{display:block;font:var(--c-small);color:var(--c-ink2)}:is(.q-tile,.q-now) small[data-is=unknown]{color:var(--c-ink3)}
+/* a full account is not a failure: strong, not red, as in the foot */
+:is(.q-tile,.q-now) small:is([data-is=low],[data-is=full]){color:var(--c-ink);font-weight:600}
+.q-now{display:flex;flex-wrap:wrap;align-items:center;gap:0 12px;min-height:32px}.q-names{padding-top:6px;overflow-wrap:anywhere}
+.q-off{margin-top:18px;color:var(--c-ink1)}
+@media (max-width:560px){.q-asked{grid-template-columns:1fr}.q-more>.ui-check,.q-more>.q-note,.q-two{margin-left:0}}
+
+/* a list of chats or folders: lines on the ground of the dialog, parted by a hair */
+[data-pages=new] .ui-dialog .repos{padding:0;background:none}
+[data-pages=new] .ui-dialog .repos .filter{border-color:var(--c-edge);background:var(--c-ground)}
+[data-pages=new] .ui-dialog :is(.import,.repos) .pickl,[data-pages=new] .ui-dialog.import .pickl{gap:0;margin:0 -10px;padding:0;background:none;border-radius:0}
+[data-pages=new] .ui-dialog .repos .pickl{margin-top:8px}
+[data-pages=new] .ui-dialog.import .pickl{height:min(330px,38vh);max-height:none}
+[data-pages=new] .ui-dialog:is(.import,.ask) .pickl[role=listbox]>button{padding:9px 10px;border-radius:var(--c-r-control)}
+[data-pages=new] .ui-dialog .pickl strong{font-weight:500;color:var(--c-ink)}
+[data-pages=new] .ui-dialog .pickl .meta{gap:0 12px;margin-top:1px}
+[data-pages=new] .ui-dialog .pickl :is(code,.ui-chip){padding:0;background:none;font:var(--c-small);color:var(--c-ink3);height:auto}
+[data-pages=new] .ui-dialog .pickl i:not([class]){color:var(--c-ink3)}
+[data-pages=new] .ui-dialog.import .form{gap:12px}
+[data-pages=new] .ui-dialog.import .pills{gap:2px;margin:0 -8px}[data-pages=new] .ui-dialog.import .pills .ui-button{color:var(--c-ink2);font:var(--c-small);font-weight:500}
+[data-pages=new] .ui-dialog.import .pills .ui-button[aria-pressed=true]{color:var(--c-ink);background:var(--pick)}
+[data-pages=new] .ui-dialog .ui-segments{padding:0;gap:2px;background:none}[data-pages=new] .ui-dialog .ui-segments button[aria-pressed=true]{background:var(--pick)}
+
+/* which chats wait for an answer, over the foot */
+[data-pages=new] .ui-pop.waits{padding:18px 20px;border:1px solid var(--c-edge);border-radius:var(--c-r-card);background:var(--c-card);font:var(--c-words);box-shadow:var(--c-side-lift)}
+[data-pages=new] .waits>h2{font:var(--c-words);font-weight:600}[data-pages=new] .waits b{font-weight:500}[data-pages=new] .waits small{font:var(--c-small);color:var(--c-ink2)}
+[data-pages=new] .waits .ui-account.tile{width:auto;height:21px;background:none;align-self:flex-start}

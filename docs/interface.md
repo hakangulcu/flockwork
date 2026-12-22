@@ -2,6 +2,39 @@
 
 Reference for Home, the map, CLI screens inside the app, drawn terminals, live subagents, `!command`, chats that are open outside the app, going on with them here, importing older chats, triage, keyboard shortcuts and chat lifecycle.
 
+## The new look
+
+Home, All projects, the map of a project and what opens at the right are new, and on by default. **Settings, Look, Earlier look** brings the earlier pages back; the window loads again and keeps its place. Where the sections below describe the page Home, All projects, the map or the panel beside it, they describe the earlier look.
+
+- **Home** says what waits for you, what is at work and what came out since you looked. A question can be answered right there.
+- **All projects** has a column for each project: your order, who works on it with how many agents, and the results. Press a project's name to go to its map.
+- **The map** shows one project: you, the chats you gave work to, the chats and agents they lead, and what they write to each other. Drag to move it, pinch or `⌘+` and `⌘−` to zoom, `⌘0` to fit. A right click on a card, an agent, a team or a talk shows what can be done with it. A chat of another project that this one talks with stands beside it, small and grey, and a task that is ready to merge says so on the card of the chat that leads it.
+- **The side** opens over the right edge of every page and nothing of the page moves: a chat with its real terminal, an agent, a team, the messages of two chats, a task. **On the map** shows the same thing on its map. `Escape` goes back one step.
+- A colour says whose model it is: orange Claude, blue Gemini. Yellow waits for you, red failed. The colour and the sign chosen for an account show in the earlier look only.
+
+![The map of a project: you, the leads you gave work to, and two chats of a task that ask you something, with buttons on their cards](look-map.png)
+
+![A chat with 85 agents at work in two teams; only the agents that went silent have their names](look-agents.png)
+
+![A chat open at the right, over its map: what you asked, what it did, the agents it called and the messages it sent](look-chat.png)
+
+![A task open at the right, over Home: what came out, what was checked, and Merge into main](look-task.png)
+
+![All projects: a column for each, with your order, who leads whom and what they write to each other](look-projects.png)
+
+| Earlier | Now |
+|---|---|
+| The list at the left | **…**, List of chats, or `⌘F`, on every page; it lies over the page |
+| The panel of a chat, full size | The side; the arrows at its top right open it over the whole window |
+| The panel of a task | The side; from the list, from the search, from All projects |
+| Messages of all chats | **Messages** in the bottom line, as before |
+| Find or do anything | `⌘K`; it finds agents and words in the chats too |
+| Import chats, History, Settings | **…** at the top right, as before |
+| What is left of each account | The bottom line, as before |
+| The next chat that waits | `⌘J`, on every page |
+
+The new map cannot do these yet; the earlier look has them: drag tasks and put them in groups, with undo; areas of tasks and folding them; **Start** and **Dismiss** of a suggested task on the map (they are in the task's side).
+
 ## Home, the map and the top bar
 
 The window opens on **Home**. Its first lines say how many chats need you, how many work, and which account is full or has less than 15% of its week or of its 5 hours left. Below them it shows, from top to bottom:
@@ -27,7 +60,7 @@ On a wide window the text and all else is larger: by a seventh from 2,000 points
 
 **Settings** (`Cmd+,`) is one page: a card each for accounts, limits, permissions, chats, projects and the look, and a line for each setting. The sign behind a line says what the setting means. **Change** at an account or a project opens its own page, and a line says where a project or a task differs (**On in Web app**) and leads there. Rules, a project's settings and an account's name count once you press **Save**; whoever leaves before that is asked first. Everything else counts at once.
 
-**New chat** (`Cmd+N`) asks what the chat should do and says in one sentence where it works, on which account and with which model; each of these words is a choice. Beside the account, and beside each one in its list, stands what is left of its 5 hours and its week, the tighter one first, in yellow below 15%. `Cmd+Return` starts it. **New task** is the same dialog with **a new task** chosen, and its title says which of the two it makes: the chat writes its code, on a branch and in a copy of its own. **More choices** has its name, the effort, its permissions and, for a new task, the branch it starts from. What you typed is still there when you close the dialog and open it again (a name you gave is not).
+**New chat** (`Cmd+N`) asks what the chat should do, and shows where it works, on which account and with which model. All accounts stand side by side, each with what is left of its tighter limit (the pointer on it shows all of them) or until when it is full; then the dialog names another account that has room. `Return` starts it, as `Cmd+Return` does (`Shift+Return` is a new line). **New task** is the same dialog with **a new task** chosen, and its title says which of the two it makes: the chat writes its code, on a branch and in a copy of its own. **More choices** has its name, the effort, its permissions and, for a new task, the branch it starts from. What you typed is still there when you close the dialog and open it again (a name you gave is not). **Cancel** also ends a start that is on its way: the chat and the task made for it are taken back, or the app says what stays. When the first message is refused, no chat opens and the dialog says why.
 
 ## The map
 
@@ -53,7 +86,7 @@ On a wide window the text and all else is larger: by a seventh from 2,000 points
 - **Chat** shows what was said, with the steps between folded into one line ("Read 4 files, changed 2, ran 2 commands") that opens to each step with its changes and output. What the chat asks stands in one card above the text field, except in the terminal, which asks itself. Point at a message for its time and **What happened**.
 - **A long chat opens with its newest lines.** The older ones come as you scroll up; **Go to the beginning**, at the top, shows the first ones at once.
 - **What happened** as a tab begins with the task in two to four lines: whether the tests passed, what changed, what is still open, what you decided. Below it is the course of the chat's last order, the newest at the bottom: orders, questions and answers, agents, commits and what failed, each with its time. The files it read or changed and the commands that went well are one line between them ("4 files read, 3 commands run"). **Open all of it** shows [the whole trail](#what-happened-the-trail-of-an-order).
-- **A chat's menu.** The band on top of a chat says its account and model, in the account's color. It opens one menu with the rest: account, model, effort, permissions, how full its memory is, **Start fresh with a summary**, handing over its chats, opening its folder in your editor, Finder or terminal, and **Remove from the map**.
+- **A chat's menu.** The **⋯** at the top of a chat opens one menu: account, model, effort, permissions, **Memory** (how full it is, and **Start fresh** with a summary), **Open its folder** (in your editor, Finder or terminal), **Its role and its chats** (whom it works for, handing over its chats, ending its CLI), and **Remove from the map**.
 - **At the foot of a chat** stands what it does now and for how long, with **Stop** beside it while something runs. What went wrong stands below the tabs, with what helps: **Restart**, **Move** or another model.
 
 - **It works like your terminal.** **Settings > Look** has the font, the size (10 to 20) and dark or light, for all screens at once. On a screen, `Cmd +`, `Cmd -` and `Cmd 0` change the size. `Option` or `Cmd` with an arrow moves by a word or to the end of the line, `Shift+Enter` makes a new line, and a file you drop on the screen types its path. The CLI chooses its own colours (in Claude Code with `/theme`); on a light screen the app darkens text that would be too light to read. Links on the screen open nothing, and `Ctrl+Z` does nothing, because no shell is there to bring the CLI back.
@@ -99,6 +132,8 @@ Clicking an agent opens that agent live and read-only: its job, tool calls and a
 A Claude chat that runs in a terminal outside the app shows its subagents too, within about two seconds, from the files that Claude Code keeps of them. Those that still worked when the app found the chat are there, with their job and last steps; those that ended before its last order are too, as long as one that started before their end still works. **What happened** has all of them, with their order, their job and how they ended. The agents of a workflow stand there under the workflow, with the order that started it, however late they begin. One that ended its turn, but waits for a command of its own in the background and has not handed over its report, is still at work: **Waiting for its own command**. One that waits for its own agents says how many of them work. An agent counts as working until those files say that it ended, also when it writes nothing for long, or until its terminal is closed. For the agents of a workflow the app knows its name and phase; Claude Code does not say how many are still to come. For a Gemini chat in a terminal, those that still work when the app finds the chat, or starts again, are there in the same way.
 
 ## What happened: the trail of an order
+
+**A task** opens at the right, or in the whole window, to be judged in a minute: what you asked, what came out, what was checked and how it ended, what went wrong, what changed, and what happened on the way. A line under **Checked** or **Changed** opens to what it rests on: the command with what it printed, or the edits. A tick stands only where a check passed and nothing changed after it; a ring means that nothing proves it, a question mark that it ran and its result is not known. The foot has the next step (merge, push, open the pull request, finish) with the claim about the tests beside it, and a field that sends the task back to its coder with a sentence. While the coder asks you something, the field is not there: the words would be the answer. The earlier look has a panel for this.
 
 **What happened** shows in short how work ended, and below that everything between its orders and their results. Opened for a task, or for a chat of one, it is about the whole task: every order in it, whoever got it. The list at the top narrows it to one chat. At an order or a turn in a chat, and at a message, it is about that one order; the same list leads to the whole task. For a chat outside a task it is about its last order. It is in the panel of a task, in a chat's tab of that name (**Open all of it**), on Home at each line of work, in the menu of a card on the map, at each order and turn in a chat, and in the panel of a message. When the task can be merged or pushed, **Review** leads to its changes. It works for removed chats too, from their messages. `Esc` goes back to where you were.
 
@@ -152,6 +187,7 @@ Every Claude or Gemini chat that you have open in a terminal, and every Claude C
 
 **Import** lists your outside Claude and Gemini chats across all accounts, starting with those from the current project's repository and worktrees. Sessions created by Orchestrator and subagent files are left out of the list; **Show removed app chats** adds the chats that you removed, those on a local model too. A chat that is new here runs in **Auto**, so it does not ask you before each command; one on a local model starts in **Ask first**, and a removed one keeps its mode.
 
+- Each chat goes to the project of its folder, unless you choose another one; where a folder belongs to no project, you are asked.
 - Pick one or several chats and place them in **Shared** or an open task: each joins the map with its recent messages and a card built from its title, branch and recent prompts.
 - A chat placed in **Shared** keeps its own folder. A chat placed into a task works in the task's worktree: Claude copies and forks the session there, while Gemini starts fresh with a summary of what was said.
 - For a Claude chat still open in a terminal, you can **copy** it so you can write right away, or **link** it read-only until you close it in the terminal.
@@ -169,7 +205,7 @@ Every Claude or Gemini chat that you have open in a terminal, and every Claude C
 
 ## Search in all chats
 
-`Cmd+K`, type what you remember, and choose the last line: **Search in all chats: “…”**. It finds what was said and done in every chat of the app, also in closed ones: your orders, answers, messages between chats, commands and the names of files. Not what tools returned, what was written into files, or a chat's thoughts.
+`Cmd+K` and type what you remember. Chats, agents, tasks and projects are found by their names, and the best places where it was said stand under them; the last line shows all places. `Enter` opens what you chose at the right, `Cmd+Enter` shows it on its map. The search finds what was said and done in every chat of the app, also in closed ones: your orders, answers, messages between chats, commands and the names of files. Not what tools returned, what was written into files, or a chat's thoughts.
 
 - **Words**: every word has to be in the same message. A part of a word is enough, from three letters on, and Turkish and English letters find each other (`yavas` finds `YAVAŞ`). A phrase goes in quotes. A file is found by any part of its path, such as `engine/store.ts`. Of a very long message, only the first 50,000 characters are found, and only the first 12 words that you type count.
 - **Results** are the sentences with your words, by chat, at most three of each: whole words first, then the newest. `Enter` opens the chat at that line, and **Back** goes on with the search. A closed chat that is off the map opens as the order that the line belongs to.
@@ -183,12 +219,12 @@ They are never captured inside text fields, dialogs or a CLI's own screen.
 
 | Shortcut | Action |
 |:--|:--|
-| `Cmd+K` | Open command palette across all projects, tasks, chats and actions, and search in all chats |
+| `Cmd+K` | Find a chat, an agent, a task, a project, an action, or a word that was said in any chat |
 | `Cmd+1` / `Cmd+2` | Home / All projects |
 | `Cmd+3`–`9` | Show one project, in the order of the tabs |
 | `Cmd+J` | Jump to the next chat needing you |
 | `Cmd+F` | Find a chat in the sidebar |
-| `Cmd+N` | Open **New chat**; `Cmd+Return` in it starts the chat |
+| `Cmd+N` | Open **New chat**; `Return` in it starts the chat |
 | `Cmd+,` | Open **Settings** |
 | `Cmd+0` / `Cmd++` / `Cmd+-` | Fit or zoom the map; elsewhere, the size of everything |
 | `Cmd+Z` | On the map of a project: take back what you moved last |

@@ -1,0 +1,121 @@
+// On the card of a chat that asks him, is at its limit, failed or was stopped: the words and the buttons, as HTML over the
+// canvas. The map puts it into the card and keeps the room for it (wings/index.tsx, `wants`). Words let a press through to the
+// card, which opens the chat; only what can be used takes it.
+import { useEffect, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { Said } from '../../../calm/parts';
+import type { Chat, Id } from '../../../../shared/protocol';
+import { RequestButton } from '../../../components/AllowButton';
+import { QuestionCard } from '../../../components/chat';
+import { IconButton, Menu, type MenuItem } from '../../../components/parts';
+import { useOpenTrail } from '../../../components/TrailButton';
+import { AllowRead, WholeRequest, useRead } from '../../../components/WholeRequest';
+import { chatItems } from '../../chatItems';
+import { nameIn } from '../../../../shared/says';
+import { overOf, stillTold, type Over, type OverActs, type Press, type Told as Answered } from './state';
+import './over.css';
+
+const told = new Map<Id, Answered>(); // by chat
+const TAKES = 5_000; // ms: an answer that was not taken by then gives the buttons back
+
+// For `wants` of the map; null: the chat simply works or rests.
+export function overChat(acts: OverActs, id: Id): ReactNode {
+  const c = acts.model.chat(id);
+  const over = c && overOf(acts, c);
+  if (!over) {
+    told.delete(id);
+    return null;
+  }
+  const said = told.get(id);
+  const open = over.pending?.requestId ?? over.ask?.requestId;
+  if (said && !stillTold(said, c, open, Date.now())) told.delete(id);
+  else if (said && !open) return <Told>{said.text}</Told>;
+  return <State key={open ?? over.key} c={c} over={over} acts={acts} />;
+}
+
+const Told = ({ children }: { children: string }) => (
+  <div className="ov" role="status">
+    <p>You said: {children}</p>
+  </div>
+);
+const Note = ({ children }: { children: string }) => <p className="ov-note">{children}</p>;
+const SAYS = { asks: 'asks you', limit: 'is at its limit', failed: 'has a problem', stopped: 'was stopped' };
+
+function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
+  const { tone, word, said, text, place, pending, facts, ask, of, notes, presses } = over;
+  const about = { place, facts };
+  const reading = useRead(pending && { ...pending, about });
+  const [answer, setAnswer] = useState<string | null>(null);
+  useEffect(() => {
+    if (answer === null) return;
+    const timer = setTimeout(() => setAnswer(null), TAKES);
+    return () => clearTimeout(timer);
+  }, [answer]);
+  const says = (words: string, go: Press['go']) => {
+    const mine = { text: words, at: Date.now(), of: (pending ?? ask)!.requestId, state: c.state };
+    told.set(c.id, mine);
+    setAnswer(words);
+    void Promise.resolve(go()).then((ok) => {
+      if (ok !== false || told.get(c.id) !== mine) return;
+      told.delete(c.id);
+      setAnswer(null);
+    });
+  };
+  const key = `${c.id}:${over.key}`;
+  const reply = (answers: Record<string, string> | null) => says(answers ? Object.values(answers).join(', ') : 'Go on without an answer', () => acts.onReply(c.id, ask!.requestId, answers));
+  if (answer !== null) return <Told>{answer}</Told>;
+  return (
+    <div className="ov" data-is={tone} role="group" aria-label={`${nameIn(c, acts.model.task(c.taskId))} ${SAYS[tone]}`}>
+      {said && <Said old>{said}</Said>}
+      {word && <p className="ov-word">{word}</p>}
+      {text && <p className="ov-text">{text}</p>}
+      {pending && <WholeRequest className="ov-whole" reading={reading} tool={pending.tool} input={pending.input} about={about} />}
+      {notes.map((n) => (
+        <Note key={n}>{n}</Note>
+      ))}
+      {ask && <QuestionCard id={key} questions={ask.questions} raw={ask.raw} of={of} onAnswer={reply} />}
+      {(ask || presses.length > 0) && (
+        <div className="ov-acts">
+          {presses.map((p) =>
+            p.is === 'allow' ? (
+              <AllowRead key={p.label} reading={reading} requestKey={key} onAllow={() => says(p.label, p.go)} />
+            ) : (
+              <RequestButton key={p.label} requestKey={`${key}:${p.label}`} title={p.title} onPress={pending ? () => says(p.label, p.go) : p.go}>
+                {p.label}
+              </RequestButton>
+            ),
+          )}
+          {of > 1 && (
+            <span>
+              1 of {of}
+            </span>
+          )}
+          <More acts={acts} c={c} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+// The menu of the chat. It stands outside the card, which is scaled and cut.
+function More({ acts, c }: { acts: OverActs; c: Chat }) {
+  const openTrail = useOpenTrail();
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  return (
+    <>
+      <IconButton
+        small
+        type="button"
+        icon="more"
+        label="What else can be done"
+        title="More"
+        aria-haspopup="menu"
+        onClick={(e) => {
+          const { left, bottom } = e.currentTarget.getBoundingClientRect();
+          setMenu({ x: left, y: bottom, items: chatItems(acts, c, openTrail) });
+        }}
+      />
+      {menu && createPortal(<Menu label={`More of ${c.name}`} at={menu} items={menu.items} onClose={() => setMenu(null)} />, document.body)}
+    </>
+  );
+}

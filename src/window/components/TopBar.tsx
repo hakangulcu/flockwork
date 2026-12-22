@@ -1,10 +1,12 @@
 // The bar at the top: a tab for Home, for all projects and for each of them, the two things to start, and one menu for the rest.
+import { countOf } from '../counts';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Id, Project } from '../../shared/protocol';
 import type { Model } from '../model';
 import { moved } from '../state/tabs';
 import { Button, IconButton, Menu, MenuButton, Sign, type MenuItem } from './parts';
 import './topbar.css';
+import { projectItems } from '../calm/find/ThingMenus';
 
 export type Page = 'home' | 'map';
 
@@ -20,7 +22,7 @@ export interface ProjectTab {
 export const tabsOf = (model: Model, projects: readonly Project[]): ProjectTab[] =>
   projects.map((p) => {
     const chats = model.chats.filter((c) => c.projectId === p.id && model.live(c));
-    const needs = chats.filter((c) => model.needsYou(c)).length;
+    const needs = countOf(model, chats).waits.length;
     const problem = model.problem(chats);
     // The tick only where nothing is left to look at.
     const is = model.offline ? 'offline' : chats.some((c) => model.atWork(c)) ? 'working' : needs ? 'waiting' : problem ? 'problem' : chats.length ? 'done' : 'new';
@@ -44,6 +46,10 @@ export function TopBar(props: {
   onNewProject(): void;
   onProjectSettings(id: Id): void;
   onRecord(id: Id): void;
+  onNewChatIn?(id: Id): void;
+  onRemoveProject?(id: Id): void;
+  list?: boolean; // the list of all chats shows
+  onList?(): void;
   onImport(): void;
   onHistory(): void;
   onPalette(): void;
@@ -51,7 +57,8 @@ export function TopBar(props: {
 }) {
   const { at, projects } = props;
   const list = useRef<HTMLDivElement>(null);
-  const [over, setOver] = useState(false); // more tabs than there is room for
+  const [cut, setCut] = useState(''); // the tabs that there is no room for, whole or in part: only whole ones show
+  const over = cut !== '';
   const [held, setHeld] = useState<Id | null>(null);
   const [menu, setMenu] = useState<{ id: Id; x: number; y: number } | null>(null);
   const skip = useRef(false); // the click that ends a drag is none
@@ -61,11 +68,22 @@ export function TopBar(props: {
   const names = projects.map((p) => p.name + p.needs).join('\n');
   useLayoutEffect(() => {
     const el = list.current!;
-    const look = () => setOver(el.scrollWidth > el.clientWidth + 1);
+    const look = () => {
+      const box = el.getBoundingClientRect();
+      const out = [...el.querySelectorAll<HTMLElement>('[role=tab]')].filter((t) => {
+        const { left, right } = t.getBoundingClientRect();
+        return left < box.left - 1 || right > box.right + 1;
+      });
+      setCut(out.map((t) => t.dataset.tab ?? t.textContent).join('\n'));
+    };
     look();
     const ro = new ResizeObserver(look);
     ro.observe(el);
-    return () => ro.disconnect();
+    el.addEventListener('scroll', look, { passive: true });
+    return () => {
+      ro.disconnect();
+      el.removeEventListener('scroll', look);
+    };
   }, [names]);
   const order = projects.map((p) => p.id).join();
   useLayoutEffect(() => {
@@ -142,6 +160,7 @@ export function TopBar(props: {
     else if (id && Math.abs(to - i) === 1) shift(id, to > i ? 1 : -1);
   };
 
+  const out = new Set(cut.split('\n'));
   const hint = (p: ProjectTab) => [projects.indexOf(p) < 7 && `⌘${projects.indexOf(p) + 3}`, p.found && 'Here while a chat is open in its folder'].filter(Boolean).join(' · ');
   const known = at !== null && (at === 'home' || at === 'all' || projects.some((p) => p.id === at));
   const tab = (id: string, name: string, title: string, p?: ProjectTab) => (
@@ -149,7 +168,7 @@ export function TopBar(props: {
       key={id}
       type="button"
       role="tab"
-      className={[p?.found && 'found', held === id && 'held'].filter(Boolean).join(' ') || undefined}
+      className={[p?.found && 'found', held === id && 'held', out.has(p ? id : name) && 'cut'].filter(Boolean).join(' ') || undefined}
       data-tab={p && id}
       aria-selected={at === id}
       tabIndex={at === id || (!known && id === 'home') ? 0 : -1}
@@ -181,11 +200,12 @@ export function TopBar(props: {
   ];
   const more: MenuItem[] = [
     { label: 'Find or do anything', keys: '⌘K', onPick: props.onPalette },
+    ...(props.onList ? [{ label: props.list ? 'Hide the list of chats' : 'List of chats', keys: '⌘F', onPick: props.onList }] : []),
     { label: 'Import chats', onPick: props.onImport },
     { label: 'History', title: 'Chats that were open on this Mac and are closed now', onPick: props.onHistory },
     { label: 'Settings', keys: '⌘,', title: 'Accounts, limits, permissions, chats, projects and look', onPick: props.onSettings },
   ];
-  const needs = projects.reduce((n, p) => n + p.needs, 0);
+  const needs = projects.reduce((n, p) => n + (out.has(p.id) ? p.needs : 0), 0);
   return (
     <header className="tb">
       <Lights />
@@ -210,7 +230,7 @@ export function TopBar(props: {
         </Button>
         <MenuButton icon="more" label="More" title="Find, Import chats, History, Settings" items={more} />
       </div>
-      {menu && <Menu label="Project" at={menu} onClose={() => setMenu(null)} items={[{ label: 'Project settings', title: 'What its new tasks start from, and what its chats may do', onPick: () => props.onProjectSettings(menu.id) }, { label: 'Write a record…', title: 'Who gave which work to whom, and what came of it, as two files', onPick: () => props.onRecord(menu.id) }]} />}
+      {menu && <Menu label="Project" at={menu} onClose={() => setMenu(null)} items={projectItems(props, menu.id)} />}
     </header>
   );
 }

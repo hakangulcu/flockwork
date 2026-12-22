@@ -1,0 +1,107 @@
+/* Settings, accounts, the set-up guide and the first steps in the new look. Values: calm/values.css. The rules for .sets only
+   change what components/settings.css draws, and only while the new pages are on. */
+[data-pages=new]{
+  .set-box{font:var(--c-words)}
+  .sets{grid-template-columns:184px minmax(0,760px);gap:0 56px;padding:0 var(--s40) 64px;scroll-padding-top:26px}
+  .sets aside{padding-top:26px}
+  .sets h1,.sets aside:has(.set-back) h1{padding:0;margin-bottom:22px;font:var(--c-top);letter-spacing:-.01em}
+  .sets aside .note{padding:0;margin:-14px 0 22px;font:var(--c-small);color:var(--c-ink2)}
+  .set-back{margin:0 0 10px;padding-left:0;color:var(--c-ink2)}.set-back:hover:not(:disabled){background:none;color:var(--c-ink)}
+  .sets nav{gap:0;border-left:1px solid var(--c-line)}
+  .sets nav button{height:34px;margin-left:-1px;padding:0 16px;border-left:2px solid transparent;border-radius:0;font:var(--c-words);color:var(--c-ink2);text-align:left}
+  .sets nav button:hover{color:var(--c-ink)}
+  .sets nav button[aria-current]{background:none;border-color:var(--c-ink);color:var(--c-ink);font-weight:500}
+  .sets nav button:focus-visible{outline:0;color:var(--c-ink);text-decoration:underline;text-decoration-color:var(--c-ink3);text-underline-offset:4px}
+
+  /* a group is its title and its lines: air parts it from the next one */
+  .set-cards{gap:52px;padding-top:26px}
+  .sets .ui-area{padding:0;border-radius:0;background:none}
+  .sets .ui-area>header{min-height:26px;margin-bottom:12px}.sets .ui-area>header h2{font:var(--c-title);letter-spacing:-.01em}
+  .sets h3{margin:32px 0 6px;font:600 14px/21px var(--c-font);color:var(--c-ink)}
+
+  /* a setting: its sentence, below it what the choice means, at the right what holds */
+  .sets .ui-area>.st,.sets .ui-area>.st-part .st{border-top:1px solid var(--c-line)}
+  .sets .ui-area>header+.st{border-top:0}.sets h3+.st{border-top:0!important}
+  .sets .st{padding:11px 0}.sets .st-line{min-height:32px;padding:0}
+  .st-hint{max-width:620px;margin:-3px 0 0;font:var(--c-small);color:var(--c-ink2);overflow-wrap:anywhere}
+  .st-line:has(.ui-input)+.st-hint{margin-top:4px}.sets .st-hint~.ui-input{margin-top:10px}
+  .st-hint+.st-about{margin-top:8px}
+  .st-about{margin-bottom:4px;padding-left:14px;border-left:2px solid var(--c-edge);font:var(--c-small);color:var(--c-ink2)}
+  .sets .ui-area>.st-prj,.sets .ui-area>.st-more{min-height:48px;border-top:1px solid var(--c-line)}
+  .sets .ui-area>header+:is(.st-prj,.st-more){border-top:0}
+  .sets .st-more{font:var(--c-small);color:var(--c-ink2)}
+  .sets .st-more>.ui-button:first-child{color:var(--c-ink1)}
+  .set-files{display:flex;flex-direction:column;padding:0;border-top:1px solid var(--c-line)}
+  .sets .ui-switch{background:none;box-shadow:inset 0 0 0 1.5px var(--off)}.sets .ui-switch i{width:12px;height:12px;margin:2px;background:var(--off)}
+  .sets .ui-switch[aria-checked=true]{background:var(--fill);box-shadow:none}.sets .ui-switch[aria-checked=true] i{background:var(--on-fill)}
+  .sets .ui-area>.ui-bar{margin:12px 0}
+  .sets code{font-size:12.5px}
+
+  /* one account */
+  .sets .acct-lim{display:none} /* its use stands above, in sentences */
+  .sets [data-card=signin] .acct-top .own{display:none} /* its name is the title of the page */
+  .sets .ui-area>.cs-use{margin:0 0 14px}
+  .sets .acct-row{padding:11px 0;border-top:1px solid var(--c-line)}
+  .sets .auth-box{border:1px solid var(--c-edge);border-radius:var(--c-r-card);background:var(--c-card)}
+
+  /* the guide: its four steps by name, the present one lit */
+  .sets .sg>header{flex-direction:column-reverse;align-items:stretch;gap:26px}
+  .sg-steps{gap:0;border-bottom:1px solid var(--c-line)}
+  .sg-steps button{display:flex;gap:7px;width:auto;height:36px;margin:0 26px -1px 0;border-bottom:2px solid transparent;border-radius:0;font:var(--c-small);line-height:34px;color:var(--c-ink2)}
+  .sg-steps button::after{content:attr(title)}
+  .sg-steps button:hover:not(:disabled){background:none;color:var(--c-ink)}
+  .sg-steps button[aria-current]{background:none;border-color:var(--c-ink);color:var(--c-ink);font-weight:500}
+  .sg-plans{gap:0}.sg-card{padding:14px 0;border-top:1px solid var(--c-line);border-radius:0;background:none}
+  .sg-ops .sg-op{color:var(--c-ink1)}.sg-ops .sg-op::marker{color:var(--c-ink3)}
+  .sg-one{border-top:1px solid var(--c-line)}.sg-one>.st-line{min-height:48px}
+  .sg-one.open{margin:0;padding:0 0 8px;border-radius:0;background:none}.sg-one.open .st{margin-left:20px}
+  .sets .sg-foot>.ui-button.text:first-child{margin-left:-8px}
+  .sets .ui-actions.sg-foot{margin:28px 0 0!important;padding-top:18px;border-top:1px solid var(--c-line)}
+}
+@media (max-width:900px){[data-pages=new]{
+  .sets{grid-template-columns:minmax(0,1fr);padding:0 24px 40px}
+  .sets nav{border-left:0}.sets nav button{margin:0;border-left:0;border-bottom:2px solid transparent}
+}}
+
+/* the accounts */
+.cs-accounts{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px;margin-bottom:12px}
+.cs-account{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:8px;min-height:138px;padding:16px 20px;border:1px solid var(--c-edge);border-radius:var(--c-r-card);background:var(--c-card);box-shadow:0 8px 26px var(--c-lift)}
+.cs-account:has(.cs-open:hover){border-color:var(--c-ink3)}
+.cs-account p{margin:0}
+.cs-open{max-width:100%;text-align:left;outline:0}.cs-open::after{content:"";position:absolute;inset:0;border-radius:inherit}
+.cs-open:focus-visible::after{outline:2px solid var(--c-ink2);outline-offset:2px;border-radius:var(--c-r-card)}
+.cs-open .c-name{display:flex;gap:9px}.cs-open .c-sign{color:inherit;align-self:center}
+.cs-use{margin:0;padding:0;list-style:none;font:var(--c-small);color:var(--c-ink2)}.cs-use li:first-child{font:var(--c-words);color:var(--c-ink)}
+.cs-state{font:var(--c-words);color:var(--c-ink2)}.cs-state[data-is=asks]{color:var(--c-waits)}.cs-state[data-is=failed]{color:var(--c-failed)}
+.cs-who{margin-top:auto!important;font:var(--c-small);color:var(--c-ink3);overflow-wrap:anywhere}
+.cs-account>.ui-button{position:relative;margin-top:auto}
+.cs-gone{justify-content:space-between}
+
+/* the first steps: he at the left, and on his line the one thing to do now */
+.cs-first{display:flex;overflow:hidden auto}
+.cs-first p{margin:0}
+.cs-first>header{position:absolute;left:32px;top:26px;width:min(440px,calc(100% - 64px))}
+.cs-first h1{font:var(--c-top);letter-spacing:-.01em}.cs-first>header p{margin-top:6px;color:var(--c-ink2)}
+.cs-steps{--at:max(280px,30%);display:flex;flex-direction:column;gap:16px;width:100%;margin:auto;padding:130px 32px 90px}
+.cs-steps>p{margin-left:var(--at);padding-left:26px;color:var(--c-ink2);font:var(--c-small)}
+.cs-now{display:flex;align-items:center}
+.cs-now>i{flex:none;display:grid;place-items:center;width:56px;height:56px;border-radius:50%;background:var(--c-ink);color:var(--c-ground);font:600 15px/1 var(--c-font)}
+.cs-now::before{content:"";order:1;flex:none;width:calc(var(--at) - 56px);border-top:1.6px solid var(--c-ink3);opacity:.7}
+.cs-now>.c-card{order:2;flex:0 1 600px;min-width:0;padding:22px 26px 20px;border-color:var(--c-ink3)}
+.cs-now .c-name+p{margin-top:6px;color:var(--c-ink1)}
+.cs-now code{font:12.5px/20px var(--mono)}
+.cs-done{display:flex;align-items:center;gap:10px}.cs-done svg{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.cs-steps>.cs-later{color:var(--c-ink3)}.cs-steps>.cs-aside{margin-top:12px}
+.cs-vendor{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 16px;margin-top:14px;padding-top:14px;border-top:1px solid var(--c-line)}
+.cs-vendor>p{flex:1 0 100%;color:var(--c-ink1);font:var(--c-small)}.cs-vendor .c-who{font:var(--c-words);font-weight:500}
+.cs-acts{display:flex;align-items:center;gap:8px;margin-top:20px}.cs-acts>.ui-button.text:first-child{margin-left:-8px}
+.cs-way{flex-wrap:nowrap}.cs-vendor.cs-way>p{flex:1 1 0;font:var(--c-words);color:var(--c-ink2)}.cs-way b{display:block;font-weight:500;color:var(--c-ink)}
+.cs-over{background:none}.cs-over .cs-steps{padding-top:90px}
+
+/* the engine starts again, or does not run. It asks nothing of him, so it is not yellow */
+[data-pages=new]{
+  .ui-bar.offbar{border:1px solid var(--c-edge);background:var(--float);color:var(--c-ink1);font:var(--c-words)}
+  .ui-bar.offbar.stuck{border-color:var(--c-failed);background:var(--float)}
+  .body>.ui-empty{max-width:520px}.body>.ui-empty h2{font:var(--c-top);letter-spacing:-.01em}.body>.ui-empty p{overflow-wrap:anywhere}
+}
+@media (max-width:900px){.cs-now>i,.cs-now::before{display:none}.cs-steps>p{margin-left:0}}

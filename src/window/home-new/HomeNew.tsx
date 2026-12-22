@@ -1,0 +1,743 @@
+// The new Home: him at the left, on lines from him his chats of all projects, and at the right what came out. Who waits for him
+// first stands open in the middle, with the whole question and its buttons. A press opens a thing at the right (App shows it)
+// and the page keeps its places. brought.ts works out what there is; here it is placed and drawn.
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Said, Sign, Time, Who, lasted } from '../calm/parts';
+import { RequestButton } from '../components/AllowButton';
+import { QuestionCard } from '../components/chat';
+import type { HomeAct } from '../components/Home';
+import { AllowRead, WholeRequest, useRead } from '../components/WholeRequest';
+import { mergeAsks, share, type Merges } from '../home';
+import type { Model } from '../model';
+import { sameThing, type Thing } from '../side/thing';
+import type { Connection } from '../state/client';
+import { useMerges } from '../state/merges';
+import { read, write } from '../state/sizes';
+import { CARD_LINES, LoadLines } from '../state/transcript';
+import { answered, around, besides, fitting, homeNow, inTurn, piecesOf, shownOf, whenOf, type Answer, type Beside, type HomeNow, type Out, type Piece, type Waiting } from './brought';
+import './home-new.css';
+
+export interface HomeNewProps {
+  model: Model;
+  conn: Connection;
+  since: string; // when he last looked
+  noAccount: string | null; // why no account can run a chat
+  opened: Thing | null; // what is open at the right: it stays lit
+  covered: number; // the width that this takes of the page
+  onOpen(thing: Thing): void;
+  onMap(projectId: string): void;
+  onAll(): void;
+  onAct(a: HomeAct): void | Promise<boolean>; // of an answer: whether the engine took it
+  onMerges(known: Merges): void;
+  children?: ReactNode; // what lies over it: messages of the app
+}
+
+/* ---------- where he was ---------- */
+
+// The places as they were made when he came in: from then on nobody moves.
+interface Places {
+  of: string; // the size of the window, and since when he is here
+  all: string; // who was there
+  keys: string[]; // of the cards, from above
+  main: string; // the card that he reads first
+  wide: boolean; // it is larger than the others
+  dense: boolean;
+  top: number; // of the first card
+  right: number | null; // of what stands beside them; null: not measured yet
+}
+// The lines of what came out: the keys as they stand, and the first one that he knew when he came.
+type Rows = { keys: string[]; cut: string | null };
+interface Place {
+  at: number;
+  since: string;
+  places: Places | null;
+  rows: Rows | null;
+  open: string | null;
+  scroll: number;
+  item: string;
+}
+// What he left by a press, for a map or a chat in full size: back to the same places when he returns soon.
+let left: Place | null = null;
+const SOON = 5 * 60_000;
+
+const OPENED = 'home:opened';
+const MOST_OPENED = 400;
+function useOpened(): [ReadonlySet<string>, (key: string) => void] {
+  const [keys, setKeys] = useState<readonly string[]>(() => {
+    const was = read(OPENED);
+    return Array.isArray(was) ? was.filter((x) => typeof x === 'string') : [];
+  });
+  const add = useCallback(
+    (key: string) =>
+      setKeys((was) => {
+        if (was.includes(key)) return was;
+        const next = [...was, key].slice(-MOST_OPENED);
+        write(OPENED, next);
+        return next;
+      }),
+    [],
+  );
+  return [useMemo(() => new Set(keys), [keys]), add];
+}
+
+/* ---------- how wide things may be ---------- */
+
+const DISC = 56;
+const NARROW = 620; // below this everything stands one under the other, without him
+const BESIDE = 900; // below this what came out stands under the cards
+const FOOT = 40; // free under the last card
+interface Room {
+  width: number; // free of what is open at the right
+  narrow: boolean;
+  under: boolean;
+  edge: number; // at least so much free at the left
+  card: number;
+  main: number;
+  line: number; // from him to the cards
+  gap: number;
+  side: number; // what came out
+}
+// covered: beside what is open everything gets narrower, he and his headline stay in sight.
+function roomOf(size: number, covered: number): Room {
+  const width = size - covered;
+  const [narrow, under] = [width < NARROW, width < BESIDE];
+  if (width < 1150) {
+    const main = under ? Math.min(500, width - 24 - DISC - 44 - 24) : 400;
+    return { width, narrow, under, edge: 24, card: Math.min(main, under ? 360 : 330), main, line: 44, gap: under ? 0 : 40, side: under ? main : width - 24 - DISC - 44 - main - 40 - 24 };
+  }
+  const wide = width >= 1900;
+  const [card, main, line, gap] = wide ? [400, 600, 250, 96] : width >= 1400 ? [360, 500, 170, 56] : [330, 440, 100, 56];
+  return { width, narrow, under, edge: wide ? 60 : 36, card, main, line, gap, side: Math.min(wide ? 620 : 520, width - (line + main + gap + 150)) };
+}
+
+/* ---------- the page ---------- */
+
+export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen, onMap, onAll, onAct, onMerges, children }: HomeNewProps) {
+  const merges = useMerges(conn, useMemo(() => mergeAsks(model), [model]), !model.offline, since);
+  useEffect(() => void (merges.size && onMerges(merges)), [merges, onMerges]);
+  const [seen, markOpened] = useOpened();
+  const [came] = useState(() => (left && left.since === since && Date.now() - left.at < SOON ? left : null));
+
+  const scroller = useRef<HTMLElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ w: 1440, h: 800 });
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const look = () => setSize((was) => (was.w === el.clientWidth && was.h === el.clientHeight ? was : { w: el.clientWidth, h: el.clientHeight }));
+    look();
+    const ro = new ResizeObserver(look);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const [places, setPlaces] = useState<Places | null>(came?.places ?? null);
+  const [open, setOpen] = useState<string | null>(came?.open ?? null);
+  const [tight, setTight] = useState(''); // in a window of this size who waits has room only in less high cards
+  const [answers, setAnswers] = useState<Readonly<Record<string, Answer>>>({}); // the last one of each piece
+  const touched = useRef(false);
+  const was = useRef<HomeNow | null>(null);
+  const home = useMemo(() => (was.current = share(was.current as HomeNow, homeNow(model, piecesOf(model, merges, seen, new Set(places?.keys)), since))), [model, merges, seen, since, places]);
+
+  /* the places */
+  const turn = inTurn(home.pieces, open).slice(0, MOST);
+  const of = `${since} ${size.w} ${size.h}`;
+  const byKey = new Map(home.pieces.map((p) => [p.key, p]));
+  const room = roomOf(size.w, covered);
+  const placed = room.narrow ? (keys: string[]) => keys : around<string>;
+  // At its start the app still reads which chats there are: until he does something here, the places follow.
+  const settles = !came && !touched.current && performance.now() < SETTLED;
+  const all = turn.map((p) => p.key).join(' ');
+  const made = places && places.of === of && !(settles && places.all !== all) && (places.keys.some((key) => byKey.has(key)) || !turn.length) ? places : null;
+  const first = (turn[0]?.waits.find((w) => w.key === open) ?? turn[0]?.waits[0])?.key ?? null;
+  const wanted = made ? open : first; // open while they are measured
+  const dense = made ? made.dense : tight === of || turn.filter((p) => p.is === 'waits').length > 4 || (size.h < 860 && turn.length > 3);
+  const cards = (made ? made.keys : placed(turn.map((p) => p.key))).flatMap((key) => byKey.get(key) ?? []);
+  const main = made?.main ?? turn[0]?.key ?? '';
+  const wide = made?.wide ?? (turn[0]?.is === 'waits' || turn.length < 3);
+  const isWide = (p: Piece) => (p.key === main && wide) || p.waits.some((w) => w.key === wanted);
+  const gap = dense ? 14 : room.width >= 1900 ? 26 : 18;
+  useLayoutEffect(() => {
+    if (made || !box.current) return;
+    const el = box.current;
+    const heights = turn.map((p) => el.querySelector<HTMLElement>(`[data-item="${CSS.escape(p.key)}"]`)?.offsetHeight ?? 0);
+    const head = el.querySelector<HTMLElement>('.hn-head');
+    const least = (head ? head.offsetTop + head.offsetHeight : 0) + 28;
+    const fit = room.narrow ? turn : fitting(turn, heights, gap, size.h - least - FOOT);
+    if (!dense && fit.length < turn.length && turn[fit.length]!.is === 'waits') return setTight(of);
+    const keys = placed(fit.map((p) => p.key));
+    const tall = (key: string) => heights[turn.findIndex((p) => p.key === key)]! + gap;
+    const sum = keys.reduce((n, key) => n + tall(key), -gap);
+    const above = keys.slice(0, Math.max(0, keys.indexOf(fit[0]?.key ?? ''))).reduce((sum, key) => sum + tall(key), 0);
+    const middle = Math.round(size.h * 0.49 - (heights[0] ?? 0) / 2 - above);
+    setPlaces({ of, all, keys, main: fit[0]?.key ?? '', wide, dense, top: Math.max(least, Math.min(middle, size.h - FOOT - sum)), right: null });
+    setOpen(first);
+  });
+  useLayoutEffect(() => {
+    if (!places || places.right !== null || !box.current) return;
+    const el = box.current;
+    const card = el.querySelector<HTMLElement>(`[data-item="${CSS.escape(places.main)}"]`);
+    const tall = el.querySelector<HTMLElement>('.hn-right')?.offsetHeight ?? 0;
+    const head = el.querySelector<HTMLElement>('.hn-head');
+    const least = (head ? head.offsetTop + head.offsetHeight : 0) + 28;
+    const at = card ? card.offsetTop + 12 : Math.round(size.h * 0.49) - 46; // on one line with the first words of the card
+    setPlaces({ ...places, right: Math.max(least, Math.min(at, size.h - tall - FOOT)) });
+  });
+
+  // The card that he pressed stays under his hand, also when one above it gets smaller; and all of it shows, with its buttons.
+  const held = useRef<{ key: string; y: number } | null>(null);
+  const shows = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!places || !box.current) return;
+    const cardOf = (key: string) => box.current!.querySelector<HTMLElement>(`[data-item="${CSS.escape(key)}"]`);
+    const was = held.current;
+    held.current = null;
+    if (was) {
+      const head = box.current.querySelector<HTMLElement>('.hn-head');
+      const least = (head ? head.offsetTop + head.offsetHeight : 0) + 28;
+      const top = Math.max(least, places.top + was.y - (cardOf(was.key)?.offsetTop ?? was.y));
+      if (top !== places.top) return setPlaces({ ...places, top }); // then it is shown
+    }
+    if (shows.current) cardOf(shows.current)?.scrollIntoView({ block: 'nearest' });
+    shows.current = null;
+  });
+
+  const { load } = useContext(LoadLines);
+  const there = home.pieces.flatMap((p) => p.waits.flatMap((w) => (w.where && !w.choices.length ? [w.card.id] : []))).join(' ');
+  useEffect(() => {
+    for (const id of there.split(' ').filter(Boolean)) if (!model.linesOf(id).length) load(id, { before: null, limit: CARD_LINES }).catch(() => {});
+  }, [there, load]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* away and back */
+  const lines = useRef<{ since: string; rows: Rows | null }>({ since, rows: came?.rows ?? null });
+  // Read here and written by the list: React can call this once more without drawing the list again.
+  const kept = lines.current.since === since && !settles ? lines.current.rows : null;
+  const keep = (rows: Rows) => void (lines.current = { since, rows });
+  const leave = () => {
+    touched.current = true;
+    const item = document.activeElement?.closest<HTMLElement>('[data-item]')?.dataset.item ?? '';
+    left = { at: Date.now(), since, places, rows: lines.current.rows, open, scroll: scroller.current?.scrollTop ?? 0, item };
+  };
+  useLayoutEffect(() => {
+    if (!came || !scroller.current) return;
+    scroller.current.scrollTop = came.scroll;
+    if (came.item) scroller.current.querySelector<HTMLElement>(`[data-item="${CSS.escape(came.item)}"] .hn-open`)?.focus({ preventScroll: true });
+  }, [came]);
+
+  const does: Does = {
+    now: model.now,
+    opened,
+    open: (thing) => {
+      leave();
+      onOpen(thing);
+    },
+    result: (x) => {
+      markOpened(x.key);
+      if (x.thing.kind === 'chat') for (const chatId of x.marks) void conn.send({ type: 'mark_read', chatId }).catch(() => {});
+      leave();
+      onOpen(x.thing);
+    },
+    map: (id) => {
+      leave();
+      onMap(id);
+    },
+    act: (a) => {
+      if (a.do === 'task') leave();
+      onAct(a);
+    },
+    // The words of it stand there once it arrived. When it did not, App says why and the request stands as it was.
+    answer: async (p, said, a) => {
+      const ok = (await onAct(a)) !== false;
+      if (ok) setAnswers((x) => ({ ...x, [p.key]: { text: said, at: Date.now() } }));
+      return ok;
+    },
+    // Where it stands, if it has a card; else the places are made anew around it.
+    wide: (p, w) => {
+      setOpen(w.key);
+      shows.current = p.key;
+      if (!made?.keys.length) return setPlaces(null);
+      // One from the right takes the place of the one that he read, which goes there; the others keep theirs.
+      if (!made.keys.includes(p.key)) return setPlaces({ ...made, keys: made.keys.map((key) => (key === made.main ? p.key : key)), main: p.key });
+      const card = box.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(p.key)}"]`);
+      if (card) held.current = { key: p.key, y: card.offsetTop };
+      setPlaces({ ...made, main: p.key });
+    },
+  };
+
+  const empty = !model.chats.length && !home.pieces.length;
+  const beside = besides(home.pieces, cards.map((p) => p.key), wanted, model.now);
+  const any = cards.length > 0 || empty;
+  const column = !cards.length || cards.some(isWide) ? room.main : room.card;
+  const total = empty || (any && room.under) ? DISC + room.line + column : any ? DISC + room.line + column + room.gap + room.side : DISC + room.line + room.side;
+  const x = Math.max(room.edge, Math.round((room.width - total) * 0.47));
+  const mainCard = cards.find((p) => p.key === main);
+  const drawn = useLines(box, x + DISC, cards.map((p) => `${p.key} ${p.waits.some((w) => w.key === wanted)}`).join(' '), Math.round(size.h * 0.49));
+  useInSight(scroller, box, opened, covered);
+  const alone = cards.length === 1 && room.line > 150 ? mainCard?.order : null; // there is room for it on the line
+
+  return (
+    <div className="hn-box">
+      <main className="hn c-page" aria-label="Home" ref={scroller} onKeyDown={(e) => ((touched.current = true), arrows(e))} onPointerDown={() => (touched.current = true)} onWheel={() => (touched.current = true)}>
+        <div className="hn-in" data-narrow={room.narrow || undefined} data-under={room.under || undefined} data-dense={dense || undefined} ref={box} style={room.narrow ? { width: room.width } : { paddingLeft: x + DISC + room.line }}>
+          <svg className="hn-lines" aria-hidden="true">
+            {drawn.lines.map((l) => (
+              <path key={l.key} d={l.d} data-is={l.is} data-first={l.first || undefined} />
+            ))}
+          </svg>
+          <header className="hn-head" style={{ maxWidth: room.width - 64 }}>
+            <h1 data-asks={home.asks || undefined}>{empty && !model.app.readsOpenChats ? 'Nobody works for you yet' : home.title}</h1>
+            {empty ? <p>What should be done first?</p> : home.lines.map((l) => <p key={l}>{l}</p>)}
+            {noAccount && !empty && (
+              <p>
+                {noAccount}{' '}
+                <button className="c-link" onClick={() => onAct({ do: 'setup' })}>
+                  Open Settings
+                </button>
+              </p>
+            )}
+            {home.folders && !empty && <Found home={home} does={does} />}
+          </header>
+          <i className="hn-you" aria-hidden="true" style={{ left: x, top: drawn.you }}>
+            You
+          </i>
+          {alone && !empty && (
+            <button className="hn-order" title={alone.text} style={{ left: x + DISC + 16, width: room.line - 40, top: drawn.you }} onClick={() => does.open({ kind: 'chat', id: alone.chatId })}>
+              <span>You, {whenOf(alone.at, model.now)}</span>
+              <Said lines={3}>{alone.text}</Said>
+            </button>
+          )}
+          {any && (
+            <section className="hn-chats" aria-label="Your chats" style={{ width: room.narrow ? undefined : column, gap, paddingTop: made?.top ?? 120 }}>
+              {empty ? (
+                <First noAccount={noAccount} chooses={!!model.app.setup && !model.app.setup.completedAt} does={does} />
+              ) : (
+                cards.map((p) => <Card key={p.key} p={p} open={wanted} first={p.key === main} order={!alone && p.key === main} width={room.narrow ? undefined : isWide(p) ? room.main : room.card} said={answered(p, answers[p.key])} does={does} />)
+              )}
+            </section>
+          )}
+          {!empty && (
+            <section className="hn-right" aria-label="Results" style={room.narrow ? undefined : { width: any ? room.side : room.main + (room.under ? 0 : 40), marginLeft: any ? room.gap : -room.line * 0.45, marginTop: any && room.under ? 36 : (made?.right ?? 120) }}>
+              <Right beside={beside} was={kept} keep={keep} most={Math.max(3, Math.floor((size.h - 250) / 70) - beside.also.length - beside.work.length)} any={any} does={does} onAll={onAll} />
+            </section>
+          )}
+        </div>
+      </main>
+      {children}
+    </div>
+  );
+}
+const SETTLED = 8000; // ms after the window opened
+const MOST = 12; // cards that are tried
+
+interface Does {
+  now: number;
+  opened: Thing | null;
+  open(thing: Thing): void;
+  result(x: Out): void;
+  map(projectId: string): void;
+  act(a: HomeAct): void;
+  answer(p: Piece, said: string, a: HomeAct): Promise<boolean>;
+  wide(p: Piece, w: Waiting): void;
+}
+
+// The arrow keys go through the things, from one to the next.
+function arrows(e: React.KeyboardEvent<HTMLElement>) {
+  const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+  const at = e.target as HTMLElement;
+  if (!by || e.defaultPrevented || e.metaKey || e.altKey || at.closest('input,textarea,select')) return;
+  const all = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-item]')];
+  const i = all.findIndex((x) => x.contains(at));
+  const next = all[i < 0 ? (by > 0 ? 0 : all.length - 1) : i + by];
+  if (!next) return;
+  e.preventDefault();
+  next.querySelector<HTMLElement>('.hn-open,textarea,button')?.focus();
+}
+
+/* ---------- the lines ---------- */
+
+interface Drawn {
+  you: number; // where he stands: at the height of what he reads first
+  lines: { key: string; d: string; is: string; first: boolean }[];
+}
+
+// from: the edge of his disc. middle: where he stands when there is no card.
+function useLines(box: RefObject<HTMLDivElement | null>, from: number, keys: string, middle: number): Drawn {
+  const [drawn, setDrawn] = useState<Drawn>({ you: middle, lines: [] });
+  const measure = useCallback(() => {
+    const el = box.current;
+    if (!el) return;
+    const cards = [...el.querySelectorAll<HTMLElement>('.hn-chats .hn-card')];
+    const y = (x: HTMLElement) => Math.round(x.offsetTop + x.offsetHeight / 2);
+    const first = cards.find((x) => x.dataset.first);
+    const you = first ? y(first) : middle;
+    const lines = cards.map((x) => {
+      const [to, end, half] = [y(x), x.offsetLeft, (from + x.offsetLeft) / 2];
+      return { key: x.dataset.item!, is: x.dataset.line ?? 'rests', first: x === first, d: Math.abs(to - you) < 2 ? `M${from} ${you}H${end}` : `M${from} ${you}C${half + 20} ${you} ${half - 20} ${to} ${end} ${to}` };
+    });
+    lines.sort((a, b) => Number(a.first) - Number(b.first)); // the one that he reads first lies on top
+    const arrow = lines.at(-1);
+    if (arrow?.first && arrow.is === 'waits') lines.push({ key: 'arrow', is: 'waits', first: true, d: `M${from + 15} ${you - 6}l-8 6l8 6` });
+    setDrawn((d) => share(d, { you, lines }));
+  }, [box, from, middle]);
+  useLayoutEffect(measure);
+  useLayoutEffect(() => {
+    if (!box.current) return;
+    const ro = new ResizeObserver(measure);
+    for (const x of box.current.querySelectorAll('.hn-card')) ro.observe(x);
+    return () => ro.disconnect();
+  }, [measure, keys, box]);
+  return drawn;
+}
+
+// What he pressed stays in sight when the page gets narrower beside it, and he finds the page as it was when that is shut.
+function useInSight(scroller: RefObject<HTMLElement | null>, box: RefObject<HTMLDivElement | null>, opened: Thing | null, covered: number) {
+  const before = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    if (covered) {
+      before.current ??= el.scrollTop;
+      box.current?.querySelector<HTMLElement>('[data-lit]')?.scrollIntoView({ block: 'nearest' });
+    } else if (before.current !== null) {
+      el.scrollTop = before.current;
+      before.current = null;
+    }
+  }, [scroller, box, opened, covered]);
+}
+
+/* ---------- a chat ---------- */
+
+const ageOf = (at: string, now: number) => (now - Date.parse(at) < 60_000 ? 'Now' : `${lasted(now - Date.parse(at))} ago`);
+
+const ProjectName = ({ p, does }: { p: Piece; does: Does }) =>
+  p.project.name ? (
+    <button className="hn-project" title={`The map of ${p.project.name}`} onClick={() => does.map(p.project.id)}>
+      {p.project.name}
+    </button>
+  ) : null;
+
+const Review = ({ ready, does }: { ready: Out['ready']; does: Does }) =>
+  ready && (
+    <button className="c-link hn-more" onClick={() => does.act({ do: 'task', taskId: ready.taskId, projectId: ready.projectId })}>
+      Ready to {ready.push ? 'push' : 'merge'}: review it
+    </button>
+  );
+
+// Waits for him, works, or its work ended while he is here: then its result stands in the same place.
+function Card({ p, open, first, order, width, said, does }: { p: Piece; open: string | null; first: boolean; order: boolean; width: number | undefined; said: Answer | null; does: Does }) {
+  const w = shownOf(p, open);
+  const wide = !!w && w.key === open;
+  const large = first && !w && width !== undefined && width > 420;
+  const chat: Thing = w ? { kind: 'chat', id: w.card.id } : (p.out?.thing ?? { kind: 'chat', id: p.chatId });
+  const at = w ? w.at : said ? new Date(said.at).toISOString() : p.out ? p.out.at : p.saysAt;
+  const time = !at ? null : p.out && !w && !said ? whenOf(at, does.now) : wide && !w.failed && ageOf(at, does.now) !== 'Now' ? `asked ${ageOf(at, does.now)}` : ageOf(at, does.now);
+  return (
+    <article className="hn-card" style={{ width }} data-item={p.key} data-first={first || undefined} data-line={w ? (w.failed ? 'failed' : 'waits') : p.is} data-open={wide || undefined} data-large={large || undefined} data-lit={sameThing(chat, does.opened) || undefined}>
+      <div className="hn-top">
+        <Who vendor={p.vendor}>{p.account}</Who>
+        <ProjectName p={p} does={does} />
+        {at && <Time at={at}>{time}</Time>}
+      </div>
+      <button className="hn-open" title={w && !wide ? 'Answer it here' : undefined} onClick={() => (w && !wide ? does.wide(p, w) : !w && p.out ? does.result(p.out) : does.open(chat))}>
+        <span className="c-name">{p.name}</span>
+      </button>
+      {order && !said && p.order && (
+        <p className="hn-his" title={p.order.text}>
+          You, {whenOf(p.order.at, does.now)}: {p.order.text}
+        </p>
+      )}
+      {said && (
+        <p className="hn-his">
+          You answered: <b>{said.text}</b>
+        </p>
+      )}
+      {w ? (
+        <Asks p={p} w={w} wide={wide} does={does} />
+      ) : (
+        <>
+          <div className="hn-words" data-works={!p.out || undefined} title={p.out ? p.out.text : p.says}>
+            {p.out && !said && <Mark is={p.out.is} />}
+            <Said lines={p.out ? 4 : first && large ? 3 : 2} old={p.old && !p.out}>
+              {said ? 'It goes on.' : p.out ? p.out.text : p.says}
+            </Said>
+          </div>
+          {p.leads && !p.out && (
+            <p className="hn-leads" data-vendor={p.vendor ?? undefined}>
+              {p.leads}
+            </p>
+          )}
+          <Review ready={p.ready} does={does} />
+        </>
+      )}
+    </article>
+  );
+}
+
+function Asks({ p, w, wide, does }: { p: Piece; w: Waiting; wide: boolean; does: Does }) {
+  const { card } = w;
+  // A question says itself what it is.
+  const what = card.kind === 'question' ? w.who && `${w.who} asks` : w.who ? `${w.who} ${card.word[0]!.toLowerCase()}${card.word.slice(1)}` : card.word;
+  return (
+    <>
+      {what && (
+        <p className="hn-what" data-failed={w.failed || undefined}>
+          {what}
+        </p>
+      )}
+      {wide ? (
+        <>
+          {w.since && <p className="hn-since">{w.since}</p>}
+          <Ask p={p} w={w} does={does} />
+          {card.waits && <p className="hn-small">{card.waits}</p>}
+        </>
+      ) : (
+        <p className={card.pending ? 'hn-command' : 'hn-question'}>{w.question}</p>
+      )}
+    </>
+  );
+}
+
+// The way to answer it.
+function Ask({ p, w, does }: { p: Piece; w: Waiting; does: Does }) {
+  const { card, question } = w;
+  const { ask, pending } = card;
+  const about = { place: w.folder && `In ${w.folder}`, facts: [] };
+  const reading = useRead(pending && { ...pending, about });
+  if (ask)
+    return (
+      <div className="hn-ask">
+        <QuestionCard id={`${card.id}:${ask.requestId}`} questions={ask.questions} raw={ask.raw} onAnswer={(answers) => does.answer(p, answers ? Object.values(answers).join(', ') : 'Go on without an answer', { do: 'answer', chatId: card.id, requestId: ask.requestId, answers })} />
+      </div>
+    );
+  if (pending) {
+    const key = `${card.id}:${pending.requestId}`;
+    return (
+      <div className="hn-ask">
+        <WholeRequest className="hn-whole" reading={reading} tool={pending.tool} input={pending.input} about={about} />
+        <div className="hn-buttons">
+          <AllowRead reading={reading} requestKey={key} onAllow={() => does.answer(p, 'Allow', { do: 'allow', chatId: card.id, requestId: pending.requestId })} />
+          <RequestButton requestKey={key} onPress={() => does.answer(p, 'Deny', { do: 'deny', chatId: card.id, requestId: pending.requestId })}>
+            Deny
+          </RequestButton>
+        </div>
+      </div>
+    );
+  }
+  const name = card.name;
+  const chat: Thing = { kind: 'chat', id: card.id };
+  return (
+    <>
+      {w.choices.length > 1 ? (
+        w.choices.map((q) => <Choices key={q.question} q={q} />)
+      ) : (
+        <>
+          <p className="hn-question">{question}</p>
+          {w.choices[0] && <Choices q={{ ...w.choices[0], question: '' }} />}
+        </>
+      )}
+      {w.where && <p className="hn-small">It waits in {w.where}. Answer it there.</p>}
+      {(card.can || card.move || !(w.where || ask)) && (
+        <div className="hn-buttons">
+          {card.move && (
+            <RequestButton requestKey={`${card.id}:move:${card.move.id}`} kind="filled" onPress={() => does.act({ do: 'move', chatId: card.id, accountId: card.move!.id, to: card.move!.name, name })}>
+              Move to {card.move.name}
+            </RequestButton>
+          )}
+          {card.can === 'restart' && (
+            <RequestButton requestKey={`${card.id}:restart`} kind="filled" title="Starts its CLI again. The chat keeps what it knew." onPress={() => does.act({ do: 'restart', chatId: card.id, name })}>
+              Restart
+            </RequestButton>
+          )}
+          {card.can === 'stop' && (
+            <RequestButton requestKey={`${card.id}:stop`} title="Ends its turn and stops it. It goes on when you write to it." onPress={() => does.act({ do: 'stop', chatId: card.id, name })}>
+              Stop
+            </RequestButton>
+          )}
+          {!card.can && !card.move && (
+            <button className="c-link" onClick={() => does.open(chat)}>
+              {card.kind === 'question' ? 'Write the answer' : 'Open the chat'}
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+const Choices = ({ q }: { q: Waiting['choices'][number] }) => (
+  <>
+    {q.question && <p className="hn-question">{q.question}</p>}
+    <ol className="hn-choices">
+      {q.options.map((o) => (
+        <li key={o.label}>
+          {o.label}
+          {o.description && <small>{o.description}</small>}
+        </li>
+      ))}
+    </ol>
+  </>
+);
+
+/* ---------- what stands beside them ---------- */
+
+const MARKS = { came: 'M1.5 6.5L5 10L11 2.5', failed: 'M2 2L10 10M10 2L2 10', stopped: 'M2 6H10', made: 'M2 6H10' };
+const Mark = ({ is }: { is: Out['is'] }) => (
+  <svg className="hn-mark" data-is={is} viewBox="0 0 12 12" width="12" height="12" role="img" aria-label={{ came: 'Result', failed: 'Failed', stopped: 'Stopped', made: 'New' }[is]}>
+    <path d={MARKS[is]} />
+  </svg>
+);
+
+// A line keeps its place while he is there, also once he has read it. What comes meanwhile stands on top, but not while he points
+// at one of them: then the head counts it.
+export function rowsOf(was: Rows | null, out: readonly Out[], held: boolean): { rows: Out[]; more: number; now: Rows } {
+  if (!was) return { rows: [...out], more: 0, now: { keys: out.map((x) => x.key), cut: out[0]?.isNew ? (out.find((x) => !x.isNew && x.is !== 'stopped')?.key ?? null) : null } };
+  const by = new Map(out.map((x) => [x.key, x]));
+  const fresh = out.filter((x) => !was.keys.includes(x.key));
+  const rows = [...(held ? [] : fresh), ...was.keys.flatMap((key) => by.get(key) ?? [])];
+  return { rows, more: held ? fresh.length : 0, now: { keys: rows.map((x) => x.key), cut: was.cut } };
+}
+
+function Line({ item, mark, text, small, at, time, bold, failed, lit, cut, most = 3, onOpen, children }: { item: string; mark: ReactNode; text: string; small: string; at: string | null; time: string; bold?: boolean; failed?: boolean; lit?: boolean; cut?: boolean; most?: number; onOpen(): void; children?: ReactNode }) {
+  return (
+    <li className="hn-row" data-item={item} data-new={bold || undefined} data-failed={failed || undefined} data-lit={lit || undefined} data-cut={cut || undefined}>
+      {mark}
+      <div>
+        <button className="hn-open" title={text} onClick={onOpen}>
+          <Said lines={most}>{text}</Said>
+        </button>
+        {small && <p className="hn-small">{small}</p>}
+        {children}
+      </div>
+      {at && <Time at={at}>{time}</Time>}
+    </li>
+  );
+}
+
+function Right({ beside, was, keep, most, any, does, onAll }: { beside: Beside; was: Rows | null; keep(rows: Rows): void; most: number; any: boolean; does: Does; onAll(): void }) {
+  const [held, setHeld] = useState(false);
+  const [all, setAll] = useState(false);
+  const { also, work, older } = beside;
+  const { rows, more, now } = rowsOf(was, beside.out, held);
+  useLayoutEffect(() => {
+    if (now.keys.length) keep(now);
+  });
+  const shown = all ? rows : rows.slice(0, most);
+  const small = (p: Piece) => [p.name, p.project.name].filter(Boolean).join(' · ');
+  return (
+    <>
+      {also.length > 0 && (
+        <>
+          <h2>Also {also.length === 1 ? 'waits' : 'wait'} for you</h2>
+          <ul>
+            {also.map(({ p, w }) => (
+              <Line key={w.key} item={`also:${w.key}`} mark={<i className="hn-dot" data-is={w.failed ? 'failed' : 'waits'} />} text={w.question} small={small(p)} at={w.at} time={w.at ? lasted(does.now - Date.parse(w.at)) : ''} bold onOpen={() => does.wide(p, w)} />
+            ))}
+          </ul>
+        </>
+      )}
+      {(rows.length > 0 || older > 0) && (
+        <div data-big={!any || undefined} onMouseMove={() => setHeld(true)} onMouseLeave={() => setHeld(false)}>
+          <h2>
+            {any ? 'Results' : 'Latest results'} {more > 0 && <small>{more} new</small>}
+          </h2>
+          <ul>
+            {shown.map((x) => (
+              <Line key={x.key} item={`row:${x.key}`} mark={<Mark is={x.is} />} text={x.text} small={[x.name, x.by, x.project].filter(Boolean).join(' · ')} at={x.at} time={whenOf(x.at, does.now)} bold={x.isNew} failed={x.is === 'failed'} lit={sameThing(x.thing, does.opened)} cut={x.key === now.cut} onOpen={() => does.result(x)}>
+                <Review ready={x.ready} does={does} />
+              </Line>
+            ))}
+          </ul>
+          {rows.length > shown.length ? (
+            <button className="hn-older" onClick={() => setAll(true)}>
+              {rows.length - shown.length} more
+            </button>
+          ) : (
+            older > 0 && (
+              <button className="hn-older" onClick={onAll}>
+                {older} older in All projects
+              </button>
+            )
+          )}
+        </div>
+      )}
+      {work.length > 0 && (
+        <>
+          <h2>At work</h2>
+          <ul>
+            {work.map((p) => (
+              <Line key={p.key} item={`work:${p.key}`} most={1} mark={<Sign vendor={p.vendor} size={11} />} text={p.says} small={small(p)} at={p.saysAt} time={p.saysAt ? lasted(does.now - Date.parse(p.saysAt)) : ''} lit={sameThing({ kind: 'chat', id: p.chatId }, does.opened)} onOpen={() => does.open({ kind: 'chat', id: p.chatId })} />
+            ))}
+          </ul>
+        </>
+      )}
+    </>
+  );
+}
+
+/* ---------- the first start ---------- */
+
+function First({ noAccount, chooses, does }: { noAccount: string | null; chooses: boolean; does: Does }) {
+  const [text, setText] = useState('');
+  const start = () => {
+    if (text.trim()) sessionStorage.setItem('newchat:msg', JSON.stringify(text.trim())); // the dialog has it, and asks for the folder
+    does.act({ do: 'new_chat' });
+  };
+  return (
+    <>
+      <article className="hn-card" data-item="first" data-first data-line="works">
+        {noAccount ? (
+          <>
+            <p>{noAccount}</p>
+            <div className="hn-buttons">
+              <button className="hn-go" onClick={() => does.act({ do: 'setup' })}>
+                Open Settings
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <textarea
+              aria-label="What should be done first?"
+              placeholder="Write it here"
+              rows={3}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
+                e.preventDefault();
+                start();
+              }}
+            />
+            <div className="hn-buttons">
+              <button className="hn-go" onClick={start}>
+                Choose the folder
+              </button>
+              {chooses && (
+                <button className="c-link" onClick={() => does.act({ do: 'guide' })}>
+                  Set up accounts
+                </button>
+              )}
+            </div>
+          </>
+        )}
+      </article>
+      <p className="hn-small">A chat that you start in a terminal shows here by itself.</p>
+    </>
+  );
+}
+
+// He has no project of his own yet: the chats that the app found are only read.
+function Found({ home, does }: { home: HomeNow; does: Does }) {
+  const n = home.folders!.reduce((sum, f) => sum + f.chats.length, 0);
+  if (!n) return null;
+  return (
+    <p>
+      {n === 1 ? '1 chat is' : `${n} chats are`} open on this Mac outside the app. It only reads {n === 1 ? 'it' : 'them'}.{' '}
+      {home.folders!.map(({ project }) => (
+        <button key={project.repoPath} className="c-link hn-make" onClick={() => does.act({ do: 'project', project })}>
+          Make {project.name} a project
+        </button>
+      ))}
+    </p>
+  );
+}

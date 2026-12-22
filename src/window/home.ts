@@ -4,7 +4,7 @@ import type { Account, Chat, Id, MergeState, Project, Task, UserQuestion } from 
 import { accountProblem, usedAccount } from '../shared/protocol';
 import { agentsAtWork } from '../shared/describe';
 import { workingAgents } from './agents';
-import { LOW_LEFT, Model, accountIsFull, asksThere, clock, failedAgents, fileOf, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, modelIsFull, modelLimitLabel, resetTime, span, stepText, wantsTo, type Shape } from './model';
+import { LOW_LEFT, Model, STILL_READING, accountIsFull, asksThere, clock, failedAgents, fileOf, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, modelIsFull, modelLimitLabel, resetTime, span, stepText, wantsTo, type Shape } from './model';
 import { literal, textIsAll } from './literal';
 import { paceWords } from './accountWords';
 import { asSettings } from './settingsName';
@@ -392,7 +392,7 @@ export function whatIsLeft(model: Model): Left[] {
     // Its CLI refused a turn, whatever the last numbers say.
     const blocked = l?.blockedUntil && Date.parse(l.blockedUntil) > model.now && windows.every((w) => w.left > 0) ? `Full until ${resetTime(l.blockedUntil, model.now).replace(/^at /, '')}.` : '';
     const models = Object.keys(l?.models ?? {}).filter((k) => modelIsFull(l, k, model.now)).map((k) => `${modelLimitLabel(k)} is full.`);
-    const none = text.none === 'limit not known yet' ? 'Not known yet: it says so with its next turn.' : text.none ? 'It does not say how much is left.' : '';
+    const none = text.none?.startsWith('limit not known') ? 'Not known yet: it says so with its next turn.' : text.none ? 'It does not say how much is left.' : '';
     return { ...of, windows, pace: paceWords(model, a).map((p) => p.says), note: [none, blocked, ...models, text.asOf ? `As of ${clock(text.asOf, model.now)}.` : ''].filter(Boolean).join(' ') };
   });
 }
@@ -409,12 +409,12 @@ export function fullUntil(model: Model, a: Account): string | null {
 const STALE = 6 * 60 * MIN; // an older reading says how much was left, not how much there is
 
 // The windows of its limits that go on now, as far as the last reading knows.
-const windowsNow = (model: Model, a: Account) => limitsText(a, model.limits(a.id), model.now).parts.filter((w) => !w.over);
+const windowsNow = (model: Model, a: Account) => limitsText(a, model.limits(a.id), model.now).parts;
 
 // Nothing says that it cannot be used now, or soon not any more.
 function hasRoom(model: Model, a: Account): boolean {
   const l = model.limits(a.id);
-  if (!l || !model.usableAccounts.includes(a) || accountIsFull(l, model.now) || !limitsText(a, l, model.now).parts.length) return false;
+  if (!l || !model.usableAccounts.includes(a) || accountIsFull(l, model.now) || l.reported === false || !(l.fiveHour || l.weekly)) return false;
   const windows = windowsNow(model, a);
   return windows.every((w) => w.left >= LOW_LEFT) && !paceWords(model, a).length && (!windows.length || model.now - Date.parse(l.updatedAt) <= STALE);
 }
@@ -426,7 +426,7 @@ export function sentence(model: Model, chats: readonly Chat[], needs: number, si
   const places = new Set(works.map((c) => c.projectId)).size;
   const used = model.accounts.filter((a) => a.provider !== 'local');
   const room = used.length > 1 && used.every((a) => hasRoom(model, a));
-  const goesOn = `${works.length ? counted(works.length, 'chat') : needs ? 'Nothing else' : 'Nothing'} ${works.length > 1 ? 'are' : 'is'} at work${places > 1 ? ` in ${places} projects` : ''}${room ? ', and every account has room' : ''}.`;
+  const goesOn = model.app.readsOpenChats ? `${STILL_READING}.` : `${works.length ? counted(works.length, 'chat') : needs ? 'Nothing else' : 'Nothing'} ${works.length > 1 ? 'are' : 'is'} at work${places > 1 ? ` in ${places} projects` : ''}${room ? ', and every account has room' : ''}.`;
   const low = used.flatMap((a) => {
     const windows = model.usableAccounts.includes(a) && fullUntil(model, a) === null ? windowsNow(model, a).filter((w) => w.left < LOW_LEFT) : [];
     const said = windows.map((w, i) => `${w.left}% of its ${w.label === 'week' ? 'week' : '5 hours'}${i ? '' : ' left'}${w.resetsAt ? ` (resets ${resetTime(w.resetsAt, model.now)})` : ''}`);

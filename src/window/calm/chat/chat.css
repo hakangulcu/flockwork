@@ -1,0 +1,90 @@
+/* An open chat: what was said, what the machine did, and where he answers. Values: calm/values.css. Its words are large and
+   bright, his stand on a ground of their own, everything else is one grey line. Yellow only for what waits for him. */
+.s-chat{--k-read:400 15px/23px var(--c-font);--k-his:var(--c-soft);--k-code:var(--c-well);}
+.s-chat .cvs{padding:0}.s-chat .cvw{display:flex;flex-direction:column;min-height:100%;padding-top:28px;padding-bottom:16px}.s-chat .cvw>*{flex:none}.s-chat .cvw>:first-child{margin-top:auto} /* a short chat stands above the field */
+.s-chat [data-key]{display:flow-root}
+.s-chat .cvw time{flex:none;font:var(--c-small);line-height:23px;color:var(--c-ink3);font-variant-numeric:tabular-nums}
+
+/* its words */
+.k-said{display:flex;justify-content:space-between;gap:20px;margin:14px 0 16px}
+.s-chat .md{max-width:none;font:var(--k-read);color:var(--c-ink)}.k-said>.md{flex:0 1 600px}
+.s-chat .md>*{margin-bottom:12px}.s-chat .md>:last-child{margin-bottom:0}
+.s-chat .md .h{margin:22px 0 6px;font:600 15px/23px var(--c-font)}.s-chat .md :is(.h1,.h2){font:var(--c-name);font-size:17px}.s-chat .md>.h:first-child{margin-top:0}
+.s-chat .md :is(ul,ol){padding-left:22px}.s-chat .md li{margin:5px 0}.s-chat .md li::marker{color:var(--c-ink3)}
+.s-chat .md strong{font-weight:600}
+.s-chat .md :not(pre)>code{padding:1px 5px;border-radius:5px;background:color-mix(in srgb,var(--c-ink) 8%,transparent);font-size:13px}
+.s-chat .md .ref code{padding:0;background:none}.s-chat .ref{color:var(--c-ink);text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}.s-chat .ref:hover{text-decoration-color:currentColor}
+.s-chat .cb{position:relative;margin:14px 0;border:1px solid var(--c-line);border-radius:10px;background:var(--k-code)}
+.s-chat .cbh{padding:9px 14px 0;font:var(--c-small);color:var(--c-ink3)}.s-chat .cb pre{padding:6px 14px 12px;font-size:13px;line-height:20px;color:var(--c-ink)}
+.s-chat .tbl{margin:14px 0}.s-chat .tbl table{font:var(--c-words)}
+.s-chat .tbl :is(th,td){min-width:64px;padding:8px 20px 8px 0;border-bottom:1px solid var(--c-line)}.s-chat .tbl :is(th,td):last-child{padding-right:0}.s-chat .tbl tr:last-child td{border-bottom:0}
+.s-chat .tbl th{border-color:var(--c-edge);font:var(--c-small);font-weight:500;color:var(--c-ink2)}
+.s-chat .md blockquote{padding-left:14px;color:var(--c-ink1);box-shadow:inset 2px 0 var(--c-edge)}
+
+/* his words, and those of the chat that leads it */
+.k-mine{width:fit-content;max-width:min(520px,86%);margin:20px 0 14px auto}[data-key]:first-of-type>.k-mine{margin-top:0}
+.k-his{padding:11px 18px 12px;border-radius:var(--c-r-card);background:var(--k-his);font:var(--k-read);color:var(--c-ink);overflow-wrap:anywhere}
+.k-his p{white-space:pre-wrap}.k-his .imgs{margin:8px 0 2px}.k-his .imgs:first-child{margin-top:2px}.s-chat .k-rest .md{margin-top:4px;font:var(--c-words);color:var(--c-ink2)}
+.k-by{display:flex;justify-content:flex-end;align-items:center;gap:10px;height:24px;margin-top:3px;padding:0 2px;font:var(--c-small);color:var(--c-ink3)}
+.k-by .ui-button,.k-turn .ui-button{height:22px;padding:0 6px;color:var(--c-ink2);font:var(--c-small);opacity:0}.k-mine:is(:hover,:focus-within) .ui-button{opacity:1}
+/* what a turn took, on the line that he points at */
+.k-turn{display:flex;align-items:center;gap:8px;height:20px;margin:-10px 0 -10px;font:var(--c-small);color:var(--c-ink3);opacity:0}
+[data-key]:is(:hover,:focus-within)>.k-turn,[data-key]:hover+[data-key]>.k-turn{opacity:1}[data-key]:is(:hover,:focus-within)>.k-turn .ui-button,[data-key]:hover+[data-key]>.k-turn .ui-button{opacity:1}
+
+/* one line of what the machine did */
+.k-line{display:grid;grid-template-columns:16px minmax(0,1fr) auto;align-items:baseline;gap:0 10px;width:100%;padding:4px 0;font:var(--c-words);color:var(--c-ink2);text-align:left}
+.s-chat .k-line time{line-height:21px;margin-left:10px}
+.k-line>i[data-is=dot]{font-size:8px}.k-line>i{font-style:normal;text-align:center;color:var(--c-ink3)}.k-line>i[data-is=failed],.k-line em{color:var(--c-failed)}.k-line>i[data-is=own]{color:var(--c-ink2)}
+.k-line>span{overflow-wrap:anywhere}.k-line b{margin-right:9px;font-weight:500;color:var(--c-ink1)}.k-line em{margin-left:9px;font-style:normal}
+.k-line .k-one{display:inline-block;max-width:100%;vertical-align:bottom;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button.k-line:hover,button.k-line:hover b{color:var(--c-ink)}button.k-line:hover b{text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}
+.k-line>i svg.ic,.k-fold svg.ic{width:10px;height:10px;color:var(--c-ink3);transition:transform .12s ease-out}[aria-expanded=true]>i svg.ic,.k-fold[aria-expanded=true] svg.ic{transform:rotate(90deg)}
+.k-line u,.k-now>i{display:inline-block;width:7px;height:7px;border-radius:50%;background:currentColor;vertical-align:1px;animation:k-on 2.4s ease-in-out infinite}@keyframes k-on{50%{opacity:.35}}
+.k-in{margin:2px 0 4px 7px;padding-left:18px;border-left:1px solid var(--c-line)}.k-in.last{margin-bottom:14px}.s-chat .k-in>.md{padding:4px 0 6px;font:var(--c-words);color:var(--c-ink1)}
+.s-chat .k-in .detail .lbl{font:var(--c-small)}.s-chat pre.out,.s-chat .diff{border:1px solid var(--c-line);background:var(--k-code)}.s-chat .tl .ui-sign.done{color:var(--c-ink3)}
+/* an order that is over */
+.k-fold{display:flex;align-items:center;gap:13px;margin:12px 0 4px;padding:3px 0 3px 3px;font:var(--c-words);color:var(--c-ink3)}.k-fold:hover{color:var(--c-ink)}
+
+/* ---------- the foot ---------- */
+.s-chat .cp-know{width:100%;max-width:calc(var(--line-w) + 2*var(--in));max-height:32vh;margin:0 auto}
+.k-foot{display:flex;flex-direction:column;min-height:0;width:100%;max-width:calc(var(--line-w) + 2*var(--in));margin:0 auto;padding:0 var(--in) 20px}
+.s-chat .k-now{flex:none;order:0;height:38px;padding:0;border:0;gap:10px;font:var(--c-small);color:var(--c-ink2)}.k-now>i{flex:none}.k-now>small{color:var(--c-ink3)}
+.s-chat .k-now .ui-button{height:26px;margin:0;padding:0 8px;border:0;box-shadow:none;color:var(--c-ink2);font:var(--c-small);font-weight:500}.s-chat .k-now .ui-button:first-of-type{margin-left:auto}.s-chat .k-now .ui-button:hover{color:var(--c-ink);background:var(--hover)}.s-chat .k-now .ui-button:last-child{margin-right:-8px}
+.s-chat .k-now .ui-button.danger{background:none;color:var(--c-failed)}
+.s-chat .say{padding:0}.s-chat .say:not(.term)>*{max-width:none}.s-chat .cmds{left:0;right:0}
+.s-chat .say>.in{gap:6px;padding:10px;border-color:var(--c-edge);border-radius:var(--c-r-card);background:var(--c-ground)}.s-chat .say>.in:focus-within{border-color:var(--c-ink3)}
+.s-chat .say .in textarea{padding:4px 6px 5px 2px;font:var(--k-read);color:var(--c-ink)}
+.s-chat .say .in>.ui-button{height:32px;padding:0 14px;border:0;border-radius:var(--c-r-control);background:var(--c-ink);color:var(--c-card);font:var(--c-words);font-weight:500}.s-chat .say .in:has(textarea:placeholder-shown)>.ui-button{opacity:.32}
+.add-file{position:relative;flex:none;display:grid;place-items:center;width:32px;height:32px;border-radius:var(--c-r-control);color:var(--c-ink2);cursor:pointer}.add-file:hover{background:var(--hover);color:var(--c-ink)}.add-file:has(:focus-visible){outline:2px solid var(--c-ink3)}
+.add-file input{position:absolute;inset:0;opacity:0;cursor:pointer;font-size:0}.add-file svg.ic{width:14px;height:14px}
+.k-how{display:flex;gap:4px;margin:8px 0 -8px}.s-chat .k-how .ui-button{height:26px;padding:0 8px;border:0;color:var(--c-ink2);font:var(--c-small)}.k-how .ui-button:hover{color:var(--c-ink)}.k-how .ui-button svg.ic{width:9px;height:9px;color:var(--c-ink3)}
+.s-chat .say>p{padding:0 8px}.s-chat .say.only{padding:4px 0 0}
+
+/* ---------- what waits for him: the only yellow ---------- */
+.k-ask,.s-chat .k-asks>.permit{display:flex;flex-direction:column;gap:0;flex:0 1 auto;min-height:0;max-height:none;width:auto;max-width:none;margin:14px 0 0;padding:18px 22px 20px;border:1.6px solid var(--c-waits-edge);border-radius:var(--c-r-card);background:linear-gradient(var(--c-waits-tint) 0 0),var(--c-card);--well:var(--c-card);outline:0}
+.k-asks{display:flex;flex-direction:column;min-height:0}
+.k-top{display:flex;justify-content:space-between;gap:16px;font:var(--c-small);color:var(--c-ink2)}.k-top b{font-weight:600;color:var(--c-waits)}
+.k-read{flex:0 1 auto;min-height:48px;overflow-y:auto;margin:0 -8px;padding:0 8px;outline:0}
+.c-side .k-ask h3,.c-side .k-asks h3{margin:6px 0 0;font:600 17px/25px var(--c-font);color:var(--c-ink);overflow-wrap:anywhere}
+.k-ops{display:grid;gap:8px;margin-top:14px}
+.s-chat .k-ops .ui-button{display:flex;align-items:baseline;justify-content:flex-start;gap:13px;width:100%;height:auto;padding:9px 15px;border:1px solid var(--c-edge);border-radius:10px;background:var(--c-card);color:var(--c-ink);font:var(--c-words);text-align:left;white-space:normal}
+.s-chat .k-ops .ui-button.cooling{opacity:1}.s-chat .k-ops .ui-button:hover{border-color:var(--c-waits-edge)}
+.k-ops b{flex:none;width:9px;text-align:center;font-weight:600;color:var(--c-waits)}.k-ops small{display:block;color:var(--c-ink2);font:var(--c-small)}
+.k-own{display:flex;align-items:flex-end;gap:8px;margin-top:12px}.s-chat .k-own textarea{flex:1;height:auto;min-height:34px;max-height:140px;padding:6px 2px;border:0;border-bottom:1px solid var(--c-edge);border-radius:0;background:none;color:var(--c-ink);font:var(--c-words);outline:0;resize:none;field-sizing:content}.s-chat .k-own textarea:focus{border-color:var(--c-ink2)}
+.s-chat :is(.k-own,.permit .ui-actions) .ui-button{height:32px;padding:0 14px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);color:var(--c-ink);font:var(--c-words);font-weight:500}.s-chat :is(.k-own,.permit .ui-actions) .ui-button.filled{border-color:transparent;background:var(--c-ink);color:var(--c-card)}
+/* a request: all of it, and Allow once its end was in sight */
+.s-chat .permit .ask-top{justify-content:space-between;font:var(--c-small)}.s-chat .permit .ui-chip{padding:0;background:none;color:var(--c-waits);font:var(--c-small);font-weight:600}.s-chat .permit .ui-chip .ui-sign{display:none}
+.s-chat .permit .req{flex:0 1 auto;min-height:46px;max-height:none;margin-top:14px;padding:12px 14px;border:1px solid var(--c-line);border-radius:10px;background:var(--k-code);overflow-y:auto}.s-chat .permit .req :is(code,pre){font-size:13px;line-height:20px;color:var(--c-ink)}.s-chat .permit .req .add{color:var(--c-codex)}.s-chat .permit .req .del{color:var(--c-failed)}
+.req .about{margin:0 0 10px;color:var(--second);font-size:var(--small)}.req .about p{margin:0}
+.s-chat .permit .ui-actions{gap:10px;margin-top:16px}.s-chat .permit .ui-actions .ui-button:disabled{opacity:.4}
+.s-chat .permit .ui-actions:has(>.ui-button:first-child:disabled)::after{content:"Read it to its end, then allow it";margin-left:4px;color:var(--c-ink2);font:var(--c-small)}
+.s-chat .permit .ask-all{flex:0 1 auto;min-height:48px;margin-top:0;overflow-y:auto}.s-chat .permit .q>small{color:var(--c-ink2)}
+.s-chat .permit .opts{grid-template-columns:1fr;gap:8px}.s-chat .permit .opt{padding:9px 15px;border:1px solid var(--c-edge);border-radius:10px;background:var(--c-card);font:var(--c-words)}.s-chat .permit .opt:hover{border-color:var(--c-waits-edge)}.s-chat .permit .opt[aria-pressed=true]{border-color:var(--c-ink);box-shadow:inset 0 0 0 1px var(--c-ink)}
+.s-chat .permit .ui-input{background:none;border:0;border-bottom:1px solid var(--c-edge);border-radius:0;padding:0 2px}
+
+/* what goes on below fades out until its end is in sight */
+@property --k-fade{syntax:"<length>";inherits:false;initial-value:0px}
+:is(.k-read,.s-chat .permit .req,.s-chat .permit .ask-all){mask-image:linear-gradient(#000 calc(100% - var(--k-fade)),transparent);animation:k-end linear;animation-timeline:scroll(self)}@keyframes k-end{0%,90%{--k-fade:36px}100%{--k-fade:0px}}
+
+@media (max-height:760px){.k-ops{gap:6px;margin-top:10px}.s-chat .k-ops .ui-button{padding:6px 14px}.k-own{margin-top:8px}.k-ask,.s-chat .k-asks>.permit{margin-top:8px;padding:12px 18px 14px}.k-foot{padding-bottom:12px}}
+@media (prefers-reduced-motion:reduce){.k-line u,.k-now>i{animation:none}}

@@ -14,6 +14,7 @@ import { withDay, type Day } from './days';
 import { makeDemo, type DemoData } from './data';
 import { withMapDay } from './map-day';
 import { withQuietDay } from './quiet-day';
+import { withSideDay } from './side-day';
 import { demoChanges, demoDiff } from './merge';
 import { withSwarm } from './swarm';
 import { demoTrail } from './trail';
@@ -35,15 +36,16 @@ export class DemoEngine implements Connection {
   // `empty`: start with the accounts only, as on a first run, to try adding a project.
   // `crowd`: add busy projects, to try the map with many chats ('task': fifteen of them in a task); 'swarm': about 50 chats at
   // full work instead, with their agents, on a heavy day or the one named (days.ts); a number: a day for the map with at least
-  // that many chats, 'few': one with little on it (map-day.ts); 'quiet': one on which hardly anything goes on (quiet-day.ts).
+  // that many chats, 'few': one with little on it (map-day.ts); 'quiet': one on which hardly anything goes on (quiet-day.ts);
+  // 'side': what opens at the right (side-day.ts); or the day itself.
   constructor(
     private readonly stepMs = 3600,
     private readonly empty = false,
-    crowd: false | 'shared' | 'task' | 'swarm' | 'few' | 'quiet' | number = false,
+    crowd: false | 'shared' | 'task' | 'swarm' | 'few' | 'quiet' | 'side' | 'side-long' | number | DemoData = false,
     day: Day = 'heavy',
   ) {
     this.data =
-      crowd === 'quiet' ? withQuietDay(makeDemo()) : typeof crowd === 'number' || crowd === 'few' ? withMapDay(makeDemo(), Date.now(), crowd) : crowd === 'swarm' ? withDay(withSwarm(makeDemo()), day) : crowd ? withCrowd(makeDemo(), Date.now(), crowd === 'task') : makeDemo();
+      typeof crowd === 'object' ? crowd : crowd === 'side' || crowd === 'side-long' ? withSideDay(makeDemo(), crowd === 'side-long') : crowd === 'quiet' ? withQuietDay(makeDemo()) : typeof crowd === 'number' || crowd === 'few' ? withMapDay(makeDemo(), Date.now(), crowd) : crowd === 'swarm' ? withDay(withSwarm(makeDemo()), day) : crowd ? withCrowd(makeDemo(), Date.now(), crowd === 'task') : makeDemo();
     for (const event of this.data.events) this.state = reduce(this.state, event);
     if (empty) {
       const app = this.state.app!;
@@ -120,7 +122,7 @@ export class DemoEngine implements Connection {
         : t.id === 't-tokens'
           ? { ...shared, way: 'merge', base: 'main', step: 'conflict', behind: true, conflicts: ['src/agent/prompt.ts'] }
           : { ...shared, way: 'merge', base: 'main', step: t.merged ? 'landed' : this.data.ready?.includes(t.id) === false ? 'empty' : 'ready', behind: !t.merged };
-    return this.merges.get(taskId) ?? first;
+    return this.merges.get(taskId) ?? { ...first, ...this.data.merges?.[taskId] };
   }
   private merged(taskId: Id, patch: Partial<MergeState>, text: string): MergeState {
     const next = { ...this.merge(taskId), ...patch };
@@ -420,8 +422,11 @@ export class DemoEngine implements Connection {
         this.emit({ type: 'task', task: next });
         return next;
       }
-      case 'get_merge':
+      case 'get_merge': {
+        const t = this.app.tasks.find((k) => k.id === body.taskId);
+        if (t && t.status !== 'open') throw new Error(`Task "${t.name}" is not open.`); // as the engine does
         return this.merge(body.taskId);
+      }
       case 'get_merge_changes':
         return demoChanges(this.merge(body.taskId).branch);
       case 'get_merge_diff':

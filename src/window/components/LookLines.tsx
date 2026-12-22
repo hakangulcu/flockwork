@@ -1,5 +1,6 @@
 // Look in Settings: the window, light or dark, and how the chats' real screens look. It counts at once for all that is open.
 import { useState } from 'react';
+import { NEXT, setEarlier } from '../state/pages';
 import { SIZES, USUAL, fontProblem, setLook, useLook } from '../state/look';
 import { setTheme, useTheme } from '../state/theme';
 import { Choose, Drop } from './choose';
@@ -24,9 +25,21 @@ export function LookLines() {
           ]}
         />
       </Line>
+      <Line setting="pages" words="Home, All projects and the map" about="The earlier look stays for some days: the places, groups and folded tasks of your map show there. The window loads again, your chats go on.">
+        <Choose
+          menu="Pages"
+          value={NEXT ? 'new' : 'earlier'}
+          onChoose={(v) => setEarlier(v === 'earlier')}
+          options={[
+            { value: 'new', label: 'New look' },
+            { value: 'earlier', label: 'Earlier look' },
+          ]}
+        />
+      </Line>
       <Line
         setting="terminal"
         words="Text in terminals"
+        hint="For the chats' real screens."
         about={
           <>
             For the chats' real screens. On a screen, <kbd>⌘+</kbd>, <kbd>⌘−</kbd> and <kbd>⌘0</kbd> change the size too.
