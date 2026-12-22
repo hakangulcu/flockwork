@@ -191,6 +191,10 @@ it.each(['Home', 'a card of the map'])('%s: a command that is cut has no Allow, 
   await never();
   await toEnd();
   await never();
+  // Also when only a part of its last line is cut: nothing scrolls there.
+  page.full = 806;
+  await ask(place, 'r1', 'a long command');
+  await never();
   // One that was short, and read, is cut once more is known of it.
   page.full = 100;
   await ask(place, 'r2', 'npm run build');

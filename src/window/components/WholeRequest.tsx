@@ -58,8 +58,8 @@ export function useRead(asked: Asked | null): Reading {
   return { box, look, read };
 }
 
-// Whether all of it stands in its box without scrolling. Allow takes a press only once it was in sight too.
-export const fits = ({ read }: Reading): boolean => !!read && read.at.full - read.at.height < 8;
+// Whether all of it stands in its box without scrolling, also the foot of its last line. Allow takes a press only once it was in sight too.
+export const fits = ({ read }: Reading): boolean => !!read && read.at.full - read.at.height <= 1;
 
 export const About = ({ about }: { about: ReadWith }) => (
   <div className="about literal">
