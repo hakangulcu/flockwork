@@ -8,7 +8,7 @@ import { cutByUser } from '../shared/cuts.js';
 import { resultLine } from '../shared/result.js';
 
 // The calls that start an agent: Claude's, then agy's.
-const STARTS = new Set(['Agent', 'Task', 'invoke_subagent']);
+export const STARTS = new Set(['Agent', 'Task', 'invoke_subagent']);
 const WAITED = new Set(['Agent', 'Task']); // of these the result is the agent's answer, when the call waited for it
 const EARLY_MS = 60_000; // an end that came too early: within this it goes on, later it was called again
 export const KEPT = 100; // so many that ended stay

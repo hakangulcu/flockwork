@@ -25,7 +25,7 @@ import { claudeModelKey, modelLimitLabel } from '../shared/models';
 import { workingAgents } from './agents';
 
 export { modelLimitLabel };
-import { GIVE_WORK, GO_ON, OWN_REQUESTS, accountProblem, usedAccount } from '../shared/protocol';
+import { GIVE_WORK, GO_ON, OUTSIDE_WORK, OWN_REQUESTS, accountProblem, usedAccount } from '../shared/protocol';
 import { exchanges, type Exchange } from './exchanges';
 import { preview } from './markdown';
 import { asSettings } from './settingsName';
@@ -167,7 +167,7 @@ const CUT_OFF = 'Cut off when the app quit: your last message may not have been 
 export const describeTool = (name: string, input: unknown): string => describe(name, input, preview);
 
 // What a permission request is for, after "wants to", and one that is no longer open.
-export const wantsTo = (tool: string): string => (tool === 'Bash' ? 'run a command' : tool === GIVE_WORK ? 'give another chat work' : tool === GO_ON ? 'go on writing to another chat' : `use ${tool}`);
+export const wantsTo = (tool: string): string => (tool === 'Bash' ? 'run a command' : tool === GIVE_WORK || tool === OUTSIDE_WORK ? 'give another chat work' : tool === GO_ON ? 'go on writing to another chat' : `use ${tool}`);
 export const askedTo = (tool: string, input: unknown): string =>
   OWN_REQUESTS.includes(tool) ? `Asked you: ${inputText(tool, input)}` : `Asked to ${tool === 'Bash' ? 'run' : `use ${tool}:`} ${inputText(tool, input)}`;
 
@@ -229,6 +229,7 @@ export interface Effective {
   model: string | null;
   effort: Effort | null;
   localFirst: boolean;
+  askOutside: boolean;
   maxChatAgeMinutes: number | null;
   handover: LimitHandoverRule | null;
 }
@@ -239,7 +240,7 @@ export function effectiveRules(rules: RuleSet[], projectId: Id | null, taskId: I
     projectId ? rules.find((r) => r.scope.level === 'project' && r.scope.projectId === projectId) : undefined,
     taskId ? rules.find((r) => r.scope.level === 'task' && r.scope.taskId === taskId) : undefined,
   ];
-  const out: Effective = { accounts: null, providers: null, accountId: null, model: null, effort: null, localFirst: false, maxChatAgeMinutes: null, handover: null };
+  const out: Effective = { accounts: null, providers: null, accountId: null, model: null, effort: null, localFirst: false, askOutside: false, maxChatAgeMinutes: null, handover: null };
   for (const r of chain) {
     if (!r) continue;
     const level = r.scope.level;
@@ -249,6 +250,7 @@ export function effectiveRules(rules: RuleSet[], projectId: Id | null, taskId: I
     out.model = r.defaults.model ?? out.model;
     out.effort = r.defaults.effort ?? out.effort;
     if (r.localFirst != null) out.localFirst = r.localFirst;
+    if (r.askOutside != null) out.askOutside = r.askOutside;
     out.maxChatAgeMinutes = r.maxChatAgeMinutes ?? out.maxChatAgeMinutes;
     if (r.handover != null) out.handover = r.handover;
   }

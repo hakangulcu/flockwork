@@ -1,6 +1,7 @@
 // What chats say to each other, as the Messages panel and the map show it: an ask and its answer are one exchange, and so
 // are a tell and the reply of the turn that read it.
 // Pure: no React, no I/O.
+import { outsideSaid } from '../shared/describe';
 import { USER_LINE, type Id, type Message } from '../shared/protocol';
 import { firstSentence, preview } from './markdown';
 
@@ -49,7 +50,7 @@ export const gist = (m: Message): string => preview(m.summary ?? '') || (m.kind 
 // app puts before it stay apart. Today every message and note is an item of its own; older transcripts hold them joined.
 export interface Incoming {
   how: 'message' | 'answer';
-  notes: string; // '' when there are none
+  notes: string; // also that its sender had read text from outside. '' when there are none
   summary: string | null;
   text: string;
 }
@@ -58,6 +59,12 @@ const HEAD = /(?:^|\n\n)\[(?:From chat "[^\n]*|(?:Answer to your ask, ticket [^\
 
 // The frame around a local model's answer (engine/ranks.ts) is for the chat that reads it, not for the user.
 const MATERIAL = /^\[Output of the local model [^\n]* with (\w+)\.\]\n([^]*)\n\[End of output \1\]$/;
+
+// What a header says of a sender that had text from outside in its work (engine/provenance.ts), in the words for the user.
+function fromOutside(head: string): string {
+  const what = /\. It has read text from outside \((.*?)\): /.exec(head)?.[1];
+  return what ? outsideSaid({ what }) : '';
+}
 
 // Who wrote it: the app also writes some in the name of the user.
 export const senderOf = (m: Message): Id | 'user' | 'app' => (m.byApp ? 'app' : m.from);
@@ -80,7 +87,7 @@ export function readIncoming(text: string, sender?: string): Incoming {
   }
   return {
     how: head[0].includes('[Answer to your ask') || head[0].includes('[Reply to your message') ? 'answer' : 'message',
-    notes: text.slice(0, head.index).replaceAll('[Note from the app] ', '').trim(),
+    notes: [text.slice(0, head.index).replaceAll('[Note from the app] ', '').trim(), fromOutside(head[0])].filter(Boolean).join('\n'),
     summary,
     text: rest.trim().replace(MATERIAL, '$2'),
   };

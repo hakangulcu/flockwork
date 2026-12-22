@@ -13,7 +13,7 @@
 import type { Chat, FileDiff, Id, IsoTime, Message, TaskTime, Trail, TrailDetail, TrailKind, TrailOf, TrailRows, TrailState, TrailStep, TrailTag, TranscriptEvent, TranscriptItem } from './protocol.js';
 import { exitCode, failLine, onlyRuns, wentOn } from './checks.js';
 import { cutOf, type TurnCut } from './cuts.js';
-import { bareCommand, describeTool, toolArgs } from './describe.js';
+import { bareCommand, describeTool, outsideSaid, toolArgs } from './describe.js';
 import { CUT_BEFORE, Facts, isDuring, isOrder, isShell, linesOf, plainPath, shellCommand as commandOf } from './trail-summary.js';
 
 export interface TrailSource {
@@ -1206,7 +1206,7 @@ class Builder {
     }
     const kind = ({ open_chat: 'opened', new_task: 'task', interrupt: 'interrupt' } as Partial<Record<Message['kind'], TrailKind>>)[m.kind];
     if (!kind) return;
-    this.put({ id: `m:${m.id}`, parentId: owner, kind, chatId: m.to === 'user' ? step.chatId : m.to, by: m.from, text: gist(m), state: 'done', at: m.at, ms: null, tags: ['decision'], ...(m.reason ? { why: m.reason } : {}), rows: { chatId: step.chatId, ranges: [], messageId: m.id } });
+    this.put({ id: `m:${m.id}`, parentId: owner, kind, chatId: m.to === 'user' ? step.chatId : m.to, by: m.from, text: gist(m), state: 'done', at: m.at, ms: null, tags: ['decision'], ...(m.reason ? { why: m.reason } : {}), ...(m.readOutside ? { notes: [outsideSaid(m.readOutside)] } : {}), rows: { chatId: step.chatId, ranges: [], messageId: m.id } });
   }
 
   // A chat that was asked, told or run, and what it did for that.
@@ -1230,6 +1230,7 @@ class Builder {
     };
     this.put(step);
     if (m.reason) isRun(m) ? note(step, m.reason) : (step.why = m.reason);
+    if (m.readOutside) note(step, outsideSaid(m.readOutside));
     if (doubt) note(step, doubt);
     if (doubt || (isRun(m) && m.reason?.startsWith('Probably '))) step.guess = true;
     if (++this.parts > MAX_PARTS || this.left <= 0) {
