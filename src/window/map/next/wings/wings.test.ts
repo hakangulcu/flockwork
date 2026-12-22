@@ -36,7 +36,9 @@ function open(day: Day, w: number, h: number): Model {
   return m;
 }
 type Word = { s: string; x0: number; x1: number; y0: number; y1: number; size: number };
-function drawn(m: Model) {
+const drawn = (m: Model) => (layout(m), drawnAs(m));
+// As it stands: without another step of the layout.
+function drawnAs(m: Model) {
   const words: Word[] = [];
   const covered: string[] = [];
   let card: [number, number, number, number] | null = null;
@@ -76,7 +78,6 @@ function drawn(m: Model) {
     },
   };
   const all = new Proxy(g, { get: (o, key) => (key in o ? o[key as keyof typeof o] : () => {}), set: (o, key, v) => Reflect.set(o, key, v) });
-  layout(m);
   paint(m, all as unknown as CanvasRenderingContext2D, colours, 1, false);
   return { words, lines, covered };
 }
@@ -382,6 +383,30 @@ it('the rows are counted only when something changed, not in the frame in which 
   expect(run(more(3), 5300, 3)).toEqual([1]);
   const last = run(more(4), 5400, 400);
   expect([last.length, last[0]! > 1, last[0]! * m.dt < 0.25]).toEqual([1, true, true]); // it waits a little, and what it finds holds for the end of the way
+});
+
+it('when a chat unfolds each row of its list comes once the card below has made room for it, and only then it can be pressed', () => {
+  const m = fitted(six(), 2324, 1189);
+  const all = ['a', 'c', 'd'].map((id) => m.byId.get(id) as Chat).sort((p, q) => p.y - q.y);
+  for (const [c, back] of [[all[0]!, all[2]!], [all[1]!, all[0]!]] as const) {
+    m.unfolded = back.id;
+    rest(m);
+    m.dt = 1 / 60;
+    m.unfolded = c.id;
+    recountRows(m);
+    const [bad, came]: [string[], number[]] = [[], []];
+    for (let i = 0; i < 90; i++) {
+      const { words } = drawn(m);
+      look(m);
+      const tops = m.chats.filter((q) => q !== c && q.y > c.y && Math.abs(q.x - c.x) < 2 * half(m)).flatMap((q) => ground(m, q).map((b) => (q.y + b[1]) * m.k + m.ty));
+      const list = words.filter((w) => w.y0 > (c.y + c.h! / 2) * m.k + m.ty && w.x0 > (c.x - half(m)) * m.k + m.tx && w.x1 < (c.x + half(m)) * m.k + m.tx && w.y0 < Math.min(...tops) + 200 && /finished|cut|Screen|more/.test(w.s));
+      bad.push(...list.filter((w) => w.y1 > Math.min(...tops) - 8 && w.y0 < Math.min(...tops)).map((w) => `${i} ${w.s}`));
+      came.push(m.hits.filter(([id]) => c.list.some((o) => o.id === id)).length);
+    }
+    expect([c.id, bad]).toEqual([c.id, []]);
+    expect([came[0], came.at(-1), came.every((n, i) => !i || n >= came[i - 1]!)]).toEqual([0, c.list.length, true]);
+    expect(c.list.length).toBeGreaterThan(1);
+  }
 });
 
 it('the rows stay as they were while he looks nearer or moves the map, also when chats come; Fit counts them again', () => {

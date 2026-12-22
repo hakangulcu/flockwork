@@ -7,6 +7,7 @@ import { BUNCH, ground, howMany, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
 import { HALVES, MIN, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, one, level, mix, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Saying, type Talk } from './model';
 import { agentCurve, at, elsewhere, half, inLine, leadCurves, part, talkCurves, tripCurves, winged, type Curve } from './paths';
+import { roofOf } from './rows';
 import { clean, font, grown, width, widthAt, wrap, wrapAt } from './text';
 import { foldedWords } from './layout';
 import { calls, cap, doing, isLarge, lastOf, lasted, latest, leadOf, overWords, plural, saying, short, since, when, why } from './world';
@@ -668,15 +669,19 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       }
       return;
     }
-    if (!c.listOn || c.listH! < 20) return;
+    if (!c.listOn) return;
     const lh = 27 * Z;
     const top = c.y + c.h! / 2 + 38;
-    const over = overWords(m, c, 'agent');
-    while (over.length > 1 && width(m, over.join(', '), small, 600) > R - L) over.pop();
-    text(over.join(', '), L, top, small, 600, C.ink2, 'left', alpha * lit(c.id));
-    const seen = new Set<string>();
-    for (const { id, agent: a, lines, under, result, y: to, h } of c.list) {
-      seen.add(id);
+    // What stands below may still glide away: a row comes, and can be pressed, once its room is there.
+    const roof = roofOf(m, c);
+    const n = c.list.findIndex((o) => top + lh + o.y + ((o.lines.length - 1) * 20 + 21) * Z > roof);
+    const there = n < 0 ? c.list : c.list.slice(0, n);
+    if (there.length) {
+      const over = overWords(m, c, 'agent');
+      while (over.length > 1 && width(m, over.join(', '), small, 600) > R - L) over.pop();
+      text(over.join(', '), L, top, small, 600, C.ink2, 'left', alpha * lit(c.id));
+    }
+    for (const { id, agent: a, lines, under, result, y: to, h } of there) {
       let o = c.rows.get(id);
       if (!o) c.rows.set(id, (o = m.alive ? { y: to - lh, a: 0 } : { y: to, a: 1 }));
       if (Math.abs(to - o.y) > 0.1 || o.a < 0.99) m.moving = true;
@@ -688,11 +693,11 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       text(under, L + 20, y + ((lines.length - 1) * 20 + 17) * Z, small, 400, C.ink3, 'left', al);
       hit(id, c.x - H, y - 19, 2 * H, h);
     }
-    for (const id of c.rows.keys()) if (!seen.has(id)) c.rows.delete(id);
+    for (const id of c.rows.keys()) if (!there.some((o) => o.id === id)) c.rows.delete(id);
     const more = c.t.n.done - c.listN + (c.now.agentsMore ?? 0);
-    if (more <= 0) return;
     const last = c.list.at(-1);
     const [id, y] = [`done:${c.id}`, top + lh + (last ? last.y + last.h : 0)];
+    if (more <= 0 || y + 4 * Z > roof) return;
     text(`${more} more`, L + 20, y, small, 400, isOn(id) ? C.ink : C.ink3, 'left', alpha * lit(id));
     hit(id, c.x - H, y - 19, 2 * H, lh);
   }
