@@ -116,8 +116,6 @@ li:has(>.pj-line)+li>.pj-talk:not([data-is=beyond],[data-is=under]){padding-left
 
 /* he answers in the card: over.css, with the room of this one */
 .pj .ov{margin-top:4px;padding-bottom:0}.pj .ov+.pj-small{margin-top:10px}.pj .ov .ov-question{font:500 15px/22px var(--c-font)}
-/* a press that comes too early does nothing, as everywhere; only the blink is left out */
-.pj .ui-button.cooling:not(:disabled){opacity:1;cursor:pointer}
 button.pj-name{width:100%;font:inherit}button.pj-name:hover .c-name{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--c-edge)}
 
 /* the agents of a team, each a dot */
