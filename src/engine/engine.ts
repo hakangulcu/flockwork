@@ -145,7 +145,7 @@ import { ChatFinder } from './finder.js';
 import { PeerMessages } from './peers.js';
 import { OutsideFollower, ranOutside, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
-import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, holds, pushTask, type TaskBranch } from './merge.js';
+import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, pushTask, type TaskBranch, type Work } from './merge.js';
 import { Unreadable } from './unreadable.js';
 import {
   baseBranchProblem,
@@ -208,6 +208,8 @@ const NEED_CHARS = 300;
 const MERGE_LOOK = { firstMs: 15_000, waitingMs: 60_000, usualMs: 5 * 60_000 };
 const MERGE_LOOK_MAX_MS = 60 * 60_000;
 const WARM_MS = 60 * 60_000; // Claude keeps a main chat's cache one hour
+const GIVEN_BEFORE = '[From the app] You may have read this message already: the turn it came into was cut, and no reply to it went out.';
+const LEFT_LOOK_MS = 3_000; // the CLIs that a dead engine left wait at most this long for their end
 
 export interface ToolResult {
   text: string;
@@ -927,10 +929,8 @@ export class Engine {
     for (const m of this.store.messagesWithStatus(['queued'])) {
       if ((m.kind === 'ask' || m.kind === 'tell') && this.onlyAnswers(this.chats.get(m.from) ?? this.removed.get(m.from))) this.store.putMessage({ ...m, status: 'failed', statusReason: ORDER_DROPPED });
     }
-    for (const left of this.store.listProcesses()) {
-      const r = this.runtime(left.chatId);
-      r.killed = Promise.all([r.killed, this.whileEnding(left.chatId, this.endLeftover(left))]);
-    }
+    const left = this.store.listProcesses();
+    this.started.engineDied(left);
     // What was on its way when the engine stopped. A restart spends no tokens, so nothing is started now: what no chat
     // has read goes in front of its next turn. A delivered ask whose answer never came was cut with its target's turn: it
     // failed, and the asker reads a note on its next turn instead of being woken.
@@ -943,8 +943,14 @@ export class Engine {
       this.settleFork(chat);
       const queue = this.waiting(chat.id);
       if (queue.length) this.runtime(chat.id).queue = queue;
+      const passed = queue.length ? this.store.messagesPassed(chat.id) : null;
       for (const d of queue) {
         const m = this.store.getMessage(d.messageId!)!;
+        if (passed!.has(m.id)) {
+          // It goes to the chat again: rather twice than never, and its sender has no reply yet.
+          this.runtime(chat.id).shown.add(m.id);
+          if (!d.shell && !slashName(d.text)) d.text = `${GIVEN_BEFORE}\n${d.text}`;
+        }
         const from = this.chats.get(m.from) ?? this.removed.get(m.from);
         if (m.kind !== 'ask' || !from) continue;
         // Its answer wakes the asker, as a ticket's does; not one that was stopped or crashed.
@@ -975,8 +981,15 @@ export class Engine {
     }
     for (const p of this.emptyFound()) this.dropProject(p);
     this.finder.start(); // first: what it read serves the follower's look too
+    // What a CLI started ends with it, so the app looks once before that.
+    const seen = Promise.race([this.finder.look(), new Promise((resolve) => setTimeout(resolve, LEFT_LOOK_MS).unref())]);
+    for (const l of left) {
+      const r = this.runtime(l.chatId);
+      r.killed = Promise.all([r.killed, this.whileEnding(l.chatId, seen.then(() => this.endLeftover(l)))]);
+    }
     this.outside.start();
     this.called.start();
+    void seen.then(() => this.called.cut());
     void this.pastOfEarlierImports();
   }
 
@@ -3782,6 +3795,7 @@ export class Engine {
       this.closeWalledAsks(`"${chat.name}" moved to another account.`);
       // An unstarted Gemini copy goes only AFTER the new state is safely committed: its source may be the only other one.
       if (oldGeminiCopy) {
+        this.store.keep();
         removeGeminiCopy(oldGeminiCopy.copiedDbPath, oldGeminiCopy.copiedBrainPath, oldGeminiCopy.sourceDbPath);
         restoreGeminiAside(oldGeminiCopy.aside);
       }
@@ -4311,6 +4325,7 @@ export class Engine {
       text = `[Note from the app] ${brief}\n\n${text}`;
     }
     for (const q of all) if (q.text && !q.shell && !q.shown && !shown(q.messageId, q.restored)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.byApp ? 'app' : q.from, ...(q.images ? { images: q.images.refs } : {}), ...withId(q.messageId) });
+    this.updateWaiting(chat.id); // it works on something else now than the answer of a ticket
     if (!chat.waitingFor && !r.needsPermission) chat.state = this.begun(r) ? 'working' : 'starting';
     this.saveChat(chat);
     try {
@@ -5126,6 +5141,7 @@ export class Engine {
     const self = this.runtime(caller.id);
     const asked = self.resumes;
     const since = Date.now();
+    const known = [...self.questions];
     let target = await this.arrives(caller, this.meant(caller, args.chat));
     for (let word; (word = this.needsWord(caller, target, 'ask')); ) target = await this.userSaysYes(caller, target, word, since, signal);
     const wall = this.chatWallReason(caller.accountId, target.accountId);
@@ -5135,8 +5151,9 @@ export class Engine {
     this.liftStop(target);
     const tr = this.runtime(target.id);
 
-    // The target asked the caller a circle question: this ask is the answer to it.
-    const question = tr.outgoing.find((a) => a.question && a.to === caller.id && !a.done);
+    // The target asked the caller a circle question: this ask is the answer to it. Not one that was on its way when the
+    // question came: the caller had not read it.
+    const question = tr.outgoing.find((a) => a.question && a.to === caller.id && !a.done && (known.includes(a) || !self.questions.includes(a)));
     if (question) {
       const live = question.call !== null && tr.inTurn;
       const answer = this.store.atomic(() => {
@@ -6165,12 +6182,12 @@ export class Engine {
 
   // Asks git again whether the base has the task's work, as far as it is known here, and tells who has to know. True: there
   // is work of its own that the base does not have. Throws when `signal` ends it.
-  private async noteMerge(task: Task, signal?: AbortSignal): Promise<boolean> {
+  private async noteMerge(task: Task, signal?: AbortSignal, found?: Work): Promise<boolean> {
     if (task.status !== 'open' || !task.worktreePath || !task.branch) return false;
     const branch = this.branchOf(task);
-    const { work, merged } = await mergedWork(branch, signal);
+    const { work, merged } = found ?? (await mergedWork(branch, signal));
     const { merged: was, toldMerge } = task;
-    const told = !!work && !!toldMerge && (await holds(branch.repoPath, toldMerge, work));
+    const told = !!work && !!toldMerge && (toldMerge === work || (await holds(branch.repoPath, toldMerge, work)));
     if (!work || this.closing || this.tasks.get(task.id) !== task || task.merged !== was) return false;
     if (merged && !told) this.store.atomic(() => this.tellMerged(task, work));
     else if (merged && !was) {
@@ -6249,8 +6266,14 @@ export class Engine {
       const due = last.at + Math.max(every, Math.min(MERGE_LOOK_MAX_MS, every * 2 ** last.fails));
       if (this.now() < due - this.mergeLook.waitingMs / 2) continue; // the timer is never quite on time
 
-      const open: Task[] = []; // only with such a task is the remote asked
-      for (const t of tasks) if (await this.noteMerge(t, signal)) open.push(t);
+      const look = async (of: Task[]): Promise<Task[]> => {
+        const here = of.filter((t) => t.status === 'open' && t.worktreePath && t.branch);
+        const works = await mergedWorks(repos.get(tasks[0]!.projectId)!, here.map((t) => this.branchOf(t)), signal);
+        const open: Task[] = [];
+        for (const [i, t] of here.entries()) if (await this.noteMerge(t, signal, works[i])) open.push(t);
+        return open;
+      };
+      const open = await look(tasks); // only with such a task is the remote asked
       let { fails } = last;
       if (open.length && (await remoteOf(repo, baseBranch))) {
         try {
@@ -6263,7 +6286,7 @@ export class Engine {
           }
         }
         signal.throwIfAborted();
-        if (!fails) for (const t of open) await this.noteMerge(t, signal);
+        if (!fails) await look(open);
       }
       this.looks.set(key, { at: this.now(), fails });
     }

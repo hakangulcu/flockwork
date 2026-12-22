@@ -161,7 +161,7 @@ async function onScreen(cli, world) {
   const chat = world.chat(/You are "(.*?)"/.exec(cli.arg('--append-system-prompt') ?? '')?.[1]);
   if (!chat) return cli.exit(1);
   const resumed = cli.arg('--resume');
-  const v = new ClaudeVoice(cli, resumed ?? cli.arg('--session-id'), { hooks: settings.hooks, statusLine: settings.statusLine?.command, server: { name, ...server }, mode: cli.arg('--permission-mode') });
+  const v = new ClaudeVoice(cli, resumed ?? cli.arg('--session-id'), { began: await startOf(cli.pid), hooks: settings.hooks, statusLine: settings.statusLine?.command, server: { name, ...server }, mode: cli.arg('--permission-mode') });
   if (fs.existsSync(v.file) !== !!resumed) {
     cli.write(resumed ? `No conversation found with session ID: ${resumed}\r\n` : `Error: Session ID ${v.session} is already in use.\r\n`);
     return cli.exit(1);
@@ -187,7 +187,7 @@ async function onScreen(cli, world) {
       try {
         const { turn } = v;
         void world.limitOf(v.root)?.then(() => turn.abort(new Error('limit')));
-        const reply = await chat.take(v, next, world);
+        const reply = await chat.take(v, next, world, next !== prompt);
         await v.hook('MessageDisplay', { message_id: randomUUID(), index: 0, delta: reply, final: false });
         v.says({ type: 'text', text: reply }, null, true);
         await v.hook('Stop', { last_assistant_message: reply, background_tasks: [] });
@@ -297,7 +297,8 @@ async function headless(cli, world) {
   const prompt = cli.arg('-p');
   const chat = world.chat(/^M-\d+ run to (\S+):/.exec(prompt)?.[1]);
   const v = new ClaudeVoice(cli, randomUUID(), { began: await startOf(cli.pid), headless: true });
-  Object.assign(chat, { cli, session: v.session, file: v.file });
+  // It runs on the account of the chat whose command it is.
+  Object.assign(chat, { cli, session: v.session, file: v.file, account: v.root.endsWith('personal') ? 'personal' : 'work' });
   v.begins();
   v.status('busy');
   v.user(prompt);

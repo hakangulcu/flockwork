@@ -4,12 +4,12 @@
 // stands is read from git each time, so it is right after a crash too.
 // In the user's checkout only git's own fast-forward writes files. The app never deletes, restores or resets any there.
 
-import { existsSync, mkdtempSync, readdirSync, readlinkSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readlinkSync, rmSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { CoderJob, FileDiff, MergeChanges, MergeCommits, MergeFile, MergeState } from '../shared/protocol.js';
 import { fromStructuredPatch, lineDiff } from './adapters/diff.js';
-import { blobHash, GIT_LIMITS, git, hashes, inProgress, inside, landed, listWorktrees, onDisk, ownGitDir, quietSsh, readCopies, real, remoteOf, some, unsavedFiles, withoutLogins, type GitLimits } from './worktrees.js';
+import { blobHash, GIT_LIMITS, git, gitUnanswered, hashes, inProgress, inside, landed, listWorktrees, onDisk, ownGitDir, quietSsh, readCopies, real, remoteOf, some, unsavedFiles, withoutLogins, type GitLimits } from './worktrees.js';
 
 export interface TaskBranch {
   repoPath: string;
@@ -140,8 +140,12 @@ export function compareLink(remoteUrl: string, base: string, branch: string): st
 const landedBefore = new Map<string, boolean>();
 async function hasLanded(repo: string, { head, base }: MergeCommits, signal?: AbortSignal): Promise<boolean> {
   const key = `${head} ${base}`;
-  if (!landedBefore.has(key)) landedBefore.set(key, await landed(repo, head, base, GIT_LIMITS.write, signal));
-  return landedBefore.get(key)!;
+  const known = landedBefore.get(key);
+  if (known !== undefined) return known;
+  const before = gitUnanswered();
+  const found = await landed(repo, head, base, GIT_LIMITS.write, signal);
+  if (gitUnanswered() === before) landedBefore.set(key, found);
+  return found;
 }
 
 // How a commit came onto the branch, by the branch's log: made there, or (null) moved to, as by a fast-forward or a reset.
@@ -166,10 +170,54 @@ const DROPPED = 5; // commits that are not on the branch any more, asked whether
 // to nothing on top of what they were made on are no work, and neither is what the branch was only moved to: the base's
 // commits, or those of another branch. Null when there is none, or none that counts any more. What is uncommitted in the
 // worktree says nothing here. Reads only, and asks no remote. Throws when `signal` ends it.
-export async function mergedWork(t: TaskBranch, signal?: AbortSignal): Promise<{ work: string | null; merged: boolean }> {
+export async function mergedWork(t: TaskBranch, signal?: AbortSignal): Promise<Work> {
+  const at = { head: await commitOf(t.repoPath, `refs/heads/${t.branch}`), base: await commitOf(t.repoPath, (await baseOf(t)).baseRef) };
+  return workAt(t, at, signal);
+}
+
+export interface Work {
+  work: string | null;
+  merged: boolean;
+}
+
+// The same for several branches of one repository (`common`: its git folder) and one base: one question says where all of
+// them stand, and only a branch whose log or commit changed, or whose base moved, is looked at again. The log tells a new
+// branch from one of the same name at the same commit. Where git keeps no such file, each is looked at every time.
+const workBefore = new Map<string, { log: string; at: MergeCommits; found: Work }>();
+const logState = (file: string): string | null => {
+  const st = statSync(file, { throwIfNoEntry: false });
+  return st ? `${st.ino} ${st.size} ${st.mtimeMs}` : null;
+};
+export async function mergedWorks(common: string, tasks: readonly TaskBranch[], signal?: AbortSignal): Promise<Work[]> {
+  const [first] = tasks;
+  if (!first) return [];
+  const { baseRef } = await baseOf(first);
+  const files = tasks.map((t) => path.join(common, 'logs/refs/heads', t.branch));
+  const logs = files.map(logState); // before the commits: what changes in between is seen at the next look
+  const refs = await git(first.repoPath, ['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads', baseRef], { signal });
+  signal?.throwIfAborted();
+  if (!refs.ok) return tasks.map(() => ({ work: null, merged: false }));
+  const tips = new Map(refs.out.split('\n').map((l) => l.split(' ') as [string, string]));
+  const out: Work[] = [];
+  for (const [i, t] of tasks.entries()) {
+    const at = { head: tips.get(`refs/heads/${t.branch}`) ?? '', base: tips.get(baseRef) ?? '' };
+    const [file, log] = [files[i]!, logs[i]!];
+    const before = workBefore.get(file);
+    if (log && before?.log === log && before.at.head === at.head && before.at.base === at.base) {
+      out.push(before.found);
+      continue;
+    }
+    const failed = gitUnanswered();
+    const found = await workAt(t, at, signal);
+    if (log && gitUnanswered() === failed) workBefore.set(file, { log, at, found });
+    else workBefore.delete(file);
+    out.push(found);
+  }
+  return out;
+}
+
+async function workAt(t: TaskBranch, at: MergeCommits, signal?: AbortSignal): Promise<Work> {
   const repo = t.repoPath;
-  const { baseRef } = await baseOf(t);
-  const at = { head: await commitOf(repo, `refs/heads/${t.branch}`), base: await commitOf(repo, baseRef) };
   if (!at.head || !at.base) return { work: null, merged: false };
   const log = (await git(repo, ['log', '-g', '--no-show-signature', '--format=%H%x09%T%x09%P%x09%gs', `refs/heads/${t.branch}`], { signal })).out;
   signal?.throwIfAborted();
@@ -211,7 +259,7 @@ export async function mergedWork(t: TaskBranch, signal?: AbortSignal): Promise<{
 }
 
 // The base as it counts here: with a remote it is the remote's, as last fetched.
-async function baseOf(t: TaskBranch): Promise<{ remote: string | null; base: string; baseRef: string }> {
+async function baseOf(t: Pick<TaskBranch, 'repoPath' | 'baseBranch'>): Promise<{ remote: string | null; base: string; baseRef: string }> {
   const remote = await remoteOf(t.repoPath, t.baseBranch);
   const base = remote ? `${remote}/${t.baseBranch}` : t.baseBranch;
   return { remote, base, baseRef: remote ? `refs/remotes/${base}` : `refs/heads/${base}` };

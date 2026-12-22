@@ -47,6 +47,11 @@ interface GitOptions {
 // too little: up to the last @ (a password may hold a slash), and everything after a ? or #.
 export const withoutLogins = (text: string): string => text.replace(/([a-z][\w+.-]*:\/\/)\S*@/gi, '$1').replace(/([a-z][\w+.-]*:\/\/[^\s'"?#]*)[?#][^\s'"]*/gi, '$1');
 
+// How many questions git did not answer: it could not run, was ended, or broke off. (1 is an answer: no, or nothing.) What
+// is kept for later is kept only when none of them did.
+let unanswered = 0;
+export const gitUnanswered = (): number => unanswered;
+
 // Runs git in its own process group. At its limit it ends with everything it started (ssh, hooks, filters).
 export function git(cwd: string, args: string[], { limitMs = GIT_LIMITS.read, signal, env, input, outlive, mayEnd }: GitOptions = {}): Promise<GitResult> {
   return new Promise((resolve) => {
@@ -101,6 +106,7 @@ export function git(cwd: string, args: string[], { limitMs = GIT_LIMITS.read, si
       const said = withoutLogins(dir ? readFileSync(path.join(dir, 'out'), 'utf8') : Buffer.concat(err).toString()).trim();
       if (dir) rmSync(dir, { recursive: true, force: true });
       const ok = code === 0 && !ended && !failed;
+      if (!ok && (code !== 1 || ended || failed)) unanswered++;
       resolve({ ok, raw, out: raw.trim(), err: ended ?? failed ?? (said || (ok ? '' : `git ${args[0]} failed`)), timedOut: !!ended?.startsWith('timed out') });
     });
   });

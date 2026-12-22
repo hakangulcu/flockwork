@@ -11,6 +11,7 @@ export class Chat {
   asked = new Map(); // ticket -> the messages of a question that came in the middle of a turn
   leftTo = new Set(); // whose question it left in this turn: a tell to them would be the answer
   turn = 0;
+  from = 0; // the first of them that the app counts as one with this: a message that came in a turn and ran after it
   busy = false;
   agentCount = 0;
   working = 0; // agents at work now
@@ -21,8 +22,9 @@ export class Chat {
   }
 
   // One turn. Returns its reply.
-  async take(voice, prompt, world) {
+  async take(voice, prompt, world, goesOn = false) {
     this.turn++;
+    if (!goesOn) this.from = this.turn;
     this.busy = true;
     this.leftTo.clear();
     this.stopped = false; // a chat that the user wrote to after the stop may start it again
@@ -94,7 +96,11 @@ export class Chat {
     const back = /Answer with ask\(chat: "(.*?)", message/.exec(text);
     const now = /do it now with tell\(chat: "(.*?)", ticket: "([\w-]+)"/.exec(text) ?? /tell\(chat: "(.*?)", ticket: "([\w-]+)", message: \.\.\.\) answers it/.exec(text);
     if (back) await this.answer(voice, 'ask', { chat: back[1] }, mine);
-    else if (now) await this.answer(voice, 'tell', { chat: now[1], ticket: now[2] }, mine.length ? mine : (this.asked.get(now[2]) ?? []));
+    else if (now) {
+      // One that it has not read yet comes with its next step: no model answers what it does not know.
+      const its = mine.length ? mine : (this.asked.get(now[2]) ?? []);
+      if (its.length) await this.answer(voice, 'tell', { chat: now[1], ticket: now[2] }, its);
+    }
   }
 
   // Asks or tells; more than one: all of them in one call.
@@ -103,7 +109,14 @@ export class Chat {
     const sent = targets.map((to) => ({ to, ...this.played.message(this.name, to, kind, 'please look at this part and say what you find') }));
     for (const s of sent) Object.assign(this.played.messages.get(s.id), flags);
     const asks = sent.map((s) => ({ chat: s.to, message: s.text, reason: 'It knows this part', summary: `Message ${s.id}` }));
-    const got = asks.length > 1 ? await voice.tool('ask_many', { asks }) : await voice.tool(kind, asks[0]);
+    let got;
+    try {
+      got = asks.length > 1 ? await voice.tool('ask_many', { asks }) : await voice.tool(kind, asks[0]);
+    } catch (err) {
+      // Its turn was cut, perhaps before the call had left: the app cannot know of it.
+      for (const s of sent) this.played.messages.get(s.id).cut = true;
+      throw err;
+    }
     const parts = asks.length > 1 ? got.text.split(/^(?=Your ask to ")/m) : [got.text];
     for (const [i, s] of sent.entries()) {
       const part = asks.length > 1 ? (parts.find((p) => p.startsWith(`Your ask to "${s.to}"`)) ?? got.text) : parts[i];
@@ -124,9 +137,14 @@ export class Chat {
   // A chat outside the app that a command of this one runs, for one prompt.
   async command(voice, name, line) {
     const m = this.played.message(this.name, name, 'run', 'look at this part');
-    this.played.chats.get(name).startedAt = Date.now();
-    const out = await voice.command(line(m.text), async () => (await voice.cli.run(line(m.text))).output);
-    this.played.read(this, out);
+    const started = this.played.chats.get(name);
+    started.startedAt = Date.now();
+    try {
+      this.played.read(this, await voice.command(line(m.text), async () => (await voice.cli.run(line(m.text))).output));
+    } catch (err) {
+      this.played.messages.get(m.id).cut = !started.session; // the turn was cut before the command began
+      throw err;
+    }
   }
 
   // `size` agents under this chat, up to three levels deep, which it waits for.

@@ -9,6 +9,7 @@ import electron from 'electron';
 import { WebSocket } from 'ws';
 
 const here = import.meta.dirname;
+const REPLY_MS = 60_000; // a command without a reply for so long gets none
 const STEP = /\b(c\d+(?:\.a\d+)?) #(\d+)/;
 export const ROOT = path.resolve(here, '../..');
 
@@ -140,22 +141,28 @@ export class App extends EventEmitter {
       this.chats = new Map(e.state.chats.map((c) => [c.id, c]));
       this.messages ??= new Map();
       for (const m of e.state.messages) this.messages.set(m.id, m);
+      // An engine that starts knows no agent of the one before, which may have died before it could tell of an end.
+      for (const seen of this.seenAgents.values()) if (seen.state === 'working') seen.state = 'gone';
+      for (const c of e.state.chats) this.seeAgents(c);
       if (first) this.emit('ready');
     } else if (e.type === 'chat') {
       if (e.chat.removedAt || e.chat.leftAt) this.chats.delete(e.chat.id);
       else this.chats.set(e.chat.id, e.chat);
       this.step(e.chat.step?.text);
-      for (const a of e.chat.agents ?? []) {
-        this.step(a.step);
-        if (!this.seenAgents.has(a.name)) this.seenAgents.set(a.name, { ids: new Set(), chats: new Set(), parent: null, state: null });
-        const seen = this.seenAgents.get(a.name);
-        seen.ids.add(a.id);
-        seen.chats.add(e.chat.id);
-        seen.parent = a.parentId === null ? null : (e.chat.agents.find((x) => x.id === a.parentId)?.name ?? '?');
-        seen.state = a.state;
-      }
+      this.seeAgents(e.chat);
     } else if (e.type === 'message') this.messages.set(e.message.id, e.message);
     else if (e.type === 'reply') this.answered(e.id, e);
+  }
+  seeAgents(chat) {
+    for (const a of chat.agents ?? []) {
+      this.step(a.step);
+      if (!this.seenAgents.has(a.name)) this.seenAgents.set(a.name, { ids: new Set(), chats: new Set(), parent: null, state: null });
+      const seen = this.seenAgents.get(a.name);
+      seen.ids.add(a.id);
+      seen.chats.add(chat.id);
+      seen.parent = a.parentId === null ? null : (chat.agents.find((x) => x.id === a.parentId)?.name ?? '?');
+      seen.state = a.state;
+    }
   }
   step(text) {
     const m = STEP.exec(text ?? '');
@@ -173,6 +180,11 @@ export class App extends EventEmitter {
     const reply = await new Promise((resolve) => {
       this.replies.set(id, resolve);
       this.ws.send(JSON.stringify({ id, ...body }));
+      setTimeout(() => {
+        if (!this.replies.has(id)) return;
+        this.emit('silent', body.type);
+        this.answered(id, { ok: false, error: 'no reply' });
+      }, REPLY_MS).unref();
     });
     if (!reply.ok) throw new Error(`${body.type}: ${reply.error}`);
     return reply.data;

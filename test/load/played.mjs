@@ -34,9 +34,13 @@ export class Played {
   // A chat's model reads this text. Returns the messages in it that are for the chat.
   read(chat, text) {
     const mine = [];
-    for (const [, n] of text.matchAll(LETTER)) {
+    let end = 0;
+    for (const { 0: mark, 1: n, index } of text.matchAll(LETTER)) {
       const m = this.messages.get(Number(n));
+      const again = text.slice(end, index).includes('You may have read this message already');
+      end = index + mark.length;
       if (!m) continue;
+      if (again) m.left++; // the app says so itself, after it was killed
       m.reads.push({ at: Date.now(), chat: chat.name, turn: chat.turn });
       if (m.to === chat.name) mine.push(m);
     }

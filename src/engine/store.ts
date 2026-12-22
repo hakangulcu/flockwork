@@ -165,11 +165,15 @@ const parse = <T>(row: Row | undefined): T | undefined => (row ? (JSON.parse(Str
 export class Store {
   readonly db: DatabaseSync;
   private inAtomic = false;
+  private keepNow = false; // this transaction holds something that must not be lost
 
+  // NORMAL: a write does not wait for the disk, so the engine does not stand still while the disk is busy. An end of the
+  // app, also a kill, loses nothing. A power cut or a crash of macOS can take the last writes, always the newest ones and
+  // never a part of a transaction: a chat then reads a message twice. What must not be lost waits for the disk (keep).
   constructor(dataDir: string) {
     mkdirSync(dataDir, { recursive: true });
     this.db = new DatabaseSync(path.join(dataDir, 'orchestrator.db'));
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 2000;');
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 2000;');
     this.migrate();
   }
 
@@ -196,6 +200,14 @@ export class Store {
     this.db.close();
   }
 
+  // Waits until the disk has all that was written so far: a write that waits takes those before it with it, and this one
+  // changes nothing. Not Node's fsync, which also empties the drive's own cache, 20 ms and more each time.
+  keep(): void {
+    if (this.inAtomic) return void (this.keepNow = true);
+    this.keepNow = false;
+    this.db.exec(`PRAGMA synchronous = FULL; PRAGMA user_version = ${this.schemaVersion}; PRAGMA synchronous = NORMAL;`);
+  }
+
   // Writes that belong together: an engine that dies in between leaves all of them or none. An error undoes nothing, as
   // the engine's memory keeps what was done before it.
   atomic<T>(write: () => T): T {
@@ -207,6 +219,7 @@ export class Store {
     } finally {
       this.inAtomic = false;
       this.db.exec('COMMIT');
+      if (this.keepNow) this.keep();
     }
   }
 
@@ -305,6 +318,7 @@ export class Store {
 
   putHandoff(chatId: Id, handoff: ChatHandoff): void {
     this.db.prepare('INSERT OR REPLACE INTO chat_handoff (chat_id, data) VALUES (?, ?)').run(chatId, JSON.stringify(handoff));
+    if (handoff.geminiPlan) this.keep(); // it says how to undo what is about to be done to files
   }
 
   dropHandoff(chatId: Id): void {
@@ -320,6 +334,7 @@ export class Store {
          ON CONFLICT(id) DO UPDATE SET to_id = excluded.to_id, status = excluded.status, data = excluded.data`,
       )
       .run(message.id, message.to, message.kind, message.status, JSON.stringify(message));
+    if (message.status === 'queued') this.keep(); // its sender hears that it goes to the chat
   }
 
   getMessage(id: Id): Message | undefined {
@@ -496,6 +511,16 @@ export class Store {
         .prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq > ? ORDER BY seq LIMIT ?')
         .all(chatId, afterSeq, limit) as Row[]
     ).map((r) => ({ chatId, seq: Number(r.seq), at: String(r.at), item: JSON.parse(String(r.item)) as TranscriptItem }));
+  }
+
+  // The messages that were given to the chat and after which it went on itself, not only an agent of it: it may have read
+  // them.
+  messagesPassed(chatId: Id): Set<Id> {
+    const ofType = (types: string) => `chat_id = ? AND json_extract(item, '$.type') IN (${types})`;
+    const rows = this.db
+      .prepare(`SELECT json_extract(item, '$.messageId') AS id FROM transcript WHERE ${ofType("'user_text'")} AND seq < (SELECT max(seq) FROM transcript WHERE ${ofType("'assistant_text', 'tool_call', 'thinking'")} AND json_extract(item, '$.subagentOf') IS NULL)`)
+      .all(chatId, chatId) as Row[];
+    return new Set(rows.flatMap((r) => (r.id ? [String(r.id)] : [])));
   }
 
   // The newest `limit` transcript events of a chat, oldest first.

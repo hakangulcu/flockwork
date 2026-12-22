@@ -91,7 +91,7 @@ export function chatsAreRight(played, app, tasks, again = false) {
     if (it.ids.size > 1) bad(`was there ${it.ids.size} times`);
     if (it.chats.size > 1) bad('stood under two chats');
     if (it.parent !== a.parent) bad(`stood under ${it.parent ?? 'the chat itself'}, not under ${a.parent ?? 'the chat itself'}`);
-    if (a.end === 'done' && it.state !== 'done') bad(`is done and stood as "${it.state}" at last`);
+    if (a.end === 'done' && !['done', 'gone'].includes(it.state)) bad(`is done and stood as "${it.state}" at last`);
   }
   for (const name of app.seenAgents.keys()) if (!played.agents.has(name)) wrong.push(fault(`agent "${name}" is in the app and was never started`, name, Date.now()));
   return wrong;
@@ -117,7 +117,8 @@ export function mapIsRight(played, project, cards) {
     // They leave with their CLI, for example when the user stops the chat.
     for (const [a, end] of last) if (end === 'done' && !c.cli.dead.signal.aborted && shown.filter((x) => x === a).length !== 1) bad(`agent ${a} stands there ${shown.filter((x) => x === a).length} times`, c.name);
     for (const a of card.agents) {
-      if (!last.has(a.name)) bad(`agent ${a.name} is not of its last turn`, c.name);
+      const { chat, turn } = played.agents.get(a.name) ?? {};
+      if (chat !== c.name || turn < c.from) bad(`agent ${a.name} is not of its last turn`, c.name);
       else if (last.get(a.name) === 'done' ? a.state !== 'done' : a.state === 'working') bad(`agent ${a.name} is "${a.state}" and ended (${last.get(a.name)})`, c.name);
     }
   }
