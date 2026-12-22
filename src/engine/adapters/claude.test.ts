@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CLAUDE_SHARED_ITEMS, createClaudeAccountFolder } from '../accounts.js';
 import { claudeArgs, claudeEnv, encodeClaudeFolder, prepareFork, removeStagedFork } from './claude-common.js';
-import { listClaudeChats, readClaudeSessionCost, readClaudeTranscript } from './claude-history.js';
+import { BLANK, listClaudeChats, parseClaudeLines, readClaudeSessionCost, readClaudeTranscript } from './claude-history.js';
 import { parseClaudeReset, parseClaudeUsageJson } from './claude-usage.js';
 import { ScreenChat } from './claude-screen.js';
 import { createClaudeAdapter, type ClaudeAdapterOptions } from './claude.js';
@@ -841,7 +841,8 @@ describe('claude adapter', () => {
     const adapter = createClaudeAdapter({ home });
     const chats = await adapter.listExisting(account('claude'));
     const byId = Object.fromEntries(chats.map((c) => [c.sessionId, c]));
-    expect(Object.keys(byId).sort()).toEqual(['big', 'named', 'repo-run', 'reused', 'untitled']);
+    expect(Object.keys(byId).sort()).toEqual(['big', 'named', 'repo-run', 'reused', 'tagged', 'untitled']);
+    expect(byId.tagged!.title).toBe('Plan the new search');
     expect(byId.reused!.openElsewhere).toBe(false);
 
     // Which of some sessions are open, and what the CLI of one says of itself: read anew each time.
@@ -856,6 +857,7 @@ describe('claude adapter', () => {
     expect(byId.untitled!.title).toBe(long.slice(0, 79) + '…');
     expect(byId.untitled).toMatchObject({ model: 'claude-haiku-5-5', openElsewhere: false });
     expect(byId.big).toMatchObject({ title: 'Big title', model: 'claude-opus-5-5', openElsewhere: false });
+    write(projects, 'tagged', [user('<command-name>/clear</command-name>'), user('<pasted_content id="1a2b">\nPlan the new search\n</pasted_content id="1a2b">')]);
     expect(byId.big!.lastUsedAt).toMatch(/^\d{4}-\d\d-\d\dT/);
 
     const personalChats = await adapter.listExisting(account('claude', '~/.claude-personal'));
@@ -911,6 +913,18 @@ describe('claude adapter', () => {
           ],
         },
       }),
+  it('reads what the user typed in a terminal, and not what the CLI writes beside it', () => {
+    const lines = [
+      '<div> is not centred',
+      '<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>the last commit</command-args>',
+      '<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>opus</command-args>', // only the CLI answers it
+      '<local-command-stdout>Set model to opus</local-command-stdout>',
+      [{ type: 'text', text: '<system-reminder>\nthe date\n</system-reminder>' }, { type: 'text', text: 'the words of the user' }],
+    ].map((content, i) => JSON.stringify({ type: 'user', uuid: `u${i}`, message: { role: 'user', content } }));
+    expect(parseClaudeLines(lines, BLANK, 'append').userPrompts).toEqual(['<div> is not centred', '/review the last commit', 'the words of the user']);
+    expect(parseClaudeLines(lines.slice(2, 4), BLANK, 'append').state.inTurn).toBe(false);
+  });
+
       JSON.stringify({
         type: 'assistant',
         timestamp: '2026-12-02T10:00:07Z',

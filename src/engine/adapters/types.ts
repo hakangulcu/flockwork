@@ -213,6 +213,7 @@ export interface ImportedTranscriptEntry {
   item: TranscriptItem;
   key?: string; // line deduplication key (Claude uuid or raw-line hash), kept out of stored transcript items
   peer?: PeerLine; // Claude: a message this chat sent to, or got from, another Claude chat with Claude Code's own messaging
+  meanwhile?: true; // Claude: the user typed it into a turn that went on
 }
 
 // One side of a message between two Claude chats outside the app (Claude Code's SendMessage). msgId is the same on both

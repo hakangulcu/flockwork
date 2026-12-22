@@ -32,7 +32,12 @@ const FIRST_CHARS = 400;
 const UNTITLED = 'Untitled chat';
 const PARALLEL_FILES = 16;
 const TEMP_FOLDER = /^\/(private\/)?(tmp|var\/folders)\//;
-const CLI_TAG = /^<(?:command-|local-command-|bash-|task-notification|system-reminder)/; // what the CLI itself writes as the user
+// What the CLI itself writes as the user.
+export const CLI_TAG = /^<(?:command-|local-command-|bash-|ide_|task-notification|system-reminder|artifact-content-|agent-message|cross-session-message|teammate-message|user-memory-input|channel source=)/;
+const LIKE_CLI_TAG = /^<[a-z]+(?:[-_][a-z]+)+[ >]/; // how one that is not known here looks
+const PASTE_TAG = /<\/?pasted_content id="[^"\n]*">\n?/g; // around a paste of some lines
+// A command that runs a prompt. One that only the CLI answers (/model opus) begins with its name instead, and is no order.
+const COMMAND = /^<command-message>[^]*?<command-name>(\S+?)<\/command-name>(?:[^]*?<command-args>([^]*)<\/command-args>)?/;
 const SEND_MESSAGE = 'SendMessage'; // Claude Code's own tool that writes to another Claude chat
 
 type Json = Record<string, any>;
@@ -378,16 +383,26 @@ function parse(line: string): Json | null {
   }
 }
 
-// The text of a real user message; command wrappers, tool results, compact summaries and meta lines do not count.
+// What the user typed in a line or an attachment: a paste without its tag, a command with its words. Empty: nothing, the
+// text is the CLI's own. That can also stand beside the user's, as a part before it.
+function asTyped(content: unknown, of: Json): string {
+  const known = of.origin?.kind === 'human' || of.entrypoint === 'sdk-cli'; // a person, or a program that may have tags of its own
+  const parts: unknown[] = Array.isArray(content) ? content.map((b) => (b?.type === 'text' ? b.text : null)) : [content];
+  return parts
+    .map((part) => {
+      const text = typeof part === 'string' ? part.replace(PASTE_TAG, '').trim() : '';
+      const [, command, words] = COMMAND.exec(text) ?? [];
+      if (command) return `${command} ${words ?? ''}`.trim();
+      return CLI_TAG.test(text) || (!known && LIKE_CLI_TAG.test(text)) ? '' : text;
+    })
+    .filter(Boolean)
+    .join('\n');
+}
+
+// The text of a real user message; tool results, compact summaries and meta lines do not count.
 function userText(m: Json): string | null {
   if (m.type !== 'user' || m.isMeta || m.isSidechain || m.isCompactSummary) return null;
-  const content = m.message?.content;
-  let text: string | null = null;
-  if (typeof content === 'string') text = content;
-  else if (Array.isArray(content)) text = content.find((b) => b?.type === 'text' && typeof b.text === 'string')?.text ?? null;
-  if (!text) return null;
-  text = text.trim();
-  return text && !text.startsWith('<') ? text : null;
+  return asTyped(m.message?.content, m) || null;
 }
 
 function shorten(text: string): string {
@@ -515,6 +530,17 @@ export function parseClaudeLines(
       }
       if (m.isMeta || m.isCompactSummary) continue;
 
+      // What the user typed while the chat worked, and it took between two steps: the only line of it. The turn goes on.
+      if (m.type === 'attachment' && m.attachment?.type === 'queued_command') {
+        const { origin, isMeta, commandMode = 'prompt', prompt } = m.attachment as Json;
+        const text = !isMeta && commandMode === 'prompt' && (origin?.kind ?? 'human') === 'human' ? asTyped(prompt, m.attachment) : '';
+        if (text && emit) {
+          userPrompts.push(text);
+          entries.push({ at, key, item: { type: 'user_text', text: capText(text, TEXT_MAX), from: 'user' }, meanwhile: true });
+        }
+        continue;
+      }
+
       if (m.type === 'assistant') {
         const msg = m.message;
         if (!msg) continue;
@@ -620,15 +646,15 @@ export function parseClaudeLines(
           step = calls.length ? { text: calls.at(-1)!.stepText, since: calls.at(-1)!.since } : { text: 'Thinking', since: at };
           continue;
         }
-        // A prompt that a program gives may start with a tag of its own.
-        if (!text || (text.startsWith('<') && (m.entrypoint !== 'sdk-cli' || CLI_TAG.test(text)))) continue;
+        const typed = asTyped(content, m);
+        if (!typed) continue;
         turn.begins();
         inTurn = true;
         calls.length = 0;
         step = { text: 'Thinking', since: at };
         if (emit) {
-          userPrompts.push(text);
-          entries.push({ at, key, item: { type: 'user_text', text: capText(text, TEXT_MAX), from: 'user' } });
+          userPrompts.push(typed);
+          entries.push({ at, key, item: { type: 'user_text', text: capText(typed, TEXT_MAX), from: 'user' } });
         }
       }
     } catch (error) {
@@ -741,7 +767,7 @@ async function* linesFromEnd(handle: fs.promises.FileHandle, size: number): Asyn
 }
 
 // What starts a turn: a prompt of the user's or a message of another chat.
-export const isOrder = ({ item, peer }: ImportedTranscriptEntry): boolean => item.type === 'user_text' || peer?.side === 'received';
+export const isOrder = ({ item, peer, meanwhile }: ImportedTranscriptEntry): boolean => (item.type === 'user_text' && !meanwhile) || peer?.side === 'received';
 
 const ORDER_WITHIN = 64 * 1024 * 1024;
 const SAYS_HOW_IT_ENDED = /"type":"(?:user|attachment|queue-operation)"/;
