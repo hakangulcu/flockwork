@@ -2381,7 +2381,11 @@ export class Engine {
     const [startedAt, engineStart] = await Promise.all([processStart(pid), processStart(process.pid)]);
     if (!engineStart || this.closing || !runs()) return;
     // No start: a shell that is gone already, with what it started still running in its group.
-    this.store.putProcess({ chatId, pid, startedAt: startedAt ?? '', engine: { pid: process.pid, startedAt: engineStart } });
+    try {
+      this.store.putProcess({ chatId, pid, startedAt: startedAt ?? '', engine: { pid: process.pid, startedAt: engineStart } });
+    } catch (err) {
+      this.log(`keeping the number of a process failed: ${appError(err)}`); // the CLI runs all the same
+    }
   }
 
   /* ---------- the log ---------- */
@@ -8131,30 +8135,42 @@ export class Engine {
       this.leaveAsks(chat, r, 'stopped');
       this.failPending(chat.id, why);
     });
+    // All that the engine knows of the CLI goes before the next write: nothing would do it after one that failed, and the
+    // chat would wait for a turn that is over.
+    const cut = r.inTurn;
     r.proc = null;
-    if (r.inTurn) this.endsCut(chat.id, 'stopped');
     r.inTurn = false;
-    this.dropLive(chat.id);
-    this.clearPermissions(r, 'The user stopped you');
-    this.clearStep(chat, r);
-    r.turnEnded?.();
     // A start still in flight is not used; the next message starts a fresh one.
     r.startGen++;
     r.starting = false;
     r.startPromise = null;
-    this.letGo(chat, r);
     if (proc || start) {
       r.oldToken = r.token;
       r.token = newToken();
       chat.stopping = true;
     }
-    chat.waitingFor = null;
-    this.saveChat(chat);
+    let failed: { err: unknown } | null = null;
+    try {
+      this.store.atomic(() => {
+        if (cut) this.endsCut(chat.id, 'stopped');
+        this.dropLive(chat.id);
+        this.clearPermissions(r, 'The user stopped you');
+        this.clearStep(chat, r);
+        r.turnEnded?.();
+        this.letGo(chat, r);
+        chat.waitingFor = null;
+        this.saveChat(chat);
+      });
+    } catch (err) {
+      failed = { err }; // said once the CLI has ended
+    }
     const ended = r.killed;
     await ended;
-    if (!chat.stopping || r.killed !== ended || this.closing) return;
-    chat.stopping = false;
-    this.saveChat(chat);
+    if (chat.stopping && r.killed === ended && !this.closing) {
+      chat.stopping = false;
+      this.saveChat(chat);
+    }
+    if (failed) throw failed.err;
   }
 
   // Takes a chat out of the app. Its record stays, so old messages can name it and bringBack() can return it; nothing

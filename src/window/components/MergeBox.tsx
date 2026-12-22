@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Chat, CoderJob, FileDiff, MergeChanges, MergeFile, MergeState, OpenWith, Task, WindowCommandBody } from '../../shared/protocol';
 import { fileLine, type OpenLine } from '../openIn';
 import type { SameWorkLine } from '../sameWork';
-import { useMerge } from '../calm/task/useMerge';
+import { baseGone, useMerge } from '../calm/task/useMerge';
 import { DiffView } from './chat';
 import { RequestButton } from './AllowButton';
 import { useCopy } from './Markdown';
@@ -83,6 +83,7 @@ export function MergeBox({ t, coder, run, same, openWith, onFinish }: { t: Task;
     case 'pushed': {
       const push = m.way === 'push';
       const conflicts = push && m.conflicts.length > 0;
+      const gone = baseGone(t, m);
       return (
         <Box
           same={same}
@@ -97,8 +98,13 @@ export function MergeBox({ t, coder, run, same, openWith, onFinish }: { t: Task;
           files={conflicts ? m.conflicts : []}
           note={changed ? `Nothing was ${push ? 'pushed' : 'merged'}: it changed after you looked. This is how it is now.` : undefined}
           filesTitle={`It conflicts with ${m.base} in:`}
-          after={push && (m.step === 'pushed' || m.link) ? <Copy text={m.link ?? m.branch} note={m.link ? 'Open this page to start the pull request:' : 'Start the pull request from this branch:'} /> : null}
-          below={m.step === 'ready' && <Changes key={`${m.at.head} ${m.at.base}`} t={t} m={m} run={run} openWith={openWith} stale={look} />}
+          after={
+            <>
+              {gone && <p>{gone}</p>}
+              {push && (m.step === 'pushed' || m.link) && <Copy text={m.link ?? m.branch} note={m.link ? 'Open this page to start the pull request:' : 'Start the pull request from this branch:'} />}
+            </>
+          }
+          below={m.step === 'ready' && !gone && <Changes key={`${m.at.head} ${m.at.base}`} t={t} m={m} run={run} openWith={openWith} stale={look} />}
         >
           {m.step === 'ready' && (
             <RequestButton key={m.way} requestKey={`${t.id}:${m.way}:${m.at.head}:${m.at.base}`} kind="filled" disabled={!!doing} onPress={() => act(m.way, { type: push ? 'push_task' : 'merge_task', taskId: t.id, at: m.at })}>
