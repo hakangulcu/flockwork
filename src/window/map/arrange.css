@@ -1,0 +1,18 @@
+/* The map in the user's hands: what is held, where it would go, and what steps aside. hand.ts sets these classes. */
+.near>.area>header,.near>.area.slim>.stop,.far-area,.frame>header{cursor:grab}.map.holds,.map.holds *{cursor:grabbing!important}.map{user-select:none}
+.frame>header .ui-icon-button{margin-left:auto;opacity:0}.frame:hover>header .ui-icon-button,.frame>header .ui-icon-button:focus-visible{opacity:1}
+.frame b{flex:0 1 auto}.frame b+span{flex:0 1000 auto;overflow:hidden;text-overflow:ellipsis}
+.frame>header .ui-input{width:min(100%,240px);height:28px;font-weight:600}
+.near>.held,.far>.held{z-index:6}.area.held,.far-area.held{box-shadow:var(--shadow),0 0 0 1.5px var(--fill)}
+.frame.over{border-color:var(--fill);background:var(--pick)}
+/* the lines stand where things were: faint until all has its place again */
+.world :is(.lines,.chip){transition:opacity var(--fast)}.world:is(.arranging,.glide) :is(.lines,.chip){opacity:.15}
+.glide :is(.area,.far-area,.frame):not(.held){transition:transform var(--slow),width var(--slow),height var(--slow)}
+
+/* what the signs mean covers what is under it */
+
+/* in the corner of the map */
+.map-tools{position:absolute;right:var(--s16);bottom:var(--s12);z-index:8;display:flex;align-items:center;padding:var(--s4);border-radius:var(--r-area);background:var(--float);box-shadow:var(--shadow);cursor:default}
+.map-tools>div{display:flex;align-items:center}.map-tools>div+div{margin-left:var(--s4);padding-left:var(--s4);border-left:1px solid var(--line)}
+@media (max-width:860px){.map-tools>.to-list{display:none}.map-tools>.to-list+div{margin-left:0;padding-left:0;border-left:0}}
+.map-tools .percent{min-width:56px;color:var(--second);text-align:center}
