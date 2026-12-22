@@ -190,3 +190,37 @@ describe('a message that came into a turn, when the engine was killed before tha
     expect(texts.filter((t) => t.includes('the port moved'))).toHaveLength(1);
   });
 });
+
+describe('an ask that was on its way when a question came', () => {
+  const userSaysYes = async (name: string) => {
+    const request = await h.waitFor(() => h.chat(name).openRequests?.[0], `the request of ${name}`);
+    await h.cmd({ type: 'answer_permission', chatId: h.chat(name).id, requestId: request.requestId, allow: true });
+  };
+  const answersTo = (text: string) => {
+    const { messages } = h.engine.snapshot();
+    const id = messages.find((m) => m.text === text)?.id;
+    return messages.filter((m) => m.kind === 'answer' && m.replyTo === id).map((m) => m.text);
+  };
+
+  it('is no answer to it', async () => {
+    h = await startHarness();
+    await h.setup({ Worker: 'Claude Work', Middle: 'Claude Work', Boss: 'Claude Work' });
+    // Their asks to Boss, which may do more, wait on their way for the user.
+    for (const name of ['Worker', 'Middle']) await h.cmd({ type: 'set_permission_mode', chatId: h.chat(name).id, mode: 'manual' });
+    h.scripts.set('Boss', async (p, ctx) => (p.includes('the plan?') ? (await ctx.call('ask', { chat: 'Worker', message: 'which month?' }), 'the plan') : 'ok'));
+    h.scripts.set('Middle', async (p, ctx) => (p.includes('ask Boss') ? (await ctx.call('ask', { chat: 'Boss', message: 'the plan?' })).text : 'ok'));
+    h.scripts.set('Worker', async (p, ctx) => {
+      if (p !== 'go') return 'ok';
+      const first = ctx.call('ask', { chat: 'Middle', message: 'ask Boss' });
+      const second = ctx.call('ask', { chat: 'Boss', message: 'something else' });
+      expect((await first).text).toContain('which month?');
+      await userSaysYes('Worker');
+      await second;
+      return (await ctx.call('ask', { chat: 'Boss', message: 'May' })).text;
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Worker').id, text: 'go' });
+    await userSaysYes('Middle');
+    await h.waitFor(() => answersTo('which month?').length, 'the answer');
+    expect(answersTo('which month?')).toEqual(['May']);
+  });
+});

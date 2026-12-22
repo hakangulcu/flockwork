@@ -5130,6 +5130,7 @@ export class Engine {
     const self = this.runtime(caller.id);
     const asked = self.resumes;
     const since = Date.now();
+    const known = [...self.questions];
     let target = await this.arrives(caller, this.meant(caller, args.chat));
     for (let word; (word = this.needsWord(caller, target, 'ask')); ) target = await this.userSaysYes(caller, target, word, since, signal);
     const wall = this.chatWallReason(caller.accountId, target.accountId);
@@ -5139,8 +5140,9 @@ export class Engine {
     this.liftStop(target);
     const tr = this.runtime(target.id);
 
-    // The target asked the caller a circle question: this ask is the answer to it.
-    const question = tr.outgoing.find((a) => a.question && a.to === caller.id && !a.done);
+    // The target asked the caller a circle question: this ask is the answer to it. Not one that was on its way when the
+    // question came: the caller had not read it.
+    const question = tr.outgoing.find((a) => a.question && a.to === caller.id && !a.done && (known.includes(a) || !self.questions.includes(a)));
     if (question) {
       const live = question.call !== null && tr.inTurn;
       const answer = this.store.atomic(() => {
