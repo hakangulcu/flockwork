@@ -15,9 +15,10 @@ export function beneath(under: Spot | null, was: Spot, now: Spot): Spot | null {
   return isPlace(was.panel) ? was : under;
 }
 
-export type Shuts = 'trail' | 'over' | 'full' | 'home' | 'place';
-export function whatShuts(s: { trail: boolean; panel: Panel; sel: string | null; full: boolean; fromHome: boolean }): Shuts | null {
+export type Shuts = 'trail' | 'tree' | 'over' | 'full' | 'home' | 'place';
+export function whatShuts(s: { trail: boolean; tree?: boolean; panel: Panel; sel: string | null; full: boolean; fromHome: boolean }): Shuts | null {
   if (s.trail) return 'trail';
+  if (s.tree) return 'tree'; // all the agents of a chat, unfolded on the map since
   if (s.panel && !isPlace(s.panel)) return 'over';
   if (s.full) return 'full';
   if (s.fromHome) return 'home';

@@ -49,11 +49,12 @@ export function saysOf(model: Model, c: Chat, drawn = false): string {
     return `Wants to ${path ? `change ${path.split('/').at(-1)}` : p.tool === 'Bash' ? `run ${inputText(p.input)}` : wantsTo(p.tool)}`;
   }
   if (asksThere(c)) return `Asks you in ${foundPlace(c, 'its')}`;
-  if (model.sign(c) === 'chat') return model.label(c); // the whole of it: Waits for Coder
+  const failed = drawn ? 0 : model.failed(c); // else its agents say it
   const { working } = countsOf(c.agents ?? []);
-  if (working && !drawn) return `${agentsText(working)} at work`;
-  const does = (model.does(c) || model.label(c)).replace(/^(Asked you|Done): /, '');
-  return does[0]!.toUpperCase() + does.slice(1);
+  if (working && !drawn) return `${agentsText(working)} at work${failed ? `, ${failed} failed` : ''}`;
+  if (failed && restsSince(model, c) !== null) return `${agentsText(failed)} failed`;
+  const does = model.sign(c) === 'chat' ? model.label(c) : (model.does(c) || model.label(c)).replace(/^(Asked you|Done): /, ''); // the whole of it: Waits for Coder
+  return `${failed ? `${agentsText(failed)} failed · ` : ''}${does[0]!.toUpperCase()}${does.slice(1)}`;
 }
 
 // Since when nothing goes on in it; null while something does.
@@ -61,7 +62,7 @@ function restsSince(model: Model, c: Chat): number | null {
   if (wantOf(model, c) || !['done', 'new', 'unread', 'stopped'].includes(model.sign(c))) return null;
   return Math.max(...[c.lastTurnAt, c.closedAt, c.createdAt].map((at) => (at ? Date.parse(at) : 0)));
 }
-const isAtRest = (model: Model, c: Chat): boolean => model.now - (restsSince(model, c) ?? Infinity) >= QUIET_AFTER;
+const isAtRest = (model: Model, c: Chat): boolean => model.now - (restsSince(model, c) ?? Infinity) >= QUIET_AFTER && !model.failed(c);
 
 /* ---------- the areas ---------- */
 
@@ -93,21 +94,25 @@ export function areasOf(model: Model, project: Project): AreaData[] {
   for (const c of model.chats) if (c.projectId === project.id && model.live(c)) place(c).chats.push(c);
   return [...byTask.values(), lone, term].filter((a) => a.task || a.chats.length);
 }
+export function areaOfChat(model: Model, id: Id | null): string | null {
+  const project = model.project(model.chat(id)?.projectId);
+  return (project && areasOf(model, project).find((a) => a.chats.some((c) => c.id === id))?.key) ?? null;
+}
 
 export interface AreaState {
   is: Shape;
   word: string;
   wants: Chat[]; // who wants something from the user, the most pressing first
   agents: number; // at work
-  failed: number;
+  failed: number; // agents, since the user looked
   since: number | null; // it rests since then; null: it does not
 }
 
 export function stateOf(model: Model, { chats, task }: Pick<AreaData, 'chats' | 'task'>): AreaState {
   const wants = chats.filter((c) => wantOf(model, c)).sort((a, b) => RANK.indexOf(wantOf(model, a)!) - RANK.indexOf(wantOf(model, b)!));
   const signs = new Set(chats.map((c) => model.dot(c)));
-  const busy = chats.filter(isWorking);
-  const { working, failed } = countsOf(busy.flatMap((c) => c.agents ?? []));
+  const { working } = countsOf(chats.filter(isWorking).flatMap((c) => c.agents ?? []));
+  const failed = chats.reduce((n, c) => n + model.failed(c), 0);
   const since = chats.map((c) => restsSince(model, c));
   const first = wants[0] && WANTS[wantOf(model, wants[0])!];
   const is = first?.is ?? (['offline', 'working', 'starting', 'blocked', 'unread', 'done', 'new', 'paused'] as const).find((s) => signs.has(s)) ?? 'new';
@@ -115,13 +120,15 @@ export function stateOf(model: Model, { chats, task }: Pick<AreaData, 'chats' | 
 }
 
 // The one line of an area that is folded, or of a task seen from far.
-export function areaText(model: Model, a: Pick<AreaData, 'chats' | 'task'>, s: AreaState): string {
+export function areaText(model: Model, a: Pick<AreaData, 'chats' | 'task'>, s: AreaState, ready = ''): string {
   if (model.offline) return 'Not known';
   if (s.word) return s.word;
   if (!a.chats.length) return 'No chats yet';
   if (s.agents) return agentsText(s.agents) + (s.failed ? `, ${s.failed} failed` : '');
+  if (s.failed) return `${agentsText(s.failed)} failed`;
   if (s.since === null) return chatsText(a.chats.length);
   if (a.task?.merged) return 'Merged, ready to finish';
+  if (ready) return ready;
   const quiet = model.now - s.since;
   return quiet < MIN ? 'Done' : `Quiet for ${span(quiet)}`;
 }
@@ -148,7 +155,7 @@ export function ranked(model: Model, areas: readonly AreaData[]): AreaData[] {
 }
 
 // For layout.ts.
-export function mapAreas(model: Model, areas: readonly AreaData[], folded: ReadonlySet<string>, showAll: ReadonlySet<string>, unfolded: Unfolded = {}): MapArea[] {
+export function mapAreas(model: Model, areas: readonly AreaData[], folded: ReadonlySet<string>, showAll: ReadonlySet<string>, unfolded: Unfolded = {}, chosen: Id | null = null): MapArea[] {
   return ranked(model, areas).map((a): MapArea => {
     const open = (c: Chat) => (c.agents?.length ? unfolded[c.id] : undefined)?.includes('');
     const trees = a.chats.filter(open).map((c) => ({ id: c.id, depths: linesOf(c.agents!, unfolded[c.id]).map((l) => l.depth) }));
@@ -157,6 +164,7 @@ export function mapAreas(model: Model, areas: readonly AreaData[], folded: Reado
       kind: a.kind,
       slim: a.kind !== 'offer' && folded.has(a.key),
       ...(showAll.has(a.key) ? { all: true } : {}),
+      ...(chosen && a.kind === 'loose' && a.chats.some((c) => c.id === chosen) ? { chosen } : {}),
       ...(trees.length ? { trees } : {}),
       chats: a.chats.map(
         (c): MapChat => ({
@@ -180,23 +188,27 @@ export interface Talk {
   text: string; // one sentence of what it is about
 }
 
+export const pairOf = (a: Id, b: Id): string => (a < b ? `${a}|${b}` : `${b}|${a}`);
 const VERBS: Partial<Record<Message['kind'], string>> = { ask: 'asked', tell: 'told', answer: 'answered', interrupt: 'interrupted' };
 
-// The newest exchange of each two chats that wrote each other lately, or wait for an answer. chosen: all that this chat had,
-// however old. A chat and the one it manages have their line already. project: null for what goes between projects.
+// The newest exchange of each two chats that wrote each other lately, and of all of which one waits for the answer. chosen: all
+// that this chat had, however old. A chat and the one it manages have their line already: only what is still open is told.
+// project: null for what goes between projects.
 export function talksOf(model: Model, project: Id | null, chosen: Id | null = null): Talk[] {
   const out = new Map<string, Talk>();
+  let lately = 0;
   for (const e of model.exchanges) {
-    if (out.size >= MOST_TALKS * (chosen ? 2 : 1)) break;
     const m = (e.ask ?? e.answer)!;
     const [a, b] = [model.chat(m.from), model.chat(m.to)];
     const verb = VERBS[m.kind];
     if (!a || !b || !verb || m.byApp || a.id === b.id || !model.live(a) || !model.live(b)) continue;
     if (project ? a.projectId !== project && b.projectId !== project : a.projectId === b.projectId) continue;
-    if (chosen ? a.id !== chosen && b.id !== chosen : model.now - Date.parse(e.at) > TALK_FOR && !(e.state === 'waiting' && a.waitingFor === b.id)) continue;
-    if (a.parentId === b.id || b.parentId === a.id) continue;
-    const key = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
-    if (out.has(key)) continue;
+    const waits = e.state === 'waiting' && a.waitingFor === b.id;
+    if (chosen ? a.id !== chosen && b.id !== chosen : model.now - Date.parse(e.at) > TALK_FOR && !waits) continue;
+    if (!chosen && e.state !== 'waiting' && (a.parentId === b.id || b.parentId === a.id)) continue;
+    const key = pairOf(a.id, b.id);
+    if (out.has(key) || (!waits && lately >= MOST_TALKS * (chosen ? 2 : 1))) continue;
+    if (!waits) lately++;
     const other = a.projectId !== b.projectId ? ` in ${model.project(b.projectId)?.name ?? 'another project'}` : '';
     const who = (a.taskId !== b.taskId && model.task(b.taskId)?.name) || b.name;
     out.set(key, { key, from: a.id, to: b.id, message: m, text: `${a.name} ${verb} ${who}${other}: ${preview(gist(m))}` });

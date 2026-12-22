@@ -156,6 +156,7 @@ describe('Escape', () => {
     expect(beneath(null, none, setup)).toBeNull(); // over nothing
     expect(from({ ...chat, full: true })).toBe('full');
     expect(whatShuts({ trail: true, ...setup, fromHome: true })).toBe('trail');
+    expect(whatShuts({ trail: false, tree: true, ...chat, fromHome: true })).toBe('tree'); // agents unfolded on the map after the chat was opened
     expect(whatShuts({ trail: false, ...chat, fromHome: false })).toBe('place');
     expect(whatShuts({ trail: false, ...none, fromHome: false })).toBeNull();
   });

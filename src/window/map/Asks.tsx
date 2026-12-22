@@ -1,17 +1,18 @@
 // What a chat asks to do, on the last line of its area, and the user's answer. Allow works only for what can be read whole:
 // it stands on the line when all of the request does, else at the end of the box that "See what" opens over the map.
 // Pointing at the line shows that box too.
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as Press, type ReactNode } from 'react';
 import { AllowButton, RequestButton } from '../components/AllowButton';
 import { Actions, Button } from '../components/parts';
 import { useCut } from '../components/useCut';
 import { ToolInput } from '../components/writePreview';
 import { literal, textIsAll } from '../literal';
 import { inputText, shortPath, wantsTo, writePreview, type Pending } from '../model';
+import { Acts } from './LastLine';
 
 const HIGH = 400; // the box, if there is room
 
-export function Asks({ id, p, of, onAnswer }: { id: string; p: Pending; of: number; onAnswer(allow: boolean): void }) {
+export function Asks({ id, p, of, name, onMore, onAnswer }: { id: string; p: Pending; of: number; name: string | null; onMore(e: Press): void; onAnswer(allow: boolean): void }) {
   const [open, setOpen] = useState(false);
   const [over, setOver] = useState(false);
   const all = useRef<HTMLDivElement>(null);
@@ -36,21 +37,27 @@ export function Asks({ id, p, of, onAnswer }: { id: string; p: Pending; of: numb
   const [line, cut] = useCut<HTMLElement>(text);
   const whole = textIsAll(p.tool) && !cut && !text.includes('\n'); // there is one line for it
   const key = `${id}:${p.requestId}`;
-  const allow = <AllowButton requestKey={key} onAllow={() => onAnswer(true)} />;
+  const allow = <AllowButton key="allow" requestKey={key} onAllow={() => onAnswer(true)} />;
   const deny = (
-    <RequestButton requestKey={key} onPress={() => onAnswer(false)}>
+    <RequestButton key="deny" requestKey={key} onPress={() => onAnswer(false)}>
       Deny
     </RequestButton>
   );
+  const see = (
+    <Button key="see" kind="filled" aria-expanded={open} title="All that it asks for, and Allow or Deny" onClick={() => setOpen(!open)}>
+      See what
+    </Button>
+  );
   return (
     <div className="asks" ref={all}>
-      {whole ? (
-        allow
-      ) : (
-        <Button kind="filled" aria-expanded={open} title="All that it asks for, and Allow or Deny" onClick={() => setOpen(!open)}>
-          See what
-        </Button>
-      )}
+      <Acts buttons={[whole ? allow : see, deny]} name={name} onMore={onMore}>
+        <button type="button" className="request" aria-expanded={open || over} title={open ? undefined : 'Click to keep it open'} onClick={() => setOpen(!open)} onMouseEnter={() => setOver(true)} onMouseLeave={() => setOver(false)}>
+          {of > 1 && <span>1 of {of}</span>}
+          <code ref={line} className={[path && 'path', !whole && 'cut'].filter(Boolean).join(' ')}>
+            {path ? <bdi>{text}</bdi> : text}
+          </code>
+        </button>
+      </Acts>
       {(open || over) && (
         <AllOfIt p={p} of={of}>
           {open && !whole && (
@@ -61,13 +68,6 @@ export function Asks({ id, p, of, onAnswer }: { id: string; p: Pending; of: numb
           )}
         </AllOfIt>
       )}
-      {deny}
-      <button type="button" className="request" aria-expanded={open || over} title={open ? undefined : 'Click to keep it open'} onClick={() => setOpen(!open)} onMouseEnter={() => setOver(true)} onMouseLeave={() => setOver(false)}>
-        {of > 1 && <span>1 of {of}</span>}
-        <code ref={line} className={[path && 'path', !whole && 'cut'].filter(Boolean).join(' ')}>
-          {path ? <bdi>{text}</bdi> : text}
-        </code>
-      </button>
     </div>
   );
 }

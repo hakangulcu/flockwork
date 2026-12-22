@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GAP, START, bandOf, columnsIn, crosses, farScene, fit, placeFar, placeMap, reveal, route, sceneOf, type AreaBox, type Board, type MapArea, type MapChat, type Pt, type Rect, type Scene } from './layout';
+import { GAP, START, bandOf, columnsIn, crosses, farScene, fit, fitsIn, placeFar, placeMap, reveal, route, sceneOf, type AreaBox, type Board, type MapArea, type MapChat, type Pt, type Rect, type Scene } from './layout';
 
 const WIDE = 1440;
 const chat = (id: string, parent: string | null = null, feet: number[] = [], quiet = false): MapChat => ({ id, parent, feet, quiet });
@@ -145,6 +145,32 @@ describe('the map', () => {
     const [a] = placeMap([area('t', chats, { kind: 'loose' })], WIDE).areas;
     expect([Object.keys(a!.cards), a!.hidden]).toEqual([['busy', 'starter', 'started'], ['old']]);
     expect(placeMap([area('t', chats, { kind: 'loose', all: true })], WIDE).areas[0]!.hidden).toEqual([]);
+  });
+
+  it('has a card for the chosen one also when it is quiet and nothing is free, and takes no other away', () => {
+    const chats = [chat('old', null, [], true), ...Array.from({ length: 6 }, (_, i) => chat(`busy${i}`))];
+    const areas = [area('t', chats, { kind: 'loose' }), ...['a', 'b', 'c', 'd', 'e', 'f'].map((k) => task(k))];
+    const b = placeMap(areas, WIDE);
+    expect(b.areas[0]!.hidden).toEqual(['old']);
+    const chosen = areas.map((a) => (a.key === 't' ? { ...a, chosen: 'old' } : a));
+    for (const after of [placeMap(chosen, WIDE, b.kept, true), placeMap(chosen, WIDE)]) {
+      expectClean(after, chosen);
+      expect(after.areas[0]!.hidden).toEqual([]);
+    }
+  });
+
+  it('keeps the buttons of a last line in it, however long their names, and puts none in the menu without need', () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      const r = rng(seed);
+      const widths = Array.from({ length: 1 + int(r, 4) }, () => 40 + int(r, 400));
+      const [room, name] = [150 + int(r, 500), r() < 0.5 ? 20 + int(r, 52) : 0];
+      const takes = (n: number) => [...widths.slice(0, n), ...(n < widths.length ? [32] : []), ...(name ? [name] : [])].reduce((sum, w) => sum + w + 8, -8);
+      const n = fitsIn(widths, room, name);
+      tell(seed, () => {
+        expect(n === 1 || takes(n) <= room).toBe(true);
+        expect(n === widths.length || takes(n + 1) > room).toBe(true);
+      });
+    }
   });
 
   it('lays out 200 chats in 20 ms, with the lines between them', () => {

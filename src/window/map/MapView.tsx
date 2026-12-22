@@ -5,11 +5,11 @@ import type { Chat, Id } from '../../shared/protocol';
 import { accColor } from '../components/icons';
 import { Button, Chip, Menu, type MenuItem } from '../components/parts';
 import { useOpenTrail } from '../components/TrailButton';
-import { Model, alternateModel, freeMoveAccount, taskRun } from '../model';
+import { Model, alternateModel, freeMoveAccount, taskRun, wantsTo } from '../model';
 import { AreaView, FarCard, farOf } from './AreaView';
 import { EDGE, START, columnsOf, farScene, fit, near, placeFar, placeMap, reveal, round, route, sceneOf, within, type Board, type Card, type Dir, type Rect, type Room, type Scene, type View } from './layout';
 import { isFresh, keepOrder, keepPlace, orderOf, placeOf, readUnfolded, toggled } from './places';
-import { areasOf, mapAreas, ranked, stateOf, talksOf, wantOf, type AreaData, type Talk } from './scene';
+import { areasOf, mapAreas, pairOf, ranked, stateOf, talksOf, wantOf, type AreaData, type Talk } from './scene';
 import './map.css';
 
 export interface MapProps {
@@ -21,6 +21,7 @@ export interface MapProps {
   folded: ReadonlySet<string>; // the areas that are slim
   opened: ReadonlySet<string>; // the ones the user opened, which stay so
   quiet: ReadonlySet<string>; // the ones in which nothing goes on
+  ready: ReadonlyMap<Id, string>; // tasks that are ready to merge or to push, in words
   foldEvent: { key: string; seq: number; all: number }; // the last area folded or opened by hand
   zoomCmd: { dir: 'in' | 'out' | 'fit'; seq: number } | null;
   overlay: number; // width the side panel covers, when it floats over the map
@@ -28,6 +29,7 @@ export interface MapProps {
   showKey: number; // changes when the user opens a chat: its card comes into view
   liveMessageId: Id | null;
   toast: React.ReactNode;
+  onTree(shut: (() => void) | null): void; // all the agents of a chat were unfolded: how to fold them again
   onOver(over: boolean): void; // the pointer is over the map: nothing folds now
   onOpenChat(id: Id): void;
   onOpenAgent(chatId: Id, agentId: Id | null): void; // one of its agents, or all of them
@@ -103,13 +105,18 @@ export function MapView(props: MapProps) {
   const [showAll, setShowAll] = useState<ReadonlySet<string>>(new Set());
   const [turn, setTurn] = useState(0); // counts how often the map is to be put in order
   const show = useRef<{ all?: boolean; agents?: Id }>({}); // what comes into view with the next layout
+  const shows = useRef(true);
+  const looked = useRef<(back: boolean) => void>(() => {});
   const [menu, setMenu] = useState<{ x: number; y: number; label: string; items: MenuItem[]; from: Element | null } | null>(null);
 
   useLayoutEffect(() => {
     const el = mapRef.current!;
     const ro = new ResizeObserver(() => {
       const b = { width: el.clientWidth, height: el.clientHeight };
-      if (b.width && b.height) setBox((o) => (o.width === b.width && o.height === b.height ? o : b)); // else it is hidden under a full-size chat
+      const on = !!b.width && !!b.height; // else it is hidden under a full-size chat or behind Home
+      if (on !== shows.current) looked.current(on);
+      shows.current = on;
+      if (on) setBox((o) => (o.width === b.width && o.height === b.height ? o : b));
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -121,7 +128,8 @@ export function MapView(props: MapProps) {
 
   const project = model.project(view);
   const areas = useMemo(() => (project ? areasOf(model, project) : []), [model, project]);
-  const input = useMemo(() => mapAreas(model, areas, folded, showAll, unfolded), [model, areas, folded, showAll, unfolded]);
+  const chosen = sel && model.chat(sel) ? sel : null;
+  const input = useMemo(() => mapAreas(model, areas, folded, showAll, unfolded, chosen), [model, areas, folded, showAll, unfolded, chosen]);
   const inputKey = JSON.stringify(input);
   const last = useRef<{ view: string; seq: string; board?: Board }>({ view: '', seq: '' });
   const seq = `${turn} ${props.foldEvent.all} ${columnsOf(room)}`;
@@ -135,12 +143,13 @@ export function MapView(props: MapProps) {
   useEffect(() => {
     if (project) keepOrder(view, board.kept.order);
   }, [board.kept.order.join()]); // eslint-disable-line react-hooks/exhaustive-deps
-  // A map nobody saw for a while is put in order.
+  // A map nobody saw for a while is put in order when it comes back.
+  looked.current = (back) => {
+    if (back && !isFresh(view)) setTurn((n) => n + 1);
+    keepPlace(view, {});
+  };
   useEffect(() => {
-    const seen = () => {
-      if (!document.hidden && !isFresh(view)) setTurn((n) => n + 1);
-      keepPlace(view, {});
-    };
+    const seen = () => shows.current && looked.current(!document.hidden);
     document.addEventListener('visibilitychange', seen);
     return () => {
       document.removeEventListener('visibilitychange', seen);
@@ -171,15 +180,24 @@ export function MapView(props: MapProps) {
   const toggle = useRef(toggleAll);
   toggle.current = toggleAll;
 
+  const trees = board.areas.some((x) => Object.keys(x.trees).length);
+  useEffect(() => {
+    if (!trees) now.current.onTree(null); // also when its agents left with the next message
+  }, [trees]);
+
   /* ---------- the lines ---------- */
 
-  const chosen = sel && model.chat(sel) ? sel : null;
   const picked = sel?.startsWith('m#') ? model.exchange(sel.slice(2)) : undefined;
   const talks = talksOf(model, project?.id ?? null, chosen);
   const areaOf = useMemo(() => new Map([...areas, ...bands.flatMap((b) => b.areas)].flatMap((a) => a.chats.map((c) => [c.id, a.key]))), [areas, bands]);
   const near_ = useMemo(() => sceneOf(board), [board]);
   const far_ = useMemo(() => (project ? wholeAreas(board) : farScene(farBoard)), [board, farBoard, project]);
-  const lines = useLines(near_, talks, (id) => (near_.cards[id] ? id : areaOf.get(id)));
+  // Between a chat and its manager the line that is there carries it.
+  const bosses = useMemo(() => new Map([...board.areas.flatMap((a) => a.boss), ...board.links].map((l) => [pairOf(l.from, l.to), l])), [board]);
+  const lines = useLines(near_, talks.map((x) => (bosses.has(x.key) ? null : x)), (id) => (near_.cards[id] ? id : areaOf.get(id))).map((pts, i) => {
+    const l = bosses.get(talks[i]!.key);
+    return l ? (l.from === talks[i]!.from ? l.pts : l.pts.toReversed()) : pts;
+  });
   const farLines = useLines(far_, talks, (id) => areaOf.get(id));
   // One sentence for each area: at who asked, else, when that chat's area has other words there, at the one it asked.
   const told = useMemo(() => {
@@ -345,7 +363,7 @@ export function MapView(props: MapProps) {
 
   // A dot flies along the line of a message that just arrived.
   useEffect(() => {
-    const m = still ? undefined : model.messages.find((x) => x.id === props.liveMessageId);
+    const m = still ? undefined : model.messages.find((x) => x.id === props.liveMessageId && Date.now() - Date.parse(x.at) < 5000); // else the map was hidden when it came
     const p = m && worldRef.current?.querySelector<SVGPathElement>(`.near [data-p="${CSS.escape(m.from)} ${CSS.escape(m.to)}"],.near [data-p="${CSS.escape(m.to)} ${CSS.escape(m.from)}"]`);
     if (!p || !flyRef.current) return;
     const back = p.dataset.p !== `${m.from} ${m.to}`;
@@ -441,12 +459,15 @@ export function MapView(props: MapProps) {
         const p = now.current;
         const next = c.state === 'account_limit' ? freeMoveAccount(p.model, c) : null;
         const alt = c.state === 'account_limit' && c.limitModel ? alternateModel(p.model, c) : null;
+        const asks = (!c.found && p.model.infoOf(c).open[0]) || null;
         popUp(e, `More of ${c.name}`, [
           { label: 'Open', onPick: () => p.onOpenChat(c.id) },
+          asks && { label: 'Deny', title: `Wants to ${wantsTo(asks.tool)}`, onPick: () => p.onAnswer(c.id, asks.requestId, false) },
           { label: 'Full size', title: 'Or a double click on its card', onPick: () => p.onFullChat(c.id) },
           { label: 'What happened', title: 'What happened between its last order and the result', onPick: () => openTrail({ chatId: c.id }) },
           !!c.agents?.length && { label: 'Its agents', onPick: () => p.onOpenAgent(c.id, null) },
           c.found ? { label: c.closedAt ? 'Continue here' : 'Continue here…', title: c.closedAt ? 'Goes on with it in the app, on its real screen' : 'Shows the ways to go on here', onPick: () => (c.closedAt ? p.onContinue(c.id) : p.onOpenChat(c.id)) } : null,
+          wantOf(p.model, c) === 'stuck' && !c.found && !c.openElsewhere && { label: 'Stop', title: 'Ends its turn. It keeps what it knew: write to it to go on.', onPick: () => p.onStop(c.id) },
           c.state === 'crashed' && { label: 'Restart', title: 'Starts its CLI again; the chat keeps what it knew', onPick: () => p.onRestart(c.id) },
           alt && { label: `Use ${alt.label}`, onPick: () => p.onSwitchModel(c.id, alt.id) },
           next && { label: `Move to ${next.name}`, onPick: () => p.onMove(c.id, next.id) },
@@ -475,6 +496,7 @@ export function MapView(props: MapProps) {
           setUnfolded(next);
           if (next[c.id]?.includes(group)) show.current = { agents: c.id };
           else setTurn((n) => n + 1);
+          if (!group) p.onTree(next[c.id] ? () => act.current.foldAgents(c, '') : null);
         }),
       answer: (c, requestId, allow) => go((p) => p.onAnswer(c.id, requestId, allow)),
       stop: (c) => go((p) => p.onStop(c.id)),
@@ -543,6 +565,7 @@ export function MapView(props: MapProps) {
                     only={only}
                     showAll={showAll.has(a.key)}
                     byHand={props.opened.has(a.key)}
+                    ready={props.ready.get(a.key)}
                     unfolded={unfolded}
                     starting={props.starting.has(a.key)}
                     act={act.current}
@@ -591,8 +614,8 @@ const EMPTY = { cols: 0, order: [], slots: {}, slims: {}, gone: {}, rooms: {}, s
 const wholeAreas = (b: Board): Scene => ({ cards: Object.fromEntries(b.areas.map((a): [string, Card] => [a.key, { x: a.x, y: a.y, w: a.w, h: a.h, foot: 0, fx: a.x, fw: a.w }])), solids: b.areas, lines: [], borders: [], world: { x: 0, y: 0, w: b.w, h: b.h } });
 
 // The lines between who talks. `at`: the card a chat has there, if any.
-function useLines(scene: Scene, talks: readonly Talk[], at: (id: Id) => string | undefined) {
-  const pairs = talks.map((x): [string, string] => [at(x.from) ?? '', at(x.to) ?? '']);
+function useLines(scene: Scene, talks: readonly (Talk | null)[], at: (id: Id) => string | undefined) {
+  const pairs = talks.map((x): [string, string] => (x ? [at(x.from) ?? '', at(x.to) ?? ''] : ['', '']));
   const key = JSON.stringify(pairs);
   return useMemo(() => route(scene, pairs), [scene, key]); // eslint-disable-line react-hooks/exhaustive-deps
 }

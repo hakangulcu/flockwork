@@ -5,7 +5,7 @@ import type { Id, Project } from '../../shared/protocol';
 import type { Connection } from '../state/client';
 import { useMerges } from '../state/merges';
 import { useSession } from '../state/session';
-import { counted, homeOf, inWords, mergeAsks, placeCards, readyText, roomFor, share, type FoundFolder, type HomeState, type Left, type NeedCard, type SinceRow, type Slots, type WorkRow } from '../home';
+import { counted, homeOf, inWords, mergeAsks, placeCards, readyText, roomFor, share, type FoundFolder, type HomeState, type Left, type Merges, type NeedCard, type SinceRow, type Slots, type WorkRow } from '../home';
 import { Model, clock, shortPath } from '../model';
 import { AllowButton, RequestButton } from './AllowButton';
 import { QuestionCard } from './chat';
@@ -33,16 +33,18 @@ const leaveFrom = (el: Element | null) => {
   lastItem = el?.closest<HTMLElement>('[data-item]')?.dataset.item ?? '';
 };
 
-export function Home({ model, view, conn, since, noAccount, onAct, children }: {
+export function Home({ model, view, conn, since, noAccount, onAct, onMerges, children }: {
   model: Model;
   view: string;
   conn: Connection;
   since: string; // when the user last looked
   noAccount: string | null; // why no account can run a chat
   onAct: Act;
+  onMerges(known: Merges): void; // what git said, for the map too
   children?: ReactNode; // what lies over it: messages of the app
 }) {
   const merges = useMerges(conn, useMemo(() => mergeAsks(model), [model]), !model.offline, since);
+  useEffect(() => void (merges.size && onMerges(merges)), [merges, onMerges]);
   const last = useRef<HomeState | null>(null);
   const h = useMemo(() => (last.current = share(last.current as HomeState, homeOf(model, view, merges, since))), [model, view, merges, since]);
   const latest = useRef(onAct);

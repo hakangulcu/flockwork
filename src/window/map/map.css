@@ -15,7 +15,10 @@
 /* what one can do with it shows when the mouse or the keyboard is there; its state keeps its place at the end */
 .area>header .name{margin-right:auto}.area .more{display:flex;align-items:center;gap:var(--s4);flex:none;max-width:0;opacity:0;overflow:hidden;transition:opacity var(--fast)}.area:hover .more,.more:focus-within,.more.on{max-width:none;opacity:1}
 .area>footer{position:absolute;inset:auto var(--s20) var(--s16);display:flex;align-items:center;gap:var(--s8);height:32px;font-size:var(--tiny);white-space:nowrap}
-.area>footer>.ui-button.text:first-child{margin-left:calc(-1*var(--s8))}.area>footer>b{overflow:hidden;text-overflow:ellipsis}
+/* its buttons stand at the left, whoever they are for */
+.acts{display:flex;align-items:center;gap:var(--s8);flex:1;min-width:0;margin-left:calc(-1*var(--s8));padding-left:var(--s8);overflow:clip;overflow-clip-margin:var(--s4)}
+.acts>span:has(>.ui-button){flex:none}.acts>span:first-child{flex:0 1 auto;min-width:0}.acts>span:first-child>.ui-button{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis}.acts>span:first-child:has(>.text){margin-left:calc(-1*var(--s8))}
+.acts>span[inert]{position:absolute;visibility:hidden}.acts>b{flex:0 100 auto;overflow:hidden;text-overflow:ellipsis}
 .world :is(.none,.talk){color:var(--second);overflow:hidden;text-overflow:ellipsis}.talk:hover{color:var(--text);text-decoration:underline}
 .quiet.lnk{flex:none;color:var(--second)}.area>footer>.quiet:not(:first-child){margin-left:auto}
 /* one line for all of it */
@@ -24,8 +27,8 @@
 /* a task that a chat suggested */
 .suggested{box-shadow:inset 0 0 0 1px var(--line)}.suggested .by{display:flex;align-items:center;gap:var(--s8);color:var(--second)}.by span:last-child{overflow:hidden;text-overflow:ellipsis}.suggested>p{position:absolute;inset:56px var(--s20) auto;color:var(--second);font-size:var(--tiny);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 /* what a chat asks to do, and all of it over the map */
-.asks{display:flex;align-items:center;gap:var(--s8);flex:1;min-width:0}
-.request{display:flex;gap:var(--s8);min-width:0;height:32px;align-items:center;color:var(--second)}.request>span{flex:none}.request:hover code{color:var(--link)}
+.asks{display:contents}
+.request{display:flex;gap:var(--s8);flex:0 10000 auto;min-width:0;height:32px;align-items:center;color:var(--second)}.request>span{flex:none}.request:hover code{color:var(--link)}
 .request code{height:1lh;font-size:var(--tiny);white-space:pre;overflow:hidden;direction:ltr;unicode-bidi:bidi-override}.request .cut{text-overflow:ellipsis}
 .request .path{direction:rtl;unicode-bidi:normal;text-align:left} /* cut at its start: the file's name shows */
 .ask-pop{position:absolute;left:0;bottom:calc(100% + var(--s4));z-index:20;width:max-content;min-width:256px;max-width:max(256px,min(100%,480px));padding:var(--s12) var(--s16);border-radius:var(--r-area);background:var(--float);box-shadow:var(--shadow);overflow:auto;cursor:auto;white-space:normal;user-select:text;-webkit-user-select:text}

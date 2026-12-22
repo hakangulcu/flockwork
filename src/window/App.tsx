@@ -16,7 +16,7 @@ import { OpenTrail } from './components/TrailButton';
 import { SetupGuide } from './components/SetupGuide';
 import { MapBar } from './map/MapBar';
 import { MapView } from './map/MapView';
-import { needYou } from './home';
+import { needYou, readyTasks, type Merges } from './home';
 import { beneath, whatShuts, type Spot } from './state/back';
 import { useLookedAt } from './state/look-back';
 import { preview } from './markdown';
@@ -68,6 +68,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [logOpen, setLogOpen] = useShown('log:open');
   const [treeOpen, setTreeOpen] = useShown('tree:open');
   const [foldEvent, setFoldEvent] = useState({ key: '', seq: 0, all: 0 }); // the last area folded or opened by hand; all: how often all were
+  const [merges, setMerges] = useState<Merges>(() => new Map()); // what git said while Home showed
   const [zoomCmd, setZoomCmd] = useState<{ dir: 'in' | 'out' | 'fit'; seq: number } | null>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const [finds, setFinds] = useState(0); // Cmd+F: once the tree shows, its filter takes the keys
@@ -122,6 +123,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [trail, setTrail] = useState<OpenTrail | null>(null);
   const [place, setPlace] = useState<{ chatId: Id; seq: number; back: () => void } | null>(null); // a chat opened from it
   const trailOf = trail?.here === here ? trail.of : null;
+  const treeOfAgents = useRef<{ shut: () => void; here: string } | null>(null); // unfolded on the map, and nothing opened since
   const closeTrail = () => setTrail((t) => t?.from ?? null);
   const openTrail = useCallback((of: TrailOf) => leaveRules(() => setTrail({ of, here }), 'open what happened'), [here, leaveRules]);
   useEffect(() => setTrail((t) => (t?.here === here ? t : null)), [here]);
@@ -211,7 +213,11 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [app, client.transcripts, client.answered, hidden, tick, offline, seen],
   );
-  const { folded, opened, quiet, fold, over } = useFolds(model, client.app);
+  const { folded, opened, quiet, fold, over } = useFolds(model, client.app, sel);
+  const mapShows = page === 'map' && !(full && panel === 'chat');
+  useEffect(() => {
+    if (!mapShows) over(false); // a map that goes away under the pointer does not say that it left
+  }, [mapShows, over]);
   // Where a new chat or task goes: the project shown, or the user's first one.
   const projectForNew = (view && view !== 'all' && !model?.project(view)?.found ? view : model?.ownProjects[0]?.id) ?? '';
 
@@ -507,8 +513,10 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     const k = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (dialog || paletteOpen || document.querySelector('dialog[open]')) return;
-        const shuts = whatShuts({ trail: !!trailOf, panel, sel, full: !!fullChat, fromHome: page === 'map' && !!fromHome?.back });
+        const tree = treeOfAgents.current?.here === here ? treeOfAgents.current : null;
+        const shuts = whatShuts({ trail: !!trailOf, tree: !!tree, panel, sel, full: !!fullChat, fromHome: page === 'map' && !!fromHome?.back });
         if (shuts === 'trail') closeTrail();
+        else if (shuts === 'tree') tree!.shut();
         else if (shuts === 'over') shutOver();
         else if (shuts === 'full') leaveFull(); // back to the map, the same chat still selected, or to the trail
         else if (shuts === 'home') goPage('home');
@@ -899,10 +907,12 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     }
   };
   const viewTasks = view !== 'all' ? model.openTasks(view) : [];
+  const ready = new Map(merges.size ? readyTasks(model, merges).map((t) => [t.taskId, `Ready to ${t.push ? 'push' : 'merge'}`]) : []);
   const hasFolded = viewTasks.some((t) => folded.has(t.id));
   const hasUnfolded = viewTasks.some((t) => !folded.has(t.id));
-  // Once seen, the map keeps its place and its zoom behind Home. It is not drawn again there: it stays the same element.
-  if (page === 'map')
+  // Once seen, the map keeps its place and its zoom behind Home and a full-size chat. It is not drawn again there: it stays the
+  // same element.
+  if (page === 'map' && !fullChat)
     mid.current = (
       <>
           {model.projects.length === 0 ? (
@@ -936,6 +946,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             folded={folded}
             opened={opened}
             quiet={quiet}
+            ready={ready}
+            onTree={(shut) => (treeOfAgents.current = shut && { shut, here })}
             onOver={over}
             foldEvent={foldEvent}
             zoomCmd={zoomCmd}
@@ -1052,7 +1064,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       />
       <div className="body" ref={bodyRef}>
         {page === 'home' && (
-          <Home model={model} view={view} conn={conn} since={since} noAccount={noAccount} onAct={onHome}>
+          <Home model={model} view={view} conn={conn} since={since} noAccount={noAccount} onAct={onHome} onMerges={setMerges}>
             {offbar}
             {toastBox}
           </Home>

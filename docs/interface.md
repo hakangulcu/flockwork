@@ -1,15 +1,6 @@
 # Screens, subagents, chats open elsewhere, shell and shortcuts
 
-Reference for the map, CLI screens inside the app, drawn terminals, live subagents, `!command`, chats that are open outside the app, going on with them here, importing older chats, triage, keyboard shortcuts and chat lifecycle.
-
-## The map
-
-- **A project**: each task is an area with its chats as a tree, who manages whom from top to bottom. A card says its state, its name and what it does now; point at it for the model, the context and the rest. A click opens the chat beside the map, a double click full size, and a right click or **…** shows what else can be done with it. Chats without a task and chats in your terminals have areas of their own. What a chat needs from you is in the last line of its area: **Allow**, **Deny**, **Answer**, **Restart**, **Move**.
-- **Quiet work takes one line.** An area in which nothing happens for 10 minutes folds into one line at the end, but never while the pointer is on the map. A click opens it, and what you open or fold stays so, also after a restart; a folded area that needs you says so in its line. `Option+click` on **Fold** folds every area. Tasks fold in the sidebar and in their panel too; in **All projects** a project row there unfolds to its tasks and chats. In the areas outside tasks, quiet chats are only counted ("4 more").
-- **Nothing jumps.** What happens in one area moves no other one; only a chat that comes in anew may push down what stands below it. **Fit** shows all of the map and closes the gaps.
-- **Lines**: a solid line leads to a chat's own chats. A dotted line joins two chats that wrote to each other in the last 15 minutes or wait for an answer, the six newest; the last line of the area says what it was about, and a click opens it. Choose a chat to see all its lines.
-- **From far**, and in **All projects**, a task is one card with its state and a sign for each of its chats. A click goes there.
-- **Under the map** are **Chats** (the sidebar with the list of all chats, also `Cmd+F`), the last message (a click opens **Messages**), and the zoom.
+Reference for Home, the map, CLI screens inside the app, drawn terminals, live subagents, `!command`, chats that are open outside the app, going on with them here, importing older chats, triage, keyboard shortcuts and chat lifecycle.
 
 ## Home, the map and the top bar
 
@@ -22,6 +13,15 @@ The window opens on **Home**. It shows, from top to bottom:
 - **What you can still use**: what is left of each account's limits, and when they reset.
 
 A click opens the chat or task on the **Map**; `Esc` closes what you opened last, and then brings you back. Home and the map each keep their place. **What happened**, on a line you point at, shows everything between its order and its result. At the top right you choose the project that shows (or **All projects**), start a new project and open **Project settings**. **New chat** is beside it, and **⋯** has everything else: search, **New task**, **Import chats**, **History**, **Rules** and **Setup**.
+
+## The map
+
+- **A project**: each task is an area with its chats as a tree, who manages whom from top to bottom. A card says its state, its name and what it does now; point at it for the model, the context and the rest. A click opens the chat beside the map, a double click full size, and a right click or **…** shows what else can be done with it. Chats without a task and chats in your terminals have areas of their own. What a chat needs from you is in the last line of its area: **Allow**, **Deny**, **Answer**, **Restart**, **Move**. What has no room there is in **…** beside it. Agents that failed show under the card, or in its text when there is no room, until you open the chat.
+- **Quiet work takes one line.** An area in which nothing happens for 10 minutes folds into one line at the end, but never while the pointer is on the map, a chat of it is open or the keyboard is in it. A click opens it, and what you open or fold stays so, also after a restart; a folded area that needs you says so in its line, and so does one that is ready to merge. `Option+click` on **Fold** folds every area. Tasks fold in the sidebar and in their panel too; in **All projects** a project row there unfolds to its tasks and chats. In the areas outside tasks, quiet chats are only counted ("4 more"), but one that you open always has its card.
+- **Nothing jumps.** What happens in one area moves no other one; only a chat that comes in anew may push down what stands below it. **Fit** shows all of the map and closes the gaps.
+- **Lines**: a solid line leads to a chat's own chats. A dotted line joins two chats of which one waits for the other's answer, and those that wrote to each other in the last 15 minutes, the six newest. Between a chat and its manager the solid line is dotted while a question is open. The last line of the area says what it was about, and a click opens it. Choose a chat to see all its lines.
+- **From far**, and in **All projects**, a task is one card with its state and a sign for each of its chats. A click goes there.
+- **Under the map** are **Chats** (the sidebar with the list of all chats, also `Cmd+F`), the last message (a click opens **Messages**), and the zoom.
 
 ## Own CLI screens and drawn terminals
 
@@ -141,7 +141,7 @@ They are never captured inside text fields, dialogs or a CLI's own screen.
 | `Cmd+Option+[` / `Cmd+Option+]` | Fold or unfold every open task in the project |
 | Arrow keys, `Enter` | On Home: go through the cards and lines, and open one. On the map: go from card to card along the tree, open the chat. In the sidebar: move and fold rows |
 | `+` / `-` / `0` | On the map: zoom, fit |
-| `Esc` | Close what was opened last (a message, Rules, Setup, full size, a panel), then go back to Home if you came from there; in a drawn terminal, stop the chat or `!command` |
+| `Esc` | Close what was opened last (a menu, all the agents of a chat, a message, Rules, Setup, full size, a panel), then go back to Home if you came from there; in a drawn terminal, stop the chat or `!command` |
 
 ## Stop, remove and quit
 

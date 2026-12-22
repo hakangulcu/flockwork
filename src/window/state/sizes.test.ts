@@ -8,7 +8,7 @@ import { matchShortcut } from '../shortcuts';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { needsDetail } from '../triage';
 import { initialState, reduce } from './reducer';
-import { foldByHand, prune, slimAreas } from './folds';
+import { foldByHand, prune, quietNow, slimAreas } from './folds';
 import { LOG_HEIGHT, SIDE_WIDTH, clampSize, logLimits, sideLimits } from './sizes';
 
 describe('panel sizes', () => {
@@ -41,6 +41,15 @@ describe('panel sizes', () => {
     expect([...slimAreas(folded, new Set())]).toEqual(['quiet', 'busy']);
     expect(prune(folded, (k) => k === 'busy')).toEqual({ folded: ['busy'], opened: [] });
     expect(prune(folded, () => true)).toBe(folded);
+  });
+
+  it('no area folds under the pointer, nor one the user is in; what is folded there stays so', () => {
+    const [was, next] = [new Set(['a', 'b']), new Set(['b', 'c', 'd'])];
+    const keys = (over: boolean, looks: boolean, inUse: string[] = []) => [...quietNow(was, next, { over, looks, inUse })];
+    expect(keys(false, false)).toEqual(['b', 'c', 'd']);
+    expect(keys(false, false, ['b', 'c'])).toEqual(['b', 'd']);
+    expect(keys(true, true)).toEqual(['a', 'b']); // nothing changes while the pointer moves
+    expect(keys(true, false)).toEqual(['b']);
   });
 
   it('matches window shortcuts and ignores keys in text fields, xterm screens, and dialogs', () => {

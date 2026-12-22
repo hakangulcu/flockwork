@@ -1,16 +1,16 @@
 // The areas of the map: a task or the chats outside tasks with their cards, a folded one as a slim line, a suggested task;
 // and what an area is from far, one card without its chats.
-import { memo, useEffect, useState } from 'react';
-import type { Chat, Id } from '../../shared/protocol';
+import { memo } from 'react';
+import type { Id } from '../../shared/protocol';
 import { AccountIcon, Button, Chip, IconButton, Sign } from '../components/parts';
-import { Model, alternateModel, freeMoveAccount, modelLimitLabel, shortPath, type Shape } from '../model';
+import { Model, shortPath, type Shape } from '../model';
 import { chatsTitle } from '../taskFold';
 import { AgentFoot, AgentTree } from './AgentTray';
-import { Asks } from './Asks';
 import { ChatCard } from './ChatCard';
+import { LastLine } from './LastLine';
 import type { MapActs } from './MapView';
 import type { AreaBox, Rect } from './layout';
-import { areaText, saysOf, signOf, stateOf, wantOf, type AreaData, type AreaState, type Talk, type Unfolded } from './scene';
+import { areaText, saysOf, signOf, stateOf, type AreaData, type Talk, type Unfolded } from './scene';
 
 interface AreaProps {
   model: Model;
@@ -23,6 +23,7 @@ interface AreaProps {
   only: Id | null;
   showAll: boolean; // of the quiet chats outside tasks
   byHand: boolean; // the user opened it
+  ready: string | undefined; // to merge, or to push
   unfolded: Unfolded;
   starting: boolean; // a suggested task that is being started
   act: MapActs;
@@ -47,16 +48,16 @@ export const AreaView = memo(function AreaView(props: AreaProps) {
   const title = [a.name, chatsTitle(a.chats, 'here'), a.task?.branch && `Branch ${a.task.branch}`, a.task?.codeBranch && a.task.codeBranch !== a.task.branch && `The code is on ${a.task.codeBranch}: another worktree the coder works in`, a.task?.worktreePath && `Worktree ${shortPath(a.task.worktreePath)}`].filter(Boolean).join('\n');
   if (box.slim)
     return (
-      <section className={'area slim' + (picked ? ' picked' : '')} style={place(box)} onContextMenu={(e) => act.areaMenu(e, a)}>
+      <section className={'area slim' + (picked ? ' picked' : '')} data-area={a.key} style={place(box)} onContextMenu={(e) => act.areaMenu(e, a)}>
         <button className="stop" data-at={a.key} tabIndex={-1} aria-expanded={false} title={title} onClick={(e) => act.fold(a.key, e.altKey)}>
           <Sign is={state.is} />
           <strong>{a.name}</strong>
-          <span>{areaText(model, a, state)}</span>
+          <span>{areaText(model, a, state, props.ready)}</span>
         </button>
       </section>
     );
   return (
-    <section className={'area' + (picked ? ' picked' : '')} style={place(box)} aria-label={a.name} onContextMenu={(e) => act.areaMenu(e, a)}>
+    <section className={'area' + (picked ? ' picked' : '')} data-area={a.key} style={place(box)} aria-label={a.name} onContextMenu={(e) => act.areaMenu(e, a)}>
       <header>
         {a.task ? (
           <button className="name" title={`${title}\nClick for its details`} onClick={() => act.task(a.task!.id)}>
@@ -88,113 +89,10 @@ export const AreaView = memo(function AreaView(props: AreaProps) {
         return card && card.foot > 0 && <AgentFoot key={c.id} c={c} x={card.fx - box.x} y={card.y + card.h - box.y} w={card.fw} room={card.foot} onAgent={(id) => act.agent(c, id)} onFold={(group) => act.foldAgents(c, group)} />;
       })}
       {a.chats.map((c) => box.trees[c.id] && <AgentTree key={c.id} c={c} x={box.trees[c.id]!.x - box.x} y={box.trees[c.id]!.y - box.y} box={box.trees[c.id]!} open={props.unfolded[c.id]} onAgent={(id) => act.agent(c, id)} onFold={(group) => act.foldAgents(c, group)} />)}
-      <LastLine {...props} state={state} />
+      <LastLine model={model} a={a} state={state} hidden={box.hidden} talk={props.talk} talks={props.talks} showAll={props.showAll} act={act} />
     </section>
   );
 }, same);
-
-/* ---------- the last line of an area ---------- */
-
-// What the user can do for the chat that wants something, else what a chat of it wrote to another, and how many are not shown.
-function LastLine({ model, a, box, state, talk, talks, showAll, act }: AreaProps & { state: AreaState }) {
-  // The chat that has the line keeps it while it wants something: no button changes under the mouse.
-  const [at, setAt] = useState<Id | null>(null);
-  const c = state.wants.find((x) => x.id === at) ?? state.wants[0];
-  const now = c?.id ?? null;
-  useEffect(() => setAt(now), [now]);
-  const more = state.wants.length - 1;
-  const quiet = box.hidden.length;
-  return (
-    <footer>
-      {c ? (
-        <>
-          {more > 0 && <b>{c.name}</b>}
-          <Wants key={c.id} model={model} c={c} act={act} />
-          {more > 0 && (
-            <Button title={state.wants.map((x) => `${x.name}: ${saysOf(model, x)}`).join('\n')} onClick={() => setAt(state.wants[(state.wants.indexOf(c) + 1) % state.wants.length]!.id)}>
-              {more} more
-            </Button>
-          )}
-        </>
-      ) : talk ? (
-        <button className="talk" title={`${talk.text}${talks ? `\nAnd ${talks} more: choose a chat to see its own` : ''}\nClick to read it`} onClick={() => act.message(talk.message.id)}>
-          {talk.text}
-        </button>
-      ) : !a.chats.length ? (
-        <>
-          <span className="none">No chats yet</span>
-          <Button kind="filled" onClick={() => act.newChat(a.task!.id)}>
-            New chat
-          </Button>
-        </>
-      ) : null}
-      {a.kind === 'loose' && (quiet > 0 || showAll) && (
-        <button className="lnk quiet" title={showAll ? 'Only those in which something happens' : box.hidden.map((id) => model.chat(id)?.name).join('\n')} onClick={() => act.showAll(a.key)}>
-          {showAll ? 'Fewer' : `${quiet} ${state.wants.length || state.since === null ? 'more' : 'quiet'}`}
-        </button>
-      )}
-    </footer>
-  );
-}
-
-function Wants({ model, c, act }: { model: Model; c: Chat; act: MapActs }) {
-  const look = (label = 'Look') => <Button onClick={() => act.open(c)}>{label}</Button>;
-  switch (wantOf(model, c)) {
-    case 'permission': {
-      const info = model.infoOf(c);
-      const p = info.open[0];
-      if (!p) return look();
-      return <Asks key={p.requestId} id={c.id} p={p} of={info.open.length} onAnswer={(allow) => act.answer(c, p.requestId, allow)} />;
-    }
-    case 'question':
-      return look(c.found ? 'Look' : 'Answer');
-    case 'stuck':
-      return (
-        <>
-          {look()}
-          {!c.found && !c.openElsewhere && (
-            <Button title="Ends its turn. It keeps what it knew: write to it to go on." onClick={() => act.stop(c)}>
-              Stop
-            </Button>
-          )}
-        </>
-      );
-    case 'crashed':
-      return (
-        <>
-          <Button title="Starts its CLI again; the chat keeps what it knew" onClick={() => act.restart(c)}>
-            Restart
-          </Button>
-          {look()}
-        </>
-      );
-    case 'limit': {
-      const next = freeMoveAccount(model, c);
-      const alt = c.limitModel ? alternateModel(model, c) : null;
-      const what = c.limitModel ? modelLimitLabel(c.limitModel) : null;
-      return (
-        <>
-          {alt && (
-            <Button title={`Goes on with ${alt.label} on ${model.account(c.accountId).name}`} onClick={() => act.switchModel(c, alt.id)}>
-              Use {alt.label}
-            </Button>
-          )}
-          {next && (
-            <Button title={`Moves this chat to ${next.name}${what ? `, where ${what} still has room` : ''}`} onClick={() => act.move(c, next.id)}>
-              Move to {next.name}
-            </Button>
-          )}
-          {!alt && !next && <span className="none">No other account free</span>}
-          <Button title="Turn on automatic handover in Rules" onClick={() => act.rules(c)}>
-            Rules
-          </Button>
-        </>
-      );
-    }
-    default:
-      return look();
-  }
-}
 
 /* ---------- a suggested task ---------- */
 
@@ -243,7 +141,7 @@ export function farOf(model: Model, a: AreaData): Far {
   return {
     is: s.is,
     name: a.name,
-    text: c ? `${c.name}: ${says![0]!.toLowerCase()}${says!.slice(1)}` : a.kind === 'offer' ? 'Suggested' : a.chats.length ? '' : 'No chats yet',
+    text: c ? `${c.name}: ${says![0]!.toLowerCase()}${says!.slice(1)}` : a.kind === 'offer' ? 'Suggested' : !a.chats.length ? 'No chats yet' : s.failed ? areaText(model, a, s) : '',
     signs: a.chats.map((x) => signOf(model, x)),
   };
 }

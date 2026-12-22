@@ -95,11 +95,14 @@ export const isRunning = (c: Chat) =>
 // none: the engine keeps that chat unread until it is opened.
 export const troubleOf = (c: Chat): string | null => (c.state === 'crashed' ? `${c.id} crashed` : isQuiet(c) ? `${c.id} ${c.quietSince}` : null);
 
-// The troubles the user has seen: those still there, and the one of the chat they look at. The same list when nothing changed.
+// The same for the agents of a chat that failed: another one makes it news again.
+const agentsFailed = (c: Chat) => (c.agents ?? []).filter((a) => a.state === 'failed');
+const failedOf = (c: Chat): string | null => (agentsFailed(c).length ? `${c.id} ${agentsFailed(c).map((a) => a.id).join()}` : null);
+
+// The troubles the user has seen: those still there, and those of the chat they look at. The same list when nothing changed.
 export function seenNow(seen: readonly string[], chats: Chat[], lookingAt: Id | null): readonly string[] {
   const next = chats.flatMap((c) => {
-    const trouble = troubleOf(c);
-    return trouble && (c.id === lookingAt || seen.includes(trouble)) ? [trouble] : [];
+    return [troubleOf(c), failedOf(c)].filter((x): x is string => !!x && (c.id === lookingAt || seen.includes(x)));
   });
   return next.length === seen.length && next.every((x) => seen.includes(x)) ? seen : next;
 }
@@ -658,6 +661,7 @@ export class Model {
       this.offline === was.offline &&
       this.transcripts[c.id] === was.transcripts[c.id] &&
       this.answered[c.id] === was.answered[c.id] &&
+      this.failed(c) === was.failed(c) &&
       !this.gotSince(was.app.messages).has(c.id) &&
       app.accounts === was.app.accounts &&
       app.limits === was.app.limits &&
@@ -695,6 +699,11 @@ export class Model {
     if (this.waitsForYou(c) || c.needs?.length) return true;
     const trouble = troubleOf(c);
     return !!trouble && !this.seen.includes(trouble);
+  }
+  // How many of its agents failed since the user looked.
+  failed(c: Chat): number {
+    const key = this.offline ? null : failedOf(c);
+    return key && !this.seen.includes(key) ? agentsFailed(c).length : 0;
   }
   // What a working chat does and for how long, once that passes a minute, e.g. "Running node --test · 3 min".
   longStep(c: Chat): string | null {

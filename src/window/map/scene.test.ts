@@ -3,9 +3,11 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { AppState, Chat, ChatAgent, Message, Task } from '../../shared/protocol';
 import { makeDemo } from '../demo/data';
-import { Model } from '../model';
+import { Model, seenNow } from '../model';
 import { initialState, reduce } from '../state/reducer';
 import { Asks } from './Asks';
+import { LastLine } from './LastLine';
+import type { MapActs } from './MapView';
 import { areaText, areasOf, mapAreas, quietAreas, saysOf, stateOf, talksOf } from './scene';
 import { feetOf, linesOf } from './tray';
 
@@ -60,13 +62,35 @@ describe('the words on a card', () => {
     expect(model.chats.slice(0, 3).map((c) => saysOf(model, c))).toEqual(['Waits for b', 'Nothing new for 14 min', '2 agents at work']);
     expect(saysOf(model, model.chat('c')!, true)).not.toContain('agents');
   });
+
+  it('say how many agents failed, also after the turn and on a folded area, until the user has looked', () => {
+    const agents = [agent('x', 'failed'), agent('y', 'failed'), agent('z')];
+    const over = { state: 'idle', agents: agents.map((a) => ({ ...a, state: a.state === 'failed' ? 'failed' : 'done' })) } as Partial<Chat>;
+    const chats = [chat('busy', { state: 'working', agents }), chat('over', { taskId: 't1', ...over })];
+    const model = modelOf(chats);
+    expect(model.chats.map((c) => saysOf(model, c))).toEqual(['1 agent at work, 2 failed', '2 agents failed']);
+    const [folded] = areasOf(model, project);
+    expect(areaText(model, folded!, stateOf(model, folded!))).toBe('2 agents failed');
+    const looked = new Model(model.app, {}, new Set(), NOW, {}, false, seenNow([], chats, 'over'));
+    expect(saysOf(looked, looked.chat('over')!)).toBe('Done');
+  });
 });
 
 it('a request has no Allow until it is known that all of it can be read, and shows signs that cannot be seen', () => {
-  const html = renderToStaticMarkup(createElement(Asks, { id: 'a', p: { requestId: 'r', tool: 'Bash', input: { command: 'ls \u202e~' } }, of: 1, onAnswer() {} }));
+  const html = renderToStaticMarkup(createElement(Asks, { id: 'a', p: { requestId: 'r', tool: 'Bash', input: { command: 'ls \u202e~' } }, of: 1, name: null, onMore() {}, onAnswer() {} }));
   expect(html).toContain('>See what<');
   expect(html).not.toContain('>Allow<');
   expect(html).toContain('ls ⟨U+202E⟩~');
+});
+
+it('the last line of an area names the chat its buttons are for when others want something too, after the buttons', () => {
+  const area = (...states: Chat['state'][]) => {
+    const model = modelOf(states.map((state, i) => chat(`c${i}`, { taskId: 't1', state })));
+    const a = areasOf(model, project)[0]!;
+    return renderToStaticMarkup(createElement(LastLine, { model, a, state: stateOf(model, a), hidden: [], talk: undefined, talks: 0, showAll: false, act: {} as MapActs }));
+  };
+  expect(area('crashed', 'crashed')).toMatch(/Restart<.*Look<.*<b>c0<\/b>.*1(<!-- -->)? more/s);
+  expect(area('crashed')).not.toContain('c0');
 });
 
 describe('who talks to whom', () => {
@@ -74,10 +98,25 @@ describe('who talks to whom', () => {
 
   it('is one line for two chats that wrote each other lately, none for a chat and its manager; a chosen chat shows all of its own', () => {
     const chats = [chat('a', { taskId: 't1' }), chat('b', { taskId: 't2' }), chat('c', { parentId: 'a' }), chat('d')];
-    const model = modelOf(chats, { messages: [message('old', 'a', 'd', 90), message('m1', 'a', 'b', 5), message('m2', 'b', 'a', 2), message('m3', 'a', 'c', 1)] });
+    const model = modelOf(chats, { messages: [message('old', 'a', 'd', 90), message('m1', 'a', 'b', 5), message('m2', 'b', 'a', 2), message('m3', 'a', 'c', 1, { kind: 'tell' })] });
     expect(talksOf(model, project.id).map((x) => x.text)).toEqual(['b asked t1: About m2']);
-    expect(talksOf(model, project.id, 'a').map((x) => x.message.id)).toEqual(['m2', 'old']);
-    expect(talksOf(model, project.id, 'c')).toEqual([]);
+    expect(talksOf(model, project.id, 'a').map((x) => x.message.id)).toEqual(['m3', 'm2', 'old']);
+  });
+
+  it('is also one for a chat and its manager while an ask is open, and when one of them is chosen', () => {
+    const chats = [chat('lead', { taskId: 't1' }), chat('coder', { taskId: 't1', parentId: 'lead' })];
+    const ids = (messages: Message[], chosen?: string) => talksOf(modelOf(chats, { messages }), project.id, chosen).map((x) => x.message.id);
+    const answer = message('back', 'lead', 'coder', 1, { kind: 'answer', replyTo: 'ask' });
+    expect(ids([message('ask', 'coder', 'lead', 2)])).toEqual(['ask']);
+    expect(ids([message('ask', 'coder', 'lead', 2), answer])).toEqual([]);
+    expect(ids([message('ask', 'coder', 'lead', 2), answer], 'lead')).toEqual(['ask']);
+  });
+
+  it('stays for two chats while one waits for the answer, however many wrote since', () => {
+    const pairs = Array.from({ length: 8 }, (_, i) => [`p${i}`, `q${i}`]);
+    const chats = [chat('a', { state: 'waiting_for_chat', waitingFor: 'b' }), chat('b'), ...pairs.flat().map((id) => chat(id))];
+    const model = modelOf(chats, { messages: [message('old', 'a', 'b', 40), ...pairs.map(([p, q], i) => message(`m${i}`, p!, q!, 9 - i, { kind: 'tell' }))] });
+    expect(talksOf(model, project.id).map((x) => x.message.id)).toEqual(['m7', 'm6', 'm5', 'm4', 'm3', 'm2', 'old']);
   });
 });
 

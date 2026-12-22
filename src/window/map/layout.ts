@@ -34,6 +34,7 @@ export interface MapArea {
   kind: 'task' | 'loose' | 'offer'; // loose: chats outside tasks. offer: a suggested task
   slim: boolean;
   all?: boolean; // loose: the user wants to see its quiet chats too
+  chosen?: string; // loose: a chat that has a card whatever it does, because the user opened it
   chats: MapChat[];
   trees?: { id: string; depths: number[] }[]; // agents the user unfolded, below all cards: how deep each line stands
 }
@@ -427,12 +428,23 @@ function spanOf(a: MapArea, chats: readonly MapChat[], plan: Plan, room: (id: st
   return plan.cols;
 }
 
+// How many buttons, of these widths and in this order, stand on the last line of an area that has `room` for them: all, or as
+// many as leave place for "…". The first one always does, cut if it must. name: what the name after them takes at least, 0: none.
+const DOTS_W = 32;
+export const NAME_W = 72;
+export function fitsIn(widths: readonly number[], room: number, name: number): number {
+  let n = widths.length;
+  const takes = () => widths.slice(0, n).reduce((sum, w) => sum + w + 8, n < widths.length ? DOTS_W : -8) + (name && name + 8);
+  while (n > 1 && takes() > room) n--;
+  return n;
+}
+
 // The trees of a loose area in which something goes on, whole.
 function awake(a: MapArea): string[] {
   if (a.all) return a.chats.map((c) => c.id);
   const ids = (n: Node): string[] => [n.c.id, ...n.kids.flatMap(ids)];
   const busy = (n: Node): boolean => !n.c.quiet || n.kids.some(busy);
-  const on = new Set(forest(a.chats).filter(busy).flatMap(ids));
+  const on = new Set([a.chosen, ...forest(a.chats).filter(busy).flatMap(ids)]);
   return a.chats.filter((c) => on.has(c.id)).map((c) => c.id);
 }
 
@@ -484,12 +496,13 @@ function placeIn(cols: number, areas: readonly MapArea[], width: number, kept: K
       delete gone[a.key];
       continue;
     }
-    if (was!.saw[a.key] === saw[a.key]) {
+    const lacks = !!a.chosen && !was!.shown[a.key]!.includes(a.chosen);
+    if (was!.saw[a.key] === saw[a.key] && !lacks) {
       if (a.kind === 'loose') shown[a.key] = was!.shown[a.key]!;
       continue;
     }
     // It keeps the room it has, and uses what is free below it. What the user opens gets all it needs.
-    const opened = JSON.parse(was!.saw[a.key]!)[0] !== byHand(a);
+    const opened = lacks || JSON.parse(was!.saw[a.key]!)[0] !== byHand(a);
     const most = opened ? Infinity : Math.max(t.h, plan.reach(t));
     const fits = () => lay(a, t.s).h <= most;
     if (a.kind === 'loose') {
@@ -498,7 +511,7 @@ function placeIn(cols: number, areas: readonly MapArea[], width: number, kept: K
       for (const id of awake(a)) {
         if (cards.includes(id)) continue;
         // Where a quiet one stood, else after the others, else it is told in the last line.
-        const at = ids.get(id)!.parent && ids.has(ids.get(id)!.parent!) ? -1 : cards.findIndex((x) => ids.get(x)!.quiet && !a.all && !a.chats.some((c) => c.parent === x || (c.id === x && c.parent && ids.has(c.parent))));
+        const at = lacks || (ids.get(id)!.parent && ids.has(ids.get(id)!.parent!)) ? -1 : cards.findIndex((x) => ids.get(x)!.quiet && !a.all && !a.chats.some((c) => c.parent === x || (c.id === x && c.parent && ids.has(c.parent))));
         const before = [...cards];
         if (at < 0) cards.push(id);
         else {
