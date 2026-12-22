@@ -1,9 +1,11 @@
 // What the engine does when its database cannot be written.
 import { spawn } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Store } from '../../src/engine/store.js';
+import type { Chat } from '../../src/shared/protocol.js';
 import { gate, git, startHarness, type Harness, type Script } from './harness.js';
 
 let h: Harness;
@@ -85,6 +87,34 @@ describe('the disk is full', () => {
     await h.waitFor(() => log.some((l) => l.includes('keeping the number of a process failed')), 'the log says it'); // nobody catches it there: it would be an unhandled rejection
   });
 
+  // The session file has the turn, as the CLI's own. Read as new, it would look like one from outside the app.
+  it.each([
+    ['its turn ends, and the app looks at the file while the disk is still full', false, true],
+    ['its turn ends, and the next message is the first to ask', false, false],
+    ['the user stops it', true, true],
+  ])('a turn of the app does not come in a second time from the session file: %s', async (_when, stops, looks) => {
+    const over = gate();
+    // It says nothing before its end: that is then the first write to fail.
+    const { id } = await working(['A'], { A: async (p) => (p === 'go' && (await over.promise), 'FIRST') });
+    const file = path.join(h.dataDir, 'session.jsonl');
+    const line = (type: string, content: unknown) => JSON.stringify({ type, uuid: type, timestamp: new Date().toISOString(), message: { role: type, content } });
+    writeFileSync(file, `${line('user', 'go')}\n${line('assistant', [{ type: 'text', text: 'I count' }])}\n`);
+    h.claude.onSessionFile = () => file;
+    const first = h.proc('A');
+    const room = commitsFail(h);
+    if (stops) await h.cmd({ type: 'stop_chat', chatId: id }).catch(() => {}); // it says that the disk is full
+    else over.open();
+    await h.waitFor(() => h.chat('A').state === (stops ? 'stopped' : 'finished_unread'), 'the turn is over');
+    if (stops) await h.waitFor(() => first.stopCalls === 1 && !first.used, 'its CLI has ended');
+    if (looks) await (h.engine as unknown as { outside: { look(): Promise<void> } }).outside.look();
+    room();
+    await h.cmd({ type: 'send', chatId: id, text: 'again' });
+    await h.waitFor(() => h.turns.length === 2 && h.chat('A').state === 'finished_unread', 'the next turn');
+    const said = h.events.flatMap((e) => (e.type === 'transcript' && e.event.item.type === 'user_text' ? [e.event.item.text] : []));
+    expect(said).toEqual(['go', 'again']);
+    expect(h.claude.processes).toHaveLength(stops ? 2 : 1); // a CLI that rests is not ended for lines of its own
+  });
+
   it('a quit waits until every CLI has ended', async () => {
     await working(['A', 'B']);
     let ended = false;
@@ -131,4 +161,201 @@ it('a restart has the projects and chats in the order they came, whatever was wr
   h = await startHarness({ dataDir });
   const { projects, chats } = h.engine.snapshot();
   expect([...projects, ...chats].map((x) => x.name)).toEqual(['Demo', 'Two', 'A', 'B']);
+});
+
+// B's ask waits in A for the next turn when A's turn ends in a database that takes no write.
+describe('the end of a turn that cannot be written', () => {
+  // Another program holds the write lock.
+  function locked(x: Harness): () => void {
+    storeOf(x).db.exec('PRAGMA busy_timeout = 50');
+    const other = new DatabaseSync(path.join(x.dataDir, 'orchestrator.db'));
+    other.exec('BEGIN IMMEDIATE');
+    const free = () => {
+      if (other.isOpen) other.close();
+    };
+    after.push(free);
+    return free;
+  }
+  const turnEnds = () => storeOf(h).lastTranscriptEvents(h.chat('A').id, 50).filter((e) => e.item.type === 'turn_end').length;
+
+  it.each([
+    ['another program has it', locked, 1],
+    ['the disk is full', commitsFail, 0], // the memory has the end, the disk does not
+  ])('%s: with the next write that works the turn is over, once, and what waited gets its own', async (_why, block, kept) => {
+    const got: string[] = [];
+    const { id, answer } = await working(['A', 'B'], { B: async (_p, ctx) => (got.push((await ctx.call('ask', { chat: 'A', message: '1+1?' })).text), 'thanks') });
+    await h.waitFor(() => h.chat('B').waitingFor === id, 'B waits for A');
+    const room = block(h);
+    answer.open();
+    await new Promise((r) => setTimeout(r, 700)); // longer than the wait for the next try
+    expect(h.turns.filter((t) => t.chat === 'A')).toHaveLength(1);
+    room();
+    await h.waitFor(() => h.chat('A').state === 'finished_unread' && h.turns.filter((t) => t.chat === 'A').length === 2, 'the next turn of A');
+    await h.waitFor(() => got.length, 'B has its answer');
+    expect(got[0]).toContain('SECOND');
+    expect(turnEnds()).toBe(kept + 1);
+    expect(h.turns.filter((t) => t.chat === 'A')).toHaveLength(2);
+  });
+
+  it('what comes when the database is free again and the end still waits goes into no turn that is over: it gets the next one', async () => {
+    const asks = gate();
+    let got = '';
+    const { id, answer } = await working(['A', 'B'], { B: async (_p, ctx) => (await asks.promise, (got = (await ctx.call('ask', { chat: 'A', message: '1+1?' })).text)) });
+    const free = locked(h);
+    answer.open();
+    await h.waitFor(() => (h.engine as unknown as { held: { waits(id: string): boolean } }).held.waits(id), 'the end waits');
+    free();
+    asks.open();
+    await h.cmd({ type: 'send', chatId: id, text: 'and then?' });
+    await h.waitFor(() => got && h.chat('A').state === 'finished_unread', 'both have their answer');
+    expect(got).toContain('SECOND');
+    expect(h.proc('A').sentNow).toEqual([]);
+    const turns = h.turns.filter((t) => t.chat === 'A');
+    expect(turns.filter((t) => t.prompt.includes('and then?'))).toHaveLength(1);
+    expect(turnEnds()).toBe(turns.length);
+  });
+
+  it('where a turn ended is still to be saved when another program takes the database: the app does not stand still at every look', async () => {
+    const { answer } = await working(['A']);
+    commitsFail(h);
+    answer.open();
+    await h.waitFor(() => h.chat('A').state === 'finished_unread', 'the turn is over');
+    locked(h);
+    storeOf(h).db.exec('PRAGMA busy_timeout = 2000'); // as in the app: a write stops the whole engine for that long
+    const from = performance.now();
+    await (h.engine as unknown as { outside: { look(): Promise<void> } }).outside.look();
+    expect(performance.now() - from).toBeLessThan(1_000);
+  });
+
+  it('a CLI that ends meanwhile has crashed, after the end of its turn', async () => {
+    const { answer } = await working(['A']);
+    const free = locked(h);
+    answer.open();
+    await new Promise((r) => setTimeout(r, 200));
+    h.proc('A').emit({ type: 'exit', code: 1, error: 'gone' });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(h.chat('A').state).toBe('working');
+    free();
+    await h.waitFor(() => h.chat('A').state === 'crashed', 'its end is known');
+    expect(turnEnds()).toBe(1);
+  });
+});
+
+// The user has A's session open in a terminal while the app cannot save where A's own turn ended.
+describe('an ask waits for a chat that is open in a terminal, and where its last turn ended is not saved', () => {
+  // asked: how often the app heard that the session is open there.
+  function terminal() {
+    const own = { asked: 0, open: () => {}, close: () => void (h.claude.existing = []) };
+    own.open = () => void (h.claude.existing = [{ accountId: h.chat('A').accountId, sessionId: h.chat('A').sessionId!, cwd: h.repo, title: 'A', model: null, lastUsedAt: new Date().toISOString(), openElsewhere: true }]);
+    const list = h.claude.listExisting.bind(h.claude);
+    h.claude.listExisting = async (account) => {
+      const found = await list(account);
+      if (found.length) own.asked++;
+      return found;
+    };
+    return own;
+  }
+  async function asked() {
+    const asks = gate();
+    const got: string[] = [];
+    const { id, answer } = await working(['A', 'B'], { B: async (_p, ctx) => (await asks.promise, got.push((await ctx.call('ask', { chat: 'A', message: '1+1?' })).text), 'thanks') });
+    return { id, answer, asks, got, waits: () => h.waitFor(() => h.chat('B').waitingFor === id, 'B waits for A') };
+  }
+
+  it.each([
+    ['the terminal closes while the disk is still full', false, true],
+    ['the terminal closes just after there is room', false, false],
+    ['its CLI has ended, and the ask comes just after there is room', true, false],
+  ])('%s: B has its answer all the same', async (_when, asleep, closesFirst) => {
+    const { id, answer, asks, got, waits } = await asked();
+    const { chats } = h.engine as unknown as { chats: Map<string, Chat> };
+    const term = terminal();
+    let room: () => void;
+    if (asleep) {
+      room = commitsFail(h);
+      answer.open();
+      await h.waitFor(() => h.chat('A').state === 'finished_unread', 'the turn of A is over');
+      const first = h.proc('A');
+      expect(() => (h.engine as unknown as { endIdle(chat: Chat): void }).endIdle(chats.get(id)!)).toThrow(); // that it rests cannot be saved either
+      await h.waitFor(() => first.stopCalls === 1 && !first.used, 'its CLI has ended');
+      term.open();
+      room();
+      asks.open();
+    } else {
+      asks.open();
+      await waits();
+      term.open();
+      room = commitsFail(h);
+      answer.open();
+    }
+    await h.waitFor(() => term.asked, 'the app hears of the terminal');
+    if (closesFirst) term.close();
+    room();
+    term.close();
+    await h.waitFor(() => got.length, 'B has its answer');
+    expect(got[0]).toContain('SECOND');
+    expect(h.turns.filter((t) => t.chat === 'A')).toHaveLength(2);
+  });
+
+  it('the app asks now and then until it is saved, then shows the chat as open there and asks no more for it', async () => {
+    const { answer, asks, got, waits } = await asked();
+    asks.open();
+    await waits();
+    const term = terminal();
+    term.open();
+    const { db } = storeOf(h);
+    db.exec("CREATE TEMP TRIGGER no_mark BEFORE INSERT ON main.settings WHEN NEW.key LIKE 'follow:%' BEGIN SELECT RAISE(ABORT, 'no'); END"); // this write alone fails: every other works
+    answer.open();
+    await h.waitFor(() => term.asked, 'the app hears of the terminal');
+    await new Promise((r) => setTimeout(r, 1_200));
+    expect(term.asked).toBeLessThan(5);
+    db.exec('DROP TRIGGER no_mark');
+    await h.waitFor(() => h.chat('A').openElsewhere, 'A is shown as open elsewhere');
+    expect(got).toEqual([]);
+    term.close();
+    await h.waitFor(() => got.length, 'B has its answer');
+    expect(got[0]).toContain('SECOND');
+  });
+});
+
+it('a CLI that started on a full disk is kept for the next engine once there is room', async () => {
+  h = await startHarness();
+  const real = spawn('sleep', ['60']);
+  after.push(() => void real.kill());
+  h.claude.pid = real.pid!;
+  const room = commitsFail(h, ['processes']);
+  await h.setup({ A: 'Claude Work' });
+  await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'go' });
+  await h.waitFor(() => h.chat('A').state === 'finished_unread', 'A finished');
+  await new Promise((r) => setTimeout(r, 300));
+  expect(storeOf(h).listProcesses()).toEqual([]);
+  room();
+  await h.waitFor(() => storeOf(h).listProcesses().some((p) => p.pid === real.pid), 'its process is kept');
+});
+
+it.each([
+  ['chats', ['B'], '1 chat'],
+  ['projects', [], '1 project'],
+])('one row in %s that cannot be read is left out and told, and stays', async (table, chats, said) => {
+  h = await startHarness();
+  await h.setup({ A: 'Claude Work', B: 'Claude Work' });
+  const { dataDir } = h;
+  await h.close(true);
+  const file = path.join(dataDir, 'orchestrator.db');
+  const row = `SELECT data FROM ${table} WHERE rowid = 1`;
+  let db = new DatabaseSync(file);
+  db.exec(`UPDATE ${table} SET data = substr(data, 1, 40) WHERE rowid = 1`);
+  const before = db.prepare(row).get();
+  const count = (d: DatabaseSync) => ['projects', 'chats', 'transcript', 'messages'].map((t) => d.prepare(`SELECT count(*) AS n FROM ${t}`).get()!.n);
+  const rows = count(db);
+  db.close();
+  h = await startHarness({ dataDir });
+  expect(h.chats().map((c) => c.name)).toEqual(chats);
+  await h.waitFor(() => h.events.some((e) => e.type === 'notify' && e.body.includes(`without ${said}.`)), 'the user hears it');
+  await h.close(true);
+  db = new DatabaseSync(file);
+  expect(db.prepare(row).get()).toEqual(before);
+  expect(count(db)).toEqual(rows);
+  db.close();
+  h = undefined as never;
 });

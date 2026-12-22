@@ -220,8 +220,15 @@ const FROM = "json_extract(data, '$.from')";
 
 const parse = <T>(row: Row | undefined): T | undefined => (row ? (JSON.parse(String(row.data)) as T) : undefined);
 
+// Another program holds the database: nothing of the transaction was done.
+export class NotBegun extends Error {}
+
+const BUSY_MS = 2000; // how long a write waits for another program
+const ROOM = 200_000; // characters: more than the start of a turn writes
+
 export class Store {
   readonly db: DatabaseSync;
+  readonly unreadable = new Map<Id, 'project' | 'task' | 'chat'>(); // rows that the lists left out
   onLost: (err: unknown) => void = () => {}; // a transaction was not kept: the disk is full, for example
   readonly written = new Set<Id>(); // chats with new lines, until the search has read them
   private readonly file: string;
@@ -242,7 +249,7 @@ export class Store {
     this.file = path.join(dataDir, 'orchestrator.db');
     this.db = new DatabaseSync(this.file);
     try {
-      this.db.exec('PRAGMA busy_timeout = 2000');
+      this.db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
       if (this.schemaVersion > MIGRATIONS.length) throw new Error(newerData(copyThere(dataDir, MIGRATIONS.length)));
       this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
       this.db.exec(`PRAGMA journal_size_limit = ${WAL_BYTES};`);
@@ -312,10 +319,18 @@ export class Store {
   }
 
   // Writes that belong together: an engine that dies in between leaves all of them or none. An error undoes nothing, as
-  // the engine's memory keeps what was done before it.
-  atomic<T>(write: () => T): T {
+  // the engine's memory keeps what was done before it. alone: with nobody else writing from its first step on, so that a
+  // database that is busy stops all of it (NotBegun) and not a part.
+  atomic<T>(write: () => T, alone = false): T {
     if (this.inAtomic) return write();
-    this.every('BEGIN').run();
+    if (alone) {
+      try {
+        this.every('BEGIN IMMEDIATE').run();
+      } catch (err) {
+        this.onLost(err);
+        throw new NotBegun((err as Error).message);
+      }
+    } else this.every('BEGIN').run();
     this.packedMs = 0;
     this.inAtomic = true;
     let result: T;
@@ -346,6 +361,36 @@ export class Store {
       throw err;
     }
     if (this.keepNow) this.keep();
+  }
+
+  // After a write that failed: does it take one again? It waits for nobody.
+  takes(): boolean {
+    const { db } = this;
+    try {
+      db.exec('PRAGMA busy_timeout = 0');
+      // Two transactions: one that also drops the row writes nothing of it.
+      db.exec(`BEGIN IMMEDIATE; INSERT OR REPLACE INTO settings (key, value) VALUES ('room', zeroblob(${ROOM})); COMMIT; DELETE FROM settings WHERE key = 'room'`);
+      return true;
+    } catch {
+      if (db.isTransaction) db.exec('ROLLBACK');
+      return false;
+    } finally {
+      db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
+    }
+  }
+
+  // One row that cannot be read keeps none of the others from the user. It stays as it is.
+  private readable<T extends { id: Id }>(kind: 'project' | 'task' | 'chat'): T[] {
+    return (this.db.prepare(`SELECT id, data FROM ${kind}s ORDER BY rowid`).all() as Row[]).flatMap((row) => {
+      try {
+        const read = parse<T>(row);
+        if (read && read.id === row.id) return [read];
+      } catch {
+        // cut off, for example
+      }
+      this.unreadable.set(String(row.id), kind);
+      return [];
+    });
   }
 
   /* accounts: the key (provider + config folder) keeps an account's id stable when the user renames it */
@@ -404,7 +449,7 @@ export class Store {
   /* projects, tasks, chats: in the order they came into the app, so a write keeps the row (no REPLACE) */
 
   listProjects(): Project[] {
-    return (this.db.prepare('SELECT data FROM projects ORDER BY rowid').all() as Row[]).map((r) => parse<Project>(r)!);
+    return this.readable('project');
   }
 
   putProject(project: Project): void {
@@ -416,7 +461,7 @@ export class Store {
   }
 
   listTasks(): Task[] {
-    return (this.db.prepare('SELECT data FROM tasks ORDER BY rowid').all() as Row[]).map((r) => parse<Task>(r)!);
+    return this.readable('task');
   }
 
   putTask(task: Task): void {
@@ -426,7 +471,7 @@ export class Store {
   }
 
   listChats(): Chat[] {
-    return (this.db.prepare('SELECT data FROM chats ORDER BY rowid').all() as Row[]).map((r) => parse<Chat>(r)!);
+    return this.readable('chat');
   }
 
   putChat(chat: Chat): void {
