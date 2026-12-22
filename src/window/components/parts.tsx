@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type ReactNode, type Ref } from 'react';
 import type { Account } from '../../shared/protocol';
 import { useEscape } from '../escape';
+import { focusBack } from '../focus';
 import type { Shape } from '../model';
 import { Icon, Mark, accColor, type IconName } from './icons';
 
@@ -156,7 +157,10 @@ export function MenuButton({ label, icon, items, kind, title, start }: { label: 
           <Icon name="down" />
         </Button>
       )}
-      {open && <MenuList label={label} items={items} ref={list} onPicked={() => setOpen(false)} />}
+      {open && <MenuList label={label} items={items} ref={list} onPicked={() => {
+        setOpen(false);
+        ref.current?.querySelector('button')?.focus(); // what is picked may take the focus from here, and gives it back to here
+      }} />}
     </div>
   );
 }
@@ -164,8 +168,12 @@ export function MenuButton({ label, icon, items, kind, title, start }: { label: 
 // The same menu at a point of the window, as after a right click. back: it was shut with Escape.
 export function Menu({ label, items, at, onClose }: { label: string; items: readonly MenuItem[]; at: { x: number; y: number }; onClose(back: boolean): void }) {
   const list = useRef<HTMLDivElement>(null);
+  const from = useRef(globalThis.document?.activeElement); // before the first entry takes the keys
   const close = useRef(onClose);
-  close.current = onClose;
+  close.current = (back) => {
+    if (back && from.current instanceof HTMLElement) from.current.focus({ preventScroll: true });
+    onClose(back);
+  };
   useLayoutEffect(() => {
     const el = list.current!;
     // Under and right of the point, unless the window ends there.
@@ -189,14 +197,17 @@ export function Menu({ label, items, at, onClose }: { label: string; items: read
     };
   }, [at]);
   useEscape(true, list, () => close.current(true));
-  return <MenuList label={label} items={items} ref={list} style={{ position: 'fixed', right: 'auto' }} onPicked={() => onClose(false)} onKeyDown={(e) => step(list.current)(e)} onClick={(e) => e.stopPropagation()} />;
+  return <MenuList label={label} items={items} ref={list} style={{ position: 'fixed', right: 'auto' }} onPicked={() => {
+    if (from.current instanceof HTMLElement) from.current.focus({ preventScroll: true });
+    onClose(false);
+  }} onKeyDown={(e) => step(list.current)(e)} onClick={(e) => e.stopPropagation()} />;
 }
 
 /* ---------- state, number, account ---------- */
 
 // The sign of a state: model.outcome(c).is, model.dot(c), taskSummary(…).dot, agentDot(a). Its word stands beside it, or is its title.
 export function Sign({ is, title }: { is: Shape; title?: string }) {
-  return <i className={'ui-sign ' + is} title={title} />;
+  return <i className={'ui-sign ' + is} title={title} {...(title && { role: 'img', 'aria-label': title })} />;
 }
 export function Word({ is, children }: { is: Shape; children: ReactNode }) {
   return <span className={'ui-word ' + is}>{children}</span>;
@@ -204,10 +215,11 @@ export function Word({ is, children }: { is: Shape; children: ReactNode }) {
 
 const TONES: Partial<Record<Shape, 'working' | 'needs' | 'stuck'>> = { starting: 'working', working: 'working', waiting: 'needs', limit: 'stuck', crashed: 'stuck', problem: 'stuck' };
 
+// says: it is a bare number or a mark, and a screen reader reads its title instead.
 // A state with its sign and word (`is`), a number that asks for attention (`tone`), or, with neither, a plain fact.
-export function Chip({ is, tone, small, title, className, children }: { is?: Shape; tone?: 'working' | 'needs' | 'stuck'; small?: boolean; title?: string; className?: string; children: ReactNode }) {
+export function Chip({ is, tone, small, title, says, className, children }: { is?: Shape; tone?: 'working' | 'needs' | 'stuck'; small?: boolean; title?: string; says?: boolean; className?: string; children: ReactNode }) {
   return (
-    <span className={cx('ui-chip', tone ?? (is && TONES[is]), small && 'small', className)} title={title}>
+    <span className={cx('ui-chip', tone ?? (is && TONES[is]), small && 'small', className)} title={title} {...(says && { role: 'img', 'aria-label': title })}>
       {is && <Sign is={is} />}
       {children}
     </span>
@@ -280,6 +292,7 @@ export function Dialog({ ref, title, wide, className, onClose, children, ...rest
   onClose(): void;
 }) {
   const own = useRef<HTMLDialogElement>(null);
+  const from = useRef(globalThis.document?.activeElement); // asked before autoFocus: the browser would come back to a field of the dialog itself
   useImperativeHandle(ref, () => own.current!, []);
   const close = useRef(onClose);
   close.current = onClose;
@@ -290,7 +303,10 @@ export function Dialog({ ref, title, wide, className, onClose, children, ...rest
     if (d.querySelector(':scope>header')) [...d.querySelectorAll<HTMLElement>(':is(input,select,textarea,button):enabled')].find((x) => !x.closest('header'))?.focus();
     const shut = () => close.current();
     d.addEventListener('close', shut);
-    return () => d.removeEventListener('close', shut);
+    return () => {
+      d.removeEventListener('close', shut);
+      focusBack(from.current);
+    };
   }, []);
   const id = useId();
   return (

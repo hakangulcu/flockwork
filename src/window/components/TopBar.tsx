@@ -29,7 +29,7 @@ export const tabsOf = (model: Model, projects: readonly Project[]): ProjectTab[]
 
 const needText = (n: number) => `${n} ${n === 1 ? 'needs' : 'need'} you`;
 const Count = ({ n }: { n: number }) => (
-  <span className="tb-count" title={`${n} ${n === 1 ? 'chat needs' : 'chats need'} you (⌘J goes to the next)`}>
+  <span className="tb-count" role="img" aria-label={needText(n)} title={`${n} ${n === 1 ? 'chat needs' : 'chats need'} you (⌘J goes to the next)`}>
     {n}
   </span>
 );
@@ -166,7 +166,7 @@ export function TopBar(props: {
         })
       }
     >
-      {p && p.is !== 'new' && <Sign is={p.is} title={p.is === 'working' ? 'A chat works here' : p.says} />}
+      {p && p.is !== 'new' && <Sign is={p.is} title={p.is === 'working' ? 'A chat works here' : p.is === 'done' ? 'Done' : p.is === 'offline' ? 'Not connected' : p.says} />}
       <span>{name}</span>
       {p && p.needs > 0 && <Count n={p.needs} />}
     </button>
