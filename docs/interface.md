@@ -12,11 +12,19 @@ The window opens on **Home**. Its first lines say how many chats need you, how m
 - Which tasks are **ready to merge**, or to push when the project has a remote. The app asks git about a task once its coder rests.
 - **What you can still use**: what is left of each account's limits, and when they reset.
 
-A click opens the chat or task on the **Map**; `Esc` closes what you opened last, and then brings you back. Home and the map each keep their place. **What happened**, on a line you point at, shows everything between its order and its result. At the top right you choose the project that shows (or **All projects**), start a new project and open **Project settings** or **Settings**. **New chat** is beside it, and **⋯** has everything else: search, **New task**, **Import chats**, **History** and **Settings**.
+A click opens the chat or task on the map of its project; `Esc` closes what you opened last, and then brings you back. **What happened**, on a line you point at, shows everything between its order and its result.
+
+**The tabs** at the top are **Home**, **All projects** and one for each project, green while a chat works there, with the number of chats that need you. Drag a project to where you want it (or go to its tab with the arrow keys and press `Option+←` or `Option+→`); the order stays. When there are more than fit, they scroll, and the arrow at their end lists all. A right click has **Project settings**, and **+** adds a project. **New chat** and **New task** start in the project whose tab is chosen; on Home and in **All projects** you choose it first. **⋯** has the rest: search, **Import chats**, **History** and **Settings**.
+
+**All projects** has an area for each project, with a small card for each of its tasks and of its chats outside tasks: its state and the accounts in it. What needs you comes first in each and has a yellow edge; quiet chats are only counted. Where not all fits, the cards get smaller and some are under **n more**, so that you see what needs you without scrolling. A click goes to the task or chat on its map.
+
+**The bottom line** says, on Home and in **All projects** for all of them and else for the project that shows, how many chats work and how many need you (a click goes to the next one), and how many messages wait for an answer. A click there lists only those: who asks whom, what, and since when; **Show all messages** has the others. At its right is what each account has left of its tightest limit, in yellow from 15% down; point at it for the rest.
+
+On a wide window the text and all else is larger: by a seventh from 2,000 points on, by a third from 3,400 on. `Cmd++` and `Cmd+-` change it further, except on the map, which they zoom.
 
 **Settings** (`Cmd+,`) is one page: a card each for accounts, limits, permissions, chats, projects and the look, and a line for each setting. The sign behind a line says what the setting means. **Change** at an account or a project opens its own page, and a line says where a project or a task differs (**On in Web app**) and leads there. Rules, a project's settings and an account's name count once you press **Save**; whoever leaves before that is asked first. Everything else counts at once.
 
-**New chat** (`Cmd+N`) asks what the chat should do and says in one sentence where it works, on which account and with which model; each of these words is a choice. `Cmd+Return` starts it. **More choices** has its name, the effort and its permissions. What you typed is still there when you close the dialog and open it again (a name you gave is not).
+**New chat** (`Cmd+N`) asks what the chat should do and says in one sentence where it works, on which account and with which model; each of these words is a choice. `Cmd+Return` starts it. **New task** is the same dialog with **a new task** chosen, and its title says which of the two it makes: the chat writes its code, on a branch and in a copy of its own. **More choices** has its name, the effort, its permissions and, for a new task, the branch it starts from. What you typed is still there when you close the dialog and open it again (a name you gave is not).
 
 ## The map
 
@@ -24,8 +32,8 @@ A click opens the chat or task on the **Map**; `Esc` closes what you opened last
 - **Quiet work takes one line.** An area in which nothing happens for 10 minutes folds into one line at the end, but never while the pointer is on the map, a chat of it is open or the keyboard is in it. A click opens it, and what you open or fold stays so, also after a restart; a folded area that needs you says so in its line, and so does one that is ready to merge. `Option+click` on **Fold** folds every area. Tasks fold in the sidebar and in their panel too; in **All projects** a project row there unfolds to its tasks and chats. In the areas outside tasks, quiet chats are only counted ("4 more"), but one that you open always has its card.
 - **Nothing jumps.** What happens in one area moves no other one; only a chat that comes in anew may push down what stands below it. **Fit** shows all of the map and closes the gaps.
 - **Lines**: a solid line leads to a chat's own chats. A dotted line joins two chats of which one waits for the other's answer, and those that wrote to each other in the last 15 minutes, the six newest. Between a chat and its manager the solid line is dotted while a question is open. The last line of the area says what it was about, and a click opens it. Choose a chat to see all its lines.
-- **From far**, and in **All projects**, a task is one card with its state and a sign for each of its chats. In **All projects** a project whose tasks fit in one row, or that has none, shows its chats instead, in two rows at most, with the rest under **n more**. A click goes there.
-- **Under the map** are **Chats** (the sidebar with the list of all chats, also `Cmd+F`), the last message (a click opens **Messages**), and the zoom.
+- **From far** a task is one card with its state and a sign for each of its chats. A click goes there.
+- **Under the map** are **Chats** (the sidebar with the list of all chats, also `Cmd+F`) and the zoom.
 
 ## Own CLI screens and drawn terminals
 
@@ -103,7 +111,7 @@ Typing `!command` runs a command in the chat's folder with your login shell, as 
 
 Every Claude or Gemini chat that you have open in a terminal, and every Claude Code chat open in the Claude app, shows on the map by itself, read only and live: with its account, model, last messages, what it does now and its subagents. You import nothing for this.
 
-- **Where it shows**: in the project of its repository (a worktree counts to its main repository, and the worktree of a task to that task). A folder that is no project of yours gets an entry of its own in the project menu, below your projects, which leaves with its last chat. While you have no project, Home lists these folders with **Make it a project**. It has no tasks until you press **Make it a project** in its settings.
+- **Where it shows**: in the project of its repository (a worktree counts to its main repository, and the worktree of a task to that task). A folder that is no project of yours gets a fainter tab of its own, behind your projects, which leaves with its last chat. While you have no project, Home lists these folders with **Make it a project**. It has no tasks until you press **Make it a project** in its settings.
 - **How full its context is**: Claude Code's files say how much a chat holds, not how much fits. The text of the card when you point at it shows the percentage once a chat in the app has run on the same model, and until then only the amount (`306k`).
 - **Only a view**: you write to the chat where it is open. A chat that waits for you there counts in what needs you: its card says for how long, and you answer it there. It sends no notification and has no unread mark, and other chats do not see it and cannot give it work, whatever your rules say.
 - **When you close it**, it stays on the map for 30 minutes. `/clear` or `/resume` in its terminal takes it off at once. Open it again and it is the same chat. The app deletes its own copy 14 days after you closed the chat, never the CLI's file. It keeps a chat that wrote with one of your chats in the app. While the switch below is off, nothing is deleted.
@@ -131,7 +139,7 @@ Every Claude or Gemini chat that you have open in a terminal, and every Claude C
 
 ## Triage and chats that need you
 
-- **Counts and badges.** Home, the number at the top of the map, the project menu and the Dock icon count the same chats: every one waiting for your answer, as well as chats that crashed, were cut off by a quit or gave no sign, until you open them.
+- **Counts and badges.** Home, the tabs, the bottom line and the Dock icon count the same chats: every one waiting for your answer, as well as chats that crashed, were cut off by a quit or gave no sign, until you open them.
 - **`need_user`.** A chat that cannot continue without you calls `need_user` — also during a turn started by another chat — showing what it waits for on its card and triggering a notification. Writing to the chat (not a `/command`), stopping it or pressing **Done** in its view clears the need.
 - **In the sidebar and on the map.** **Needs you** above the sidebar's list shows only these chats. On the map, a command that fits on the last line of its area can be allowed there. Any other request has **See what**, which opens all of it over the map, as on Home, with **Allow** and **Deny** at its end. Pointing at the command shows it too.
 
@@ -142,17 +150,17 @@ They are never captured inside text fields, dialogs or a CLI's own screen.
 | Shortcut | Action |
 |:--|:--|
 | `Cmd+K` | Open command palette across all projects, tasks, chats and actions |
-| `Cmd+1` / `Cmd+2` | Home / the map |
-| `Cmd+3`–`9` | Show one project, in the order of the project menu |
+| `Cmd+1` / `Cmd+2` | Home / All projects |
+| `Cmd+3`–`9` | Show one project, in the order of the tabs |
 | `Cmd+J` | Jump to the next chat needing you |
 | `Cmd+F` | Find a chat in the sidebar |
 | `Cmd+N` | Open **New chat**; `Cmd+Return` in it starts the chat |
 | `Cmd+,` | Open **Settings** |
-| `Cmd+0` / `Cmd++` / `Cmd+-` | Fit or zoom the map |
+| `Cmd+0` / `Cmd++` / `Cmd+-` | Fit or zoom the map; elsewhere, the size of everything |
 | `Cmd+Option+[` / `Cmd+Option+]` | Fold or unfold every open task in the project |
 | Arrow keys, `Enter` | On Home: go through the cards and lines, and open one. On the map: go from card to card along the tree, open the chat. In the sidebar: move and fold rows |
 | `+` / `-` / `0` | On the map: zoom, fit |
-| `Esc` | Close what was opened last (a menu, a request you opened in full, Settings, all the agents of a chat, a message, full size, a panel), then go back to Home if you came from there; in a drawn terminal, stop the chat or `!command` |
+| `Esc` | Close what was opened last (a menu, a request you opened in full, Settings, all the agents of a chat, a message, full size, a panel), then go back to Home or All projects if you came from there; in a drawn terminal, stop the chat or `!command` |
 
 ## Stop, remove and quit
 

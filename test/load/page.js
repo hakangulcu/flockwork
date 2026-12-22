@@ -13,11 +13,12 @@
   /* ---------- what stands on the map ---------- */
 
   const world = () => document.querySelector('main.map .world');
-  // near: the cards of one project; far: the same map with a card for each task; all: every project; null: no map to see.
+  // near: the cards of one project; far: the same map with a card for each task; all: the page of all projects; null: neither to see.
   const layer = () => {
+    if (document.querySelector('main.ap')) return 'all';
     const w = world();
     if (!w || w.closest('[hidden]')) return null;
-    return w.classList.contains('all') ? 'all' : w.hasAttribute('data-far') ? 'far' : 'near';
+    return w.hasAttribute('data-far') ? 'far' : 'near';
   };
   const stateIn = (el) => ['working', 'done', 'failed'].find((s) => el.classList.contains(s));
   // "38 agents" and "1 failed, 3 done", as the map counts them, with a comma between or not.
@@ -181,27 +182,22 @@
     const b = map.getBoundingClientRect();
     map.dispatchEvent(new WheelEvent('wheel', { bubbles: true, cancelable: true, clientX: b.left + b.width / 2, clientY: b.top + b.height / 2, ...o }));
   };
-  const projects = () => document.querySelector('.tb button[title="Which project shows"]');
-  // What stands in front, as the user sees it: { page, name, layer }, or null while the page is not there yet.
+  // What stands in front, as the user sees it: { name, layer }, by the tab that is chosen, or null while none is there yet.
   const front = () => {
-    const page = document.querySelector('.tb .ui-segments [aria-pressed=true]')?.textContent.startsWith('Home') ? 'home' : 'map';
-    if (!projects()) return null;
-    const seen = (is) => is && world().querySelector(is === 'near' ? '.near' : '.far')?.checkVisibility({ visibilityProperty: true, opacityProperty: false });
-    return { page, name: projects().textContent, layer: seen(layer()) ? layer() : null };
+    const tab = document.querySelector('.tb [role=tab][aria-selected=true]');
+    if (!tab) return null;
+    const is = layer();
+    const seen = is === 'all' || (is && world().querySelector(is === 'near' ? '.near' : '.far')?.checkVisibility({ visibilityProperty: true, opacityProperty: false }));
+    return { name: tab.querySelector('span:not([class])').textContent, layer: seen ? is : null };
   };
   // Turns to Home, to all projects or to one of them, by its number, near enough to read its cards. Says whether it stands there.
   const turn = async (to) => {
     for (let i = 0; i < 60; i++) {
       const at = front();
-      if (to === 'home' ? at?.page === 'home' : at?.page === 'map' && at.name === (to === null ? 'All projects' : `Project ${to + 1}`) && at.layer === (to === null ? 'all' : 'near')) return true;
-      if (to === 'home') press('1');
-      else if (at?.page === 'home') press('2');
-      else if (at && to === null && at.name !== 'All projects') {
-        projects().click();
-        await tick();
-        [...document.querySelectorAll('.tb .ui-drop button')].find((b) => b.textContent === 'All projects')?.click();
-      } else if (at && to !== null && at.name !== `Project ${to + 1}`) press(String(to + 3));
-      else if (at?.layer === 'far') press('=');
+      const name = to === 'home' ? 'Home' : to === null ? 'All projects' : `Project ${to + 1}`;
+      if (at?.name === name && (to === 'home' || at.layer === (to === null ? 'all' : 'near'))) return true;
+      if (at?.name !== name) press(String(to === 'home' ? 1 : to === null ? 2 : to + 3));
+      else if (at.layer === 'far') press('=');
       await tick(250); // the map moves there
     }
     return false;
@@ -289,11 +285,21 @@
         lines: [...world().querySelectorAll('.near .lines .boss')].map((p) => p.dataset.p.split(' ').map((id) => names.get(id) ?? id)),
       };
     },
-    // The cards of all projects: each a task, or a chat of a small project, with a sign for every chat; and how many more
-    // each project says that it has.
-    far: () => ({
-      cards: [...world().querySelectorAll('.far-card')].map((c) => ({ at: c.dataset.at, name: c.querySelector('strong').firstChild.data, signs: [...c.querySelectorAll('.ui-sign')].slice(1).map((s) => s.className.replace('ui-sign ', '')), says: c.querySelector('.says').textContent })),
-      bands: [...world().querySelectorAll('.band')].map((b) => ({ name: b.getAttribute('aria-label'), more: parseInt([...b.querySelectorAll('.ui-button')].at(-1)?.textContent ?? '0') || 0 })),
-    }),
+    // What All projects has, once all of it is unfolded: a card for each task and for each chat outside them that is not quiet,
+    // with how many chats of a task it counts; and how many quiet ones each project says that it has.
+    far: async () => {
+      for (const b of document.querySelectorAll('.ap-one>header button[aria-expanded=false]')) b.click();
+      await tick(300);
+      return [...document.querySelectorAll('.ap-one')].map((p) => ({
+        name: p.getAttribute('aria-label'),
+        quiet: Number(/(\d+) quiet/.exec(p.querySelector('header p').textContent)?.[1] ?? 0),
+        cards: [...p.querySelectorAll('.ap-card')].map((c) => ({
+          at: c.dataset.card,
+          name: c.querySelector('strong').textContent,
+          sign: c.querySelector('.ui-sign').className.replace('ui-sign ', ''),
+          chats: [...c.querySelectorAll('.ap-who>span')].reduce((n, s) => n + parseInt(s.title), 0),
+        })),
+      }));
+    },
   };
 })();

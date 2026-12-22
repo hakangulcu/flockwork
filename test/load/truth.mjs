@@ -181,42 +181,38 @@ export function mapIsRight(played, app, tasks, project, map, again = false) {
   return wrong;
 }
 
-// All projects at once, when all is done (page.js, far): each task is one card with a sign for each of its chats, or, in a
-// small project, each chat is one; what has no card is counted. maps: what the map of each project showed.
-export function allIsRight(played, app, tasks, maps, far) {
+// All projects at once, when all is done (page.js, far): each task is one card that counts its chats, and each chat outside the
+// tasks is one card or is counted as quiet.
+export function allIsRight(played, app, tasks, far) {
   const wrong = [];
-  const bad = (what, where) => wrong.push(fault(`in All projects: ${what}`, where, Date.now()));
-  const cards = Map.groupBy(far?.cards ?? [], (c) => c.at);
   for (const [i, id] of app.projects.entries()) {
     const name = `Project ${i + 1}`;
-    const band = far?.bands.find((b) => b.name === name);
-    if (!band) {
-      bad('it is not there', name);
+    const bad = (what, where) => wrong.push(fault(`in All projects: ${what}`, where ? `${name}, ${where}` : name, Date.now()));
+    const box = far?.find((b) => b.name === name);
+    if (!box) {
+      bad('it is not there');
       continue;
     }
     const areas = new Map([...tasks[i].map((t) => t.id), `lone:${id}`, `term:${id}`].map((key) => [key, []]));
     for (const c of onMap(played, i)) areas.get(areaOf(played, app, tasks, c)).push(c);
-    for (const [key, chats] of areas) if (!chats.length && key.includes(':')) areas.delete(key);
-    // As tasks, or as chats: then a task without any stands for itself.
-    const asTasks = [...areas].some(([key, chats]) => chats.length && cards.has(key));
-    const items = new Map([...areas].flatMap(([key, chats]) => (asTasks || !chats.length ? [[key, chats]] : chats.map((c) => [app.chatNamed(c.name)[0]?.id, [c]]))));
-    let there = 0;
-    for (const [key, chats] of items) {
+    const cards = Map.groupBy(box.cards, (c) => c.at);
+    const once = (key, what) => {
       const mine = cards.get(key) ?? [];
       cards.delete(key);
-      there += mine.length;
       if (mine.length > 1) bad(`it has ${mine.length} cards`, mine[0].name);
-      if (!mine.length || !asTasks || !chats.length) continue;
-      const [{ name: task, signs, says }] = mine;
-      // Agents that failed stand there in place of the signs, until the user looks at them.
-      const failed = (maps[i]?.cards ?? []).filter((c) => c.area === key).reduce((n, c) => n + (c.agents.failed ?? 0), 0);
-      if (failed && says === `${failed} ${failed === 1 ? 'agent' : 'agents'} failed`) continue;
-      const rest = signs.filter((s) => ['done', 'unread', 'paused'].includes(s)).length;
-      if (signs.length !== chats.length) bad(`its card has ${signs.length} signs${says && ` and says "${says}"`}, and ${chats.length} chats are in it`, `${name}, ${task}`);
-      else if (rest !== signs.length) bad(`its card has the signs ${signs.join(', ')} while nothing works`, `${name}, ${task}`);
+      if (mine.some((c) => c.sign === 'working')) bad('its card says that it works while nothing does', mine[0].name);
+      if (what && !mine.length) bad('it has no card', what);
+      return mine[0];
+    };
+    for (const t of tasks[i]) {
+      const card = once(t.id, t.name);
+      const chats = areas.get(t.id).length;
+      if (card && card.chats !== chats) bad(`its card counts ${card.chats} chats, and ${chats} are in it`, t.name);
     }
-    if (there + band.more !== items.size) bad(`it shows ${there} and says ${band.more} more, and it has ${items.size} ${asTasks ? 'tasks' : 'chats'}`, name);
+    const loose = [...areas.get(`lone:${id}`), ...areas.get(`term:${id}`)];
+    const shown = loose.filter((c) => once(app.chatNamed(c.name)[0]?.id)).length;
+    if (shown + box.quiet !== loose.length) bad(`it shows ${shown} chats outside its tasks and says ${box.quiet} quiet, and it has ${loose.length}`);
+    for (const [card] of cards.values()) bad(`a card "${card.name}" of nothing that is there`);
   }
-  for (const [key, [card]] of cards) bad(`a card "${card.name}" of nothing that is there`, key);
   return wrong;
 }

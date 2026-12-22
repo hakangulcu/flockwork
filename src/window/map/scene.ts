@@ -9,7 +9,7 @@ import type { FarBand, FarItem, MapArea, MapChat } from './layout';
 import { feetOf, linesOf } from './tray';
 
 const MIN = 60_000;
-const QUIET_AFTER = 10 * MIN; // nothing for so long: an area folds, a chat outside tasks is only counted
+export const QUIET_AFTER = 10 * MIN; // nothing for so long: an area folds, a chat outside tasks is only counted
 const TALK_FOR = 15 * MIN; // a line between two chats goes so long after their last message
 const MOST_TALKS = 6;
 
