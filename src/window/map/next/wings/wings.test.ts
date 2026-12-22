@@ -462,8 +462,10 @@ it('a list above a card that he placed has only the rows that have room there: i
   // Where there is room for all of them the list stays, and nobody moves for the drop.
   for (const off of [0, 60]) expect([off, drop(off)]).toEqual([off, { now: heights(free), rows: 4 }]);
   drop(400);
-  const near = [-60, -100, -160].map((off) => drop(off).rows);
-  expect([near[0]! < 4, near]).toEqual([true, [...near].sort((a, b) => b - a)]);
+  const [some, few] = [-60, -100].map((off) => drop(off).rows) as [number, number];
+  expect([some < 4, few <= some]).toEqual([true, true]);
+  // Farther away d gives its room up: from then on c holds the middle, and the list has its room above it.
+  expect(drop(-160).rows).toBe(4);
 });
 
 it('a card that has no room for all it counts says the first part shorter, then leaves out the last ones, never who failed', () => {
@@ -925,6 +927,24 @@ it('a third chat let go on the lower half of the second card of a group: those t
   expect([a, b, m.him].map(seen)).toEqual(was);
   expect([c.x, Math.round(c.y - c.U - b.y - b.D)]).toEqual([b.x, 34]);
   expect(covers(m)).toEqual([]);
+});
+
+it('lets go into a group in the frame in which a chat came into it that has no height yet: a place is a number, or none is written', () => {
+  const day = with1(['a', 'b', 'c', 'd']);
+  const m = open(day, 1440, 900);
+  rest(m);
+  byHand(m);
+  const groups = [{ id: 'g', name: 'Payments', chats: ['a', 'b', 'e'] }];
+  put(m, day, { a: { x: 1500, y: 0 } }, groups);
+  const [a, c] = ['a', 'c'].map((id) => m.byId.get(id) as Chat) as [Chat, Chat];
+  m.held = lift(m, 'c')!;
+  const later = with1(['a', 'b', 'c', 'd', 'e']);
+  sync(m, { app: later.app, transcripts: later.transcripts, project: 'shop', arranged: arrangedWith(later, { a: { x: 1500, y: 0 } }, groups) }, NOW);
+  carry(m, m.held, { x: a.x - c.x, y: a.y - 30 - c.y }, { x: a.x, y: a.y });
+  const act = dropped(m, m.held)!;
+  m.held = null;
+  expect([act.tasks, act.places!.c, 'e' in act.places!]).toEqual([{ c: 'g' }, expect.anything(), false]);
+  for (const [id, q] of Object.entries(act.places!)) expect([id, Number.isFinite(q!.x), Number.isFinite(q!.y)]).toEqual([id, true, true]);
 });
 
 it('keeps the place of the card that he moved, and none of a group elsewhere that the app put there', () => {

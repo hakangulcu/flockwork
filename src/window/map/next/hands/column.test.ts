@@ -121,6 +121,15 @@ it('a card that he moved a little keeps its room: only those that it presses mov
   expect(more.y('b3') - more.y('b1')).toBe(140); // b1 goes on holding it
 });
 
+it('whom a lead brings along gives way to the chats of leads that he placed before: a small move takes nobody elsewhere', () => {
+  for (const dy of [12, -12]) {
+    const m = mapOf([card('a'), card('b', 100, [card('b1'), card('b2'), card('b3')]), card('c', 100, [card('c1'), card('c2')])]).drop('c', 0, -60);
+    const was = m.ys('a', 'c', 'c1', 'c2');
+    expect(m.drop('b', 0, dy).ys('c1', 'c2')).toEqual(was.slice(2));
+    expect(m.drop('b', 0, dy).ys('c1', 'c2')).toEqual(was.slice(2));
+  }
+});
+
 it('taken away one after the other: who holds the middle stands still, and no gap that closed opens again, also when a chat goes', () => {
   const m = five().drop('b', 2000, 0); // c holds the middle
   expect(m.ys('a', 'c', 'd', 'e')).toEqual([-140, 0, 140, 280]);

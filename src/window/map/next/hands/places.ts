@@ -47,7 +47,7 @@ export function ground(m: Model, c: Chat): Box[] {
   return [[-H, -c.card.up, H, c.card.dn], ...(winged(m, c, 'L') ? [[-c.ext.L, -up, -H, dn] as const] : []), ...(winged(m, c, 'R') ? [[H, -up, c.ext.R, dn] as const] : [])];
 }
 function planOf(m: Model): Plan {
-  const unit = (c: Chat): Unit => ({ id: c.id, kids: c.kids.map(unit), boxes: ground(m, c), left: c.ext.L, reach: reach(m, c), h: c.h! });
+  const unit = (c: Chat): Unit => ({ id: c.id, kids: c.kids.map(unit), boxes: ground(m, c), left: c.ext.L, reach: reach(m, c), h: c.h ?? 0 });
   // Beside a wing there is room for what he said; before a bare card it needs some.
   const n = m.roots.length;
   const you = { left: n > 1 ? one(m, 'him-r') + (n > 3 ? 66 : wide(m, 'fork')) + 12 : wide(m, 'him-wing'), card: wide(m, n > 1 ? 'him-many' : 'him-bare'), r: one(m, 'him-r') };
@@ -152,7 +152,12 @@ function allInto(m: Model, id: Id, group: Id | null): Record<Id, Id | null> {
   return Object.fromEntries([id, ...along.map((q) => q.id)].map((k) => [k, group]));
 }
 
-const cornerOf = (m: Model, c: Chat, { x, y }: Spot = { x: c.X, y: c.Y }) => ({ x: (x - half(m)) / REM, y: (y - c.h! / 2) / REM });
+// Where the upper left corner of a chat is, as the engine keeps it. One that came in this moment has no height yet: nothing is written
+// for it, and in a group it stands below the others.
+function cornerOf(m: Model, c: Chat, { x, y }: Spot = { x: c.X, y: c.Y }): Record<Id, Spot> {
+  const at = { x: (x - half(m)) / REM, y: (y - c.h! / 2) / REM };
+  return Number.isFinite(at.x) && Number.isFinite(at.y) ? { [c.id]: at } : {};
+}
 // What he held, where he let it go. Only that is kept, and the cards of its group; the others give way by themselves.
 export function dropped(m: Model, held: Held): Arrange | null {
   const { id, into } = held;
@@ -162,7 +167,7 @@ export function dropped(m: Model, held: Held): Arrange | null {
   const dx = held.by.x + beside(m, held);
   const its = held.all.filter(([q]) => (g ? g.chats.includes(q) : q === c)).map(([q, x, y]): [Id, Spot] => [q.id, { x: x + dx, y: y + held.by.y }]);
   const put = letGo(planOf(m), m.laid, { its: new Map(its), by: { x: dx, y: held.by.y }, hand: new Set(held.all.map(([q]) => q.id)), group: g?.id ?? null, into: g ? null : into });
-  const places = Object.fromEntries([...put].map(([k, at]) => [k, cornerOf(m, m.byId.get(k) as Chat, at)]));
+  const places: Arrange['places'] = Object.assign({}, ...[...put].map(([k, at]) => cornerOf(m, m.byId.get(k) as Chat, at)));
   return { places, tasks: g || groupOf(m, id) === into ? {} : allInto(m, id, into) };
 }
 // How far it is sideways from the column that it is let go in: that of the group it comes into, the one it stood in, or the one in which
@@ -191,7 +196,7 @@ export function outOfGroup(m: Model, id: Id): Arrange | null {
   const there = [...m.chats.filter((q) => !all.includes(q)).map((q) => boxOf(q)), ...m.bunches.map((g): Box => [g.frame.x, g.frame.y, g.frame.x + g.frame.w, g.frame.y + g.frame.h])];
   const spots = [0, ...there.flatMap((t) => [t[2] + ROOM - own[0], t[0] - ROOM - own[2]])].flatMap((x) => [0, ...there.flatMap((t) => [t[3] + ROOM - own[1], t[1] - ROOM - own[3]])].map((y) => ({ x, y })));
   const near = spots.sort((a, b) => Math.hypot(a.x, a.y) - Math.hypot(b.x, b.y)).find(({ x, y }) => !down([by(own, x, y)], there))!;
-  return { places: { [id]: cornerOf(m, c, { x: c.X + near.x, y: c.Y + near.y }) }, tasks: allInto(m, id, null) };
+  return { places: cornerOf(m, c, { x: c.X + near.x, y: c.Y + near.y }), tasks: allInto(m, id, null) };
 }
 // What such an act did, in words that name the chat as its card does. Null: it is in the group where it was.
 export function wordsFor(m: Model, id: string, act: Arrange, nameOf: (group: Id) => string | undefined): string | null {
@@ -213,7 +218,7 @@ export function newGroup(m: Model, ids: readonly Id[], group: Id, name: string):
   for (const c of all) if (beside(c) && m.places.has(c.id)) places[c.id] = null;
   let y = first.Y - first.U;
   for (const c of all.filter((q) => !beside(q))) {
-    places[c.id] = cornerOf(m, c, { x: first.X, y: y + c.U });
+    Object.assign(places, cornerOf(m, c, { x: first.X, y: y + c.U }));
     y += c.U + c.D + ROOM;
   }
   return { names: { [group]: name }, places, tasks };

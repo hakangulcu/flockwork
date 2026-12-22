@@ -244,7 +244,7 @@ interface First {
   sides: Sides;
   highs: ReadonlyMap<string, number>;
 }
-type Out = Pick<Laid, 'sides' | 'past'> & { lowered: Lowered | null; more: [key: string, by: number] | null }; // lowered: null: nobody may go down. more: who has to go down too
+type Out = Pick<Laid, 'sides' | 'past'> & { lowered: Lowered | null; more: [key: string, by: number] | null; tight: boolean }; // lowered: null: nobody may go down. more: who has to go down too
 // Who stood above what he placed. It is settled when he lets go, by what he sees then, and kept while the map is open.
 export type Sides = Map<string, Map<Id, boolean>>;
 export interface Laid {
@@ -257,7 +257,7 @@ export interface Laid {
   him: Spot;
   sides: Sides;
   past: Sides; // the same after some had to go past a card because there was no room between two
-  his: readonly { key: string; group: Id | null; spots: readonly string[]; y: number; by: number; above: boolean }[]; // what he placed, from above; by: how much lower than there it stands; above: than he himself
+  his: readonly { key: string; group: Id | null; spots: readonly string[]; y: number; by: number; above: boolean; turn: number }[]; // what he placed, from above; turn: whom he placed first has the lowest one; by: how much lower than there it stands; above: than he himself
 }
 
 const move = (b: Box, x: number, y: number): Box => [b[0] + x, b[1] + y, b[2] + x, b[3] + y];
@@ -416,6 +416,7 @@ function yieldTo(p: Plan, every: readonly Node[], nodes: readonly Node[], things
     for (let k = 0; k < n; k++) for (const i of before[k]!) if (low[i]!.y + D[i]![k]! > low[k]!.y) low[k] = { ...low[i]!, y: low[i]!.y + D[i]![k]! };
     for (let i = n - 1; i >= 0; i--) for (const k of behind[i]!) if (high[k]!.y - D[i]![k]! < high[i]!.y) high[i] = { ...high[k]!, y: high[k]!.y - D[i]![k]! };
     const tight = nodes.findIndex((_, i) => low[i]!.y > high[i]!.y + 0.01);
+    if (tight >= 0) out.tight = true;
     if (tight >= 0 && out.lowered) {
       const [upper, lower] = [things[low[tight]!.t], things[high[tight]!.t]!];
       const [highest, stands] = [upper, lower].map((t) => t && (first?.highs.get(t.key) ?? t.y));
@@ -484,19 +485,32 @@ const HIM = 'you';
 // as long as that is so: this is found anew each time, from where he put it, and kept nowhere. Only when the map opens nobody has
 // seen an order yet: then what he placed stands where he put it, and who has no room between two goes past.
 export function lay(p: Plan, was: Laid | null): Laid {
+  let [now, tight] = solved(p, was);
+  // Where room was missing he would else see it settle in two steps: laid once more from how it stands now it can be another one.
+  for (let turn = 0; tight && turn < AGAIN; turn++) {
+    const [next] = solved(p, now);
+    const same = [...next.at].every(([id, q]) => Math.abs(q.y - now.at.get(id)!.y) < 0.01);
+    now = next;
+    if (same) break;
+  }
+  return now;
+}
+const AGAIN = 6;
+function solved(p: Plan, was: Laid | null): [Laid, tight: boolean] {
   if (!was) {
-    const [open] = laidOnce(p, null, null, null);
-    return { ...open, sides: open.past };
+    const [open, { tight }] = laidOnce(p, null, null, null);
+    return [{ ...open, sides: open.past }, tight];
   }
   const lowered = new Map<string, number>();
   let [now, out, highs] = laidOnce(p, was, lowered, null);
   const first = { sides: out.sides, highs };
+  const { tight } = out;
   for (let turn = 0; turn < TURNS; turn++) {
-    if (!out.more) return now;
+    if (!out.more) return [now, tight];
     lowered.set(...out.more);
     [now, out] = laidOnce(p, was, lowered, first);
   }
-  return laidOnce(p, was, null, null)[0];
+  return [laidOnce(p, was, null, null)[0], tight];
 }
 const TURNS = 60;
 function laidOnce(p: Plan, before: Laid | null, lowered: Lowered | null, first: First | null): [Laid, Out, First['highs']] {
@@ -506,7 +520,7 @@ function laidOnce(p: Plan, before: Laid | null, lowered: Lowered | null, first: 
   const own = column([], '', 0, p.mid ?? undefined).filter((q) => !q.lead); // as if he had moved nothing
   const heights = new Map(own.map((q) => [q.id, q.y]));
   const at = new Map<Id, Spot>();
-  const out: Out = { sides: new Map(), past: new Map(), lowered, more: null };
+  const out: Out = { sides: new Map(), past: new Map(), lowered, more: null, tight: false };
   const { sides, past } = out;
 
   // The groups in which he placed nothing. Those that he took from a column have their rooms there, not each chat in its own.
@@ -565,8 +579,11 @@ function laidOnce(p: Plan, before: Laid | null, lowered: Lowered | null, first: 
     return [every, free];
   };
 
-  // Whom they lead goes along with them.
-  for (const h of stacks)
+  // Whom they lead goes along with them, and gives way to the chats of leads that he placed before.
+  const known = (h: Stack) => was?.his.find((o) => (h.group ? o.group === h.group : !o.group && o.spots[0]!.startsWith(`${h.ids[0]},`)));
+  const turns = new Map(stacks.map((h) => [h.key, known(h)?.turn ?? Infinity]));
+  const inTurn = [...stacks].sort((a, b) => turns.get(a.key)! - turns.get(b.key)! || 0);
+  for (const h of inTurn)
     for (const { id, u } of h.cards) {
       const { x, y } = at.get(id)!;
       const [every, nodes] = ownPlaces(id, x + u.reach, y);
@@ -590,7 +607,7 @@ function laidOnce(p: Plan, before: Laid | null, lowered: Lowered | null, first: 
     for (const q of nodes) at.set(q.id, { x: q.x, y: q.y }), free.add(q.id);
   }
   for (const t of things) for (const [now, old] of [[sides, was?.sides], [past, was?.past]] as const) if (!now.has(t.key)) now.set(t.key, old?.get(t.key) ?? new Map());
-  const laid: Laid = { sides, past, at, free, holds, took, blocks, own: heights, him, his: stacks.map((h) => ({ key: h.key, group: h.group, spots: h.spots, y: middle(things.find((t) => t.key === h.key)!.cards), by: lower.get(h.key)!, above: beside.get(h.key)! })) };
+  const laid: Laid = { sides, past, at, free, holds, took, blocks, own: heights, him, his: stacks.map((h) => ({ key: h.key, group: h.group, spots: h.spots, y: middle(things.find((t) => t.key === h.key)!.cards), by: lower.get(h.key)!, above: beside.get(h.key)!, turn: inTurn.indexOf(h) })) };
   return [laid, out, new Map(things.map((t) => [t.key, t.y]))];
 }
 
