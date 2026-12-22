@@ -4,7 +4,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import type { Id, Project } from '../../shared/protocol';
 import { Card, Said, Sign, Time, lasted } from '../calm/parts';
 import { Icon } from '../components/icons';
-import { MenuButton } from '../components/parts';
+import { Menu } from '../components/parts';
 import { kept as same } from '../map/next/scene';
 import { clock, type Model } from '../model';
 import { sameThing, type Thing } from '../side/thing';
@@ -16,12 +16,13 @@ import { wingOf, type Dot } from './wing';
 import './projects.css';
 
 const LEAST = 360; // px of a column
+const WIDEST = 560;
 const GAP = 40;
 const SIDES = 80; // both edges of the page
 const PIECE = 104; // px of a card with its gap, about: how many fit
 const OVER = 300; // px of the page that are not for cards
-const FEW = 3; // of those that rest, while the line is shut
-const SOME = 15; // and at first when it is open
+const FEW = 3; // of those that rest, at first
+const SOME = 15; // and once their number was pressed
 const OLD = 10 * 60_000; // a sentence says its age from then on
 
 export interface ProjectsPageProps {
@@ -57,14 +58,15 @@ export function ProjectsPage(props: ProjectsPageProps) {
 
   /* ---------- the room, and who is a whole column in it ---------- */
 
-  const [room, setRoom] = useState({ cols: 0, height: 0 });
+  const [room, setRoom] = useState({ width: 0, cols: 0, height: 0 });
   const page = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const el = page.current!;
     const look = () => {
       if (!el.clientWidth) return; // behind another page
-      const next = { cols: Math.max(1, Math.floor((el.clientWidth - SIDES + GAP) / (LEAST + GAP))), height: el.clientHeight };
-      setRoom((r) => (r.cols === next.cols && r.height === next.height ? r : next));
+      const width = el.clientWidth - SIDES;
+      const next = { width, cols: Math.max(1, Math.floor((width + GAP) / (LEAST + GAP))), height: el.clientHeight };
+      setRoom((r) => (r.width === next.width && r.height === next.height ? r : next));
     };
     look();
     const ro = new ResizeObserver(look);
@@ -78,6 +80,16 @@ export function ProjectsPage(props: ProjectsPageProps) {
     [ids, kept, room.cols, model.offline], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const [open, folded] = [shown.filter((c) => whole.has(c.id)), shown.filter((c) => !whole.has(c.id))];
+  const there = Math.min(room.cols, open.length + Number(folded.length > 0)) || 1; // columns that he sees at once
+  const wide = Math.min(WIDEST, (room.width - (there - 1) * GAP) / there);
+  const seen = Math.max(1, Math.floor((room.width - sideWidth + GAP + 1) / (wide + GAP)));
+
+  // Where he is in the columns, when there are more than he sees.
+  const strip = useRef<HTMLDivElement>(null);
+  const [from, setFrom] = useState(0);
+  const onScroll = () => setFrom(Math.round((strip.current?.scrollLeft ?? 0) / (wide + GAP)));
+  const right = [...open, ...folded].filter((c, i) => (i < open.length ? i : open.length) >= from + seen);
+  const turn = (by: number) => strip.current?.scrollBy({ left: by * (wide + GAP), behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
 
   useEffect(() => {
     if (!left || !room.cols) return;
@@ -88,7 +100,7 @@ export function ProjectsPage(props: ProjectsPageProps) {
 
   /* ---------- what he does ---------- */
 
-  const [older, setOlder] = useSession<boolean>('projects:older', false); // the line across all of them is open
+  const [older, setOlder] = useSession<Id[]>('projects:older', []); // of these he wants to see more of what rests
   const latest = useRef(props);
   latest.current = props;
   const act = useMemo<Doing>(
@@ -97,13 +109,16 @@ export function ProjectsPage(props: ProjectsPageProps) {
       keep: (what, id) => latest.current.onKeep(what, id),
       task: (projectId, id) => latest.current.onTask(projectId, id),
       chat: (id) => latest.current.onNewChat(id),
+      older: (id) => setOlder((was) => (was.includes(id) ? was.filter((x) => x !== id) : [...was, id])),
+      menu: (c, x, y) => setMenu({ c, x, y }),
       map(id) {
         left = { id, y: page.current?.scrollTop ?? 0 };
         latest.current.onMap(id);
       },
     }),
-    [],
+    [setOlder],
   );
+  const [menu, setMenu] = useState<{ c: Column; x: number; y: number } | null>(null);
   const names = open.map((c) => c.id);
   const move = (id: Id, by: number) => {
     const to = names.indexOf(id) + by;
@@ -142,11 +157,10 @@ export function ProjectsPage(props: ProjectsPageProps) {
   const asks = shown.flatMap((c) => c.asks);
   const total = { chats: all.reduce((n, c) => n + c.chats, 0), agents: all.reduce((n, c) => n + c.agents, 0) };
   const lastOne = shown.reduce<Column | null>((a, c) => (c.last && c.last.at > (a?.last?.at ?? '') ? c : a), null);
-  const rests = open.reduce((n, c) => n + c.rests.length, 0);
   const most = Math.max(4, Math.floor((room.height - OVER) / PIECE));
   return (
     <div className="pj-box">
-      <main className="pj c-page" ref={page} aria-label="All projects" data-held={held ?? undefined} style={{ paddingRight: sideWidth ? sideWidth + GAP : undefined }} onKeyDown={onKeyDown} onPointerDown={carry}>
+      <main className="pj c-page" ref={page} aria-label="All projects" data-held={held ?? undefined} onKeyDown={onKeyDown} onPointerDown={carry}>
         <header className="pj-top">
           {!model.offline && <h1>{goesOn(total) || 'Nobody is at work'}</h1>}
           {asks.length > 0 ? (
@@ -170,20 +184,28 @@ export function ProjectsPage(props: ProjectsPageProps) {
               </p>
             )),
           )}
+          {(right.length > 0 || from > 0) && (
+            <nav aria-label="More projects">
+              {from > 0 && (
+                <button onClick={() => turn(-seen)}>
+                  <Icon name="back" /> {from} to the left
+                </button>
+              )}
+              {right.length > 0 && (
+                <button title={right.map((c) => c.name).join(', ')} onClick={() => turn(seen)}>
+                  {right.length} more to the right{right.length <= 3 && `: ${right.map((c) => c.name).join(', ')}`} <Icon name="chevron" />
+                </button>
+              )}
+            </nav>
+          )}
         </header>
         {room.cols > 0 && (
-          <div className="pj-all">
-            <div className="pj-cols" style={{ '--n': open.length } as React.CSSProperties}>
+          <div className="pj-all" ref={strip} onScroll={onScroll} style={{ '--n': open.length, '--w': `${wide}px`, '--covered': `${sideWidth}px` } as React.CSSProperties}>
+            <div className="pj-cols">
               {open.map((c, i) => (
-                <Whole key={c.id} at={i + 1} c={c} now={beat} most={most} older={older} opened={opened} act={act} held={held === c.id} offline={model.offline} />
+                <Whole key={c.id} at={i + 1} c={c} now={beat} most={most} older={older.includes(c.id)} opened={opened} act={act} held={held === c.id} offline={model.offline} />
               ))}
-              {rests > 0 && (
-                <div className="pj-ground">
-                  <button aria-expanded={older} onClick={() => setOlder(!older)}>
-                    {rests} at rest <Icon name={older ? 'up' : 'down'} />
-                  </button>
-                </div>
-              )}
+              <div className="pj-ground" />
             </div>
             {folded.length > 0 && (
               <aside className="pj-folded" aria-label="Folded projects">
@@ -211,6 +233,23 @@ export function ProjectsPage(props: ProjectsPageProps) {
           )}
         </footer>
       </main>
+      {menu && (
+        <Menu
+          label={`More of ${menu.c.name}`}
+          at={menu}
+          onClose={(back) => {
+            setMenu(null);
+            if (back) page.current?.querySelector<HTMLElement>(`[data-head="${CSS.escape(menu.c.id)}"]`)?.focus();
+          }}
+          items={[
+            { label: whole.has(menu.c.id) ? 'Fold' : 'Open the column', keys: 'F', onPick: () => act.keep(whole.has(menu.c.id) ? 'fold' : 'open', menu.c.id) },
+            { label: 'Hide', keys: 'H', title: 'Its questions still come through', onPick: () => act.keep('hide', menu.c.id) },
+            'line',
+            { label: 'New chat here', keys: 'N', onPick: () => act.chat(menu.c.id) },
+            { label: 'Open its map', onPick: () => act.map(menu.c.id) },
+          ]}
+        />
+      )}
       {children}
     </div>
   );
@@ -222,6 +261,8 @@ interface Doing {
   map(id: Id): void;
   task(projectId: Id, taskId: Id): void;
   chat(projectId: Id): void;
+  older(projectId: Id): void;
+  menu(c: Column, x: number, y: number): void;
 }
 
 const whenOf = (at: string, now: number) => {
@@ -234,23 +275,36 @@ const whenOf = (at: string, now: number) => {
 function Head({ c, folded, offline, act }: { c: Column; folded?: boolean; offline: boolean; act: Doing }) {
   const says = goesOn(c);
   return (
-    <header className="pj-head">
+    <header
+      className="pj-head"
+      onContextMenu={(e) => {
+        e.preventDefault();
+        act.menu(c, e.clientX, e.clientY);
+      }}
+    >
       <h2>
         <button data-head={c.id} title="Open its map" onClick={() => act.map(c.id)}>
           {c.name}
         </button>
       </h2>
-      <MenuButton
-        label={`More of ${c.name}`}
-        icon="more"
-        items={[
-          { label: folded ? 'Open the column' : 'Fold', keys: 'F', onPick: () => act.keep(folded ? 'open' : 'fold', c.id) },
-          { label: 'Hide', keys: 'H', title: 'Its questions still come through', onPick: () => act.keep('hide', c.id) },
-          'line',
-          { label: 'New chat here', keys: 'N', onPick: () => act.chat(c.id) },
-          { label: 'Open its map', onPick: () => act.map(c.id) },
-        ]}
-      />
+      <div className="pj-acts">
+        <button title={folded ? 'Show it as a whole column (F)' : 'Only its head stays, at the right (F)'} onClick={() => act.keep(folded ? 'open' : 'fold', c.id)}>
+          {folded ? 'Open' : 'Fold'}
+        </button>
+        <button title="Its questions still come through (H)" onClick={() => act.keep('hide', c.id)}>
+          Hide
+        </button>
+        <button
+          aria-label={`More of ${c.name}`}
+          aria-haspopup="menu"
+          onClick={(e) => {
+            const b = e.currentTarget.getBoundingClientRect();
+            act.menu(c, b.left, b.bottom + 4);
+          }}
+        >
+          <Icon name="more" />
+        </button>
+      </div>
       {!folded && (
         <p>
           {c.asks.length > 0 && <b>{c.asks.length === 1 ? '1 asks you' : `${c.asks.length} ask you`}</b>}
@@ -301,7 +355,8 @@ const Whole = memo(function Whole({ at, c, now: beat, most, older, opened, held,
   useEffect(() => setRest(false), [older]);
   const { pieces, more } = useMemo(() => fitted(c.pieces, every ? Infinity : most), [c.pieces, every, most]);
   const fresh = c.rests.filter((r) => r.text || r.ready).length;
-  const rows = c.rests.slice(0, rest ? undefined : older ? SOME : Math.max(FEW, Math.min(fresh, FEW + 2)));
+  const few = Math.max(FEW, Math.min(fresh, FEW + 2));
+  const rows = c.rests.slice(0, !older ? few : rest ? undefined : SOME);
   const under = c.rests.length - rows.length;
   return (
     <section className="pj-col" style={{ gridColumn: at }} data-col={c.id} aria-label={c.name} data-is={held ? 'held' : undefined}>
@@ -328,12 +383,20 @@ const Whole = memo(function Whole({ at, c, now: beat, most, older, opened, held,
         )}
       </div>
       <div className="pj-rests">
+        {c.rests.length > 0 &&
+          (c.rests.length > few ? (
+            <button className="pj-count" aria-expanded={older} onClick={() => act.older(c.id)}>
+              {c.rests.length} at rest <Icon name={older ? 'up' : 'down'} />
+            </button>
+          ) : (
+            <p className="pj-count">{c.rests.length} at rest</p>
+          ))}
         {rows.map((r) => (
           <Resting key={r.id} r={r} now={now} opened={opened} act={act} />
         ))}
-        {(under > 0 || rest) && (
-          <button className="pj-more" onClick={() => setRest(!rest)}>
-            {rest ? 'Show fewer' : `${under} older`}
+        {older && under > 0 && (
+          <button className="pj-more" onClick={() => setRest(true)}>
+            {under} older
           </button>
         )}
       </div>
@@ -462,7 +525,7 @@ function walk(page: HTMLElement, from: HTMLElement, key: string): boolean {
   let to: HTMLElement | undefined | null;
   if (side) to = cols[n < 0 ? 0 : n + side]?.querySelector<HTMLElement>('[data-head]');
   else if (by && col) {
-    const all = [...col.querySelectorAll<HTMLElement>('button')].filter((b) => !b.closest('.ui-drop'));
+    const all = [...col.querySelectorAll<HTMLElement>('button')].filter((b) => !b.closest('.pj-acts'));
     to = all[all.indexOf(from) + by];
   } else if (by) to = cols[0]?.querySelector<HTMLElement>('[data-head]');
   to?.focus();
