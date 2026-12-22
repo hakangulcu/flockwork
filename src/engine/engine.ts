@@ -1243,7 +1243,7 @@ export class Engine {
     return `{"type":"transcript","event":{"chatId":${JSON.stringify(chatId)},"seq":${seq},"at":${JSON.stringify(at)},"item":${this.store.itemText(item)}}}`;
   }
 
-  // The same for a window from before protocol 62, which knows no news in parts.
+  // The same for a window of another protocol, which may know no news in parts.
   forOldWindow(event: EngineEvent): EngineEvent {
     if (event.type === 'live') {
       const { chatId, kind } = event.live;

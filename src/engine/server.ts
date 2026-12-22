@@ -6,7 +6,7 @@ import type { Duplex } from 'node:stream';
 import { timingSafeEqual } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { appError } from '../shared/clean.js';
-import type { EngineEvent, WindowCommand } from '../shared/protocol.js';
+import { PROTOCOL_VERSION, type EngineEvent, type WindowCommand } from '../shared/protocol.js';
 import type { Engine } from './engine.js';
 import type { Viewer } from './screens.js';
 import { handleMcpRequest } from './mcp.js';
@@ -99,7 +99,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   // One message per round of the event loop: a window that opens asks for the transcripts of many chats at once.
   const wss = new WebSocketServer({ noServer: true, allowSynchronousEvents: false });
   const windows = new Map<WebSocket, Duplex>();
-  const old = new Set<WebSocket>(); // windows and tools that did not say that they know protocol 62
+  const old = new Set<WebSocket>(); // windows and tools that did not say that they speak this protocol
   // What a window is told in one round of the event loop goes out together at its end: a step of a chat is several events,
   // and each write of its own takes longer than all the rest that sending it does.
   let held: Duplex[] = [];
@@ -140,7 +140,7 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       if (!hostOk(req.headers.host) || !originOk(req.headers.origin)) return refuse(socket, 403, 'Forbidden');
       wss.handleUpgrade(req, socket, head, (ws) => {
         windows.set(ws, socket);
-        if (!(Number(url.searchParams.get('protocol')) >= 62)) old.add(ws);
+        if (url.searchParams.get('protocol') !== String(PROTOCOL_VERSION)) old.add(ws);
         // Closing a window never stops a chat.
         const viewer: Viewer = { send: (event) => send(ws, event), waiting: () => ws.bufferedAmount };
         ws.on('close', () => {

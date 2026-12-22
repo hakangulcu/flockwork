@@ -721,7 +721,7 @@ export interface TranscriptPart {
 // Text that is still being written, or the last part of a shell command's output. Only what was added is sent: `from` is the
 // length at which it starts, 0 for all of it so far, as when a window connects or the text does not go on from the last one
 // (then it is another text, with a higher `nr`). Never stored; the transcript item of the same kind (shell_end for 'shell')
-// takes its place, and an empty text takes it back. Without `nr`, for a window from before protocol 62, it is all of it.
+// takes its place, and an empty text takes it back. Without `nr`, for a window of another protocol, it is all of it.
 export interface LiveText {
   chatId: Id;
   kind: 'assistant_text' | 'thinking' | 'shell';
@@ -1209,8 +1209,8 @@ export interface EngineReady {
   protocolVersion: number;
 }
 
-// The window connects to ws://127.0.0.1:<port>/?token=<token>&protocol=<PROTOCOL_VERSION>. Without 62 or more there, a chat's
-// events have its commands in them.
+// The window connects to ws://127.0.0.1:<port>/?token=<token>&protocol=<PROTOCOL_VERSION>. Without this number there, a
+// chat's events have its commands in them.
 // The engine listens on 127.0.0.1 only, refuses a wrong or missing token,
 // and refuses any Origin header not listed in ORCHESTRATOR_ALLOWED_ORIGINS (comma separated).
 // ORCHESTRATOR_DATA_DIR sets where the engine keeps its state;

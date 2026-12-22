@@ -10,7 +10,7 @@ import { createClaudeAccountFolder, createGeminiAccountFolder, loadAccountEntrie
 import { claudeConfigRoot, encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { isPidAlive, processStart } from '../../src/engine/adapters/common.js';
 import { Store } from '../../src/engine/store.js';
-import { CHAT_TOOLS } from '../../src/shared/protocol.js';
+import { CHAT_TOOLS, PROTOCOL_VERSION } from '../../src/shared/protocol.js';
 import { fakeAuthProcess, gate, git, startHarness, type Harness } from './harness.js';
 
 let h: Harness;
@@ -696,14 +696,14 @@ describe('the full-size chat view', () => {
     const command = (name: string) => ({ name, description: `${name} it`, hint: '' });
     h.proc('A').emit({ type: 'commands', commands: ['compact', 'logout', 'clear', 'review', '__internal'].map(command) });
     expect(h.chat('A').commands).toEqual([command('compact'), command('review')]);
-    // They go to the window once, not with every step; a window from before protocol 62 gets them with the chat.
+    // They go to the window once, not with every step; a window of another protocol gets them with the chat.
     const heard = (protocol: string) => {
       const ws = new WebSocket(`ws://127.0.0.1:${h.server.port}/?token=${h.token}${protocol}`);
       const events: EngineEvent[] = [];
       ws.on('message', (data) => events.push(JSON.parse(String(data)) as EngineEvent));
       return { ws, events, chats: () => events.flatMap((e) => (e.type === 'chat' && e.chat.id === h.chat('A').id ? [e.chat] : [])) };
     };
-    const [now, old] = [heard('&protocol=62'), heard('')];
+    const [now, old] = [heard(`&protocol=${PROTOCOL_VERSION}`), heard('')];
     await h.waitFor(() => now.events.length && old.events.length, 'both snapshots');
     h.proc('A').emit({ type: 'commands', commands: [command('compact')] });
     h.proc('A').emit({ type: 'image_input', supported: false });

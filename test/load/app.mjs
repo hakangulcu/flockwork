@@ -95,7 +95,7 @@ export class App extends EventEmitter {
           from = m.pid;
           this.probe = socket;
           this.starts.push({ from: m.began, ready: null });
-        } else if (m.type === 'ready') this.listenTo({ pid: from, port: m.port, token: m.token });
+        } else if (m.type === 'ready') this.listenTo({ pid: from, port: m.port, token: m.token, protocol: m.protocolVersion });
         else if (m.type === 'block') this.blocks.push(m);
         else if (m.type === 'helpers') for (const [k, n] of Object.entries(m.helpers)) this.helpers[k] = (this.helpers[k] ?? 0) + n;
         else if (m.type === 'page') this.emit('page');
@@ -126,7 +126,7 @@ export class App extends EventEmitter {
   listenTo(engine) {
     this.engine = engine;
     this.starts.at(-1).ready = Date.now();
-    const ws = (this.ws = new WebSocket(`ws://127.0.0.1:${engine.port}/?token=${engine.token}&protocol=62`, { maxPayload: 1 << 30 }));
+    const ws = (this.ws = new WebSocket(`ws://127.0.0.1:${engine.port}/?token=${engine.token}&protocol=${engine.protocol}`, { maxPayload: 1 << 30 }));
     ws.on('error', () => {});
     ws.on('close', () => {
       if (this.ws !== ws) return;

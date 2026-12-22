@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
-import type { EngineEvent, LiveText, TranscriptEvent, TranscriptItem } from '../../src/shared/protocol.js';
+import { PROTOCOL_VERSION, type EngineEvent, type LiveText, type TranscriptEvent, type TranscriptItem } from '../../src/shared/protocol.js';
 import { Store } from '../../src/engine/store.js';
 import { gate, startHarness, type Harness } from './harness.js';
 
@@ -233,7 +233,7 @@ describe('text while it is written', () => {
       ws.on('message', (d) => ((e: EngineEvent) => e.type === 'live' && got.push(e.live))(JSON.parse(String(d))));
       return { ws, got };
     };
-    const [now, old] = [joins('&protocol=62'), joins('')];
+    const [now, old] = [joins(`&protocol=${PROTOCOL_VERSION}`), joins('')];
     await h.waitFor(() => now.got.length && old.got.length, 'the text so far');
     expect(now.got).toMatchObject([{ text, from: 0 }]);
     proc.emit({ type: 'partial', kind: 'assistant_text', text: (text += 'more') });
