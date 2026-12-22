@@ -35,7 +35,7 @@ export class LimitReadings {
   private readonly asked = new Map<Id, number>(); // when a CLI last answered, or failed to
   private readonly rerun = new Set<Id>(); // a turn ended while a read was in flight
   private readonly unsupported = new Set<Id>(); // CLI cannot report limits at all; cleared on rescan
-  private readonly guesses = new Set<IsoTime>(); // resets that nobody has said: until then the app counts an account as full
+  private readonly guesses = new Set<IsoTime>(); // resets that nobody has said: until then the app counts an account as full (blockedGuess)
   private readonly atStart: Set<Id>; // accounts not probed since the app started: room they have then may be hours old
 
   constructor(
@@ -47,6 +47,12 @@ export class LimitReadings {
     this.atStart = new Set(accounts);
     this.poll = { ...LIMITS_POLL, ...poll };
     this.paces = new Paces(host.store);
+  }
+
+  // What was stored of an account before the app started.
+  load(limits: AccountLimits): void {
+    this.limits.set(limits.accountId, limits);
+    for (const l of [limits, ...Object.values(limits.models ?? {})]) if (l.blockedGuess && l.blockedUntil) this.guessed(l.blockedUntil);
   }
 
   accountFull(accountId: Id): { full: boolean; resetsAt: string | null } {
@@ -155,15 +161,15 @@ export class LimitReadings {
             entry.blockedAt ??= this.iso();
           }
         }
-        nextModels[key] = entry;
+        nextModels[key] = this.marked(entry);
       } else if (prevM) {
         const prevResetFuture = prevM.resetsAt && Date.parse(prevM.resetsAt) > now;
         if (prevMB || (prevM.usedPct != null && (prevM.usedPct < 100 || prevResetFuture))) {
-          nextModels[key] = {
+          nextModels[key] = this.marked({
             ...(prevM.usedPct != null ? { usedPct: prevM.usedPct } : {}),
             resetsAt: prevM.resetsAt,
             ...(prevMB ? { blockedUntil: prevMB, ...(prevMBAt ? { blockedAt: prevMBAt } : {}) } : {}),
-          };
+          });
         }
       }
     }
@@ -183,6 +189,7 @@ export class LimitReadings {
       limits.blockedUntil = reset;
       limits.blockedAt ??= this.iso();
     }
+    this.marked(limits);
     const pace = this.paces.read(limits, incomingModels ?? {}, now, asked).filter((p) => !limits.blockedUntil && !(p.model && limits.models?.[p.model]?.blockedUntil));
     if (pace.length) limits.pace = pace;
     this.host.store.putLimits(limits);
@@ -198,9 +205,9 @@ export class LimitReadings {
     const existing = prev?.blockedUntil && Date.parse(prev.blockedUntil) > now ? prev.blockedUntil : null;
     const blockedUntil = existing && Date.parse(existing) > Date.parse(until) ? existing : until;
     const blockedAt = this.iso();
-    const limits: AccountLimits = prev
-      ? { ...prev, blockedUntil, blockedAt, pace: undefined }
-      : { accountId, fiveHour: null, weekly: null, updatedAt: blockedAt, blockedUntil, blockedAt };
+    const limits: AccountLimits = this.marked(
+      prev ? { ...prev, blockedUntil, blockedAt, pace: undefined } : { accountId, fiveHour: null, weekly: null, updatedAt: blockedAt, blockedUntil, blockedAt },
+    );
     this.limits.set(accountId, limits);
     this.host.store.putLimits(limits);
     this.host.emit({ type: 'limits', limits });
@@ -215,12 +222,12 @@ export class LimitReadings {
     const existing = prevEntry?.blockedUntil && Date.parse(prevEntry.blockedUntil) > now ? prevEntry.blockedUntil : null;
     const blockedUntil = existing && Date.parse(existing) > Date.parse(until) ? existing : until;
     const blockedAt = this.iso();
-    const entry: ModelLimit = {
+    const entry: ModelLimit = this.marked({
       ...(prevEntry?.usedPct != null ? { usedPct: prevEntry.usedPct } : {}),
       resetsAt: resetsAt ?? prevEntry?.resetsAt ?? null,
       blockedUntil,
       blockedAt,
-    };
+    });
     const models = { ...(prev?.models ?? {}), [modelKey]: entry };
     const limits: AccountLimits = prev
       ? { ...prev, models, pace: prev.pace?.filter((p) => p.model !== modelKey) }
@@ -235,6 +242,18 @@ export class LimitReadings {
     const at = new Date(now + this.host.limitRetryMs).toISOString();
     this.guesses.add(at);
     return at;
+  }
+
+  // Says beside the end of a block whether it is such a guess: for the window, and for the next start of the app.
+  private marked<T extends { blockedUntil?: IsoTime | null; blockedGuess?: true }>(limit: T): T {
+    if (limit.blockedUntil && this.isGuess(limit.blockedUntil)) limit.blockedGuess = true;
+    else delete limit.blockedGuess;
+    return limit;
+  }
+
+  // It was one before the app started.
+  guessed(resetsAt: IsoTime): void {
+    this.guesses.add(resetsAt);
   }
 
   // Is this reset such a guess? No text may name it as a fact.

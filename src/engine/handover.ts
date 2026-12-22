@@ -134,16 +134,21 @@ export interface PickHandoverInput {
   currentEffort?: Effort | null;
 }
 
-// Picks the next account to take over when a chat's account is full, or null when handover is off or none is free.
-// In most_weekly mode, accounts with a fresh known weekly reading always rank ahead of accounts with unknown/stale
-// readings (an unmeasured account is never treated as 100% left, and is only tried as a fallback when no known account is free).
-export function pickHandoverAccount(input: PickHandoverInput): Account | null {
+// An account that may take the chat over once it has room. models: those that must have room there.
+interface Taker {
+  account: Account;
+  order: number;
+  models: (string | null)[];
+}
+
+// The accounts that may take a chat over, full or not.
+export function handoverTakers(input: PickHandoverInput): Taker[] {
   const handover = input.rules.handover;
-  if (!handover || handover.mode === 'off' || handover.accounts.length === 0) return null;
+  if (!handover || handover.mode === 'off') return [];
 
   const currentAccount = input.currentAccountId ? input.accounts.get(input.currentAccountId) : undefined;
   const seen = new Set<Id>();
-  const eligible: { account: Account; order: number; weeklyLeft: number | null; sameProvider: boolean }[] = [];
+  const takers: Taker[] = [];
   for (let i = 0; i < handover.accounts.length; i++) {
     const id = handover.accounts[i]!;
     if (seen.has(id) || id === input.currentAccountId || input.triedAccounts.has(id)) continue;
@@ -167,25 +172,31 @@ export function pickHandoverAccount(input: PickHandoverInput): Account | null {
     if (accountRefusal(input.rules, account)) continue;
     if (input.currentAccountId && input.isWalled?.(input.currentAccountId, id)) continue;
     if (input.cannotRun(account)) continue;
-    const lim = input.limits.get(id);
-    if (isAccountFull(lim, input.now).full) continue;
-    if (isModelFull(lim, input.requiredModel, input.now).full) continue;
+    const models = [input.requiredModel ?? null];
     if (currentAccount && input.currentModel) {
       const mapped = mapModelAndEffort(currentAccount, account, input.currentModel, input.currentEffort ?? null, input.rules);
       if (input.requiredModel && !sameModelFamily(currentAccount, input.currentModel, account, mapped.model)) continue;
-      if (isModelFull(lim, claudeModelKey(mapped.model, account.models), input.now).full) continue; // the model it would have there
+      models.push(claudeModelKey(mapped.model, account.models)); // the model it would have there
     } else if (input.requiredModel && input.currentProvider !== null && account.provider !== input.currentProvider) {
       continue;
     }
-    eligible.push({
-      account,
-      order: i,
-      weeklyLeft: input.requiredModel ? modelWeeklyLeftPct(lim, input.requiredModel, input.now) : weeklyLeftPct(lim, input.now),
-      sameProvider: input.currentProvider !== null && account.provider === input.currentProvider,
-    });
+    takers.push({ account, order: i, models });
   }
+  return takers;
+}
+
+// Picks the next account to take over when a chat's account is full, or null when handover is off or none is free.
+// In most_weekly mode, accounts with a fresh known weekly reading always rank ahead of accounts with unknown/stale
+// readings (an unmeasured account is never treated as 100% left, and is only tried as a fallback when no known account is free).
+export function pickHandoverAccount(input: PickHandoverInput): Account | null {
+  const eligible = handoverTakers(input).flatMap(({ account, order, models }) => {
+    const lim = input.limits.get(account.id);
+    if (isAccountFull(lim, input.now).full || models.some((m) => isModelFull(lim, m, input.now).full)) return [];
+    const weeklyLeft = input.requiredModel ? modelWeeklyLeftPct(lim, input.requiredModel, input.now) : weeklyLeftPct(lim, input.now);
+    return [{ account, order, weeklyLeft, sameProvider: input.currentProvider !== null && account.provider === input.currentProvider }];
+  });
   if (!eligible.length) return null;
-  if (handover.mode === 'order') return eligible[0]!.account;
+  if (input.rules.handover!.mode === 'order') return eligible[0]!.account;
 
   // most_weekly: known fresh weekly readings first (highest left, tie-break same provider then list order);
   // unknown/stale/unreported accounts only as fallback when no known account is free.
