@@ -9,6 +9,7 @@ import { makeDemo } from './data';
 import { withDay } from './days';
 import { DemoEngine } from './engine';
 import { withMapDay } from './map-day';
+import { withQuietDay } from './quiet-day';
 import { withSwarm } from './swarm';
 
 // Demo data is typed against protocol.ts (npm run typecheck); these tests check it hangs together,
@@ -25,6 +26,7 @@ describe.each([
   ['a day for the map', withMapDay(makeDemo(T), T)],
   ['a day with 200 chats', withMapDay(makeDemo(T), T, 200)],
   ['a day with little on it', withMapDay(makeDemo(T), T, 'few')],
+  ['a quiet day', withQuietDay(makeDemo(T), T)],
 ])('%s', (_, demo) => {
   const state = demo.events.reduce(reduce, initialState);
   const app = state.app!;
