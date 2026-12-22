@@ -110,6 +110,7 @@ const anew = (m: Model) => {
 // Fits all at once, in the roomiest way that can be read. soft: the look glides there.
 export function settle(m: Model, soft = false): void {
   if (!m.auto) return;
+  for (const c of m.chats) c.kept = 0;
   const [was, alive]: [Look, boolean] = [[m.k, m.tx, m.ty], m.alive];
   m.alive = false;
   setScale(m, 1);

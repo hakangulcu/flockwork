@@ -38,7 +38,11 @@ The new map cannot do these yet; the earlier look has them: areas of tasks and f
 
 ## Home, the map and the top bar
 
-The window opens on **Home**. Its first lines say how many chats need you, how many work, and which account is used up or has less than 15% of its week or of its 5 hours left. Below them it shows, from top to bottom:
+The window opens where you left it, also after you quit the app: on the same page, with the chat or task that was open at the right. The first time, and when that project, chat or task is gone, it opens on **Home**.
+
+What you typed and did not send waits in its field for 14 days, also after a restart: in a chat, in **New chat** and **New task**, in your own answer to a question and in **Send back** of a task. It is kept only on this Mac, in the app's data folder. Pasted images are not kept. The demo keeps its own, and changes nothing of yours.
+
+**Home**: its first lines say how many chats need you, how many work, and which account is used up or has less than 15% of its week or of its 5 hours left. Below them it shows, from top to bottom:
 
 - **What needs you**, a line for each chat, with the reason in words and its buttons: first what wants a permission, then what asks you something, is stuck, crashed or is at its limit with no way on. Of each kind the one that others wait for comes first, then the oldest, and a line says how many chats wait for it. When there are more than nine, the last line stands for those after the eighth ("4 more: 3 questions, 1 crashed"). Answer, allow, deny or stop right there. A command that the line cannot show whole opens with **See what** before you can allow it: line by line, with signs that cannot be seen or that turn the reading direction written out, such as `⟨U+202E⟩`. If a chat has several things for you, the oldest shows and the line says how many more there are.
 - **At work now**: one list of the tasks and of the chats outside them, each with its project, what it does and for how long. A chat in a terminal says so, and stands in the same group as on the map: in its task, among those in your terminals or in the Claude app, or with the shared chats. Chats at rest are in one line below ("Eight quiet chats, the last one 13 h ago"); **Show** lists them.
@@ -162,7 +166,7 @@ A Claude chat that runs in a terminal outside the app shows its subagents too, w
 
 ## Running shell commands (`!command`)
 
-Typing `!command` runs a command in the chat's folder with your login shell, as you, even while the chat is working. Only you can start one, from the app window. It starts no turn: the command and its output are placed ahead of the chat's next turn, with long output trimmed in the middle. `Esc` ends it together with everything it started; quitting, removing the chat or finishing the task does the same.
+Typing `!command` runs a command in the chat's folder with your login shell, as you, even while the chat is working. Only you can start one, from the app window. It starts no turn: the command and its output are placed ahead of the chat's next turn, with long output trimmed in the middle. `Esc` in the message box, or **End the command**, ends it together with everything it started; quitting, removing the chat or finishing the task does the same.
 
 ## Chats that are open on this Mac
 
@@ -186,7 +190,7 @@ Every Claude or Gemini chat that you have open in a terminal, and every Claude C
 
 ## Importing outside chats
 
-**Import** lists your outside Claude and Gemini chats across all accounts, starting with those from the current project's repository and worktrees. Sessions created by Orchestrator and subagent files are left out of the list; **Show removed app chats** adds the chats that you removed, those on a local model too. A chat that is new here runs in **Auto**, so it does not ask you before each command; one on a local model starts in **Ask first**, and a removed one keeps its mode.
+**Import** lists your outside Claude and Gemini chats across all accounts, starting with those from the current project's repository and worktrees. An account whose chats could not be read is named, with **Try again**. Sessions created by Orchestrator and subagent files are left out of the list; **Show removed app chats** adds the chats that you removed, those on a local model too. A chat that is new here runs in **Auto**, so it does not ask you before each command; one on a local model starts in **Ask first**, and a removed one keeps its mode.
 
 - Each chat goes to the project of its folder, unless you choose another one; where a folder belongs to no project, you are asked.
 - Pick one or several chats and place them in **Shared** or an open task: each joins the map with its recent messages and a card built from its title, branch and recent prompts.
@@ -240,4 +244,6 @@ They are never captured inside text fields, dialogs or a CLI's own screen.
 - **Stop** ends a chat's turn, its CLI and the commands it runs, while keeping the chat on the map. It resumes only when you write to it, or when you write to another chat that then uses it. What one of its commands left running in the background with `&` can go on, also after quitting or finishing the task: end that yourself.
 - **Remove from the map** also takes the chat off the map and out of the app; its session stays with its CLI, and **Import** (with **Show removed app chats**) can bring it back.
 - **Remove project** does the same for a project with all its tasks and chats: nothing on disk changes, and adding the repository again brings it back.
-- **Closing the window vs quitting.** Closing the window does not stop working chats. Quitting (`Cmd+Q`) asks first when chats or a `!command` are running, stops them cleanly, and lets you continue the chats when you open the app again. `Ctrl+C` in the terminal of `npm run app`, or closing that terminal, does the same as `Cmd+Q`: after **Cancel** the app goes on, also without its terminal. If the app ended without closing (a crash, a power cut), the next start says so once, with the time.
+- **Undo** shows for a few seconds after you remove something or dismiss a suggested task. Quitting in that time does not forget it: the next start carries it out, again with **Undo**.
+- **What you wrote and did not send** in a chat or in New chat is still there after a quit; images are not.
+- **Closing the window vs quitting.** Closing the window does not stop working chats. Quitting (`Cmd+Q`) asks first when chats or a `!command` are running, or changes in Settings are not saved. It stops them cleanly, and lets you continue the chats when you open the app again. `Ctrl+C` in the terminal of `npm run app`, or closing that terminal, does the same as `Cmd+Q`: after **Cancel** the app goes on, also without its terminal. If the app ended without closing (a crash, a power cut), the next start says so once, with the time.

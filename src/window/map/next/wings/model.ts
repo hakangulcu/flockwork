@@ -38,6 +38,7 @@ export interface Agent {
   side: Wing | null;
   half: Half;
   indent: boolean;
+  listed: boolean; // what it brought stands under the card of its chat
   head: string | null; // the name of the team that starts with it
   x: number;
   y: number;
@@ -157,6 +158,7 @@ export interface Chat {
   Y: number;
   vis: number;
   h?: number;
+  kept: number; // the room its card had while it asked
   askH: number; // px of the map that the buttons of its question take
   askY: number; // where they stand, from the middle of the card
   U: number;
@@ -257,7 +259,7 @@ export type Colour = (typeof COLOURS)[number];
 
 // The numbers of values.css by their names there.
 export const NUMBERS = [
-  'window', 'type-name', 'type-words', 'type-small', 'type-least', 'card-w', 'card-pad', 'card-r', 'him-r', 'line-lead', 'line-talk', 'line-agent', 'gap-many', 'many', 'ink-lead', 'ink-agent', 'ink-lead-light', 'ink-agent-light', 'dim',
+  'window', 'type-name', 'type-words', 'type-small', 'type-least', 'card-w', 'card-h', 'card-pad', 'card-r', 'him-r', 'line-lead', 'line-talk', 'line-agent', 'gap-many', 'many', 'ink-lead', 'ink-agent', 'ink-lead-light', 'ink-agent-light', 'dim',
   'say', 'foot', 'gap', 'talk-open', 'talk-shut', 'type-newest', 'row', 'order', 'lane', 'list', 'mark', 'steps', 'wing', 'wing-many', 'bend', 'name-w', 'name-w-many',
   'dots', 'head', 'note-w', 'notes', 'new', 'type-team', 'him-wing', 'him-bare', 'him-many', 'kids-wing', 'kids-bare', 'fork', 'silent', 'fresh', 'large', 'stay',
 ] as const;
