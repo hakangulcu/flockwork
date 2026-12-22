@@ -131,7 +131,7 @@ describe('the look for merges, when it knows a branch already', () => {
 describe('the agents of an agy chat in a terminal, when the app begins to follow it', () => {
   const MAIN = 'aaaaaaaa-0000-4222-8333-444444444444';
   let root = '';
-  let since = 0; // when the CLI began
+  let since: number | null = 0; // when the CLI began; null: not known yet
   const spies: { mockRestore(): void }[] = [];
   const at = (session: string) => logOf(geminiBrainDir({ configDir: null }, path.join(root, 'home')), session);
   const steps = new Map<string, number>();
@@ -155,8 +155,8 @@ describe('the agents of an agy chat in a terminal, when the app begins to follow
     log(id, { type: 'PLANNER_RESPONSE', content: 'told it' });
     log(parent, { type: 'SYSTEM_MESSAGE', content: `[Message] timestamp=x sender=${id} priority=MESSAGE_PRIORITY_HIGH content=${id} is done` });
   };
-  const start = async (dir: string) => {
-    h = await startHarness({ home: path.join(root, 'home'), dataDir: path.join(root, dir), processes: () => [{ pid: 1, ppid: 0, tty: null, startedAt: 'x', command: '/sbin/launchd' }], openElsewhereCheckMs: 20, followPollMs: 20 });
+  const start = async (dir: string, more: Parameters<typeof startHarness>[0] = {}) => {
+    h = await startHarness({ ...more, home: path.join(root, 'home'), dataDir: path.join(root, dir), processes: () => [{ pid: 1, ppid: 0, tty: null, startedAt: 'x', command: '/sbin/launchd' }], openElsewhereCheckMs: 20, followPollMs: 20 });
     await h.waitFor(() => chat()?.openElsewhere, 'the chat');
   };
   const killed = async (from: string, to: string, meanwhile = () => {}) => {
@@ -260,6 +260,40 @@ describe('the agents of an agy chat in a terminal, when the app begins to follow
     ends('under', 'one');
     ends('one');
     await shows(['one', 'done', null, null], ['under', 'done', null, 'one']);
+  });
+
+  it('is not quiet while one of them writes, whatever that is, and is once they rest, also after a restart', async () => {
+    let clock = Math.ceil(Date.now() / 1_000) * 1_000;
+    const opts = { quietMs: 5_000, quietCheckMs: 10, now: () => clock };
+    const hears = (when: number) => {
+      log('one', { type: 'SYSTEM_MESSAGE', content: 'a word to it' });
+      utimesSync(at('one'), when / 1_000, when / 1_000);
+    };
+    user('go');
+    calls('one');
+    begins('one');
+    runs('one', 'npm test');
+    await start('first', opts);
+    await shows(['one', 'working', 'Running npm test', null]);
+    clock += 10_000;
+    await h.waitFor(() => chat().quietSince, 'nobody writes');
+    hears(clock);
+    await h.waitFor(() => !chat().quietSince, 'a sign of the agent');
+
+    await h.close(true);
+    const last = clock + 60_000;
+    hears(last);
+    clock = last + 3_000;
+    since = null;
+    await start('first', opts);
+    await new Promise((r) => setTimeout(r, 200));
+    since = 0;
+    await h.waitFor(() => agents().length, 'the agent');
+    await new Promise((r) => setTimeout(r, 200));
+    expect(chat().quietSince).toBeNull();
+    clock += 3_000;
+    await h.waitFor(() => chat().quietSince, 'quiet again');
+    expect([...new Set(h.events.flatMap((e) => (e.type === 'chat' && e.chat.quietSince) || []))]).toEqual([new Date(last).toISOString()]);
   });
 
   it('does not show one whose CLI died, or that the user canceled', async () => {

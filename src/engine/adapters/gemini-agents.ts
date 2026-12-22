@@ -52,6 +52,7 @@ export class GeminiAgents {
     private readonly server: string,
     private readonly item: (item: TranscriptItem) => void,
     private readonly unreadable: (line: UnreadableLine) => void,
+    private readonly wrote: (at: number) => void, // one of them wrote, whatever it was: the time of its log
   ) {}
 
   // The subagents the session has now are of earlier runs (a continued session).
@@ -129,7 +130,9 @@ export class GeminiAgents {
   }
 
   private read(child: Child): void {
-    for (const line of child.tail.read()) {
+    const lines = child.tail.read();
+    if (lines.length) this.wrote(this.wroteAt(child.id));
+    for (const line of lines) {
       child.at = Date.now();
       child.seen = true;
       const { when } = this;

@@ -3345,7 +3345,7 @@ export class Engine {
       this.restartIfFree(chat, r);
       const waits = asksUser || !!chat.screenWaits || r.userQuestions.size > 0 || this.atLimit.isAtLimit(id) || r.interrupting || r.outgoing.some((a) => a.call);
       if (!r.proc || !r.inTurn || waits) {
-        this.sign(chat, r);
+        if (!chat.openElsewhere) this.sign(chat, r); // else the follower says it
         continue;
       }
       if (now - r.lastSign < this.quietMs) continue;
