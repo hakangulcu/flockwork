@@ -36,6 +36,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import type { Account, Effort, ImageRef, LimitWindow, ModelInfo, PermissionMode, Provider, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
 import { ClaudeAppAccounts } from './claude-app-account.js';
+import { wholeJson } from '../../shared/text.js';
 import { EDIT_TOOLS, QUESTION_TOOL, READER_SUBAGENT_HOOK, claudeArgs, claudeEnv, cliPermissionMode, epochToIso, findTranscript, hasTranscript, num, ownPids, toQuestions, toolResult, writeMcpConfig, type Json, claudeConfigRoot } from './claude-common.js';
 import { runAuthCommand, startAuthPty } from './auth-pty.js';
 import { claudeOpenSessions, claudeOpenSigns, claudeOpenSince, claudeOutsideStatus, claudeRunningSessions, describeClaudeSession, listClaudeChats, readClaudePeers, readClaudeTranscript } from './claude-history.js';
@@ -654,7 +655,7 @@ export class ClaudeChat implements ChatProcess {
 
   private write(message: Json): void {
     if (this.exited || !this.child.stdin.writable) return;
-    this.child.stdin.write(JSON.stringify(message) + '\n');
+    this.child.stdin.write(wholeJson(message) + '\n');
   }
 
   private writeUser(text: string, images: PromptImage[] = []): string {

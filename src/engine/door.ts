@@ -11,6 +11,7 @@ import { appError, oneLine } from '../shared/clean.js';
 import { LINE_MAX, MESSAGE_MAX, ORCH_VERSION, START_MAX, doorDir, doorPath, lineReader, pathFits, placesPath, type FromDoor, type OrchStart, type ToDoor } from '../shared/orch.js';
 import type { Account, AppState, Chat, Effort, EngineEvent, Id, Project } from '../shared/protocol.js';
 import { startsOnScreen } from '../shared/screen.js';
+import { cutTo } from '../shared/text.js';
 import { claudeConfigRoot } from './adapters/claude-common.js';
 import { expandHome, realPath } from './adapters/common.js';
 import { geminiHome } from './adapters/gemini-common.js';
@@ -168,11 +169,11 @@ function modelFor(account: Account, start: OrchStart, { defaults, policy }: Pick
 }
 
 function nameFor(chats: Chat[], message: string | null): string {
-  const about = plainName((message ?? '').slice(0, 200));
-  const name = (about ? `Terminal: ${about}` : 'Terminal').slice(0, NAME_MAX).trim().replace(/[\ud800-\udbff]$/, '');
+  const about = plainName(cutTo(message ?? '', 200));
+  const name = cutTo(about ? `Terminal: ${about}` : 'Terminal', NAME_MAX).trim();
   const taken = new Set(chats.map((c) => nameKey(c.name)));
   for (let i = 1; ; i++) {
-    const next = i === 1 ? name : `${name.slice(0, NAME_MAX - 4)} ${i}`;
+    const next = i === 1 ? name : `${cutTo(name, NAME_MAX - 4)} ${i}`;
     if (!taken.has(nameKey(next))) return next;
   }
 }

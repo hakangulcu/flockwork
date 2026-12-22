@@ -2,6 +2,7 @@
 // the closed ones.
 import { useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
+import { holds } from '../../shared/text';
 import { Model, ago, clock, foundPlace, shortPath } from '../model';
 import { chatsText } from '../taskFold';
 import { RequestButton } from './AllowButton';
@@ -70,9 +71,9 @@ export function History({ model, view, busy, onContinue, onRemove, onImport, clo
   close: React.ReactNode;
 }) {
   const [filter, setFilter] = useState('');
-  const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+  const typed = holds(filter);
   const all = model.history(view);
-  const fits = (name: string) => (c: Chat) => words.every((w) => `${c.name} ${name} ${c.cwd} ${model.accountOf(c).name}`.toLowerCase().includes(w));
+  const fits = (name: string) => (c: Chat) => !typed || typed(`${c.name} ${name} ${c.cwd} ${model.accountOf(c).name}`);
   const groups = all
     .map((g) => ({ ...g, chats: g.chats.filter(fits(g.name)), started: g.started.map((x) => ({ ...x, chats: x.chats.filter(fits(`${g.name} ${x.by}`)) })).filter((x) => x.chats.length) }))
     .filter((g) => g.chats.length || g.started.length);
@@ -109,7 +110,7 @@ export function History({ model, view, busy, onContinue, onRemove, onImport, clo
             <h3 title={shortPath(g.folder)}>{g.name}</h3>
             {g.chats.map(row)}
             {g.started.map((x) => (
-              <details key={x.key} open={words.length > 0 || undefined}>
+              <details key={x.key} open={!!typed || undefined}>
                 <summary>
                   {chatsText(x.chats.length)} started by {x.by}
                 </summary>
@@ -118,7 +119,7 @@ export function History({ model, view, busy, onContinue, onRemove, onImport, clo
             ))}
           </section>
         ))}
-        {!groups.length && <p className="note">{words.length ? `No closed chat matches “${filter.trim()}”.` : 'None yet. A chat that you close in a terminal is listed here for 14 days.'}</p>}
+        {!groups.length && <p className="note">{typed ? `No closed chat matches “${filter.trim()}”.` : 'None yet. A chat that you close in a terminal is listed here for 14 days.'}</p>}
         <p className="note">
           Kept for 14 days.{' '}
           <button className="lnk" onClick={onImport}>

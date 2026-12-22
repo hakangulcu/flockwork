@@ -106,6 +106,7 @@ function commit(): string {
 }
 
 const macSwitch = (key: string) => systemPreferences.getUserDefault(key, 'boolean');
+const macTimes = () => timesOf(app.getSystemLocale(), macSwitch('AppleICUForce24HourTime'), macSwitch('AppleICUForce12HourTime'));
 
 function main() {
   log(`app started from ${folder}, commit ${commit()}, Electron ${process.versions.electron}, macOS ${process.getSystemVersion()} (${process.arch})`);
@@ -158,6 +159,7 @@ function main() {
     let isReady = false;
     const proc = launchEngine({
       enginePath,
+      env: { ORCHESTRATOR_TIMES: macTimes() },
       allowedOrigins: [pageOrigin],
       log: (line) => {
         const text = line.replace(/^\[engine\] /, '');
@@ -351,7 +353,7 @@ function main() {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
-        additionalArguments: [`--times=${timesOf(app.getSystemLocale(), macSwitch('AppleICUForce24HourTime'), macSwitch('AppleICUForce12HourTime'))}`],
+        additionalArguments: [`--times=${macTimes()}`],
       },
     });
     win.once('ready-to-show', () => win?.show());

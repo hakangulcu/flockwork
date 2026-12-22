@@ -6,6 +6,7 @@ import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { accountProblem, type Account, type Chat, type EngineEvent, type Id, type IsoTime, type LocalAccountConfig, type Provider, type RemovedAccount } from '../shared/protocol.js';
 import { claudeAccountSlug, geminiAccountSlug, grokAccountSlug, localAccountSlug } from '../shared/slug.js';
+import { fold } from '../shared/text.js';
 import { createClaudeAccountFolder, createGeminiAccountFolder, createGrokAccountFolder, createLocalAccountFolder, normalizeLocalConfig, pickNewAccountLook, sameAccount, type AccountEntry } from './accounts.js';
 import { geminiHome, readManagedManifestState, writeManagedManifest } from './adapters/gemini-common.js';
 import type { Adapter, AuthProcess, ChatScreen, SignInMethod } from './adapters/types.js';
@@ -143,6 +144,13 @@ export function formatSignInUrl(url: string): string {
 
 const SIGN_IN_METHODS: readonly SignInMethod[] = ['claudeai', 'console', 'sso'];
 
+// A folder is called after the Latin letters of a name only, so "Клиент API" and "Проект API" both get ~/.claude-api. The second
+// must not get the sign-in that the first one left there.
+const lettersOf = (name: string): string => fold(name).replace(/^(?:claude|gemini|grok|local)(?=[\s-])/, '').replace(/[\s\p{P}]+/gu, '');
+function assertSameName(removed: { name: string }, name: string, folder: string): void {
+  if (lettersOf(removed.name) !== lettersOf(name)) throw new Error(`${folder} belongs to "${removed.name}", which you removed. Add that one back, or choose another name.`);
+}
+
 export class AccountAuth {
   readonly screens = new AuthScreens();
   private readonly jobs = new Map<Id, AuthJob>();
@@ -187,6 +195,7 @@ export class AccountAuth {
 
       const removedSame = removed.find((r) => sameAccount(r, { provider: 'local', configDir: dir }, this.host.home));
       if (removedSame) {
+        assertSameName(removedSame, name, `~/.claude-local-${folderSlug}`);
         const account = this.host.restoreManagedAccount(removedSame, { name, local });
         this.host.log(`restored local account ${account.name} (${local.kind})`);
         await this.host.probeAccount(account);
@@ -233,6 +242,7 @@ export class AccountAuth {
     // If a removed account used this same folder (including "~/" or case variants), reuse its id and original configDir.
     const removedSame = removed.find((r) => sameAccount(r, { provider: cmd.provider, configDir: dir }, this.host.home));
     if (removedSame) {
+      assertSameName(removedSame, name, `~/${prefix}${folderSlug}`);
       if (isGemini && removedSame.configDir) {
         const realDir = geminiHome(removedSame, this.host.home);
         const existingManifest = readManagedManifestState(realDir);

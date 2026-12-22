@@ -9,7 +9,7 @@ import { CLAUDE_SHARED_ITEMS, createClaudeAccountFolder } from '../accounts.js';
 import { claudeArgs, claudeEnv, encodeClaudeFolder, prepareFork, removeStagedFork } from './claude-common.js';
 import { HookServer, writeSettings } from './claude-hooks.js';
 import { listClaudeChats, readClaudeSessionCost, readClaudeTranscript } from './claude-history.js';
-import { parseClaudeReset, parseClaudeUsageJson } from './claude-usage.js';
+import { parseClaudeLimit, parseClaudeReset, parseClaudeUsageJson } from './claude-usage.js';
 import { ScreenChat } from './claude-screen.js';
 import { createClaudeAdapter, type ClaudeAdapterOptions } from './claude.js';
 import { isPidAlive, runsPrint } from './common.js';
@@ -115,6 +115,15 @@ describe('claude adapter', () => {
     chat.prompt('Two');
     await waitFor((e) => e.type === 'state' && e.state === 'idle');
     expect([canSleep(), canSleep(true)]).toEqual([true, false]);
+  });
+
+  it('gives the CLI no half emoji, whatever cut the text', async () => {
+    const { start, records } = setup({ turns: [[result()]] });
+    const chat = await start();
+    const { waitFor } = recorder(chat);
+    chat.prompt('cut \ud83d here');
+    await waitFor((e) => e.type === 'state' && e.state === 'idle');
+    expect(JSON.stringify(records())).toContain('cut \ufffd here');
   });
 
   it('maps a turn of stream-json to transcript items and events', async () => {
@@ -1256,6 +1265,15 @@ describe('claude adapter', () => {
     expect(parseClaudeReset('Jan 3 at 9pm (Europe/Brussels)', dec29)).toBe('2027-01-03T20:00:00.000Z');
     expect(parseClaudeReset('Dec 20 at 7:20pm (Not/A_Zone)', dec29)).toBeNull();
     expect(parseClaudeReset('Dec 20 at 7:20pm', dec29)).toBeNull();
+
+    // A time without its day is the next one, but for a moment ago; a 5-hour session cannot reset later than in 5 hours.
+    const eight = Date.parse('2026-12-22T19:00:00Z'); // 20:00 in Brussels
+    const resets = (text: string, now = eight) => parseClaudeLimit(null, `You've hit your ${text} (Europe/Brussels)`, now);
+    expect(resets('Sonnet limit · resets 3pm')).toEqual({ model: 'sonnet', resetsAt: '2026-12-23T14:00:00.000Z' });
+    expect(resets('Sonnet limit · resets 8pm', eight + 60_000).resetsAt).toBe('2026-12-22T19:00:00.000Z');
+    expect(resets('Sonnet limit · resets 4am', Date.parse('2027-03-27T22:30:00Z')).resetsAt).toBe('2027-03-28T02:00:00.000Z'); // the night the clocks change
+    expect(resets('session limit · resets 7pm').resetsAt).toBe('2026-12-22T18:00:00.000Z');
+    expect(resets('session limit · resets 12:30am').resetsAt).toBe('2026-12-22T23:30:00.000Z');
 
     const noFiveHour = parseClaudeUsageJson(
       JSON.stringify({ result: 'Current week (all models): 100% used · resets Jan 3 at 9pm (Europe/Brussels)\nCurrent week (Fable): 3% used' }),

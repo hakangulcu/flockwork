@@ -1,18 +1,24 @@
 // What keeps a chat from writing as the app. The app marks what it puts into a chat with lines like "[Note from the app]"
 // and "[From chat ...]", and chats are told that those count: a name or a message must not be able to hold one.
 
+// Signs that do not show and still belong to what is written: in the flags of England, Scotland and Wales, in a keycap, and
+// between two letters of a script that joins its letters (Persian, Hindi).
+const JOINED = '[\\p{scx=Arab}\\p{scx=Syrc}\\p{scx=Deva}\\p{scx=Beng}\\p{scx=Guru}\\p{scx=Gujr}\\p{scx=Orya}\\p{scx=Taml}\\p{scx=Telu}\\p{scx=Knda}\\p{scx=Mlym}\\p{scx=Sinh}]';
+const KEPT = `\\u{1f3f4}\\u{e0067}\\u{e0062}(?:\\u{e0065}\\u{e006e}\\u{e0067}|\\u{e0073}\\u{e0063}\\u{e0074}|\\u{e0077}\\u{e006c}\\u{e0073})\\u{e007f}|[0-9#*]\\ufe0f\\u20e3|(?<=${JOINED})[\\u200c\\u200d](?=${JOINED})`;
 // Not in a name: control characters and line breaks, the brackets and double quotes the app puts around names, and
 // characters that do not show, but for those that join or colour an emoji.
-const ODD = /[\p{Cc}\u2028\u2029[\]"\u201c-\u201f\uff02\uff3b\uff3d]|(?<!\p{Extended_Pictographic}[\u{1f3fb}-\u{1f3ff}\ufe0f]?)[\u200d\ufe0f]|(?![\u200d\ufe0f])[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+const NOT_IN_A_NAME = /[\p{Cc}\u2028\u2029[\]"\u201c-\u201f\uff02\uff3b\uff3d]|(?<!\p{Extended_Pictographic}[\u{1f3fb}-\u{1f3ff}\ufe0f]?)[\u200d\ufe0f]|(?![\u200d\ufe0f])[\p{Cf}\p{Default_Ignorable_Code_Point}]/u;
+const ODD = new RegExp(`(${KEPT})|${NOT_IN_A_NAME.source}`, 'gu');
+const withoutOdd = (name: string): string => name.replace(ODD, (_odd, kept?: string) => kept ?? ' ');
 const HIDDEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}]+/gu;
 
 // Why a chat, task, project or account cannot have this name, or null.
 export function nameProblem(name: string): string | null {
-  return name.search(ODD) < 0 ? null : 'A name cannot hold line breaks, square brackets, double quotes or characters that do not show.';
+  return withoutOdd(name) === name ? null : 'A name cannot hold line breaks, square brackets, double quotes or characters that do not show.';
 }
 
 // A name from elsewhere (a session's title, accounts.json, from before names were checked), safe inside a marker line.
-export const plainName = (name: string): string => name.replace(ODD, ' ').replace(/ +/g, ' ').trim();
+export const plainName = (name: string): string => withoutOdd(name).replace(/ +/g, ' ').trim();
 
 // A first message as a name: without the paths, the links and the slash commands that it begins with. One that holds nothing
 // else is called after the first of them: the file, the last part of the link, the command.
