@@ -11,6 +11,7 @@
 .hn-lines [data-is=failed]{stroke:var(--c-failed);stroke-opacity:1}
 
 /* him */
+.hn-head,.hn-you{transition:transform var(--c-slide),opacity var(--c-slide)} /* the page slides, the headline stays */
 .hn-head{position:absolute;left:32px;top:26px;max-width:720px}
 .hn-head h1{font:var(--c-top);letter-spacing:-.01em}.hn-head h1[data-asks]{color:var(--c-waits)}
 .hn-head p{margin-top:3px;color:var(--c-ink2);font:var(--c-words)}
@@ -29,6 +30,8 @@
 .hn-open:focus-visible::after{outline:2px solid var(--c-ink2);outline-offset:2px}
 .hn-card .c-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .hn-words{display:flex;gap:10px;margin-top:6px}
+/* what a chat at work says changes often: its card keeps its height, so nothing beside it moves */
+.hn-words[data-works]{height:42px}.hn-card[data-large] .hn-words[data-works]{height:75px}
 .hn-his{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin-top:8px!important;color:var(--c-ink2)}.hn-his b{color:var(--c-ink);font-weight:500}
 .hn-leads{margin-top:12px!important;font:600 13px/18px var(--c-font);color:var(--c-ink2)}
 .hn-leads[data-vendor=claude]{color:var(--c-claude)}.hn-leads[data-vendor=gemini]{color:var(--c-gemini)}.hn-leads[data-vendor=codex]{color:var(--c-codex)}
@@ -73,6 +76,8 @@
 .hn-older{padding:9px 0 0 26px;color:var(--c-ink2);font:var(--c-words)}.hn-older:hover{color:var(--c-ink)}
 [data-big] .hn-row:first-child .c-said{font:600 20px/28px var(--c-font)}[data-big] .hn-row:first-child>.hn-mark{margin-top:8px}[data-big] .hn-row:first-child>.c-time{line-height:28px}
 
+.hn-make{margin-right:14px}
+
 /* the first start */
 .hn-card[data-item=first]{width:100%}.hn-card textarea{width:100%;border:0;background:none;resize:none;outline:0;color:var(--c-ink);font:400 16px/24px var(--c-font)}
 .hn-chats>.hn-small{margin-top:0!important}
@@ -81,4 +86,4 @@
 [data-narrow]{flex-direction:column;padding:26px 32px 40px;gap:24px}
 [data-narrow]>.hn-lines,[data-narrow]>.hn-you,[data-narrow]>.hn-order{display:none}
 [data-narrow]>.hn-head{position:static}[data-narrow]>section{width:100%;padding-top:0!important}[data-narrow] .hn-card{width:100%}
-@media (prefers-reduced-motion:reduce){.hn-in{transition:none}}
+@media (prefers-reduced-motion:reduce){.hn-in,.hn-head,.hn-you{transition:none}}

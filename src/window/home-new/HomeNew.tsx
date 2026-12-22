@@ -14,7 +14,7 @@ import type { Connection } from '../state/client';
 import { useMerges } from '../state/merges';
 import { read, write } from '../state/sizes';
 import { CARD_LINES, LoadLines } from '../state/transcript';
-import { around, besides, fitting, homeNow, inTurn, piecesOf, shownOf, whenOf, type Beside, type HomeNow, type Out, type Piece, type Waiting } from './brought';
+import { answered, around, besides, fitting, homeNow, inTurn, piecesOf, shownOf, whenOf, type Beside, type HomeNow, type Out, type Piece, type Waiting } from './brought';
 import './home-new.css';
 
 export interface HomeNewProps {
@@ -126,7 +126,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
   const [places, setPlaces] = useState<Places | null>(came?.places ?? null);
   const [open, setOpen] = useState<string | null>(came?.open ?? null);
   const [tight, setTight] = useState(''); // in a window of this size who waits has room only in less high cards
-  const [answers, setAnswers] = useState<Readonly<Record<string, string>>>({}); // by the piece that got them
+  const [answers, setAnswers] = useState<Readonly<Record<string, { text: string; at: number }>>>({}); // the last one of each piece
   const touched = useRef(false);
   const was = useRef<HomeNow | null>(null);
   const home = useMemo(() => (was.current = share(was.current as HomeNow, homeNow(model, piecesOf(model, merges, seen, new Set(places?.keys)), since))), [model, merges, seen, since, places]);
@@ -141,7 +141,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
   const settles = !came && !touched.current && performance.now() < SETTLED;
   const all = turn.map((p) => p.key).join(' ');
   const made = places && places.of === of && !(settles && places.all !== all) && (places.keys.some((key) => byKey.has(key)) || !turn.length) ? places : null;
-  const first = came && !places ? came.open : (turn[0]?.waits.find((w) => w.key === open) ?? turn[0]?.waits[0])?.key ?? null;
+  const first = (turn[0]?.waits.find((w) => w.key === open) ?? turn[0]?.waits[0])?.key ?? null;
   const wanted = made ? open : first; // open while they are measured
   const dense = made ? made.dense : tight === of || turn.filter((p) => p.is === 'waits').length > 4 || (size.h < 860 && turn.length > 3);
   const cards = (made ? made.keys : placed(turn.map((p) => p.key))).flatMap((key) => byKey.get(key) ?? []);
@@ -205,7 +205,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
   useLayoutEffect(() => {
     if (!came || !scroller.current) return;
     scroller.current.scrollTop = came.scroll;
-    if (came.item) scroller.current.querySelector<HTMLElement>(`[data-item="${CSS.escape(came.item)}"] button`)?.focus({ preventScroll: true });
+    if (came.item) scroller.current.querySelector<HTMLElement>(`[data-item="${CSS.escape(came.item)}"] .hn-open`)?.focus({ preventScroll: true });
   }, [came]);
 
   const does: Does = {
@@ -230,7 +230,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
       onAct(a);
     },
     answer: (p, said, a) => {
-      setAnswers((x) => ({ ...x, [p.key]: said }));
+      setAnswers((x) => ({ ...x, [p.key]: { text: said, at: Date.now() } }));
       onAct(a);
     },
     // Where it stands, if it has a card; else the places are made anew around it.
@@ -263,9 +263,9 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
               <path key={l.key} d={l.d} data-is={l.is} data-first={l.first || undefined} />
             ))}
           </svg>
-          <header className="hn-head">
+          <header className="hn-head" style={shift ? { transform: `translateX(${shift}px)` } : undefined}>
             <h1 data-asks={home.asks || undefined}>{empty ? 'Nobody works for you yet' : home.title}</h1>
-            {empty ? <p>What shall be done first?</p> : home.lines.map((l) => <p key={l}>{l}</p>)}
+            {empty ? <p>What should be done first?</p> : home.lines.map((l) => <p key={l}>{l}</p>)}
             {noAccount && !empty && (
               <p>
                 {noAccount}{' '}
@@ -276,7 +276,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
             )}
             {home.folders && !empty && <Found home={home} does={does} />}
           </header>
-          <i className="hn-you" aria-hidden="true" style={{ left: x, top: drawn.you }}>
+          <i className="hn-you" aria-hidden="true" style={{ left: x, top: drawn.you, opacity: shift > x ? 0 : 1 }}>
             You
           </i>
           {alone && !empty && (
@@ -290,12 +290,12 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
               {empty ? (
                 <First noAccount={noAccount} chooses={!!model.app.setup && !model.app.setup.completedAt} does={does} />
               ) : (
-                cards.map((p) => <Card key={p.key} p={p} open={wanted} first={p.key === main} order={!alone && p.key === main} width={room.narrow ? undefined : isWide(p) ? room.main : room.card} said={answers[p.key]} does={does} />)
+                cards.map((p) => <Card key={p.key} p={p} open={wanted} first={p.key === main} order={!alone && p.key === main} width={room.narrow ? undefined : isWide(p) ? room.main : room.card} said={answered(p, answers[p.key])} does={does} />)
               )}
             </section>
           )}
           {!empty && (
-            <section className="hn-right" aria-label="Came out" style={room.narrow ? undefined : { width: any ? room.side : room.main + 40, marginLeft: any ? room.gap : -room.line * 0.45, marginTop: made?.right ?? 120 }}>
+            <section className="hn-right" aria-label="Results" style={room.narrow ? undefined : { width: any ? room.side : room.main + 40, marginLeft: any ? room.gap : -room.line * 0.45, marginTop: made?.right ?? 120 }}>
               <Right beside={beside} lines={lines} most={Math.max(3, Math.floor((size.h - 250) / 70) - beside.also.length - beside.work.length)} any={any} does={does} onAll={onAll} />
             </section>
           )}
@@ -321,7 +321,7 @@ interface Does {
 
 // The arrow keys go through the things, from one to the next.
 function arrows(e: React.KeyboardEvent<HTMLElement>) {
-  const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+  const by = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
   const at = e.target as HTMLElement;
   if (!by || e.defaultPrevented || e.metaKey || e.altKey || at.closest('input,textarea,select')) return;
   const all = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-item]')];
@@ -329,7 +329,7 @@ function arrows(e: React.KeyboardEvent<HTMLElement>) {
   const next = all[i < 0 ? (by > 0 ? 0 : all.length - 1) : i + by];
   if (!next) return;
   e.preventDefault();
-  next.querySelector<HTMLElement>('button')?.focus();
+  next.querySelector<HTMLElement>('.hn-open,textarea,button')?.focus();
 }
 
 /* ---------- the lines ---------- */
@@ -399,14 +399,15 @@ const Review = ({ ready, does }: { ready: Out['ready']; does: Does }) =>
   );
 
 // Waits for him, works, or its work ended while he is here: then its result stands in the same place.
-function Card({ p, open, first, order, width, said, does }: { p: Piece; open: string | null; first: boolean; order: boolean; width: number | undefined; said: string | undefined; does: Does }) {
+function Card({ p, open, first, order, width, said, does }: { p: Piece; open: string | null; first: boolean; order: boolean; width: number | undefined; said: string | null; does: Does }) {
   const w = shownOf(p, open);
   const wide = !!w && w.key === open;
+  const large = first && !w && width !== undefined && width > 420;
   const chat: Thing = w ? { kind: 'chat', id: w.card.id } : (p.out?.thing ?? { kind: 'chat', id: p.chatId });
   const at = w ? w.at : p.out ? p.out.at : p.saysAt;
   const time = !at ? null : p.out && !w ? whenOf(at, does.now) : wide && !w.failed && ageOf(at, does.now) !== 'Now' ? `asked ${ageOf(at, does.now)}` : ageOf(at, does.now);
   return (
-    <article className="hn-card" style={{ width }} data-item={p.key} data-first={first || undefined} data-line={w ? (w.failed ? 'failed' : 'waits') : p.is} data-open={wide || undefined} data-large={(first && !w && width !== undefined && width > 420) || undefined} data-lit={sameThing(chat, does.opened) || undefined}>
+    <article className="hn-card" style={{ width }} data-item={p.key} data-first={first || undefined} data-line={w ? (w.failed ? 'failed' : 'waits') : p.is} data-open={wide || undefined} data-large={large || undefined} data-lit={sameThing(chat, does.opened) || undefined}>
       <div className="hn-top">
         <Who vendor={p.vendor}>{p.account}</Who>
         <ProjectName p={p} does={does} />
@@ -422,16 +423,16 @@ function Card({ p, open, first, order, width, said, does }: { p: Piece; open: st
       )}
       {said && (
         <p className="hn-his">
-          You said: <b>{said}</b>
+          You answered: <b>{said}</b>
         </p>
       )}
       {w ? (
         <Asks p={p} w={w} wide={wide} does={does} />
       ) : (
         <>
-          <div className="hn-words" title={p.says}>
+          <div className="hn-words" data-works={!p.out || undefined} title={p.out ? p.out.text : p.says}>
             {p.out && <Mark is={p.out.is} />}
-            <Said lines={first ? 5 : 3} old={p.old && !p.out}>
+            <Said lines={p.out ? 4 : first && large ? 3 : 2} old={p.old && !p.out}>
               {p.out ? p.out.text : p.says}
             </Said>
           </div>
@@ -553,9 +554,9 @@ const Choices = ({ q }: { q: Waiting['choices'][number] }) => (
 
 /* ---------- what stands beside them ---------- */
 
-const MARKS = { came: 'M1.5 6.5L5 10L11 2.5', failed: 'M2 2L10 10M10 2L2 10', stopped: 'M2 6H10' };
+const MARKS = { came: 'M1.5 6.5L5 10L11 2.5', failed: 'M2 2L10 10M10 2L2 10', stopped: 'M2 6H10', made: 'M2 6H10' };
 const Mark = ({ is }: { is: Out['is'] }) => (
-  <svg className="hn-mark" data-is={is} viewBox="0 0 12 12" width="12" height="12" role="img" aria-label={{ came: 'Result', failed: 'Failed', stopped: 'Stopped' }[is]}>
+  <svg className="hn-mark" data-is={is} viewBox="0 0 12 12" width="12" height="12" role="img" aria-label={{ came: 'Result', failed: 'Failed', stopped: 'Stopped', made: 'New' }[is]}>
     <path d={MARKS[is]} />
   </svg>
 );
@@ -570,13 +571,13 @@ export function rowsOf(was: Rows | null, out: readonly Out[], held: boolean): { 
   return { rows, more: held ? fresh.length : 0, now: { keys: rows.map((x) => x.key), cut: was.cut } };
 }
 
-function Line({ item, mark, text, small, at, time, bold, failed, lit, cut, onOpen, children }: { item: string; mark: ReactNode; text: string; small: string; at: string | null; time: string; bold?: boolean; failed?: boolean; lit?: boolean; cut?: boolean; onOpen(): void; children?: ReactNode }) {
+function Line({ item, mark, text, small, at, time, bold, failed, lit, cut, most = 3, onOpen, children }: { item: string; mark: ReactNode; text: string; small: string; at: string | null; time: string; bold?: boolean; failed?: boolean; lit?: boolean; cut?: boolean; most?: number; onOpen(): void; children?: ReactNode }) {
   return (
     <li className="hn-row" data-item={item} data-new={bold || undefined} data-failed={failed || undefined} data-lit={lit || undefined} data-cut={cut || undefined}>
       {mark}
       <div>
         <button className="hn-open" title={text} onClick={onOpen}>
-          <Said lines={3}>{text}</Said>
+          <Said lines={most}>{text}</Said>
         </button>
         {small && <p className="hn-small">{small}</p>}
         {children}
@@ -611,7 +612,7 @@ function Right({ beside, lines, most, any, does, onAll }: { beside: Beside; line
       {(rows.length > 0 || older > 0) && (
         <div data-big={!any || undefined} onMouseMove={() => setHeld(true)} onMouseLeave={() => setHeld(false)}>
           <h2>
-            {any ? 'Came out' : 'Came out lately'} {more > 0 && <small>{more} more came</small>}
+            {any ? 'Results' : 'Latest results'} {more > 0 && <small>{more} new</small>}
           </h2>
           <ul>
             {shown.map((x) => (
@@ -626,8 +627,8 @@ function Right({ beside, lines, most, any, does, onAll }: { beside: Beside; line
             </button>
           ) : (
             older > 0 && (
-              <button className="hn-older" title="All projects has them" onClick={onAll}>
-                {older} older
+              <button className="hn-older" onClick={onAll}>
+                {older} older in All projects
               </button>
             )
           )}
@@ -638,7 +639,7 @@ function Right({ beside, lines, most, any, does, onAll }: { beside: Beside; line
           <h2>At work</h2>
           <ul>
             {work.map((p) => (
-              <Line key={p.key} item={`work:${p.key}`} mark={<Sign vendor={p.vendor} size={11} />} text={p.says} small={small(p)} at={p.saysAt} time={p.saysAt ? lasted(does.now - Date.parse(p.saysAt)) : ''} lit={sameThing({ kind: 'chat', id: p.chatId }, does.opened)} onOpen={() => does.open({ kind: 'chat', id: p.chatId })} />
+              <Line key={p.key} item={`work:${p.key}`} most={1} mark={<Sign vendor={p.vendor} size={11} />} text={p.says} small={small(p)} at={p.saysAt} time={p.saysAt ? lasted(does.now - Date.parse(p.saysAt)) : ''} lit={sameThing({ kind: 'chat', id: p.chatId }, does.opened)} onOpen={() => does.open({ kind: 'chat', id: p.chatId })} />
             ))}
           </ul>
         </>
@@ -670,7 +671,7 @@ function First({ noAccount, chooses, does }: { noAccount: string | null; chooses
         ) : (
           <>
             <textarea
-              aria-label="What shall be done first?"
+              aria-label="What should be done first?"
               placeholder="Write it here"
               rows={3}
               value={text}
@@ -702,14 +703,15 @@ function First({ noAccount, chooses, does }: { noAccount: string | null; chooses
 // He has no project of his own yet: the chats that the app found are only read.
 function Found({ home, does }: { home: HomeNow; does: Does }) {
   const n = home.folders!.reduce((sum, f) => sum + f.chats.length, 0);
-  const [first] = home.folders!;
-  if (!first) return null;
+  if (!n) return null;
   return (
     <p>
-      {n === 1 ? 'One chat is' : `${n} chats are`} open on this Mac outside the app. It only reads {n === 1 ? 'it' : 'them'}.{' '}
-      <button className="c-link" onClick={() => does.act({ do: 'project', project: first.project })}>
-        Make {first.project.name} a project
-      </button>
+      {n === 1 ? '1 chat is' : `${n} chats are`} open on this Mac outside the app. It only reads {n === 1 ? 'it' : 'them'}.{' '}
+      {home.folders!.map(({ project }) => (
+        <button key={project.repoPath} className="c-link hn-make" onClick={() => does.act({ do: 'project', project })}>
+          Make {project.name} a project
+        </button>
+      ))}
     </p>
   );
 }
