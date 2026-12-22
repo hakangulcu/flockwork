@@ -367,6 +367,7 @@ export function bounds(m: Model): [number, number, number, number] {
     y0 = Math.min(y0, c.y - c.U);
     y1 = Math.max(y1, c.y + c.D);
   }
+  for (const g of m.bunches) y0 = Math.min(y0, g.frame.y);
   return [x0, y0, x1, y1];
 }
 

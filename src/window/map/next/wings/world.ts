@@ -170,7 +170,9 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
   changed ||= chats.length !== m.chats.length;
   m.chats = chats;
   // What he moved and grouped. In a group stands who is not led by somebody in it.
-  if (m.held?.done || (m.held && !m.held.all.every(([c]) => m.byId.get(c.id) === c))) m.held = null;
+  if (m.held && !m.held.all.every(([c]) => m.byId.get(c.id) === c)) m.held = null;
+  m.joins = arranged?.joins ?? m.joins;
+  for (const id of m.picked) if (!m.byId.has(id)) m.picked = new Set([...m.picked].filter((x) => m.byId.has(x)));
   m.places = arranged?.places ?? m.places;
   const old = new Map(m.bunches.map((g) => [g.id, g.frame]));
   for (const c of chats) [c.away, c.bunch] = [m.places.has(c.id), null];

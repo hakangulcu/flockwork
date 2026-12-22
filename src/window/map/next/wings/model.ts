@@ -290,6 +290,8 @@ export interface Model {
   order: Id[]; // of his chats, from above
   places: ReadonlyMap<Id, { x: number; y: number }>; // where he put chats (hands/places.ts)
   bunches: Bunch[]; // his groups
+  joins: ReadonlySet<Id>; // chats that can be in one
+  naming: { id: Id; el: HTMLElement } | null; // the group whose name he writes, and the field for it
   held: Held | null; // what he drags
   picked: ReadonlySet<Id>; // cards he chose, to put them together
   unfolded: Id | null;
@@ -339,7 +341,7 @@ export interface Model {
 export function newModel(v: Values, measure: Model['measure'], now: number): Model {
   return {
     shows: null,
-    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], places: new Map(), bunches: [], held: null, picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, all: false, over: false, near: 1, aim: null, back: null,
+    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, all: false, over: false, near: 1, aim: null, back: null,
     seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), joined: null, hits: [],
   };
 }

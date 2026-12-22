@@ -11,6 +11,7 @@ import type { Chat, Model } from '../wings/model';
 export interface Arranged {
   places: ReadonlyMap<Id, Spot>; // of chats: the upper left corner of the card
   groups: readonly { id: Id; name: string; chats: readonly Id[] }[];
+  joins: ReadonlySet<Id>; // chats that can be in a group: a task is in it with the chat that leads it, not with each of its chats
 }
 export interface Bunch {
   id: Id;
@@ -23,7 +24,6 @@ export interface Held {
   all: [c: Chat, x: number, y: number][]; // who goes along, and where each stood
   by: Spot;
   into: Id | null; // the group it would come into
-  done: boolean; // it was put down, and the state does not say so yet
 }
 export const BUNCH = 'group:';
 const [ROOM, HEAD] = [34, 34]; // px between two that he put somewhere, and for the name of a group
@@ -31,7 +31,7 @@ const [ROOM, HEAD] = [34, 34]; // px between two that he put somewhere, and for 
 type Box = [x0: number, y0: number, x1: number, y1: number];
 const hits = (a: Box, b: Box) => a[0] < b[2] + ROOM && b[0] < a[2] + ROOM && a[1] < b[3] + ROOM && b[1] < a[3] + ROOM;
 const by = (b: Box, x: number, y: number): Box => [b[0] + x, b[1] + y, b[2] + x, b[3] + y];
-const boxOf = (c: Chat): Box => [c.X - c.ext.L, c.Y - c.U, c.X + c.ext.R, c.Y + c.D];
+const boxOf = (c: Chat, x = c.X, y = c.Y): Box => [x - c.ext.L, y - c.U, x + c.ext.R, y + c.D];
 const around = (all: readonly Box[]): Box => [Math.min(...all.map((b) => b[0])), Math.min(...all.map((b) => b[1])), Math.max(...all.map((b) => b[2])), Math.max(...all.map((b) => b[3]))];
 const rect = ([x, y, x1, y1]: Box): Rect => ({ x, y, w: x1 - x, h: y1 - y });
 
@@ -65,7 +65,8 @@ function down(own: readonly Box[], there: readonly Box[]): { y: number; first: B
 // Those of the column flow around what stands there. alone: his chats as the app puts them, from above; Y is set. What is above
 // something he put into the column goes up for it, if that is the shorter way.
 function flow(line: readonly Chat[], there: readonly Box[]): void {
-  const at = line.map((c) => ({ c, y: c.Y, own: ground(c).map((b) => by(b, 0, -c.Y)) }));
+  const said = (c: Chat): Box => [c.X - c.ext.L - 240, c.Y - 90, c.X - c.ext.L, c.Y + 4]; // what he said to it stands there
+  const at = line.map((c) => ({ c, y: c.Y, own: [...ground(c), said(c)].map((b) => by(b, 0, -c.Y)) }));
   const run = (start: number) => {
     let [low, up] = [0, 0]; // how much lower than the app wants it the last one stands
     let far = Math.abs(start) * 0.001;
@@ -143,10 +144,11 @@ export function stand(m: Model, line: readonly Chat[], lay: (c: Chat) => void): 
 
 // Around the cards of each group, wherever they are now: its name stands there, and what is dropped in it comes into it.
 export function frames(m: Model): void {
-  const H = half(m);
   for (const g of m.bunches) {
-    const all = g.chats.filter((c) => !(m.held && !m.held.done && m.held.id === c.id));
-    if (all.length) g.frame = rect(around(all.map((c): Box => [c.x - H, c.y - (c.h ?? 0) / 2 - HEAD, c.x + H, c.y + (c.h ?? 0) / 2])));
+    const all = g.chats.filter((c) => m.held?.id !== c.id);
+    if (!all.length) continue;
+    const [x0, y0, x1, y1] = around(all.map((c) => boxOf(c, c.x, c.y)));
+    g.frame = rect([x0, y0 - HEAD, x1, y1]);
   }
 }
 
@@ -156,14 +158,14 @@ export function lift(m: Model, id: string): Held | null {
   const c = m.byId.get(id);
   const g = m.bunches.find((x) => BUNCH + x.id === id);
   const all = (c?.is === 'chat' ? withLed(c) : (g?.chats.flatMap(withLed) ?? [])).map((q): Held['all'][number] => [q, q.x, q.y]);
-  return all.length ? { id, all, by: { x: 0, y: 0 }, into: c?.is === 'chat' ? c.bunch : null, done: false } : null;
+  return all.length ? { id, all, by: { x: 0, y: 0 }, into: c?.is === 'chat' ? c.bunch : null } : null;
 }
 export function carry(m: Model, held: Held, move: Spot, pointer: Spot): void {
   held.by = move;
   const c = m.byId.get(held.id);
   if (c?.is !== 'chat') return;
   const at = { x: c.x - half(m), y: c.y - c.h! / 2, w: 2 * half(m), h: c.h! };
-  held.into = groupUnder(at, pointer, new Map(m.bunches.map((g) => [g.id, g.frame])));
+  held.into = !m.joins.has(c.id) ? null : groupUnder(at, pointer, new Map(m.bunches.map((g) => [g.id, g.frame])));
 }
 
 /* ---------- what the engine has to know ---------- */
@@ -174,11 +176,12 @@ function boardOf(m: Model, from: ReadonlyMap<Id, Spot>) {
   const at = (c: Chat) => from.get(c.id) ?? { x: 0, y: 0 };
   const heads = [...m.roots.filter((c) => !c.away), ...m.chats.filter((c) => c.away)];
   const held = m.held && m.byId.get(m.held.id);
+  const gone = new Set(held?.is === 'chat' ? withLed(held) : []);
   if (held?.is === 'chat' && !heads.includes(held)) heads.push(held);
   const corner = new Map<Id, Spot>(); // of its card, from the corner of all it brings
   const areas = heads.map((c) => {
     const { x, y } = at(c);
-    const own = withLed(c).filter((q) => q === c || q !== held);
+    const own = withLed(c).filter((q) => c === held || !gone.has(q));
     const r = rect(around(own.map((q): Box => [q.X - q.ext.L + x, q.Y - q.U + y, q.X + q.ext.R + x, q.Y + q.D + y])));
     corner.set(c.id, { x: c.X - half(m) + x - r.x, y: c.Y - c.h! / 2 + y - r.y });
     return { ...r, key: c.id, kind: 'task', slim: !c.away };
@@ -206,27 +209,33 @@ export function dropped(m: Model, held: Held): Arrange | null {
   }, held.into, back);
 }
 // From a menu: beside those in the group, and out of it to the next free place.
-export const intoGroup = (m: Model, id: Id, group: Id): Arrange | null => hold(m, id, () => drop(m, id, (b) => wayInto(b, group, id), group));
+export function intoGroup(m: Model, id: Id, group: Id): Arrange | null {
+  const c = m.byId.get(id);
+  if (c?.is !== 'chat') return null;
+  if (!m.bunches.some((g) => g.id === group)) return { places: { [id]: cornerOf(m, c) }, tasks: { [id]: group } }; // nothing of it is here: it begins where the chat is
+  return hold(m, id, () => drop(m, id, (b) => wayInto(b, group, id), group));
+}
 export const outOfGroup = (m: Model, id: Id): Arrange | null => drop(m, id, (b) => wayOut(b, id), null);
 // A chat that stands beside the one that leads it is an area of its own for this.
 function hold<T>(m: Model, id: Id, f: () => T): T {
   const was = m.held;
-  m.held = { id, all: [], by: { x: 0, y: 0 }, into: null, done: false };
+  m.held = { id, all: [], by: { x: 0, y: 0 }, into: null };
   try {
     return f();
   } finally {
     m.held = was;
   }
 }
+const cornerOf = (m: Model, c: Chat) => ({ x: (c.X - half(m)) / REM, y: (c.Y - c.h! / 2) / REM });
 // A new group: the first stays where it is, the others come below it.
 export function newGroup(m: Model, ids: readonly Id[], group: Id, name: string): Arrange {
-  const all = ids.flatMap((id) => (m.byId.get(id)?.is === 'chat' ? [m.byId.get(id) as Chat] : [])).sort((a, b) => a.Y - b.Y || a.X - b.X);
+  const all = ids.filter((id) => m.joins.has(id)).flatMap((id) => (m.byId.get(id)?.is === 'chat' ? [m.byId.get(id) as Chat] : [])).sort((a, b) => a.Y - b.Y || a.X - b.X);
   const [first] = all;
-  let y = first ? first.Y - first.h! / 2 : 0;
+  let y = first ? cornerOf(m, first).y : 0;
   const places: Arrange['places'] = {};
   for (const c of all) {
-    places[c.id] = { x: (first!.X - half(m)) / REM, y: y / REM };
-    y += c.h! + ROOM;
+    places[c.id] = { x: cornerOf(m, first!).x, y };
+    y += (c.h! + ROOM) / REM;
   }
   return { names: { [group]: name }, places, tasks: Object.fromEntries(all.map((c) => [c.id, group])) };
 }

@@ -10,10 +10,11 @@ import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, use
 import { events, type MapState } from '../../../../shared/map-data';
 import type { Id, TranscriptEvent } from '../../../../shared/protocol';
 import type { Thing } from '../../../side/thing';
+import { BUNCH, carry, lift, type Arranged, type Held } from '../hands/places';
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey } from './beyond';
-import { fit, goTo, look, outside, pan, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
+import { byHand, fit, goTo, look, outside, pan, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
 import { layout, sized } from './layout';
 import { COLOURS, newModel, one, valuesOf, type Chat, type Model } from './model';
 import { paint, type Palette } from './paint';
@@ -39,6 +40,11 @@ export interface WingsProps {
   onMessages?(): void; // all talks
   onMenu?(what: Thing, at: { x: number; y: number }, from: HTMLElement | null): void; // a right click, or the menu key: from is what had the focus
   keeps?: ReadonlySet<Id>; // chats that stand on the map however old they are
+  arranged?: Arranged; // where he put chats, and his groups
+  onDrop?(m: Model, held: Held): void; // he let go of a chat with all it brings, or of a group. Without it nothing can be moved
+  onGroup?(group: Id, at: { x: number; y: number }, from: HTMLElement | null): void; // its name was pressed
+  tools?: ReactNode; // more words among the tools at the foot
+  more?: ReactNode; // more words under the head
   wants?(chat: Id): ReactNode; // the buttons for what a chat waits for; nothing: it waits for nothing
   children?: ReactNode;
 }
@@ -46,6 +52,8 @@ export interface WingsHandle {
   fit(): void;
   zoom(by: number): void;
   show(id: Id): void; // brings a chat or an agent into view
+  model(): Model;
+  draw(): void; // something in the model is another one now
 }
 
 const BEAT = 15_000; // ages go on by themselves
@@ -90,7 +98,7 @@ function coloursOf(el: HTMLElement): Palette {
   return { ...all, dark: r + g + b < 384 };
 }
 
-function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, wants, children }: WingsProps) {
+function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, arranged, onDrop, onGroup, tools: moreTools, more, wants, children }: WingsProps) {
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -138,6 +146,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
         m.moving = true;
       }
     }
+    const named = m.naming && m.bunches.find((b) => b.id === m.naming!.id);
+    if (named) m.naming!.el.style.transform = `translate(${Math.min(...named.chats.map((c) => c.x - half(m))) * m.k + m.tx - 9}px,${named.frame.y * m.k + m.ty - 2}px)`;
     m.alive = true;
     setFree(!m.auto || m.over);
     if (goes || m.moving || m.still < 11) return wake();
@@ -206,7 +216,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     const m = model.current!;
     const now = Date.now();
     const were = m.chats.length;
-    sync(m, { app, transcripts, project, offline, keeps }, now);
+    sync(m, { app, transcripts, project, offline, keeps, arranged }, now);
     if (were > m.chats.length) m.seen = null;
     m.joined = joinedTo(m, m.sel);
     if (!were && m.chats.length && !m.auto) m.auto = true; // he moved an empty map
@@ -214,7 +224,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     if (m.VW && (!were !== !m.chats.length || (m.auto && m.clock < OPENS))) settle(m);
     drawAgain();
     wake();
-  }, [app, transcripts, project, offline, keeps, wake]);
+  }, [app, transcripts, project, offline, keeps, arranged, wake]);
   useLayoutEffect(take, [take]);
   useEffect(() => {
     const timer = setInterval(() => {
@@ -251,15 +261,23 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     },
     [wake],
   );
-  const call = useRef({ onOpen, onBlank, onBeyond, onMenu });
-  call.current = { onOpen, onBlank, onBeyond, onMenu };
+  const call = useRef({ onOpen, onBlank, onBeyond, onMenu, onDrop, onGroup });
+  call.current = { onOpen, onBlank, onBeyond, onMenu, onDrop, onGroup };
   const open = useCallback((id: string) => {
     const far = model.current!.far.find((f) => id === `beyond:${farKey(f)}`);
     if (far) return call.current.onBeyond?.(far.id);
-    const t = thingOf(model.current!, id);
+    const m = model.current!;
+    const g = m.bunches.find((b) => BUNCH + b.id === id);
+    if (g) {
+      const at = root.current!.getBoundingClientRect();
+      const from = document.activeElement as HTMLElement | null;
+      return call.current.onGroup?.(g.id, { x: at.left + Math.min(...g.chats.map((c) => c.x - half(m))) * m.k + m.tx, y: at.top + (g.frame.y + 30) * m.k + m.ty }, from?.dataset.reach === id ? from : null);
+    }
+    const t = thingOf(m, id);
     if (t) call.current.onOpen(t);
   }, []);
   const menuAt = useCallback((id: string, x: number, y: number, from: HTMLElement | null) => {
+    if (id.startsWith(BUNCH)) return call.current.onGroup?.(id.slice(BUNCH.length), { x, y }, from);
     const t = thingOf(model.current!, id);
     if (t) call.current.onMenu?.(t, { x, y }, from);
   }, []);
@@ -298,7 +316,15 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   useEffect(() => {
     const el = canvas.current!;
     const m = model.current!;
-    let drag: { x: number; y: number; far: boolean } | null = null;
+    let drag: { x: number; y: number; far: boolean; id: string | null; x0: number; y0: number } | null = null;
+    // Nothing he does to the page while he holds something may lose it: Escape puts it back, and so does whatever ends the drag.
+    const letGo = () => {
+      drag = null;
+      m.held = null;
+      run.current.dragged = false;
+      el.style.cursor = '';
+      wake();
+    };
     const spot = (e: MouseEvent): [number, number] => {
       const r = el.getBoundingClientRect();
       return [e.clientX - r.left, e.clientY - r.top];
@@ -318,7 +344,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     });
     on('pointerdown', (e) => {
       if (e.button || e.ctrlKey) return; // that is a right click
-      drag = { x: e.clientX, y: e.clientY, far: false };
+      drag = { x: e.clientX, y: e.clientY, far: false, id: pick(e), x0: e.clientX, y0: e.clientY };
       el.setPointerCapture(e.pointerId);
     });
     on('pointermove', (e) => {
@@ -329,10 +355,17 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       }
       const [dx, dy] = [e.clientX - drag.x, e.clientY - drag.y];
       if (!drag.far && Math.abs(dx) + Math.abs(dy) <= 4) return;
-      drag = { x: e.clientX, y: e.clientY, far: true };
+      if (!drag.far && drag.id && call.current.onDrop && !m.offline) {
+        m.held = lift(m, drag.id);
+        if (m.held) byHand(m);
+      }
+      drag = { ...drag, x: e.clientX, y: e.clientY, far: true };
       run.current.dragged = true;
       el.style.cursor = 'grabbing';
-      pan(m, dx, dy);
+      if (m.held) {
+        const [sx, sy] = spot(e);
+        carry(m, m.held, { x: (e.clientX - drag.x0) / m.k, y: (e.clientY - drag.y0) / m.k }, { x: (sx - m.tx) / m.k, y: (sy - m.ty) / m.k });
+      } else pan(m, dx, dy);
       wake();
     });
     on('pointerup', (e) => {
@@ -340,16 +373,34 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       drag = null;
       run.current.dragged = false;
       el.style.cursor = '';
+      if (m.held) {
+        const { held } = m;
+        if (was) call.current.onDrop?.(m, held);
+        return letGo();
+      }
       if (!was || was.far) return;
       const id = pick(e);
+      if (call.current.onDrop && (e.shiftKey || e.metaKey) && id && m.joins.has(id)) {
+        m.picked = new Set(m.picked.has(id) ? [...m.picked].filter((x) => x !== id) : [...m.picked, id]);
+        return wake();
+      }
+      if (!id && m.picked.size) {
+        m.picked = new Set();
+        return wake();
+      }
       if (id) open(id);
       else blank();
     });
-    on('pointercancel', () => {
-      drag = null;
-      run.current.dragged = false;
-      el.style.cursor = '';
-    });
+    on('pointercancel', letGo);
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || (!m.held && !m.picked.size) || !el.clientWidth || (e.target as HTMLElement).closest?.('input,textarea,.ui-menu')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (m.held) return letGo();
+      m.picked = new Set();
+      wake();
+    };
+    addEventListener('keydown', key, { capture: true, signal: off.signal });
     on('pointerleave', () => point(null));
     on('dblclick', (e) => {
       const o = m.byId.get(pick(e) ?? '');
@@ -379,6 +430,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
         const o = m.byId.get(id);
         if (o) slideTo(m, o.x, o.y);
       }),
+      model: () => model.current!,
+      draw: wake,
       names: () => {
         const m = model.current!;
         m.names = !m.names;
@@ -434,6 +487,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
               </button>
             )}
             <LastOut m={m} onOpen={open} />
+            {more}
             {m.farMore > 0 && onMessages && (
               <button className="c-link" onClick={onMessages}>
                 {m.farMore === 1 ? '1 more talk' : `${m.farMore} more talks`} with other projects
@@ -448,6 +502,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
             {n} more {edge === 'left' || edge === 'right' ? `on the ${edge}` : edge}
           </button>
         ))}
+        {moreTools}
         <button onClick={() => tools.zoom(0.8)} aria-label="Zoom out">
           −
         </button>

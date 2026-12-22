@@ -177,7 +177,7 @@ export function look(m: Model): boolean {
   return true;
 }
 
-function byHand(m: Model): void {
+export function byHand(m: Model): void {
   m.shows = null;
   m.auto = false;
   m.aim = null;

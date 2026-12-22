@@ -3,6 +3,7 @@
 import { signOf } from '../../../calm/parts';
 import { farKey } from './beyond';
 import { foundPlace } from '../../../model';
+import { BUNCH, led } from '../hands/places';
 import { bend, reading } from './calm';
 import { HALVES, MIN, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, one, level, mix, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Saying, type Talk } from './model';
 import { agentCurve, at, half, leadCurves, part, talkCurves, tripCurves, winged, type Curve } from './paths';
@@ -213,7 +214,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const all = talkCurves(m, a, b);
     // On the part that several talks share only the newest is drawn.
     const newer = lead && [...m.talks.values()].some((q) => q !== t && q.now && leadOf(q) === lead && q.last > t.last);
-    const way = newer && all.length > 1 ? (a === lead ? all.slice(1) : all.slice(0, -1)) : all;
+    const way = newer && all.length > 1 && !(t.a === lead ? t.b : t.a).away ? (a === lead ? all.slice(1) : all.slice(0, -1)) : all;
     // Among many chats an old talk between two that stand apart shows when one points at it, or at one of the two.
     const bent = !lead && (way.length > 1 || Math.abs(way[0]![0] - way[0]![2]) > 1);
     if (bent && !now && !hot && m.chats.length > one(m, 'many') && ![t.a.id, t.b.id].some(isOn)) return;
@@ -235,9 +236,11 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       if (o.lines.length) clear(x, y - o.size, Math.max(...o.lines.map((l) => width(m, l, o.size, o.weight))), (o.lines.length - 1) * o.lh + o.size * 1.25);
       o.lines.forEach((l, i) => text(l, x, y + i * o.lh, o.size, o.weight, o.large || (now && o.msg === last) ? C.ink : C.ink2, 'left', alpha * near * o.a));
     };
-    if (lead) return onSpine(t, lead, last, large, alpha, put);
+    const moved = t.a.away || t.b.away;
+    if (lead && !(t.a === lead ? t.b : t.a).away) return onSpine(t, lead, last, large, alpha, put);
 
     const way = talkCurves(m, t.a, t.b);
+    if (moved || way.length > 1) return onWay(t, way, last, alpha);
     const s = way[0]!;
     if (way.length > 1 || Math.abs(s[0] - s[6]) > 1 || Math.abs(s[2] - s[0]) > 1) {
       const p = at(s, 0.5);
@@ -285,14 +288,37 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     }
     hit(t.key, s[0] - 14, top + 4, 2 * H - 20, bottom - top - 8);
   }
+  // On a line that goes around something: beside its longest part where nothing else stands, else nowhere.
+  function onWay(t: Talk, way: readonly Curve[], last: Msg, alpha: number): void {
+    if (!t.now && m.chats.length > one(m, 'many') && ![t.a.id, t.b.id, t.key].some(isOn)) return;
+    const lines = wrap(m, last.text, words, t.now ? 500 : 400, 200, 3);
+    const under = `${short(last.from)}, ${since(m, t, last)}`;
+    const w = Math.max(width(m, under, small), ...lines.map((l) => width(m, l, words, t.now ? 500 : 400)));
+    const h = (lines.length * 20 + 18) * Z;
+    const spots = [...way].sort((p, q) => Math.hypot(q[6] - q[0], q[7] - q[1]) - Math.hypot(p[6] - p[0], p[7] - p[1])).flatMap((s): [number, number][] => {
+      const [x, y] = at(s, 0.5);
+      if (Math.abs(s[7] - s[1]) > h) return [[x + 16, y - h / 2], [x - 16 - w, y - h / 2]];
+      return Math.abs(s[6] - s[0]) > w + 24 ? [[x - w / 2, y - 12 - h], [x - w / 2, y + 12]] : [];
+    });
+    const spot = spots.find(([x, y]) => free(x, y, w, h));
+    if (!spot) return;
+    const [x, y] = spot;
+    full.push([x, y, x + w, y + h]);
+    clear(x, y, w, h);
+    lines.forEach((l, i) => text(l, x, y + (15 + i * 20) * Z, words, t.now ? 500 : 400, t.now ? C.ink : C.ink2, 'left', alpha * near));
+    text(under, x, y + h - 4, small, 400, C.ink3, 'left', alpha * near);
+    hit(t.key, x, y, w, h);
+  }
+  const free = (x: number, y: number, w: number, h: number) => X(x) >= 8 && X(x + w) <= m.VW - 8 && !full.some(([a, b, c, d]) => x < c && x + w > a && y < d && y + h > b);
   // With the chat that leads it: the words stand on the spine, outside the wing, those of the last one only. What the lead said
   // stands above the line, the answer below it where nothing else stands.
   function onSpine(t: Talk, p: Chat, last: Msg, large: boolean, alpha: number, put: (o: Saying, x: number, y: number) => void): void {
     const c = p === t.a ? t.b : t.a;
-    for (const q of m.talks.values()) if (q !== t && leadOf(q) === p && q.list.length && (!!q.owed === !!t.owed ? q.last > t.last || (q.last === t.last && q.key > t.key) : !!q.owed)) return;
+    const own = led(p);
+    for (const q of m.talks.values()) if (q !== t && leadOf(q) === p && !(p === q.a ? q.b : q.a).away && q.list.length && (!!q.owed === !!t.owed ? q.last > t.last || (q.last === t.last && q.key > t.key) : !!q.owed)) return;
     const wing = winged(m, p, 'R');
     const x = Math.max(p.x + H + 26, p.x + p.bow.R + 14);
-    const end = Math.min(...p.kids.map((q) => q.x - H - (p.kids.length === 1 && Math.abs(q.y - p.y) < 1 ? 0 : wide(m, 'fork')))); // before the first line bends off
+    const end = Math.min(...own.map((q) => q.x - H - (own.length === 1 && Math.abs(q.y - p.y) < 1 ? 0 : wide(m, 'fork')))); // before the first line bends off
     const w = Math.min(330, end - x - 14);
     if (w < 130) return;
     const say = (msg: Msg | null, above: boolean) => {
@@ -309,6 +335,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const yt = above ? y - o.lh - (o.size > words ? 1 : 0) : p.y + 22 * Z;
       clear(x, yt - 13, width(m, title, small, 500), 17);
       text(title, x, yt, small, newer ? 500 : 400, newer ? vendor(said.from) : C.ink3, 'left', alpha * near * o.a);
+      full.push([x, yt - 13, x + w, y + (n - 1) * o.lh + 6]);
       hit(t.key, x, y - o.lh - 14, w, n * o.lh + 26);
     };
     if (wing) return say(last, true);
@@ -410,10 +437,38 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
         const lines = wrap(m, c.order.text, words, 400, w, level(m, 'order'));
       const [alpha, y1, lh] = [c.vis * near * both(c.id, 'you'), c.y - 14, 20 * Z];
       const long = Math.max(...lines.map((l) => width(m, l, words)));
-      if (alpha > 0.5) clear(x0, y1 - lines.length * lh - 14, long, lines.length * lh + 17);
+      const top = y1 - lines.length * lh - 14;
+      if (m.places.size || m.bunches.length) {
+        if (!free(x0, top, long, lines.length * lh + 17)) continue;
+        full.push([x0, top, x0 + long, top + lines.length * lh + 17]);
+      }
+      if (alpha > 0.5) clear(x0, top, long, lines.length * lh + 17);
       lines.forEach((l, i) => text(l, x0, y1 - (lines.length - 1 - i) * lh, words, 400, C.ink, 'left', alpha));
       text(`You, ${when(m, c.order.at)}`, x0, y1 - lines.length * lh - 1, small, 400, C.ink3, 'left', alpha);
       hit('you', x0, y1 - lines.length * lh - 14, w, lines.length * lh + 20);
+    }
+  }
+
+  /* ---------- what he put together: only its name ---------- */
+
+  function names(): void {
+    for (const b of m.bunches) {
+      const id = BUNCH + b.id;
+      const [on, x] = [isOn(id) || m.held?.id === id || m.held?.into === b.id, Math.min(...b.chats.map((c) => c.x - H))];
+      const { y, h, w } = b.frame;
+      const alpha = Math.max(...b.chats.map((c) => c.vis)) * Math.max(...b.chats.map((c) => lit(c.id)));
+      // While something is held the ground it can be put on is seen.
+      if (m.held && m.held.id !== id && m.held.into === b.id) {
+        box(b.frame.x - 10, y, w + 20, h + 10, one(m, 'card-r'));
+        g.globalAlpha = 1;
+        g.strokeStyle = C.edge;
+        g.lineWidth = 1;
+        g.stroke();
+      }
+      if (m.naming?.id === b.id) continue;
+      const s = wrap(m, b.name, small, 600, 2 * H, 1)[0]!;
+      text(s, x, y + 20, small, 600, on ? C.ink : C.ink2, 'left', alpha * Math.max(near, 0.6));
+      hit(id, x - 8, y, width(m, s, small, 600) + 16, 28);
     }
   }
 
@@ -435,8 +490,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       g.fillStyle = C['waits-tint'];
       g.fill();
     }
-    g.strokeStyle = asks ? C['waits-edge'] : t.st.k === 'failed' ? C.failed : isOn(c.id) ? vendor(c) : C.edge;
-    g.lineWidth = asks ? 1.6 : 1;
+    g.strokeStyle = asks ? C['waits-edge'] : t.st.k === 'failed' ? C.failed : m.picked.has(c.id) ? C.ink : isOn(c.id) ? vendor(c) : C.edge;
+    g.lineWidth = asks || m.picked.has(c.id) ? 1.6 : 1;
     g.stroke();
     hit(c.id, x, y, 2 * H, h);
     if (near < 0.6) far(c, alpha * (1 - near / 0.6));
@@ -835,7 +890,10 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   for (const t of m.talks.values()) talk(t);
   for (const f of m.far) beyond(f);
   trips();
-  for (const c of m.chats) card(c);
+  names();
+  // What he holds is above all others.
+  const held = new Set(m.held?.all.map(([c]) => c));
+  for (const c of [...m.chats].sort((a, b) => Number(held.has(a)) - Number(held.has(b)))) card(c);
   for (const c of m.chats) {
     cameOut(c);
     wings(c);

@@ -51,7 +51,39 @@ function trunk(m: Model, c: Chat): Curve[] {
   const s = c.y > py ? 1 : -1;
   return [line(px, py, t - r, py), [t - r, py, t - r / 2, py, t, py + (s * r) / 2, t, py + s * r], line(t, py + s * r, t, c.y - s * r), [t, c.y - s * r, t, c.y - (s * r) / 2, t + r / 2, c.y, t + r, c.y], line(t + r, c.y, cl, c.y)];
 }
-export const leadCurves = (m: Model, c: Chat): Curve[] => (c.parent ? fork(m, c.parent.x + half(m), c.parent.y, c, false) : m.roots.length > 3 ? trunk(m, c) : fork(m, m.him.x + m.v['him-r'][0]!, m.him.y, c, true));
+const straight = (x0: number, y0: number, x1: number, y1: number): Curve => [x0, y0, lerp(x0, x1, 0.33), lerp(y0, y1, 0.33), lerp(x0, x1, 0.67), lerp(y0, y1, 0.67), x1, y1];
+
+// To a chat that he moved: out to the side, up or down where the fewest cards stand, and in at its side.
+function around(m: Model, x0: number, y0: number, c: Chat, from: Chat | null): Curve[] {
+  const H = half(m);
+  // Where both stand below each other the line goes out and in at the right.
+  const s = from && c.x + H < from.x - H ? -1 : 1;
+  const beside = from && s > 0 && c.x - H < from.x + H + 24;
+  const a = from ? from.x + s * H : x0;
+  const b = beside ? c.x + H : c.x - s * H;
+  const others = m.chats.filter((q) => q !== c && q !== from && q.vis > 0.3).map((q) => [q.x - H - 8, q.y - q.h! / 2 - 8, q.x + H + 8, q.y + q.h! / 2 + 8] as const);
+  const [lo, hi] = beside ? [Math.max(a, b) + 28, Math.max(a, b) + 140] : [Math.min(a, b) + 14, Math.max(a, b) - 14];
+  const first = beside ? lo : from ? b - s * Math.min(wide(m, 'fork'), Math.abs(b - a) * 0.8) / 2 : a + Math.min(44, (b - a) / 3);
+  const lanes = [...new Set([first, ...others.flatMap(([l, , r]) => [l - 14, r + 14])].map(Math.round))].filter((x) => x === Math.round(first) || (x >= lo && x <= hi));
+  const meets = (p: number, q: number, u: number, v: number) => others.filter(([l, t, r, d]) => Math.min(p, u) < r && Math.max(p, u) > l && Math.min(q, v) < d && Math.max(q, v) > t).length;
+  let [x, least] = [first, Infinity];
+  for (const t of lanes) {
+    const cost = 3 * (meets(a, y0, t, y0) + meets(t, y0, t, c.y) + meets(t, c.y, b, c.y)) + Math.abs(t - first) / 1000;
+    if (cost < least) [x, least] = [t, cost];
+  }
+  if (Math.abs(c.y - y0) < 1) return [straight(a, y0, b, y0)];
+  const d = c.y > y0 ? 1 : -1;
+  const [out, into] = [Math.sign(x - a) || 1, Math.sign(b - x) || 1];
+  const r = Math.min(22, Math.abs(c.y - y0) / 2, Math.abs(x - a), Math.abs(b - x));
+  return [
+    straight(a, y0, x - out * r, y0),
+    [x - out * r, y0, x - (out * r) / 2, y0, x, y0 + (d * r) / 2, x, y0 + d * r],
+    straight(x, y0 + d * r, x, c.y - d * r),
+    [x, c.y - d * r, x, c.y - (d * r) / 2, x + (into * r) / 2, c.y, x + into * r, c.y],
+    straight(x + into * r, c.y, b, c.y),
+  ];
+}
+export const leadCurves = (m: Model, c: Chat): Curve[] => (c.away ? (c.parent ? around(m, 0, c.parent.y, c, c.parent) : around(m, m.him.x + m.v['him-r'][0]!, m.him.y, c, null)) : c.parent ? fork(m, c.parent.x + half(m), c.parent.y, c, false) : m.roots.length > 3 ? trunk(m, c) : fork(m, m.him.x + m.v['him-r'][0]!, m.him.y, c, true));
 
 export function talkCurves(m: Model, a: Chat, b: Chat): Curve[] {
   if (a.parent === b) return reversed(leadCurves(m, a));
@@ -59,6 +91,7 @@ export function talkCurves(m: Model, a: Chat, b: Chat): Curve[] {
   const H = half(m);
   const row = a.parent === b.parent ? (a.parent ? a.parent.kids : m.roots) : [];
   const apart = Math.abs(row.indexOf(a) - row.indexOf(b));
+  if (a.away || b.away || (row.length && apart === 1 && (b.y > a.y ? b : a).broken)) return around(m, 0, a.y, b, a);
   if (row.length && apart === 1) {
     const d = b.y > a.y ? 1 : -1;
     const x = a.x - H + 34;
