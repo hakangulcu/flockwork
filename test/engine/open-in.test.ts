@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -77,6 +77,50 @@ it('opens a changed file whatever its name is, and none that leads out of the wo
   git(dir, 'commit', '--quiet', '--allow-empty', '-m', 'more');
   await expect(edit(odd)).rejects.toThrow('look at them again');
   expect(opened).toHaveLength(1);
+});
+
+it('shows a changed file that an editor could take for a project in Finder only, also through a link to it', async () => {
+  const { t, opened, dir, of } = await world(['Visual Studio Code', 'Xcode']);
+  const projects = ['app.code-workspace', 'App.CODE-WORKSPACE.sublime-project', 'Package.swift', 'pom.xml', 'app.iml', 'Makefile'];
+  for (const f of projects) writeFileSync(path.join(dir, f), '{}\n');
+  symlinkSync('app.code-workspace', path.join(dir, 'plain.ts'));
+  git(dir, 'add', '.');
+  git(dir, 'commit', '--quiet', '-m', 'work');
+  const { at } = await h.cmd<MergeState>({ type: 'get_merge', taskId: t.id });
+  const { files } = (await h.cmd<MergeChanges>({ type: 'get_merge_changes', taskId: t.id, at }))!;
+  const open = (name: string, what: 'editor' | 'finder') => h.cmd({ type: 'open_in', of, what, file: { at, no: files.findIndex((f) => f.path === name) } });
+  for (const f of [...projects, 'plain.ts']) await expect(open(f, 'editor'), f).rejects.toThrow('only shown in Finder');
+  expect(opened).toEqual([]);
+  await open('app.code-workspace', 'finder');
+  expect(opened).toEqual([['-R', path.join(dir, 'app.code-workspace')]]);
+});
+
+it('refuses a task folder that was replaced by a link, for the task, its files and its chats', async () => {
+  const { t, opened, dir, of } = await world(['Zed', 'Terminal']);
+  await h.cmd({ type: 'open_chat', projectId: t.projectId, taskId: t.id, parentId: null, name: 'Coder', accountId: h.account('Claude Work').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
+  writeFileSync(path.join(dir, 'a.ts'), 'x\n');
+  git(dir, 'add', '.');
+  git(dir, 'commit', '--quiet', '-m', 'work');
+  const { at } = await h.cmd<MergeState>({ type: 'get_merge', taskId: t.id });
+  const chat = { chatId: h.chat('Coder').id };
+  await h.cmd({ type: 'open_in', of: chat, what: 'editor' }); // as it should be
+  expect(opened.splice(0)).toHaveLength(1);
+  const refused = async () => {
+    await expect(h.cmd({ type: 'open_in', of, what: 'terminal' })).rejects.toThrow('is a link now');
+    await expect(h.cmd({ type: 'open_in', of, what: 'editor', file: { at, no: 0 } })).rejects.toThrow('is a link now');
+    await expect(h.cmd({ type: 'open_in', of: chat, what: 'editor' })).rejects.toThrow('is a link now');
+  };
+  const away = path.join(path.dirname(h.dataDir), 'away');
+  renameSync(dir, away);
+  symlinkSync(away, dir);
+  await refused();
+  // And the folder that holds the tasks of the project.
+  rmSync(dir);
+  renameSync(away, dir);
+  renameSync(path.dirname(dir), away);
+  symlinkSync(away, path.dirname(dir));
+  await refused();
+  expect(opened).toEqual([]);
 });
 
 it('opens the page of a pushed branch on GitHub, and no address of another host', async () => {

@@ -6,7 +6,7 @@ import { read, write } from '../state/sizes';
 
 export interface Kept {
   folded: readonly Id[]; // by hand
-  opened: readonly Id[]; // by hand, the last one first
+  opened: readonly Id[]; // by hand
   hidden: readonly Id[];
 }
 export type Act = 'fold' | 'open' | 'hide' | 'show';
@@ -53,12 +53,13 @@ export interface Standing {
   at: string; // the last word in it
 }
 
-// Which ones are open, for so many columns. The folded share the last one. Open stay: what he opened by hand, who waits for
-// him, where something goes on, then the latest.
+// Which ones are whole. What he opened by hand, who waits for him and where something goes on always are: he scrolls to those
+// for which there is no room. Quiet ones only while there is room, the latest first; the folded share one column.
 export function openOf(all: readonly Standing[], { folded, opened }: Kept, cols: number): Set<Id> {
   const may = all.filter((p) => !folded.includes(p.id));
   if (may.length + Number(may.length < all.length) <= cols) return new Set(may.map((p) => p.id));
-  const byHand = (id: Id) => (opened.includes(id) ? opened.indexOf(id) : opened.length);
-  const first = may.toSorted((a, b) => byHand(a.id) - byHand(b.id) || Number(b.asks) - Number(a.asks) || Number(b.works) - Number(a.works) || (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
-  return new Set(first.slice(0, Math.max(1, cols - 1)).map((p) => p.id));
+  const counts = (p: Standing) => p.asks || p.works || opened.includes(p.id);
+  const quiet = may.filter((p) => !counts(p)).sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  const first = may.filter(counts);
+  return new Set([...first, ...quiet.slice(0, Math.max(first.length ? 0 : 1, cols - 1 - first.length))].map((p) => p.id));
 }

@@ -7,7 +7,7 @@ import { AllowButton, RequestButton } from '../components/AllowButton';
 import { QuestionCard } from '../components/chat';
 import type { HomeAct } from '../components/Home';
 import { ToolInput } from '../components/writePreview';
-import { holdRows, mergeAsks, share, type Merges } from '../home';
+import { mergeAsks, share, type Merges } from '../home';
 import type { Model } from '../model';
 import { sameThing, type Thing } from '../side/thing';
 import type { Connection } from '../state/client';
@@ -39,12 +39,15 @@ interface Place {
   at: number;
   since: string;
   slots: string[];
+  rows: Rows | null;
   open: string | null;
   scroll: number;
   item: string;
 }
 let left: Place | null = null;
 const SOON = 5 * 60_000;
+// The lines of what came out: the keys as they stand, and the first one that he knew when he came.
+type Rows = { keys: string[]; cut: string | null };
 
 const OPENED = 'home:opened';
 const MOST_OPENED = 400;
@@ -75,7 +78,12 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
 
   const place = useRef<{ since: string; slots: string[] | null }>({ since: '', slots: null });
   const [came] = useState(() => (left && left.since === since && Date.now() - left.at < SOON ? left : null));
-  if (place.current.since !== since) place.current = { since, slots: came && !place.current.since ? came.slots : null };
+  const rows = useRef<Rows | null>(null);
+  if (place.current.since !== since) {
+    const back = place.current.since ? null : came;
+    place.current = { since, slots: back?.slots ?? null };
+    rows.current = back?.rows ?? null;
+  }
   const was = useRef<HomeNow | null>(null);
   const home = useMemo(() => (was.current = share(was.current as HomeNow, homeNow(model, piecesOf(model, merges, read, new Set(place.current.slots)), since))), [model, merges, read, since]);
   const laid = useMemo(() => layOut(home.pieces, place.current.slots, model.now), [home, model.now, since]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -102,7 +110,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
   const scroller = useRef<HTMLElement>(null);
   const leave = useCallback(() => {
     const item = document.activeElement?.closest<HTMLElement>('[data-item]')?.dataset.item ?? '';
-    left = { at: Date.now(), since, slots: place.current.slots ?? [], open, scroll: scroller.current?.scrollTop ?? 0, item };
+    left = { at: Date.now(), since, slots: place.current.slots ?? [], rows: rows.current, open, scroll: scroller.current?.scrollTop ?? 0, item };
   }, [since, open]);
   useLayoutEffect(() => {
     if (!came || !scroller.current) return;
@@ -151,7 +159,12 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
               <path key={l.key} d={l.d} data-is={l.is} />
             ))}
           </svg>
-          <header className="hn-head">
+          {drawn.below && (
+            <button className="hn-below" data-waits={drawn.below.waits > 0 || undefined} style={{ left: drawn.below.x, top: drawn.below.y }} onClick={() => scroller.current?.scrollBy({ top: scroller.current.clientHeight * 0.7, behavior: 'smooth' })}>
+              {drawn.below.waits ? `${drawn.below.n} more, ${drawn.below.waits} ${drawn.below.waits === 1 ? 'waits' : 'wait'}` : `${drawn.below.n} more`}
+            </button>
+          )}
+          <header className="hn-head" style={{ width: (laid.slots.length && drawn.room + 64) || undefined }}>
             <h1>{empty ? 'Nobody works for you yet.' : home.title}</h1>
             {empty ? <p>What shall be done first?</p> : home.lines.map((l) => <p key={l}>{l}</p>)}
             {noAccount && !empty && (
@@ -182,7 +195,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
               ))}
             </section>
           )}
-          {!empty && <CameOut out={laid.out} older={laid.older} top={drawn.out} does={does} onAll={onAll} />}
+          {!empty && <CameOut was={rows} out={laid.out} older={laid.older} top={drawn.out} does={does} onAll={onAll} />}
         </div>
       </main>
       {children}
@@ -223,8 +236,9 @@ interface Drawn {
   top: number; // over the chats, so that a few of them stand in the middle. It holds while he is there: nobody moves
   out: number; // the same over what came out
   lines: { key: string; d: string; is: string }[];
+  below: { n: number; waits: number; x: number; y: number } | null; // chats under the edge of the window: one line for all of them
 }
-const NONE: Drawn = { width: 0, height: 0, room: 0, you: 0, top: 0, out: 0, lines: [] };
+const NONE: Drawn = { width: 0, height: 0, room: 0, you: 0, top: 0, out: 0, lines: [], below: null };
 const DISC = 56;
 const LEAST = 32; // over the first card
 
@@ -260,15 +274,22 @@ function useLines(scroller: React.RefObject<HTMLElement | null>, box: React.RefO
     const you = Math.round(Math.max(least, beside ? Math.min(at, main ? at : room - 160) : least));
     const x0 = 32 + DISC;
     const x1 = (cards.length ? col : came)?.offsetLeft ?? 0;
+    const turn = x1 - 88;
+    const edge = view.scrollTop + room;
+    const tied = beside ? cards.filter((x) => x.dataset.line) : [];
+    const under = tied.filter((x) => mid(x) > edge - 24);
+    const some = under.length > 1 ? under : [];
     const lines = beside
-      ? cards.filter((x) => x.dataset.line).map((x) => {
+      ? tied.filter((x) => !some.includes(x)).map((x) => {
           const to = Math.round(mid(x));
-          const turn = x1 - 88;
           return { key: x.dataset.item!, is: x.dataset.line!, d: Math.abs(to - you) < 2 ? `M${x0} ${you}H${x1}` : `M${x0} ${you}H${turn}C${turn + 50} ${you} ${turn + 38} ${to} ${x1} ${to}` };
         })
       : [];
+    const waits = some.filter((x) => x.dataset.is === 'waits').length;
+    const below = some.length ? { n: some.length, waits, x: turn + 19, y: edge - 20 } : null;
+    if (below && below.y - 60 > you) lines.push({ key: 'below', is: waits ? 'waits' : 'works', d: `M${x0} ${you}H${turn}C${turn + 14} ${you} ${below.x} ${you + 16} ${below.x} ${you + 60}V${below.y - 14}` });
     lines.sort((a, b) => Number(a.is === 'waits') - Number(b.is === 'waits')); // his line lies on top
-    const next: Drawn = { width: Math.ceil(all.width), height: el.scrollHeight, room: beside ? x1 - 88 - 32 : 0, you, top, out, lines };
+    const next: Drawn = { width: Math.ceil(all.width), height: el.scrollHeight, room: beside ? x1 - 88 - 32 : 0, you, top, out, lines, below };
     setDrawn((d) => share(d, next));
   }, [scroller, box, since]);
   useLayoutEffect(measure, [measure, keys]);
@@ -278,7 +299,12 @@ function useLines(scroller: React.RefObject<HTMLElement | null>, box: React.RefO
     const ro = new ResizeObserver(measure);
     ro.observe(scroller.current);
     for (const x of el.querySelectorAll('.hn-head,.hn-card,.hn-out')) ro.observe(x);
-    return () => ro.disconnect();
+    const view = scroller.current;
+    view.addEventListener('scroll', measure, { passive: true });
+    return () => {
+      ro.disconnect();
+      view.removeEventListener('scroll', measure);
+    };
   }, [measure, keys, box, scroller]);
   return drawn;
 }
@@ -379,20 +405,15 @@ function Asks({ p, w, wide, onWide, answers, does }: { p: Piece; w: Waiting; wid
   const chat: Thing = { kind: 'chat', id: card.id };
   const said = answers[w.key]; // sent, and the chat has not taken it yet
   const answered = Object.keys(answers).length;
+  // A question says itself what it is.
+  const what = card.kind === 'question' ? w.who && `${w.who} asks` : w.who ? `${w.who} ${card.word[0]!.toLowerCase()}${card.word.slice(1)}` : card.word;
   return (
-    <article className="hn-card hn-asks" data-item={w.key} data-is="waits" data-line={w.failed ? 'failed' : 'waits'} data-failed={w.failed || undefined} data-lit={sameThing(chat, does.opened) || undefined}>
-      <Head
-        p={p}
-        does={does}
-        end={
-          <>
-            <span className="hn-what">{w.who ? `${w.who}: ${card.word.toLowerCase()}` : card.word}</span> {w.at && <Time at={w.at}>{ageOf(w.at, does.now)}</Time>}
-          </>
-        }
-      />
+    <article className="hn-card hn-asks" data-item={w.key} data-is="waits" data-line={w.failed ? 'failed' : 'waits'} data-failed={w.failed || undefined} data-wide={wide || undefined} data-lit={sameThing(chat, does.opened) || undefined}>
+      <Head p={p} does={does} end={w.at && <Time at={w.at}>{ageOf(w.at, does.now)}</Time>} />
       <button className="hn-open" onClick={() => does.open(chat)}>
         <span className="c-name">{p.name}</span>
       </button>
+      {what && <p className="hn-what">{what}</p>}
       {wide && w.since && <p className="hn-since">{w.since}</p>}
       <Ask key={`${wide} ${answered}`} w={w} wide={wide} does={does} />
       {card.waits && <p className="hn-small">{card.waits}</p>}
@@ -499,16 +520,22 @@ const Mark = ({ is }: { is: Out['is'] }) => (
   </svg>
 );
 
-function CameOut({ out, older, top, does, onAll }: { out: Out[]; older: number; top: number; does: Does; onAll(): void }) {
-  // While he points at it nothing in it moves: what comes meanwhile waits above.
+// A line keeps its place while he is there, also once he has read it. What comes meanwhile stands on top, but not while he points
+// at one of them: then the head counts it.
+export function rowsOf(was: Rows | null, out: readonly Out[], held: boolean): { rows: Out[]; more: number; now: Rows } {
+  if (!was) return { rows: [...out], more: 0, now: { keys: out.map((x) => x.key), cut: out[0]?.isNew ? (out.find((x) => !x.isNew && x.is !== 'stopped')?.key ?? null) : null } };
+  const by = new Map(out.map((x) => [x.key, x]));
+  const fresh = out.filter((x) => !was.keys.includes(x.key));
+  const rows = [...(held ? [] : fresh), ...was.keys.flatMap((key) => by.get(key) ?? [])];
+  return { rows, more: held ? fresh.length : 0, now: { keys: rows.map((x) => x.key), cut: was.cut } };
+}
+
+function CameOut({ was, out, older, top, does, onAll }: { was: React.RefObject<Rows | null>; out: Out[]; older: number; top: number; does: Does; onAll(): void }) {
   const [held, setHeld] = useState(false);
-  const was = useRef<Out[] | null>(null);
-  const { rows, more } = holdRows(was.current, out, held);
+  const { rows, more, now } = rowsOf(was.current, out, held);
   useLayoutEffect(() => {
-    was.current = rows;
+    if (now.keys.length) was.current = now;
   });
-  const seen = rows.findIndex((x) => !x.isNew && x.is !== 'stopped' && !sameThing(x.thing, does.opened));
-  const cut = held || seen < 1 ? null : rows[seen]!.key;
   if (!rows.length && !older) return <section className="hn-out" aria-label="Came out" />;
   return (
     <section className="hn-out" aria-label="Came out" style={{ paddingTop: top }} onMouseMove={() => setHeld(true)} onMouseLeave={() => setHeld(false)}>
@@ -517,7 +544,7 @@ function CameOut({ out, older, top, does, onAll }: { out: Out[]; older: number; 
       </h2>
       <ul>
         {rows.map((x) => (
-          <li key={x.key} className={x.key === cut ? 'hn-row hn-cut' : 'hn-row'} data-item={`row:${x.key}`} data-is={x.is} data-new={x.isNew || undefined} data-lit={sameThing(x.thing, does.opened) || undefined}>
+          <li key={x.key} className={x.key === now.cut ? 'hn-row hn-cut' : 'hn-row'} data-item={`row:${x.key}`} data-is={x.is} data-new={x.isNew || undefined} data-lit={sameThing(x.thing, does.opened) || undefined}>
             <Mark is={x.is} />
             <div>
               <button className="hn-open" title={x.text} onClick={() => does.result(x)}>

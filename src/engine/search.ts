@@ -3,9 +3,10 @@
 // that can have the words say is read from the transcript (shared/search.ts).
 // It is made and kept up in the background, a few milliseconds at a time. All of it can be made again from the transcripts.
 
+import { setImmediate as breath } from 'node:timers/promises';
 import { appError } from '../shared/clean.js';
 import type { ChatSearch, Id, TranscriptItem } from '../shared/protocol.js';
-import { Findings, fold, lineOf, wordsOf } from '../shared/search.js';
+import { canFind, Findings, fold, lineOf, wordsOf, type Line } from '../shared/search.js';
 import { SEARCH_TEXT, type Store } from './store.js';
 
 const PIECE = 8_000; // characters. Longer ones make a smaller index and more to read for an answer
@@ -13,12 +14,14 @@ const STEP_MS = 5; // of work without a stop; one more line or piece can come on
 const JOIN_PAGES = 48; // of the index, joined in one step
 const PAUSE_MS = 15; // between two steps
 const IDLE_MS = 3_000; // between two looks for new lines. A search looks first, so nothing waits for this
-const READ_MS = 50; // of a search, for what the pieces say
+const READ_MS = 50; // of a search, for what the pieces say; longer while nothing is found
+const SLICE_MS = 10; // of that without a stop
 
 export interface SearchDeps {
   store: Store;
   chats(): Id[]; // that can be found, the oldest first
   log(line: string): void;
+  readMs?: number; // for tests
 }
 
 interface Piece {
@@ -42,6 +45,8 @@ export class ChatSearcher {
   private timer: NodeJS.Timeout | null = null;
   private stopped = false;
   private failure = ''; // the last one
+  private skipped = false; // a line that cannot be read was in the log
+  private readonly asked = new WeakMap<object, object>(); // the last question of each window
 
   constructor(private readonly deps: SearchDeps) {
     const { db } = deps.store;
@@ -179,7 +184,7 @@ export class ChatSearcher {
     let since = piece.to;
     for (const r of this.sql.after.iterate(chatId, since) as Iterable<Row>) {
       piece.to = Number(r.seq);
-      const line = r.item ? lineOf(JSON.parse(String(r.item)) as TranscriptItem) : null;
+      const line = r.item ? this.said(String(r.item)) : null;
       if (line) this.grow(piece, piece.to, String(r.at), line.text);
       const full = piece.size >= PIECE;
       const late = performance.now() > until;
@@ -217,32 +222,61 @@ export class ChatSearcher {
     if (p.grown) this.deps.store.db.prepare('INSERT OR REPLACE INTO search_text (rowid, text) VALUES (?, ?)').run(p.id, fold(p.texts.join('\n')));
   }
 
+  // One line that cannot be read is not found: it does not keep the others from it.
+  private said(item: string): Line | null {
+    try {
+      return lineOf(JSON.parse(item) as TranscriptItem);
+    } catch (err) {
+      if (!this.skipped) this.deps.log(`the search in all chats leaves out a line that it cannot read: ${appError(err)}`);
+      this.skipped = true;
+      return null;
+    }
+  }
+
   private line(chatId: Id, seq: number) {
     const r = this.sql.line.get(chatId, seq) as Row | undefined;
-    const line = r && lineOf(JSON.parse(String(r.item)) as TranscriptItem);
+    const line = r && this.said(String(r.item));
     return line ? { at: String(r.at), line } : null;
   }
 
-  search(typed: string): ChatSearch {
+  // Chats whose lines are not all in the index, or not known to be.
+  private unread(here: ReadonlySet<Id>): number {
+    return [...here].filter((id) => !this.known.has(id) || this.behind.has(id)).length;
+  }
+
+  // Looks for a moment, and longer while nothing is found, with a breath for the chats in between. by: the window that asks. Its
+  // next question ends this one.
+  async search(typed: string, by: object = this): Promise<ChatSearch> {
+    const turn = {};
+    this.asked.set(by, turn);
     const words = wordsOf(typed);
     // All runs of three characters in the words. Without one the index cannot say anything.
-    const threes = new Set(words.flatMap((w) => [...w].slice(2).map((_, i) => [...w].slice(i, i + 3).join(''))));
-    if (!threes.size) return { chats: [], more: false, unread: 0 };
+    if (!canFind(words)) return { chats: [], more: false, unread: 0 };
+    const threes = new Set<string>();
+    for (const w of words.map((x) => [...x])) for (let i = 0; i + 3 <= w.length; i++) threes.add(w.slice(i, i + 3).join(''));
     this.next(this.step(4 * STEP_MS) ? IDLE_MS : PAUSE_MS); // what was said just now is found
-    const here = new Set(this.deps.chats());
     const found = new Findings();
     let cut = false; // there may be more
     try {
       const pieces = this.deps.store.db
         .prepare('SELECT p.id FROM search_text t JOIN search_pieces p ON p.id = t.rowid WHERE search_text MATCH ? ORDER BY p.at DESC, p.id DESC')
         .all([...threes].map((t) => `"${t.replaceAll('"', '""')}"`).join(' AND ')) as Row[];
-      const until = performance.now() + READ_MS;
+      const { chats, readMs = READ_MS } = this.deps;
+      const here = new Set(chats());
+      let since = performance.now();
+      const until = since + readMs;
       for (const { id } of pieces) {
-        if (found.done || performance.now() > until) {
+        if (found.done || (found.any && performance.now() > until)) {
           cut = true;
           break;
         }
-        const r = this.sql.piece.get(Number(id)) as Row;
+        if (performance.now() - since > Math.min(SLICE_MS, readMs)) {
+          await breath();
+          if (this.stopped || this.asked.get(by) !== turn) return { chats: [], more: true, unread: 0 };
+          since = performance.now();
+        }
+        const r = this.sql.piece.get(Number(id)) as Row | undefined;
+        if (!r) continue; // its chat left meanwhile
         const chatId = String(r.chat_id);
         if (!here.has(chatId)) continue;
         if (found.full(chatId)) {
@@ -258,7 +292,8 @@ export class ChatSearcher {
       this.failed(err);
       throw new Error('The search did not work just now. Try again in a moment.');
     }
+    const here = new Set(this.deps.chats());
     const { chats, more } = found.list();
-    return { chats, more: more || cut, unread: this.behind.size };
+    return { chats: chats.filter((c) => here.has(c.chatId)), more: more || cut, unread: this.unread(here) };
   }
 }
