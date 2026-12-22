@@ -15,7 +15,7 @@ const BRIDGE = `<script>{
   const none = () => () => {};
   const connection = async () => { for (;;) { const r = await (await fetch('/connection')).json(); if (r) return r; await new Promise((f) => setTimeout(f, 300)); } };
   const no = async () => { throw new Error('Not in the real test.'); };
-  window.orchestrator = { connection, setRunningCount() {}, notify() {}, setNeedsYou() {}, onNotesOff: none, onReader: none, lastRun: async () => null, onOpenChat: none, onEngineState: none, retryEngine() {}, useDemo() {}, pickFolder: async () => null, onNewBuild: none, orchCommand: no, shellLines: no, pathOf: () => '', restart() {} };
+  window.orchestrator = { connection, setRunningCount() {}, setUnsaved() {}, notify() {}, setNeedsYou() {}, onNotesOff: none, onReader: none, lastRun: async () => null, onOpenChat: none, onEngineState: none, retryEngine() {}, useDemo() {}, pickFolder: async () => null, onNewBuild: none, orchCommand: no, shellLines: no, pathOf: () => '', restart() {} };
 }</script>`;
 const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
 

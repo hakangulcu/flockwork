@@ -536,11 +536,11 @@ export function Composer(props: ComposerProps) {
 const SHELL_LINES = 16;
 
 // "! npm test" and what it printed: the last lines while it runs, the first ones when it is done.
-export function ShellRow({ c, row }: { c: Chat; row: Extract<Row, { kind: 'shell' }> }) {
+export function ShellRow({ c, row, run }: { c: Chat; row: Extract<Row, { kind: 'shell' }>; run: Run }) {
   const live = useBeside(c.id).live.shell;
   const runs = !row.end && c.shell?.id === row.id;
   const { end } = row;
-  const how = runs ? 'Running. Esc ends it.' : !end ? 'It was cut off.' : end.ended ? `${end.ended}.` : end.exitCode ? `Exit code ${end.exitCode}` : end.text ? null : 'No output';
+  const how = runs ? 'Running.' : !end ? 'It was cut off.' : end.ended ? `${end.ended}.` : end.exitCode ? `Exit code ${end.exitCode}` : end.text ? null : 'No output';
   const text = runs ? (live ?? '').trimEnd().split('\n').slice(-SHELL_LINES).join('\n') : (end?.text ?? '');
   return (
     <div className="row sh">
@@ -550,11 +550,22 @@ export function ShellRow({ c, row }: { c: Chat; row: Extract<Row, { kind: 'shell
       </div>
       <div className="got">
         {text && <Folded plus id={row.key} text={text} lines={SHELL_LINES} />}
-        {how && <p className={end && (end.exitCode || end.ended) ? 'bad' : 'note'}>{how}</p>}
+        {how && (
+          <p className={end && (end.exitCode || end.ended) ? 'bad' : 'note'}>
+            {how} {runs && <EndCommand c={c} run={run} />}
+          </p>
+        )}
       </div>
     </div>
   );
 }
+
+// Esc ends it too, but only while the message box has the keys.
+export const EndCommand = ({ c, run }: { c: Chat; run: Run }) => (
+  <Button small type="button" title={`End “${c.shell?.command}” and all it started`} onClick={() => void run({ type: 'stop_shell', chatId: c.id }).catch(() => {})}>
+    End the command
+  </Button>
+);
 
 /* ---------- cards ---------- */
 
@@ -648,8 +659,8 @@ function Question(props: QuestionProps) {
   const answerOf = (i: number) => own[i]?.trim() || (picked[i] ?? []).join(', ');
   const ready = questions.length > 0 && questions.every((_, i) => answerOf(i));
   const [shownAt] = useState(Date.now);
-  // What he wrote goes only when it arrived.
-  const send = (answers: Record<string, string> | null) => void Promise.resolve(onAnswer(answers)).then((ok) => ok && drafts.delete(id));
+  // What he picked goes only when it arrived; App does the same with his own words.
+  const send = (answers: Record<string, string> | null) => void Promise.resolve(onAnswer(answers)).then((ok) => ok && choices.delete(id));
   const one = questions.length === 1;
   const [below] = useState(() => !!field && one && !own[0]); // what was typed into its own field stays there
   const pick = (i: number, q: UserQuestion, label: string) => {

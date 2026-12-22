@@ -18,7 +18,7 @@ import { MergeBox } from './MergeBox';
 import { Actions, Button, Card, IconButton, MenuButton, Sign, type MenuItem } from './parts';
 import { TrailButton } from './TrailButton';
 
-export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded, onToggleFold, starting, onStartTask, t }: {
+export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded, onToggleFold, starting, onStartTask, onDismissTask, t }: {
   model: Model;
   t: Task;
   run: Run;
@@ -29,6 +29,7 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
   onToggleFold(taskId: Id): void;
   starting: ReadonlySet<Id>; // suggested tasks being started
   onStartTask(taskId: Id): void;
+  onDismissTask(taskId: Id): void;
 }) {
   const cs = model.chats
     .filter((c) => c.taskId === t.id)
@@ -124,7 +125,7 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
               <RequestButton requestKey={`${t.id}:start`} kind="filled" disabled={starting.has(t.id)} onPress={() => onStartTask(t.id)}>
                 {starting.has(t.id) ? 'Starting…' : 'Start'}
               </RequestButton>
-              <RequestButton requestKey={`${t.id}:dismiss`} disabled={starting.has(t.id)} onPress={() => void run({ type: 'dismiss_task', taskId: t.id }, `${t.name} dismissed`)}>
+              <RequestButton requestKey={`${t.id}:dismiss`} disabled={starting.has(t.id)} onPress={() => onDismissTask(t.id)}>
                 Dismiss
               </RequestButton>
             </Actions>

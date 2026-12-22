@@ -5,9 +5,10 @@ import { HandOver } from '../calm/dialogs/HandOver';
 import type { Chat } from '../../shared/protocol';
 import { DemoEngine } from '../demo/engine';
 import { Model } from '../model';
-import { PermissionCard } from './chat';
+import { PermissionCard, ShellRow } from './chat';
 import { ContinueHere } from './Found';
-import { ImportDialog, NewChatDialog, initialImportScope } from './dialogs';
+import { ImportDialog, NewChatDialog, RemoveProjectDialog, initialImportScope } from './dialogs';
+import { outsideChats } from './outside';
 import { spanOf } from './Record';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -179,4 +180,34 @@ it('New chat, Import and Continue here say that the chat will run in Auto, and N
     says(renderToStaticMarkup(createElement(ImportDialog, { model: forbidden, projectId, run, onClose() {}, onOpened() {} }))),
     says(renderToStaticMarkup(createElement(ContinueHere, { model: forbidden, c, goOn: { busy: false, waits: false, onWait() {}, onContinue() {} } }))),
   ]).toEqual([0, 0, 0]);
+});
+
+it('Import says that a project is missing, and names the account whose chats could not be read beside those of the others', async () => {
+  const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
+  const none = new Model({ ...app, projects: app.projects.map((p) => ({ ...p, found: true })) }, {}); // folders that show only because a chat is open there
+  const html = renderToStaticMarkup(createElement(ImportDialog, { model: none, projectId: app.projects[0]!.id, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onNewProject() {} }));
+  expect(html).toMatch(/there is none yet[^]*Add a project…<\/button>/);
+
+  const run = (body: unknown) => {
+    const { accountId } = body as { accountId: string };
+    return accountId === 'acc-gemini' ? Promise.reject(new Error('It did not answer.')) : Promise.resolve([{ accountId, sessionId: 's', lastUsedAt: '2026-12-17T12:00:00Z' }]);
+  };
+  const got = await outsideChats(run, app.accounts);
+  expect(got.unread.map((x) => [x.account.id, x.why])).toEqual([['acc-gemini', 'It did not answer.']]);
+  expect(got.chats.map((x) => x.accountId)).toContain('acc-work');
+});
+
+it('a command that runs in a chat has a button that ends it, and removing its project names it', () => {
+  const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
+  const c = Object.assign(app.chats[0]!, { shell: { id: 's1', command: 'npm run migrate', since: '2026-12-17T12:00:00Z' } });
+  const row = { kind: 'shell', key: 'k', id: 's1', command: 'npm run migrate' } as unknown as Parameters<typeof ShellRow>[0]['row'];
+  expect(renderToStaticMarkup(createElement(ShellRow, { c, row, run: () => new Promise(() => {}) }))).toMatch(/<button[^>]*>End the command</);
+  const project = app.projects.find((p) => p.id === c.projectId)!;
+  expect(renderToStaticMarkup(createElement(RemoveProjectDialog, { model: new Model(app, {}), project, onClose() {}, onRemove() {} }))).toContain('“npm run migrate”');
+});
+
+it('what was written for a new chat and not sent is still there after a quit', () => {
+  typed({ msg: 'Check the invoices' });
+  const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
+  expect(renderToStaticMarkup(createElement(NewChatDialog, { model: new Model(app, {}), projectId: app.projects[0]!.id, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onSetup() {} }))).toContain('Check the invoices');
 });

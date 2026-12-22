@@ -21,7 +21,7 @@ const NOWHERE: Record<string, Path> = {};
 function stillIn(app: AppState, path: Path, hidden?: ReadonlySet<Id>): Path {
   const chats = new Map(app.chats.filter((c) => !hidden?.has(c.id)).map((c) => [c.id, c]));
   const named = new Map([...app.removedChats, ...app.chats].map((c) => [c.id, c]));
-  return still(path, (t) => isThere({ chat: (id) => chats.get(id!), named: (id) => named.get(id!), task: (id) => app.tasks.find((x) => x.id === id) }, t));
+  return still(path, (t) => isThere({ chat: (id) => chats.get(id!), named: (id) => named.get(id!), task: (id) => app.tasks.find((x) => x.id === id && x.status !== 'dismissed' && !hidden?.has(x.id)) }, t));
 }
 
 export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: string, window: number) {

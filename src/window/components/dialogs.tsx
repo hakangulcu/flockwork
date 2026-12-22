@@ -16,13 +16,14 @@ import { Own } from './icons';
 import { forgetDrafts, useDraft } from '../state/drafts';
 import { forget, useSession } from '../state/session';
 import { importPlace } from './importPlace';
+import { outsideChats, type Outside } from './outside';
 import { idOf, nameFrom, noAccountHere, openNewChat, takeBack, taskOfPlace, type Made } from './newChat';
 import { NewChatForm } from '../calm/dialogs/NewChat';
 import '../calm/dialogs/dialogs.css';
 import { NEXT } from '../state/pages';
 import { AccountIcon, Actions, Button, Check, Chip, Dialog, Field, Input, MessageBar, Segments, Select, Textarea } from './parts';
 
-type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
+type Run = (body: WindowCommandBody, done?: string | false) => Promise<unknown>;
 
 // The project it is about, as words in a sentence.
 const ProjectChoice = ({ model, value, shown, last, onChoose }: { model: Model; value: Id; shown?: string; last?: Id | null; onChoose(id: Id): void }) => (
@@ -405,16 +406,19 @@ export function initialImportScope(projectId: Id | null, eligible: readonly Pick
   return !eligible.some((x) => x.projectId === projectId) && eligible.length > 0 ? 'all' : 'project';
 }
 
-export function ImportDialog({ model, projectId, run, onClose, onOpened, onSay }: {
+export function ImportDialog({ model, projectId, run, onClose, onOpened, onSay, onNewProject }: {
   model: Model;
   projectId: Id | null;
   run: Run;
   onClose(): void;
   onOpened(chatId: Id): void;
   onSay?(text: string): void; // what the user should know once the dialog is closed
+  onNewProject?(): void; // the dialog that adds a folder as a project; this one comes back after it
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [list, setList] = useState<ExistingChat[] | null>(null);
+  const [unread, setUnread] = useState<Outside['unread']>([]);
+  const [tries, setTries] = useState(0);
   const [picked, setPicked] = useState<{ projectId: Id; taskId?: Id } | null>(null); // where the user says they go
   const [scope, setScope] = useState<'project' | 'all'>(projectId ? 'project' : 'all');
   const scopePickedByUser = useRef(false);
@@ -441,22 +445,21 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened, onSay }
     let live = true;
     setList(null);
     setError('');
-    run({ type: 'list_existing_chats' }).then(
-      (data) => {
+    void outsideChats(run, model.accounts).then(
+      ({ chats: items, unread }) => {
         if (!live) return;
-        const items = Array.isArray(data) ? (data as ExistingChat[]) : [];
         setList(items);
+        setUnread(unread);
         if (!scopePickedByUser.current) {
           const shown = items.filter((x) => !x.inAppChat && !x.removedProject && !x.removedChat);
           setScope(initialImportScope(projectId, shown));
         }
       },
-      (e: unknown) => live && (setList([]), setError(e instanceof Error ? e.message : String(e))),
     );
     return () => {
       live = false;
     };
-  }, [run, projectId]);
+  }, [run, projectId, tries]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Sessions already in the app or in a removed project are never offered. Removed app chats stay hidden unless opted in.
   const eligible = list?.filter((x) => !x.inAppChat && !x.removedProject && (showRemoved || !x.removedChat)) ?? [];
@@ -608,6 +611,18 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened, onSay }
             ))}
           </div>
         )}
+        {list !== null && unread.length > 0 && (
+          <div className="note w" role="alert">
+            {unread.map(({ account, why }) => (
+              <p key={account.id}>
+                The chats of {account.name} could not be read: {why}
+              </p>
+            ))}
+            <Button small type="button" onClick={() => setTries((n) => n + 1)}>
+              Try again
+            </Button>
+          </div>
+        )}
         <div className="pickl" role="listbox" aria-multiselectable="true" aria-label="Outside chats on this Mac">
           {list === null && <p className="note">Reading outside chats on this Mac…</p>}
           {found?.length === 0 && !error && (
@@ -616,7 +631,9 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened, onSay }
                 ? `No chat matches “${filter.trim()}”.`
                 : scope === 'project' && looked
                   ? `No outside chats for ${model.project(looked)?.name ?? 'this project'}. Try All folders.`
-                  : 'No outside chats found on this Mac.'}
+                  : unread.length
+                    ? 'No outside chats in the other accounts.'
+                    : 'No outside chats found on this Mac.'}
             </p>
           )}
           {found?.map((x) => {
@@ -694,6 +711,16 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened, onSay }
           </div>
           <p className="note">What the CLI keeps of a chat stays as it is.</p>
           {asksNothing && <p className="note">{inAuto('A chat that is new here runs', model.app.policy)}</p>}
+          {(!model.ownProjects.length || (selectedItems.length > 0 && !(proj || each))) && (
+            <p className="note" role="status">
+              {model.ownProjects.length ? 'Choose the project first, or add the folder as one.' : 'Chats come into a project, and there is none yet.'}{' '}
+              {onNewProject && (
+                <Button small type="button" onClick={onNewProject}>
+                  Add a project…
+                </Button>
+              )}
+            </p>
+          )}
         </div>
         {single && more && (
           <>
@@ -796,6 +823,7 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened, onSay }
 export function RemoveProjectDialog({ model, project, onClose, onRemove }: { model: Model; project: Project; onClose(): void; onRemove(): void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const stops = model.chats.filter((c) => c.projectId === project.id && isRunning(c)).length;
+  const commands = model.chats.flatMap((c) => (c.projectId === project.id && c.shell ? [`“${c.shell.command}”`] : []));
   const trees = model.openTasks(project.id).flatMap((t) => t.worktreePath ?? []);
   const folders = trees.length === 1 ? trees : [...new Set(trees.map((t) => t.replace(/\/[^/]+$/, '')))];
   return (
@@ -803,6 +831,7 @@ export function RemoveProjectDialog({ model, project, onClose, onRemove }: { mod
       <p>
         It leaves the app{stops > 0 ? `, and ${stops === 1 ? 'its working chat stops' : `its ${stops} working chats stop`}` : ''}. Its folder and branches stay as they are; add it again to bring it all back.
       </p>
+      {commands.length > 0 && <p>Your {commands.length === 1 ? 'command' : 'commands'} {commands.join(', ')} still {commands.length === 1 ? 'runs' : 'run'} in it and {commands.length === 1 ? 'ends' : 'end'} too.</p>}
       {trees.length > 0 && (
         <p>
           {trees.length === 1 ? 'The worktree of its open task stays' : `The worktrees of its ${trees.length} open tasks stay`} on disk:{' '}
