@@ -54,10 +54,12 @@ printf 'APP'; printf '<%s>' "$@"; echo; exit 3`,
     terminal.onData((d) => (shown += d));
     await until(() => shown.includes('$ '));
   });
-  afterAll(() => {
-    terminal.kill();
+  afterAll(async () => {
+    const ended = new Promise((r) => terminal.onExit(r));
+    terminal.kill('SIGKILL'); // at a hangup it would write its history there first
+    await ended;
     door.close();
-    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); // the shell may still write there as it ends
+    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); // what it started may end a little later
   });
 
   const until = async (test: () => boolean) => {
