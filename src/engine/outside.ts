@@ -12,7 +12,7 @@ import path from 'node:path';
 import { appError } from '../shared/clean.js';
 import { agentsAtWork, WAITS_FOR_USER } from '../shared/describe.js';
 import type { Account, Chat, Id, IsoTime, Provider, TranscriptItem } from '../shared/protocol.js';
-import { parseClaudeLines, TRANSCRIPT_MAX_BYTES } from './adapters/claude-history.js';
+import { parseClaudeLines, readTail, TRANSCRIPT_MAX_BYTES } from './adapters/claude-history.js';
 import { ClaudeOutsideAgents, type ToldAgents } from './adapters/claude-outside-agents.js';
 import { GeminiAgents } from './adapters/gemini-agents.js';
 import { parseGeminiLines, type Call } from './adapters/gemini-log.js';
@@ -154,13 +154,8 @@ export async function readNewLines(file: string, cursor: FollowCursor | null): P
 
     if (sameFile && st.size > cursor.offset) {
       const delta = st.size - cursor.offset;
-      const truncated = delta > MAX_APPEND_READ;
-      const startPos = truncated ? st.size - TRANSCRIPT_MAX_BYTES : cursor.offset;
-      const len = st.size - startPos;
-      const buf = Buffer.alloc(len);
-      const { bytesRead } = await handle.read(buf, 0, len, startPos);
-      const slice = buf.subarray(0, bytesRead);
-      const end = slice.lastIndexOf(0x0a) + 1;
+      const { slice, startPos, end } = await readTail(handle, cursor.offset, st.size, delta > MAX_APPEND_READ ? undefined : delta);
+      const truncated = startPos > cursor.offset;
       if (end === 0) return { status: 'partial', size: st.size, mtimeMs: st.mtimeMs };
       const lines = slice.subarray(0, end).toString('utf8').split('\n');
       if (lines.length && lines[lines.length - 1] === '') lines.pop();
@@ -181,13 +176,8 @@ export async function readNewLines(file: string, cursor: FollowCursor | null): P
     if (st.size === 0) {
       return { status: 'replaced', lines: [], dev: st.dev, ino: st.ino, offset: 0, size: 0, mtimeMs: st.mtimeMs, truncated: false };
     }
-    const truncated = st.size > TRANSCRIPT_MAX_BYTES;
-    const startPos = truncated ? st.size - TRANSCRIPT_MAX_BYTES : 0;
-    const len = st.size - startPos;
-    const buf = Buffer.alloc(len);
-    const { bytesRead } = await handle.read(buf, 0, len, startPos);
-    const slice = buf.subarray(0, bytesRead);
-    const end = slice.lastIndexOf(0x0a) + 1;
+    const { slice, startPos, end } = await readTail(handle, 0, st.size);
+    const truncated = startPos > 0;
     if (end === 0) return { status: 'partial', size: st.size, mtimeMs: st.mtimeMs };
     const lines = slice.subarray(0, end).toString('utf8').split('\n');
     if (lines.length && lines[lines.length - 1] === '') lines.pop();
@@ -215,7 +205,6 @@ export interface OutsideDeps {
   allChats(): Chat[];
   isDoneTask(taskId: Id | null): boolean;
   getAccount(id: Id): Account | undefined;
-  moved(chat: Chat): void; // its session file went to another folder
   getAdapter(provider: Provider): Adapter | undefined;
   // The chat's own CLI in the app: none, one between turns, or one that works, starts or ends.
   ownCli(chatId: Id): 'none' | 'idle' | 'busy';
@@ -226,6 +215,7 @@ export interface OutsideDeps {
   emitChat(chat: Chat): void;
   appendTranscriptAt(chatId: Id, at: IsoTime, item: TranscriptItem): void;
   markCompacted(chatId: Id): void;
+  moved(chat: Chat): void; // its session file went to another folder
   wrote(chat: Chat, entries: readonly ImportedTranscriptEntry[], model: string | null): void; // new lines of an outside run, and the model they name
   unreadable(chat: Chat, lines: readonly UnreadableLine[]): void; // of what an outside CLI wrote
   log(line: string): void;
@@ -234,7 +224,6 @@ export interface OutsideDeps {
 export interface OutsideOptions {
   followPollMs?: number;
   openElsewhereCheckMs?: number;
-  seekAt: number; // its file is gone: when to look for it elsewhere again
   quietMs?: number;
   debounceMs?: number;
 }
@@ -245,6 +234,7 @@ interface WatchEntry {
   cursor: FollowCursor | null;
   watcher: FSWatcher | null;
   watcherIno: number | null;
+  seekAt: number; // its file is gone: when to look for it elsewhere again
   debounceTimer: NodeJS.Timeout | null;
   lastStatSize: number;
   lastSign: number; // of the session file
@@ -590,7 +580,6 @@ export class OutsideFollower {
     const c = loadFollowCursor(this.deps.store, chat.id);
     if (c && !c.own && (c.inTurn || c.step || c.tasks?.length)) saveFollowCursor(this.deps.store, chat.id, { ...c, inTurn: false, step: null, tasks: [] });
   }
-      seekAt: 0,
 
   private entryFor(chat: Chat, given?: FollowCursor | null): WatchEntry {
     const cursor = given !== undefined ? given : this.cursorOf(chat);
@@ -601,6 +590,7 @@ export class OutsideFollower {
       cursor,
       watcher: null,
       watcherIno: cursor?.ino ?? null,
+      seekAt: 0,
       debounceTimer: null,
       lastStatSize: cursor?.offset ?? -1,
       lastSign: cursor ? Math.min(now, Math.max(Date.parse(cursor.lastAt) || 0, cursor.lastActivityMs ?? 0) || now) : now,
@@ -730,7 +720,6 @@ export class OutsideFollower {
   }
 
   // Brings the transcript up to the end of the session file. False: not now.
-      this.seek(chat, entry, file);
   private async readMain(chat: Chat, entry: WatchEntry, opts: { force?: boolean; starting?: boolean }): Promise<boolean> {
     const followed = this.watched.get(chat.id) === entry;
     const sessionId = chat.sessionId!;
@@ -741,6 +730,7 @@ export class OutsideFollower {
     const st = await fs.promises.stat(file).catch(() => null);
     if (!st || !st.isFile()) {
       this.detachWatcher(entry);
+      this.seek(chat, entry, file);
       return false;
     }
     if (followed) {
@@ -847,6 +837,16 @@ export class OutsideFollower {
       if (contextTokens !== undefined) chat.contextTokens = contextTokens;
       if (lastTurnAt) chat.lastTurnAt = lastTurnAt;
       this.deps.saveChat(chat);
+    }
+    if (fresh.length) this.deps.wrote(chat, fresh, parsed.model);
+    if (followed) entry.claude?.heard(read.lines, parsed.entries);
+    if (followed && provider === 'gemini') {
+      if (fresh.length) this.agyStarts(chat, entry, fresh);
+      if (entry.agy) this.agyCanceled(chat, entry.agy, read.lines);
+    }
+    return true;
+  }
+
   // The CLI moves the file of a session that goes on in another folder. The next read goes on where the last one ended.
   private seek(chat: Chat, entry: WatchEntry, gone: string): void {
     if (Date.now() < entry.seekAt) return;
@@ -859,16 +859,6 @@ export class OutsideFollower {
       saveFollowCursor(this.deps.store, chat.id, entry.cursor);
     }
     this.deps.moved(chat);
-  }
-
-    }
-    if (fresh.length) this.deps.wrote(chat, fresh, parsed.model);
-    if (followed) entry.claude?.heard(read.lines, parsed.entries);
-    if (followed && provider === 'gemini') {
-      if (fresh.length) this.agyStarts(chat, entry, fresh);
-      if (entry.agy) this.agyCanceled(chat, entry.agy, read.lines);
-    }
-    return true;
   }
 
   // agy writes what each subagent does into the log of a session of its own, which the result of the call that

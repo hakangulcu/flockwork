@@ -57,7 +57,7 @@ const write = (file: string, ...lines: Record<string, unknown>[]) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.appendFileSync(file, lines.map((l) => JSON.stringify({ timestamp: new Date().toISOString(), ...l }) + '\n').join(''));
 };
-const said = (cwd: string, uuid: string, content: string) => ({ type: 'user', uuid, cwd, message: { role: 'user', content } });
+const said = (cwd: string, uuid: string, content: unknown) => ({ type: 'user', uuid, cwd, message: { role: 'user', content } });
 const answered = (uuid: string, text: string) => ({ type: 'assistant', uuid, message: { model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text }] } });
 const session = (sid: string, cwd: string, title: string, root?: string) => write(fileOf(sid, cwd, root), said(cwd, `${sid}-1`, title), answered(`${sid}-2`, 'Done.'), { type: 'system', uuid: `${sid}-3`, subtype: 'turn_duration', durationMs: 5 });
 
@@ -585,6 +585,19 @@ it('goes with a chat whose session went on in another folder: its lines, its pro
   await h.cmd({ type: 'restart_chat', chatId: id });
   await h.waitFor(() => h.claude.started.length, 'its CLI');
   expect(h.claude.started[0]!.options.cwd).toBe(b);
+});
+
+it('keeps the words of a prompt whose pictures are larger than what is read at once', async () => {
+  const dir = repo('code/app');
+  const prompt = (uuid: string, text: string, megabytes: number) => said(dir, uuid, [{ type: 'text', text }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'A'.repeat(megabytes * 1024 * 1024) } }]);
+  session('s-1', dir, 'Fix the login');
+  write(fileOf('s-1', dir), prompt('u1', 'Make it look like this', 3));
+  await open('s-1', dir);
+  await start();
+  await h.waitFor(() => h.chat('Fix the login'), 'the chat');
+  expect((await lines('Fix the login')).at(-1)).toBe('Make it look like this');
+  write(fileOf('s-1', dir), answered('a1', 'It does.'), prompt('u2', 'And like this', 5));
+  await until(async () => (await lines('Fix the login')).at(-1) === 'And like this', 'the second prompt');
 });
 
 it('makes a found chat one of the app when the user imports it, with nothing twice', async () => {

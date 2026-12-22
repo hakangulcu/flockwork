@@ -664,6 +664,21 @@ export function parseClaudeLines(
 
 // Reads the recent tail of one Claude session's .jsonl file for import. Strictly read only.
 export async function readClaudeTranscript(account: Account, home: string, sessionId: string): Promise<ImportedTranscript | null> {
+const LINE_WITHIN = 64 * 1024 * 1024;
+
+// The last 2 MB of a file, not from before `from`, and where the last whole line in them ends. More when they are all of one
+// line, which would be lost: a prompt with several pictures can be that long.
+export async function readTail(handle: fs.promises.FileHandle, from: number, size: number, atLeast = TRANSCRIPT_MAX_BYTES): Promise<{ slice: Buffer; startPos: number; end: number }> {
+  for (let max = atLeast; ; max *= 4) {
+    const startPos = Math.max(from, size - max);
+    const buf = Buffer.alloc(size - startPos);
+    const { bytesRead } = await handle.read(buf, 0, buf.length, startPos);
+    const slice = buf.subarray(0, bytesRead);
+    const end = slice.lastIndexOf(0x0a) + 1;
+    if (startPos === from || max >= LINE_WITHIN || (end > 0 && slice.indexOf(0x0a) + 1 < end)) return { slice, startPos, end };
+  }
+}
+
   if (!sessionId || /[/\\]/.test(sessionId) || sessionId === '.' || sessionId === '..' || sessionId.startsWith('agent-')) return null;
   const root = account.configDir ? expandHome(account.configDir, home) : path.join(home, '.claude');
   const file = await findSessionFile(path.join(root, 'projects'), sessionId);
@@ -688,13 +703,8 @@ export async function readClaudeTranscript(account: Account, home: string, sessi
       const empty: ClaudeParseState = { lastAt: mtime.toISOString(), inTurn: false, step: null, calls: [], seenKeys: [] };
       return { entries: [], truncated: false, userPrompts: [], model: null, costUsd: null, cursor: baseCursor(0, empty) };
     }
-    let truncated = size > TRANSCRIPT_MAX_BYTES;
-    const startPos = truncated ? size - TRANSCRIPT_MAX_BYTES : 0;
-    const len = Math.min(size, TRANSCRIPT_MAX_BYTES);
-    const buf = Buffer.alloc(len);
-    const { bytesRead } = await handle.read(buf, 0, len, startPos);
-    const slice = buf.subarray(0, bytesRead);
-    const end = slice.lastIndexOf(0x0a) + 1;
+    const { slice, startPos, end } = await readTail(handle, 0, size);
+    let truncated = startPos > 0;
     // Leave any trailing incomplete line unread so live following picks it up cleanly once terminated.
     const lines = end > 0 ? slice.subarray(0, end).toString('utf8').split('\n') : [];
     if (lines.length && lines[lines.length - 1] === '') lines.pop();
