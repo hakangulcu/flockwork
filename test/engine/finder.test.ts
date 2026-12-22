@@ -81,7 +81,7 @@ async function open(sid: string, cwd: string, args = '', record: Record<string, 
     },
   };
 }
-const chats = () => h.engine.snapshot().chats;
+const chats = () => h.chats();
 const projectOf = (name: string) => h.engine.snapshot().projects.find((p) => p.id === h.chat(name)?.projectId);
 const looks = (ms = 250) => new Promise((r) => setTimeout(r, ms)); // a dozen looks
 const NEW_LOOKS = 1_300; // what the records say is read again after a second
@@ -338,9 +338,9 @@ it('ends the agents of a chat with its terminal, and takes none of them for aliv
   const dir = repo('code/app');
   session('s-1', dir, 'Fix the login');
   write(fileOf('s-1', dir), said(dir, 'u1', 'Again'), calls('c-a', 'Agent', { description: 'x' }));
+  const cli = await open('s-1', dir); // first: an agent that wrote before this process began has ended with an earlier one
   const a = agentOf('s-1', dir, 'a', { toolUseId: 'c-a' });
   a.does(runs('a-1', 'npm test'));
-  const cli = await open('s-1', dir);
   await start();
   await h.waitFor(() => h.chat('Fix the login'), 'the chat');
   await saw('Fix the login', ['- > a: working, Running npm test']);
@@ -1049,7 +1049,9 @@ it('goes on here with a chat that a command started: under its caller, never as 
   // The caller runs it again: the app's own CLI lets go of the session, and what the user writes waits for the end of the run.
   const second = await startedBy(alpha.pid, 'python3 ask.py "again"', 's-b', temp);
   await h.waitFor(() => h.chat(beta.name).openElsewhere, 'the second run');
-  write(b, said(temp, 'q2', 'And the risks?'), answered('a2', 'None'));
+  write(b, said(temp, 'q2', 'And the risks?'));
+  await h.waitFor(() => messages().length === 3, 'the second ask'); // that it is open is seen elsewhere, and maybe before the look that says who runs it
+  write(b, answered('a2', 'None'));
   await expect(h.cmd({ type: 'send', chatId: beta.id, text: 'mine' })).rejects.toThrow('read only until it is closed there');
   second.close();
   await h.waitFor(() => messages().length === 4 && !h.chat(beta.name).openElsewhere, 'its end');

@@ -44,6 +44,7 @@ const LAG_MS = 1_500; // its state and the log agree within this
 const LOST_MS = 3_000; // a turn that agy says is over, and whose log has no end
 const FALSE_MS = 2_000; // a state that only a command printed
 const HOLD_MS = 3_000; // after an answer of the user's at the start, agy goes on within this
+const ESC_MS = 6_000; // a turn ends within this after an Esc
 const SEND = '\x1bm'; // Alt+M
 const SIGNAL = /\x1b\]7501;([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
 
@@ -181,12 +182,17 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     if (!this.busy) await until(1_000, () => !waits());
     const { free } = this.line;
     if (this.agentsWork()) this.busy = false; // Esc reaches none of them, and a second one would open a menu (1.6.1)
-    // Esc may close a menu first. Twice at once it would open one.
-    for (let i = 0; i < 3 && this.busy && !this.exited; i++) {
+    // Esc may close a question or a menu first. Twice at once it would open one, and agy can be slow: so it is pressed again
+    // only if something else may have been open.
+    const from = Date.now();
+    for (let i = 0; i < 3 && this.busy && !this.exited && Date.now() - from < ESC_MS; i++) {
+      const asked = this.asks();
+      const other = asked || this.menuIsOurs || !this.line.free || this.line.state !== 'empty';
       const pressed = Date.now();
       this.pty.write('\x1b');
       const over = () => this.signal.at >= pressed && ['idle', 'done'].includes(this.signal.state);
       await until(1_500, over);
+      await until(from + ESC_MS - Date.now(), () => over() || (asked ? !this.asks() : other));
       if (!over()) continue;
       this.readLog();
       this.busy = false;

@@ -1,7 +1,9 @@
 // Gemini chats on a screen of their own, with the engine and a fake agy.
+import { chmodSync, mkdirSync } from 'node:fs';
+import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { isPidAlive } from '../../src/engine/adapters/common.js';
-import { h, records, begin, beginPlain, keys, send, prompts, times, answers, typedAndSent, starts, items, said, usersWords, until, answered, holds, letAgentsEnd, waitsFor, status, tell, beMaster } from './agy-screen.js';
+import { h, records, begin, beginPlain, keys, send, prompts, times, answers, typedAndSent, starts, items, said, usersWords, until, answered, holds, letAgentsEnd, waitsFor, status, tell, beMaster, escs } from './agy-screen.js';
 
 it('types a message as it was written, shows the turn, and has the app\'s tools and its instructions from the first turn on', async () => {
   await begin();
@@ -154,6 +156,21 @@ it('Esc ends the turn; a message that had not reached the model is the chat\'s n
   expect(prompts().at(-1)).toMatch(/pear[\s\S]*next/);
 });
 
+it('a master interrupts an agy that stands still for a while: it gets one Esc, as two at once would open a menu, and the next message goes in', async () => {
+  await begin(['Boss', 'A']);
+  beMaster();
+  await send('HOLD on');
+  await holds();
+  const { pid } = records().findLast((r) => r.kind === 'keys' && r.data.includes('HOLD'));
+  const before = escs();
+  process.kill(pid, 'SIGSTOP');
+  setTimeout(() => process.kill(pid, 'SIGCONT'), 2_000);
+  await h.engine.toolInterrupt(h.chat('Boss').id, { chat: 'A', reason: 'enough' });
+  await send('next');
+  await answered('done: next');
+  expect(escs()).toBe(before + 1);
+});
+
 it('a master interrupts: what the chat had not read goes out once, and what the user had typed stays', async () => {
   await begin(['Boss', 'A'], { slowStep: true });
   beMaster();
@@ -264,8 +281,13 @@ it('a stop, and a crash, leave no process behind', async () => {
   expect(pids.map(isPidAlive)).toEqual([false, false, false]);
   await send('back');
   await answered('done: back');
-  process.kill(starts().at(-1)!.pid, 'SIGKILL');
-  await h.waitFor(() => h.chat('A').state === 'crashed', 'the crash');
+  // Its folder cannot be removed at once: what agy started may still write there.
+  const { args, pid } = starts().at(-1)!;
+  const held = path.join(args[args.indexOf('--add-dir') + 1], 'held');
+  mkdirSync(path.join(held, 'full'), { recursive: true });
+  chmodSync(held, 0o500);
+  process.kill(pid, 'SIGKILL');
+  await h.waitFor(() => h.chat('A').state === 'crashed', 'the crash').finally(() => chmodSync(held, 0o700));
   const bridge = records().filter((r) => r.kind === 'mcp').at(-1)!.pid;
   await h.waitFor(() => !isPidAlive(bridge), 'the end of its MCP server');
 });
@@ -352,6 +374,7 @@ it('shows a subagent and the one it started, with what they do and answer', asyn
     { parentId: null, name: 'Lead job', kind: 'research', state: 'working' },
     { parentId: agents()[0]!.id, name: 'Deep job', kind: 'self', state: 'working' },
   ]);
+  await until('its word', async () => (await said()).includes('done: AGENTS now')); // else their report is of that turn
   letAgentsEnd();
   await answered('all done');
   expect(agents().every((a) => a.state === 'done')).toBe(true);

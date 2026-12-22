@@ -391,6 +391,7 @@ export interface Harness {
   events: EngineEvent[];
   account(name: string): Account;
   cmd<T = unknown>(body: WindowCommandBody): Promise<T>;
+  chats(): Chat[]; // on the map
   chat(name: string): Chat;
   proc(name: string): FakeProcess;
   // A project, plus a top-level chat per name: { name: account }.
@@ -486,6 +487,8 @@ export async function startHarness(
   engine.setMcpBase(`http://127.0.0.1:${server.port}`);
   const events: EngineEvent[] = [];
   engine.onEvent((e) => events.push(e));
+  // Asked thousands of times by a test that waits: not from a snapshot, which reads the accounts' folders each time.
+  const live = engine as unknown as { accounts: Map<string, Account>; chats: Map<string, Chat> };
 
   const h: Harness = {
     engine,
@@ -501,9 +504,10 @@ export async function startHarness(
     gemini,
     local,
     events,
-    account: (name) => engine.snapshot().accounts.find((a) => a.name === name)!,
+    account: (name) => [...live.accounts.values()].find((a) => a.name === name)!,
     cmd: async <T>(body: WindowCommandBody) => (await engine.handleCommand({ id: randomUUID(), ...body } as never)) as T,
-    chat: (name) => engine.snapshot().chats.find((c) => c.name === name)!,
+    chats: () => [...live.chats.values()],
+    chat: (name) => h.chats().find((c) => c.name === name)!,
     proc: (name) => [...claude.processes, ...gemini.processes, ...local.processes].filter((p) => p.name === name).at(-1)!,
     async setup(chats, setupOpts = {}) {
       ensureRepo();

@@ -204,8 +204,8 @@ async function run(seed: number): Promise<string[]> {
       let last = { at: -1, part: '' };
       for (const m of list) {
         const part = /<\d+>/.exec(m.text)![0];
-        const i = seen.findIndex((s) => s.sure && s.chat === n && s.text.includes(part));
-        const at = i * 1e6 + (seen[i]?.text.indexOf(part) ?? 0);
+        const i = seen.findIndex((s) => s.sure && s.chat === n && plain(s.text).includes(part));
+        const at = i * 1e6 + plain(seen[i]?.text ?? '').indexOf(part);
         if (i >= 0 && at < last.at) bad.push(`${m.kind} ${part} from ${from} to ${n} came before ${last.part}`);
         if (at > last.at) last = { at, part };
       }

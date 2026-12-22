@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import type { IPty } from 'node-pty';
+import type { IDisposable, IPty } from 'node-pty';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
 import { loadPty } from '../src/engine/adapters/pty-screen.js';
 import { doorDir, doorPath, lineReader, type FromDoor, type ToDoor } from '../src/shared/orch.js';
@@ -17,6 +17,7 @@ let server: net.Server | null;
 let app: net.Socket | null;
 let got: ToDoor[];
 let terminal: IPty;
+let listening: IDisposable;
 let shown: string;
 
 beforeAll(() => {
@@ -30,6 +31,7 @@ beforeEach(() => {
   [server, app, got, shown] = [null, null, [], ''];
 });
 afterEach(() => {
+  listening.dispose(); // `orch` may still say goodbye, while the next test runs
   terminal.kill();
   app?.destroy();
   server?.close();
@@ -63,7 +65,7 @@ function run(args = 'claude', env: Record<string, string> = {}): void {
     cwd: dir,
     env: { PATH: process.env.PATH!, HOME: dir, ORCHESTRATOR_DATA_DIR: dir, NODE_PATH: path.join(root, 'node_modules'), ...env },
   });
-  terminal.onData((d) => (shown += d));
+  listening = terminal.onData((d) => (shown += d));
 }
 const pid = () => Number(execFileSync('/bin/ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).split('\n').map((l) => l.trim().split(/\s+/)).find(([, parent]) => parent === String(terminal.pid))![0]);
 

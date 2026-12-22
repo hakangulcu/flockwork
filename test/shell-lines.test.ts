@@ -73,7 +73,8 @@ printf 'APP'; printf '<%s>' "$@"; echo; exit 3`,
     const [from, end] = [shown.length, `END${++runs}:`];
     terminal.write(`${line}; echo "END""${runs}:$?."\r`);
     await until(() => new RegExp(`${end}\\d+\\.[\\s\\S]*\\$ `).test(shown.slice(from))); // up to the next prompt
-    const out = shown.slice(from);
+    // Bash 3.2 itself says this now and then on a busy Mac, of any pipeline ("true | cat"), and goes on.
+    const out = shown.slice(from).replace(/bash: child setpgid \([^\n]*\n/g, '');
     return stripVTControlCharacters(out.slice(out.indexOf('\n') + 1, out.indexOf('.', out.indexOf(end)))).replaceAll('\r', '').replace(end, '');
   }
   const app = (args: string) => expect.stringMatching(new RegExp(`^APP<checked>${args}\\n3$`));

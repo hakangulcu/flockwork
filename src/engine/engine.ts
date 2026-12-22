@@ -3448,7 +3448,10 @@ export class Engine {
     r.turnEnded = null;
     // Sent during the turn and not read: the user's message is the next turn, a chat's goes in front of the next one.
     const again = (unread: Delivery[]) => {
-      for (const d of unread) this.setMessageStatus(d.messageId, 'queued');
+      for (const d of unread) {
+        this.setMessageStatus(d.messageId, 'queued');
+        if (d.messageId) r.shown.add(d.messageId);
+      }
       r.queue.unshift(...unread.filter((d) => d.from === 'user' && !d.shell));
       r.queue.push(...unread.filter((d) => d.from !== 'user' || d.shell).map((d) => ({ ...d, restored: true })));
       this.restore(target); // also what its calls held, or what it had not begun to work on
@@ -3464,9 +3467,13 @@ export class Engine {
       this.tellsRead(r);
       again(resend);
       r.interrupting = false;
-      this.drain(target.id);
+      const runs = proc.goesOnWith?.() ?? [];
+      if (runs.length) this.runsOn(target, r, runs);
+      else this.drain(target.id);
     } else if (r.proc === proc) {
       this.log(`${this.who(target.id)} did not end its turn within ${this.interruptMs} ms; ending its CLI and every process below it`);
+      this.dropLive(target.id);
+      this.endsCut(target.id, 'interrupted');
       r.inTurn = false;
       r.given = null;
       r.interrupting = false;
@@ -4234,8 +4241,8 @@ export class Engine {
   }
 
   // typed: the user typed it on the chat's screen, so the CLI has it already and gets only what waited for this turn.
-  // Without a text, the CLI went on by itself.
-  private startTurn(chat: Chat, r: Runtime, d: Delivery, typed = false): void {
+  // Without a text, the CLI went on by itself. also: what else it has already.
+  private startTurn(chat: Chat, r: Runtime, d: Delivery, typed = false, also: Delivery[] = []): void {
     r.inTurn = true;
     this.outside.ownTurn(chat);
     r.aside = false;
@@ -4248,7 +4255,8 @@ export class Engine {
     const before = r.queue.findIndex((q) => q.restored && slashName(q.text) && !r.failed.has(q.messageId));
     const restored = command || (typed && !d.text) ? [] : r.queue.slice(0, before < 0 ? undefined : before).filter((q) => q.restored && !slashName(q.text));
     r.queue = r.queue.filter((q) => !restored.includes(q));
-    r.turnFor = restored.some((q) => q.from === 'user' && !q.shell) ? 'user' : turnFor(d);
+    const all = [...restored, ...also, d];
+    r.turnFor = all.some((q) => q !== d && q.from === 'user' && !q.shell) ? 'user' : turnFor(d);
     r.userSpokeLast = d.from === 'user' && !d.byApp;
     r.commandTurn = command;
     r.lastStep = null;
@@ -4263,17 +4271,18 @@ export class Engine {
     chat.step = this.stepNow(chat, r);
     // The CLI gets all of it as one prompt; the transcript keeps each with its own sender.
     let text = (typed ? restored : [...restored, d]).map((q) => q.text).join('\n\n');
-    const images = [...restored, d].flatMap((q) => q.images?.data ?? []);
-    r.turnWaiters = [d, ...restored].flatMap((q) => q.waiter ?? []);
-    r.given = [...restored, d].flatMap((q) => q.messageId ?? []);
+    const images = (typed ? restored : all).flatMap((q) => q.images?.data ?? []);
+    r.turnWaiters = [d, ...restored, ...also].flatMap((q) => q.waiter ?? []);
+    r.given = all.flatMap((q) => q.messageId ?? []);
     for (const id of r.given) if (!r.toldBy.has(id) && this.store.getMessage(id)?.kind === 'tell') r.toldBy.set(id, 'owed');
     if (typed) r.sentNow = [...restored];
-    const shown = (id: Id | null) => !!id && (r.shown.has(id) || !r.shown.add(id));
+    // again: it may have been given to a turn before, which was cut.
+    const shown = (id: Id | null, again = false) => !!id && (r.shown.has(id) || !r.shown.add(id) || (again && this.store.showsMessage(chat.id, id)));
     for (const rec of r.turnWaiters.filter((a) => a.parked)) {
       rec.parked = false;
       this.updateWaiting(rec.from);
     }
-    for (const q of [d, ...restored]) for (const a of [...(q.answerTo ? [q.answerTo] : []), ...(q.about ?? [])]) this.goesOn(chat.id, a);
+    for (const q of [d, ...restored, ...also]) for (const a of [...(q.answerTo ? [q.answerTo] : []), ...(q.about ?? [])]) this.goesOn(chat.id, a);
     // Going on with a job for other chats is no news for the user, as the turn that left it was not.
     const jobs = r.jobs.filter((j) => j.active);
     if (r.turnFor === 'own' && jobs.length && jobs.every((j) => j.turnFor === 'chat')) r.turnFor = 'chat';
@@ -4287,7 +4296,7 @@ export class Engine {
       for (const n of notes) {
         r.given!.push(n.id);
         // From a chat: an answer that was kept for this turn.
-        if (!shown(n.id)) this.transcript(chat.id, n.from === 'app' ? { type: 'note', text: n.text } : { type: 'user_text', text: n.text, from: n.from, messageId: n.id });
+        if (!shown(n.id, true)) this.transcript(chat.id, n.from === 'app' ? { type: 'note', text: n.text } : { type: 'user_text', text: n.text, from: n.from, messageId: n.id });
       }
     }
     r.telling = null;
@@ -4301,7 +4310,7 @@ export class Engine {
       r.sendingBrief = true;
       text = `[Note from the app] ${brief}\n\n${text}`;
     }
-    for (const q of [...restored, d]) if (q.text && !q.shell && !q.shown && !shown(q.messageId)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.byApp ? 'app' : q.from, ...(q.images ? { images: q.images.refs } : {}), ...withId(q.messageId) });
+    for (const q of all) if (q.text && !q.shell && !q.shown && !shown(q.messageId, q.restored)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.byApp ? 'app' : q.from, ...(q.images ? { images: q.images.refs } : {}), ...withId(q.messageId) });
     if (!chat.waitingFor && !r.needsPermission) chat.state = this.begun(r) ? 'working' : 'starting';
     this.saveChat(chat);
     try {
@@ -6567,6 +6576,14 @@ export class Engine {
     this.saidInTurn(chat, r, d);
     r.sentNow.push(d);
     this.endWaits(r);
+  }
+
+  // What waited in a CLI runs there by itself once the turn before it was interrupted: the next turn, which it has already.
+  private runsOn(chat: Chat, r: Runtime, texts: string[]): void {
+    const has = r.queue.filter((d) => texts.includes(d.text));
+    r.queue = r.queue.filter((d) => !has.includes(d));
+    for (const { messageId } of has) if (messageId) r.shown.add(messageId);
+    this.startTurn(chat, r, has.pop() ?? { text: '', from: chat.id, waiter: null, messageId: null }, true, has);
   }
 
   // The user said something that its running turn reads.

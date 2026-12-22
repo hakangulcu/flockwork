@@ -477,6 +477,13 @@ export class Store {
     return row ? (JSON.parse(String(row.item)) as Extract<TranscriptItem, { type: T }>) : undefined;
   }
 
+  // Does the chat's transcript have this message?
+  showsMessage(chatId: Id, messageId: Id): boolean {
+    return !!this.db
+      .prepare("SELECT 1 FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') IN ('user_text', 'turn_end') AND json_extract(item, '$.messageId') = ? LIMIT 1")
+      .get(chatId, messageId);
+  }
+
   // The newest `limit` messages of one kind to a chat, oldest first.
   lastMessagesTo(toId: Id, kind: Message['kind'], limit: number): Message[] {
     const rows = this.db.prepare('SELECT data FROM messages WHERE to_id = ? AND kind = ? ORDER BY seq DESC LIMIT ?').all(toId, kind, limit) as Row[];

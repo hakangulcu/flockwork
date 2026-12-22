@@ -176,12 +176,14 @@ describe('the map', () => {
   it('lays out 200 chats in 20 ms, with the lines between them', () => {
     const areas = Array.from({ length: 65 }, (_, i) => task(`t${i}`, 2 + (i % 3)));
     const lines = Array.from({ length: 6 }, (_, i): [string, string] => [`t${i * 9}-0`, `t${i * 7 + 3}-1`]);
+    // The processor's time: the limit is for the code, not for how busy the machine is.
+    const spent = () => ((t) => (t.user + t.system) / 1_000)(process.cpuUsage());
     const once = () => {
-      const at = performance.now();
+      const at = spent();
       const b = placeMap(areas, WIDE);
       placeMap(areas, WIDE, b.kept, true);
       route(sceneOf(b), lines);
-      return performance.now() - at;
+      return spent() - at;
     };
     let best = Infinity; // other programs may slow down some of the tries
     for (let n = 0; n < 30 && best >= 20; n++) best = Math.min(best, once());

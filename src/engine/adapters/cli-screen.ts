@@ -235,11 +235,19 @@ export abstract class CliScreen {
   // Did the CLI take one of those after all? The engine has it back, and sends it again. This comes before the question
   // whether the user sent it: an Enter of the user's could be for something else. more: it may be a part of the prompt.
   protected tookLate(prompt: string, more = false): boolean {
-    this.late = this.late.filter((l) => Date.now() - l.at < LATE_MS);
-    const text = squash(prompt);
-    const i = this.late.findIndex((l) => (more ? text.includes(squash(l.text)) : text === squash(l.text)));
+    const i = this.lateAt(prompt, more);
     if (i >= 0) this.late.splice(i, 1);
     return i >= 0;
+  }
+
+  protected isLate(prompt: string): boolean {
+    return this.lateAt(prompt, false) >= 0;
+  }
+
+  private lateAt(prompt: string, more: boolean): number {
+    this.late = this.late.filter((l) => Date.now() - l.at < LATE_MS);
+    const text = squash(prompt);
+    return this.late.findIndex((l) => (more ? text.includes(squash(l.text)) : text === squash(l.text)));
   }
 
   /* ---------- the process ---------- */

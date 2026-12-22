@@ -236,7 +236,7 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
       expect(text).toMatch(/asks for permission: Bash \(request r1\)/);
       expect(text).toMatch(/request r1 was allowed/);
       expect(text).toMatch(/its CLI ended \(code 7\), not asked for: it does not know the option --settings \(the text is in the chat\)/);
-      for (const secret of ['Helper', 'Demo', 'spring', 'Zebra', 'Alba', 'maa', 'wage', token, key, 'violet']) expect(text).not.toContain(secret);
+      for (const secret of ['Helper', 'Demo', 'spring', 'Zebra', 'Alba', 'maa', 'wage', token, key, 'violet']) expect(text.replaceAll(path.basename(root), '')).not.toContain(secret); // that name is random
     } finally {
       await engine.stop();
       rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
