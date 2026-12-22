@@ -115,7 +115,14 @@ export class AcpChat implements ChatProcess {
     private readonly folder: string | null, // outside the chat's own, for the program to let in
   ) {
     this.provider = program.provider;
-    this.aside = program.aside?.({ item: (item) => this.item(item), unreadable: (line) => this.unreadable(line), alive: () => this.hub.emit({ type: 'alive' }) }) ?? null;
+    this.aside =
+      program.aside?.({
+        item: (item) => this.item(item),
+        unreadable: (line) => this.unreadable(line),
+        alive: () => this.hub.emit({ type: 'alive' }),
+        request: (method, params) => this.connection.agent.request(method, params),
+        notify: (method, params) => this.connection.agent.notify(method, params),
+      }) ?? null;
     this.permissionMode = options.permissionMode;
     this.instructionsPending = !options.resumeSessionId && options.instructions.trim() !== '';
     child.stderr.on('data', (d) => this.stderr.push(d));
@@ -131,6 +138,17 @@ export class AcpChat implements ChatProcess {
         }
       })
       .onRequest('session/request_permission', ({ params }) => this.onPermission(params));
+    for (const [method, handle] of Object.entries(this.aside?.methods ?? {})) {
+      const asIs = (params: unknown) => (params ?? {}) as Json;
+      app.onRequest(method, asIs, ({ params }) => handle(params));
+      app.onNotification(method, asIs, async ({ params }) => {
+        try {
+          await handle(params);
+        } catch (error) {
+          this.unreadable(failedOn(method, error));
+        }
+      });
+    }
     this.connection = app.connect(acpStream(child));
     const decoder = new StringDecoder('utf8');
     let parts: string[] = [];
@@ -171,13 +189,14 @@ export class AcpChat implements ChatProcess {
       },
     ];
     const more = this.folder && init.agentCapabilities?.sessionCapabilities?.additionalDirectories ? { additionalDirectories: [this.folder] } : {};
+    const _meta = this.program.meta && { _meta: this.program.meta };
     let opened: { configOptions?: acp.SessionConfigOption[] | null; _meta?: Json | null };
     if (this.options.resumeSessionId) {
       if (!init.agentCapabilities?.loadSession) throw new SessionLoadError(`This ${this.program.name} cannot continue a session (no session/load).`);
       this.sessionId = this.options.resumeSessionId;
       this.replaying = true;
       try {
-        opened = await agent.request('session/load', { sessionId: this.sessionId, cwd: this.options.cwd, mcpServers, ...more });
+        opened = await agent.request('session/load', { sessionId: this.sessionId, cwd: this.options.cwd, mcpServers, ...more, ..._meta });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         throw new SessionLoadError(msg);
@@ -185,7 +204,7 @@ export class AcpChat implements ChatProcess {
         this.replaying = false;
       }
     } else {
-      const created = await agent.request('session/new', { cwd: this.options.cwd, mcpServers, ...more });
+      const created = await agent.request('session/new', { cwd: this.options.cwd, mcpServers, ...more, ..._meta });
       this.sessionId = created.sessionId;
       opened = created;
     }
@@ -205,11 +224,14 @@ export class AcpChat implements ChatProcess {
       }
     }
     if (this.options.effort) await this.setOption(optionIds.effort, this.level(this.options.effort));
-    await this.setOption(optionIds.mode, this.mode());
+    await this.setMode();
   }
 
-  private mode(): string {
-    return this.program.mode(this.permissionMode, this.options.readOnly);
+  private async setMode(): Promise<void> {
+    const mode = this.program.mode(this.permissionMode, this.options.readOnly);
+    const option = this.program.optionIds.mode;
+    if (option !== null) await this.setOption(option, mode);
+    else await this.connection.agent.request('session/set_mode', { sessionId: this.sessionId, modeId: mode });
   }
 
   get pid(): number | null {
@@ -261,8 +283,28 @@ export class AcpChat implements ChatProcess {
   // Gives the program the messages at the head of the queue, inside the running turn. A slash command waits for the turn's end,
   // and so does what came after it; nothing goes in while a permission request waits for the user.
   private sendQueued(): void {
-    if (!this.program.promptsInTurn || !this.queued.length || this.permissions.size > 0 || slashName(this.queued[0]!.text) || this.commandRuns) return;
-    void this.send(this.nextQueued()!);
+    const { steer } = this.program;
+    if (steer === 'wait' || !this.queued.length || this.permissions.size > 0 || slashName(this.queued[0]!.text) || this.commandRuns) return;
+    if (steer === 'prompt') void this.send(this.nextQueued()!);
+    else void this.steer(steer);
+  }
+
+  // The same through a call of the vendor's own. The turn does not end before it is answered: what the program refused, because
+  // its turn was over, goes as the next prompt.
+  private async steer(call: Exclude<AcpProgram['steer'], string>): Promise<void> {
+    this.openPrompts++;
+    const taken = this.takeQueued();
+    const { text, images } = joined(taken);
+    try {
+      const { method, params } = call(this.sessionId, this.content(text, images));
+      await this.connection.agent.request(method, params);
+    } catch {
+      if (!this.canceled && !this.error) {
+        this.unseen = this.unseen.filter((t) => !taken.some((q) => q.text === t));
+        this.queued.unshift(...taken);
+      }
+    }
+    this.promptAnswered();
   }
 
   answerQuestion(): void {
@@ -273,7 +315,7 @@ export class AcpChat implements ChatProcess {
     const pending = this.permissions.get(requestId);
     if (!pending) return;
     this.permissions.delete(requestId);
-    pending.resolve(choose(pending.options, allow));
+    pending.resolve(this.choose(pending.options, allow));
     if (this.permissions.size === 0 && this.state === 'needs_permission') this.setState('working');
     this.sendQueued();
   }
@@ -289,7 +331,7 @@ export class AcpChat implements ChatProcess {
   async setPermissionMode(mode: PermissionMode): Promise<void> {
     this.program.checkMode?.(mode);
     this.permissionMode = mode;
-    await this.setOption(this.program.optionIds.mode, this.mode());
+    await this.setMode();
     if (mode === 'auto') {
       for (const id of [...this.permissions.keys()]) this.answerPermission(id, true);
     }
@@ -330,12 +372,7 @@ export class AcpChat implements ChatProcess {
     // The app's instructions go with the first message that is not a slash command.
     const withInstructions = this.instructionsPending && !slashName(next.text);
     if (withInstructions) body = `${this.options.instructions.trim()}\n\n---\n\n${next.text}`;
-    const prompt: acp.ContentBlock[] = [{ type: 'text', text: body }];
-    if (next.images.length && this.imageInput) {
-      prompt.unshift(...next.images.map((i): acp.ContentBlock => ({ type: 'image', mimeType: i.mimeType, data: i.data })));
-    } else if (next.images.length) {
-      this.item({ type: 'error', text: `${this.program.name} does not take images in this chat: the message went without them.` });
-    }
+    const prompt = this.content(body, next.images);
     try {
       if (withInstructions) this.instructionsPending = false;
       const response = (await this.connection.agent.request('session/prompt', {
@@ -360,6 +397,20 @@ export class AcpChat implements ChatProcess {
       if (!this.stopping && !this.exited) this.item({ type: 'error', text: message });
       this.queued = [];
     }
+    this.promptAnswered();
+  }
+
+  private content(text: string, images: PromptImage[]): acp.ContentBlock[] {
+    const prompt: acp.ContentBlock[] = [{ type: 'text', text }];
+    if (images.length && this.imageInput) {
+      prompt.unshift(...images.map((i): acp.ContentBlock => ({ type: 'image', mimeType: i.mimeType, data: i.data })));
+    } else if (images.length) {
+      this.item({ type: 'error', text: `${this.program.name} does not take images in this chat: the message went without them.` });
+    }
+    return prompt;
+  }
+
+  private promptAnswered(): void {
     if (--this.openPrompts > 0) return; // the turn goes on under the newest prompt
     this.flushText();
     this.commandRuns = false;
@@ -396,13 +447,16 @@ export class AcpChat implements ChatProcess {
 
   // The messages sent during the turn, joined into one follow-up prompt; a slash command goes alone.
   private nextQueued(): Queued | null {
-    if (!this.queued.length) return null;
+    return this.queued.length ? joined(this.takeQueued()) : null;
+  }
+
+  private takeQueued(): Queued[] {
     let n = 0;
     while (n < this.queued.length && !slashName(this.queued[n]!.text)) n++;
     const run = this.queued.splice(0, n || 1);
     this.sentDuring = true;
     this.unseen.push(...run.filter((q) => !q.byApp).map((q) => q.text));
-    return { text: run.map((q) => q.text).join('\n\n'), images: run.flatMap((q) => q.images) };
+    return run;
   }
 
   private async setOption(configId: string, value: string, mustExist = false): Promise<void> {
@@ -440,9 +494,9 @@ export class AcpChat implements ChatProcess {
         `(${this.program.name} calls this one "${kind ?? 'unknown'}"). The task's coder changes the code.`;
       this.item({ type: 'error', text });
       this.sayRefusal(text);
-      return choose(params.options, false);
+      return this.choose(params.options, false);
     }
-    if (this.permissionMode === 'auto' || appTool) return choose(params.options, true);
+    if (this.permissionMode === 'auto' || appTool) return this.choose(params.options, true);
     this.flushText();
     const requestId = `${this.permissionPrefix}-${++this.permissionCounter}`;
     const tool = params.toolCall;
@@ -451,6 +505,11 @@ export class AcpChat implements ChatProcess {
       this.setState('needs_permission'); // first: a listener that answers at once must find the chat waiting
       this.item({ type: 'permission_request', requestId, tool: this.toolName(tool), input: tool.rawInput ?? null });
     });
+  }
+
+  private choose(options: acp.PermissionOption[], allow: boolean): acp.RequestPermissionResponse {
+    const optionId = this.program.permissionOption ? this.program.permissionOption(options, allow) : byKind(options, allow);
+    return optionId === undefined ? { outcome: { outcome: 'cancelled' } } : { outcome: { outcome: 'selected', optionId } };
   }
 
   // The model learns only that its tool was refused: the app says why, once in a turn, as a message into it. After the
@@ -636,8 +695,11 @@ function flatOptions(option: acp.SessionConfigOption): string[] {
   return (option.options as Json[]).flatMap((o) => (Array.isArray(o.options) ? o.options.map((x: Json) => x.value) : [o.value]));
 }
 
-function choose(options: acp.PermissionOption[], allow: boolean): acp.RequestPermissionResponse {
+function joined(run: Queued[]): Queued {
+  return { text: run.map((q) => q.text).join('\n\n'), images: run.flatMap((q) => q.images) };
+}
+
+function byKind(options: acp.PermissionOption[], allow: boolean): string | undefined {
   const kinds = allow ? ['allow_once', 'allow_always'] : ['reject_once', 'reject_always'];
-  const option = kinds.map((k) => options.find((o) => o.kind === k)).find(Boolean);
-  return option ? { outcome: { outcome: 'selected', optionId: option.optionId } } : { outcome: { outcome: 'cancelled' } };
+  return kinds.map((k) => options.find((o) => o.kind === k)).find(Boolean)?.optionId;
 }

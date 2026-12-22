@@ -17,19 +17,28 @@ export interface AcpProgram {
   provider: Provider;
   name: string; // what the user knows it by, in the texts of errors: "agy could not open the chat"
   // The ids of its session config options, as session/new lists them. One that the session does not have is passed over when
-  // the chat opens, and is an error when the user changes it.
-  optionIds: { model: string; effort: string; mode: string };
-  // The value of its mode option for the app's mode. readOnly: a chat that may not change files needs the mode in which the
+  // the chat opens, and is an error when the user changes it. mode null: its mode goes by session/set_mode instead.
+  optionIds: { model: string; effort: string; mode: string | null };
+  // Its own mode for the app's mode. readOnly: a chat that may not change files needs the mode in which the
   // program asks before every change, whatever `mode` says: the app refuses there, and it can refuse only what it is asked.
   mode(mode: PermissionMode, readOnly: boolean): string;
-  // Does it take a second session/prompt while one runs, and read it at its next step? The earlier request must then end
-  // without ending the turn. ACP does not promise this. False: a message waits for the end of the turn.
-  promptsInTurn: boolean;
+  // How a message gets into a turn that runs; ACP has no way for it.
+  // 'prompt': by a second session/prompt, which it reads at its next step. The earlier request must then end without ending the turn.
+  // A function: by this call of the vendor's own. When it refuses (the turn just ended), the message goes as the next prompt.
+  // 'wait': not at all, the message goes when the turn ends.
+  steer: 'prompt' | 'wait' | ((sessionId: string, prompt: acp.ContentBlock[]) => { method: string; params: Json });
   // Is this error of a prompt the account's limit? ACP has no code for it.
   isLimit(error: string): boolean;
   // The MCP server and tool behind a tool call, from what it was given (rawInput). Null: another tool. Without it the app does not
   // know its own tools: each call of them asks the user, and a chat that reads only cannot use them.
   mcpTool(input: Json): { server: string; tool: string } | null;
+  // The id of the option that lets a tool call run this once, or refuses it this once, among those of a request. The app never
+  // answers for later calls when it can help it. Without this: by the kinds that ACP gives them. Undefined: there is none, and
+  // the request is answered as cancelled.
+  permissionOption?(options: acp.PermissionOption[], allow: boolean): string | undefined;
+  // Goes as _meta with session/new and session/load. A program that takes the app's instructions here must not get them again with
+  // the first message: give startAcpChat() empty ones.
+  meta?: Json;
   // The exit code of a command in a call the program says is completed; 0: none, or it went well. For a program that calls a command
   // completed when it ran, whatever came of it.
   exitCode?(update: Json, text: string): number;
@@ -39,19 +48,24 @@ export interface AcpProgram {
   opened?(answer: Json): void;
   // Throws, with a sentence for the user, when this account may not go into the mode.
   checkMode?(mode: PermissionMode): void;
-  // What it tells outside ACP, e.g. of its subagents in log files. Called once, before the program is asked anything.
+  // What it tells or takes outside ACP: its subagents in log files, methods of its own. Called once, before the program is asked anything.
   aside?(to: AcpSink): AcpAside;
 }
 
-// Where an aside puts what it finds: the same places as what comes through ACP.
+// Where an aside puts what it finds: the same places as what comes through ACP. And the vendor's own calls to the program.
 export interface AcpSink {
   item(item: TranscriptItem): void;
   unreadable(line: UnreadableLine): void;
   alive(): void; // the program does something
+  request(method: string, params: Json): Promise<unknown>; // rejects with the program's error
+  notify(method: string, params: Json): Promise<void>;
 }
 
 // What an aside hears of its chat.
 export interface AcpAside {
+  // The vendor's own requests and notifications to the app, by method. What a handler returns, or resolves to, answers a request; when
+  // it throws, the request fails. A method that is not here is refused, as ACP wants it.
+  methods?: Record<string, (params: Json) => unknown>;
   opened(sessionId: string): void; // before the chat reports its session
   called(callId: string, name: string, input: unknown): void; // after the item of a tool call
   answered(callId: string, text: string, ok: boolean): void; // after the item of its result

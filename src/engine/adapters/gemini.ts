@@ -349,7 +349,7 @@ function agyAcp(o: StartOptions, home: string, onTier: (tier: string) => void): 
     optionIds: { model: 'model', effort: 'thought_level', mode: 'mode' },
     // A reading chat stays in "default" mode whatever its permission mode: there agy asks before it edits.
     mode: (mode, readOnly) => (mode === 'auto' && !readOnly ? 'auto' : 'default'),
-    promptsInTurn: true,
+    steer: 'prompt', // checked live, see above
     isLimit: (error) => /quota|rate.?limit|resource.?exhausted|429|limit remaining/i.test(error),
     mcpTool: (input) => (typeof input.ServerName === 'string' && typeof input.ToolName === 'string' ? { server: input.ServerName, tool: input.ToolName } : null),
     exitCode: exitCodeOf,
