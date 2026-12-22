@@ -12,14 +12,14 @@ import { useCut } from '../../../components/useCut';
 import { AllowRead, WholeRequest, fits, useRead } from '../../../components/WholeRequest';
 import { chatItems } from '../../chatItems';
 import { nameIn } from '../../../../shared/says';
-import { overOf, stillTold, type Over, type OverActs, type Press, type Told as Answered } from './state';
+import { foldedOf, overOf, stillTold, type Over, type OverActs, type Press, type Told as Answered } from './state';
 import './over.css';
 
 const told = new Map<Id, Answered>(); // by chat
 const TAKES = 5_000; // ms: an answer that was not taken by then gives the buttons back
 
-// For `wants` of the map; null: the chat simply works or rests.
-export function overChat(acts: OverActs, id: Id): ReactNode {
+// For `wants` of the map; null: the chat simply works or rests. folded: only what it asks, to be opened at the side.
+export function overChat(acts: OverActs, id: Id, folded = false): ReactNode {
   const c = acts.model.chat(id);
   const over = c && overOf(acts, c);
   if (!over) {
@@ -30,6 +30,12 @@ export function overChat(acts: OverActs, id: Id): ReactNode {
   const open = over.pending?.requestId ?? over.ask?.requestId;
   if (said && !stillTold(said, c, open, Date.now())) told.delete(id);
   else if (said && !open) return <Told>{said.text}</Told>;
+  if (folded && over.tone === 'asks')
+    return (
+      <div className="ov" data-is="asks">
+        <p className="ov-text ov-folded">{foldedOf(acts, c)}</p>
+      </div>
+    );
   return <State key={open ?? over.key} c={c} over={over} acts={acts} />;
 }
 

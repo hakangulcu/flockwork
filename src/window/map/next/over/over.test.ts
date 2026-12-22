@@ -1,7 +1,10 @@
+import { createElement, Fragment } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import type { Chat, TranscriptItem } from '../../../../shared/protocol';
 import { stateDay, type StateDay } from '../../../demo/map-states';
 import { Model } from '../../../model';
+import { overChat } from './Over';
 import { overOf, stillTold, type OverActs, type Told } from './state';
 
 const NOW = Date.parse('2026-12-22T14:00:00Z');
@@ -9,7 +12,7 @@ const actsOf = (day: StateDay) => {
   const did = vi.fn();
   const names = ['onOpenChat', 'onFullChat', 'onOpenAgent', 'onAnswer', 'onReply', 'onStop', 'onRestart', 'onMove', 'onSwitchModel', 'onRules', 'onRemove', 'onContinue'];
   const acts = { model: new Model(day.app, day.transcripts, new Set(), NOW), ...Object.fromEntries(names.map((n) => [n, (...x: unknown[]) => did(n, ...x)])) } as unknown as OverActs;
-  return { did, over: (id: string) => overOf(acts, acts.model.chat(id)!)! };
+  return { did, acts, over: (id: string) => overOf(acts, acts.model.chat(id)!)! };
 };
 const say = (day: StateDay, id: string, item: object) => day.transcripts[id]!.push({ chatId: id, seq: 99, at: new Date(NOW).toISOString(), item: item as TranscriptItem });
 const press = (over: ReturnType<ReturnType<typeof actsOf>['over']>, label: string) => over.presses.find((p) => p.label === label)!.go();
@@ -42,6 +45,19 @@ it('a card gives up to two short answers, a press on one is the answer; what is 
   expect(cut.map((p) => p.label)).toEqual(['Read all of it', 'Do not allow']);
   for (const p of [...cut, ...over('q').cut]) void p.go();
   expect(did.mock.calls).toEqual([['onReply', 'q', 'q1', { [question]: options[1]!.label }], ['onOpenChat', 'u'], ['onAnswer', 'u', 'r1', false], ['onOpenChat', 'q']]);
+});
+
+it('folded, a question is only read there: what it asks in few words, with nothing on it that answers; one that asks nothing keeps its buttons', () => {
+  const day = stateDay('asks', NOW);
+  say(day, 's', { type: 'permission_request', requestId: 'c', tool: 'Bash', input: { command: 'npm run docs:check', description: 'Check the links in the text' } });
+  day.app.chats = day.app.chats.map((c): Chat => (c.id === 's' ? { ...c, state: 'needs_permission', step: null } : c));
+  const html = (id: string, folded: boolean, on = day) => renderToStaticMarkup(createElement(Fragment, null, overChat(actsOf(on).acts, id, folded)));
+  expect(html('s', false)).toContain('<button');
+  const [command, question] = [html('s', true), html('q', true)];
+  expect(command).toContain('>Wants to run a command: Check the links in the text<');
+  expect(question).toContain(`>${actsOf(day).over('q').text}<`);
+  for (const x of [command, question]) expect(x).not.toMatch(/<(button|a|input)|tabindex/i);
+  expect(html('u', true, stateDay('failed', NOW))).toContain('Restart');
 });
 
 it('a chat at its limit says what is used up until when, and that it goes on by itself only where the rules let it', () => {
