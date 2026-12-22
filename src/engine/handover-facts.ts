@@ -4,7 +4,7 @@
 import path from 'node:path';
 import { cutOf, type TurnCut } from '../shared/cuts.js';
 import { describeTool, toolArgs } from '../shared/describe.js';
-import type { Id, IsoTime, Message, TranscriptEvent } from '../shared/protocol.js';
+import type { Id, IsoTime, Message, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
 import { callKind, isReading } from '../shared/trail.js';
 import { unpacked } from './packed.js';
 import type { Store } from './store.js';
