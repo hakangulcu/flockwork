@@ -191,8 +191,15 @@ describe('grok adapter', () => {
     expect(await chat.setPermissionMode('auto')).toBeUndefined();
     expect(live.requests('session/set_mode')).toMatchObject([{ modeId: 'auto' }]);
 
-    const fixed = setup({ refuse: { 'session/set_mode': { message: 'Method not found', code: -32601 } } });
-    expect(await (await fixed.start()).setPermissionMode('auto')).toBe('restart');
+    const fixed = setup({ turns: [[{ ask: shell('c1') }]], refuse: { 'session/set_mode': { message: 'Method not found', code: -32601 } } });
+    const asks = await fixed.start();
+    const rec = recorder(asks);
+    asks.prompt('Go');
+    const { requestId } = await ask(rec, 'permission_request');
+    expect(await asks.setPermissionMode('auto')).toBe('restart');
+    asks.answerPermission(requestId, false); // still open: Auto counts from the next start
+    await rec.waitFor(ended);
+    expect([JSON.stringify(fixed.answers()), rec.events.some((e) => e.type === 'request_closed')]).toEqual([expect.stringContaining('reject'), false]);
     await fixed.start({ permissionMode: 'auto', resumeSessionId: '01a15c7b-0000-7000-8000-000000000001' });
     const [, again] = fixed.records().filter((r) => r.kind === 'start');
     expect(again.args).toContain('auto');
