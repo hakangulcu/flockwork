@@ -26,6 +26,7 @@ vi.mock('./parts', async (real) => ({
     return null;
   },
 }));
+vi.mock('./useCut', () => ({ useCut: () => [() => {}, false] })); // every text fits where it stands
 // "See what" was pressed: the first state of the card is whether all of the request shows.
 vi.mock('react', async (real) => {
   const react = await real<typeof import('react')>();
@@ -86,7 +87,9 @@ it('a request too long for the card takes no Allow until its end was seen, and a
 });
 
 it('on Home the engine gets what was pressed', async () => {
-  const store = { getItem: () => null, setItem() {}, removeItem() {}, length: 0, key: () => null };
+  // What the window kept: it was open, with the Home that draws its lines before they are measured.
+  const kept: Record<string, string> = { view: '"all"', 'look:earlier': 'true' };
+  const store = { getItem: (key: string) => kept[key] ?? null, setItem() {}, removeItem() {}, length: 0, key: () => null };
   const page = { visibilityState: 'visible', hasFocus: () => true, documentElement: { dataset: {}, classList: { contains: () => false } } };
   for (const [k, v] of Object.entries({ innerWidth: 1440, innerHeight: 900, localStorage: store, sessionStorage: store, document: page })) vi.stubGlobal(k, v);
   const { initialState, reduce } = await import('../state/reducer');
@@ -94,7 +97,7 @@ it('on Home the engine gets what was pressed', async () => {
   const { App } = await import('../App');
   const sent: WindowCommandBody[] = [];
   const conn = { send: async (c: WindowCommandBody) => void sent.push(c), subscribe: () => () => {}, onStatus: () => () => {}, close() {} };
-  await prerender(createElement(App, { conn, demo: null } as unknown as Parameters<typeof App>[0]));
+  await prerender(createElement(App, { conn, demo: '' } as unknown as Parameters<typeof App>[0]));
   for (const name of ['Deny', 'Allow']) {
     press(name); // it stands there since now
     later();
