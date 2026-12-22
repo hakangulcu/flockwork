@@ -140,7 +140,11 @@ function past(m: Model, way: Curve[], c: Chat, from: Chat | null, any = false): 
 const known = new WeakMap<Model, { at: string; ways: Map<string, Curve[]> }>();
 export function moved(m: Model): void {
   if (!m.places.size && !m.bunches.length) return;
-  const at = [m.him, ...m.chats].map((c) => ('ext' in c ? `${c.x},${c.y},${c.h},${c.ext.L},${c.ext.R},${c.U},${c.D},${c.open > 0.5},${c.vis > 0.3},${c.away},${c.broken}` : `${c.x},${c.y}`)).join() + m.bunches.map((g) => `${g.frame.x},${g.frame.y}`).join() + (m.near < 0.5);
+  const at = [
+    m.him.x, m.him.y, m.near < 0.5,
+    ...m.chats.flatMap((c) => [c.x, c.y, c.h, c.ext.L, c.ext.R, c.U, c.D, c.open > 0.5, c.vis > 0.3, c.away, c.broken]),
+    ...m.bunches.flatMap((g) => [g.frame.x, g.frame.y]),
+  ].join();
   if (known.get(m)?.at !== at) known.set(m, { at, ways: new Map() });
 }
 function kept(m: Model, id: string, find: () => Curve[]): Curve[] {
