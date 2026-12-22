@@ -11,7 +11,7 @@ import { withQuietDay } from './demo/quiet-day';
 import { withSwarm } from './demo/swarm';
 import { counted, foldedText, holdRows, homeOf, mergeAsks, needCards, needYou, nextMerge, placeCards, share, type Merges, type NeedCard, type Slots } from './home';
 import { areasOf } from './map/scene';
-import { Model, resetTime } from './model';
+import { Model, clock, resetTime, tellTimesAs } from './model';
 import { beneath, whatShuts, type Spot } from './state/back';
 import { lookedAt, notAhead } from './state/look-back';
 import { initialState, reduce, type ClientState } from './state/reducer';
@@ -367,6 +367,18 @@ describe('home', () => {
   });
 });
 
+it('names the day of what is not today: until when an account is full, and when a chat ended', () => {
+  const { state } = day('calm');
+  const friday = ago(-(20 * 60)); // Friday 08:00 UTC, while NOW is a Thursday
+  const limits: AccountLimits = { accountId: 'acc-work', fiveHour: { usedPct: 20, resetsAt: ago(-60) }, weekly: { usedPct: 97, resetsAt: friday }, updatedAt: ago(5), reported: true, blockedUntil: friday, blockedAt: ago(5) };
+  const model = modelOf(reduce(state, { type: 'limits', limits }));
+  expect(homeOf(model, none, ago(0)).left.find((x) => x.id === 'acc-work')!.note).toMatch(/^Full until Fri /);
+  tellTimesAs('en-BE-u-hc-h23');
+  const at = (days: number) => new Date(2026, 11, 22 - days, 14, 5).toISOString();
+  expect([0, 1, 6, 7].map((days) => clock(at(days), new Date(2026, 11, 22, 15).getTime()))).toEqual(['14:05', 'Mon 14:05', 'Wed 14:05', '15 Dec, 14:05']);
+  tellTimesAs();
+});
+
 it('says at an account when it will be full at this pace, and nothing once that is old', () => {
   const { state } = day('calm');
   const later = (min: number) => ago(-min);
@@ -384,4 +396,14 @@ it('says at an account when it will be full at this pace, and nothing once that 
   expect(leftWords(model, a)).toContainEqual({ text: `full ${at} at this pace`, tone: 'low' });
   const old = new Model({ ...model.app }, {}, new Set(), NOW + 20 * 60_000);
   expect([l(old), paceWords(old, a)]).toEqual([[], []]);
+});
+
+it('says that it still reads the chats on this Mac in place of how many work, until it has read them', () => {
+  const { state, since } = day('calm');
+  const reads: ClientState = { ...state, app: { ...state.app!, readsOpenChats: true } };
+  expect(drawn(reads, since).text).toContain('Still reading the chats on this Mac.');
+  expect(drawn(reads, since).text).not.toMatch(/(is|are) at work/);
+  const read = drawn(reduce(reads, { type: 'open_chats_read' }), since).text;
+  expect(read).toBe(drawn(state, since).text);
+  expect(read).toMatch(/(is|are) at work/);
 });

@@ -9,6 +9,7 @@ import { Icon } from '../components/icons';
 import { IconButton } from '../components/parts';
 import { Splitter } from '../components/Splitter';
 import type { Model } from '../model';
+import type { Connection } from '../state/client';
 import type { Limits } from '../state/sizes';
 import type { Word } from './around';
 import { keepTop, topIn } from './places';
@@ -17,6 +18,7 @@ import type { Thing } from './thing';
 // All that a kind of side may need; the App gives it once.
 export interface SideProps {
   model: Model;
+  conn: Connection;
   run: Run;
   goOn: GoOn;
   project: string; // the one whose page shows, or 'all'
@@ -37,6 +39,7 @@ export interface SideProps {
   onRemove(chatId: Id): void;
   onApp(what: 'new' | 'resume', c: Chat): void;
   onOlder(): Promise<void>; // older letters of all chats
+  tasks: { starting: ReadonlySet<Id>; onStart(taskId: Id): void; onDismiss(taskId: Id): void; onNewChat(taskId: Id): void }; // starting: suggested ones being started
 }
 
 export const vendorOf = (model: Model, c: Chat): Vendor => {
@@ -71,7 +74,7 @@ export function Words({ words, onGo }: { words: readonly Word[]; onGo(t: Thing):
       {words.map((w) => (
         <span key={w.key}>
           {w.to ? (
-            <button className="s-link" data-is={w.is} title={w.text} onClick={() => onGo(w.to!)}>
+            <button className="s-link" data-is={w.is} title={w.text.length > 36 ? w.text : undefined} onClick={() => onGo(w.to!)}>
               {w.text}
             </button>
           ) : (
@@ -125,7 +128,7 @@ export function Body({ thing, children }: { thing: Thing; children: ReactNode })
   );
 }
 
-export function Foot({ children, to }: { children: ReactNode; to?: ReactNode }) {
+export function Foot({ children, to }: { children?: ReactNode; to?: ReactNode }) {
   return (
     <footer className="s-foot">
       <p>{children}</p>

@@ -21,6 +21,7 @@ const LOOK_MS = 2_000;
 export const CLOSED_STAYS_MS = 30 * 60_000;
 const COPY_KEPT_MS = 14 * 24 * 60 * 60_000;
 const NO_PLACE_MS = 30_000; // a session that has no place in the app is looked at again after this
+const FIRST_MS = 60_000; // so long others wait for the first look, at most
 const LATE_MS = 30_000; // a run that ended before its file could be read is looked for this long
 
 type Known = OpenSession & { accountId: Id; sessionId: string };
@@ -56,6 +57,7 @@ export class ChatFinder {
   private timer: NodeJS.Timeout | null = null;
   private skipped = false; // every second look, while nothing works
   private running: Promise<void> | null = null;
+  reads = false; // the first look goes on: with many chats open it takes a while
   private readonly openIn = new Map<string, string>(); // process -> the session it had open at the last look
   private readonly noPlace = new Map<string, number>(); // session -> when to look at it again
   private readonly kept = new Set<Id>(); // off the map, and never dropped
@@ -68,13 +70,16 @@ export class ChatFinder {
     private readonly lookMs = LOOK_MS,
   ) {}
 
-  start(): void {
+  // Settles when the first look is over, or takes too long: what waits for it goes on then.
+  async start(): Promise<void> {
     this.timer ??= setInterval(() => {
       this.skipped = !this.skipped && !this.deps.busy();
       if (!this.skipped) void this.look();
     }, this.lookMs / 2);
     this.timer.unref();
-    void this.look();
+    this.reads = this.deps.on();
+    await Promise.race([this.look(), new Promise((resolve) => setTimeout(resolve, FIRST_MS).unref())]);
+    this.reads = false;
   }
 
   shutdown(): void {

@@ -14,6 +14,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { READER_SUBAGENT_HOOK, type Json } from './claude-common.js';
+import { wholeJson } from '../../shared/text.js';
 
 export interface HookCall {
   event: string; // the hook's name; 'StatusLine' for the status line's data
@@ -65,7 +66,7 @@ export class HookServer {
         event: req.url === '/status' ? 'StatusLine' : String(body.hook_event_name),
         body,
         // Empty when there is nothing to say: the CLI shows the text of some answers to the user.
-        reply: (answer) => void (res.writableEnded || res.writeHead(200, { 'content-type': 'application/json' }).end(answer && JSON.stringify(answer))),
+        reply: (answer) => void (res.writableEnded || res.writeHead(200, { 'content-type': 'application/json' }).end(answer && wholeJson(answer))),
         onDropped: (then) => void res.on('close', () => res.writableFinished || then()),
       });
     });
@@ -80,8 +81,9 @@ export function writeSettings(dir: string, url: string, secret: string, ownStatu
     return at;
   };
   const quoted = (at: string) => `'${at.replaceAll("'", `'\\''`)}'`;
+  // noproxy: the user's shell can name a proxy, which must get neither the secret nor what the chat does.
   const post = (to: string) =>
-    `/usr/bin/curl -K ${quoted(file(`${to}.curl`, `url = "${url}/${to}"\nheader = "Authorization: Bearer ${secret}"\ndata-binary = "@-"\nsilent\noutput = "/dev/null"\nmax-time = 5\n`))}`;
+    `/usr/bin/curl -K ${quoted(file(`${to}.curl`, `url = "${url}/${to}"\nheader = "Authorization: Bearer ${secret}"\ndata-binary = "@-"\nnoproxy = "*"\nsilent\noutput = "/dev/null"\nmax-time = 5\n`))}`;
   const hook = { type: 'http', url: `${url}/hook`, headers: { Authorization: `Bearer ${secret}` } };
   // The CLI has one status line: this one passes its data on and shows what the user's own prints.
   const line = file(

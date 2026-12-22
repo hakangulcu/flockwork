@@ -1,10 +1,12 @@
 // The bar at the top: a tab for Home, for all projects and for each of them, the two things to start, and one menu for the rest.
+import { countOf } from '../counts';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Id, Project } from '../../shared/protocol';
 import { isWorking, type Model } from '../model';
 import { moved } from '../state/tabs';
 import { Button, IconButton, Menu, MenuButton, Sign, type MenuItem } from './parts';
 import './topbar.css';
+import { projectItems } from '../calm/find/ThingMenus';
 
 export type Page = 'home' | 'map';
 
@@ -20,7 +22,7 @@ export interface ProjectTab {
 export const tabsOf = (model: Model, projects: readonly Project[]): ProjectTab[] =>
   projects.map((p) => {
     const chats = model.chats.filter((c) => c.projectId === p.id && model.live(c));
-    const needs = chats.filter((c) => model.needsYou(c)).length;
+    const needs = countOf(model, chats).waits.length;
     const problem = model.problem(chats);
     // The tick only where nothing is left to look at.
     const is = model.offline ? 'offline' : chats.some((c) => isWorking(c) && !model.needsYou(c)) ? 'working' : needs ? 'waiting' : problem ? 'problem' : chats.length ? 'done' : 'new';
@@ -44,6 +46,8 @@ export function TopBar(props: {
   onNewProject(): void;
   onProjectSettings(id: Id): void;
   onRecord(id: Id): void;
+  onNewChatIn?(id: Id): void;
+  onRemoveProject?(id: Id): void;
   list?: boolean; // the list of all chats shows
   onList?(): void;
   onImport(): void;
@@ -213,7 +217,7 @@ export function TopBar(props: {
         </Button>
         <MenuButton icon="more" label="More" title="Find, Import chats, History, Settings" items={more} />
       </div>
-      {menu && <Menu label="Project" at={menu} onClose={() => setMenu(null)} items={[{ label: 'Project settings', title: 'What its new tasks start from, and what its chats may do', onPick: () => props.onProjectSettings(menu.id) }, { label: 'Write a record…', title: 'Who gave which work to whom, and what came of it, as two files', onPick: () => props.onRecord(menu.id) }]} />}
+      {menu && <Menu label="Project" at={menu} onClose={() => setMenu(null)} items={projectItems(props, menu.id)} />}
     </header>
   );
 }

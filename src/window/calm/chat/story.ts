@@ -14,6 +14,7 @@ export interface Did {
   key: string;
   at?: string;
   what: 'to' | 'from' | 'called' | 'opened' | 'back' | 'failed' | 'stopped' | 'asked';
+  tried?: 'to' | 'opened' | 'called'; // failed: what the machine wanted to do; missing: the agent itself did not finish
   names: string[]; // of the chats or agents; empty: the app
   text: string; // what was written or came out, whole: the line shows how it begins
   chat?: Id; // the other chat, where it is known
@@ -35,7 +36,8 @@ export interface StoryOf {
   events: readonly TranscriptEvent[];
   lead?: readonly TranscriptEvent[];
   waits?: ReadonlySet<string>; // the requests that still wait: they stand in the place of the field
-  chatNamed(name: string): Id | undefined;
+  chatNamed(name: string, text: string): Id | undefined; // the chat that a letter with this text went to
+  nameOf?(id: Id): string | undefined;
   unfolded?(steps: Steps): boolean;
   open?(id: string): boolean; // an order that is over, unfolded
   place?: number; // a line that he came for: its order stands whole
@@ -46,7 +48,8 @@ const FEW = 4; // an order with no more lines than this has nothing to fold
 const str = (...xs: unknown[]) => xs.find((x): x is string => typeof x === 'string' && x.trim() !== '');
 
 // The call that wrote to somebody, or opened a chat.
-function letterOf({ name, input }: ToolCall): { what: 'to' | 'opened'; names: string[]; text: string } | null {
+// body: the text itself, where `text` is what it is about.
+function letterOf({ name, input }: ToolCall): { what: 'to' | 'opened'; names: string[]; text: string; body?: string } | null {
   const i = toolArgs(input);
   if (/__(ask|tell)$/.test(name)) return { what: 'to', names: [str(i.chat) ?? 'another chat'], text: str(i.summary, i.message) ?? '' };
   if (name.endsWith('__ask_many') && Array.isArray(i.asks)) {
@@ -54,7 +57,8 @@ function letterOf({ name, input }: ToolCall): { what: 'to' | 'opened'; names: st
     return { what: 'to', names: asks.map((a) => str(a.chat) ?? 'another chat'), text: str(...asks.map((a) => a.summary), ...asks.map((a) => a.message)) ?? '' };
   }
   if (name.endsWith('__open_chat')) return { what: 'opened', names: [str(i.name) ?? 'a chat'], text: str(i.summary, i.message, i.task) ?? '' };
-  if (/^(SendMessage|send_message)$/.test(name)) return { what: 'to', names: [str(i.to, i.Recipient, i.recipient) ?? 'another agent'], text: str(i.summary, i.message, i.Message) ?? '' };
+  // Claude's own, that of the Claude app, and agy's.
+  if (/^SendMessage$|(^|__)send_message$/.test(name)) return { what: 'to', names: [str(i.to, i.session_id, i.Recipient, i.recipient)?.replace(/\s*\[[^\]]*\]$/, '') ?? 'another agent'], text: str(i.summary, i.message, i.Message) ?? '', body: str(i.message, i.Message) };
   return null;
 }
 
@@ -63,6 +67,7 @@ export function storyOf(of: StoryOf): StoryRow[] {
   const agents = c.agents ?? [];
   const byCall = new Map(agents.map((a) => [a.callId, a]));
   const at = new Map([...lead, ...events].map((e) => [e.seq, e.at]));
+  const called = new Map([...lead, ...events].flatMap(({ item }) => (item.type === 'subagent' && item.agentId && item.description ? [[item.agentId, item.description] as const] : []))); // also those that left the list
   const timeOf = (key: string) => at.get(seqOf(key));
   const bosses: (Id | null | undefined)[] = [c.parentId, c.startedBy?.chatId];
 
@@ -95,16 +100,20 @@ export function storyOf(of: StoryOf): StoryRow[] {
       const base = { kind: 'did' as const, key: r.key, at: t.at, tools: [t] };
       const letter = letterOf(t);
       if (letter) {
+        const { body = '', ...line } = letter;
         const [name, more] = letter.names;
         const agent = agents.find((a) => a.id === name || a.name === name);
-        const names = letter.names.map((n) => (agent && n === name ? agent.name : /^[0-9a-f-]{16,}$/i.test(n) ? 'an agent' : n));
-        did({ ...base, ...letter, names, what: t.status === 'failed' ? 'failed' : letter.what, chat: more || agent ? undefined : of.chatNamed(name!), agents: agent && !more ? [agent.id] : [] });
+        const chat = more || agent ? undefined : of.chatNamed(name!, body);
+        // An id says nothing to him: the name behind it, else what it is.
+        const said = (n: string) => (/^local_/.test(n) ? 'another chat' : /^[0-9a-f-]{16,}$/i.test(n) ? (called.get(n) ?? 'an agent') : n);
+        const names = letter.names.map((n) => (n !== name ? said(n) : (agent?.name ?? (chat && of.nameOf?.(chat)) ?? said(n))));
+        did({ ...base, ...line, names, ...(t.status === 'failed' ? { what: 'failed' as const, tried: letter.what } : {}), chat, agents: agent && !more ? [agent.id] : [] });
         continue;
       }
       if (t.subagent || callKind(t.name, t.input) === 'agent') {
         const a = byCall.get(t.callId);
         const name = a?.name || t.subagent?.description || str(...['description', 'Description', 'name'].map((k) => toolArgs(t.input)[k])) || 'An agent';
-        did({ ...base, what: t.status === 'failed' && !t.subagent ? 'failed' : 'called', names: [name], text: '', agents: a ? [a.id] : [] });
+        did({ ...base, ...(t.status === 'failed' && !t.subagent ? { what: 'failed' as const, tried: 'called' as const } : { what: 'called' as const }), names: [name], text: '', agents: a ? [a.id] : [] });
         continue;
       }
     }

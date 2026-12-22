@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from 'vitest';
-import type { AppState, Chat, Message } from '../../shared/protocol';
+import type { AppState, Chat, Message, Task } from '../../shared/protocol';
 import { makeDemo } from '../demo/data';
 import { withProjects } from '../demo/projects-day';
 import { Model } from '../model';
@@ -9,7 +9,10 @@ import { after, openOf, type Kept } from './kept';
 const NOW = Date.parse('2026-05-06T14:00:00Z');
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
 let state: AppState;
+let makeTask: Task;
 beforeEach(() => {
+  const demo = makeDemo(NOW).events[0]!;
+  if (demo.type === 'snapshot') makeTask = demo.state.tasks[0]!;
   const first = withProjects(makeDemo(NOW), 'five', NOW).events[0]!;
   if (first.type === 'snapshot') state = first.state;
 });
@@ -22,8 +25,21 @@ it('hangs what goes on under the one that started it, and lays what rests on the
   const harbor = col('harbor');
   expect(harbor.pieces.map((x) => [x.name, x.kids.map((k) => k.name)])).toEqual([['Offline sync', ['Sign-in flow']], ['Crash on resume', []]]);
   expect([harbor.chats, harbor.agents, harbor.rests.length]).toEqual([3, 4, 96]);
-  // Only what he has not looked at says what came out.
-  expect(harbor.rests.filter((r) => r.text).map((r) => r.name)).toEqual(['Tidy the release script']);
+  expect(harbor.rests[0]).toMatchObject({ name: 'Tidy the release script', text: 'All 14 have the new names, in the code and in the docs.', fresh: true });
+  expect(harbor.rests.filter((r) => r.fresh)).toHaveLength(1);
+});
+
+it('orders what rests by when it did, not by when the app found it', () => {
+  change('Tidy the release script', { found: 'terminal', createdAt: ago(1), lastTurnAt: ago(5000), words: undefined });
+  const { rests } = col('harbor');
+  expect(rests[0]!.name).toBe('Eski kayıtları temizle');
+  expect(rests.find((r) => r.name === 'Tidy the release script')!.at).toBe(ago(5000));
+});
+
+it('begins with his last order, not with one that a chat gave', () => {
+  change('Crash on resume', { words: { seq: 1, asked: { text: 'Bring it back as it was.', at: ago(30) } } });
+  change('Sign-in flow', { words: { seq: 1, asked: { text: 'Look at the roles.', at: ago(5), byChat: true } } });
+  expect(col('harbor').order).toMatchObject({ text: 'Bring it back as it was.', at: ago(30) });
 });
 
 it('says who asks: first the one that others wait for, then the oldest', () => {
@@ -54,6 +70,40 @@ it('tells a chat without a sign from one that broke', () => {
   const shop = flat(col('little-shop').pieces);
   expect(shop.find((x) => x.name === 'Push alerts')).toMatchObject({ is: 'quiet', text: 'Alerts arrive once, not twice.' });
   expect(shop.find((x) => x.name === 'Price rounding')).toMatchObject({ is: 'failed', text: 'Stopped by an error: the CLI ended with code 1.' });
+});
+
+it('says of a chat at its limit until when, and never that it waits for him', () => {
+  change('Nightly import', { state: 'account_limit', step: null, agents: undefined, limitResetsAt: ago(-95) });
+  expect(flat(col('atlas').pieces)[0]).toMatchObject({ is: 'limit', until: ago(-95) });
+  change('Nightly import', { limitResetsAt: null });
+  state = { ...state, limits: [], rules: [] };
+  expect(flat(col('atlas').pieces)[0]).toMatchObject({ is: 'limit', until: null });
+  expect(col('atlas').asks.map((a) => a.name)).toEqual(['Search filters']);
+});
+
+it('says of which task a chat is, where it stands and where it asks', () => {
+  state = { ...state, tasks: [{ ...makeTask, id: 't', projectId: 'atlas', name: 'Old token table' }] };
+  change('Search filters', { taskId: 't', name: 'Coder' });
+  expect(names(col('atlas'))).toContain('Old token table · Coder');
+  expect(col('atlas').asks[0]!.name).toBe('Old token table · Coder');
+  expect(flat(col('atlas').pieces).find((x) => x.name === 'Filter tests')!.waitsFor).toBe('Old token table · Coder');
+});
+
+it('gives as a result only what came at the end, after his last order', () => {
+  const rest = () => col('harbor').rests.find((r) => r.name === 'Tidy the release script')!.text;
+  const said = { text: 'I am now moving the payments over.', at: ago(60) };
+  change('Tidy the release script', { words: { seq: 1, orderAt: ago(90), said } });
+  expect(rest()).toBe(said.text);
+  change('Tidy the release script', { words: { seq: 1, orderAt: ago(90), said: { ...said, midWork: true } } });
+  expect(rest()).toBe('');
+  change('Tidy the release script', { words: { seq: 1, orderAt: ago(30), said } });
+  expect(rest()).toBe('');
+});
+
+it('keeps an old crash in sight until he has looked at it, and says nothing of work while it is not connected', () => {
+  change('Price rounding', { lastTurnAt: ago(3000) });
+  expect(col('little-shop').failed).toBe(1);
+  expect(columns(undefined, true).map((c) => c.chats + c.agents)).toEqual([0, 0, 0, 0, 0]);
 });
 
 it('puts calm work into a number where there is no room, never what asks or failed', () => {

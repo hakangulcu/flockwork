@@ -1,10 +1,10 @@
 import { expect, test } from 'vitest';
 import type { AppState, Chat, ChatAgent, Message, PartOf, TranscriptEvent } from '../../shared/protocol';
 import { Model } from '../model';
-import { aroundOf } from './around';
+import { aroundOf, isSilent, standsOf } from './around';
 import { countOf, lettersOf, lineOf } from './letters';
 import { back, begin, further, shownOf, still } from './path';
-import type { Thing } from './thing';
+import { projectOf, type Thing } from './thing';
 
 const NOW = Date.parse('2026-12-22T14:00:00Z');
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -35,8 +35,16 @@ test('the words under a name say whom it leads, how its agents stand and with wh
   const lead = chat('lead', { agents: [agent('x'), agent('y', { lastAt: ago(9) }), agent('z', { state: 'done', endedAt: ago(3) }), agent('f', { state: 'failed', endedAt: ago(2) }), agent('s', { state: 'stopped', endedAt: ago(2) })] });
   const model = modelOf({ chats: [lead, chat('design', { startedBy: { chatId: 'lead', name: 'lead' } }), chat('other')], pairs: [{ a: 'design', b: 'lead', roundTrips: 0, sent: 2, got: 1, lastAt: ago(4) }, { a: 'lead', b: 'other', roundTrips: 0 }] });
   const words = aroundOf(model, lead);
-  expect(words.map((w) => w.text)).toEqual(['Leads design', '2 agents at work', '1 silent', '1 failed', '1 finished', '1 stopped', '3 letters with design']);
-  expect(words[1]!.to).toEqual({ kind: 'team', chatId: 'lead', name: '2 agents at work', agentIds: ['x', 'y'] });
+  expect(words.map((w) => w.text)).toEqual(['Leads design', '2 agents at work', '1 silent', '1 failed', '1 finished', '1 stopped', '3 messages with design']);
+  expect(words[1]!.to).toEqual({ kind: 'team', chatId: 'lead', name: '2 agents', agentIds: ['x', 'y'] });
+});
+
+test('an agent that waits for its own agents is as silent as they are, and a time of another day has its day', () => {
+  const up = agent('up', { lastAt: ago(20) });
+  const all = [up, agent('mid', { parentId: 'up', lastAt: ago(15) }), agent('low', { parentId: 'mid', lastAt: ago(1) })];
+  expect(isSilent(up, NOW, all)).toBe(false);
+  expect(isSilent(up, NOW, all.slice(0, 2))).toBe(true);
+  expect(standsOf(agent('old', { state: 'done', startedAt: ago(24 * 60 + 12), endedAt: ago(24 * 60) }), NOW)).toMatch(/^Finished yesterday at .+, after 12 min$/);
 });
 
 test('a talk holds the letters of the two, the newest first, and counts also those that are not loaded', () => {
@@ -60,4 +68,9 @@ test('a letter leads to its line in a chat of 19,000 lines without reading all o
   // One from outside the app has no id: the first line of its sender from then on.
   expect(await lineOf(letter('n', 'a', 'b', 0, { at: all[8_990]!.at }), [], read)).toBe(9_001);
   expect(await lineOf(letter('o', 'c', 'b', 0, { at: all[8_990]!.at }), [], read)).toBe(null);
+});
+
+test('everything that is open has a way to the map of its project, a task also before it has a chat', () => {
+  const model = modelOf({ tasks: [{ id: 't', projectId: 'q', status: 'open' }] as AppState['tasks'], chats: [chat('a'), chat('b')] });
+  expect([{ kind: 'task', id: 't' } as Thing, A, TALK, { kind: 'you' } as Thing].map((t) => projectOf(model, t))).toEqual(['q', 'p', 'p', undefined]);
 });

@@ -9,6 +9,7 @@ export type Thing =
   | { kind: 'agent'; chatId: Id; agentId: Id } // a result is the agent that gave it
   | { kind: 'team'; chatId: Id; name: string; agentIds: readonly Id[] } // agents that a chat called for one purpose
   | { kind: 'talk'; a: Id; b: Id } // all that two chats wrote each other, in any order
+  | { kind: 'task'; id: Id } // calm/task/TaskSide.tsx
   | { kind: 'you' } // what he asked for, the newest first
   | { kind: 'silent' | 'failed'; chatId?: Id } // agents of one chat, or of the project that shows
   | { kind: 'older'; chatIds: readonly Id[] }; // chats at rest, by name
@@ -18,6 +19,8 @@ export function keyOf(t: Thing): string {
   switch (t.kind) {
     case 'chat':
       return `chat ${t.id}`;
+    case 'task':
+      return `task ${t.id}`;
     case 'agent':
       return `agent ${t.chatId} ${t.agentId}`;
     case 'team':
@@ -38,10 +41,13 @@ export function chatsOf(model: Model, t: Thing): Chat[] {
   const ids = t.kind === 'chat' ? [t.id] : t.kind === 'talk' ? [t.a, t.b] : 'chatId' in t && t.chatId ? [t.chatId] : [];
   return ids.flatMap((id) => model.named(id) ?? []);
 }
+// The project whose map shows it. A task has one also without a chat.
+export const projectOf = (model: Model, t: Thing): Id | undefined => (t.kind === 'task' ? model.task(t.id) : chatsOf(model, t)[0])?.projectId;
 
 // Still there to be shown. An agent goes with its chat's next message; what he reads of it stays (AgentSide.tsx).
-export function isThere(model: Pick<Model, 'chat' | 'named'>, t: Thing): boolean {
+export function isThere(model: Pick<Model, 'chat' | 'named' | 'task'>, t: Thing): boolean {
   if (t.kind === 'chat') return !!model.chat(t.id);
+  if (t.kind === 'task') return !!model.task(t.id);
   if (t.kind === 'talk') return !!model.named(t.a) && !!model.named(t.b);
   return !('chatId' in t && t.chatId) || !!model.chat(t.chatId);
 }

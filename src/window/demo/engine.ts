@@ -123,7 +123,7 @@ export class DemoEngine implements Connection {
         : t.id === 't-tokens'
           ? { ...shared, way: 'merge', base: 'main', step: 'conflict', behind: true, conflicts: ['src/agent/prompt.ts'] }
           : { ...shared, way: 'merge', base: 'main', step: t.merged ? 'landed' : this.data.ready?.includes(t.id) === false ? 'empty' : 'ready', behind: !t.merged };
-    return this.merges.get(taskId) ?? first;
+    return this.merges.get(taskId) ?? { ...first, ...this.data.merges?.[taskId] };
   }
   private merged(taskId: Id, patch: Partial<MergeState>, text: string): MergeState {
     const next = { ...this.merge(taskId), ...patch };
@@ -423,8 +423,11 @@ export class DemoEngine implements Connection {
         this.emit({ type: 'task', task: next });
         return next;
       }
-      case 'get_merge':
+      case 'get_merge': {
+        const t = this.app.tasks.find((k) => k.id === body.taskId);
+        if (t && t.status !== 'open') throw new Error(`Task "${t.name}" is not open.`); // as the engine does
         return this.merge(body.taskId);
+      }
       case 'get_merge_changes':
         return demoChanges(this.merge(body.taskId).branch);
       case 'get_merge_diff':

@@ -5,12 +5,13 @@ import type { Id, Project } from '../../shared/protocol';
 import { Card, Said, Sign, Time, lasted } from '../calm/parts';
 import { Icon } from '../components/icons';
 import { Menu } from '../components/parts';
-import { kept as same } from '../map/next/scene';
-import { clock, type Model } from '../model';
+import { atWorkWords, countOf, NOBODY_WAITS } from '../counts';
+import { clock, STILL_READING, type Model } from '../model';
 import { sameThing, type Thing } from '../side/thing';
+import { kept as same } from '../state/same';
 import { useSession } from '../state/session';
 import { moved } from '../state/tabs';
-import { columnsOf, dayOf, fitted, goesOn, type Column, type Piece, type Rest, type TalkRow } from './columns';
+import { columnsOf, dayOf, fitted, flat, type Column, type Piece, type Rest, type TalkRow } from './columns';
 import { openOf, type Act, type Kept } from './kept';
 import { wingOf, type Dot } from './wing';
 import './projects.css';
@@ -44,6 +45,15 @@ export interface ProjectsPageProps {
 
 const glide = (): ScrollBehavior => (matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth');
 
+// Under the title: who needs him, in this order.
+const TONES = ['asks', 'failed', 'quiet'] as const;
+interface Note {
+  id: Id; // of the chat
+  tone: (typeof TONES)[number];
+  says: string;
+  text: string; // of a hidden project, where its question itself is said
+}
+
 let left: { id: Id; y: number } | null = null; // the project he went to from here: back on it when he returns
 
 export function ProjectsPage(props: ProjectsPageProps) {
@@ -53,8 +63,10 @@ export function ProjectsPage(props: ProjectsPageProps) {
 
   const was = useRef<Column[]>([]);
   const beat = Math.floor(model.now / 30_000);
+  const count = countOf(model);
+  const need = new Set(count.waits.map((c) => c.id));
   // A new line of a transcript makes a new model, but nothing new here.
-  const all = useMemo(() => (was.current = same(columnsOf(model, ready, was.current), was.current)), [model.app, model.offline, ready, beat]); // eslint-disable-line react-hooks/exhaustive-deps
+  const all = useMemo(() => (was.current = same(columnsOf(model, ready, was.current), was.current)), [model.app, model.offline, ready, beat, [...need].join()]); // eslint-disable-line react-hooks/exhaustive-deps
   const byId = new Map(all.map((c) => [c.id, c]));
   const [shown, hidden] = [projects.filter((p) => !kept.hidden.includes(p.id)), projects.filter((p) => kept.hidden.includes(p.id))].map((list) => list.flatMap((p) => byId.get(p.id) ?? [])) as [Column[], Column[]];
 
@@ -78,8 +90,8 @@ export function ProjectsPage(props: ProjectsPageProps) {
   // Order is made at the door: when he comes in, folds one, or changes the window. Not because something goes on somewhere.
   const ids = shown.map((c) => c.id).toSorted().join();
   const whole = useMemo(
-    () => openOf(shown.map((c) => ({ id: c.id, asks: c.asks.length > 0, works: c.chats + c.agents > 0, at: c.last?.at ?? '' })), kept, room.cols || 1),
-    [ids, kept, room.cols, model.offline], // eslint-disable-line react-hooks/exhaustive-deps
+    () => openOf(shown.map((c) => ({ id: c.id, asks: c.asks.length > 0, works: c.agents > 0 || flat(c.pieces).some((x) => x.is === 'works' || x.is === 'quiet' || x.is === 'failed'), at: c.last?.at ?? '' })), kept, room.cols || 1),
+    [ids, kept, room.cols], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const [open, folded] = [shown.filter((c) => whole.has(c.id)), shown.filter((c) => !whole.has(c.id))];
   const there = Math.min(room.cols, open.length + Number(folded.length > 0)) || 1; // columns that he sees at once
@@ -168,43 +180,61 @@ export function ProjectsPage(props: ProjectsPageProps) {
       const n = heads.indexOf(at);
       (heads[n + 1] ?? heads[n - 1])?.focus();
       onKeep('hide', id);
-    } else if (id && e.key.toLowerCase() === 'n') act.chat(id);
+    } else if (id && e.key.toLowerCase() === 'n' && !byId.get(id)?.found) act.chat(id);
     else if (!walk(page.current!, at, e.key)) return;
     e.preventDefault();
   };
 
   /* ---------- the page ---------- */
 
-  const asks = shown.flatMap((c) => c.asks);
-  const total = { chats: all.reduce((n, c) => n + c.chats, 0), agents: all.reduce((n, c) => n + c.agents, 0) };
+  const notesOf = (c: Column): Note[] => [
+    ...c.asks.map((a) => ({ id: a.chatId, tone: 'asks' as const, says: `${a.name} waits for you`, text: a.text || `${a.name} waits for you` })),
+    ...flat(c.pieces).flatMap((x) => {
+      if (!need.has(x.id) || (x.is !== 'failed' && x.is !== 'quiet')) return [];
+      const says = x.is === 'failed' ? `${x.name} failed` : `${x.name} silent for ${lasted(model.now - Date.parse(x.since!))}`;
+      return [{ id: x.id, tone: x.is, says, text: says }];
+    }),
+  ];
+  const notes = shown.flatMap(notesOf).sort((a, b) => TONES.indexOf(a.tone) - TONES.indexOf(b.tone));
+  const through = hidden.flatMap((c) => {
+    const [first, ...more] = notesOf(c);
+    return first ? [{ c, first, more: more.length }] : [];
+  });
+  const calm = !need.size && !notes.length && !through.length;
+  const atWork = all.filter((c) => c.chats + c.agents > 0);
   const lastOne = shown.reduce<Column | null>((a, c) => (c.last && c.last.at > (a?.last?.at ?? '') ? c : a), null);
   const most = Math.max(4, Math.floor((room.height - OVER) / PIECE));
   return (
     <div className="pj-box">
       <main className="pj c-page" ref={page} aria-label="All projects" data-held={held ?? undefined} onKeyDown={onKeyDown} onPointerDown={carry}>
         <header className="pj-top">
-          {!model.offline && <h1>{goesOn(total) || 'Nobody is at work'}</h1>}
-          {asks.length > 0 ? (
+          {!model.offline && (
+            <h1>
+              {count.reads ? STILL_READING : atWorkWords(count) || 'Nobody is at work'}
+              {!count.reads && atWork.length > 0 && atWork.length < all.length && ` in ${atWork.length === 1 ? atWork[0]!.name : `${atWork.length} of ${all.length} projects`}`}
+            </h1>
+          )}
+          {notes.length > 0 && (
             <p>
-              {asks.slice(0, 2).map((a) => (
-                <button key={a.chatId} className="c-link" data-is="asks" onClick={() => act.open({ kind: 'chat', id: a.chatId })}>
-                  {a.name} asks you
+              {notes.slice(0, 3).map((x) => (
+                <button key={x.id} className="c-link" data-is={x.tone} onClick={() => act.open({ kind: 'chat', id: x.id })}>
+                  {x.says}
                 </button>
               ))}
-              {asks.length > 2 && <span>and {asks.length - 2} more</span>}
+              {notes.length > 3 && <span>and {notes.length - 3} more</span>}
             </p>
-          ) : (
-            !model.offline && !goesOn(total) && lastOne?.last && <p>The last word came {whenOf(lastOne.last.at, model.now)}, in {lastOne.name}.</p>
           )}
-          {hidden.flatMap((c) =>
-            c.asks.slice(0, 1).map((a) => (
-              <p key={c.id}>
-                <button className="c-link pj-through" data-is="asks" onClick={() => act.open({ kind: 'chat', id: a.chatId })}>
-                  {c.name}, hidden: {a.text}
-                </button>
-              </p>
-            )),
+          {calm && !model.offline && !count.reads && (
+            <p>{atWorkWords(count) || !lastOne?.last ? NOBODY_WAITS : `${NOBODY_WAITS}. Last answer ${whenOf(lastOne.last.at, model.now)}, in ${lastOne.name}.`}</p>
           )}
+          {through.map(({ c, first, more }) => (
+            <p key={c.id}>
+              <button className="c-link pj-through" data-is={first.tone} onClick={() => act.open({ kind: 'chat', id: first.id })}>
+                {c.name}, hidden: {first.text}
+              </button>
+              {more > 0 && <span>and {more} more there</span>}
+            </p>
+          ))}
           {(right.length > 0 || from > 0) && (
             <nav aria-label="More projects">
               {from > 0 && (
@@ -221,19 +251,18 @@ export function ProjectsPage(props: ProjectsPageProps) {
           )}
         </header>
         {room.cols > 0 && (
-          <div className="pj-all" ref={strip} onScroll={onScroll} style={{ '--n': open.length, '--w': `${wide}px`, '--covered': `${sideWidth}px` } as React.CSSProperties}>
+          <div className="pj-all" ref={strip} onScroll={onScroll} style={{ '--w': `${wide}px`, '--covered': `${sideWidth}px` } as React.CSSProperties}>
             <div className="pj-cols">
-              {open.map((c, i) => (
-                <Whole key={c.id} at={i + 1} c={c} now={beat} most={most} older={older.includes(c.id)} opened={opened} act={act} held={held === c.id} offline={model.offline} />
+              {open.map((c) => (
+                <Whole key={c.id} c={c} now={beat} most={most} older={older.includes(c.id)} opened={opened} act={act} held={held === c.id} offline={model.offline} />
               ))}
-              <div className="pj-ground" />
             </div>
             {folded.length > 0 && (
               <aside className="pj-folded" aria-label="Folded projects">
                 {folded.map((c) => (
                   <section key={c.id} data-col={c.id} aria-label={c.name} data-is={held === c.id ? 'held' : undefined}>
-                    <Head c={c} folded act={act} offline={model.offline} />
-                    <HeadSays c={c} now={model.now} act={act} />
+                    <Head c={c} now={model.now} folded act={act} offline={model.offline} />
+                    <HeadSays c={c} now={model.now} offline={model.offline} act={act} />
                   </section>
                 ))}
               </aside>
@@ -263,10 +292,10 @@ export function ProjectsPage(props: ProjectsPageProps) {
             if (back) page.current?.querySelector<HTMLElement>(`[data-head="${CSS.escape(menu.c.id)}"]`)?.focus();
           }}
           items={[
-            { label: whole.has(menu.c.id) ? 'Fold' : 'Open the column', keys: 'F', onPick: () => act.keep(whole.has(menu.c.id) ? 'fold' : 'open', menu.c.id) },
-            { label: 'Hide', keys: 'H', title: 'Its questions still come through', onPick: () => act.keep('hide', menu.c.id) },
+            { label: whole.has(menu.c.id) ? 'Fold' : 'Unfold', keys: 'F', onPick: () => act.keep(whole.has(menu.c.id) ? 'fold' : 'open', menu.c.id) },
+            { label: 'Hide', keys: 'H', title: 'Hide it here and in the tabs. Its questions still show', onPick: () => act.keep('hide', menu.c.id) },
             'line',
-            { label: 'New chat here', keys: 'N', onPick: () => act.chat(menu.c.id) },
+            ...(menu.c.found ? [] : [{ label: 'New chat here', keys: 'N', onPick: () => act.chat(menu.c.id) }]), // the dialog knows only his own projects
             { label: 'Open its map', onPick: () => act.map(menu.c.id) },
           ]}
         />
@@ -291,10 +320,14 @@ const whenOf = (at: string, now: number) => {
   return day === clock(at) ? `at ${day}` : day === 'Yesterday' ? `yesterday at ${clock(at)}` : `on ${day}`;
 };
 
+const sinceOf = (at: string, now: number) => dayOf(at, now, clock).replace('Yesterday', 'yesterday');
+
 /* ---------- one project ---------- */
 
-function Head({ c, folded, offline, act }: { c: Column; folded?: boolean; offline: boolean; act: Doing }) {
-  const says = goesOn(c);
+function Head({ c, now, folded, offline, act }: { c: Column; now: number; folded?: boolean; offline: boolean; act: Doing }) {
+  const all = flat(c.pieces);
+  const limits = all.filter((x) => x.is === 'limit').length;
+  const says = offline ? 'Not known' : atWorkWords(c) || (limits && !c.asks.length ? `${limits === 1 ? '1 chat' : `${limits} chats`} at ${limits === 1 ? 'its' : 'their'} limit` : '');
   return (
     <header
       className="pj-head"
@@ -309,10 +342,10 @@ function Head({ c, folded, offline, act }: { c: Column; folded?: boolean; offlin
         </button>
       </h2>
       <div className="pj-acts">
-        <button title={folded ? 'Show it as a whole column (F)' : 'Only its head stays, at the right (F)'} onClick={() => act.keep(folded ? 'open' : 'fold', c.id)}>
-          {folded ? 'Open' : 'Fold'}
+        <button title={folded ? 'Show it as a whole column (F)' : 'Fold it to a few lines at the right (F)'} onClick={() => act.keep(folded ? 'open' : 'fold', c.id)}>
+          {folded ? 'Unfold' : 'Fold'}
         </button>
-        <button title="Its questions still come through (H)" onClick={() => act.keep('hide', c.id)}>
+        <button title="Hide it here and in the tabs. Its questions still show (H)" onClick={() => act.keep('hide', c.id)}>
           Hide
         </button>
         <button
@@ -328,9 +361,9 @@ function Head({ c, folded, offline, act }: { c: Column; folded?: boolean; offlin
       </div>
       {!folded && (
         <p>
-          {c.asks.length > 0 && <b>{c.asks.length === 1 ? '1 asks you' : `${c.asks.length} ask you`}</b>}
-          {c.failed > 0 && <b data-is="failed">{c.failed} failed</b>}
-          <span>{says || (c.asks.length || c.failed || offline ? '' : c.found ? 'Seen on this Mac' : 'Quiet')}</span>
+          {c.asks.length > 0 && <b>{c.asks.length === 1 ? `${c.asks[0]!.name} waits for you` : `${c.asks.length} chats wait for you`}</b>}
+          {c.failed > 0 && <b data-is="failed">{c.failed === 1 ? `${all.find((x) => x.is === 'failed')!.name} failed` : `${c.failed} failed`}</b>}
+          <span title={!says && c.found && !c.rests[0] ? 'The app found it because a chat was open in its folder' : undefined}>{says || (c.asks.length || c.failed || offline ? '' : c.rests[0] ? `Quiet since ${sinceOf(c.rests[0].at, now)}` : c.found ? 'Found on this Mac' : 'Quiet')}</span>
         </p>
       )}
     </header>
@@ -338,9 +371,9 @@ function Head({ c, folded, offline, act }: { c: Column; folded?: boolean; offlin
 }
 
 // Of one that is only a head: its question, else what goes on there, else the last word.
-function HeadSays({ c, now, act }: { c: Column; now: number; act: Doing }) {
+function HeadSays({ c, now, offline, act }: { c: Column; now: number; offline: boolean; act: Doing }) {
   const ask = c.asks[0];
-  const works = goesOn(c);
+  const works = atWorkWords(c);
   const last = c.last;
   const failed = c.failed > 0 && <b>{c.failed} failed</b>;
   if (ask)
@@ -351,11 +384,11 @@ function HeadSays({ c, now, act }: { c: Column; now: number; act: Doing }) {
         </Said>
         <small>
           {ask.name}
-          {c.asks.length > 1 && `, and ${c.asks.length - 1} more ask you`}
+          {c.asks.length > 1 && `, and ${c.asks.length - 1} more ${c.asks.length === 2 ? 'waits' : 'wait'} for you`}
         </small>
       </button>
     );
-  if (!last) return <p className="pj-says">{failed || works || 'Nothing yet'}</p>;
+  if (!last) return <p className="pj-says">{failed || works || (offline ? 'Not known' : 'Nothing yet')}</p>;
   return (
     <button className="pj-says" onClick={() => act.open({ kind: 'chat', id: last.chatId })}>
       <Said lines={2} old={!works}>
@@ -369,24 +402,30 @@ function HeadSays({ c, now, act }: { c: Column; now: number; act: Doing }) {
   );
 }
 
-const Whole = memo(function Whole({ at, c, now: beat, most, older, opened, held, offline, act }: { at: number; c: Column; now: number; most: number; older: boolean; opened: Thing | null; held: boolean; offline: boolean; act: Doing }) {
+const Whole = memo(function Whole({ c, now: beat, most, older, opened, held, offline, act }: { c: Column; now: number; most: number; older: boolean; opened: Thing | null; held: boolean; offline: boolean; act: Doing }) {
   const now = beat * 30_000;
   const [every, setEvery] = useState(false); // also the calm ones for which there is no room
   const [rest, setRest] = useState(false);
   useEffect(() => setRest(false), [older]);
   const { pieces, more } = useMemo(() => fitted(c.pieces, every ? Infinity : most), [c.pieces, every, most]);
-  const fresh = c.rests.filter((r) => r.text || r.ready).length;
+  const fresh = c.rests.filter((r) => r.fresh || r.ready).length;
   const few = Math.max(FEW, Math.min(fresh, FEW + 2));
   const rows = c.rests.slice(0, !older ? few : rest ? undefined : SOME);
   const under = c.rests.length - rows.length;
   return (
-    <section className="pj-col" style={{ gridColumn: at }} data-col={c.id} aria-label={c.name} data-is={held ? 'held' : undefined}>
-      <Head c={c} act={act} offline={offline} />
-      <div className="pj-work">
+    <section className="pj-col" data-col={c.id} aria-label={c.name} data-is={held ? 'held' : undefined}>
+      <Head c={c} now={now} act={act} offline={offline} />
+      <div className="pj-work" data-none={!c.pieces.length && !c.offers.length && c.rests.length > 0 ? '' : undefined}>
+        {c.order && (
+          <button className="pj-order" onClick={() => act.open({ kind: 'chat', id: c.order!.chatId })}>
+            <small>You, {dayOf(c.order.at, now, clock)}</small>
+            <span>{c.order.text}</span>
+          </button>
+        )}
         <Line pieces={pieces} now={now} opened={opened} act={act} />
         {(more > 0 || every) && (
           <button className="pj-more" aria-expanded={every} onClick={() => setEvery(!every)}>
-            {every ? 'Show fewer' : `${more} more, all calm`}
+            {every ? 'Show fewer' : `${more} more`}
           </button>
         )}
         {c.offers.map((t) => (
@@ -412,8 +451,8 @@ const Whole = memo(function Whole({ at, c, now: beat, most, older, opened, held,
           ) : (
             <p className="pj-count">{c.rests.length} at rest</p>
           ))}
-        {rows.map((r) => (
-          <Resting key={r.id} r={r} now={now} opened={opened} act={act} />
+        {rows.map((r, i) => (
+          <Resting key={r.id} r={r} whole={i < few} now={now} opened={opened} act={act} />
         ))}
         {older && under > 0 && (
           <button className="pj-more" onClick={() => setRest(true)}>
@@ -449,6 +488,7 @@ function Line({ pieces, now, opened, act }: { pieces: readonly Piece[]; now: num
               </button>
             );
           })}
+          {x.others > 0 && <p className="pj-team">{x.others} more at work</p>}
           {x.beyond && <Talk t={x.beyond} opened={opened} act={act} />}
           <Line pieces={x.kids} now={now} opened={opened} act={act} />
         </li>
@@ -457,12 +497,17 @@ function Line({ pieces, now, opened, act }: { pieces: readonly Piece[]; now: num
   );
 }
 
+// Not that it goes on then: that the rules of the app decide.
+const limitOf = (x: Piece, now: number) => (x.until && Date.parse(x.until) > now ? `Until ${untilOf(x.until, now)}` : 'Until its account has room');
+// "8:07 PM"; of another day "Thu 8:07 PM"
+const untilOf = (at: string, now: number) => (new Date(at).toDateString() === new Date(now).toDateString() ? '' : `${new Date(at).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })}, `) + clock(at);
+
 function PieceCard({ x, now, act }: { x: Piece; now: number; act: Doing }) {
   const n = x.agents.working;
-  const small = x.is === 'quiet' ? `No sign for ${lasted(now - Date.parse(x.since!))}` : x.is === 'waits' && x.waitsFor ? `Waits for ${x.waitsFor}` : '';
+  const small = x.is === 'quiet' ? `Silent for ${lasted(now - Date.parse(x.since!))}` : x.is === 'limit' ? limitOf(x, now) : x.is === 'waits' && x.waitsFor ? `Waits for ${x.waitsFor}` : '';
   const age = !small && x.at && now - Date.parse(x.at) >= OLD ? `${lasted(now - Date.parse(x.at))} ago` : '';
   return (
-    <Card asks={x.is === 'asks'} label={`${x.name}, ${x.account}. ${x.is === 'asks' ? 'Asks you: ' : ''}${x.text}`} onOpen={() => act.open({ kind: 'chat', id: x.id })}>
+    <Card asks={x.is === 'asks'} label={`${x.name}, ${x.account}. ${x.is === 'asks' ? 'Waits for you: ' : ''}${x.text}`} onOpen={() => act.open({ kind: 'chat', id: x.id })}>
       <span className="pj-name">
         <Sign vendor={x.vendor} />
         <span className="c-name">{x.name}</span>
@@ -517,19 +562,26 @@ function Talk({ t, opened, act }: { t: TalkRow; opened: Thing | null; act: Doing
       )}
       <span>
         {t.who && <small>{t.who}</small>}
-        {t.text || 'They wrote to each other'}
+        <span>{t.text || 'They wrote to each other'}</span>
       </span>
       <Time at={t.at}>{clock(t.at)}</Time>
     </button>
   );
 }
 
-function Resting({ r, now, opened, act }: { r: Rest; now: number; opened: Thing | null; act: Doing }) {
+// whole: with what came out of it; else its name and its day.
+function Resting({ r, whole, now, opened, act }: { r: Rest; whole: boolean; now: number; opened: Thing | null; act: Doing }) {
+  const says = whole && r.text;
   return (
-    <button className="pj-rest" data-new={r.text ? '' : undefined} data-lit={lit(opened, { kind: 'chat', id: r.id })} onClick={() => act.open({ kind: 'chat', id: r.id })}>
+    <button className="pj-rest" data-whole={says ? '' : undefined} data-new={r.fresh || undefined} data-lit={lit(opened, { kind: 'chat', id: r.id })} onClick={() => act.open({ kind: 'chat', id: r.id })}>
+      {says && (
+        <svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true">
+          <path d="M1.5 7L5 10.5L11.5 3" />
+        </svg>
+      )}
+      {says && <Said lines={2}>{says}</Said>}
       <span className="pj-rest-name">{r.name}</span>
       {r.ready ? <b>{r.ready}</b> : <Time at={r.at}>{dayOf(r.at, now, clock)}</Time>}
-      {r.text && <Said lines={2}>{r.text}</Said>}
     </button>
   );
 }

@@ -99,8 +99,9 @@ function liveChats(s: MapState): Map<Id, MapChat> {
   return byId(s.chats.filter((c) => !c.taskId || !done.has(c.taskId)));
 }
 
+// A found chat has the time when the app first saw it as its beginning: that says nothing about when it last did something.
 const lastOf = (c: MapChat): IsoTime => {
-  let at = c.createdAt;
+  let at = (c.found && c.lastTurnAt) || c.createdAt;
   for (const x of [c.lastTurnAt, c.closedAt, c.step?.since, ...(c.agents ?? []).map((a) => a.endedAt ?? a.lastAt ?? a.startedAt)]) if (x && x > at) at = x;
   return at;
 };

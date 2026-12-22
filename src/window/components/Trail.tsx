@@ -1,7 +1,7 @@
 // What happened between an order and its result. Left the tree of who worked on it and what each did, right the chosen step
 // in full. It lies over the window, which stays as it was beneath: closing it goes back to where the user was.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { Chat, EngineEvent, Id, Task, Trail, TrailDetail, TrailOf, TrailStep } from '../../shared/protocol';
+import { type Chat, type EngineEvent, type Id, NOT_FOUND, type Task, type Trail, type TrailDetail, type TrailOf, type TrailStep } from '../../shared/protocol';
 import { appWords, gist, readIncoming } from '../exchanges';
 import { firstSentence, preview } from '../markdown';
 import { Model, askedTo, clock, shortPath, tok } from '../model';
@@ -29,7 +29,7 @@ const AGAIN_MS = 1_000; // the least time between two looks while the order goes
 // The trail of an order, read again after something happened in one of its chats; slower when the engine needs long for it.
 // brief: only who worked on it, with the summary. inIt: a chat that belongs to it, also before it has a step there.
 // onRead: what else changes with it.
-function useTrail(conn: Connection, of: TrailOf, { brief, inIt, onRead }: { brief?: boolean; inIt?: (id: Id) => boolean; onRead?: (trail: Trail) => void } = {}): { trail: Trail | null; error: string; now: number } {
+export function useTrail(conn: Connection, of: TrailOf, { brief, inIt, onRead }: { brief?: boolean; inIt?: (id: Id) => boolean; onRead?: (trail: Trail) => void } = {}): { trail: Trail | null; error: string; now: number } {
   const [trail, setTrail] = useState<Trail | null>(null);
   const [error, setError] = useState('');
   const [now, setNow] = useState(Date.now);
@@ -540,7 +540,7 @@ function Detail({ model, conn, run, of, trail, step, now, onHistory, onOpenChat,
                 Find it in History
               </Button>
             )}
-            {place && !left && (
+            {place && !left && !place.chatId.startsWith(NOT_FOUND) && (
               <Button small disabled={!target} title={target ? `Open ${target.name} at this place` : 'This chat is not in the app any more: Import can bring it back.'} onClick={() => onOpenChat(place.chatId, place.seq, step.id)}>
                 {target ? 'Open the chat here' : 'The chat was removed'}
               </Button>

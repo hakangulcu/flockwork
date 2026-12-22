@@ -87,7 +87,7 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
       below={screen && !both && <Faces face={face} onTurn={turn} />}
     >
       <div className="s-chat cp" ref={box} data-both={both || undefined} style={both ? ({ '--term': `${s.width}px` } as React.CSSProperties) : undefined}>
-        <div className="s-said" hidden={own} role="log" aria-live="off" aria-label={`What ${nameOf(c)} and you wrote`}>
+        <div className="s-said" data-led={thing.seq !== undefined || undefined} hidden={own} role="log" aria-live="off" aria-label={`What ${nameOf(c)} and you wrote`}>
           <Conversation key={thing.seq ?? ''} model={model} c={c} run={run} place={thing.seq} mem={lineIn({ kind: 'chat', id: c.id })} onGo={s.onGo} />
         </div>
         {terminal && (
@@ -113,6 +113,7 @@ function Faces({ face, onTurn }: { face: Face; onTurn(to: Face): void }) {
       {(['chat', 'terminal'] as const).map((f) => (
         <button key={f} type="button" aria-pressed={f === face} title={f === face ? undefined : `${f === 'chat' ? 'What was said' : 'Its real terminal'} (⌘T)`} onClick={() => onTurn(f)}>
           {f === 'chat' ? 'Chat' : 'Terminal'}
+          {f === 'chat' && face === 'terminal' && <kbd>⌘T</kbd>}
         </button>
       ))}
     </div>
@@ -126,8 +127,13 @@ function AskedThere({ s, c }: { s: SideProps; c: Chat }) {
   const since = ago(asks.at, s.model.now);
   return (
     <section className="s-asks" aria-label="It asks you">
-      <h3>It asks you, {since === 'now' ? 'just now' : `${since} ago`}</h3>
-      <p>{asks.text}</p>
+      <div className="k-ask">
+        <p className="k-top">
+          <b>It asks you</b>
+          <span>{since === 'now' ? 'just now' : `${since} ago`}</span>
+        </p>
+        <h3>{asks.text}</h3>
+      </div>
     </section>
   );
 }

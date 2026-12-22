@@ -3,10 +3,11 @@
 // pointer, and useArranged.ts what the user moved and grouped.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
+import { inAuto } from '../chatSettings';
 import { accColor } from '../components/icons';
 import { Menu, type MenuItem } from '../components/parts';
 import { useOpenTrail } from '../components/TrailButton';
-import { Model, alternateModel, freeMoveAccount, taskRun, wantsTo } from '../model';
+import { Model, alternateModel, freeMoveAccount, wantsTo } from '../model';
 import { AreaView } from './AreaView';
 import { FarAreas, type FarZoom } from './FarView';
 import { Group } from './GroupView';
@@ -20,6 +21,7 @@ import { round, route, type Scene } from './lines';
 import { isFresh, keepLook, keepOrder, keepPlace, lookOf, orderOf, placeOf, readUnfolded, toggled } from './places';
 import { areasOf, linksOf, mapAreas, pairOf, signOf, stateOf, talksOf, wantOf, type AreaData, type Link, type Talk } from './scene';
 import { chatItems } from './chatItems';
+import { taskItems } from './taskItems';
 import { useArranged } from './useArranged';
 import { EDGE, MARGIN, START, fit, near, reveal, step, type Dir, type Room, type View } from './view';
 import './map.css';
@@ -564,9 +566,7 @@ export function MapView(props: MapProps) {
             { label: 'New group', onPick: () => hands.current.newGroup(a.key) },
           ]);
         popUp(at, `More of ${a.name}`, [
-          task && { label: 'Task details', onPick: () => p.onPickTask(task.id) },
-          task && { label: 'New chat', title: 'In this task', onPick: () => p.onNewChatIn(task.id) },
-          task && taskRun(a.chats) === 'Stop' && { label: 'Stop everyone', title: 'Stops every chat in this task', onPick: () => p.onStopTask(task.id) },
+          ...(task ? taskItems(p, task, a.chats) : []),
           task && 'line',
           a.task && { label: 'Move into group…', title: 'Or drag it there by its title', onPick: into },
           own && { label: 'Take out of the group', title: `It is in ${own.name}`, onPick: () => void hands.current.place(a.key, wayOut(hands.current.board, a.key), null) },

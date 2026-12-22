@@ -10,6 +10,7 @@ import { readClaudeTranscript } from '../../src/engine/adapters/claude-history.j
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf, readGeminiTranscript } from '../../src/engine/adapters/gemini-log.js';
+import { createLocalAdapter } from '../../src/engine/adapters/local.js';
 import { SessionLoadError } from '../../src/engine/adapters/types.js';
 import { FAKE_AGY, FAKE_CLAUDE, scenario } from '../../src/engine/adapters/__fixtures__/harness.js';
 import { Engine } from '../../src/engine/engine.js';
@@ -1056,7 +1057,7 @@ describe('existing chats', () => {
       line({ type: 'assistant', uuid: 'a1', timestamp: '2026-12-20T11:59:05Z', message: { model: 'sonnet', stop_reason: 'end_turn', usage: { input_tokens: 90, output_tokens: 10 }, content: [{ type: 'text', text: 'Ready to help.' }] } }) +
       line({ type: 'system', uuid: 's1', subtype: 'turn_duration', timestamp: '2026-12-20T11:59:05Z', durationMs: 5000 });
     // Leave a half-written user line at EOF during import: must not be lost or duplicated.
-    const halfLine = JSON.stringify({ type: 'user', uuid: 'u2', cwd: h.repo, timestamp: '2026-12-20T12:00:01Z', message: { role: 'user', content: 'run the suite' } });
+    const halfLine = JSON.stringify({ type: 'user', uuid: 'u2', cwd: h.repo, timestamp: '2026-12-20T12:00:01Z', message: { role: 'user', content: '<pasted_content id="1a2b">\n<div> is not centred\n</pasted_content id="1a2b">\nfix it' } });
     const cut = Math.floor(halfLine.length / 2);
     fs.writeFileSync(file, firstTurn + halfLine.slice(0, cut));
 
@@ -1109,6 +1110,9 @@ describe('existing chats', () => {
         timestamp: '2026-12-20T12:00:08Z',
         message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c1', content: 'ok' }] },
       }) +
+        // Read during the turn: the user's words, and an agent's report.
+        line({ type: 'attachment', uuid: 'q1', timestamp: '2026-12-20T12:00:08Z', attachment: { type: 'queued_command', prompt: 'also use tabs', commandMode: 'prompt', origin: { kind: 'human' } } }) +
+        line({ type: 'attachment', uuid: 'q2', timestamp: '2026-12-20T12:00:08Z', attachment: { type: 'queued_command', prompt: '<agent-message from="a1">done</agent-message>', commandMode: 'prompt', isMeta: true, origin: { kind: 'peer', from: 'a1', handback: true } } }) +
         line({
           type: 'assistant',
           uuid: 'a3',
@@ -1122,7 +1126,8 @@ describe('existing chats', () => {
     expect(h.chat('Live Claude')).toMatchObject({ step: null, quietSince: null, unread: false });
     expect(h.events.filter((e) => e.type === 'notify')).toEqual([]);
     const afterTurn2 = await itemsOf();
-    expect(afterTurn2.map((i) => i.type)).toEqual(['user_text', 'assistant_text', 'user_text', 'tool_call', 'tool_result', 'assistant_text']);
+    expect(afterTurn2.map((i) => i.type)).toEqual(['user_text', 'assistant_text', 'user_text', 'tool_call', 'tool_result', 'user_text', 'assistant_text']);
+    expect(afterTurn2.flatMap((i) => (i.type === 'user_text' ? [i.text] : []))).toEqual(['start work', '<div> is not centred\nfix it', 'also use tabs']);
     expect(afterTurn2[4]!.diffs?.[0]?.path).toBe('src/app.ts');
 
     // Compact + atomic file replacement (shrunk new inode keeping last line + 1 new line) must not duplicate anything.
@@ -1745,6 +1750,52 @@ describe('existing chats', () => {
     await h.waitFor(() => h.turns.some((t) => t.prompt === '/p7' && t.result), 'what waited goes');
     expect((await texts()).filter((t) => t !== '/p7').slice(-5)).toEqual(['p6', 'app: p6', 'p8', 'a8', 'app: /p7']);
     expect((await texts()).filter((t) => t === '/p7')).toHaveLength(1);
+  });
+
+  it('brings a removed chat on a local model back whole, and an unknown session of that folder in a mode it can run in', async () => {
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'orch-local-import-')));
+    const configDir = path.join(home, '.claude-local-ollama');
+    h = await startHarness({ home, accounts: WITH_OLLAMA.map((a) => (a.provider === 'local' ? { ...a, configDir } : a)) });
+    const { listExisting, readTranscript } = createLocalAdapter({ home, command: 'false' });
+    Object.assign(h.local, { listExisting, readTranscript });
+    const { projectId } = await h.setup({ Reader: 'Ollama' });
+    const accountId = h.account('Ollama').id;
+    // As its CLI writes them, in the account's own folder.
+    const wrote = (sid: string, prompt: string, answer: string) => {
+      const file = path.join(configDir, 'projects', encodeClaudeFolder(h.repo), `${sid}.jsonl`);
+      const at = { timestamp: new Date().toISOString() };
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const said = [
+        { type: 'user', uuid: `${sid}-u`, cwd: h.repo, ...at, message: { role: 'user', content: prompt } },
+        { type: 'assistant', uuid: `${sid}-a`, ...at, message: { model: 'qwen', stop_reason: 'end_turn', content: [{ type: 'text', text: answer }] } },
+      ];
+      fs.appendFileSync(file, said.map((l) => JSON.stringify(l) + '\n').join(''));
+    };
+    h.scripts.set('Reader', (p) => {
+      wrote(h.chat('Reader').sessionId!, p, `Read: ${p}`);
+      h.proc('Reader').emit({ type: 'item', item: { type: 'assistant_text', text: `Read: ${p}` } });
+      return `Read: ${p}`;
+    });
+    const { id } = h.chat('Reader');
+    const items = async () => (await h.cmd<{ item: TranscriptItem }[]>({ type: 'get_transcript', chatId: id, afterSeq: 0 })).map((e) => e.item);
+    await h.cmd({ type: 'send', chatId: id, text: 'the parser' });
+    await h.waitFor(() => h.chat('Reader').state === 'finished_unread', 'its turn');
+    const before = h.chat('Reader');
+    const said = await items();
+
+    await h.cmd({ type: 'remove_chat', chatId: id });
+    wrote('not-of-the-app', 'Name the tests', 'Done.');
+    const list = await h.cmd<{ sessionId: string; removedChat: string | null }[]>({ type: 'list_existing_chats', accountId });
+    expect(list.map((e) => [e.sessionId, e.removedChat]).sort()).toEqual([[before.sessionId, 'Reader'], ['not-of-the-app', null]].sort());
+    const { imported } = await h.cmd<{ imported: Chat[] }>({ type: 'import_chats', projectId, taskId: null, items: list.map(({ sessionId }) => ({ accountId, sessionId })) });
+    expect(imported.map((c) => c.permissionMode)).toEqual(['manual', 'manual']); // a local model has no Auto
+    const { sessionId, model, permissionMode, card } = before;
+    expect(h.chat('Reader')).toMatchObject({ id, sessionId, model, permissionMode, card, state: 'idle' });
+    expect(await items()).toEqual(said);
+    await h.cmd({ type: 'send', chatId: id, text: 'go on' });
+    await h.waitFor(() => h.turns.some((t) => t.prompt.includes('go on') && t.result), 'its next turn');
+    expect(h.local.started.at(-1)!.options.resumeSessionId).toBe(sessionId);
+    fs.rmSync(home, { recursive: true, force: true });
   });
 });
 

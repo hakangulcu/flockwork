@@ -34,7 +34,7 @@ export function ChatFoot({ own, ...props }: ChatFootProps & { own: boolean }) {
             <Asks {...props} whole />
           </div>
         ))}
-      <Now model={model} c={c} run={run} waits={waits} onWrite={open.length && !beside ? () => setBeside(true) : undefined} />
+      {!(c.found && c.words?.asks) && <Now model={model} c={c} run={run} waits={waits} onWrite={open.length && !beside ? () => setBeside(true) : undefined} />}
       {there ? (
         <OnlyShown model={model} c={c}>
           {c.found && <ContinueHere model={model} c={c} goOn={props.goOn} />}
@@ -61,11 +61,11 @@ function Question({ c, q: { requestId, questions }, of, run, onAnswered }: { c: 
         setWords('');
         onAnswered();
       })
+      .catch(() => {}) // said by run
       .finally(() => (sent.current = false));
   };
-  const form = useRef<HTMLDivElement>(null);
   return (
-    <div className="k-ask" role="group" aria-label="Question for you" ref={form}>
+    <div className="k-ask" role="group" aria-label="Question for you">
       <p className="k-top">
         <b>It asks you</b>
         <span>{[header, of > 1 && `1 of ${of}`].filter(Boolean).join(' · ')}</span>

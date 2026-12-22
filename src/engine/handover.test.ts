@@ -177,6 +177,15 @@ describe('buildHandoverBrief', () => {
     removedAt: null,
   };
 
+  it('holds no half emoji where a text is cut', () => {
+    const said = (text: string): TranscriptEvent => ({ chatId: 'c1', seq: 1, at: '2026-12-20T10:01:00Z', item: { type: 'assistant_text', text } });
+    const brief = (text: string, maxBytes?: number) =>
+      buildHandoverBrief({ chat, fromAccount: work, toAccount: gem, project, task, children: [], openAsks: [], recentMessages: [], transcript: [said(text)], historyPath: null, why: 'user', maxBytes });
+    const long = brief(`${'a'.repeat(1_498)}🚀 and more`);
+    expect(long).toContain('aaa…');
+    expect([long, ...[0, 1, 2, 3].map((n) => brief('🚀'.repeat(700), 1_500 + n))].filter((b) => /\p{Surrogate}/u.test(b))).toEqual([]);
+  });
+
   it('marks itself as made by the app, includes card, task, needs, transcript and optional history path, and stays within maxBytes', () => {
     const transcript: TranscriptEvent[] = Array.from({ length: 40 }, (_, i) => ({
       chatId: 'c1',
@@ -296,7 +305,7 @@ describe('what a summary may say of the work', () => {
 
   it('gives no key or password to the other vendor', () => {
     const s = new Script().user('use STRIPE_KEY=sk_live_USERUSER1 and MAX_ITEMS=50');
-    s.bash('STRIPE_KEY=sk_live_COMMAND12 npm test', 'DATABASE_URL=postgres://u:HIDDENPASS@db/x\nkey sk_live_OUTPUT1234', false).bash('curl -H "Authorization: Bearer HIDDENBEARER1"', null);
+    s.bash('STRIPE_KEY=sk_live_COMMAND12 npm test', 'DATABASE_URL=postgres://u:HIDDENPASS@db/x\nkey sk_live_OUTPUT1234', false).bash('curl -H "Authorization: Bearer HIDDENBEARER1"', null).bash('curl -u me:HIDDENCURL https://x', 'npm_HIDDENNPMTOKEN123', false);
     const brief = says(s.says('I use sk_live_REPLY12345').add({ type: 'shell', id: 's', command: 'env' }, { type: 'shell_end', id: 's', exitCode: 0, ended: null, text: `${'x '.repeat(3_000)}\nAWS=AKIAHIDDENSHELL12` }).end('limit'));
     expect(brief).not.toMatch(/USERUSER1|COMMAND12|HIDDEN|OUTPUT1234|REPLY12345/);
     expect(brief).toContain('MAX_ITEMS=50');
@@ -1194,7 +1203,8 @@ describe('Keep separate isolation wall', () => {
       await w.settle();
       await w.end(kid);
       await w.engine.handleCommand({ id: 'f', type: 'start_fresh_chat', chatId: kid.id });
-      expect(w.store.handoff(kid.id)!.brief).toContain('LEAD_WORDS');
+      // Its reply went back when the turn ended: this is no open work any more.
+      expect(w.store.handoff(kid.id)!.brief).toMatch(/Chat "Lead" \(told, not asked\) \(answered already\), newest, .*\n +LEAD_WORDS/);
       const before = w.prompts(kid).length;
       await w.tighten();
       await w.say(kid, 'go on');

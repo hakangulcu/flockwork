@@ -1,11 +1,13 @@
 // What stands on the new Home, worked out from the model alone: each piece of work that he gave (a task, or a chat with those it
 // started), who of it waits for him, what it does or brought, and what stands under his name. Home.tsx draws it. Pure.
+import { atWorkWords, countOf, NOBODY_WAITS } from '../counts';
 import type { Chat, ChatAgent, Id, IsoTime, Provider, TranscriptItem, UserQuestion } from '../../shared/protocol';
 import { toolArgs } from '../../shared/describe';
 import { teams, type Team } from '../../shared/map-data';
-import { agentsSay, chatSays, isNew, lineOf, nameOf, taskSays, type Says } from '../../shared/says';
-import { LOW_LEFT, Model, asksThere, clock, foundPlace, isWorking, limitsText, resetTime, shortPath } from '../model';
-import { counted, foundFolders, fullUntil, inWords, needCards, readyTasks, type FoundFolder, type Merges, type NeedCard, type ReadyTask } from '../home';
+import { chatSays, isNew, lineOf, nameOf, taskSays, type Says } from '../../shared/says';
+import { LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking, limitsText, resetTime, shortPath } from '../model';
+import { foundFolders, fullUntil, needCards, readyTasks, type FoundFolder, type Merges, type NeedCard, type ReadyTask } from '../home';
+import { dayOf } from '../projects/columns';
 import type { Thing } from '../side/thing';
 
 /* ---------- the parts ---------- */
@@ -13,7 +15,7 @@ import type { Thing } from '../side/thing';
 // Something that came out, or did not: a line of "Came out".
 export interface Out {
   key: string;
-  is: 'came' | 'failed' | 'stopped'; // stopped: on purpose, no failure
+  is: 'came' | 'failed' | 'stopped' | 'made'; // stopped: on purpose, no failure. made: a new chat that has said nothing
   isNew: boolean; // until he opened it or its chat, or wrote to that
   text: string; // in the words of the one who made it
   name: string; // the work it is the result of
@@ -52,7 +54,8 @@ export interface Piece {
   says: string;
   saysAt: IsoTime | null;
   old: boolean; // the sentence is from before what it does now
-  leads: string; // "Leads 2 chats and 34 agents"
+  order: { text: string; at: IsoTime; chatId: Id } | null; // his last one for it
+  leads: string; // "Leads Designer, Frontend lead and 34 agents"
   out: Out | null; // what it ended with, once it rests
   inside: Out[]; // what its agents brought meanwhile
   lastAt: number;
@@ -62,9 +65,8 @@ export interface Piece {
 export interface HomeNow {
   offline: boolean;
   title: string;
+  asks: boolean; // the title says that somebody waits for him
   lines: string[]; // under it
-  order: { text: string; at: IsoTime; chatId: Id } | null; // his last one
-  since: string; // from when on the title counts, for him to read
   pieces: Piece[];
   folders: FoundFolder[] | null; // he has no project yet
 }
@@ -74,8 +76,8 @@ export interface HomeNow {
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
 const NEWS_FOR = 3 * DAY;
-const PER_CHAT = 5; // results of one chat with words, the rest in one line
-const lower = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
+const PER_CHAT = 3; // results of one chat with words, the rest in one line
+const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 // A chat that another one started belongs to that one, until he writes to it himself. The first prompt of one that the Claude
 // app started for another chat looks like his.
@@ -105,7 +107,8 @@ function groups(model: Model, waiting: ReadonlySet<Id>, alone: ReadonlySet<strin
 }
 
 const atWork = (c: Chat): boolean => isWorking(c) || c.state === 'starting' || c.state === 'waiting_for_chat' || c.state === 'account_limit';
-const lastOf = (c: Chat): number => Math.max(...[c.lastTurnAt, c.words?.answeredAt, c.words?.userAt, c.createdAt].map((x) => (x ? Date.parse(x) : 0)));
+// createdAt says little of a chat from outside: it is when the app first saw it.
+const lastOf = (c: Chat): number => Math.max(...[c.lastTurnAt, c.words?.answeredAt, c.words?.userAt].map((x) => (x ? Date.parse(x) : 0))) || Date.parse(c.createdAt);
 
 export function piecesOf(model: Model, merges: Merges = new Map(), opened: ReadonlySet<string> = new Set(), alone: ReadonlySet<string> = new Set()): Piece[] {
   const cards = needCards(model);
@@ -117,7 +120,8 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
     const lead = chats.find((c) => !c.parentId) ?? chats[0]!;
     const waits = cards.filter((x) => chats.some((c) => c.id === x.id)).map((x) => ({ ...waitingOf(model, model.chat(x.id)!, x, !!task), turn: cards.indexOf(x) }));
     const works = !model.offline && !waits.length && chats.some(atWork);
-    const says = chats.length > 1 ? taskSays(chats, model.app.messages, around) : chatSays(lead, around);
+    // A task speaks through any of its chats. A chat that leads others speaks for itself: its card has its name.
+    const says = task && chats.length > 1 ? taskSays(chats, model.app.messages, around) : chatSays(lead, around);
     const name = task?.name ?? nameOf(lead);
     const project = { id: lead.projectId, name: model.project(lead.projectId)?.name ?? '' };
     const shown = chats.find((c) => c.id === says?.chatId) ?? lead;
@@ -135,22 +139,41 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
       says: says ? lineOf(says, around) : 'It has not said anything yet.',
       saysAt: says?.at ?? null,
       old: !!says && (says.kind === 'you-asked' || !!says.old),
-      leads: leadsOf(chats),
+      order: orderOf(chats, name),
+      leads: leadsOf(chats, lead),
       out: null,
       inside: model.offline ? [] : chats.flatMap((c) => insideOf(model, c, name, project.name, opened, atWork(c) || cardOf.has(c.id))),
       lastAt: Math.max(...chats.map(lastOf)),
       ready: (task && ready.get(task.id)) ?? null,
     };
-    if (piece.is === 'rests' && (says || shown.state === 'stopped')) piece.out = endOf(model, piece, chats, shown, says, opened);
+    if (piece.is === 'rests') {
+      piece.out = endOf(model, piece, shown, says, opened);
+      // Others of the same task that answered him too: what he has not read of them has a line of its own.
+      const others = model.offline || task?.merged ? [] : chats.filter((c) => c !== shown && isNew([c], { now: model.now }));
+      piece.inside.push(...others.flatMap((c) => {
+        const own = chatSays(c, around);
+        return own ? [endOf(model, { ...piece, key: c.id, name: nameOf(c), by: name, ready: null }, c, own, opened)] : [];
+      }));
+    }
     return piece;
   });
 }
 
-function leadsOf(chats: readonly Chat[]): string {
-  const [first, ...others] = chats;
-  if (!others.length) return agentsSay(first!);
-  const agents = chats.flatMap((c) => c.agents ?? []).filter((a) => a.state === 'working').length;
-  return `${counted(chats.length, 'chat')}${agents ? ` and ${agents} ${agents === 1 ? 'agent' : 'agents'} at work` : ''}`;
+// Not when it says the same as the name above it.
+function orderOf(chats: readonly Chat[], name: string): Piece['order'] {
+  const bare = (x: string) => x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const [last] = chats.flatMap((c) => (c.words?.asked && !c.words.asked.byChat ? [{ text: c.words.asked.text, at: c.words.asked.at, chatId: c.id }] : [])).sort((a, b) => b.at.localeCompare(a.at));
+  return last && !/^<[a-z]/i.test(last.text) && bare(last.text) !== bare(name) ? last : null; // a tag: no words of his
+}
+
+const NAMES = 32; // letters: one line of a small card, with the agents
+function leadsOf(chats: readonly Chat[], lead: Chat): string {
+  const n = chats.flatMap((c) => c.agents ?? []).filter((a) => a.state === 'working').length;
+  const agents = n && count(n, 'agent');
+  const others = chats.filter((c) => c !== lead);
+  if (!others.length) return agents ? `${agents} at work` : '';
+  const names = others.map(nameOf).join(', ');
+  return `Leads ${[names.length > NAMES ? count(others.length, 'chat') : names, agents].filter(Boolean).join(' and ')}`;
 }
 
 /* ---------- who waits for him ---------- */
@@ -160,7 +183,10 @@ function waitingOf(model: Model, c: Chat, card: NeedCard, inTask: boolean): Omit
   const { said, orderAt = '' } = c.words ?? {};
   const there = asksThere(c) || ((!!c.found || c.openElsewhere) && !card.pending && !card.ask && card.kind === 'question');
   const asked = says?.kind === 'asks' ? says.text : '';
-  const question = card.ask?.questions.length ? card.ask.questions.map((q) => q.question).join(' ') : card.pending || !asked ? card.text : asked;
+  // 137 and 143: something else on this Mac ended it.
+  const plain = (x: string) => x.replace(/(?:the )?(?:CLI|process) ended with code (137|143)\b/i, 'The program was ended from outside, code $1');
+  const why = card.text.startsWith('Open the chat') && says?.kind === 'failed' ? says.text : ''; // the window has not read its lines yet
+  const question = card.ask?.questions.length ? card.ask.questions.map((q) => q.question).join(' ') : card.pending || !asked ? plain(why || card.text) : asked;
   return {
     key: `${c.id}:${card.pending?.requestId ?? card.ask?.requestId ?? c.words?.asks?.id ?? card.kind}`,
     card,
@@ -196,7 +222,7 @@ function choicesOf(model: Model, c: Chat): UserQuestion[] {
 const outOf = (chat: Chat, x: Omit<Out, 'marks' | 'ready'>): Out => ({ marks: [chat.id], ready: null, ...x });
 
 // What a piece ended with: its last words, its error, or that he stopped it.
-function endOf(model: Model, p: Piece, chats: readonly Chat[], shown: Chat, says: Says | null, opened: ReadonlySet<string>): Out {
+function endOf(model: Model, p: Pick<Piece, 'key' | 'name' | 'project' | 'taskId' | 'ready'> & { by?: string }, shown: Chat, says: Says | null, opened: ReadonlySet<string>): Out {
   const stopped = shown.state === 'stopped' && says?.kind !== 'failed';
   const failed = says?.kind === 'failed';
   const at = (stopped && shown.stoppedAt) || says?.at || shown.lastTurnAt || shown.createdAt;
@@ -204,15 +230,15 @@ function endOf(model: Model, p: Piece, chats: readonly Chat[], shown: Chat, says
   const merged = !!model.task(p.taskId)?.merged;
   return {
     key,
-    is: failed ? 'failed' : stopped ? 'stopped' : 'came',
-    isNew: !model.offline && !opened.has(key) && isNew(chats, { now: model.now, merged }),
-    text: stopped ? (shown.stoppedAt ? 'You stopped it.' : 'It was stopped.') : says!.old ? lineOf({ ...says!, old: undefined }) : lineOf({ ...says!, before: undefined, goesOn: undefined }),
+    is: failed ? 'failed' : stopped ? 'stopped' : says ? 'came' : 'made',
+    isNew: !model.offline && !opened.has(key) && isNew([shown], { now: model.now, merged }),
+    text: stopped ? (shown.stoppedAt ? 'You stopped it.' : 'It was stopped.') : !says ? 'It has not said anything yet.' : says.old ? lineOf({ ...says, old: undefined }) : lineOf({ ...says, before: undefined, goesOn: undefined }),
     name: p.name,
-    by: '',
+    by: p.by ?? '',
     project: p.project.name,
     at,
     thing: { kind: 'chat', id: shown.id },
-    marks: chats.map((c) => c.id),
+    marks: [shown.id],
     ready: p.ready,
   };
 }
@@ -250,17 +276,17 @@ function insideOf(model: Model, c: Chat, name: string, project: string, opened: 
   const came = out.filter((x) => x.is === 'came').sort(newest);
   const failed = out.filter((x) => x.is === 'failed').sort(newest);
   const rest = came.slice(PER_CHAT);
-  const more = rest.length > 1 ? [outOf(c, { key: `${c.id}:more:${rest[0]!.at}`, is: 'came', isNew: rest.some((x) => x.isNew), text: `${counted(rest.length, 'more result', 'more results')}: ${rest.slice(0, 3).map((x) => x.name || x.text).join(', ')}${rest.length > 3 ? ' and others' : ''}`, name: '', by, project, at: rest[0]!.at, thing: { kind: 'chat', id: c.id } })] : rest;
+  const more = rest.length > 1 ? [outOf(c, { key: `${c.id}:more:${rest[0]!.at}`, is: 'came', isNew: rest.some((x) => x.isNew), text: `${count(rest.length, 'more result')}: ${rest.slice(0, 3).map((x) => x.name || x.text).join(', ')}${rest.length > 3 ? ' and others' : ''}`, name: '', by, project, at: rest[0]!.at, thing: { kind: 'chat', id: c.id } })] : rest;
   const last = stopped.map((a) => a.endedAt!).sort().at(-1);
   const names = stopped.slice(0, 2).map((a) => a.name).join(', ');
-  const halted = last ? [outOf(c, { key: `${c.id}:stopped:${last}`, is: 'stopped', isNew: false, text: `${counted(stopped.length, 'agent')} ${stopped.length === 1 ? 'was' : 'were'} stopped`, name: stopped.length > 2 ? `${names} and ${stopped.length - 2} more` : names, by, project, at: last, thing: stopped.length > 1 ? { kind: 'team', chatId: c.id, name: 'Stopped', agentIds: stopped.map((a) => a.id) } : { kind: 'agent', chatId: c.id, agentId: stopped[0]!.id } })] : [];
+  const halted = last ? [outOf(c, { key: `${c.id}:stopped:${last}`, is: 'stopped', isNew: false, text: `${count(stopped.length, 'agent')} stopped`, name: stopped.length > 2 ? `${names} and ${stopped.length - 2} more` : names, by, project, at: last, thing: stopped.length > 1 ? { kind: 'team', chatId: c.id, name: 'Stopped', agentIds: stopped.map((a) => a.id) } : { kind: 'agent', chatId: c.id, agentId: stopped[0]!.id } })] : [];
   return [...failed, ...came.slice(0, PER_CHAT), ...more, ...halted];
 }
 
 // "Fault hunt, Find: all 24 are through."
 function teamText(t: Team): string {
   const n = t.agents.length;
-  const parts = [t.done && (t.done === n ? `all ${n} are through` : `${t.done} of ${n} are through`), t.failed && `${t.failed} failed`, t.stopped && `${t.stopped} ${t.stopped === 1 ? 'was' : 'were'} stopped`, t.working && `${t.working} at work`];
+  const parts = [t.done && (t.done === n ? `all ${n} finished` : `${t.done} of ${n} finished`), t.failed && `${t.failed} failed`, t.stopped && `${t.stopped} stopped`, t.working && `${t.working} at work`];
   return `${t.name}: ${parts.filter(Boolean).join(', ')}.`;
 }
 
@@ -268,117 +294,115 @@ const newest = (a: { at: string; key: string }, b: { at: string; key: string }) 
 
 /* ---------- where each stands ---------- */
 
-const SEEN = 8; // of those he knows, from the last seven days
+// Who has a card, in this order: who waits, as the app counts them, then who spoke last. first: the one that he chose to answer.
+export function inTurn(pieces: readonly Piece[], first: string | null = null): Piece[] {
+  const waits = pieces.filter((p) => p.is === 'waits').sort((a, b) => Number(has(b, first)) - Number(has(a, first)) || a.waits[0]!.turn - b.waits[0]!.turn);
+  return [...waits, ...pieces.filter((p) => p.is === 'works').sort((a, b) => b.lastAt - a.lastAt)];
+}
+const has = (p: Piece, request: string | null) => p.waits.some((w) => w.key === request);
+
+// As many as the window has room for, never fewer than the first. Who works goes first, then who waits: these stand at the
+// right then, with the whole question. heights: of their cards, in the order of inTurn.
+export function fitting(turn: readonly Piece[], heights: readonly number[], gap: number, room: number): Piece[] {
+  let n = turn.length;
+  const sum = () => heights.slice(0, n).reduce((all, h) => all + h + gap, -gap);
+  while (n > 1 && sum() > room) n--;
+  return turn.slice(0, n);
+}
+
+// The first one in the middle, the next ones below and above it in turn.
+export function around<T>(list: readonly T[]): T[] {
+  const out: T[] = [];
+  list.forEach((x, i) => (i % 2 || !i ? out.push(x) : out.unshift(x)));
+  return out;
+}
+
+const SEEN = 8; // results that he knows, from the last seven days
 const SEEN_FOR = 7 * DAY;
 
-// A place in the middle: a piece of work, or, when nobody waits for him, the newest result.
-export type Slot = { key: string; piece: Piece; out?: undefined } | { key: string; out: Out; piece?: undefined };
-export interface Laid {
-  slots: Slot[]; // the chats that wait or work, and those that did when he came in
+export interface Beside {
+  also: { p: Piece; w: Waiting }[]; // who waits and has no card, or waits for more than his card shows
   out: Out[]; // failed, came, stopped, and those that he has seen
+  work: Piece[]; // who works and has no card
   older: number; // pieces that are not on the page
 }
-const BIG = 'out:';
 
-// The order is made when he comes in: who waits first, then who spoke last. While he is there a card keeps its place, also when
-// its work ends or it begins to ask; who is new stands behind them. was: the keys of the slots as they stood, null when he comes.
-export function layOut(pieces: readonly Piece[], was: readonly string[] | null, now: number): Laid {
-  const by = new Map(pieces.map((p) => [p.key, p]));
-  const outs = pieces.flatMap((p) => [...p.inside, ...(p.out ? [p.out] : [])]);
-  const slotOf = (piece: Piece): Slot => ({ key: piece.key, piece });
-  const stay = (was ?? []).flatMap((key): Slot[] => {
-    const piece = by.get(key);
-    const out = key.startsWith(BIG) && outs.find((x) => BIG + x.key === key);
-    return piece ? [slotOf(piece)] : out ? [{ key, out }] : [];
-  });
-  const fresh = pieces.filter((p) => p.is !== 'rests' && !was?.includes(p.key)).sort((a, b) => rank(a) - rank(b) || (a.is === 'waits' ? a.waits[0]!.turn - b.waits[0]!.turn : b.lastAt - a.lastAt));
-  let slots = [...stay, ...fresh.map(slotOf)];
-  if (!was) {
-    const waits = fresh.filter((p) => p.is === 'waits').map(slotOf);
-    const works = fresh.filter((p) => p.is === 'works').map(slotOf);
-    const big = outs.filter((x) => x.is === 'came' && x.isNew && x.thing.kind !== 'team').sort(newest)[0];
-    slots = [...(waits.length ? waits : big ? [{ key: BIG + big.key, out: big }] : []), ...works];
-  }
-  const there = new Set(slots.map((x) => x.piece));
-  const big = new Set(slots.map((x) => x.out?.key));
-  const ends = pieces.flatMap((p) => (p.out && !there.has(p) && !big.has(p.out.key) ? [p.out] : []));
-  const told = [...pieces.flatMap((p) => p.inside.filter((x) => !big.has(x.key))), ...ends.filter((x) => x.isNew)];
+// What stands at the right of the cards. A piece whose work ends while it has a card says so there.
+export function besides(pieces: readonly Piece[], cards: readonly string[], open: string | null, now: number): Beside {
+  const carded = new Set(cards);
+  const alone = pieces.filter((p) => !carded.has(p.key));
+  const also = pieces.flatMap((p) => p.waits.filter((w) => !carded.has(p.key) || w !== shownOf(p, open)).map((w) => ({ p, w }))).sort((a, b) => a.w.turn - b.w.turn);
+  const ends = alone.flatMap((p) => (p.out ? [p.out] : []));
   const seen = ends.filter((x) => !x.isNew && now - Date.parse(x.at) < SEEN_FOR).sort(newest).slice(0, SEEN);
-  const fresher = (is: Out['is']) => told.filter((x) => x.is === is && x.isNew).sort(newest);
-  const out = [...fresher('failed'), ...fresher('came'), ...[...told.filter((x) => x.is === 'stopped' || !x.isNew), ...seen].sort(newest)];
-  const shown = new Set([...out.map((x) => x.key), ...big]);
-  return { slots, out, older: pieces.filter((p) => !there.has(p) && !(p.out && shown.has(p.out.key))).length };
+  const told = [...pieces.flatMap((p) => p.inside), ...ends.filter((x) => x.isNew)];
+  const news = (is: Out['is']) => told.filter((x) => x.is === is && x.isNew).sort(newest);
+  const out = [...news('failed'), ...news('came'), ...[...told.filter((x) => x.is === 'stopped' || !x.isNew), ...seen].sort(newest)];
+  const shown = new Set(out);
+  return { also, out, work: alone.filter((p) => p.is === 'works').sort((a, b) => b.lastAt - a.lastAt), older: alone.filter((p) => p.is === 'rests' && !(p.out && shown.has(p.out))).length };
 }
-const rank = (p: Piece): number => (p.is !== 'waits' ? 2 : p.waits.every((w) => w.failed) ? 1 : 0);
+// Of several requests in one piece, the one that he opened, else the first.
+export const shownOf = (p: Piece, open: string | null): Waiting | undefined => p.waits.find((w) => w.key === open) ?? p.waits[0];
 
 /* ---------- what stands under his name ---------- */
 
-// As All projects writes it: 14:05, Yesterday, Friday, 28 Apr.
-export function whenOf(at: string | number, now: number): string {
-  const then = new Date(at);
-  const today = new Date(now);
-  const midnight = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const days = Math.round((midnight(today) - midnight(then)) / DAY);
-  if (days <= 0) return clock(then.toISOString());
-  if (days === 1) return 'Yesterday';
-  if (days < 7) return then.toLocaleDateString('en', { weekday: 'long' });
-  return then.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(then.getFullYear() !== today.getFullYear() && { year: 'numeric' }) });
-}
+export const whenOf = (at: string | number, now: number): string => dayOf(new Date(at).toISOString(), now, clock);
 
 // lookedAt: when he last had the window in front.
 export function homeNow(model: Model, pieces: Piece[], lookedAt: string): HomeNow {
-  const orders = model.chats.flatMap((c) => (c.words?.asked && !c.words.asked.byChat ? [{ ...c.words.asked, chatId: c.id }] : []));
-  const last = orders.sort((a, b) => b.at.localeCompare(a.at))[0];
-  const from = Math.max(Date.parse(lookedAt), ...model.chats.map((c) => (c.words?.userAt ? Date.parse(c.words.userAt) : 0)));
+  const from = Math.min(model.now, Math.max(Date.parse(lookedAt), ...model.chats.map((c) => (c.words?.userAt ? Date.parse(c.words.userAt) : 0))));
   const news = pieces.flatMap((p) => [...p.inside, ...(p.out ? [p.out] : [])]).filter((x) => x.isNew);
-  const day = whenOf(Math.min(from, model.now), model.now);
-  const since = day === 'Yesterday' ? `yesterday at ${clock(new Date(from).toISOString())}` : day;
-  const waiting = pieces.flatMap((p) => p.waits);
-  const broken = waiting.filter((w) => w.failed).length;
-  const asking = waiting.length - broken;
-  const working = pieces.filter((p) => p.is === 'works');
-  const busy = model.offline ? [] : model.chats.filter((c) => model.live(c) && isWorking(c));
+  const at = countOf(model);
+  const waiting = pieces.flatMap((p) => p.waits).filter((w) => at.waits.some((c) => c.id === w.card.id));
   return {
     offline: model.offline,
-    title: titleOf(model, asking, broken, waiting.filter((w) => !w.failed && w.card.kind === 'question').length === asking, busy.length + working.length > 0),
-    lines: model.offline ? ['What stands here is from before. What the chats do now is not known.'] : [broken && asking ? `${counted(broken, 'chat')} ${broken === 1 ? 'does' : 'do'} not go on.` : '', workLine(busy, waiting.length > 0), newsLine(news, from, since, busy.length > 0 || waiting.length > 0), ...accountLines(model)].filter(Boolean),
-    order: last ? { text: last.text, at: last.at, chatId: last.chatId } : null,
-    since,
+    title: model.offline ? 'Not connected' : at.reads && !at.waits.length ? STILL_READING : titleOf(at.waits.length, waiting[0]),
+    asks: at.waits.length > 0,
+    lines: model.offline ? ['What stands here is from before. What the chats do now is not known.'] : [at.reads ? (at.waits.length ? STILL_READING : '') : `${newsLine(news, from, model.now)} · ${atWorkWords(at) || (at.waits.length ? 'Nobody else is at work' : 'Nobody is at work')}`, ...accountLines(model), ...movedLines(model, lookedAt)].filter(Boolean),
     pieces,
     folders: model.ownProjects.length ? null : foundFolders(model),
   };
 }
 
-function titleOf(model: Model, asking: number, broken: number, allQuestions: boolean, works: boolean): string {
-  if (model.offline) return 'Not connected';
-  if (asking) return `${counted(asking, allQuestions ? 'question' : 'chat')} ${asking === 1 ? 'waits' : 'wait'} for you.`;
-  if (broken) return `${counted(broken, 'chat')} ${broken === 1 ? 'does' : 'do'} not go on.`;
-  return works ? 'Nobody waits for you.' : 'Nobody waits for you, and nobody is at work.';
+function titleOf(n: number, first: Waiting | undefined): string {
+  if (!n) return NOBODY_WAITS;
+  if (n > 1) return `${n} chats wait for you`;
+  return first?.failed ? '1 chat is stuck' : '1 chat waits for you';
 }
 
-function workLine(busy: readonly Chat[], waits: boolean): string {
-  if (!busy.length) return waits ? 'Nobody else is at work.' : '';
-  const agents = busy.flatMap((c) => c.agents ?? []).filter((a) => a.state === 'working').length;
-  const places = new Set(busy.map((c) => c.projectId)).size;
-  return `${counted(busy.length, 'chat')}${agents ? ` and ${agents} ${agents === 1 ? 'agent' : 'agents'}` : ''} ${busy.length + agents === 1 ? 'is' : 'are'} at work${places > 1 ? `, in ${lower(inWords(places))} projects` : ''}.`;
-}
-
-function newsLine(news: readonly Out[], from: number, since: string, goesOn: boolean): string {
-  const failed = news.filter((x) => x.is === 'failed').length;
+function newsLine(news: readonly Out[], from: number, now: number): string {
   const n = news.length;
-  if (!n) return goesOn ? '' : 'You have read everything.';
-  if (failed === n) return `${counted(n, 'thing')} failed.`;
-  const but = failed ? `, and ${lower(inWords(failed))} of them failed` : '';
+  if (!n) return 'Nothing new';
+  const failed = news.filter((x) => x.is === 'failed').length;
+  const but = failed && failed < n ? `, ${failed} failed` : '';
+  const day = whenOf(from, now);
+  const since = day === 'Yesterday' ? `yesterday, ${clock(new Date(from).toISOString())}` : day;
   // One from before that he has not opened is new too, so the time would not be true.
-  return news.every((x) => Date.parse(x.at) >= from) ? `${counted(n, 'thing')} came out since ${since}${but}.` : `${counted(n, 'result')} ${n === 1 ? 'is' : 'are'} new${but}.`;
+  return news.every((x) => Date.parse(x.at) >= from) ? `${failed === n ? `${n} failed` : count(n, 'result')} since ${since}${but}` : failed === n ? `${n} failed` : `${count(n, 'new result')}${but}`;
 }
 
 function accountLines(model: Model): string[] {
   return model.accounts.flatMap((a) => {
     if (a.provider === 'local' || !model.usableAccounts.includes(a)) return [];
     const until = fullUntil(model, a);
-    if (until !== null) return [`${a.name} is used up${until ? ` until ${resetTime(until, model.now).replace(/^at /, '')}` : ''}.`];
+    if (until !== null) return [`${a.name} is full${until ? ` until ${resetTime(until, model.now).replace(/^at /, '')}` : ''}.`];
     const low = limitsText(a, model.limits(a.id), model.now).parts.filter((w) => w.left < LOW_LEFT && (!w.resetsAt || Date.parse(w.resetsAt) > model.now)).sort((x, y) => x.left - y.left)[0];
     return low ? [`${a.name} has ${low.left}% left of its ${low.label === 'week' ? 'week' : '5 hours'}${low.resetsAt ? `, until ${resetTime(low.resetsAt, model.now).replace(/^at /, '')}` : ''}.`] : [];
   });
 }
+
+// Chats that went on in another account while he was away, because theirs was full.
+function movedLines(model: Model, lookedAt: string): string[] {
+  const to = new Map<string, number>();
+  for (const c of model.chats) {
+    if (c.moved?.why !== 'limit' || !model.live(c) || c.moved.at <= lookedAt) continue;
+    const key = `went on in ${model.account(c.accountId).name}, because ${model.account(c.moved.fromAccountId).name} was full.`;
+    to.set(key, (to.get(key) ?? 0) + 1);
+  }
+  return [...to].map(([text, n]) => `${count(n, 'chat')} ${text}`);
+}
+
+export type Answer = { text: string; at: number };
+// What he answered on a card stands there until the chat says something new. While something of it waits it does not: he may
+// not have answered that one, or his answer did not arrive.
+export const answered = (p: Piece, last: Answer | undefined): Answer | null =>
+  last && !p.waits.length && (!p.saysAt || Date.parse(p.saysAt) <= last.at) ? last : null;
