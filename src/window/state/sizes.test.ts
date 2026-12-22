@@ -8,8 +8,11 @@ import { heldAgain, matchShortcut } from '../shortcuts';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { needsDetail } from '../triage';
 import { initialState, reduce } from './reducer';
+import { growth, zoomFor } from './grow';
 import { foldByHand, prune, quietNow, slimAreas } from './folds';
-import { LOG_HEIGHT, SIDE_WIDTH, clampSize, logLimits, sideLimits } from './sizes';
+import { LOG_HEIGHT, clampSize, dragBegins, dragEnds, heldByDrag, logLimits, sideLimits, sideWidthOf } from './sizes';
+import { tabOf } from './tab';
+import { inOrder, moved } from './tabs';
 
 describe('panel sizes', () => {
   it('a chosen size shows as far as the window has room, and a broken one as the usual size', () => {
@@ -24,12 +27,51 @@ describe('panel sizes', () => {
   });
 
   it('the side panel leaves a strip of the map at every window width, also with a size from a bigger window', () => {
-    for (const width of [480, 640, 860, 861, 900, 1080, 1081, 1440]) {
+    for (const width of [480, 640, 860, 861, 900, 999, 1000, 1440]) {
       const tree = width > 860 ? 256 : 0; // hidden below that
-      expect(width - tree - clampSize(5000, SIDE_WIDTH, sideLimits(width, true)), `map left at ${width}`).toBeGreaterThanOrEqual(120);
+      expect(width - tree - clampSize(5000, 0, sideLimits(width, true)), `map left at ${width}`).toBeGreaterThanOrEqual(120);
     }
-    expect(clampSize(5000, SIDE_WIDTH, sideLimits(320))).toBe(300); // only the panel's own minimum wins over the map
-    expect(clampSize(10, SIDE_WIDTH, sideLimits(1440))).toBeGreaterThanOrEqual(280);
+    expect(clampSize(5000, 0, sideLimits(320))).toBe(320); // only the panel's own minimum wins over the map
+    expect(clampSize(10, 0, sideLimits(1440))).toBe(350);
+  });
+
+  it('the side panel takes a third of the window until the user drags it, never less than 350 px nor more than 640', () => {
+    expect([1024, 1440, 2745, 4693].map((w) => clampSize(null, sideWidthOf(w), sideLimits(w)))).toEqual([350, 480, 640, 640]);
+    expect(clampSize(900, sideWidthOf(1440), sideLimits(1440))).toBe(900);
+  });
+
+  it('a CLI hears of the new width once the drag has ended, not at each step of it', () => {
+    let told = 0;
+    const tell = () => void (heldByDrag(tell) || told++);
+    dragBegins();
+    for (let i = 0; i < 5; i++) tell();
+    expect(told).toBe(0);
+    dragEnds();
+    tell();
+    expect(told).toBe(2);
+  });
+
+  it('the tab chosen last holds for the next chat that has it; agents that come later turn nothing', () => {
+    const [none, some] = [{ id: 'a' }, { id: 'a', agents: [{} as never] }];
+    expect([tabOf('happened', none, null), tabOf('agents', some, null), tabOf('agents', none, null), tabOf('agents', some, 'a'), tabOf('agents', some, 'b')]).toEqual(['happened', 'agents', 'terminal', 'terminal', 'agents']);
+  });
+
+  it('the text grows with the window and leaves the zoom of the user alone', () => {
+    expect([1440, 2745, 4693].map((w) => Math.round(14 * growth(w)))).toEqual([14, 16, 19]);
+    const start = zoomFor(null, 1, 1440);
+    const large = zoomFor(start, start.is, 4693);
+    expect(large.own).toBe(1);
+    const more = zoomFor(large, large.is * 1.2, 4693); // ⌘+
+    expect(more.own).toBeCloseTo(1.2);
+    expect(zoomFor(more, more.is, 1440).is).toBeCloseTo(1.2); // a smaller window: only the user's part is left
+    expect(zoomFor(more, 1, 4693)).toEqual(large); // ⌘0
+  });
+
+  it('the projects stand as the user dragged them, a new one last, and those of others behind the own', () => {
+    const ids = (order: string[]) => inOrder([{ id: 'a' }, { id: 'x', found: true }, { id: 'b' }, { id: 'c' }, { id: 'y', found: true }], order).map((p) => p.id);
+    expect(ids([])).toEqual(['a', 'b', 'c', 'x', 'y']);
+    expect(ids(['y', 'gone', 'c', 'a'])).toEqual(['c', 'a', 'b', 'y', 'x']);
+    expect([moved(['a', 'b', 'c'], 'a', 1), moved(['a', 'b', 'c'], 'c', 0)]).toEqual([['b', 'a', 'c'], ['c', 'a', 'b']]);
   });
 
   it('an area that went quiet folds, but one the user opened stays open and one they folded stays folded, until it is gone', () => {
@@ -101,12 +143,15 @@ describe('panel sizes', () => {
     const model = new Model(state.app!, state.transcripts, new Set(), now);
     const items = buildPaletteItems({
       model,
+      projects: model.projects.toReversed(),
       view: 'p-web',
       shut: false,
       hasFolded: false,
       hasUnfolded: true,
       needingCount: 5,
     });
+    expect(items.filter((x) => x.kind === 'project').map((x) => x.shortcut)).toEqual(['⌘2', ...model.projects.map((_, i) => `⌘${i + 3}`)]);
+    expect(items.find((x) => x.shortcut === '⌘3')!.label).toBe(model.projects.at(-1)!.name); // as the tabs stand
     // Safety: no palette item ever approves a permission; selecting a permission-waiting chat only opens it.
     expect(items.every((x) => !x.label.toLowerCase().startsWith('allow'))).toBe(true);
     const coder = items.find((x) => x.id === 'chat:c-tcode');

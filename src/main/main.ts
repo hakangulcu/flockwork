@@ -279,6 +279,10 @@ function main() {
   ipcMain.on(CHANNELS.restart, (e) => {
     if (fromWindow(e) && newBuild && !quitting) void restartApp();
   });
+  // The Mac draws the three buttons of the window: they stay in the middle of the top bar, whose size is the page's.
+  ipcMain.on(CHANNELS.zoomed, (e, to: unknown) => {
+    if (fromWindow(e) && typeof to === 'number' && to > 0 && to < 10) win?.setWindowButtonPosition({ x: Math.round(24 * to), y: Math.round(28 * to) - 6 });
+  });
   ipcMain.on(CHANNELS.notify, (e, n: unknown) => {
     if (!fromWindow(e) || !Notification.isSupported()) return;
     const { chatId, title, body } = (n ?? {}) as Record<string, unknown>;

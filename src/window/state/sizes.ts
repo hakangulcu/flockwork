@@ -8,9 +8,9 @@ export interface Limits {
 }
 
 export const LOG_HEIGHT = 180;
-export const SIDE_WIDTH = 400;
-const TASK_WIDTH = 480;
-export const NARROW = 1080; // up to this window width the side panel floats over the map (as in styles.css)
+export const SIDE_LEAST = 350;
+const SIDE_USUAL = 640; // the most that it takes until the user drags it wider
+export const NARROW = 999; // up to this window width the side panel floats over the map (as in styles.css)
 export const NO_TREE = 860; // up to this width the chat tree is hidden (as in styles.css)
 const TREE = 256;
 const MAP_HEIGHT = 170; // the map always keeps at least this much
@@ -20,13 +20,27 @@ const MAP_STRIP = 160; // next to the floating side panel: enough to see and cli
 export const logLimits = (bodyHeight: number): Limits => ({ min: 96, max: Math.max(96, bodyHeight - MAP_HEIGHT) });
 
 export const sideLimits = (windowWidth: number, tree = false): Limits => {
-  const min = Math.min(300, windowWidth);
+  const min = Math.min(SIDE_LEAST, windowWidth);
   const beside = (tree && windowWidth > NO_TREE ? TREE : 0) + (windowWidth > NARROW ? MAP_WIDTH : MAP_STRIP);
   return { min, max: Math.max(min, windowWidth - beside) };
 };
 
-// The usual width of the panel: a chat has room for lines of a good length and for a real terminal, the same for both.
-export const sideWidthOf = (panel: string, windowWidth: number): number => (panel === 'chat' ? Math.round(windowWidth * 0.62) : panel === 'task' ? TASK_WIDTH : SIDE_WIDTH);
+// The usual width of the panel, whatever it shows: a third of the window, so that the map stays in sight.
+export const sideWidthOf = (windowWidth: number): number => clampSize(windowWidth / 3, SIDE_LEAST, { min: SIDE_LEAST, max: SIDE_USUAL });
+
+// While the user drags an edge, what must not follow each step of it waits: a CLI draws all of its screen anew at each size.
+let waits: Set<() => void> | null = null;
+export const dragBegins = (): void => void (waits ??= new Set());
+export function dragEnds(): void {
+  const all = waits;
+  waits = null;
+  all?.forEach((f) => f());
+}
+// True: an edge is being dragged, and this runs once it is let go.
+export function heldByDrag(f: () => void): boolean {
+  waits?.add(f);
+  return !!waits;
+}
 
 // The width the map is laid out for: a panel beside it, or one over it, moves nothing on it.
 export const mapWidth = (windowWidth: number, tree: boolean) => windowWidth - (tree && windowWidth > NO_TREE ? TREE : 0);

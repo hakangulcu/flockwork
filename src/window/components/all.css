@@ -1,0 +1,21 @@
+/* All projects. The heights and widths are in allProjects.ts too, which works out how much fits. */
+.ap-box{position:relative;flex:1;display:flex;min-height:0}
+.ap{flex:1;display:flex;flex-direction:column;gap:var(--s12);overflow-y:auto;padding:var(--s24)}
+.ap-one{flex:none;padding:var(--s12) var(--s16) var(--s16);border-radius:var(--r-area);background:var(--area)}
+.ap-one>header{display:flex;align-items:center;gap:var(--s12);height:32px;margin-bottom:var(--s8);white-space:nowrap}.ap-one.none{padding-bottom:var(--s12)}.ap-one.none>header{margin:0}
+.ap-one>header h2{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}.ap-one>header p{flex:1;color:var(--second);overflow:hidden;text-overflow:ellipsis}.ap-one>header p b{color:var(--needs);font-weight:400}.ap-one>header .ui-button:last-child{margin-right:calc(-1*var(--s8))}
+.ap-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(240px,100%),1fr));gap:var(--s12)}
+.ap-card{display:flex;flex-direction:column;gap:var(--s4);padding:10px var(--s12) var(--s12);border-radius:var(--r-card);background:var(--card);transition:filter var(--fast)}
+.ap-card:hover{filter:brightness(1.08)}:root[data-theme=light] .ap-card:hover{filter:brightness(.97)}
+.ap-card.needs{box-shadow:0 0 0 1.5px var(--needs)}.ap-card.needs .ap-says{color:var(--needs)}
+.ap-card strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.ap-says{display:flex;align-items:center;gap:var(--s8);color:var(--second);font-size:var(--small)}.ap-says>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ap-who{display:flex;flex-wrap:wrap;gap:var(--s4)}
+.ap-who>span{display:inline-flex;align-items:center;gap:var(--s4);height:20px;padding:0 var(--s8);border-radius:var(--r-round);background:color-mix(in srgb,var(--c) 16%,transparent);color:var(--c);font-size:var(--rare);font-weight:600;white-space:nowrap}
+.ap-who svg.ic{width:12px;height:12px}.ap-who i{font-style:normal}
+/* little room: a name has one line, and an account is its sign and a number, beside the state */
+.ap.tight{gap:var(--s8);padding-top:var(--s12);padding-bottom:var(--s12)}
+.tight .ap-one{padding:var(--s4) var(--s16) var(--s12)}.tight .ap-one>header{height:28px;margin-bottom:var(--s8)}.tight .ap-one.none{padding-bottom:var(--s4)}.tight .ap-one.none>header{margin:0}
+.tight .ap-cards{gap:var(--s8) var(--s12)}
+.tight .ap-card{flex-flow:row wrap;align-items:center;align-content:center;gap:var(--s4) var(--s8);height:74px;padding:var(--s8) var(--s12)}.tight .ap-card strong{display:block;flex:0 0 100%;white-space:nowrap;text-overflow:ellipsis}
+.tight .ap-says{flex:1}.tight .ap-who{flex:none;flex-wrap:nowrap}.tight .ap-who i{display:none}.tight .ap-who>span{padding:0 6px}

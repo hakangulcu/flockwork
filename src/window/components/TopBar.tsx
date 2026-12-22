@@ -1,83 +1,211 @@
-// The bar at the top: home or the map, which project, a new chat, and one menu for the rest.
-import type { Id } from '../../shared/protocol';
-import { Button, MenuButton, Segments, type MenuItem } from './parts';
-import './home.css';
+// The bar at the top: a tab for Home, for all projects and for each of them, the two things to start, and one menu for the rest.
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { Id, Project } from '../../shared/protocol';
+import { isWorking, type Model } from '../model';
+import { moved } from '../state/tabs';
+import { Button, IconButton, Menu, MenuButton, Sign, type MenuItem } from './parts';
+import './topbar.css';
 
 export type Page = 'home' | 'map';
 
+export interface ProjectTab {
+  id: Id;
+  name: string;
+  found?: boolean; // only there while a chat is open in its folder
+  is: 'working' | 'done' | 'new' | 'offline';
+  needs: number; // chats that need the user
+}
+
+export const tabsOf = (model: Model, projects: readonly Project[]): ProjectTab[] =>
+  projects.map((p) => {
+    const chats = model.chats.filter((c) => c.projectId === p.id && model.live(c));
+    const is = model.offline ? 'offline' : chats.some((c) => isWorking(c) && !model.needsYou(c)) ? 'working' : chats.length ? 'done' : 'new';
+    return { id: p.id, name: p.name, found: p.found, is, needs: chats.filter((c) => model.needsYou(c)).length };
+  });
+
+const needText = (n: number) => `${n} ${n === 1 ? 'needs' : 'need'} you`;
+const Count = ({ n }: { n: number }) => (
+  <span className="tb-count" title={`${n} ${n === 1 ? 'chat needs' : 'chats need'} you (⌘J goes to the next)`}>
+    {n}
+  </span>
+);
+
 export function TopBar(props: {
-  page: Page | null; // null: Settings, which lies over both
-  view: string; // a project's id, or 'all'
-  projects: readonly { id: Id; name: string; found?: boolean; needs: number }[];
-  needs: number; // chats that need the user, in all projects
-  onPage(page: Page): void;
-  onView(view: string): void;
+  at: string | null; // 'home', 'all' or a project's id; null: a page that belongs to none of them, such as Settings
+  projects: readonly ProjectTab[];
+  onGo(to: string): void;
+  onOrder(ids: Id[]): void;
   onNew(): void;
   onNewTask(): void;
   onNewProject(): void;
-  onProjectSettings(): void;
+  onProjectSettings(id: Id): void;
   onImport(): void;
   onHistory(): void;
   onPalette(): void;
   onSettings(): void;
 }) {
-  const { page, view, projects, needs } = props;
-  const own = projects.filter((p) => !p.found);
-  const found = projects.filter((p) => p.found);
-  const shown = projects.find((p) => p.id === view);
-  const item = (p: (typeof projects)[number]): MenuItem => {
-    const at = projects.indexOf(p);
-    return {
-      label: p.name,
-      keys: p.needs ? `${p.needs} ${p.needs === 1 ? 'needs' : 'need'} you` : undefined,
-      title: [at < 7 && `⌘${at + 3}`, p.found && 'Here while a chat is open in its folder'].filter(Boolean).join(' · ') || undefined,
-      onPick: () => props.onView(p.id),
-    };
+  const { at, projects } = props;
+  const list = useRef<HTMLDivElement>(null);
+  const [over, setOver] = useState(false); // more tabs than there is room for
+  const [held, setHeld] = useState<Id | null>(null);
+  const [menu, setMenu] = useState<{ id: Id; x: number; y: number } | null>(null);
+  const skip = useRef(false); // the click that ends a drag is none
+  const now = useRef(props);
+  now.current = props;
+
+  const names = projects.map((p) => p.name + p.needs).join('\n');
+  useLayoutEffect(() => {
+    const el = list.current!;
+    const look = () => setOver(el.scrollWidth > el.clientWidth + 1);
+    look();
+    const ro = new ResizeObserver(look);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [names]);
+  const order = projects.map((p) => p.id).join();
+  useLayoutEffect(() => {
+    list.current!.querySelector(held ? `[data-tab="${CSS.escape(held)}"]` : '[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [at, over, order, held]);
+
+  // To the place of the one beside it, as long as that is one of the same kind.
+  const shift = (id: Id, by: 1 | -1) => {
+    const all = now.current.projects;
+    const i = all.findIndex((p) => p.id === id);
+    if (!all[i] || !all[i + by] || !!all[i].found !== !!all[i + by]!.found) return;
+    now.current.onOrder(moved(all.map((p) => p.id), id, i + by));
   };
-  const settings: MenuItem = { label: 'Settings', keys: '⌘,', title: 'Accounts, limits, permissions, chats, projects and look', onPick: props.onSettings };
-  const menu: MenuItem[] = [
-    { label: 'All projects', onPick: () => props.onView('all') },
-    ...own.map(item),
-    ...(found.length ? (['line', ...found.map(item)] as const) : []),
+  const stop = useRef<(() => void) | null>(null);
+  useEffect(() => () => stop.current?.(), []);
+  const onPointerDown = (e: React.PointerEvent, id: Id) => {
+    if (e.button) return;
+    const from = e.clientX;
+    const was = projects.map((p) => p.id);
+    let on = false;
+    const move = (ev: PointerEvent) => {
+      if (!on && Math.abs(ev.clientX - from) < 5) return;
+      if (!on) setHeld(id);
+      on = true;
+      // Behind each one whose middle the pointer passed, however far one step of it goes.
+      const all = now.current.projects;
+      const i = all.findIndex((p) => p.id === id);
+      const kin = all.flatMap((p, n) => (!p.found === !all[i]?.found ? [n] : []));
+      const middles = all.map((p) => {
+        const b = list.current!.querySelector(`[data-tab="${CSS.escape(p.id)}"]`)?.getBoundingClientRect();
+        return b ? b.left + b.width / 2 : 0;
+      });
+      let to = i;
+      while (to < kin.at(-1)! && ev.clientX > middles[to + 1]!) to++;
+      while (to > kin[0]! && ev.clientX < middles[to - 1]!) to--;
+      if (to !== i) now.current.onOrder(moved(all.map((p) => p.id), id, to));
+    };
+    const end = () => {
+      stop.current?.();
+      if (!on) return;
+      setHeld(null);
+      skip.current = true;
+      setTimeout(() => (skip.current = false));
+    };
+    const back = (ev: KeyboardEvent) => {
+      if (ev.key !== 'Escape' || !on) return;
+      ev.preventDefault();
+      ev.stopPropagation(); // it shuts nothing else
+      now.current.onOrder(was);
+      end();
+    };
+    stop.current = () => {
+      removeEventListener('pointermove', move);
+      removeEventListener('pointerup', end);
+      removeEventListener('pointercancel', end);
+      removeEventListener('keydown', back, true);
+      stop.current = null;
+    };
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', end);
+    addEventListener('pointercancel', end);
+    addEventListener('keydown', back, true);
+  };
+
+  // One tab takes Tab; the arrows go on from it, and with Option they take the project along.
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const all = [...list.current!.querySelectorAll<HTMLElement>('[role=tab]')];
+    const i = all.indexOf(e.target as HTMLElement);
+    const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: all.length - 1 }[e.key];
+    if (to === undefined || e.metaKey || e.ctrlKey) return;
+    e.preventDefault();
+    const id = all[i]?.dataset.tab;
+    if (!e.altKey) all[(to + all.length) % all.length]!.focus();
+    else if (id && Math.abs(to - i) === 1) shift(id, to > i ? 1 : -1);
+  };
+
+  const hint = (p: ProjectTab) => [projects.indexOf(p) < 7 && `⌘${projects.indexOf(p) + 3}`, p.found && 'Here while a chat is open in its folder'].filter(Boolean).join(' · ');
+  const known = at !== null && (at === 'home' || at === 'all' || projects.some((p) => p.id === at));
+  const tab = (id: string, name: string, title: string, p?: ProjectTab) => (
+    <button
+      key={id}
+      type="button"
+      role="tab"
+      className={[p?.found && 'found', held === id && 'held'].filter(Boolean).join(' ') || undefined}
+      data-tab={p && id}
+      aria-selected={at === id}
+      tabIndex={at === id || (!known && id === 'home') ? 0 : -1}
+      title={title}
+      onClick={() => skip.current || props.onGo(id)}
+      onPointerDown={p && ((e) => onPointerDown(e, id))}
+      onContextMenu={
+        p &&
+        ((e) => {
+          e.preventDefault();
+          setMenu({ id, x: e.clientX, y: e.clientY });
+        })
+      }
+    >
+      {p && p.is !== 'new' && <Sign is={p.is} title={p.is === 'working' ? 'A chat works here' : undefined} />}
+      <span>{name}</span>
+      {p && p.needs > 0 && <Count n={p.needs} />}
+    </button>
+  );
+
+  const item = (p: ProjectTab): MenuItem => ({ label: p.name, keys: p.needs ? needText(p.needs) : undefined, title: hint(p) || undefined, onPick: () => props.onGo(p.id) });
+  const found = projects.filter((p) => p.found);
+  const all: MenuItem[] = [
+    { label: 'Home', keys: '⌘1', onPick: () => props.onGo('home') },
+    { label: 'All projects', keys: '⌘2', onPick: () => props.onGo('all') },
     'line',
-    { label: 'New project', onPick: props.onNewProject },
-    { label: 'Project settings', disabled: !shown, title: shown ? 'What its new tasks start from, and what its chats may do' : 'Choose a project first', onPick: props.onProjectSettings },
-    settings,
+    ...projects.filter((p) => !p.found).map(item),
+    ...(found.length ? (['line', ...found.map(item)] as const) : []),
   ];
   const more: MenuItem[] = [
     { label: 'Find or do anything', keys: '⌘K', onPick: props.onPalette },
-    'line',
-    { label: 'New task', disabled: !own.length, onPick: props.onNewTask },
     { label: 'Import chats', onPick: props.onImport },
     { label: 'History', title: 'Chats that were open on this Mac and are closed now', onPick: props.onHistory },
-    'line',
-    settings,
+    { label: 'Settings', keys: '⌘,', title: 'Accounts, limits, permissions, chats, projects and look', onPick: props.onSettings },
   ];
-  const count = needs > 0 && page !== 'home' && (
-    <span className="tb-count" title={`${needs} ${needs === 1 ? 'chat needs' : 'chats need'} you (⌘J goes to the next)`}>
-      {needs}
-    </span>
-  );
+  const needs = projects.reduce((n, p) => n + p.needs, 0);
   return (
     <header className="tb">
       <Lights />
-      <Segments
-        label="Screen"
-        className="on-back"
-        value={page}
-        onChoose={props.onPage}
-        options={[
-          { value: 'home', label: <>Home{count}</>, title: 'Home (⌘1)' },
-          { value: 'map', label: 'Map', title: 'Map (⌘2)' },
-        ]}
-      />
+      <div className="tb-tabs" role="tablist" aria-label="Home and projects" ref={list} onKeyDown={onKeyDown}>
+        {tab('home', 'Home', 'Home (⌘1)')}
+        {tab('all', 'All projects', 'All projects (⌘2)')}
+        {projects.map((p) => tab(p.id, p.name, [p.name, hint(p)].filter(Boolean).join('\n'), p))}
+      </div>
+      {over && (
+        <span className="tb-all">
+          <MenuButton icon="down" label="All tabs" items={all} />
+          {needs > 0 && <Count n={needs} />}
+        </span>
+      )}
+      <IconButton icon="plus" label="New project" title="Add a project" onClick={props.onNewProject} />
       <div className="tb-end">
-        {projects.length > 0 && <MenuButton label={shown?.name ?? 'All projects'} title="Which project shows" items={menu} />}
         <Button title="New chat (⌘N)" onClick={props.onNew}>
           New chat
         </Button>
-        <MenuButton icon="more" label="More" items={more} />
+        <Button className="tb-task" title="A task gets a branch and a copy of the code of its own" onClick={props.onNewTask}>
+          New task
+        </Button>
+        <MenuButton icon="more" label="More" title="Find, Import chats, History, Settings" items={more} />
       </div>
+      {menu && <Menu label="Project" at={menu} onClose={() => setMenu(null)} items={[{ label: 'Project settings', title: 'What its new tasks start from, and what its chats may do', onPick: () => props.onProjectSettings(menu.id) }]} />}
     </header>
   );
 }
