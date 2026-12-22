@@ -1,0 +1,107 @@
+// Words on a canvas: how wide they are, and where a line of them ends. What was once worked out is kept.
+import { one, type Model } from './model';
+
+const FAMILY = '-apple-system,"SF Pro Text",system-ui,sans-serif';
+export const font = (size: number, weight = 400): string => `${weight} ${size}px ${FAMILY}`;
+// The size a word gets in the map so that one can read it when the map is drawn smaller.
+export const grown = (m: Model, size: number): number => (m.KF < 0.93 ? Math.max(size, Math.round((2 * (one(m, 'type-least') + 0.3)) / m.KF) / 2) : size);
+
+const widths = new Map<string, number>();
+const lines = new Map<string, string[]>();
+export function forget(): void {
+  widths.clear();
+  lines.clear();
+}
+
+// scale: how small the map draws it. Small letters stand wider than large ones, so a word is measured as it will be drawn.
+export function widthAt(m: Model, s: string, size: number, weight = 400, scale = 1): number {
+  const f = font(Math.round(size * scale * 10) / 10, weight);
+  const key = f + s;
+  let w = widths.get(key);
+  if (w === undefined) {
+    if (widths.size > 20_000) widths.clear();
+    widths.set(key, (w = m.measure(s, f)));
+  }
+  return w / scale;
+}
+export const width = (m: Model, s: string, size: number, weight = 400): number => widthAt(m, s, grown(m, size), weight, m.KF);
+export const wrap = (m: Model, s: string, size: number, weight: number, room: number, most: number): string[] => wrapAt(m, s, grown(m, size), weight, room, most, m.KF);
+
+const JOIN = '\u200b'; // a word that was cut goes on without a space
+const lastEnd = (s: string) => Math.max(s.lastIndexOf('. '), s.lastIndexOf('? '), s.lastIndexOf('! '));
+
+// At most so many lines. What does not fit ends after a whole sentence if one is long enough, else with "…".
+export function wrapAt(m: Model, s: string, size: number, weight: number, room: number, most: number, scale = 1): string[] {
+  const key = `${scale}|${size}|${weight}|${room}|${most}|${s}`;
+  const had = lines.get(key);
+  if (had) return had;
+  const w = (x: string) => widthAt(m, x, size, weight, scale);
+  const words: string[] = [];
+  for (const x of s.replace(/\s+/g, ' ').trim().split(' ')) {
+    if (w(x) <= room) {
+      words.push(x);
+      continue;
+    }
+    let part = '';
+    for (const ch of x) {
+      if (part && w(part + ch) > room) {
+        words.push(part + JOIN);
+        part = '';
+      }
+      part += ch;
+    }
+    words.push(part);
+  }
+  let out: string[] = [];
+  let cur = '';
+  for (const x of words) {
+    const next = !cur ? x : cur.endsWith(JOIN) ? cur + x : `${cur} ${x}`;
+    if (!cur || w(next) <= room) cur = next;
+    else {
+      out.push(cur);
+      cur = x;
+    }
+  }
+  if (cur) out.push(cur);
+  if (out.length > most) {
+    const all = out.slice(0, most).join(' ');
+    const end = lastEnd(all);
+    if (end > all.length * 0.45) out = wrapAt(m, all.slice(0, end + 1), size, weight, room, most, scale);
+    else {
+      let l = out[most - 1] ?? '';
+      if (w(l) < room * 0.6)
+        for (const ch of ` ${out[most] ?? ''}`) {
+          if (w(`${l}${ch} …`) > room) break;
+          l += ch;
+        }
+      l = l.replaceAll(JOIN, '');
+      while (w(`${l} …`) > room && l.includes(' ')) l = l.slice(0, l.lastIndexOf(' '));
+      out = [...out.slice(0, most - 1), `${l.replace(/[,;:.]$/, '')} …`];
+    }
+  }
+  if (lines.size > 6000) lines.clear();
+  lines.set(key, out);
+  return out;
+}
+
+// A text of a chat without its links, headings, code and lists: what one says aloud of it.
+export function clean(text: string): string {
+  let s = text
+    .replace(/```[\s\S]*?(```|$)/g, ' ')
+    .replace(/^\s*(#{1,6}\s.*|\|.*|[-=*_]{3,})$/gm, ' ')
+    .replace(/!?\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/[*`]|^\s*>\s?/gm, '')
+    .replace(/\n\s*(?:[-•+]|\d+[.)])\s+/g, ' - ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  for (const list of [/\s*[^.!?]*:\s+-\s.*$/, /\s*[^.!?]*\s1\.\s.*$/]) {
+    const n = s.replace(list, '');
+    if (n.length > 30) s = n;
+  }
+  s = s.replace(/^-\s+/, '').replace(/([.!?])\s-\s/g, '$1 ').replace(/\s-\s(?=\p{Lu})/gu, '. ');
+  if (/(…|\.\.\.)$/.test(s)) {
+    const end = lastEnd(s);
+    if (end > s.length * 0.35) s = s.slice(0, end + 1);
+  }
+  return s;
+}

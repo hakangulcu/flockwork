@@ -104,7 +104,10 @@ describe('grok adapter', () => {
       { ask: edit('e2', '../other/a.ts') },
       { ask: edit('e3', '.git/hooks/pre-commit') },
       { ask: shell('c1', { rawInput: { command: 'rm x', tool_name: `${name}__tell` } }) }, // a command stays a command
-      { ask: mcpCall('m2', 'orch__list_chats') }, // another server with the app's plain name
+      // Other servers, with names like the app's.
+      { ask: mcpCall('m2', `${name}__x__list_chats`) },
+      { ask: mcpCall('m3', 'orch__x__list_chats') },
+      { ask: mcpCall('m4', 'orch__list_chats') },
     ];
     const first = setup({});
     await first.start();
@@ -113,10 +116,10 @@ describe('grok adapter', () => {
     const chat = await start({ permissionMode: 'accept_edits' });
     const rec = recorder(chat);
     chat.prompt('Go');
-    for (const n of [1, 2, 3, 4]) chat.answerPermission((await ask(rec, 'permission_request', n)).requestId, n < 4);
+    for (const n of [1, 2, 3, 4, 5, 6]) chat.answerPermission((await ask(rec, 'permission_request', n)).requestId, n < 6);
     await rec.waitFor(ended);
-    expect(answers().map((a) => a.outcome.optionId)).toEqual([...Array(5).fill('allow-once'), 'reject-once']);
-    expect(items(rec.events).flatMap((i) => (i.type === 'permission_request' ? [i.tool] : []))).toEqual(['Edit', 'Edit', 'Shell', 'mcp__other-orch__list_chats']);
+    expect(answers().map((a) => a.outcome.optionId)).toEqual([...Array(7).fill('allow-once'), 'reject-once']);
+    expect(items(rec.events).flatMap((i) => (i.type === 'permission_request' ? [i.tool] : []))).toEqual(['Edit', 'Edit', 'Shell', expect.stringMatching(/^mcp__orch-[0-9a-f]{8}__x__list_chats$/), 'mcp__other-orch__x__list_chats', 'mcp__other-orch__list_chats']);
   });
 
   it('lets a chat that reads only change nothing, in any mode, and tells it why, also when Grok ends the turn at a no', async () => {

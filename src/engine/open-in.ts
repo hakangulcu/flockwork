@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 import { statSync } from 'node:fs';
 import path from 'node:path';
 import type { OpenIn, OpenWith } from '../shared/protocol.js';
+import { opensAsFile } from '../shared/plain-file.js';
 import { userEnv } from './shell.js';
 import { inside, real } from './worktrees.js';
 
@@ -63,6 +64,13 @@ interface Settings {
   putSetting(key: string, value: string): void;
 }
 
+// Whether a folder, or one between it and `root`, was replaced by a link: it would open another place than the record means.
+export function isLinked(dir: string, root: string): boolean {
+  if (!statSync(dir, { throwIfNoEntry: false })) return false; // gone: said by who opens it
+  const above = [root, real(root)].find((r) => dir !== r && inside(dir, r)) ?? path.dirname(dir);
+  return real(dir) !== path.join(real(above), path.relative(above, dir));
+}
+
 export class Opener {
   constructor(
     private readonly programs: Programs,
@@ -101,6 +109,7 @@ export class Opener {
       const at = real(path.join(target, file)); // where a link leads
       if (!inside(at, target)) throw new Error(`${file} leads out of the folder of its task, so it was not opened.`);
       if (!statSync(at, { throwIfNoEntry: false })?.isFile()) throw new Error(`${file} is not in the folder of its task now.`);
+      if (what === 'editor' && !(opensAsFile(file) && opensAsFile(at))) throw new Error(`${file} is only shown in Finder: an editor could open other folders with it.`);
       target = at;
     }
     // Shown in its place, not opened: a folder can have a name that makes macOS start it.

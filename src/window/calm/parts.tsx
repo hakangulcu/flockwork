@@ -1,6 +1,7 @@
-// The small parts of the new language, for the map, Home and All projects. Values: values.css. No state, no data of the app.
-import { useEffect, useRef, type ReactNode } from 'react';
+// The small parts of the new language, for the map, Home and All projects. Values: values.css. No state.
+import type { ReactNode } from 'react';
 import type { Provider } from '../../shared/protocol';
+import { clock } from '../model';
 import './values.css';
 import './parts.css';
 
@@ -54,12 +55,8 @@ export function Said({ lines = 3, old, asks, children }: { lines?: number; old?:
   );
 }
 
-const two = (n: number) => String(n).padStart(2, '0');
-// 14:05, in the time of this Mac.
-export function clockOf(at: string | number): string {
-  const d = new Date(at);
-  return `${two(d.getHours())}:${two(d.getMinutes())}`;
-}
+// 14:05 or 2:05 PM, as this Mac says it.
+export const clockOf = (at: string | number): string => clock(new Date(at).toISOString());
 // "7 min", "2 h 5 min", "3 days"
 export function lasted(ms: number): string {
   const m = Math.max(0, Math.round(ms / 60_000));
@@ -73,36 +70,19 @@ export const Time = ({ at, children }: { at: string | number; children?: ReactNo
   </time>
 );
 
-/* ---------- the side that opens at the right ---------- */
+/* ---------- lines of a list ---------- */
 
-export function Side({ who, title, about, onShut, children }: { who?: ReactNode; title: string; about?: ReactNode; onShut(): void; children?: ReactNode }) {
-  const body = useRef<HTMLDivElement>(null);
-  useEffect(() => void body.current?.scrollTo(0, 0), [title]);
-  return (
-    <aside className="c-side" aria-label={title}>
-      <header>
-        <button className="c-shut" onClick={onShut} aria-label="Close">
-          ×
-        </button>
-        {who}
-        <h2>{title}</h2>
-        {about && <p>{about}</p>}
-      </header>
-      <div className="c-side-body" ref={body}>
-        {children}
-      </div>
-    </aside>
-  );
-}
+// 14:05 for today, "12 Dec" for what is older.
+const whenOf = (at: string | number) => (new Date(at).toDateString() === new Date().toDateString() ? clockOf(at) : new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }));
 
-// A line of a list with its time. more: what stands under it, quieter.
-export function Row({ at, by, more, onOpen, children }: { at: string | number; by?: ReactNode; more?: ReactNode; onOpen?: () => void; children: ReactNode }) {
+// A line of a list with its time. more: what stands under it, quieter. plain: it holds more than words.
+export function Row({ at, by, more, plain, onOpen, children }: { at: string | number; by?: ReactNode; more?: ReactNode; plain?: boolean; onOpen?: () => void; children: ReactNode }) {
   const inside = (
     <>
-      <Time at={at} />
+      <Time at={at}>{whenOf(at)}</Time>
       <div>
         {by}
-        <p>{children}</p>
+        {plain ? children : <p>{children}</p>}
         {more && <p className="c-more">{more}</p>}
       </div>
     </>
