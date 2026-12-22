@@ -21,6 +21,26 @@ const REPORT = `The old importer reads dates in **two ways**, and one of them is
 
 I would keep \`parseDate\` and give it the zone of the shop. That is one change in three places, and the 253 rows come right with the next run.`;
 
+const TURKISH = `Nedeni harf çevirme: \`toLowerCase()\` büyük **I** harfini noktalı **i** yapıyor, oysa Türkçede karşılığı **ı**. Bu yüzden dizindeki kelime ile aranan kelime hiç buluşmuyordu.
+
+## Ne değişti
+
+1. Arama ve dizin artık aynı işlevi kullanıyor: \`fold\`, [src/search/fold.ts](src/search/fold.ts:12) içinde.
+2. Dizin bir kez yeniden kuruldu; 48.210 satır, 9 saniye sürdü.
+
+\`\`\`ts
+export const fold = (text: string, lang: 'tr' | 'en'): string =>
+  text.toLocaleLowerCase(lang).normalize('NFC');
+\`\`\`
+
+| Aranan | Önce | Şimdi |
+|---|---:|---:|
+| ığdır | 0 | 37 |
+| İzmir | 12 | 412 |
+| şişli | 88 | 88 |
+
+Bir şey açık kaldı: İngilizce müşteriler *Istanbul* yazınca hâlâ eski yoldan aranıyor. Bunu ayrı bir iş olarak yapmanızı öneririm, çünkü adres kitabını da değiştirir.`;
+
 const COMMAND = `set -euo pipefail
 cd /Users/demo/code/harbor
 export DATABASE_URL="postgres://localhost:5432/harbor_copy"
@@ -104,6 +124,20 @@ export function withSideDay(data: DemoData, long = false, now = Date.now()): Dem
     chat('s-ask', 'Turkish and German receipts: every number, date and tax line reads right in both languages', 'acc-work', { state: 'asked_you', parentId: 's-lead' }, [[40, me('Make the receipts right in Turkish and German.')], ...did(33, 'Bash', { command: 'npm test -- receipts' }, '38 passed'), [8, says('Both languages are right for new receipts. For the old ones I need one word from you.')], [7, question]]),
     chat('s-limit', 'Price rounding', 'acc-personal', { state: 'account_limit', limitResetsAt: new Date(now + 95 * MIN).toISOString() }, [[60, me('One rule for rounding, in one place.')], [22, says('The rule stands in one place now, with 12 cases from real receipts. The last three callers are left.')], [21, { type: 'error', text: 'You have reached your limit.' }]]),
     chat('s-crash', 'Move orders to Postgres', 'acc-gemini', { state: 'crashed' }, [[90, me('Move the orders to Postgres, table by table.')], [32, says('Two of three tables are over and the counts agree. The third has 4 million rows, so I copy it in parts.')], [28, { type: 'error', text: 'The CLI ended by itself (exit code 137)' }]]),
+    chat('s-read', 'Arama sayfası neden yavaş', 'acc-work', {}, [
+      [190, me('The search page is slow since Monday. Find out why.')],
+      ...did(188, 'Grep', { pattern: 'searchOrders' }), ...did(187, 'Read', { file_path: '/Users/demo/code/harbor/src/search/index.ts' }),
+      [186, says('I measure first, on the copy of the shop.')],
+      ...did(185, 'Bash', { command: 'node scripts/bench-search.mjs' }, 'p50 310 ms'),
+      [184, says('The page asks the database once for each row.')],
+      ...did(183, 'Edit', { file_path: '/Users/demo/code/harbor/src/search/index.ts' }), ...did(182, 'Bash', { command: 'npm test -- search' }, '2 failed', false),
+      [181, { type: 'assistant_text', text: 'Two tests still count the old queries. I mend them.' }],
+      ...did(180, 'Edit', { file_path: '/Users/demo/code/harbor/test/search.test.ts' }),
+      [178, says('The page asks the database once now. It answers in **40 ms**, down from 310.')], [178, over],
+      [25, me('Türkçe aramada sonuçlar eksik geliyor: "ığdır" yazınca hiçbir şey çıkmıyor, "IĞDIR" yazınca çıkıyor. Nedenini bul, düzelt, sonra bana ne değiştirdiğini kısaca anlat.')],
+      ...did(24, 'Bash', { command: 'node scripts/try-search.mjs "ığdır"' }, '0'),
+      [16, says(TURKISH)], [16, over],
+    ]),
     chat('s-new', 'Refund flow', 'acc-work', { state: 'starting', createdAt: ago(0), lastTurnAt: null }),
     chat('s-empty', 'Ideas for spring', 'acc-gemini', { createdAt: ago(300), lastTurnAt: null }),
     chat('s-out', 'Find the 214 missing returns', 'acc-personal', { projectId: other.id, openElsewhere: true, found: 'terminal', closedAt: null, card: undefined, state: 'working', step: { text: WAITS_FOR_USER, since: ago(6) } }, [[45, me('The returns report for November has 214 rows fewer than the shop itself shows. Find out why, but do not change anything before you have told me.')], ...did(40, 'Grep', { pattern: 'country' }), [8, says('I found them. All 214 are returns without a country: they came in through the old return form, which did not ask for one. The report leaves out every row without a country, so nobody noticed.')], [6, { ...question, requestId: 's-q2', questions: [{ ...question.questions[0]!, question: 'What shall I do with the 214 returns that have no country?' }] }]]),
@@ -132,6 +166,6 @@ export function withSideDay(data: DemoData, long = false, now = Date.now()): Dem
   const pair = (a: Id, b: Id, sent: number, got: number, min: number) => ({ a, b, roundTrips: 0, sent, got, firstAt: ago(66), lastAt: ago(min) });
   const pairs = [pair('s-design', 's-front', 13, 11, 1), pair('s-front', 's-lead', 1, 0, 20), pair('s-design', 's-lead', 0, 1, 63)];
   const events = Object.entries(lines).flatMap(([chatId, of]) => of.map(([min, item], i): EngineEvent => ({ type: 'transcript', event: { chatId, seq: i + 1, at: ago(min), item } })));
-  const state = { ...snap.state, projects: [project, other], tasks: [], chats, messages, messagesHidden: 0, pairs, removedChats: [], rules: snap.state.rules.filter((r) => r.scope.level === 'app') };
+  const state = { ...snap.state, ownScreen: { claude: true, gemini: true, local: false, grok: false } as typeof snap.state.ownScreen, projects: [project, other], tasks: [], chats, messages, messagesHidden: 0, pairs, removedChats: [], rules: snap.state.rules.filter((r) => r.scope.level === 'app') };
   return { ...data, events: [{ type: 'snapshot', state }, ...events], live: [[]], older: [], tick: undefined, lookedAt: ago(60), ready: [] };
 }

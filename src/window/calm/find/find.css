@@ -1,0 +1,72 @@
+/* What comes up for a moment: the search, menus, notes, tips, the list of messages; and the frame of a terminal. Values: ../values.css.
+   All of it lies on the same ground: a card with a thin edge and a soft shadow. The line that has the keys is grey, never blue. */
+
+/* ---------- the search ---------- */
+dialog.cf{width:min(760px,calc(100vw - 48px));height:min(70vh,640px);margin-top:min(13vh,120px);padding:0;border:1px solid var(--c-edge);border-radius:var(--c-r-card);background:var(--c-card);color:var(--c-ink);font:var(--c-words);box-shadow:var(--c-side-lift);overflow:hidden}
+dialog.cf[open]{display:flex;flex-direction:column}
+dialog.cf::backdrop{background:light-dark(rgb(20 26 34/.18),rgb(0 0 0/.5))}
+.cf-field{flex:none;display:flex;align-items:center;gap:12px;height:60px;padding:0 var(--c-pad);border-bottom:1px solid var(--c-line)}
+.cf-field input{flex:1;height:100%;padding:0;border:0;background:none;outline:0;color:var(--c-ink);font:400 18px/24px var(--c-font)}
+.cf-field input::placeholder{color:var(--c-ink3)}
+.cf-back{display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 10px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);color:var(--c-ink2);font:var(--c-small)}.cf-back:hover{color:var(--c-ink)}.cf-back svg.ic{width:9px;height:9px}
+.cf-list{flex:1;overflow-y:auto;padding:4px 10px 14px;overscroll-behavior:contain;scroll-padding:12px}
+.cf-list h3{padding:14px 12px 5px;font:var(--c-small);font-weight:600;color:var(--c-ink2)}.cf-list h3[data-is=waits]{color:var(--c-waits)}
+.cf-list .cf-chat{display:flex;align-items:center;gap:8px;font-weight:400}.cf-chat b{color:var(--c-ink);font-weight:600}
+.cf-row{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:0 12px;width:100%;padding:7px 12px;border-radius:8px;font:var(--c-words)}
+.cf-row[aria-selected=true]{background:color-mix(in srgb,var(--c-ink) 8%,transparent)}
+.cf-lead{display:flex;justify-content:center;height:21px;align-items:center;color:var(--c-ink3)}
+.cf-main>*{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cf-main b{font-weight:500;color:var(--c-ink1)}.cf-main mark{background:none;color:var(--c-ink);font-weight:700}
+.cf-says{font:var(--c-small);color:var(--c-ink2)}.cf-row[data-is=waits]:not([data-kind=project]) .cf-says{color:var(--c-waits)}.cf-row[data-is=failed] .cf-says{color:var(--c-failed)}
+.cf-main.one{display:flex;gap:10px;align-items:baseline}.cf-main.one b{flex:none;max-width:70%}.cf-main.one .cf-says{flex:0 1 auto;color:var(--c-ink3)}
+.cf-text{color:var(--c-ink2)}.cf-main>.cf-text{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}.cf-row[data-kind=said] .cf-says{color:var(--c-ink3)}
+.cf-end{display:flex;gap:14px;font:var(--c-small);line-height:21px;color:var(--c-ink3);white-space:nowrap;font-variant-numeric:tabular-nums}.cf-end time{min-width:34px;text-align:right}
+.cf kbd{font:var(--c-small);color:var(--c-ink3)}
+/* an agent is its dot, as on the map: full at work, hollow without a sign, grey when it is over */
+.cf-dot{width:8px;height:8px;border-radius:50%;background:currentColor}.cf-dot[data-is=silent]{background:none;box-shadow:inset 0 0 0 1.6px currentColor}.cf-dot[data-is=over]{color:var(--c-ink3)}.cf-dot[data-is=failed]{color:var(--c-failed)}
+.cf-more{grid-column:2/-1;color:var(--c-ink2);font:var(--c-small);line-height:21px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cf-none{padding:18px 12px;color:var(--c-ink2)}
+.cf-foot{flex:none;display:flex;gap:20px;align-items:center;height:38px;padding:0 var(--c-pad);border-top:1px solid var(--c-line);font:var(--c-small);color:var(--c-ink2)}.cf-foot kbd{margin-right:4px;color:var(--c-ink)}.cf-foot [role=status]{margin-left:auto;color:var(--c-ink3)}
+
+/* ---------- menus ---------- */
+[data-pages=new] :is(.ui-menu,.ui-pop){border:1px solid var(--c-edge);border-radius:var(--c-r-tip);background:var(--c-card);box-shadow:var(--c-side-lift);color:var(--c-ink);font:var(--c-words)}
+[data-pages=new] .ui-menu{min-width:240px;max-width:min(380px,calc(100vw - 16px));padding:5px}
+[data-pages=new] .ui-menu button{height:32px;padding:0 10px;border-radius:6px;font:var(--c-words)}
+[data-pages=new] .ui-menu button:is(:hover,:focus-visible):not(:disabled){background:color-mix(in srgb,var(--c-ink) 8%,transparent);outline:0}
+[data-pages=new] .ui-menu button:disabled{color:var(--c-ink3);opacity:.75}
+[data-pages=new] .ui-menu button>span:first-child{overflow:hidden;text-overflow:ellipsis}
+[data-pages=new] .ui-menu hr{width:calc(100% - 20px);margin:5px 10px;border-color:var(--c-line)}
+[data-pages=new] .ui-menu kbd{font:var(--c-small);color:var(--c-ink3)}
+/* the menu of a chat: its settings with how each is set, then what can be done with it */
+.cf-menu{width:320px;max-height:min(560px,calc(100vh - 120px));overflow-y:auto}
+[data-pages=new] .cf-menu button.pick{height:auto;min-height:32px;padding:6px 10px;white-space:normal}
+.cf-menu .v{color:var(--c-ink2);font:var(--c-small);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cf-menu .v svg.ic{width:9px;height:9px;margin-left:8px;color:var(--c-ink3)}
+.cf-menu button>span:first-child{flex:none}.cf-menu .v{flex:0 1 auto;margin-left:auto}.cf-menu button.pick>span:first-child{flex:1}
+.cf-menu .pick small{display:block;color:var(--c-ink2);font:var(--c-small)}
+.cf-menu .back{justify-content:flex-start!important;gap:8px!important;margin-bottom:4px}.cf-menu .back svg.ic{width:11px;height:11px;color:var(--c-ink3)}.cf-menu .back b{font-weight:600}
+.cf-menu .on{flex:none;color:var(--c-ink);font-size:13px}
+.cf-menu p{padding:4px 10px 6px;font:var(--c-small);color:var(--c-ink2);white-space:normal}.cf-menu p.row{display:flex;justify-content:space-between;gap:16px}
+
+/* ---------- tips ---------- */
+.cf-tip{position:fixed;inset:0 auto auto 0;margin:0;max-width:340px;padding:6px 10px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);background:light-dark(#fff,#24282c);color:var(--c-ink1);font:var(--c-small);box-shadow:0 6px 18px var(--c-lift);white-space:pre-line;overflow-wrap:anywhere;pointer-events:none;opacity:0;transition:opacity .12s}
+
+/* ---------- notes ---------- */
+[data-pages=new] .toasts{inset:auto auto 20px 24px;max-width:min(460px,calc(100% - 48px));max-height:60%;align-items:flex-start;z-index:12}
+[data-pages=new] .toasts>*{align-self:flex-start}[data-pages=new] .undos{align-items:flex-start}
+[data-pages=new] .toast{min-height:40px;padding:9px 16px;gap:18px;border:1px solid var(--c-edge);border-radius:var(--c-r-tip);background:var(--c-card);box-shadow:var(--c-side-lift);color:var(--c-ink);font:var(--c-words);animation:cf-in .18s ease-out}
+[data-pages=new] .toast .ui-button{height:24px;padding:0;background:none;border-radius:0;color:var(--c-ink);font:var(--c-words);font-weight:600;border-bottom:1px solid var(--c-edge)}[data-pages=new] .toast .ui-button:hover{border-color:currentColor}
+@keyframes cf-in{from{opacity:0;translate:0 6px}}
+
+/* ---------- what the chats wrote to each other ---------- */
+[data-pages=new] .log{border:0;border-top:1px solid var(--c-line);border-radius:0;background:var(--c-ground)}
+[data-pages=new] .log header{height:44px;padding:0 20px 0 24px;gap:12px}[data-pages=new] .log header strong{font:var(--c-words);font-weight:600}[data-pages=new] .log header .where{font:var(--c-small);color:var(--c-ink3)}
+[data-pages=new] .log .rows{padding:0 14px 12px}
+[data-pages=new] .lr{padding:7px 10px;border-radius:8px;grid-template-columns:52px minmax(200px,340px) minmax(150px,1fr) 80px;font:var(--c-words)}
+[data-pages=new] .lr:hover{background:color-mix(in srgb,var(--c-ink) 6%,transparent)}
+[data-pages=new] .lr time{color:var(--c-ink3);font:var(--c-small)}[data-pages=new] .lr .verb{color:var(--c-ink3)}[data-pages=new] .lr .gist .ans{color:var(--c-ink2)}[data-pages=new] .lr .state{font:var(--c-small);color:var(--c-ink3);text-align:right}[data-pages=new] .lr .state.failed{color:var(--c-failed)}
+[data-pages=new] .waits{padding:14px 14px 10px}[data-pages=new] .waits>h2{font:var(--c-words);font-weight:600}[data-pages=new] .waits b{font-weight:500}[data-pages=new] .waits small{color:var(--c-ink2)}
+
+/* ---------- a terminal: its frame. What stands in it is drawn by the CLI ---------- */
+.s-term>.screen-box{padding:4px 0 0 12px;border:0;border-radius:0}
+.s-term .screen>p{color:var(--c-ink2);font:var(--c-words)}
+[data-pages=new] .ui-bar.screen-hint{left:auto;right:14px;bottom:14px;width:auto;border:1px solid var(--c-edge);border-radius:var(--c-r-tip);background:var(--c-card);box-shadow:var(--c-side-lift);color:var(--c-ink2);font:var(--c-small)}

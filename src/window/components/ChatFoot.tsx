@@ -42,18 +42,18 @@ export function ChatFoot({ own, ...props }: ChatFootProps & { own: boolean }) {
   );
 }
 
-// What waits for the user's word: one at a time, right above the text field.
-function Asks({ model, c, run, onAnswered }: ChatFootProps) {
+// What waits for the user's word: one at a time, right above the text field. whole: a request shows all of itself at once.
+export function Asks({ model, c, run, onAnswered, whole }: ChatFootProps & { whole?: boolean }) {
   const { open, asks } = model.infoOf(c);
   const [p, q] = [open[0], asks[0]];
   const answered = (requestId: string) => () => onAnswered(c.id, requestId);
   if (p) {
     const { requestId, tool, input } = p;
-    return <PermissionCard requestId={`${c.id}:${requestId}`} tool={tool} input={input} of={open.length + asks.length} onAnswer={(allow) => void run({ type: 'answer_permission', chatId: c.id, requestId, allow }).then(answered(requestId))} />;
+    return <PermissionCard whole={whole} requestId={`${c.id}:${requestId}`} tool={tool} input={input} of={open.length + asks.length} onAnswer={(allow) => void run({ type: 'answer_permission', chatId: c.id, requestId, allow }).then(answered(requestId))} />;
   }
   if (!q) return null;
   const { requestId, questions, raw } = q;
-  return <QuestionCard field of={asks.length} id={`${c.id}:${requestId}`} questions={questions} raw={raw} onAnswer={(answers) => void run({ type: 'answer_question', chatId: c.id, requestId, answers }).then(answered(requestId))} />;
+  return <QuestionCard field={!whole} of={asks.length} id={`${c.id}:${requestId}`} questions={questions} raw={raw} onAnswer={(answers) => void run({ type: 'answer_question', chatId: c.id, requestId, answers }).then(answered(requestId))} />;
 }
 
 // Always one line high: the real terminal above keeps its size when a turn begins or ends.
@@ -75,7 +75,7 @@ function Now({ model, c, run }: { model: Model; c: Chat; run: Run }) {
   );
 }
 
-function Took({ since }: { since: string }) {
+export function Took({ since }: { since: string }) {
   const [, tick] = useState(0);
   useEffect(() => {
     const t = setInterval(() => tick((n) => n + 1), 1000);

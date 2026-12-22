@@ -13,24 +13,25 @@ export interface Word {
 }
 
 export const SILENT_MS = 6 * 60_000;
-const NAMED = 3; // of those that it leads or writes with; the rest is a number
+const NAMED = 2; // of those that it leads or writes with; the rest is a number
 
 export const lastSign = (a: ChatAgent): IsoTime => a.lastAt ?? a.wokenAt ?? a.startedAt;
 export const isSilent = (a: ChatAgent, now: number): boolean => a.state === 'working' && now - Date.parse(lastSign(a)) >= SILENT_MS;
 const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 
-// What it is to him who leads it and where it runs.
-export function originOf(model: Model, c: Chat): Word[] {
-  const up = model.chat(c.parentId) ?? model.named(c.startedBy?.chatId);
-  const name = up ? nameOf(up) : c.startedBy?.name;
-  const place = c.closedAt ? 'closed' : c.found || c.openElsewhere ? `in ${foundPlace(c, 'your')}`.replace(/^in the Claude app$/, 'in the Claude app') : null;
-  return [
-    ...(name ? [{ key: 'up', text: `Started by ${name}`, ...(up && model.chat(up.id) ? { to: { kind: 'chat' as const, id: up.id } } : {}) }] : []),
-    ...[model.project(c.projectId)?.name, model.task(c.taskId)?.name, place].flatMap((text, i) => (text ? [{ key: `at${i}`, text }] : [])),
-  ];
+// Its project, its task, and where it runs: beside the account.
+export function placeOf(model: Model, c: Chat): string {
+  const place = c.closedAt ? 'closed' : c.found || c.openElsewhere ? `in ${foundPlace(c, 'your')}` : null;
+  return [model.project(c.projectId)?.name, model.task(c.taskId)?.name, place].filter(Boolean).join(' · ');
 }
 
-// Whom it leads, its agents by how it stands with them, and with whom it writes.
+function originOf(model: Model, c: Chat): Word[] {
+  const up = model.chat(c.parentId) ?? model.named(c.startedBy?.chatId);
+  const name = up ? nameOf(up) : c.startedBy?.name;
+  return name ? [{ key: 'up', text: `For ${name}`, ...(up && model.chat(up.id) ? { to: { kind: 'chat' as const, id: up.id } } : {}) }] : [];
+}
+
+// For whom it works, whom it leads, its agents by how it stands with them, and with whom it writes.
 export function aroundOf(model: Model, c: Chat): Word[] {
   const kids = model.chats.filter((k) => k.id !== c.id && (k.parentId === c.id || (!k.parentId && k.startedBy?.chatId === c.id)));
   const agents = c.agents ?? [];
@@ -40,6 +41,7 @@ export function aroundOf(model: Model, c: Chat): Word[] {
   const near = new Set([c.id, ...kids.map((k) => k.id), c.parentId, c.startedBy?.chatId]);
   const talks = lettersWith(model, c.id);
   return [
+    ...originOf(model, c),
     ...some(kids.map((k): Word => ({ key: k.id, text: nameOf(k), to: { kind: 'chat', id: k.id } })), 'Leads '),
     ...team('work', `${many(work.length, 'agent')} at work`, work, `${many(work.length, 'agent')} at work`),
     ...(silent.length ? [{ key: 'silent', text: `${silent.length} silent`, to: { kind: 'silent' as const, chatId: c.id } }] : []),

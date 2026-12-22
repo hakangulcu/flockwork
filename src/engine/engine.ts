@@ -1871,7 +1871,8 @@ export class Engine {
                   : null,
               }
             : {}),
-          models: probe.models,
+          // A CLI that lists none this time (a timeout) says nothing about those it had. A local server's list is what it has.
+          models: probe.models.length || !probe.installed || probe.signedIn === false || account.provider === 'local' ? probe.models : account.models,
           cliVersion: probe.cliVersion,
           testedVersion: probe.installed ? probe.testedVersion : null,
         });
@@ -8330,6 +8331,9 @@ export class Engine {
         if (closed) throw new Error(closed);
         const parent = cmd.parentId ? this.chat(cmd.parentId) : null; // throws when it is not in the app
         if (parent && this.onlyAnswers(parent)) throw new Error(noManager(parent));
+        if (parent?.found) throw new Error(`"${parent.name}" is only shown from where it is open: no chat goes under it.`);
+        const refused = cmd.firstMessage && commandRefusal(cmd.firstMessage);
+        if (refused) throw new Error(refused);
         if (cmd.coder) {
           if (!task) throw new Error('Only a chat in a task can answer for the code.');
           this.assertCanCode(task);
@@ -8364,15 +8368,14 @@ export class Engine {
           task.coderChatId = chat.id;
           this.saveTask(task);
         }
-        // The chat exists from here on: a failing first message goes to its transcript, and the reply still
-        // carries the chat, so a retry does not create a second one.
+        if (!account.models.length) this.runtime(chat.id).pendingStart = { model: wantedModel, effort: wantedEffort, fromTool: false };
+        // A first message that is refused opens no chat: the one who asked still has the text, and a retry makes no second chat.
         try {
-          if (!account.models.length) this.runtime(chat.id).pendingStart = { model: wantedModel, effort: wantedEffort, fromTool: false };
-          this.ensureProcess(chat);
           if (cmd.firstMessage) await this.userSend(chat, cmd.firstMessage);
+          else this.ensureProcess(chat);
         } catch (err) {
-          const text = `The first message could not be sent: ${err instanceof Error ? err.message : String(err)}`;
-          this.transcript(chat.id, { type: 'error', text });
+          if (this.chats.has(chat.id)) await this.removeChat(chat);
+          throw err;
         }
         return chat;
       }

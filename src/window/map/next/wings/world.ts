@@ -2,8 +2,9 @@
 // place; who is new comes behind the others. No sizes and no drawing here.
 import { asksHim, atWork, talks, teams, wordsOf, works, type MapAgent, type MapChat, type MapEvent, type MapState } from '../../../../shared/map-data';
 import type { Id, Message, TranscriptEvent } from '../../../../shared/protocol';
+import { MIN, HALVES, WINGS, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Squad, type Talk, type Trip, type Wing, isSilent, one } from './model';
 import { clockOf } from '../../../calm/parts';
-import { MIN, HALVES, WINGS, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Say, type Trip, type Wing, isSilent, one } from './model';
+import { nameOf } from '../../../../shared/says';
 import { clean } from './text';
 
 export interface Input {
@@ -15,7 +16,7 @@ export interface Input {
 const SAYS = 14; // sentences that are kept of a chat
 const FEW = 9; // up to so many agents stand on one side
 const MANY = 12; // from here on a chat has many: one line for each, and a list of what came out
-const MARKS = 60; // of those that ended: more are only counted
+const MARKS = 90; // of those that ended: more are only counted
 const BRIEF = 20; // letters of a name
 const RECENT = 3 * 60 * MIN; // work where nothing went on for longer is older
 const WORKS = 8; // pieces of work at rest that still stand there
@@ -45,11 +46,12 @@ export function short(c: Chat): string {
 export const doing = (a: Agent): string => (a.now.step && !NOISE.test(a.now.step) ? a.now.step : '');
 export const why = (a: Agent): string => doing(a) || (a.now.result ? clean(a.now.result) : '');
 
+const day = (m: Model, at: number) => (new Date(at).toDateString() === new Date(m.now).toDateString() ? '' : `${new Date(at).toLocaleDateString('en', { weekday: 'short' })} `);
 // What stands at the top right of its card.
 export function stateOf(m: Model, c: Chat): ChatState {
   if (c.asks !== null) return { k: 'asks', text: 'Asks you' };
   if (c.now.state === 'crashed') return { k: 'failed', text: 'Failed' };
-  if (c.now.state === 'account_limit') return { k: 'limit', text: c.now.limitResetsAt ? `At its limit until ${clock(Date.parse(c.now.limitResetsAt))}` : 'At its limit' };
+  if (c.now.state === 'account_limit') return { k: 'limit', text: `At its limit${c.now.limitResetsAt ? ` until ${day(m, Date.parse(c.now.limitResetsAt))}${clock(Date.parse(c.now.limitResetsAt))}` : ''}` };
   const min = (m.now - c.last) / MIN;
   if (c.works) return { k: 'works', text: min < 1.5 ? 'Now' : `${lasted(m.now - c.last)} ago` };
   const far = m.now - c.last > 20 * 60 * MIN;
@@ -87,7 +89,7 @@ export function sync(m: Model, { app, transcripts, project }: Input, now: number
   const busy = all.length - rests.length;
   const older = new Set(rests.filter((w, i) => i >= WORKS - busy || (busy + i > 0 && now - Date.parse(w.lastAt) > RECENT)));
   const here = all.filter((w) => !older.has(w));
-  m.older = rests.filter((w) => older.has(w)).flatMap((w) => w.chats.map((c) => ({ id: c.id, name: known.get(c.id)?.name ?? '' })));
+  m.older = rests.filter((w) => older.has(w)).flatMap((w) => w.chats.map((c) => ({ id: c.id, name: known.has(c.id) ? nameOf(known.get(c.id)!) : '' })));
 
   const orders = new Map<Id, Message>();
   for (const x of app.messages) if (x.from === 'user' && x.kind === 'user' && !x.byApp && x.status !== 'dropped' && x.status !== 'failed') orders.set(x.to, x);
@@ -107,10 +109,10 @@ export function sync(m: Model, { app, transcripts, project }: Input, now: number
       const parent = member.by && member.by !== 'user' ? m.byId.get(member.by) : undefined;
       c.parent = parent?.is === 'chat' ? parent : null;
       c.his = member.by === 'user';
-      c.by = c.parent || c.his ? null : ((member.by && known.get(member.by)?.name) ?? member.byName ?? null);
+      c.by = c.parent || c.his ? null : (member.by && known.has(member.by) ? nameOf(known.get(member.by)!) : (member.byName ?? null));
       c.kids = [];
       c.now = now1;
-      c.name = now1.name;
+      c.name = nameOf(now1);
       c.vendor = account?.provider ?? null;
       c.account = account?.name ?? '';
       const says = saysOf(transcripts[c.id]);
@@ -119,7 +121,7 @@ export function sync(m: Model, { app, transcripts, project }: Input, now: number
       c.order = order ? { at: Date.parse(order.at), text: wordsOf(order) } : null;
       c.asks = asksHim(now1) ? (now1.openRequests?.[0]?.question ?? now1.needs?.[0]?.what ?? now1.screenWaits ?? now1.step?.text ?? '') : null;
       c.works = atWork(now1);
-      c.last = Math.max(c.born, c.says.at(-1)?.at ?? 0, time(now1.lastTurnAt) ?? 0, c.works ? (time(now1.step?.since) ?? 0) : 0);
+      c.last = Math.max(now1.found && now1.lastTurnAt ? 0 : c.born, c.says.at(-1)?.at ?? 0, time(now1.lastTurnAt) ?? 0, c.works ? (time(now1.step?.since) ?? 0) : 0);
       m.byId.set(c.id, c);
       chats.push(c);
       (c.parent ? c.parent.kids : m.roots).push(c);
@@ -127,21 +129,36 @@ export function sync(m: Model, { app, transcripts, project }: Input, now: number
     }
   changed ||= chats.length !== m.chats.length;
   m.chats = chats;
+  // One looks first at who asks him, then at what failed, then where most goes on.
+  const urgent = (c: Chat): number => (c.asks !== null ? 1e6 : c.now.state === 'crashed' ? 1e5 : c.agents.filter(isLive).length + (c.works ? 0.5 : 0));
+  const most = (l: readonly Chat[]) => [...l].sort((a, b) => urgent(b) - urgent(a) || b.last - a.last)[0]?.id ?? null;
+  if (!m.first || !m.byId.has(m.first) || m.clock < OPENS) m.first = most(chats);
+  // His chats stand in the order of their news when the map opens; who comes later stands above the others.
+  const news = (c: Chat): number => (tree(c).some((x) => x.id === m.first) ? 6e15 : tree(c).some((x) => x.asks !== null) ? 4e15 : tree(c).some((x) => x.works) ? 2e15 : 0) + Math.max(...tree(c).map((x) => x.last));
+  const place = new Map(m.clock < OPENS ? [] : m.order.map((id, i) => [id, i]));
+  m.roots.sort((a, b) => (place.get(a.id) ?? -1) - (place.get(b.id) ?? -1) || news(b) - news(a));
+  m.order = m.roots.map((c) => c.id);
+  // One chat shows who its agents are: the one he pressed, else the first of those that have some.
+  const open = m.unfolded ? m.byId.get(m.unfolded) : undefined;
+  if (open?.is !== 'chat' || !open.agents.length || (m.clock < OPENS && !m.sel)) m.unfolded = most(chats.filter((c) => c.agents.length));
   m.agents = chats.flatMap((c) => c.agents);
   talksOf(m, app, project, now);
+  newest(m);
   if (m.hov && !stands(m, m.hov)) m.hov = null;
   return changed;
 }
 
+export const OPENS = 1500; // ms of its own clock in which it still finds its order
+const tree = (c: Chat): Chat[] => [c, ...c.kids.flatMap(tree)];
 const stands = (m: Model, id: string) => m.byId.has(id) || m.talks.has(id) || id === 'you' || id === 'older' || id.startsWith('done:');
 
 function newChat(now: MapChat, vis: number): Chat {
   const born = Date.parse(now.createdAt);
   return {
     is: 'chat', id: now.id, now, name: now.name, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, says: [], order: null, asks: null, works: false, last: born, agents: [], done: [], teams: [], groups: [],
-    up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, brief: { L: false, R: false },
-    t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], before: [], foot: [] },
-    x: NaN, y: NaN, X: 0, Y: 0, vis, askH: 0, askY: 0, U: 0, D: 0, sU: 0, sD: 0, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, rows: new Map(),
+    up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, brief: { L: false, R: false },
+    t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], foot: [] },
+    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, askH: 0, askY: 0, U: 0, D: 0, sU: 0, sD: 0, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
   };
 }
 
@@ -199,6 +216,7 @@ function agentsOf(m: Model, c: Chat, was: ReadonlyMap<Id, Chat | Agent>, now: nu
   c.done = ended.filter((a) => a.state === 'done').flatMap((a) => (m.byId.get(a.id)?.is === 'agent' ? [m.byId.get(a.id) as Agent] : []));
   c.big = c.agents.length > MANY;
   place(c);
+  if (c.big) squadsOf(c);
   return old.length !== c.agents.length || old.some((a, i) => a !== c.agents[i]);
 }
 
@@ -206,13 +224,13 @@ const PREFIX = /^(\w[\w ]*):\s*(\S.*)$/;
 function shorter(name: string, team: string | undefined): string {
   if (!team) return name;
   const own = PREFIX.exec(name)?.[2] ?? (name.toLowerCase().startsWith(team.toLowerCase()) ? name.slice(team.length).replace(/^[\s,:#–—-]+/, '') : name);
-  return cap(own.replace(/(?<=\p{L})-(?=\p{L})/gu, ' ')) || name;
+  return /\p{L}{2}/u.test(own) ? cap(own.replace(/(?<=\p{L})-(?=\p{L})/gu, ' ')) : name; // a number alone is no name
 }
 
 function newAgent(now: MapAgent, chat: Chat, app: number): Agent {
   return {
     is: 'agent', id: now.id, chat, now, name: now.name, full: now.name, group: null, up: null, sub: [], born: Date.parse(now.startedAt), end: null, last: null, st: 'work', side: null, half: 'up', indent: false, head: null,
-    x: 0, y: 0, gx: 0, gy: 0, rx: 0, ry: 0, sg: 1, app, nw: 0, fold: false,
+    x: 0, y: 0, fx: 0, fy: 0, gx: 0, gy: 0, rx: 0, ry: 0, sg: 1, app, nw: 0, fold: false, spot: null, slot: 0, note: null,
   };
 }
 
@@ -259,6 +277,62 @@ function place(c: Chat): void {
   }
 }
 
+// The same agents as dots: a team is a step of a workflow, else those of one kind. Two steps of one piece of work mirror each
+// other: the same area stands at the same height above and below.
+const KINDS: Record<string, string> = { implementer: 'Builders', reviewer: 'Reviews' };
+const areaOf = (a: Agent) => /:\s*(.*)$/.exec(a.full)?.[1] ?? a.full;
+function squadsOf(c: Chat): void {
+  const all = new Map<string, Squad>();
+  for (const a of c.agents) {
+    const { run, kind } = (a.up ?? a).now;
+    const key = run ? [run.name, run.phase].filter(Boolean).join(', ') : (KINDS[kind.split(':').at(-1)!] ?? 'Research');
+    if (!all.has(key)) all.set(key, { key, flow: !!run, list: [] });
+    all.get(key)!.list.push(a);
+  }
+  // Who has a ground keeps it; of the new ones the largest first.
+  const was = c.squads.map((s) => s.key);
+  const place = (s: Squad) => (was.includes(s.key) ? was.indexOf(s.key) : was.length);
+  c.squads = [...all.values()].sort((a, b) => place(a) - place(b) || (a.flow && b.flow ? 0 : b.list.length - a.list.length));
+  const old = new Map(c.parts.map((p) => [`${p.squad.key}|${p.half}${p.side}`, p.len]));
+  c.parts = [];
+  const set = (squad: Squad | undefined, ...at: [Half, Wing][]) =>
+    at.forEach(([half, side], i) => {
+      if (!squad) return;
+      const list = squad.list.filter((_, n) => n % at.length === i);
+      const part: Part = { squad, half, side, list, goesOn: i > 0, len: old.get(`${squad.key}|${half}${side}`), head: 0, n: list.length };
+      list.forEach((a, n) => {
+        a.spot = part;
+        a.slot = n;
+      });
+      c.parts.push(part);
+    });
+  const [uL, uR, dL, dR] = [['up', 'L'], ['up', 'R'], ['dn', 'L'], ['dn', 'R']] as [[Half, Wing], [Half, Wing], [Half, Wing], [Half, Wing]];
+  const [flow, own] = [c.squads.filter((s) => s.flow), c.squads.filter((s) => !s.flow)];
+  if (c.squads.length > 4) {
+    // Many teams: each on the part of the wings that is emptiest.
+    const load = new Map([uL, uR, dL, dR].map((q) => [q, 0]));
+    for (const s of c.squads) {
+      const at = [...load].reduce((x, y) => (y[1] < x[1] ? y : x))[0];
+      load.set(at, load.get(at)! + s.list.length + 6);
+      set(s, at);
+    }
+  } else if (flow.length) {
+    own.forEach((s, i) => set(s, i ? dL : uL));
+    flow.forEach((s, i) => (own.length ? set(s, i ? dR : uR) : set(s, [uR, dR, uL, dL][i]!)));
+    const first = new Map(flow[0]!.list.map((a) => [areaOf(a), a.slot]));
+    const next = flow[1]?.list ?? [];
+    if (new Set(next.map(areaOf)).size === next.length && next.every((a) => first.has(areaOf(a)))) for (const a of next) a.slot = first.get(areaOf(a))!;
+  } else if (own.length === 1) set(own[0], uL, uR, dL, dR);
+  else {
+    set(own[0], uL, dL);
+    if (own.length === 2) set(own[1], uR, dR);
+    else {
+      set(own[1], uR);
+      set(own[2], dR);
+    }
+  }
+}
+
 /* ---------- who talks with whom ---------- */
 
 function talksOf(m: Model, app: MapState, project: Id, now: number): void {
@@ -281,9 +355,27 @@ function talksOf(m: Model, app: MapState, project: Id, now: number): void {
     const before = new Map(old?.list.map((x) => [x.of, x]));
     const list = (lists.get(t.key) ?? []).map((x) => before.get(x.of) ?? x);
     const [first, second] = a.born <= b.born ? [a, b] : [b, a];
-    m.talks.set(t.key, { key: t.key, a: first, b: second, list, count: Math.max(list.length, t.sent + t.got), last: Date.parse(t.lastAt), rows: old?.rows ?? new Map() });
+    m.talks.set(t.key, { key: t.key, a: first, b: second, list, count: Math.max(list.length, t.sent + t.got), last: Date.parse(t.lastAt), now: false });
   }
 }
+
+// Which word is the newest one around one lead: it is the large one. Asked again as time goes on.
+export const leadOf = (t: Talk): Chat | null => (t.a.parent === t.b ? t.b : t.b.parent === t.a ? t.a : null);
+export const around = (t: Talk): string => leadOf(t)?.id ?? (t.a.parent === t.b.parent ? (t.a.parent?.id ?? 'you') : t.key);
+export function newest(m: Model): void {
+  m.newest = new Map();
+  m.loud = new Set();
+  for (const t of m.talks.values()) {
+    t.now = m.now - t.last < one(m, 'fresh') * MIN;
+    const last = t.list.at(-1);
+    if (!last) continue;
+    const had = m.newest.get(around(t));
+    if (!had || last.at >= had.at) m.newest.set(around(t), last);
+    const lead = leadOf(t);
+    if (t.now && lead) m.loud.add(lead === t.a ? t.b.id : t.a.id);
+  }
+}
+export const lastOf = (t: Talk, c: Chat): Msg | null => t.list.findLast((x) => x.from === c) ?? null;
 
 /* ---------- what is joined to the one that is open ---------- */
 
@@ -325,7 +417,11 @@ export function send(m: Model, all: readonly MapEvent[]): void {
     else if (e.is !== 'said' && e.is !== 'gave') path = null;
     else if (e.who === 'user') path = other?.is === 'chat' && other.his ? { order: other } : null;
     else if (who?.is !== 'chat') path = null;
-    else if (other?.is === 'chat') path = { from: who, to: other };
+    else if (other?.is === 'chat') {
+      path = { from: who, to: other };
+      const last = m.talks.get(who.id < other.id ? `${who.id}|${other.id}` : `${other.id}|${who.id}`)?.list.at(-1);
+      if (last?.from === who) last.sent = m.clock;
+    }
     else if (e.other === 'user' && who.his) path = { back: who };
     if (path && m.trips.length < MOST_TRIPS) m.trips.push({ path, t0: m.clock, ms: 'from' in path || 'order' in path ? 1300 : 1000 });
   }

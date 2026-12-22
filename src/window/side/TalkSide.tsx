@@ -3,7 +3,7 @@
 import { useContext, useEffect, useState } from 'react';
 import type { Id, Message } from '../../shared/protocol';
 import { nameOf } from '../../shared/says';
-import { Row, clockOf } from '../calm/parts';
+import { Sign, Time, clockOf } from '../calm/parts';
 import { useUnfolded } from '../components/chat';
 import { Markdown } from '../components/Markdown';
 import { gist } from '../exchanges';
@@ -11,7 +11,7 @@ import { preview } from '../markdown';
 import type { Model } from '../model';
 import { LoadLines } from '../state/transcript';
 import { countOf, lettersOf, lineOf } from './letters';
-import { Body, Foot, Frame, Go, Named, type SideProps } from './parts';
+import { Body, Foot, Frame, Go, Named, Words, vendorOf, type SideProps } from './parts';
 import { short } from './AgentSide';
 import type { Thing } from './thing';
 
@@ -44,12 +44,14 @@ export function TalkSide({ s, thing }: { s: SideProps; thing: Extract<Thing, { k
       thing={thing}
       name={`${nameOf(a)} and ${nameOf(b)}`}
       who={
-        <span className="s-two">
-          <Named model={model} c={a} onGo={s.onGo} />
-          <Named model={model} c={b} onGo={s.onGo} />
+        <span className="c-who">
+          {[...new Set([a, b].map((c) => vendorOf(model, c)))].map((v) => (
+            <Sign key={v ?? ''} vendor={v} />
+          ))}
+          They write to each other
         </span>
       }
-      about={<p className="s-words">{[says, up && `both work for ${nameOf(up)}`].filter(Boolean).join(' · ')}</p>}
+      about={<Words words={[{ key: 'n', text: says }, ...(up ? [{ key: 'up', text: `both work for ${nameOf(up)}`, ...(model.chat(up.id) && { to: { kind: 'chat' as const, id: up.id } }) }] : [])]} onGo={s.onGo} />}
     >
       <Body thing={thing}>
         {letters.slice(0, shown).map((m, i) => {
@@ -57,7 +59,7 @@ export function TalkSide({ s, thing }: { s: SideProps; thing: Extract<Thing, { k
           return (
             <div key={m.id}>
               {day !== (i ? dayOf(letters[i - 1]!.at, model.now) : '') && <h3>{day.trim() || 'Today'}</h3>}
-              <Letter model={model} m={m} newest={i === 0} onGo={s.onGo} />
+              <Letter model={model} m={m} newest={i === 0} right={m.from === b.id} onGo={s.onGo} />
             </div>
           );
         })}
@@ -78,11 +80,11 @@ export function TalkSide({ s, thing }: { s: SideProps; thing: Extract<Thing, { k
       <Foot
         to={
           <>
-            {[a, b].map((c) => model.chat(c.id) && <Go key={c.id} onClick={() => s.onGo({ kind: 'chat', id: c.id })}>Open {short(nameOf(c))}</Go>)}
+            {[a, b].map((c) => model.chat(c.id) && <Go key={c.id} onClick={() => s.onGo({ kind: 'chat', id: c.id })}>Write to {short(nameOf(c))}</Go>)}
           </>
         }
       >
-        To write, open one of them.
+        {short(nameOf(a))} and {short(nameOf(b))} work on their own; you can write to either.
       </Foot>
     </Frame>
   );
@@ -94,7 +96,7 @@ function dayOf(at: string, now: number): string {
   return days <= 0 ? '' : days === 1 ? 'Yesterday ' : `${new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} `;
 }
 
-function Letter({ model, m, newest, onGo }: { model: Model; m: Message; newest: boolean; onGo(t: Thing): void }) {
+function Letter({ model, m, newest, right, onGo }: { model: Model; m: Message; newest: boolean; right: boolean; onGo(t: Thing): void }) {
   const { read } = useContext(LoadLines);
   const [open, setOpen] = useUnfolded(`letter ${m.id}`);
   const [way, setWay] = useState<'' | 'looks' | 'none'>('');
@@ -114,7 +116,11 @@ function Letter({ model, m, newest, onGo }: { model: Model; m: Message; newest: 
     );
   };
   return (
-    <Row at={m.at} by={from && <Named model={model} c={from} />} plain>
+    <article className={`s-lt${right ? ' b' : ''}${newest ? ' first' : ''}`}>
+      <header>
+        {from && <Named model={model} c={from} />}
+        <Time at={m.at} />
+      </header>
       <button className="s-letter" aria-expanded={long ? open : undefined} disabled={!long} onClick={() => setOpen(!open)}>
         <b>{head}</b>
         {!open && all && <span className="s-gist" style={{ WebkitLineClamp: newest ? 6 : 2 }}>{all}</span>}
@@ -123,7 +129,7 @@ function Letter({ model, m, newest, onGo }: { model: Model; m: Message; newest: 
       {m.status === 'failed' && <p className="s-bad">It did not arrive{m.statusReason ? `: ${m.statusReason}` : '.'}</p>}
       {m.status === 'queued' && <p className="s-none">Not read yet: it waits until {to ? nameOf(to) : 'the chat'} is free.</p>}
       {to && m.status !== 'failed' && m.status !== 'queued' && (
-        <p className="s-line">
+        <p className="s-line way">
           <button className="s-link" onClick={go}>
             In the chat of {nameOf(to)}
           </button>
@@ -131,6 +137,6 @@ function Letter({ model, m, newest, onGo }: { model: Model; m: Message; newest: 
           {way === 'none' && ' Its line was not found there.'}
         </p>
       )}
-    </Row>
+    </article>
   );
 }
