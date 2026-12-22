@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
+import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
 import { processStart, type Process } from '../../src/engine/adapters/common.js';
 import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf } from '../../src/engine/adapters/gemini-log.js';
@@ -1083,10 +1084,7 @@ it('adds a chat that only a command names under its caller, and says so when it 
   expect(h.chat('Caller').called ?? []).toEqual([]);
 
   // A wall between the two accounts (Keep separate): nothing comes from behind it.
-  const accountId = h.account('Gemini').id;
-  const choices = { settings: false, tools: false, sessions: false, separate: true, handover: false };
-  const [plan] = await h.cmd<{ fingerprint: string }[]>({ type: 'plan_sharing', targets: [{ accountId, choices }] });
-  await h.cmd({ type: 'apply_sharing', plans: [{ target: { accountId, choices }, fingerprint: plan!.fingerprint }] });
+  await keepSeparate('Gemini');
   const hidden = GEMINI.replaceAll('a', 'b');
   const over = agy(caller.pid, { sessionId: hidden });
   write(file, commands('k3', `agy -r ${hidden} -p "Secret"`));
@@ -1187,4 +1185,69 @@ it('goes on from the history with a chat that a command started, in the project 
   expect(h.engine.snapshot().projects).toMatchObject([{ repoPath: dir, found: false }]);
   expect(messages().map((m) => m.status)).toEqual(['answered', 'delivered']);
   fs.rmSync(temp, { recursive: true });
+}, 20_000);
+
+const keepSeparate = async (name: string) => {
+  const accountId = h.account(name).id;
+  const choices = { settings: false, tools: false, sessions: false, separate: true, handover: false };
+  const [plan] = await h.cmd<{ fingerprint: string }[]>({ type: 'plan_sharing', targets: [{ accountId, choices }] });
+  await h.cmd({ type: 'apply_sharing', plans: [{ target: { accountId, choices }, fingerprint: plan!.fingerprint }] });
+};
+
+it('names the account of a chat in the Claude app only when its session file says for certain which one that is', async () => {
+  const dir = repo('code/app');
+  const cli = path.join(home, 'claude');
+  const signedIn = (orgId: string, subscriptionType: string) => `echo '${JSON.stringify({ loggedIn: true, orgId, subscriptionType })}'`;
+  fs.writeFileSync(cli, `#!/bin/sh\n[ "$1 $2" = "auth status" ] || exit 1\nif [ -n "$CLAUDE_CONFIG_DIR" ]; then ${signedIn('org-max', 'max')}; else ${signedIn('org-team', 'team')}; fi\n`, { mode: 0o755 });
+  const uses = (sid: string, organizationUuid: string, entrypoint = 'claude-desktop') => write(fileOf(sid, dir), { type: 'attachment', sessionId: sid, entrypoint, attachment: { type: 'credential_org', organizationUuid } });
+  session('s-app', dir, 'In the app');
+  session('s-term', dir, 'In a terminal');
+  uses('s-term', 'org-max', 'cli');
+  await open('s-app', dir, '', { entrypoint: 'claude-desktop' });
+  processes.at(-1)!.tty = null;
+  await open('s-term', dir);
+  await start();
+  const real = createClaudeAdapter({ home, command: cli });
+  const [work, personal] = [h.account('Claude Work'), h.account('Claude Personal')];
+  for (const a of [work, personal]) expect(await real.probe(a)).toMatchObject({ signedIn: true });
+  Object.assign(h.claude, { openSessions: real.openSessions });
+  await h.waitFor(() => chats().length === 2, 'the chats');
+  await looks(NEW_LOOKS);
+  expect(h.chat('In the app')).toMatchObject({ accountId: work.id, runsOn: null });
+
+  uses('s-app', 'org-max');
+  await h.waitFor(() => h.chat('In the app').runsOn === personal.id, 'the account that its file names');
+  // Far behind the end, as after hours of work.
+  write(fileOf('s-app', dir), said(dir, 'big', 'x'.repeat(5 * 1024 * 1024)));
+  await looks();
+  expect(h.chat('In the app')).toMatchObject({ accountId: work.id, runsOn: personal.id });
+  uses('s-app', 'org-team'); // anybody of the team may be signed in there
+  await h.waitFor(() => h.chat('In the app').runsOn === null, 'not known again');
+  uses('s-app', 'org-max', 'cli'); // it went on in a terminal, and is open in the app again
+  await looks();
+  expect(h.chat('In the app').runsOn).toBeNull();
+  expect(h.chat('In a terminal').runsOn).toBeUndefined();
+}, 20_000);
+
+it('gives a chat in the Claude app nothing of an account that is kept separate, also when that holds its file', async () => {
+  const dir = repo('code/app');
+  const [byTerminal, byApp] = ['c1c1c1c1-1111-4111-8111-111111111111', 'd2d2d2d2-2222-4222-8222-222222222222'];
+  session('s-app', dir, 'In the app', '.claude-personal');
+  session('s-term', dir, 'In a terminal', '.claude-personal');
+  await open('s-app', dir, '', { entrypoint: 'claude-desktop' });
+  processes.at(-1)!.tty = null;
+  await open('s-term', dir);
+  await start();
+  await h.waitFor(() => chats().length === 2, 'the chats');
+  await keepSeparate('Claude Personal');
+  write(fileOf('s-app', dir, '.claude-personal'), commands('k1', `claude -r ${byApp} -p "Secret"`));
+  write(fileOf('s-term', dir, '.claude-personal'), commands('k2', `claude -r ${byTerminal} -p "Mine"`));
+  await looks();
+  session(byApp, dir, 'Secret', '.claude-personal');
+  session(byTerminal, dir, 'Mine', '.claude-personal');
+  await h.waitFor(() => h.chat('Mine'), 'what the terminal called');
+  await looks();
+  expect(h.chat('Mine')).toMatchObject({ parentId: h.chat('In a terminal').id });
+  expect(chats().map((c) => c.name).sort()).toEqual(['In a terminal', 'In the app', 'Mine']);
+  expect(h.chat('In the app').called ?? []).toEqual([]);
 }, 20_000);

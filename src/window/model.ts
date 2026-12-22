@@ -25,7 +25,7 @@ import { claudeModelKey, modelLimitLabel } from '../shared/models';
 import { workingAgents } from './agents';
 
 export { modelLimitLabel };
-import { GIVE_WORK, GO_ON, OWN_REQUESTS, accountProblem } from '../shared/protocol';
+import { GIVE_WORK, GO_ON, OWN_REQUESTS, accountProblem, usedAccount } from '../shared/protocol';
 import { exchanges, type Exchange } from './exchanges';
 import { preview } from './markdown';
 import { asSettings } from './settingsName';
@@ -75,6 +75,8 @@ export const needOf = (c: Chat): string | null => {
 };
 // Where a found chat is open, which the app only shows.
 export const foundPlace = (c: Chat, its = 'a'): string => (c.found === 'claude_app' ? 'the Claude app' : c.found === 'other_app' ? 'another app' : c.found === 'command' ? 'a command' : `${its} terminal`);
+// In place of an account, for a chat in the Claude app whose session file does not say which one it uses.
+export const IN_CLAUDE_APP = { id: 'in-claude-app', name: 'In the Claude app', look: { color: 'gray', icon: 'circle' }, email: null, plan: null, orgName: null } satisfies Partial<Account>;
 // The user waits in its panel to go on with it here: now, not yet, or it is no found chat of the map any more.
 export const goesOnNow = (c: Chat | undefined): boolean | null => (c?.found ? !!c.closedAt : null);
 // A chat that is open outside the app, found there or one the app had already, and asks the user something there.
@@ -606,6 +608,12 @@ export class Model {
       testedVersion: null,
     };
   }
+  // The account that a chat uses, as every place names it. A chat in the Claude app may use one that nobody knows: then what
+  // is known of it stands there instead, with an id that is no account's.
+  accountOf(c: Chat): Account {
+    const id = usedAccount(c);
+    return id ? this.account(id) : { ...this.account(c.accountId), ...IN_CLAUDE_APP };
+  }
   limits(accountId: Id): AccountLimits | undefined {
     return this.app.limits.find((l) => l.accountId === accountId);
   }
@@ -780,7 +788,7 @@ export class Model {
   }
   limitReset(c: Chat): string | null {
     if (c.limitResetsAt) return c.limitResetsAt;
-    const l = this.limits(c.accountId);
+    const l = this.limits(this.accountOf(c).id);
     if (c.limitModel) {
       const m = l?.models?.[c.limitModel];
       return m?.blockedUntil ?? m?.resetsAt ?? null;

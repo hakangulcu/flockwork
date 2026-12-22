@@ -24,9 +24,12 @@ export interface ProjectBox {
 }
 
 function whoOf(model: Model, chats: readonly Chat[]): MiniCard['who'] {
-  const n = new Map<Id, number>();
-  for (const c of chats) n.set(c.accountId, (n.get(c.accountId) ?? 0) + 1);
-  return [...n].map(([id, chats]) => ({ account: model.account(id), chats }));
+  const who = new Map<Id, MiniCard['who'][number]>();
+  for (const c of chats) {
+    const account = model.accountOf(c);
+    who.set(account.id, { account, chats: (who.get(account.id)?.chats ?? 0) + 1 });
+  }
+  return [...who.values()];
 }
 
 function taskCard(model: Model, a: AreaData, ready: string | undefined): MiniCard {

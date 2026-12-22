@@ -267,6 +267,7 @@ export interface OpenSession {
   cwd: string;
   name: string | null; // what the CLI calls it before the session has a title
   where: NonNullable<Chat['found']>;
+  runsOn?: Id | null; // Chat.runsOn
   headless: boolean; // nobody sits at it: it runs one prompt, or a program drives it
 }
 

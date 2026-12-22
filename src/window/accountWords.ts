@@ -1,7 +1,7 @@
 // An account in the words of Settings: how it stands, in a few of them.
-import { accountProblem, type Account } from '../shared/protocol';
+import { accountProblem, usedAccount, type Account, type Chat } from '../shared/protocol';
 import { fullUntil } from './home';
-import { LOW_LEFT, Model, clock, limitsText, resetTime, until } from './model';
+import { IN_CLAUDE_APP, LOW_LEFT, Model, clock, limitsText, resetTime, until } from './model';
 import { asSettings } from './settingsName';
 
 export function problemOf(a: Parameters<typeof accountProblem>[0]): { what: string; fix: string } | null {
@@ -72,3 +72,6 @@ export function leftWords(model: Model, a: Account): { text: string; tone?: 'low
     ...(asOf ? [{ text: `as of ${clock(asOf)}` }] : []),
   ];
 }
+
+// Whose limits a chat uses, where that matters.
+export const accountText = (model: Model, c: Chat): string => (usedAccount(c) ? model.accountOf(c).name : `${IN_CLAUDE_APP.name}, may run on another account`);

@@ -1,10 +1,11 @@
 // The band on top of a chat, with its account and its model: a click opens one menu with all that is seldom used. How it works,
 // its memory, and what else can be done with it. A line with an arrow opens its choices in the same place; Escape goes back, then shuts it.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { Chat, Id } from '../../shared/protocol';
+import { usedAccount, type Chat, type Id } from '../../shared/protocol';
 import { stopOf } from '../chatNow';
 import { heirsOf, keptLines, memoryOf, mergeTarget, settingsOf, type Setting } from '../chatSettings';
 import { useEscape } from '../escape';
+import { accountText } from '../accountWords';
 import { Model, isWorking, knowsParts } from '../model';
 import type { Run } from './chat';
 import { Icon, accColor } from './icons';
@@ -20,7 +21,7 @@ export function ChatMenu(props: {
   onUnfoldTask?(): void; // its task is folded on the map
 }) {
   const { model, c, run } = props;
-  const a = model.account(c.accountId);
+  const a = model.accountOf(c);
   const [open, setOpen] = useState(false);
   const [page, setPage] = useState<Page | null>(null);
   const box = useRef<HTMLDivElement>(null);
@@ -74,7 +75,7 @@ export function ChatMenu(props: {
   const uses = model.modelLabel(c);
   return (
     <div className="ui-drop cp-drop" ref={box}>
-      <button type="button" className="cp-band" style={{ '--c': accColor(a) } as React.CSSProperties} aria-haspopup="menu" aria-expanded={open} aria-label={`${a.name}, ${uses}: settings of ${c.name}, and more`} title="Account, model, memory, and what else can be done with this chat" onClick={() => (open ? shut(false) : setOpen(true))}>
+      <button type="button" className="cp-band" style={{ '--c': accColor(a) } as React.CSSProperties} aria-haspopup="menu" aria-expanded={open} aria-label={`${a.name}, ${uses}: settings of ${c.name}, and more`} title={`${usedAccount(c) ? '' : `${accountText(model, c)}. `}Account, model, memory, and what else can be done with this chat`} onClick={() => (open ? shut(false) : setOpen(true))}>
         <Icon name={a.look.icon} />
         <b>{a.name}</b>
         <span>{uses}</span>

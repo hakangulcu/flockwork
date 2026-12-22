@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { GIVE_WORK, GO_ON, type AppState, type Chat, type ChatAgent, type ChatState, type Message, type Project, type RuleSet, type TranscriptItem } from '../shared/protocol';
 import { agentTree } from './agents';
+import { accountText } from './accountWords';
+import { boxOf } from './allProjects';
 import { makeDemo } from './demo/data';
+import { withSwarm } from './demo/swarm';
+import { needCards } from './home';
+import { areasOf } from './map/scene';
+import { sightOf } from './map/sight';
 import { Model, accountBlocked, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, goesOnNow, handoverForMode, isRunning, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, tellTimesAs, seenNow, taskRun, writePreview, withoutProject } from './model';
 import { span } from '../shared/describe';
 import { needsDetail } from './triage';
@@ -596,4 +602,22 @@ describe('the window', () => {
     const m = new Model({ ...app, accounts: all, limits: [], chats: [gemChat] }, {}, new Set(), NOW);
     expect(freeMoveAccount(m, gemChat)?.id).toBe(gemPersonal.id);
   });
+});
+
+it('a chat in the Claude app counts for no account, unless its session file says which one', () => {
+  const data = withSwarm(makeDemo(NOW), NOW);
+  const { app } = data.events.reduce(reduce, initialState);
+  const chat = app!.chats.find((c) => c.found === 'claude_app')!;
+  const seen = (runsOn?: string | null) => {
+    const model = new Model({ ...app!, chats: [{ ...chat, runsOn }] }, {}, new Set(), NOW, {});
+    const [c] = model.chats;
+    const project = model.project(chat.projectId)!;
+    return [accountText(model, c!), needCards(model)[0]!.where, sightOf(model, areasOf(model, project)[0]!, undefined).accounts.map((a) => a.text), boxOf(model, project, new Map()).cards[0]!.who.map((w) => w.account.name)];
+  };
+  const project = app!.projects.find((p) => p.id === chat.projectId)!.name;
+  const unknown = ['In the Claude app, may run on another account', `${project}, in the Claude app`, ['In the Claude app 1'], ['In the Claude app']];
+  expect(seen()).toEqual(unknown);
+  expect(seen(null)).toEqual(unknown);
+  const work = app!.accounts.find((a) => a.id === 'acc-work')!;
+  expect(seen(work.id)).toEqual([work.name, `${project}, ${work.name}, in the Claude app`, [`${shortName(work, app!.accounts)} 1`], [work.name]]);
 });

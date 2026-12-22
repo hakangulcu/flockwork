@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 36;
+export const PROTOCOL_VERSION = 44;
 
 /* ---------- basics ---------- */
 
@@ -386,6 +386,9 @@ export interface Chat {
   // message goes in, other chats do not see it. take_over_chat makes it a chat of the app. Missing or null: it is one.
   // command: a command of another chat runs it (claude -p, agy -p), so there is no window to close.
   found?: 'terminal' | 'claude_app' | 'other_app' | 'command' | null;
+  // A found chat in the Claude app, which has a sign-in of its own: the account whose limits it uses, where its session file
+  // says so for certain; null: not known. accountId is then only the account whose folder holds the file. Read usedAccount.
+  runsOn?: Id | null;
   closedAt?: IsoTime | null; // a found chat: since when it is closed there; null: it is open
   // A found chat that is not on the map any more: closed for 30 minutes, or its terminal went on with another session. It
   // comes back as it was when it is opened again; 14 days after it was closed the app drops its copy, unless it has a message
@@ -413,6 +416,12 @@ export interface Chat {
   ranLocal?: boolean; // it left a local model: what it wrote there is material to check for other chats
   // Set when imported as a fork or brief copy of an outside session, so the original counts as in the app.
   importedFrom?: { accountId: Id; sessionId: string } | null;
+}
+
+// The account whose limits a chat uses; null: nobody knows, as for one in the Claude app whose session file does not say it.
+export function usedAccount(c: Pick<Chat, 'accountId' | 'found' | 'runsOn'>): Id | null {
+  if (!c.found) return c.accountId;
+  return c.runsOn !== undefined ? c.runsOn : c.found === 'claude_app' ? null : c.accountId;
 }
 
 // A subagent that runs inside a chat's CLI: not a chat, and nobody can write to it.
