@@ -354,7 +354,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
       },
       show: (id: Id) => act((m) => {
         const o = m.byId.get(id);
-        if (o && !m.auto) reveal(m, o.x, o.y, o.is === 'agent' ? 170 : half(m), 0);
+        if (o) reveal(m, o.x, o.y, o.is === 'agent' ? 170 : half(m), 0);
       }),
     };
   }, [wake]);
@@ -372,7 +372,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
       <canvas ref={canvas} style={{ width: '100%', height: '100%' }} aria-hidden="true" />
       <Reach ref={reach} bodies={bodies} opened={sel} onPoint={pointKey} onOpen={open} onBack={blank} />
       {asking.map(([c, x]) => (
-        <Ask key={c.id} id={c.id} all={askers.current} wake={wake}>
+        <Ask key={c.id} id={c.id} all={askers.current} wake={wake} show={tools.show}>
           {x}
         </Ask>
       ))}
@@ -426,7 +426,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
 }
 
 // The buttons of one card. They lie over the canvas; the card on it keeps the room for them.
-function Ask({ id, all, wake, children }: { id: Id; all: Map<Id, HTMLElement>; wake(): void; children: ReactNode }) {
+function Ask({ id, all, wake, show, children }: { id: Id; all: Map<Id, HTMLElement>; wake(): void; show(id: Id): void; children: ReactNode }) {
   const el = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     all.set(id, el.current!);
@@ -439,7 +439,7 @@ function Ask({ id, all, wake, children }: { id: Id; all: Map<Id, HTMLElement>; w
     };
   }, [id, all, wake]);
   return (
-    <div ref={el} className="wings-ask">
+    <div ref={el} className="wings-ask" onFocus={(e) => e.target.matches(':focus-visible') && show(id)}>
       {children}
     </div>
   );

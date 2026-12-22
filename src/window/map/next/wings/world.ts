@@ -45,11 +45,12 @@ export function short(c: Chat): string {
 export const doing = (a: Agent): string => (a.now.step && !NOISE.test(a.now.step) ? a.now.step : '');
 export const why = (a: Agent): string => doing(a) || (a.now.result ? clean(a.now.result) : '');
 
+const day = (m: Model, at: number) => (new Date(at).toDateString() === new Date(m.now).toDateString() ? '' : `${new Date(at).toLocaleDateString('en', { weekday: 'short' })} `);
 // What stands at the top right of its card.
 export function stateOf(m: Model, c: Chat): ChatState {
   if (c.asks !== null) return { k: 'asks', text: 'Asks you' };
   if (c.now.state === 'crashed') return { k: 'failed', text: 'Failed' };
-  if (c.now.state === 'account_limit') return { k: 'limit', text: c.now.limitResetsAt ? `At its limit until ${clock(Date.parse(c.now.limitResetsAt))}` : 'At its limit' };
+  if (c.now.state === 'account_limit') return { k: 'limit', text: `At its limit${c.now.limitResetsAt ? ` until ${day(m, Date.parse(c.now.limitResetsAt))}${clock(Date.parse(c.now.limitResetsAt))}` : ''}` };
   const min = (m.now - c.last) / MIN;
   if (c.works) return { k: 'works', text: min < 1.5 ? 'Now' : `${lasted(m.now - c.last)} ago` };
   const far = m.now - c.last > 20 * 60 * MIN;

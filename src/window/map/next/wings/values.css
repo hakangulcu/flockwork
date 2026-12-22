@@ -18,7 +18,7 @@
   --m-row:40 38 26;--m-order:3 2 2;--m-lane:94 76 76;--m-list:6 5 4;--m-mark:7 6 5;
   /* a chat with many agents: a few teams of dots, and names only for those with news. Steps between two dots, room for the head of a
      team, how wide the words may be, how many have words in one part of a wing (levels), how long one is new, in minutes */
-  --m-dots:14 12 10.5 9.5 8.5 7.5;--m-head:60;--m-note-w:250 330;--m-notes:6 5 4;--m-new:2;--m-type-team:16;
+  --m-dots:14 12 10.5 9.5 8.5 7.5;--m-head:60;--m-note-w:200 330;--m-notes:6 5 4;--m-new:2;--m-type-team:16;
   /* the wings with all names. Steps between two of many agents; how far out they stand; how far the ends bend in; how wide a name may be */
   --m-steps:31 27 24 21.5 20;--m-wing:84 118;--m-wing-many:112 190;--m-bend:76 122;--m-name-w:300;--m-name-w-many:320;
   /* from him to the first chats: they have a wing at his side, a bare one, several bare ones; from a chat to those it leads */
@@ -40,7 +40,7 @@
 /* what lies outside the window */
 .wings-edge{position:absolute;z-index:3;height:30px;padding:0 14px;border:1px solid var(--c-edge);border-radius:999px;background:var(--c-card);color:var(--c-ink1);font:var(--c-small);line-height:28px;box-shadow:0 4px 14px var(--c-lift)}.wings-edge:hover{color:var(--c-ink);border-color:var(--c-ink3)}
 .wings-edge:is([data-edge=above],[data-edge=below]){left:50%;transform:translateX(-50%)}.wings-edge[data-edge=above]{top:12px}.wings-edge[data-edge=below]{bottom:20px}
-.wings-edge:is([data-edge=left],[data-edge=right]){top:50%;transform:translateY(-50%)}.wings-edge[data-edge=left]{left:12px}.wings-edge[data-edge=right]{right:12px}
+.wings-edge[data-edge=left]{left:28px;bottom:20px}.wings-edge[data-edge=right]{right:28px;bottom:64px}
 /* moved by hand: names may lie under these, so they get a ground of their own */
 :is(.wings-top,.wings-tools)::before{content:"";position:absolute;inset:-10px -16px;z-index:-1;border:1px solid var(--c-line);border-radius:14px;background:var(--c-card);opacity:0;transition:opacity .2s}
 .wings[data-free] :is(.wings-top,.wings-tools)::before{opacity:1}

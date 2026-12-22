@@ -164,9 +164,10 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   function onSpine(t: Talk, last: Talk['list'][number], now: boolean, colour: string, alpha: number): void {
     const [p, c] = t.a.parent === t.b ? [t.b, t.a] : [t.a, t.b];
     for (const q of m.talks.values()) if (q !== t && ((q.a === p && q.b.parent === p) || (q.b === p && q.a.parent === p)) && q.list.length && q.last > t.last) return;
-    const x = winged(m, p, 'R') ? p.x + p.bow.R + 14 : p.x + H + 26;
+    const x = Math.max(p.x + H + 26, p.x + p.bow.R + 14);
     const end = Math.abs(c.y - p.y) < 1 ? c.x - H : c.x - H - wide(m, 'fork');
-    const w = Math.max(150, Math.min(330, end - x - 14));
+    const w = Math.min(330, end - x - 14);
+    if (w < 130) return;
     const lines = wrap(m, last.text, words, 400, w, 2);
     const [y, lh] = [p.y - 14, 20 * Z];
     lines.forEach((l, i) => text(l, x, y - (lines.length - 1 - i) * lh, words, 400, now ? C.ink : C.ink2, 'left', alpha * near));
@@ -269,7 +270,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     for (const c of m.roots) {
       if (!c.order || !c.his || c.vis < 0.05) continue;
       const wing = winged(m, c, 'L');
-      const w = wing ? mix(m, 228, 290) : mix(m, 240, 330);
+      const w = Math.min(wing ? mix(m, 228, 290) : mix(m, 240, 330), c.x - (wing ? c.bow.L + 14 : H + 26) - m.him.x - r - 40);
+      if (w < 100) continue;
       const x0 = (wing ? c.x - c.bow.L - 14 : c.x - H - 26) - w;
       const lines = wrap(m, c.order.text, words, 400, w, level(m, 'order'));
       const [alpha, y1, lh] = [c.vis * near * both(c.id, 'you'), c.y - 14, 20 * Z];
@@ -297,7 +299,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       g.fillStyle = C['waits-tint'];
       g.fill();
     }
-    g.strokeStyle = asks ? C['waits-edge'] : isOn(c.id) ? vendor(c) : C.edge;
+    g.strokeStyle = asks ? C['waits-edge'] : t.st.k === 'failed' ? C.failed : isOn(c.id) ? vendor(c) : C.edge;
     g.lineWidth = asks ? 1.6 : 1;
     g.stroke();
     hit(c.id, x, y, 2 * H, h);
@@ -445,7 +447,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const alpha = c.vis * near * (1 - c.open);
     const list = foldedWords(c);
     list.forEach((s, i) => {
-      const colour = i || !c.t.n.work ? C.failed : C.ink2;
+      const colour = s.endsWith('failed') ? C.failed : s.endsWith('finished') ? C.ink3 : C.ink2;
       const lines = c.kids.length ? c.foldH + 20 : 5 - (list.length - 1) * 9;
       text(s, c.x + H + (c.kids.length ? 34 : c.foldW + 14), c.y + lines + i * 18 * Z, small, 400, colour, 'left', alpha * lit(c.id));
     });
