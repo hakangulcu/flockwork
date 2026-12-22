@@ -14,11 +14,10 @@ import { INTERRUPTED_THERE } from '../../shared/cuts.js';
 import { BLANK, claudeSinceOrder, isOrder, parseClaudeLines, TRANSCRIPT_MAX_BYTES, type ClaudeParseState } from './claude-history.js';
 import { capText } from './common.js';
 import type { ImportedTranscriptEntry } from './types.js';
-import type { Place } from '../rest-of-text.js';
 import type { UnreadableLine } from './unreadable.js';
 
 type Json = Record<string, any>;
-type Entry = Pick<ImportedTranscriptEntry, 'at' | 'item'> & { rest?: Place }; // rest: where a result stands in the agent's file
+type Entry = Pick<ImportedTranscriptEntry, 'at' | 'item'>;
 
 const AGREE_MS = 1_000; // the files say within this that an agent ended
 const FIRST_STEPS = 100; // so many of an agent that ran before the app found the chat
@@ -245,12 +244,7 @@ export class ClaudeOutsideAgents {
       return [];
     }
     const start = Math.max(from, to - TRANSCRIPT_MAX_BYTES);
-    const file = path.join(this.dir, a.name);
-    const { lines, end, starts } = await linesIn(file, start, to, start > from);
-    const placeOf = (callId: string): Place | undefined => {
-      const n = lines.findIndex((l) => l.includes(`"tool_use_id":"${callId}"`));
-      return n < 0 ? undefined : { file, from: starts[n]!, bytes: (starts[n + 1] ?? end) - 1 - starts[n]! };
-    };
+    const { lines, end } = await linesIn(path.join(this.dir, a.name), start, to, start > from);
     this.news.offsets[a.name] = end;
     const { entries, unreadable, state } = parseClaudeLines(lines, a.parse, 'append', a.callId);
     a.parse = state;
@@ -261,8 +255,7 @@ export class ClaudeOutsideAgents {
     for (const { at, item } of entries) {
       if (item.type === 'assistant_text') a.words = item.text;
       else if (item.type === 'note' && item.text === INTERRUPTED_THERE) this.ends.set(a.id, { at: Date.parse(at), status: 'failed', text: '' });
-      else if (item.type === 'tool_call') steps.push({ at, item });
-      else if (item.type === 'tool_result') steps.push({ at, item, rest: placeOf(item.callId) });
+      else if (item.type === 'tool_call' || item.type === 'tool_result') steps.push({ at, item });
       if (item.type === 'tool_call' && item.name === 'SubagentHandback') a.words = String((item.input as Json | null)?.message ?? a.words);
     }
     return steps;
@@ -345,7 +338,7 @@ export class ClaudeOutsideAgents {
 
   // all: what it did as far as this app has not seen it. fresh: what the transcript does not have.
   private did(a: Agent, all: readonly Entry[], fresh: readonly Entry[]): void {
-    for (const { at, item, rest } of fresh) this.tell(Date.parse(at), item, rest);
+    for (const { at, item } of fresh) this.tell(Date.parse(at), item);
     if (!a.works) return;
     for (const { at, item } of all) {
       this.at = Date.parse(at);
@@ -380,10 +373,10 @@ export class ClaudeOutsideAgents {
     }
   }
 
-  private tell(at: number, item: TranscriptItem, rest?: Place): void {
+  private tell(at: number, item: TranscriptItem): void {
     if (item.type === 'tool_call' && STARTS.includes(item.name)) this.told.calls.add(item.callId);
     if (item.type === 'subagent') this.told.agents.set(item.callId, item.status);
-    this.news.entries.push({ at: iso(at), item, ...(rest ? { rest } : {}) });
+    this.news.entries.push({ at: iso(at), item });
   }
 }
 
@@ -399,17 +392,15 @@ function json(line: string): Json | null {
 }
 
 // The whole lines in a part of a file, and where the last one ends. cut: the part begins within one.
-async function linesIn(file: string, from: number, to: number, cut = false): Promise<{ lines: string[]; end: number; starts: number[] }> {
+async function linesIn(file: string, from: number, to: number, cut = false): Promise<{ lines: string[]; end: number }> {
   const handle = await fs.open(file, 'r').catch(() => null);
-  if (!handle) return { lines: [], end: from, starts: [] };
+  if (!handle) return { lines: [], end: from };
   try {
     const buf = Buffer.alloc(to - from);
     const { bytesRead } = await handle.read(buf, 0, buf.length, from);
     const end = buf.subarray(0, bytesRead).lastIndexOf(0x0a) + 1;
     const lines = buf.subarray(0, end).toString('utf8').split('\n').slice(0, -1);
-    const starts = [from]; // where each line begins, and the end
-    for (let at = buf.indexOf(0x0a); at >= 0 && at < end; at = buf.indexOf(0x0a, at + 1)) starts.push(from + at + 1);
-    return { lines: cut ? lines.slice(1) : lines, end: from + end, starts: cut ? starts.slice(1) : starts };
+    return { lines: cut ? lines.slice(1) : lines, end: from + end };
   } finally {
     await handle.close();
   }

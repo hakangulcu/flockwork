@@ -4,7 +4,7 @@
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { kept, type Place } from './rest-of-text.js';
+import { packed, unpacked } from './packed.js';
 import type {
   Account,
   AccountLimits,
@@ -482,14 +482,14 @@ export class Store {
 
   /* transcript */
 
-  // rest: where the whole of it stands, when it is long (rest-of-text.ts).
-  appendTranscript(chatId: Id, at: string, item: TranscriptItem, rest?: Place): TranscriptEvent {
+  appendTranscript(chatId: Id, at: string, item: TranscriptItem): TranscriptEvent {
     const seq = this.lastSeq(chatId) + 1;
-    const stored = rest ? kept(item, rest) : item;
-    const text = JSON.stringify(stored);
+    const { text, plain, later } = packed(item);
     this.every('INSERT INTO transcript (chat_id, seq, at, item) VALUES (?, ?, ?, ?)').run(chatId, seq, at, text);
     this.seqs.set(chatId, seq);
-    this.lastItem = { item: stored, text };
+    this.lastItem = plain ? { item, text } : null;
+    // An engine that dies before that has it unpacked.
+    void later?.then((short) => this.db.isOpen && this.every('UPDATE transcript SET item = ? WHERE chat_id = ? AND seq = ?').run(short, chatId, seq)).catch(() => {});
     return { chatId, seq, at, item };
   }
 
@@ -518,7 +518,7 @@ export class Store {
             .prepare("SELECT item FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') NOT IN ('shell', 'shell_end') ORDER BY seq DESC LIMIT 1")
             .get(chatId)
     ) as Row | undefined;
-    return row ? (JSON.parse(String(row.item)) as Extract<TranscriptItem, { type: T }>) : undefined;
+    return row ? (unpacked(String(row.item)) as Extract<TranscriptItem, { type: T }>) : undefined;
   }
 
   // Does the chat's transcript have this message?
@@ -539,7 +539,7 @@ export class Store {
       this.db
         .prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq > ? ORDER BY seq LIMIT ?')
         .all(chatId, afterSeq, limit) as Row[]
-    ).map((r) => ({ chatId, seq: Number(r.seq), at: String(r.at), item: JSON.parse(String(r.item)) as TranscriptItem }));
+    ).map((r) => ({ chatId, seq: Number(r.seq), at: String(r.at), item: unpacked(String(r.item)) }));
   }
 
   // The messages that were given to the chat and after which it went on itself, not only an agent of it: it may have read
@@ -570,7 +570,7 @@ export class Store {
         .prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? ORDER BY seq DESC LIMIT ?')
         .all(chatId, limit) as Row[]
     )
-      .map((r) => ({ chatId, seq: Number(r.seq), at: String(r.at), item: JSON.parse(String(r.item)) as TranscriptItem }))
+      .map((r) => ({ chatId, seq: Number(r.seq), at: String(r.at), item: unpacked(String(r.item)) }))
       .reverse();
   }
 

@@ -12,6 +12,7 @@ import type { Chat, Id, IsoTime, Message, TranscriptEvent } from '../shared/prot
 import { runsPrint, type Process } from './adapters/common.js';
 import type { OpenSession } from './adapters/types.js';
 import { loadFollowCursor } from './outside.js';
+import { beginningOf } from './packed.js';
 import { RUN_ID, type Store } from './store.js';
 
 const KEPT = 'startedRuns';
@@ -118,7 +119,7 @@ export class StartedChats {
     for (const p of left) this.oldClis.set(keyOf(p), p.chatId);
     const cut = [...chats].flatMap((by) => {
       const items = this.deps.store.lastTranscriptEvents(by, CALLS).filter((e) => e.seq <= last);
-      const over = new Set(items.flatMap(({ item }) => (item.type === 'tool_result' && !runsBehind(item.text) ? [item.callId] : [])));
+      const over = new Set(items.flatMap(({ item }) => (item.type === 'tool_result' && !runsBehind(beginningOf(item)) ? [item.callId] : [])));
       const end = Date.parse(items.at(-1)?.at ?? '');
       return items.filter(({ at }) => end - Date.parse(at) <= CALL_MS).flatMap(({ at, item }) => {
         const command = item.type === 'tool_call' && !over.has(item.callId) && commandOf(item.input);
@@ -342,7 +343,7 @@ export class StartedChats {
     const over = new Set<string>(); // calls that ended before it began
     const agents = new Set<string | null>();
     for (const { at, item } of events) {
-      if (item.type === 'tool_result' && Date.parse(at) < run.from && !runsBehind(item.text)) over.add(item.callId);
+      if (item.type === 'tool_result' && Date.parse(at) < run.from && !runsBehind(beginningOf(item))) over.add(item.callId);
     }
     for (const { at, item } of events) {
       if (item.type !== 'tool_call' || over.has(item.callId) || Date.parse(at) > run.from + 1_500) continue; // ps gives the start to the second

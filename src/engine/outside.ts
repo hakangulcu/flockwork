@@ -19,7 +19,6 @@ import { parseGeminiLines, type Call } from './adapters/gemini-log.js';
 import { AGY_LOG_LINES, TurnLines, type UnreadableLine } from './adapters/unreadable.js';
 import { AgentTree } from './agents.js';
 import { QUIET_MS, type Adapter, type FollowCursor, type ImportedTranscriptEntry, type OutsideStatus } from './adapters/types.js';
-import type { Place } from './rest-of-text.js';
 import type { Store } from './store.js';
 
 const FOLLOW_KEY_PREFIX = 'follow:';
@@ -247,7 +246,7 @@ export interface OutsideDeps {
   freed(chat: Chat): void; // it is not any more: what waited may go
   saveChat(chat: Chat): void;
   emitChat(chat: Chat): void;
-  appendTranscriptAt(chatId: Id, at: IsoTime, item: TranscriptItem, rest?: Place): void;
+  appendTranscriptAt(chatId: Id, at: IsoTime, item: TranscriptItem): void;
   markCompacted(chatId: Id): void;
   wrote(chat: Chat, entries: readonly ImportedTranscriptEntry[], model: string | null): void; // new lines of an outside run, and the model they name
   unreadable(chat: Chat, lines: readonly UnreadableLine[]): void; // of what an outside CLI wrote
@@ -985,7 +984,7 @@ export class OutsideFollower {
     const known = cursor.agents;
     if (entries.length || unreadable.length || !known || Object.keys(offsets).some((name) => offsets[name] !== known[name])) {
       this.deps.store.atomic(() => {
-        for (const e of entries) this.deps.appendTranscriptAt(chat.id, e.at, e.item, e.rest);
+        for (const e of entries) this.deps.appendTranscriptAt(chat.id, e.at, e.item);
         this.deps.unreadable(chat, unreadable);
         saveAgentOffsets(this.deps.store, chat.id, offsets);
       });

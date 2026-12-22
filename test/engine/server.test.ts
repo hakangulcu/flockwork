@@ -85,9 +85,12 @@ describe('the window connection', () => {
   it('gives every window the events of a turn as the engine told them: each once, in order, whole', async () => {
     h = await startHarness();
     await h.setup({ A: 'Claude Work' });
+    const texts = ['größer \u2028 "1"\n'.repeat(20_000), `${'x'.repeat(599)}😀${'größer "1" \n'.repeat(300)}`.slice(0, 4_001) + '\ud83d']; // the last one is cut in the middle of a letter
     h.scripts.set('A', (_p, ctx) => {
       ctx.emit({ type: 'item', item: { type: 'tool_call', callId: 't1', name: 'Bash', input: { command: 'make "all"' }, subagentOf: null } });
-      ctx.emit({ type: 'item', item: { type: 'tool_result', callId: 't1', ok: true, text: 'größer \u2028 "1"\n'.repeat(20_000) } });
+      ctx.emit({ type: 'item', item: { type: 'tool_result', callId: 't1', ok: true, text: texts[0]! } });
+      ctx.emit({ type: 'item', item: { type: 'tool_call', callId: 't2', name: 'Bash', input: { command: 'make' }, subagentOf: null } });
+      ctx.emit({ type: 'item', item: { type: 'tool_result', callId: 't2', ok: true, text: texts[1]! } });
       return 'done';
     });
     const windows = [0, 1].map(() => {
@@ -109,6 +112,17 @@ describe('the window connection', () => {
       expect(kept(got.slice(1, 1 + all.length))).toEqual(all);
       ws.close();
     }
+
+    // They are stored packed, and come back letter for letter, also after a restart.
+    const { db } = h.engine['store'];
+    const stored = () => Number((db.prepare("SELECT sum(length(item)) AS n FROM transcript WHERE json_extract(item, '$.type') = 'tool_result'").get() as { n: number }).n);
+    await h.waitFor(() => stored() < 3_000, 'the very long one to be packed');
+    const { id: chatId } = h.chat('A');
+    const { dataDir } = h;
+    await h.close(true);
+    h = await startHarness({ dataDir });
+    const back = await h.cmd<{ item: { type: string; text: string } }[]>({ type: 'get_transcript', chatId, afterSeq: 0 });
+    expect(back.flatMap(({ item }) => (item.type === 'tool_result' ? [item.text] : []))).toEqual(texts);
   });
 });
 
