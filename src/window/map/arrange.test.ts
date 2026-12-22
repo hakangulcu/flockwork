@@ -1,80 +1,140 @@
 import { describe, expect, it } from 'vitest';
-import { frameOf, groupUnder, keepInSight, makeRoom, newSpot, type Area, type Group, type Moved } from './arrange';
-import type { Rect } from './layout';
+import { arrange } from '../../shared/arranged';
+import type { Project, Task } from '../../shared/protocol';
+import { arrangedOf, groupUnder, keepInSight, putDown, stillThere, undoOf, wayInto, wayOut, type Spot } from './arrange';
+import { frameOf, placeMap, type AreaBox, type Board, type Kept, type MapArea, type Rect } from './layout';
 
-const REM = 10; // the gap is 16, a frame 11 wider than its tasks at the sides and below, and 28 above
-const at = (id: string, x: number, y: number, group: string | null = null, w = 100, h = 100): Area => ({ id, x, y, w, h, group });
-const after = (areas: readonly Area[], m: Moved): Area[] => areas.map((a) => ({ ...a, ...m.areas[a.id] }));
-const over = (a: Rect, b: Rect) => a.x + a.w > b.x && b.x + b.w > a.x && a.y + a.h > b.y && b.y + b.h > a.y;
-const room = { width: 1000, height: 600 };
+const ROOM = { width: 1440, height: 780 };
+const none: Kept = { order: [], row: 0, places: {}, groupOf: {}, rooms: {}, shown: {}, saw: {} };
+
+// A map as it shows. A box is [x, y], 300 x 200 unless it says more; a group is its tasks, or the corner of an empty one.
+type Box = [x: number, y: number, w?: number, h?: number];
+function mapOf(boxes: Record<string, Box>, groups: Record<string, string[] | Spot> = {}, slim: string[] = []): Board {
+  const areas = Object.entries(boxes).map(([key, [x, y, w = 300, h = 200]]) => ({ key, x, y, w, h, kind: 'task', slim: slim.includes(key) }) as AreaBox);
+  const frames = Object.entries(groups).map(([id, g]) => (Array.isArray(g) ? { id, name: id, tasks: g, ...frameOf(areas.filter((a) => g.includes(a.key))) } : { id, name: id, tasks: [], ...g, w: 336, h: 168 }));
+  return { x: 0, y: 0, w: 0, h: 0, areas, groups: frames, links: [], kept: none };
+}
+// What an act stores, in px.
+const px = (of: Record<string, Spot | null> | undefined) => Object.fromEntries(Object.entries(of ?? {}).map(([k, p]) => [k, p && [Math.round(p.x * 14), Math.round(p.y * 14)]]));
+const all = (b: Board) => Object.fromEntries(b.areas.map((a) => [a.key, { x: a.x, y: a.y }]));
+
+describe('putting something down', () => {
+  it('leaves it there and moves only what is in its way, by the shortest way', () => {
+    const b = mapOf({ a: [0, 0], b: [324, 0], c: [1000, 0], d: [0, 600] });
+    // Over a by 100 px from below: a goes up. b is no more in its way than before.
+    expect(px(putDown(b, all(b), 'd', { x: 0, y: 100 })!.places)).toEqual({ d: [0, 100], a: [0, -156] });
+    // Close to c, but not over it.
+    expect(px(putDown(b, all(b), 'd', { x: 684, y: 0 })!.places)).toEqual({ d: [684, 0] });
+  });
+
+  it('gives all the map to the user with the first act, but for what is folded', () => {
+    const b = mapOf({ a: [0, 0], b: [324, 0], old: [648, 0, 264, 56] }, { g: { x: 0, y: 256 } }, ['old']);
+    const act = putDown(b, {}, 'a', { x: 0, y: 700 })!;
+    expect(px(act.places)).toEqual({ a: [0, 700], b: [324, 0] });
+    expect(px(act.groups)).toEqual({ g: [0, 256] });
+  });
+
+  it('moves a group with its tasks, and another group out of its way as a whole', () => {
+    const b = mapOf({ a: [16, 44], b: [340, 44], x: [16, 444], y: [340, 444], z: [1200, 0] }, { g: ['a', 'b'], h: ['x', 'y'] });
+    const act = putDown(b, all(b), 'g', { x: 0, y: 200 })!;
+    expect(px(act.places)).toEqual({ a: [16, 244], b: [340, 244], x: [16, 560], y: [340, 560] });
+    expect(act.tasks).toEqual({});
+  });
+
+  it('makes room inside the group that a task comes into, and then around it', () => {
+    const b = mapOf({ a: [16, 44], t: [900, 900], n: [360, 0] }, { g: ['a'], left: { x: 0, y: 900 } });
+    const act = putDown(b, all(b), 't', { x: 60, y: 60 }, 'g')!;
+    expect(act.tasks).toEqual({ t: 'g' });
+    const at = px(act.places);
+    expect(at.t).toEqual([60, 60]);
+    expect(at.a).toEqual([16, -196]); // up, clear of it
+    expect(at.n).toEqual([400, 0]); // clear of the frame, which is wider now
+    expect(putDown(b, all(b), 'a', { x: 900, y: 0 }, null)!.tasks).toEqual({ a: null });
+  });
+
+  it('leaves the place that the user gave to one that something else pushes away for a while', () => {
+    // a grew: b stands lower than the user put it.
+    const b = mapOf({ a: [0, 0, 300, 400], b: [0, 456], c: [900, 0] });
+    const placed = { a: { x: 0, y: 0 }, b: { x: 0, y: 256 }, c: { x: 900, y: 0 } };
+    expect(px(putDown(b, placed, 'c', { x: 900, y: 300 })!.places)).toEqual({ c: [900, 300] });
+    expect(px(putDown(b, placed, 'c', { x: 200, y: 250 })!.places).b).toBeDefined(); // that place is taken now
+  });
+
+  it('does nothing for what has left the map', () => {
+    expect(putDown(mapOf({ a: [0, 0] }), {}, 'gone', { x: 0, y: 0 })).toBeNull();
+  });
+});
+
+// As the window and the engine do it together, on maps of all kinds.
+it('shows each thing where it was put, nothing over anything else, and as before once all is undone', () => {
+  for (let seed = 1; seed <= 60; seed++) {
+    let s = (seed * 2654435761) >>> 0;
+    const random = (n: number) => (s = (s * 48271) % 2147483647) % n;
+    const project = { id: 'p', name: 'P', groups: [{ id: 'g', name: 'G', at: null }, { id: 'h', name: 'H', at: null }] } as unknown as Project;
+    const tasks = Array.from({ length: 3 + random(6) }, (_, i) => ({ id: `t${i}`, projectId: 'p', groupId: [null, null, 'g', 'h'][random(4)] }) as unknown as Task);
+    const areas = tasks.map((t): MapArea => ({ key: t.id, name: t.id, kind: 'task', slim: random(5) === 0, chats: Array.from({ length: 1 + random(4) }, (_, i) => ({ id: `${t.id}-${i}`, parent: i ? `${t.id}-0` : null, heights: [92], quiet: false })) }));
+    const show = (kept: Kept, hold = true) => placeMap(areas, ROOM, arrangedOf(project, tasks), kept, hold);
+    let b = show(none, false);
+    const first = b;
+    const now = () => structuredClone([project.places ?? {}, project.groups, tasks.map((t) => t.groupId)]);
+    const undo: (() => void)[] = [];
+    for (let i = 0; i < 5; i++) {
+      const whole = random(4) === 0;
+      const id = whole ? ['g', 'h'][random(2)]! : tasks[random(tasks.length)]!.id;
+      const to = { x: random(2400) - 400, y: random(1600) - 400 };
+      const act = putDown(b, arrangedOf(project, tasks).placed, id, to, whole ? null : [null, 'g', 'h'][random(3)]!)!;
+      const back = undoOf(project, tasks, act);
+      const was = now();
+      undo.push(() => {
+        arrange(project, tasks, back);
+        expect(now(), `seed ${seed}, act ${i} undone`).toEqual(was);
+      });
+      arrange(project, tasks, act);
+      b = show(b.kept);
+      const what = `seed ${seed}, act ${i}: ${id}`;
+      const at = [...b.areas, ...b.groups].find((x) => ('key' in x ? x.key : x.id) === id)!;
+      expect([Math.round(at.x), Math.round(at.y)], what).toEqual([to.x, to.y]);
+      const grouped = new Set(b.groups.flatMap((g) => g.tasks));
+      const lists: Rect[][] = [[...b.groups, ...b.areas.filter((a) => !grouped.has(a.key))], ...b.groups.map((g) => b.areas.filter((a) => g.tasks.includes(a.key)))];
+      for (const list of lists) for (const [n, x] of list.entries()) for (const y of list.slice(n + 1)) expect(x.x + x.w <= y.x || y.x + y.w <= x.x || x.y + x.h <= y.y || y.y + y.h <= x.y, what).toBe(true);
+    }
+    for (const back of undo.reverse()) back();
+    expect(show(first.kept).areas.map((a) => [a.key, a.x, a.y]), `seed ${seed}`).toEqual(first.areas.map((a) => [a.key, a.x, a.y]));
+  }
+});
+
+it('leaves out of an act what came or went since', () => {
+  const project = { id: 'p', name: 'P', groups: [{ id: 'g', name: 'G', at: null }] } as unknown as Project;
+  const act = { places: { t: null, 'term:p': null, gone: { x: 1, y: 1 } }, groups: { g: null, away: null }, tasks: { t: 'g', u: 'away', gone: null } };
+  expect(stillThere(project, [{ id: 't' }, { id: 'u' }] as Task[], act)).toEqual({ places: { t: null, 'term:p': null }, groups: { g: null }, tasks: { t: 'g' } });
+});
 
 describe('a group', () => {
-  it('has a frame around its tasks, which grows with the text, and one of its own size while it is empty', () => {
-    const areas = [at('a', 0, 0, 'g'), at('b', 200, 50, 'g'), at('c', 900, 900)];
-    expect(frameOf({ id: 'g', at: null }, areas, REM)).toEqual({ x: -11, y: -28, w: 322, h: 189 });
-    expect(frameOf({ id: 'g', at: { x: 5, y: 6 } }, [at('c', 0, 0)], 2 * REM)).toEqual({ x: 5, y: 6, w: 480, h: 240 });
+  it('takes the task when the pointer or the middle of its title is over it', () => {
+    const frames = new Map([['g', { x: 0, y: 0, w: 300, h: 200 }]]);
+    const task = (x: number, y: number) => ({ x, y, w: 200, h: 200 });
+    expect(groupUnder(task(290, 100), { x: 295, y: 110 }, frames)).toBe('g');
+    expect(groupUnder(task(190, 100), { x: 380, y: 110 }, frames)).toBe('g');
+    expect(groupUnder(task(210, 100), { x: 380, y: 110 }, frames)).toBeNull();
+    expect(groupUnder(task(0, 190), { x: 20, y: 210 }, frames)).toBeNull();
   });
 
-  it('takes the task whose title is over it, also back when it was only dragged about inside', () => {
-    const frames = new Map([['g', { x: 0, y: 0, w: 300, h: 200 }], ['far', { x: 900, y: 0, w: 300, h: 200 }]]);
-    expect(groupUnder(at('t', 240, 100), frames, REM)).toBe('g');
-    expect(groupUnder(at('t', 260, 100), frames, REM)).toBeNull(); // most of it is outside
-    expect(groupUnder(at('t', 200, 185), frames, REM)).toBeNull(); // only its top edge is in it
+  it('gives a task from the menu a free place inside, and one that leaves the nearest outside', () => {
+    const b = mapOf({ a: [16, 44], b: [340, 44], t: [0, 900], n: [700, 0] }, { g: ['a', 'b'], empty: { x: 0, y: 1300 } });
+    expect(wayInto(b, 'empty', 't')).toEqual({ x: 16, y: 1344 });
+    const into = wayInto(b, 'g', 't');
+    expect(px(putDown(b, all(b), 't', into, 'g')!.places)).toEqual({ t: [into.x, into.y] });
+    const out = wayOut(b, 'b');
+    expect(px(putDown(b, all(b), 'b', out)!.places)).toEqual({ b: [out.x, out.y] });
   });
-});
-
-describe('making room', () => {
-  it('moves only what is in the way, by the shortest way, and what that then covers', () => {
-    const row = [at('new', 0, 60), at('a', 90, 0), at('b', 206, 0), at('c', 600, 0)];
-    // a goes 26 to the right rather than 56 up, b gives way to a, and c is far enough.
-    expect(makeRoom(row, [], REM, 'new')).toEqual({ areas: { a: { x: 116, y: 0 }, b: { x: 232, y: 0 } }, groups: {} });
-    expect(makeRoom([at('new', 0, 0), at('a', 116, 0)], [], REM, 'new')).toEqual({ areas: {}, groups: {} });
-  });
-
-  it('makes room inside a group first, and then moves other groups as a whole', () => {
-    const groups: Group[] = [{ id: 'g', at: null }, { id: 'h', at: null }, { id: 'empty', at: { x: 0, y: 160 } }];
-    const areas = [at('a', 0, 0, 'g'), at('dropped', 80, 0, 'g'), at('x', 210, 0, 'h'), at('y', 210, 130, 'h')];
-    const m = makeRoom(areas, groups, REM, 'dropped');
-    expect(m.areas.dropped).toBeUndefined();
-    expect(m.areas.a).toEqual({ x: -36, y: 0 });
-    expect(m.areas.x!.x).toBe(80 + 100 + 11 + 16 + 11); // its frame clear of the other one's
-    expect([m.areas.y!.x - m.areas.x!.x, m.areas.y!.y - m.areas.x!.y]).toEqual([0, 130]);
-    expect(m.groups).toEqual({ empty: { x: -49, y: 160 } }); // and that gives way to it
-  });
-
-  it('leaves nothing over anything else, whatever was dropped or grew, and is done then', () => {
-    let seed = 7;
-    const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
-    for (let run = 0; run < 300; run++) {
-      const groups: Group[] = ['g', 'h', 'i'].map((id) => ({ id, at: { x: random(900), y: random(900) } }));
-      const areas = Array.from({ length: 1 + random(14) }, (_, i) => at(`t${i}`, random(900), random(900), [null, 'g', 'h'][random(3)]!, 40 + random(300), 40 + random(300)));
-      const first = [null, 'i', 't0'][run % 3]!;
-      const m = makeRoom(areas, groups, REM, first);
-      const now = after(areas, m);
-      const all = groups.map((g) => ({ ...g, at: m.groups[g.id] ?? g.at }));
-      if (first) expect(m.areas[first] ?? m.groups[first], `run ${run}: ${first} stays`).toBeUndefined();
-      const lists = [[...all.map((g) => frameOf(g, now, REM)), ...now.filter((a) => !a.group)], ...groups.map((g) => now.filter((a) => a.group === g.id))];
-      for (const list of lists) for (const [i, a] of list.entries()) for (const b of list.slice(i + 1)) expect(over(a, b), `run ${run}`).toBe(false);
-      expect(makeRoom(now, all, REM, first), `run ${run}: nothing left to do`).toEqual({ areas: {}, groups: {} });
-    }
-  });
-});
-
-it('puts what is new where it covers nothing and the map stays the largest: in a gap, else beside or below', () => {
-  const one = { w: 100, h: 100 };
-  expect(newSpot(one, [], room, REM)).toEqual({ x: 0, y: 0 });
-  const wide = [at('a', 0, 0, null, 1200, 200)];
-  expect(newSpot(one, wide, room, REM)).toEqual({ x: 0, y: 216 });
-  expect(newSpot(one, [at('a', 0, 0, null, 200, 1200)], room, REM)).toEqual({ x: 216, y: 0 });
-  expect(newSpot(one, [...wide, at('b', 0, 216), at('c', 400, 216)], room, REM)).toEqual({ x: 116, y: 216 });
 });
 
 it('the map moves any way until a corner of an area is left in sight, never to the empty space between two', () => {
-  const things = [at('a', 0, 0), at('b', 5000, 0)];
+  const room = { width: 1000, height: 600 };
+  const things = [{ x: 0, y: 0, w: 200, h: 200 }, { x: 5000, y: 0, w: 200, h: 200 }];
   const v = (tx: number, ty: number, scale = 1) => ({ scale, tx, ty });
-  expect(keepInSight(v(400, -10), things, room, REM)).toEqual(v(400, -10));
-  expect(keepInSight(v(9000, 9000), things, room, REM)).toEqual(v(920, 520));
-  expect(keepInSight(v(-9000, -9000, 0.5), things, room, REM)).toEqual(v(80 - 2550, 30, 0.5));
-  expect(keepInSight(v(-1500, 0), things, room, REM)).toEqual(v(-20, 0)); // a is nearer than b
-  expect(keepInSight(v(0, 0), things, { width: 100, height: 100 }, REM)).toEqual(v(0, 0)); // a window smaller than that
+  expect(keepInSight(v(400, -10), things, room)).toEqual(v(400, -10));
+  expect(keepInSight(v(9000, 9000), things, room)).toEqual(v(888, 488));
+  expect(keepInSight(v(-9000, -9000, 0.5), things, room)).toEqual(v(112 - 2600, 12, 0.5));
+  expect(keepInSight(v(-1500, 0), things, room)).toEqual(v(-88, 0)); // the first is nearer than the second
 });

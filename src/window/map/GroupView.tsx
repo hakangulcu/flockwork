@@ -12,12 +12,14 @@ export function Group({ g, naming, act }: { g: GroupBox; naming: boolean; act: M
           {naming ? (
             <Name was={g.name} onDone={(name) => act.rename(g.id, name)} />
           ) : (
-            <b title={`${g.name}\nDrag it to move the group with its tasks. Double-click to rename it.`} onDoubleClick={() => act.rename(g.id, null)}>
-              {g.name}
-            </b>
+            <>
+              <b title={`${g.name}\nDrag it to move the group with its tasks. Double-click to rename it.`} onDoubleClick={() => act.rename(g.id, null)}>
+                {g.name}
+              </b>
+              <span>{g.tasks.length === 0 ? 'Drop a task here' : g.tasks.length === 1 ? '1 task' : `${g.tasks.length} tasks`}</span>
+              <IconButton small icon="more" label={`More of ${g.name}`} title="More" aria-haspopup="menu" onClick={(e) => act.groupMenu(e, g)} />
+            </>
           )}
-          <span>{g.tasks.length === 0 ? 'Drop a task here' : g.tasks.length === 1 ? '1 task' : `${g.tasks.length} tasks`}</span>
-          <IconButton small icon="more" label={`More of ${g.name}`} title="More" aria-haspopup="menu" onClick={(e) => act.groupMenu(e, g)} />
         </span>
       </header>
     </section>
