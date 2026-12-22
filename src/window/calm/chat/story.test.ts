@@ -60,3 +60,18 @@ it('says at its time who was written to, called and came back, and keeps the ste
   ]);
   expect(story(list, { c: { id: 'c', parentId: 'c2', agents } }).at(-1)).toBe('mine [From chat "Coder"]\nDone'); // from the chat that leads it: an order
 });
+
+it('names whom it wrote to, never by an id', () => {
+  const app = 'local_4fbd5629-b744-4c1e-9a53-0d5f2f6f1c11';
+  const list = events(
+    asks('Go'),
+    { type: 'tool_call', callId: 'call-1', name: 'Agent', input: {}, subagentOf: null },
+    { type: 'subagent', callId: 'call-1', status: 'started', description: 'Look at mail', agentId: 'a86e9d98f8a89098c' },
+    ...did('m1', 'SendMessage', { to: 'a86e9d98f8a89098c', message: 'One' }), // it left the list of the chat
+    ...did('m2', 'SendMessage', { to: 'a1111111111111111', message: 'Two' }),
+    ...did('m3', 'SendMessage', { to: app, message: 'Three' }),
+    ...did('m4', 'mcp__sessions__send_message', { session_id: app, message: 'Four' }),
+  );
+  const chatNamed = (_: string, text: string) => (text === 'Three' ? 'c2' : undefined);
+  expect(story(list, { chatNamed, nameOf: () => 'Designer' }).slice(2)).toEqual(['to Look at mail: One', 'to an agent: Two', 'to Designer: Three', 'to another chat: Four']);
+});
