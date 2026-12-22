@@ -240,6 +240,11 @@ export class AtLimit {
     this.all.delete(chatId);
   }
 
+  // Does it stand at a limit, also when its CLI was started again there?
+  stands(chatId: Id): boolean {
+    return !!this.wait(chatId);
+  }
+
   // Its CLI says that the account, or one model on it, is full.
   hit(chat: Chat, r: Runtime, event: { resetsAt: string | null; model?: string | null }): void {
     const c = this.of(chat.id);
@@ -346,6 +351,7 @@ export class AtLimit {
     const c = this.of(chatId);
     c.brake.worked();
     c.cutWaits = false;
+    if (!this.wait(chatId)) c.heard = null; // a limit that cuts this work is news, also the same one as before
   }
 
   // The user wrote to it, moved it or changed its model: what limits did to it before counts no more.

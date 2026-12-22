@@ -1949,6 +1949,8 @@ export class Engine {
     const m = this.store.getMessage(id);
     if (m && (m.status !== status || (why !== undefined && m.statusReason !== why))) {
       this.saveMessage({ ...m, status, ...(why !== undefined || status === 'failed' ? { statusReason: why ?? null } : {}) });
+      const toldBy = this.runtimes.get(m.to)?.toldBy;
+      if (status === 'delivered' && toldBy?.has(id)) toldBy.set(id, 'owed'); // it waits no more: the chat has read it
     }
   }
 
@@ -2447,7 +2449,7 @@ export class Engine {
   // One that was started again goes back to what it was.
   private showStarted(chat: Chat, r: Runtime): void {
     if (chat.state === 'starting' && this.begun(r)) {
-      chat.state = r.needsPermission ? 'needs_permission' : chat.waitingFor ? 'waiting_for_chat' : r.inTurn ? 'working' : chat.unread ? 'finished_unread' : 'idle';
+      chat.state = r.needsPermission ? 'needs_permission' : chat.waitingFor ? 'waiting_for_chat' : r.inTurn ? 'working' : this.atLimit.stands(chat.id) ? 'account_limit' : chat.unread ? 'finished_unread' : 'idle';
       if (r.inTurn) chat.step = this.stepNow(chat, r);
     }
     this.saveChat(chat);
@@ -4020,7 +4022,7 @@ export class Engine {
         chat.warmUntil = null;
         r.contextWarned75 = false;
         r.nudged.knew.clear();
-        if (!wasStopped) {
+        if (!wasStopped && !this.atLimit.stands(chat.id)) {
           chat.state = r.needsPermission ? 'needs_permission' : chat.waitingFor ? 'waiting_for_chat' : chat.unread ? 'finished_unread' : 'idle';
         }
         this.saveChat(chat);
@@ -6177,7 +6179,7 @@ export class Engine {
         c.taskId = null; // it goes on where the user has it open
         this.saveChat(c);
       }
-      await Promise.all([...this.chats.values()].filter((c) => c.taskId === task.id).map((c) => this.stopChat(c)));
+      await Promise.all([...this.chats.values()].filter((c) => c.taskId === task.id).map((c) => this.stopChat(c, `The user stopped "${c.name}" to finish the task "${task.name}".`)));
       if (this.closing) throw new Error('The app is closing.');
       // Checked again: a chat may have written something until it stopped.
       const out = check && (await this.finishStep(task, { deleteIgnored: opts.deleteIgnored, fetched: true }));
@@ -7900,6 +7902,8 @@ export class Engine {
           const last = r.queue.findLast((d) => !d.shell);
           if (last) last.restored = false;
           this.atLimit.givenAgain(r.queue.map((d) => d.messageId));
+          this.atLimit.freshTry(chat.id); // at its limit it tries again, as when the user writes
+          this.atLimit.clearLimit(chat, r);
         }
         this.ensureProcess(chat);
         return chat;
