@@ -7,7 +7,7 @@ import { permissionLabel } from '../../shared/local';
 import { onlyAnswers } from '../../shared/ranks';
 import { holds } from '../../shared/text';
 import { leftWords, problemOf } from '../accountWords';
-import { ACCEPT_EDITS_NOTE, GEMINI_ASK_FIRST } from '../chatSettings';
+import { ACCEPT_EDITS_NOTE, GEMINI_ASK_FIRST, inAuto } from '../chatSettings';
 import { Model, accountBlocked, ago, effectiveRules, isRunning, modelLabelOf, shortPath } from '../model';
 import { BranchPicker } from './BranchPicker';
 import { Choose, type Option } from './choose';
@@ -249,6 +249,7 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
             )}
           </div>
           {!none && <p className="note">{happens}</p>}
+          {!none && !more && effectiveMode === 'auto' && <p className="note">{inAuto('It runs', model.app.policy)}</p>}
         </div>
         {none && (
           <MessageBar
@@ -306,6 +307,7 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
                 )}
               </div>
             )}
+            {effectiveMode === 'auto' && <p className="note w">{inAuto('It runs', model.app.policy)}</p>}
             {effectiveMode === 'accept_edits' && <p className="note w">{ACCEPT_EDITS_NOTE}</p>}
             {isGemini && effectiveMode === 'manual' && <p className="note w">{GEMINI_ASK_FIRST}</p>}
             {canCode && (
@@ -429,6 +431,8 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
   const selectedItems = eligible.filter((x) => selected.has(chatKey(x)));
   const foundKeys = new Set((found ?? []).map(chatKey));
   const hiddenSelected = selectedItems.filter((x) => !foundKeys.has(chatKey(x)));
+  // One that comes back keeps its mode, and a local model has no Auto.
+  const asksNothing = !selectedItems.length || selectedItems.some((x) => !x.removedChat && model.account(x.accountId).provider !== 'local');
   const single = selectedItems.length === 1 ? selectedItems[0]! : null;
   const willRelocate = (x: ExistingChat) =>
     !!taskObj?.worktreePath && x.matchingTaskId !== taskObj.id && x.cwd !== taskObj.worktreePath && x.worktreePath !== taskObj.worktreePath;
@@ -624,6 +628,7 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
             />
           </p>
           <p className="note">What the CLI keeps of a chat stays as it is.</p>
+          {asksNothing && <p className="note">{inAuto('A chat that is new here runs', model.app.policy)}</p>}
         </div>
         {single && more && (
           <>

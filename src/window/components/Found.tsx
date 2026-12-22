@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
 import { holds } from '../../shared/text';
+import { inAuto } from '../chatSettings';
 import { Model, ago, clock, foundPlace, shortPath } from '../model';
 import { chatsText } from '../taskFold';
 import { RequestButton } from './AllowButton';
@@ -18,7 +19,7 @@ export interface GoOn {
 // In the head of a found chat: go on with it here. One that is still open has two ways.
 export function ContinueHere({ model, c, goOn }: { model: Model; c: Chat; goOn: GoOn }) {
   const copies = model.account(c.accountId).provider === 'claude';
-  const reads = 'With all that was said, on its real screen. Here it reads only: code is written by the coder of a task.';
+  const reads = `With all that was said, on its real screen. Here it reads only: code is written by the coder of a task. ${inAuto('It runs', model.app.policy)}`.trim();
   if (c.closedAt) {
     return (
       <RequestButton key="here" requestKey={`${c.id}:here`} kind="filled" disabled={goOn.busy} title={reads} onPress={() => goOn.onContinue(c.id)}>

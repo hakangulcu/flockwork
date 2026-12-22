@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 53;
+export const PROTOCOL_VERSION = 54;
 
 /* ---------- basics ---------- */
 
@@ -85,7 +85,7 @@ export interface RemovedAccount {
 export function accountProblem(
   a: Pick<Account, 'name' | 'provider' | 'configDir' | 'installed' | 'signedIn' | 'local' | 'localStatus' | 'models'>,
 ): { what: string; fix: string } | null {
-  const rescan = 'then press Rescan in Setup';
+  const rescan = 'then press Rescan in Settings';
   if (a.provider === 'local') {
     if (a.installed === false) {
       return {
@@ -101,7 +101,7 @@ export function accountProblem(
     if (a.localStatus?.reachable && a.models.length === 0 && !a.local?.defaultModel) {
       return a.local?.kind === 'ollama'
         ? { what: `${a.name} has no models installed`, fix: `Install a model with \`ollama pull qwen3.5:4b\`, ${rescan}.` }
-        : { what: `${a.name} reports no models`, fix: `Check the server or set a model name in Setup, ${rescan}.` };
+        : { what: `${a.name} reports no models`, fix: `Check the server or set a model name in Settings, ${rescan}.` };
     }
     return null;
   }
@@ -115,7 +115,7 @@ export function accountProblem(
   if (a.signedIn === false) {
     return {
       what: `${a.name} is not signed in`,
-      fix: 'Press Sign in in Setup, or sign in from a terminal and press Rescan.',
+      fix: 'Press Sign in in Settings, or sign in from a terminal and press Rescan.',
     };
   }
   return null;
@@ -922,6 +922,7 @@ export interface PolicyState {
   weak: boolean; // the user can change the file without an administrator
   note: string | null; // the administrator's words
   lines: { words: string; value: string }[]; // what is fixed, one rule each
+  noAuto?: true; // Auto is not allowed, or not everywhere
 }
 
 /* ---------- chats that already exist on this Mac ---------- */

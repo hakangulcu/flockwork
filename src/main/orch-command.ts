@@ -69,11 +69,11 @@ export const quoted = (s: string): string => `'${s.replaceAll("'", "'\\''")}'`;
 
 function fileText({ binary, folder, dataDir }: OrchPlace): string {
   return `#!/bin/sh
-${MARK} Its Setup makes this file and removes it.
+${MARK} Its Settings make this file and remove it.
 app=${quoted(binary)}
 cli=${quoted(path.join(folder, 'dist', 'orch', 'main.js'))}
 if [ ! -x "$app" ] || [ ! -f "$cli" ]; then
-  echo "Orchestrator is not where it was when you installed orch. Start the app from its new folder and press Install in its Setup again." >&2
+  echo "Orchestrator is not where it was when you installed orch. Start the app from its new folder and press Install in its Settings again." >&2
   exit 1
 fi
 [ -n "$ORCHESTRATOR_DATA_DIR" ] || ORCHESTRATOR_DATA_DIR=${quoted(dataDir)}
@@ -81,6 +81,9 @@ export ORCHESTRATOR_DATA_DIR
 ${INSTEAD}ELECTRON_RUN_AS_NODE=1 exec "$app" "$cli" "$@"
 `;
 }
+
+// One from when the Settings page was called Setup differs in that word only: no reason to install it again.
+const current = (text: string): string => text.replace('Its Setup makes this file and removes it.', 'Its Settings make this file and remove it.').replace('in its Setup again', 'in its Settings again');
 
 const isWritableDir = (dir: string): boolean => {
   try {
@@ -136,10 +139,10 @@ export function lookAtOrch(place: OrchPlace): OrchCommand {
   if (ours) {
     const first = firstOnPath(place.pathEnv);
     const problem = first && first !== ours.file ? `Your shell runs ${first} first, not this one at ${ours.file}. Rename or remove the other one, or put ${path.dirname(ours.file)} earlier on your PATH.` : null;
-    return { file: ours.file, state: ours.there!.ours === fileText(place) ? 'installed' : 'outdated', problem };
+    return { file: ours.file, state: current(ours.there!.ours!) === fileText(place) ? 'installed' : 'outdated', problem };
   }
   const taken = files.find((f) => f.there);
-  if (taken) return { file: taken.file, state: 'none', problem: `Another orch is at ${taken.file}. The app leaves it alone: rename or remove it, then open Setup again.` };
+  if (taken) return { file: taken.file, state: 'none', problem: `Another orch is at ${taken.file}. The app leaves it alone: rename or remove it, then open Settings again.` };
   if (!files.length) {
     return {
       file: null,

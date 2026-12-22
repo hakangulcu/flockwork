@@ -805,7 +805,7 @@ describe('accounts', () => {
     const open = (account: string, name: string) =>
       h.cmd({ type: 'open_chat', projectId, taskId: null, parentId: null, name, accountId: h.account(account).id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
     await expect(open('Claude Personal', 'A')).rejects.toThrow('Chats on Claude Personal cannot run: Claude Code (claude) is not installed.');
-    await expect(open('Gemini', 'B')).rejects.toThrow('Gemini is not signed in. Press Sign in in Setup, or sign in from a terminal and press Rescan.');
+    await expect(open('Gemini', 'B')).rejects.toThrow('Gemini is not signed in. Press Sign in in Settings, or sign in from a terminal and press Rescan.');
     expect(h.claude.started.map((s) => s.name)).toEqual(['Master', 'Helper']);
     expect(h.gemini.started).toEqual([]);
 
@@ -1085,7 +1085,7 @@ describe('accounts', () => {
     expect(h.events).toContainEqual(
       expect.objectContaining({
         type: 'notify',
-        body: "Claude Work's sign-in expired. Open Setup and press Sign in; your chats can continue once you are signed in.",
+        body: "Claude Work's sign-in expired. Open Settings and press Sign in; your chats can continue once you are signed in.",
       }),
     );
     expect(h.chat('Alice').sessionId).toBe(savedSession);

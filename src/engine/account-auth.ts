@@ -462,7 +462,7 @@ export class AccountAuth {
               : [];
             if (dupes.length > 0) {
               const kind = account.provider === 'gemini' ? 'Google account' : 'account';
-              message = `${account.name} is signed in as ${account.email}, the same ${kind} as ${dupes.map((d) => d.name).join(', ')}. Use Sign in with another account in Setup.`;
+              message = `${account.name} is signed in as ${account.email}, the same ${kind} as ${dupes.map((d) => d.name).join(', ')}. Use Sign in with another account in Settings.`;
             } else {
               message = account.email ? `Signed in to ${account.name} as ${account.email}.` : `Signed in to ${account.name}.`;
             }
@@ -631,7 +631,7 @@ export class AccountAuth {
             type: 'notify',
             chatId: chat.id,
             title: `${account.name} sign-in expired`,
-            body: `${account.name}'s sign-in expired. Open Setup and press Sign in; your chats can continue once you are signed in.`,
+            body: `${account.name}'s sign-in expired. Open Settings and press Sign in; your chats can continue once you are signed in.`,
           });
         }
       })

@@ -141,14 +141,14 @@ function accountFor(accounts: Account[], start: OrchStart, home: string): { acco
   const mine = accounts.filter((a) => a.provider === provider);
   if (start.account !== null) {
     const account = mine.find((a) => nameKey(a.name) === nameKey(start.account!));
-    if (!account) throw new Error(`No ${cli} account of the app is called "${plainName(start.account)}". Setup shows their names.`);
+    if (!account) throw new Error(`No ${cli} account of the app is called "${plainName(start.account)}". Settings shows their names.`);
     return { account, note: '' };
   }
   const dir = start.configDir ? realPath(path.resolve(start.cwd, expandHome(start.configDir, home))) : null;
   const named = dir && mine.find((a) => realPath(folderOf(a, home)) === dir);
   if (named) return { account: named, note: '' };
   const main = mine.find((a) => !a.configDir);
-  if (!main) throw new Error(`The app has no main ${cli} account. Name one with --account; Setup shows their names.`);
+  if (!main) throw new Error(`The app has no main ${cli} account. Name one with --account; Settings shows their names.`);
   return { account: main, note: dir ? ` (the folder ${start.cli} would use here is of no account of the app)` : '' };
 }
 
@@ -187,7 +187,7 @@ function planChat(engine: Engine, state: AppState, start: OrchStart, { project, 
     throw new Error(
       ownScreen[account.provider]
         ? `Gemini chats in a task run without a screen. Run orch agy in ${project.repoPath}, or open the chat in the app.`
-        : `Setup has "No screen" for these chats, so there is nothing to show here. Choose "Own screen" there.`,
+        : `Settings has "No screen" for these chats, so there is nothing to show here. Choose "Own screen" there.`,
     );
   }
   return { account, note, cwd, ...modelFor(account, start, engine.rulesFor(project.id, taskId)) };
