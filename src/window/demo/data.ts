@@ -321,7 +321,7 @@ export function makeDemo(now = Date.now()): DemoData {
       id: 'ask-theme',
       reason: 'It knows the project layout.',
     }),
-    msg('c-guide', 'c-lead', 'answer', 'In src/theme.ts, saved in localStorage under app-theme.', 116, { replyTo: 'ask-theme' }),
+    msg('c-guide', 'c-lead', 'answer', 'The theme lives in src/theme.ts and is saved in localStorage under app-theme.', 116, { replyTo: 'ask-theme' }),
     msg('c-elead', 'c-traces', 'ask', 'How many tool-call traces fail on timeout? Only a rough count.', 100, {
       id: 'ask-timeouts',
       reason: 'It reads the eval logs.',
@@ -395,14 +395,14 @@ export function makeDemo(now = Date.now()): DemoData {
       id: 'ask-mock',
       reason: 'It knows the agent codebase.',
     }),
-    msg('c-cguide', 'c-ecode', 'answer', 'Pass a map to createRunner; see evals/stub.ts.', 4, {
+    msg('c-cguide', 'c-ecode', 'answer', 'The runner takes its mocks from a map: pass one to createRunner, as evals/stub.ts does.', 4, {
       replyTo: 'ask-mock',
     }),
-    msg('c-tlead', 'c-cguide', 'ask', 'Where are tool schemas registered before a turn?', 6, {
+    msg('c-tlead', 'c-cguide', 'ask', 'Where are tool schemas registered before a turn?', 36, {
       id: 'ask-reg',
       reason: 'It knows the agent codebase.',
     }),
-    msg('c-cguide', 'c-tlead', 'answer', 'In src/agent/registry.ts, loaded once at startup.', 3, {
+    msg('c-cguide', 'c-tlead', 'answer', 'Tool schemas are registered in src/agent/registry.ts, once at startup.', 33, {
       replyTo: 'ask-reg',
     }),
     msg('user', 'c-elead', 'user', 'task/add-evals-for-tool-calls was merged into main. "Merge the evals task" is done: go on.', 2, { byApp: true }),
@@ -578,7 +578,7 @@ export function makeDemo(now = Date.now()): DemoData {
   // Web app transcripts
   say('c-lead', 45, you('Add dark mode to the web app. Keep colours in theme.ts and check contrast.'));
   say('c-lead', 12, me('Coder updated the theme tokens and fixed disabled button contrast. Reviewer is checking the diff on Gemini.'), end());
-  say('c-lead', 1, me('Waiting for the second review.'));
+  say('c-lead', 1, me('Dark mode works on every page. One contrast fix is with Reviewer for a second look.'));
   say('c-code', 38, from('c-lead', 'Add dark mode tokens in src/theme.ts and wire the toggle.'));
   say('c-code', 18, ...agent('s-theme', 'Find every use of theme.ts', 'Explore', 'Find every file that imports theme.ts or hardcodes button colours.'), ...answered('s-theme', '14 files import theme.ts. Only Button.tsx hardcodes a grey hex.'));
   say('c-code', 15, tool('w1', 'Edit', { file_path: 'src/theme.ts' }), done('w1', 'updated', [demoDiff('task/add-dark-mode', 'src/theme.ts')]), me('Done, sent the diff to Reviewer.'), end());
@@ -588,7 +588,7 @@ export function makeDemo(now = Date.now()): DemoData {
   say('c-review', 14, from('c-code', 'Review the diff: colours only.'), tool('r1', 'Read', { file_path: 'src/theme.ts' }), done('r1'), me('Contrast on disabled buttons is too low.'), end());
   say('c-review', 3, from('c-code', 'Fixed, look again.'));
   say('c-guide', 120, from('c-lead', 'Where is the theme stored?'));
-  say('c-guide', 116, me('In src/theme.ts, saved in localStorage under app-theme.'), end());
+  say('c-guide', 116, me('The theme lives in src/theme.ts and is saved in localStorage under app-theme.'), end());
   say('c-login', 390, you('Fix the flaky login test. It fails when the token expires mid-run.'));
   say('c-login', 385, tool('l1', 'Bash', { command: 'npm test -- login' }), {
     type: 'tool_result',
@@ -596,12 +596,12 @@ export function makeDemo(now = Date.now()): DemoData {
     ok: false,
     text: ['FAIL  test/login.test.ts', '  refreshes expired token: expected 200, got 401', ...Array.from({ length: 8 }, (_, i) => `  ok ${i + 1}`), 'Tests: 1 failed, 8 passed'].join('\n'),
   });
-  say('c-login', 380, tool('l2', 'Edit', { file_path: 'test/login.test.ts' }), done('l2', 'updated'), me('Fixed with fake timers. Ran npm test -- login 20 times, all green.'), end());
+  say('c-login', 380, tool('l2', 'Edit', { file_path: 'test/login.test.ts' }), done('l2', 'updated'), me('The flaky login test is fixed with fake timers. Ran npm test -- login 20 times, all green.'), end());
 
   // AI agent transcripts
   say('c-tlead', 50, you('Cut token cost by half without hurting eval scores.'));
   say('c-tlead', 10, me('Coder is adding prompt caching and trimming schemas. Skeptic reviewed the plan on Gemini.'), end());
-  say('c-tlead', 1, me('Reviewing cache hit numbers.'));
+  say('c-tlead', 1, me('The sorted prefix lifts cache hits from 0% to 78%. I compare the eval scores before and after now.'));
   say('c-tcode', 47, from('c-tlead', 'Add prompt caching for the system prompt and tool schemas. Write a failing test first.'));
   say('c-tcode', 20, me('Sorting tool definitions now so the prompt prefix stays stable.'));
   say('c-tcode', 9, ...agent('s1', 'Cache system prompt', 'implementer', 'Add a cache breakpoint after the system prompt and sorted tool definitions. Write tests.'));
@@ -627,19 +627,19 @@ export function makeDemo(now = Date.now()): DemoData {
   say('c-tskep', 9, from('c-tlead', 'Check the updated cache key plan.'), tool('r2', 'Read', { file_path: 'src/agent/cache.ts' }), done('r2'));
   say('c-tskep', 8, { type: 'error', text: 'The Gemini account reached its five-hour limit.' });
   say('c-elead', 35, you('Add evals for tool calls. Ask Trace guide which tools fail most often.'));
-  say('c-elead', 5, me('Comparing two grading prompts.'), ...agent('g1', 'Compare grading prompts', 'general-purpose', 'Compare strict JSON matching against rubric grading on 30 tool-call traces.'));
+  say('c-elead', 5, me('Strict matching marks 4 of 30 correct calls as wrong. I compare it with rubric grading now.'), ...agent('g1', 'Compare grading prompts', 'general-purpose', 'Compare strict JSON matching against rubric grading on 30 tool-call traces.'));
   say('c-elead', 4, ...agent('g2', 'Check failing cases', 'Explore', 'List every trace where the model picked the wrong tool.', 'g1'));
   say('c-elead', 2, ...agent('g3', 'Read trace 14', 'Explore', 'Why did trace 14 call grep twice?', 'g2'), tool('g3-r', 'Read', { file_path: 'evals/traces/14.json' }, 'g3'));
-  say('c-ecode', 30, me('Eval runner fixtures are ready.'), end());
+  say('c-ecode', 30, me('The eval runner has its 30 fixtures, and all of them load.'), end());
   say('c-erev', 7, from('c-ecode', 'Check the new tool mock cases. Only evals/tools.test.ts changed.'), me('No open notes.'), end());
   say('c-traces', 11, from('c-elead', 'Which tool calls fail most often in recent traces?'));
   say('c-traces', 6, me('Three tools: read_file on missing paths, grep with bad regex, and slow web fetches.'), end());
   say('c-traces', 9, from('c-tres', 'What is the median input prompt size across recent traces?'));
   say('c-traces', 5, me('18.4k tokens per turn; 41% is tool schemas.'), end());
+  say('c-cguide', 36, from('c-tlead', 'Where are tool schemas registered before a turn?'));
+  say('c-cguide', 33, me('Tool schemas are registered in src/agent/registry.ts, once at startup.'), end());
   say('c-cguide', 7, from('c-ecode', 'How does the runner mock tool calls in tests?'));
-  say('c-cguide', 4, me('Pass a map to createRunner; see evals/stub.ts.'), end());
-  say('c-cguide', 6, from('c-tlead', 'Where are tool schemas registered before a turn?'));
-  say('c-cguide', 3, me('In src/agent/registry.ts, loaded once at startup.'), end());
+  say('c-cguide', 4, me('The runner takes its mocks from a map: pass one to createRunner, as evals/stub.ts does.'), end());
 
   // Docs transcripts
   say('c-dlead', 25, you('Update the quickstart for the new CLI flags. Ask AI agent which env var the eval runner expects.'));
