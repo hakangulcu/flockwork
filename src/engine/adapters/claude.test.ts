@@ -1641,8 +1641,12 @@ describe('claude adapter', () => {
         message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_fake11', content: 'ok' }] },
       },
       { type: 'system', subtype: 'turn_duration', uuid: 'td-old-1', timestamp: oldAt, sessionId: srcSid },
+      // Written while the new CLI started: only its uuid says that it is a copy.
+      { type: 'assistant', uuid: 'a-old-3', timestamp: new Date(Date.now() + 60_000).toISOString(), sessionId: srcSid, message: { id: 'msg_old_3', content: [{ type: 'text', text: 'one more' }] } },
     ];
-    fs.writeFileSync(srcFile, oldLines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+    // Longer than what is read of it at once.
+    const long = { type: 'user', uuid: 'long-old', timestamp: oldAt, sessionId: srcSid, message: { role: 'user', content: 'x'.repeat(1_500_000) } };
+    fs.writeFileSync(srcFile, [long, ...oldLines].map((l) => JSON.stringify(l)).join('\n') + '\n');
 
     const exitCbs: ((e: { exitCode: number; signal?: number }) => void)[] = [];
     const fakePty = {
@@ -1693,7 +1697,7 @@ describe('claude adapter', () => {
       expect(fs.existsSync(forkFile)).toBe(false);
       hook('SessionStart', forkSid, forkFile, { source: 'startup' });
       hook('StatusLine', forkSid, forkFile, { cost: { total_cost_usd: 0.02 } });
-      expect(events.some((e) => e.type === 'session' && e.sessionId === forkSid)).toBe(true);
+      await waitFor((e) => e.type === 'session' && e.sessionId === forkSid);
 
       // 2) Turn starts; forkFile is created LATE with no-timestamp metadata + copied old lines (original uuid/timestamp) + new turn lines.
       chat.prompt('continue');

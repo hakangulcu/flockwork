@@ -53,6 +53,24 @@ describe('reduce', () => {
     expect(b.rules).toHaveLength(a.rules.length + 1);
   });
 
+  it('keeps the commands of a chat until others come, also through its removal', () => {
+    const { commands, ...chat } = app(start()).chats.find((c) => c.commands.length)!;
+    const of = (s: ClientState) => [...app(s).chats, ...app(s).removedChats].find((c) => c.id === chat.id)!.commands;
+    const s = apply(start(), { type: 'chat', chat: { ...chat, state: 'working' } }, { type: 'chat', chat: { ...chat, removedAt: '2026-12-22T12:00:00Z' } }, { type: 'chat', chat });
+    expect(of(s)).toEqual(commands);
+    const other = [{ name: 'other', description: '', hint: '' }];
+    expect(of(apply(s, { type: 'commands', chatId: chat.id, commands: other }, { type: 'chat', chat }))).toEqual(other);
+    expect(app(apply(start(), { type: 'chat', chat: { ...chat, id: 'c-new' } })).chats.at(-1)!.commands).toEqual([]);
+  });
+
+  it('holds only the newest lines of chats that are not open, and none of a chat that left', () => {
+    const chats = app(start()).chats.slice(0, 2).map((c) => c.id);
+    const lines = [...chats, 'gone'].flatMap((chatId) => Array.from({ length: 200 }, (_, i): ClientAction => ({ type: 'transcript', event: { chatId, seq: i + 1, at: '2026-12-22T12:00:00Z', item: { type: 'assistant_text', text: 'x' } } })));
+    const s = apply({ ...start(), transcripts: {}, past: {} }, ...lines, { type: 'shorten', open: [chats[0]!, null] });
+    expect(Object.fromEntries(Object.entries(s.transcripts).map(([id, l]) => [id, l.length]))).toEqual({ [chats[0]!]: 200, [chats[1]!]: 40 });
+    expect(apply(s, { type: 'shorten', open: [chats[0]!] })).toBe(s);
+  });
+
   it('takes over the agents that changed, each in its place, and leaves the others and the chat as they are', () => {
     const agent = (id: string, step: string): ChatAgent => ({ id, parentId: null, callId: id, name: id, kind: '', state: 'working', step, startedAt: '2026-12-17T12:00:00Z', endedAt: null });
     const s0 = start();
