@@ -99,7 +99,7 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
     : [];
   return (
     <section className="cp" aria-label={`Task ${t.name}`}>
-      <PanelHead name={t.name} where={[model.project(t.projectId)?.name, { open: 'Task', done: 'Done task', suggested: 'Suggested task', dismissed: 'Dismissed task' }[t.status]].filter(Boolean).join(', ')}>
+      <PanelHead name={t.name} where={`${{ open: 'Task', done: 'Done task', suggested: 'Suggested task', dismissed: 'Dismissed task' }[t.status]} in ${model.project(t.projectId)?.name ?? 'a removed project'}`}>
         {items.length > 0 && <MenuButton icon="more" label={`More of ${t.name}`} items={items} />}
         <IconButton icon="close" label="Close" title="Close (Esc)" onClick={onClose} />
       </PanelHead>

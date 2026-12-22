@@ -21,6 +21,8 @@
 .cp-now{display:flex;align-items:center;gap:var(--s8);flex:none;height:40px;padding:0 var(--in);color:var(--second);white-space:nowrap}.cp-now>:is(.ui-sign,small,button){flex:none}.cp-now>span:not(.ui-sign){overflow:hidden;text-overflow:ellipsis}
 .cp-now .ui-button{margin-left:auto}.cp-now .ui-button.text{padding:0 var(--s12);box-shadow:inset 0 0 0 1px var(--line);color:var(--stuck)}
 .cp-body>.cp-now{border-top:1px solid color-mix(in srgb,var(--line) 55%,transparent)}.cp-body>.permit+.cp-now,.cp-body>:is(.term,.screen-box,.screen)~.cp-now{border-top:0}.cp-body>:is(.term,.screen-box,.screen)+.cp-now{margin-top:calc(-1*var(--s4))}
+/* full size: all of it as wide as the lines of the conversation, but for a terminal */
+.cv .cp-body:not(:has(>:is(.term,.screen-box,.screen))){--side:max(var(--in),calc(50% - var(--line-w)/2))}.cv .cp-body>.cp-now{padding-left:var(--side,var(--in));padding-right:var(--side,var(--in))}.cv .course{padding-left:var(--side);padding-right:var(--side)}.cv .agents{padding-left:calc(var(--side) - var(--s12));padding-right:calc(var(--side) - var(--s12))}
 @container pane (max-width:420px){.cp>*{--in:var(--s16)}.cp-tabs{gap:0}.cp-tabs button{padding:0 6px}.cp-tabs{margin-left:-6px;margin-right:-6px}}
 
 /* the menu with the rest */
