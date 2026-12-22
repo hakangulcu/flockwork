@@ -1,7 +1,9 @@
 // The chats that another chat started with a command (`agy -p`, `claude -p`, also through scripts): who started which, and
 // what went between the two. The app only reads: the list of processes, and the lines it has of the started chat.
 // - Who: the nearest process above a CLI that holds a chat of the app. What stood above a process when it was first seen
-//   counts, as a script may end before what it started. A command that names the session (called.ts) counts too.
+//   counts, as a script may end before what it started. A command that names the session (called.ts) counts too. When the
+//   engine was killed, its CLIs end, and what a command of theirs started runs on with nothing above it: then the command
+//   itself, which has no result, says whose it is.
 // - What: every prompt that the started chat got while a run of it went on is an ask of the chat that made the run, and the
 //   last reply before the run ended is its answer. Both come from the started chat's own lines, and their ids from its
 //   transcript, so none is there twice: not when a conversation goes on ten times, and not after a restart.
@@ -80,15 +82,33 @@ export class StartedChats {
   private readonly seenAt = new Map<string, number>(); // process of a CLI -> when it last ran
   private readonly sessions = new Map<string, { accountId: Id; sessionId: string }>(); // process -> what it had open last
   private readonly known = new Map<string, Id>(); // process -> the chat it held last
+  private readonly oldClis = new Map<number, Id>(); // the CLIs of an engine that died, and their chats
+  private cutCommands: { by: Id; text: string; at: number }[] = []; // of these chats, without a result
 
   constructor(private readonly deps: StartedDeps) {
     this.kept = JSON.parse(deps.store.setting(KEPT) ?? '[]') as Runs[];
   }
 
+  // The engine that ran these CLIs died.
+  engineDied(left: readonly { pid: number; chatId: Id }[]): void {
+    for (const { pid, chatId } of left) this.oldClis.set(pid, chatId);
+    this.cutCommands = [...new Set(left.map((x) => x.chatId))].flatMap((by) => {
+      const items = this.deps.store.lastTranscriptEvents(by, CALLS);
+      const over = new Set(items.flatMap(({ item }) => (item.type === 'tool_result' && !runsBehind(item.text) ? [item.callId] : [])));
+      return items.flatMap(({ at, item }) => {
+        const text = item.type === 'tool_call' && !over.has(item.callId) ? plain(commandOf(item.input) ?? '') : '';
+        return text ? [{ by, text, at: Date.parse(at) }] : [];
+      });
+    });
+  }
+
   // May this process stand below a CLI? Cheap, to ask no more of the others.
   belowCli(processes: readonly Process[]): (p: Process) => boolean {
     const byPid = new Map(processes.map((p) => [p.pid, p]));
-    return (p) => (this.above.get(keyOf(p)) ?? parents(p, byPid)).some((x) => RUNS_CLI.test(x.command) || !!this.deps.ownChat(x.pid));
+    return (p) => {
+      const above = this.above.get(keyOf(p)) ?? parents(p, byPid);
+      return above.some((x) => RUNS_CLI.test(x.command) || !!this.deps.ownChat(x.pid)) || !!this.cutBy(p, above);
+    };
   }
 
   // One look: the CLIs that run outside the app now.
@@ -204,13 +224,25 @@ export class StartedChats {
     let command = p.command;
     for (const a of this.above.get(keyOf(p)) ?? []) {
       const s = this.sessions.get(a.key);
-      const id = this.deps.ownChat(a.pid) ?? (s && this.deps.chatWith(s.accountId, s.sessionId)?.id) ?? this.known.get(a.key);
+      const id = this.deps.ownChat(a.pid) ?? this.oldClis.get(a.pid) ?? (s && this.deps.chatWith(s.accountId, s.sessionId)?.id) ?? this.known.get(a.key);
       if (id) this.known.set(a.key, id);
       const chat = id && this.deps.chat(id);
       if (chat) return !accountId || this.deps.canTalk(chat.accountId, accountId) ? { chat, command } : null;
       command = a.command;
     }
-    return null;
+    const cut = this.cutBy(p, this.above.get(keyOf(p)) ?? []);
+    const chat = cut && this.deps.chat(cut.by);
+    return chat && (!accountId || this.deps.canTalk(chat.accountId, accountId)) ? { chat, command: cut.command } : null;
+  }
+
+  // The chat of an engine that died whose command is the topmost process above this one, or this one itself.
+  private cutBy(p: Process, above: readonly { command: string }[]): { by: Id; command: string } | null {
+    if (!this.cutCommands.length) return null;
+    const { command } = above.at(-1) ?? p;
+    const shell = plain(command);
+    const from = Date.parse(`${p.startedAt} UTC`) + 1_500; // ps gives the start to the second
+    const call = this.cutCommands.findLast((c) => from >= c.at && sameCommand(shell, c.text));
+    return call ? { by: call.by, command } : null;
   }
 
   // Has the app all that the session file holds, and does the file rest?
@@ -280,11 +312,10 @@ export class StartedChats {
     }
     for (const { at, item } of events) {
       if (item.type !== 'tool_call' || over.has(item.callId) || Date.parse(at) > run.from + 1_500) continue; // ps gives the start to the second
-      const input = item.input as Record<string, unknown> | null;
-      const command = input?.command ?? input?.CommandLine;
-      if (typeof command !== 'string') continue;
+      const command = commandOf(item.input);
+      if (!command) continue;
       const [text, shell] = [plain(command), run.shell ?? ''];
-      if (run.callId ? item.callId === run.callId : text && shell && (shell.includes(text) || text.includes(shell))) agents.add(item.subagentOf);
+      if (run.callId ? item.callId === run.callId : sameCommand(shell, text)) agents.add(item.subagentOf);
     }
     const [callId] = agents;
     if (agents.size !== 1 || !callId) return null;
@@ -297,6 +328,15 @@ export class StartedChats {
 
 // What the app says where a command names the chat and may not have run it.
 export const probably = (by: string): string => `Probably started by "${by}": a command of that chat names this one.`;
+
+function commandOf(input: unknown): string | null {
+  const { command, CommandLine } = (input ?? {}) as Record<string, unknown>;
+  const text = command ?? CommandLine;
+  return typeof text === 'string' ? text : null;
+}
+
+// Both without all but letters and digits: what ps shows, and the command of a call.
+const sameCommand = (shell: string, text: string): boolean => !!text && !!shell && (shell.includes(text) || text.includes(shell));
 
 // A command that went to the background has its result at once.
 export const runsBehind = (result: string): boolean => /\brun(?:s|ning)\b.{0,20}\bbackground\b/i.test(result.slice(0, 300));

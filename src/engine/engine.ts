@@ -206,6 +206,7 @@ const NEED_CHARS = 300;
 // How often the remote is asked whether a task's branch was merged: the timer, and so a project where a chat waits for a
 // merge; any other one; and at most after looks that failed.
 const MERGE_LOOK = { firstMs: 15_000, waitingMs: 60_000, usualMs: 5 * 60_000 };
+const LEFT_LOOK_MS = 3_000; // the CLIs that a dead engine left wait at most this long for their end
 const MERGE_LOOK_MAX_MS = 60 * 60_000;
 const WARM_MS = 60 * 60_000; // Claude keeps a main chat's cache one hour
 
@@ -927,10 +928,8 @@ export class Engine {
     for (const m of this.store.messagesWithStatus(['queued'])) {
       if ((m.kind === 'ask' || m.kind === 'tell') && this.onlyAnswers(this.chats.get(m.from) ?? this.removed.get(m.from))) this.store.putMessage({ ...m, status: 'failed', statusReason: ORDER_DROPPED });
     }
-    for (const left of this.store.listProcesses()) {
-      const r = this.runtime(left.chatId);
-      r.killed = Promise.all([r.killed, this.whileEnding(left.chatId, this.endLeftover(left))]);
-    }
+    const left = this.store.listProcesses();
+    this.started.engineDied(left);
     // What was on its way when the engine stopped. A restart spends no tokens, so nothing is started now: what no chat
     // has read goes in front of its next turn. A delivered ask whose answer never came was cut with its target's turn: it
     // failed, and the asker reads a note on its next turn instead of being woken.
@@ -975,6 +974,12 @@ export class Engine {
     }
     for (const p of this.emptyFound()) this.dropProject(p);
     this.finder.start(); // first: what it read serves the follower's look too
+    // What a CLI started ends with it, so the app looks once before that.
+    const seen = Promise.race([this.finder.look(), new Promise((resolve) => setTimeout(resolve, LEFT_LOOK_MS).unref())]);
+    for (const l of left) {
+      const r = this.runtime(l.chatId);
+      r.killed = Promise.all([r.killed, this.whileEnding(l.chatId, seen.then(() => this.endLeftover(l)))]);
+    }
     this.outside.start();
     this.called.start();
     void this.pastOfEarlierImports();

@@ -1,13 +1,23 @@
 // What the load test (docs/load-test.md) found, each in a run of its own.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
+import { processStart, type Process } from '../../src/engine/adapters/common.js';
+import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
+import { logOf } from '../../src/engine/adapters/gemini-log.js';
+import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
+import { Store } from '../../src/engine/store.js';
 import { gate, git, startHarness, type Harness } from './harness.js';
 
 let h: Harness;
+const made: string[] = []; // folders of a test
 afterEach(async () => {
   vi.unstubAllEnvs();
   await h?.close();
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
 describe('a chat that waits for a late answer', () => {
@@ -64,5 +74,82 @@ describe('the look for merges', () => {
     const of = (task: string) => h.engine.snapshot().tasks.find((t) => t.id === task)!;
     await h.waitFor(() => of(id).merged, 'the merge is noticed');
     expect(tasks.filter((t) => of(t.id).merged)).toHaveLength(1);
+  });
+});
+
+describe('a chat that a command started, when the engine was killed', () => {
+  const SESSION = 'aaaaaaaa-1111-4222-8333-444444444444';
+  const PROMPT = 'Look at the "login" part';
+
+  // found: before the CLI of its caller is gone, or only after it.
+  it.each([
+    ['claude', 'before'],
+    ['claude', 'after'],
+    ['gemini', 'after'],
+  ])('is found under its caller, with its question and answer (%s, %s the end of its CLI)', async (provider, found) => {
+    const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orch-killed-')));
+    made.push(root);
+    const home = path.join(root, 'home');
+    const work = path.join(home, 'work');
+    for (const d of [work, path.join(home, '.claude/sessions')]) mkdirSync(d, { recursive: true });
+    const running = [spawn('sleep', ['60'])]; // they stand in for the two CLIs
+    const caller = running[0]!;
+    const startOf = async (pid: number) => (await processStart(pid))!;
+    try {
+      h = await startHarness({ home, dataDir: path.join(root, 'first') });
+      h.claude.pid = caller.pid!;
+      await h.setup({ Caller: 'Claude Work' });
+      h.scripts.set('Caller', async (_p, ctx) => {
+        ctx.emit({ type: 'item', item: { type: 'tool_call', callId: 'c1', name: 'Bash', input: { command: `cd /tmp && ${provider === 'claude' ? 'claude' : 'agy'} -p '${PROMPT}' | tail -5` }, subagentOf: null } });
+        return new Promise(() => {}); // until the engine dies
+      });
+      await h.cmd({ type: 'send', chatId: h.chat('Caller').id, text: 'go' });
+      await h.waitFor(() => h.chat('Caller').step?.text.includes('-p'), 'the command runs');
+      const store = new Store(h.dataDir);
+      await h.waitFor(() => store.listProcesses().length, 'its process is kept');
+      store.close();
+      const run = spawn('sleep', ['60']);
+      running.push(run);
+      const dataDir = path.join(root, 'second');
+      cpSync(h.dataDir, dataDir, { recursive: true }); // as a kill leaves it
+      const callerId = h.chat('Caller').id;
+      await h.close();
+
+      // Its CLI is a child of the caller's, or of nobody any more.
+      const launchd = { pid: 1, ppid: 0, tty: null, startedAt: 'x', command: '/sbin/launchd' };
+      let processes: Process[] = [{ pid: caller.pid!, ppid: 1, tty: null, startedAt: await startOf(caller.pid!), command: 'claude' }].filter(() => found === 'before');
+      const mine: Process = { pid: run.pid!, ppid: found === 'before' ? caller.pid! : 1, tty: null, startedAt: await startOf(run.pid!), command: `${provider === 'claude' ? 'claude' : 'agy'} -p ${PROMPT}` };
+      processes.push(launchd, mine);
+      const at = () => new Date().toISOString();
+      const claudeFile = path.join(home, '.claude/projects', encodeClaudeFolder(work), `${SESSION}.jsonl`);
+      const agyFile = logOf(geminiBrainDir({ configDir: null }, home), SESSION);
+      const write = (...lines: object[]) => {
+        const file = provider === 'claude' ? claudeFile : agyFile;
+        mkdirSync(path.dirname(file), { recursive: true });
+        writeFileSync(file, lines.map((l) => `${JSON.stringify(l)}\n`).join(''), { flag: 'a' });
+      };
+      if (provider === 'claude') {
+        writeFileSync(path.join(home, '.claude/sessions', `${run.pid}.json`), JSON.stringify({ pid: run.pid, sessionId: SESSION, cwd: work, procStart: mine.startedAt, kind: 'interactive', entrypoint: 'sdk-cli', status: 'busy', updatedAt: Date.now() }));
+        write({ type: 'user', uuid: 'u1', timestamp: at(), cwd: work, message: { role: 'user', content: PROMPT } });
+      } else write({ step_index: 0, created_at: at(), status: 'DONE', type: 'USER_INPUT', content: PROMPT });
+      h = await startHarness({ home, dataDir, processes: () => processes, openElsewhereCheckMs: 20, followPollMs: 20 });
+      if (provider === 'gemini') {
+        const { describeSession, readTranscript, sessionFile } = createGeminiAdapter({ home, command: 'false' });
+        const open = () => (processes.includes(mine) ? [{ pid: mine.pid, sessionId: SESSION, accountId: h.account('Gemini').id, cwd: work, name: null, where: 'other_app' as const, headless: true }] : []);
+        Object.assign(h.gemini, { describeSession, readTranscript, sessionFile, openSessions: async () => open(), openElsewhereIds: async () => new Set(open().map((s) => s.sessionId)) });
+      }
+      const started = await h.waitFor(() => h.engine.snapshot().chats.find((c) => c.found === 'command'), 'the started chat');
+      expect(started).toMatchObject({ parentId: callerId, projectId: h.chat('Caller').projectId, sessionId: SESSION });
+
+      if (provider === 'claude') write({ type: 'assistant', uuid: 'a1', timestamp: at(), message: { model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text: 'It is fine.' }] } });
+      else write({ step_index: 1, created_at: at(), status: 'DONE', type: 'PLANNER_RESPONSE', content: 'It is fine.' });
+      await new Promise((r) => setTimeout(r, 200)); // some looks
+      processes = [launchd];
+      const between = () => h.engine.snapshot().messages.filter((m) => [m.from, m.to].includes(started.id)).map((m) => [m.from === callerId, m.kind, m.text]);
+      await h.waitFor(() => between().length === 2, 'the exchange');
+      expect(between()).toEqual([[true, 'ask', PROMPT], [false, 'answer', 'It is fine.']]);
+    } finally {
+      for (const p of running) p.kill('SIGKILL');
+    }
   });
 });
