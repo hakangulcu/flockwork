@@ -10,6 +10,8 @@
 // that runs until the next prompt or a cancel comes), or { subagent: { id, role, typeName?, lines, later? } }: as agy 1.6.1 starts
 // one, <brain>/<session>/.system_generated/subagents/<id>.json and the log of its own session, with `lines`; `later` goes into
 // that log once the test lets agents end (letAgentsEnd), while the turn goes on. The scenario's `brain` says where.
+// orders: a file (fake-orders.mjs): each session has an id of its own, a prompt that names one of the orders does that with the
+// client's MCP server, commands and subagents, and what happens stands in the session's log below $HOME, as with the real one.
 // crash: print this to stderr and exit at once.
 // cliDir: an antigravity-cli folder; like agy, it writes the session's conversations/<id>.db there when it opens the
 // session and in every prompt.
@@ -19,7 +21,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
+import { randomUUID } from 'node:crypto';
 import * as acp from '@agentclientprotocol/sdk';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { agyAgents, follow, ordersOf, shell, spent } from './fake-orders.mjs';
 
 const [scenarioPath, ...rawArgs] = process.argv.slice(2);
 const baseScenario = JSON.parse(fs.readFileSync(scenarioPath, 'utf8'));
@@ -147,6 +153,54 @@ function subagent(parent, { id, role, typeName = 'self', lines, later = [] }) {
     write(later);
   })();
 }
+// Does one order in a session, and tells the client and the session's log of it.
+const orderIn = ordersOf(scenario);
+let servers = []; // the client's MCP servers
+async function obey(order, text, sessionId, client) {
+  const cliDir = path.join(process.env.HOME, '.gemini/antigravity-cli');
+  const log = (entry, of = sessionId) => {
+    const dir = path.join(cliDir, 'brain', of, '.system_generated/logs');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, 'transcript_full.jsonl'), JSON.stringify({ step_index: 0, status: 'DONE', created_at: new Date().toISOString().replace(/\.\d+/, ''), ...entry }) + '\n');
+  };
+  const tell = (update) => client.notify('session/update', { sessionId, update });
+  const uses = async (name, rawInput, run) => {
+    const toolCallId = randomUUID();
+    log({ source: 'MODEL', type: 'PLANNER_RESPONSE', ...spent, tool_calls: [{ name, args: rawInput }] });
+    await tell({ sessionUpdate: 'tool_call', toolCallId, name, title: name, status: 'in_progress', rawInput });
+    const { out, ok } = await run();
+    log({ source: 'MODEL', type: 'GENERIC', content: out, ...(ok ? {} : { status: 'ERROR' }) });
+    await tell({ sessionUpdate: 'tool_call_update', toolCallId, status: ok ? 'completed' : 'failed', content: [{ type: 'content', content: { type: 'text', text: out } }] });
+    return out;
+  };
+  let app = null;
+  const cli = {
+    tool: (name, input) =>
+      uses('call_mcp_tool', { ServerName: 'orchestrator', ToolName: name, Arguments: input }, async () => {
+        if (!app) {
+          app = new Client({ name: 'fake-agy', version: '0' });
+          const headers = Object.fromEntries(servers[0].headers.map((h) => [h.name, h.value]));
+          await app.connect(new StreamableHTTPClientTransport(new URL(servers[0].url), { requestInit: { headers } }));
+        }
+        const r = await app.callTool({ name, arguments: input }, undefined, { timeout: 3_600_000 });
+        return { out: r.content.map((c) => c.text).join('\n'), ok: !r.isError };
+      }),
+    command: (line) => uses('run_command', { CommandLine: line }, () => shell(line).then(({ code, out }) => ({ out, ok: code === 0 }))),
+    write: (file, content) => uses('write_to_file', { TargetFile: path.join(process.cwd(), file), CodeContent: content }, async () => (fs.writeFileSync(file, content), { out: 'ok', ok: true })),
+    agents: async (jobs) => {
+      const calls = jobs.map((job) => ({ toolCallId: randomUUID(), name: 'invoke_subagent', title: 'invoke_subagent', rawInput: { Prompt: job.prompt, Role: job.name, TypeName: 'self' } }));
+      for (const c of calls) await tell({ sessionUpdate: 'tool_call', ...c, status: 'in_progress' });
+      const all = agyAgents(jobs, sessionId, cliDir, log);
+      for (const c of calls) await tell({ sessionUpdate: 'tool_call_update', toolCallId: c.toolCallId, status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'Created a subagent.' } }] });
+      await all;
+    },
+  };
+  log({ source: 'USER_EXPLICIT', type: 'USER_INPUT', content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>` });
+  const says = await follow(order, cli, orderIn);
+  log({ source: 'MODEL', type: 'PLANNER_RESPONSE', ...spent, content: says });
+  await tell({ sessionUpdate: 'agent_message_chunk', messageId: randomUUID(), content: { type: 'text', text: says } });
+  return { stopReason: 'end_turn', usage: { inputTokens: spent.input_tokens, outputTokens: spent.output_tokens, cachedReadTokens: spent.cache_read_tokens } };
+}
 let open = null; // the open prompt: { answer(response), steps (a promise), cancelled }
 let nudge = () => {}; // ends a { hold: true }
 let configOptions = scenario.configOptions;
@@ -158,6 +212,10 @@ const app = acp
   }))
   .onRequest('session/new', ({ params, client }) => {
     record({ kind: 'request', method: 'session/new', params });
+    if (scenario.orders) {
+      servers = params.mcpServers;
+      return { sessionId: randomUUID(), configOptions };
+    }
     wrote(scenario.sessionId);
     setTimeout(async () => {
       for (const update of scenario.afterOpen ?? []) await client.notify('session/update', { sessionId: scenario.sessionId, update });
@@ -167,6 +225,7 @@ const app = acp
   })
   .onRequest('session/load', async ({ params, client }) => {
     record({ kind: 'request', method: 'session/load', params });
+    servers = params.mcpServers;
     if (scenario.loadFail) throw new acp.RequestError(-32603, scenario.loadFail);
     wrote(params.sessionId);
     for (const update of scenario.replay ?? []) await client.notify('session/update', { sessionId: params.sessionId, update });
@@ -181,6 +240,9 @@ const app = acp
   })
   .onRequest('session/prompt', ({ params, client }) => {
     record({ kind: 'request', method: 'session/prompt', params });
+    const text = params.prompt.map((b) => b.text ?? '').join('\n');
+    const order = orderIn(text);
+    if (order) return obey(order, text, params.sessionId, client);
     wrote(params.sessionId);
     const steps = scenario.turns?.[turn++] ?? [];
     const before = open;
