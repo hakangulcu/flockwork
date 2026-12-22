@@ -39,10 +39,10 @@ const Told = ({ children }: { children: string }) => (
   </div>
 );
 const Note = ({ children }: { children: string }) => <p className="ov-note">{children}</p>;
-const SAYS = { asks: 'asks you', limit: 'is at its limit', failed: 'has a problem', stopped: 'was stopped' };
+const SAYS = { asks: 'asks you', limit: 'is at its limit', failed: 'has a problem', silent: 'gives no sign', stopped: 'was stopped' };
 
 function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
-  const { tone, word, said, text, place, pending, facts, ask, of, notes, presses, cut } = over;
+  const { tone, word, said, text, place, pending, facts, ask, of, beside, notes, presses, cut } = over;
   const about = { place, facts };
   const reading = useRead(pending && { ...pending, about });
   const [question, unread] = useCut<HTMLParagraphElement>(text);
@@ -88,6 +88,11 @@ function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
                 {p.label}
               </RequestButton>
             ),
+          )}
+          {beside && (
+            <span className="ov-beside">
+              <span>{beside}</span>
+            </span>
           )}
           {of > 1 && (
             <span>

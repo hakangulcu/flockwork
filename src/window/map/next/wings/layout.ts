@@ -1,12 +1,12 @@
 // Where all of it stands: him, then who he leads, then whom they lead, from left to right; the agents of a chat left and right of
 // it. Each frame asks this again: it says where each wants to be and moves him a step nearer. Nobody moves until room is needed.
 import { farRoom, pick } from './beyond';
-import { brief, calmWings } from './calm';
+import { brief, calmWings, fewOf } from './calm';
 import { HALVES, MIN, WINGS, calm, clamp, countOf, ease, isLive, level, mix, lerp, one, talkOf, wide, type Agent, type Came, type Card, type Chat, type Half, type Model } from './model';
-import { agentCurve, at, half, moved, winged } from './paths';
+import { agentCurve, at, half, moved, reach, winged } from './paths';
 import { frames, led, stand } from '../hands/places';
 import { width, wrap } from './text';
-import { when, doneIn, lastOf, newest, parts, plural, stateOf } from './world';
+import { AGAIN, when, doneIn, lastOf, newest, parts, plural, stateOf } from './world';
 
 /* ---------- a card and its words ---------- */
 
@@ -23,7 +23,7 @@ function cardOf(m: Model, c: Chat): Card {
   let ab = about && c.asks === null ? wrap(m, about, size, 400, room, m.level < 2 ? 2 : 1) : [];
   const last = c.says.length - 1;
   const close = brisk(m, c);
-  let say = c.askH ? [] : c.asks !== null ? wrap(m, c.asks, size, 500, room, 5) : lines(last);
+  let say = c.askH ? [] : c.asks !== null ? wrap(m, c.asks, size, 500, room, 5) : st.k === 'rests' && c.restarted !== null ? whole(m, AGAIN, room) : lines(last);
 
   // The card keeps the room of its longest sentence, so that nothing below it moves with every word.
   const key = `${room}|${most}|${Z}`;
@@ -34,7 +34,8 @@ function cardOf(m: Model, c: Chat): Card {
   c.room = Math.max(c.room, c.asks === null && !c.askH ? say.length : 0);
   let rows = c.asks === null && !c.askH ? c.room : say.length; // buttons over the canvas bring their own words
   let foot: Card['foot'] = [];
-  if (close || level(m, 'foot') || c.kids.length || c.big) {
+  const step = st.k === 'silent' && !c.askH ? c.now.step?.text : undefined; // its buttons say it too
+  if (close || level(m, 'foot') || c.kids.length || c.big || step) {
     const leads = c.kids.length;
     if (leads) foot.push({ text: `Leads ${plural(leads, 'chat')}${n.work ? ` and ${plural(n.work, 'agent')}` : ''}`, is: 'work' });
     else if (n.work) foot.push({ text: `${plural(n.work, 'agent')} at work`, is: 'work' });
@@ -42,6 +43,7 @@ function cardOf(m: Model, c: Chat): Card {
     if (n.failed) foot.push({ text: `${n.failed} failed`, is: 'failed' });
     if (!c.listOn && n.stopped) foot.push({ text: `${n.stopped} stopped`, is: 'over' });
     const wide = foot.reduce((x, f) => x + width(m, f.text, small, f.is === 'work' ? 600 : 400) + 16, -16);
+    if (step && room - wide > 100) foot.push({ text: wrap(m, step, small, 400, room - wide - 16, 1)[0]!, is: 'over' });
     if (wide > room && n.work) foot[0] = { text: leads ? `${plural(leads, 'chat')}, ${plural(n.work, 'agent')}` : `${n.work} at work`, is: 'work' };
   }
   const [other, ...rest] = c.ends;
@@ -93,6 +95,7 @@ function cameOf(m: Model, c: Chat): number {
   const [Z, w] = [m.Z, 2 * half(m) - 66];
   const most = level(m, 'list') * 40.5 * Z;
   const all = new Map<string, Agent[]>();
+  const past = c.past.filter((a) => a.state === 'done' && a.run);
   for (const a of c.done) {
     const key = a.now.run ? `run ${a.now.run.id}` : a.id;
     if (all.has(key)) all.get(key)!.push(a);
@@ -103,14 +106,15 @@ function cameOf(m: Model, c: Chat): number {
   for (const l of all.values()) {
     const a = l[0]!;
     const time = a.end === null ? '' : when(m, a.end);
-    const run = l.length > 1 ? a.now.run : undefined;
-    const lines = brief(m, run ? `${l.length} finished` : a.now.result || a.name, one(m, 'type-words'), w, 3);
+    const of = l.length + past.filter((o) => o.run!.id === a.now.run?.id).length;
+    const run = of > 1 ? a.now.run : undefined;
+    const lines = brief(m, run ? `${of} finished` : a.now.result || a.name, one(m, 'type-words'), w, 3);
     const under = run ? `${run.name}, ${time}` : a.now.result ? wrap(m, `${a.name}, ${time}`, one(m, 'type-small'), 400, w, 1)[0]! : `Finished ${time}`;
     const q = (lines.length * 20 + 17 + 12) * Z;
     if (list.length && (h + q > most || list.length >= level(m, 'list'))) break;
     list.push({ id: run ? `done:${c.id}` : a.id, agent: a, lines, under, result: !!run || !!a.now.result, y: h, h: q });
     h += q;
-    n += l.length;
+    n += of;
   }
   c.list = list;
   c.listN = n;
@@ -129,8 +133,10 @@ export function layout(m: Model): void {
     ease(m, c, 'vis', 1, 5);
     c.lone = m.chats.length === 1 && !c.big;
     c.listOn = c.done.length > 0 && (c.big || c.kids.length > 0) && m.unfolded === c.id && !(next && talkOf(m, c, next));
+    c.few = fewOf(m, c);
     for (const a of c.agents) {
-      a.listed = c.listOn && !c.big && a.st === 'done'; // it stands under the card, not in the wing
+      // It stands under the card, not in the wing. Where a talk goes on below the card there is no list: then the card counts it.
+      a.listed = c.few ? a.st === 'done' || (a.st === 'stopped' && m.now - (a.end ?? 0) > one(m, 'stay') * MIN) : c.listOn && !c.big && a.st === 'done';
       ease(m, a, 'app', a.listed ? 0 : 1, 5);
     }
     const high = c.listOn ? cameOf(m, c) : 0;
@@ -185,8 +191,6 @@ function place(m: Model): void {
     c.sU = Math.max(c.U, s / 2);
     c.sD = Math.max(c.D, s / 2);
   };
-  // To one alone the line does not bend, so it stands closer.
-  const reach = (q: Chat) => Math.max(q.ext.R + wide(m, 'kids-wing') * (q.kids.length > 1 ? 1 : 0.45), lerp(half(m) + wide(m, 'kids-bare'), 0, q.open));
   const stack = (row: Chat[], x: number, y: number): void => {
     const all = row.reduce((sum, q, i) => sum + (i ? q.gp! : 0) + q.sU + q.sD, 0);
     let down = y - all / 2;
@@ -195,7 +199,7 @@ function place(m: Model): void {
       down += q.sU;
       q.X = x + q.ext.L;
       q.Y = down;
-      if (led(q).length) stack(led(q), q.X + reach(q), down);
+      if (led(q).length) stack(led(q), q.X + reach(m, q), down);
       down += q.sD;
     });
   };
@@ -221,14 +225,14 @@ function place(m: Model): void {
     below = q.Y + q.D;
     if (kids.length) {
       const y = Math.max(q.Y, right + gp + s / 2);
-      stack(kids, q.X + reach(q), y);
+      stack(kids, q.X + reach(m, q), y);
       right = y + s / 2;
     }
     if (wing) right = Math.max(right, q.Y + q.D);
   });
   stand(m, line, (c) => {
     [c.X, c.Y] = [0, 0];
-    stack(led(c), reach(c), 0);
+    stack(led(c), reach(m, c), 0);
   });
   const all = [...line, ...m.chats.filter((c) => c.away)];
   if (all.length) {

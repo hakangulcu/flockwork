@@ -21,7 +21,7 @@ import { COLOURS, newModel, one, valuesOf, type Chat, type Model } from './model
 import { paint, type Palette } from './paint';
 import { half } from './paths';
 import { forget } from './text';
-import { calls, doneIn, failedOnes, joinedTo, OPENS, plural, readerOf, sameHere, send, silentOnes, sync, topOf } from './world';
+import { calls, failedOnes, joinedTo, OPENS, overIds, overWords, plural, readerOf, sameHere, send, silentOnes, sync, topOf } from './world';
 import '../../../calm/values.css';
 import '../../../calm/parts.css';
 import './values.css';
@@ -91,7 +91,7 @@ function thingOf(m: Model, id: string): Thing | null {
   if (id === 'you' || id === 'silent' || id === 'failed') return { kind: id };
   if (id === 'older') return { kind: 'older', chatIds: m.older.map((c) => c.id) };
   const c = m.byId.get(id.replace(/^done:/, ''));
-  return c?.is === 'chat' ? { kind: 'team', chatId: c.id, name: `${doneIn(c)} finished`, agentIds: [...c.done, ...c.past.filter((a) => a.state === 'done')].map((a) => a.id) } : null;
+  return c?.is === 'chat' ? { kind: 'team', chatId: c.id, name: overWords(m, c).join(', '), agentIds: overIds(c) } : null;
 }
 
 function coloursOf(el: HTMLElement): Palette {
@@ -275,9 +275,10 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   /* ---------- pointing, choosing, moving ---------- */
 
   const point = useCallback(
-    (id: string | null) => {
-      if (model.current!.hov === id) return;
-      model.current!.hov = id;
+    (id: string | null, keyed = false) => {
+      const m = model.current!;
+      if (m.hov === id && m.keyed === keyed) return;
+      [m.hov, m.keyed] = [id, keyed];
       wake();
     },
     [wake],
@@ -312,7 +313,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
         const [x, y] = [(h[1] + h[3] / 2) * m.k + m.tx, (h[2] + h[4] / 2) * m.k + m.ty];
         if (x < 40 || y < 40 || x > m.VW - 40 || y > m.VH - 60) m.aim = [m.k, m.tx + m.VW / 2 - x, m.ty + m.VH / 2 - y];
       }
-      point(id);
+      point(id, true);
     },
     [point],
   );
@@ -545,7 +546,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
                 {say.asks.text}
               </button>
             ) : (
-              !offline && !counts?.reads && !say.failed && !say.limits && <span>{NOBODY_WAITS}</span>
+              !offline && !counts?.reads && say.rest && !say.limits && <span>{NOBODY_WAITS}</span>
             )}
             {say.failed > 0 && (
               <button className="c-link" data-is="failed" onClick={many([...failedOnes(m), ...m.chats.filter((c) => c.now.state === 'crashed')], 'failed')}>
@@ -553,6 +554,11 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
               </button>
             )}
             {say.limits && <span>{say.limits}</span>}
+            {say.hush && (
+              <button className="c-link" onClick={() => open(say.hush!.id)}>
+                {say.hush.text}
+              </button>
+            )}
             {say.silent && (
               <button className="c-link" onClick={many(silentOnes(m), 'silent')}>
                 {say.silent}

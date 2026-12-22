@@ -4,7 +4,7 @@ import type { Chat, Id } from '../../../../shared/protocol';
 import { clockOf } from '../../../calm/parts';
 import { limitWords } from '../../../accountWords';
 import { needCards } from '../../../home';
-import { Model, alternateModel, freeMoveAccount, type OpenQuestion, type Pending } from '../../../model';
+import { Model, alternateModel, freeMoveAccount, stepText, type OpenQuestion, type Pending } from '../../../model';
 import { readWith } from '../../../requestAbout';
 import type { ChatActs } from '../../chatItems';
 import { wantOf } from '../../scene';
@@ -31,7 +31,7 @@ export interface Told {
 export const stillTold = (told: Told, c: Chat, open: string | undefined, now: number): boolean => (open ? open === told.of : c.state === told.state && !c.screenWaits) && now - told.at < 30_000;
 
 export interface Over {
-  tone: 'asks' | 'limit' | 'failed' | 'stopped';
+  tone: 'asks' | 'limit' | 'failed' | 'silent' | 'stopped';
   key: string; // of what is asked or wrong: a press that was meant for something else does nothing
   word: string; // what it wants, in a few words
   said: string; // what the chat said last, when it asks nothing
@@ -41,6 +41,7 @@ export interface Over {
   facts: readonly string[]; // what the app knows that it does: all of them stand there before Allow
   ask: OpenQuestion | null;
   of: number; // so many requests wait, this one first
+  beside: string; // what the button does, where there is room for it
   notes: string[]; // quieter: what the app does by itself, who else waits
   presses: Press[]; // when all of it can be read on the card
   cut: Press[]; // when it cannot: the first one opens the side, where all of it stands
@@ -54,7 +55,7 @@ export function whenOf(iso: string, now: number): string {
   return `${day}at ${clockOf(iso)}`;
 }
 
-const NONE = { word: '', said: '', text: '', place: '', pending: null, facts: [], ask: null, of: 1, notes: [], presses: [], cut: [] };
+const NONE = { word: '', said: '', text: '', place: '', pending: null, facts: [], ask: null, of: 1, beside: '', notes: [], presses: [], cut: [] };
 
 // Up to two answers that stand beside each other in one row of a card: a press on one is the answer. More or longer ones, those
 // with a second line, for which a card has no room, and several questions stand in the side.
@@ -114,9 +115,13 @@ export function overOf(acts: OverActs, c: Chat): Over | null {
   const look: Press = { is: 'main', label: ours && card.kind === 'question' ? 'Answer' : 'See what it asks', go: () => acts.onOpenChat(c.id) };
   switch (card.kind) {
     case 'crashed':
-      return { ...over, tone: 'failed', word: '', notes: [...(card.can ? ['After a restart it keeps what it knew.'] : []), ...waits], presses: card.can ? [{ is: 'main', label: 'Restart', title: 'Starts its CLI again', go: () => acts.onRestart(c.id) }] : [] };
-    case 'stuck':
-      return { ...over, tone: 'failed', notes: waits, presses: card.can ? [{ is: 'main', label: 'Stop', title: 'Ends its turn. It keeps what it knew: write to it to go on.', go: () => acts.onStop(c.id) }] : [] };
+      return { ...over, tone: 'failed', word: '', beside: card.can ? 'keeps its work, waits for you' : '', notes: waits, presses: card.can ? [{ is: 'main', label: 'Restart', title: 'Starts its CLI again', go: () => acts.onRestart(c.id) }] : [] };
+    case 'stuck': {
+      // For how long stands on the card, in its first row (wings/world.ts); where he cannot stop it the card says all of it.
+      if (!card.can && !waits.length) return null;
+      const last = stepText(c)?.replace(/^Running (?!a )/, '');
+      return { ...over, tone: 'silent', word: '', text: last ? `Last: ${last}` : '', notes: waits, presses: card.can ? [{ is: 'main', label: 'Stop', title: 'Ends its turn. It keeps what it knew: write to it to go on.', go: () => acts.onStop(c.id) }] : [] };
+    }
     case 'limit': {
       const limit = limitOf(acts, c, ours);
       return { ...over, said, tone: 'limit', word: '', ...limit, notes: [...limit.notes, ...waits] };

@@ -56,6 +56,16 @@ it('a chat at its limit says what is used up until when, and that it goes on by 
   expect(did).toHaveBeenCalledWith('onMove', 'q', 'acc-work');
 });
 
+it('a silent chat keeps Stop and says only what it did last, a failed one says beside Restart what that does', () => {
+  const day = stateDay('failed', NOW);
+  const { did, over } = actsOf(day);
+  expect(over('s')).toMatchObject({ tone: 'silent', word: '', text: 'Last: npm test' });
+  press(over('s'), 'Stop');
+  expect(over('u')).toMatchObject({ tone: 'failed', beside: 'keeps its work, waits for you', notes: [] });
+  press(over('u'), 'Restart');
+  expect(did.mock.calls).toEqual([['onStop', 's'], ['onRestart', 'u']]);
+});
+
 it('what he answered goes once another question stands there, or the chat waits for something else', () => {
   const chat = (x: Partial<Chat>) => ({ state: 'needs_permission', ...x }) as Chat;
   const told: Told = { text: 'Allow', at: NOW, of: 'r1', state: 'needs_permission' };

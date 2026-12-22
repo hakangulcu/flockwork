@@ -5,7 +5,7 @@ import { asksHim, atWork, talks, teams, wordsOf, works, type MapAgent, type MapC
 import type { Chat as Protocol, Id, Message, TranscriptEvent } from '../../../../shared/protocol';
 import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Squad, type Talk, type Trip, type Wing, isSilent, one } from './model';
 import { clockOf } from '../../../calm/parts';
-import { FAILED, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, silentFor, usedUp } from '../../../../shared/says';
+import { FAILED, SILENT, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, silentFor, usedUp } from '../../../../shared/says';
 import { type Arranged, BUNCH } from '../hands/places';
 import { beyondOf, farKey } from './beyond';
 import { clean } from './text';
@@ -27,6 +27,7 @@ const MARKS = 90; // of those that ended: more are only counted
 const BRIEF = 20; // letters of a name
 const RECENT = 3 * 60 * MIN; // work where nothing went on for longer is older
 const WORKS = 8; // pieces of work at rest that still stand there
+export const AGAIN = 'It is open again. Write to it to go on.'; // the words of Home after Restart
 const NOISE = /^(Runs a command|Wait on|[A-Z][a-z]+[A-Z]\w+|Reads \S+\.(png|jpg))$/;
 
 // Each time is written once a day: to write one costs more than to draw it, and from the next day on it says its day too.
@@ -87,15 +88,21 @@ export const calls = (o: Chat | Agent | undefined): boolean => o?.is === 'chat' 
 export function stateOf(m: Model, c: Chat): ChatState {
   if (m.offline) return { k: 'rests', text: 'Not known' };
   if (c.asks !== null) return { k: 'asks', text: 'Asks you' };
-  if (c.now.state === 'crashed') return { k: 'failed', text: FAILED };
-  if (c.now.state === 'account_limit') return { k: 'limit', text: cap(untilThen(m, c)) };
-  const quiet = m.now - c.last;
-  if (c.works) return { k: 'works', text: quiet < one(m, 'silent') * MIN ? 'At work' : silentFor(lasted(quiet)) };
+  if (c.now.state === 'crashed') {
+    const at = time(c.now.words?.failed?.at ?? c.now.lastTurnAt);
+    return { k: 'failed', text: at === null ? FAILED : `${FAILED} ${when(m, at)}`, short: FAILED };
+  }
+  if (c.now.state === 'account_limit') return { k: 'limit', text: cap(untilThen(m, c)), short: cap(usedUp('')) };
+  if (c.now.quietSince) return { k: 'silent', text: silentFor(lasted(m.now - Date.parse(c.now.quietSince))), short: SILENT };
+  if (c.works) return { k: 'works', text: 'At work' };
+  if (c.restarted !== null) return { k: 'rests', text: `Restarted ${when(m, c.restarted)}` };
   if (c.now.state === 'waiting_for_chat') {
     const other = m.byId.get(c.now.waitingFor ?? '');
-    return { k: 'rests', text: `Waits for ${other?.is === 'chat' ? short(other, c) : 'a chat'}` };
+    return { k: 'rests', text: `Waits for ${other?.is === 'chat' ? short(other, c) : 'a chat'}`, short: 'Waits for a chat' };
   }
-  return { k: 'rests', text: `${c.now.state === 'stopped' ? 'Stopped' : 'Finished'} ${when(m, c.last)}` };
+  if (c.now.state !== 'stopped') return { k: 'rests', text: `Finished ${when(m, c.last)}` };
+  const at = time(c.now.stoppedAt); // only he stops a chat so
+  return at === null ? { k: 'rests', text: `Stopped ${when(m, c.last)}` } : { k: 'rests', text: `Stopped by you ${when(m, at)}`, short: `Stopped ${when(m, at)}` };
 }
 
 const said = new WeakMap<readonly TranscriptEvent[], Say[]>();
@@ -126,6 +133,7 @@ export function sameHere(was: Input, now: Input): boolean {
 // Says true when somebody came or left.
 export function sync(m: Model, { app, transcripts, project, offline = false, keeps, arranged }: Input, at: number): boolean {
   const now = offline && m.offline ? m.now : at; // time stands still while nothing is known
+  const knew = !m.offline;
   m.now = now;
   m.offline = offline;
   const accounts = new Map((app.accounts ?? []).map((a) => [a.id, a]));
@@ -163,6 +171,8 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
       c.his = member.by === 'user';
       c.by = c.parent || c.his ? null : (member.by && known.has(member.by) ? called(member.by) : (member.byName ?? null));
       c.kids = [];
+      // Nobody tells when a chat was started again: the window sees that it stands no longer as failed.
+      if (knew && c.now.state === 'crashed' && ['starting', 'idle'].includes(now1.state) && c.now.moved?.at === now1.moved?.at) c.restarted = now;
       c.now = now1;
       c.name = called(c.id);
       c.role = nameOf(now1);
@@ -181,6 +191,10 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
       // Nothing moves away under him when one was answered: the map stands, and the card keeps its room (layout.ts).
       if (asked && c.asks === null && !m.all) stand(m);
       c.works = !offline && atWork(now1);
+      if (c.restarted !== null) {
+        const since = Math.max(c.says.at(-1)?.at ?? 0, c.order?.at ?? 0, time(now1.words?.orderAt) ?? 0, time(now1.lastTurnAt) ?? 0);
+        if (since > c.restarted || !['starting', 'idle'].includes(now1.state)) c.restarted = null;
+      }
       c.last = Math.max(now1.found && now1.lastTurnAt ? 0 : c.born, c.says.at(-1)?.at ?? 0, time(now1.lastTurnAt) ?? 0, c.works ? (time(now1.step?.since) ?? 0) : 0);
       m.byId.set(c.id, c);
       chats.push(c);
@@ -245,8 +259,8 @@ const stands = (m: Model, id: string) => m.byId.has(id) || m.talks.has(id) || m.
 function newChat(now: MapChat, vis: number): Chat {
   const born = Date.parse(now.createdAt);
   return {
-    is: 'chat', id: now.id, now, name: now.name, role: now.name, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, ends: [], says: [], order: null, asks: null, works: false, last: born, agents: [], done: [], past: [], teams: [], groups: [],
-    up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, brief: { L: false, R: false },
+    is: 'chat', id: now.id, now, name: now.name, role: now.name, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, ends: [], says: [], order: null, asks: null, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
+    up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, low: { L: 0, R: 0 }, brief: { L: false, R: false },
     away: false, bunch: null, broken: false, t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], end: '', foot: [] },
     open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, kept: 0, askH: 0, askY: 0, U: 0, D: 0, sU: 0, sD: 0, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
   };
@@ -554,9 +568,18 @@ export interface Top {
   asks: { id: Id; text: string } | null;
   limits: string; // '' or what is used up
   failed: number;
-  silent: string | null;
+  hush: { id: Id; text: string } | null; // chats without a sign
+  silent: string | null; // the same of agents
+  rest: boolean; // nobody asks, and nothing on the map failed
 }
 export const doneIn = (c: Chat): number => c.done.length + c.past.filter((a) => a.state === 'done').length;
+// All that ended and did not fail, by their ids, and how many they are in words. Of those that the chat's own list has no room for the
+// app knows only that they ended.
+export const overIds = (c: Chat): Id[] => [...c.done.map((a) => a.id), ...c.agents.filter((a) => a.st === 'stopped').map((a) => a.id), ...c.past.map((a) => a.id)];
+export function overWords(m: Model, c: Chat, what = ''): string[] {
+  const { done, stopped } = countOf(m, c.agents, c.past);
+  return [done && `${what ? plural(done, what) : done} finished`, stopped && `${stopped} stopped`, c.now.agentsMore && `${c.now.agentsMore} more ended`].filter((x): x is string => !!x);
+}
 // at: who asks him and who is at work, as all pages count it (counts.ts). What failed stands beside it, and is counted only there.
 export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; chats: number; agents: number; reads: boolean }): Top {
   const work = at?.chats ?? m.chats.filter((c) => c.works).length;
@@ -564,6 +587,8 @@ export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; chats: numbe
   const asks = m.chats.filter((c) => c.asks !== null);
   const waits = at?.asks.length ?? asks.length;
   const silent = silentOnes(m);
+  const hush = m.chats.filter((c) => stateOf(m, c).k === 'silent').sort((a, b) => (a.now.quietSince! < b.now.quietSince! ? -1 : 1));
+  const crashed = m.chats.filter((c) => c.now.state === 'crashed').length;
   const held = m.chats.filter((c) => c.now.state === 'account_limit');
   const out = new Set(held.map((c) => `${modelOn(c.now.limitModel, c.account)} ${untilThen(m, c)}`));
   const who = work < m.chats.length ? `${work} of ${plural(m.chats.length, 'chat')}` : plural(work, 'chat');
@@ -571,8 +596,10 @@ export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; chats: numbe
     title: m.offline ? 'Who is at work is not known' : at?.reads ? STILL_READING : work ? `${who}${agents ? ` and ${plural(agents, 'agent')}` : ''} at work` : m.chats.length ? 'Nobody is at work' : 'Nothing has started yet',
     asks: asks[0] ? { id: asks[0].id, text: waits > 1 ? `${waits} chats wait for you` : `${short(asks[0])} asks you` } : null,
     limits: held.length ? (out.size === 1 ? [...out][0]! : `${plural(held.length, 'chat')} at their limit`) : '',
-    failed: failedOnes(m).length + m.chats.filter((c) => c.now.state === 'crashed').length,
+    failed: failedOnes(m).length + crashed,
+    hush: hush[0] ? { id: hush[0].id, text: hush.length > 1 ? `${hush.length} chats silent` : `${short(hush[0])} silent for ${lasted(m.now - Date.parse(hush[0].now.quietSince!))}` } : null,
     silent: silent.length > 1 ? `${silent.length} agents silent for more than ${one(m, 'silent')} min` : silent[0] ? `One agent silent for ${lasted(m.now - silent[0].last!)}` : null,
+    rest: !asks.length && !crashed && !m.agents.some((a) => a.st === 'failed'), // also one of an earlier order: its card says so
   };
 }
 
