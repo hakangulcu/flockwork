@@ -208,7 +208,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
       return true;
     });
     for (const c of own) [c.away, c.bunch] = [true, id];
-    return own.length ? [{ id, name, chats: own, frame: old.get(id) ?? { x: 0, y: 0, w: 0, h: 0 } }] : [];
+    return own.length ? [{ id, name, all: ids, chats: own, frame: old.get(id) ?? { x: 0, y: 0, w: 0, h: 0 } }] : [];
   });
   // One looks first at who asks him, then at what failed, then where most goes on.
   const urgent = (c: Chat): number => (c.asks !== null ? 1e6 : c.now.state === 'crashed' ? 1e5 : c.agents.filter(isLive).length + (c.works ? 0.5 : 0));

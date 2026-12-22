@@ -16,6 +16,7 @@ export interface Arranged {
 export interface Bunch {
   id: Id;
   name: string;
+  all: readonly Id[]; // whom he put in it, also who stands beside the one that leads it
   chats: Chat[]; // those that stand in it; whom they lead stands beside them
   frame: Rect;
 }
@@ -193,6 +194,8 @@ function boardOf(m: Model, from: ReadonlyMap<Id, Spot>, id: Id, its: Id | null) 
   return { board: { areas, groups } as unknown as Board, corner };
 }
 
+const groupOf = (m: Model, id: Id): Id | null => m.bunches.find((g) => g.all.includes(id))?.id ?? null;
+
 // Puts something down, in a group or in none. The keys are ids of chats.
 // Null: it left the map meanwhile.
 function drop(m: Model, id: string, to: (b: Board) => Spot, into: Id | null, from: ReadonlyMap<Id, Spot> = new Map()): Arrange | null {
@@ -205,7 +208,9 @@ function drop(m: Model, id: string, to: (b: Board) => Spot, into: Id | null, fro
   // because he put it beside those. The earlier map would show the others somewhere else, too.
   const his = new Set([id, ...m.places.keys(), ...(m.bunches.find((g) => g.id === into || BUNCH + g.id === id)?.chats.map((c) => c.id) ?? [])]);
   const places = Object.fromEntries(Object.entries(act.places ?? {}).filter(([k]) => his.has(k)).map(([k, p]) => [k, p && { x: p.x + corner.get(k)!.x / REM, y: p.y + corner.get(k)!.y / REM }]));
-  return { ...act, places };
+  // The arithmetic does not know every group that a chat leaves: not one that the app placed, nor one where it stands beside its lead.
+  const tasks = id.startsWith(BUNCH) || groupOf(m, id) === into ? {} : { [id]: into };
+  return { ...act, places, tasks };
 }
 // What he held, where he let it go. The map around it is the one he saw while he held it.
 export function dropped(m: Model, held: Held): Arrange | null {
@@ -223,7 +228,7 @@ export function intoGroup(m: Model, id: Id, group: Id): Arrange | null {
   if (!m.bunches.some((g) => g.id === group)) return { places: { [id]: cornerOf(m, c) }, tasks: { [id]: group } }; // nothing of it is here: it begins where the chat is
   return hold(m, id, () => drop(m, id, (b) => wayInto(b, group, id), group));
 }
-export const outOfGroup = (m: Model, id: Id): Arrange | null => drop(m, id, (b) => wayOut(b, id), null);
+export const outOfGroup = (m: Model, id: Id): Arrange | null => hold(m, id, () => drop(m, id, (b) => wayOut(b, id), null));
 // A chat that stands beside the one that leads it is an area of its own for this.
 function hold<T>(m: Model, id: Id, f: () => T): T {
   const was = m.held;

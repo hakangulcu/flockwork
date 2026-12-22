@@ -332,8 +332,11 @@ const strays = (m: Model): string[] => {
 function drag(m: Model, id: string, x: number, y: number) {
   m.held = lift(m, id)!;
   const c = m.byId.get(id) as Chat;
-  carry(m, m.held, { x, y }, { x: c.x + x, y: c.y + y });
-  rest(m);
+  const pointer = { x: c.x + x, y: c.y + y };
+  for (let i = 0; i < 2; i++) {
+    carry(m, m.held, { x, y }, pointer); // the first time it still stands in the frame of its own group
+    rest(m);
+  }
   const act = dropped(m, m.held);
   const { into } = m.held;
   m.held = null;
@@ -526,10 +529,22 @@ it('a chat leaves a group that the app placed, dragged or by the menu, and nothi
   byHand(m);
   const [a, b] = m.roots.filter((c) => c.kids.length);
   put(m, day, {}, [{ id: 'g', name: 'Payments', chats: [a!.id, b!.id] }]);
-  const { act, into } = drag(m, a!.id, 0, -3000);
-  expect([into, act!.tasks, Object.keys(act!.places!)]).toEqual([null, { [a!.id]: null }, [a!.id]]);
   const out = outOfGroup(m, b!.id)!;
   expect([out.tasks, Object.keys(out.places!)]).toEqual([{ [b!.id]: null }, [b!.id]]);
+  expect(kept(out)[b!.id]!.y).toBeGreaterThan(corner(m, b!).y + 1); // out of the frame, not only out of the list
+  const { act, into } = drag(m, a!.id, 0, -3000);
+  expect([into, act!.tasks, Object.keys(act!.places!)]).toEqual([null, { [a!.id]: null }, [a!.id]]);
+});
+
+it('a chat leaves the group that it is in together with the one that leads it, dragged or by the menu', () => {
+  const day = dayOf('stress', NOW);
+  const m = open(day, 2324, 1300);
+  rest(m);
+  byHand(m);
+  const lead = m.roots.find((c) => c.kids.length)!;
+  const kid = lead.kids[0]!;
+  put(m, day, {}, [{ id: 'g', name: 'Payments', chats: [lead.id, kid.id] }]);
+  for (const act of [outOfGroup(m, kid.id), drag(m, kid.id, 700, 300).act]) expect([act?.tasks, Object.keys(act?.places ?? {})]).toEqual([{ [kid.id]: null }, [kid.id]]);
 });
 
 it.each([[1440, 900], [1200, 700]])('the name of each group can be read and pressed when all of a large map is seen: %i x %i', (w, h) => {
