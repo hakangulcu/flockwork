@@ -24,3 +24,6 @@
 
 /* what still opens in the earlier side (a task, History) lies over the page as the new one does */
 [data-pages=new] .body>.side{position:absolute;inset:0 0 0 auto;z-index:6;border:0;border-left:1px solid var(--c-line);border-radius:0;background:var(--c-card);box-shadow:var(--c-side-lift)}
+
+/* who wrote it: the sign and the name in the maker's colour, on no ground of their own */
+[data-pages=new] :is(.who,.ap-who)>span{background:none;padding-inline:0}[data-pages=new] .ui-account.tile{background:none}

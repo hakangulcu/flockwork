@@ -95,6 +95,7 @@ export function LimitLines(p: RuleProps) {
       <Line
         setting="handover"
         words="When an account is full, its chats"
+        hint="To the same provider the whole conversation goes along, to another one a summary."
         about="Same provider: the whole conversation goes along, so the other account also gets every file that was read in it. Another provider or a local account: only a summary goes along, so details can get lost."
         error={mode && mode !== 'off' ? null : rules.handoverError}
       >
@@ -124,6 +125,7 @@ export function LimitLines(p: RuleProps) {
       <Line
         setting="localFirst"
         words="Small jobs try a model on this Mac first"
+        hint="Jobs of one to three files. After two failed checks a frontier model does them."
         about={`For jobs of one to three files with a check or a line quote. After two failed checks a chat goes back to a frontier model. ${RANKS_RULE}`}
       >
         <Own_ p={p} of={(r) => r.localFirst != null} says={(r) => (r.localFirst ? 'On' : 'Off')} />
@@ -241,6 +243,7 @@ export function MayPublish(p: RuleProps) {
     <Line
       setting="mayPublish"
       words="Chats may push their branch and open its pull request"
+      hint="Nobody but you merges. Off is no lock: the app cannot stop a push in a shell."
       about="Chats are told this as your word: only the chat that writes a task's code pushes, and nobody but you merges. Off is not a lock, because the app cannot stop a push in a shell."
     >
       <Own_ p={p} of={(r) => r.mayPublish !== null} says={(r) => (r.mayPublish ? 'On' : 'Off')} />
@@ -268,6 +271,7 @@ export function StartsOn(p: RuleProps) {
     <Line
       setting="defaults"
       words="A new chat starts on"
+      hint="New chat offers this first, and you can choose another one there."
       about="New chat offers this first, and you can choose another one there. The effort is also the most that a chat can give to a chat it opens."
     >
       <Own_ p={p} of={(r) => !!(r.defaults.accountId || r.defaults.model || r.defaults.effort)} />
@@ -320,7 +324,7 @@ export function UsedAgain(p: RuleProps) {
   const words = (m: number | null) => (m === null ? 'any time' : `at most ${quietFor(m)}`);
   const minutes = [...new Set([30, 60, 240, 1440, 10080, ...(d.maxChatAgeMinutes ? [d.maxChatAgeMinutes] : [])])].sort((x, y) => x - y);
   return (
-    <Line setting="maxChatAgeMinutes" words="A chat can be used again after it was quiet for" about={`${FORCED} Other chats do not see one that was quiet for longer, so they give it no work. You still can.`}>
+    <Line setting="maxChatAgeMinutes" words="A chat can be used again after it was quiet for" hint="Quiet for longer, it gets no work from other chats. You still can use it." about={`${FORCED} Other chats do not see one that was quiet for longer, so they give it no work. You still can.`}>
       <Own_ p={p} of={(r) => r.maxChatAgeMinutes !== null} />
       <Choose
         menu="How long"
@@ -341,6 +345,7 @@ export function Instructions({ open, onOpen, ...p }: RuleProps & { open: boolean
     <Line
       setting="text"
       words={isApp(p) ? 'Every chat gets these instructions' : `Every chat here gets these instructions, besides those of ${aboveOf(p)}`}
+      hint={TOLD}
       about={`${TOLD} They go only to chats that this app opens: your CLAUDE.md, your Gemini settings and the chats in your terminals stay as they are.`}
       below={
         open && (
