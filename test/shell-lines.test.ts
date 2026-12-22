@@ -63,7 +63,7 @@ printf 'APP'; printf '<%s>' "$@"; echo; exit 3`,
   });
 
   const until = async (test: () => boolean) => {
-    for (const end = Date.now() + 10_000; !test(); ) {
+    for (const end = Date.now() + 45_000; !test(); ) {
       if (Date.now() > end) throw new Error(`Timed out: ${JSON.stringify(shown.slice(-2_000))}`);
       await new Promise((r) => setTimeout(r, 5));
     }

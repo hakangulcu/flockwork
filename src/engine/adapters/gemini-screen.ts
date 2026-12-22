@@ -30,7 +30,7 @@ import { AgyChoice } from './gemini-choice.js';
 import { ownLimitOf } from './gemini-common.js';
 import { AgyLine } from './gemini-line.js';
 import { callsIn, logOf, resultOf, type Call } from './gemini-log.js';
-import type { ChatProcess, PromptImage } from './types.js';
+import type { ChatAtRest, ChatProcess, PromptImage } from './types.js';
 import { AGY_LOG_LINES, TurnLines, failedOn } from './unreadable.js';
 
 type Json = Record<string, any>;
@@ -126,11 +126,12 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   private readonly choice: AgyChoice;
   private model: string; // the one that the engine knows of
   private saidEdits = false;
+  private permitted = false; // it asked for a permission: the app cannot see whether the answer counts for all of the conversation
   private keysFrom = Infinity; // since when the user's keys are for the chat, and not for what it asks first
 
   constructor(private readonly options: GeminiScreenOptions) {
     super(options.pty, options.stopGraceMs);
-    this.agents = new GeminiAgents(options.brain, options.server, (item) => this.item(item), (line) => this.unreadable(line), () => this.alive());
+    this.agents = new GeminiAgents(options.brain, options.server, (item) => this.item(item), (line) => this.unreadable(line), () => this.alive(), (by) => this.emit({ type: 'used', by }));
     this.model = options.modelId;
     this.choice = new AgyChoice({ model: options.model, effort: options.effort, mode: options.permissionMode });
     this.line = new AgyLine(() => {
@@ -179,6 +180,11 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
 
   canRestart(): boolean {
     return this.takesKeys && !this.turnOpen && !this.works() && !this.asks() && !this.known.task_count && (this.menuIsOurs || (this.line.state === 'empty' && this.line.free)) && !this.justTyped();
+  }
+
+  canSleep({ permissionMode, scheduled }: ChatAtRest): boolean {
+    if (this.permitted || (this.known.cycle_mode ?? 'default') !== (permissionMode === 'auto' ? 'auto' : 'default')) return false;
+    return this.canRestart() && !this.agents.busy && this.known.agent_state === 'idle' && !scheduled();
   }
 
   async interrupt(): Promise<string[]> {
@@ -434,7 +440,10 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     const ends = /[.?!…]$/.test(what) ? '' : '.';
     if (kind === 'question') this.waitsFor(`It asks you: ${what}${ends} Answer on its screen.`);
     else if (kind === 'auth') this.waitsFor(SIGN_IN);
-    else this.waitsFor(`It asks for your permission: ${what.replace(/^Approve /, '')}${ends} Answer on its screen.`);
+    else {
+      this.permitted = true;
+      this.waitsFor(`It asks for your permission: ${what.replace(/^Approve /, '')}${ends} Answer on its screen.`);
+    }
   }
 
   // What was pressed before goes nowhere; from here on the user sees what the keys answer.
@@ -626,9 +635,8 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
         return this.onResult(l);
       case 'SYSTEM_MESSAGE': {
         const text = String(l.content ?? '');
-        const task = [...this.tasks].find((id) => text.includes(id));
-        if (task) this.tasks.delete(task);
-        if (!this.agents.told(this.sessionId, text) && !(task && this.busy)) return;
+        const ended = this.tasks.delete(/ sender=([\w/-]+) /.exec(text)?.[1] ?? '');
+        if (!this.agents.told(this.sessionId, text) && !(ended && this.busy)) return;
         if (!this.busy) {
           this.began(null);
           this.begins();

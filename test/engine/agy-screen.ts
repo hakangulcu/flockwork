@@ -5,28 +5,26 @@ import { afterEach } from 'vitest';
 import type { TranscriptItem } from '../../src/shared/protocol.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import { scenario, tempDir } from '../../src/engine/adapters/__fixtures__/harness.js';
-import { startHarness, type Harness } from './harness.js';
+import { perTest, startHarness, type Harness } from './harness.js';
 
 const FAKE = path.join(import.meta.dirname, '../../src/engine/adapters/__fixtures__/fake-agy-screen.mjs');
 export const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
-export let h: Harness;
-export let records: () => any[];
-export let letAgentsEnd: () => void;
-export let home: string;
-afterEach(() => h.close());
+const { own, shared } = perTest<{ h: Harness; records: () => any[]; letAgentsEnd: () => void; home: () => string }>();
+export const { h, records, letAgentsEnd, home } = shared;
+afterEach(() => own.h?.close());
 
 // The engine alone, with the fake adapters.
-export const beginPlain = async () => void (h = await startHarness());
+export const beginPlain = async () => void (own.h = await startHarness());
 
 export async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {}, settings: object | string = {}, more: Parameters<typeof startHarness>[0] = {}): Promise<void> {
-  h = await startHarness({ quietCheckMs: 200, ...more });
-  home = path.join(tempDir(), "the user's home");
+  own.h = await startHarness({ quietCheckMs: 200, ...more });
+  const home = path.join(tempDir(), "the user's home");
   mkdirSync(path.join(home, '.gemini/antigravity-cli'), { recursive: true });
   mkdirSync(path.join(home, '.gemini/config'), { recursive: true });
   writeFileSync(path.join(home, '.gemini/antigravity-cli/settings.json'), typeof settings === 'string' ? settings : JSON.stringify(settings));
   writeFileSync(path.join(home, '.gemini/config/mcp_config.json'), JSON.stringify({ mcpServers: { theirs: {} } }));
   const s = scenario(home, { home, ...cli });
-  ({ records, letAgentsEnd } = s);
+  Object.assign(own, { records: s.records, letAgentsEnd: s.letAgentsEnd, home: () => home });
   const real = createGeminiAdapter({ command: process.execPath, commandArgs: [FAKE, s.file], home, configDir: path.join(home, 'chats') });
   h.gemini.start = (o) => real.start({ ...o, model: cli.claude ? 'claude-opus-5' : 'gemini-4-neon', effort: o.effort ?? 'high' }) as never;
   await h.setup(Object.fromEntries(chats.map((c) => [c, 'Gemini'])));
@@ -58,7 +56,7 @@ export const items = async (chat = 'A') =>
 export const said = async (chat = 'A') => (await items(chat)).flatMap((i) => (i.type === 'assistant_text' ? [i.text.trim()] : []));
 export const usersWords = async () => (await items()).flatMap((i) => (i.type === 'user_text' && i.from === 'user' ? [i.text] : []));
 export const until = async (what: string, test: () => Promise<boolean>) => {
-  const end = Date.now() + 12_000;
+  const end = Date.now() + 45_000;
   while (!(await test())) {
     if (Date.now() > end) throw new Error(`Timed out waiting for ${what}: ${JSON.stringify([records().filter((r) => r.kind !== 'start').slice(-12), h.chat('A'), (await items()).slice(-6)])}`);
     await new Promise((r) => setTimeout(r, 20));

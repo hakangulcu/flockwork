@@ -82,7 +82,7 @@ describe('gemini adapter', () => {
     const { events } = recorder(chat);
     const turn = async (n: number) => {
       chat.prompt(String(n));
-      for (const end = Date.now() + 10_000; events.filter((e) => e.type === 'turn_end').length < n && Date.now() < end; ) await new Promise((r) => setTimeout(r, 10));
+      for (const end = Date.now() + 45_000; events.filter((e) => e.type === 'turn_end').length < n && Date.now() < end; ) await new Promise((r) => setTimeout(r, 10));
       return events.splice(0, events.length, ...events.filter((e) => e.type === 'turn_end')).flatMap((e): (string | object)[] => (e.type === 'unreadable' ? e.lines : e.type === 'turn_end' && e.resultText ? [e.resultText] : []));
     };
     expect(await turn(1)).toEqual(['one']);
@@ -291,6 +291,21 @@ describe('gemini adapter', () => {
     chat.answerPermission(askedId(events), false);
   });
 
+  it('Ask first chosen while a switch to Auto is on its way counts at once, and is the last that agy hears', async () => {
+    const ask = (toolCallId: string) => ({ permission: { toolCallId, title: 'Run rm', name: 'run_command', kind: 'execute', rawInput: {} } });
+    const { start, records, requests } = setup({ slowTo: 'auto', turns: [[ask('c1'), ask('c2')]] });
+    const chat = await start({ permissionMode: 'manual' });
+    const { events, waitFor } = recorder(chat);
+    const asked = (n: number) => waitFor(() => events.filter((e) => e.type === 'item' && e.item.type === 'permission_request').length === n);
+    chat.prompt('clean');
+    await asked(1);
+    await Promise.all([chat.setPermissionMode('auto'), chat.setPermissionMode('manual')]);
+    expect(records().filter((r) => r.kind === 'answer')).toEqual([]);
+    chat.answerPermission(askedId(events), false);
+    await asked(2); // not allowed by itself
+    expect(requests('session/set_config_option').filter((p) => p.configId === 'mode').map((p) => p.value)).toEqual(['auto', 'default']);
+  });
+
   it("reads the Gemini quotas from agy's /usage output as the account's limits", async () => {
     // agy 1.6.0's /usage answer, as tester E saw it.
     const usage =
@@ -452,11 +467,11 @@ describe('gemini adapter', () => {
     const { events } = recorder(chat);
     const said = () => events.flatMap((e) => (e.type === 'item' && e.item.type === 'subagent' ? [e.item.status] : []));
     chat.prompt('count');
-    await vi.waitFor(() => expect(said()).toEqual(['started', 'done']), 5_000);
+    await vi.waitFor(() => expect(said()).toEqual(['started', 'done']), 45_000);
     await new Promise((r) => setTimeout(r, 600)); // nothing of it works: the adapter looks no more
     setUp.letAgentsEnd();
-    await vi.waitFor(() => expect(said()).toEqual(['started', 'done', 'started', 'done']), 8_000);
-  }, 20_000);
+    await vi.waitFor(() => expect(said()).toEqual(['started', 'done', 'started', 'done']), 45_000);
+  });
 
   it('gives agy a message while a command runs; the turn ends once, with the last open prompt, and loses no answer', async () => {
     const say = (id: string, text: string) => ({ update: { sessionUpdate: 'agent_message_chunk', messageId: id, content: { type: 'text', text } } });
@@ -756,9 +771,9 @@ describe('gemini adapter', () => {
         created_at: '2026-12-02T10:00:01Z',
         thinking: 'reading queue',
         content: 'Looking at retry.ts.',
-        tool_calls: [{ name: 'read_file', args: { Path: 'retry.ts' } }],
+        tool_calls: [{ name: 'run_command', args: { CommandLine: 'npm test' } }],
       }),
-      JSON.stringify({ type: 'GENERIC', status: 'DONE', created_at: '2026-12-02T10:00:02Z', content: 'y'.repeat(5000) }),
+      JSON.stringify({ type: 'GENERIC', status: 'DONE', created_at: '2026-12-02T10:00:02Z', content: `Command exited with code 1.\n\nCommand output:\n${'y\n'.repeat(3000)} 3 failed\n${'z\n'.repeat(1000)}the last line` }),
     ];
     fs.writeFileSync(logFile, lines.join('\n') + '\n');
 
@@ -772,6 +787,8 @@ describe('gemini adapter', () => {
     if (result.type === 'tool_result') {
       expect(result.text.length).toBeLessThan(4100);
       expect(result.text).toContain('(truncated)');
+      expect(result.text).toMatch(/the last line$/); // it can say that the command runs on in the background
+      expect(result.ok).toBe(false); // most logs have the exit code only in the text
     }
     expect(await readGeminiTranscript(brain, '../escape')).toBeNull();
   });

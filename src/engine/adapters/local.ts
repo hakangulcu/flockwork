@@ -21,7 +21,7 @@ import { DEFAULT_LOCAL_CONTEXT_WINDOW, validateLocalBaseUrl } from '../../shared
 import { IN_CHAT } from '../../shared/orch.js';
 import type { Account, LocalAccountConfig, LocalLoadedModel, LocalProbeResult, ModelInfo } from '../../shared/protocol.js';
 import { ClaudeChat, CLAUDE_MISSING, STREAM_ARGS, TESTED_CLAUDE_VERSIONS } from './claude.js';
-import { READER_SUBAGENT_HOOK, claudeArgs, claudeConfigRoot, hasTranscript, num, type Json } from './claude-common.js';
+import { READER_SUBAGENT_HOOK, claudeArgs, claudeConfigRoot, findTranscript, hasTranscript, num, type Json } from './claude-common.js';
 import { expandHome, findCli, parseVersion, removeDir, runCommand } from './common.js';
 import { TOOL_TIMEOUT_MS, type AccountProbe, type Adapter } from './types.js';
 
@@ -594,6 +594,10 @@ export function createLocalAdapter(options: LocalAdapterOptions = {}): Adapter {
         cleanup();
         throw err;
       }
+    },
+
+    sessionFile(account, sessionId, cwd) {
+      return findTranscript(claudeConfigRoot(account, home), sessionId, cwd)?.file ?? null;
     },
 
     async listExisting() {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
-import type { Chat, Id, Message, RuleScope, TakenOver, TrailOf, WindowCommandBody } from '../shared/protocol';
+import type { Chat, Id, Message, RuleScope, TakenOver, TrailOf, TranscriptPart, WindowCommandBody } from '../shared/protocol';
 import type { EngineState, OrchestratorBridge } from '../main/bridge';
 import { ImportDialog, NewChatDialog, NewProjectDialog, RemoveProjectDialog } from './components/dialogs';
 import { AllProjects } from './components/AllProjects';
@@ -12,6 +12,8 @@ import { ChatView } from './components/ChatView';
 import { type GoOn } from './components/Found';
 import { Log, Waiting } from './components/messages';
 import { Palette } from './components/Palette';
+import { RecordDialog } from './components/Record';
+import { SearchChats } from './components/SearchChats';
 import { SidePanel, type Panel } from './components/SidePanel';
 import { TrailView } from './components/Trail';
 import { OpenTrail } from './components/TrailButton';
@@ -23,6 +25,7 @@ import { beneath, whatShuts, type Spot } from './state/back';
 import { useLookedAt } from './state/look-back';
 import { preview } from './markdown';
 import { Model, awaitsAnswer, goesOnNow, isRunning, readNow, withoutProject } from './model';
+import { wholeTask } from './trail';
 import type { PaletteAction } from './palette';
 import { heldAgain, matchShortcut } from './shortcuts';
 import type { Connection, ConnectionStatus } from './state/client';
@@ -35,7 +38,7 @@ import { inOrder, keepLastProject, lastProject, useTabOrder } from './state/tabs
 import { useFolds } from './state/folds';
 import { tabOf, type Tab } from './state/tab';
 import { LOG_HEIGHT, NARROW, NO_TREE, clampSize, logLimits, mapWidth, sideLimits, sideWidthOf, usePanelSize, useShown } from './state/sizes';
-import { fetchTranscript, heldThrough } from './state/transcript';
+import { CARD_LINES, LoadLines, PANEL_LINES, tooLong, type Loader } from './state/transcript';
 import { Actions, Button, Empty, MessageBar } from './components/parts';
 
 interface OpenTrail {
@@ -69,6 +72,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [only, setOnly] = useState<Id | null>(null);
   const [needsOnly, setNeedsOnly] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [search, setSearch] = useState<string | null>(null); // in all chats, for this at first; null: it does not show
   const [logOpen, setLogOpen] = useShown('log:open');
   const [treeOpen, setTreeOpen] = useShown('tree:open');
   const [foldEvent, setFoldEvent] = useState({ key: '', seq: 0, all: 0 }); // the last area folded or opened by hand; all: how often all were
@@ -83,6 +87,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [undos, setUndos] = useState<Toast[]>([]); // one per removal, newest first: each keeps its Undo for its whole time
   const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project' | 'first' | 'remove'>('dialog', '');
   const [removing, setRemoving] = useSession<Id | null>('removing', null); // the project that 'remove' asks about
+  const [recordOf, setRecordOf] = useState<Id | null>(null); // the project that a record is asked of
   const [engine, setEngine] = useState<EngineState | null>(null);
   const [lastRun, setLastRun] = useSession<string | null>('lastRun', null); // the last run ended without closing: until dismissed
   const [draftFor, setDraftFor] = useState<{ chatId: Id; text: string } | null>(null);
@@ -97,11 +102,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [sideSize, setSideSize] = usePanelSize('panel');
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const toastId = useRef(0);
-  const loaded = useRef(new Set<Id>());
+  const loaded = useRef(new Map<Id, number>()); // how many lines of each chat were asked for since the engine's last snapshot
   const mid = useRef<React.ReactNode>(null);
   const broken = useRef(false); // the middle of the page could not be drawn
-  const transcriptsRef = useRef(client.transcripts);
-  transcriptsRef.current = client.transcripts;
   // The chat open in the panel now: its notifications are not shown while the window has focus.
   const openChatRef = useRef<Id | null>(null);
   // Settings lie over Home or the map. path: the places that led to the one that shows, so Escape goes back through them.
@@ -138,7 +141,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const trailOf = trail?.here === here ? trail.of : null;
   const treeOfAgents = useRef<{ shut: () => void; here: string } | null>(null); // unfolded on the map, and nothing opened since
   const closeTrail = () => setTrail((t) => t?.from ?? null);
-  const openTrail = useCallback((of: TrailOf, at?: string) => leaveSettings(() => setTrail({ of, here, at }), 'open what happened'), [here, leaveSettings]);
+  const latest = useRef<Model | null>(null);
+  const openTrail = useCallback((of: TrailOf, at?: string) => leaveSettings(() => setTrail({ of: latest.current ? wholeTask(latest.current, of) : of, here, at }), 'open what happened'), [here, leaveSettings]);
   useEffect(() => setTrail((t) => (t?.here === here ? t : null)), [here]);
   const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden');
   const marking = useRef(new Set<Id>()); // mark_read sent, not yet reported back
@@ -222,11 +226,12 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const offline = demo === null && status !== 'open';
   const seen = useSeen(client.app && !offline ? client.app.chats : null, looking);
   const model = useMemo(
-    () => (app ? new Model(app, client.transcripts, hidden, Date.now(), client.answered, offline, seen) : null),
+    () => (app ? new Model(app, client.transcripts, hidden, Date.now(), client.answered, offline, seen, client.past) : null),
     // tick refreshes times and warm or cold
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [app, client.transcripts, client.answered, hidden, tick, offline, seen],
+    [app, client.transcripts, client.past, client.answered, hidden, tick, offline, seen],
   );
+  latest.current = model;
   // Home is about all projects. The map is a project's; for all of them there is a page of its own.
   const shown = page === 'home' ? 'all' : (view ?? 'all');
   const [order, setOrder] = useTabOrder();
@@ -243,17 +248,28 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     if (own.some((p) => p.id === shown)) keepLastProject(shown);
   }, [shown, own.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const reading = useRef<Id | null>(null);
+  const lines = useMemo<Loader>(() => {
+    const read: Loader['read'] = (chatId, of) => conn.send({ type: 'get_transcript_part', chatId, of }) as Promise<TranscriptPart>;
+    return {
+      reading,
+      read,
+      load: (chatId, of, only) =>
+        read(chatId, of).then((part) => {
+          if (only && !only()) return;
+          dispatch({ type: 'transcript_part', chatId, part, newest: 'before' in of && of.before === null, only: !!only });
+        }),
+    };
+  }, [conn]);
+  // Its newest lines. After a reconnect they join what the window had.
   const loadTranscript = useCallback(
-    (chatId: Id) => {
-      if (loaded.current.has(chatId)) return;
-      loaded.current.add(chatId);
-      // Only what the window does not hold yet (after a reconnect it keeps what it had).
-      fetchTranscript((body) => conn.send(body), chatId, heldThrough(transcriptsRef.current[chatId])).then(
-        (events) => dispatch({ type: 'transcript_batch', events }),
-        () => loaded.current.delete(chatId),
-      );
+    (chatId: Id, limit = PANEL_LINES) => {
+      const had = loaded.current.get(chatId) ?? 0;
+      if (had >= limit) return;
+      loaded.current.set(chatId, limit);
+      lines.load(chatId, { before: null, limit }).catch(() => loaded.current.get(chatId) === limit && loaded.current.delete(chatId));
     },
-    [conn],
+    [lines],
   );
 
   // A chat panel restored after a reload needs its transcript.
@@ -266,9 +282,23 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     if (status !== 'open' || !app) return;
     // Crashed and unread chats too: their cards say what happened (the crash, a turn the quit cut off).
     for (const c of app.chats) {
-      if ((awaitsAnswer(c) || c.state === 'crashed' || c.state === 'finished_unread') && !(client.transcripts[c.id]?.length)) loadTranscript(c.id);
+      if (awaitsAnswer(c) || c.state === 'crashed' || c.state === 'finished_unread') loadTranscript(c.id, CARD_LINES);
     }
-  }, [app, status, client.transcripts, loadTranscript]);
+  }, [app, status, loadTranscript]);
+  // Every chat tells the window what it does, for days: of those that nobody looks at only the newest lines stay.
+  const letGo = useRef(new Set<Id>());
+  useEffect(() => {
+    if (status !== 'open') return;
+    for (const id of tooLong(client.transcripts, reading.current)) {
+      if (letGo.current.has(id)) continue;
+      letGo.current.add(id);
+      loaded.current.delete(id); // to be read again when it opens
+      void lines
+        .load(id, { before: null, limit: CARD_LINES }, () => reading.current !== id)
+        .catch(() => {})
+        .finally(() => letGo.current.delete(id));
+    }
+  }, [client.transcripts, panel, sel, status, lines]);
 
   // A chat that finishes while you look at it is read.
   useEffect(() => {
@@ -512,7 +542,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       setFull(true);
     }, 'open that chat');
   };
-  const openFromTrail = (id: Id, seq: number, at: string) => {
+  // A chat full size at a line. `then`: what else shows again after Back.
+  const openAt = (id: Id, seq: number, then: () => void) => {
     openFull(id);
     setPlace({
       chatId: id,
@@ -525,10 +556,13 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         setPanel(panel);
         setFull(full);
         setPlace(null);
-        setTrail({ ...trail!, at });
+        then();
       },
     });
   };
+  const openFromTrail = (id: Id, seq: number, at: string) => openAt(id, seq, () => setTrail({ ...trail!, at }));
+  // A closed chat that is off the map shows as the order that the line belongs to.
+  const openFound = (id: Id, seq: number, typed: string) => (model?.chat(id) ? openAt(id, seq, () => setSearch(typed)) : openTrail({ chatId: id, seq }));
   // The full view shows while a chat is in the panel; anything else in the panel ends it.
   const fullChat = full && panel === 'chat' ? model?.chat(sel) : undefined;
   const placed = place && place.chatId === fullChat?.id ? place : null;
@@ -565,7 +599,10 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         else if (shuts === 'trail') closeTrail();
         else if (shuts === 'tree') tree!.shut();
         else if (shuts === 'over') shutOver();
-        else if (shuts === 'full') leaveFull(); // back to the map, the same chat still selected, or to the trail
+        else if (shuts === 'full') {
+          e.preventDefault(); // or this key shuts the search that shows again
+          leaveFull(); // back to the map, the same chat still selected, to the trail or to the search
+        }
         else if (shuts === 'home') go(cameFrom!); // Home, or all projects
         else if (shuts === 'place') shutAll();
         return;
@@ -927,6 +964,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       case 'history':
         openHistory();
         return;
+      case 'search_chats':
+        setSearch(a.text);
+        return;
       case 'settings':
         openSettings('', a.section);
         return;
@@ -1096,6 +1136,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
 
   return (
     <OpenTrail value={openTrail}>
+    <LoadLines value={lines}>
       <TopBar
         at={settings || trailOf ? null : page === 'home' ? 'home' : view}
         projects={tabsOf(model, projects)}
@@ -1105,6 +1146,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         onNewTask={openNewTask}
         onNewProject={() => setDialog('project')}
         onProjectSettings={(id) => openSettings('p:' + id)}
+        onRecord={setRecordOf}
         onImport={() => setDialog('existing')}
         onHistory={openHistory}
         onPalette={() => setPaletteOpen(true)}
@@ -1223,7 +1265,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             onStartTask={startSuggested}
             onNewChatIn={newChatIn}
           />
-          {trailOf && <TrailView key={JSON.stringify(trailOf)} model={model} conn={conn} run={run} of={trailOf} at={trail!.at} onBack={closeTrail} onHistory={openHistory} onOpenChat={openFromTrail} onFrom={(of, at) => setTrail({ of, here, from: { ...trail!, at } })} />}
+          {trailOf && <TrailView key={JSON.stringify(trailOf)} model={model} conn={conn} run={run} of={trailOf} at={trail!.at} onBack={closeTrail} onHistory={openHistory} onOpenChat={openFromTrail} onFrom={(of, at) => setTrail({ of, here, from: { ...trail!, at } })} onScope={(of) => setTrail({ ...trail!, of, at: undefined })} onReview={(t) => uncover(() => goTask(t.projectId, t.id), 'open the task')} />}
           {settings && (
             <Settings
               model={model}
@@ -1309,6 +1351,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           }}
         />
       )}
+      {recordOf && model.project(recordOf) && <RecordDialog of={{ projectId: recordOf }} name={model.project(recordOf)!.name} run={run} onClose={() => setRecordOf(null)} />}
       {stoppingCover}
       {paletteOpen && (
         <Palette
@@ -1323,6 +1366,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           onClose={() => setPaletteOpen(false)}
         />
       )}
+      {search !== null && <SearchChats model={model} conn={conn} first={search} onOpen={openFound} onClose={() => setSearch(null)} />}
       {dialog === 'existing' && (
         <ImportDialog
           model={model}
@@ -1332,6 +1376,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           onOpened={openSoon}
         />
       )}
+    </LoadLines>
     </OpenTrail>
   );
 }

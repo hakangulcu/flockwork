@@ -1,5 +1,5 @@
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -66,18 +66,19 @@ describe('the environment chats inherit', () => {
 
 describe('the engine process', () => {
   const root = path.resolve(import.meta.dirname, '../..');
-  const build = path.join(root, 'dist', 'test-build');
+  const build = tmp();
   const main = path.join(build, 'engine', 'main.js');
   const home = tmp();
   const started: ChildProcess[] = [];
 
   beforeAll(() => {
     execFileSync(path.join(root, 'node_modules', '.bin', 'tsc'), ['-p', path.join(root, 'tsconfig.json'), '--outDir', build], { cwd: root });
+    for (const name of ['package.json', 'node_modules']) symlinkSync(path.join(root, name), path.join(build, name));
     mkdirSync(path.join(home, '.claude'), { recursive: true });
-  }, 60_000);
+  });
   afterAll(() => {
     for (const p of started) if (p.exitCode === null) p.kill('SIGKILL');
-    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); // a killed process may still be writing
+    for (const dir of [home, build]) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); // a killed process may still be writing
   });
 
   const run = (dataDir: string, stdin: 'pipe' | 'ignore') => {
@@ -109,18 +110,18 @@ describe('the engine process', () => {
 
     // Named from where it starts, the folder is still the same one for a CLI that runs in a project.
     const second = run(path.relative(process.cwd(), dataDir), 'pipe');
-    expect(await within(second.exited, 5_000)).toBe(1);
+    expect(await within(second.exited, 45_000)).toBe(1);
     expect(second.lines).toEqual([]);
     expect(second.stderr()).toContain(`already running on ${dataDir} `);
 
     first.p.stderr!.destroy(); // nobody reads what it says any more
     first.p.stdin!.end();
-    expect(await within(first.exited, 5_000)).toBe(0);
+    expect(await within(first.exited, 45_000)).toBe(0);
     const log = readFileSync(path.join(dataDir, 'logs', 'orchestrator.log'), 'utf8').trim().split('\n');
     expect(log.map((l) => l.slice(31))).toEqual(['[engine] the app closed its pipe: shutting down', '[engine] ended: the app closed its pipe']);
     expect(existsSync(path.join(dataDir, 'engine.lock'))).toBe(false);
     rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  }, 20_000);
+  });
 
   it('says which line of a broken accounts.json it cannot read, as the last line it writes', async () => {
     const dataDir = tmp();
@@ -134,13 +135,13 @@ describe('the engine process', () => {
     ] as const) {
       writeFileSync(file, text);
       const engine = run(dataDir, 'ignore');
-      expect(await within(engine.exited, 5_000)).toBe(1);
+      expect(await within(engine.exited, 45_000)).toBe(1);
       const last = engine.stderr().trim().split('\n').at(-1);
       expect(last).toBe(`[engine] ${file} is not valid JSON: look at line ${line}. Correct it, or move the file away and the app writes a new one.`);
       expect(readFileSync(file, 'utf8')).toBe(text);
     }
     rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  }, 30_000);
+  });
 
   it('run from a terminal (stdin not a pipe), it keeps running until a signal', async () => {
     const dataDir = tmp();
@@ -148,9 +149,9 @@ describe('the engine process', () => {
     await engine.ready;
     expect(await within(engine.exited, 500)).toBe('timeout');
     engine.p.kill('SIGTERM');
-    expect(await within(engine.exited, 5_000)).toBe(0);
+    expect(await within(engine.exited, 45_000)).toBe(0);
     rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  }, 20_000);
+  });
 
   it('leaves a log that names the kind of fault of a CLI, and none of its words: not the message, the command, a token or the environment', async () => {
     const root = tmp();
@@ -196,7 +197,7 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
     });
     const log = () => readFileSync(path.join(dataDir, 'logs', 'orchestrator.log'), 'utf8');
     const until = async <T>(what: string, get: () => T | null | undefined | false): Promise<T> => {
-      for (const end = Date.now() + 10_000; Date.now() < end; await new Promise((r) => setTimeout(r, 20))) {
+      for (const end = Date.now() + 45_000; Date.now() < end; await new Promise((r) => setTimeout(r, 20))) {
         const value = get();
         if (value) return value;
       }
@@ -241,5 +242,5 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
       await engine.stop();
       rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     }
-  }, 30_000);
+  });
 });

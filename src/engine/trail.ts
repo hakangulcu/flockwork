@@ -1,7 +1,10 @@
 // The trail of an order (shared/trail.ts), read from the store: only short parts of a transcript, found with an index.
 import { setImmediate as breath } from 'node:timers/promises';
-import type { Chat, Id, Message, Trail, TrailDetail, TrailOf, TrailRows, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
-import { buildTrail, trailDetail, type TrailSource } from '../shared/trail.js';
+import type { Chat, Id, Message, Task, TaskTime, Trail, TrailDetail, TrailOf, TrailRows, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
+import { shorten } from '../shared/checks.js';
+import { briefly, buildTrail, trailDetail, type TrailSource } from '../shared/trail.js';
+import { isShell, plainPath } from '../shared/trail-summary.js';
+import { unpacked } from './packed.js';
 import type { Store } from './store.js';
 
 type Row = Record<string, unknown>;
@@ -15,21 +18,22 @@ const PAGE = 100;
 const PAGES = 400;
 const KEPT_CHARS = 24_000_000; // of all pages kept
 const LONG = 600; // what a trail needs of a long text
+const LAST = 400; // and of what a command printed also the end, and what lies between that says how a test or a build went
+const COMMAND = 20_000; // a command is read whole: its end can change what its result means
 
-const parse = (chatId: Id, r: Row): TranscriptEvent => ({ chatId, seq: Number(r.seq), at: String(r.at), item: JSON.parse(String(r.item)) as TranscriptItem });
+const parse = (chatId: Id, r: Row): TranscriptEvent => ({ chatId, seq: Number(r.seq), at: String(r.at), item: unpacked(String(r.item)) });
 
 // A line as a trail needs it: long texts cut short, and of a change only which lines came and went.
-function slim(e: TranscriptEvent): TranscriptEvent {
-  const { item } = e;
-  if (item.type === 'tool_result') return { ...e, item: { ...item, text: item.text.slice(0, LONG), ...(item.diffs ? { diffs: item.diffs.map((d) => ({ ...d, hunks: d.hunks.map((h) => ({ ...h, lines: h.lines.map((l) => l.slice(0, 1)) })) })) } : {}) } };
-  if (item.type === 'tool_call') return { ...e, item: { ...item, input: short(item.input) } };
-  return item.type === 'thinking' || item.type === 'subagent' ? { ...e, item: { ...item, text: '' } } : e;
+function slim(item: TranscriptItem): TranscriptItem {
+  if (item.type === 'tool_result') return { ...item, text: shorten(item.text, LONG, LAST), ...(item.diffs ? { diffs: item.diffs.map((d) => ({ ...d, hunks: d.hunks.map((h) => ({ ...h, lines: h.lines.map((l) => l.slice(0, 1)) })) })) } : {}) };
+  if (item.type === 'tool_call') return { ...item, input: short(item.input, isShell(item.name) ? COMMAND : 2 * LONG) };
+  return item.type === 'thinking' || item.type === 'subagent' ? { ...item, text: '' } : item;
 }
 // The length stays in it: two commands that begin alike are not the same one.
-function short(value: unknown): unknown {
-  if (typeof value === 'string') return value.length > 2 * LONG ? `${value.slice(0, 2 * LONG)}… (${value.length})` : value;
-  if (Array.isArray(value)) return value.map(short);
-  return value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, short(v)])) : value;
+function short(value: unknown, max: number): unknown {
+  if (typeof value === 'string') return value.length > max ? `${value.slice(0, max)}… (${value.length})` : value;
+  if (Array.isArray(value)) return value.map((v) => short(v, max));
+  return value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, short(v, max)])) : value;
 }
 
 // Lines of a transcript never change: those that a trail read stay here for the next look at it, until others need the room.
@@ -61,7 +65,25 @@ class Pages {
 }
 const pagesOf = new WeakMap<Store, Pages>();
 
-function sourceOf(store: Store, chat: (id: Id) => Chat | undefined): TrailSource {
+// When a chat was in which task. Of one from before protocol 44 only the task it is in is known: it counts from the creation of that,
+// or from its own, when it is the copy of a session from another folder.
+export function timesIn(chat: Chat, task: (id: Id) => Task | undefined): TaskTime[] {
+  if (chat.tasks || !chat.taskId) return chat.tasks ?? [];
+  const made = task(chat.taskId)?.createdAt ?? chat.createdAt;
+  return [{ id: chat.taskId, from: chat.importedFrom && chat.createdAt > made ? chat.createdAt : made }];
+}
+export const inside = (folder: string, path: string): boolean => plainPath(path) === plainPath(folder) || plainPath(path).startsWith(`${plainPath(folder)}/`);
+
+// What the engine has in memory: also chats that it removed.
+export interface Known {
+  chat(id: Id): Chat | undefined;
+  task(id: Id): Task | undefined;
+  chats(): Iterable<Chat>;
+  worktreesOf(task: Task): string[]; // where its code is, or was
+  leftOf(task: Task): number; // how often a chat went on without it, as its log says
+}
+
+export function sourceOf(store: Store, { chat, task, chats, worktreesOf, leftOf }: Known): TrailSource {
   const { db } = store;
   let pages = pagesOf.get(store);
   if (!pages) pagesOf.set(store, (pages = new Pages()));
@@ -79,20 +101,37 @@ function sourceOf(store: Store, chat: (id: Id) => Chat | undefined): TrailSource
   const sent = (order: string) => db.prepare(`SELECT data FROM messages WHERE ${SENT} = ? AND ${AT} >= ? AND ${AT} <= ? ORDER BY ${AT} ${order}, seq ${order} LIMIT ?`);
   const [oldest, newest] = [sent('ASC'), sent('DESC')];
   // Stops early behind long lines.
-  const load = (chatId: Id, from: number, to: number, limit: number, make: (e: TranscriptEvent) => TranscriptEvent) => {
+  const load = (chatId: Id, from: number, to: number, limit: number, make: (item: TranscriptItem) => TranscriptItem) => {
     const out = { rows: [] as TranscriptEvent[], chars: 0 };
-    let read = 0;
+    let chars = 0;
     for (const r of rows.iterate(chatId, from, end(to), limit) as Iterable<Row>) {
-      const e = make(parse(chatId, r));
+      const all = parse(chatId, r);
+      chars += all.item.type === 'tool_result' ? all.item.text.length : String(r.item).length;
+      const e = { ...all, item: make(all.item) };
       out.rows.push(e);
-      read += String(r.item).length;
       out.chars += e.item.type === 'tool_result' ? e.item.text.length + 300 : Math.min(String(r.item).length, 20_000);
-      if (read > READ_CHARS) break;
+      if (chars > READ_CHARS) break;
     }
     return out;
   };
   return {
     chat,
+    task: (id) => {
+      const t = task(id);
+      if (!t) return undefined;
+      const folders = worktreesOf(t);
+      const times = new Map<Id, TaskTime[]>();
+      let left = 0;
+      for (const c of chats()) {
+        const its = timesIn(c, task).filter((x) => x.id === id);
+        // Before 39 Finish did not say whom it let go: one that worked in the worktree was one of them.
+        if (t.status === 'done' && c.found && !c.taskId && !c.tasks && folders.some((f) => inside(f, c.cwd))) its.push({ id, from: t.createdAt, to: t.log.at(-1)?.at ?? t.createdAt });
+        if (its.length) times.set(c.id, its);
+        left += its.filter((x) => x.to).length;
+      }
+      return { chats: [...times.keys()], folders, times, ...((t.status === 'done' && !folders.length) || leftOf(t) > left ? { unsure: true as const } : {}) };
+    },
+    near: (folders) => [...chats()].filter((c) => folders.some((f) => inside(f, c.cwd))).map((c) => c.id),
     message: (id) => message(byId.get(id)),
     answerTo: (id) => message(reply.get(id)),
     sentBy: (id, from, to, limit, fromEnd) => {
@@ -105,7 +144,7 @@ function sourceOf(store: Store, chat: (id: Id) => Chat | undefined): TrailSource
       const got = pages.read(id, Math.floor((at - 1) / PAGE), at, (a, b) => load(id, a, b, PAGE, slim));
       return got.slice(0, Math.min(limit, to - at + 1));
     },
-    full: (id, from, to, limit) => load(id, from, to, limit, (e) => e).rows,
+    full: (id, from, to, limit) => load(id, from, to, limit, (item) => item).rows,
     marks: (id, from, limit) => marks.all(id, from, limit).map((r) => parse(id, r)),
     markBefore: (id, seq) => {
       const r = before.get(id, end(seq));
@@ -120,11 +159,11 @@ function sourceOf(store: Store, chat: (id: Id) => Chat | undefined): TrailSource
   };
 }
 
-// chat: any chat that the app has or had. The user sees all of their own; no chat ever gets a trail. A large one is made in
+// The user sees all of their own; no chat ever gets a trail. A large one is made in
 // short stretches: the engine serves the chats in between.
-export async function readTrail(store: Store, chat: (id: Id) => Chat | undefined, of: TrailOf, rows?: TrailRows, whole = false): Promise<Trail | TrailDetail> {
-  const source = sourceOf(store, chat);
-  const work: Generator<undefined, Trail | TrailDetail> = rows ? trailDetail(source, rows, whole) : buildTrail(source, of);
+export async function readTrail(store: Store, known: Known, of: TrailOf, { rows, whole = false, brief = false }: { rows?: TrailRows; whole?: boolean; brief?: boolean } = {}): Promise<Trail | TrailDetail> {
+  const source = sourceOf(store, known);
+  const work: Generator<undefined, Trail | TrailDetail> = rows ? trailDetail(source, rows, whole) : brief ? briefly(buildTrail(source, of)) : buildTrail(source, of);
   for (let since = performance.now(); ; ) {
     const r = work.next();
     if (r.done) return r.value;

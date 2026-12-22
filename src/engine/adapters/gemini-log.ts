@@ -2,11 +2,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describeTool } from '../../shared/describe.js';
+import { exitCode } from '../../shared/checks.js';
 import type { TranscriptItem } from '../../shared/protocol.js';
-import { appendSeenKeys, capText, lineHash, sanitizeValue } from './common.js';
+import { appendSeenKeys, capOutput, capText, lineHash, sanitizeValue } from './common.js';
 import { lineDiff } from './diff.js';
 import { serverIn } from './gemini-config.js';
-import type { FollowCursor, ImportedTranscript, ImportedTranscriptEntry } from './types.js';
+import type { FollowCursor, ImportedTranscript, ImportedTranscriptEntry, Used } from './types.js';
 import { AGY_LOG_LINES, NOT_JSON, TurnLines, failedOn, type TurnState, type UnreadableLine } from './unreadable.js';
 
 type Json = Record<string, any>;
@@ -31,6 +32,13 @@ export function callsIn(l: Json, session: string, server: string): Call[] {
   return calls.map((c, i) => ({ callId: `${session}-${l.step_index}-${i}`, name: toolName(c, server), args: (c.args ?? {}) as Json }));
 }
 
+// What the model used for one PLANNER_RESPONSE.
+export function usedIn(l: Json, session: string): Used | null {
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  if (n(l.output_tokens) === null || n(l.input_tokens) === null || n(l.step_index) === null) return null;
+  return { id: `${session}-${l.step_index}`, at: typeof l.created_at === 'string' ? l.created_at : new Date().toISOString(), input: l.input_tokens, output: l.output_tokens, cached: n(l.cache_read_tokens) };
+}
+
 // The app's own tools read alike in every chat: mcp__<server>__<tool>.
 function toolName(call: Json, appServer: string): string {
   const own = serverIn(appServer);
@@ -42,12 +50,13 @@ function toolName(call: Json, appServer: string): string {
 // The result of a call. The log does not say which call it is of: results come in the order of the calls.
 export function resultOf(call: Call, l: Json): TranscriptItem & { type: 'tool_result' } {
   const text = String(l.content ?? '').replace(/^(?:(?:Created|Completed) At:?[^\n]*\n)+/, '');
-  const ok = !['ERROR', 'INVALID', 'CANCELED'].includes(l.status) && !l.exit_code;
+  const code = l.exit_code ?? exitCode(text);
+  const ok = !['ERROR', 'INVALID', 'CANCELED'].includes(l.status) && !code;
   const said = l.status === 'ERROR' || l.status === 'INVALID' ? String(l.error || text) : text;
   const { Path: file, Edits: edits, Target: target, Replacement: replacement, Content: content } = call.args;
   const changes = Array.isArray(edits) ? edits : typeof target === 'string' ? [{ Target: target, Replacement: replacement }] : [];
   const diffs = !ok || typeof file !== 'string' ? [] : typeof content === 'string' ? (call.args.Overwrite ? [] : [lineDiff(file, null, content)]) : changes.map((c: Json) => lineDiff(file, String(c.Target ?? ''), String(c.Replacement ?? '')));
-  return { type: 'tool_result', callId: call.callId, ok, text: said || (l.status === 'RUNNING' ? 'It runs on in the background.' : ''), ...(diffs.length ? { diffs } : {}), ...(typeof l.exit_code === 'number' && l.exit_code ? { exitCode: l.exit_code } : {}) };
+  return { type: 'tool_result', callId: call.callId, ok, text: said || (l.status === 'RUNNING' ? 'It runs on in the background.' : ''), ...(diffs.length ? { diffs } : {}), ...(typeof code === 'number' && code ? { exitCode: code } : {}) };
 }
 
 // Subagent sessions recorded under <brain>/<parent>/.system_generated/subagents/<id>.json: not standalone chats.
@@ -195,6 +204,8 @@ export function parseGeminiLines(
           continue;
         }
         const calls = callsIn(l, sessionId, server);
+        const used = usedIn(l, sessionId);
+        const first = entries.length;
         if (emit && typeof l.thinking === 'string' && l.thinking.trim()) {
           entries.push({ at, key, item: { type: 'thinking', text: capText(l.thinking, TEXT_MAX) } });
         }
@@ -221,6 +232,7 @@ export function parseGeminiLines(
             });
           }
         }
+        if (used) for (const e of entries.slice(first)) e.use = used;
         if (calls.length > 0 || pending.length > 0) {
           inTurn = true;
           const last = pending.at(-1)!;
@@ -241,7 +253,7 @@ export function parseGeminiLines(
         if (behind) tasks.push({ id: behind, text: call.stepText, since: call.since });
         if (emit) {
           const res = resultOf({ callId: call.callId, name: call.name, args }, l);
-          entries.push({ at: ended, key, item: { ...res, text: capText(res.text, TOOL_TEXT_MAX) } });
+          entries.push({ at: ended, key, item: { ...res, text: capOutput(res.text, TOOL_TEXT_MAX) } });
         }
         inTurn = true;
         step = pending.length ? { text: pending[0]!.stepText, since: pending[0]!.since } : { text: 'Thinking', since: ended };

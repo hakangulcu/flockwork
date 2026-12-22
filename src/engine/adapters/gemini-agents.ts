@@ -8,7 +8,8 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { TranscriptItem } from '../../shared/protocol.js';
 import { Tail } from './cli-screen.js';
-import { callsIn, logOf, resultOf, type Call } from './gemini-log.js';
+import { callsIn, logOf, resultOf, usedIn, type Call } from './gemini-log.js';
+import type { Used } from './types.js';
 import { failedOn, type UnreadableLine } from './unreadable.js';
 
 type Json = Record<string, any>;
@@ -45,6 +46,7 @@ export class GeminiAgents {
   // before that has ended, with or without a word. when: the time of the line that is read.
   since = 0;
   when: string | null = null;
+  private readonly about = new Map<string, { sign: string; killed: boolean }>(); // what the files about them said last
   private readonly old = new Set<string>(); // subagents of earlier runs of the session: none of these calls started them
 
   constructor(
@@ -53,6 +55,7 @@ export class GeminiAgents {
     private readonly item: (item: TranscriptItem) => void,
     private readonly unreadable: (line: UnreadableLine) => void,
     private readonly wrote: (at: number) => void, // one of them wrote, whatever it was: the time of its log
+    private readonly used: (by: Used[]) => void = () => {},
   ) {}
 
   // The subagents the session has now are of earlier runs (a continued session).
@@ -113,7 +116,7 @@ export class GeminiAgents {
     if (child?.parent !== session) return false;
     this.read(child); // what it did before
     if (!canceled) child.read = true;
-    else if (child.working) this.ended(child, 'failed');
+    else if (child.working) this.ended(child, 'failed', true);
     return true;
   }
 
@@ -158,6 +161,8 @@ export class GeminiAgents {
     } else if (l.type === 'PLANNER_RESPONSE') {
       child.failed = l.status === 'ERROR';
       if (child.failed) return;
+      const used = usedIn(l, child.id);
+      if (used) this.used([{ ...used, agent: child.id }]);
       this.wakes(child); // its own retry went through after all, for example
       child.words = String(l.content ?? '').trim() || child.words;
       const calls = callsIn(l, child.id, this.server);
@@ -223,7 +228,7 @@ export class GeminiAgents {
 
   private descriptor(parent: string, id: string): Json | null {
     try {
-      return JSON.parse(readFileSync(path.join(this.brain, parent, '.system_generated/subagents', `${id}.json`), 'utf8')) as Json;
+      return JSON.parse(readFileSync(this.descriptorFile(parent, id), 'utf8')) as Json;
     } catch {
       return null; // not written yet, or half
     }
@@ -244,22 +249,33 @@ export class GeminiAgents {
     const quiet = Date.now() - child.at;
     const waits = child.tasks.size > 0 || [...this.children.values()].some((c) => c.parent === child.id && c.working);
     if (child.final && !waits && (child.answer !== null || quiet > QUIET_MS)) return this.ended(child, 'done');
-    if ((child.failed && quiet > FAILED_MS) || (!child.seen && quiet > NO_LOG_MS) || this.killed(child)) this.ended(child, 'failed');
+    if (this.killed(child)) this.ended(child, 'failed', true);
+    else if ((child.failed && quiet > FAILED_MS) || (!child.seen && quiet > NO_LOG_MS)) this.ended(child, 'failed');
   }
 
-  private ended(child: Child, status: 'done' | 'failed'): void {
+  private ended(child: Child, status: 'done' | 'failed', stopped = false): void {
     child.working = false;
     child.endedAt = Date.now();
     child.tail.rest();
     child.calls = [];
     child.tasks.clear();
     const text = status === 'done' ? (child.answer ?? child.words) : '';
-    this.item({ type: 'subagent', callId: child.call.callId, status, description: '', ...(text ? { text } : {}) });
+    this.item({ type: 'subagent', callId: child.call.callId, status, description: '', ...(text ? { text } : {}), ...(stopped ? { stopped } : {}) });
     const parent = this.children.get(child.parent);
     if (parent) this.settle(parent); // it may have waited for this one only
   }
 
+  // Asked at every look and with every line, so the file is read only when it is another one than before.
   private killed({ parent, id }: Child): boolean {
-    return this.descriptor(parent, id)?.state === 'SUBAGENT_STATE_KILLED';
+    const st = statSync(this.descriptorFile(parent, id), { throwIfNoEntry: false });
+    if (!st) return false;
+    const sign = `${st.ino} ${st.size} ${st.mtimeMs}`;
+    let known = this.about.get(id);
+    if (known?.sign !== sign) this.about.set(id, (known = { sign, killed: this.descriptor(parent, id)?.state === 'SUBAGENT_STATE_KILLED' }));
+    return known!.killed;
+  }
+
+  private descriptorFile(parent: string, id: string): string {
+    return path.join(this.brain, parent, '.system_generated/subagents', `${id}.json`);
   }
 }

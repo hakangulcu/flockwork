@@ -54,6 +54,7 @@ export class App extends EventEmitter {
         ORCHESTRATOR_WORKTREES_DIR: worktrees,
         LOAD_CONTROL: control,
         LOAD_ROOT: ROOT,
+        ...this.folders.env,
       },
       stdio: ['ignore', log, log],
     });
@@ -150,6 +151,11 @@ export class App extends EventEmitter {
       else this.chats.set(e.chat.id, e.chat);
       this.step(e.chat.step?.text);
       this.seeAgents(e.chat);
+    } else if (e.type === 'agents') {
+      // Only those that changed: the others are as they were.
+      const c = this.chats.get(e.chatId);
+      const next = new Map([...(c?.agents ?? []), ...e.agents].map((a) => [a.id, a]));
+      if (c) this.heard({ type: 'chat', chat: { ...c, agents: [...next.values()] } });
     } else if (e.type === 'message') this.messages.set(e.message.id, e.message);
     else if (e.type === 'reply') this.answered(e.id, e);
   }

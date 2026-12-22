@@ -1,11 +1,10 @@
 // Who waits for the user shows it, and a merge the user made on the remote is noticed and told.
 import { chmodSync, existsSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { Id, MergeState, Task } from '../../src/shared/protocol.js';
 import { git, startHarness, type Harness, type Script } from './harness.js';
 
-vi.setConfig({ testTimeout: 30_000 }); // many git commands, slow ones on a busy machine
 
 const OFTEN = { firstMs: 50, waitingMs: 50, usualMs: 50 };
 const NEVER = { firstMs: 1e8, waitingMs: 1e8, usualMs: 1e8 };

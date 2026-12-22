@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { AppState, ChatState, EngineEvent, Message } from '../../shared/protocol';
+import type { AppState, ChatAgent, ChatState, EngineEvent, Message } from '../../shared/protocol';
 import { makeDemo } from '../demo/data';
 import { MESSAGE_CAP, initialState, reduce, type ClientAction, type ClientState } from './reducer';
 
@@ -34,8 +34,11 @@ describe('reduce', () => {
       { type: 'pair', pair: { ...a.pairs[0]!, roundTrips: 9 } },
       { type: 'rules', rules: { ...a.rules[0]!, text: 'New text' } },
       { type: 'rules', rules: { ...a.rules[0]!, scope: { level: 'project', projectId: 'p-web' } } },
+      ...[1, 2].map((n): EngineEvent => ({ type: 'use', use: { chats: [], accounts: [], tasks: [{ taskId: 't-dark', today: { tokens: null, workMs: n }, week: { tokens: null, workMs: n }, shares: [] }] }, progress: [{ taskId: `t-${n}`, last: null, stalled: null }] })),
     );
     const b = app(s);
+    expect(b.use!.tasks.filter((t) => t.taskId === 't-dark').map((t) => t.today.workMs)).toEqual([2]);
+    expect(b.progress!.map((p) => p.taskId)).toEqual(expect.arrayContaining(['t-1', 't-2']));
     expect(b.accounts[0]!.signedIn).toBe(false);
     expect(b.accounts).toHaveLength(a.accounts.length);
     expect(b.limits[0]!.fiveHour!.usedPct).toBe(99);
@@ -47,6 +50,14 @@ describe('reduce', () => {
     expect(b.pairs).toHaveLength(a.pairs.length);
     expect(b.rules.find((r) => r.scope.level === 'app')!.text).toBe('New text');
     expect(b.rules).toHaveLength(a.rules.length + 1);
+  });
+
+  it('takes over the agents that changed, each in its place, and leaves the others and the chat as they are', () => {
+    const agent = (id: string, step: string): ChatAgent => ({ id, parentId: null, callId: id, name: id, kind: '', state: 'working', step, startedAt: '2026-12-17T12:00:00Z', endedAt: null });
+    const s0 = start();
+    const chat = { ...app(s0).chats[0]!, agents: [agent('a', 'Thinking'), agent('b', 'Thinking')] };
+    const s = apply(s0, { type: 'chat', chat }, { type: 'agents', chatId: chat.id, agents: [agent('a', 'Running ls'), agent('c', 'Thinking')] });
+    expect(app(s).chats.find((c) => c.id === chat.id)).toEqual({ ...chat, agents: [agent('a', 'Running ls'), agent('b', 'Thinking'), agent('c', 'Thinking')] });
   });
 
   it('appends new messages, updates known ones, and counts what falls off as hidden', () => {
@@ -128,7 +139,7 @@ describe('reduce', () => {
     const s = apply(
       start(),
       { type: 'transcript', event: ev(2) },
-      { type: 'transcript_batch', events: [ev(1), ev(2), ev(3)] },
+      { type: 'transcript_part', chatId: 'c-x', part: { events: [ev(1), ev(2), ev(3)], lead: [] } },
       { type: 'transcript', event: ev(3) },
     );
     expect(s.transcripts['c-x']!.map((e) => e.seq)).toEqual([1, 2, 3]);
