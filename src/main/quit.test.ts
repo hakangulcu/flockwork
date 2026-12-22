@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { quitQuestion } from './quit';
+import { quitQuestion } from './quit.js';
 
 it('asks before a quit that would lose work or changes in Settings, and only then', () => {
   expect(quitQuestion({ chats: 0, unsaved: false, restart: false })).toBeNull();
