@@ -9,6 +9,7 @@ import type { Choice } from './slash';
 // agy 1.6.0 has no mode that asks before every shell command: its strictest ("default") asks before edits, and runs the
 // commands the user's own agy permission settings allow (git add and commit ran unasked for tester E).
 export const GEMINI_ASK_FIRST = 'Gemini asks before file edits; shell commands your agy settings allow run without asking.';
+export const IN_AUTO = 'in Auto, so it does not ask you before each command.';
 export const ACCEPT_EDITS_NOTE = 'Accept edits lets Claude Code edit files and run simple file commands inside the folder without asking; other shell commands still ask.';
 
 export interface Setting {

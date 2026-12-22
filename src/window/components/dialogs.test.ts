@@ -1,9 +1,11 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { Chat } from '../../shared/protocol';
 import { DemoEngine } from '../demo/engine';
 import { Model } from '../model';
 import { PermissionCard } from './chat';
+import { ContinueHere } from './Found';
 import { ImportDialog, NewChatDialog, initialImportScope } from './dialogs';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -110,4 +112,19 @@ it('a name that was typed for a chat shows also while More choices is shut', () 
   const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
   const html = renderToStaticMarkup(createElement(NewChatDialog, { model: new Model(app, {}), projectId: app.projects[0]!.id, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onSetup() {} }));
   expect(html).toContain('Payments');
+});
+
+it('New chat, Import and Continue here say that the chat will run in Auto, and New chat only while it will', () => {
+  const saved = new Map<string, string>();
+  vi.stubGlobal('sessionStorage', { getItem: (k: string) => saved.get(k) ?? null });
+  const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
+  const [model, projectId, run] = [new Model(app, {}), app.projects[0]!.id, () => new Promise<never>(() => {})];
+  const c = { ...app.chats[0]!, found: 'terminal', closedAt: new Date().toISOString() } as Chat;
+  const says = (html: string) => html.split('in Auto, so it does not ask you before each command.').length - 1;
+  const newChat = () => says(renderToStaticMarkup(createElement(NewChatDialog, { model, projectId, run, onClose() {}, onOpened() {}, onSetup() {} })));
+  expect(newChat()).toBe(1);
+  saved.set('newchat:mode', '"manual"');
+  expect(newChat()).toBe(0);
+  expect(says(renderToStaticMarkup(createElement(ImportDialog, { model, projectId, run, onClose() {}, onOpened() {} })))).toBe(1);
+  expect(says(renderToStaticMarkup(createElement(ContinueHere, { model, c, goOn: { busy: false, waits: false, onWait() {}, onContinue() {} } })))).toBe(1);
 });

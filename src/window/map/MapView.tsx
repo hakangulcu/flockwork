@@ -3,6 +3,7 @@
 // pointer, and useArranged.ts what the user moved and grouped.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
+import { IN_AUTO } from '../chatSettings';
 import { accColor } from '../components/icons';
 import { Menu, type MenuItem } from '../components/parts';
 import { useOpenTrail } from '../components/TrailButton';
@@ -556,7 +557,7 @@ export function MapView(props: MapProps) {
           { label: 'Full size', title: 'Or a double click on its card', onPick: () => p.onFullChat(c.id) },
           { label: 'What happened', title: 'What happened between its last order and the result', onPick: () => openTrail({ chatId: c.id }) },
           !!c.agents?.length && { label: 'Its agents', onPick: () => p.onOpenAgent(c.id, null) },
-          c.found ? { label: c.closedAt ? 'Continue here' : 'Continue here…', title: c.closedAt ? 'Goes on with it in the app, on its real screen' : 'Shows the ways to go on here', onPick: () => (c.closedAt ? p.onContinue(c.id) : p.onOpenChat(c.id)) } : null,
+          c.found ? { label: c.closedAt ? 'Continue here' : 'Continue here…', title: c.closedAt ? `Goes on with it in the app, on its real screen. It then runs ${IN_AUTO}` : 'Shows the ways to go on here', onPick: () => (c.closedAt ? p.onContinue(c.id) : p.onOpenChat(c.id)) } : null,
           wantOf(p.model, c) === 'stuck' && !c.found && !c.openElsewhere && { label: 'Stop', title: 'Ends its turn. It keeps what it knew: write to it to go on.', onPick: () => p.onStop(c.id) },
           c.state === 'crashed' && { label: 'Restart', title: 'Starts its CLI again; the chat keeps what it knew', onPick: () => p.onRestart(c.id) },
           alt && { label: `Use ${alt.label}`, onPick: () => p.onSwitchModel(c.id, alt.id) },
