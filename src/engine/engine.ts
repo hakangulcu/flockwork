@@ -8628,7 +8628,7 @@ export class Engine {
           cmd,
         );
       case 'search_chats':
-        return this.search.search(cmd.text);
+        return this.search.search(cmd.text, from);
       case 'get_image':
         if (!this.images) throw new Error('This engine keeps no images.');
         return this.images.read(cmd.imageId);
