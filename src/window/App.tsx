@@ -26,12 +26,13 @@ import { overChat } from './map/next/over/Over';
 import type { OverActs } from './map/next/over/state';
 import type { WingsHandle } from './map/next/wings';
 import { OpenSide } from './side/OpenSide';
-import { chatsOf, type Thing } from './side/thing';
+import { projectOf, type Thing } from './side/thing';
 import { useSide } from './side/useSide';
 import { Find } from './calm/find/Find';
 import { Tips } from './calm/find/Tips';
 import { asSettings } from './settingsName';
-import { needYou, readyTasks, type Merges } from './home';
+import { countOf } from './counts';
+import { readyTasks, type Merges } from './home';
 import { beneath, whatShuts, type Spot } from './state/back';
 import { useLookedAt } from './state/look-back';
 import { preview } from './markdown';
@@ -259,6 +260,11 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const everyProject = useMemo(() => inOrder(model?.projects ?? [], order), [model, order]);
   const [keptProjects, keepProject] = useKept();
   const projects = useMemo(() => (NEXT ? everyProject.filter((p) => !keptProjects.hidden.includes(p.id)) : everyProject), [everyProject, keptProjects]);
+  // The tabs do not know the projects that he hid on All projects: those keep their places.
+  const orderTabs = (ids: Id[]) => {
+    const next = [...ids];
+    setOrder(everyProject.map((p) => (ids.includes(p.id) ? next.shift()! : p.id)));
+  };
   const { folded, fold, over } = useFolds(model, client.app, sel);
   const mapShows = shown !== 'all' && !settings && !(full && panel === 'chat');
   useEffect(() => {
@@ -358,7 +364,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   useEffect(() => bridge?.setRunningCount(demo ? 0 : running), [bridge, running, demo]);
 
   const since = useLookedAt(model?.now ?? Date.now(), lookedAt); // here, not in Home: the user looks at the map too
-  const needing = model ? needYou(model).map((c) => c.id) : [];
+  const needing = model ? countOf(model).waits.map((c) => c.id) : [];
   const needs = demo ? '' : model && !offline ? needing.join(' ') : null; // null: not known, so the Dock keeps its badge
   useEffect(() => {
     if (needs !== null) bridge?.setNeedsYou(needs ? needs.split(' ') : []);
@@ -497,7 +503,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   };
   // Lit on the map of its project, and open beside it.
   const toItsMap = (t: Thing) => {
-    const to = model && chatsOf(model, t)[0]?.projectId;
+    const to = model && projectOf(model, t);
     if (!to) return openThing(t);
     leaveSettings(() => {
       setTrail(null);
@@ -910,7 +916,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   };
 
   const answer = (chatId: Id, requestId: string, allow: boolean) =>
-    void run({ type: 'answer_permission', chatId, requestId, allow }).then(() => dispatch({ type: 'permission_answered', chatId, requestId }));
+    run({ type: 'answer_permission', chatId, requestId, allow }).then(() => dispatch({ type: 'permission_answered', chatId, requestId }));
 
   const older = async () => {
     if (!app || olderBusy) return;
@@ -1002,7 +1008,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const logHeight = clampSize(logSize, LOG_HEIGHT, logRoom);
   const sideRoom = sideLimits(width, treeOpen);
   const sideWidth = clampSize(sideSize, sideWidthOf(width), sideRoom);
-  const onMap = NEXT && side.shown && (side.shown.kind === 'task' ? model.task(side.shown.id) : chatsOf(model, side.shown)[0])?.projectId;
+  const onMap = NEXT && side.shown && projectOf(model, side.shown);
   const overlay = NEXT && side.shown ? side.covers : panelOpen && width <= NARROW ? sideWidth : 0;
 
   // Nothing of a project is on the map (its chats may be in done tasks): the map says what to do next.
@@ -1084,9 +1090,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       case 'deny':
         return answer(a.chatId, a.requestId, a.do === 'allow');
       case 'answer':
-        return void run({ type: 'answer_question', chatId: a.chatId, requestId: a.requestId, answers: a.answers })
-          .then(() => dispatch({ type: 'permission_answered', chatId: a.chatId, requestId: a.requestId }))
-          .catch(() => {});
+        return run({ type: 'answer_question', chatId: a.chatId, requestId: a.requestId, answers: a.answers }).then(() => dispatch({ type: 'permission_answered', chatId: a.chatId, requestId: a.requestId }));
       case 'stop':
         return void run({ type: 'stop_chat', chatId: a.chatId }, `Stopped ${a.name}`).catch(() => {});
       case 'restart':
@@ -1145,7 +1149,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     onOpenChat: open,
     onFullChat: openFull,
     onOpenAgent: openAgent,
-    onAnswer: answer,
+    onAnswer: (chatId, requestId, allow) => void answer(chatId, requestId, allow).catch(() => {}), // run said why
     onReply: (chatId, requestId, answers) => onHome({ do: 'answer', chatId, requestId, answers }),
     onStop: (id) => void run({ type: 'stop_chat', chatId: id }, `Stopped ${model.chat(id)?.name ?? 'the chat'}`),
     onRestart: (id) => void run({ type: 'restart_chat', chatId: id }, `Restarting ${model.chat(id)?.name ?? 'the chat'}`),
@@ -1204,6 +1208,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             app={mapApp!}
             transcripts={client.transcripts}
             project={shown}
+            counts={countOf(model, model.chats.filter((c) => c.projectId === shown))}
             offline={offline}
             opened={page === 'map' ? side.shown : null}
             sideWidth={side.covers}
@@ -1259,7 +1264,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         at={settings || trailOf ? null : page === 'home' ? 'home' : view}
         projects={tabsOf(model, projects)}
         onGo={go}
-        onOrder={setOrder}
+        onOrder={orderTabs}
         onNew={openNewChat}
         onNewTask={openNewTask}
         onNewProject={() => setDialog('project')}
@@ -1439,7 +1444,15 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
               thing={side.shown}
               model={model}
               conn={conn}
-              tasks={{ starting: startingTasks, onStart: startSuggested, onNewChat: newChatIn }}
+              tasks={{
+                starting: startingTasks,
+                onStart: startSuggested,
+                onDismiss: (id) => {
+                  side.onBack();
+                  void run({ type: 'dismiss_task', taskId: id }, `${model.task(id)?.name ?? 'The task'} dismissed`).catch(() => {});
+                },
+                onNewChat: newChatIn,
+              }}
               run={run}
               goOn={goOn}
               project={shown}

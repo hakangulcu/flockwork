@@ -1,6 +1,7 @@
 // A list with a filter box on top: type to narrow it, arrow keys to move, Enter or a click to choose.
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Input } from './parts';
+import { holds } from '../../shared/text';
 
 const SHOWN = 200; // rows drawn at once; typing finds the rest
 
@@ -19,8 +20,8 @@ export function FilterList<T>({ items, idOf, textOf, label, placeholder, selecte
   const [filter, setFilter] = useState('');
   const [at, setAt] = useState(selected); // the row the keys are on
   const list = useRef<HTMLDivElement>(null);
-  const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
-  const found = words.length ? items.filter((x) => words.every((w) => textOf(x).toLowerCase().includes(w))) : items;
+  const fits = holds(filter);
+  const found = fits ? items.filter((x) => fits(textOf(x))) : items;
   const shown = found.slice(0, SHOWN);
   const index = Math.max(0, shown.findIndex((x) => idOf(x) === at));
   const current = shown[index];
@@ -77,7 +78,7 @@ export function FilterList<T>({ items, idOf, textOf, label, placeholder, selecte
           </button>
         ))}
         {found.length > SHOWN && <p className="note">{found.length - SHOWN} more: type to find them.</p>}
-        {!found.length && words.length > 0 && <p className="note">Nothing matches “{filter.trim()}”.</p>}
+        {!found.length && fits && <p className="note">Nothing matches “{filter.trim()}”.</p>}
         {children}
       </div>
     </>

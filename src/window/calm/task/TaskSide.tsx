@@ -2,7 +2,7 @@
 // ended, what changed, what happened on the way; each claim opens to what it rests on. In its foot the end: merge, push, finish, or
 // back with a sentence (End.tsx). In the whole window the same in two columns.
 import { useMemo, useState, type ReactNode } from 'react';
-import type { Chat, Task } from '../../../shared/protocol';
+import type { Chat, Task, TrailStep } from '../../../shared/protocol';
 import { nameOf } from '../../../shared/says';
 import { RequestButton } from '../../components/AllowButton';
 import { Changes } from '../../components/MergeBox';
@@ -26,7 +26,7 @@ import { Said, Card } from '../parts';
 import { End } from './End';
 import { Mark } from './Mark';
 import { More, Proof, useDetail, type Read } from './Proof';
-import { Way } from './Way';
+import { Way, Wrong } from './Way';
 import { useFinish } from './useFinish';
 import { useMerge, type Merging } from './useMerge';
 import type { Is } from './words';
@@ -95,7 +95,7 @@ function Suggested({ s, thing, t }: { s: SideProps; thing: Of; t: Task }) {
               <p className="t-quiet">It gets its own copy of the code, on a new branch from the newest {t.baseBranch}.</p>
             </div>
             <div className="t-do">
-              <RequestButton requestKey={`${t.id}:dismiss`} disabled={starts} onPress={() => void s.run({ type: 'dismiss_task', taskId: t.id }, `${t.name} dismissed`)}>
+              <RequestButton requestKey={`${t.id}:dismiss`} disabled={starts} onPress={() => s.tasks.onDismiss(t.id)}>
                 Dismiss
               </RequestButton>
               <RequestButton requestKey={`${t.id}:start`} kind="filled" disabled={starts} onPress={() => s.tasks.onStart(t.id)}>
@@ -128,7 +128,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
   const lead = chats.find((c) => !c.parentId || model.chat(c.parentId)?.taskId !== t.id);
   const live = chats.some((c) => ['working', 'starting'].includes(c.state));
   const asks = chats.filter((c) => model.live(c) && model.needsYou(c));
-  const came = <Came key="came" r={r} live={live} said={(lead ?? coder)?.words?.said?.text} />;
+  const came = <Came s={s} r={r} live={live} t={t} />;
   const empty = !!trail && !trail.steps.some((x) => Date.parse(x.at) > 0);
   return (
     <>
@@ -151,9 +151,10 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
           <div>
             {r && <Asked r={r} />}
             {live && <Now s={s} chats={chats} />}
-            {!live && came}
+            {came}
             {r && !empty && <Checked r={r} s={s} />}
-            <Changed s={s} t={t} r={r} merging={merging} />
+            {r && !empty && <Wrong r={r} s={s} />}
+            {!empty && <Changed s={s} t={t} r={r} merging={merging} />}
           </div>
           <div>
             {r && !empty && <Way s={s} r={r} />}
@@ -212,26 +213,40 @@ function Asked({ r }: { r: Read }) {
   );
 }
 
-// The answer to the newest order that has ended, in the words of the one who gave it.
-function Came({ r, live, said }: { r: Read | null; live: boolean; said: string | undefined }) {
-  const last = r?.trail.steps.findLast((x) => x.kind === 'order' && !x.parentId && x.state !== 'working' && x.state !== 'queued' && Date.parse(x.at) > 0);
-  const { got } = useDetail(r?.conn as Read['conn'], r?.of as Read['of'], r?.trail ?? null, last?.id);
-  const text = got?.answer || said;
-  if (!text && !last) return null;
+const SHORT = 160;
+// What came back for the newest order that has ended, in the words of who gave it. When the lead only says that it is ready, what
+// it had from the one who wrote the code stands there too.
+function Came({ s, r, t, live }: { s: SideProps; r: Read | null; t: Task; live: boolean }) {
+  const ended = (x: TrailStep) => ['done', 'failed', 'stopped'].includes(x.state) && Date.parse(x.at) > 0;
+  const last = r?.trail.steps.findLast((x) => x.kind === 'order' && !x.parentId && ended(x));
+  const { got, error } = useDetail(s.conn, r?.of, r?.trail ?? null, last?.id);
+  const text = got?.answer ?? '';
+  const from = got && text.length < SHORT && last?.chatId !== t.coderChatId ? r?.trail.steps.findLast((x) => x.kind === 'ask' && x.chatId === t.coderChatId && ended(x)) : undefined;
+  const { got: his } = useDetail(s.conn, r?.of, r?.trail ?? null, from?.id);
+  if (!last) return null;
+  const coder = his?.answer ? s.model.named(t.coderChatId) : undefined;
   return (
-    <Part title={['What came out', last?.ms ? `after ${took(last.ms)}` : ''].filter(Boolean).join(', ')}>
-      {last?.state === 'failed' && (
-        <p className="t-line t-bad">
-          <Mark is="bad" />
-          <span>Its last order ended with an error.</span>
+    <Part title={['What came out', last.ms ? `after ${took(last.ms)}` : ''].filter(Boolean).join(', ')}>
+      {last.state !== 'done' && (
+        <p className={`t-line ${last.state === 'failed' ? 't-bad' : 't-none'}`}>
+          <Mark is={last.state === 'failed' ? 'bad' : 'open'} />
+          <span>{last.state === 'failed' ? 'It ended with an error.' : 'It was stopped before it was finished.'}</span>
         </p>
       )}
       {text ? (
-        <Long id={`${last?.id}/came`} height={live ? 88 : 220}>
+        <Long id={`${last.id}/came`} height={live ? 88 : 220}>
           <Markdown text={text} />
         </Long>
       ) : (
-        <p className="t-quiet">{got ? 'It ended without a word.' : 'Reading…'}</p>
+        <p className="t-quiet">{error || (got ? 'It ended without a word.' : 'Reading…')}</p>
+      )}
+      {coder && (
+        <div className="t-from">
+          <Named model={s.model} c={coder} onGo={s.onGo} />
+          <Long id={`${from!.id}/came`} height={live ? 88 : 220}>
+            <Markdown text={his!.answer!} />
+          </Long>
+        </div>
       )}
     </Part>
   );
@@ -331,7 +346,7 @@ function Who({ s, t, chats }: { s: SideProps; t: Task; chats: readonly Chat[] })
   const { model } = s;
   return (
     <Part
-      title={chats.length ? 'Who works on it' : 'No chats yet'}
+      title={!chats.length ? 'No chats yet' : t.status === 'done' ? 'Who worked on it' : 'Who works on it'}
       end={
         t.status === 'open' && (
           <Button small onClick={() => s.tasks.onNewChat(t.id)}>

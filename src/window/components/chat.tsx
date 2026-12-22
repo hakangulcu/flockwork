@@ -3,9 +3,11 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ImageCache } from '../state/images';
 import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type FileDiff, type Id, type ImageRef, type ImportChatsResult, type TranscriptEvent, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
+import { fold as foldLetters } from '../../shared/text';
 import { appWords, readIncoming, senderOf } from '../exchanges';
 import { preview } from '../markdown';
 import { answerTo } from '../chatNow';
+import { inAuto } from '../chatSettings';
 import { useEscape } from '../escape';
 import { Model, asksThere, inputText, shortPath, wantsTo, writePreview, type ChatInfo } from '../model';
 import { diffStats, fold, type Row, type ToolCall } from '../rows';
@@ -159,7 +161,7 @@ function usePasted(id: Id): [Pasted[], (f: (list: Pasted[]) => Pasted[]) => void
 
 // In place of the text box of a chat that the app only shows: where it runs, and what can be done (children).
 export function OnlyShown({ model, c, children }: { model: Model; c: Chat; children?: React.ReactNode }) {
-  const there = c.closedAt ? 'Continue here to write to it.' : c.found === 'command' ? 'This follows it live.' : asksThere(c) ? 'It asks you something: answer it there.' : c.found ? 'Write to it there; this follows it live.' : 'Write to it there, or here once it is closed there.';
+  const there = c.closedAt ? `Continue here to write to it. ${inAuto('It then runs', model.app.policy)}`.trim() : c.found === 'command' ? 'This follows it live.' : asksThere(c) ? 'It asks you something: answer it there.' : c.found ? 'Write to it there; this follows it live.' : 'Write to it there, or here once it is closed there.';
   return (
     <div className="say only">
       <p>
@@ -207,13 +209,13 @@ export function Composer(props: ComposerProps) {
 
   // The "/" menu: while the first word is a command being typed.
   const typed = /^\/(\S*)$/.exec(draft)?.[1];
-  const query = typed?.toLowerCase() ?? '';
+  const query = foldLetters(typed ?? '');
   const matches =
     typed === undefined
       ? []
       : commandsOf(c)
-          .filter((x) => x.name.toLowerCase().includes(query))
-          .sort((a, b) => Number(!a.name.toLowerCase().startsWith(query)) - Number(!b.name.toLowerCase().startsWith(query)))
+          .filter((x) => foldLetters(x.name).includes(query))
+          .sort((a, b) => Number(!foldLetters(a.name).startsWith(query)) - Number(!foldLetters(b.name).startsWith(query)))
           .slice(0, 60);
   const menu = typed !== undefined && !menuShut && !list;
   const options = list ? list.choices.length : menu ? matches.length : 0;

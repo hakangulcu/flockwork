@@ -63,6 +63,7 @@ export function Find({ first, conn, onDo, onOpen, onMap, onPlace, onClose, ...ct
   const few = said ? [] : places.flatMap(({ c, places: of }) => of.map((p, i) => ({ c, p, i }))).sort((a, b) => a.i - b.i).slice(0, SAID);
   const count = places.reduce((n, x) => n + x.places.length, 0);
 
+  const nowhere = !groups.length && got.typed === typed && !!got.found && !got.found.unread && !places.length;
   const lines: Line[] = [];
   const add = (line: Line) => (lines.push(line), line.id);
   const lineOf = (x: Found): Line => ({
@@ -114,8 +115,8 @@ export function Find({ first, conn, onDo, onOpen, onMap, onPlace, onClose, ...ct
           {g.more > 0 && row({ id: `more ${g.is}`, does: 'Show them', stays: true, run: () => (setWhole(new Set([...whole, g.is])), setPicked(g.rows.at(-1)!.id)) }, <span className="cf-more">{g.more} more</span>, 'more')}
         </section>
       ))}
-      {!said && words.length > 0 && !groups.length && <p className="cf-none">Nothing is called “{typed.trim()}”{got.found && !got.found.unread && got.typed === typed && !few.length ? ', and no chat said it' : ''}.</p>}
-      {!said && words.length > 0 && (
+      {!said && words.length > 0 && !groups.length && <p className="cf-none">Nothing is called “{typed.trim()}”{nowhere ? ', and no chat said it' : ''}.</p>}
+      {!said && words.length > 0 && !nowhere && (
         <section role="group" aria-label="Said in the chats">
           <h3>Said in the chats</h3>
           {few.map(({ c, p }) => row(placeOf(c.id, p), <Place model={model} c={c} p={p} named />, 'said'))}

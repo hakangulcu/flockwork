@@ -1,13 +1,15 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import readline from 'node:readline';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CLAUDE_SHARED_ITEMS, createClaudeAccountFolder } from '../accounts.js';
 import { claudeArgs, claudeEnv, encodeClaudeFolder, prepareFork, removeStagedFork } from './claude-common.js';
-import { writeSettings } from './claude-hooks.js';
-import { listClaudeChats, readClaudeSessionCost, readClaudeTranscript } from './claude-history.js';
-import { parseClaudeReset, parseClaudeUsageJson } from './claude-usage.js';
+import { HookServer, writeSettings } from './claude-hooks.js';
+import { BLANK, listClaudeChats, parseClaudeLines, readClaudeSessionCost, readClaudeTranscript } from './claude-history.js';
+import { parseClaudeLimit, parseClaudeReset, parseClaudeUsageJson } from './claude-usage.js';
 import { ScreenChat } from './claude-screen.js';
 import { createClaudeAdapter, type ClaudeAdapterOptions } from './claude.js';
 import { isPidAlive, runsPrint } from './common.js';
@@ -113,6 +115,15 @@ describe('claude adapter', () => {
     chat.prompt('Two');
     await waitFor((e) => e.type === 'state' && e.state === 'idle');
     expect([canSleep(), canSleep(true)]).toEqual([true, false]);
+  });
+
+  it('gives the CLI no half emoji, whatever cut the text', async () => {
+    const { start, records } = setup({ turns: [[result()]] });
+    const chat = await start();
+    const { waitFor } = recorder(chat);
+    chat.prompt('cut \ud83d here');
+    await waitFor((e) => e.type === 'state' && e.state === 'idle');
+    expect(JSON.stringify(records())).toContain('cut \ufffd here');
   });
 
   it('cannot be ended in another mode than the app would start it in: plan mode would be gone', async () => {
@@ -321,6 +332,21 @@ describe('claude adapter', () => {
     expect(answers[1].response.behavior).toBe('deny');
   });
 
+  it('a permission request that the CLI takes back closes', async () => {
+    const { start } = setup({
+      turns: [[
+        { out: { type: 'control_request', request_id: 'p1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command: 'npm test' } } } },
+        { out: { type: 'control_cancel_request', request_id: 'p1' } }, // a hook of the user's own has answered
+        { hold: true },
+      ]],
+    });
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('test it');
+    await waitFor((e) => e.type === 'request_closed' && e.requestId === 'p1');
+    expect(events.flatMap((e) => (e.type === 'state' ? [e.state] : []))).toEqual(['working', 'needs_permission', 'working']);
+  });
+
   it('shows AskUserQuestion as a question, also in auto mode, and sends the answers back as the tool input', async () => {
     const questions = [
       { question: 'Which name?', header: 'Name', options: [{ label: 'Short', description: 'One word' }, { label: 'Long' }], multiSelect: false },
@@ -392,6 +418,38 @@ describe('claude adapter', () => {
     expect(events.map((e) => e.type).slice(-4)).toEqual(['item', 'account_limit', 'turn_end', 'state']);
     expect(events.at(-3)).toEqual({ type: 'account_limit', resetsAt: new Date(1797555000_000).toISOString() });
     expect(works()).toBe(0); // the model has not read the prompt
+  });
+
+  it('a turn that paid extra usage carried past the limit of the plan is no limit', async () => {
+    const { start } = setup({
+      turns: [[
+        { out: { type: 'rate_limit_event', rate_limit_info: { status: 'rejected', resetsAt: 1798038008, rateLimitType: 'seven_day', overageStatus: 'allowed', isUsingOverage: true } } },
+        assistant([{ type: 'text', text: 'all done' }]),
+        result({ result: 'all done' }),
+      ]],
+    });
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('Hi');
+    expect(await waitFor((e) => e.type === 'turn_end')).toMatchObject({ resultText: 'all done' });
+    expect(events.some((e) => e.type === 'account_limit')).toBe(false);
+  });
+
+  it('a prompt that comes while the CLI goes on by itself ends with its own answer', async () => {
+    const says = (text: string) => assistant([{ type: 'text', text }]);
+    const { start } = setup({
+      turns: [
+        [{ echo: true }, says('an agent looks'), result({ result: 'an agent looks' }), says('it found 42'), { waitUsers: 2 }, result({ result: 'it found 42' }), { sleep: 50 }],
+        [{ echo: true }, says('Paris'), result({ result: 'Paris' })],
+      ],
+    });
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('start an agent');
+    await waitFor((e) => e.type === 'item' && e.item.type === 'assistant_text' && e.item.text === 'it found 42');
+    chat.prompt('what is the capital of France?');
+    await waitFor((e) => e.type === 'turn_end' && e.resultText !== 'an agent looks');
+    expect(events.flatMap((e) => (e.type === 'turn_end' ? [e.resultText] : []))).toEqual(['an agent looks', 'Paris']);
   });
 
   it('ends a prompt with one turn_end, also when a message sent during it makes the CLI run another turn', async () => {
@@ -593,7 +651,7 @@ describe('claude adapter', () => {
           assistant([{ type: 'tool_use', id: 's1', name: 'Bash', input: { command: 'npm test' } }, { type: 'tool_use', id: 's2', name: 'Bash', input: { command: 'rm a' } }]),
           { out: { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 's1', is_error: true, content: 'Exit code 1\n2 tests failed' }, { type: 'tool_result', tool_use_id: 's2', is_error: true, content: 'The user refused this in Orchestrator.' }] } } },
           { out: { type: 'system', subtype: 'commands_changed', commands: [{ name: 'compact', description: 'Free up context', argumentHint: '' }] } },
-          { out: { type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'auto', pre_tokens: 1 } } },
+          { out: { type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'auto', pre_tokens: 1, post_tokens: 7 } } },
           result(),
         ],
       ],
@@ -617,7 +675,8 @@ describe('claude adapter', () => {
       ],
       [{ name: 'compact', description: 'Free up context', hint: '' }],
     ]);
-    expect(events.filter((e) => e.type === 'compacted')).toHaveLength(1);
+    expect(events.filter((e) => e.type === 'compacted')).toEqual([{ type: 'compacted', contextTokens: 7 }]);
+    expect(events.find((e) => e.type === 'turn_end')).toMatchObject({ usage: { contextTokens: 7 } });
     const user = records().find((r) => r.kind === 'stdin' && r.message.type === 'user').message;
     expect(user.message.content).toEqual([
       { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } },
@@ -873,6 +932,7 @@ describe('claude adapter', () => {
       { type: 'custom-title', customTitle: 'My title' },
     ]);
     const long = 'Please look at the import job that lost rows last night and tell me what changed in the schema since March';
+    write(projects, 'tagged', [user('<command-name>/clear</command-name>'), user('<pasted_content id="1a2b">\nPlan the new search\n</pasted_content id="1a2b">')]);
     write(projects, 'untitled', [user('<command-name>/clear</command-name>'), user([{ type: 'text', text: long }]), reply('claude-haiku-5-5')]);
     // A big chat: only its head and tail are read, the title is near the end.
     const filler = '\n' + Array.from({ length: 4000 }, (_, i) => JSON.stringify({ type: 'progress', n: i, pad: 'x'.repeat(100) })).join('\n');
@@ -906,7 +966,8 @@ describe('claude adapter', () => {
     const adapter = createClaudeAdapter({ home });
     const chats = await adapter.listExisting(account('claude'));
     const byId = Object.fromEntries(chats.map((c) => [c.sessionId, c]));
-    expect(Object.keys(byId).sort()).toEqual(['big', 'named', 'repo-run', 'reused', 'untitled']);
+    expect(Object.keys(byId).sort()).toEqual(['big', 'named', 'repo-run', 'reused', 'tagged', 'untitled']);
+    expect(byId.tagged!.title).toBe('Plan the new search');
     expect(byId.reused!.openElsewhere).toBe(false);
 
     // Which of some sessions are open, and what the CLI of one says of itself: read anew each time.
@@ -926,6 +987,18 @@ describe('claude adapter', () => {
     const personalChats = await adapter.listExisting(account('claude', '~/.claude-personal'));
     expect(personalChats.map((c) => [c.sessionId, c.title])).toEqual([['personal', 'personal chat']]);
     await own.stop();
+  });
+
+  it('reads what the user typed in a terminal, and not what the CLI writes beside it', () => {
+    const lines = [
+      '<div> is not centred',
+      '<command-message>review</command-message>\n<command-name>/review</command-name>\n<command-args>the last commit</command-args>',
+      '<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>opus</command-args>', // only the CLI answers it
+      '<local-command-stdout>Set model to opus</local-command-stdout>',
+      [{ type: 'text', text: '<system-reminder>\nthe date\n</system-reminder>' }, { type: 'text', text: 'the words of the user' }],
+    ].map((content, i) => JSON.stringify({ type: 'user', uuid: `u${i}`, message: { role: 'user', content } }));
+    expect(parseClaudeLines(lines, BLANK, 'append').userPrompts).toEqual(['<div> is not centred', '/review the last commit', 'the words of the user']);
+    expect(parseClaudeLines(lines.slice(2, 4), BLANK, 'append').state.inTurn).toBe(false);
   });
 
   it('skips subagent files and tail-reads large or corrupt Claude transcripts cleanly', async () => {
@@ -1103,6 +1176,36 @@ describe('claude adapter', () => {
     }
   });
 
+  it('with a proxy set, what a chat tells the app goes to the app and never to the proxy', async () => {
+    const atProxy: (string | undefined)[] = [];
+    const proxy = http.createServer((req, res) => (atProxy.push(req.headers.authorization), res.writeHead(502).end()));
+    await new Promise<void>((r) => proxy.listen(0, '127.0.0.1', r));
+    const keep = { ...process.env };
+    for (const name of Object.keys(process.env)) if (/_proxy$/i.test(name)) delete process.env[name];
+    try {
+      expect(Object.keys(claudeEnv(account('claude'), '/home/u')).filter((name) => /_proxy$/i.test(name))).toEqual([]); // no proxy: nothing to say
+      process.env.http_proxy = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+      // For the calls that the CLI makes itself. The user's own list stays, under both names.
+      for (const [own, both] of [[undefined, '127.0.0.1,localhost'], ['.corp.example', '.corp.example,127.0.0.1,localhost'], ['*', '*']] as const) {
+        if (own === undefined) delete process.env.NO_PROXY;
+        else process.env.NO_PROXY = own;
+        expect(claudeEnv(account('claude'), '/home/u')).toMatchObject({ no_proxy: both, NO_PROXY: both });
+      }
+      delete process.env.NO_PROXY;
+      const hooks = new HookServer();
+      const calls: string[] = [];
+      const { secret } = hooks.add((call) => (calls.push(call.event), call.reply()));
+      const settings = JSON.parse(fs.readFileSync(writeSettings(tempDir(), await hooks.url(), secret, null, false), 'utf8'));
+      for (const command of [settings.hooks.SessionStart[0].hooks[0].command, settings.statusLine.command]) {
+        await new Promise((r) => execFile('/bin/sh', ['-c', command], { env: process.env }, r).stdin!.end('{"hook_event_name":"SessionStart"}'));
+      }
+      expect({ calls, atProxy }).toEqual({ calls: ['SessionStart', 'StatusLine'], atProxy: [] });
+    } finally {
+      process.env = keep;
+      proxy.close();
+    }
+  });
+
   it('prepareFork stages a copy for another account or folder without overwriting, and removeStagedFork only deletes what it wrote', () => {
     const home = tempDir();
     const srcRoot = path.join(home, '.claude');
@@ -1247,6 +1350,15 @@ describe('claude adapter', () => {
     expect(parseClaudeReset('Jan 3 at 9pm (Europe/Brussels)', dec29)).toBe('2027-01-03T20:00:00.000Z');
     expect(parseClaudeReset('Dec 20 at 7:20pm (Not/A_Zone)', dec29)).toBeNull();
     expect(parseClaudeReset('Dec 20 at 7:20pm', dec29)).toBeNull();
+
+    // A time without its day is the next one, but for a moment ago; a 5-hour session cannot reset later than in 5 hours.
+    const eight = Date.parse('2026-12-22T19:00:00Z'); // 20:00 in Brussels
+    const resets = (text: string, now = eight) => parseClaudeLimit(null, `You've hit your ${text} (Europe/Brussels)`, now);
+    expect(resets('Sonnet limit · resets 3pm')).toEqual({ model: 'sonnet', resetsAt: '2026-12-23T14:00:00.000Z' });
+    expect(resets('Sonnet limit · resets 8pm', eight + 60_000).resetsAt).toBe('2026-12-22T19:00:00.000Z');
+    expect(resets('Sonnet limit · resets 4am', Date.parse('2027-03-27T22:30:00Z')).resetsAt).toBe('2027-03-28T02:00:00.000Z'); // the night the clocks change
+    expect(resets('session limit · resets 7pm').resetsAt).toBe('2026-12-22T18:00:00.000Z');
+    expect(resets('session limit · resets 12:30am').resetsAt).toBe('2026-12-22T23:30:00.000Z');
 
     const noFiveHour = parseClaudeUsageJson(
       JSON.stringify({ result: 'Current week (all models): 100% used · resets Jan 3 at 9pm (Europe/Brussels)\nCurrent week (Fable): 3% used' }),

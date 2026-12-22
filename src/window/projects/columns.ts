@@ -1,8 +1,10 @@
 // What All projects shows, from the state of the app: a column for each project. At its top, on one line, those who work, wait
 // or ask, each under the one that started it; on its ground those that rest. No look, no sizes. Pure. ProjectsPage.tsx draws it.
+import { countOf } from '../counts';
 import { atWork, asksHim, steady, talks, teams, works, type MapAgent, type MapState, type Talk } from '../../shared/map-data';
 import type { Chat, Id, IsoTime, Provider } from '../../shared/protocol';
 import { chatSays, isNew, nameOf } from '../../shared/says';
+import { lasted } from '../calm/parts';
 import type { Model } from '../model';
 import type { Dot } from './wing';
 
@@ -12,8 +14,9 @@ const FRESH = 3 * 60_000; // a talk is bright for so long, as on the map
 const TEAMS = 3; // of a chat, in words
 const FEW = 8; // up to so many agents at work, their number is enough
 
-// asks: it waits for him. quiet: at work, but without a sign for long.
-export type Is = 'asks' | 'failed' | 'works' | 'quiet' | 'waits' | 'rests';
+// asks: it goes on only when he does something. limit: its account is used up, and that ends without him. quiet: at work, but
+// without a sign for long.
+export type Is = 'asks' | 'failed' | 'limit' | 'works' | 'quiet' | 'waits' | 'rests';
 
 export interface Piece {
   id: Id; // of the chat
@@ -24,9 +27,11 @@ export interface Piece {
   text: string; // one true sentence; '' when it has said nothing yet
   at: IsoTime | null; // when that was said
   since: IsoTime | null; // quiet: the last sign
+  until: IsoTime | null; // limit: when its account has room again, if known
   waitsFor: string; // '' or the name of the chat
   agents: { working: number; dots: Dot[] };
   teams: TeamLine[];
+  others: number; // at work in none of these, when there are teams
   talk: TalkRow | null; // with the one that stands before it here
   beyond: TalkRow | null; // the last one with somebody who does not
   kids: Piece[];
@@ -34,7 +39,7 @@ export interface Piece {
 export interface TeamLine {
   key: string;
   name: string;
-  says: string; // "5 at work, 19 done"
+  says: string; // "5 at work, 19 finished"
   odd: string; // '' or who to look at, and why
   agentIds: Id[];
 }
@@ -63,7 +68,7 @@ export interface Column {
   name: string;
   found: boolean;
   asks: { chatId: Id; name: string; text: string }[]; // the one that holds up most others first, then the oldest
-  chats: number; // at work
+  chats: number; // at work, with signs of it
   agents: number;
   failed: number;
   order: { text: string; at: IsoTime; chatId: Id } | null; // his last one to those that stand there
@@ -125,11 +130,11 @@ function columnOf(model: Model, app: MapState, p: Model['projects'][number], { r
       placed.set(c.id, piece);
       ((m.by && placed.get(m.by)?.kids) || pieces).push(piece);
       if (is === 'asks') asking.push({ id: c.id, piece });
-      out.chats += Number(is === 'works' || is === 'quiet');
-      out.agents += piece.agents.working;
       out.failed += Number(is === 'failed');
     }
   }
+  const { chats, agents } = countOf(model, model.chats.filter((c) => c.projectId === p.id));
+  Object.assign(out, { chats, agents });
   const all = flat(pieces);
   join(model, p.id, all, spoken);
   for (const { id } of all) {
@@ -161,15 +166,16 @@ function join(model: Model, project: Id, all: readonly Piece[], spoken: Around['
       const other = model.named(id);
       if (!other || t.ageMs >= HOUR || (x.beyond && x.beyond.at >= t.lastAt)) continue;
       const where = other.projectId === project ? '' : `, in ${model.project(other.projectId)?.name ?? 'another project'}`;
-      x.beyond = { ...row, who: `${row.down ? 'from' : 'to'} ${nameOf(other)}${where}` };
+      x.beyond = { ...row, who: `${row.down ? 'from' : 'to'} ${nameOf(other).replace(/[.,…]+$/, '')}${where}` };
     }
   });
 }
 
 function isOf(model: Model, c: Chat): Is {
   if (model.offline) return atWork(c) ? 'works' : 'rests'; // so it was; nobody is said to ask
-  if (asksHim(c) || c.state === 'account_limit') return 'asks';
-  if (c.state === 'crashed') return model.now - Date.parse(c.lastTurnAt ?? c.createdAt) < DAY ? 'failed' : 'rests';
+  if (c.state === 'account_limit') return 'limit';
+  if (asksHim(c) || model.waitsForYou(c)) return 'asks';
+  if (c.state === 'crashed') return model.needsYou(c) || model.now - Date.parse(c.lastTurnAt ?? c.createdAt) < DAY ? 'failed' : 'rests';
   if (c.state === 'waiting_for_chat') return 'waits';
   return !atWork(c) ? 'rests' : c.quietSince ? 'quiet' : 'works';
 }
@@ -177,11 +183,15 @@ function isOf(model: Model, c: Chat): Is {
 // Of one without a sign it says that beside the sentence.
 const saysOf = (model: Model, c: Chat) => chatSays(c.quietSince ? { ...c, quietSince: null } : c, { now: model.now, account: (id) => model.account(id).name });
 
+// The app quit in the middle of its turn: what it said then is no question to him.
+const wasCut = (model: Model, c: Chat): boolean => c.state === 'finished_unread' && !asksHim(c) && model.waitsForYou(c);
+
 function pieceOf(model: Model, c: Chat, is: Is): Piece {
   const says = saysOf(model, c);
   const account = model.accountOf(c);
   const groups = teams(c, model.now);
-  const working = groups.reduce((n, t) => n + t.working, 0);
+  const working = model.offline ? 0 : groups.reduce((n, t) => n + t.working, 0);
+  const lines = working > FEW ? groups.filter((t) => !t.single && t.working).slice(0, TEAMS) : [];
   const late = new Set(groups.flatMap((t) => t.odd.map((a) => a.id)));
   const agents = new Map(groups.flatMap((t) => t.agents.map((a) => [a.id, a] as const)));
   const waitsFor = is === 'waits' ? model.named(c.waitingFor) : undefined;
@@ -191,25 +201,27 @@ function pieceOf(model: Model, c: Chat, is: Is): Piece {
     vendor: account.provider,
     account: account.name,
     is,
-    text: !says ? (is === 'works' ? (c.step?.text ?? '') : '') : says.kind === 'you-asked' ? `${says.byChat ? 'It was asked' : 'You asked'}: ${says.text}` : says.text,
+    text: wasCut(model, c) ? 'The app quit in the middle of its turn.' : !says ? (is === 'works' ? (c.step?.text ?? '') : '') : says.kind === 'you-asked' ? `${says.byChat ? 'It was asked' : 'You asked'}: ${says.text}` : says.text,
     at: says?.at ?? null,
     since: is === 'quiet' ? c.quietSince : null,
+    until: is === 'limit' ? model.limitReset(c) : null,
     waitsFor: waitsFor ? nameOf(waitsFor) : '',
     agents: {
       working,
-      dots: (c.agents ?? []).map(({ id }) => ({ id, is: agents.get(id)!.state === 'working' && late.has(id) ? 'late' : agents.get(id)!.state })),
+      dots: (c.agents ?? []).map(({ id }) => ({ id, is: agents.get(id)!.state !== 'working' ? agents.get(id)!.state : model.offline ? 'stopped' : late.has(id) ? 'late' : 'working' })),
     },
-    teams: working > FEW ? groups.filter((t) => !t.single && t.working).slice(0, TEAMS).map((t) => ({ key: t.key, name: t.name, says: countsOf(t), odd: oddOf(t.odd, model.now), agentIds: t.agents.map((a) => a.id) })) : [],
+    teams: lines.map((t) => ({ key: t.key, name: t.name, says: countsOf(t), odd: oddOf(t.odd, model.now), agentIds: t.agents.map((a) => a.id) })),
+    others: lines.length ? working - lines.reduce((n, t) => n + t.working, 0) : 0,
     talk: null,
     beyond: null,
     kids: [],
   };
 }
 
-const countsOf = (t: { working: number; done: number; failed: number; stopped: number }) => ([[t.working, 'at work'], [t.done, 'done'], [t.failed, 'failed'], [t.stopped, 'stopped']] as const).flatMap(([n, word]) => (n ? [`${n} ${word}`] : [])).join(', ');
+const countsOf = (t: { working: number; done: number; failed: number; stopped: number }) => ([[t.working, 'at work'], [t.done, 'finished'], [t.failed, 'failed'], [t.stopped, 'stopped']] as const).flatMap(([n, word]) => (n ? [`${n} ${word}`] : [])).join(', ');
 function oddOf([first, ...more]: readonly MapAgent[], now: number): string {
   if (!first) return '';
-  const why = first.state === 'failed' ? 'failed' : `no sign for ${Math.round((now - Date.parse(first.lastAt ?? first.startedAt)) / 60_000)} min`;
+  const why = first.state === 'failed' ? 'failed' : `silent for ${lasted(now - Date.parse(first.lastAt ?? first.startedAt))}`;
   return `${first.name}: ${why}${more.length ? `, and ${more.length} more` : ''}`;
 }
 
@@ -221,7 +233,7 @@ function restOf(model: Model, c: Chat, ready: ReadonlyMap<Id, string>): Rest {
     id: c.id,
     name: nameOf(c),
     vendor: model.accountOf(c).provider,
-    text: says?.kind === 'said' ? says.text : '',
+    text: says?.kind === 'said' && !says.goesOn && !says.old ? says.text : '', // from the middle of its work, or before his last order: no result
     fresh: isNew([c], { now: model.now, merged: !!model.task(c.taskId)?.merged }),
     at: restedAt(c),
     ready: (c.isCoder && c.taskId && ready.get(c.taskId)) || '',
@@ -257,11 +269,6 @@ export function fitted(pieces: readonly Piece[], room: number): { pieces: readon
 
 /* ---------- in words ---------- */
 
-const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
-export function goesOn({ chats, agents }: { chats: number; agents: number }): string {
-  const who = [chats && many(chats, 'chat'), agents && many(agents, 'agent')].filter(Boolean).join(' and ');
-  return who && `${who} at work`;
-}
 
 // 14:05 today, else the day.
 export function dayOf(at: IsoTime, now: number, clock: (at: IsoTime) => string): string {

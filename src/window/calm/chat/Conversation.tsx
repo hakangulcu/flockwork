@@ -5,12 +5,11 @@ import { useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from
 import { nameOf } from '../../../shared/says';
 import type { Chat, Id } from '../../../shared/protocol';
 import { workingAgents } from '../../agents';
-import { preview, firstSentence } from '../../markdown';
+import { firstSentence, preview } from '../../markdown';
 import { appWords, readIncoming } from '../../exchanges';
-import { awaitsAnswer, isRunning, type Model } from '../../model';
+import { awaitsAnswer, isRunning, shortPath, type Model } from '../../model';
 import { buildRows } from '../../rows';
-import { alone, sayOf, type Steps } from '../../steps';
-import { shortPath } from '../../model';
+import { alone, sayOf, seqOf, type Steps } from '../../steps';
 import { FirstMessage, Img, Long, ShellRow, setUnfolded, useUnfolded, isUnfolded, type Run } from '../../components/chat';
 import { Gap, useLines } from '../../components/Gap';
 import { Icon } from '../../components/icons';
@@ -42,11 +41,23 @@ export function Conversation({ model, c, run, place: from, mem, onGo }: { model:
 
   // Orders fold when he comes back to the chat, or while he stands at its end: never above the line that he reads.
   const [since, setSince] = useState<string>();
-  const named = (name: string) => model.chats.find((x) => x.name === name || x.id === name)?.id;
+  // What he came for shows, until he folds it.
+  const [came, setCame] = useState(true);
+  const isOpen = (row: Steps) => {
+    const at = row.steps.map((x) => seqOf(x.key));
+    return opened(row) || (came && from !== undefined && !alone(row) && Math.min(...at) <= from && from <= Math.max(...at));
+  };
+  // By its name or id; what a letter calls by an id of the Claude app, by the message that the app has of it.
+  const named = (name: string, text: string) =>
+    model.chats.find((x) => x.name === name || x.id === name || x.sessionId === name)?.id ?? (text && name.startsWith('local_') ? model.messages.findLast((m) => m.from === c.id && m.to !== 'user' && m.text.trim() === text.trim())?.to : undefined);
+  const nameById = (id: Id) => {
+    const x = model.named(id);
+    return x && nameOf(x);
+  };
   const rows = useMemo(
-    () => storyOf({ c, rows: built, events: events ?? [], lead, waits: new Set(waiting.split('\n')), chatNamed: named, unfolded: opened, open: isUnfolded, place, since }),
+    () => storyOf({ c, rows: built, events: events ?? [], lead, waits: new Set(waiting.split('\n')), chatNamed: named, nameOf: nameById, unfolded: isOpen, open: isUnfolded, place: came ? place : undefined, since }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [built, waiting, folds, place, since, c.agents, c.parentId, model.chats.length],
+    [built, waiting, folds, place, came, since, c.agents, c.parentId, model.chats.length, model.messages.length],
   );
   const order = lastOrder(rows);
   useEffect(() => {
@@ -62,8 +73,16 @@ export function Conversation({ model, c, run, place: from, mem, onGo }: { model:
 
   const unfold = (row: Steps, on: boolean) => {
     if (on) setUnfolded(namesOf(row)[0]!, true);
-    else for (const key of namesOf(row)) setUnfolded(key, false);
+    else {
+      for (const key of namesOf(row)) setUnfolded(key, false);
+      setCame(false);
+    }
     if (on && alone(row)) setUnfolded(row.steps[0]!.key, true); // a step alone opens straight to what it did
+    folded();
+  };
+  const fold = (id: string, on: boolean) => {
+    setUnfolded(id, on);
+    if (!on) setCame(false);
     folded();
   };
   const draw = (row: StoryRow): ReactNode => {
@@ -81,13 +100,13 @@ export function Conversation({ model, c, run, place: from, mem, onGo }: { model:
         return row.what === 'from' ? <Letter row={row} model={model} c={c} onGo={onGo} /> : <DidLine row={row} c={c} run={run} onGo={onGo} />;
       case 'fold':
         return (
-          <button className="k-fold" aria-expanded={row.open} onClick={() => (setUnfolded(row.id, !row.open), folded())}>
+          <button className="k-fold" aria-expanded={row.open} onClick={() => fold(row.id, !row.open)}>
             <Icon name="chevron" />
             {row.open ? `Hide ${row.n} lines` : `Show ${row.n} lines${row.from && row.to ? `, ${when(row.from)}${clockOf(row.from) === clockOf(row.to) ? '' : ` to ${clockOf(row.to)}`}` : ''}`}
           </button>
         );
       case 'steps':
-        return <StepsLine row={row} run={run} onOpen={(on) => unfold(row, on)} />;
+        return <StepsLine row={row} run={run} open={isOpen(row)} onOpen={(on) => unfold(row, on)} />;
       case 'step':
         return (
           <div className={row.last ? 'k-in last' : 'k-in'}>
@@ -191,10 +210,9 @@ function Line({ sign, is, at, title, open, onClick, children }: { sign: ReactNod
   );
 }
 
-function StepsLine({ row, run, onOpen }: { row: Steps & { at?: string }; run: Run; onOpen(open: boolean): void }) {
+function StepsLine({ row, run, open, onOpen }: { row: Steps & { at?: string }; run: Run; open: boolean; onOpen(open: boolean): void }) {
   const { text, state, failed } = sayOf(row.steps);
   const one = alone(row);
-  const open = opened(row);
   return (
     <>
       <Line sign={state === 'running' ? <u /> : <Icon name="chevron" />} at={row.at} open={open} title={one ? shortPath(text) : undefined} onClick={() => onOpen(!open)}>
