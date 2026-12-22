@@ -10,15 +10,25 @@ import { wantOf } from '../../scene';
 import { clean } from '../wings/text';
 
 export type OverActs = ChatActs & {
-  onReply(id: Id, requestId: string, answers: Record<string, string> | null): void; // to a question; null: he skips it
+  onReply(id: Id, requestId: string, answers: Record<string, string> | null): void | Promise<boolean>; // to a question; null: he skips it
 };
 
 export interface Press {
   is: 'allow' | 'main' | 'other';
   label: string;
   title?: string;
-  go(): void;
+  go(): void | Promise<boolean>; // false: the engine did not take it
 }
+// What he answered: it stands on the card until the chat goes on.
+export interface Told {
+  text: string;
+  at: number;
+  of: string; // the request
+  state: Chat['state']; // of the chat then
+}
+// Not once something else is asked there.
+export const stillTold = (told: Told, c: Chat, open: string | undefined, now: number): boolean => (open ? open === told.of : c.state === told.state && !c.screenWaits) && now - told.at < 30_000;
+
 export interface Over {
   tone: 'asks' | 'limit' | 'failed' | 'stopped';
   key: string; // of what is asked or wrong: a press that was meant for something else does nothing

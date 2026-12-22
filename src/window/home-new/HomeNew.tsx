@@ -3,10 +3,10 @@
 // and the page keeps its places. brought.ts works out what there is; here it is placed and drawn.
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Said, Sign, Time, Who, lasted } from '../calm/parts';
-import { AllowButton, RequestButton } from '../components/AllowButton';
+import { RequestButton } from '../components/AllowButton';
 import { QuestionCard } from '../components/chat';
 import type { HomeAct } from '../components/Home';
-import { ToolInput } from '../components/writePreview';
+import { AllowRead, WholeRequest, useRead } from '../components/WholeRequest';
 import { mergeAsks, share, type Merges } from '../home';
 import type { Model } from '../model';
 import { sameThing, type Thing } from '../side/thing';
@@ -27,7 +27,7 @@ export interface HomeNewProps {
   onOpen(thing: Thing): void;
   onMap(projectId: string): void;
   onAll(): void;
-  onAct(a: HomeAct): void;
+  onAct(a: HomeAct): void | Promise<boolean>; // of an answer: whether the engine took it
   onMerges(known: Merges): void;
   children?: ReactNode; // what lies over it: messages of the app
 }
@@ -234,9 +234,12 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
       if (a.do === 'task') leave();
       onAct(a);
     },
-    answer: (p, said, a) => {
-      setAnswers((x) => ({ ...x, [p.key]: { text: said, at: Date.now() } }));
-      onAct(a);
+    answer: async (p, said, a) => {
+      const mine = { text: said, at: Date.now() };
+      setAnswers((x) => ({ ...x, [p.key]: mine }));
+      const ok = (await onAct(a)) !== false;
+      if (!ok) setAnswers((x) => (x[p.key] === mine ? Object.fromEntries(Object.entries(x).filter(([key]) => key !== p.key)) : x));
+      return ok;
     },
     // Where it stands, if it has a card; else the places are made anew around it.
     wide: (p, w) => {
@@ -323,7 +326,7 @@ interface Does {
   result(x: Out): void;
   map(projectId: string): void;
   act(a: HomeAct): void;
-  answer(p: Piece, said: string, a: HomeAct): void;
+  answer(p: Piece, said: string, a: HomeAct): Promise<boolean>;
   wide(p: Piece, w: Waiting): void;
 }
 
@@ -480,10 +483,12 @@ function Asks({ p, w, wide, does }: { p: Piece; w: Waiting; wide: boolean; does:
   );
 }
 
-// The way to answer it. Allow stands only beside a command that can be read to its end.
+// The way to answer it.
 function Ask({ p, w, does }: { p: Piece; w: Waiting; does: Does }) {
   const { card, question } = w;
   const { ask, pending } = card;
+  const about = { place: w.folder && `In ${w.folder}`, facts: [] };
+  const reading = useRead(pending && { ...pending, about });
   if (ask)
     return (
       <div className="hn-ask">
@@ -494,10 +499,9 @@ function Ask({ p, w, does }: { p: Piece; w: Waiting; does: Does }) {
     const key = `${card.id}:${pending.requestId}`;
     return (
       <div className="hn-ask">
-        <ToolInput tool={pending.tool} input={pending.input} all />
-        {w.folder && <p className="hn-small">in {w.folder}</p>}
+        <WholeRequest className="hn-whole" reading={reading} tool={pending.tool} input={pending.input} about={about} />
         <div className="hn-buttons">
-          <AllowButton requestKey={key} onAllow={() => does.answer(p, 'Allow', { do: 'allow', chatId: card.id, requestId: pending.requestId })} />
+          <AllowRead reading={reading} requestKey={key} onAllow={() => does.answer(p, 'Allow', { do: 'allow', chatId: card.id, requestId: pending.requestId })} />
           <RequestButton requestKey={key} onPress={() => does.answer(p, 'Deny', { do: 'deny', chatId: card.id, requestId: pending.requestId })}>
             Deny
           </RequestButton>

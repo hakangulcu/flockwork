@@ -58,7 +58,7 @@ export interface MapProps {
   starting: ReadonlySet<Id>; // suggested tasks being started
   onStartSuggested(id: Id): void;
   onDismissSuggested(id: Id): void;
-  onAnswer(chatId: Id, requestId: string, allow: boolean): void;
+  onAnswer(chatId: Id, requestId: string, allow: boolean): void | Promise<boolean>; // whether the engine took it
   onStop(chatId: Id): void; // a chat that is stuck
   onRestart(chatId: Id): void; // a crashed chat's CLI starts again
   onMove(chatId: Id, accountId: Id): void; // moves a chat at its limit to another free account

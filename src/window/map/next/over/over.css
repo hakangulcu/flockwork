@@ -11,6 +11,7 @@
 .ov :is(button,input,a,summary),.ov-whole{pointer-events:auto}
 .ov-whole{max-height:246px;overflow:auto;overscroll-behavior:contain;margin-top:2px;padding:10px 12px;border:1px solid var(--c-line);border-radius:var(--c-r-control);background:var(--c-ground)}
 .ov-whole :is(code,pre){display:block;margin:0;font:13px/20px var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;background:none;padding:0}
+.ov-whole .about{margin-bottom:8px;font:var(--c-small);color:var(--c-ink2)}
 .ov-whole:focus-visible{outline:2px solid var(--c-ink2);outline-offset:2px}
 .ov-acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:6px;font:var(--c-small);color:var(--c-ink2)}
 .ov-acts .ui-button{height:30px;padding:0 10px;font-size:14px}.ov-acts .ui-button.filled{padding:0 16px}
