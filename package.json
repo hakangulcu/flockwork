@@ -11,6 +11,7 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.test.json && tsc --noEmit -p tsconfig.window.json",
     "test": "vitest run",
+    "load": "node test/load/run.mjs",
     "build:engine": "tsc -p tsconfig.json",
     "engine": "npm run build:engine && node dist/engine/main.js",
     "build:window": "vite build",
