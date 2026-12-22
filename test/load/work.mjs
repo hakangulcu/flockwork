@@ -103,7 +103,14 @@ export class Chat {
     const sent = targets.map((to) => ({ to, ...this.played.message(this.name, to, kind, 'please look at this part and say what you find') }));
     for (const s of sent) Object.assign(this.played.messages.get(s.id), flags);
     const asks = sent.map((s) => ({ chat: s.to, message: s.text, reason: 'It knows this part', summary: `Message ${s.id}` }));
-    const got = asks.length > 1 ? await voice.tool('ask_many', { asks }) : await voice.tool(kind, asks[0]);
+    let got;
+    try {
+      got = asks.length > 1 ? await voice.tool('ask_many', { asks }) : await voice.tool(kind, asks[0]);
+    } catch (err) {
+      // Its turn was cut, perhaps before the call had left: the app cannot know of it.
+      for (const s of sent) this.played.messages.get(s.id).cut = true;
+      throw err;
+    }
     const parts = asks.length > 1 ? got.text.split(/^(?=Your ask to ")/m) : [got.text];
     for (const [i, s] of sent.entries()) {
       const part = asks.length > 1 ? (parts.find((p) => p.startsWith(`Your ask to "${s.to}"`)) ?? got.text) : parts[i];
