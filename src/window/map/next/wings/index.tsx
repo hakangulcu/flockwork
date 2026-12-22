@@ -388,7 +388,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
                 {say.asks.text}
               </button>
             ) : (
-              !offline && !say.failed && !say.limits && <span>Nobody waits for you</span>
+              !offline && !say.failed && !say.limits && <span>No question is open</span>
             )}
             {say.failed > 0 && (
               <button className="c-link" data-is="failed" onClick={many([...failedOnes(m), ...m.chats.filter((c) => c.now.state === 'crashed')], 'failed')}>
