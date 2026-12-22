@@ -21,7 +21,7 @@ import { COLOURS, newModel, one, valuesOf, type Chat, type Model } from './model
 import { paint, type Palette } from './paint';
 import { half } from './paths';
 import { forget } from './text';
-import { calls, failedOnes, joinedTo, OPENS, overIds, overWords, plural, readerOf, sameHere, send, silentOnes, sync, topOf } from './world';
+import { calls, failedOnes, joinedTo, opens, overIds, overWords, plural, readerOf, sameHere, send, silentOnes, sync, topOf } from './world';
 import '../../../calm/values.css';
 import '../../../calm/parts.css';
 import './values.css';
@@ -243,7 +243,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     m.joined = joinedTo(m, m.sel);
     if (!were && m.chats.length && !m.auto) m.auto = true; // he moved an empty map
     // In its first moments it opens again with what came later, without a movement.
-    if (m.VW && (!were !== !m.chats.length || (m.auto && m.clock < OPENS))) settle(m);
+    if (m.VW && (!were !== !m.chats.length || (m.auto && opens(m)))) settle(m);
     drawAgain();
     wake();
   }, [here, offline, keeps, arranged, wake]);
@@ -417,7 +417,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
         if (drag.id && call.current.onDrop && !m.offline) m.held = lift(m, drag.id);
         if (m.held) {
           byHand(m);
-          m.clock = Math.max(m.clock, OPENS); // what he moves something in has found its order
+          m.opened = -Infinity; // what he moves something in has found its order
           m.dropped = null;
           drag.holds = true;
         }

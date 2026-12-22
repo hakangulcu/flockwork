@@ -872,6 +872,33 @@ it('the map goes along with what he holds near the edge of its window, faster th
   expect(way(0, 0)).toEqual([false, 0, 0]);
 });
 
+it('the order of his chats and who stands above whom are settled when the map opens, also when it rested long and drew no frame', () => {
+  const plain = dayOf('alone', NOW);
+  const with1 = (names: string[], leads: Record<string, string> = {}): Day => {
+    const [like] = plain.app.chats as [MapChat];
+    return { ...plain, app: { ...plain.app, messages: [], chats: names.map((id, i) => ({ ...like, id, name: id, parentId: leads[id] ?? null, createdAt: new Date(NOW - (90 - i) * 60_000).toISOString() })) } };
+  };
+  const day = with1(['w', 'r', 'p', 's', 'q', 'r1'], { r1: 'r' });
+  const m = open(day, 1440, 900);
+  for (let i = 0; i < 11; i++) (layout(m), look(m), (m.clock += 17)); // then it rests
+  const order = m.roots.map((c) => c.id);
+  const later = (d: Day, places: Places, s: number) => {
+    sync(m, { app: d.app, transcripts: d.transcripts, project: 'shop', arranged: arrangedWith(d, places) }, NOW + s * 1000);
+    settle(m);
+    rest(m);
+  };
+  // He put q somewhere in another window, between the others: it is settled then who stands above it, also when one of them grows.
+  const at = m.byId.get(order[1]!) as Chat;
+  const places = { q: { x: at.X - half(m), y: at.Y + 20 } };
+  later(with1(['w', 'r', 'p', 's', 'q', 'r1'], { r1: 'r' }), places, 30);
+  const above = () => m.roots.filter((c) => c.id !== 'q' && c.y < (m.byId.get('q') as Chat).y).map((c) => c.id);
+  const was = above();
+  later(with1(['w', 'r', 'p', 's', 'q', 'r1', 'new', 's1', 's2', 's3'], { r1: 'r', s1: 's', s2: 's', s3: 's' }), places, 32);
+  expect(m.roots.map((c) => c.id).filter((id) => id !== 'new')).toEqual(order);
+  expect(m.mid!.id).toBe('r');
+  expect(above().filter((id) => id !== 'new')).toEqual(was);
+});
+
 it('Tidy up keeps the zoom, and the chat in the middle of the window stays there', () => {
   let day = dayOf('stress', NOW);
   for (let i = 0; i < 3; i++) day = newChat(day, null);

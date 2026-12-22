@@ -217,7 +217,8 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
   // One looks first at who asks him, then at what failed, then where most goes on.
   const urgent = (c: Chat): number => (c.asks !== null ? 1e6 : c.now.state === 'crashed' ? 1e5 : c.agents.filter(isLive).length + (c.works ? 0.5 : 0));
   const most = (l: readonly Chat[]) => [...l].sort((a, b) => urgent(b) - urgent(a) || b.last - a.last)[0]?.id ?? null;
-  if (!m.first || !m.byId.has(m.first) || m.clock < OPENS) m.first = most(chats);
+  if (chats.length) m.opened ??= now;
+  if (!m.first || !m.byId.has(m.first) || opens(m)) m.first = most(chats);
   inOrder(m);
   const old = new Map(m.bunches.map((g) => [g.id, g.frame]));
   for (const c of chats) c.bunch = null;
@@ -235,7 +236,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
   for (const c of chats) [c.led, c.away] = [column(c.id), !column(c.parent?.id ?? '').includes(c)];
   // One chat shows who its agents are: the one he pressed, else the first of those that have some.
   const open = m.unfolded ? m.byId.get(m.unfolded) : undefined;
-  if (open?.is !== 'chat' || !open.agents.length || (m.clock < OPENS && !m.sel)) m.unfolded = most(chats.filter((c) => c.agents.length));
+  if (open?.is !== 'chat' || !open.agents.length || (opens(m) && !m.sel)) m.unfolded = most(chats.filter((c) => c.agents.length));
   m.agents = chats.flatMap((c) => c.agents);
   talksOf(m, app, project, now);
   newest(m);
@@ -245,7 +246,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
 
 // He answered: what he looks at stays where it is until he moves the map, or fits it.
 function stand(m: Model): void {
-  m.clock = Math.max(m.clock, OPENS); // a map at rest has no frames, so its clock stands: it had long found its order
+  m.opened = -Infinity; // it has found its order
   if (m.back) m.back.auto = false;
   if (!m.auto || !m.alive) return;
   m.auto = false;
@@ -253,13 +254,13 @@ function stand(m: Model): void {
 }
 
 // His chats: who leads most stands in the middle (4 for each chat, 1 for each agent). Around it, by turns below and above, two who
-// lead others, two who lead nobody, and so on, each by the time of its start. Kept while the map is open; who is new comes
-// outermost, on the side with fewer.
+// lead others, two who lead nobody, and so on, each by the time of its start. Settled by the first state that knows them
+// and kept while the map is open; who is new comes outermost, on the side with fewer.
 function inOrder(m: Model): void {
   const leads = (c: Chat) => c.kids.length * 4 + c.agents.length + c.past.length;
   const born = [...m.roots].sort((a, b) => a.born - b.born);
   const all = new Map(m.roots.map((c) => [c.id, c]));
-  if (m.clock < OPENS || !m.mid) {
+  if (!m.mid) {
     const most = born.reduce<Chat | null>((a, b) => (leads(b) > (a ? leads(a) : 0) ? b : a), null);
     m.roots = born;
     if (born.length < 3 || !most) m.mid = born.length ? { id: born[(born.length - 1) >> 1]!.id, y: 0 } : null;
@@ -289,7 +290,9 @@ function inOrder(m: Model): void {
   m.order = m.roots.map((c) => c.id);
 }
 
-export const OPENS = 1500; // ms of its own clock in which it still finds its order
+const OPENS = 1500; // ms in which it is still opening: what comes later has no movement
+// A map at rest draws nothing, so its own clock stands: the time since it opened counts too.
+export const opens = (m: Model): boolean => m.opened === null || (m.now - m.opened < OPENS && m.clock < OPENS);
 const tree = (c: Chat): Chat[] => [c, ...c.kids.flatMap(tree)];
 const stands = (m: Model, id: string) => m.byId.has(id) || m.talks.has(id) || m.far.some((f) => farKey(f) === id.replace(/^beyond:/, '')) || id === 'you' || id === 'older' || id.startsWith('done:') || m.bunches.some((g) => BUNCH + g.id === id);
 

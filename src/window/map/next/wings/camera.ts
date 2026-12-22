@@ -7,7 +7,7 @@ import { calm, clamp, level, mix, wide, type Look, type Model } from './model';
 import { HEAD } from '../hands/places';
 import { half, winged } from './paths';
 import { grown, width, wrap } from './text';
-import { OPENS } from './world';
+import { opens } from './world';
 
 const [LEAST, MOST] = [0.12, 2.6];
 
@@ -119,7 +119,7 @@ export function settle(m: Model, soft = false): void {
   m.alive = false;
   // While it opens, who stands above what he placed is found anew each time: from the places of the app, as large as they are now.
   const layAll = () => {
-    if (m.clock < OPENS) m.laid = null;
+    if (opens(m)) m.laid = null;
     layout(m);
   };
   setScale(m, 1);
