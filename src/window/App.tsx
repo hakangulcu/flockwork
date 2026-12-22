@@ -1397,6 +1397,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             forget('newchat:', TYPED);
           }}
           onOpened={openSoon}
+          onSay={say}
           onSetup={(place) => (place ? openSettings(place, 'permissions') : openSetup())}
         />
       )}
@@ -1453,6 +1454,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           run={run}
           onClose={() => setDialog('')}
           onOpened={openSoon}
+          onSay={say}
         />
       )}
     </LoadLines>
