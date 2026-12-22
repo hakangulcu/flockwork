@@ -36,7 +36,7 @@ export function stateDay(which: State, now = Date.now()): StateDay {
   if (which === 'asks') {
     wants('u', 'r1', 2, 'Bash', { command: 'npm run receipts -- --all --from 2024-01-01' });
     set('q', { state: 'asked_you', step: null, limitResetsAt: null });
-    say('q', 6, { type: 'question', requestId: 'q1', questions: [{ header: 'Tax line', question: 'Eski fişlerde vergi numarası yok. Satırı boş mu bırakayım, yoksa “bilinmiyor” mu yazayım?', multiSelect: false, options: [{ label: 'Satırı çıkar', description: 'Fiş bir satır kısalır' }, { label: '“Bilinmiyor” yaz', description: '' }] }] });
+    say('q', 6, { type: 'question', requestId: 'q1', questions: [{ header: 'Tax line', question: 'Eski fişlerde vergi numarası yok. Satırı boş mu bırakayım, yoksa “bilinmiyor” mu yazayım?', multiSelect: false, options: [{ label: 'Satırı çıkar', description: '' }, { label: '“Bilinmiyor” yaz', description: '' }] }] });
   }
   if (which === 'long') {
     works('q');
