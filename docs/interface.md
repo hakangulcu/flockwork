@@ -8,7 +8,7 @@ Home, All projects, the map of a project and what opens at the right are new, an
 
 - **Home** says what waits for you, what is at work and what came out since you looked. A question can be answered right there.
 - **All projects** has a column for each project: your order, who works on it with how many agents, and the results. Press a project's name to go to its map.
-- **The map** shows one project: you, the chats you gave work to, the chats and agents they lead, and what they write to each other. Drag to move it, pinch or `⌘+` and `⌘−` to zoom, `⌘0` to fit.
+- **The map** shows one project: you, the chats you gave work to, the chats and agents they lead, and what they write to each other. Drag to move it, pinch or `⌘+` and `⌘−` to zoom, `⌘0` to fit. A right click on a card, an agent, a team or a talk shows what can be done with it. A chat of another project that this one talks with stands beside it, small and grey, and a task that is ready to merge says so on the card of the chat that leads it.
 - **The side** opens over the right edge of every page and nothing of the page moves: a chat with its real terminal, an agent, a team, the messages of two chats, a task. **On the map** shows the same thing on its map. `Escape` goes back one step.
 - A colour says whose model it is: orange Claude, blue Gemini. Yellow waits for you, red failed. The colour and the sign chosen for an account show in the earlier look only.
 
@@ -23,7 +23,7 @@ Home, All projects, the map of a project and what opens at the right are new, an
 | What is left of each account | The bottom line, as before |
 | The next chat that waits | `⌘J`, on every page |
 
-The new map cannot do these yet; the earlier look has them: drag tasks and put them in groups, with undo; areas of tasks and folding them; **Start** and **Dismiss** of a suggested task on the map (they are in the task's side); chats of another project that this one talks with.
+The new map cannot do these yet; the earlier look has them: drag tasks and put them in groups, with undo; areas of tasks and folding them; **Start** and **Dismiss** of a suggested task on the map (they are in the task's side).
 
 ## Home, the map and the top bar
 
