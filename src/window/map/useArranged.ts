@@ -39,11 +39,12 @@ export function useArranged(model: Model, project: Project | undefined, run: Run
       const there = which ? model.project(which.projectId) : here?.project;
       return there ? desk.undo(there.id === here?.project.id ? map() : desk.now(there, of(there).tasks), { kept, ...(view ? { view } : {}) }, which) : null;
     },
-    make: () => {
+    make: (kept: Kept) => {
       const names = new Set(map().project.groups?.map((g) => g.name));
       let n = 1;
       while (names.has(`Group ${n}`)) n++;
-      return run({ type: 'make_group', projectId: map().project.id, name: `Group ${n}`, place: null }) as Promise<TaskGroup>;
+      const on = map();
+      return (run({ type: 'make_group', projectId: on.project.id, name: `Group ${n}`, place: null }) as Promise<TaskGroup>).then((g) => (desk.made(on, g.id, kept), g));
     },
     rename(id: Id, name: string, kept: Kept) {
       if (map().project.groups?.some((g) => g.id === id)) void desk.rename(map(), id, name, kept);

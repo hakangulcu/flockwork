@@ -399,7 +399,7 @@ export function MapView(props: MapProps) {
     void done.then((act) => act && props.onUndoable('Put in the order of the app', () => hands.current.undo(act)));
   };
   // An empty one, or one around a task where it stands.
-  const newGroup = (task?: string) => void mine.make().then((g) => setMade({ id: g.id, task }), () => {});
+  const newGroup = (task?: string) => void mine.make(board.kept).then((g) => setMade({ id: g.id, task }), () => {});
   useEffect(() => {
     const g = board.groups.find((x) => x.id === made?.id);
     if (!g) return;
