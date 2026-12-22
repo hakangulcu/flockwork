@@ -229,7 +229,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const { now } = t;
     const alpha = lit(t.key) * Math.min(t.a.vis, t.b.vis);
     const lead = leadOf(t);
-    const large = m.newest.get(around(t)) === last && m.chats.length <= one(m, 'many'); // among many no letter is louder than a name
+    const large = m.newest.get(around(t)) === last && m.now - last.at < one(m, 'large') * MIN && m.chats.length <= one(m, 'many'); // among many no letter is louder than a name
     const put = (o: Saying, x: number, y: number) => {
       if (o.lines.length) clear(x, y - o.size, Math.max(...o.lines.map((l) => width(m, l, o.size, o.weight))), (o.lines.length - 1) * o.lh + o.size * 1.25);
       o.lines.forEach((l, i) => text(l, x, y + i * o.lh, o.size, o.weight, o.large || (now && o.msg === last) ? C.ink : C.ink2, 'left', alpha * near * o.a));
@@ -533,6 +533,20 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     if (hidden(a)) return;
     const alpha = smooth(0.02, 0.2, a.app) * lit(a.id) * (isLive(a) ? 1 : a.chat.open);
     if (isLive(a)) {
+      if (a.st === 'failed' && a.chat.open > 0.5) {
+        // A cross: who does not see red sees it too.
+        dot(a.gx, a.gy, 6.5 * k, C.ground, alpha);
+        g.globalAlpha = alpha;
+        g.strokeStyle = C.failed;
+        g.lineWidth = Math.max(1, 2 * k);
+        g.beginPath();
+        for (const d of [1, -1]) {
+          g.moveTo(X(a.gx - 3.8), Y(a.gy - 3.8 * d));
+          g.lineTo(X(a.gx + 3.8), Y(a.gy + 3.8 * d));
+        }
+        g.stroke();
+        return;
+      }
       const r = lerp(3.4, calm(m, a.chat) ? Math.min(4.2, (a.chat.dots ?? 14) * 0.41) : 4.2, a.chat.open);
       dot(a.gx, a.gy, (r + lerp(1, 2, a.chat.open)) * k, C.ground, alpha);
       dot(a.gx, a.gy, Math.max(1.6, r * k), a.st === 'failed' ? C.failed : vendor(a.chat), alpha);
