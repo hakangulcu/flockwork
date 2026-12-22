@@ -5,7 +5,8 @@
 .nx-chat p,.nx-team p,.nx-agent p,.nx-team ul{margin:4px 0 0;padding:0;list-style:none}
 .nx-chat p,.nx-result{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .nx-team li{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.stage-body[data-size=far] :is(b,.nx-older){font-size:calc(13px*var(--k));white-space:normal}
+.nx-you span{display:block}
+.stage-body[data-size=middle] :is(b,.nx-older),.stage-body[data-size=far] :is(b,.nx-older){font-size:calc(13px*var(--k));white-space:normal}
 .nx-lead,.nx-talk{fill:none;stroke:#888;stroke-width:1.5}.nx-talk{stroke:CanvasText}.nx-talk[data-fresh]{stroke-width:3}.nx-arrow{fill:CanvasText}
 .nx-words{box-sizing:border-box;display:block;max-width:220px;padding:0 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;background:Canvas;color:CanvasText;font:12px/18px system-ui}
 .stage-world[data-size=far] .nx-words{visibility:hidden}
