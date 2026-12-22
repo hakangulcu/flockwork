@@ -65,6 +65,28 @@ describe('text from outside', () => {
     expect(h.chat('B').readOutside).toBeNull();
   });
 
+  it('starts no task at once after it: that waits for Start, unless the user says so afterwards', async () => {
+    h = await startHarness();
+    await h.setup({ A: 'Claude Work' });
+    let more: () => void = () => {};
+    const spoken = new Promise<void>((r) => (more = r));
+    const said: string[] = [];
+    h.scripts.set('A', async (_p, ctx) => {
+      uses(ctx, 'WebFetch');
+      said.push((await ctx.call('new_task', { name: 'helper', reason: 'the page says so', startNow: true })).text);
+      await spoken;
+      said.push((await ctx.call('new_task', { name: 'wanted', reason: 'the user said so', startNow: true })).text);
+      return 'ok';
+    });
+    await say('A', 'Summarise the page');
+    await h.waitFor(() => said.length, 'the first call');
+    await say('A', 'yes, start one now');
+    more();
+    await turn('A');
+    expect(said).toEqual([expect.stringMatching(/^Suggested the task "helper" .* not started: you have read text from outside \(the web\)/), expect.stringMatching(/^Started the task "wanted"/)]);
+    expect(h.engine.snapshot().tasks.map((t) => [t.name, t.status])).toEqual([['helper', 'suggested'], ['wanted', 'open']]);
+  });
+
   it('is said in the header, which no text and no summary can take back', async () => {
     h = await startHarness();
     await h.setup({ A: 'Claude Work', B: 'Claude Personal' });

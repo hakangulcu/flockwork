@@ -361,7 +361,7 @@ export interface Runtime {
   unsubscribe: (() => void) | null;
   inTurn: boolean;
   turnFor: TurnFor;
-  userSpokeLast: boolean; // the last message this turn read is the user's own: new_task may start tasks at once
+  userSpokeLast: boolean; // the last this turn read from anybody is the user's own message: new_task may start tasks at once
   commandTurn: boolean; // the turn runs a slash command: its output is no news for a Mac notification
   lastStep: { name: string; ok: boolean | null; refused: boolean } | null; // the turn's last tool call, for an empty answer
   toolNames: Map<string, string>; // callId -> tool name, this turn
@@ -2232,7 +2232,10 @@ export class Engine {
 
   // Text from outside came into the work of this chat (provenance.ts).
   private tookIn(chat: Chat | undefined, text: OutsideText | null): void {
-    if (!chat || !text || chat.readOutside) return;
+    if (!chat || !text) return;
+    const r = this.runtimes.get(chat.id);
+    if (r) r.userSpokeLast = false; // a task that starts now could be the wish of that text
+    if (chat.readOutside) return;
     chat.readOutside = text;
     this.saveChat(chat);
   }
@@ -6372,7 +6375,9 @@ export class Engine {
     let why = '';
     if (args.startNow) {
       if (!(r.inTurn && r.userSpokeLast)) {
-        why = " It is not started: startNow counts only when the last message you got is the user's own, not one of another chat or the app.";
+        why = caller.readOutside
+          ? ` It is not started: you have read text from outside (${caller.readOutside.what}), and the app cannot tell whose wish the task is.`
+          : " It is not started: startNow counts only when the last message you got is the user's own, not one of another chat or the app.";
       } else {
         this.newMessage({ from: caller.id, to: 'user', kind: 'new_task', text: args.name.trim(), reason: args.reason, status: 'delivered' });
         try {
