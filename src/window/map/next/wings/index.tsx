@@ -10,7 +10,7 @@ import { events, type MapState } from '../../../../shared/map-data';
 import type { Id, TranscriptEvent } from '../../../../shared/protocol';
 import type { Thing } from '../../../side/thing';
 import { Reach, type Reached } from '../Reach';
-import { fit, goTo, look, pan, reveal, settle, unreveal, zoomAt, zoomTo } from './camera';
+import { fit, goTo, look, outside, pan, reveal, settle, slideTo, unreveal, zoomAt, zoomTo } from './camera';
 import { layout, sized } from './layout';
 import { COLOURS, newModel, one, valuesOf, type Chat, type Model } from './model';
 import { paint, type Palette } from './paint';
@@ -42,6 +42,7 @@ export interface WingsHandle {
 
 const BEAT = 15_000; // ages go on by themselves
 const WHEEL = 0.01;
+const OPENS = 1500; // ms of its own clock
 
 // Another project is another map.
 export const Wings = memo(function Wings(props: WingsProps) {
@@ -85,6 +86,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
   const [, drawAgain] = useReducer((n: number) => n + 1, 0);
   const [bodies, setBodies] = useState<readonly Reached[]>([]);
   const [free, setFree] = useState(false);
+  const [edges, setEdges] = useState<ReturnType<typeof outside>>([]);
   const askers = useRef(new Map<Id, HTMLElement>());
 
   /* ---------- the picture ---------- */
@@ -110,7 +112,9 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
       const s = m.Z * m.k;
       box.style.width = `${(2 * half(m) - 2 * one(m, 'card-pad')) / m.Z}px`;
       box.style.transform = `translate(${(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx}px,${(c.y + c.askY) * m.k + m.ty}px) scale(${s})`;
-      box.style.opacity = String(m.joined && !m.joined.has(id) ? 0.25 : c.vis);
+      const seen = (m.joined && !m.joined.has(id) ? 0.25 : c.vis) * m.near;
+      box.style.opacity = String(seen);
+      box.style.visibility = seen < 0.02 ? 'hidden' : '';
       const need = box.offsetHeight * m.Z;
       if (Math.abs(need - c.askH) > 1) {
         c.askH = need;
@@ -128,6 +132,8 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
       const b = at.get(id);
       return b ? [{ id, name, x: b[0], y: b[1], w: b[2], h: b[3] }] : [];
     });
+    const out = outside(m);
+    setEdges((was) => (JSON.stringify(was) === JSON.stringify(out) ? was : out));
     setBodies((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const wake = useCallback(() => {
@@ -185,7 +191,8 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
     sync(m, { app, transcripts, project }, now);
     if (were > m.chats.length) m.seen = null;
     m.joined = joinedTo(m, m.sel);
-    if (!were !== !m.chats.length && m.VW) settle(m);
+    // In its first moments it opens again with what came later, without a movement.
+    if (m.VW && (!were !== !m.chats.length || (m.auto && m.clock < OPENS))) settle(m);
     drawAgain();
     wake();
   }, [app, transcripts, project, wake]);
@@ -250,6 +257,10 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
   useLayoutEffect(() => {
     const m = model.current!;
     m.sel = sel;
+    // Who was pressed unfolds; the one before folds up.
+    const o1 = sel ? m.byId.get(sel) : undefined;
+    const chat = o1?.is === 'agent' ? o1.chat : o1;
+    if (chat?.is === 'chat' && chat.agents.length) m.unfolded = chat.id;
     m.joined = joinedTo(m, sel);
     if (!sel) unreveal(m);
     else if (sideWidth) {
@@ -329,6 +340,18 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
     return {
       fit: () => act(fit),
       zoom: (by: number) => act((m) => zoomTo(m, by)),
+      slide: (id: Id) => act((m) => {
+        const o = m.byId.get(id);
+        if (o) slideTo(m, o.x, o.y);
+      }),
+      names: () => {
+        const m = model.current!;
+        m.names = !m.names;
+        m.auto = true;
+        settle(m);
+        drawAgain();
+        wake();
+      },
       show: (id: Id) => act((m) => {
         const o = m.byId.get(id);
         if (o && !m.auto) reveal(m, o.x, o.y, o.is === 'agent' ? 170 : half(m), 0);
@@ -342,7 +365,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
   const m = model.current;
   const say = m ? topOf(m) : null;
   const many = (list: readonly { id: string }[], all: string) => () => open(list.length === 1 ? list[0]!.id : all);
-  const asking: [Chat, ReactNode][] = m && wants ? m.chats.flatMap((c): [Chat, ReactNode][] => (['works', 'rests'].includes(c.t.st.k) && c.asks === null ? [] : [[c, wants(c.id)]])).filter(([, x]) => x) : [];
+  const asking: [Chat, ReactNode][] = m && wants ? m.chats.map((c): [Chat, ReactNode] => [c, wants(c.id)]).filter(([, x]) => x) : [];
   if (m) for (const c of m.chats) if (c.askH && !asking.some(([x]) => x === c)) c.askH = 0;
   return (
     <div ref={root} className="wings" data-free={free || undefined}>
@@ -378,6 +401,11 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
           </p>
         )}
       </div>
+      {edges.map(({ edge, n, id }) => (
+        <button key={edge} className="wings-edge" data-edge={edge} onClick={() => tools.slide(id)}>
+          {n} more {edge === 'left' || edge === 'right' ? `on the ${edge}` : edge}
+        </button>
+      ))}
       <div className="wings-tools">
         <button onClick={() => tools.zoom(0.8)} aria-label="Zoom out">
           −
@@ -386,6 +414,11 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
         <button onClick={() => tools.zoom(1.25)} aria-label="Zoom in">
           +
         </button>
+        {m?.chats.some((c) => c.big) && (
+          <button className="wings-names" aria-pressed={m.names} onClick={tools.names}>
+            {m.names ? 'Only news' : 'All names'}
+          </button>
+        )}
       </div>
       {children}
     </div>
