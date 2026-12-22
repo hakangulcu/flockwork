@@ -28,15 +28,16 @@ function newsOf(m: Model, a: Agent, near: boolean): Omit<Note, 'lines' | 'h'> | 
   const fresh = m.now - at < one(m, 'stay') * MIN;
   const time = a.end === null ? '' : clock(a.end);
   const open = a.id === m.sel;
+  const name = a.now.run ? a.name : a.full;
   const say = (rank: number, when: number, text: string, weight: number, colour: Note['colour'], under: string, underColour: Note['colour'] = 'ink3') => ({ rank: open ? 0 : rank, at: when, text, weight, colour, under, underColour, still: false });
-  if (a.st === 'failed') return say(1, at, a.name, 600, 'ink', `Failed${time && `, ${time}`}`, 'failed');
-  if (a.st === 'done' && fresh) return a.now.result ? say(3, at, a.now.result, 500, 'ink', `${a.name}, ${time}`) : say(3, at, a.name, 400, 'ink1', `Finished ${time}`);
-  if (a.st === 'stopped' && fresh) return say(4, at, a.name, 400, 'ink2', `Stopped ${time}`);
-  if (isSilent(m, a)) return say(5, -a.last!, a.name, 600, 'ink', `Silent for ${lasted(m.now - a.last!)}${why(a) ? `. ${why(a)}` : ''}`, 'ink2');
-  if (a.st === 'work' && m.now - a.born < one(m, 'new') * MIN && a.born > a.chat.born + 3 * MIN) return say(6, a.born, a.name, 500, 'ink', `Started ${clock(a.born)}`);
+  if (a.st === 'failed') return say(1, at, name, 600, 'ink', `Failed${time && `, ${time}`}`, 'failed');
+  if (a.st === 'done' && fresh) return a.now.result ? say(3, at, a.now.result, 500, 'ink', `${name}, ${time}`) : say(3, at, name, 400, 'ink1', `Finished ${time}`);
+  if (a.st === 'stopped' && fresh) return say(4, at, name, 400, 'ink2', `Stopped ${time}`);
+  if (isSilent(m, a)) return say(5, -a.last!, name, 600, 'ink', `Silent for ${lasted(m.now - a.last!)}${why(a) ? `. ${why(a)}` : ''}`, 'ink2');
+  if (a.st === 'work' && m.now - a.born < one(m, 'new') * MIN && a.born > a.chat.born + 3 * MIN) return say(6, a.born, name, 500, 'ink', `Started ${clock(a.born)}`);
   if (!open && !(near && isLive(a))) return null;
   const under = !open && m.k <= 1.7 ? '' : isLive(a) ? doing(a) : `${a.st === 'done' ? 'Finished' : 'Stopped'} ${time}`;
-  return { ...say(9, a.born, a.name, 400, 'ink1', under), still: !open };
+  return { ...say(9, a.born, name, 400, 'ink1', under), still: !open };
 }
 
 export interface Placed {
