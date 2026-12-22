@@ -3909,7 +3909,7 @@ export class Engine {
       this.goesOn(target.id, rec);
     }
     // Everyone who waited on this turn learns it now; the caller from this call's result, not from an extra message.
-    const why = `"${caller.name}" interrupted "${name}" before it answered: ${args.reason}`;
+    const why = `"${caller.name}" interrupted "${name}" before it answered: "${plainName(args.reason)}".`;
     const news: string[] = [];
     for (const rec of this.takeWaiting(r, false)) {
       if (rec.from !== caller.id) {
@@ -5069,7 +5069,7 @@ export class Engine {
 
   // wordless: the text is the app's alone, with no word of a chat, so nothing that one read from outside is in it.
   private answerAsk(rec: AskRec, by: Chat, text: string, opts: { wake?: boolean; reason?: string; summary?: string | null; wordless?: boolean } = {}): void {
-    const needs = by.needs?.length && !this.onlyAnswers(by) ? `\n\n[From the app] The user is shown already that "${by.name}" waits for them: ${by.needs.map((n) => `"${n.what}"`).join(', ')}. Do not ask them again for it.` : '';
+    const needs = by.needs?.length && !this.onlyAnswers(by) ? `\n\n[From the app] The user is shown already that "${by.name}" waits for them: ${by.needs.map((n) => `"${plainName(n.what)}"`).join(', ')}. Do not ask them again for it.` : '';
     if (!rec.done) this.store.atomic(() => this.settleAnswered(rec, by, text + needs, { ...opts, wordless: opts.wordless && !needs }));
   }
 
@@ -6864,7 +6864,7 @@ export class Engine {
     this.taskLog(task, 'info', said);
     this.saveTask(task);
     const waited = this.closeMergeNeeds(task);
-    for (const { chat, what } of waited) this.wake(chat, `${said} "${what}" is done: go on.`);
+    for (const { chat, what } of waited) this.wake(chat, `${said} "${plainName(what)}" is done: go on.`);
     const coder = task.coderChatId ? this.chats.get(task.coderChatId) : undefined;
     const coderParent = coder ? this.masterOf(coder.accountId, coder) : undefined;
     for (const id of [coder?.id, coderParent?.id]) {
@@ -8061,7 +8061,7 @@ export class Engine {
         { about: [], any, text: '.' },
         { about: old, any: others.map((c) => c.id), text: `\n"${from.name}" also asked chats that it does not manage:` },
         ...others.flatMap((c) => line(c, old)),
-        ...(merges.length ? [{ about: old, text: `\nYou wait now for what it waited for: ${merges.map((n) => `"${n.what}"`).join(', ')}. The user sees that, and the app starts your next turn when it is merged.` }] : []),
+        ...(merges.length ? [{ about: old, text: `\nYou wait now for what it waited for: ${merges.map((n) => `"${plainName(n.what)}"`).join(', ')}. The user sees that, and the app starts your next turn when it is merged.` }] : []),
         ...(job.length ? [{ about: old, text: `\nThe user asked "${from.name}":\n${job.join('\n')}` }] : []),
         ...(report ? [{ about: old, text: `\nIts last report${from.readOutside ? ` (${FROM_OUTSIDE})` : ''}: ${quote(report, 1000)}` }] : []),
         { about: old, text: `\nTexts cut with … are whole in "${from.name}"'s chat. Continue the job from here.` },
