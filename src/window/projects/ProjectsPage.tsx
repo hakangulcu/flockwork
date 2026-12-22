@@ -5,7 +5,7 @@ import type { Id, Project } from '../../shared/protocol';
 import { Card, Said, Sign, Time, lasted } from '../calm/parts';
 import { Icon } from '../components/icons';
 import { Menu } from '../components/parts';
-import { kept as same } from '../map/next/scene';
+import { kept as same } from '../state/same';
 import { clock, type Model } from '../model';
 import { sameThing, type Thing } from '../side/thing';
 import { useSession } from '../state/session';
