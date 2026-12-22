@@ -8,13 +8,15 @@ import type { Account, AppState, Chat, Id, Project, RuleSet, Task, TranscriptEve
 import type { Seen, TestApp, WindowLink } from './app.js';
 import { BrakeHit, type Brake } from './brake.js';
 import type { Fault, Sent } from './check.js';
-import { claudeRoot } from './files.js';
-import { CASES, CHATS, type CaseId, type Order, type RepoKey, type Slot } from './plan.js';
+import { claudeRoot, orderIn } from './files.js';
+import { CASES, CHATS, rootsOf, type CaseId, type Order, type RepoKey, type Slot } from './plan.js';
+import type { Processes } from './processes.js';
 import type { Repo } from './repos.js';
 
 const RESTS: Chat['state'][] = ['idle', 'finished_unread', 'crashed', 'stopped', 'account_limit'];
 const ORDER_MS = 10 * 60_000; // an order that takes longer is given up
 const STOPPED = 'the run was stopped';
+const STOP_MS = 20_000; // so long the app may take to stop all chats
 const SHOWS_MS = 45_000; // what the app must have shown by then
 // What a terminal drew, without colors and moves.
 const plain = (text: string) => text.replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?<>=]*[a-zA-Z]|\x1b./g, ' ').replace(/\s+/g, ' ').trim();
@@ -31,6 +33,9 @@ export interface RunnerDeps {
   repos: Record<RepoKey, Repo>;
   env: NodeJS.ProcessEnv; // of a terminal of the user's
   home: string;
+  processes: Processes;
+  orderMs?: number;
+  stopMs?: number;
   say(line: string): void;
 }
 
@@ -39,32 +44,51 @@ export class Runner {
   readonly times = new Map<CaseId, { from: number; to: number }>();
   readonly faults: Fault[] = []; // what the check cannot see afterwards
   readonly failed = new Map<CaseId, string>(); // why a case did not come to its end
+  readonly cut = new Set<string>(); // the orders that the script gave up
+  readonly notStopped: string[] = []; // chats that still worked after a stop, and what the app said
   halted: string | null = null; // the brake, or the user
   private readonly ids = new Map<string, Id>(); // of the chats, by name
-  private readonly terminals = new Set<{ kill(): void }>();
+  private readonly terminals = new Set<{ pid: number; kill(): void }>();
+  private opening = 0; // chats that the app was asked for and has not given yet
+  readonly forced: string[] = []; // what only a signal ended
   private told = new Set<string>(); // what waits for the user, and was said
 
   constructor(private readonly deps: RunnerDeps) {
     deps.link.on(() => {
-      const why = this.halted ? null : deps.brake.over();
-      if (why) void this.halt(`The brake: ${why}`);
+      this.watch();
       this.nameWaiting();
     });
   }
 
+  // Also when the app says nothing: that can be what is wrong.
+  private watch(): void {
+    const why = this.halted ? null : this.deps.brake.over();
+    if (why) void this.halt(`The brake: ${why}`);
+  }
+
   // Everything, up to the last answer. Nothing of it is done twice.
   async run(): Promise<void> {
+    const timer = setInterval(() => (this.deps.processes.look(), this.watch()), 1_000);
+    try {
+      await this.cases();
+      await this.stopping;
+    } finally {
+      clearInterval(timer);
+    }
+  }
+
+  private async cases(): Promise<void> {
     try {
       await this.openChats();
     } catch (err) {
       for (const id of Object.keys(CASES) as CaseId[]) this.failed.set(id, messageOf(err));
       return;
     }
-    const start = this.deps.orders.filter((o) => o.by === 'user' && ['start', 'levels', 'limit'].includes(o.case));
+    const start = this.deps.orders.filter((o) => o.by === 'user' && ['start', 'levels', 'behind', 'limit'].includes(o.case));
     await Promise.all(start.map((o) => this.part(o.case, () => this.give(o.id))));
     await Promise.all([
       this.part('accounts', () => this.give('P1')).then(() => this.part('many', () => this.give('M1'))),
-      this.part('circle', () => this.give('C1')).then(() => this.part('gemini', () => this.whileFinding(() => this.give('G1')))),
+      this.part('circle', () => this.give('C1')).then(() => this.part('gemini', () => this.whileFinding(() => this.command()))),
       this.part('killed', () => this.kill()),
       this.part('terminal', () => this.whileFinding(() => this.terminal())),
     ]);
@@ -74,27 +98,62 @@ export class Runner {
   }
 
   // Ends its chats and terminals, and gives no more orders.
-  async halt(why: string): Promise<void> {
-    if (this.halted) return;
-    this.halted = why;
-    this.deps.say(`\n${why}. All chats are being stopped.`);
-    await this.stopAll();
+  halt(why: string): Promise<void> {
+    if (!this.halted) {
+      this.halted = why;
+      this.deps.say(`\n${why}. All chats are being stopped.`);
+      this.stopping = this.stopAll();
+    }
+    return this.stopping;
   }
+  private stopping: Promise<void> = Promise.resolve();
+  private engineGone = false;
 
   // The engine ended by itself: that is a fault of the app, and the end of the run.
   async lost(log: string): Promise<void> {
     this.faults.push({ kind: 'wrong state', what: 'the engine', chat: 'all', at: new Date().toISOString(), order: null, proof: `it ended, and nobody told it to: ${log}` });
+    this.engineGone = true;
     await this.halt('The engine has ended by itself');
   }
 
-  // The terminals that a case that failed left open are closed too.
+  // The terminals that a case that failed left open are closed too. What does not end with its terminal, `processes` ends.
   closeTerminals(): void {
-    for (const t of this.terminals) t.kill();
+    for (const t of this.terminals) {
+      try {
+        t.kill();
+      } catch (err) {
+        this.notStopped.push(`the terminal of process ${t.pid}: ${messageOf(err)}`);
+      }
+    }
+  }
+  get terminalPids(): number[] {
+    return [...this.terminals].map((t) => t.pid);
   }
 
+  // Every chat of the run, also one whose CLI is still starting, and again until none works. What the app cannot stop, a
+  // signal ends.
   private async stopAll(): Promise<void> {
+    const { seen, link, processes, app } = this.deps;
     this.closeTerminals();
-    await Promise.all([...this.deps.seen.chats.values()].filter((c) => !c.found && c.runs).map((c) => this.deps.link.send({ type: 'stop_chat', chatId: c.id }).catch(() => {})));
+    const own = () => [...seen.chats.values()].filter((c) => !c.found);
+    const errors = new Map<Id, string>();
+    const stop = (c: Chat) =>
+      Promise.race([
+        link.send({ type: 'stop_chat', chatId: c.id }).then(
+          () => void errors.delete(c.id),
+          (err: unknown) => void errors.set(c.id, messageOf(err)),
+        ),
+        nap(5_000),
+      ]);
+    const works = () => own().filter((c) => c.runs || c.stopping || !['stopped', 'crashed'].includes(c.state));
+    let left = own();
+    for (const until = Date.now() + (this.deps.stopMs ?? STOP_MS); (left.length || this.opening) && Date.now() < until && !this.engineGone; left = works()) {
+      await Promise.all(left.map(stop));
+      await nap(300);
+    }
+    if (!this.engineGone) for (const c of left) this.notStopped.push(`"${c.name}" (${c.state}): ${errors.get(c.id) ?? 'the app did not say why'}`);
+    const { forced } = await processes.end(left.length ? 0 : 8_000, app.engine?.pid);
+    this.forced.push(...forced);
   }
 
   /* ---------- the cases ---------- */
@@ -135,8 +194,10 @@ export class Runner {
     for (const [n, group] of [first, CHATS.filter((c) => !first.includes(c))].entries()) {
       await Promise.all(
         group.map(async (c) => {
+          if (this.halted) throw new BrakeHit(STOPPED);
           const model = models[accounts[c.slot].provider as 'claude' | 'gemini'];
-          const chat = await link.send<Chat>({ type: 'open_chat', projectId: projects[c.repo].id, taskId: c.repo === 'lib' ? task.id : null, parentId: null, name: c.name, accountId: accounts[c.slot].id, model: model.id, effort: model.effort, permissionMode: 'auto', firstMessage: null, ...(c.coder ? { coder: true } : {}) });
+          this.opening++;
+          const chat = await link.send<Chat>({ type: 'open_chat', projectId: projects[c.repo].id, taskId: c.repo === 'lib' ? task.id : null, parentId: null, name: c.name, accountId: accounts[c.slot].id, model: model.id, effort: model.effort, permissionMode: 'auto', firstMessage: null, ...(c.coder ? { coder: true } : {}) }).finally(() => this.opening--);
           this.ids.set(c.name, chat.id);
         }),
       );
@@ -147,7 +208,7 @@ export class Runner {
           if (lost) throw new Error(`"${lost.name}" could not start: look at it in the window, or in ${this.deps.app.dataDir}/logs`);
           return group.every((c) => this.chat(c.name).state === 'idle' && this.chat(c.name).runs);
         },
-        ORDER_MS,
+        this.deps.orderMs ?? ORDER_MS,
         'the chats to start',
       );
     }
@@ -166,7 +227,7 @@ export class Runner {
   }
 
   private async terminal(): Promise<void> {
-    const { accounts, models, repos, env, brake, say, link } = this.deps;
+    const { accounts, models, repos, env, brake, say } = this.deps;
     const order = this.order('O1');
     brake.take(order);
     const { configDir } = accounts.claude1;
@@ -179,9 +240,28 @@ export class Runner {
     pty.onData((data) => (drawn = (drawn + data).slice(-4_000)));
     const closed = new Promise<void>((resolve) => pty.onExit(() => (this.terminals.delete(pty), resolve())));
     say('  A chat in a terminal of its own has started.');
+    try {
+      await this.inTerminal(order, at, () => drawn);
+    } catch (err) {
+      this.cut.add('O1').add('O2');
+      pty.kill();
+      throw err;
+    }
+    pty.write('/exit');
+    await nap(500);
+    pty.write('\r');
+    if (!(await Promise.race([closed.then(() => true), nap(8_000)]))) pty.kill('SIGKILL');
+    await closed;
+    const id = this.ids.get('O1')!;
+    await this.expects('terminal', 'O1', 'the map says that it is closed', () => !!this.deps.seen.chats.get(id)?.closedAt, () => 'its terminal has ended, and its card says that it is open');
+  }
+
+  // What the case has to see while the chat is open in its terminal.
+  private async inTerminal(order: Order, at: string, drawn: () => string): Promise<void> {
+    const { repos, link } = this.deps;
     const found = await this.until(() => [...this.deps.seen.chats.values()].find((c) => c.found === 'terminal' && c.cwd === repos.texts.path), SHOWS_MS, 'the app to show the chat in the terminal').catch((err: unknown) => {
       if (err instanceof BrakeHit) throw err;
-      throw new Error(`${messageOf(err)}. The terminal shows: ${plain(drawn).slice(-300)}`);
+      throw new Error(`${messageOf(err)}. The terminal shows: ${plain(drawn()).slice(-300)}`);
     });
     this.ids.set('O1', found.id);
     this.sent.push({ order, chatId: found.id, at });
@@ -190,12 +270,13 @@ export class Runner {
     await this.until(() => [...this.deps.seen.chats.values()].some((c) => c.found === 'command' && c.parentId === found.id && c.closedAt), SHOWS_MS, 'the app to show the chat that its command started, and its end');
     const refused = await link.send({ type: 'take_over_chat', chatId: found.id }).then(() => false, () => true);
     if (!refused) this.fault('terminal', 'O1', 'wrong state', '"Continue here" went through while the chat was still open in its terminal');
-    pty.write('/exit');
-    await nap(500);
-    pty.write('\r');
-    if (!(await Promise.race([closed.then(() => true), nap(8_000)]))) pty.kill('SIGKILL');
-    await closed;
-    await this.expects('terminal', 'O1', 'the map says that it is closed', () => !!this.deps.seen.chats.get(found.id)?.closedAt, () => 'its terminal has ended, and its card says that it is open');
+  }
+
+  private async command(): Promise<void> {
+    await this.give('G1');
+    const by = this.ids.get(this.order('G1').to);
+    // The check names it if it never comes.
+    await this.until(() => [...this.deps.seen.chats.values()].some((c) => c.found === 'command' && c.parentId === by && c.closedAt), SHOWS_MS, 'the app to show the chat that a command started, and its end');
   }
 
   private async restart(): Promise<void> {
@@ -207,6 +288,7 @@ export class Runner {
     await app.stopEngine();
     await app.startEngine();
     const state: AppState = await link.connect();
+    if (this.halted) throw new BrakeHit(STOPPED);
     const { name, id } = this.chat('Lib tests');
     const after = state.chats.find((c) => c.id === id);
     const rows = await link.send<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: id, afterSeq: 0 });
@@ -228,9 +310,16 @@ export class Runner {
 
   // The chats of this Mac that are open outside the app show only while a case needs it.
   private async whileFinding(work: () => Promise<void>): Promise<void> {
-    if (!this.deps.seen.finding) await this.deps.link.send({ type: 'set_show_open_chats', on: true });
-    await work();
+    const { link, seen } = this.deps;
+    this.finding++;
+    try {
+      if (!seen.finding) await link.send({ type: 'set_show_open_chats', on: true });
+      await work();
+    } finally {
+      if (!--this.finding) await link.send({ type: 'set_show_open_chats', on: false }).catch((err: unknown) => this.deps.say(`  The app still looks for open chats: ${messageOf(err)}`));
+    }
   }
+  private finding = 0; // the cases that need it now
 
   /* ---------- orders ---------- */
 
@@ -267,11 +356,12 @@ export class Runner {
   private async ends(order: Order): Promise<void> {
     const over = () => {
       const chat = this.chat(order.to);
+      if (chat.state === 'crashed') throw new Error(`"${order.to}" ended by itself in order ${order.id}`);
       const moves = chat.state === 'account_limit' && order.id === 'L1';
       return RESTS.includes(chat.state) && !moves && this.rowsAfter(chat.id, order)?.some(({ item }) => item.type === 'turn_end' || item.type === 'assistant_text');
     };
     do {
-      await this.until(over, ORDER_MS, `the end of order ${order.id} ("${order.to}")`);
+      await this.inTime(order, over, `the end of order ${order.id} ("${order.to}")`);
       await nap(1_500);
     } while (!over());
     this.deps.say(`  ${order.id} is done by "${order.to}".`);
@@ -279,9 +369,34 @@ export class Runner {
 
   private async commandRuns(id: string): Promise<void> {
     const order = this.order(id);
-    await this.until(() => this.rowsAfter(this.ids.get(order.to)!, order)?.some(({ item }) => item.type === 'tool_call' && JSON.stringify(item.input).includes('wait.mjs')), ORDER_MS, `"${order.to}" to run its command`);
+    await this.inTime(order, () => this.rowsAfter(this.ids.get(order.to)!, order)?.some(({ item }) => item.type === 'tool_call' && JSON.stringify(item.input).includes('wait.mjs')), `"${order.to}" to run its command`);
     await nap(1_500);
     if (this.halted) throw new BrakeHit(STOPPED);
+  }
+
+  // An order that takes too long is given up, and must not go on spending: its chat is stopped, with those that work on what
+  // it gave on.
+  private async inTime(order: Order, look: () => unknown, what: string): Promise<void> {
+    try {
+      await this.until(look, this.deps.orderMs ?? ORDER_MS, what);
+    } catch (err) {
+      if (err instanceof BrakeHit) throw err;
+      const roots = rootsOf(this.deps.orders);
+      const own = this.deps.orders.filter((o) => roots.get(o.id) === order.id);
+      for (const o of own) this.cut.add(o.id);
+      const latest = (id: Id) => this.deps.seen.rows.get(id)?.findLast(({ item }) => item.type === 'user_text' && orderIn(item.text))?.item;
+      const at = own.flatMap((o) => {
+        const id = this.ids.get(o.to);
+        const last = id && latest(id);
+        if (!id || this.chat(o.to).found) return []; // its terminal is closed, or it ends with the chat whose command it is
+        return o === order || (last && last.type === 'user_text' && orderIn(last.text) === o.id && !RESTS.includes(this.chat(o.to).state)) ? [o.to] : [];
+      });
+      this.deps.say(`  ${order.id} is given up: ${messageOf(err)}. Stopped: ${at.map((n) => `"${n}"`).join(', ') || 'its terminal'}.`);
+      const results = await Promise.allSettled(at.map((name) => Promise.race([this.deps.link.send({ type: 'stop_chat', chatId: this.ids.get(name)! }), nap(this.deps.stopMs ?? STOP_MS).then(() => Promise.reject(new Error('the app did not answer')))])));
+      const bad = results.flatMap((r, i) => (r.status === 'rejected' ? [`"${at[i]}" could not be stopped: ${messageOf(r.reason)}`] : []));
+      if (bad.length) await this.halt(bad.join('; '));
+      throw err;
+    }
   }
 
   /* ---------- waiting ---------- */

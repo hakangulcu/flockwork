@@ -3,7 +3,7 @@
 // answer. A fault names the chat, the time and what proves it.
 import type { Chat, Id, Message } from '../../src/shared/protocol.js';
 import type { Seen, WindowView } from './app.js';
-import { appTool, type Call, type FileSession, type Said } from './files.js';
+import { appTool, orderIn, type Call, type FileSession, type Said } from './files.js';
 import type { Order } from './plan.js';
 
 export type FaultKind = 'missing' | 'doubled' | 'wrong parent' | 'wrong state' | 'wrong account' | 'unanswered' | 'not in the files';
@@ -24,6 +24,7 @@ export interface Truth {
   sessions: FileSession[];
   accounts: ReadonlyMap<string, { id: Id; name: string }>; // by the root of its files
   stopped: boolean; // by the brake or the user: then what has no answer yet gets none
+  cut: ReadonlySet<string>; // orders that the script gave up: neither do these
 }
 
 const RESTS: Chat['state'][] = ['idle', 'finished_unread'];
@@ -38,11 +39,19 @@ export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]
   const add = (kind: FaultKind, what: string, chat: string, at: string, order: string | null, proof: string) => void faults.push({ kind, what, chat, at, order, proof });
   const { sessions } = truth;
   const chats = new Map([...window.state.removedChats, ...window.state.chats].map((c) => [c.id, c]));
-  const nameOf = (id: Id): string => chats.get(id)?.name ?? id;
   const lastOf = (s: FileSession): Said | undefined => s.prompts.at(-1);
 
   // Which chat has a session, or had it before it moved.
   const holders = new Map(sessions.map((s) => [s, [...seen.sessions].filter(([, had]) => had.some((h) => h.sessionId === s.sessionId)).map(([id]) => id)]));
+  const ours = new Set([...sessions.flatMap((s) => holders.get(s)!), ...sent.map((x) => x.chatId)]);
+  // The app can know other chats of the user's: no name of theirs gets into the report.
+  const nameOf = (id: Id): string => (ours.has(id) ? (chats.get(id)?.name ?? id) : id === 'user' || id === 'app' ? id : 'a chat that is not of this run');
+  const givenUp = (order: string | null): boolean => truth.stopped || (order !== null && truth.cut.has(order));
+  // The CLI wrote it in the moment in which it was stopped, or later: the app had let go of it.
+  const atStop = (id: Id, at: string): boolean => {
+    const chat = chats.get(id);
+    return chat?.state === 'stopped' && !!chat.stoppedAt && Date.parse(at) > Date.parse(chat.stoppedAt) - 2_000; // agy writes whole seconds
+  };
   const chatOf = (s: FileSession): Id | undefined => holders.get(s)?.[0];
   const sessionsOf = (id: Id): FileSession[] => sessions.filter((s) => chatOf(s) === id);
 
@@ -68,6 +77,9 @@ export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]
       const chat = chats.get(id);
       const had = seen.sessions.get(id)!.filter((h) => h.sessionId === s.sessionId);
       const now = chat?.sessionId === s.sessionId;
+      // The stop came while it moved from the account at its limit.
+      const moving = truth.stopped && sessionsOf(id).some((x) => x.end === 'limit');
+      if (moving) continue;
       if (!had.some((h) => h.accountId === account.id) || (now && chat.accountId !== account.id)) {
         const shown = window.state.accounts.find((a) => a.id === (now ? chat.accountId : had[0]!.accountId))?.name;
         add('wrong account', 'chat', nameOf(id), first.at, first.order, `the map says "${shown}", the file is of "${account.name}". ${proof}`);
@@ -97,18 +109,20 @@ export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]
       const names = new Map(s.agents.map((y) => [y.id, `"${y.name}"`]));
       if (others.length) add('doubled', what, nameOf(id), a.at, a.order, `it also stands under ${others.join(', ')}. ${proof}`);
       if (!x) {
-        add('missing', what, nameOf(id), a.at, a.order, `it was never on the map. ${proof}`);
+        if (!atStop(id, a.at)) add('missing', what, nameOf(id), a.at, a.order, `it was never on the map. ${proof}`);
         continue;
       }
       const wrong = [...x.parents].find((p) => p !== a.parentId);
       if (wrong !== undefined) add('wrong parent', what, nameOf(id), a.at, a.order, `the map had it under ${wrong ? (names.get(wrong) ?? wrong) : 'the chat'}, the files under ${a.parentId ? (names.get(a.parentId) ?? a.parentId) : 'the chat'}. ${proof}`);
-      if (a.done ? x.last.state !== 'done' : x.last.state !== 'failed') add('wrong state', what, nameOf(id), a.at, a.order, `the map said "${x.last.state}" at last, and the files say that it ${a.done ? 'gave its answer' : 'was cut'}. ${proof}`);
+      // One that was stopped can have written its answer in the same moment.
+      const fits = x.last.state === (a.done ? 'done' : 'failed') || (givenUp(a.order) && x.last.state === 'failed');
+      if (!fits) add('wrong state', what, nameOf(id), a.at, a.order, `the map said "${x.last.state}" at last, and the files say that it ${a.done ? 'gave its answer' : 'was cut'}. ${proof}`);
     }
     for (const [agentId, x] of shown ?? []) {
       if (sessionsOf(id).every((y) => y.agents.every((a) => a.id !== agentId))) add('not in the files', `agent "${x.last.name}"`, nameOf(id), x.last.startedAt, lastOf(s)?.order ?? null, `the map had agent ${agentId}, and no file has it`);
     }
   }
-  for (const { chatId, agent, at } of seen.twice) add('doubled', `agent "${agent.name}"`, nameOf(chatId), at, null, `two times in one list: ${agent.id}`);
+  for (const { chatId, agent, at } of seen.twice) if (ours.has(chatId)) add('doubled', `agent "${agent.name}"`, nameOf(chatId), at, null, `two times in one list: ${agent.id}`);
 
   /* messages between chats: what one sent, the other got once, and an ask has its answer */
   const known = new Set<Id>();
@@ -126,7 +140,7 @@ export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]
     const what = `ask "${short(m.text)}"`;
     const answers = window.messages.filter((x) => x.kind === 'answer' && x.replyTo === m.id);
     for (const x of answers) known.add(x.id);
-    if (m.status !== 'answered' || !answers.length) return truth.stopped ? undefined : add('unanswered', what, nameOf(m.from), m.at, order, `asked "${nameOf(m.to)}", message ${m.id} is "${m.status}"${m.statusReason ? ` (${m.statusReason})` : ''} with ${answers.length} answers`);
+    if (m.status !== 'answered' || !answers.length) return givenUp(order) ? undefined : add('unanswered', what, nameOf(m.from), m.at, order, `asked "${nameOf(m.to)}", message ${m.id} is "${m.status}"${m.statusReason ? ` (${m.statusReason})` : ''} with ${answers.length} answers`);
     if (answers.length > 1) add('doubled', `answer to ${what}`, nameOf(m.to), answers[1]!.at, order, `${answers.length} answers: ${answers.map((x) => x.id).join(', ')}`);
     const [answer] = answers;
     if (!said(m.to, answer!.text)) add('not in the files', `answer to ${what}`, nameOf(m.to), answer!.at, order, `the map says "${short(answer!.text)}", and its files have no such words`);
@@ -166,12 +180,11 @@ export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]
       if (kept[0]) answered(kept[0], p.order);
     }
   }
-  const ours = new Set(sessions.flatMap((s) => holders.get(s)!));
   for (const m of window.messages) {
     if (!ours.has(m.from) && !ours.has(m.to)) continue;
     const order = sent.findLast((x) => x.at <= m.at)?.order.id ?? null;
     if (['ask', 'answer', 'tell'].includes(m.kind) && !known.has(m.id)) add('not in the files', `message "${short(m.text)}"`, nameOf(m.from), m.at, order, `the map has ${m.kind} ${m.id} to "${nameOf(m.to)}", and no file has it`);
-    if (m.from !== 'app' && m.status === 'queued' && !truth.stopped) add('unanswered', `message "${short(m.text)}"`, nameOf(m.to), m.at, order, `it still waits for "${nameOf(m.to)}": ${m.id}`);
+    if (m.from !== 'app' && m.status === 'queued' && !givenUp(orderIn(m.text) ?? order)) add('unanswered', `message "${short(m.text)}"`, nameOf(m.to), m.at, order, `it still waits for "${nameOf(m.to)}": ${m.id}`);
   }
 
   /* the user's orders: got once, followed to the last word */
@@ -181,16 +194,16 @@ export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]
     const { turns } = reached(chatId, order.text);
     const rows = window.transcripts.get(chatId) ?? [];
     const shown = rows.filter(({ item }) => item.type === 'user_text' && holds(item.text, order.text));
-    if (!turns && !truth.stopped) add('missing', what, nameOf(chatId), at, order.id, `it went out, and no file of the chat has it: ${own.map((s) => s.file).join(', ') || 'it has none'}`);
+    if (!turns && !givenUp(order.id)) add('missing', what, nameOf(chatId), at, order.id, `it went out, and no file of the chat has it: ${own.map((s) => s.file).join(', ') || 'it has none'}`);
     if (turns > 1) add('doubled', what, nameOf(chatId), at, order.id, `the chat got it ${turns} times: ${own.map((s) => s.file).join(', ')}`);
     if (turns && shown.length !== 1) add(shown.length ? 'doubled' : 'missing', what, nameOf(chatId), at, order.id, `its files have it, and the window shows it ${shown.length} times`);
     if (!turns || order.cut) continue;
     const words = own.flatMap((s) => s.words).filter((w) => w.order === order.id);
     const last = words.at(-1);
-    if (!last && !truth.stopped) add('unanswered', what, nameOf(chatId), at, order.id, `no word after it in ${own.map((s) => s.file).join(', ')}`);
+    if (!last && !givenUp(order.id)) add('unanswered', what, nameOf(chatId), at, order.id, `no word after it in ${own.map((s) => s.file).join(', ')}`);
     const answer = last && rows.find(({ seq, item }) => seq > (shown[0]?.seq ?? 0) && item.type === 'assistant_text' && holds(item.text, last.text));
-    if (last && !answer) add('missing', `answer to ${what}`, nameOf(chatId), last.at, order.id, `the file has "${short(last.text)}", and the window does not show it`);
-    if (answer && !truth.stopped && !rows.some(({ seq, item }) => seq > answer.seq && item.type === 'turn_end')) add('wrong state', `end of ${what}`, nameOf(chatId), last.at, order.id, 'the window shows the answer, and no end of the turn');
+    if (last && !answer && !atStop(chatId, last.at)) add('missing', `answer to ${what}`, nameOf(chatId), last.at, order.id, `the file has "${short(last.text)}", and the window does not show it`);
+    if (answer && !givenUp(order.id) && !rows.some(({ seq, item }) => seq > answer.seq && item.type === 'turn_end')) add('wrong state', `end of ${what}`, nameOf(chatId), last.at, order.id, 'the window shows the answer, and no end of the turn');
   }
 
   /* the trail: each tool that a chat used is in its window once */
@@ -201,7 +214,7 @@ export function check(truth: Truth, seen: Seen, window: WindowView, sent: Sent[]
     for (const c of s.calls) {
       // agy gives a call no id: then as many of one kind as the file has.
       const n = c.id ? rows.filter((r) => r.callId === c.id).length : rows.filter((r) => same({ name: r.name, input: (r.input ?? {}) as Call['input'] }, c)).length - s.calls.filter((x) => same(x, c)).length + 1;
-      if (n !== 1) add(n < 1 ? 'missing' : 'doubled', `step ${c.name}`, nameOf(id), c.at, c.order, `the file has it once, the window ${n < 1 ? 'does not show it' : `shows ${n}`}: ${short(c.text)}`);
+      if (n !== 1 && !(n < 1 && atStop(id, c.at))) add(n < 1 ? 'missing' : 'doubled', `step ${c.name}`, nameOf(id), c.at, c.order, `the file has it once, the window ${n < 1 ? 'does not show it' : `shows ${n}`}: ${short(c.text)}`);
     }
   }
   return faults;

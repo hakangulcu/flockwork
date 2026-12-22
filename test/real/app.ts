@@ -112,7 +112,7 @@ export class Seen {
 
   event(e: EngineEvent): void {
     if (e.type === 'snapshot') {
-      this.chats = new Map(e.state.chats.map((c) => [c.id, c]));
+      this.chats = new Map([...e.state.removedChats, ...e.state.chats].map((c) => [c.id, c])); // an outside chat leaves the map, not this list
       this.finding = e.state.showOpenChats;
       this.messages = new Map(e.state.messages.map((m) => [m.id, m]));
       for (const l of e.state.limits) this.limits.set(l.accountId, l);

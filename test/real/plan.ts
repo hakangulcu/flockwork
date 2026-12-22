@@ -29,6 +29,7 @@ export interface AgentJob {
   name: string;
   prompt: string;
   agents?: AgentJob[];
+  waits?: true; // the turn waits for it: by itself the CLI starts it in the background, and its report wakes the chat
 }
 export type Step = { ask: { chat: string; message: string } } | { askMany: { chat: string; message: string }[] } | { agents: AgentJob[] } | { run: string } | { write: { file: string; text: string } };
 
@@ -38,7 +39,7 @@ export interface Order {
   to: string; // a chat; the ones in a terminal and by a command have the name of their order
   by: 'user' | 'chat' | 'command'; // who gives it: the script, or a chat that another order tells to
   text: string;
-  turns: number; // the most it should take, with those of the orders it gives on
+  turns: number; // the most it should take, with those of the orders it gives on and those that reports of its subagents wake
   does: Step[];
   says: string;
   cut?: true; // the script ends its turn on purpose
@@ -48,6 +49,7 @@ export interface Order {
 export const CASES = {
   start: 'Ten chats start side by side',
   levels: 'Three levels of subagents',
+  behind: 'Subagents in the background wake their chat',
   accounts: 'Two accounts of one vendor',
   many: 'One chat asks three at once',
   circle: 'Chats ask each other in a circle',
@@ -66,18 +68,21 @@ const FILES: Record<RepoKey, string[]> = {
   tool: ['args', 'color', 'files', 'format', 'help', 'main', 'read', 'sum'].map((n) => `src/${n}.js`),
 };
 
-const reads = (file: string): AgentJob => ({ name: `Lines of ${file.split('/')[1]}`, prompt: `Read the file ${file} once and answer with its number of lines, as one number. Do nothing else.` });
+const reads = (file: string): AgentJob => ({ name: `Lines of ${file.split('/')[1]}`, prompt: `Read the file ${file} once and answer with its number of lines, as one number. Do nothing else.`, waits: true });
 const goOn = 'The app may answer the first call with the names of other chats: then make the same calls again.';
 
-// Subagents side by side, one for each file.
-const readers = (repo: RepoKey) => {
+const WAITS = 'Give every call of the Agent tool run_in_background: false.';
+
+// Subagents side by side, one for each file. behind: in the background, as most users have them: each report is a turn more.
+const readers = (repo: RepoKey, behind = false) => {
   const files = FILES[repo];
   return {
     text:
       `Start ${files.length} subagents side by side in one step, each of type Explore with model haiku, one for each of these files: ${files.join(', ')}. ` +
-      `Name each "Lines of <file name>". The whole job of each: read its file once and answer with its number of lines. ${goOn} ` +
-      'Wait for all of them, then reply with the sum as one number. Start no other subagents, ask no other chat, change no file.',
-    does: [{ agents: files.map(reads) }] as Step[],
+      `Name each "Lines of <file name>". The whole job of each: read its file once and answer with its number of lines. ${behind ? 'Give every call of the Agent tool run_in_background: true.' : WAITS} ${goOn} ` +
+      (behind ? 'Each report comes to you as a message: answer it with the one word "waiting", and the last one with the sum as one number.' : 'Wait for all of them, then reply with the sum as one number.') +
+      ' Start no other subagents, ask no other chat, change no file.',
+    does: [{ agents: files.map(reads).map((job) => (behind ? { ...job, waits: undefined } : job)) }] as Step[],
   };
 };
 // agy sends about 16,000 tokens with every step, at a higher price: its chats get jobs of two steps.
@@ -87,14 +92,16 @@ const small = (file: string) => ({ text: `Read ${file} once and reply with its n
 const [a, b, c, d] = FILES.lib.map(reads) as [AgentJob, AgentJob, AgentJob, AgentJob];
 const half = (name: string, two: AgentJob[]): AgentJob => ({
   name,
-  prompt: `Start two subagents side by side, each of type Explore with model haiku: ${two.map((x) => `one named "${x.name}" with the job "${x.prompt}"`).join(' and ')} Wait for both, then answer with the sum of their numbers. Do nothing else.`,
+  prompt: `Start two subagents side by side, each of type Explore with model haiku: ${two.map((x) => `one named "${x.name}" with the job "${x.prompt}"`).join(' and ')} ${WAITS} Wait for both, then answer with the sum of their numbers. Do nothing else.`,
   agents: two,
+  waits: true,
 });
 const halves = [half('First half', [a, b]), half('Second half', [c, d])];
 const tree: AgentJob = {
   name: 'All lines',
-  prompt: `Start two subagents side by side, each of type general-purpose with model haiku. ${halves.map((h) => `One is named "${h.name}" and has this job: «${h.prompt}»`).join(' ')} Wait for both, then answer with the sum of their numbers. Do nothing else.`,
+  prompt: `Start two subagents side by side, each of type general-purpose with model haiku. ${halves.map((h) => `One is named "${h.name}" and has this job: «${h.prompt}»`).join(' ')} ${WAITS} Wait for both, then answer with the sum of their numbers. Do nothing else.`,
   agents: halves,
+  waits: true,
 };
 
 const asks = (chat: string, message: string): string => `use the app's tool "ask" once, and ask the chat "${chat}" exactly this: «${message}»`;
@@ -129,20 +136,20 @@ export function ordersOf(models: { claude: string; gemini: string }, geminiHome:
       says: '96',
     }),
     user('S2', 'start', 'Lib tests', 1, { ...readers('lib'), says: '96' }),
-    user('S3', 'start', 'Lib Gemini', 1, {
+    user('S3', 'start', 'Lib Gemini', 2, {
       text:
         `Start one subagent with invoke_subagent, with the Role "Both halves" and this job: «Start one subagent with the Role "${a.name}" and this job: ${a.prompt} ` +
         'Wait for it, then answer with its number.» Wait for it, then reply with that number. Start no others, ask no other chat, change no file.',
       does: [{ agents: [{ name: 'Both halves', prompt: `Start one subagent: ${a.prompt}`, agents: [a] }] }],
       says: '12',
     }),
-    user('S4', 'start', 'Texts lead', 1, { ...readers('texts'), says: '96' }),
+    user('S4', 'behind', 'Texts lead', 1 + FILES.texts.length, { ...readers('texts', true), says: '96' }),
     user('S5', 'start', 'Texts Gemini', 1, small('texts/clock.md')),
     user('L1', 'limit', 'Texts limit', 2, { text: 'Read texts/train.md and reply with one sentence that says what it is about. Start no subagents, ask no other chat, change no file.', does: [], says: 'A train is late, and nobody minds.' }),
     user('S7', 'start', 'Tool lead', 1, { ...readers('tool'), says: '96' }),
     user('S8', 'start', 'Tool Gemini', 1, small('src/sum.js')),
     user('T1', 'levels', 'Lib reader', 1, {
-      text: `Start one subagent of type general-purpose with model haiku, named "${tree.name}". Give it exactly this job: «${tree.prompt}» ${goOn} Wait for it, then reply with its number. Start no others yourself, ask no other chat, change no file.`,
+      text: `Start one subagent of type general-purpose with model haiku, named "${tree.name}". Give it exactly this job: «${tree.prompt}» ${WAITS} ${goOn} Wait for it, then reply with its number. Start no others yourself, ask no other chat, change no file.`,
       does: [{ agents: [tree] }],
       says: '48',
     }),
@@ -173,3 +180,6 @@ export function ordersOf(models: { claude: string; gemini: string }, geminiHome:
     user('H1', 'here', 'O1', 1, { text: 'Which word did your command answer before? Reply with that word only.', does: [], says: 'compass' }),
   ];
 }
+
+// The order of the user's that each order comes from. A case in which a chat or a command gives one on has only one of the user's.
+export const rootsOf = (orders: Order[]): Map<string, string> => new Map(orders.map((o) => [o.id, o.by === 'user' ? o.id : orders.find((x) => x.case === o.case && x.by === 'user')!.id]));

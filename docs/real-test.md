@@ -18,23 +18,27 @@ The accounts file names two Claude accounts and one Gemini account, by name and 
 ```
 
 - **Before it starts** it shows the accounts, their limits now, the models, the number of turns and the brake, and waits until you type `yes`. No chat runs before that.
-- **An app of its own.** It starts the built engine on a data folder inside `--dir`, with a window at an address that it prints. Your running app is not touched.
+- **An app of its own.** It starts the built engine on a data folder inside `--dir`, with a window at an address that it prints.
+- **Your running app** gets nothing from the test, but it looks for open chats by itself. So it shows the Claude chats of this run and their folders too, and keeps them in its data. If you do not want that, switch "Show the chats that are open on this Mac" off in it for the time, or quit it.
 - **You answer the trust questions**, up to eight and all at the beginning, in that window. The test names the chats that wait and never answers for you.
-- **The brake.** At most 60 turns (`--turns`), and at most 5 points of any limit more than at the start (`--points`), whatever used them. Both are checked before each order and all the time between. At the brake all chats stop. Ctrl+C does the same. No order goes out twice.
+- **Turns.** The plan needs about 38. Claude Code starts subagents in the background by itself, and each report then wakes the chat for a turn more. One case keeps that, because it is what users have; the other orders ask for `run_in_background: false`. If the model ignores that everywhere, the run takes about 75 turns. The table counts the turns that a report woke.
+- **The brake.** At most 80 turns (`--turns`), counted from the CLIs' files, so with the chats in the terminal and by a command. And at most 8 points of any limit more than at the start (`--points`), whatever used them: the Gemini chats alone may take 3 to 5. Both are checked before each order and all the time between. A reading of the limits that is older than 11 minutes while chats work also stops the run. At the brake all chats stop. Ctrl+C does the same. No order goes out twice.
+- **An order that takes longer than 10 minutes** is given up: its chat is stopped, and the case is "not done".
 - **The limit is made up.** One Claude account is a folder inside `--dir` whose settings send its CLI to a small server of the test, which answers as at a limit. The chat then goes on under your first Claude account.
-- **The check** reads the session files that the CLIs wrote for these chats, and compares them with what a window gets from the engine: chats, subagents, messages, answers, steps, ends. Each fault has the chat, the time and the proof. "Not done" in the table means that a model did something else than it was told, or that the run was stopped: that says nothing about the app.
+- **The check** reads the session files that the CLIs wrote for these chats, and compares them with what a window gets from the engine: chats, subagents, messages, answers, steps, ends. Each fault has the chat, the time and the proof. "Not done" in the table means that a model did something else than it was told, or that the run was stopped: that says nothing about the app. The report also says which model answered in each chat, and names one that was not the planned one.
+- **What does not end** gets a signal, if it is a process that this run started. The report names each of these, and what still runs.
 - **Afterwards** `--dir` has `report.txt` and `report.json`. The report lists what stays on your Mac, with the commands to remove it. The test removes nothing.
 
-While it looks for the chat that runs in a plain terminal, its app also shows your other open chats of these accounts and keeps a copy of their text in `--dir`.
+While it looks for the chat that runs in a plain terminal, its app also shows your other open chats of these accounts and keeps a copy of their text in `--dir`. It stops looking after these cases.
 
 What it costs, from the number of steps (the fake run counts them) and the tokens of earlier small runs. The real test itself was not measured yet:
 
 | Account | Turns | Subagents | Tokens | About |
 | --- | --- | --- | --- | --- |
-| First Claude account (Haiku) | 12 | 23 | 2 to 3 million, most of them read again from the cache | $0.10 to $0.20 at list price |
-| Second Claude account (Haiku) | 10 | 24 | 2 to 3 million, the same | $0.10 to $0.20 at list price |
+| First Claude account (Haiku) | 20 | 23 | 2 to 3.5 million, most of them read again from the cache | $0.10 to $0.20 at list price |
+| Second Claude account (Haiku) | 10 | 24 | 1.5 to 3 million, the same | $0.10 to $0.20 at list price |
 | Gemini (Helium, low) | 6 | 2 | 0.25 to 0.4 million | $0.40 to $0.60 at list price, 3 to 5 % of a 5-hour limit |
 
-Gemini can come close to the default brake of 5 points: `--points 8` gives it room.
+If all subagents go to the background, each Claude account reads up to 4 million tokens, still for less than $0.20. What share of a Claude limit this is, nobody has measured.
 
 The code is in `test/real/`: the chats, their orders and the cases in `plan.ts`, the reader of the CLIs' files in `files.ts`, the comparison in `check.ts`.

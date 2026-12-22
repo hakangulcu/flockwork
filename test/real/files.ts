@@ -37,15 +37,16 @@ export interface FileSession {
   file: string;
   sessionId: string;
   prompts: Said[];
+  wakes: Said[]; // turns that nobody's words began: a subagent in the background reported
   calls: Call[]; // of the chat itself, not of its agents
   words: Said[]; // what it said
   agents: FileAgent[];
   end: 'answer' | 'limit' | 'cut' | null; // how its last turn ended; null: it had none
-  spent: { order: string | null; agent: boolean; tokens: Tokens }[]; // one per reply of the model
+  spent: { order: string | null; agent: boolean; model: string; tokens: Tokens }[]; // one per reply of the model
 }
 
 // An order begins a line. In the middle of one, a note of the app's or another order quotes it.
-const idIn = (text: string): string | null => /^Order ([A-Z]\d+)\./m.exec(text)?.[1] ?? null;
+export const orderIn = (text: string): string | null => /^Order ([A-Z]\d+)\./m.exec(text)?.[1] ?? null;
 const lines = (file: string): Json[] =>
   (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '').split('\n').flatMap((l) => {
     try {
@@ -62,6 +63,7 @@ const list = (dir: string): string[] => (fs.existsSync(dir) ? fs.readdirSync(dir
 export const claudeRoot = (configDir: string | null, home: string): string => configDir ?? path.join(home, '.claude');
 const claudeFolder = (cwd: string): string => fs.realpathSync(cwd).replace(/[^a-zA-Z0-9]/g, '-');
 // Lines that the CLI writes as the user's, and no one gave it.
+const REPORT = /^\s*<(task-notification|agent-message)\b/; // as a line of the user's it begins a turn; in one, it is an attachment
 const NO_PROMPT = /^\s*(<task-notification>|<agent-message|<command-|<local-command|<system-reminder>|\[Request interrupted)/;
 
 // Every session of an account in one of these folders. roots: the folders of all accounts, as a chat can come from another.
@@ -73,14 +75,14 @@ export function claudeSessions(root: string, folders: string[], roots: string[])
 }
 
 function claudeSession(root: string, file: string, roots: string[]): FileSession {
-  const s: FileSession = { provider: 'claude', root, file, sessionId: path.basename(file, '.jsonl'), prompts: [], calls: [], words: [], agents: [], end: null, spent: [] };
+  const s: FileSession = { provider: 'claude', root, file, sessionId: path.basename(file, '.jsonl'), prompts: [], wakes: [], calls: [], words: [], agents: [], end: null, spent: [] };
   const all = lines(file);
   // A moved chat takes its old lines along: they count where they were written.
   const from = all.find((l) => l.type === 'derived-from')?.sourceSessionId;
   const old = new Set<unknown>(from ? roots.flatMap((r) => lines(path.join(r, 'projects', path.basename(path.dirname(file)), `${from}.jsonl`)).flatMap((l) => l.uuid ?? [])) : []);
   let order: string | null = null;
   const heard = (text: string, at: string) => {
-    order = idIn(text) ?? order;
+    order = orderIn(text) ?? order;
     s.prompts.push({ text, at, order });
     s.end = 'cut';
   };
@@ -95,8 +97,12 @@ function claudeSession(root: string, file: string, roots: string[]): FileSession
         if (call) Object.assign(call, { result: textOf(b.content), failed: b.is_error === true });
       }
       const text = textOf(Array.isArray(content) ? content.filter((b: Json) => b.type === 'text') : content);
+      if (!copied && REPORT.test(text)) {
+        s.wakes.push({ text, at, order });
+        s.end = 'cut';
+      }
       if (!text.trim() || NO_PROMPT.test(text)) continue;
-      if (copied) order = idIn(text) ?? order;
+      if (copied) order = orderIn(text) ?? order;
       else heard(text, at);
     } else if (l.type === 'attachment' && l.attachment?.type === 'queued_command' && l.attachment.commandMode !== 'task-notification') {
       const text = textOf(l.attachment.prompt);
@@ -132,9 +138,9 @@ function claudeSpent(all: Json[], agent: boolean): FileSession['spent'] {
   let order: string | null = null;
   const replies = new Map<string, FileSession['spent'][number]>();
   for (const l of all) {
-    if (l.type === 'user' && !agent) order = idIn(textOf(l.message?.content)) ?? order;
+    if (l.type === 'user' && !agent) order = orderIn(textOf(l.message?.content)) ?? order;
     const u = l.type === 'assistant' && l.message?.model !== '<synthetic>' && l.message?.usage;
-    if (u) replies.set(l.message.id, { order, agent, tokens: { fresh: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), cached: u.cache_read_input_tokens ?? 0, out: u.output_tokens ?? 0 } });
+    if (u) replies.set(l.message.id, { order, agent, model: String(l.message.model ?? ''), tokens: { fresh: (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0), cached: u.cache_read_input_tokens ?? 0, out: u.output_tokens ?? 0 } });
   }
   return [...replies.values()];
 }
@@ -150,7 +156,7 @@ export function geminiSessions(root: string, ids: string[]): FileSession[] {
 }
 
 function geminiSession(root: string, sessionId: string): FileSession {
-  const s: FileSession = { provider: 'gemini', root, file: logOf(root, sessionId), sessionId, prompts: [], calls: [], words: [], agents: [], end: null, spent: [] };
+  const s: FileSession = { provider: 'gemini', root, file: logOf(root, sessionId), sessionId, prompts: [], wakes: [], calls: [], words: [], agents: [], end: null, spent: [] };
   const { order, orders } = geminiLines(s, lines(s.file));
   const under = (parent: string, by: string | null, of: string | null) => {
     const dir = path.join(root, 'brain', parent, '.system_generated/subagents');
@@ -177,7 +183,7 @@ function geminiLines(s: FileSession, all: Json[]): { order: string | null; order
     const at = String(l.created_at ?? '');
     if (l.type === 'USER_INPUT') {
       const text = /<USER_REQUEST>\n?([\s\S]*?)\n?<\/USER_REQUEST>/.exec(String(l.content))?.[1] ?? String(l.content ?? '');
-      order = idIn(text) ?? order;
+      order = orderIn(text) ?? order;
       s.prompts.push({ text, at, order });
       s.end = 'cut';
     } else if (l.type === 'PLANNER_RESPONSE') {
@@ -191,6 +197,7 @@ function geminiLines(s: FileSession, all: Json[]): { order: string | null; order
         s.calls.push(call);
         open.push(call);
       }
+      if (s.end === 'answer') s.wakes.push({ text: String(l.content ?? ''), at, order }); // it goes on by itself
       s.end = l.tool_calls?.length ? 'cut' : 'answer';
       s.spent.push(...geminiSpent(l, order, false));
     } else if (l.type === 'GENERIC') {
@@ -203,7 +210,7 @@ function geminiLines(s: FileSession, all: Json[]): { order: string | null; order
 }
 
 const geminiSpent = (l: Json, order: string | null, agent: boolean): FileSession['spent'] =>
-  l.type === 'PLANNER_RESPONSE' && l.input_tokens ? [{ order, agent, tokens: { fresh: l.input_tokens, cached: l.cache_read_tokens ?? 0, out: l.output_tokens ?? 0 } }] : [];
+  l.type === 'PLANNER_RESPONSE' && l.input_tokens ? [{ order, agent, model: String(l.model ?? ''), tokens: { fresh: l.input_tokens, cached: l.cache_read_tokens ?? 0, out: l.output_tokens ?? 0 } }] : [];
 
 /* ---------- both ---------- */
 

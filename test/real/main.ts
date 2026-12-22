@@ -9,17 +9,18 @@ import { inTempFolder } from '../../src/engine/repos.js';
 import { Store } from '../../src/engine/store.js';
 import type { Account, AccountLimits, AppState, Chat } from '../../src/shared/protocol.js';
 import { openWindow, Seen, TestApp, WindowLink } from './app.js';
-import { Brake } from './brake.js';
+import { Brake, turnsIn } from './brake.js';
 import { check, type Truth } from './check.js';
 import { answerTrust, makeFakeMac, type FakeMac } from './fake.js';
 import { claudeRoot, claudeSessions, geminiRoot, geminiSessions, startedIds, type FileSession } from './files.js';
 import { makeLimitedAccount } from './limit.js';
 import { CASES, CHATS, ordersOf, type Slot } from './plan.js';
+import { Processes } from './processes.js';
 import { makeRepos } from './repos.js';
-import { caseTable, faultLine, leftOnDisk, localTime, number, results, table, total } from './report.js';
+import { caseTable, faultLine, leftOnDisk, localTime, modelsOf, modelTable, number, results, table, total } from './report.js';
 import { messageOf, Runner } from './runner.js';
 
-const USAGE = `npm run real-test -- --accounts <file> --dir <folder> [--turns 60] [--points 5]
+const USAGE = `npm run real-test -- --accounts <file> --dir <folder> [--turns 80] [--points 8]
 npm run real-test -- --fake --dir <folder>
 
 --accounts  a JSON file: [{ "name": "Claude", "provider": "claude", "configDir": null }, ...], with two Claude accounts and
@@ -29,6 +30,7 @@ npm run real-test -- --fake --dir <folder>
 --points    the most points of each account's limits, more than at the start
 --fake      with the fake CLIs of the test suite: no account, no quota`;
 
+const WORKS: Chat['state'][] = ['working', 'starting', 'waiting_for_chat', 'needs_permission', 'asked_you'];
 const nap = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const say = (line = '') => console.log(line);
 interface Listed {
@@ -52,7 +54,7 @@ function accountsIn(file: string, home: string): Record<Exclude<Slot, 'limited'>
 const shares = (l: AccountLimits | undefined): string => (l ? `5 hours ${l.fiveHour ? `${l.fiveHour.usedPct}%` : 'unknown'}, week ${l.weekly ? `${l.weekly.usedPct}%` : 'unknown'}` : 'unknown');
 
 export async function main(argv: string[]): Promise<number> {
-  const { values } = parseArgs({ args: argv, options: { accounts: { type: 'string' }, dir: { type: 'string' }, turns: { type: 'string', default: '60' }, points: { type: 'string', default: '5' }, fake: { type: 'boolean', default: false }, help: { type: 'boolean' } } });
+  const { values } = parseArgs({ args: argv, options: { accounts: { type: 'string' }, dir: { type: 'string' }, turns: { type: 'string', default: '80' }, points: { type: 'string', default: '8' }, fake: { type: 'boolean', default: false }, help: { type: 'boolean' } } });
   const most = { turns: Number(values.turns), points: Number(values.points) };
   if (values.help || !values.dir || (!values.accounts && !values.fake) || !(most.turns > 0) || !(most.points > 0)) {
     say(USAGE);
@@ -97,7 +99,8 @@ export async function main(argv: string[]): Promise<number> {
     const rootOf = (a: Pick<Listed, 'provider' | 'configDir'>) => (a.provider === 'claude' ? claudeRoot(a.configDir, home) : geminiRoot(a.configDir, home));
     const accounts = await usable(link, seen, first, slots, rootOf);
     const models = { claude: cheapest(accounts.claude1, /haiku/i), gemini: cheapest(accounts.gemini, /helium/i) };
-    const orders = ordersOf({ claude: models.claude.id, gemini: models.gemini.effort ? `${models.gemini.id}-${models.gemini.effort}` : models.gemini.id }, listed.gemini.configDir, !!mac);
+    const planned = { claude: models.claude.id, gemini: models.gemini.effort ? `${models.gemini.id}-${models.gemini.effort}` : models.gemini.id };
+    const orders = ordersOf(planned, listed.gemini.configDir, !!mac);
     mac?.setOrders(orders);
     const real = [accounts.claude1, accounts.claude2, accounts.gemini];
     const turns = orders.filter((o) => o.by === 'user').reduce((n, o) => n + o.turns, 0);
@@ -107,14 +110,18 @@ Chats      ${CHATS.length}, and three more in a terminal or by a command, in thr
 Models     ${models.claude.id} and ${models.gemini.id}, effort ${models.claude.effort ?? '-'} and ${models.gemini.effort ?? '-'}
 Accounts   ${real.map((a) => `${a.name}: ${CHATS.filter((c) => accounts[c.slot].id === a.id).length} chats, limits used now: ${shares(seen.limits.get(a.id))}`).join('\n           ')}
            ${accounts.limited.name}: 1 chat; it is made up, always at its limit, and talks to this script only
-Turns      about ${turns}; ${most.turns} at the most
-Brake      at ${most.turns} turns, or when an account has used ${most.points} points more of a limit than now, by whatever: all chats stop
+Turns      about ${turns}, with those that a report of a subagent wakes; ${most.turns} at the most
+Brake      at ${most.turns} turns, or when an account has used ${most.points} points more of a limit than now, by whatever: all chats stop.
+           The Gemini chats alone may take 3 to 5 points of the 5-hour limit, so fewer than 8 can end the run early (--points)
 Cases      ${Object.values(CASES).join('\n           ')}
 
 You        Each CLI asks whether you trust a new folder: up to ${new Set(CHATS.map((c) => `${c.slot} ${c.repo}`)).size} questions, all at the beginning. You answer them in the
            window of the test's own app, at ${app.url}. The script answers none.
 Also       For the chat in a terminal, the test's app looks for open chats on this Mac. It then also shows your other
            chats of these accounts, reads their files and copies their text into ${app.dataDir}. It sends them nothing.
+Your app   This test does not write to a running Orchestrator. But that one looks for open chats by itself: it shows the
+           Claude chats of this run and their folders too, and keeps them in its data. If you do not want that, switch
+           "Show the chats that are open on this Mac" off in it for the time, or quit it, before you type yes.
 Leaves     The CLIs keep the chats of the run in their folders, as always. The report lists them, with the command to remove them.
 `);
     const ask = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -130,23 +137,40 @@ Leaves     The CLIs keep the chats of the run in their folders, as always. The r
     /* the run */
     const repos = makeRepos(path.join(dir, 'repos'), orders);
     if (mac) stopUser = await answerTrust(app);
-    const brake = new Brake(most, { turns: () => [...seen.turns.values()].reduce((a, b) => a + b, 0) + [...seen.chats.values()].filter((c) => !c.found && c.state === 'working').length, limits: (id) => seen.limits.get(id) }, new Map(real.map((a) => [a.id, a.name])));
+    const own = (dir: string) => dir.startsWith(app.worktrees + path.sep) || Object.values(repos).some((r) => dir === r.path);
+    const accountOf = new Map(Object.values(accounts).map((a) => [rootOf(a as Listed), a]));
+    const read = () => readSessions([...accountOf.keys()], Object.values(repos).map((r) => r.path), [...seen.chats.values()].filter((c) => own(c.cwd)), seen);
+    const brake = new Brake(
+      most,
+      {
+        turns: turnsIn(read, orders),
+        ended: () => [...seen.turns.values()].reduce((a, b) => a + b, 0),
+        limits: (id) => seen.limits.get(id),
+        works: (id) => [...seen.chats.values()].some((c) => c.accountId === id && own(c.cwd) && WORKS.includes(c.state)),
+      },
+      new Map(real.map((a) => [a.id, a.name])),
+    );
+    const processes = new Processes(() => [app.engine?.pid, ...(runner?.terminalPids ?? [])]);
     const began = new Map(real.map((a) => [a.id, shares(seen.limits.get(a.id))]));
-    runner = new Runner({ app, link, seen, brake, orders, accounts, models, repos, env, home, say });
+    runner = new Runner({ app, link, seen, brake, orders, accounts, models, repos, env, home, processes, say });
     app.onLost = () => void runner?.lost(`${app.dataDir}/logs/real-test.log`);
     await runner.run();
 
     /* the check */
     if (!app.ready) await app.startEngine();
     await settled(seen);
-    const own = (dir: string) => dir.startsWith(app.worktrees + path.sep) || Object.values(repos).some((r) => dir === r.path);
     const window = await openWindow(app, (c) => own(c.cwd));
-    const roots = new Map(Object.values(accounts).map((a) => [rootOf(a as Listed), a]));
-    const truth: Truth = { sessions: readSessions([...roots.keys()], Object.values(repos).map((r) => r.path), [...seen.chats.values()].filter((c) => own(c.cwd)), seen), accounts: roots, stopped: !!runner.halted };
+    // An outside chat that has left the map cannot be read any more: what the window got of it before.
+    for (const c of window.state.removedChats) if (c.leftAt && own(c.cwd)) window.transcripts.set(c.id, seen.rows.get(c.id) ?? []);
+    const truth: Truth = { sessions: read(), accounts: accountOf, stopped: !!runner.halted, cut: runner.cut };
     const faults = [...runner.faults, ...check(truth, seen, window, runner.sent)];
     stopUser();
     link.close();
+    processes.look();
     await app.close();
+    const ends = await processes.end(5_000);
+    ends.left.push(...Processes.inFolder(dir).filter((p) => !ends.left.includes(p)));
+    const forced = [...runner.forced, ...ends.forced].filter((p) => !ends.left.includes(p));
 
     /* the report */
     const cases = results(orders, truth, faults, runner.failed, runner.times);
@@ -154,20 +178,29 @@ Leaves     The CLIs keep the chats of the run in their folders, as always. The r
       const its = truth.sessions.filter((s) => s.root === rootOf(a as Listed));
       const t = total(its.flatMap((s) => s.spent.map((x) => x.tokens)));
       const agents = its.reduce((n, s) => n + s.agents.length, 0);
-      return [a.name, number(its.filter((s) => s.prompts.length).length), number(its.flatMap((s) => s.prompts).length), number(agents), number(t.fresh), number(t.cached), number(t.out), `${began.get(a.id)} -> ${shares(seen.limits.get(a.id))}`];
+      return [a.name, number(its.filter((s) => s.prompts.length).length), number(its.flatMap((s) => [...s.prompts, ...s.wakes]).length), number(agents), number(t.fresh), number(t.cached), number(t.out), `${began.get(a.id)} -> ${shares(seen.limits.get(a.id))}`];
     });
+    const nameOf = (s: FileSession) => [...seen.sessions].flatMap(([id, had]) => (had.some((h) => h.sessionId === s.sessionId) ? (seen.chats.get(id)?.name ?? []) : []))[0] ?? `session ${s.sessionId}`;
+    const answered = truth.sessions.filter((s) => s.spent.length).map((s) => modelsOf(s, nameOf(s), planned[s.provider]));
+    const ended = [
+      ...runner.notStopped.map((c) => `The app did not stop ${c}`),
+      ...forced.map((p) => `Only a signal ended ${p}`),
+      ...ends.left.map((p) => `STILL RUNNING, end it yourself: ${p}`),
+    ];
     const left = leftOnDisk(truth).filter((f) => fs.existsSync(f) && !f.startsWith(dir + path.sep));
     const report = [
       `Real test${mac ? ' with fake CLIs' : ''}, ${localTime(new Date().toISOString())} (local time)${runner.halted ? `\nIT WAS STOPPED. ${runner.halted}` : ''}`,
       caseTable(cases),
       table([['Account', 'Chats', 'Turns', 'Subagents', 'Tokens read', 'Read again', 'Written', 'Limits used'], ...spent]),
       faults.length ? `FAULTS: ${faults.length}\n${faults.map(faultLine).join('\n')}` : 'No faults: the app showed what the files say.',
+      modelTable(answered),
+      ...(ended.length ? [ended.join('\n')] : []),
       `Left on this Mac. To remove it:\n${[...left, dir].map((f) => `rm -rf '${f}'`).join('\n')}`,
     ].join('\n\n');
     fs.writeFileSync(path.join(dir, 'report.txt'), `${report}\n`);
-    fs.writeFileSync(path.join(dir, 'report.json'), JSON.stringify({ cases, faults, stopped: runner.halted, limits: Object.fromEntries(real.map((a) => [a.name, { before: began.get(a.id), after: shares(seen.limits.get(a.id)) }])) }, null, 2));
+    fs.writeFileSync(path.join(dir, 'report.json'), JSON.stringify({ cases, faults, stopped: runner.halted, models: answered, ended, limits: Object.fromEntries(real.map((a) => [a.name, { before: began.get(a.id), after: shares(seen.limits.get(a.id)) }])) }, null, 2));
     say(`\n${report}\n\nThis report: ${dir}/report.txt`);
-    return faults.length || cases.some((c) => c.passed !== 'yes') ? 1 : 0;
+    return faults.length || ended.length || answered.some((m) => m.other) || cases.some((c) => c.passed !== 'yes') ? 1 : 0;
   } finally {
     process.off('SIGINT', interrupted);
     stopUser();
