@@ -1030,6 +1030,25 @@ const agy = (callerPid: number, where: Partial<OpenSession> = {}) => {
   };
 };
 
+it('keeps a chat that one of another project calls again in the project of the first', async () => {
+  const [a, b] = [repo('code/a'), repo('code/b')];
+  session('s-a', a, 'First');
+  session('s-b', b, 'Second');
+  const [first, second] = [await open('s-a', a), await open('s-b', b)];
+  await start();
+  await h.waitFor(() => chats().length === 2, 'the callers');
+  session('s-h', a, 'Helper');
+  const run = await startedBy(first.pid, 'python3 ask.py', 's-h', a);
+  await h.waitFor(() => h.chat('Helper'), 'the helper');
+  run.close();
+  await h.waitFor(() => h.chat('Helper').closedAt, 'its end');
+  clock += 31 * MINUTE;
+  await h.waitFor(() => !h.chat('Helper'), 'off the map');
+  await startedBy(second.pid, 'python3 ask.py', 's-h', a);
+  await h.waitFor(() => h.chat('Helper'), 'the second run');
+  expect(h.chat('Helper')).toMatchObject({ parentId: h.chat('First').id, projectId: h.chat('First').projectId });
+});
+
 it('keeps a Gemini chat under the first chat that called it, also one of the app, and gives each its own messages', async () => {
   const dir = repo('code/app');
   session('s-c', dir, 'Caller');

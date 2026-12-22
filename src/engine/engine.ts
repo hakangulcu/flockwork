@@ -6809,10 +6809,11 @@ export class Engine {
     if (by ? this.chats.get(by.id) !== by || this.chatWith(account.id, s.sessionId) : this.removedProjectAt(folder)) return null;
     if (this.sessionTaken(s.sessionId)) return null;
 
-    const project = this.projects.get((by ?? e).projectId ?? '') ?? [...this.projects.values()].find((p) => !p.found && real(p.repoPath) === real(folder)) ?? this.foundProject(folder, branch);
-    const inTask = by ? by.taskId : e.matchingTaskId;
-    const taskId = this.tasks.get(inTask ?? '')?.status === 'open' ? inTask! : null;
     const before = this.foundChat(account.id, s.sessionId);
+    const caller = by && (this.chats.get(before?.parentId ?? '') ?? by); // called by a second chat, it stays with the first
+    const project = this.projects.get((caller ?? e).projectId ?? '') ?? [...this.projects.values()].find((p) => !p.found && real(p.repoPath) === real(folder)) ?? this.foundProject(folder, branch);
+    const inTask = caller ? caller.taskId : e.matchingTaskId;
+    const taskId = this.tasks.get(inTask ?? '')?.status === 'open' ? inTask! : null;
     const name = this.freeName(project.id, before?.name ?? e.name ?? e.title, before);
     // Called by a second chat, it stays under the first.
     const parentId = before?.parentId && this.chats.has(before.parentId) ? before.parentId : (by?.id ?? before?.parentId ?? null);
@@ -6823,8 +6824,8 @@ export class Engine {
       Object.assign(before, { ...there, closedAt: null, leftAt: null });
       this.saveChat(before);
       this.outside.watch(before, { catchUp: true });
-      return before;
       this.tidyFound(); // it may have gone from another project
+      return before;
     }
     return this.store.atomic(() => {
       const card = defaultImportedCard(e, transcript);
