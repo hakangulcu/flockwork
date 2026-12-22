@@ -69,6 +69,33 @@ it('tells a chat without a sign from one that broke', () => {
   expect(shop.find((x) => x.name === 'Price rounding')).toMatchObject({ is: 'failed', text: 'Stopped by an error: the CLI ended with code 1.' });
 });
 
+it('says that a chat at its limit waits for him only when nothing else ends that', () => {
+  const at = () => [flat(col('atlas').pieces)[0]!.is, col('atlas').asks.map((a) => a.name)];
+  change('Nightly import', { state: 'account_limit', step: null, agents: undefined, limitResetsAt: ago(-95) });
+  expect(at()).toEqual(['limit', ['Search filters']]);
+  expect(flat(col('atlas').pieces)[0]!.until).toBe(ago(-95));
+  change('Nightly import', { limitResetsAt: null });
+  state = { ...state, limits: [], rules: [] };
+  expect(at()).toEqual(['asks', ['Search filters', 'Nightly import']]);
+});
+
+it('gives as a result only what came at the end, after his last order', () => {
+  const rest = () => col('harbor').rests.find((r) => r.name === 'Tidy the release script')!.text;
+  const said = { text: 'I am now moving the payments over.', at: ago(60) };
+  change('Tidy the release script', { words: { seq: 1, orderAt: ago(90), said } });
+  expect(rest()).toBe(said.text);
+  change('Tidy the release script', { words: { seq: 1, orderAt: ago(90), said: { ...said, midWork: true } } });
+  expect(rest()).toBe('');
+  change('Tidy the release script', { words: { seq: 1, orderAt: ago(30), said } });
+  expect(rest()).toBe('');
+});
+
+it('keeps an old crash in sight until he has looked at it, and says nothing of work while it is not connected', () => {
+  change('Price rounding', { lastTurnAt: ago(3000) });
+  expect(col('little-shop').failed).toBe(1);
+  expect(columns(undefined, true).map((c) => c.chats + c.agents)).toEqual([0, 0, 0, 0, 0]);
+});
+
 it('puts calm work into a number where there is no room, never what asks or failed', () => {
   const some = (c: Column, room: number) => {
     const { pieces, more } = fitted(c.pieces, room);
