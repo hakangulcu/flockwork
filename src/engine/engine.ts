@@ -146,6 +146,7 @@ import { readTrail } from './trail.js';
 import { ChatFinder } from './finder.js';
 import { processTable, type ProcessTable } from './process-table.js';
 import { PeerMessages } from './peers.js';
+import { allWhole, type Place } from './rest-of-text.js';
 import { OutsideFollower, ranOutside, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
 import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, pushTask, type TaskBranch, type Work } from './merge.js';
@@ -730,7 +731,7 @@ export class Engine {
         },
         saveChat: (chat) => this.saveChat(chat),
         emitChat: (chat) => this.emit({ type: 'chat', chat: { ...chat } }),
-        appendTranscriptAt: (chatId, at, item) => this.transcriptAt(chatId, at, item),
+        appendTranscriptAt: (chatId, at, item, rest) => this.transcriptAt(chatId, at, item, rest),
         markCompacted: (chatId) => {
           const chat = this.chats.get(chatId);
           if (chat) this.setTold(chat, RULES_UNSURE);
@@ -1971,12 +1972,12 @@ export class Engine {
     this.transcript(chatId, { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null, cut });
   }
 
-  private transcriptAt(chatId: Id, at: string, item: TranscriptItem): void {
+  private transcriptAt(chatId: Id, at: string, item: TranscriptItem, rest?: Place): void {
     if (item.type === 'permission_request') {
       // agy may give a title where the name is missing, and that can hold the command.
       this.log(`${this.who(chatId)} asks for permission: ${/^[\w.:-]{1,100}$/.test(item.tool) ? item.tool : 'a tool without a name'} (request ${item.requestId.slice(-8)})`);
     } else if (item.type === 'permission_closed') this.log(`${this.who(chatId)}: request ${item.requestId.slice(-8)} was answered on its screen or withdrawn`);
-    this.emit({ type: 'transcript', event: this.store.appendTranscript(chatId, at, item) });
+    this.emit({ type: 'transcript', event: this.store.appendTranscript(chatId, at, item, rest) });
   }
 
   private lastTranscriptAt(chatId: Id): string | null {
@@ -8066,7 +8067,7 @@ export class Engine {
       }
       case 'get_transcript':
         this.chat(cmd.chatId);
-        return this.store.transcriptAfter(cmd.chatId, cmd.afterSeq);
+        return allWhole(this.store.transcriptAfter(cmd.chatId, cmd.afterSeq));
       case 'get_trail':
         return readTrail(this.store, (id) => this.chats.get(id) ?? this.removed.get(id), cmd.of, cmd.rows, cmd.whole);
       case 'get_image':

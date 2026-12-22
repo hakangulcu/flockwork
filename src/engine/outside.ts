@@ -19,9 +19,11 @@ import { parseGeminiLines, type Call } from './adapters/gemini-log.js';
 import { AGY_LOG_LINES, TurnLines, type UnreadableLine } from './adapters/unreadable.js';
 import { AgentTree } from './agents.js';
 import { QUIET_MS, type Adapter, type FollowCursor, type ImportedTranscriptEntry, type OutsideStatus } from './adapters/types.js';
+import type { Place } from './rest-of-text.js';
 import type { Store } from './store.js';
 
 const FOLLOW_KEY_PREFIX = 'follow:';
+const AGENTS_KEY_PREFIX = 'follow-agents:';
 const DEFAULT_FOLLOW_POLL_MS = 1_000; // behind the file events
 const DEFAULT_LOOK_MS = 2_000;
 const DEFAULT_DEBOUNCE_MS = 150;
@@ -72,6 +74,8 @@ export function loadFollowCursor(store: Store, chatId: Id): FollowCursor | null 
   try {
     const parsed = JSON.parse(raw) as Partial<FollowCursor>;
     if (!parsed || typeof parsed.file !== 'string' || typeof parsed.offset !== 'number') return null;
+    const agents = store.setting(`${AGENTS_KEY_PREFIX}${chatId}`);
+    if (agents !== undefined) parsed.agents = (JSON.parse(agents) as FollowCursor['agents'] | null) ?? undefined; // before it was kept apart it stood in the rest
     return {
       file: parsed.file,
       dev: Number(parsed.dev ?? 0),
@@ -110,7 +114,16 @@ function floorOf(store: Store, chatId: Id): string | null {
 
 export function saveFollowCursor(store: Store, chatId: Id, cursor: FollowCursor): void {
   floors.get(store)?.set(chatId, cursor.floor ?? null);
-  store.putSetting(`${FOLLOW_KEY_PREFIX}${chatId}`, JSON.stringify(cursor));
+  const { agents, ...rest } = cursor;
+  store.putSetting(`${FOLLOW_KEY_PREFIX}${chatId}`, JSON.stringify(rest));
+  saveAgentOffsets(store, chatId, agents);
+}
+
+// Apart from the rest: while agents work it changes every second, and the rest is ten times as long.
+function saveAgentOffsets(store: Store, chatId: Id, agents: FollowCursor['agents']): void {
+  const key = `${AGENTS_KEY_PREFIX}${chatId}`;
+  const text = JSON.stringify(agents ?? null);
+  if ((store.setting(key) ?? 'null') !== text) store.putSetting(key, text);
 }
 
 // Filters entries when bringing back a removed chat so already-stored lines are never appended twice.
@@ -234,7 +247,7 @@ export interface OutsideDeps {
   freed(chat: Chat): void; // it is not any more: what waited may go
   saveChat(chat: Chat): void;
   emitChat(chat: Chat): void;
-  appendTranscriptAt(chatId: Id, at: IsoTime, item: TranscriptItem): void;
+  appendTranscriptAt(chatId: Id, at: IsoTime, item: TranscriptItem, rest?: Place): void;
   markCompacted(chatId: Id): void;
   wrote(chat: Chat, entries: readonly ImportedTranscriptEntry[], model: string | null): void; // new lines of an outside run, and the model they name
   unreadable(chat: Chat, lines: readonly UnreadableLine[]): void; // of what an outside CLI wrote
@@ -971,13 +984,12 @@ export class OutsideFollower {
     if (this.deps.closing() || this.watched.get(chat.id) !== entry) return;
     const known = cursor.agents;
     if (entries.length || unreadable.length || !known || Object.keys(offsets).some((name) => offsets[name] !== known[name])) {
-      const next = { ...cursor, agents: offsets };
       this.deps.store.atomic(() => {
-        for (const e of entries) this.deps.appendTranscriptAt(chat.id, e.at, e.item);
+        for (const e of entries) this.deps.appendTranscriptAt(chat.id, e.at, e.item, e.rest);
         this.deps.unreadable(chat, unreadable);
-        saveFollowCursor(this.deps.store, chat.id, next);
+        saveAgentOffsets(this.deps.store, chat.id, offsets);
       });
-      entry.cursor = next;
+      entry.cursor = { ...cursor, agents: offsets };
     }
     this.agentsWrote(entry, claude.wroteMs);
     if (changed) this.showAgents(chat, claude.tree);

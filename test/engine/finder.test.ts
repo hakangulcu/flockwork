@@ -397,6 +397,29 @@ it('shows the agents of a chat in a terminal, those that ran before it was found
   expect(await steps(name)).toEqual([...all, 'b-3 gave', 'c-b calls b-4']);
 });
 
+it('keeps only the beginning of the long text that an agent got, and shows the whole of it as long as the file is there', async () => {
+  const dir = repo('code/app');
+  write(fileOf('s-1', dir), said(dir, 'u1', 'Fix the login'), calls('c-a', 'Agent', { description: 'x' }));
+  await open('s-1', dir);
+  const a = agentOf('s-1', dir, 'a', { toolUseId: 'c-a' });
+  await start();
+  await h.waitFor(() => h.chat('Fix the login')?.agents?.length, 'the agent');
+  const long = 'größer "1" \u2028\n'.repeat(200);
+  a.does(...[runs('a-1', 'cat a'), gave('a-1', 'ä'), runs('a-2', 'cat b'), gave('a-2', long)].map((l) => ({ ...l, isSidechain: true })));
+  await until(async () => (await steps('Fix the login')).includes('a-2 gave'), 'its steps');
+  const texts = async () => (await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId: h.chat('Fix the login').id, afterSeq: 0 })).flatMap(({ item }) => (item.type === 'tool_result' ? [item.text] : []));
+  const told = h.events.flatMap((e) => (e.type === 'transcript' && e.event.item.type === 'tool_result' ? [e.event.item.text] : []));
+  expect(told).toEqual(['ä', long]);
+  await h.close(true);
+  await start();
+  expect(await texts()).toEqual(['ä', long]);
+  const row = h.engine['store'].db.prepare("SELECT item FROM transcript WHERE json_extract(item, '$.callId') = 'a-2' AND json_extract(item, '$.type') = 'tool_result'").get() as { item: string };
+  expect(row.item.length).toBeLessThan(1_200);
+
+  fs.rmSync(path.join(fileOf('s-1', dir).replace(/\.jsonl$/, ''), 'subagents/agent-a.jsonl'));
+  expect(await texts()).toEqual(['ä', `${long.slice(0, 600)}\n… (the rest was in a file of the CLI that is gone)`]);
+});
+
 it('ends the agents of a chat with its terminal, and takes none of them for alive when it is opened again', async () => {
   const dir = repo('code/app');
   session('s-1', dir, 'Fix the login');

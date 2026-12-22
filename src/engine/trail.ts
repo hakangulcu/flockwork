@@ -2,6 +2,7 @@
 import { setImmediate as breath } from 'node:timers/promises';
 import type { Chat, Id, Message, Trail, TrailDetail, TrailOf, TrailRows, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
 import { buildTrail, trailDetail, type TrailSource } from '../shared/trail.js';
+import { whole } from './rest-of-text.js';
 import type { Store } from './store.js';
 
 type Row = Record<string, unknown>;
@@ -105,7 +106,7 @@ function sourceOf(store: Store, chat: (id: Id) => Chat | undefined): TrailSource
       const got = pages.read(id, Math.floor((at - 1) / PAGE), at, (a, b) => load(id, a, b, PAGE, slim));
       return got.slice(0, Math.min(limit, to - at + 1));
     },
-    full: (id, from, to, limit) => load(id, from, to, limit, (e) => e).rows,
+    full: (id, from, to, limit) => load(id, from, to, limit, (e) => ({ ...e, item: whole(e.item) })).rows,
     marks: (id, from, limit) => marks.all(id, from, limit).map((r) => parse(id, r)),
     markBefore: (id, seq) => {
       const r = before.get(id, end(seq));

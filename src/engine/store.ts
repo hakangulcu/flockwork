@@ -4,6 +4,7 @@
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
+import { kept, type Place } from './rest-of-text.js';
 import type {
   Account,
   AccountLimits,
@@ -157,6 +158,7 @@ export interface ChatPid {
 }
 
 type Row = Record<string, unknown>;
+const WAL_BYTES = 8 * 1024 * 1024; // the file of the newest writes is cut to this after a burst; by itself it never gets smaller
 // The ids of what a command of one chat asked another begin so (started.ts).
 export const RUN_ID = 'run-';
 
@@ -177,6 +179,7 @@ export class Store {
     mkdirSync(dataDir, { recursive: true });
     this.db = new DatabaseSync(path.join(dataDir, 'orchestrator.db'));
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 2000;');
+    this.db.exec(`PRAGMA journal_size_limit = ${WAL_BYTES};`);
     this.migrate();
   }
 
@@ -294,7 +297,7 @@ export class Store {
     this.atomic(() => {
       this.db.prepare('DELETE FROM transcript WHERE chat_id = ?').run(id);
       this.db.prepare("DELETE FROM messages WHERE to_id = ? OR json_extract(data, '$.from') = ?").run(id, id);
-      this.db.prepare('DELETE FROM settings WHERE key IN (?, ?, ?)').run(`follow:${id}`, `untitled:${id}`, `held:${id}`);
+      this.db.prepare('DELETE FROM settings WHERE key IN (?, ?, ?, ?)').run(`follow:${id}`, `follow-agents:${id}`, `untitled:${id}`, `held:${id}`);
       this.db.prepare('DELETE FROM chats WHERE id = ?').run(id);
     });
   }
@@ -479,12 +482,14 @@ export class Store {
 
   /* transcript */
 
-  appendTranscript(chatId: Id, at: string, item: TranscriptItem): TranscriptEvent {
+  // rest: where the whole of it stands, when it is long (rest-of-text.ts).
+  appendTranscript(chatId: Id, at: string, item: TranscriptItem, rest?: Place): TranscriptEvent {
     const seq = this.lastSeq(chatId) + 1;
-    const text = JSON.stringify(item);
+    const stored = rest ? kept(item, rest) : item;
+    const text = JSON.stringify(stored);
     this.every('INSERT INTO transcript (chat_id, seq, at, item) VALUES (?, ?, ?, ?)').run(chatId, seq, at, text);
     this.seqs.set(chatId, seq);
-    this.lastItem = { item, text };
+    this.lastItem = { item: stored, text };
     return { chatId, seq, at, item };
   }
 
