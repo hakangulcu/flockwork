@@ -9,6 +9,7 @@ const BEND = 45; // px that a line rather goes further than to bend once more,
 const CROSS = 170; // to cross another one,
 const JOIN = 6; // to take a way where another one goes,
 const FULL = 400; // or to take one that has no room left
+const SQUEEZE = 150; // for each piece of a lane with more lines than it is wide
 const ASIDE = 0.25; // of the way from the middle of a side to where it begins
 const WRONG = 90; // to leave a leader, or reach one it leads, at another side than the one between them
 const TAKEN = 14; // for another line at the same side of a body
@@ -62,10 +63,11 @@ class Lanes {
   readonly lo: number[] = [];
   readonly hi: number[] = [];
   readonly mid: Float64Array;
+  readonly holds: Float64Array; // how many lines run in it side by side, wherever they go
   private readonly edges: number[] = [];
   private readonly of: number[] = []; // the lane for what lies before each edge, and behind the last one
 
-  constructor(spans: readonly { from: number; to: number; middle: number; long: number }[]) {
+  constructor(spans: readonly { from: number; to: number; middle: number; long: number }[], apart: number) {
     const all = [...spans.map((s) => [s.from, 1] as const), ...spans.map((s) => [s.to, 2] as const)].sort((a, b) => a[0] - b[0]);
     const kinds: number[] = []; // 1: something begins there, 2: ends, 3: both
     for (const [v, kind] of all) {
@@ -94,6 +96,7 @@ class Lanes {
     for (let i = 1; i < n; i++) if (this.of[i]! < 0 && kinds[i]! & 1) this.of[i] = this.of[i - 1]!;
     for (let i = n - 1; i > 0; i--) if (this.of[i]! < 0) this.of[i] = this.of[i + 1]!;
     this.mid = Float64Array.from(this.lo, (v, i) => (v + this.hi[i]!) / 2);
+    this.holds = Float64Array.from(this.lo, (v, i) => (!i || i === this.lo.length - 1 ? 1e6 : 1 + Math.floor((this.hi[i]! - v) / apart)));
   }
   private first(v: number): number {
     let [a, b] = [0, this.edges.length];
@@ -122,6 +125,7 @@ class Lanes {
 interface Gate {
   node: number;
   side: Side;
+  here: number; // lines that go through it already
   cost: number;
 }
 
@@ -139,6 +143,7 @@ export class Ways {
   // For each cell, how many lines go straight on through it, 0: across, 1: down, and how many bend in it: 2 to 5, for a bend
   // between that side less 2 and the next one round.
   private readonly uses: Uint8Array;
+  private readonly narrow: Uint8Array; // cells where lines came too close, for those that go across, and down
   private readonly sides: Uint16Array; // lines at each side of each body
   // of the search; a cell counts only where `seen` is the number of this search
   private readonly cost: Float64Array;
@@ -157,11 +162,11 @@ export class Ways {
 
   constructor(
     readonly boxes: readonly Box[],
-    apart: number,
+    private readonly apart: number,
     private readonly flow: Flow,
   ) {
-    this.xs = new Lanes(boxes.map(({ far, x, w }) => ({ from: far.x, to: far.x + far.w, middle: x + w / 2, long: w })));
-    this.ys = new Lanes(boxes.map(({ far, y, h }) => ({ from: far.y, to: far.y + far.h, middle: y + h / 2, long: h })));
+    this.xs = new Lanes(boxes.map(({ far, x, w }) => ({ from: far.x, to: far.x + far.w, middle: x + w / 2, long: w })), apart);
+    this.ys = new Lanes(boxes.map(({ far, y, h }) => ({ from: far.y, to: far.y + far.h, middle: y + h / 2, long: h })), apart);
     const [nx, ny] = [(this.nx = this.xs.mid.length), (this.ny = this.ys.mid.length)];
     const n = nx * ny;
     this.shut = new Uint8Array(n);
@@ -191,6 +196,7 @@ export class Ways {
     runs(this.runDown, this.xs, inRow, (i, j) => i * ny + j);
     runs(this.runOver, this.ys, inColumn, (j, i) => i * ny + j);
     this.uses = new Uint8Array(n * 6);
+    this.narrow = new Uint8Array(n * 2);
     this.sides = new Uint16Array(boxes.length * 4);
     this.cost = new Float64Array(4 * n);
     this.prev = new Int32Array(4 * n);
@@ -224,6 +230,11 @@ export class Ways {
     this.sides[b * 4 + path.into]! += by;
   }
 
+  // From now on no line goes here beside another one, if it can.
+  avoid(l: Leg): void {
+    for (let o = Math.min(l.from, l.to); o <= Math.max(l.from, l.to); o++) this.narrow[(l.down ? l.lane * this.ny + o : o * this.ny + l.lane) * 2 + Number(l.down)] = 1;
+  }
+
   // The lane that runs along a side of a body.
   private beside(b: number, side: Side): number {
     const { far } = this.boxes[b]!;
@@ -245,7 +256,7 @@ export class Ways {
       const inset = Math.min(INSET, long / 4);
       const o = this.beside(b, side);
       const has = this.sides[b * 4 + side]!;
-      const lines = Math.max(1, Math.floor((long - 2 * inset) / 8));
+      const lines = 1 + Math.floor((long - 2 * inset) / this.apart);
       const base = (kind === 'leads' ? (side === right ? 0 : WRONG) : 0) + has * TAKEN + (has >= lines ? FULL : 0);
       const middle = p + long / 2;
       for (let k = along.from(p - OUTSIDE); k < along.mid.length && along.lo[k]! < p + long - inset - 1; k++) {
@@ -253,7 +264,11 @@ export class Ways {
         const node = down ? k * ny + o : o * ny + k;
         if (this.shut[node]) continue;
         const off = Math.max(0, along.lo[k]! - middle, middle - along.hi[k]!);
-        out.push({ node, side, cost: base + off * ASIDE });
+        // Who comes out of the same piece of this side, and whether it is wide enough for one more.
+        const u = node * 6;
+        const here = this.uses[u + (side & 1)]! + this.uses[u + 2 + (side ^ 2)]! + this.uses[u + 2 + ((side + 1) & 3)]!;
+        const wide = Math.min(along.hi[k]!, p + long - inset) - Math.max(along.lo[k]!, p + inset);
+        out.push({ node, side, here, cost: base + off * ASIDE + (!here ? 0 : this.narrow[node * 2 + (side & 1)] ? FULL : here * this.apart > wide ? 2 * SQUEEZE : 0) });
       }
     }
     return out;
@@ -261,8 +276,9 @@ export class Ways {
 
   // The best way from one body to another, or null when there is none.
   find(a: number, b: number, kind: Line['kind']): Path | null {
-    const { nx, ny, shut, uses, cost, prev, seen, goal, goalCost, goalSide, runDown, runOver, has, holds, atLeft, atRight, atEither } = this;
+    const { nx, ny, shut, uses, narrow, cost, prev, seen, goal, goalCost, goalSide, runDown, runOver, has, holds, atLeft, atRight, atEither } = this;
     const [mx, my] = [this.xs.mid, this.ys.mid];
+    const [wx, wy] = [this.xs.holds, this.ys.holds];
     const tick = ++this.tick;
     const goals = this.gates(b, kind, false);
     const gx = goals.map((g) => mx[(g.node / ny) | 0]!);
@@ -307,8 +323,7 @@ export class Ways {
     for (const g of starts) {
       const s = g.node * 4 + g.side;
       [seen[s], cost[s], prev[s]] = [tick, g.cost, -1];
-      const u = g.node * 6;
-      [atLeft[s], atRight[s], atEither[s]] = [0, 0, uses[u + (g.side & 1)]! + uses[u + 2 + ((g.side + 1) & 3)]! + uses[u + 2 + (g.side ^ 2)]!];
+      [atLeft[s], atRight[s], atEither[s]] = [0, 0, g.here];
       push(key(g.cost, s), s);
     }
     // What it costs to go on from a state, straight (0), to the left hand (-1) or to the right (1): whom it crosses by that,
@@ -398,7 +413,7 @@ export class Ways {
         if (shut[next]) continue;
         const long = nd & 1 ? Math.abs(my[nj]! - my[j]!) : Math.abs(mx[ni]! - mx[i]!);
         const run = (nd & 1 ? runDown : runOver)[next]!;
-        const c2 = c + long + turnCost(s, turn) + (has[run]! >= holds[run]! ? FULL : 0);
+        const c2 = c + long + turnCost(s, turn) + (l + r + e >= (nd & 1 ? wx[ni]! : wy[nj]!) ? SQUEEZE : 0) + (l + r + e && narrow[next * 2 + (nd & 1)] ? FULL : 0) + (has[run]! >= holds[run]! ? FULL : 0);
         const s2 = next * 4 + nd;
         if (seen[s2] === tick && cost[s2]! <= c2) continue;
         seen[s2] = tick;

@@ -24,9 +24,15 @@ interface Part {
 
 const WIDE = 220; // in a way wider than this a line does not look for the middle
 const KINK = 28; // px
+const CLOSE = 0.7; // of the distance that they should have
 const ROUNDS = 4;
 
-export function setApart(tracks: readonly Track[], boxes: readonly Box[], xs: Float64Array, ys: Float64Array, apart: number): Pt[][] {
+export interface Laid {
+  pts: Pt[][];
+  close: { line: number; leg: Leg }[]; // legs that run much closer to another one than they should, as there was no room
+}
+
+export function setApart(tracks: readonly Track[], boxes: readonly Box[], xs: Float64Array, ys: Float64Array, apart: number): Laid {
   const lines = tracks.map((t, i) => t.path.legs.map((leg, k): Part => {
     const mid = (leg.down ? xs : ys)[leg.lane]!;
     const at = t.was ? t.was[k]![leg.down ? 0 : 1] : mid;
@@ -103,12 +109,23 @@ export function setApart(tracks: readonly Track[], boxes: readonly Box[], xs: Fl
     }
     if (!moved) break;
   }
-  return lines.map((legs, i) => {
+  all.forEach(measure);
+  const close = new Set<Part>();
+  for (const set of sets) {
+    for (const [i, s] of set.entries()) {
+      for (let j = i + 1; j < set.length; j++) {
+        const o = set[j]!;
+        if (Math.abs(s.at - o.at) < apart * CLOSE && s.t !== o.t && s.p < o.q && o.p < s.q) close.add(s).add(o);
+      }
+    }
+  }
+  const pts = lines.map((legs, i) => {
     const point = (s: Part, along: number): Pt => (s.leg.down ? [s.at, along] : [along, s.at]);
     const pts = legs.map((s, k) => point(s, k ? legs[k - 1]!.at : edge(i, false)));
     pts.push(point(legs.at(-1)!, edge(i, true)));
     return straight(pts);
   });
+  return { pts, close: [...close].map(({ t, leg }) => ({ line: t, leg })) };
 }
 
 // Two legs of a line that run on almost in one, with a small step between them: rather straight on, where both can.

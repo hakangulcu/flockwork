@@ -6,6 +6,8 @@ import { placeWords } from './words';
 
 export const PEN: Pen = { clear: 12, apart: 8, flow: 'down', least: 48, air: 6 };
 
+const TURNS = 4;
+
 // `before`: what was drawn a moment ago. A line stays as it was as long as it can: when its body grows it only gets longer or
 // shorter, and when another body comes too near it steps aside. Without it, all lines are drawn anew.
 export function draw(places: Places, lines: readonly Line[], before: Drawing = {}, pen: Partial<Pen> = {}): Drawing {
@@ -48,7 +50,24 @@ export function draw(places: Places, lines: readonly Line[], before: Drawing = {
   }
 
   const drawn = asked.filter((l) => tracks.has(l.id));
-  const pts = setApart(drawn.map((l) => tracks.get(l.id)!), boxes, ways.xs.mid, ways.ys.mid, apart);
+  const lay = () => setApart(drawn.map((l) => tracks.get(l.id)!), boxes, ways.xs.mid, ways.ys.mid, apart);
+  let laid = lay();
+  // Where some came too close to each other, they look for another way.
+  for (let turn = 0, now = laid; turn < TURNS && now.close.length; turn++) {
+    const again = new Set(now.close.map((c) => drawn[c.line]!).filter((l) => !tracks.get(l.id)!.was));
+    if (!again.size) break;
+    now.close.forEach((c) => ways.avoid(c.leg));
+    for (const l of again) {
+      const { path, a, b } = tracks.get(l.id)!;
+      ways.mark(path, a, b, -1);
+      const other = ways.find(a, b, l.kind) ?? path;
+      ways.mark(other, a, b, 1);
+      tracks.set(l.id, { path: other, a, b, was: null, free: true });
+    }
+    now = lay();
+    if (now.close.length < laid.close.length) laid = now;
+  }
+  const { pts } = laid;
   const by = new Map(drawn.map((l, i) => [l.id, pts[i]!]));
   const words = placeWords(drawn, by, boxes, before, air, least);
   return Object.fromEntries(drawn.map((l) => [l.id, { pts: by.get(l.id)!, words: words.get(l.id) ?? null }]));
