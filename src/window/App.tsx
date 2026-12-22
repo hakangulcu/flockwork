@@ -19,6 +19,9 @@ import { TrailView } from './components/Trail';
 import { OpenTrail } from './components/TrailButton';
 import { Settings, placeName, type Section, type SettingsAt } from './components/Settings';
 import { MapView } from './map/MapView';
+import { OpenSide } from './side/OpenSide';
+import { chatsOf, type Thing } from './side/thing';
+import { useSide } from './side/useSide';
 import { asSettings } from './settingsName';
 import { needYou, readyTasks, type Merges } from './home';
 import { beneath, whatShuts, type Spot } from './state/back';
@@ -58,6 +61,7 @@ interface Toast {
 const TYPED = ['newchat:msg']; // outlives a closed New chat dialog; a started chat forgets it
 // The new map, while it has no look: only in a build with VITE_MAP_NEXT=1. In any other it is not even there.
 const NextMap = import.meta.env.VITE_MAP_NEXT ? lazy(() => import('./map/next').then((m) => ({ default: m.MapNext }))) : null;
+const NEXT = !!import.meta.env.VITE_MAP_NEXT; // with it, one side shows whatever is open (side/), in place of the panel
 const TOAST_MS = 6000; // also how long Undo works
 
 // lookedAt: when the demo's user last looked.
@@ -126,7 +130,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   );
   // Suggested tasks whose worktree is being made: their Start buttons wait.
   const [startingTasks, setStartingTasks] = useState<ReadonlySet<Id>>(new Set());
-  const openChat = panel === 'chat' ? sel : null;
+  const side = useSide(client.app, hidden, page === 'home' ? 'home' : (view ?? 'all'), width);
+  const openChat = NEXT ? (side.shown?.kind === 'chat' ? side.shown.id : null) : panel === 'chat' ? sel : null;
   // A chat opens on the tab the user chose last, at first on its CLI's screen.
   const [chosenTab, setChosenTab] = useSession<Tab>('chat:tab', 'terminal');
   const [withoutAgents, setWithoutAgents] = useState<Id | null>(null);
@@ -276,8 +281,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
 
   // A chat panel restored after a reload needs its transcript.
   useEffect(() => {
-    if (status === 'open' && panel === 'chat' && sel && app?.chats.some((c) => c.id === sel)) loadTranscript(sel);
-  }, [status, panel, sel, app, loadTranscript]);
+    if (status === 'open' && openChat && app?.chats.some((c) => c.id === openChat)) loadTranscript(openChat);
+  }, [status, openChat, app, loadTranscript]);
 
   // The cards of chats that need you show the request, so load those transcripts.
   useEffect(() => {
@@ -346,10 +351,27 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     setPage('map');
   }, [page, view, setPage, setCameFrom]);
 
+  // At the right, whatever page shows. What else was there goes; after: what shows again once it is shut.
+  const openSide = side.open;
+  const openThing = useCallback(
+    (t: Thing, after?: () => void) =>
+      leaveSettings(() => {
+        setSel(null);
+        setPanel('');
+        setTrail(null);
+        openSide(t, after);
+      }, 'open that'),
+    [leaveSettings, openSide, setSel, setPanel],
+  );
+  useEffect(() => {
+    if (NEXT && panel) side.onShut(); // a task or History opened in its place
+  }, [panel]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const open = useCallback(
     (id: Id) => {
       const c = app?.chats.find((x) => x.id === id);
       if (!c) return;
+      if (NEXT) return openThing({ kind: 'chat', id });
       leaveSettings(() => {
         if (!(page === 'map' && panel === 'chat' && sel === id)) toMap(); // the same one full size: the way back stays
         if (c.projectId !== view) {
@@ -365,7 +387,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         if (c.unread) void conn.send({ type: 'mark_read', chatId: id }).catch(() => {});
       }, `open ${c.name}`);
     },
-    [app, view, page, panel, sel, conn, loadTranscript, leaveSettings, toMap],
+    [app, view, page, panel, sel, conn, loadTranscript, leaveSettings, toMap, openThing],
   );
 
   const openRef = useRef(open);
@@ -471,7 +493,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const openNewTask = () => openNew({ where: '+', coder: true });
   const newChatIn = (taskId: Id) => openNew({ where: 't:' + taskId });
   const nextNeeding = () => {
-    const next = needing[(needing.indexOf(sel ?? '') + 1) % needing.length];
+    const next = needing[(needing.indexOf((NEXT ? openChat : sel) ?? '') + 1) % needing.length];
     if (next) open(next);
   };
   // "/new" and "/resume" in a chat: the dialogs, for the place and the account of that chat.
@@ -507,6 +529,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const exchange = panel === 'message' && sel?.startsWith('m#') ? model?.exchange(sel.slice(2)) : undefined;
   const pickMessage = (id: Id) => {
     const e = model?.exchange(id);
+    const m = e?.ask ?? e?.answer;
+    if (NEXT && m) return void (m.from !== 'user' && m.from !== 'app' && m.to !== 'user' ? openThing({ kind: 'talk', a: m.from, b: m.to }) : openThing({ kind: 'chat', id: m.to }));
     if (!e || e.id === exchange?.id) return shutOver();
     leaveSettings(() => {
       setSel('m#' + e.id);
@@ -514,6 +538,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     }, 'open that message');
   };
   const openAgent = (chatId: Id, agentId: Id | null) => {
+    if (NEXT) return openThing(agentId ? { kind: 'agent', chatId, agentId } : { kind: 'team', chatId, name: 'All its agents', agentIds: model?.chat(chatId)?.agents?.map((a) => a.id) ?? [] });
     leaveSettings(() => {
       open(chatId);
       setAgentOf({ chatId, agentId });
@@ -539,6 +564,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     onAgent: (agentId: Id | null) => openChat && setAgentOf({ chatId: openChat, agentId }),
   } as const;
   const openFull = (id: Id) => {
+    if (NEXT) return void (openThing({ kind: 'chat', id }), side.onWhole(true));
     leaveSettings(() => {
       open(id);
       setFull(true);
@@ -546,6 +572,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   };
   // A chat full size at a line. `then`: what else shows again after Back.
   const openAt = (id: Id, seq: number, then: () => void) => {
+    if (NEXT) return openThing({ kind: 'chat', id, seq }, then);
     openFull(id);
     setPlace({
       chatId: id,
@@ -599,6 +626,10 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         const shuts = whatShuts({ settings: !!settings, trail: !!trailOf, tree: !!tree, panel, sel, full: !!fullChat, fromHome: page === 'map' && !!cameFrom });
         if (shuts === 'settings') backInSettings();
         else if (shuts === 'trail') closeTrail();
+        else if (NEXT && side.shown) {
+          e.preventDefault();
+          side.onBack();
+        }
         else if (shuts === 'tree') tree!.shut();
         else if (shuts === 'over') shutOver();
         else if (shuts === 'full') {
@@ -769,6 +800,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       () => run({ type: 'remove_chat', chatId }),
       () => {
         if (!was) return;
+        if (NEXT) return open(chatId);
         setSel(chatId);
         setPanel('chat');
         setFull(was.full);
@@ -828,11 +860,11 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const answer = (chatId: Id, requestId: string, allow: boolean) =>
     void run({ type: 'answer_permission', chatId, requestId, allow }).then(() => dispatch({ type: 'permission_answered', chatId, requestId }));
 
-  const older = () => {
+  const older = async () => {
     if (!app || olderBusy) return;
     setOlderBusy(true);
     const first = app.messages[0];
-    conn
+    await conn
       .send({ type: 'get_messages', beforeId: first?.id ?? null, limit: 50 })
       .then(
         (data) => dispatch({ type: 'older_messages', messages: Array.isArray(data) ? (data as Message[]) : [] }),
@@ -918,7 +950,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const logHeight = clampSize(logSize, LOG_HEIGHT, logRoom);
   const sideRoom = sideLimits(width, treeOpen);
   const sideWidth = clampSize(sideSize, sideWidthOf(width), sideRoom);
-  const overlay = panelOpen && width <= NARROW ? sideWidth : 0;
+  const onMap = NEXT && side.shown && chatsOf(model, side.shown)[0]?.projectId;
+  const overlay = NEXT && side.shown ? side.covers : panelOpen && width <= NARROW ? sideWidth : 0;
 
   // Nothing of a project is on the map (its chats may be in done tasks): the map says what to do next.
   const emptyProject =
@@ -1285,6 +1318,32 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             onStartTask={startSuggested}
             onNewChatIn={newChatIn}
           />
+          {NEXT && (
+            <OpenSide
+              {...side}
+              thing={side.shown}
+              model={model}
+              run={run}
+              goOn={goOn}
+              project={shown}
+              onMap={
+                onMap && !(page === 'map' && view === onMap)
+                  ? (t) => {
+                      toMap();
+                      setView(onMap);
+                      side.carry(t, onMap);
+                    }
+                  : undefined
+              }
+              draft={draftFor}
+              onDrafted={() => setDraftFor(null)}
+              onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
+              onMerge={merge}
+              onRemove={remove}
+              onApp={onApp}
+              onOlder={older}
+            />
+          )}
           {trailOf && <TrailView key={JSON.stringify(trailOf)} model={model} conn={conn} run={run} of={trailOf} at={trail!.at} onBack={closeTrail} onHistory={openHistory} onOpenChat={openFromTrail} onFrom={(of, at) => setTrail({ of, here, from: { ...trail!, at } })} onScope={(of) => setTrail({ ...trail!, of, at: undefined })} onReview={(t) => uncover(() => goTask(t.projectId, t.id), 'open the task')} />}
           {settings && (
             <Settings
