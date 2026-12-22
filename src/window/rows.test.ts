@@ -58,6 +58,7 @@ describe('chat view rows', () => {
     expect(mainArg('mcp__orchestrator__ask_many', { asks: [{ chat: 'Red', message: 'q', summary: 'One' }, { chat: 'Blue', message: 'q' }] })).toBe('Red: One; Blue');
     // agy wraps an MCP call's arguments.
     expect(mainArg('mcp__orchestrator__ask', { ServerName: 'orchestrator', ToolName: 'ask', Arguments: { chat: 'Red', message: 'q', summary: 'One' } })).toBe('Red: One');
+    expect(mainArg('mcp__orchestrator__ask', { tool_name: 'orchestrator-0a1b2c3d__ask', tool_input: { chat: 'Red', message: 'q', summary: 'One' } })).toBe('Red: One');
     expect(describeTool('mcp__orchestrator__ask_many', { ServerName: 'orchestrator', ToolName: 'ask_many', Arguments: { asks: [{ chat: 'Red' }, { chat: 'Blue' }] } })).toBe('Asking Red, Blue');
     expect(describeTool('mcp__orchestrator__list_chats', {})).toBe('Looking up the other chats');
     expect(mainArg('Read', { file_path: '/Users/me/r/a.ts' }, '/Users/me')).toBe('~/r/a.ts');
@@ -151,6 +152,25 @@ describe('chat view rows', () => {
     expect(rows.map((r) => r.kind)).toEqual(['error', 'shell', 'text', 'said', 'shell']);
     expect(rows[1]).toMatchObject({ command: 'npm test', end: { exitCode: 1, text: 'failed' } });
     expect(rows[4]).toMatchObject({ command: 'sleep 9', end: null });
+  });
+
+  it('shows where lines are missing, and says nothing of what they may hold', () => {
+    const at = (from: number, items: TranscriptItem[]) => events(items).map((e, i) => ({ ...e, seq: from + i }));
+    const list = [
+      ...at(1, [{ type: 'user_text', text: 'go', from: 'user' }, call('1', 'Bash', { command: 'first' }), done('1'), call('2', 'Bash', { command: 'cut here' })]),
+      // Another process gave the same ids; the call of the first result is among the missing lines.
+      ...at(50, [done('3', 'late'), call('1', 'Bash', { command: 'second' }), done('1', 'second result'), call('k', 'Read', {}, 'agent'), done('k'), { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null }]),
+    ];
+    const lead = at(20, [call('agent', 'Agent', { prompt: 'look' }), { type: 'subagent', callId: 'agent', status: 'started', description: 'Look' }]);
+    const show = (l: TranscriptEvent[], older = lead) => buildRows(l, true, [], new Set(), older).map((r) => (r.kind === 'gap' ? `gap ${r.after}-${r.before}` : r.kind === 'tool' ? `${r.tool.callId}:${r.tool.result ?? r.tool.children.length}` : r.kind));
+    expect(show(list)).toEqual(['user', '1:ok', 'gap 4-50', '1:second result', 'agent:1', 'turn']);
+    expect(show(list.slice(4), [])[0]).toBe('gap 0-50');
+    // Each row is named after the line where it stands, so that a line is found by its number.
+    expect(buildRows(list, true, [], new Set(), lead).map((r) => Number(/\d+$/.exec(r.key)![0]))).toEqual([1, 2, 50, 51, 53, 55]);
+    // Once they are all there, each stands in its place.
+    const between = [...at(5, [done('2', 'mine'), { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null }, call('3', 'Bash', { command: 'long' })]), ...at(8, Array.from({ length: 12 }, () => ({ type: 'assistant_text', text: 'x' }) as TranscriptItem)), ...lead, ...at(22, Array.from({ length: 28 }, () => ({ type: 'assistant_text', text: 'x' }) as TranscriptItem))];
+    const whole = show([...list.slice(0, 4), ...between, ...list.slice(4)]).filter((r) => r !== 'text');
+    expect(whole).toEqual(['user', '1:ok', '2:mine', 'turn', '3:late', 'agent:1', '1:second result', 'turn']);
   });
 
   it('draws only the rows in view of a 5,000-row transcript, keeping the space of the others', () => {

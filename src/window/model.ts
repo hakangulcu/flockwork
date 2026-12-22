@@ -25,10 +25,11 @@ import { claudeModelKey, modelLimitLabel } from '../shared/models';
 import { workingAgents } from './agents';
 
 export { modelLimitLabel };
-import { GIVE_WORK, GO_ON, OWN_REQUESTS, accountProblem } from '../shared/protocol';
+import { GIVE_WORK, GO_ON, OWN_REQUESTS, accountProblem, usedAccount } from '../shared/protocol';
 import { exchanges, type Exchange } from './exchanges';
 import { preview } from './markdown';
 import { asSettings } from './settingsName';
+import { askedOf, present, type Past } from './state/transcript';
 
 const MIN = 60_000;
 
@@ -76,6 +77,8 @@ export const needOf = (c: Chat): string | null => {
 };
 // Where a found chat is open, which the app only shows.
 export const foundPlace = (c: Chat, its = 'a'): string => (c.found === 'claude_app' ? 'the Claude app' : c.found === 'other_app' ? 'another app' : c.found === 'command' ? 'a command' : `${its} terminal`);
+// In place of an account, for a chat in the Claude app whose session file does not say which one it uses.
+export const IN_CLAUDE_APP = { id: 'in-claude-app', name: 'In the Claude app', look: { color: 'gray', icon: 'circle' }, email: null, plan: null, orgName: null } satisfies Partial<Account>;
 // The user waits in its panel to go on with it here: now, not yet, or it is no found chat of the map any more.
 export const goesOnNow = (c: Chat | undefined): boolean | null => (c?.found ? !!c.closedAt : null);
 // A chat that is open outside the app, found there or one the app had already, and asks the user something there.
@@ -335,7 +338,7 @@ const WHERE: Record<Level, string> = { app: 'by your settings', project: 'in thi
 // Why the rules keep an account out of a new chat here, in words for the New chat dialog; null when allowed.
 export function accountBlocked(rules: Effective, account: Pick<Account, 'id' | 'name' | 'provider'>): string | null {
   if (rules.providers && !rules.providers.ids.includes(account.provider)) {
-    const name = account.provider === 'gemini' ? 'Gemini' : account.provider === 'local' ? 'Local' : 'Claude';
+    const name = { claude: 'Claude', gemini: 'Gemini', local: 'Local', grok: 'Grok' }[account.provider];
     return `${name} is not allowed ${WHERE[rules.providers.level]}`;
   }
   if (rules.accounts && !rules.accounts.ids.includes(account.id)) return `${account.name} is not allowed ${WHERE[rules.accounts.level]}`;
@@ -505,6 +508,7 @@ export class Model {
     private readonly answered: Record<Id, { requestId: string; seq: number }[]> = {},
     readonly offline = false, // not connected: nothing is shown as working or waiting
     private readonly seen: readonly string[] = [], // see troubleOf
+    readonly past: Record<Id, Past> = {}, // of the lines that the window does not hold
   ) {
     for (const c of [...app.removedChats, ...app.chats.filter((x) => hidden.has(x.id))]) this.goneById.set(c.id, c);
     // The chats of a hidden one show under its own master meanwhile, where they go once it is removed.
@@ -624,6 +628,12 @@ export class Model {
       testedVersion: null,
     };
   }
+  // The account that a chat uses, as every place names it. A chat in the Claude app may use one that nobody knows: then what
+  // is known of it stands there instead, with an id that is no account's.
+  accountOf(c: Chat): Account {
+    const id = usedAccount(c);
+    return id ? this.account(id) : { ...this.account(c.accountId), ...IN_CLAUDE_APP };
+  }
   limits(accountId: Id): AccountLimits | undefined {
     return this.app.limits.find((l) => l.accountId === accountId);
   }
@@ -702,6 +712,7 @@ export class Model {
       this.now - was.now < MIN / 4 &&
       this.offline === was.offline &&
       this.transcripts[c.id] === was.transcripts[c.id] &&
+      this.past[c.id] === was.past[c.id] &&
       this.answered[c.id] === was.answered[c.id] &&
       this.failed(c) === was.failed(c) &&
       !this.gotSince(was.app.messages).has(c.id) &&
@@ -816,7 +827,7 @@ export class Model {
   }
   limitReset(c: Chat): string | null {
     if (c.limitResetsAt) return c.limitResetsAt;
-    const l = this.limits(c.accountId);
+    const l = this.limits(this.accountOf(c).id);
     if (c.limitModel) {
       const m = l?.models?.[c.limitModel];
       return m?.blockedUntil ?? m?.resetsAt ?? null;
@@ -825,10 +836,15 @@ export class Model {
     return full[0]?.resetsAt ?? null;
   }
 
+  // The newest lines of a chat, with the older ones that still count.
+  linesOf(id: Id): TranscriptEvent[] {
+    return present(this.transcripts[id] ?? [], this.past[id]);
+  }
+
   infoOf(c: Chat): ChatInfo {
     const hit = this.info.get(c.id);
     if (hit) return hit;
-    const events = this.transcripts[c.id] ?? [];
+    const events = this.linesOf(c.id);
     const items = events.map((e) => e.item);
     // Permission requests of the current turn minus the ones answered in it. Only a chat in
     // needs_permission has any: the engine keeps that state until the last one is answered,
@@ -854,7 +870,7 @@ export class Model {
     asks = this.offline || (c.state !== 'asked_you' && c.state !== 'needs_permission') ? [] : asks.filter((q) => !answered.has(q.requestId));
     // Jobs it was given: messages in its transcript, or the log's messages when the transcript is not loaded.
     const sent = this.app.messages.filter((m) => m.to === c.id && (m.kind === 'ask' || m.kind === 'tell' || m.kind === 'open_chat' || m.kind === 'user')).length;
-    const jobs = Math.max(sent, items.filter((i) => i.type === 'user_text').length);
+    const jobs = Math.max(sent, askedOf(this.transcripts[c.id] ?? [], this.past[c.id]));
     // What outlived a quit, a stop or a limit waits for its next turn, which nothing starts by itself.
     const waits = this.offline || isRunning(c) || c.openElsewhere ? 0 : this.app.messages.filter((m) => m.to === c.id && m.status === 'queued' && m.from !== 'app').length;
     const need = this.offline ? null : needOf(c);

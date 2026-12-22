@@ -41,7 +41,7 @@ export const ACCOUNTS: AccountEntry[] = [
   { name: 'Gem', provider: 'gemini', configDir: null, look: LOOK('green', 'star') },
   { name: 'Mac', provider: 'local', configDir: '~/.claude-local', look: LOOK('teal', 'server'), local: { kind: 'ollama', baseUrl: 'http://127.0.0.1:11434', contextWindow: 65_536, maxConcurrent: 1, defaultModel: 'qwen' } },
 ];
-const MODELS: Record<Provider, string[]> = { claude: ['sonnet', 'haiku'], gemini: ['gemini-neon'], local: ['qwen'] };
+const MODELS: Record<Provider, string[]> = { claude: ['sonnet', 'haiku'], gemini: ['gemini-neon'], local: ['qwen'], grok: ['grok'] };
 const CHATS: Record<string, string> = { A: 'Work', B: 'Work', C: 'Personal', D: 'Gem', K: 'Work' }; // K answers for the code of a task
 const NAMES = Object.keys(CHATS);
 
@@ -331,8 +331,9 @@ class Cli implements ChatProcess {
     }
     const what = luck.pick(['toolAsk', 'toolTell', 'toolAskMany'] as const);
     const ask = (chat: string) => ({ chat, message: `m${world.sessions++} from ${this.name}`, reason: 'r' });
-    const said = what === 'toolAskMany' ? engine.toolAskMany(me.id, { asks: [ask(to), ...(other === to ? [] : [ask(other)])] }) : engine[what](me.id, ask(to));
-    await said.then((r) => this.life.say(`${what} of ${this.name} returns: ${r.text}`), (e: Error) => this.life.say(`${what} of ${this.name} fails: ${e.message}`));
+    const one = ask(to);
+    const said = what === 'toolAskMany' ? engine.toolAskMany(me.id, { asks: [one, ...(other === to ? [] : [ask(other)])] }) : engine[what](me.id, one);
+    await said.then((r) => (this.life.say(`${what} of ${this.name} returns: ${r.text}`), world.told(to, one.message, r.text)), (e: Error) => this.life.say(`${what} of ${this.name} fails: ${e.message}`));
   }
 
   private end(resultText: string, error?: string, limited = false): void {
@@ -409,6 +410,7 @@ class World {
   readonly promises = new Promises(() => ({
     chat: (name) => chatNamed(this, name),
     message: (id) => this.store.getMessage(id),
+    inApp: (id) => this.life.engine.snapshot().chats.some((c) => c.id === id),
     queued: (id) => this.store.queuedTo(id),
     given: (id) => atLimit(this.life.engine, id).r?.given ?? [],
     looks: (id) => atLimit(this.life.engine, id).look || !!atLimit(this.life.engine, id).cut,
@@ -446,6 +448,12 @@ class World {
 
   say(line: string): void {
     this.seen.push(`${((Date.now() - this.began) / 1000).toFixed(3)} ${this.plain(line)}`);
+  }
+
+  // What a tell of this text to this chat returned.
+  told(name: string, text: string, said: string): void {
+    const id = said.includes('Your message waits there') && this.store.queuedTo(chatNamed(this, name)?.id ?? 'gone').find((m) => m.text === text)?.id;
+    if (id) this.promises.waits(name, id);
   }
 
   // In the last part: no reset time, or, in every other run, one that has soon passed.
@@ -650,7 +658,7 @@ const STEPS: [number, string, (w: World, luck: Luck, name: string, n: number) =>
     const tool = luck.pick(['toolAsk', 'toolTell'] as const);
     if (!from) return;
     const { life } = w;
-    void life.engine[tool](from.id, { chat: name, message: `note ${n}`, reason: 'r' }).then((r) => life.say(`${tool} ${n} returns: ${r.text}`), (e: Error) => life.say(`${tool} ${n} fails: ${e.message}`));
+    void life.engine[tool](from.id, { chat: name, message: `note ${n}`, reason: 'r' }).then((r) => (life.say(`${tool} ${n} returns: ${r.text}`), life.over || w.told(name, `note ${n}`, r.text)), (e: Error) => life.say(`${tool} ${n} fails: ${e.message}`));
   }],
   [18, 'fill', (w, luck) => {
     const account = luck.pick(['Work', 'Work', 'Personal', 'Spare', 'Gem']);

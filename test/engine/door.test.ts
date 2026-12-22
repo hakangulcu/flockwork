@@ -1,5 +1,5 @@
 // The door of the `orch` command: what a terminal may ask for, and that it gets its own chat and nothing else.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, statSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,10 +22,10 @@ afterEach(async () => {
 });
 
 // Every chat's fake CLI has a screen; what is typed on it is echoed.
-async function begin(): Promise<void> {
+async function begin(dataDir?: string): Promise<void> {
   [terminals, refusal] = [[], null];
   logs.length = 0;
-  h = await startHarness();
+  h = await startHarness({ dataDir });
   for (const adapter of [h.claude, h.gemini]) {
     const start = adapter.start.bind(adapter);
     adapter.start = async (o) => {
@@ -243,6 +243,20 @@ it.each<[string, Partial<OrchStart>, string]>([
   expect(await ended(start)).toContain(why);
   expect(chats()).toEqual([]);
   expect(h.engine.screens.size).toEqual({ cols: 120, rows: 36 });
+});
+
+it("keeps to the company's rules: what is named is refused, and what is not named is one that may be", async () => {
+  await begin();
+  await h.close(true); // the file is there when the app starts
+  const { dataDir } = h;
+  writeFileSync(path.join(dataDir, 'policy.json'), JSON.stringify({ version: 1, vendors: ['claude'], models: ['haiku'] }));
+  await door?.close();
+  await begin(dataDir);
+  await h.setup({});
+  expect(await ended({ cli: 'agy' })).toContain("the company's rules allow only Claude, not Gemini");
+  expect(await ended({ model: 'sonnet' })).toContain('the company\'s rules allow only the models haiku, not "sonnet"');
+  await (await terminal()).until('opened');
+  expect(chats()).toMatchObject([{ model: 'haiku', permissionMode: 'manual' }]);
 });
 
 it('refuses a chat that calls, also before it reads what it wants, and everything before a start', async () => {

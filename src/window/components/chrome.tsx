@@ -1,7 +1,7 @@
 // The parts around the map: the chat tree and the status bar.
 import { useEffect, useRef, useState } from 'react';
 import type { NewBuild, NotesOff, OrchestratorBridge } from '../../main/bridge';
-import type { Account, Chat, Id } from '../../shared/protocol';
+import { usedAccount, type Account, type Chat, type Id } from '../../shared/protocol';
 import type { ConnectionStatus } from '../state/client';
 import { useSession } from '../state/session';
 import { Model, clock, isRunning, limitsText, resetTime, isWorking } from '../model';
@@ -59,7 +59,7 @@ export function Tree(props: {
           {pName && <small className="pmeta"> · {pName}</small>}
         </span>
         <Word is={model.dot(c)}>{model.word(c)}</Word>
-        <AccountIcon account={model.account(c.accountId)} />
+        <AccountIcon account={model.accountOf(c)} />
       </button>
     );
   };
@@ -373,7 +373,7 @@ export function Tree(props: {
         Accounts{only && <button onClick={() => props.onOnly(null)}>Show all</button>}
       </h3>
       {model.accounts.map((a) => {
-        const ac = cs.filter((c) => c.accountId === a.id);
+        const ac = cs.filter((c) => usedAccount(c) === a.id);
         return (
           <button
             key={a.id}

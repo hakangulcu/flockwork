@@ -1,9 +1,10 @@
 // The trail of an order as the window lists it: which steps show with this filter and these folds, and the words for them.
 // Pure: no React, no I/O.
-import type { Trail, TrailKind, TrailStep, TrailTag } from '../shared/protocol';
+import type { CheckKind, Id, Trail, TrailKind, TrailOf, TrailStep, TrailSummary, TrailTag } from '../shared/protocol';
+import { failLine } from '../shared/checks';
 import { toolArgs } from '../shared/describe';
 import { callKind, editedFile, isReading, readOf } from '../shared/trail';
-import type { Shape } from './model';
+import { clock, shortPath, type Model, type Shape } from './model';
 import { mainArg, toolName, type ToolCall } from './rows';
 
 export type TrailFilter = 'all' | TrailTag;
@@ -33,7 +34,9 @@ export function opensAt(trail: Trail, at: string | null = trail.at): (s: TrailSt
   const path = new Set<string | null>();
   const byId = new Map(trail.steps.map((s) => [s.id, s]));
   for (let id: string | null = at; id && !path.has(id); id = byId.get(id)?.parentId ?? null) path.add(id);
-  return (s) => trail.steps.length <= ALL_OPEN || !s.parentId || path.has(s.id) || s.state === 'working' || s.state === 'waiting';
+  // Of the many orders of a task only the one asked for.
+  const alone = trail.steps.filter((s) => !s.parentId).length === 1;
+  return (s) => trail.steps.length <= ALL_OPEN || (alone && !s.parentId) || path.has(s.id) || s.state === 'working' || s.state === 'waiting';
 }
 
 // Commands of one worker that stand in a row, more than a few: the step that stands for them, by the id of each.
@@ -217,7 +220,102 @@ export function lineOf(t: ToolCall): { text: string; more: number } {
 // Why a call failed, in one line of what it printed.
 export function whyFailed(t: ToolCall): string {
   if (/^The user refused this/.test(t.result ?? '')) return 'You refused it';
-  const lines = (t.result ?? '').split('\n').map((l) => l.trim()).filter((l) => l && !/^(exit code \d+|>.*)$/i.test(l));
-  const line = lines.find((l) => /\b(fail|error|not found|denied|cannot)/i.test(l)) ?? lines[0];
-  return line ? `Failed: ${line.replace(/^(FAIL(ED)?|Error)\b:?\s*/i, '').slice(0, 120) || line}` : 'Failed';
+  const line = failLine(t.result ?? '');
+  return line ? `Failed: ${line}` : 'Failed';
+}
+
+/* ---------- the summary ---------- */
+
+const CHECK: Record<CheckKind, string> = { test: 'tests', types: 'types', build: 'build' };
+const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+const END = { passed: 'passed', failed: 'failed', running: '', unknown: 'ran, the result is not known' } as const;
+const SHAPE: Record<keyof typeof END, Shape> = { passed: 'done', failed: 'crashed', running: 'working', unknown: 'paused' };
+
+// "11:51 AM", of another day with it: "Sun 11:51 AM", "Dec 3, 11:51 AM".
+export function when(iso: string, now = Date.now()): string {
+  const at = new Date(iso);
+  if (at.toDateString() === new Date(now).toDateString()) return clock(iso);
+  return now - at.getTime() < 6 * 86_400_000 ? `${at.toLocaleDateString('en', { weekday: 'short' })} ${clock(iso)}` : `${at.toLocaleDateString('en', { month: 'short', day: 'numeric' })}, ${clock(iso)}`;
+}
+
+export interface CheckRow {
+  words: string; // "Types and tests passed", "src/a.test.ts passed", "Tests passed in web"
+  is: Shape;
+  text: string; // the command
+  chatId: Id;
+  by: Id | 'user';
+  at: string;
+  after?: string; // "3 files changed after it"
+  covered?: true;
+  step: string;
+}
+type OneCheck = TrailSummary['checks'][number];
+
+// What a check that did not run everything was run for: one file or folder by its name.
+function picked({ kind, name }: OneCheck): string {
+  const words = name.split(' ');
+  if (kind !== 'test' || !words.every((w) => /[/.]/.test(w) && !w.startsWith('-'))) return `${upper(CHECK[kind])} (${name.length > 40 ? `${name.slice(0, 40)}…` : name})`;
+  const first = words[0]!.length > 48 ? `…${words[0]!.slice(-47)}` : words[0]!;
+  return words.length > 1 ? `${first} and ${words.length - 1} more` : first;
+}
+const inWhich = ({ folder }: OneCheck): string => (folder === undefined ? '' : folder === null ? ', its folder is not known' : ` in ${folder.startsWith('/') ? shortPath(folder) : folder}`);
+
+function changesAfter({ after: { files, commands, more } }: OneCheck): string | undefined {
+  const did = [files && `${count(files, 'file', 'files')} changed after it`, commands && `${count(commands, 'command', 'commands')} ran after it that may have changed files`].filter(Boolean).join(', and ');
+  return did || (more ? 'What other chats did after it is not all read' : undefined);
+}
+
+// What one command checked in one folder is one row, in the order of the summary.
+export function checkRows({ checks }: TrailSummary): CheckRow[] {
+  const groups = new Map<string, OneCheck[]>();
+  for (const [i, c] of checks.entries()) {
+    const key = c.name ? String(i) : `${c.step} ${c.at} ${c.end} ${c.folder}`;
+    groups.set(key, [...(groups.get(key) ?? []), c]);
+  }
+  return [...groups.values()].map((g) => {
+    const first = g[0]!;
+    const { end, text, chatId, by, at, covered, step } = first;
+    const kinds = g.map((c) => CHECK[c.kind]);
+    const what = first.name ? picked(first) : kinds.length > 1 ? `${kinds.slice(0, -1).join(', ')} and ${kinds.at(-1)}` : kinds[0]!;
+    const after = changesAfter(first);
+    return { words: end === 'running' ? `Now running: ${what}${inWhich(first)}` : `${first.name ? what : upper(what)} ${END[end]}${inWhich(first)}`, is: covered ? 'paused' : SHAPE[end], text, chatId, by, at, ...(covered ? { covered } : after ? { after } : {}), step };
+  });
+}
+
+export function decisionText(d: TrailSummary['decisions'][number]): string {
+  if (d.answer) return `You said: ${d.answer}`;
+  return { question: 'The app does not know your answer', allowed: 'You allowed it', refused: 'You refused it', unknown: 'The app does not know your answer', waiting: 'It waits for you' }[d.kind];
+}
+
+export const noTest = (s: TrailSummary): string => (s.partial ? 'No test run was seen, but not all of the work was read' : 'No test was run');
+
+// The same in two to four lines. step: where a click on it leads; title: what the line has no room for.
+export function sumLines(s: TrailSummary): { text: string; title?: string; is?: Shape; step?: string }[] {
+  const [check] = checkRows({ ...s, checks: s.checks.filter((c) => c.kind === 'test') });
+  const { files, added, removed } = s.changed;
+  const own = s.files.find((f) => !f.away);
+  const { open, maybe, settled } = s.counts;
+  const of = (...kinds: TrailSummary['decisions'][number]['kind'][]) => s.decisions.filter((d) => kinds.includes(d.kind));
+  const [answered, refused, waits] = [s.decisions.filter((d) => d.answer), of('refused'), of('waiting')];
+  const said = [answered.length && `answered ${count(answered.length, 'question', 'questions')}`, refused.length && `refused ${count(refused.length, 'command', 'commands')}`].filter(Boolean).join(' and ');
+  const decided = waits[0] ?? refused.at(-1) ?? answered.at(-1);
+  const trouble = open ? count(open, 'problem is open', 'problems are open') : maybe ? `${count(maybe, 'problem', 'problems')} may still be open` : `${count(settled, 'problem', 'problems')}, settled`;
+  return [
+    check ? { text: [check.words, check.after].filter(Boolean).join(', '), title: check.text, is: check.is, step: check.step } : { text: noTest(s) },
+    { text: files ? `${count(files, 'file', 'files')} changed, +${added} −${removed}` : 'No file was changed with an edit tool', ...(own ? { step: own.step } : {}) },
+    ...(s.problems[0] ? [{ text: trouble, is: open ? ('crashed' as const) : maybe ? ('paused' as const) : ('done' as const), step: s.problems[0].step }] : []),
+    ...(decided ? [{ text: waits.length ? 'It waits for your answer' : `You ${said}`, ...(waits.length ? { is: 'waiting' as const } : {}), step: decided.step }] : []),
+    ...(s.partial ? [{ text: 'Not all of the work was read' }] : []),
+  ];
+}
+
+/* ---------- which trail ---------- */
+
+// "What happened" of a chat in a task is that of the whole task; one order, or one message, stays what was asked for.
+export function wholeTask(model: Pick<Model, 'named' | 'task' | 'standsIn'>, of: TrailOf): TrailOf {
+  if (!('chatId' in of) || 'taskId' in of || of.seq !== undefined) return of;
+  const chat = model.named(of.chatId);
+  const taskId = chat && (model.task(chat.taskId)?.id ?? model.task(model.standsIn(chat))?.id);
+  return taskId ? { taskId, chatId: chat.id } : of;
 }

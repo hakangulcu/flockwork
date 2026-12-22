@@ -1,7 +1,9 @@
 // The step before Finish in the task panel: brings the task's branch into its base, or pushes it when the project has a
 // remote. What it shows is read from git again whenever the task or its coder changes, or the window gets the focus.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Chat, CoderJob, FileDiff, MergeChanges, MergeFile, MergeState, Task, WindowCommandBody } from '../../shared/protocol';
+import type { Chat, CoderJob, FileDiff, MergeChanges, MergeFile, MergeState, OpenWith, Task, WindowCommandBody } from '../../shared/protocol';
+import { fileLine, type OpenLine } from '../openIn';
+import type { SameWorkLine } from '../sameWork';
 import { DiffView } from './chat';
 import { RequestButton } from './AllowButton';
 import { useCopy } from './Markdown';
@@ -11,8 +13,9 @@ type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
 
 const ASK: Record<CoderJob, string> = { commit: 'Ask the coder to commit', merge: 'Let the coder resolve it', pull: 'Let the coder merge them' };
 
+// same: who else changed the same files, to know before the button is pressed.
 // onFinish: the task can be closed from here, the main thing to do once its work is in.
-export function MergeBox({ t, coder, run, onFinish }: { t: Task; coder: Chat | undefined; run: Run; onFinish?(): void }) {
+export function MergeBox({ t, coder, run, same, openWith, onFinish }: { t: Task; coder: Chat | undefined; run: Run; same: readonly SameWorkLine[]; openWith?: OpenWith; onFinish?(): void }) {
   const [m, setM] = useState<MergeState | null>(null);
   const [error, setError] = useState('');
   const [doing, setDoing] = useState<'merge' | 'push' | 'look' | 'ask' | null>(null);
@@ -73,7 +76,7 @@ export function MergeBox({ t, coder, run, onFinish }: { t: Task; coder: Chat | u
   const commits = `${m.commits} commit${m.commits === 1 ? '' : 's'}`;
   if (running) {
     return (
-      <Box title={running === 'merge' ? `Merging ${m.branch} into ${m.base}…` : `Pushing ${m.branch}…`}>
+      <Box same={same} title={running === 'merge' ? `Merging ${m.branch} into ${m.base}…` : `Pushing ${m.branch}…`}>
         <RequestButton key="cancel" requestKey={`${t.id}:cancel`} disabled={cancelling} onPress={cancel}>
           {cancelling ? 'Cancelling…' : 'Cancel'}
         </RequestButton>
@@ -82,10 +85,10 @@ export function MergeBox({ t, coder, run, onFinish }: { t: Task; coder: Chat | u
   }
   switch (m.step) {
     case 'empty':
-      return <Box title={`Nothing to ${m.way} yet`} text={`${m.branch} has no work of its own.`} />;
+      return <Box same={same} title={`Nothing to ${m.way} yet`} text={`${m.branch} has no work of its own.`} />;
     case 'blocked':
       return (
-        <Box kept title={`Cannot ${m.way} yet`} text={`${m.blocker!.text.replace(/^the /, 'The ')}${m.blocker!.items.length ? ':' : '.'}`} files={m.blocker!.items} note={m.blocker!.fix}>
+        <Box kept same={same} title={`Cannot ${m.way} yet`} text={`${m.blocker!.text.replace(/^the /, 'The ')}${m.blocker!.items.length ? ':' : '.'}`} files={m.blocker!.items} note={m.blocker!.fix}>
           {m.blocker!.ask && ask(m.blocker!.ask)}
           {again}
         </Box>
@@ -94,6 +97,7 @@ export function MergeBox({ t, coder, run, onFinish }: { t: Task; coder: Chat | u
       return (
         <Box
           kept
+          same={same}
           title={m.unfinished ? `A merge of ${m.base} is not finished` : `${m.branch} conflicts with ${m.base}`}
           text={m.conflicts.length ? 'Both changed the same lines in:' : 'Its conflicts are resolved, but it is not committed.'}
           files={m.conflicts}
@@ -109,7 +113,7 @@ export function MergeBox({ t, coder, run, onFinish }: { t: Task; coder: Chat | u
       );
     case 'landed':
       return (
-        <Box title={`${m.branch} is in ${m.base}`} text="Finish closes the task when you are done with it.">
+        <Box same={same} title={`${m.branch} is in ${m.base}`} text="Finish closes the task when you are done with it.">
           {onFinish && (
             <RequestButton key="finish" requestKey={`${t.id}:finish`} kind="filled" onPress={onFinish}>
               Finish task
@@ -123,6 +127,7 @@ export function MergeBox({ t, coder, run, onFinish }: { t: Task; coder: Chat | u
       const conflicts = push && m.conflicts.length > 0;
       return (
         <Box
+          same={same}
           title={m.step === 'pushed' ? 'Pushed, in review' : `Ready to ${m.way}`}
           text={
             m.step === 'pushed'
@@ -135,7 +140,7 @@ export function MergeBox({ t, coder, run, onFinish }: { t: Task; coder: Chat | u
           note={changed ? `Nothing was ${push ? 'pushed' : 'merged'}: it changed after you looked. This is how it is now.` : undefined}
           filesTitle={`It conflicts with ${m.base} in:`}
           after={push && (m.step === 'pushed' || m.link) ? <Copy text={m.link ?? m.branch} note={m.link ? 'Open this page to start the pull request:' : 'Start the pull request from this branch:'} /> : null}
-          below={m.step === 'ready' && <Changes key={`${m.at.head} ${m.at.base}`} t={t} m={m} run={run} stale={look} />}
+          below={m.step === 'ready' && <Changes key={`${m.at.head} ${m.at.base}`} t={t} m={m} run={run} openWith={openWith} stale={look} />}
         >
           {m.step === 'ready' && (
             <RequestButton key={m.way} requestKey={`${t.id}:${m.way}:${m.at.head}:${m.at.base}`} kind="filled" disabled={!!doing} onPress={() => act(m.way, { type: push ? 'push_task' : 'merge_task', taskId: t.id, at: m.at })}>
@@ -153,7 +158,7 @@ const FILES = 8; // shown before "Show all"
 const counted = (count: number, what: string) => `${count.toLocaleString('en')} ${what}${count === 1 ? '' : 's'}`;
 
 // What the button brings in. It stands below the button, which so stays where it is while this loads and unfolds.
-function Changes({ t, m, run, stale }: { t: Task; m: MergeState; run: Run; stale: () => void }) {
+function Changes({ t, m, run, openWith, stale }: { t: Task; m: MergeState; run: Run; openWith?: OpenWith; stale: () => void }) {
   const [c, setC] = useState<MergeChanges | null>(null);
   const [error, setError] = useState('');
   const [all, setAll] = useState(false);
@@ -196,8 +201,8 @@ function Changes({ t, m, run, stale }: { t: Task; m: MergeState; run: Run; stale
         )}
       </p>
       <ul>
-        {files.map((f) => (
-          <File key={f.path} f={f} id={`merge ${at.head} ${at.base} ${f.path}`} diff={diff} />
+        {files.map((f, no) => (
+          <File key={f.path} f={f} open={fileLine(openWith, run, t.id, f.path, { at, no })} id={`merge ${at.head} ${at.base} ${f.path}`} diff={diff} />
         ))}
       </ul>
       {fold && (
@@ -210,7 +215,7 @@ function Changes({ t, m, run, stale }: { t: Task; m: MergeState; run: Run; stale
   );
 }
 
-function File({ f, id, diff }: { f: MergeFile; id: string; diff: (path: string) => Promise<FileDiff | null> }) {
+function File({ f, id, open: opens, diff }: { f: MergeFile; id: string; open: OpenLine | null; diff: (path: string) => Promise<FileDiff | null> }) {
   const [open, setOpen] = useState(false);
   const [d, setD] = useState<FileDiff | null>(null);
   const [error, setError] = useState('');
@@ -241,13 +246,19 @@ function File({ f, id, diff }: { f: MergeFile; id: string; diff: (path: string) 
         )}
       </button>
       {open && f.from && <p className="note">Was {f.from}</p>}
+      {open && opens && f.kind !== 'deleted' && (
+        <Button small title={opens.title} onClick={opens.onPick}>
+          {opens.label}
+        </Button>
+      )}
       {open && (d ? <DiffView diff={d} id={id} /> : <p className="note">{error || none || 'Reading…'}</p>)}
     </li>
   );
 }
 
-function Box({ title, text, files = [], filesTitle, note, after, below, kept, children }: {
+function Box({ title, same, text, files = [], filesTitle, note, after, below, kept, children }: {
   title: string;
+  same: readonly SameWorkLine[];
   text?: string;
   files?: string[];
   filesTitle?: string;
@@ -278,6 +289,11 @@ function Box({ title, text, files = [], filesTitle, note, after, below, kept, ch
       )}
       {note && <p className="note">{note}</p>}
       {after}
+      {same.map((s) => (
+        <p key={s.key} title={s.files || undefined}>
+          {s.text}
+        </p>
+      ))}
       {children && <Actions>{children}</Actions>}
       {below}
     </Card>

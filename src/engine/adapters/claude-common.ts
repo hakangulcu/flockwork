@@ -1,12 +1,13 @@
 // What the two ways of running `claude` share: with a screen of its own (claude-screen.ts) and without (claude.ts).
 
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Account, FileDiff, ImageRef, PermissionMode, TranscriptItem, UserQuestion } from '../../shared/protocol.js';
 import { chatEnv, expandHome, imageNote } from './common.js';
 import { fromStructuredPatch, lineDiff } from './diff.js';
-import { TOOL_TIMEOUT_MS, type StartOptions } from './types.js';
+import { TOOL_TIMEOUT_MS, type StartOptions, type Used } from './types.js';
 
 export const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
 // A reading chat (every chat but a task's coder) runs without these, and so do its subagents and theirs, also one whose type
@@ -54,7 +55,11 @@ export function claudeArgs(options: StartOptions, sessionId: string, mcpConfigFi
     ...(mcpConfigFile ? ['--mcp-config', mcpConfigFile, '--allowedTools', `mcp__${options.mcp.name}__*`] : []),
   ];
   // The CLI's screen warns of a name it does not know, and the versions with the hooks a screen needs have no MultiEdit.
-  if (options.readOnly) args.push('--disallowedTools', READER_DISALLOWED_TOOLS.filter((t) => !options.screen || t !== 'MultiEdit').join(','));
+  const disallowed = [
+    ...(options.readOnly ? READER_DISALLOWED_TOOLS.filter((t) => !options.screen || t !== 'MultiEdit') : []),
+    ...(options.forbids?.push ? ['Bash(git push:*)', 'Bash(gh pr create:*)'] : []),
+  ];
+  if (disallowed.length) args.push('--disallowedTools', disallowed.join(','));
   if (options.effort) args.push('--effort', options.effort);
   if (options.instructions) args.push('--append-system-prompt', options.instructions);
   if (options.resumeSessionId) {
@@ -151,6 +156,22 @@ export interface PreparedFork {
   stagedPath: string | null;
 }
 
+const LARGE_BYTES = 8 * 1024 * 1024;
+
+// Nothing else in the engine runs meanwhile, and a long session has hundreds of megabytes: 100 take over 0.1 s. cp -c lets
+// both files share their blocks until one changes, in a few ms whatever the size; Node cannot (COPYFILE_FICLONE copies).
+function copySession(from: string, to: string): void {
+  if (statSync(from).size >= LARGE_BYTES) {
+    try {
+      execFileSync('/bin/cp', ['-c', from, to], { stdio: 'ignore' });
+      return utimesSync(to, new Date(), new Date()); // as of a copy
+    } catch {
+      // another disk, or no program can start just now
+    }
+  }
+  copyFileSync(from, to);
+}
+
 // Stages a Claude session's .jsonl for --resume <id> --fork-session in another account or folder.
 // Never overwrites an existing file and never modifies the source.
 export function prepareFork(options: PrepareForkOptions): PreparedFork | null {
@@ -170,7 +191,7 @@ export function prepareFork(options: PrepareForkOptions): PreparedFork | null {
   mkdirSync(dstDir, { recursive: true });
   const tmpFile = path.join(dstDir, `.${options.sessionId}.${randomUUID()}.tmp`);
   try {
-    copyFileSync(found.file, tmpFile);
+    copySession(found.file, tmpFile);
     linkSync(tmpFile, dstFile); // atomic EEXIST guard: never overwrites a file that was there before
     return { sessionId: options.sessionId, sourcePath: found.file, stagedPath: dstFile };
   } catch {
@@ -194,6 +215,9 @@ export function removeStagedFork(stagedPath: string | null | undefined, sourcePa
 export function cliPermissionMode(mode: PermissionMode): string {
   return mode === 'auto' ? 'auto' : mode === 'accept_edits' ? 'acceptEdits' : 'manual';
 }
+
+// Is the CLI in the mode that it would start in with this setting? A mode of its own (plan) or a looser one is no setting.
+export const startsInMode = (is: string, mode: PermissionMode): boolean => (is === 'default' ? 'manual' : is) === cliPermissionMode(mode);
 
 export function claudeEnv(account: Account, home: string): NodeJS.ProcessEnv {
   const env = chatEnv();
@@ -285,4 +309,11 @@ function editDiff(name: string, input: Json | undefined, result: Json | undefine
 
 export function num(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+// What a reply used, from any of its lines: each repeats it, and only the last one has all of its output.
+export function usedBy(message: Json | undefined, at: string): Used | null {
+  const u = message?.usage;
+  if (!u || typeof message.id !== 'string' || !message.id || message.model === '<synthetic>' || num(u.output_tokens) === null) return null;
+  return { id: message.id, at, input: (num(u.input_tokens) ?? 0) + (num(u.cache_creation_input_tokens) ?? 0), output: num(u.output_tokens)!, cached: num(u.cache_read_input_tokens) };
 }

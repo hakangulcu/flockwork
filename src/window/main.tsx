@@ -55,6 +55,10 @@ async function start() {
     const { PartsPage } = await import('./demo/PartsPage');
     return render(<PartsPage />);
   }
+  if (info.mode === 'demo' && params.has('stage')) {
+    const { StagePage } = await import('./demo/StagePage');
+    return render(<StagePage />);
+  }
   const day = params.get('day');
   const conn: Connection =
     info.mode === 'engine'

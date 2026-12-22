@@ -1,6 +1,6 @@
 // Loaded into the app's engine before its own code. Says how long the engine's event loop stood still, what helpers it
 // started (ps, lsof, git), and where it listens. It changes nothing in the engine.
-const { LOAD_CONTROL } = process.env;
+const { LOAD_CONTROL, LOAD_BLOCK = 50 } = process.env;
 delete process.env.NODE_OPTIONS; // not for what the engine starts
 if (LOAD_CONTROL && process.argv[1]?.endsWith('main.js')) {
   const net = require('node:net');
@@ -37,7 +37,7 @@ if (LOAD_CONTROL && process.argv[1]?.endsWith('main.js')) {
   const tick = () => {
     const now = performance.now();
     const used = process.cpuUsage(cpu);
-    if (now - last - TICK >= 50) tell({ type: 'block', at: Date.now(), ms: Math.round(now - last - TICK), cpu: Math.round((used.user + used.system) / 1000) });
+    if (now - last - TICK >= LOAD_BLOCK) tell({ type: 'block', at: Date.now(), ms: Math.round(now - last - TICK), cpu: Math.round((used.user + used.system) / 1000) });
     last = now;
     cpu = process.cpuUsage();
   };

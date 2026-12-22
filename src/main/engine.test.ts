@@ -43,7 +43,7 @@ describe('launchEngine', () => {
   it('refuses an engine whose first line is not a ready line of this protocol', async () => {
     await expect(launchEngine({ ...quiet, enginePath: fakeEngine(`console.log('hello')`) }).ready).rejects.toThrow('not JSON');
     const old = JSON.stringify({ type: 'ready', port: 1, token: 't', protocolVersion: PROTOCOL_VERSION + 1 });
-    await expect(launchEngine({ ...quiet, enginePath: fakeEngine(`console.log(${JSON.stringify(old)})`) }).ready).rejects.toThrow('protocol');
+    await expect(launchEngine({ ...quiet, enginePath: fakeEngine(`console.log(${JSON.stringify(old)})`) }).ready).rejects.toThrow('Quit it and start it again');
   });
 
   it('stops an engine that is still starting', async () => {

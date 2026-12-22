@@ -27,6 +27,9 @@ export interface LaunchOptions {
   log?: (line: string) => void;
 }
 
+// The window and the engine are not of the same build: to try again does not help.
+export class OtherVersion extends Error {}
+
 export function parseReady(line: string): EngineReady {
   let value: unknown;
   try {
@@ -39,7 +42,7 @@ export function parseReady(line: string): EngineReady {
     throw new Error(`The engine's first line is not a ready line: ${line.slice(0, 120)}`);
   }
   if (r.protocolVersion !== PROTOCOL_VERSION) {
-    throw new Error(`The engine speaks protocol ${String(r.protocolVersion)}, the window speaks ${PROTOCOL_VERSION}.`);
+    throw new OtherVersion(`The app was updated while it ran (protocol ${PROTOCOL_VERSION} is open, ${String(r.protocolVersion)} is built). Quit it and start it again; your chats are kept.`);
   }
   return r as EngineReady;
 }

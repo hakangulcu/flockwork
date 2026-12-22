@@ -2,13 +2,13 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 39;
+export const PROTOCOL_VERSION = 52;
 
 /* ---------- basics ---------- */
 
 export type Id = string; // random and stable, made by the engine
 export type IsoTime = string; // new Date().toISOString()
-export type Provider = 'claude' | 'gemini' | 'local';
+export type Provider = 'claude' | 'gemini' | 'local' | 'grok';
 export type PermissionMode = 'auto' | 'accept_edits' | 'manual';
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
@@ -107,6 +107,7 @@ export function accountProblem(
   }
   const claude = a.provider === 'claude';
   if (a.installed === false) {
+    if (a.provider === 'grok') return { what: 'the Grok CLI (grok) is not installed', fix: `Install Grok Build as xAI's official page says, sign in, ${rescan}.` };
     return claude
       ? { what: 'Claude Code (claude) is not installed', fix: `Install Claude Code as its official "Set up Claude Code" page says, sign in, ${rescan}.` }
       : { what: 'the Antigravity CLI (agy) is not installed', fix: `Install the Antigravity CLI from Google's official Antigravity page, sign in with agy, ${rescan}.` };
@@ -164,6 +165,39 @@ export interface LimitPace {
   fullAt: IsoTime; // about
   resetsAt: IsoTime;
   goodUntil: IsoTime; // later than this it says nothing any more
+}
+
+/* ---------- what was used, and what moved ---------- */
+
+// Of one chat, task or account, its agents too.
+export interface UseSum {
+  tokens: { input: number; output: number; cached: number | null } | null; // null: the CLI does not report them. cached: read from the cache
+  agents?: number; // so many agents are in it. Missing: none
+  gaps?: true; // some turns were not reported: it is more than this
+  workMs: number; // how long chats were at work, side by side ones added up
+}
+
+// About how many percent of an account's whole limit it took; null: that cannot be said. Always an estimate: the CLI only
+// says how full the account is.
+export interface UseShare {
+  accountId: Id;
+  week: number | null; // of the account's own week
+  fiveHours: number | null;
+}
+
+// today: since midnight. week: since Monday.
+export interface UseState {
+  chats: { chatId: Id; today: UseSum; week: UseSum; shares: UseShare[] }[];
+  tasks: { taskId: Id; today: UseSum; week: UseSum; shares: UseShare[] }[]; // with the chats that were removed since
+  accounts: { accountId: Id; today: UseSum; week: UseSum }[];
+}
+
+export type ProgressKind = 'commit' | 'file' | 'check' | 'answer' | 'decision';
+
+export interface TaskProgress {
+  taskId: Id;
+  last: { at: IsoTime; kind: ProgressKind; text: string } | null; // the last thing that counts
+  stalled: { since: IsoTime; why: string } | null; // its chats are busy, and nothing that counts came since then
 }
 
 /* ---------- projects and tasks ---------- */
@@ -297,6 +331,15 @@ export interface MergeChanges {
   removed: number;
 }
 
+// Where the user can open the folder of a task or a chat, or a task's changed file: what the engine found on this Mac.
+export type OpenIn = 'editor' | 'finder' | 'terminal' | 'github'; // github: the page of the pushed branch
+export interface OpenWith {
+  editors: { id: string; name: string }[];
+  terminals: { id: string; name: string }[];
+  editor: string | null; // the id of the one it opens in: the user's choice, else the first one; null: none is there
+  terminal: string | null;
+}
+
 export interface MergeFile {
   path: string; // from the repository's root
   kind: 'changed' | 'new' | 'deleted' | 'renamed';
@@ -307,6 +350,25 @@ export interface MergeFile {
 // What the user can ask a task's coder for with one click, on the way to a merge: commit the work, merge the base,
 // merge what others pushed to the branch.
 export type CoderJob = 'commit' | 'merge' | 'pull';
+
+// Two chats work on the same files and nothing of it is merged yet, as git and their edits say for certain. It is gone by
+// itself once one of them is merged, taken back or closed.
+export interface SameWork {
+  id: string; // stays the same for the same two
+  // tasks: both tasks changed these files. main: a chat changes them in the project's main folder, and a task has changed
+  // them. folder: both chats wrote in one folder while both were at work.
+  kind: 'tasks' | 'main' | 'folder';
+  sides: [SameWorkSide, SameWorkSide]; // of 'main' the first is the chat in the main folder
+  files: string[]; // from the repository's root, by name, the first ones
+  fileCount: number;
+  since: IsoTime; // when the second of them began with it
+  usual?: true; // all of them are files that many tasks have changed: the chats are not told
+}
+
+export interface SameWorkSide {
+  chatId: Id | null; // null: the app does not know who
+  taskId: Id | null;
+}
 
 /* ---------- chats ---------- */
 
@@ -346,13 +408,49 @@ export interface ChatMoved {
   mode: 'fork' | 'brief';
 }
 
+// The few words of a chat that the engine keeps for a page. Not to be shown as they are: chatSays, taskSays, nameOf and isNew
+// in says.ts read them.
+export interface ChatWords {
+  seq: number; // the line of its transcript up to which they go
+  name?: { of: string; text: string }; // the first sentence of its first order, while its name (`of`) is only the start of that
+  asked?: { text: string; at: IsoTime; byChat?: true }; // the user's last order, in one sentence. byChat: a command of another chat gave it
+  orderAt?: IsoTime; // its newest order, whoever gave it
+  orderBy?: 'user' | 'chat';
+  // The last sentence it wrote that tells something. midWork: it went on after it, or was cut. weak: there is no better one.
+  // verdict: its whole answer was "No." or "Done.". word: it was one other word.
+  said?: { text: string; at: IsoTime; midWork?: true; weak?: true; verdict?: true; word?: true };
+  shortAt?: IsoTime; // when it last answered without a sentence, as with "Understood."
+  answeredAt?: IsoTime; // when it last wrote anything
+  userAt?: IsoTime; // when the user last wrote to it or interrupted it, here or outside
+  // What it asks the user now, all its questions. byApp: in the app's words. own: one of OWN_REQUESTS.
+  asks?: { text: string; at: IsoTime; id: Id; byApp?: true; own?: true };
+  // Its tool calls that have no result yet, as requests: outside, one may wait for the user's yes. Without a text: an agent, or
+  // a call of one. An empty id: lines were left out, so there may be more.
+  calls?: { id: Id; text?: string }[];
+  failed?: { text: string; at: IsoTime }; // the error after which nothing came
+}
+
+export interface TaskTime {
+  id: Id;
+  from: IsoTime;
+  to?: IsoTime; // missing: it is still in it
+  cwd?: string; // with "to": the folder that it worked in then
+}
+
 export interface Chat {
   id: Id;
   name: string;
   accountId: Id;
   projectId: Id;
   taskId: Id | null; // null = a shared chat, outside any task
+  // The tasks that it is or was in, oldest first: only what it did in that time is work for the task. Missing: it was in none,
+  // or came into taskId before the app kept this (protocol 44).
+  tasks?: TaskTime[];
   parentId: Id | null; // the master that opened it; null = top level
+  // The chat of the Claude app that started this one there, for another job: the two are no team, so it is no parentId, and
+  // it can be in another project. chatId null: that one is not in the app. name: what the Claude app called it then, if known.
+  // Missing or null: none did, or the app does not know.
+  startedBy?: { chatId: Id | null; name: string | null } | null;
   isCoder: boolean;
   model: string;
   effort: Effort | null;
@@ -395,10 +493,13 @@ export interface Chat {
   // Which lines of its transcript come from a session file, as numbers from and to (null: it still runs outside, or is found).
   // The newest ones. Missing: none, or the app took it up before 35.
   outside?: [number, number | null][];
-  // The app shows this chat by itself because it was open there on this Mac. Only a view, also once it is closed there: no
+  // The app shows this chat by itself because it was open there on this Mac, or wrote with one that is. Only a view, also once it is closed there: no
   // message goes in, other chats do not see it. take_over_chat makes it a chat of the app. Missing or null: it is one.
   // command: a command of another chat runs it (claude -p, agy -p), so there is no window to close.
   found?: 'terminal' | 'claude_app' | 'other_app' | 'command' | null;
+  // A found chat in the Claude app, which has a sign-in of its own: the account whose limits it uses, where its session file
+  // says so for certain; null: not known. accountId is then only the account whose folder holds the file. Read usedAccount.
+  runsOn?: Id | null;
   closedAt?: IsoTime | null; // a found chat: since when it is closed there; null: it is open
   // A found chat that is not on the map any more: closed for 30 minutes, or its terminal went on with another session. It
   // comes back as it was when it is opened again; 14 days after it was closed the app drops its copy, unless it has a message
@@ -407,6 +508,8 @@ export interface Chat {
   limitResetsAt: IsoTime | null; // while state is 'account_limit': when the account or model limit resets, if known
   limitModel?: string | null; // while state is 'account_limit': model family (e.g. 'fable') when only that model is full, not the whole account
   unread: boolean;
+  lookedAt?: IsoTime; // when the user last had it open in the window. Missing: never (isNew in says.ts)
+  words?: ChatWords; // what a page says of it without its transcript (says.ts). Missing: nothing was said yet
   openReason: string | null; // why its master opened a new chat instead of using an open one
   // Its slash commands as the CLI last reported them (Claude: initialize and init; Gemini: available_commands_update),
   // minus the ones the app refuses. Empty until the chat has run once.
@@ -428,6 +531,12 @@ export interface Chat {
   importedFrom?: { accountId: Id; sessionId: string } | null;
 }
 
+// The account whose limits a chat uses; null: nobody knows, as for one in the Claude app whose session file does not say it.
+export function usedAccount(c: Pick<Chat, 'accountId' | 'found' | 'runsOn'>): Id | null {
+  if (!c.found) return c.accountId;
+  return c.runsOn !== undefined ? c.runsOn : c.found === 'claude_app' ? null : c.accountId;
+}
+
 // A subagent that runs inside a chat's CLI: not a chat, and nobody can write to it.
 export interface ChatAgent {
   id: Id; // the CLI's own id
@@ -435,10 +544,22 @@ export interface ChatAgent {
   callId: string; // the tool call that started it; its own calls name this one in `subagentOf`
   name: string; // its job in a few words
   kind: string; // its type, e.g. "Explore"; '' when the CLI does not say
-  state: 'working' | 'done' | 'failed'; // failed: also when something ended it before it was done
+  state: 'working' | 'done' | 'failed' | 'stopped'; // failed: also when its CLI went away; stopped: somebody ended it before it was done
   step: string | null; // what it does now ("Reading auth.ts"); null once it ended
   startedAt: IsoTime;
   endedAt: IsoTime | null;
+  wokenAt?: IsoTime; // it was called again after its end, and works since then
+  lastAt?: IsoTime; // when it last gave a sign
+  model?: string; // the CLI's id of it. Missing: the CLI does not say
+  result?: string; // what came out, in one line, once it ended
+  run?: AgentRun; // the workflow that started it
+}
+
+// One run of a workflow: a script in a chat's CLI that starts many agents, phase by phase.
+export interface AgentRun {
+  id: Id;
+  name: string;
+  phase: string; // '' when the CLI gives none
 }
 
 export interface SlashCommand {
@@ -492,10 +613,18 @@ export const LOOP_MESSAGES = 20;
 // A message's summary as the chat that gets it reads it: the line after "[From chat …]".
 export const USER_LINE = 'For the user: ';
 
+// What two chats have between them, for as long as the app has both, however old. Which of them started the other stands with
+// the chats: Chat.startedBy and Chat.parentId.
 export interface PairCount {
   a: Id; // a < b
   b: Id;
-  roundTrips: number;
+  roundTrips: number; // asks with their answers, between chats of the app
+  // All messages from a to b, and from b to a, also what two chats outside the app wrote each other. Missing: the engine is
+  // older than 43.
+  sent?: number;
+  got?: number;
+  firstAt?: IsoTime; // the first and the last of them. Missing: there is none
+  lastAt?: IsoTime;
 }
 
 /* ---------- transcript: side panel and full-size chat view ---------- */
@@ -511,8 +640,9 @@ export type TranscriptItem =
   // refused: the session file says that the user refused it in the CLI
   // exitCode: a command ran and ended with this, which is not 0. Missing: it went well, never ran, or the CLI did not say
   | { type: 'tool_result'; callId: string; ok: boolean; text: string; images?: ImageRef[]; diffs?: FileDiff[]; refused?: true; exitCode?: number }
-  // agentId, kind: with 'started', as the CLI gives them; text: with 'done', its answer. An agent that ended can start again.
-  | { type: 'subagent'; callId: string; status: 'started' | 'progress' | 'done' | 'failed'; description: string; agentId?: string; kind?: string; text?: string }
+  // agentId, kind, model, run: with 'started', as the CLI gives them; text: with 'done', its answer; stopped: with 'failed',
+  // somebody ended it. An agent that ended can start again.
+  | { type: 'subagent'; callId: string; status: 'started' | 'progress' | 'done' | 'failed'; description: string; agentId?: string; kind?: string; model?: string; run?: AgentRun; text?: string; stopped?: true }
   | { type: 'permission_request'; requestId: string; tool: string; input: unknown }
   | { type: 'permission_closed'; requestId: string; allow?: boolean } // allow: the user's answer in the app; else it was answered on the chat's own screen, or withdrawn by its CLI
   // the chat asked the user (Claude: AskUserQuestion); raw is the tool input when it could not be read as questions
@@ -520,7 +650,8 @@ export type TranscriptItem =
   | { type: 'question_answered'; requestId: string; text: string } // the user's answer, or "Skipped.
   // The end of a turn that the app ran; what ran outside has none. costUsd: this turn's. cut: it did not end by itself: the
   // user stopped the chat, somebody interrupted it, its account was at a limit, it broke off with an error, or the app quit.
-  | { type: 'turn_end'; costUsd: number | null; inputTokens: number | null; outputTokens: number | null; cut?: 'stopped' | 'interrupted' | 'limit' | 'error' | 'quit' }
+  // ranOn: the account and model the chat was on when it ended. Missing: from before 45, or cut by the quit of the app.
+  | { type: 'turn_end'; costUsd: number | null; inputTokens: number | null; outputTokens: number | null; cut?: 'stopped' | 'interrupted' | 'limit' | 'error' | 'quit'; ranOn?: { accountId: Id; model: string } }
   // A command the user ran in the chat's folder, and how it ended: exitCode null when a signal ended it or it never started.
   // ended: why the app ended it, e.g. because the user pressed Esc. text: what it printed, without its middle when long.
   | { type: 'shell'; id: Id; command: string }
@@ -575,6 +706,27 @@ export interface TranscriptEvent {
   item: TranscriptItem;
 }
 
+// Which lines of a chat's transcript. before: the ones in front of this one (null: the newest). at: the ones around it.
+// agent: all that this agent did, its end first (more of it: before). own: what the user wrote and ran in front of this line.
+// ends, lines: how these agents ended, with their answers cut short, and these lines.
+export type PartOf =
+  | { before: number | null; limit?: number }
+  | { after: number }
+  | { at: number }
+  | { agent: string; before?: number }
+  | { own: number }
+  | { ends: string[]; lines?: number[] };
+
+export interface TranscriptPart {
+  events: TranscriptEvent[]; // in order. before, after and at: without a gap
+  // Older lines that the part cannot be read without: the calls that started the agents in it. With the newest part also
+  // what still counts of the turn: requests that wait, the order, the last thing the chat said.
+  lead: TranscriptEvent[];
+  asked?: number; // with the newest part: how many messages the chat got before it
+  more?: boolean; // agent: it did more before this
+  through?: number; // agent: the chat's last line that was looked at
+}
+
 // Text that is still being written: all of it so far, or the last part of a shell command's output. Never stored; the
 // transcript item of the same kind (shell_end for 'shell') takes its place, and an empty text takes it back.
 export interface LiveText {
@@ -583,12 +735,30 @@ export interface LiveText {
   text: string;
 }
 
+/* ---------- the search in all chats ---------- */
+
+export interface FoundPlace {
+  seq: number; // of its line in the chat's transcript
+  at: IsoTime;
+  from: Id | 'user' | 'app'; // who said or did it
+  tool?: string; // it is what this tool was called with, or 'shell': the user's command
+  text: string; // the sentence with the words
+  marks: [from: number, to: number][]; // the words in it
+}
+
+export interface ChatSearch {
+  chats: { chatId: Id; places: FoundPlace[] }[]; // the best first, and the newest of those
+  more: boolean; // there is more than this
+  unread: number; // chats that were not read to their end yet: they may have more
+}
+
 /* ---------- the trail: one order of the user and all that came of it ---------- */
 
 // Which order: the one that this line of a chat's transcript belongs to (without seq: its last one), or the one that this
-// message was sent for.
-// only: from this message on, without what it was sent for. For a part whose own steps were left out (TrailStep.more).
-export type TrailOf = { chatId: Id; seq?: number } | { messageId: Id; only?: true };
+// message was sent for. Or all orders in a task: `at` is then the last one of `chatId`, and `only` leaves the other chats out,
+// but for what that one asked them.
+// only, of a message: from this message on, without what it was sent for. For a part whose own steps were left out (TrailStep.more).
+export type TrailOf = { chatId: Id; seq?: number } | { messageId: Id; only?: true } | { taskId: Id; chatId?: Id; only?: true };
 
 // stopped: it did not go on to its end, or the app did not see one.
 export type TrailState = 'queued' | 'working' | 'waiting' | 'done' | 'failed' | 'stopped';
@@ -647,17 +817,50 @@ export interface TrailStep {
   lines?: { added: number; removed: number }; // of 'file'
   tokens?: { input: number; output: number }; // of its turns, when the CLI says
   fromFile?: boolean; // read from the session file of a chat that ran outside the app
+  background?: true; // of a command: it went on when its call had its result, so 'done' only says that it was started
+  guess?: true; // of 'started': the app is not sure who started it, or for which order; `notes` say which
   why?: string; // why this chat was asked, told or opened, in the words of the one that did it
   notes?: string[]; // what the app does not know or is not sure of, and why a step failed
   rows?: TrailRows; // missing: the app has no lines of it
   more?: true; // something under it is left out here: get_trail of { messageId, only } begins at this step
 }
 
+export type CheckKind = 'test' | 'types' | 'build';
+
+// What one wants to know first of finished work. Each `step` is the id of the step that shows it. "passed" and "settled" are
+// said only where that is certain; what the app does not know, it says. Of a very long list the newest 200 are here.
+export interface TrailSummary {
+  // The last run of each check in each folder of the work, failed ones first. No whole 'test' among them: the app saw none.
+  checks: {
+    kind: CheckKind;
+    name: string; // what it was run for: "src/a.test.ts"; empty: everything
+    folder?: string | null; // inside the folder of the work, or a whole path outside it; null: not known; missing: the work's own
+    text: string; // the command
+    chatId: Id;
+    by: Id | 'user';
+    at: IsoTime;
+    end: 'passed' | 'failed' | 'running' | 'unknown'; // unknown: nothing proves it
+    covered?: true; // it failed, and all tests of its folder passed later
+    after: { files: number; commands: number; more?: true }; // what changed since it began: files, and commands that may have; more: not all was read
+    step: string;
+  }[];
+  // Changed with an edit tool, the last one first. A line that was changed twice counts twice.
+  files: { path: string; added: number; removed: number; step: string; away?: true }[]; // away: outside the folders of the work
+  changed: { files: number; added: number; removed: number }; // all of them that are not away
+  // What went wrong: first what never worked after that, then what may have, then what is settled.
+  problems: { kind: TrailKind; text: string; folder?: string | null; chatId: Id; at: IsoTime; why?: string; settled?: true; maybe?: string; step: string }[]; // maybe: what speaks for it: "It ended without an error later"
+  counts: { open: number; maybe: number; settled: number };
+  // What the user was asked, oldest first. No answer: it waits, or the app does not know it.
+  decisions: { kind: 'question' | 'allowed' | 'refused' | 'unknown' | 'waiting'; text: string; answer?: string; chatId: Id; at: IsoTime; step: string }[];
+  partial?: true; // some lines of the work were not read: what is missing here can have happened all the same
+}
+
 export interface Trail {
-  steps: TrailStep[]; // each behind the one it belongs to, in the order they began
+  steps: TrailStep[]; // each behind the one it belongs to, in the order they began; more than one without a parent: a task
   at: string; // the step that was asked for
   live: boolean; // something of it still goes on
   notes: string[]; // what is left out, and why
+  summary: TrailSummary;
 }
 
 // One step in full.
@@ -667,6 +870,24 @@ export interface TrailDetail {
   answer: string | null;
   hidden: number; // later lines that were left out
   cut: boolean; // a long text is not whole; with `whole` it is, up to a limit
+}
+
+/* ---------- a record: who gave which work to whom, written to files (docs/record.md) ---------- */
+
+export type RecordOf = { all: true } | { projectId: Id } | { taskId: Id };
+
+// What a record leaves out unless it is chosen by name: an account that is kept separate, a project that was removed.
+export interface RecordApart {
+  id: Id;
+  name: string;
+  what: 'account' | 'project';
+}
+
+export interface RecordResult {
+  files: string[]; // where they are: the one to read, and the one for programs. Empty: none was asked for
+  orders: number;
+  apart: RecordApart[]; // all there are for this record, also the chosen ones
+  synced: string | null; // the service that keeps the folder in step, so that the files leave this Mac: "iCloud"
 }
 
 /* ---------- rules for the app's chats ---------- */
@@ -692,6 +913,15 @@ export interface RuleSet {
   maxChatAgeMinutes: number | null; // chats idle longer are not reused; null = no limit
   handover?: LimitHandoverRule | null; // null/missing = not set here; nowhere = off
   text: string; // free text each chat is told: a new one in its instructions, an open one with its next turn
+}
+
+// The company's rules (docs/company-rules.md): a file of the administrator's that no command changes. They lie over all RuleSets.
+export interface PolicyState {
+  file: string;
+  problem: string | null; // why the file cannot be used: then no new work starts
+  weak: boolean; // the user can change the file without an administrator
+  note: string | null; // the administrator's words
+  lines: { words: string; value: string }[]; // what is fixed, one rule each
 }
 
 /* ---------- chats that already exist on this Mac ---------- */
@@ -764,10 +994,16 @@ export interface AppState {
   rules: RuleSet[];
   accountsFile: string | null; // where the engine keeps accounts.json; null when it has none (tests, demo)
   ownScreen: Record<Provider, boolean>; // this provider's chats that start from now on get a screen of their own
+  grokOn: boolean; // the user switched Grok on in the app's data: accounts of it can be added
   loopBrake: boolean; // two chats that write to each other LOOP_MESSAGES times without a word from the user wait for it
   showOpenChats: boolean; // the chats that are open on this Mac show by themselves (Chat.found)
+  openWith?: OpenWith; // missing: nothing can be opened from here
   apiKeySet: boolean; // ANTHROPIC_API_KEY is in the engine's environment, so in every chat's too; never the key
   setup?: SetupState; // guided setup completion, cross-account chat switch, and live per-account sharing state
+  use?: UseState;
+  progress?: TaskProgress[];
+  sameWork?: SameWork[]; // missing: none
+  policy?: PolicyState | null; // the company's rules; null or missing: there are none
 }
 
 export type EngineEvent =
@@ -783,6 +1019,8 @@ export type EngineEvent =
   | { type: 'project'; project: Project }
   | { type: 'task'; task: Task }
   | { type: 'chat'; chat: Chat } // with removedAt or leftAt set: it left the app
+  // Agents of a chat that are new or changed, each as a whole; the others are as they were. When some leave, the chat is sent.
+  | { type: 'agents'; chatId: Id; agents: ChatAgent[] }
   | { type: 'message'; message: Message }
   | { type: 'pair'; pair: PairCount }
   | { type: 'rules'; rules: RuleSet }
@@ -791,7 +1029,11 @@ export type EngineEvent =
   | { type: 'own_screen'; provider: Provider; on: boolean }
   | { type: 'loop_brake'; on: boolean }
   | { type: 'show_open_chats'; on: boolean }
+  | { type: 'open_with'; openWith: OpenWith }
+  | { type: 'same_work'; list: SameWork[] } // all of it, whenever something of it changes; no chat can read it
   | { type: 'setup'; setup: SetupState }
+  | { type: 'use'; use: UseState; progress: TaskProgress[] } // only those that changed, every few seconds at most
+  | { type: 'policy'; policy: PolicyState | null }
   // What a chat's CLI draws, only to a window that opened its screen. With `start` it is the whole picture so far, for a
   // terminal of this size that shows nothing yet: when the screen opens, the CLI starts again or the window fell behind.
   // With `size` the CLI draws at that size from here on: the view the user typed in or turned to last decides it.
@@ -840,6 +1082,10 @@ export type WindowCommandBody =
   // the base is not at these commits any more: get_merge again. Reply data: MergeChanges, FileDiff.
   | { type: 'get_merge_changes'; taskId: Id; at: MergeCommits }
   | { type: 'get_merge_diff'; taskId: Id; at: MergeCommits; path: string }
+  // Opens the folder of a task or a chat in the user's own program, or its branch's page. The window names no path, program or
+  // address. file: one that the task changed, by its place in the MergeChanges.files of these commits; only for a task.
+  | { type: 'open_in'; of: { taskId: Id } | { chatId: Id }; what: OpenIn; file?: { at: MergeCommits; no: number } }
+  | { type: 'get_link'; taskId: Id } // the page of its pushed branch, as MergeState.link, also of a done task. Reply data: string or null
   | { type: 'merge_task'; taskId: Id; at: MergeCommits } // moves the base by fast-forward; does nothing unless the step is 'ready' and `at` is still right
   | { type: 'push_task'; taskId: Id; at: MergeCommits } // pushes the task branch, never by force; does nothing unless the same holds
   | { type: 'cancel_merge'; taskId: Id } // ends the push or merge that runs, or drops the merge that waits in the task worktree
@@ -872,6 +1118,7 @@ export type WindowCommandBody =
   | { type: 'resize_screen'; chatId: Id; cols: number; rows: number; focus?: boolean }
   | { type: 'set_own_screen'; provider: Provider; on: boolean } // for its chats that start from now on
   | { type: 'set_loop_brake'; on: boolean } // off also lets go what waits for the user's word now
+  | { type: 'set_open_with'; kind: 'editor' | 'terminal'; program: string } // the id of one in OpenWith
   | { type: 'set_show_open_chats'; on: boolean } // off: the found chats leave, and none is looked for
   // Runs a command in the chat's folder with the user's login shell, whatever the chat does. One at a time per chat. It
   // starts no turn: the chat reads the command and its output in front of its next one. Only the window can send it.
@@ -917,11 +1164,20 @@ export type WindowCommandBody =
   // Looks for CLIs and config folders again, adds the new ones to accounts.json and checks every account again.
   // Reply data: Account[], once every check is done.
   | { type: 'rescan_accounts' }
-  | { type: 'get_transcript'; chatId: Id; afterSeq: number } // reply data: TranscriptEvent[]
+  | { type: 'get_transcript'; chatId: Id; afterSeq: number } // reply data: TranscriptEvent[], for tools that want all of it
+  | { type: 'get_transcript_part'; chatId: Id; of: PartOf } // reply data: TranscriptPart
   // One order and all that came of it. Only the window can read it, no chat can: it shows chats of every account. Reply data:
   // Trail; with rows: the TrailDetail of that step.
-  // whole: long texts of the step in full, up to a limit.
-  | { type: 'get_trail'; of: TrailOf; rows?: TrailRows; whole?: boolean }
+  // whole: long texts of the step in full, up to a limit. brief: only who worked on it, with the summary of all.
+  | { type: 'get_trail'; of: TrailOf; rows?: TrailRows; whole?: boolean; brief?: boolean }
+  // Writes a record as two new files into a folder that the user chose, and nowhere else. Only the window can ask for it, no
+  // chat can. from, to: the orders that were given then; null: without a limit. texts: also what was said, the commands and
+  // the file paths. also: the ids of what it leaves out otherwise. look, or folder null: writes nothing, only says what is
+  // apart and whether the folder is synced. Reply data: RecordResult.
+  | { type: 'write_record'; of: RecordOf; from: IsoTime | null; to: IsoTime | null; texts: boolean; also: Id[]; folder: string | null; look?: boolean }
+  // What was said and done in all chats, also the closed ones of the history. Only the window can ask, no chat can: it finds
+  // chats of every account. text: words, and phrases in quotes. Reply data: ChatSearch.
+  | { type: 'search_chats'; text: string }
   | { type: 'get_image'; imageId: Id } // reply data: { mimeType, data } with data in base64 (not `id`: that is the command's)
   | { type: 'get_messages'; beforeId: Id | null; limit: number } // reply data: Message[], older ones
   | { type: 'set_rules'; rules: RuleSet }

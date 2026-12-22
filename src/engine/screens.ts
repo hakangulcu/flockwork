@@ -35,12 +35,14 @@ const RETRY_MS = 200;
 const HALF = /\x1b(?:\[[<?>=]?[\d;$]*|[\]P_][^\x07\x1b]*\x1b?)?$/; // a sequence that goes on in the next piece
 const HALF_MAX = 100;
 const FOCUS_OUT = '\x1b[O';
+const NO_WORK = /^(?:\x1b|\x03|\x7f|\x08|\x15|\x1b\[[ABCD]|\x1b\[27u|\x1b\[99;5u)$/; // Esc, Ctrl+C, arrows and what clears the line
 const clamp = (n: unknown, min: number, max: number): number => Math.min(max, Math.max(min, Math.floor(Number(n)) || min));
 // What a view may ask for, whoever sends it.
 const fitted = (cols: unknown, rows: unknown): Size => ({ cols: clamp(cols, 20, 500), rows: clamp(rows, 5, 200) });
 
 export class Screens {
   size: Size = { cols: 120, rows: 36 }; // as a view that leads last set it: for the next chat that starts
+  refuses: (chatId: Id) => string | null = () => null; // why what the user types there would start work that may not start
   private readonly running = new Map<Id, { screen: ChatScreen; drawn: string[]; tail: string }>();
   private readonly views = new Map<Id, Map<Viewer, View>>();
   private uses = 0;
@@ -79,6 +81,11 @@ export class Screens {
     if (this.views.get(chatId)?.delete(viewer)) this.fit(chatId);
   }
 
+  // Does somebody look at it, in a window or a terminal?
+  isOpen(chatId: Id): boolean {
+    return this.viewsOf(chatId).length > 0;
+  }
+
   left(viewer: Viewer): void {
     for (const chatId of this.views.keys()) this.close(chatId, viewer);
   }
@@ -88,8 +95,10 @@ export class Screens {
     const now = this.running.get(chatId);
     if (!now) throw new Error('That chat is not running.');
     const view = viewer && this.views.get(chatId)?.get(viewer);
-    if (!view) return now.screen.type(data);
     const sent = [...keysOf(data)];
+    const refused = sent.some((k) => k.typed && !NO_WORK.test(k.key)) ? this.refuses(chatId) : null;
+    if (refused) throw new Error(refused);
+    if (!view) return now.screen.type(data);
     if (sent.some((k) => k.typed || CLICK.test(k.key))) this.use(chatId, view);
     const leads = this.leader(chatId) === view;
     const passes = (key: string): boolean => (key === FOCUS_OUT ? leads : view.asked.passes(key, leads));
