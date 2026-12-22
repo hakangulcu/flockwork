@@ -17,7 +17,9 @@ import type { Adapter, ImportedTranscriptEntry } from './adapters/types.js';
 import { plain, runsBehind, type Call, type StartedChats } from './started.js';
 import type { Store } from './store.js';
 
-const RUNS_CLI = /\b(agy|claude)\b/;
+// Also a script or an alias that has the name in it (~/agy-gemini/ask.py, claude-work), but not a folder of the CLI:
+// ~/.claude, or ~/.claude/projects/-Users-me-shop--claude-worktrees.
+const RUNS_CLI = /(?<![.\w-])(agy|claude)\b(?!-\d)/;
 const IDS = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi;
 const RUNS_PROMPT = /\b(agy|claude)\b[^|;&\n]*\s(?:-p|--print|--prompt)\b/;
 const CHECK_MS = 2_000;
@@ -115,7 +117,7 @@ export class CalledChats {
       for (const { by, callId, command, text, at } of fresh) {
         const chat = this.deps.chats().find((c) => c.id === by);
         if (!chat) continue;
-        const accounts = this.deps.accounts().filter((a) => a.provider !== 'grok' && (a.provider === 'gemini') === (RUNS_PROMPT.exec(command)![1] === 'agy'));
+        const accounts = this.deps.accounts().filter((a) => a.provider !== 'grok' && a.provider !== 'codex' && (a.provider === 'gemini') === (RUNS_PROMPT.exec(command)![1] === 'agy'));
         const fits: { e: ExistingChat; account: Account }[] = []; // also one that still runs: it can be the run
         for (const account of accounts) {
           for (const e of await this.deps.listExisting(account.id)) {

@@ -316,6 +316,8 @@ async function headless(cli, world) {
 function answers(cli, world) {
   const email = path.basename(rootOf(cli)).replace('.claude', 'work').replace('work-', '') + '@example.com';
   const { args } = cli;
+  // As many as a user with skills and plugins has.
+  const COMMANDS = Array.from({ length: 80 }, (_, i) => ({ name: `skill-${i}`, description: `Use this when the user asks for thing ${i}. `.padEnd(250, 'words and more words '), argumentHint: '' }));
   if (args[0] === '--version') cli.write(`${VERSION} (Claude Code)\n`);
   else if (args[0] === 'auth') cli.write(JSON.stringify({ loggedIn: true, email, orgName: 'Example', subscriptionType: 'max' }));
   else if (args.includes('stream-json')) {
@@ -323,7 +325,7 @@ function answers(cli, world) {
       const m = JSON.parse(String(data).split('\n')[0]);
       if (m.request?.subtype !== 'initialize') return;
       const models = [{ value: 'opus', displayName: 'Opus', description: 'Opus 5.5', supportedEffortLevels: ['low', 'medium', 'high'] }];
-      cli.write(`${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { commands: [], models, account: { email, subscriptionType: 'max' } } } })}\n`);
+      cli.write(`${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: m.request_id, response: { commands: COMMANDS, models, account: { email, subscriptionType: 'max' } } } })}\n`);
     };
     cli.onEnd = () => cli.exit(0);
     return true;

@@ -1,6 +1,7 @@
 // What is known of each account's limits: what its CLI says, at the start, after a turn and on a timer, and what a refused
 // turn showed. Kept over restarts. Which chats a limit holds, and what goes on when there is room, is for limits.ts: it
 // hears of each reading (host.read).
+import { modelResetsAt } from '../shared/models.js';
 import type { Account, AccountLimits, EngineEvent, Id, IsoTime, LimitWindow, ModelLimit } from '../shared/protocol.js';
 import type { Adapter, LimitsRead } from './adapters/types.js';
 import { isAccountFull, isModelFull } from './handover.js';
@@ -31,6 +32,7 @@ export class LimitReadings {
   private readonly reads = new Map<Id, { run: Promise<void>; stop: AbortController; gen: number }>(); // one standalone readLimits in flight per account
   private readonly gens = new Map<Id, number>(); // bumped on sign-out/remove so stale readings never write back
   private readonly timers = new Map<Id, { timer: NodeJS.Timeout; kind: 'poll' | 'turn' }>();
+  private readonly asked = new Map<Id, number>(); // when a CLI last answered, or failed to
   private readonly rerun = new Set<Id>(); // a turn ended while a read was in flight
   private readonly unsupported = new Set<Id>(); // CLI cannot report limits at all; cleared on rescan
   private readonly guesses = new Set<IsoTime>(); // resets that nobody has said: until then the app counts an account as full
@@ -53,6 +55,17 @@ export class LimitReadings {
 
   modelFull(accountId: Id, model: string | null): { full: boolean; resetsAt: string | null } {
     return isModelFull(this.limits.get(accountId), model, this.host.now());
+  }
+
+  // Does a reading say so of this model, not only a refused turn?
+  readsFull(accountId: Id, model: string): boolean {
+    const m = this.limits.get(accountId)?.models?.[model];
+    return (m?.usedPct ?? 0) >= 100 && (!m!.resetsAt || Date.parse(m!.resetsAt) > this.host.now());
+  }
+
+  // When its CLI was last asked. Only that says what is left of each model: what comes with a turn does not.
+  askedAt(accountId: Id): number {
+    return this.asked.get(accountId) ?? 0;
   }
 
   // The readings in flight.
@@ -235,9 +248,7 @@ export class LimitReadings {
     const l = this.limits.get(accountId);
     if (!l) return null;
     const now = this.host.now();
-    if (model) {
-      return isModelFull(l, model, now).resetsAt;
-    }
+    if (model) return modelResetsAt(l.models?.[model], now);
     const full = [l.fiveHour, l.weekly]
       .filter((w): w is LimitWindow & { resetsAt: string } => !!w && w.usedPct >= 100 && !!w.resetsAt && Date.parse(w.resetsAt) > now)
       .sort((a, b) => Date.parse(a.resetsAt) - Date.parse(b.resetsAt));
@@ -253,6 +264,8 @@ export class LimitReadings {
 
   private armLimitsTimer(accountId: Id, kind: 'poll' | 'turn', delayMs: number): void {
     this.clearLimitsTimer(accountId);
+    // Turns put a poll off, but not for ever where the limits of models are known.
+    if (kind === 'poll' && this.limits.get(accountId)?.models) delayMs = Math.min(delayMs, Math.max(0, this.askedAt(accountId) + delayMs - this.host.now()));
     const timer = setTimeout(() => {
       this.timers.delete(accountId);
       const current = this.host.account(accountId);
@@ -263,11 +276,11 @@ export class LimitReadings {
   }
 
   // Coalesces post-turn limit refreshes for providers that do not report limits with a turn (Gemini).
-  // Claude reports limits with each turn; its standalone /usage runs at start, before picking, on unknown-reset limits, and on the poll timer.
+  // Claude and Codex report limits with each turn; Claude's standalone /usage runs at start, before picking, on unknown-reset limits, and on the poll timer.
   private scheduleLimitsRefresh(accountId: Id): void {
     if (this.host.closing() || this.unsupported.has(accountId)) return;
     const account = this.host.account(accountId);
-    if (!account || account.provider === 'claude' || !this.host.adapterOf(account)?.readLimits) return;
+    if (!account || account.provider === 'claude' || account.provider === 'codex' || !this.host.adapterOf(account)?.readLimits) return;
     if (account.installed === false || account.signedIn === false) return;
     if (this.reads.has(accountId)) {
       this.rerun.add(accountId);
@@ -323,6 +336,7 @@ export class LimitReadings {
       if (!result || (!result.fiveHour && !result.weekly)) return;
       this.recordLimits(account.id, result.fiveHour, result.weekly, startedAt, true, result.models, atStart);
     })().finally(() => {
+      this.asked.set(account.id, this.host.now());
       this.host.quitting.removeEventListener('abort', onQuit);
       if (this.reads.get(account.id)?.gen === gen) this.reads.delete(account.id);
       if (this.host.closing() || stop.signal.aborted || this.gens.get(account.id) !== gen || this.unsupported.has(account.id)) return;

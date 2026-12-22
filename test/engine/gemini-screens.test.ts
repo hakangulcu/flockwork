@@ -282,6 +282,14 @@ it('an error and the account\'s limit end the turn and say so', async () => {
   await until('the limit', async () => h.chat('A').state === 'account_limit');
 });
 
+it("a limit of agy's Claude models is that model's, with its reset, and not the account's", async () => {
+  await begin(['A'], { claude: true });
+  await send('LIMIT');
+  await until('the limit', async () => h.chat('A').state === 'account_limit');
+  expect(h.chat('A')).toMatchObject({ limitModel: 'opus', limitResetsAt: '2030-01-02T00:00:00Z' });
+  expect(h.engine.snapshot().limits.find((l) => l.accountId === h.account('Gemini').id)).not.toHaveProperty('blockedUntil');
+});
+
 it('a stop, and a crash, leave no process behind', async () => {
   await begin();
   await send('CHILD');
@@ -353,6 +361,25 @@ alone('a turn waits for a subagent whose command runs in the background, and not
   const later = vi.spyOn(Date, 'now').mockImplementation(() => now() + 31 * 60_000);
   try {
     expect(await silent).toMatch(/ended without a report/);
+  } finally {
+    later.mockRestore();
+  }
+});
+
+alone('an ask waits for a command that the chat runs in the background, and not for one that never tells its end', async () => {
+  await begin(['Boss', 'A', 'Killed', 'Serves']);
+  const ask = async (chat: string, message: string) => (await h.engine.toolAsk(h.chat('Boss').id, { chat, message, reason: 'it knows' })).text;
+  const serves = ask('Serves', 'TESTS');
+  const [tested, killed] = await Promise.all([ask('A', 'TESTS 2500'), ask('Killed', 'TESTS 2500 killed')]);
+  expect(tested).toContain('3 tests fail');
+  expect((await items()).filter((i) => i.type === 'turn_end')).toHaveLength(1);
+  expect(killed).toMatch(/I wait for the tests\.\n\n\(The app: a command .*runs on, or ended without a word/);
+
+  expect(h.chat('Serves').state).toBe('working');
+  const now = Date.now;
+  const later = vi.spyOn(Date, 'now').mockImplementation(() => now() + 31 * 60_000);
+  try {
+    expect(await serves).toMatch(/runs on, or ended without a word/);
   } finally {
     later.mockRestore();
   }

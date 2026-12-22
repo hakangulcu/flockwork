@@ -254,6 +254,22 @@ describe('an agent is at work only while its CLI says so', () => {
     return { T, iso, put, line, user, uses, gave, says, over, does, about, chat, first, end };
   };
 
+  it('Claude outside the app: one that ended in the millisecond in which one that still works began is there after a restart', async () => {
+    const { T, user, does, about, chat, first, end } = outside();
+    chat(3, user('Now the docs'));
+    does('works', 5, user('dig'));
+    about('works', 5, { toolUseId: 'c1' });
+    does('bad', 5, user('look'));
+    about('bad', 5, { toolUseId: 'c2', finished: true });
+    const began = T - 5 * 60_000; // the time of a file has parts of a millisecond, the line with the end has none
+    const folder = path.join(first().file.replace('.jsonl', ''), 'subagents');
+    for (const f of ['agent-works.jsonl', 'agent-works.meta.json']) fs.utimesSync(path.join(folder, f), (began + 0.7) / 1000, (began + 0.7) / 1000);
+    const o = first({ c2: { at: began, status: 'failed', text: 'no network' } });
+    await o.look(0, {}, null);
+    expect(end(o, 'works')).toMatchObject({ state: 'working' });
+    expect(end(o, 'bad')).toMatchObject({ state: 'failed', result: 'no network' });
+  });
+
   it('Claude outside the app: one that somebody stopped is no ghost at the first look after a restart', async () => {
     const { iso, user, uses, over, does, about, chat, first, end } = outside();
     chat(30, user('Go'));

@@ -17,6 +17,7 @@ import { FAKE_CLAUDE, account, imageSaver, recorder, scenario, tempDir } from '.
 import { TOOL_TIMEOUT_MS, type ChatProcess, type StartOptions } from './types.js';
 
 const SID = '6f1c2a0e-1111-4222-8333-944455556666';
+const THROTTLE = 'API Error: Server is temporarily limiting requests (not your usage limit)';
 const MCP = { name: 'orch', url: 'http://127.0.0.1:4000/mcp/chat-1', headers: { Authorization: 'Bearer t' } };
 const started: ChatProcess[] = [];
 
@@ -94,6 +95,26 @@ describe('claude adapter', () => {
     chat.prompt('Hi');
     await waitFor((e) => e.type === 'item' && e.item.type === 'subagent' && e.item.status === 'done');
     expect(events.flatMap((e) => (e.type === 'item' && e.item.type === 'subagent' ? [e.item.status] : e.type === 'state' ? [e.state] : []))).toEqual(['working', 'started', 'idle', 'done']);
+  });
+
+  it('the request of an agent that works on outlives the turn, and closes when that agent ends', async () => {
+    const asks = (request_id: string, agent_id: string) => ({ out: { type: 'control_request', request_id, request: { subtype: 'can_use_tool', tool_name: 'Bash', input: {}, agent_id } } });
+    const { start } = setup({
+      turns: [
+        [
+          { out: { type: 'system', subtype: 'task_started', task_id: 't1', tool_use_id: 'toolu_A', description: 'Look around', subagent_type: 'Explore' } },
+          asks('agent', 't1'),
+          result(),
+          { out: { type: 'system', subtype: 'task_notification', task_id: 't1', status: 'stopped' } },
+        ],
+      ],
+    });
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('Hi');
+    await waitFor((e) => e.type === 'state' && e.state === 'idle');
+    const seen = events.flatMap((e) => (e.type === 'state' ? [e.state] : e.type === 'request_closed' ? [`${e.requestId} closed`] : e.type === 'turn_end' ? [`${e.open} stays`] : []));
+    expect(seen).toEqual(['working', 'needs_permission', 'agent stays', 'agent closed', 'idle']);
   });
 
   it('can be ended after a turn, but not while a command runs behind it, or once it planned a prompt for later', async () => {
@@ -1255,6 +1276,14 @@ describe('claude adapter', () => {
     expect(restagedSameAcc!.stagedPath).toBe(path.join(srcRoot, 'projects', encodeClaudeFolder(cwdB), `${SID}.jsonl`));
     removeStagedFork(restagedSameAcc!.stagedPath, restagedSameAcc!.sourcePath);
 
+    // Finder splits an accented letter in two (u and its dots). Where the CLI has joined them for its folder's name, the copy keeps that name.
+    const split = path.join(home, 'Mu\u0308ller');
+    const joined = encodeClaudeFolder(path.join(home, 'M\u00fcller'));
+    fs.mkdirSync(path.join(srcRoot, 'projects', joined));
+    fs.writeFileSync(path.join(srcRoot, 'projects', joined, 'accented.jsonl'), '{}\n');
+    const accented = prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: dstRoot, sessionId: 'accented', srcCwd: split, dstCwd: split });
+    expect(accented!.stagedPath).toBe(path.join(dstRoot, 'projects', joined, 'accented.jsonl'));
+
     // Same account, same folder: forks in place with stagedPath null; removeStagedFork never deletes the source.
     const inPlace = prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: srcRoot, sessionId: SID, srcCwd: cwdA, dstCwd: cwdA });
     expect(inPlace).toEqual({ sessionId: SID, sourcePath: srcFile, stagedPath: null });
@@ -1428,7 +1457,12 @@ describe('claude adapter', () => {
           { out: { type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: spendMsg }] } } },
           result({ is_error: true, api_error_status: 429, result: spendMsg, subtype: 'error_during_execution' }),
         ],
-        // 4) Non-error local slash command (/cost) using <synthetic> must still show its assistant_text.
+        // 4) A passing throttle of the server is an ordinary error: the CLI says so, and no rejected rate_limit_event comes before it.
+        [
+          { out: { type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: THROTTLE }] } } },
+          result({ is_error: true, api_error_status: 429, result: THROTTLE, subtype: 'success' }),
+        ],
+        // 5) Non-error local slash command (/cost) using <synthetic> must still show its assistant_text.
         [
           { out: { type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: costMsg }] } } },
           result({ is_error: false, result: costMsg }),
@@ -1465,7 +1499,14 @@ describe('claude adapter', () => {
     expect(events.find((e) => e.type === 'account_limit')).toEqual({ type: 'account_limit', resetsAt: resetsAtIso });
     expect(events.filter((e) => e.type === 'item').map((e) => e.item)).toEqual([{ type: 'error', text: spendMsg }]);
 
-    // Turn 4: Non-error synthetic (/cost) still emits assistant_text
+    // Turn 4: a throttle is no limit
+    events.length = 0;
+    chat.prompt('try again');
+    await waitFor((e) => e.type === 'state' && e.state === 'idle');
+    expect(events.find((e) => e.type === 'account_limit')).toBeUndefined();
+    expect(events.find((e) => e.type === 'turn_end')).toMatchObject({ error: THROTTLE });
+
+    // Turn 5: Non-error synthetic (/cost) still emits assistant_text
     events.length = 0;
     chat.prompt('/cost');
     await waitFor((e) => e.type === 'state' && e.state === 'idle');
@@ -1560,6 +1601,15 @@ describe('claude adapter', () => {
       type: 'account_limit',
       resetsAt: null,
     });
+
+    // A passing throttle of the server is an ordinary error.
+    events.length = 0;
+    chat.prompt('go 4');
+    hook('UserPromptSubmit', { prompt: 'go 4' });
+    hook('StopFailure', { error: 'rate_limit', last_assistant_message: THROTTLE });
+    await waitFor((e) => e.type === 'turn_end');
+    expect(events.find((e) => e.type === 'account_limit')).toBeUndefined();
+    expect(events.find((e) => e.type === 'turn_end')).toMatchObject({ error: THROTTLE });
     for (const cb of exitCbs) cb({ exitCode: 0 });
   });
 
@@ -1623,8 +1673,12 @@ describe('claude adapter', () => {
         message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_fake11', content: 'ok' }] },
       },
       { type: 'system', subtype: 'turn_duration', uuid: 'td-old-1', timestamp: oldAt, sessionId: srcSid },
+      // Written while the new CLI started: only its uuid says that it is a copy.
+      { type: 'assistant', uuid: 'a-old-3', timestamp: new Date(Date.now() + 60_000).toISOString(), sessionId: srcSid, message: { id: 'msg_old_3', content: [{ type: 'text', text: 'one more' }] } },
     ];
-    fs.writeFileSync(srcFile, oldLines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+    // Longer than what is read of it at once.
+    const long = { type: 'user', uuid: 'long-old', timestamp: oldAt, sessionId: srcSid, message: { role: 'user', content: 'x'.repeat(1_500_000) } };
+    fs.writeFileSync(srcFile, [long, ...oldLines].map((l) => JSON.stringify(l)).join('\n') + '\n');
 
     const exitCbs: ((e: { exitCode: number; signal?: number }) => void)[] = [];
     const fakePty = {
@@ -1675,7 +1729,7 @@ describe('claude adapter', () => {
       expect(fs.existsSync(forkFile)).toBe(false);
       hook('SessionStart', forkSid, forkFile, { source: 'startup' });
       hook('StatusLine', forkSid, forkFile, { cost: { total_cost_usd: 0.02 } });
-      expect(events.some((e) => e.type === 'session' && e.sessionId === forkSid)).toBe(true);
+      await waitFor((e) => e.type === 'session' && e.sessionId === forkSid);
 
       // 2) Turn starts; forkFile is created LATE with no-timestamp metadata + copied old lines (original uuid/timestamp) + new turn lines.
       chat.prompt('continue');

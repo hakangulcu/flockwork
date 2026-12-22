@@ -51,8 +51,8 @@ function toolName(call: Json, appServer: string): string {
 export function resultOf(call: Call, l: Json): TranscriptItem & { type: 'tool_result' } {
   const text = String(l.content ?? '').replace(/^(?:(?:Created|Completed) At:?[^\n]*\n)+/, '');
   const code = l.exit_code ?? exitCode(text);
-  const ok = l.status !== 'ERROR' && l.status !== 'CANCELED' && !code;
-  const said = l.status === 'ERROR' ? String(l.error ?? text) : text;
+  const ok = !['ERROR', 'INVALID', 'CANCELED'].includes(l.status) && !code;
+  const said = l.status === 'ERROR' || l.status === 'INVALID' ? String(l.error || text) : text;
   const { Path: file, Edits: edits, Target: target, Replacement: replacement, Content: content } = call.args;
   const changes = Array.isArray(edits) ? edits : typeof target === 'string' ? [{ Target: target, Replacement: replacement }] : [];
   const diffs = !ok || typeof file !== 'string' ? [] : typeof content === 'string' ? (call.args.Overwrite ? [] : [lineDiff(file, null, content)]) : changes.map((c: Json) => lineDiff(file, String(c.Target ?? ''), String(c.Replacement ?? '')));
@@ -83,6 +83,7 @@ export interface GeminiParseState {
   tasks: NonNullable<FollowCursor['tasks']>;
   seenKeys: string[];
   lines?: TurnState;
+  failed?: FollowCursor['failed'];
 }
 
 export interface GeminiParseResult {
@@ -98,7 +99,8 @@ export interface GeminiParseResult {
 // agy writes a line when its step is done, with the time the step began in it: a step ends when the next one begins, the
 // last one at `writtenAt`, the time of the file.
 // A turn is over with a word of the model that calls nothing, unless a command or a subagent of it runs on behind it: agy
-// goes on by itself when that one's message comes (SYSTEM_MESSAGE).
+// goes on by itself when that one's message comes (SYSTEM_MESSAGE). After an error agy tries again by itself at first, and no
+// line says that it gave up: `failed` holds the error until the model says something, or the next prompt comes.
 export function parseGeminiLines(
   lines: readonly string[],
   sessionId: string,
@@ -135,6 +137,9 @@ export function parseGeminiLines(
     return next > Date.parse(at) ? new Date(next).toISOString() : at;
   };
 
+  let failed = mode === 'replace' ? null : (initial.failed ?? null);
+  let failedKey: string | null = null; // of its line, when that is one of these
+
   const unreadable: GeminiParseResult['unreadable'] = [];
   const turn = new TurnLines(AGY_LOG_LINES, mode === 'replace' ? undefined : initial.lines && { ...initial.lines, odd: [...initial.lines.odd] });
   const entries: ImportedTranscriptEntry[] = [];
@@ -156,6 +161,11 @@ export function parseGeminiLines(
       if (!l) {
         if (emit) unreadable.push({ at: lastAt, n, line: NOT_JSON });
         continue;
+      }
+      if (l.type === 'USER_INPUT' && failed) {
+        if (mode === 'append' || failedKey) entries.push({ at: failed.at, key: failedKey ?? key, item: { type: 'error', text: failed.text } });
+        failed = null;
+        turn.begins(); // that is why it has no reply
       }
       // Nothing in the log says that a turn is over whose last word the app could not read: the next prompt does.
       if (l.type === 'USER_INPUT') for (const line of turn.ends()) if (emit) unreadable.push({ at: lastAt, n, line });
@@ -179,7 +189,13 @@ export function parseGeminiLines(
           entries.push({ at, key, item: { type: 'user_text', text: capText(words, TEXT_MAX), from: 'user' } });
         }
       } else if (l.type === 'PLANNER_RESPONSE') {
-        if (l.status === 'ERROR') continue;
+        failed = l.status === 'ERROR' ? { at, text: capText(String(l.error || 'The turn ended with an error.'), TEXT_MAX) } : null;
+        failedKey = failed && emit ? key : null;
+        if (failed) {
+          inTurn = true;
+          step ??= { text: 'Thinking', since: at };
+          continue;
+        }
         if (l.status === 'CANCELED') {
           turn.begins();
           inTurn = false;
@@ -248,6 +264,7 @@ export function parseGeminiLines(
         if (!tasks.some((t) => t.id === from)) continue;
         tasks = tasks.filter((t) => t.id !== from);
         if (canceled) continue;
+        failed = null;
         inTurn = true; // the model reads it now
         step = { text: 'Thinking', since: at };
       }
@@ -271,6 +288,7 @@ export function parseGeminiLines(
       tasks,
       seenKeys: appendSeenKeys(initial.seenKeys, addedKeys),
       lines: turn.state,
+      ...(failed ? { failed } : {}),
     },
   };
 }
@@ -298,6 +316,7 @@ export async function readGeminiTranscript(brain: string, sessionId: string, ser
       step: state.step,
       geminiCalls: state.calls,
       tasks: state.tasks,
+      ...(state.failed ? { failed: state.failed } : {}),
       lastActivityMs: mtimeMs,
     });
     if (size === 0) {
