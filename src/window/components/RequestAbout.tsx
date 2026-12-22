@@ -12,7 +12,7 @@ export function WhereAndWhy({ about: { place, folder, branch, why } }: { about: 
         {branch && `, on ${literal(branch)}`}
       </p>
       {why && (
-        <p className="one said" title={literal(why.text)}>
+        <p className="quoted" title={literal(why.text)}>
           {why.from === 'call' ? 'Its reason' : 'It wrote before this'}: “<bdi>{literal(why.text)}</bdi>”
         </p>
       )}
@@ -25,17 +25,17 @@ export function DoesAndFor({ about: { facts, order, waits }, name }: { about: Re
   return (
     <div className="about">
       {facts.map((f) => (
-        <p key={f} className="does literal">
+        <p key={f} className="fact literal">
           {literal(f)}
         </p>
       ))}
       {order && (
-        <p className="one said" title={literal(order.text)}>
+        <p className="quoted" title={literal(order.text)}>
           {order.from === 'user' ? 'You asked' : `${name(order.from)} asked`}: “<bdi>{literal(order.text)}</bdi>”
         </p>
       )}
       {waits.length > 0 && (
-        <p className="one said">
+        <p className="quoted">
           {waits.map(name).join(', ')} {waits.length > 1 ? 'wait' : 'waits'} for its answer
         </p>
       )}
