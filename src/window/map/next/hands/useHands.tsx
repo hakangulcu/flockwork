@@ -13,7 +13,7 @@ import type { WingsHandle, WingsProps } from '../wings';
 import type { Model as Painted } from '../wings/model';
 import { arrangedOf, toKeep } from './arranged';
 import type { MenuOf } from './menu';
-import { dropped, intoGroup, newGroup, outOfGroup, wordsFor } from './places';
+import { BUNCH, dropped, intoGroup, newGroup, outOfGroup, wordsFor } from './places';
 
 const KEPT = {} as Kept; // the painted map keeps nothing of its own: it is laid out from what the project keeps
 const VIEW = { scale: 1, tx: 0, ty: 0 }; // and who takes something back goes on looking where he looks
@@ -65,7 +65,7 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
   const again = useRef(undo);
   again.current = undo;
   const tidy = () => {
-    map.current?.fit();
+    map.current?.stay();
     void mine.tidy(KEPT, VIEW).then((act) => act && onUndoable('Put in the order of the app', () => again.current(act)));
   };
   const make = (ids: readonly Id[]) => {
@@ -121,8 +121,9 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
         m.naming = el && { id: naming, el };
         map.current!.draw();
       }}
-      onDone={(to) => {
+      onDone={(to, free) => {
         setNaming(null);
+        if (free) map.current?.focus(BUNCH + naming);
         if (to && to !== name) mine.rename(naming, to, KEPT);
       }}
     />
@@ -130,12 +131,13 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
   return { props: { arranged, onDrop: model.offline ? undefined : onDrop, tools, children }, undo: () => void undo(), moves, ofGroup };
 }
 
-function NameField({ name, onField, onDone }: { name: string; onField(el: HTMLInputElement | null): void; onDone(to: string | null): void }) {
+// free: he did not go on to something else, so the keyboard goes to the name of the group.
+function NameField({ name, onField, onDone }: { name: string; onField(el: HTMLInputElement | null): void; onDone(to: string | null, free: boolean): void }) {
   const over = useRef(false);
-  const done = (to: string | null) => {
+  const done = (to: string | null, free: boolean) => {
     if (over.current) return;
     over.current = true;
-    onDone(to);
+    onDone(to, free);
   };
   return (
     <input
@@ -148,11 +150,11 @@ function NameField({ name, onField, onDone }: { name: string; onField(el: HTMLIn
       defaultValue={name}
       maxLength={60}
       aria-label="Name of the group"
-      onBlur={(e) => done(e.target.value.trim())}
+      onBlur={(e) => done(e.target.value.trim(), !e.relatedTarget)}
       onKeyDown={(e) => {
         if (e.nativeEvent.isComposing || !['Enter', 'Escape'].includes(e.key)) return;
         e.stopPropagation();
-        done(e.key === 'Enter' ? e.currentTarget.value.trim() : null);
+        done(e.key === 'Enter' ? e.currentTarget.value.trim() : null, true);
       }}
     />
   );

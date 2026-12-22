@@ -29,6 +29,7 @@ export interface Held {
 }
 export const BUNCH = 'group:';
 const ROOM = 34; // px between two that he put somewhere
+const LINE = 40; // px beside the others of a column that still count as in it
 const EDGE = 24; // px around a group that still count for one that he takes from it
 export const HEAD = 34; // for the name of a group, seen from near: m.head is what it has now
 
@@ -208,6 +209,12 @@ function boardOf(m: Model, from: ReadonlyMap<Id, Spot>, its: Id | null) {
   return { board: { areas, groups } as unknown as Board, corner };
 }
 
+// Beside the name of a group: how many he put in it, not whom they lead, and what is the matter with one of them.
+export function howMany(m: Model, g: Bunch): string {
+  const its = g.all.flatMap((id) => (m.byId.get(id)?.is === 'chat' ? [m.byId.get(id) as Chat] : []));
+  const [asks, failed] = (['asks', 'failed'] as const).map((k) => its.filter((c) => c.t.st.k === k).length);
+  return `${its.length} ${its.length === 1 ? 'chat' : 'chats'}${asks ? `, ${asks} ${asks === 1 ? 'asks' : 'ask'} you` : failed ? `, ${failed} failed` : ''}`;
+}
 export const groupOf = (m: Model, id: Id): Id | null => m.bunches.find((g) => g.all.includes(id))?.id ?? null;
 // What he holds is what he moves: with a chat those come into a group, or leave it, that go along in his hand and are in the same one.
 function allInto(m: Model, id: Id, group: Id | null): Record<Id, Id | null> {
@@ -236,10 +243,30 @@ function drop(m: Model, id: string, to: (b: Board) => Spot, into: Id | null, fro
 export function dropped(m: Model, held: Held): Arrange | null {
   const back = new Map(held.all.map(([c]): [Id, Spot] => [c.id, { x: -held.by.x, y: -held.by.y }]));
   const name = held.id.replace(BUNCH, '');
-  return drop(m, held.id, (b) => {
-    const start = [...b.areas.map((a) => ({ ...a, id: a.key })), ...b.groups].find((x) => x.id === name)!;
-    return { x: start.x + held.by.x, y: start.y + held.by.y };
-  }, held.into, back);
+  const at = (dx: number) =>
+    drop(m, held.id, (b) => {
+      const start = [...b.areas.map((a) => ({ ...a, id: a.key })), ...b.groups].find((x) => x.id === name)!;
+      return { x: start.x + held.by.x + dx, y: start.y + held.by.y };
+    }, held.into, back);
+  const act = at(0);
+  const dx = beside(m, held);
+  if (!act || !dx) return act;
+  // Into line it goes sideways only: where that would put it, or another one, lower or higher, it stays where he let it go.
+  const line = at(dx);
+  const others = (a: Arrange | null) => JSON.stringify(Object.entries(a?.places ?? {}).map(([k, p]) => [k, p && Math.round(p.y * REM), k === held.id || Math.round((p?.x ?? 0) * REM)]).sort());
+  return others(line) === others(act) ? line : act;
+}
+// How far it is sideways from the column that it is let go in: that of the group it comes into, else the one it stood in. By hand nobody
+// hits the edge. 0: there is none so near.
+function beside(m: Model, held: Held): number {
+  const c = m.byId.get(held.id);
+  if (c?.is !== 'chat') return 0;
+  const [, was] = held.all.find(([q]) => q === c)!;
+  const there = m.chats.filter((q) => !held.all.some(([h]) => h === q));
+  const group = m.bunches.find((g) => g.id === held.into)?.chats.filter((q) => there.includes(q)).map((q) => q.X) ?? [];
+  const lines = [...(group.length ? [Math.min(...group)] : []), ...there.map((q) => q.X).filter((x) => Math.abs(x - was) < 1).slice(0, 1)];
+  const dx = lines.map((x) => x - was - held.by.x).find((d) => Math.abs(d) <= LINE + 0.01);
+  return dx ?? 0;
 }
 // From a menu: beside those in the group, and out of it to the next free place.
 export function intoGroup(m: Model, id: Id, group: Id): Arrange | null {
@@ -269,16 +296,22 @@ export function wordsFor(m: Model, id: string, act: Arrange, nameOf: (group: Id)
   const who = more ? `${c.name} and ${more} ${more === 1 ? 'chat' : 'chats'} it leads` : c.name;
   return to ? `${who} ${more ? 'are' : 'is'} now in ${nameOf(to)}` : `${who} left ${nameOf(from!)}`;
 }
-// A new group: the first stays where it is, the others come below it.
+// A new group: the first stays where it is, the others come below it. Who is led by one of them stands beside that one, also if it had
+// a place of its own. As with a drop those come along who go along in his hand.
 export function newGroup(m: Model, ids: readonly Id[], group: Id, name: string): Arrange | null {
   const all = ids.filter((id) => m.joins.has(id)).flatMap((id) => (m.byId.get(id)?.is === 'chat' ? [m.byId.get(id) as Chat] : [])).sort((a, b) => a.Y - b.Y || a.X - b.X);
   const [first] = all;
   if (!first) return null;
   let { y } = cornerOf(m, first);
   const places: Arrange['places'] = {};
+  const tasks = Object.assign({}, ...all.map((c) => allInto(m, c.id, group))) as Record<Id, Id>;
   for (const c of all) {
+    if (c.parent && c.parent.id in tasks) {
+      if (m.places.has(c.id)) places[c.id] = null;
+      continue;
+    }
     places[c.id] = { x: cornerOf(m, first).x, y };
     y += (c.h! + ROOM) / REM;
   }
-  return { names: { [group]: name }, places, tasks: Object.fromEntries(all.map((c) => [c.id, group])) };
+  return { names: { [group]: name }, places, tasks };
 }

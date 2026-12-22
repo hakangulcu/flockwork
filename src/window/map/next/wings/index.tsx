@@ -11,6 +11,7 @@ import { events, type MapState } from '../../../../shared/map-data';
 import type { Id, TranscriptEvent } from '../../../../shared/protocol';
 import type { Thing } from '../../../side/thing';
 import { BUNCH, carry, lift, type Arranged, type Held } from '../hands/places';
+import { along, stay, stays } from '../hands/view';
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
@@ -52,6 +53,8 @@ export interface WingsHandle {
   fit(): void;
   zoom(by: number): void;
   show(id: Id): void; // brings a chat or an agent into view
+  stay(): void; // he goes on looking where he looks, while the chats go elsewhere
+  focus(id: string): void; // the keyboard goes on from there, as soon as it is on the map
   model(): Model;
   draw(): void; // something in the model is another one now
 }
@@ -105,9 +108,11 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const reach = useRef<HTMLDivElement>(null);
   const model = useRef<Model>(null);
   const colours = useRef<Palette>(null);
-  const run = useRef({ frame: 0, last: 0, dragged: false, shown: false });
+  const run = useRef({ frame: 0, last: 0, dragged: false, shown: false, along: (): boolean => false });
   const [, drawAgain] = useReducer((n: number) => n + 1, 0);
   const [bodies, setBodies] = useState<readonly Reached[]>([]);
+  const [asked, ask] = useState<{ id: string } | null>(null); // where the keyboard is wanted
+  const awaited = useRef<string | null>(null);
   const [free, setFree] = useState(false);
   const [edges, setEdges] = useState<ReturnType<typeof outside>>([]);
   const askers = useRef(new Map<Id, HTMLElement>());
@@ -127,8 +132,10 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     const sharp = devicePixelRatio || 1;
     const [w, h] = [Math.round(m.VW * sharp), Math.round(m.VH * sharp)];
     if (el.width !== w || el.height !== h) [el.width, el.height] = [w, h];
+    const carried = r.along();
     layout(m);
-    const goes = look(m);
+    stays(m);
+    const goes = look(m) || carried;
     paint(m, el.getContext('2d', { alpha: false })!, colours.current!, sharp, r.dragged);
     if (reach.current) reach.current.style.transform = `translate(${m.tx}px,${m.ty}px) scale(${m.k})`;
     for (const [id, box] of askers.current) {
@@ -155,9 +162,13 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     // Also while something on the map still moves: with chats at work it seldom comes to rest.
     const out = outside(m);
     setEdges((was) => (JSON.stringify(was) === JSON.stringify(out) ? was : out));
-    if (goes || m.moving || m.still < 11) return wake();
-    r.last = 0;
-    // At rest: what the keyboard can go to stands where it is drawn.
+    const rests = !goes && !m.moving && m.still >= 11;
+    const comes = awaited.current && m.hits.some(([id]) => id === awaited.current);
+    if (!rests) wake();
+    else r.last = 0;
+    if (!rests && !comes) return;
+    if (comes) awaited.current = null;
+    // At rest, or when it is waited for: what the keyboard can go to stands where it is drawn.
     const at = new Map<string, [number, number, number, number]>();
     for (const [id, x, y, w, h] of m.hits) if (!at.has(id)) at.set(id, [x, y, w, h]);
     const next = readerOf(m).flatMap(({ id, name }): Reached[] => {
@@ -355,6 +366,14 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const [x, y] = ground(e);
       return m.hits.findLast(([, hx, hy, w, h]) => x >= hx && x <= hx + w && y >= hy && y <= hy + h)?.[0] ?? null;
     };
+    // Near the edge of the window the map goes along, for as long as he holds it there.
+    run.current.along = () => {
+      if (!drag || !m.held || !el.clientWidth) return false; // or another page is in front
+      const [x, y] = spot({ clientX: drag.x, clientY: drag.y });
+      if (!along(m, { x, y }, m.VW - covered.current)) return false;
+      hand();
+      return true;
+    };
     const on = <K extends keyof HTMLElementEventMap>(type: K, f: (e: HTMLElementEventMap[K]) => void) => el.addEventListener(type, f, { passive: false, signal: off.signal });
     const off = new AbortController();
     on('wheel', (e) => {
@@ -433,6 +452,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       else blank();
     });
     on('pointercancel', letGo);
+    on('lostpointercapture', () => drag && letGo());
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || (!m.held && !m.picked.size) || !el.clientWidth || (e.target as HTMLElement).closest?.('input,textarea,.ui-menu')) return;
       e.preventDefault();
@@ -456,7 +476,10 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       menuAt(id, e.clientX, e.clientY, null);
     };
     root.current!.addEventListener('contextmenu', right, { signal: off.signal });
-    return () => off.abort();
+    return () => {
+      off.abort();
+      run.current.along = () => false;
+    };
   }, [point, open, blank, menuAt, wake]);
 
   const tools = useMemo(() => {
@@ -473,6 +496,12 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
         if (o) slideTo(m, o.x, o.y);
         else if (far) slideTo(m, far.here.x, farY(far));
       }),
+      stay: () => act((m) => stay(m, m.VW - covered.current)),
+      focus: (id: string) => {
+        awaited.current = id;
+        ask({ id });
+        wake();
+      },
       model: () => model.current!,
       draw: wake,
       names: () => {
@@ -501,7 +530,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   return (
     <div ref={root} className="wings" data-free={free || edges.length > 0 || undefined}>
       <canvas ref={canvas} style={{ width: '100%', height: '100%' }} aria-hidden="true" />
-      <Reach ref={reach} bodies={bodies} opened={sel} onPoint={pointKey} onOpen={open} onMenu={menuAt} onBack={blank} />
+      <Reach ref={reach} bodies={bodies} asked={asked} opened={sel} onPoint={pointKey} onOpen={open} onMenu={menuAt} onBack={blank} />
       {asking.map(([c, x]) => (
         <Ask key={c.id} id={c.id} all={askers.current} wake={wake} show={tools.show}>
           {x}

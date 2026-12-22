@@ -7,6 +7,7 @@ import { standOf, takeBack } from '../../arrange';
 import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-day';
 import { spread } from './calm';
 import { BUNCH, carry, dropped, frames, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
+import { along, stay, stays } from '../hands/view';
 import { byHand, look, outside, settle, show, unreveal, zoomTo } from './camera';
 import { layout, sized } from './layout';
 import { COLOURS, newModel, valuesOf, type Chat, type Model } from './model';
@@ -619,6 +620,95 @@ it('who goes along in his hand leaves the group with the one he took, and one Un
     arrange(project, [], takeBack([{ was, is: standOf(project, []) }], project, [])!);
     expect(keys(project.inGroup!)).toEqual([...chats].sort());
   }
+});
+
+it('let go at most 40 px beside its column, or beside the cards of the group it comes into, a card stands in line with them; farther away, or where there is no column, it stays there', () => {
+  let day = dayOf('stress', NOW);
+  for (let i = 0; i < 4; i++) day = newChat(day, null);
+  const m = open(day, 2324, 1300);
+  rest(m);
+  byHand(m);
+  const [a, b, c, d] = m.roots.filter((r) => !r.kids.length && !r.agents.length) as [Chat, Chat, Chat, Chat];
+  const groups = [{ id: 'g', name: 'Payments', chats: [a.id] }];
+  const before = { [a.id]: { x: 3000, y: 0 }, [b.id]: { x: 1500, y: 0 }, [d.id]: { x: 1500, y: 2000 } };
+  put(m, day, before, groups);
+  const app = corner(m, c).x; // it stands in the column of the app
+  const drops: [Chat, number, number, number][] = [
+    [b, 40, 700, 1500], [b, -40, 700, 1500], [b, 41, 700, 1541],
+    [b, 1540, 60, 3000], [b, 1541, 60, 3041], // into the group of a, which makes room
+    [c, 40, -900, app], [c, 60, -900, app + 60],
+    [a, 30, 1500, 3030], // it stood alone
+  ];
+  for (const [q, x, y, to] of drops) {
+    const from = corner(m, q);
+    const { act, into } = drag(m, q.id, x, y);
+    put(m, day, kept(act, before), [{ ...groups[0]!, chats: [...(q === a ? [] : [a.id]), ...(into ? [q.id] : [])] }]);
+    expect([x, corner(m, q), covers(m)]).toEqual([x, { x: Math.round(to), y: from.y + y }, []]);
+    put(m, day, before, groups);
+  }
+});
+
+it('the map goes along with what he holds near the edge of its window, faster the nearer, and only then', () => {
+  const day = dayOf('stress', NOW);
+  const m = open(day, 1440, 900);
+  rest(m);
+  byHand(m);
+  m.dt = 0.1;
+  const way = (x: number, y: number) => {
+    const [tx, ty] = [m.tx, m.ty];
+    const goes = along(m, { x, y }, 1440);
+    return [goes, Math.round(m.tx - tx), Math.round(m.ty - ty)];
+  };
+  expect(way(1430, 450)).toEqual([false, 0, 0]); // he holds nothing
+  m.held = lift(m, m.roots[0]!.id)!;
+  expect(way(700, 450)).toEqual([false, 0, 0]);
+  expect(way(1391, 450)).toEqual([false, 0, 0]);
+  expect(way(1440 - 24, 450)).toEqual([true, -45, 0]);
+  expect(way(0, 900)).toEqual([true, 90, -90]);
+  expect(way(1440 + 49, 450)).toEqual([false, 0, 0]); // the pointer has left it
+  m.held = null;
+  expect(way(0, 0)).toEqual([false, 0, 0]);
+});
+
+it('Tidy up keeps the zoom, and the chat in the middle of the window stays there', () => {
+  let day = dayOf('stress', NOW);
+  for (let i = 0; i < 3; i++) day = newChat(day, null);
+  const m = open(day, 1440, 900);
+  rest(m);
+  byHand(m);
+  const [a, b] = m.roots.filter((r) => !r.kids.length && !r.agents.length) as [Chat, Chat];
+  put(m, day, { [a.id]: { x: 2500, y: 3000 }, [b.id]: { x: 2500, y: 3400 } });
+  [m.k, m.tx, m.ty] = [0.9, 740 - a.x * 0.9, 440 - a.y * 0.9];
+  const seen = () => [m.k, a.x * m.k + m.tx, a.y * m.k + m.ty].map((n) => Math.round(n * 10) / 10);
+  const was = seen();
+  stay(m, 1440);
+  sync(m, { app: day.app, transcripts: day.transcripts, project: 'shop', arranged: arrangedWith(day, {}) }, NOW);
+  for (let i = 0; i < 200; i++) {
+    layout(m);
+    stays(m);
+    look(m);
+    expect(seen()).toEqual(was);
+  }
+  expect(a.x).toBeLessThan(1000); // it went to its own place
+  m.tx += 50; // and the map is his again
+  look(m);
+  expect(seen()[1]).toBe(was[1]! + 50);
+});
+
+it('a new group leaves a chat beside the one that leads it, and takes along who would go along in his hand', () => {
+  const day = dayOf('stress', NOW);
+  const m = open(day, 2324, 1300);
+  rest(m);
+  byHand(m);
+  const lead = m.roots.find((c) => c.kids.length)!;
+  const [kid, other] = lead.kids as [Chat, Chat];
+  put(m, day, { [other.id]: { x: 3000, y: 0 } });
+  // Of a lead and two that it leads: also the one with a place of its own comes back to it.
+  const act = newGroup(m, [lead.id, kid.id, other.id], 'g', 'Release')!;
+  expect(act.tasks).toEqual({ [lead.id]: 'g', [kid.id]: 'g', [other.id]: 'g' });
+  expect([Object.keys(act.places!), act.places![other.id]]).toEqual([[lead.id, other.id], null]);
+  put(m, day, {}, [{ id: 'old', name: 'Payments', chats: [lead.id, kid.id] }]);
+  expect(newGroup(m, [lead.id], 'g', 'Release')!.tasks).toEqual({ [lead.id]: 'g', [kid.id]: 'g' });
 });
 
 it('a chat that he put beside a group of the app keeps its place when another one leaves that group', () => {
