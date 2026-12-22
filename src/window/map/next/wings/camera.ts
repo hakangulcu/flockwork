@@ -1,6 +1,6 @@
 // How one looks at the map: at all of it, as near as it fits, until the hand takes over. A small map is shown in a closer way
 // before its words get small. The sentence at the top left stays free.
-import { farKey } from './beyond';
+import { farKey, farY } from './beyond';
 import { bend } from './calm';
 import { bounds, layout } from './layout';
 import { calm, clamp, level, mix, wide, type Look, type Model } from './model';
@@ -234,21 +234,23 @@ function follow(m: Model): void {
   const o = m.byId.get(id.replace(/^done:/, ''));
   const t = m.talks.get(id);
   if (o?.is === 'agent') reveal(m, o.x, o.y, 170, covered);
-  else if (o) reveal(m, o.X, o.Y, half(m), covered);
+  else if (o) reveal(m, o.X, o.Y, half(m), covered, (o.h ?? 0) / 2);
   else if (t) reveal(m, Math.max(t.a.X, t.b.X), (t.a.Y + t.b.Y) / 2, half(m), covered);
   const far = m.beyond.find((f) => farKey(f) === id);
-  if (far) reveal(m, far.here.X, far.here.Y, half(m), covered);
+  if (far) reveal(m, far.here.X, farY(far), half(m), covered);
 }
 const roomOf = (m: Model) => `${m.VW} ${m.VH}`;
-// wide: half of its width on the map.
-function reveal(m: Model, x: number, y: number, wide: number, covered: number): void {
+// wide, high: half of its width and height on the map.
+function reveal(m: Model, x: number, y: number, wide: number, covered: number, high = 0): void {
   const room = m.VW - covered;
   if (room < 100) return; // the side has the whole window
   const [k, tx, ty] = m.auto ? wanted(m) : (m.aim ?? [m.k, m.tx, m.ty]);
   const [sx, sy, w] = [x * k + tx, y * k + ty, wide * k];
   // One that is wider than the room shows its left end, where its name begins.
   const dx = sx - w < 24 || 2 * w > room - 48 ? 24 + w - sx : sx + w > room - 24 ? room - 24 - w - sx : 0;
-  const dy = sy < 80 ? 80 - sy : sy > m.VH - 90 ? m.VH - 90 - sy : 0;
+  // Its upper edge stands clear of the sentence at the top left, its lower one of the tools; of a very high one the upper edge counts.
+  const least = high * k + (sx + dx - w < m.top.right + 14 ? m.top.bottom + 14 : 20);
+  const dy = sy < Math.max(80, least) ? Math.max(80, least) - sy : Math.min(0, Math.max(least, m.VH - Math.max(90, high * k + 72)) - sy);
   if (Math.abs(dx) + Math.abs(dy) < 0.5) return;
   m.back ??= { auto: m.auto, look: [k, tx, ty], room: roomOf(m) };
   m.auto = false;
@@ -269,7 +271,7 @@ export function unreveal(m: Model): void {
 export type Edge = 'above' | 'below' | 'left' | 'right';
 export function outside(m: Model): { edge: Edge; n: number; id: string }[] {
   const out = new Map<Edge, { n: number; id: string; far: number }>();
-  for (const c of m.chats) {
+  for (const c of [...m.chats, ...m.far.map((f) => ({ id: `beyond:${farKey(f)}`, x: f.here.x, y: farY(f), h: f.h }))]) {
     const [x, y, w, h] = [c.x * m.k + m.tx, c.y * m.k + m.ty, half(m) * m.k, ((c.h ?? 0) / 2) * m.k];
     const far: [Edge, number][] = [['above', -(y + h - 40)], ['below', y - h - m.VH + 40], ['left', -(x + w - 40)], ['right', x - w - m.VW + 40]];
     const [edge, by] = far.reduce((a, b) => (b[1] > a[1] ? b : a));

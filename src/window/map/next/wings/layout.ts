@@ -168,7 +168,8 @@ function place(m: Model): void {
     c.sU = Math.max(c.U, s / 2);
     c.sD = Math.max(c.D, s / 2);
   };
-  const reach = (q: Chat) => Math.max(q.ext.R + wide(m, 'kids-wing'), lerp(half(m) + wide(m, 'kids-bare'), 0, q.open));
+  // To one alone the line does not bend, so it stands closer.
+  const reach = (q: Chat) => Math.max(q.ext.R + wide(m, 'kids-wing') * (q.kids.length > 1 ? 1 : 0.45), lerp(half(m) + wide(m, 'kids-bare'), 0, q.open));
   const stack = (row: Chat[], x: number, y: number): void => {
     const all = row.reduce((sum, q, i) => sum + (i ? q.gp! : 0) + q.sU + q.sD, 0);
     let down = y - all / 2;

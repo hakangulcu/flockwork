@@ -68,6 +68,7 @@ export interface Column {
   name: string;
   found: boolean;
   asks: { chatId: Id; name: string; text: string }[]; // the one that holds up most others first, then the oldest
+  waits: number; // for him, as the tab of the project counts them: also what failed or went silent and he has not seen
   chats: number; // at work
   agents: number;
   failed: number;
@@ -184,9 +185,9 @@ function join(model: Model, project: Id, all: readonly Piece[], spoken: Around['
 
 const nameOf = (model: Model, c: Chat): string => nameIn(c, model.task(c.taskId)); // several tasks stand here, each with its own "Coder"
 
-function atWorkIn(model: Model, project: Id): { chats: number; agents: number } {
-  const { chats, agents } = countOf(model, model.chats.filter((c) => c.projectId === project));
-  return { chats, agents };
+function atWorkIn(model: Model, project: Id): { waits: number; chats: number; agents: number } {
+  const { waits, chats, agents } = countOf(model, model.chats.filter((c) => c.projectId === project));
+  return { waits: waits.length, chats, agents };
 }
 
 function isOf(model: Model, c: Chat): Is {

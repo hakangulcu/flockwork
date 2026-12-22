@@ -13,7 +13,7 @@ import type { Thing } from '../../../side/thing';
 import { BUNCH, carry, lift, type Arranged, type Held } from '../hands/places';
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
-import { farKey } from './beyond';
+import { farKey, farY } from './beyond';
 import { byHand, fit, goTo, look, outside, pan, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
 import { layout, sized } from './layout';
 import { COLOURS, newModel, one, valuesOf, type Chat, type Model } from './model';
@@ -242,8 +242,14 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
 
   // The sentence at the top left: the map steps aside for it.
   useLayoutEffect(() => {
-    const [m, a, b] = [model.current!, top.current!.getBoundingClientRect(), root.current!.getBoundingClientRect()];
-    const [right, bottom] = [Math.round(a.right - b.left), Math.round(a.bottom - b.top)];
+    const [m, el, b] = [model.current!, top.current!, root.current!.getBoundingClientRect()];
+    // A box whose words wrap is as wide as it may be; the ground behind it and the map go by the words.
+    const words = document.createRange();
+    words.selectNodeContents(el.firstElementChild!);
+    const ends = [words, ...el.querySelectorAll('p > *')].map((w) => w.getBoundingClientRect().right);
+    const a = el.getBoundingClientRect();
+    const [right, bottom] = [Math.round(Math.max(...ends) - b.left), Math.round(a.bottom - b.top)];
+    el.style.setProperty('--spare', `${Math.max(0, Math.round(a.right - b.left) - right)}px`);
     if (m.top.right === right && m.top.bottom === bottom) return;
     m.top = { right, bottom };
     m.step = { right: 0, below: false };
@@ -428,7 +434,9 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       zoom: (by: number) => act((m) => zoomTo(m, by)),
       slide: (id: Id) => act((m) => {
         const o = m.byId.get(id);
+        const far = m.far.find((f) => id === `beyond:${farKey(f)}`);
         if (o) slideTo(m, o.x, o.y);
+        else if (far) slideTo(m, far.here.x, farY(far));
       }),
       model: () => model.current!,
       draw: wake,

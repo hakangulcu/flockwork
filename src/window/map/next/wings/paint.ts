@@ -37,6 +37,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
 
   /* ---------- tools ---------- */
 
+  // The sentence at the top left has its own ground. Words that would be half behind it are left out; cards go under it.
+  let onCard = false;
+  const behind = (x0: number, y0: number, y1: number) => !onCard && x0 < m.top.right + 12 && y0 < m.top.bottom + 6 && y1 > 0;
   function text(s: string | undefined, x: number, y: number, size: number, weight: number, colour: string, align: Align, alpha: number): void {
     if (alpha <= 0.01 || !s) return;
     let z = grown(m, size) * k;
@@ -45,6 +48,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.font = font(z, weight);
     g.fillStyle = colour;
     g.textAlign = align;
+    const long = align === 'left' ? 0 : widthAt(m, s, z, weight);
+    if (behind(X(x) - (align === 'center' ? long / 2 : long), Y(y) - z, Y(y))) return;
     g.fillText(s, px(X(x)), px(Y(y)));
   }
   function trace(l: readonly Curve[]): void {
@@ -475,6 +480,11 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   /* ---------- a chat ---------- */
 
   function card(c: Chat): void {
+    onCard = true;
+    cardOf(c);
+    onCard = false;
+  }
+  function cardOf(c: Chat): void {
     const alpha = c.vis * lit(c.id);
     const { t } = c;
     const h = c.h!;
@@ -800,6 +810,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       g.font = font(Math.max(least, Math.min(grown(m, size) * k, size * 1.12)), weight);
       g.fillStyle = colour;
       g.textAlign = align;
+      if (behind(X(x) - (align === 'left' ? 0 : m.measure(s, g.font)), Y(y) - size - 18, Y(y))) return; // a title goes with its count
       g.fillText(s, px(X(x)), px(Y(y)));
     };
     for (const a of c.agents) {
@@ -815,6 +826,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const [top, low] = [a.ny! - w.h / 2 - (w.still ? 2 * q : 0), a.ny! + w.h / 2];
       const x = c.x + sg * (c.bow.L - bend(m, a.spot?.half === 'up' ? Math.min(0, low) : Math.max(0, top)) + 26);
       const y = c.y + top + 14 * q;
+      if (behind(X(x) - (sg > 0 ? 0 : 200 * k), Y(c.y + top) - 22, Y(c.y + low))) continue;
       // Its line runs on to its words.
       const [x0, x1, ym] = [a.gx + sg * 6.5, x - sg * 5, y - 4.6 * q];
       if (Math.abs(ym - a.gy) > 2.5 && alpha > 0.02) {
@@ -838,7 +850,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const n = countOf(m, p.squad.list, p.squad.past);
       // Not "18 of 24": the engine forgets those that ended long ago, so nobody knows how many there were.
       const how = [n.work && `${n.work} at work`, n.failed && `${n.failed} failed`, n.done && `${n.done} finished`, n.stopped && `${n.stopped} stopped`].filter(Boolean);
-      while (how.length > 1 && width(m, how.join(', '), words) > wide(m, 'note-w') + 10) how.pop(); // the card has all of them
+      // Nor over the line that goes down from him.
+      const free = sg < 0 && !c.parent && m.roots.length > 1 ? x - m.him.x - one(m, 'him-r') - (m.roots.length > 3 ? 58 : wide(m, 'fork') + 14) : Infinity;
+      while (how.length > 1 && width(m, how.join(', '), words) > Math.min(free, wide(m, 'note-w') + 10)) how.pop(); // the card has all of them
       note(p.squad.key, x, y - (up ? lh - 20 * q : 0), one(m, 'type-team'), 600, C.ink, align, alpha);
       note(how.join(', '), x, y + (up ? 20 * q : lh), words, 400, C.ink2, align, alpha);
     }

@@ -6,6 +6,7 @@ import { doingNow, stopOf } from '../chatNow';
 import { Model, awaitsAnswer } from '../model';
 import { duration } from '../rows';
 import { signOf } from '../map/scene';
+import { taken } from '../allowGuard';
 import { RequestButton } from './AllowButton';
 import { Composer, OnlyShown, PermissionCard, QuestionCard, writeTo, type Run } from './chat';
 import { ContinueHere, type GoOn } from './Found';
@@ -49,11 +50,11 @@ export function Asks({ model, c, run, onAnswered, whole }: ChatFootProps & { who
   const answered = (requestId: string) => () => onAnswered(c.id, requestId);
   if (p) {
     const { requestId, tool, input } = p;
-    return <PermissionCard whole={whole} requestId={`${c.id}:${requestId}`} tool={tool} input={input} of={open.length + asks.length} onAnswer={(allow) => void run({ type: 'answer_permission', chatId: c.id, requestId, allow }).then(answered(requestId))} />;
+    return <PermissionCard whole={whole} requestId={`${c.id}:${requestId}`} tool={tool} input={input} of={open.length + asks.length} onAnswer={(allow) => void taken(run({ type: 'answer_permission', chatId: c.id, requestId, allow }).then(answered(requestId)))} />;
   }
   if (!q) return null;
   const { requestId, questions, raw } = q;
-  return <QuestionCard field={!whole} of={asks.length} id={`${c.id}:${requestId}`} questions={questions} raw={raw} onAnswer={(answers) => void run({ type: 'answer_question', chatId: c.id, requestId, answers }).then(answered(requestId))} />;
+  return <QuestionCard field={!whole} of={asks.length} id={`${c.id}:${requestId}`} questions={questions} raw={raw} onAnswer={(answers) => taken(run({ type: 'answer_question', chatId: c.id, requestId, answers }).then(answered(requestId)))} />;
 }
 
 // Always one line high: the real terminal above keeps its size when a turn begins or ends.
