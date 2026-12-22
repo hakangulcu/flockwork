@@ -6,7 +6,7 @@ A Mac app that shows all your Claude Code and Gemini (Antigravity) chats in one 
 
 *All pictures show invented data, no real chats. `npm run app -- --demo` opens the app with such data.*
 
-**The map** shows one project. Lines lead from you to the chats you gave work to, and on to the chats and agents that work for them. What two chats write to each other stands on the line between them. Orange is Claude, blue is Gemini, yellow waits for you, red failed.
+**The map** shows one project. Lines lead from you to the chats you gave work to, and on to the chats and agents that work for them. What two chats write to each other stands on the line between them. Orange is Claude, blue is Gemini, yellow waits for you, red failed. Drag a card to move it with the chats it leads, and put chats in a group with a name; `⌘Z` takes that back, and **Tidy up** puts the cards back in the order of the app.
 
 ## What waits for you
 
@@ -55,7 +55,7 @@ On the first start the app lists the chats that are open on this Mac and offers 
 - It does not install `claude` or `agy`, does not store passwords or tokens, and does not handle billing. The chats use your own accounts.
 - It is not a sandbox. A new chat starts in **Auto** unless you choose **Ask first**. Chats that only read have no edit tools, but their shell commands and your own MCP servers can still change files.
 - Codex and Grok are not supported. The code has groundwork for both, and it is switched off.
-- The new look cannot yet drag or group tasks on the map. **Settings > Look > Earlier look** can.
+- The new map cannot fold areas and does not show an empty group. **Start** and **Dismiss** of a suggested task are in the task's side, not on the map. **Settings > Look > Earlier look** has all of these.
 
 ## Your data
 

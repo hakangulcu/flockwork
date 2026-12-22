@@ -25,7 +25,7 @@ import { isNew } from './calm/settings/first';
 import { MapView } from './map/MapView';
 import type { OverActs } from './map/next/over/state';
 import type { TaskActs } from './map/taskItems';
-import type { WingsHandle } from './map/next/wings';
+import type { MapHandle } from './map/next/hands';
 import { OpenSide } from './side/OpenSide';
 import { projectOf, type Thing } from './side/thing';
 import { useSide } from './side/useSide';
@@ -61,6 +61,7 @@ import { NEXT } from './state/pages';
 import { tabOf, type Tab } from './state/tab';
 import { LOG_HEIGHT, NARROW, NO_TREE, clampSize, logLimits, mapWidth, sideLimits, sideWidthOf, usePanelSize, useShown } from './state/sizes';
 import { CARD_LINES, LoadLines, PANEL_LINES, type Loader } from './state/transcript';
+import { RequestButton } from './components/AllowButton';
 import { Actions, Button, Empty, MessageBar } from './components/parts';
 
 interface OpenTrail {
@@ -109,7 +110,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [foldEvent, setFoldEvent] = useState({ key: '', seq: 0, all: 0 }); // the last area folded or opened by hand; all: how often all were
   const [merges, setMerges] = useState<Merges>(() => new Map()); // what git said while Home showed
   const [zoomCmd, setZoomCmd] = useState<{ dir: 'in' | 'out' | 'fit' | 'undo'; seq: number } | null>(null);
-  const nextMap = useRef<WingsHandle>(null);
+  const nextMap = useRef<MapHandle>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const [finds, setFinds] = useState(0); // Cmd+F: once the tree shows, its filter takes the keys
   useEffect(() => {
@@ -789,8 +790,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             e.preventDefault();
             return removed.undo?.();
           }
-          if (!mapShows || (NEXT && hit.kind === 'undo')) return; // nothing is carried by hand on the new map
+          if (!mapShows) return;
           e.preventDefault();
+          if (NEXT && hit.kind === 'undo') return nextMap.current?.undo();
           if (NEXT) return zoomNext(hit.kind === 'zoom' ? hit.dir : 'fit');
           setZoomCmd((z) => ({ dir: hit.kind === 'undo' ? 'undo' : hit.dir, seq: (z?.seq ?? 0) + 1 }));
           return;
@@ -850,6 +852,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       else timer = setTimeout(close, TOAST_MS);
     };
     setUndos((all) => [{ id, text, undo: () => void press() }, ...all]);
+    return close;
   };
 
   // Hides a chat, a project or a suggested task at once and sends its command when the undo time is over, so Undo has nothing to
@@ -1090,9 +1093,16 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         {undos.map((t) => (
           <div key={t.id} className="toast" role="status" onMouseEnter={t.pause} onMouseLeave={t.resume} onFocus={t.pause} onBlur={t.resume}>
             <span>{t.text}</span>
-            <Button small aria-keyshortcuts={t === removed ? 'Meta+Z' : undefined} onClick={t.undo}>
-              Undo{t === removed && <kbd>⌘Z</kbd>}
-            </Button>
+            {NEXT && !t.pause ? (
+              // It can come up where a button of a card is, and go from there: a press meant for that one does nothing here, nor the other way round.
+              <RequestButton small requestKey={`undo:${t.id}`} onPress={t.undo!}>
+                Undo
+              </RequestButton>
+            ) : (
+              <Button small aria-keyshortcuts={t === removed ? 'Meta+Z' : undefined} onClick={t.undo}>
+                Undo{t === removed && <kbd>⌘Z</kbd>}
+              </Button>
+            )}
           </div>
         ))}
       </div>
@@ -1322,6 +1332,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             since={since}
             shows={page === 'map'}
             onMerges={setMerges}
+            onUndoable={sayUndoable}
           />
         </Suspense>
         {overMap}

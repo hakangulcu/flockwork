@@ -3,7 +3,7 @@
 //
 // What the user puts down stays there, and what is in its way steps aside, by the shortest way and no further than it must;
 // a group does so as a whole. With the first act all of the map becomes the user's: everything stays where they saw it.
-import type { Arrange } from '../../shared/arranged';
+import { isChat, type Arrange } from '../../shared/arranged';
 import type { Id, Place, Project, Task } from '../../shared/protocol';
 import { CLOSE, GAP, GROUP, LANE, PAD, bounds, frameOf, type Arranged, type Board, type MapArea, type Rect } from './layout';
 import type { Room, View } from './view';
@@ -13,7 +13,7 @@ export interface Spot {
   y: number;
 }
 
-const REM = 14; // px: the map is laid out for text of this size
+export const REM = 14; // px: the map is laid out for text of this size
 const SIGHT = 112; // px on the screen: so much of the work stays in sight
 const NEAR = 0.5; // px: so much nearer is no fault
 
@@ -22,8 +22,9 @@ const rem = (of: Record<string, Spot | null>): Record<string, Place | null> => O
 
 // As layout.ts takes it. `tasks`: those that the map shows.
 export function arrangedOf(project: Project, tasks: readonly Task[]): Required<Arranged> {
-  const groups = project.groups ?? [];
-  const places = [...Object.entries(project.places ?? {}), ...groups.flatMap((g): [string, Place][] => (g.at ? [[g.id, g.at]] : []))];
+  const chats = new Set(Object.values(project.inGroup ?? {}));
+  const groups = (project.groups ?? []).filter((g) => !chats.has(g.id) || tasks.some((t) => t.groupId === g.id)); // one with chats only shows on the painted map
+  const places = [...Object.entries(project.places ?? {}).filter(([k]) => !isChat(k)), ...groups.flatMap((g): [string, Place][] => (g.at ? [[g.id, g.at]] : []))];
   return { groups: groups.map((g) => ({ id: g.id, name: g.name, tasks: tasks.filter((t) => t.groupId === g.id).map((t) => t.id) })), placed: Object.fromEntries(places.map(([k, p]) => [k, px(p)])) };
 }
 
@@ -113,7 +114,7 @@ export interface Stand {
 }
 export const standOf = (project: Project, tasks: readonly Task[]): Stand => ({
   places: { ...project.places },
-  tasks: Object.fromEntries(tasks.map((t) => [t.id, t.groupId ?? null])),
+  tasks: { ...Object.fromEntries(tasks.map((t) => [t.id, t.groupId ?? null])), ...project.inGroup }, // and chats outside a task
   groups: Object.fromEntries((project.groups ?? []).map((g) => [g.id, { name: g.name, at: g.at }])),
 });
 export interface Change {
@@ -135,9 +136,9 @@ export function takeBack(changes: readonly Change[], project: Project, tasks: re
         if (g && !old) to.groups[k] = { ...g }; // it had gone
       } else if (old) to.groups[k] = { name: now.name === old.name ? g.name : now.name, at: same(now.at, old.at) ? g.at : now.at };
     }
-    for (const [k, g] of changed(was.tasks, is.tasks)) if (k in to.tasks && to.tasks[k] === is.tasks[k] && (!g || to.groups[g])) to.tasks[k] = g;
+    for (const [k, g] of changed(was.tasks, is.tasks)) if ((k in to.tasks || isChat(k)) && (to.tasks[k] ?? null) === (is.tasks[k] ?? null) && (!g || to.groups[g])) to.tasks[k] = g;
   }
-  const known = (k: string) => k in from.tasks || k.endsWith(`:${project.id}`);
+  const known = (k: string) => k in from.tasks || isChat(k) || k.endsWith(`:${project.id}`);
   const groups = changed(to.groups, from.groups).flatMap(([k, g]) => (g ? [[k, g] as const] : []));
   const left = changed(to.tasks, from.tasks).flatMap(([k]) => (from.tasks[k] && to.groups[from.tasks[k]!] ? [from.tasks[k]!] : [])); // their frames go back, too
   const act: Arrange = {
@@ -155,13 +156,14 @@ function changed<T>(there: Record<string, T>, here: Record<string, T>): [string,
 
 // An act without what has left the map since it was made up.
 export function stillThere(project: Project, tasks: readonly Task[], act: Arrange): Arrange {
-  const task = new Set(tasks.map((t) => t.id));
-  const group = new Set(project.groups?.map((g) => g.id));
+  const task = { has: (k: string) => isChat(k) || tasks.some((t) => t.id === k) };
+  const group = new Set([...(project.groups ?? []).map((g) => g.id), ...Object.keys(act.names ?? {})]);
   const only = <T>(all: Record<string, T> | undefined, ok: (k: string, v: T) => boolean) => Object.fromEntries(Object.entries(all ?? {}).filter(([k, v]) => ok(k, v)));
   return {
     places: only(act.places, (k) => k.endsWith(`:${project.id}`) || task.has(k)),
     groups: only(act.groups, (k) => group.has(k)),
     tasks: only(act.tasks, (k, g) => task.has(k) && (g === null || group.has(g))),
+    ...(act.names ? { names: act.names } : {}),
   };
 }
 

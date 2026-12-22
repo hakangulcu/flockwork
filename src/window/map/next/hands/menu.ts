@@ -11,7 +11,11 @@ export interface MenuOf {
   label: string;
   items: MenuItem[];
 }
-export type MenuActs = ChatActs & TaskActs & { onOpen(what: Thing): void; openTrail(of: TrailOf): void };
+export type MenuActs = ChatActs & TaskActs & {
+  onOpen(what: Thing): void;
+  openTrail(of: TrailOf): void;
+  moves?(chat: Id, more: (m: MenuOf) => void): MenuItem[]; // where it stands, and in which group
+};
 
 // more: another menu in the same place.
 export function menuOf(acts: MenuActs, what: Thing, more: (m: MenuOf) => void): MenuOf | null {
@@ -20,7 +24,8 @@ export function menuOf(acts: MenuActs, what: Thing, more: (m: MenuOf) => void): 
     const task = taskOf(model, c);
     const own = chatItems(acts, c, acts.openTrail);
     const line = own.lastIndexOf('line'); // what takes it away stays the last one
-    return { label: `More of ${c.name}`, items: task ? [...own.slice(0, line), { label: 'Its task…', title: task.name, onPick: () => more(ofTask(task)) }, ...own.slice(line)] : own };
+    const its: MenuItem[] = [...(task ? [{ label: 'Its task…', title: task.name, onPick: () => more(ofTask(task)) }] : []), ...(acts.moves?.(c.id, more) ?? [])];
+    return { label: `More of ${c.name}`, items: [...own.slice(0, line), ...its, ...own.slice(line)] };
   };
   const ofTask = (t: Task): MenuOf => ({ label: `More of ${t.name}`, items: taskItems(acts, t, model.chats.filter((c) => c.taskId === t.id)) });
   const link = (id: Id, label: string): MenuItem[] => {

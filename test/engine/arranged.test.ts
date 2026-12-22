@@ -106,3 +106,17 @@ it('refuses what cannot be, and then moves nothing at all', async () => {
   await expect(group(projectId, 'One more')).rejects.toThrow('has 200 groups');
   expect(project(projectId).groups).toHaveLength(200);
 });
+
+it('a chat outside a task keeps its place and its group after a restart, and leaves nothing behind when it is removed', async () => {
+  h = await startHarness();
+  const { projectId } = await h.setup({ Lead: 'Claude Work', Other: 'Claude Work' });
+  const [lead, other] = [`chat:${h.chat('Lead').id}`, `chat:${h.chat('Other').id}`];
+  await h.cmd({ type: 'arrange_map', projectId, places: { [lead]: { x: 1, y: 2 }, [other]: { x: 3, y: 4 } }, tasks: { [lead]: 'g', [other]: 'g' }, names: { g: 'Release' } });
+  await h.close(true);
+  h = await startHarness({ dataDir: h.dataDir });
+  expect(project(projectId)).toMatchObject({ places: { [lead]: { x: 1, y: 2 }, [other]: { x: 3, y: 4 } }, inGroup: { [lead]: 'g', [other]: 'g' }, groups: [{ id: 'g', name: 'Release' }] });
+  await h.cmd({ type: 'remove_chat', chatId: other.slice('chat:'.length) });
+  await h.cmd({ type: 'arrange_map', projectId, places: { [lead]: { x: 5, y: 2 } } });
+  expect(project(projectId)).toMatchObject({ places: { [lead]: { x: 5, y: 2 } }, inGroup: { [lead]: 'g' } });
+  expect(Object.keys(project(projectId).places!)).toEqual([lead]);
+});

@@ -4,6 +4,7 @@ import { farKey, farY } from './beyond';
 import { bend } from './calm';
 import { bounds, layout } from './layout';
 import { calm, clamp, level, mix, wide, type Look, type Model } from './model';
+import { HEAD } from '../hands/places';
 import { half, winged } from './paths';
 import { grown, width, wrap } from './text';
 
@@ -102,6 +103,8 @@ function setScale(m: Model, v: number): void {
   m.KF = v;
   m.Z = grown(m, 14) / 14;
 }
+// The name of a group is the hand it is moved by: 26 px high, and 5 px from the card, however small the map is.
+const headFor = (m: Model, k: number) => (m.bunches.length ? Math.max(HEAD, 31 / k) : HEAD);
 const anew = (m: Model) => {
   m.seen = null;
   m.step = { right: 0, below: false };
@@ -114,6 +117,7 @@ export function settle(m: Model, soft = false): void {
   const [was, alive]: [Look, boolean] = [[m.k, m.tx, m.ty], m.alive];
   m.alive = false;
   setScale(m, 1);
+  m.head = HEAD;
   if (!m.all) {
     for (const l of [0, 1]) {
       setLevel(m, l);
@@ -134,6 +138,11 @@ export function settle(m: Model, soft = false): void {
       q = Math.min(q, steps(fitted(m)[0]));
       anew(m);
     }
+    for (let i = 0; i < 6 && headFor(m, fitted(m)[0]) > m.head + 1; i++) {
+      m.head = headFor(m, fitted(m)[0]) * 1.02;
+      layout(m);
+      anew(m);
+    }
     break;
   }
   layout(m);
@@ -150,12 +159,15 @@ export function look(m: Model): boolean {
   if (m.shows) follow(m);
   const to = m.auto ? wanted(m) : m.aim;
   if (m.auto && to) {
-    const closer = m.all ? to[0] < 0.86 && (m.level < 2 || steps(to[0]) < m.KF) : m.level === 0 && fitted(m)[0] < SMALL;
+    const closer = m.all ? to[0] < 0.86 && (m.level < 2 || steps(to[0]) < m.KF || headFor(m, to[0]) > m.head * 1.05) : m.level === 0 && fitted(m)[0] < SMALL;
     m.low = closer ? m.low + m.dt : 0;
     if (m.low > 0.6) {
       m.low = 0;
       if (m.level < 2) setLevel(m, m.level + 1);
-      else setScale(m, steps(to[0]));
+      else {
+        setScale(m, Math.min(m.KF, steps(to[0])));
+        m.head = Math.max(m.head, headFor(m, to[0]) * 1.02);
+      }
       m.moving = true;
     }
   }
@@ -178,7 +190,7 @@ export function look(m: Model): boolean {
   return true;
 }
 
-function byHand(m: Model): void {
+export function byHand(m: Model): void {
   m.shows = null;
   m.auto = false;
   m.aim = null;

@@ -122,3 +122,15 @@ it('takes a new group back before the move that came before it, and leaves one t
   await answer();
   expect([project.groups!.map((g) => g.id), project.places]).toEqual([['g', 'new'], {}]);
 });
+
+it('undo of a new group with chats and tasks gives each its place back and leaves no empty group', async () => {
+  project.places = { b: at(5) };
+  void desk.put(shows(), { places: { b: at(9), 'chat:x': at(9, 20) }, tasks: { b: 'n', 'chat:x': 'n' }, names: { n: 'Before the release' } }, kept('first'), undefined, 'n');
+  await answer();
+  expect(shows().project).toMatchObject({ groups: [{ id: 'g' }, { id: 'n', name: 'Before the release' }], inGroup: { 'chat:x': 'n' } });
+  void desk.undo(shows(), { kept: kept('now') });
+  await answer();
+  expect(shows().project).toMatchObject({ places: { b: at(5) }, inGroup: {}, groups: [{ id: 'g', name: 'Paying' }] });
+  expect(shows().project.groups).toHaveLength(1);
+  expect(shows().tasks.find((t) => t.id === 'b')!.groupId ?? null).toBeNull();
+});
