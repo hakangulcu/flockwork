@@ -2,6 +2,7 @@
 // rest is in its hover text and, at a click, in the chat itself.
 import { memo } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
+import { accountText } from '../accountWords';
 import { Icon, accColor } from '../components/icons';
 import { IconButton, Sign } from '../components/parts';
 import { Model, clock, foundPlace, jobsText } from '../model';
@@ -27,7 +28,7 @@ interface CardProps {
 const same = ({ model: was, ...a }: CardProps, { model, ...b }: CardProps) => (Object.keys(b) as (keyof typeof b)[]).every((k) => a[k] === b[k]) && model.showsSame(was, b.c);
 
 export const ChatCard = memo(function ChatCard({ model, c, x, y, w, h, open, picked, fade, act }: CardProps) {
-  const a = model.account(c.accountId);
+  const a = model.accountOf(c);
   const form = formIn(formsOf(model, c, open), h);
   const says = wordsOf(model, c, open || !!form.agents);
   const sign = signOf(model, c);
@@ -67,7 +68,7 @@ function about(model: Model, c: Chat): string {
   return [
     `${c.name}: ${info.doing}`,
     '',
-    [model.account(c.accountId).name, model.modelLabel(c), c.effort].filter(Boolean).join(' · '),
+    [accountText(model, c), model.modelLabel(c), c.effort].filter(Boolean).join(' · '),
     [context, info.jobs > 0 && jobsText(info.jobs), model.heat(c)].filter(Boolean).join(' · '),
     c.isCoder && 'The one chat that answers for the code in this task',
     manages > 0 && `Manages ${manages}`,

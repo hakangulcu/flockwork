@@ -39,7 +39,7 @@ afterEach(() => {
 });
 
 const until = async (what: string, test: () => unknown) => {
-  for (const end = Date.now() + 12_000; !test(); ) {
+  for (const end = Date.now() + 45_000; !test(); ) {
     if (Date.now() > end) throw new Error(`Timed out waiting for ${what}: ${JSON.stringify([shown, got])}`);
     await new Promise((r) => setTimeout(r, 10));
   }

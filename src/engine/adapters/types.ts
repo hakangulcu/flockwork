@@ -90,6 +90,8 @@ export interface StartOptions {
   // Every chat but a task's coder reads only: its edit tools are off (plan rule 1), in its subagents too. Shell commands
   // stay allowed.
   readOnly: boolean;
+  // What the company's rules forbid, for the CLI to refuse by itself: git push, or Auto chosen on its own screen.
+  forbids?: { push?: true; auto?: true };
   resumeSessionId: string | null; // continue this session; null = a new chat
   // Claude: pass --fork-session with --resume so the CLI forks under a new session id.
   forkSession?: boolean;
@@ -124,6 +126,16 @@ export interface PromptImage {
   data: string; // base64
 }
 
+// What one reply of a model used. id: the same wherever that reply is read again, also in a copy of the session.
+export interface Used {
+  id: string;
+  at: IsoTime;
+  input: number; // with what went into the cache
+  output: number;
+  cached: number | null; // read from the cache
+  agent?: string; // the agent of the chat that it is of
+}
+
 export interface TurnUsage {
   inputTokens: number | null;
   outputTokens: number | null;
@@ -132,6 +144,7 @@ export interface TurnUsage {
   sessionCostUsd?: number | null; // Claude: the CLI's running cost total after this turn, kept for the next process
   contextTokens: number | null;
   contextWindow: number | null;
+  replies?: string[]; // Claude: the ids of the replies that are in it, to know them in its session file
 }
 
 export type ChatProcessEvent =
@@ -143,6 +156,7 @@ export type ChatProcessEvent =
   | { type: 'state'; state: 'working' | 'needs_permission' | 'idle' }
   // earlierText: final texts the turn had already when a message sent during it made it go on; resultText is the last.
   | { type: 'turn_end'; resultText: string; earlierText?: string; error?: string; usage: TurnUsage } // error: the turn broke off with it
+  | { type: 'used'; by: Used[] } // Gemini: by the chat's agents, as no turn_end has it; of Claude's their files tell (agent-files.ts)
   | { type: 'works' } // the chat's main model wrote, thought or called a tool: not a subagent, a tool's result, an error or a limit
   // The CLI ended a prompt without an error and goes on in the same turn with what `waits` there: the model has read and
   // answered what else was sent into this turn.
@@ -178,6 +192,12 @@ export interface ChatScreen {
   repaint(): void; // draws it again when `text` may lack something: its oldest part is not kept for ever
 }
 
+export interface ChatAtRest {
+  contextTokens: number | null;
+  permissionMode: PermissionMode; // a new process starts with it
+  scheduled(): boolean;
+}
+
 export interface ChatProcess {
   readonly provider: Provider;
   readonly pid: number | null;
@@ -198,6 +218,10 @@ export interface ChatProcess {
   setEffort(effort: Effort): Promise<void | 'restart'>;
   setPermissionMode(mode: PermissionMode): Promise<void | 'restart'>;
   canRestart?(): boolean; // nothing would be lost: no turn, no background task, nothing half typed
+  // May the app end it while nobody needs it, and go on later in a new process, as if nothing had happened? So nothing of it
+  // may be planned for later either, and the new one must start in the same mode, without a question to the user. In doubt, no.
+  // Missing: never. scheduled: did the chat ever order a prompt for later? Asked where the CLI does not say what is left of that.
+  canSleep?(chat: ChatAtRest): boolean;
   // End the current turn and the command that runs in it, keep the chat. Returns the sendNow texts the CLI had not read.
   interrupt(): Promise<string[]>;
   // Which of those the CLI runs by itself now, as its next turn: right after an interrupt, where it cannot give them back.
@@ -212,12 +236,17 @@ export interface ImportedTranscriptEntry {
   at: IsoTime;
   item: TranscriptItem;
   key?: string; // line deduplication key (Claude uuid or raw-line hash), kept out of stored transcript items
+  use?: Used; // of the reply that it is a part of
   peer?: PeerLine; // Claude: a message this chat sent to, or got from, another Claude chat with Claude Code's own messaging
+  within?: true; // the user wrote it while the chat worked: no turn begins with it
+  starts?: string; // Claude: this chat started another one in the Claude app: the id that one has there
 }
 
 // One side of a message between two Claude chats outside the app (Claude Code's SendMessage). msgId is the same on both
 // sides. sent: `to` is the recipient's name as the sender gave it. received: `fromPid` and `fromSocket` name the sender's
 // process, `fromName` its name.
+// app: the id that the other chat has in the Claude app (claude-app.ts). A message that went through that app names no
+// process, and nothing on its two sides is the same but the text: apart is true, and msgId is that of the one side.
 export interface PeerLine {
   msgId: string;
   side: 'sent' | 'received';
@@ -225,6 +254,9 @@ export interface PeerLine {
   fromPid?: number;
   fromSocket?: string;
   fromName?: string;
+  app?: string;
+  apart?: true;
+  waits?: true; // sent: the Claude app said that it holds the message until that chat is free
   summary: string | null;
   text: string;
 }
@@ -267,18 +299,20 @@ export interface OpenSession {
   cwd: string;
   name: string | null; // what the CLI calls it before the session has a title
   where: NonNullable<Chat['found']>;
+  runsOn?: Id | null; // Chat.runsOn
   headless: boolean; // nobody sits at it: it runs one prompt, or a program drives it
 }
 
 // untitled: its file holds nothing to name it by yet; the title is what its CLI calls it, if it does. byWords: the title is made
-// of its first message, and the session can still get one of its own. first: how that message begins, as it is.
-export type DescribedSession = ExistingChat & { untitled?: boolean; byWords?: boolean; first?: string };
+// of its first message, and the session can still get one of its own. titled: it has a title of its own,
+// by the user or the CLI; without any of the three nobody looked. first: how that message begins, as it is.
+export type DescribedSession = ExistingChat & { untitled?: boolean; byWords?: boolean; titled?: boolean; first?: string };
 
 export interface ImportedTranscript {
   entries: ImportedTranscriptEntry[]; // oldest first, capped
   truncated: boolean; // earlier part of the session was left out
   userPrompts: string[]; // real user prompts in order, for the default card
-  model?: string | null; // latest model seen in the 2 MB tail, when the shorter list scan missed it
+  model?: string | null; // latest model seen in what was read, when the shorter list scan missed it
   costUsd?: number | null; // Claude: last valid cost-state totalCostUSD seen in the file
   contextTokens?: number | null; // Claude: what its last turn read
   cursor?: FollowCursor | null; // offset and parser state at end of read, for live following
@@ -312,6 +346,9 @@ export interface Adapter {
   // cheap while nothing changes. Throws when it cannot tell. asked: which of those nobody sits at are worth asking for,
   // where that costs something; without it, none.
   openSessions?(accounts: readonly Account[], processes: readonly Process[], asked?: (p: Process) => boolean): Promise<OpenSession[]>;
+  // Cheap, and asked before each of these looks: a text for each of these CLIs that runs, which begins with its pid, and for
+  // what else changes when one starts. A new one says that the list of processes must be read again. Null: it cannot tell.
+  openSigns?(accounts: readonly Account[]): Promise<string[] | null>;
   // One of them, as listExisting gives it. Null: there is nothing to show yet.
   describeSession?(account: Account, session: OpenSession & { sessionId: string }): Promise<DescribedSession | null>;
   // Claude: what a session wrote to other Claude chats, and got from them, since this time (ms).
@@ -322,6 +359,8 @@ export interface Adapter {
   openSince?(sessionId: string): number | null;
   // Resolves the session transcript file path on disk (read only), if available.
   sessionFile?(account: Account, sessionId: string, cwd: string): string | null;
+  // Whose sign-in the last of a session in this account's folder used, where that is not the account's own: Chat.runsOn.
+  ranOn?(accounts: readonly Account[], account: Account, sessionId: string, cwd: string): Promise<Id | null | undefined>;
   // Reads recent transcript items of an existing session on disk (read only). Null when no session file is available.
   readTranscript?(account: Account, sessionId: string, cwd: string): Promise<ImportedTranscript | null>;
 }

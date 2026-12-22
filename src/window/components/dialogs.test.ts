@@ -5,6 +5,7 @@ import { DemoEngine } from '../demo/engine';
 import { Model } from '../model';
 import { PermissionCard } from './chat';
 import { ImportDialog, NewChatDialog, initialImportScope } from './dialogs';
+import { spanOf } from './Record';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -110,4 +111,12 @@ it('a name that was typed for a chat shows also while More choices is shut', () 
   const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
   const html = renderToStaticMarkup(createElement(NewChatDialog, { model: new Model(app, {}), projectId: app.projects[0]!.id, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onSetup() {} }));
   expect(html).toContain('Payments');
+});
+
+it('a record of some days begins with the first one and has all of the last one, in the time of this Mac', () => {
+  const at = (y: number, m: number, d: number) => new Date(y, m - 1, d).toISOString();
+  expect(spanOf('own', '2026-12-30', '2026-12-31')).toEqual({ from: at(2026, 12, 30), to: at(2027, 1, 1) });
+  expect(spanOf('own', '', '2026-12-31')).toEqual({ from: null, to: at(2027, 1, 1) });
+  const t = new Date();
+  expect(spanOf('7')).toEqual({ from: at(t.getFullYear(), t.getMonth() + 1, t.getDate() - 6), to: null });
 });

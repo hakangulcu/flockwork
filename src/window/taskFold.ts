@@ -45,7 +45,7 @@ export const chatsText = (n: number) => `${n} ${n === 1 ? 'chat' : 'chats'}`;
 export const agentsText = (n: number) => `${n} ${n === 1 ? 'agent' : 'agents'}`;
 
 export function countsOf(agents: readonly ChatAgent[]): Record<ChatAgent['state'], number> {
-  const n = { working: 0, done: 0, failed: 0 };
+  const n = { working: 0, done: 0, failed: 0, stopped: 0 };
   for (const a of agents) n[a.state]++;
   return n;
 }

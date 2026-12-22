@@ -28,10 +28,10 @@ export const alone = (s: Steps): ToolCall | null => (s.steps.length === 1 && s.s
 export const seqOf = (key: string): number => Number(/\d+$/.exec(key)?.[0]);
 
 // open: the requests that still wait. They stand above the text field, not here. unfolded: whether these steps show.
-export function talkRows(rows: readonly Row[], open: ReadonlySet<string> = new Set(), unfolded: (key: string) => boolean = () => false): TalkRow[] {
+export function talkRows(rows: readonly Row[], open: ReadonlySet<string> = new Set(), unfolded: (steps: Steps) => boolean = () => false): TalkRow[] {
   const folded = fold(rows, open);
   return folded.flatMap((r): TalkRow[] =>
-    r.kind === 'steps' && !alone(r) && unfolded(r.key) ? [r, ...r.steps.map((step, i) => ({ kind: 'step' as const, key: step.key, step, last: i === r.steps.length - 1 }))] : [r],
+    r.kind === 'steps' && !alone(r) && unfolded(r) ? [r, ...r.steps.map((step, i) => ({ kind: 'step' as const, key: step.key, step, last: i === r.steps.length - 1 }))] : [r],
   );
 }
 

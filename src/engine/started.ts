@@ -12,11 +12,13 @@ import type { Chat, Id, IsoTime, Message, TranscriptEvent } from '../shared/prot
 import { runsPrint, type Process } from './adapters/common.js';
 import type { OpenSession } from './adapters/types.js';
 import { loadFollowCursor } from './outside.js';
+import { beginningOf } from './packed.js';
+import { isMap, isNumber, isText, listOf, saved } from './saved.js';
 import { RUN_ID, type Store } from './store.js';
 
 const KEPT = 'startedRuns';
 const RUNS_CLI = /(?:^|\/)(?:claude|agy)(?:\s|$)/;
-const FIRST_LOOK = 600; // of the lines a chat has when its first run is seen: more than an import keeps
+const FIRST_LOOK = 600; // of the lines a chat has when its first run is seen
 const READ_MS = 10_000; // what a run wrote is read by then, also when its last line was cut
 const RESTS_MS = 3_000; // nobody is known to run it, and its file is as old as this: nobody does
 const GONE_MS = 60_000; // what stood above a process is known for this long after its end
@@ -47,6 +49,8 @@ interface Runs {
   runs: Run[];
 }
 
+const isRuns = (v: unknown): v is Runs => isMap(v) && isText(v.chatId) && isNumber(v.seq) && Array.isArray(v.runs) && v.runs.every(isMap);
+
 // A command that names a session, as called.ts read it.
 export interface Call {
   callId: string;
@@ -69,7 +73,7 @@ export interface StartedDeps {
   chat(id: Id): Chat | undefined; // on the map
   chatWith(accountId: Id, sessionId: string): Chat | undefined; // on the map
   ownChat(pid: number): Id | undefined; // the chat whose CLI the app runs in this process
-  canTalk(a: Id, b: Id): boolean; // no wall between the two accounts
+  canTalk(a: Chat, b: Chat | Id): boolean; // no wall between it and the other chat, or an account
   saveMessage(message: Message): void;
 }
 
@@ -94,23 +98,38 @@ export class StartedChats {
   private readonly known = new Map<string, Id>(); // process -> the chat it held last
   private readonly oldClis = new Map<string, Id>(); // process -> chat: the CLIs of an engine that died
   cutCommands: readonly CutCommand[] = []; // of these chats, without a result
+  cutKnown: Promise<void> = Promise.resolve(); // all of them are read
 
   constructor(private readonly deps: StartedDeps) {
-    this.kept = JSON.parse(deps.store.setting(KEPT) ?? '[]') as Runs[];
+    this.kept = listOf(saved(deps.store, KEPT), isRuns);
   }
 
-  // The engine that ran these CLIs died.
-  engineDied(left: readonly { pid: number; startedAt: string; chatId: Id }[]): void {
+  // The engine that ran these CLIs died. One chat in each round of the event loop, as up to 2,000 lines of it are read: the
+  // window opens meanwhile. Who looks for started chats waits for cutKnown.
+  readCuts(left: readonly { pid: number; startedAt: string; chatId: Id }[], closing: () => boolean, failed: (err: unknown) => void): void {
+    this.engineDied(left, []);
+    const last = new Map(left.map((x) => [x.chatId, this.deps.store.lastSeq(x.chatId)])); // what comes from now on was not cut
+    this.cutKnown = (async () => {
+      for (const [chatId, seq] of last) {
+        await new Promise(setImmediate);
+        if (closing()) return;
+        this.engineDied([], [chatId], seq);
+      }
+    })().catch(failed);
+  }
+
+  engineDied(left: readonly { pid: number; startedAt: string; chatId: Id }[], chats: Iterable<Id> = new Set(left.map((x) => x.chatId)), last = Infinity): void {
     for (const p of left) this.oldClis.set(keyOf(p), p.chatId);
-    this.cutCommands = [...new Set(left.map((x) => x.chatId))].flatMap((by) => {
-      const items = this.deps.store.lastTranscriptEvents(by, CALLS);
-      const over = new Set(items.flatMap(({ item }) => (item.type === 'tool_result' && !runsBehind(item.text) ? [item.callId] : [])));
+    const cut = [...chats].flatMap((by) => {
+      const items = this.deps.store.lastTranscriptEvents(by, CALLS).filter((e) => e.seq <= last);
+      const over = new Set(items.flatMap(({ item }) => (item.type === 'tool_result' && !runsBehind(beginningOf(item)) ? [item.callId] : [])));
       const end = Date.parse(items.at(-1)?.at ?? '');
       return items.filter(({ at }) => end - Date.parse(at) <= CALL_MS).flatMap(({ at, item }) => {
         const command = item.type === 'tool_call' && !over.has(item.callId) && commandOf(item.input);
         return command ? [{ by, callId: item.callId, command, text: plain(command), at: Date.parse(at) }] : [];
       });
     });
+    this.cutCommands = [...this.cutCommands, ...cut];
   }
 
   // May this process stand below a CLI? Cheap, to ask no more of the others.
@@ -160,7 +179,7 @@ export class StartedChats {
   // A run of it that only a command of the caller tells of.
   called(by: Chat, chat: Chat, call: Call, doubt: boolean): void {
     const key = `${by.id} ${call.callId}`;
-    if (by.id === chat.id || !this.deps.canTalk(by.accountId, chat.accountId) || this.kept.some((k) => k.chatId === chat.id && k.runs.some((r) => r.key === key))) return;
+    if (by.id === chat.id || !this.deps.canTalk(by, chat) || this.kept.some((k) => k.chatId === chat.id && k.runs.some((r) => r.key === key))) return;
     this.add(chat, { by: by.id, key, from: call.at, to: call.to, process: false, one: !!call.behind, asked: false, doubt, callId: call.callId });
   }
 
@@ -238,12 +257,12 @@ export class StartedChats {
       const id = this.deps.ownChat(a.pid) ?? this.oldClis.get(a.key) ?? (s && this.deps.chatWith(s.accountId, s.sessionId)?.id) ?? this.known.get(a.key);
       if (id) this.known.set(a.key, id);
       const chat = id && this.deps.chat(id);
-      if (chat) return !accountId || this.deps.canTalk(chat.accountId, accountId) ? { chat, command } : null;
+      if (chat) return !accountId || this.deps.canTalk(chat, accountId) ? { chat, command } : null;
       command = a.command;
     }
     const cut = this.cutBy(p, this.above.get(keyOf(p)) ?? []);
     const chat = cut && this.deps.chat(cut.by);
-    return chat && (!accountId || this.deps.canTalk(chat.accountId, accountId)) ? { chat, command: cut.command } : null;
+    return chat && (!accountId || this.deps.canTalk(chat, accountId)) ? { chat, command: cut.command } : null;
   }
 
   // The chat of an engine that died whose command is the topmost process above this one, or this one itself. Rather none
@@ -327,7 +346,7 @@ export class StartedChats {
     const over = new Set<string>(); // calls that ended before it began
     const agents = new Set<string | null>();
     for (const { at, item } of events) {
-      if (item.type === 'tool_result' && Date.parse(at) < run.from && !runsBehind(item.text)) over.add(item.callId);
+      if (item.type === 'tool_result' && Date.parse(at) < run.from && !runsBehind(beginningOf(item))) over.add(item.callId);
     }
     for (const { at, item } of events) {
       if (item.type !== 'tool_call' || over.has(item.callId) || Date.parse(at) > run.from + 1_500) continue; // ps gives the start to the second

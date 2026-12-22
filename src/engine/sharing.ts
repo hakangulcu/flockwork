@@ -129,7 +129,7 @@ export function serializeSharingConsent(store: SharingConsentStore): string {
 }
 
 export function isSecondaryAccount(account: Pick<Account, 'provider' | 'configDir'>, home: string): boolean {
-  if (account.provider === 'local' || !account.configDir) return false;
+  if (account.provider === 'local' || account.provider === 'grok' || !account.configDir) return false; // Grok accounts share no files
   if (account.provider === 'gemini') return isSecondaryGemini(account, home);
   const full = path.resolve(expandHome(account.configDir, home));
   return realPath(full) !== realPath(path.join(home, '.claude'));
@@ -409,7 +409,7 @@ export function inspectAccountSharing(
 ): AccountSharingState {
   const isLocal = account.provider === 'local';
   const isSecondary = isSecondaryAccount(account, home);
-  const primaryRoot = account.provider === 'claude' ? path.join(home, '.claude') : path.join(home, '.gemini');
+  const primaryRoot = path.join(home, account.provider === 'local' ? '.gemini' : `.${account.provider}`);
   const fullDir = account.configDir ? path.resolve(expandHome(account.configDir, home)) : primaryRoot;
   const folder = isLocal && !account.configDir ? '~/.claude-local' : displayPath(fullDir, home);
   const primaryFolder = isLocal ? '' : displayPath(primaryRoot, home);
@@ -949,7 +949,7 @@ function planSharingBase(
     ...(account.provider === 'claude' && rawChoices.otherChats !== undefined ? { otherChats: rawChoices.otherChats } : {}),
   };
 
-  const primaryRoot = account.provider === 'claude' ? path.join(home, '.claude') : path.join(home, '.gemini');
+  const primaryRoot = path.join(home, account.provider === 'local' ? '.gemini' : `.${account.provider}`);
   const isSecondary = isSecondaryAccount(account, home);
   const fullDir = account.configDir ? path.resolve(expandHome(account.configDir, home)) : primaryRoot;
   const folder = isLocal && !account.configDir ? '~/.claude-local' : displayPath(fullDir, home);
