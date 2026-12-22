@@ -1,5 +1,5 @@
 /* The map in the user's hands: what is held, where it would go, and what steps aside. hand.ts sets these classes. */
-.near>.area>header,.near>.area.slim>.stop,.far-area,.frame>header{cursor:grab}.map.holds,.map.holds *{cursor:grabbing!important}.map-tools,.legend{user-select:none}
+.near>.area>header,.near>.area.slim>.stop,.far-area,.frame>header{cursor:grab}.map.holds,.map.holds *{cursor:grabbing!important}.map{user-select:none}
 .frame>header .ui-icon-button{margin-left:auto;opacity:0}.frame:hover>header .ui-icon-button,.frame>header .ui-icon-button:focus-visible{opacity:1}
 .frame b{flex:0 1 auto}.frame b+span{flex:0 1000 auto;overflow:hidden;text-overflow:ellipsis}
 .frame>header .ui-input{width:min(100%,240px);height:28px;font-weight:600}
