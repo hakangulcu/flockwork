@@ -1968,10 +1968,11 @@ export class Engine {
 
   // A new order begins this turn: what the chat read from outside before does not count for it. One of the user also closes the
   // requests that came of that; one of another chat leaves it as it is while the user has not answered such a request.
-  private newOrder(chat: Chat, r: Runtime, byUser: boolean): void {
+  // goesOn: the turn does the work of one that was cut too, with what that read.
+  private newOrder(chat: Chat, r: Runtime, byUser: boolean, goesOn: boolean): void {
     const open = [...r.pairs].filter(([, p]) => p.tool === OUTSIDE_WORK);
     if (open.length && !byUser) return;
-    if (chat.readOutside) chat.readOutside = null;
+    if (chat.readOutside && !goesOn) chat.readOutside = null;
     if (!byUser) return;
     if (chat.givesOutsideTo) delete chat.givesOutsideTo;
     for (const [id] of open) this.closePair(r, id, 'The user gave you a new order');
@@ -4405,7 +4406,7 @@ export class Engine {
     // One that a turn had already, and that comes again after an error, is no new order.
     const again = (q: Delivery) => !!q.restored && !!q.messageId && (r.shown.has(q.messageId) || this.store.showsMessage(chat.id, q.messageId));
     const orders = all.filter((q) => (q.from === 'user' ? !q.byApp && !q.shell && !slashName(q.text) : this.isOrder(chat, q.messageId)) && !again(q));
-    if (orders.length) this.newOrder(chat, r, orders.some((q) => q.from === 'user'));
+    if (orders.length) this.newOrder(chat, r, orders.some((q) => q.from === 'user'), all.some(again));
     r.turnFor = all.some((q) => q !== d && q.from === 'user' && !q.shell) ? 'user' : turnFor(d);
     r.userSpokeLast = d.from === 'user' && !d.byApp;
     r.commandTurn = command;
