@@ -12,7 +12,7 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { appError } from '../shared/clean.js';
-import type { Chat, EngineEvent, Id, IsoTime, Message, Project, SameWork, Task } from '../shared/protocol.js';
+import type { Chat, ChatNews, EngineEvent, Id, IsoTime, Message, Project, SameWork, Task } from '../shared/protocol.js';
 import { callKind, editedFile } from '../shared/trail.js';
 import { baseOf } from './merge.js';
 import { isMap, isText, listOf, mapOf, saved } from './saved.js';
@@ -213,9 +213,9 @@ const isWrote = (v: unknown): v is [string, Id, IsoTime] => isTexts(v) && v.leng
 const isOpen = (v: unknown): v is Open[Id] => isMap(v) && isText(v.note) && isTexts(v.about);
 
 const AT_WORK: readonly Chat['state'][] = ['starting', 'working', 'needs_permission', 'asked_you', 'waiting_for_chat'];
-const atWork = (c: Chat | undefined) => !!c && AT_WORK.includes(c.state);
+const atWork = (c: ChatNews | undefined) => !!c && AT_WORK.includes(c.state);
 // Every other chat has its edit tools off.
-const mayWrite = (c: Chat) => c.isCoder || !!c.found || c.openElsewhere;
+const mayWrite = (c: ChatNews) => c.isCoder || !!c.found || c.openElsewhere;
 
 export class SameWorkWatch {
   private steps = 0; // counts edits and looks at git, to say which came first
@@ -327,7 +327,7 @@ export class SameWorkWatch {
     if (others.length && !this.copies.get(place.key)?.files.has(rel)) for (const p of [place, ...others]) this.look(p);
   }
 
-  private rests(chat: Chat): void {
+  private rests(chat: ChatNews): void {
     const wrote = this.inTurn.get(chat.id);
     const ran = this.ran.delete(chat.id);
     this.inTurn.delete(chat.id);
