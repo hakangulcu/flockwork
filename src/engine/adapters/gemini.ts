@@ -1057,18 +1057,19 @@ class GeminiChat implements ChatProcess {
     this.lookAtAgents();
   }
 
-  // While its subagents work, or one is still to be found: a few times a second.
+  // While its subagents work, or one is still to be found: a few times a second. Later one of them can be woken.
   private lookAtAgents(): void {
-    if (this.agentsTimer || this.exited) return;
-    this.agentsTimer = setInterval(() => {
+    this.stopLooking();
+    if (this.exited) return;
+    this.agentsTimer = setTimeout(() => {
       this.agents.look();
-      if (!this.agents.busy) this.stopLooking();
-    }, 250);
+      if (this.agents.any) this.lookAtAgents();
+    }, this.agents.busy ? 250 : 2_000);
     this.agentsTimer.unref();
   }
 
   private stopLooking(): void {
-    if (this.agentsTimer) clearInterval(this.agentsTimer);
+    if (this.agentsTimer) clearTimeout(this.agentsTimer);
     this.agentsTimer = null;
   }
 

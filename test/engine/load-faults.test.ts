@@ -1,19 +1,22 @@
 // What the load test (docs/load-test.md) found, each in a run of its own.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, promises, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, promises, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import WebSocket from 'ws';
 import { encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { processStart, type Process } from '../../src/engine/adapters/common.js';
+import { GeminiAgents } from '../../src/engine/adapters/gemini-agents.js';
 import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import type { Adapter } from '../../src/engine/adapters/types.js';
+import { startServer } from '../../src/engine/server.js';
 import { StartedChats } from '../../src/engine/started.js';
 import { Store } from '../../src/engine/store.js';
-import type { Account, TranscriptEvent } from '../../src/shared/protocol.js';
+import type { Account, TranscriptEvent, TranscriptItem } from '../../src/shared/protocol.js';
 import { FakeAdapter, gate, git, startHarness, type Harness } from './harness.js';
 
 let h: Harness;
@@ -643,6 +646,39 @@ describe('many chats that start at once', () => {
     }
   });
 
+  it('leave the engine free between two of them, also when a window asks for all their transcripts', async () => {
+    h = await startHarness();
+    const names = Array.from({ length: 12 }, (_, n) => `Worker ${n}`);
+    await h.setup(Object.fromEntries(names.map((n) => [n, 'Claude Work'])));
+    const ids = names.map((n) => h.chat(n).id);
+    for (const chatId of ids) await h.cmd({ type: 'stop_chat', chatId });
+    let round = 0;
+    let counts = true;
+    const next = () => (round++, counts && setImmediate(next));
+    next();
+    const rounds: Record<string, number[]> = { starts: [], requests: [] };
+    const start = h.claude.start.bind(h.claude);
+    vi.spyOn(h.claude, 'start').mockImplementation((o) => (rounds.starts!.push(round), start(o)));
+    const handle = h.engine.handleCommand.bind(h.engine);
+    vi.spyOn(h.engine, 'handleCommand').mockImplementation((...args) => (rounds.requests!.push(round), handle(...args)));
+    const server = await startServer({ engine: h.engine, token: 't', allowedOrigins: [], log: () => {} });
+    const ws = new WebSocket(`ws://127.0.0.1:${server.port}/?token=t`);
+    try {
+      await new Promise((resolve) => ws.once('open', resolve));
+      for (const chatId of ids) ws.send(JSON.stringify({ id: chatId, type: 'get_transcript', chatId, afterSeq: 0 }));
+      await h.waitFor(() => rounds.requests!.length === ids.length, 'the requests');
+      await Promise.all(ids.map((chatId) => h.cmd({ type: 'send', chatId, text: 'go' })));
+      await h.waitFor(() => rounds.starts!.length === ids.length, 'the starts');
+      expect(new Set(rounds.requests!.slice(0, ids.length)).size).toBe(ids.length);
+      expect(new Set(rounds.starts).size).toBe(ids.length);
+    } finally {
+      counts = false;
+      ws.terminate();
+      await server.close();
+      vi.restoreAllMocks();
+    }
+  });
+
   it('says what to do when the Mac cannot start one more program', async () => {
     h = await startHarness();
     await h.setup({ Worker: 'Claude Work' });
@@ -656,5 +692,39 @@ describe('many chats that start at once', () => {
     start.mockRestore();
     await h.cmd({ type: 'send', chatId, text: 'now' });
     expect((await h.waitFor(() => h.turns.find((t) => t.chat === 'Worker'), 'the next turn')).prompt).toBe('go on\n\nnow');
+  });
+});
+
+describe('the agents of an agy chat that have ended', () => {
+  it('keep no file open, and one that is woken shows again', () => {
+    const brain = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orch-ended-')));
+    made.push(brain);
+    const items: TranscriptItem[] = [];
+    const agents = new GeminiAgents(brain, 'orchestrator', (item) => items.push(item), () => {});
+    const log = (id: string, line: object) => {
+      mkdirSync(path.dirname(logOf(brain, id)), { recursive: true });
+      appendFileSync(logOf(brain, id), `${JSON.stringify({ status: 'DONE', created_at: new Date().toISOString(), ...line })}\n`);
+    };
+    const files = () => readdirSync('/dev/fd').length;
+    const before = files();
+    const ids = Array.from({ length: 50 }, (_, n) => `agent-${n}`);
+    for (const id of ids) {
+      log(id, { type: 'USER_INPUT', content: 'look' });
+      agents.started('chat', { callId: id, name: 'invoke_subagent', args: { Role: id } } as never, JSON.stringify({ conversationId: id }));
+      log(id, { type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'send_message', args: { Recipient: 'chat', Message: 'found' } }] });
+      log(id, { type: 'GENERIC', content: 'Message sent.' });
+      log(id, { type: 'PLANNER_RESPONSE', content: 'found' });
+    }
+    try {
+      agents.look();
+      expect(items.filter((i) => i.type === 'subagent' && i.status === 'done')).toHaveLength(ids.length);
+      expect(files() - before).toBeLessThan(5);
+
+      log(ids[0]!, { type: 'USER_INPUT', content: 'once more' });
+      agents.look();
+      expect(items.at(-1)).toMatchObject({ type: 'subagent', status: 'started', callId: ids[0] });
+    } finally {
+      agents.close();
+    }
   });
 });
