@@ -43,6 +43,7 @@ import type { Connection, ConnectionStatus } from './state/client';
 import { initialState, reduce, sameScope } from './state/reducer';
 import { takeLive } from './state/live';
 import { takeScreen } from './state/screens';
+import { commandOf, forgetLeaving, keepLeaving, leaving, stillThere, type Leaving } from './state/leaving';
 import { useSeen } from './state/seen';
 import { forget, useSession } from './state/session';
 import { inOrder, keepLastProject, lastProject, useTabOrder } from './state/tabs';
@@ -103,7 +104,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   }, [finds]);
   const [toast, setToast] = useState<Toast | null>(null);
   const [undos, setUndos] = useState<Toast[]>([]); // one per removal, newest first: each keeps its Undo for its whole time
-  const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project' | 'first' | 'remove'>('dialog', '');
+  const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project' | 'first' | 'import' | 'remove'>('dialog', '');
   const [removing, setRemoving] = useSession<Id | null>('removing', null); // the project that 'remove' asks about
   const [recordOf, setRecordOf] = useState<Id | null>(null); // the project that a record is asked of
   const [engine, setEngine] = useState<EngineState | null>(null);
@@ -111,7 +112,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [draftFor, setDraftFor] = useState<{ chatId: Id; text: string } | null>(null);
   const [fitKey, setFitKey] = useState(0);
   const [showKey, setShowKey] = useState(0);
-  const [hidden, setHidden] = useState<ReadonlySet<Id>>(new Set()); // chats and projects on their way out, until Undo is over
+  const [hidden, setHidden] = useState<ReadonlySet<Id>>(new Set()); // chats, projects and suggested tasks on their way out, until Undo is over
+  const connected = useRef(false);
   const [olderBusy, setOlderBusy] = useState(false);
   const [tick, setTick] = useState(0);
   const [width, setWidth] = useState(() => innerWidth);
@@ -205,7 +207,10 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       }
       if (e.type === 'snapshot') loaded.current.clear();
     });
-    const offStatus = conn.onStatus(setStatus);
+    const offStatus = conn.onStatus((s) => {
+      connected.current = s === 'open';
+      setStatus(s);
+    });
     const offEngine = bridge?.onEngineState(setEngine);
     return () => {
       off();
@@ -236,11 +241,11 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     return () => ro.disconnect();
   }, []);
 
-  // A project on its way out is not there any more for anything below.
-  const app = useMemo(
-    () => client.app && client.app.projects.filter((p) => hidden.has(p.id)).reduce((a, p) => withoutProject(a, p.id), client.app),
-    [client.app, hidden],
-  );
+  // A project or a suggested task on its way out is not there any more for anything below.
+  const app = useMemo(() => {
+    const all = client.app && client.app.projects.filter((p) => hidden.has(p.id)).reduce((a, p) => withoutProject(a, p.id), client.app);
+    return all && all.tasks.some((t) => hidden.has(t.id)) ? { ...all, tasks: all.tasks.filter((t) => !hidden.has(t.id)) } : all;
+  }, [client.app, hidden]);
   // Not connected: the last state stays on screen, but no chat is shown as working or waiting.
   const offline = demo === null && status !== 'open';
   const seen = useSeen(client.app && !offline ? client.app.chats : null, looking);
@@ -791,8 +796,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     setUndos((all) => [{ id, text, undo: () => void press() }, ...all]);
   };
 
-  // Hides a chat or a project at once and sends its command when the undo time is over, so Undo has nothing to restore.
-  // If the command fails, it shows again (and run() says why). Hovering or focusing the toast pauses the timer.
+  // Hides a chat, a project or a suggested task at once and sends its command when the undo time is over, so Undo has nothing to
+  // restore. If the command fails, it shows again (and run() says why). Hovering or focusing the toast pauses the timer.
   const hideThen = (id: Id, text: string, commit: () => Promise<unknown>, undone: () => void) => {
     const show = () =>
       setHidden((h) => {
@@ -838,15 +843,60 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     setUndos((all) => [{ id: toastOf, text, undo, pause, resume: start }, ...all]);
   };
 
+  // The same for what must also happen when the window goes before Undo is over: the next one sends it then.
+  const underway = useRef(new Set<Id>());
+  const leave = (l: Leaving, text: string, undone: () => void) => {
+    underway.current.add(l.id);
+    if (demo === null) keepLeaving(l);
+    const over = () => {
+      underway.current.delete(l.id);
+      forgetLeaving(l.id);
+    };
+    hideThen(
+      l.id,
+      text,
+      () =>
+        run(commandOf(l)).then(over, (e: unknown) => {
+          if (connected.current) over(); // the engine refused it
+          else underway.current.delete(l.id); // it never heard of it
+          throw e;
+        }),
+      () => {
+        over();
+        undone();
+      },
+    );
+  };
+  const there = !!client.app;
+  useEffect(() => {
+    if (demo !== null || status !== 'open' || !client.app) return;
+    for (const l of leaving()) {
+      if (underway.current.has(l.id)) continue;
+      if (stillThere(client.app, l)) leave(l, `${l.name} ${l.type === 'dismiss_task' ? 'dismissed' : 'removed'}`, () => {});
+      else forgetLeaving(l.id);
+    }
+  }, [status, there, demo]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const dismiss = (taskId: Id) => {
+    const t = model?.task(taskId);
+    if (!t) return;
+    const open = panel === 'task' && sel === 't:' + taskId;
+    if (open) shutAll();
+    leave({ type: 'dismiss_task', id: taskId, name: t.name }, `${t.name} dismissed`, () => {
+      if (!open) return;
+      setSel('t:' + taskId);
+      setPanel('task');
+    });
+  };
+
   const remove = (chatId: Id) => {
     const c = model?.named(chatId); // also one of the history that left the map
     if (!c) return;
     const was = openChat === chatId ? { full } : null; // its panel or full view closes with it, and comes back on Undo
     if (was || sel === chatId) shutAll();
-    hideThen(
-      chatId,
-      c.found ? `${c.name} removed. It will not come back by itself.` : isRunning(c) ? `${c.name} removed; it stops in a moment` : `${c.name} removed`,
-      () => run({ type: 'remove_chat', chatId }),
+    leave(
+      { type: 'remove_chat', id: chatId, name: c.name },
+      c.found ? `${c.name} removed. It will not come back by itself.` : isRunning(c) || c.shell ? `${c.name} removed; it stops in a moment` : `${c.name} removed`,
       () => {
         if (!was) return;
         if (NEXT) return open(chatId);
@@ -867,16 +917,15 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       setSel(null);
       setPanel('');
     }
-    hideThen(
-      projectId,
+    leave(
+      { type: 'remove_project', id: projectId, name: p.name },
       p.found ? `${p.name} removed. It and its chats will not come back by themselves.` : stops ? `${p.name} removed; its chats stop in a moment` : `${p.name} removed`,
-      () => run({ type: 'remove_project', projectId }),
       () => shown && setView(projectId),
     );
   };
   // Asks first only when something is going on in it.
   const askRemoveProject = (projectId: Id) => {
-    const busy = model?.chats.some((c) => c.projectId === projectId && isRunning(c)) || model?.openTasks(projectId).length;
+    const busy = model?.chats.some((c) => c.projectId === projectId && (isRunning(c) || c.shell)) || model?.openTasks(projectId).length;
     if (busy) {
       setRemoving(projectId);
       setDialog('remove');
@@ -1242,7 +1291,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             onStopTask={(id) => void run({ type: 'stop_task', taskId: id }, `Stopped everyone in ${model.task(id)?.name ?? 'the task'}`)}
             starting={startingTasks}
             onStartSuggested={startSuggested}
-            onDismissSuggested={(id) => void run({ type: 'dismiss_task', taskId: id }, `${model.task(id)?.name ?? 'The task'} dismissed`)}
+            onDismissSuggested={dismiss}
             onBlank={() => (sel || panel) && shutAll()}
             toast={overMap}
           />
@@ -1426,6 +1475,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             onToggleFold={toggleFold}
             starting={startingTasks}
             onStartTask={startSuggested}
+            onDismissTask={dismiss}
             onNewChatIn={newChatIn}
           />
           {NEXT && (
@@ -1512,7 +1562,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           onSetup={(place) => (place ? openSettings(place, 'permissions') : openSetup())}
         />
       )}
-      {(dialog === 'project' || dialog === 'first') && (
+      {(dialog === 'project' || dialog === 'first' || dialog === 'import') && (
         <NewProjectDialog
           bridge={bridge}
           run={run}
@@ -1525,6 +1575,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
               if (settings) return openSettings('p:' + id);
               go(id);
               if (dialog === 'first') setDialog('new');
+              if (dialog === 'import') setDialog('existing');
             }, 50);
             say('Project added');
           }}
@@ -1584,6 +1635,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           onClose={() => setDialog('')}
           onOpened={openSoon}
           onSay={say}
+          onNewProject={() => setDialog('import')}
         />
       )}
     </LoadLines>
