@@ -97,7 +97,7 @@ export class Sleep {
   // Would a new CLI go on where this one stands? Reads files, so it is asked last.
   private comesBack(chat: Chat, rest: Rest): boolean {
     const scheduled = () => (rest.scheduled ??= this.host.store.calledTool(chat.id, SCHEDULES));
-    if (!rest.proc.canSleep?.({ contextTokens: chat.contextTokens, scheduled })) return false;
+    if (!rest.proc.canSleep?.({ contextTokens: chat.contextTokens, permissionMode: chat.permissionMode, scheduled })) return false;
     const account = this.host.account(chat);
     const file = account && chat.sessionId && this.host.adapterOf(account)?.sessionFile?.(account, chat.sessionId, chat.cwd);
     if (!file || !existsSync(file) || !existsSync(chat.cwd)) return false;
