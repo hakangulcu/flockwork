@@ -107,7 +107,7 @@ export function AllProjects({ model, projects, ready, onOpenChat, onTask, onMap,
   );
 }
 
-const countsOf = (b: ProjectBox, offline: boolean) => (offline ? 'not known' : [`${b.works || 'nothing'} at work`, b.quiet && `${b.quiet} quiet`].filter(Boolean).join(', '));
+const countsOf = (b: ProjectBox, offline: boolean) => (offline ? 'not known' : [`${b.works || 'nothing'} at work`, b.quiet && `${b.quiet} quiet${b.problems ? ` (${b.problems} with a problem)` : ''}`].filter(Boolean).join(', '));
 
 function Mini({ c, all, onOpen }: { c: MiniCard; all: Model['accounts']; onOpen(): void }) {
   return (

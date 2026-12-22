@@ -1,12 +1,13 @@
 // What the home screen shows, worked out from the model alone: who needs the user and in which order, what is at work, what
 // happened since they last looked, and how much of each fits. Home.tsx draws it.
 import type { Account, Chat, Id, MergeState, Project, Task, UserQuestion } from '../shared/protocol';
-import { OWN_REQUESTS, accountProblem, usedAccount } from '../shared/protocol';
+import { accountProblem, usedAccount } from '../shared/protocol';
 import { agentsAtWork } from '../shared/describe';
 import { workingAgents } from './agents';
-import { LOW_LEFT, Model, accountIsFull, asksThere, clock, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, modelIsFull, modelLimitLabel, resetTime, span, stepText, type Shape } from './model';
+import { LOW_LEFT, Model, accountIsFull, asksThere, clock, failedAgents, fileOf, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, modelIsFull, modelLimitLabel, resetTime, span, stepText, wantsTo, type Shape } from './model';
 import { literal, textIsAll } from './literal';
 import { asSettings } from './settingsName';
+import { agentsText } from './taskFold';
 import { needsDetail } from './triage';
 
 const MIN = 60_000;
@@ -22,28 +23,37 @@ export const needYou = (model: Model): Chat[] => model.chats.filter((c) => model
 
 /* ---------- needs you ---------- */
 
+// What a chat needs, in the order in which they stand: first what one press lets go on. How many of each the line of the rest
+// says in these words.
+const KINDS = {
+  permission: ['permission', 'permissions'],
+  question: ['question', 'questions'],
+  stuck: ['stuck', 'stuck'],
+  crashed: ['crashed', 'crashed'],
+  limit: ['at its limit', 'at their limit'],
+  cut: ['cut off', 'cut off'],
+} as const;
+type Kind = keyof typeof KINDS;
+const ORDER = Object.keys(KINDS) as Kind[];
+
 export interface NeedCard {
   id: Id;
-  word: string;
+  kind: Kind;
+  word: string; // which of them it is: "Wants to run a command"
   shape: Shape;
   name: string; // with its task: "Coder in Refund flow"
   where: string; // its project, its account, and where it is open
   account: Pick<Account, 'name' | 'look'>;
-  text: string;
-  code: string | null; // a command that stands after the text
+  text: string; // the reason itself: the command, the question, since when nothing came
   waits: string; // what else it has for the user, and who else is held up
-  pending: { requestId: string; tool: string; input: unknown; short: boolean } | null; // short: the card's text has all of it, and shows it if there is room
+  pending: { requestId: string; tool: string; input: unknown; short: boolean } | null; // short: the text is all of it, and shows it if there is room
   ask: { requestId: string; questions: UserQuestion[]; raw: string | null } | null;
   can: 'stop' | 'restart' | null;
   move: { id: Id; name: string } | null; // an account with room, for a chat at its limit
   open: 'Look' | 'Open the chat' | 'See what it asks';
 }
 
-const SHORT = 400; // a longer command never fits on a card
-
-// Most blocking first, as the brief of this screen orders them: stuck, a question, a permission, crashed, at its limit.
-const RANK = { stuck: 0, question: 1, permission: 2, crashed: 3, limit: 4, cut: 5 } as const;
-type Kind = keyof typeof RANK;
+const SHORT = 400; // a longer command never fits on a line
 
 function kindOf(model: Model, c: Chat): Kind {
   if (isQuiet(c)) return 'stuck';
@@ -81,7 +91,7 @@ export function needCards(model: Model, chats: readonly Chat[] = needYou(model))
       const kind = kindOf(model, c);
       return { c, kind, held: heldUp(model, c), at: neededAt(model, c, kind) };
     })
-    .sort((a, b) => RANK[a.kind] - RANK[b.kind] || b.held - a.held || a.at - b.at || a.c.id.localeCompare(b.c.id))
+    .sort((a, b) => ORDER.indexOf(a.kind) - ORDER.indexOf(b.kind) || b.held - a.held || a.at - b.at || a.c.id.localeCompare(b.c.id))
     .map(({ c, kind, held }) => cardOf(model, c, kind, held));
 }
 
@@ -94,13 +104,13 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
   const others = info.open.length + info.asks.length + (c.needs?.length ?? 0) - (shown ? 1 : 0);
   const card: NeedCard = {
     id: c.id,
-    word: 'Asks you',
+    kind,
+    word: 'Needs you',
     shape: 'waiting',
     name: task ? `${c.name} in ${task.name}` : c.name,
     where: [model.project(c.projectId)?.name, usedAccount(c) && name, openAt(c)].filter(Boolean).join(', '),
     account: { name, look },
     text: '',
-    code: null,
     waits: [others > 0 && `And ${lower(inWords(others))} more.`, held && `${counted(held, 'chat')} ${held === 1 ? 'waits' : 'wait'} for this.`].filter(Boolean).join(' '),
     pending: null,
     ask: null,
@@ -110,37 +120,34 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
   };
   const ours = !c.openElsewhere && !c.found; // what runs outside the app is only shown
   switch (kind) {
-    case 'stuck':
-      return {
-        ...card,
-        word: 'Stuck',
-        shape: 'crashed',
-        text: `Nothing new for ${span(model.now - Date.parse(c.quietSince!)).replace(/ min$/, ' minutes')}.${c.step ? ` Last step: ${stepText(c)}` : ''}`,
-        can: ours ? 'stop' : null,
-        open: 'Look',
-      };
+    case 'permission': {
+      const p = info.open[0];
+      if (!p && c.screenWaits) return { ...card, word: 'Waits on its screen', text: asSettings(c.screenWaits), open: 'See what it asks' };
+      if (!p) return { ...card, word: 'Wants your permission', text: 'Open it to see for what.' };
+      const said = literal(inputText(p.tool, p.input));
+      const file = fileOf(p.tool, p.input);
+      const wants = p.tool === 'run_command' ? 'run a command' : file ? `change ${literal(file.split('/').at(-1)!)}` : wantsTo(p.tool);
+      return { ...card, word: `Wants to ${wants}`, text: file ? literal(file.startsWith(`${c.cwd}/`) ? file.slice(c.cwd.length + 1) : file) : said, pending: { requestId: p.requestId, tool: p.tool, input: p.input, short: textIsAll(p.tool) && said.length <= SHORT } };
+    }
     case 'question': {
       const ask = info.asks[0];
       if (ask) {
         const more = ask.questions.length - 1;
-        return { ...card, text: (ask.questions[0]?.question ?? 'It asked a question the app could not read.') + (more > 0 ? ` And ${lower(counted(more, 'more question', 'more questions'))}.` : ''), ask };
+        return { ...card, word: 'Asks a question', text: (ask.questions[0]?.question ?? 'The app could not read it.') + (more > 0 ? ` And ${lower(counted(more, 'more question', 'more questions'))}.` : ''), ask };
       }
-      if (asksThere(c)) return { ...card, text: `It has waited for your answer in ${c.found && c.found !== 'terminal' ? foundPlace(c, 'its') : 'its terminal window'} for ${span(model.now - Date.parse(c.step!.since))}.`, open: 'See what it asks' };
-      if (c.needs?.length && c.state !== 'asked_you') return { ...card, word: 'Needs you', text: ended(c.needs[0]!.what) };
-      return { ...card, text: info.doing.replace(/^Asked you: /, '') };
+      if (asksThere(c)) return { ...card, word: `Waits in ${foundPlace(c, 'its')}`, text: `It asked you something ${span(model.now - Date.parse(c.step!.since))} ago. Answer it there.`, open: 'See what it asks' };
+      if (c.needs?.length && c.state !== 'asked_you') return { ...card, text: ended(c.needs[0]!.what) };
+      return { ...card, word: 'Asks a question', text: info.doing.replace(/^Asked you: /, '') };
     }
-    case 'permission': {
-      const p = info.open[0];
-      if (!p) return { ...card, text: c.screenWaits ? asSettings(c.screenWaits) : 'It waits for your permission.', open: c.screenWaits ? 'See what it asks' : 'Open the chat' };
-      const own = OWN_REQUESTS.includes(p.tool);
-      const said = literal(inputText(p.input));
-      const shell = p.tool === 'Bash' || p.tool === 'run_command';
-      const short = textIsAll(p.tool) && said.length <= SHORT;
+    case 'stuck': {
+      const last = c.step && stepText(c)!.replace(/^Running (?!a )/, '');
       return {
         ...card,
-        text: own ? (short ? said : 'It asks you to allow this:') : shell ? (short ? 'May it run this?' : 'May it run this command?') : `May it use ${p.tool}?`,
-        code: shell ? said : null,
-        pending: { requestId: p.requestId, tool: p.tool, input: p.input, short },
+        word: 'Stuck',
+        shape: 'crashed',
+        text: `Nothing new for ${span(model.now - Date.parse(c.quietSince!))}${last ? `, last: ${last === c.step!.text ? lower(last) : last}` : ''}`,
+        can: ours ? 'stop' : null,
+        open: 'Look',
       };
     }
     case 'crashed':
@@ -148,26 +155,35 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
     case 'limit': {
       const to = freeMoveAccount(model, c);
       const what = c.limitModel ? `${modelLimitLabel(c.limitModel)} on ${name}` : name;
-      return { ...card, word: 'At its limit', shape: 'limit', text: `${what} is full, and nobody has said until when.`, move: to && { id: to.id, name: to.name } };
+      const until = model.limitReset(c);
+      return { ...card, word: `At its limit${until ? ` until ${resetTime(until, model.now).replace(/^at /, '')}` : ''}`, shape: 'limit', text: `${what} is full${until ? '' : ', and nobody has said until when'}.`, move: to && { id: to.id, name: to.name } };
     }
     case 'cut':
       return { ...card, word: 'Cut off', text: 'The app quit in the middle of its turn. Your last message may not have been handled.' };
   }
 }
 
+// The line that stands for the rest: "4 more: 3 questions, 1 crashed".
+export function foldedText(rest: readonly NeedCard[]): string {
+  const of = ORDER.map((kind) => [kind, rest.filter((c) => c.kind === kind).length] as const).filter(([, n]) => n);
+  return `${rest.length} more: ${of.map(([kind, n]) => `${n} ${KINDS[kind][n === 1 ? 0 : 1]}`).join(', ')}`;
+}
+
+export const MOST_NEEDS = 8; // lines before the rest is folded into one
+
 // The cards on screen. While the user points at them or at what stands below, or writes in one (`held`), nothing moves: a card
 // that was answered leaves its place empty (null), also in the list of the rest, and what is new waits at the end of that.
 export interface Slots {
   slots: (Id | null)[];
   rest: (Id | null)[];
-  folded: boolean; // the last place lists the rest
+  folded: boolean; // one line stands for the rest
   all: boolean; // the user asked for all of them
 }
 
 export function placeCards(was: Slots, ids: readonly Id[], room: number, all: boolean, held: boolean): Slots {
   if (!held || was.all !== all) {
-    const folded = !all && ids.length > Math.max(2, room);
-    const shown = folded ? Math.max(1, room - 1) : ids.length; // in one column the list stands below the first
+    const folded = !all && ids.length > room + 1; // a line that stands for one saves no room
+    const shown = folded ? room : ids.length;
     return { slots: ids.slice(0, shown), rest: ids.slice(shown), folded, all };
   }
   const still = (id: Id | null) => (id && ids.includes(id) ? id : null);
@@ -204,17 +220,19 @@ export interface WorkRow {
 // Where a chat is open outside the app: "in your terminal". '' when it is not.
 const openAt = (c: Chat): string => (c.closedAt || !(c.found || c.openElsewhere) ? '' : c.found === 'command' ? 'run by a command' : `in ${foundPlace(c, 'your')}`);
 
-// What it does now and for how long. own: the chats that the line stands for.
-function doesNow(model: Model, c: Chat, own: readonly Chat[] = [c]): { does: string; time: string } {
+// What it does now and for how long. own: the chats at work that the line stands for; all: those that rest too.
+function doesNow(model: Model, c: Chat, own: readonly Chat[] = [c], all = own): { does: string; time: string } {
   const agents = own.flatMap(workingAgents);
   const since = agents.length ? agents.map((a) => a.startedAt).sort()[0] : c.step?.since;
-  return { does: agents.length ? agentsAtWork(agents.length) : (stepText(c) ?? (model.does(c) || model.label(c))), time: since ? span(model.now - Date.parse(since)) : '' };
+  const failed = failedAgents(all);
+  const does = agents.length ? agentsAtWork(agents.length) : (stepText(c) ?? (model.does(c) || model.label(c)));
+  return { does: `${does}${failed ? `, ${agents.length ? failed : agentsText(failed)} failed` : ''}`, time: since ? span(model.now - Date.parse(since)) : '' };
 }
 
 function rowOf(model: Model, c: Chat, more: Partial<WorkRow> = {}): WorkRow {
   const { name, look } = model.accountOf(c);
   const where = [model.project(c.projectId)?.name, openAt(c)].filter(Boolean).join(', ');
-  return { key: c.id, name: c.name, where, account: { name, look }, state: model.dot(c), says: model.label(c), ...doesNow(model, c), chatId: c.id, taskId: null, projectId: c.projectId, ...more };
+  return { key: c.id, name: c.name, where, account: { name, look }, state: model.outcome(c).is, says: model.outcome(c).label, ...doesNow(model, c), chatId: c.id, taskId: null, projectId: c.projectId, ...more };
 }
 
 // The chats outside every task that are open and do not need the user. What a command runs is no window of the user's: it is
@@ -234,7 +252,7 @@ export function atWork(model: Model, chats: readonly Chat[]): WorkRow[] {
     if (!own.length) return [];
     const shown = own.reduce((a, b) => (workingAgents(b).length - workingAgents(a).length || Number(b.isCoder) - Number(a.isCoder)) > 0 ? b : a);
     const where = [model.project(t.projectId)?.name, own.length > 1 && `${own.length} chats work`].filter(Boolean).join(', ');
-    return [rowOf(model, shown, { key: `t:${t.id}`, name: t.name, where, taskId: t.id, ...doesNow(model, shown, own) })];
+    return [rowOf(model, shown, { key: `t:${t.id}`, name: t.name, where, taskId: t.id, ...doesNow(model, shown, own, chats.filter((c) => c.taskId === t.id)) })];
   });
   const alone = outsideTasks(model, chats).filter((c) => !RESTS.includes(model.dot(c)));
   return [...rows, ...[...alone.filter(isWorking), ...alone.filter((c) => !isWorking(c))].map((c) => rowOf(model, c))];
@@ -245,8 +263,9 @@ export function quietChats(model: Model, chats: readonly Chat[]): { rows: WorkRo
   const last = (c: Chat) => Date.parse(c.lastTurnAt ?? c.createdAt);
   const quiet = outsideTasks(model, chats).filter((c) => RESTS.includes(model.dot(c))).sort((a, b) => last(b) - last(a));
   if (!quiet.length) return { rows: [], text: '' };
-  const rows = quiet.map((c) => rowOf(model, c, { does: model.offline ? 'Not known' : c.lastTurnAt ? 'Quiet' : model.label(c), time: c.lastTurnAt && !model.offline ? span(model.now - last(c)) : '' }));
-  return { rows, text: model.offline ? `${counted(quiet.length, 'chat')} outside the tasks` : `${counted(quiet.length, 'quiet chat')}, the last one ${span(model.now - last(quiet[0]!))} ago` };
+  const rows = quiet.map((c) => rowOf(model, c, { does: model.offline ? 'Not known' : model.problem([c]) ? model.outcome(c).label : c.lastTurnAt ? 'Quiet' : model.label(c), time: c.lastTurnAt && !model.offline ? span(model.now - last(c)) : '' }));
+  const problems = quiet.filter((c) => model.problem([c])).length;
+  return { rows, text: model.offline ? `${counted(quiet.length, 'chat')} outside the tasks` : `${counted(quiet.length, 'quiet chat')}, the last one ${span(model.now - last(quiet[0]!))} ago${problems ? `, ${lower(inWords(problems))} with a problem` : ''}` };
 }
 
 /* ---------- ready to merge ---------- */
@@ -293,7 +312,7 @@ export function readyText(ready: readonly ReadyTask[]): string {
 
 export interface SinceRow {
   key: string;
-  sign: 'done' | 'moved' | 'failed';
+  sign: 'done' | 'problem' | 'moved' | 'failed';
   name: string;
   project: string;
   text: string;
@@ -313,6 +332,7 @@ export function sinceLook(model: Model, chats: readonly Chat[], since: string, r
   const from = Date.parse(since);
   const news = (at: string | null | undefined): at is string => !!at && Date.parse(at) > from;
   const rows: SinceRow[] = [];
+  const told = new Set<Id>(); // chats whose failed agents a line of ended work has
   const row = (key: string, sign: SinceRow['sign'], c: Chat, text: string, at: string, act: SinceRow['act']) => rows.push({ key: `${key}:${c.id}`, sign, name: model.task(c.taskId)?.name ?? c.name, project: model.project(c.projectId)?.name ?? '', text, at, act, chatId: c.id, taskId: null, projectId: c.projectId, trail: sign === 'moved' ? null : c.id });
 
   for (const t of model.tasks) {
@@ -324,13 +344,20 @@ export function sinceLook(model: Model, chats: readonly Chat[], since: string, r
     const last = own.filter((c) => atRest(c) && c.lastTurnAt).sort((a, b) => a.lastTurnAt!.localeCompare(b.lastTurnAt!)).at(-1);
     if (!last || !news(last.lastTurnAt) || own.some((c) => (!atRest(c) && c.state !== 'stopped') || model.needsYou(c))) continue;
     const r = ready.find((x) => x.taskId === t.id);
-    rows.push({ key: `ended:${t.id}`, sign: 'done', ...of, text: r ? `Ready to ${r.push ? 'push' : 'merge'}` : 'Finished', at: last.lastTurnAt, trail: last.id, act: r ? 'Review' : 'Open' });
+    const problem = model.problem(own);
+    if (problem) for (const c of own) told.add(c.id);
+    const text = r ? `Ready to ${r.push ? 'push' : 'merge'}${problem && `, but ${problem}`}` : problem ? `Done, ${problem}` : 'Finished';
+    rows.push({ key: `ended:${t.id}`, sign: problem ? 'problem' : 'done', ...of, text, at: last.lastTurnAt, trail: last.id, act: r ? 'Review' : problem ? 'Look' : 'Open' });
   }
   for (const c of chats) {
-    if ((!c.taskId || c.found) && c.found !== 'command' && atRest(c) && news(c.lastTurnAt) && !model.needsYou(c)) row('ended', 'done', c, 'Finished', c.lastTurnAt, 'Open');
+    if ((!c.taskId || c.found) && c.found !== 'command' && atRest(c) && news(c.lastTurnAt) && !model.needsYou(c)) {
+      const problem = model.problem([c]);
+      if (problem) told.add(c.id);
+      row('ended', problem ? 'problem' : 'done', c, problem ? `Done, ${problem}` : 'Finished', c.lastTurnAt, problem ? 'Look' : 'Open');
+    }
     if (c.moved?.why === 'limit' && news(c.moved.at)) row('moved', 'moved', c, `${model.account(c.moved.fromAccountId).name} was full, it went on in ${model.account(c.accountId).name}`, c.moved.at, null);
     const failed = (c.agents ?? []).filter((a) => a.state === 'failed' && news(a.endedAt));
-    if (failed.length) row('agents', 'failed', c, `${failed.length} of ${c.agents!.length} agents failed${isWorking(c) ? ', the chat went on' : ''}`, failed.map((a) => a.endedAt!).sort().at(-1)!, 'Look');
+    if (failed.length && !told.has(c.id)) row('agents', 'failed', c, `${failed.length} of ${c.agents!.length} agents failed${isWorking(c) ? ', the chat went on' : ''}`, failed.map((a) => a.endedAt!).sort().at(-1)!, 'Look');
     const broke = c.state === 'crashed' ? (model.transcripts[c.id]?.findLast((e) => e.item.type === 'error')?.at ?? c.lastTurnAt) : null;
     if (news(broke)) row('crashed', 'failed', c, 'Crashed', broke, 'Look');
   }
@@ -485,9 +512,6 @@ export function homeOf(model: Model, merges: Merges, since: string): HomeState {
     folders: model.ownProjects.length ? null : foundFolders(model),
   };
 }
-
-// How many cards fit above the list with at least a few of its lines in sight.
-export const roomFor = (height: number): number => Math.max(2, Math.min(4, Math.floor((height - 380) / 152)));
 
 // The new value with every part of the old one that is the same, so that a part of the screen whose data did not change is
 // not drawn again.

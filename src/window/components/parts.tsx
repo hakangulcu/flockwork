@@ -194,7 +194,7 @@ export function Menu({ label, items, at, onClose }: { label: string; items: read
 
 /* ---------- state, number, account ---------- */
 
-// The sign of a state: model.dot(c), taskSummary(…).dot, agentDot(a). Its word stands beside it, or is its title.
+// The sign of a state: model.outcome(c).is, model.dot(c), taskSummary(…).dot, agentDot(a). Its word stands beside it, or is its title.
 export function Sign({ is, title }: { is: Shape; title?: string }) {
   return <i className={'ui-sign ' + is} title={title} />;
 }
@@ -202,7 +202,7 @@ export function Word({ is, children }: { is: Shape; children: ReactNode }) {
   return <span className={'ui-word ' + is}>{children}</span>;
 }
 
-const TONES: Partial<Record<Shape, 'working' | 'needs' | 'stuck'>> = { starting: 'working', working: 'working', waiting: 'needs', limit: 'stuck', crashed: 'stuck' };
+const TONES: Partial<Record<Shape, 'working' | 'needs' | 'stuck'>> = { starting: 'working', working: 'working', waiting: 'needs', limit: 'stuck', crashed: 'stuck', problem: 'stuck' };
 
 // A state with its sign and word (`is`), a number that asks for attention (`tone`), or, with neither, a plain fact.
 export function Chip({ is, tone, small, title, className, children }: { is?: Shape; tone?: 'working' | 'needs' | 'stuck'; small?: boolean; title?: string; className?: string; children: ReactNode }) {
