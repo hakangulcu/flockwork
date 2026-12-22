@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { EngineEvent } from '../../shared/protocol';
-import { crosses, placeMap, route, sceneOf } from '../map/layout';
+import { placeMap, sceneOf } from '../map/layout';
+import { crosses, route } from '../map/lines';
 import { areasOf, mapAreas, quietAreas, talksOf } from '../map/scene';
 import { Model } from '../model';
 import { initialState, reduce } from '../state/reducer';

@@ -11,6 +11,8 @@
 // stands below the area. The map is put in order again, in the same order, when the user asks for all of it (Fit, fold all),
 // takes back what they opened, or was away for a while.
 
+import { route, simplify, type Scene } from './lines';
+
 export type Pt = [number, number];
 
 export interface Rect {
@@ -95,9 +97,9 @@ export interface Board {
 
 export const EDGE = 40; // between the map and the edge of the window
 export const GAP = 24; // between areas
-const PAD = 20;
+export const PAD = 20;
 export const CARD_H = 64;
-const HEAD_H = 24;
+export const HEAD_H = 24;
 const TREE_Y = PAD + HEAD_H + 20;
 const BAND_H = 32; // the last line of an area: what can be done, or what its chats write to others
 const TAIL = 16 + BAND_H + 16;
@@ -106,7 +108,7 @@ const OFFER_H = 156;
 const COL = 172; // about how wide a column is, with the gap after it
 const LEAST = 188; // the narrowest card
 const MOST = 4; // cards side by side in one tree; more go in a second row
-const G = 16; // between cards
+export const G = 16; // between cards
 const GY = 32; // from a card down to the ones it manages
 const CHAIN = 24; // the same, where they stand under each other
 const INDENT = 24;
@@ -116,8 +118,6 @@ const TREE_COL = 240;
 const BUS = 12; // the line to a card comes from this far above it
 const STRETCH = 96; // an area reaches down to the one below when that is no further than this
 const DENSE = 2 * LEAST + G + 2 * PAD + GAP; // the least room for two cards side by side in an area
-const FAR_W = 290;
-const FAR_H = 68;
 
 // Most tasks take three columns and the chats outside tasks two: one left over would stay empty.
 export const columnsOf = (width: number) => {
@@ -247,7 +247,7 @@ class Rows {
 
 type Inside = Pick<AreaBox, 'cards' | 'boss' | 'trees' | 'h'>;
 
-const innerOf = (w: number) => w - 2 * PAD;
+export const innerOf = (w: number) => w - 2 * PAD;
 const fitting = (w: number) => Math.max(1, Math.floor((innerOf(w) + G) / (LEAST + G)));
 
 // The cards of an area that is `w` wide, at its own corner (0, 0).
@@ -597,454 +597,17 @@ function placeIn(cols: number, areas: readonly MapArea[], width: number, kept: K
   return board;
 }
 
-/* ---------- all projects ---------- */
+/* ---------- for the lines ---------- */
 
-export interface FarItem {
-  key: string;
-  quiet: boolean; // its area is quiet: shown only when the user asks
-  rests?: boolean; // a chat in which nothing goes on: shown beside others, and gives its place away
-}
-export interface FarBand {
-  key: string;
-  all: boolean; // the user wants to see the quiet ones too
-  loose: boolean; // no tasks
-  areas: FarItem[];
-  chats: FarItem[]; // the same as chats, the most pressing first; an area without any stands for itself
-}
-export type FarShown = Record<string, { chats: boolean; keys: string[]; hidden: string[] }>; // keys: '' is a free place
-export interface FarBoard {
-  bands: (Rect & { key: string; hidden: string[]; more: boolean })[]; // more: of its chats some show
-  cards: Record<string, Rect>;
-  w: number;
-  h: number;
-  shown: FarShown; // for the next layout
-}
-
-// Every project a band: with a card for each task, or, where these leave room, for each chat, in two rows at most. As on the
-// map of one project, an event moves no card and no other band; only what comes in anew may push down what stands below.
-export function placeFar(bands: readonly FarBand[], width: number, was?: FarShown, hold = false): FarBoard {
-  const w = Math.max(width - 2 * EDGE, 320);
-  const n = Math.max(1, Math.floor((innerOf(w) + G) / (FAR_W + G)));
-  const cw = (innerOf(w) + G) / n - G;
-  const out: FarBoard = { bands: [], cards: {}, w, h: 0, shown: {} };
-  let y = 0;
-  for (const b of bands) {
-    const kept = hold ? was?.[b.key] : undefined;
-    const chats = kept ? kept.chats : b.loose || (b.areas.filter((c) => !c.quiet).length || b.areas.length) <= n;
-    const items = new Map((chats ? b.chats : b.areas).map((c) => [c.key, c]));
-    const keys = (kept?.keys ?? []).map((k) => (items.has(k) ? k : ''));
-    const had = new Set(keys);
-    const known = new Set(kept && [...kept.keys, ...kept.hidden]);
-    const most = b.all || !chats ? Infinity : 2 * n;
-    const full = b.all ? Infinity : keys.length ? Math.ceil(keys.length / n) * n : chats ? most : n;
-    for (const c of items.values()) {
-      if (had.has(c.key) || (c.quiet && !b.all)) continue;
-      let at = keys.includes('') ? keys.indexOf('') : keys.length;
-      const starts = at === keys.length && at > 0 && at % n === 0; // a row
-      if (at >= (known.has(c.key) ? full : most) || (starts && c.rests && !b.all)) at = c.rests ? -1 : keys.findIndex((k) => items.get(k)?.rests || items.get(k)?.quiet);
-      if (at >= 0) keys[at] = c.key;
-    }
-    keys.forEach((k, i) => k && (out.cards[k] = { x: PAD + (i % n) * (cw + G), y: y + PAD + HEAD_H + G + Math.floor(i / n) * (FAR_H + G), w: cw, h: FAR_H }));
-    const h = PAD + HEAD_H + Math.ceil(keys.length / n) * (G + FAR_H) + PAD;
-    const shown = new Set(keys);
-    const hidden = [...items.keys()].filter((k) => !shown.has(k));
-    out.bands.push({ key: b.key, x: 0, y, w, h, hidden, more: chats && hidden.length < items.size });
-    out.shown[b.key] = { chats, keys, hidden };
-    y += h + GAP;
-  }
-  out.h = Math.max(0, y - GAP);
-  return out;
-}
-
-/* ---------- lines ---------- */
-
-const M = 5; // lines keep this far from what they do not connect
-const STUB = 8;
-const BEND = 40;
-const CROSS = 60; // what it costs a line to cross another one, or to run on it
-
-const grow = (r: Rect, m: number): Rect => ({ x: r.x - m, y: r.y - m, w: r.w + 2 * m, h: r.h + 2 * m });
-// A card, and its agents.
-const solid = (c: Card): Rect[] => [c, ...(c.foot ? [{ x: c.fx, y: c.y + c.h, w: c.fw, h: c.foot }] : [])];
-const hits = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-
-// A straight segment that passes through the inside of a rectangle.
-function cuts(p: Pt, q: Pt, r: Rect): boolean {
-  const x1 = Math.min(p[0], q[0]);
-  const x2 = Math.max(p[0], q[0]);
-  const y1 = Math.min(p[1], q[1]);
-  const y2 = Math.max(p[1], q[1]);
-  return x1 < r.x + r.w && x2 > r.x && y1 < r.y + r.h && y2 > r.y;
-}
-
-export function crosses(pts: Pt[], rs: Rect[]): boolean {
-  for (let i = 1; i < pts.length; i++) for (const r of rs) if (cuts(pts[i - 1]!, pts[i]!, r)) return true;
-  return false;
-}
-
-// Rectangles in buckets, to find the few near a point or a line quickly.
-class Grid {
-  readonly rs: Rect[] = [];
-  private readonly cells = new Map<number, number[]>();
-  private readonly seen: number[] = [];
-  private tick = 0;
-  private static readonly S = 192;
-  add(r: Rect): void {
-    const i = this.rs.length;
-    this.rs.push(r);
-    this.seen.push(0);
-    this.each(r, (k) => {
-      const l = this.cells.get(k);
-      if (l) l.push(i);
-      else this.cells.set(k, [i]);
-      return false;
-    });
-  }
-  private each(r: Rect, f: (k: number) => boolean): boolean {
-    const S = Grid.S;
-    const x1 = Math.floor(r.x / S);
-    const x2 = Math.floor((r.x + r.w) / S);
-    const y1 = Math.floor(r.y / S);
-    const y2 = Math.floor((r.y + r.h) / S);
-    for (let x = x1; x <= x2; x++) for (let y = y1; y <= y2; y++) if (f((x + 50_000) * 100_000 + (y + 50_000))) return true;
-    return false;
-  }
-  // Calls `f` once for each rectangle in a bucket that `q` touches, until `f` says to stop.
-  some(q: Rect, f: (i: number) => boolean): boolean {
-    const t = ++this.tick;
-    return this.each(q, (k) => {
-      const l = this.cells.get(k);
-      if (!l) return false;
-      for (const i of l) {
-        if (this.seen[i] === t) continue;
-        this.seen[i] = t;
-        if (f(i)) return true;
-      }
-      return false;
-    });
-  }
-}
-
-const segRect = (p: Pt, q: Pt): Rect => ({
-  x: Math.min(p[0], q[0]),
-  y: Math.min(p[1], q[1]),
-  w: Math.abs(q[0] - p[0]),
-  h: Math.abs(q[1] - p[1]),
-});
-
-interface Port {
-  p: Pt;
-  d: Pt; // outwards
-}
-
-const DX = [1, 0, -1, 0];
-const DY = [0, 1, 0, -1];
-const dirOf = (d: Pt) => (d[0] > 0 ? 0 : d[1] > 0 ? 1 : d[0] < 0 ? 2 : 3);
-const r2 = (v: number) => Math.round(v * 2) / 2;
-
-// Sorted lanes: one between every two neighbouring edges, the window's sides, and the given extras.
-function lanes(edges: number[], lo: number, hi: number, extra: number[]): number[] {
-  const s = [lo, hi, ...edges.filter((v) => v > lo && v < hi)].sort((a, b) => a - b);
-  const out: number[] = [lo, hi];
-  for (let i = 1; i < s.length; i++) if (s[i]! - s[i - 1]! > 0.01) out.push((s[i]! + s[i - 1]!) / 2);
-  for (const v of extra) if (v >= lo && v <= hi) out.push(v);
-  const r = out.map(r2).sort((a, b) => a - b);
-  return r.filter((v, i) => !i || v !== r[i - 1]);
-}
-
-// First index with l[i] > v (strict), by binary search.
-function above(l: number[], v: number): number {
-  let a = 0;
-  let b = l.length;
-  while (a < b) {
-    const m = (a + b) >> 1;
-    if (l[m]! > v) b = m;
-    else a = m + 1;
-  }
-  return a;
-}
-
-// The shortest line with few bends from one of `from` to one of `to` that keeps M clear of everything in `g`, in the middle
-// of the gaps between, and that crosses few of `lines`. It looks near the ends first and further out only when it must.
-// Null when there is none.
-function orth(from: Port[], to: Port[], g: Grid, lines: Grid, world: Rect): Pt[] | null {
-  const stub = (p: Port): Pt => [p.p[0] + p.d[0] * STUB, p.p[1] + p.d[1] * STUB];
-  const ss = [...from, ...to].map(stub);
-  const bx = Math.min(...ss.map((p) => p[0]));
-  const by = Math.min(...ss.map((p) => p[1]));
-  const box: Rect = {
-    x: bx,
-    y: by,
-    w: Math.max(...ss.map((p) => p[0])) - bx,
-    h: Math.max(...ss.map((p) => p[1])) - by,
-  };
-  const x0 = Math.min(world.x, box.x);
-  const y0 = Math.min(world.y, box.y);
-  const outer = grow(
-    {
-      x: x0,
-      y: y0,
-      w: Math.max(world.x + world.w, box.x + box.w) - x0,
-      h: Math.max(world.y + world.h, box.y + box.h) - y0,
-    },
-    80,
-  );
-  // Near the two ends first; failing that, everywhere.
-  for (const m of [140, Infinity]) {
-    const near = grow(box, m);
-    const last = !Number.isFinite(m) || (near.x <= outer.x && near.y <= outer.y && near.x + near.w >= outer.x + outer.w && near.y + near.h >= outer.y + outer.h);
-    const win = last ? outer : near;
-    const r = search(from, to, stub, g, lines, win);
-    if (r || last) return r;
-  }
-  return null;
-}
-
-function search(from: Port[], to: Port[], stub: (p: Port) => Pt, g: Grid, lines: Grid, win: Rect): Pt[] | null {
-  const obs: Rect[] = [];
-  g.some(win, (k) => (obs.push(grow(g.rs[k]!, M)), false));
-  const edges = [...obs];
-  lines.some(win, (k) => (edges.push(lines.rs[k]!), false)); // a lane on each side of every line, none on it
-  const ss = [...from, ...to].map(stub);
-  const xs = lanes(
-    edges.flatMap((r) => [r.x, r.x + r.w]),
-    win.x,
-    win.x + win.w,
-    ss.map((p) => r2(p[0])),
-  );
-  const ys = lanes(
-    edges.flatMap((r) => [r.y, r.y + r.h]),
-    win.y,
-    win.y + win.h,
-    ss.map((p) => r2(p[1])),
-  );
-  const nx = xs.length;
-  const ny = ys.length;
-  const blocked = new Uint8Array(nx * ny);
-  for (const r of obs) {
-    const i1 = above(xs, r.x);
-    const i2 = above(xs, r.x + r.w - 1e-9);
-    const j1 = above(ys, r.y);
-    const j2 = above(ys, r.y + r.h - 1e-9);
-    for (let i = i1; i < i2; i++) {
-      if (xs[i]! >= r.x + r.w) break;
-      for (let j = j1; j < j2; j++) if (ys[j]! < r.y + r.h) blocked[i * ny + j] = 1;
-    }
-  }
-  const idx = (v: number, l: number[]) => {
-    const i = above(l, r2(v) - 0.01);
-    return i < l.length && l[i] === r2(v) ? i : -1;
-  };
-  const N = nx * ny * 4;
-  const cost = new Float64Array(N).fill(Infinity);
-  const prev = new Int32Array(N).fill(-1);
-  // A binary heap of states by cost plus the distance still to go (A*).
-  let cap = 1024;
-  let hk = new Float64Array(cap);
-  let hs = new Int32Array(cap);
-  let hn = 0;
-  const push = (c: number, s: number) => {
-    if (hn === cap) {
-      cap *= 2;
-      const k2 = new Float64Array(cap);
-      k2.set(hk);
-      hk = k2;
-      const s2 = new Int32Array(cap);
-      s2.set(hs);
-      hs = s2;
-    }
-    let i = hn++;
-    while (i > 0) {
-      const p = (i - 1) >> 1;
-      if (hk[p]! <= c) break;
-      hk[i] = hk[p]!;
-      hs[i] = hs[p]!;
-      i = p;
-    }
-    hk[i] = c;
-    hs[i] = s;
-  };
-  const pop = (): number => {
-    const top = hs[0]!;
-    hn--;
-    if (hn > 0) {
-      const lk = hk[hn]!;
-      const ls = hs[hn]!;
-      let i = 0;
-      for (;;) {
-        const l = 2 * i + 1;
-        if (l >= hn) break;
-        const m = l + 1 < hn && hk[l + 1]! < hk[l]! ? l + 1 : l;
-        if (hk[m]! >= lk) break;
-        hk[i] = hk[m]!;
-        hs[i] = hs[m]!;
-        i = m;
-      }
-      hk[i] = lk;
-      hs[i] = ls;
-    }
-    return top;
-  };
-  const goal = new Map<number, Port>();
-  const gx: number[] = [];
-  const gy: number[] = [];
-  for (const t of to) {
-    const s = stub(t);
-    const i = idx(s[0], xs);
-    const j = idx(s[1], ys);
-    if (i >= 0 && j >= 0 && !blocked[i * ny + j]) {
-      goal.set(i * ny + j, t);
-      gx.push(xs[i]!);
-      gy.push(ys[j]!);
-    }
-  }
-  if (!goal.size) return null;
-  // The least still to go: the distance, and a bend when the goal is not straight ahead.
-  const h = (x: number, y: number) => {
-    let b = Infinity;
-    for (let k = 0; k < gx.length; k++) {
-      const dx = Math.abs(gx[k]! - x);
-      const dy = Math.abs(gy[k]! - y);
-      b = Math.min(b, dx + dy + (dx > 0.1 && dy > 0.1 ? BEND : 0));
-    }
-    return b;
-  };
-  // cost so far plus the least still to go; on a tie, the state further along first
-  const key = (c: number, i: number, j: number) => c + h(xs[i]!, ys[j]!) - c * 1e-7;
-  const sid = (i: number, j: number, d: number) => ((i * ny + j) << 2) | d;
-  for (const f of from) {
-    const s = stub(f);
-    const i = idx(s[0], xs);
-    const j = idx(s[1], ys);
-    if (i < 0 || j < 0 || blocked[i * ny + j]) continue;
-    const id = sid(i, j, dirOf(f.d));
-    if (STUB < cost[id]!) {
-      cost[id] = STUB;
-      push(key(STUB, i, j), id);
-    }
-  }
-  let best = Infinity;
-  let end = -1;
-  let endPort: Port | null = null;
-  while (hn) {
-    const f0 = hk[0]!;
-    if (f0 >= best) break;
-    const s = pop();
-    const d = s & 3;
-    const cell = s >> 2;
-    const i = Math.floor(cell / ny);
-    const j = cell % ny;
-    const c = cost[s]!;
-    if (f0 > key(c, i, j) + 1e-9) continue; // an old entry
-    const gp = goal.get(cell);
-    if (gp) {
-      const total = c + STUB + (d === dirOf([-gp.d[0], -gp.d[1]]) ? 0 : BEND);
-      if (total < best) {
-        best = total;
-        end = s;
-        endPort = gp;
-      }
-    }
-    for (let nd = 0; nd < 4; nd++) {
-      if (nd === (d + 2) % 4) continue;
-      const ni = i + DX[nd]!;
-      const nj = j + DY[nd]!;
-      if (ni < 0 || nj < 0 || ni >= nx || nj >= ny || blocked[ni * ny + nj]) continue;
-      const step = segRect([xs[i]!, ys[j]!], [xs[ni]!, ys[nj]!]);
-      const nc = c + step.w + step.h + (nd === d ? 0 : BEND) + (lines.some(step, (k) => hits(grow(step, 0.1), lines.rs[k]!)) ? CROSS : 0);
-      const id = sid(ni, nj, nd);
-      if (nc < cost[id]!) {
-        cost[id] = nc;
-        prev[id] = s;
-        push(key(nc, ni, nj), id);
-      }
-    }
-  }
-  if (end < 0 || !endPort) return null;
-  const path: Pt[] = [];
-  for (let s = end; s >= 0; s = prev[s]!) {
-    const cell = s >> 2;
-    path.push([xs[Math.floor(cell / ny)]!, ys[cell % ny]!]);
-  }
-  path.reverse();
-  const start = from.find((f) => {
-    const s = stub(f);
-    return Math.abs(r2(s[0]) - path[0]![0]) < 0.6 && Math.abs(r2(s[1]) - path[0]![1]) < 0.6;
-  })!;
-  return simplify([start.p, ...path, endPort.p]);
-}
-
-// Drops repeated points and points in the middle of a straight run.
-function simplify(pts: Pt[]): Pt[] {
-  const out: Pt[] = [];
-  for (const p of pts) {
-    const a = out[out.length - 1];
-    if (a && Math.abs(a[0] - p[0]) < 0.5 && Math.abs(a[1] - p[1]) < 0.5) continue;
-    const b = out[out.length - 2];
-    // a is dropped only on a straight run that keeps its direction, not where the line turns back
-    const v = a && b && Math.abs(b[0] - a[0]) < 0.5 && Math.abs(a[0] - p[0]) < 0.5 && (a[1] - b[1]) * (p[1] - a[1]) >= 0;
-    const h = a && b && Math.abs(b[1] - a[1]) < 0.5 && Math.abs(a[1] - p[1]) < 0.5 && (a[0] - b[0]) * (p[0] - a[0]) >= 0;
-    if (v || h) out.pop();
-    out.push(p);
-  }
-  return out;
-}
-
-export interface Scene {
-  cards: Record<string, Card>;
-  solids: Rect[]; // the cards and all text: no line goes through
-  lines: Pt[][]; // what is drawn already
-  borders: Rect[]; // of the areas: a line crosses as few as it can, so it runs between them
-  world: Rect;
-}
-
-const headOf = (a: Rect): Rect => ({ x: a.x + PAD, y: a.y, w: a.w - 2 * PAD, h: PAD + HEAD_H });
+export const headOf = (a: Rect): Rect => ({ x: a.x + PAD, y: a.y, w: a.w - 2 * PAD, h: PAD + HEAD_H });
 export const bandOf = (a: Rect): Rect => ({ x: a.x + PAD, y: a.y + a.h - 16 - BAND_H, w: a.w - 2 * PAD, h: BAND_H });
 
+// A card, and its agents.
+const solid = (c: Card): Rect[] => [c, ...(c.foot ? [{ x: c.fx, y: c.y + c.h, w: c.fw, h: c.foot }] : [])];
 export function sceneOf(b: Board): Scene {
   const cards = Object.assign({}, ...b.areas.map((a) => a.cards)) as Scene['cards'];
   const texts = b.areas.flatMap((a) => (a.slim || a.kind === 'offer' ? [a] : [headOf(a), bandOf(a)]));
   return { cards, solids: [...Object.values(cards).flatMap(solid), ...b.areas.flatMap((a) => Object.values(a.trees)), ...texts], lines: [...b.areas.flatMap((a) => a.boss), ...b.links].map((l) => l.pts), borders: b.areas.filter((a) => !a.slim), world: { x: 0, y: 0, w: b.w, h: b.h } };
-}
-
-export function farScene(b: FarBoard): Scene {
-  const cards = Object.fromEntries(Object.entries(b.cards).map(([k, r]) => [k, { ...r, foot: 0, fx: r.x, fw: r.w }]));
-  // Between the title of a project with its counts and the button at the end there is room for a line.
-  const heads = b.bands.map(headOf).flatMap((r) => [{ ...r, w: r.w / 2 }, { ...r, x: r.x + r.w - 88, w: 88 }]);
-  return { cards, solids: [...Object.values(cards), ...heads], lines: [], borders: [], world: { x: 0, y: 0, w: b.w, h: b.h } };
-}
-
-// Where a line can leave a card: the middle of its sides first, then beside that; above and below clear of the line to
-// its master and of its agents.
-function ports(c: Card, used: Set<string>): Port[] {
-  const y = c.y + c.h / 2;
-  const all: [string, Pt, Pt][] = [];
-  for (const [i, d] of [0, 16, -16].entries()) all.push([`l${i}`, [c.x, y + d], [-1, 0]], [`r${i}`, [c.x + c.w, y + d], [1, 0]]);
-  for (const f of [0.25, 0.75]) all.push([`t${f}`, [c.x + c.w * f, c.y], [0, -1]], ...(c.foot ? [] : [[`b${f}`, [c.x + c.w * f, c.y + c.h], [0, 1]] as [string, Pt, Pt]]));
-  const free = all.filter(([, p]) => !used.has(`${r2(p[0])},${r2(p[1])}`));
-  // One middle at a time: a second line of this card starts beside the first.
-  return free.filter(([k]) => !/[12]$/.test(k) || !free.some(([m]) => m === k[0] + '0')).map(([, p, d]) => ({ p, d }));
-}
-
-// A line between the two cards of every pair, in the gaps between everything. Null where there is no way.
-export function route(s: Scene, pairs: readonly (readonly [string, string])[]): (Pt[] | null)[] {
-  const g = new Grid();
-  for (const r of s.solids) g.add(r);
-  const lines = new Grid();
-  const draw = (pts: Pt[]) => pts.slice(1).forEach((q, i) => lines.add(grow(segRect(pts[i]!, q), 1)));
-  s.lines.forEach(draw);
-  for (const { x, y, w, h } of s.borders) for (const r of [{ x, y, w, h: 0 }, { x, y: y + h, w, h: 0 }, { x, y, w: 0, h }, { x: x + w, y, w: 0, h }]) lines.add(r);
-  const used = new Set<string>();
-  return pairs.map(([a, b]) => {
-    const from = s.cards[a];
-    const to = s.cards[b];
-    const pts = from && to && from !== to ? orth(ports(from, used), ports(to, used), g, lines, s.world) : null;
-    if (pts) {
-      draw(pts);
-      for (const p of [pts[0]!, pts.at(-1)!]) used.add(`${r2(p[0])},${r2(p[1])}`);
-    }
-    return pts;
-  });
 }
 
 // A chat whose master has its card in another area: a line between the two.
@@ -1052,79 +615,4 @@ function linksOf(b: Board, areas: readonly MapArea[]): Boss[] {
   const pairs = areas.flatMap((a) => a.chats.filter((c) => c.parent !== null && !a.chats.some((o) => o.id === c.parent)).map((c) => [c.parent!, c.id] as const));
   if (!pairs.length) return [];
   return route(sceneOf(b), pairs).flatMap((pts, i) => (pts ? [{ from: pairs[i]![0], to: pairs[i]![1], pts }] : []));
-}
-
-/* ---------- the view ---------- */
-
-// An SVG path through the points with rounded corners.
-export function round(input: Pt[], r = 8): string {
-  const pts = input.filter((p, i) => !i || Math.hypot(p[0] - input[i - 1]![0], p[1] - input[i - 1]![1]) > 0.5);
-  let d = `M${pts[0]}`;
-  for (let i = 1; i < pts.length - 1; i++) {
-    const a = pts[i - 1]!;
-    const b = pts[i]!;
-    const c = pts[i + 1]!;
-    const u = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    const v = Math.hypot(c[0] - b[0], c[1] - b[1]);
-    const q = Math.min(r, u / 2, v / 2);
-    d += `L${b[0] + ((a[0] - b[0]) * q) / u} ${b[1] + ((a[1] - b[1]) * q) / u}Q${b} ${b[0] + ((c[0] - b[0]) * q) / v} ${b[1] + ((c[1] - b[1]) * q) / v}`;
-  }
-  return d + `L${pts[pts.length - 1]}`;
-}
-
-export interface View {
-  scale: number;
-  tx: number;
-  ty: number;
-}
-export interface Room {
-  width: number;
-  height: number;
-}
-
-const LEAST_ZOOM = 0.3; // smaller, not even the names of the tasks fit
-const TOP = 16;
-
-// How the map shows at first: full size, from its top.
-export const START: View = { scale: 1, tx: EDGE, ty: TOP };
-
-// All of the map at once, or of a very long one as much as can still be read.
-export function fit(map: { w: number; h: number }, room: Room): View {
-  const scale = Math.max(LEAST_ZOOM, Math.min(1, (room.width - 2 * EDGE) / map.w, (room.height - 2 * TOP) / map.h));
-  return { scale, tx: Math.max(TOP, (room.width - map.w * scale) / 2), ty: TOP };
-}
-
-// Pans only as far as needed to show a box, and not at all when it is in sight already.
-export function reveal(v: View, b: Rect, room: Room): View {
-  const by = (at: number, size: number, all: number) => (at >= 0 && at + size <= all ? 0 : at < TOP || size > all - 2 * TOP ? TOP - at : all - TOP - size - at);
-  return { ...v, tx: v.tx + by(b.x * v.scale + v.tx, b.w * v.scale, room.width), ty: v.ty + by(b.y * v.scale + v.ty, b.h * v.scale, room.height) };
-}
-
-// As a page scrolls: no further than the end of the map, and what fits stays where it is, in the middle from side to side.
-export function within(v: View, map: { w: number; h: number }, room: Room): View {
-  const [w, h] = [map.w * v.scale, map.h * v.scale];
-  const by = (t: number, size: number, all: number, edge: number) => Math.min(edge, Math.max(all - size - edge, t));
-  return { ...v, tx: w + 2 * EDGE <= room.width ? (room.width - w) / 2 : by(v.tx, w, room.width, EDGE), ty: h + 2 * TOP <= room.height ? TOP : by(v.ty, h, room.height, TOP) };
-}
-
-export type Dir = 'left' | 'right' | 'up' | 'down';
-
-// The next card in a direction: the nearest one, and of these the one most in line.
-export function near(cards: Record<string, Rect>, from: string, dir: Dir): string | null {
-  const at = cards[from];
-  if (!at) return null;
-  const flat = dir === 'left' || dir === 'right';
-  const sign = dir === 'left' || dir === 'up' ? -1 : 1;
-  const mid = (r: Rect): Pt => [r.x + r.w / 2, r.y + r.h / 2];
-  const [x, y] = mid(at);
-  let best: string | null = null;
-  let least = Infinity;
-  for (const [k, r] of Object.entries(cards)) {
-    const [cx, cy] = mid(r);
-    const ahead = sign * (flat ? cx - x : cy - y);
-    const aside = Math.abs(flat ? cy - y : cx - x);
-    if (k === from || ahead < 1 || (flat && aside > ahead)) continue;
-    if (ahead + 2 * aside < least) [best, least] = [k, ahead + 2 * aside];
-  }
-  return best;
 }

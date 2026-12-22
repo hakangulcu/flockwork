@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { GAP, START, bandOf, columnsIn, crosses, farScene, fit, fitsIn, placeFar, placeMap, reveal, route, sceneOf, type AreaBox, type Board, type FarBand, type FarItem, type MapArea, type MapChat, type Pt, type Rect, type Scene } from './layout';
+import { GAP, bandOf, columnsIn, fitsIn, placeMap, sceneOf, type AreaBox, type Board, type MapArea, type MapChat, type Pt, type Rect } from './layout';
+import { crosses, route, type Scene } from './lines';
+import { farScene, placeFar, type FarBand, type FarItem } from './projects';
+import { START, fit, reveal } from './view';
 
 const WIDE = 1440;
 const chat = (id: string, parent: string | null = null, feet: number[] = [], quiet = false): MapChat => ({ id, parent, feet, quiet });

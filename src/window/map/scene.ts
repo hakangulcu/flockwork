@@ -5,7 +5,8 @@ import { gist } from '../exchanges';
 import { preview } from '../markdown';
 import { Model, asksThere, foundPlace, inputText, isQuiet, isWorking, span, wantsTo, writePreview, type Shape } from '../model';
 import { agentsText, chatsText, countsOf } from '../taskFold';
-import type { FarBand, FarItem, MapArea, MapChat } from './layout';
+import type { MapArea, MapChat } from './layout';
+import type { FarBand, FarItem } from './projects';
 import { feetOf, linesOf } from './tray';
 
 const MIN = 60_000;
