@@ -123,6 +123,48 @@ describe('the engine process', () => {
     rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
+  it('ends in order when the app that is stopping it goes away in the middle: that is no second signal', async () => {
+    const dataDir = tmp();
+    const engine = run(dataDir, 'pipe');
+    for (const end = Date.now() + 45_000; !engine.stderr().includes('watching the app') && Date.now() < end; ) await new Promise((r) => setTimeout(r, 20));
+    engine.p.kill('SIGTERM');
+    engine.p.stdin!.end();
+    expect(await within(engine.exited, 45_000)).toBe(0);
+    expect(engine.stderr()).not.toContain('second signal');
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
+  // Ctrl+C, or a terminal that closes, reaches the whole process group of the app. The app asks before it ends anything.
+  it.each(['SIGINT', 'SIGHUP'] as const)('a %s from the terminal leaves the engine to the app, and it still never outlives the app', async (signal) => {
+    const dataDir = tmp();
+    const file = path.join(dataDir, 'app.mjs');
+    writeFileSync(
+      file,
+      `import { launchEngine } from ${JSON.stringify(path.join(build, 'main', 'engine.js'))};
+       process.on('${signal}', () => {}); // its question is open
+       const engine = launchEngine({ enginePath: ${JSON.stringify(main)}, allowedOrigins: [], log: () => {} });
+       await engine.ready;
+       console.log(engine.pid);`,
+    );
+    const app = spawn(process.execPath, [file], { env: { ...process.env, PATH: '/usr/bin:/bin', HOME: home, ORCHESTRATOR_DATA_DIR: dataDir }, detached: true, stdio: ['ignore', 'pipe', 'inherit'] });
+    started.push(app);
+    const engine = Number(await new Promise<string>((r) => readline.createInterface({ input: app.stdout! }).once('line', r)));
+    const alive = () => {
+      try {
+        return process.kill(engine, 0);
+      } catch {
+        return false;
+      }
+    };
+    process.kill(-app.pid!, signal);
+    await new Promise((r) => setTimeout(r, 1_000));
+    expect([app.exitCode, app.signalCode, alive()]).toEqual([null, null, true]);
+    app.kill('SIGKILL');
+    for (const end = Date.now() + 45_000; alive() && Date.now() < end; ) await new Promise((r) => setTimeout(r, 50));
+    expect(alive()).toBe(false);
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+
   it('says which line of a broken accounts.json it cannot read, as the last line it writes', async () => {
     const dataDir = tmp();
     const file = path.join(dataDir, 'accounts.json');

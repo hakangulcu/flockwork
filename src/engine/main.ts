@@ -93,12 +93,15 @@ async function main(): Promise<void> {
   );
 
   // Each chat gets 5 s to stop (in parallel); the engine exits after 8 s whatever hangs, and at once on a second signal.
+  // The pipe of an app that ends during that is none: the chats still get their time.
   let closing = false;
-  const close = async (why: string): Promise<void> => {
-    if (closing) {
+  let signals = 0;
+  const close = async (why: string, signal = true): Promise<void> => {
+    if (signal && ++signals > 1) {
       log('second signal: exiting now');
       process.exit(1);
     }
+    if (closing) return;
     closing = true;
     setTimeout(() => {
       log('shutdown took too long: exiting');
@@ -121,7 +124,7 @@ async function main(): Promise<void> {
   if (watchParent(process.stdin, () => {
     writeLog = openLog(path.join(dataDir, 'logs'), { print: () => {} });
     log('the app closed its pipe: shutting down');
-    void close('the app closed its pipe');
+    void close('the app closed its pipe', false);
   })) {
     log('watching the app through stdin');
   }

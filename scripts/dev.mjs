@@ -14,6 +14,7 @@ const child = spawn(appBinary(), ['dist/main/main.js', ...process.argv.slice(2)]
   stdio: 'inherit',
   env: { ...process.env, ORCHESTRATOR_DEV_URL: url },
 });
+process.on('SIGINT', () => {}); // Ctrl+C: the app got it too, and asks
 child.on('exit', async (code) => {
   await server.close();
   process.exit(code ?? 0);

@@ -28,6 +28,7 @@ const pageOrigin = devUrl ? new URL(devUrl).origin : APP_ORIGIN;
 const RESTARTS = 4; // attempts before the window says the engine failed
 const BACKOFF_MS = [1000, 2000, 4000, 8000];
 const STABLE_MS = 30_000; // an engine that ran this long gets a fresh set of attempts
+const RELOADS = 3; // a minute, when the window's process dies; then the next click on the Dock icon loads it
 // Orchestrator.app (scripts/mac-app.mjs), or the stock Electron, whose notifications macOS refuses.
 const ownApp = path.basename(path.resolve(process.execPath, '../../..')) === 'Orchestrator.app';
 const STARTING_PAGE =
@@ -130,6 +131,7 @@ function main() {
   let askAbort: AbortController | null = null; // closes the quit dialog
   let noAsking: string | null = null; // SIGTERM, logout or shutdown: quit like a confirmed Cmd+Q, without the dialog
   let stopping = false;
+  let startAgain = false; // the app was started again while it stops
   let exitNow = false;
   let build: string | null = null; // the one this app runs
   try {
@@ -332,6 +334,7 @@ function main() {
   function show() {
     if (!win) createWindow();
     else {
+      if (win.webContents.isCrashed()) win.webContents.reload();
       if (win.isMinimized()) win.restore();
       win.show();
       win.focus();
@@ -367,7 +370,15 @@ function main() {
       lastError = error;
       log(`uncaught in the window: ${error} (${path.basename(e.sourceId)}:${e.lineNumber})`);
     });
-    win.webContents.on('render-process-gone', (_e, { reason, exitCode }) => log(`the window's process ended: ${reason} (code ${exitCode})`));
+    let reloads: number[] = [];
+    win.webContents.on('render-process-gone', (_e, { reason, exitCode }) => {
+      log(`the window's process ended: ${reason} (code ${exitCode})`);
+      if (stopping || exitNow) return;
+      reloads = reloads.filter((at) => Date.now() - at < 60_000);
+      if (reloads.length >= RELOADS) return log('it ended too often: a click on the Dock icon loads the window again');
+      reloads.push(Date.now());
+      win?.webContents.reload();
+    });
     // The first use of Notification makes macOS ask for permission: now, while the user looks at the app.
     win.once('show', () => Notification.isSupported());
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -403,8 +414,8 @@ function main() {
           buttons: [restart ? 'Stop and restart' : 'Stop and quit', 'Cancel'],
           defaultId: 0,
           cancelId: 1,
-          message: `Stop ${n} working ${n === 1 ? 'chat' : 'chats'} and ${restart ? 'restart' : 'quit'}?`,
-          detail: `They can be continued when ${restart ? 'the app is back' : 'you open the app again'}.`,
+          message: `Stop the work in ${n} ${n === 1 ? 'chat' : 'chats'} and ${restart ? 'restart' : 'quit'}?`,
+          detail: `Chats can be continued when ${restart ? 'the app is back' : 'you open the app again'}. A !command that runs is ended for good.`,
         });
         asking = false;
         askAbort = null;
@@ -424,7 +435,7 @@ function main() {
       log('engine stopped');
     }
     exitNow = true;
-    if (restart && !noAsking) {
+    if ((restart || startAgain) && !noAsking) {
       log('starting again');
       app.relaunch({ args: sameArgs }); // starts once this process is gone, so both locks are free
     }
@@ -433,6 +444,7 @@ function main() {
   }
 
   app.on('second-instance', (_e, _argv, _cwd, from) => {
+    if (stopping && !devUrl) startAgain = true; // it was told that the app is open
     show();
     // Only a start from this app's own folder was told to press Restart here.
     if (!devUrl) void checkBuild((from as { folder?: unknown } | null)?.folder === folder);
@@ -460,6 +472,15 @@ function main() {
   void app.whenReady().then(() => {
     // Electron's own SIGTERM handler, set while it starts, quits like Cmd+Q (and so asks); this one replaces it.
     process.on('SIGTERM', () => quitWithoutAsking('SIGTERM'));
+    // Ctrl+C in the terminal of `npm run app`, or that terminal closes: a Cmd+Q, which asks. Electron's own handlers would
+    // end the app at the second one, whatever is open, and a terminal that closes sends more than one.
+    for (const signal of ['SIGINT', 'SIGHUP'] as const) {
+      process.on(signal, () => {
+        log(`${signal} from the terminal: quitting`);
+        app.focus({ steal: true }); // the question would stay behind the terminal
+        app.quit();
+      });
+    }
     // macOS asks for a logout or shutdown with a quit Apple event, not a SIGTERM: alone, that is a Cmd+Q, which asks
     // (and a dialog left open blocks the logout). powerMonitor's 'shutdown' (macOS and Linux) says why the quit comes.
     // No preventDefault: before-quit already keeps the app alive until the stop ends in app.exit.

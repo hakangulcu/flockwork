@@ -50,7 +50,8 @@ export function parseReady(line: string): EngineReady {
 export function launchEngine(options: LaunchOptions): EngineProcess {
   const log = options.log ?? ((line: string) => console.log(`[engine] ${line}`));
   // stdin stays an open pipe for the app's lifetime: the engine exits when it closes,
-  // so it never outlives the app, even when the app crashes.
+  // so it never outlives the app, even when the app crashes. In a group of its own: Ctrl+C in the app's terminal, or
+  // closing that, reaches the app alone, which asks before it stops the chats.
   const child = spawn(options.execPath ?? process.execPath, [options.enginePath], {
     env: {
       ...process.env,
@@ -59,6 +60,7 @@ export function launchEngine(options: LaunchOptions): EngineProcess {
       ORCHESTRATOR_ALLOWED_ORIGINS: options.allowedOrigins.join(','),
     },
     stdio: ['pipe', 'pipe', 'pipe'],
+    detached: true,
   });
   child.stdin.on('error', () => {}); // the engine may close it first when it exits
   let running = true;
