@@ -46,7 +46,7 @@ describe.each([
 
   it('words can be read on every surface they stand on', () => {
     const card = of('--c-card');
-    const surfaces: [string, Rgba][] = ['--c-ground', '--c-bar', '--c-card', '--c-soft', '--c-float', '--c-screen'].map((n) => [n, of(n)]);
+    const surfaces: [string, Rgba][] = ['--c-ground', '--c-bar', '--c-card', '--c-soft', '--c-well', '--c-float', '--c-screen'].map((n) => [n, of(n)]);
     surfaces.push(['a card that asks', over(of('--c-waits-tint'), card)], ['a row under the pointer', over(of('--c-hover'), of('--c-ground'))]);
     const pairs = surfaces.flatMap(([s, on]) => WORDS.map((w): [string, Rgba, string, Rgba] => [w, of(w), s, on]));
     pairs.push(['--c-on-waits', of('--c-on-waits'), '--c-waits-fill', of('--c-waits-fill')]);
