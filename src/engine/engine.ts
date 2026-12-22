@@ -20,6 +20,7 @@ import {
   GO_ON,
   CHAT_TOOLS,
   LOOP_MESSAGES,
+  OWN_REQUESTS,
   USER_LINE,
   accountProblem,
   type Account,
@@ -106,7 +107,7 @@ import { logOf } from './adapters/gemini-log.js';
 import { EFFORTS, isPidAlive, killTree, listProcesses, nearest, processStart, realPath, slashName, type Process } from './adapters/common.js';
 import { appError, factsIn, isAuthError } from '../shared/clean.js';
 import { buildHandoverBrief, mapModelAndEffort, modelLimitLabel } from './handover.js';
-import { briefRecords, hasReply, readCode, sentUnread, type CodeFacts } from './handover-facts.js';
+import { briefRecords, hasReply, hidden, readCode, sentUnread, type CodeFacts } from './handover-facts.js';
 import { AtLimit } from './limits.js';
 import { LimitReadings, type LIMITS_POLL } from './limit-readings.js';
 import { ImageStore, inspectImage } from './images.js';
@@ -3886,9 +3887,11 @@ export class Engine {
         return own;
       }
       if (item.type === 'tool_result') return ownCalls.has(item.callId);
-      return !['note', 'error', 'subagent', 'permission_request'].includes(item.type) && !(item.type === 'user_text' && item.from === 'app');
+      if (item.type === 'permission_request') return !OWN_REQUESTS.includes(item.tool) && !CHAT_TOOLS.some((t) => item.tool.endsWith(`__${t}`));
+      return !['note', 'error', 'subagent'].includes(item.type) && !(item.type === 'user_text' && item.from === 'app');
     };
-    const transcript = records.events.filter(maySee);
+    const seen = new Set(records.events.filter(maySee));
+    const transcript = records.events.flatMap((e) => (seen.has(e) ? e : (hidden(e) ?? [])));
     const [first] = records.orders.events;
     const orders = { ...records.orders, events: records.orders.events.filter(maySee), fromStart: records.orders.fromStart && !!first && maySee(first) };
     const historyPath = this.historyFileOf(srcAccount, srcSessionId, chat.cwd);
@@ -3896,7 +3899,7 @@ export class Engine {
     const anyHistory =
       !!(srcSessionId && (chat.lastTurnAt || historyPath)) ||
       hasExtraHistory ||
-      transcript.some(({ item }) => item.type !== 'note' && item.type !== 'error') ||
+      [...seen].some(({ item }) => item.type !== 'note' && item.type !== 'error') ||
       !!(chat.card.knows || chat.card.sendMe || chat.card.asksUserFirst) ||
       !!chat.needs?.length;
     if (!anyHistory) return { hasHistory: false, brief: '' };
@@ -4015,6 +4018,12 @@ export class Engine {
       }
       await r.killed;
       const code = await this.codeFacts(chat);
+      // Meanwhile the app may have closed, or the user removed or stopped the chat.
+      if (this.closing) throw new Error('The app is closing.');
+      if (this.chats.get(chat.id) !== chat) throw new Error(`"${chat.name}" is no longer in the app.`);
+      const over = this.doneText(chat);
+      if (over) throw new Error(over);
+      if (!wasStopped && chat.state === 'stopped') throw new Error(`"${chat.name}" was stopped before it started fresh.`);
       const built = this.buildSafeBrief(chat, account, account, account, chat.sessionId, 'user', r, false, code);
       const hasHistory = built.hasHistory;
       const brief = built.brief;
