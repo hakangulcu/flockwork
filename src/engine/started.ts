@@ -69,7 +69,7 @@ export interface StartedDeps {
   chat(id: Id): Chat | undefined; // on the map
   chatWith(accountId: Id, sessionId: string): Chat | undefined; // on the map
   ownChat(pid: number): Id | undefined; // the chat whose CLI the app runs in this process
-  canTalk(a: Id, b: Id): boolean; // no wall between the two accounts
+  canTalk(a: Chat, b: Chat | Id): boolean; // no wall between it and the other chat, or an account
   saveMessage(message: Message): void;
 }
 
@@ -160,7 +160,7 @@ export class StartedChats {
   // A run of it that only a command of the caller tells of.
   called(by: Chat, chat: Chat, call: Call, doubt: boolean): void {
     const key = `${by.id} ${call.callId}`;
-    if (by.id === chat.id || !this.deps.canTalk(by.accountId, chat.accountId) || this.kept.some((k) => k.chatId === chat.id && k.runs.some((r) => r.key === key))) return;
+    if (by.id === chat.id || !this.deps.canTalk(by, chat) || this.kept.some((k) => k.chatId === chat.id && k.runs.some((r) => r.key === key))) return;
     this.add(chat, { by: by.id, key, from: call.at, to: call.to, process: false, one: !!call.behind, asked: false, doubt, callId: call.callId });
   }
 
@@ -238,12 +238,12 @@ export class StartedChats {
       const id = this.deps.ownChat(a.pid) ?? this.oldClis.get(a.key) ?? (s && this.deps.chatWith(s.accountId, s.sessionId)?.id) ?? this.known.get(a.key);
       if (id) this.known.set(a.key, id);
       const chat = id && this.deps.chat(id);
-      if (chat) return !accountId || this.deps.canTalk(chat.accountId, accountId) ? { chat, command } : null;
+      if (chat) return !accountId || this.deps.canTalk(chat, accountId) ? { chat, command } : null;
       command = a.command;
     }
     const cut = this.cutBy(p, this.above.get(keyOf(p)) ?? []);
     const chat = cut && this.deps.chat(cut.by);
-    return chat && (!accountId || this.deps.canTalk(chat.accountId, accountId)) ? { chat, command: cut.command } : null;
+    return chat && (!accountId || this.deps.canTalk(chat, accountId)) ? { chat, command: cut.command } : null;
   }
 
   // The chat of an engine that died whose command is the topmost process above this one, or this one itself. Rather none

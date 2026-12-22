@@ -219,7 +219,7 @@ function Out({ children, bad }: { children: React.ReactNode; bad?: boolean }) {
 // "Lead > ...", in its account's colour: what it wrote for the user first, the letter to the chat folded.
 function From({ model, from, text, id, onOpen }: { model: Model; from: Id; text: string; id: string; onOpen(id: Id): void }) {
   const f = model.named(from);
-  const a = f && model.account(f.accountId);
+  const a = f && model.accountOf(f);
   const m = useMemo(() => readIncoming(from === 'app' ? appWords(text) : text, f?.name), [text, from, f?.name]);
   return (
     <div className="ln1 from" style={{ '--c': a && accColor(a) } as React.CSSProperties}>

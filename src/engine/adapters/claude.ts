@@ -35,6 +35,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import type { Account, Effort, ImageRef, LimitWindow, ModelInfo, PermissionMode, Provider, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
+import { ClaudeAppAccounts } from './claude-app-account.js';
 import { EDIT_TOOLS, QUESTION_TOOL, READER_SUBAGENT_HOOK, claudeArgs, claudeEnv, cliPermissionMode, epochToIso, findTranscript, hasTranscript, num, ownPids, toQuestions, toolResult, writeMcpConfig, type Json, claudeConfigRoot } from './claude-common.js';
 import { runAuthCommand, startAuthPty } from './auth-pty.js';
 import { claudeOpenSessions, claudeOpenSince, claudeOutsideStatus, claudeRunningSessions, describeClaudeSession, listClaudeChats, readClaudePeers, readClaudeTranscript } from './claude-history.js';
@@ -97,6 +98,8 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
   const commandLists = new Map<string, Promise<SlashCommand[]>>();
 
   const configRootOf = (account: Account) => claudeConfigRoot(account, home);
+
+  const appAccounts = new ClaudeAppAccounts();
 
   async function startOnScreen(command: string, o: StartOptions, sessionId: string, size: { cols: number; rows: number }): Promise<ChatProcess> {
     const { spawn: spawnPty } = loadPty();
@@ -206,6 +209,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
           }
 
           if (status && status.loggedIn === false) {
+            appAccounts.checked(account.id, status, { signedIn: false, email: null, plan: null });
             return { installed: true, signedIn: false, plan: null, email: null, orgName: null, loginExpiresAt: null, models: [], cliVersion, testedVersion } satisfies AccountProbe;
           }
           const info = (init?.account ?? null) as Json | null;
@@ -218,11 +222,14 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
                 ? true
                 : null;
           const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null);
+          const plan = signedIn ? (str(info?.subscriptionType) ?? str(status?.subscriptionType)) : null;
+          const email = signedIn ? (str(status?.email) ?? str(info?.email)) : null;
+          appAccounts.checked(account.id, status, { signedIn, email, plan });
           return {
             installed: true,
             signedIn,
-            plan: signedIn ? (str(info?.subscriptionType) ?? str(status?.subscriptionType)) : null,
-            email: signedIn ? (str(status?.email) ?? str(info?.email)) : null,
+            plan,
+            email,
             orgName: signedIn ? (str(status?.orgName) ?? str(info?.organization)) : null,
             loginExpiresAt: signedIn ? normalizeIsoTime(status?.loginExpiresAt) : null,
             models: Array.isArray(init?.models) ? init.models.map(toModelInfo) : [],
@@ -321,7 +328,21 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
       return claudeRunningSessions(account, home, ownPids, new Set(sessionIds), opts?.look);
     },
 
-    openSessions: (accounts, processes) => claudeOpenSessions(accounts, home, ownPids, processes),
+    async openSessions(accounts, processes) {
+      const open = await claudeOpenSessions(accounts, home, ownPids, processes);
+      for (const s of open) {
+        if (s.where !== 'claude_app') continue;
+        const folderOf = accounts.find((a) => a.id === s.accountId);
+        const file = folderOf && s.sessionId ? findTranscript(configRootOf(folderOf), s.sessionId, s.cwd)?.file : undefined;
+        s.runsOn = file ? await appAccounts.accountOf(accounts, file, s.sessionId!).catch(() => null) : null;
+      }
+      return open;
+    },
+
+    async ranOn(accounts, account, sessionId, cwd) {
+      const file = findTranscript(configRootOf(account), sessionId, cwd)?.file;
+      return file && (await appAccounts.wroteLast(file)) ? appAccounts.accountOf(accounts, file, sessionId) : undefined;
+    },
 
     describeSession: (account, session) => describeClaudeSession(account, home, session),
 
@@ -382,6 +403,7 @@ function initializeOnly(command: string, commandArgs: string[], env: NodeJS.Proc
       [...commandArgs, '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence'],
       { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] },
     );
+    child.stdin.on('error', () => {}); // a write after exit; the exit event reports it
     const stderr = new StderrTail();
     child.stderr.on('data', (d) => stderr.push(d));
     const done = (error: Error | null, value?: Json) => {

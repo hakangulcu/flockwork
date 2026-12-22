@@ -1,11 +1,12 @@
 // What the home screen shows, worked out from the model alone: who needs the user and in which order, what is at work, what
 // happened since they last looked, and how much of each fits. Home.tsx draws it.
 import type { Account, Chat, Id, MergeState, Project, Task, UserQuestion } from '../shared/protocol';
-import { accountProblem } from '../shared/protocol';
+import { accountProblem, usedAccount } from '../shared/protocol';
 import { agentsAtWork } from '../shared/describe';
 import { workingAgents } from './agents';
 import { LOW_LEFT, Model, accountIsFull, asksThere, clock, failedAgents, fileOf, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, modelIsFull, modelLimitLabel, resetTime, span, stepText, wantsTo, type Shape } from './model';
 import { literal, textIsAll } from './literal';
+import { paceWords } from './accountWords';
 import { asSettings } from './settingsName';
 import { agentsText } from './taskFold';
 import { needsDetail } from './triage';
@@ -97,7 +98,7 @@ export function needCards(model: Model, chats: readonly Chat[] = needYou(model))
 
 function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
   const task = model.task(c.taskId);
-  const { name, look } = model.account(c.accountId);
+  const { name, look } = model.accountOf(c);
   const info = model.infoOf(c);
   // The oldest thing shows. The others are requests, questions, and what it said that it needs.
   const shown = kind === 'permission' ? info.open.length : kind === 'question' ? info.asks.length || (!asksThere(c) && c.state !== 'asked_you' && c.needs?.length) : 0;
@@ -108,7 +109,7 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
     word: 'Needs you',
     shape: 'waiting',
     name: task ? `${c.name} in ${task.name}` : c.name,
-    where: [model.project(c.projectId)?.name, name, openAt(c)].filter(Boolean).join(', '),
+    where: [model.project(c.projectId)?.name, usedAccount(c) && name, openAt(c)].filter(Boolean).join(', '),
     account: { name, look },
     text: '',
     waits: [others > 0 && `And ${lower(inWords(others))} more.`, held && `${counted(held, 'chat')} ${held === 1 ? 'waits' : 'wait'} for this.`].filter(Boolean).join(' '),
@@ -230,7 +231,7 @@ function doesNow(model: Model, c: Chat, own: readonly Chat[] = [c], all = own): 
 }
 
 function rowOf(model: Model, c: Chat, more: Partial<WorkRow> = {}): WorkRow {
-  const { name, look } = model.account(c.accountId);
+  const { name, look } = model.accountOf(c);
   const where = [model.project(c.projectId)?.name, openAt(c)].filter(Boolean).join(', ');
   return { key: c.id, name: c.name, where, account: { name, look }, state: model.outcome(c).is, says: model.outcome(c).label, ...doesNow(model, c), chatId: c.id, taskId: null, projectId: c.projectId, ...more };
 }
@@ -370,6 +371,7 @@ export interface Left {
   id: Id;
   account: Pick<Account, 'name' | 'look'>;
   windows: { left: number; what: string; resets: string; low: boolean }[]; // the week first
+  pace: string[]; // which of them will be full before it resets
   note: string; // why there is no number, or since when it is old
 }
 
@@ -380,7 +382,7 @@ const weekday = (iso: string, now: number) => {
 
 export function whatIsLeft(model: Model): Left[] {
   return model.accounts.map((a) => {
-    const of = { id: a.id, account: { name: a.name, look: a.look } };
+    const of = { id: a.id, account: { name: a.name, look: a.look }, pace: [] };
     const problem = accountProblem(a);
     if (problem) return { ...of, windows: [], note: `${problem.what[0]!.toUpperCase()}${problem.what.slice(1)}.` };
     if (a.provider === 'local') return { ...of, windows: [], note: 'Runs on your own machine, without a limit.' };
@@ -391,7 +393,7 @@ export function whatIsLeft(model: Model): Left[] {
     const blocked = l?.blockedUntil && Date.parse(l.blockedUntil) > model.now && windows.every((w) => w.left > 0) ? `Full until ${clock(l.blockedUntil)}.` : '';
     const models = Object.keys(l?.models ?? {}).filter((k) => modelIsFull(l, k, model.now)).map((k) => `${modelLimitLabel(k)} is full.`);
     const none = text.none === 'limit not known yet' ? 'Not known yet: it says so with its next turn.' : text.none ? 'It does not say how much is left.' : '';
-    return { ...of, windows, note: [none, blocked, ...models, text.asOf ? `As of ${clock(text.asOf)}.` : ''].filter(Boolean).join(' ') };
+    return { ...of, windows, pace: paceWords(model, a).map((p) => p.says), note: [none, blocked, ...models, text.asOf ? `As of ${clock(text.asOf)}.` : ''].filter(Boolean).join(' ') };
   });
 }
 
@@ -414,7 +416,7 @@ function hasRoom(model: Model, a: Account): boolean {
   const l = model.limits(a.id);
   if (!l || !model.usableAccounts.includes(a) || accountIsFull(l, model.now) || !limitsText(a, l, model.now).parts.length) return false;
   const windows = windowsNow(model, a);
-  return windows.every((w) => w.left >= LOW_LEFT) && (!windows.length || model.now - Date.parse(l.updatedAt) <= STALE);
+  return windows.every((w) => w.left >= LOW_LEFT) && !paceWords(model, a).length && (!windows.length || model.now - Date.parse(l.updatedAt) <= STALE);
 }
 
 // What goes on: how many chats work, and what the user should know about the accounts.

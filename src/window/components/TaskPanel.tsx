@@ -1,6 +1,7 @@
 // One task beside the map: what it is, where it stands with one main button, and who works on it. The rest is in its menu.
 import { useState } from 'react';
 import type { FinishResult, Id, Task } from '../../shared/protocol';
+import { accountText } from '../accountWords';
 import { Model, clock, shortPath, tok } from '../model';
 import { saysOf, signOf } from '../map/scene';
 import { chatUrgency, chatsText } from '../taskFold';
@@ -125,7 +126,7 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
             <>
               {by && (
                 <>
-                  Suggested by <Own account={model.account(by.accountId)} /> <b>{by.name}</b>.{' '}
+                  Suggested by <Own account={model.accountOf(by)} /> <b>{by.name}</b>.{' '}
                 </>
               )}
               {t.reason}
@@ -215,11 +216,11 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
               {isOpen && <Button onClick={() => onNewChatIn(t.id)}>New chat</Button>}
             </div>
             {cs.map((c) => (
-              <button key={c.id} className="two-lines" title={[model.account(c.accountId).name, model.modelLabel(c), model.ctxText(c)].filter(Boolean).join(', ')} onClick={() => onOpenChat(c.id)}>
+              <button key={c.id} className="two-lines" title={[accountText(model, c), model.modelLabel(c), model.ctxText(c)].filter(Boolean).join(', ')} onClick={() => onOpenChat(c.id)}>
                 <Sign is={signOf(model, c)} title={model.label(c)} />
                 <b>{c.name}</b>
                 <small>
-                  <Own account={model.account(c.accountId)} all={model.accounts} />
+                  <Own account={model.accountOf(c)} all={model.accounts} />
                   <span>
                     · {c.isCoder && 'writes code · '}
                     {saysOf(model, c)}

@@ -11,7 +11,7 @@ import {
   formatDiskSize,
   validateLocalBaseUrl,
 } from '../../shared/local';
-import { type Account, type Id, type LocalAccountConfig, type LocalProbeResult, type Provider, type RemovedAccount } from '../../shared/protocol';
+import { usedAccount, type Account, type Id, type LocalAccountConfig, type LocalProbeResult, type Provider, type RemovedAccount } from '../../shared/protocol';
 import { claudeAccountSlug, geminiAccountSlug, localAccountSlug } from '../../shared/slug';
 import { EXPIRY_WARN_MS, accountWords, canSignIn, problemOf, signInExpired } from '../accountWords';
 import { COLORS, COLOR_WORDS, Model, clock, isRunning, limitsText, resetTime, shortPath, until } from '../model';
@@ -626,7 +626,7 @@ export function AccountStatus({ a, model }: { a: Account; model: Model }) {
       : [];
 
   const limits = a.installed !== false && a.signedIn !== false ? limitsText(a, model.limits(a.id), model.now) : null;
-  const liveChats = model.chats.filter((c) => model.live(c) && c.accountId === a.id);
+  const liveChats = model.chats.filter((c) => model.live(c) && usedAccount(c) === a.id);
   const running = liveChats.filter(isRunning).length;
 
   const identity = [a.email, a.plan, a.orgName].filter(Boolean);

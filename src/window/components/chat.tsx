@@ -669,7 +669,7 @@ function Question(props: QuestionProps) {
 // text, folded when it is long (it is written for the chat, not for the user).
 export function FromChat({ model, c, from, text, id, onOpen }: { model: Model; c: Chat; from: Id; text: string; id: string; onOpen(id: Id): void }) {
   const f = model.named(from);
-  const a = f && model.account(f.accountId);
+  const a = f && model.accountOf(f);
   const m = useMemo(() => readIncoming(from === 'app' ? appWords(text) : text, f?.name), [text, from, f?.name]);
   return (
     <div className="row in" style={{ '--c': a && accColor(a) } as React.CSSProperties}>

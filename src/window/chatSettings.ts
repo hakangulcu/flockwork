@@ -1,7 +1,8 @@
 // What can be set on a chat, for the menu in its head: each setting with its choices, what a choice sends, and why it cannot
 // be changed now. Pure.
 import { permissionLabel } from '../shared/local';
-import type { Chat } from '../shared/protocol';
+import { usedAccount, type Chat } from '../shared/protocol';
+import { accountText } from './accountWords';
 import { onlyAnswers } from '../shared/ranks';
 import { Model, accountBlocked, effectiveRules, isWorking, jobsText, tok } from './model';
 import type { Choice } from './slash';
@@ -46,8 +47,8 @@ function accountOf(model: Model, c: Chat, readOnly: string | null): Setting {
   const local = allowed.length < offered.length ? 'It manages chats, so it cannot move to a local model: hand over its master role first.' : null;
   return {
     name: 'Account',
-    value: a.name,
-    choices: accounts.map((x) => ({ value: x.id, label: x.name, note: x.plan && x.plan !== x.name ? x.plan : undefined, now: x.id === a.id, body: { type: 'move_chat_account', chatId: c.id, accountId: x.id }, done: `Moved ${c.name} to ${x.name}` })),
+    value: accountText(model, c),
+    choices: accounts.map((x) => ({ value: x.id, label: x.name, note: x.plan && x.plan !== x.name ? x.plan : undefined, now: x.id === usedAccount(c), body: { type: 'move_chat_account', chatId: c.id, accountId: x.id }, done: `Moved ${c.name} to ${x.name}` })),
     off: readOnly ?? (isWorking(c) || c.state === 'asked_you' ? 'Wait for its turn to end, or stop it first.' : !others.length ? 'No other allowed account is available.' : null),
     note: [hint, local].filter(Boolean).join(' ') || null,
   };
