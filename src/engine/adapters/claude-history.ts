@@ -40,6 +40,8 @@ const STARTS = /^mcp__.+__start_session$/;
 // What their results say. `session` names the other one by its id in the Claude app.
 const SENT_IN_APP = /\bsession (local_[\w-]+)[^]*\(delivery: \w+; message_id: ([\w-]+)\)/;
 const STARTED_IN_APP = /\(session_id: (local_[\w-]+)/;
+// What the CLI writes under a message for the model that gets it: no words of the sender.
+const UNDER_MESSAGE = /\s*<artifact-content-authored-by-others\/>[^]*$/;
 
 type Json = Record<string, any>;
 
@@ -901,7 +903,7 @@ function receivedPeers(origin: unknown, content: unknown, line: string): PeerLin
 // It came over a local socket and names the process that sent it, or through the Claude app and names the chat there. A
 // subagent's handback has the same kind but neither: it is not one.
 function receivedPeer(o: Json, content: unknown, line: string): PeerLine | null {
-  const text = (typeof o.body === 'string' && o.body.trim() ? o.body : unwrapPeer(fullUserText(content))).trim();
+  const text = (typeof o.body === 'string' && o.body.trim() ? o.body : unwrapPeer(fullUserText(content))).replace(UNDER_MESSAGE, '').trim();
   if (!text) return null;
   const app = [o.from, o.fromSession].find((id): id is string => typeof id === 'string' && id.startsWith('local_'));
   const said = { side: 'received' as const, ...(app ? { app } : {}), ...(typeof o.name === 'string' && o.name.trim() ? { fromName: o.name.trim() } : {}), summary: null, text };

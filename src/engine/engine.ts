@@ -143,8 +143,9 @@ import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatNa
 import { CalledChats } from './called.js';
 import { isRunAsk, probably, StartedChats } from './started.js';
 import { readTrail } from './trail.js';
-import { ChatFinder } from './finder.js';
+import { ChatFinder, CLOSED_STAYS_MS } from './finder.js';
 import { ClaudeApp } from './claude-app.js';
+import { ClosedChats } from './closed.js';
 import { Links } from './links.js';
 import { PeerMessages } from './peers.js';
 import { OutsideFollower, ranOutside, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
@@ -667,12 +668,29 @@ export class Engine {
     );
     const claudeApp = new ClaudeApp(this.home, this.store);
     const leftChat = (sessionId: string) => this.leftChats().find((c) => c.sessionId === sessionId);
+    const closed = new ClosedChats({
+      now: () => this.now(),
+      on: () => this.showOpenChats && !this.closing,
+      accounts: () => [...this.accounts.values()].filter((a) => a.provider === 'claude'),
+      adapterOf: (a) => this.adapters[a.provider],
+      holds: (sessionId) => this.sessionTaken(sessionId) || !!leftChat(sessionId) || [...this.chats.values()].some((c) => c.sessionId === sessionId),
+      inClaudeApp: async (sessionId) => !!(await claudeApp.idOf(sessionId)),
+      folderOf: (cwd) => this.finder.folderOf(cwd),
+      show: (s, listed, folder) => this.showFound(s, listed, folder, listed.lastUsedAt),
+    });
+    const bring = async (sessionId: string) => {
+      const chat = await closed.bring(sessionId);
+      if (chat && this.now() - Date.parse(chat.closedAt!) >= CLOSED_STAYS_MS) this.leaveMap([chat]);
+      if (chat) void this.pastMessages(chat);
+    };
     this.links = new Links(
       {
         store: this.store,
         app: claudeApp,
         closing: () => this.closing,
         chats: () => [...this.chats.values()].filter((c) => this.accounts.get(c.accountId)?.provider === 'claude'),
+        left: () => this.leftChats(),
+        bring,
         known: (id) => this.chats.has(id) || this.removed.has(id),
         chatWith: (sessionId) => [...this.chats.values()].find((c) => c.sessionId === sessionId) ?? leftChat(sessionId),
         saveChat: (chat) => this.saveChat(chat),
@@ -683,7 +701,8 @@ export class Engine {
     );
     this.peers = new PeerMessages({
       app: claudeApp,
-      left: leftChat,
+      left: () => this.leftChats(),
+      bring,
       home: this.home,
       closing: () => this.closing,
       store: this.store,
@@ -6796,8 +6815,9 @@ export class Engine {
 
   /* ---------- chats that are open outside the app, shown by themselves (finder.ts) ---------- */
 
-  // Whatever the rules allow: it is only a view. place: the chat that started it, or the folder of its project.
-  private async showFound(s: OpenSession & { sessionId: string }, listed: DescribedSession, place: string | Chat): Promise<Chat | null> {
+  // Whatever the rules allow: it is only a view. place: the chat that started it, or the folder of its project. closedAt: it
+  // is not open now, and was last used then.
+  private async showFound(s: OpenSession & { sessionId: string }, listed: DescribedSession, place: string | Chat, closedAt: IsoTime | null = null): Promise<Chat | null> {
     const account = this.accounts.get(listed.accountId)!;
     const [by, folder] = typeof place === 'string' ? [null, place] : [place, ''];
     const e = await this.placed(listed);
@@ -6815,7 +6835,7 @@ export class Engine {
     const name = this.freeName(project.id, before?.name ?? e.name ?? e.title, before);
     // Called by a second chat, it stays under the first.
     const parentId = before?.parentId && this.chats.has(before.parentId) ? before.parentId : (by?.id ?? before?.parentId ?? null);
-    const there = { name, projectId: project.id, taskId, parentId, cwd: listed.cwd, found: foundWhere(s), openElsewhere: true };
+    const there = { name, projectId: project.id, taskId, parentId, cwd: listed.cwd, found: foundWhere(s), openElsewhere: !closedAt };
     if (before) {
       this.removed.delete(before.id);
       this.chats.set(before.id, before);
@@ -6833,8 +6853,9 @@ export class Engine {
       chat.contextTokens = transcript?.contextTokens ?? null;
       this.windowFromOthers(chat);
       chat.lastTurnAt = transcript?.entries.at(-1)?.at ?? null;
+      if (closedAt) chat.closedAt = closedAt;
       this.saveChat(chat);
-      this.outside.watch(chat, { cursor: transcript?.cursor ?? null });
+      this.outside.watch(chat, { cursor: transcript?.cursor ?? null }); // only one that is open
       this.called.added(chat, transcript?.entries ?? []);
       return chat;
     });
@@ -7071,7 +7092,7 @@ export class Engine {
 
   // For the chats that were in the app before it read them all, and those for which it closed in the middle of that.
   private async pastOfEarlierImports(): Promise<void> {
-    for (const chat of [...this.chats.values()]) {
+    for (const chat of [...this.chats.values(), ...this.leftChats()]) {
       if (this.closing) return;
       if (!this.store.setting(pastKey(chat.id))) await this.pastMessages(chat);
     }

@@ -568,7 +568,7 @@ it('shows what chats of the Claude app wrote each other, each message once, and 
   );
   write(
     fileOf('s-b', dir),
-    fromApp('1', 'a', 'Draw the page'), inTurn('2', 'a', 'In the middle\nof a turn'), fromApp('3', 'a', ['Go on', 'Go on', 'By the other tool']),
+    fromApp('1', 'a', 'Draw the page\n\n<artifact-content-authored-by-others/>\nThe session that sent this message …'), inTurn('2', 'a', 'In the middle\nof a turn'), fromApp('3', 'a', ['Go on', 'Go on', 'By the other tool']),
     ...toApp('8', 'a', 'It is drawn'),
     // By the name of the chat, over the local socket: an id on both sides.
     calls('9', 'SendMessage', { to: 'Lead', summary: 'S9', message: 'Over the socket' }), gives('9', 'sent', { success: true, message: 'sent', msg_id: 'm-9' }),
@@ -637,6 +637,31 @@ it('knows which chat of the Claude app started which, also from another project 
   await h.waitFor(() => h.chat('Proposed, started later')?.startedBy, 'who started the proposal');
   expect(h.chat('Proposed, started later')).toMatchObject({ startedBy: { chatId: id, name: 'The lead' }, parentId: null });
   expect(h.chat('By the user').startedBy ?? null).toBeNull();
+});
+
+it('brings in the closed chats that an open one wrote with, or that started it, and those they wrote with', async () => {
+  const dir = repo('code/app');
+  const before = { timestamp: new Date(Date.now() - 120 * MINUTE).toISOString() };
+  for (const [id, name] of [['open', 'Open one'], ['boss', 'Boss'], ['far', 'Far one'], ['else', 'Nobody knows it']]) {
+    session(`s-${id}`, dir, name!);
+    appRecord(id!, `s-${id}`, id === 'open' ? { spawnedFrom: { sessionId: 'local_boss', title: 'Boss' } } : {});
+  }
+  write(fileOf('s-boss', dir), ...toApp('1', 'open', 'Do this', before), ...toApp('2', 'far', 'And you that', before));
+  write(fileOf('s-open', dir), fromApp('1', 'boss', 'Do this', before));
+  write(fileOf('s-far', dir), fromApp('2', 'boss', 'And you that', before));
+  fs.utimesSync(fileOf('s-boss', dir), new Date(before.timestamp), new Date(before.timestamp));
+  await open('s-open', dir, '', { entrypoint: 'claude-desktop' });
+  await start();
+  const state = () => h.engine.snapshot();
+  await h.waitFor(() => state().messages.length === 2 && h.chat('Open one').startedBy, 'both messages');
+  await looks();
+  expect(state().messages).toHaveLength(2);
+  const boss = state().removedChats.find((c) => c.name === 'Boss')!; // closed for more than 30 minutes
+  expect(boss).toMatchObject({ found: 'claude_app', openElsewhere: false, closedAt: before.timestamp });
+  expect(h.chat('Open one').startedBy).toEqual({ chatId: boss.id, name: 'Boss' });
+  expect(state().messages.map((m) => [m.from, m.to])).toEqual([[boss.id, h.chat('Open one').id], [boss.id, h.chat('Far one').id]]);
+  expect(chats().map((c) => c.name).sort()).toEqual(['Far one', 'Open one']); // the first was closed just now
+  expect(h.claude.started).toEqual([]);
 });
 
 it('makes a found chat one of the app when the user imports it, with nothing twice', async () => {

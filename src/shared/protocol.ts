@@ -389,7 +389,7 @@ export interface Chat {
   // Which lines of its transcript come from a session file, as numbers from and to (null: it still runs outside, or is found).
   // The newest ones. Missing: none, or the app took it up before 35.
   outside?: [number, number | null][];
-  // The app shows this chat by itself because it was open there on this Mac. Only a view, also once it is closed there: no
+  // The app shows this chat by itself because it was open there on this Mac, or wrote with one that is. Only a view, also once it is closed there: no
   // message goes in, other chats do not see it. take_over_chat makes it a chat of the app. Missing or null: it is one.
   // command: a command of another chat runs it (claude -p, agy -p), so there is no window to close.
   found?: 'terminal' | 'claude_app' | 'other_app' | 'command' | null;

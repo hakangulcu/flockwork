@@ -34,7 +34,8 @@ export interface PeerDeps {
   store: Store;
   app: ClaudeApp;
   chats(): Chat[]; // in the app now
-  left(sessionId: string): Chat | undefined; // a found chat that is not on the map any more
+  left(): Chat[]; // found ones that are not on the map any more
+  bring(sessionId: string): Promise<void>; // a closed chat comes in, if there is one (closed.ts)
   accounts(): Account[];
   saveMessage(message: Message): void;
   offer(chat: Chat, sessionId: string): void; // a chat outside the app that this one talked to
@@ -67,7 +68,8 @@ interface Apart {
 }
 
 const keyOf = (msgId: string) => `peer:${msgId}`;
-const textKey = (text: string) => `peer-app:${createHash('sha256').update(text.replace(/\s+/g, ' ').trim().slice(0, SAME_CHARS)).digest('hex').slice(0, 32)}`;
+// The CLI can put a note of its own under a text, which begins with a mark such as <written-by-others/>: not a part of it.
+const textKey = (text: string) => `peer-app:${createHash('sha256').update(text.replace(/\s+<[a-z]+(?:-[a-z]+)+\/>[^]*$/, '').replace(/\s+/g, ' ').trim().slice(0, SAME_CHARS)).digest('hex').slice(0, 32)}`;
 
 export class PeerMessages {
   private queue: Promise<void> = Promise.resolve();
@@ -76,12 +78,14 @@ export class PeerMessages {
 
   // Lines of a chat that holds its own outside session, new or read at import.
   seen(chat: Chat, entries: readonly ImportedTranscriptEntry[]): void {
-    for (const e of entries) if (e.starts) this.deps.app.startedBy(e.starts, chat.id);
-    const peers = entries.flatMap((e) => (e.peer ? [{ at: e.at, peer: e.peer }] : []));
-    if (!peers.length) return;
+    const some = entries.filter((e) => e.peer || e.starts);
+    if (!some.length) return;
+    for (const { starts } of some) if (starts) this.deps.app.startedBy(starts, chat.id);
     this.queue = this.queue.then(async () => {
-      for (const { at, peer } of peers) {
+      for (const { at, peer, starts } of some) {
         if (this.deps.closing()) return;
+        if (starts) await this.other(await this.deps.app.cliOf(starts));
+        if (!peer) continue;
         await (peer.apart ? this.throughApp(chat, at, peer) : this.one(chat, at, peer)).catch((err) => this.deps.log(`reading a message between outside chats failed: ${appError(err)}`));
       }
     });
@@ -92,8 +96,20 @@ export class PeerMessages {
     return this.queue;
   }
 
+  // The chats that a message can be of: a found one off the map still names what it wrote.
+  private known(): Chat[] {
+    return [...this.deps.chats(), ...this.deps.left()];
+  }
+
+  // The chat that holds this session. One that nobody has open now comes into the app for it.
+  private async other(sessionId: string | null): Promise<Chat | undefined> {
+    const holder = () => this.known().find((c) => c.sessionId === sessionId);
+    if (sessionId && !holder()) await this.deps.bring(sessionId);
+    return sessionId ? holder() : undefined;
+  }
+
   private async one(chat: Chat, at: IsoTime, peer: PeerLine): Promise<void> {
-    const inApp = this.deps.chats();
+    const inApp = this.known();
     if (!inApp.some((c) => c.id === chat.id) || !chat.sessionId) return;
     const key = keyOf(peer.msgId);
     const kept = parseKept(this.deps.store.setting(key));
@@ -114,10 +130,10 @@ export class PeerMessages {
     if (kept?.chatId === chat.id) return; // read again
 
     const sessionId = await this.otherSession(chat.sessionId, Date.parse(at), peer);
-    if (this.deps.closing() || !this.deps.chats().some((c) => c.id === chat.id)) return;
+    const other = await this.other(sessionId);
+    if (this.deps.closing() || !this.known().some((c) => c.id === chat.id)) return;
     if (sessionId) {
-      const other = this.deps.chats().find((c) => c.id !== chat.id && c.sessionId === sessionId);
-      if (other) {
+      if (other && other.id !== chat.id) {
         const half: Half = { chatId: other.id, side: peer.side === 'sent' ? 'received' : 'sent', summary: null, text: '', at };
         return this.make(peer.msgId, peer.side === 'sent' ? [mine, half] : [half, mine]);
       }
@@ -132,7 +148,9 @@ export class PeerMessages {
     const me = peer.side === 'sent' ? 0 : 1;
     const own = await this.deps.app.idOf(chat.sessionId);
     const cli = await this.deps.app.cliOf(peer.app);
-    if (this.deps.closing() || !this.deps.chats().some((c) => c.id === chat.id)) return;
+    const there = await this.other(cli);
+    const known = this.known();
+    if (this.deps.closing() || !known.some((c) => c.id === chat.id)) return;
 
     const key = textKey(peer.text);
     const all = JSON.parse(this.deps.store.setting(key) ?? '[]') as Apart[];
@@ -148,8 +166,7 @@ export class PeerMessages {
     else m.received = { msgId: peer.msgId, at };
 
     const saved = m.message ? this.deps.store.getMessage(m.message) : undefined;
-    const known = this.deps.chats();
-    const other = known.find((c) => c.id === m.chats[1 - me]) ?? (cli ? (known.find((c) => c.sessionId === cli) ?? this.deps.left(cli)) : undefined);
+    const other = known.find((c) => c.id === m.chats[1 - me]) ?? there;
     const message: Message | null = saved
       ? { ...saved, summary: m.sent?.summary ?? saved.summary, at: m.sent?.at ?? saved.at }
       : other && other.id !== chat.id && !m.message

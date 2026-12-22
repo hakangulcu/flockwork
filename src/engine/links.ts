@@ -12,6 +12,8 @@ export interface LinksDeps {
   app: ClaudeApp;
   closing(): boolean;
   chats(): Chat[]; // the Claude chats on the map
+  left(): Chat[]; // found ones that left it
+  bring(sessionId: string): Promise<void>; // a closed chat comes in, if there is one (closed.ts)
   known(id: Id): boolean; // on the map or not
   chatWith(sessionId: string): Chat | undefined; // on the map, else a found one that left it
   saveChat(chat: Chat): void;
@@ -24,6 +26,7 @@ export class Links {
   private timer: NodeJS.Timeout | null = null;
   private looking = false;
   private failed = false;
+  private readonly done = new Set<Id>(); // of those that left the map: looked at once
 
   constructor(
     private readonly deps: LinksDeps,
@@ -86,11 +89,15 @@ export class Links {
     this.looking = true;
     try {
       const { app } = this.deps;
-      await app.look(this.deps.chats().flatMap((c) => c.sessionId ?? []));
-      for (const chat of this.deps.chats()) {
+      const left = this.deps.left().filter((c) => !this.done.has(c.id));
+      const chats = [...this.deps.chats(), ...left];
+      await app.look(chats.flatMap((c) => c.sessionId ?? []));
+      for (const c of left) this.done.add(c.id);
+      for (const chat of chats) {
         const at = chat.sessionId && app.starterOf(chat.sessionId);
         if (!at) continue;
         const cli = at.by && (await app.cliOf(at.by.id));
+        if (cli && !this.deps.chatWith(cli)) await this.deps.bring(cli);
         if (this.deps.closing()) return;
         const said = app.saidToStart(at.id);
         const before = chat.startedBy?.chatId;
