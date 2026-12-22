@@ -108,6 +108,8 @@ A Claude chat that runs in a terminal outside the app shows its subagents too, w
 - A very large order is not shown whole: at most 2,500 steps, 400 of one chat or agent, 60 chats deep. Each place where something is left out says so, and **Show what it did** opens a trail from there.
 - Only you see it. No chat can ask for a trail.
 
+**Write a record…** takes the same out of the app as two files, for a time you choose: of a task (its **⋯** menu), of a project (right-click its tab) or of everything (**Settings**, at the end). See [A record of the work](record.md).
+
 ## Running shell commands (`!command`)
 
 Typing `!command` runs a command in the chat's folder with your login shell, as you, even while the chat is working. Only you can start one, from the app window. It starts no turn: the command and its output are placed ahead of the chat's next turn, with long output trimmed in the middle. `Esc` ends it together with everything it started; quitting, removing the chat or finishing the task does the same.

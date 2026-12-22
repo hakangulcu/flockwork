@@ -787,6 +787,9 @@ export class DemoEngine implements Connection {
         return (this.state.transcripts[body.chatId] ?? []).filter((e) => e.seq > body.afterSeq);
       case 'get_trail':
         return demoTrail(this.state, body.of, body.rows, body.whole);
+      case 'write_record':
+        if (body.folder !== null) throw new Error('This is the demo: it writes no files.');
+        return { files: [], orders: 0, apart: [] };
       case 'get_messages': {
         if (this.olderGiven) return [];
         this.olderGiven = true;

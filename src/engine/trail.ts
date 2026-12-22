@@ -61,7 +61,7 @@ class Pages {
 }
 const pagesOf = new WeakMap<Store, Pages>();
 
-function sourceOf(store: Store, chat: (id: Id) => Chat | undefined): TrailSource {
+export function sourceOf(store: Store, chat: (id: Id) => Chat | undefined): TrailSource {
   const { db } = store;
   let pages = pagesOf.get(store);
   if (!pages) pagesOf.set(store, (pages = new Pages()));

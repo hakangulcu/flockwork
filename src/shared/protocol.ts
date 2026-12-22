@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 36;
+export const PROTOCOL_VERSION = 43;
 
 /* ---------- basics ---------- */
 
@@ -506,7 +506,8 @@ export type TranscriptItem =
   | { type: 'question_answered'; requestId: string; text: string } // the user's answer, or "Skipped.
   // The end of a turn that the app ran; what ran outside has none. costUsd: this turn's. cut: it did not end by itself: the
   // user stopped the chat, somebody interrupted it, its account was at a limit, it broke off with an error, or the app quit.
-  | { type: 'turn_end'; costUsd: number | null; inputTokens: number | null; outputTokens: number | null; cut?: 'stopped' | 'interrupted' | 'limit' | 'error' | 'quit' }
+  // ranOn: the account and model the chat was on when it ended. Missing: from before 43, or cut by the quit of the app.
+  | { type: 'turn_end'; costUsd: number | null; inputTokens: number | null; outputTokens: number | null; cut?: 'stopped' | 'interrupted' | 'limit' | 'error' | 'quit'; ranOn?: { accountId: Id; model: string } }
   // A command the user ran in the chat's folder, and how it ended: exitCode null when a signal ended it or it never started.
   // ended: why the app ended it, e.g. because the user pressed Esc. text: what it printed, without its middle when long.
   | { type: 'shell'; id: Id; command: string }
@@ -633,6 +634,7 @@ export interface TrailStep {
   lines?: { added: number; removed: number }; // of 'file'
   tokens?: { input: number; output: number }; // of its turns, when the CLI says
   fromFile?: boolean; // read from the session file of a chat that ran outside the app
+  guess?: true; // of 'started': the app is not sure who started it, or for which order; `notes` say which
   why?: string; // why this chat was asked, told or opened, in the words of the one that did it
   notes?: string[]; // what the app does not know or is not sure of, and why a step failed
   rows?: TrailRows; // missing: the app has no lines of it
@@ -653,6 +655,23 @@ export interface TrailDetail {
   answer: string | null;
   hidden: number; // later lines that were left out
   cut: boolean; // a long text is not whole; with `whole` it is, up to a limit
+}
+
+/* ---------- a record: who gave which work to whom, written to files (docs/record.md) ---------- */
+
+export type RecordOf = { all: true } | { projectId: Id } | { taskId: Id };
+
+// What a record leaves out unless it is chosen by name: an account that is kept separate, a project that was removed.
+export interface RecordApart {
+  id: Id;
+  name: string;
+  what: 'account' | 'project';
+}
+
+export interface RecordResult {
+  files: string[]; // where they are: the one to read, and the one for programs. Empty: none was asked for
+  orders: number;
+  apart: RecordApart[]; // all there are for this record, also the chosen ones
 }
 
 /* ---------- rules for the app's chats ---------- */
@@ -908,6 +927,11 @@ export type WindowCommandBody =
   // Trail; with rows: the TrailDetail of that step.
   // whole: long texts of the step in full, up to a limit.
   | { type: 'get_trail'; of: TrailOf; rows?: TrailRows; whole?: boolean }
+  // Writes a record as two new files into a folder that the user chose, and nowhere else. Only the window can ask for it, no
+  // chat can. from, to: the orders that were given then; null: without a limit. texts: also what was said, the commands and
+  // the file paths. also: the ids of what it leaves out otherwise. folder null: writes nothing, only says what is apart.
+  // Reply data: RecordResult.
+  | { type: 'write_record'; of: RecordOf; from: IsoTime | null; to: IsoTime | null; texts: boolean; also: Id[]; folder: string | null }
   | { type: 'get_image'; imageId: Id } // reply data: { mimeType, data } with data in base64 (not `id`: that is the command's)
   | { type: 'get_messages'; beforeId: Id | null; limit: number } // reply data: Message[], older ones
   | { type: 'set_rules'; rules: RuleSet }

@@ -60,6 +60,7 @@ npm run app -- --demo    # try with demo data (nothing runs, nothing spent)
 
 - [Setup, accounts, data and removal](docs/setup-and-accounts.md)
 - [How chats, subagents, tasks and Git work](docs/chats-and-tasks.md)
+- [A record of the work, as files](docs/record.md)
 - [Screens, subagents, chats open elsewhere, shell and shortcuts](docs/interface.md)
 - [The real test, for people who change the code](docs/real-test.md)
 - [The load test, for people who change the code](docs/load-test.md)

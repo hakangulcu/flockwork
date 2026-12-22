@@ -142,6 +142,7 @@ import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatNa
 import { CalledChats } from './called.js';
 import { isRunAsk, probably, StartedChats } from './started.js';
 import { readTrail } from './trail.js';
+import { writeRecord } from './record.js';
 import { ChatFinder } from './finder.js';
 import { PeerMessages } from './peers.js';
 import { OutsideFollower, ranOutside, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
@@ -1941,7 +1942,12 @@ export class Engine {
 
   // A turn whose CLI cannot say any more that it ended. Goes in front of the note or error that tells the user.
   private endsCut(chatId: Id, cut: TurnCut): void {
-    this.transcript(chatId, { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null, cut });
+    this.transcript(chatId, { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null, cut, ...this.ranOn(chatId) });
+  }
+
+  private ranOn(chatId: Id): { ranOn?: { accountId: Id; model: string } } {
+    const chat = this.chats.get(chatId);
+    return chat ? { ranOn: { accountId: chat.accountId, model: chat.model } } : {};
   }
 
   private transcriptAt(chatId: Id, at: string, item: TranscriptItem): void {
@@ -2591,6 +2597,7 @@ export class Engine {
           costUsd: event.usage.costUsd,
           inputTokens: event.usage.inputTokens,
           outputTokens: event.usage.outputTokens,
+          ...this.ranOn(chatId),
           ...cutAs(this.atLimit.cutsTurn(chat) ? 'limit' : r.interrupting || event.error === INTERRUPTED_HERE ? 'interrupted' : r.refusalStopped ? 'stopped' : event.error ? 'error' : null),
         });
         this.onTurnEnd(chat, r, event);
@@ -8033,6 +8040,19 @@ export class Engine {
         return this.store.transcriptAfter(cmd.chatId, cmd.afterSeq);
       case 'get_trail':
         return readTrail(this.store, (id) => this.chats.get(id) ?? this.removed.get(id), cmd.of, cmd.rows, cmd.whole);
+      case 'write_record':
+        return writeRecord(
+          {
+            store: this.store,
+            now: () => this.now(),
+            chats: [...this.chats.values(), ...this.removed.values()],
+            tasks: [...this.tasks.values(), ...this.removedTasks.values()],
+            projects: [...this.projects.values(), ...this.removedProjects.values()],
+            accounts: [...this.accounts.values(), ...this.removedAccounts.values()],
+            separate: (id) => this.isAccountSeparate(id),
+          },
+          cmd,
+        );
       case 'get_image':
         if (!this.images) throw new Error('This engine keeps no images.');
         return this.images.read(cmd.imageId);

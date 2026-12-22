@@ -1029,6 +1029,7 @@ class Builder {
     this.put(step);
     if (m.reason) isRun(m) ? note(step, m.reason) : (step.why = m.reason);
     if (doubt) note(step, doubt);
+    if (doubt || (isRun(m) && m.reason?.startsWith('Probably '))) step.guess = true;
     if (++this.parts > MAX_PARTS || this.left <= 0) {
       step.more = true;
       this.notes.add('This order is very large: some of the chats it asked show without their steps.');
