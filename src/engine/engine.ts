@@ -137,7 +137,7 @@ import { onlyAnswers } from '../shared/ranks.js';
 import { scopeKey, type BriefSource, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
 import { defaultBranch, findRepos, gitPlace, inTempFolder, listBranches } from './repos.js';
-import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatName, defaultImportedCard, modelKey, prepareImportTarget, resolveImportedModel } from './import.js';
+import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatName, defaultImportedCard, fromFirstWords, modelKey, prepareImportTarget, resolveImportedModel } from './import.js';
 import { CalledChats } from './called.js';
 import { isRunAsk, probably, StartedChats } from './started.js';
 import { readTrail } from './trail.js';
@@ -209,6 +209,7 @@ const MERGE_LOOK = { firstMs: 15_000, waitingMs: 60_000, usualMs: 5 * 60_000 };
 const MERGE_LOOK_MAX_MS = 60 * 60_000;
 const WARM_MS = 60 * 60_000; // Claude keeps a main chat's cache one hour
 const GIVEN_BEFORE = '[From the app] You may have read this message already: the turn it came into was cut, and no reply to it went out.';
+const TITLE_LOOK_MS = 60_000; // how often the session of a chat called by its first words is asked for a title of its own
 const LEFT_LOOK_MS = 3_000; // the CLIs that a dead engine left wait at most this long for their end
 
 export interface ToolResult {
@@ -993,6 +994,7 @@ export class Engine {
     this.called.start();
     void seen.then(() => this.called.cut());
     void this.pastOfEarlierImports();
+    void this.betterNames().catch((err: unknown) => this.log(`naming the chats from outside failed: ${appError(err)}`));
   }
 
   /* ---------- wiring ---------- */
@@ -6728,7 +6730,7 @@ export class Engine {
       const card = defaultImportedCard(e, transcript);
       const chat = this.createChat({ ...there, accountId: account.id, isCoder: false, model: '', effort: null, permissionMode: 'auto', sessionId: s.sessionId, card, openReason: null });
       this.keepLines(chat, s.sessionId, transcript, (at, item) => this.store.appendTranscript(chat.id, at, item));
-      if (listed.untitled) this.store.putSetting(`untitled:${chat.id}`, name);
+      if (listed.untitled || listed.byWords) this.store.putSetting(`untitled:${chat.id}`, name);
       this.setFoundModel(chat, listed.model ?? transcript?.model ?? '');
       chat.contextTokens = transcript?.contextTokens ?? null;
       this.windowFromOthers(chat);
@@ -6836,19 +6838,43 @@ export class Engine {
     return line;
   }
 
-  // A session whose file had nothing to name it by takes its title once it has one, unless the chat has another name by then.
+  // A session is called by its own title, before it has one by the words of its first message, and before those by what its CLI
+  // calls it: the chat takes the better name once there is one, unless it has another name by then.
   private async nameFound(chat: Chat, s: OpenSession & { sessionId: string }): Promise<void> {
     const key = `untitled:${chat.id}`;
     const given = this.store.setting(key);
-    if (!given) return;
+    if (!given || (this.titleLook.get(chat.id) ?? 0) > this.now()) return;
     const account = this.accounts.get(chat.accountId);
     const listed = account && (await this.adapters[account.provider]?.describeSession?.(account, s));
     if (!listed || listed.untitled || !chat.found || !this.chats.has(chat.id)) return;
-    this.store.putSetting(key, '');
-    if (chat.name !== given) return;
-    chat.name = this.freeName(chat.projectId, defaultChatName(listed, account.provider, this.projects.get(chat.projectId), this.home), chat);
+    if (listed.byWords) this.titleLook.set(chat.id, this.now() + TITLE_LOOK_MS);
+    const name = this.freeName(chat.projectId, defaultChatName(listed, account.provider, this.projects.get(chat.projectId), this.home), chat);
+    this.store.putSetting(key, listed.byWords && chat.name === given ? name : '');
+    if (chat.name !== given || name === given) return;
+    chat.name = name;
     chat.card = defaultImportedCard(listed, null);
     this.saveChat(chat);
+  }
+
+  // Once: earlier versions called a chat from outside after its first message as it was, also when that began with a path. Those
+  // names get better; one that the user typed stays.
+  private async betterNames(): Promise<void> {
+    if (this.store.setting('betterNames')) return;
+    for (const chat of [...this.chats.values(), ...this.leftChats()]) {
+      const account = this.accounts.get(chat.importedFrom?.accountId ?? chat.accountId);
+      const sessionId = chat.importedFrom?.sessionId ?? chat.sessionId;
+      if (!account || !sessionId || !(chat.found || chat.importedFrom || chat.outside?.[0]?.[0] === 1)) continue;
+      const listed = await this.adapters[account.provider]?.describeSession?.(account, { pid: 0, sessionId, accountId: account.id, cwd: chat.cwd, name: null, where: 'other_app', headless: true }).catch(() => null);
+      const better = listed?.first && fromFirstWords(chat.name, listed.first) ? (await this.placed(listed)).name : null;
+      if (this.closing) return;
+      if (!better || (this.chats.get(chat.id) ?? this.removed.get(chat.id)) !== chat) continue;
+      const name = this.freeName(chat.projectId, better, chat);
+      if (chat.found && listed!.byWords) this.store.putSetting(`untitled:${chat.id}`, name);
+      if (name === chat.name) continue;
+      chat.name = name;
+      this.saveChat(chat);
+    }
+    this.store.putSetting('betterNames', 'given');
   }
 
   // A found chat after this data was used by a version that knows none (protocol 31), where it was a chat like any other.
@@ -6912,6 +6938,7 @@ export class Engine {
   }
 
   private readonly goingOnIn: Id[] = []; // projects a chat is about to go on in (takeOver): it may be their only one
+  private readonly titleLook = new Map<Id, number>(); // when nameFound looks again
 
   // A found project leaves with its last chat.
   private tidyFound(): void {

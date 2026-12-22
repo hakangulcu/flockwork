@@ -267,8 +267,9 @@ export interface OpenSession {
   headless: boolean; // nobody sits at it: it runs one prompt, or a program drives it
 }
 
-// untitled: its file holds nothing to name it by yet; the title is what its CLI calls it, if it does.
-export type DescribedSession = ExistingChat & { untitled?: boolean };
+// untitled: its file holds nothing to name it by yet; the title is what its CLI calls it, if it does. byWords: the title is made
+// of its first message, and the session can still get one of its own. first: how that message begins, as it is.
+export type DescribedSession = ExistingChat & { untitled?: boolean; byWords?: boolean; first?: string };
 
 export interface ImportedTranscript {
   entries: ImportedTranscriptEntry[]; // oldest first, capped

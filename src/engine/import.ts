@@ -8,7 +8,7 @@ import { claudeConfigRoot, prepareFork } from './adapters/claude-common.js';
 import { nearest } from './adapters/common.js';
 import type { ImportedTranscript } from './adapters/types.js';
 import { buildHandoverBrief } from './handover.js';
-import { plainName } from './letters.js';
+import { onlyBegins, plainName, wordsOf } from './letters.js';
 import { gitPlace, inTempFolder, type GitPlace } from './repos.js';
 import type { ForkHandoff } from './store.js';
 
@@ -21,14 +21,16 @@ const inside = (child: string, parent: string): boolean =>
 const NAME_MAX = 60;
 const BRIEF_CHARS = 48; // a longer title is the start of a brief, not a name
 
-const cut = (title: string): string => (title.length > BRIEF_CHARS ? `${title.slice(0, BRIEF_CHARS).replace(/\s+\S*$/, '')}…` : title);
+// Cut at a word, with a sign that it is cut.
+const cut = (title: string, max = BRIEF_CHARS): string => (title.length > max ? `${title.slice(0, max).replace(/\s+\S*$/, '')}…` : title);
 
 // What the app calls a chat when the user types no name. Antigravity names a chat after its first message, which is often a
 // long brief: the branch or the folder it works in says more then. The name of a temporary folder says nothing: there it is
 // the first line of that message.
 export function defaultChatName(e: ExistingChat, provider: Provider | undefined, project: Pick<Project, 'repoPath' | 'baseBranch'> | undefined, home: string): string {
   const temp = provider === 'gemini' && inTempFolder(e.cwd, home);
-  const title = plainName(e.title);
+  const words = provider === 'gemini' ? wordsOf(e.title) : e.title; // a Claude chat's title is made of the words already
+  const title = plainName(words);
   if (provider === 'gemini' && title.length > BRIEF_CHARS) {
     const branch = e.branch?.split('/').at(-1);
     if (branch && ![project?.baseBranch, 'main', 'master'].includes(e.branch!)) return branch.slice(0, NAME_MAX);
@@ -36,9 +38,17 @@ export function defaultChatName(e: ExistingChat, provider: Provider | undefined,
     if (!temp && folder && folder !== path.basename(project?.repoPath ?? '')) return folder.slice(0, NAME_MAX);
     if (!temp) return cut(title);
   }
-  const line = temp ? plainName(e.title.trim().replace(/^\/plan\s+/, '').split('\n')[0]!) : '';
+  const line = temp ? plainName(words.split('\n')[0]!) : '';
   if (line) return cut(line);
-  return title.slice(0, NAME_MAX) || `Chat ${e.sessionId.slice(0, 8)}`;
+  return cut(title, NAME_MAX) || `Chat ${e.sessionId.slice(0, 8)}`;
+}
+
+// Whether this name is what an earlier version of the app made of a first message: all of it, or of its first line, or its
+// beginning, cut at the longest name or with a sign. A shorter beginning can be a name that the user typed.
+export function fromFirstWords(name: string, first: string): boolean {
+  const given = name.replace(/ \(\d+\)$/, '');
+  const wasCut = given.length >= NAME_MAX - 1 || /(…|\.\.)$/.test(given);
+  return [first, first.trim().replace(/^\/plan\s+/, '').split('\n')[0]!].some((text) => given === plainName(text) || (wasCut && onlyBegins(given, text)));
 }
 
 export interface AnnotateContext {

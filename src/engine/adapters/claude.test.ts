@@ -766,6 +766,24 @@ describe('claude adapter', () => {
     }
   });
 
+  it('takes a title for the cut beginning of the first message only when that shows', async () => {
+    const home = tempDir();
+    const folder = path.join(home, '.claude', 'projects', '-tmp-a');
+    fs.mkdirSync(folder, { recursive: true });
+    const plan = '/Users/me/code/shop/docs/plan-for-the-search.md say what is missing';
+    const chats: [message: string, customTitle: string, title: string][] = [
+      ['Search is slow', 'Search', 'Search'], // the user typed it in Claude Code
+      [plan, `${plan.slice(0, 20)}...`, 'say what is missing'],
+      [plan, `${plan.slice(0, 20)}…`, 'say what is missing'],
+      [plan, plan.slice(0, 40), 'say what is missing'],
+      [plan, 'What the plan for the search still leaves out', 'What the plan for the search still leaves out'],
+    ];
+    for (const [i, [content, customTitle]] of chats.entries())
+      fs.writeFileSync(path.join(folder, `s${i}.jsonl`), [{ type: 'user', cwd: '/tmp/a', message: { role: 'user', content } }, { type: 'custom-title', customTitle }].map((l) => JSON.stringify(l)).join('\n') + '\n');
+    const listed = await createClaudeAdapter({ home }).listExisting(account('claude'));
+    expect(chats.map((_, i) => listed.find((c) => c.sessionId === `s${i}`)!.title)).toEqual(chats.map(([, , title]) => title));
+  });
+
   it('lists the chats on disk with titles, models and the ones open elsewhere', async () => {
     const home = tempDir();
     const projects = path.join(home, '.claude', 'projects', '-tmp-a');
