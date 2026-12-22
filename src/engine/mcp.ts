@@ -39,7 +39,7 @@ const TOOLS = {
     description:
       'List the chats you may use in the Orchestrator app, across all projects: name, account, model, state, project, task, ' +
       'what it waits for the user to do (needsUser), whether its cache is warm or cold, and its card (what it knows, what to send it, what it asks the user first), and what it was lately asked to do. Look here before you give work away: contextTokens is what a cold chat reads again for your question. Also the accounts you can open chats on, with their models, the effort levels of each, and the limit left ' +
-      '("not known yet" until the account\'s CLI reports it), the accounts that cannot run chats now and why, ' +
+      '("not known yet" until the account\'s CLI reports it; fullAtThisPace: a limit that will be used up before it resets, and when: give a large job to an account that can finish it), the accounts that cannot run chats now and why, ' +
       'and the tasks of your project (id, name, status, branch, whether it is merged, coder): open_chat with taskId opens a chat in one.',
     schema: z.object({}),
   },
