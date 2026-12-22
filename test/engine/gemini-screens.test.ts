@@ -366,7 +366,7 @@ alone('a turn waits for a subagent whose command runs in the background, and not
   }
 });
 
-it('an ask waits for a command that the chat runs in the background, and not for one that never tells its end', async () => {
+alone('an ask waits for a command that the chat runs in the background, and not for one that never tells its end', async () => {
   await begin(['Boss', 'A', 'Killed', 'Serves']);
   const ask = async (chat: string, message: string) => (await h.engine.toolAsk(h.chat('Boss').id, { chat, message, reason: 'it knows' })).text;
   const serves = ask('Serves', 'TESTS');

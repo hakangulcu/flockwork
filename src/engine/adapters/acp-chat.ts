@@ -613,10 +613,10 @@ export class AcpChat implements ChatProcess {
     this.sentDuring = true;
     if (this.refusalSaid) return;
     this.refusalSaid = true;
+    // In the queue at once: a program that ends its turn at a no gets it as the next prompt. Else behind the answer itself.
+    this.queued.push({ text: `[From the app] ${text} Go on without it, and say in your reply what you could not do.`, images: [], byApp: true });
     setTimeout(() => {
-      if (!this.inTurn || this.stopping || this.exited) return;
-      this.queued.push({ text: `[From the app] ${text} Go on without it, and say in your reply what you could not do.`, images: [], byApp: true });
-      this.sendQueued();
+      if (!this.stopping && !this.exited) this.sendQueued();
     }, 0);
   }
 
