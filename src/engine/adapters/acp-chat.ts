@@ -516,8 +516,8 @@ export class AcpChat implements ChatProcess {
   private onPermission(params: acp.RequestPermissionRequest): Promise<acp.RequestPermissionResponse> | acp.RequestPermissionResponse {
     if (this.canceled) return { outcome: { outcome: 'cancelled' } }; // it crossed the cancel
     // The app's own tools never ask (as --allowedTools does for Claude); auto mode allows everything.
-    // A title never counts for that: it can be the text of a command.
-    const appTool = this.nameOf(params.toolCall) !== null && this.toolName(params.toolCall).startsWith(`mcp__${this.options.mcp.name}__`);
+    // A title never counts for that: it can be the text of a command. Nor does a joined name: "orch__x" is another server than "orch".
+    const appTool = this.mcpOf(params.toolCall)?.server === this.options.mcp.name;
     const kind = params.toolCall.kind ?? this.kinds.get(params.toolCall.toolCallId);
     if (this.options.readOnly && !appTool && !(READER_KINDS as readonly unknown[]).includes(kind)) {
       const text =
@@ -633,9 +633,13 @@ export class AcpChat implements ChatProcess {
 
   // MCP tools get the same name shape as in Claude (mcp__<server>__<tool>), so the app's tools read alike.
   private toolName(tool: Json): string {
+    const mcp = this.mcpOf(tool);
+    return mcp ? `mcp__${mcp.server}__${mcp.tool}` : (this.nameOf(tool) ?? String(tool.title ?? 'tool'));
+  }
+
+  private mcpOf(tool: Json): { server: string; tool: string } | null {
     const name = this.nameOf(tool);
-    const mcp = name !== null && tool.rawInput ? this.program.mcpTool(name, tool.rawInput) : null;
-    return mcp ? `mcp__${mcp.server}__${mcp.tool}` : (name ?? String(tool.title ?? 'tool'));
+    return name !== null && tool.rawInput ? this.program.mcpTool(name, tool.rawInput) : null;
   }
 
   // A request may leave out what the call said before. Null: the program never named the tool.
