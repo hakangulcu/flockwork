@@ -773,18 +773,19 @@ export class AtLimit {
     this.host.saveChat(chat);
   }
 
-  // When the first account on which it can go on has room. One that may never take it says nothing of that.
+  // When the first account that its limit asks for has room: one that may never take the chat says nothing of that. Which model
+  // the chat has does not count here, as the user can change it while the chat waits.
   private nextReset(chat: Chat, model: string | null): string | null {
     const { host } = this;
     const own = host.accounts.get(chat.accountId);
-    const there = this.canServe(chat, own) ? [{ id: chat.accountId, models: [model, this.chatModelKey(chat)] }] : [];
-    if (!host.separate(chat.accountId)) there.push(...handoverTakers(this.toPick(chat, new Set(), model)).map((t) => ({ id: t.account.id, models: t.models })));
-    return earliestReset(there, host.limits, host.now());
+    if (!own) return null; // gone from accounts.json: it goes on nowhere
+    const others = host.separate(own.id) ? [] : handoverTakers(this.toPick(chat, new Set(), model)).map((t) => t.account.id);
+    return earliestReset(this.canServe(chat, own) ? [own.id, ...others] : others, host.limits, host.now(), model);
   }
 
   // May it work on its own account, once that has room?
-  private canServe(chat: Chat, own: Account | undefined): own is Account {
-    return !!own && !this.host.cannotRun(own) && !accountRefusal(this.host.rulesFor(chat), own);
+  private canServe(chat: Chat, own: Account): boolean {
+    return !this.host.cannotRun(own) && !accountRefusal(this.host.rulesFor(chat), own);
   }
 
   private nextTry(chat: Chat, reset: string | null, model: string | null): number {

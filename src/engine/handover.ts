@@ -91,19 +91,20 @@ export function modelWeeklyLeftPct(limits: AccountLimits | undefined, modelKey: 
   return accLeft !== null ? Math.min(accLeft, modelLeft) : modelLeft;
 }
 
-// Earliest future reset time across a set of accounts, each with the models that must have room there (for telling the user
-// when any allowed account opens up again).
+// Earliest future reset time across a set of accounts (for telling the user when any allowed account opens up again).
 export function earliestReset(
-  accounts: Iterable<{ id: Id; models: readonly (string | null)[] }>,
+  accountIds: Iterable<Id>,
   limits: ReadonlyMap<Id, AccountLimits>,
   now: number,
+  model?: string | null,
 ): string | null {
   let best: string | null = null;
   let bestMs = Infinity;
-  for (const { id, models } of accounts) {
+  for (const id of accountIds) {
     const l = limits.get(id);
-    const resets = [isAccountFull(l, now), ...models.map((m) => isModelFull(l, m, now))]
-      .map((x) => x.resetsAt)
+    const acc = isAccountFull(l, now);
+    const mod = model ? isModelFull(l, model, now) : { full: false, resetsAt: null };
+    const resets = [acc.resetsAt, mod.resetsAt]
       .filter((r): r is string => !!r && Date.parse(r) > now)
       .sort((a, b) => Date.parse(a) - Date.parse(b));
     const until = resets.at(-1);

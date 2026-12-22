@@ -1279,13 +1279,36 @@ it('names no reset of an account that may never take the chat, and goes on when 
   expect([at('A'), prompts('A').length]).toEqual(['Work', 2]);
 });
 
-it('waits for the model that it would have on another account, when only that is full there', async () => {
+it('at the limit of its account it names and waits for the reset of that, though its model is full there for longer', async () => {
   looked.open();
-  const there = soon(1_000);
-  reads({ Work: { fiveHour: 100 }, Personal: { sonnetUntil: there } });
-  await Promise.all(['Work', 'Personal'].map(read));
-  expect(await failure(send('A', 'the job'))).toBe(`No allowed account has limit left (earliest reset ${dayClock(Date.parse(there))}).`);
-  expect(h.chat('A').limitResetsAt).toBe(there);
+  const reset = soon(1_500);
+  reads({ Work: { fiveHour: 100, sonnetUntil: soon(120 * HOUR) } }, reset);
+  await read('Work');
+  h.claude.readLimits = async () => null; // no reading wakes it
+  await rule('order', ['Work']);
+  expect(await failure(send('A', 'the job'))).toBe(`No allowed account has limit left (earliest reset ${dayClock(Date.parse(reset))}).`);
+  expect(h.chat('A')).toMatchObject({ limitModel: null, limitResetsAt: reset });
+  await tell('Other', 'A', 'some news');
+  await h.cmd({ type: 'set_model', chatId: id('A'), model: 'haiku' });
+  await h.waitFor(() => prompts('A').some((p) => p.includes('some news')), 'it goes on');
+  expect(Date.now()).toBeGreaterThan(Date.parse(reset));
+});
+
+it('a chat whose account is gone from accounts.json does not keep the others at their limit', async () => {
+  looked.open();
+  h.claude.readLimits = async () => null;
+  await rule('off');
+  full = { Work: soon(3_000), Personal: soon(3_000) };
+  for (const name of ['A', 'Other']) {
+    limited(name);
+    await send(name, 'the job');
+    await h.waitFor(() => h.chat(name).state === 'account_limit', 'it waits');
+  }
+  await rule('order', ['Personal']);
+  const { dataDir } = h;
+  await h.close(true);
+  h = await startHarness({ accounts: [ACCOUNTS[1]!], askWaitMs: 100, dataDir });
+  await h.waitFor(() => prompts('Other').length > 0, 'the other one goes on'); // an error in its timer would fail this run
 });
 
 it('marks a time that is only its own next try, as nobody has named the reset, also after a restart', async () => {
