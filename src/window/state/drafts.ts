@@ -101,7 +101,7 @@ export function useDraft<T>(key: string, initial: T): [T, (next: T | ((prev: T) 
     if (!shown.has(key)) shown.set(key, valueOf(key));
     return shown.get(key);
   };
-  const value = useSyncExternalStore(subscribe, now, () => stored(key));
+  const value = useSyncExternalStore(subscribe, now, () => valueOf(key));
   const set = useCallback((next: T | ((prev: T) => T)) => setDraft(key, typeof next === 'function' ? (next as (p: T) => T)((valueOf(key) ?? initial) as T) : next), [key]); // eslint-disable-line react-hooks/exhaustive-deps
   return [(value ?? initial) as T, set];
 }
@@ -111,9 +111,12 @@ export const ownWords = (chatId: Id, questions: readonly Pick<UserQuestion, 'que
 
 // Once, as the window opens. A draft of a chat that is gone waits here too, and nothing offers it.
 for (const key of namesOf(PREFIX)) if (stored(key.slice(PREFIX.length)) === null) write(key, null);
-if (globalThis.document?.addEventListener) {
+if (globalThis.document) {
   document.addEventListener('compositionstart', (e) => (composed = e.target), true);
   document.addEventListener('compositionend', () => ((composed = null), later()), true);
   addEventListener('pagehide', flush);
+  // The app ends without a word to the page: before Cmd+Q comes the Cmd, and before the Dock's menu another window.
+  addEventListener('keydown', (e) => e.key === 'Meta' && !composing() && flush(), true);
+  addEventListener('blur', flush);
   document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && flush());
 }

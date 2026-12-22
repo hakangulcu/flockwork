@@ -14,7 +14,7 @@ import { Choose, type Option } from './choose';
 import { FilterList } from './FilterList';
 import { Own } from './icons';
 import { forgetDrafts, useDraft } from '../state/drafts';
-import { useSession } from '../state/session';
+import { forget, useSession } from '../state/session';
 import { importPlace } from './importPlace';
 import { idOf, nameFrom, noAccountHere, openNewChat, takeBack, taskOfPlace, type Made } from './newChat';
 import { NewChatForm } from '../calm/dialogs/NewChat';
