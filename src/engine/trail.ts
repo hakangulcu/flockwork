@@ -1,7 +1,9 @@
 // The trail of an order (shared/trail.ts), read from the store: only short parts of a transcript, found with an index.
 import { setImmediate as breath } from 'node:timers/promises';
-import type { Chat, Id, Message, Task, Trail, TrailDetail, TrailOf, TrailRows, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
+import type { Chat, Id, IsoTime, Message, Task, Trail, TrailDetail, TrailOf, TrailRows, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
+import { shorten } from '../shared/checks.js';
 import { briefly, buildTrail, trailDetail, type TrailSource } from '../shared/trail.js';
+import { isShell, plainPath } from '../shared/trail-summary.js';
 import type { Store } from './store.js';
 
 type Row = Record<string, unknown>;
@@ -15,22 +17,23 @@ const PAGE = 100;
 const PAGES = 400;
 const KEPT_CHARS = 24_000_000; // of all pages kept
 const LONG = 600; // what a trail needs of a long text
-const LAST = 400; // and of what a command printed also the end: there a test runner says how it went
+const LAST = 400; // and of what a command printed also the end, and what lies between that says how a test or a build went
+const COMMAND = 20_000; // a command is read whole: its end can change what its result means
 
 const parse = (chatId: Id, r: Row): TranscriptEvent => ({ chatId, seq: Number(r.seq), at: String(r.at), item: JSON.parse(String(r.item)) as TranscriptItem });
 
 // A line as a trail needs it: long texts cut short, and of a change only which lines came and went.
 function slim(e: TranscriptEvent): TranscriptEvent {
   const { item } = e;
-  if (item.type === 'tool_result') return { ...e, item: { ...item, text: item.text.length > LONG + LAST ? `${item.text.slice(0, LONG)}\n${item.text.slice(-LAST)}` : item.text, ...(item.diffs ? { diffs: item.diffs.map((d) => ({ ...d, hunks: d.hunks.map((h) => ({ ...h, lines: h.lines.map((l) => l.slice(0, 1)) })) })) } : {}) } };
-  if (item.type === 'tool_call') return { ...e, item: { ...item, input: short(item.input) } };
+  if (item.type === 'tool_result') return { ...e, item: { ...item, text: shorten(item.text, LONG, LAST), ...(item.diffs ? { diffs: item.diffs.map((d) => ({ ...d, hunks: d.hunks.map((h) => ({ ...h, lines: h.lines.map((l) => l.slice(0, 1)) })) })) } : {}) } };
+  if (item.type === 'tool_call') return { ...e, item: { ...item, input: short(item.input, isShell(item.name) ? COMMAND : 2 * LONG) } };
   return item.type === 'thinking' || item.type === 'subagent' ? { ...e, item: { ...item, text: '' } } : e;
 }
 // The length stays in it: two commands that begin alike are not the same one.
-function short(value: unknown): unknown {
-  if (typeof value === 'string') return value.length > 2 * LONG ? `${value.slice(0, 2 * LONG)}… (${value.length})` : value;
-  if (Array.isArray(value)) return value.map(short);
-  return value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, short(v)])) : value;
+function short(value: unknown, max: number): unknown {
+  if (typeof value === 'string') return value.length > max ? `${value.slice(0, max)}… (${value.length})` : value;
+  if (Array.isArray(value)) return value.map((v) => short(v, max));
+  return value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).map(([k, v]) => [k, short(v, max)])) : value;
 }
 
 // Lines of a transcript never change: those that a trail read stay here for the next look at it, until others need the room.
@@ -62,14 +65,18 @@ class Pages {
 }
 const pagesOf = new WeakMap<Store, Pages>();
 
+const inside = (folder: string, path: string): boolean => plainPath(path) === plainPath(folder) || plainPath(path).startsWith(`${plainPath(folder)}/`);
+
 // What the engine has in memory: also chats that it removed.
 export interface Known {
   chat(id: Id): Chat | undefined;
   task(id: Id): Task | undefined;
-  chatsOf(taskId: Id): Id[];
+  chats(): Iterable<Chat>;
+  worktreesOf(task: Task): string[]; // where its code is, or was
+  leftOf(task: Task): number; // chats that Finish let go, as its log says
 }
 
-function sourceOf(store: Store, { chat, task, chatsOf }: Known): TrailSource {
+function sourceOf(store: Store, { chat, task, chats, worktreesOf, leftOf }: Known): TrailSource {
   const { db } = store;
   let pages = pagesOf.get(store);
   if (!pages) pagesOf.set(store, (pages = new Pages()));
@@ -103,8 +110,19 @@ function sourceOf(store: Store, { chat, task, chatsOf }: Known): TrailSource {
     chat,
     task: (id) => {
       const t = task(id);
-      return t && { chats: chatsOf(id), folders: [t.worktreePath, t.codeWorktreePath].filter((f) => f !== null) };
+      if (!t) return undefined;
+      const folders = worktreesOf(t);
+      const own: Id[] = [];
+      const left = new Map<Id, IsoTime>();
+      for (const c of chats()) {
+        if (c.taskId === id) own.push(c.id);
+        else if (c.leftTask?.id === id) left.set(c.id, c.leftTask.at);
+        // Before 37 Finish did not say whom it let go: one that worked in the worktree was one of them.
+        else if (t.status === 'done' && c.found && !c.taskId && !c.leftTask && folders.some((f) => inside(f, c.cwd))) left.set(c.id, t.log.at(-1)?.at ?? t.createdAt);
+      }
+      return { chats: [...own, ...left.keys()], folders, left, ...((t.status === 'done' && !folders.length) || leftOf(t) > left.size ? { unsure: true as const } : {}) };
     },
+    near: (folders) => [...chats()].filter((c) => folders.some((f) => inside(f, c.cwd))).map((c) => c.id),
     message: (id) => message(byId.get(id)),
     answerTo: (id) => message(reply.get(id)),
     sentBy: (id, from, to, limit, fromEnd) => {

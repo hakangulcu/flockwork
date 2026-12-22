@@ -40,6 +40,7 @@ import path from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import * as acp from '@agentclientprotocol/sdk';
+import { exitCode } from '../../shared/checks.js';
 import { isAuthError } from '../../shared/clean.js';
 import type { Account, Effort, ExistingChat, FileDiff, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
 import { EFFORTS, EventHub, StderrTail, chatEnv, findCli, imageNote, nearest, parseLine, parseVersion, removeDir, slashName, killTree, runCommand, stopProcess, withEmptyDir, withTimeout } from './common.js';
@@ -1191,6 +1192,5 @@ function choose(options: acp.PermissionOption[], allow: boolean): acp.RequestPer
 function exitedNonzero(u: Json, text: string): boolean {
   const code = u.rawOutput && typeof u.rawOutput === 'object' ? (u.rawOutput.exitCode ?? u.rawOutput.exit_code) : undefined;
   if (typeof code === 'number') return code !== 0;
-  const said = /^Command exited with code (-?\d+)/.exec(text.trimStart());
-  return said !== null && Number(said[1]) !== 0;
+  return !!exitCode(text);
 }

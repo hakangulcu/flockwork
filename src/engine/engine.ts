@@ -192,6 +192,7 @@ const GOES_ON_MS = 2_000; // Claude goes on with what an agent brought back with
 const PAST_MESSAGES_MS = 24 * 60 * 60_000; // how far back the messages between two chats outside the app are read
 // What the window may still do with a chat that the app only shows (Chat.found).
 const FOUND_MAY = new Set<WindowCommand['type']>(['open_screen', 'close_screen', 'resize_screen', 'remove_chat', 'take_over_chat', 'mark_read', 'close_need', 'get_transcript', 'ignore_called', 'stop_shell']);
+const LEFT_TASK = 'A chat went on in its terminal, without the task';
 const foundId = (folder: string): Id => `found-${createHash('sha256').update(folder).digest('hex').slice(0, 16)}`; // one per folder
 // The folder of a found project that is gone: one of these, or one above.
 const folderOfFound = (id: Id, cwds: string[]): string | null => {
@@ -5987,6 +5988,14 @@ export class Engine {
     return name;
   }
 
+  // Where the code of a task is. After Finish only its log says where that was.
+  private worktreesOf(task: Task): string[] {
+    const now = [task.codeWorktreePath, task.worktreePath].filter((f) => f !== null);
+    if (now.length) return now;
+    const said = (re: RegExp) => task.log.findLast((l) => re.test(l.text))?.text.match(re)?.[1];
+    return [said(/^The code is on .+ \((\/.+)\)\.$/), said(/^Made .+ from .+ in (\/.+)\.$/)].filter((f) => f !== undefined);
+  }
+
   private taskLog(task: Task, level: TaskLogEntry['level'], text: string): void {
     task.log = [...task.log, { at: this.iso(), level, text }].slice(-200);
   }
@@ -6131,7 +6140,9 @@ export class Engine {
       for (const c of this.chats.values()) {
         if (!c.found || c.taskId !== task.id) continue;
         c.taskId = null; // it goes on where the user has it open
+        c.leftTask = { id: task.id, at: this.iso() };
         this.saveChat(c);
+        this.taskLog(task, 'info', `${LEFT_TASK}: "${c.name}".`);
       }
       await Promise.all([...this.chats.values()].filter((c) => c.taskId === task.id).map((c) => this.stopChat(c)));
       if (this.closing) throw new Error('The app is closing.');
@@ -8037,7 +8048,9 @@ export class Engine {
           {
             chat: (id) => this.chats.get(id) ?? this.removed.get(id),
             task: (id) => this.tasks.get(id) ?? this.removedTasks.get(id),
-            chatsOf: (id) => [...this.chats.values(), ...this.removed.values()].filter((c) => c.taskId === id).map((c) => c.id),
+            chats: () => [...this.chats.values(), ...this.removed.values()],
+            worktreesOf: (task) => this.worktreesOf(task),
+            leftOf: (task) => task.log.filter((l) => l.text.startsWith(LEFT_TASK)).length,
           },
           cmd.of,
           cmd,

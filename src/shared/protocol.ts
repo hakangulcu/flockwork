@@ -342,6 +342,7 @@ export interface Chat {
   accountId: Id;
   projectId: Id;
   taskId: Id | null; // null = a shared chat, outside any task
+  leftTask?: { id: Id; at: IsoTime }; // it runs in the user's terminal and went on without this task when that was finished
   parentId: Id | null; // the master that opened it; null = top level
   isCoder: boolean;
   model: string;
@@ -642,25 +643,32 @@ export interface TrailStep {
 
 export type CheckKind = 'test' | 'types' | 'build';
 
-// What one wants to know first of finished work. Each `step` is the id of the step that shows it.
+// What one wants to know first of finished work. Each `step` is the id of the step that shows it. "passed" and "settled" are
+// said only where that is certain; what the app does not know, it says. Of a very long list the newest 200 are here.
 export interface TrailSummary {
-  // The last command of each kind, the newest first. No 'test' among them: the app saw none.
+  // The last run of each check in each folder of the work, failed ones first. No whole 'test' among them: the app saw none.
   checks: {
     kind: CheckKind;
+    name: string; // what it was run for: "src/a.test.ts"; empty: everything
+    folder?: string | null; // inside the folder of the work, or a whole path outside it; null: not known; missing: the work's own
     text: string; // the command
     chatId: Id;
     by: Id | 'user';
     at: IsoTime;
-    end: 'passed' | 'failed' | 'running' | 'unknown'; // unknown: neither its end nor its output says it
-    after: number; // files that were changed after it began
+    end: 'passed' | 'failed' | 'running' | 'unknown'; // unknown: nothing proves it
+    covered?: true; // it failed, and all tests of its folder passed later
+    after: { files: number; commands: number; more?: true }; // what changed since it began: files, and commands that may have; more: not all was read
     step: string;
   }[];
   // Changed with an edit tool, the last one first. A line that was changed twice counts twice.
   files: { path: string; added: number; removed: number; step: string; away?: true }[]; // away: outside the folders of the work
-  // What went wrong, those still open first: it never worked after that.
-  problems: { kind: TrailKind; text: string; chatId: Id; at: IsoTime; why?: string; settled?: true; step: string }[];
+  changed: { files: number; added: number; removed: number }; // all of them that are not away
+  // What went wrong: first what never worked after that, then what may have, then what is settled.
+  problems: { kind: TrailKind; text: string; folder?: string | null; chatId: Id; at: IsoTime; why?: string; settled?: true; maybe?: string; step: string }[]; // maybe: what speaks for it: "It ended without an error later"
+  counts: { open: number; maybe: number; settled: number };
   // What the user was asked, oldest first. No answer: it waits, or the app does not know it.
   decisions: { kind: 'question' | 'allowed' | 'refused' | 'unknown' | 'waiting'; text: string; answer?: string; chatId: Id; at: IsoTime; step: string }[];
+  partial?: true; // some lines of the work were not read: what is missing here can have happened all the same
 }
 
 export interface Trail {

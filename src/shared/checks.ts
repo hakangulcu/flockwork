@@ -1,32 +1,61 @@
-// Which commands test, check types or build, and how they went: known by the common runners and by the names of package
-// scripts. What does not say so clearly is not counted, and a result that the app cannot know is "unknown", never a guess.
+// Which commands test, check types or build, and how they went. One decides on a merge with it: "passed" is said only where
+// the command itself proves it. What this file does not know for certain is "unknown", and never settles anything.
+// It reads a command as the shell does, as far as it matters here; the runners and script names are closed lists.
 import type { CheckKind } from './protocol.js';
 
+export type End = 'passed' | 'failed' | 'unknown';
+
 interface Part {
-  words: string[];
+  words: string[]; // without quotes and redirections
   before: string; // the sign between it and the command in front of it, and the one behind it
   after: string;
+  group: string; // which brackets it stands in: "/1/3"
+  writes: string[]; // the files its output goes to
+  adds?: true; // to one of them behind what is there
 }
 
-const HEREDOC = /<<-?\s*(['"]?)(\w+)\1([^\n]*)\n(?:[\s\S]*?\n)?[ \t]*\2[ \t]*(?=\n|$)/g;
+export interface Step {
+  words: string[]; // what makes it the same command: with its variables, without what only changes how it prints
+  kind: CheckKind | null;
+  name: string; // of a check: what it was run for, when that is not everything: "src/a.test.ts"
+  whole: string[] | null; // the same check of everything, when `name` only picks some of its tests
+  cds: string[] | null; // the folders it went to before; null: nobody can say
+  changes: boolean; // it may have changed files here
+  sure: boolean; // its flags are known, so that an end without an error means that it ran
+  direct: boolean; // the runner itself, not a script that runs who knows what
+  cd: boolean; // it only goes to a folder
+  part: Part;
+}
+export interface Reading {
+  steps: Step[]; // all of it, one after the other
+  leaves: string[] | null; // the folders that the shell went to and may stay in
+  loose: boolean; // loops, conditions and functions: what ran, and how often, is not in the text
+}
 
-// A command line as the shell reads it, as far as it matters here: its single commands, without quotes and redirections.
+/* ---------- reading a command ---------- */
+
+const HEREDOC = /<<-?\s*(['"]?)([\w.-]+)\1([^\n]*)(?:\n[\s\S]*?(?:\n[ \t]*\2[ \t]*(?=\n|\)|$)|$)|$)/g; // without its last line it goes on to the end
+
 function partsOf(command: string): Part[] {
-  const text = command.replace(HEREDOC, '$3\n').replace(/\\\n/g, ' ');
+  const text = command.replace(HEREDOC, '$3\n').replace(/\\\r?\n/g, ' ');
   const parts: Part[] = [];
   let words: string[] = [];
+  let writes: string[] = [];
   let word: string | null = null;
   let before = '';
+  let adds = false;
+  let [group, groups, target] = ['', 0, false]; // target: the next word is a file that it prints to
   const push = () => {
-    if (word !== null) words.push(word);
+    if (word !== null) target ? writes.push(word) : words.push(word);
+    if (word !== null) target = false;
     word = null;
   };
   const cut = (sign: string) => {
     push();
-    if (words.length) parts.push({ words, before, after: sign });
-    else if (parts.length && sign.trim() && !parts.at(-1)!.after.trim()) parts.at(-1)!.after = sign;
-    if (words.length || sign.trim()) before = sign;
-    words = [];
+    if (words.length) parts.push({ words, before, after: sign, group, writes, ...(adds ? { adds } : {}) });
+    else if (parts.length && sign.trim() && [')', '\n', ''].includes(parts.at(-1)!.after)) parts.at(-1)!.after = sign;
+    if (words.length || sign.trim() || before === ')') before = sign;
+    [words, writes, target, adds] = [[], [], false, false];
   };
   for (let i = 0; i < text.length; i++) {
     const ch = text[i]!;
@@ -37,64 +66,65 @@ function partsOf(command: string): Part[] {
       i = end;
     } else if (ch === '\\') word = (word ?? '') + (text[++i] ?? '');
     else if (ch === '#' && word === null) while (i + 1 < text.length && text[i + 1] !== '\n') i++;
-    else if (ch === '$' && text[i + 1] === '(') {
+    else if ((ch === '$' && text[i + 1] === '(') || ch === '`') {
       const from = i;
-      for (let deep = 0; i < text.length; i++) if (text[i] === '(') deep++;
-        else if (text[i] === ')' && --deep === 0) break;
+      if (ch === '`') {
+        do i++;
+        while (i < text.length && text[i] !== '`');
+      } else
+        for (let deep = 0; i < text.length; i++) if (text[i] === '(') deep++;
+          else if (text[i] === ')' && --deep === 0) break;
       word = (word ?? '') + text.slice(from, i + 1);
-    } else if (/^&?>|^</.test(text.slice(i, i + 2))) {
-      // 2>&1, > file, &> file: where it prints, not what it does.
-      if (word !== null && /^\d$/.test(word)) word = null;
+    } else if (ch === '<' || ch === '>' || (ch === '&' && text[i + 1] === '>')) {
+      if (word !== null && /^\d$/.test(word)) word = null; // 2>
       push();
-      i += /^&?>{1,2}(?:&\d|&-)?|^<+/.exec(text.slice(i))![0].length;
-      if (!/&[\d-]$/.test(text.slice(0, i))) {
-        while (text[i] === ' ') i++;
-        while (i < text.length && !/[\s;|&]/.test(text[i]!)) i++;
-      }
-      i--;
+      const sign = /^(?:&>>?|>>?&?|<+&?)/.exec(text.slice(i, i + 4))![0];
+      i += sign.length - 1;
+      const to = sign.endsWith('&') && /^(?:\d|-)/.test(text.slice(i + 1, i + 2));
+      if (to) i++;
+      else if (sign.includes('>')) target = true;
+      if (sign.includes('>>')) adds = true;
     } else if (/[;|&\n]/.test(ch)) {
-      const sign = /^(?:&&|\|\||\|&|[;|&\n])/.exec(text.slice(i))![0];
+      const sign = /^(?:&&|\|\||\|&|;;|[;|&\n])/.exec(text.slice(i, i + 2))![0];
       i += sign.length - 1;
       cut(sign === '|&' ? '|' : sign);
-    } else if (/[\s()]/.test(ch)) push();
+    } else if (ch === '(') {
+      push();
+      group += `/${++groups}`;
+    } else if (ch === ')') {
+      push();
+      if (words.length) parts.push({ words, before, after: ')', group, writes });
+      [words, writes] = [[], []];
+      group = group.slice(0, Math.max(0, group.lastIndexOf('/')));
+      before = ')';
+    } else if (/\s/.test(ch)) push();
     else word = (word ?? '') + ch;
   }
   cut('');
+  // Behind a bracket stands the sign that follows it.
+  for (const [i, p] of parts.entries()) if (p.after === ')') p.after = parts[i + 1]?.before ?? '';
   return parts;
 }
 
-const PLAIN = /^(?:\w+=.*|time|nice|command|exec|sudo|env|if|then|do|else|while|until|!|\{)$/; // in front of the command itself
-const COMPOUND = /^(?:if|then|do|else|while|until|!)$/;
-const RUNNERS = /^(?:npx|pnpx|bunx|uvx)$/;
-const TWO_WORDS = /^(?:(?:pnpm|yarn|npm) (?:exec|dlx)|(?:uv|poetry|pipenv|pdm|hatch|rye) run|bundle exec|python[\d.]* -m)$/; // what follows is the command
-const WITH_VALUE = /^(?:--prefix|-C|--cwd|--dir|--filter|-F|-w|--workspace|--config|-c|-p|--package|--project|--with|--manifest-path|-f)$/;
-const NOT_RUN = /^--(?:version|help|collect-only|no-run|dry-run|list|listTests|showConfig|init)$/;
+const LOOSE = new Set(['if', 'then', 'elif', 'else', 'fi', 'for', 'while', 'until', 'do', 'done', 'case', 'esac', 'function', 'select', 'trap', 'coproc', '!', '{', '}']);
+const VARIABLE = /^[A-Za-z_]\w*=/;
+const FRONT = new Set(['time', 'nice', 'command', 'exec', 'sudo', 'env', 'nohup', 'caffeinate']); // in front of the command itself
+const RUNNERS = new Set(['npx', 'pnpx', 'bunx', 'uvx']);
+const TWO_WORDS = /^(?:(?:pnpm|yarn|npm) (?:exec|dlx)|(?:uv|poetry|pipenv|pdm|hatch|rye) run|bundle exec|python[\d.]* -m)$/;
 
-const TOOLS: Partial<Record<CheckKind, RegExp>> = {
-  test: /^(?:vitest|jest|mocha|ava|pytest|py\.test|unittest|tox|nox|rspec|phpunit|ctest|(?:playwright|cypress|go|cargo|swift|dotnet|mix|rails|rake|flutter|deno|bun|bazel|just|task|make|gradle|gradlew|mvn|mvnw|xcodebuild|zig build|nx|turbo) (?:test|nextest)|cypress run|node --test|make check|gradlew? check|mvnw? verify|manage\.py test)(?: |$)/,
-  types: /^(?:tsc|vue-tsc|svelte-check|mypy|pyright|basedpyright|flow check|cargo check|go vet|deno check|ty check)(?: |$)/,
-  build: /^(?:make|webpack|rollup|esbuild|(?:vite|next|nuxt|astro|ng|tsup|cargo|go|swift|dotnet|gradle|gradlew|docker|bazel|zig|nx|turbo|make|just|task|xcodebuild|flutter|parcel) build|gradlew? assemble|mvnw? (?:package|compile|install))(?: |$)/,
-};
-// The name of a package script: "test", "test:unit", "typecheck", "build-docs".
-const scriptKind = (name: string): CheckKind | null => {
-  const has = (words: string) => new RegExp(`(?:^|[:._-])(?:${words})(?:[:._-]|$)`).test(name);
-  if (/^build(?:[:._-]|$)/.test(name)) return 'build';
-  return has('typecheck|type-check|check-types|types|tsc') ? 'types' : has('tests?|spec|e2e|unit|vitest|jest|pytest') ? 'test' : has('build') ? 'build' : null;
-};
-
-// What one command comes to, without what stands in front of it.
+// The command itself, without what stands in front of it.
 function bare(words: readonly string[]): string[] {
-  let w = [...words];
+  let w = words.filter((x, i) => !(VARIABLE.test(x) && words.slice(0, i).every((y) => VARIABLE.test(y) || FRONT.has(y))));
   const flags = () => {
-    while (w[0]?.startsWith('-')) w.splice(0, WITH_VALUE.test(w[0]) ? 2 : 1);
+    while (w[0]?.startsWith('-')) w = w.slice(['-p', '--package', '--with', '--project', '--directory', '-k', '-s'].includes(w[0]) ? 2 : 1);
   };
   for (let n = 0; n < 10 && w.length; n++) {
-    if (PLAIN.test(w[0]!)) w = w.slice(1);
-    else if (w[0] === 'timeout') {
+    if (FRONT.has(w[0]!)) w = w.slice(1);
+    else if (w[0] === 'timeout' || w[0] === 'gtimeout') {
       w = w.slice(1);
       flags();
       w = w.slice(1);
-    } else if (RUNNERS.test(w[0]!)) {
+    } else if (RUNNERS.has(w[0]!)) {
       w = w.slice(1);
       flags();
     } else if (TWO_WORDS.test(`${w[0]} ${w[1]}`)) {
@@ -104,96 +134,343 @@ function bare(words: readonly string[]): string[] {
   }
   return w;
 }
+const nameOf = (word = ''): string => word.split('/').at(-1)!;
 
-function kindOf(words: readonly string[]): CheckKind | null {
-  const w = bare(words);
-  if (!w.length || w.some((x) => NOT_RUN.test(x))) return null;
-  const name = w[0]!.split('/').at(-1)!;
-  // Its own words, without flags and their values.
-  const own: string[] = [];
-  for (let i = 1; i < w.length; i++) if (WITH_VALUE.test(w[i]!)) i++;
-    else if (!w[i]!.startsWith('-')) own.push(w[i]!);
-  if (['npm', 'pnpm', 'yarn', 'bun'].includes(name)) {
-    if (own[0] === 'run' || own[0] === 'run-script') return own[1] ? scriptKind(own[1]) : null;
-    if (own[0] === 'test' || (own[0] === 't' && name !== 'yarn')) return 'test';
-    return (name === 'yarn' || name === 'pnpm') && own[0] ? scriptKind(own[0]) : null;
-  }
-  if (['vitest', 'jest', 'playwright'].includes(name) && own[0] === 'list') return null;
-  if (name === 'xcodebuild') return own.includes('test') ? 'test' : own.length ? 'build' : null;
-  if (name === 'turbo' || name === 'nx') {
-    const [target] = own.filter((x) => x !== 'run');
-    return target ? scriptKind(target.split(':').at(-1)!) : null;
-  }
-  const lines = [[name, ...own].join(' '), [name, w[1]].join(' '), ...(/^python[\d.]*$/.test(name) && own[0] ? [[own[0].split('/').at(-1), own[1]].join(' ')] : [])];
-  if (name === 'make' && own.length && !['build', 'all', 'test', 'check'].includes(own[0]!)) return scriptKind(own[0]!);
-  for (const kind of ['test', 'types', 'build'] as const) if (lines.some((l) => TOOLS[kind]!.test(l))) return kind;
-  return null;
-}
+/* ---------- which are checks ---------- */
 
-// Does the end of the whole command say how this part of it ended? Not when it went on after it whatever came, when only
-// the last one of a pipe counts, and not when it may not have run.
-function tells(parts: readonly Part[], i: number): boolean {
-  const sets = parts.slice(0, i).filter((p) => p.words[0] === 'set');
-  const pipefail = sets.some((p) => p.words.includes('pipefail'));
-  const strict = sets.some((p) => p.words.some((w) => /^-\w*e/.test(w)));
-  if (parts[i]!.before === '||' || parts[i]!.words.some((w) => COMPOUND.test(w))) return false;
-  for (let k = i; k < parts.length - 1; k++) {
-    const sign = parts[k]!.after;
-    if (!(sign === '&&' || (sign === '|' && pipefail) || ((sign === ';' || sign === '\n') && strict))) return false;
-  }
-  return parts.at(-1)!.after !== '&';
-}
+const SCRIPTS: Record<CheckKind, Set<string>> = {
+  test: new Set(['test', 'tests', 'test:unit', 'test:units', 'test:integration', 'test:e2e', 'test:ci', 'test:all', 'test:run', 'test:once', 'test:coverage', 'test:cov', 'test:browser', 'test:node', 'test:api', 'test:smoke', 'unit', 'unit-test', 'unit-tests', 'integration-test', 'integration-tests', 'e2e', 'vitest', 'jest', 'pytest', 'coverage']),
+  types: new Set(['typecheck', 'type-check', 'typecheck:all', 'types', 'types:check', 'check-types', 'check:types', 'tsc', 'test:types']),
+  build: new Set(['build', 'build:all', 'build:prod', 'build:production']),
+};
+// Runners by their first words.
+const TOOLS: [CheckKind, string][] = [
+  ...['vitest run', 'vitest', 'jest', 'mocha', 'ava', 'pytest', 'py.test', 'unittest', 'unittest discover', 'tox', 'nox', 'rspec', 'phpunit', 'ctest', 'playwright test', 'cypress run', 'go test', 'cargo test', 'cargo nextest run', 'swift test', 'dotnet test', 'mix test', 'rails test', 'flutter test', 'deno test', 'bun test', 'make test', 'just test', 'mvn test', 'mvnw test', 'mvn verify', 'mvnw verify', 'gradle test', 'gradlew test', 'manage.py test', 'node --test'].map((x): [CheckKind, string] => ['test', x]),
+  ...['tsc', 'vue-tsc', 'svelte-check', 'mypy', 'pyright', 'basedpyright', 'cargo check', 'deno check'].map((x): [CheckKind, string] => ['types', x]),
+  ...['vite build', 'next build', 'nuxt build', 'astro build', 'webpack', 'rollup', 'cargo build', 'go build', 'swift build', 'dotnet build', 'mvn package', 'mvnw package', 'gradle build', 'gradlew build', 'make build', 'just build', 'docker build', 'zig build'].map((x): [CheckKind, string] => ['build', x]),
+];
+const NOT_RUN = /^(?:--(?:version|help|collect-only|co|no-run|dry-run|dry|list|list-tests|listTests|showConfig|init|clearCache|clear-cache|watch|watchAll|ui|if-present|fixtures|markers|setup-plan|setup-only|just-print|question)|-h|-V)$/;
+const VITEST_OTHER = new Set(['init', 'list', 'bench', 'related', 'watch', 'dev', 'typecheck']);
+
+// Flags that change neither which tests run nor whether an end without an error means that they passed.
+const HARMLESS = /^(?:--|--run|--ci|--bail|--reporters?|--coverage|--silent|--verbose|--quiet|--no-color|--colors?|--max-?[wW]orkers|--min-?[wW]orkers|--pool|--no-file-parallelism|--runInBand|--detectOpenHandles|--forceExit|--testTimeout|--test-timeout|--exitfirst|--maxfail|--tb|--durations|--no-header|--race|--release|--no-fail-fast|--locked|--offline|--workers|--retries|--no-watch|--watch=false|--noEmit|--pretty|--strict|--incremental|--no-warnings|--no-progress|-[ivqsxb]+|-r[aA]|-count=1|-race|-timeout)$/;
+const HARMLESS_VALUE = /^(?:--reporters?|--max-?[wW]orkers|--min-?[wW]orkers|--pool|--testTimeout|--test-timeout|--maxfail|--tb|--durations|--workers|-n|-j|-timeout)$/;
+// Flags that pick some of the tests: the same without them runs all.
+const PICKS = /^(?:-t|--testNamePattern|--test-name-pattern|--testPathPatterns?|-k|-g|--grep|-run|-m)$/;
+// And others that are known to make it another run.
+const OTHERS = /^(?:-c|--config|-p|--project|--shard|--exclude|--dir|--root|--changed|--environment|-u|--update|--update-snapshots?|-w|--workspace|--workspaces|--filter|-F|--package|--all|--all-features|--features|--bin|--lib|--target|--mode|--tsconfig|-b|--build|--cov|--cov-report|-f|--file|--tag|--ignore|--deselect)$/;
+const ALONE = /^(?:-u|--update|--update-snapshots?|--workspaces|--all|--all-features|--lib|--changed|-b|--build|--cov)$/; // these take no word with them
+const FOLDER_FLAG = /^(?:--prefix|-C|--cwd|--directory)$/; // of npm, pnpm, yarn, make
+const PRINTS_ONLY = /^(?:--|--verbose|-v|--silent|-s|--quiet|-q|--no-color|--colors?|--no-progress|--reporters?=.*)$/;
 
 interface Check {
   kind: CheckKind;
-  tells: boolean; // the end of the command is its end
-  then?: CheckKind; // this one ran only if it passed
+  name: string;
+  picks: boolean;
+  sure: boolean;
+  direct: boolean;
+  folder: string | null;
+  chosen: string[]; // the words of `name`
 }
-const seen = new Map<string, Check[]>(); // a long trail asks for the same few again and again
 
-// What a command checks, each kind once.
-export function checksIn(command: string): readonly Check[] {
-  const known = seen.get(command);
-  if (known) return known;
-  const parts = partsOf(command);
-  const out: Check[] = [];
-  for (const [i, p] of parts.entries()) {
-    const kind = kindOf(p.words);
-    if (!kind) continue;
-    let next = i + 1;
-    while (parts[next] && parts[next - 1]!.after === '&&' && !kindOf(parts[next]!.words)) next++;
-    const then = parts[next - 1]!.after === '&&' ? kindOf(parts[next]!.words) : null;
-    const before = out.find((x) => x.kind === kind);
-    if (before) {
-      before.tells &&= tells(parts, i);
-      delete before.then;
-    } else out.push({ kind, tells: tells(parts, i), ...(then && then !== kind ? { then } : {}) });
+function checkOf(words: readonly string[]): Check | null {
+  const w = bare(words);
+  const tool = nameOf(w[0]);
+  if (!tool || w.some((x) => NOT_RUN.test(x))) return null;
+  let kind: CheckKind | undefined;
+  let rest: string[] = [];
+  let script = '';
+  let folder: string | null = null;
+  const others = ['mvn', 'mvnw', 'gradle', 'gradlew'].includes(tool); // their flags can leave the tests out
+  const direct = !['npm', 'pnpm', 'yarn', 'make', 'just', 'tox', 'nox'].includes(tool) && !(tool === 'bun' && w[1] === 'run');
+  if (['npm', 'pnpm', 'yarn', 'bun', 'make', 'just'].includes(tool)) {
+    // Flags can stand in front of what it runs.
+    rest = w.slice(1);
+    const front: string[] = [];
+    while (rest[0]?.startsWith('-')) {
+      if (FOLDER_FLAG.test(rest[0])) folder = rest[1] ?? null;
+      else front.push(rest[0], ...(OTHERS.test(rest[0]) && !ALONE.test(rest[0]) && rest[1] ? [rest[1]] : []));
+      rest = rest.slice(FOLDER_FLAG.test(rest[0]) || (OTHERS.test(rest[0]) && !ALONE.test(rest[0])) ? 2 : 1);
+    }
+    let [run = '', ...more] = rest;
+    if (tool === 'bun' && run === 'test') kind = 'test';
+    else {
+      const named = run === 'run' || run === 'run-script';
+      if (named) [run = '', ...more] = more;
+      if (!named && tool === 'npm' && run === 't') run = 'test';
+      if (named || tool === 'pnpm' || tool === 'yarn' || run === 'test' || tool === 'make' || tool === 'just') kind = (['test', 'types', 'build'] as const).find((k) => SCRIPTS[k].has(run));
+      script = run === 'test' || run === 'build' || kind === 'types' ? '' : run;
+    }
+    rest = [...front, ...more];
+    // The folder can stand behind it too: npm test --prefix web
+    const at = rest.findIndex((x) => FOLDER_FLAG.test(x));
+    if (at >= 0 && tool !== 'bun') folder = rest.splice(at, 2)[1] ?? null;
+  } else {
+    const own = tool.startsWith('python') && w[1] ? w.slice(1) : w;
+    const line = [nameOf(own[0]), ...own.slice(1)].join(' ');
+    const hit = TOOLS.filter(([, x]) => line === x || line.startsWith(`${x} `)).sort((a, b) => b[1].length - a[1].length)[0];
+    if (!hit) return null;
+    kind = hit[0];
+    rest = own.slice(hit[1].split(' ').length);
+    if (tool === 'vitest' && VITEST_OTHER.has(rest[0] ?? '')) return null;
+    if (tool === 'jest' && rest.includes('--findRelatedTests')) script = 'related tests';
   }
-  if (seen.size > 5_000) seen.clear();
-  seen.set(command, out);
-  return out;
+  if (!kind) return null;
+  const chosen: string[] = [];
+  let [sure, picks] = [true, !script];
+  for (let i = 0; i < rest.length; i++) {
+    const x = rest[i]!;
+    const flag = x.split('=')[0]!;
+    if (tool === 'go' && x === './...') continue;
+    if (tool === 'docker' && (x === '.' || x === '-t')) {
+      if (x === '-t') i++;
+      continue;
+    }
+    if (!x.startsWith('-')) {
+      chosen.push(x);
+      continue;
+    }
+    const value = !x.includes('=') && rest[i + 1] !== undefined && !(rest[i + 1]!.startsWith('-') && flag !== '-j');
+    if (HARMLESS_VALUE.test(flag) && value) i++;
+    else if (HARMLESS.test(flag) || HARMLESS.test(x)) continue;
+    else if (HARMLESS_VALUE.test(flag)) continue;
+    else {
+      chosen.push(x);
+      if (!PICKS.test(flag)) picks = false;
+      if (!PICKS.test(flag) && !OTHERS.test(flag)) sure = false;
+      else if (value && !ALONE.test(flag)) chosen.push(rest[++i]!);
+    }
+  }
+  if (others && rest.some((x) => x !== '-q')) sure = false;
+  if (tool === 'go' && kind === 'test' && !rest.includes('./...') && !chosen.some((x) => !x.startsWith('-'))) chosen.push('one package');
+  return { kind, name: [script, ...chosen].filter(Boolean).join(' '), picks: picks && chosen.length > 0, sure, direct, folder, chosen };
 }
 
-// The line with which a runner closes, for a command whose own end does not tell. Null: there is none among these words.
-const TESTS_FAILED = /^\s*(?:Test(?:s| Files| Suites):?\s.*\b[1-9]\d* failed|Errors\s+[1-9]\d* error|[#ℹ] fail [1-9]|test result: FAILED|--- FAIL|FAIL\b)|\b[1-9]\d* (?:failed|errors?)\b.* in [\d.]+s\b/m;
-const TESTS_PASSED = /^\s*(?:[#ℹ] fail 0\b|test result: ok\.)|^[= ]*[1-9]\d* passed\b.* in [\d.]+s\b/m;
-export function closingLine(kind: CheckKind, output: string): 'passed' | 'failed' | null {
-  const text = output.replace(/\x1b\[[\d;]*m/g, '');
-  if (kind === 'types') return /\berror TS\d+:|^Found [1-9]\d* errors?\b/m.test(text) ? 'failed' : /^(?:Success: no issues found|0 errors, )/m.test(text) ? 'passed' : null;
-  if (kind !== 'test') return null;
-  if (TESTS_FAILED.test(text)) return 'failed';
-  // Vitest and Jest say it in two lines, and a file that did not even start stands only in the first.
-  return TESTS_PASSED.test(text) || (/^\s*Test (?:Files|Suites):?\s/m.test(text) && /^\s*Tests:?\s.*\b\d+ passed/m.test(text)) ? 'passed' : null;
+/* ---------- what a command does ---------- */
+
+const PRINTERS = new Set(['tail', 'head', 'grep', 'egrep', 'rg', 'cat', 'tee', 'sed', 'awk', 'less', 'wc', 'sort', 'uniq', 'cut', 'tr', 'jq', 'column']);
+const LOOKS = new Set([...PRINTERS, 'cd', 'date', 'diff', 'cmp', 'du', 'df', 'echo', 'printf', 'file', 'find', 'fd', 'ls', 'nl', 'pwd', 'stat', 'test', '[', '[[', 'tree', 'true', 'false', 'which', 'type', 'sleep', 'wait', 'kill', 'pkill', 'ps', 'lsof', 'set', 'export', 'unset', 'source', '.', 'exit', 'env', 'whoami', 'uname', 'basename', 'dirname', 'realpath', 'readlink', 'seq', 'shasum', 'md5', 'open']);
+const LOOKS_GIT = new Set(['status', 'log', 'diff', 'show', 'blame', 'grep', 'ls-files', 'ls-tree', 'ls-remote', 'rev-parse', 'rev-list', 'merge-base', 'cat-file', 'describe', 'shortlog', 'remote', 'fetch', 'push', 'add', 'tag', 'branch', 'config', 'check-ignore', 'for-each-ref', 'reflog', 'commit']);
+// commit: a hook of it can change files, which its output then says (HOOKED).
+const writesHere = (p: Part): boolean => p.writes.some((f) => !/^\/(?:dev|tmp|private\/tmp|var\/folders)\//.test(f));
+function mayChange(p: Part): boolean {
+  if (writesHere(p)) return true;
+  const w = bare(p.words);
+  if (!w.length) return false;
+  const tool = nameOf(w[0]);
+  if (tool === 'git') {
+    let i = 1;
+    while (w[i]?.startsWith('-')) i += w[i] === '-C' || w[i] === '-c' ? 2 : 1;
+    return !LOOKS_GIT.has(w[i] ?? 'status');
+  }
+  if (tool === 'gh') return w[1] === 'pr' && w[2] === 'checkout';
+  if (tool === 'sed') return w.some((x) => /^(?:-[a-zA-Z]*i|--in-place)/.test(x));
+  if (tool === 'find' || tool === 'fd') return w.some((x) => /^(?:-delete|-exec|-execdir|-ok|-x|--exec)$/.test(x));
+  if (tool === 'tee') return w.slice(1).some((x) => !x.startsWith('-') && !/^\/(?:dev|tmp|private\/tmp)\//.test(x));
+  if (tool === 'sort') return w.some((x) => /^-o|^--output/.test(x));
+  return !LOOKS.has(tool);
+}
+export const HOOKED = /lint-staged|Applying modifications|reformatted|files were modified by this hook/i;
+
+const known = new Map<string, Reading>(); // a long trail asks for the same few again and again
+
+// cut: not all of it is here.
+export function readCommand(command: string, cut = false): Reading {
+  const key = cut ? '' : command;
+  const has = key && known.get(key);
+  if (has) return has;
+  const parts = cut ? [] : partsOf(command);
+  const loose = cut || parts.some((p) => p.words.some((w, i) => LOOSE.has(w) && p.words.slice(0, i).every((x) => LOOSE.has(x)))) || /(?:^|\s)[\w-]+\s*\(\)\s*[{(]/.test(command);
+  const cds: { to: string | null; group: string }[] = [];
+  const steps: Step[] = [];
+  for (const p of parts) {
+    const [first, to] = bare(p.words);
+    if (first === 'cd' || first === 'pushd' || first === 'popd') {
+      const plain = first === 'cd' && p.words.length <= 2 && to !== undefined && !/^[-~]|[$`*?]/.test(to) && p.before !== '||' && p.before !== '|' && p.after !== '|' && p.after !== '&';
+      cds.push({ to: plain ? to : null, group: p.group });
+      steps.push({ words: p.words, kind: null, name: '', whole: null, cds: [], changes: false, sure: true, direct: false, cd: true, part: p });
+      continue;
+    }
+    const at = cds.filter((c) => p.group.startsWith(c.group)).map((c) => c.to);
+    const check = loose ? null : checkOf(p.words);
+    const words = p.words.filter((w) => !PRINTS_ONLY.test(w));
+    if (check?.folder) at.push(/^[-~]|[$`*?]/.test(check.folder) ? null : check.folder);
+    steps.push({
+      words,
+      kind: check?.kind ?? null,
+      name: check?.name ?? '',
+      whole: check?.picks ? words.filter((w) => !check.chosen.includes(w)) : null,
+      cds: loose || at.includes(null) ? null : (at as string[]),
+      changes: loose || (check && check.kind !== 'build' ? writesHere(p) || p.words.some((w) => /^(?:-u|--update.*|--snapshot-update)$/.test(w)) : mayChange(p)),
+      sure: !!check?.sure,
+      direct: !!check?.direct,
+      cd: false,
+      part: p,
+    });
+  }
+  const top = cds.filter((c) => !c.group).map((c) => c.to);
+  const reading: Reading = { steps, leaves: (loose && cds.length > 0) || cut || top.includes(null) ? null : (top as string[]), loose };
+  if (known.size > 5_000) known.clear();
+  if (key) known.set(key, reading);
+  return reading;
 }
 
-const SAME = /^(?:--|--fix|--write|--verbose|-v|--silent|-s|--quiet|-q|--no-color|--color(?:=.*)?|--reporter(?:=.*)?)$/; // it does the same with these
-const PRINTS = new Set(['tail', 'head', 'grep', 'cat', 'tee', 'sed', 'awk', 'less', 'wc', 'sort', 'echo']);
+// Does it do nothing but run this program, as far as its text says?
+export function onlyRuns(command: string, is: (words: string[]) => boolean): boolean {
+  const { steps, loose } = readCommand(command);
+  const real = steps.filter((s, i) => !s.cd && !(i > 0 && printsBehind(s.part)) && !(s.part.after === '|' && !s.changes && !s.kind));
+  return !loose && real.length === 1 && is(bare(real[0]!.words));
+}
+const printsBehind = (p: Part): boolean => (p.before === '|' || p.before === ';' || p.before === '\n') && PRINTERS.has(p.words[0]!) ? !mayChange(p) : p.words[0] === 'echo' && p.before !== '|';
 
-// A command without what only changes how it prints and where it runs: two of the same words are the same try.
-export function tryOf(command: string): string[] {
-  if (command.includes('<<')) return [command];
-  const parts = partsOf(command).filter((p) => !['cd', 'set'].includes(p.words[0]!) && !((p.before === '|' || p.before === ';') && PRINTS.has(p.words[0]!)));
-  return parts.length ? parts.flatMap((p, i) => [...(i ? [p.before] : []), ...p.words.filter((w) => !SAME.test(w))]) : [command];
+/* ---------- how it ended ---------- */
+
+// It did not end there: at its timeout, or by the user's hand, it went to the background; or it was cut off.
+const WENT_ON = /moved to the background|manually backgrounded|running (?:as a |in (?:the )?)background|runs on in the background|^Command timed out after|Command was aborted|\[Request interrupted/im;
+// agy says in the first line how a command ended, and its log has no other word of it in most versions.
+export const exitCode = (output: string): number | null => {
+  const said = /^\s*(?:The tool's output was truncated[\s\S]{0,600}?\n)?Command exited with code (-?\d+)/.exec(output);
+  return said && Number(said[1]);
+};
+const NO_FOLDER = /\bcd:(?:\d+:)? .*(?:no such file|not a directory|permission denied)/i; // then what stands behind it did not run, or elsewhere
+export const wentOn = (output: string): boolean => WENT_ON.test(output);
+// Of these the CLI takes some errors for an answer: no match, a difference.
+const ANSWERS = new Set(['grep', 'egrep', 'fgrep', 'rg', 'find', 'diff', 'cmp', 'test', '[', '[[', 'awk', 'jq']);
+
+// What the tools themselves say of a failure, in the lines that sum up.
+const FAILS: Record<CheckKind, RegExp> = {
+  test: /^\s*(?:(?:Tests|Test Files|Test Suites|Type Errors):?\s.*\b[1-9]\d* failed|Errors\s+[1-9]\d* errors?\b|[#ℹ] (?:fail|cancelled) [1-9]|test result: FAILED|--- FAIL|FAIL(?:ED)?\s|[1-9]\d* failing\b|ERROR: Coverage|error: test failed)|^.*\b[1-9]\d* (?:failed|errors?)\b.* in [\d.]+s\b|coverage threshold/m,
+  types: /\berror TS\d+:|^Found [1-9]\d* errors?\b|^[1-9]\d* errors?,/m,
+  build: /^npm (?:ERR!|error)|\b[Bb]uild failed\b/m,
+};
+const NONE_RAN = /No test files found|\bno tests? (?:found|ran|to run|files|were (?:found|run|executed)|specified|collected)|collected 0 items|\bRan 0 tests|^\s*Tests:?\s+(?:0 total|no tests)|[#ℹ] tests 0\b|\b0 (?:tests|passed|passing)\b|^\s*Tests:?\s+.*\bskipped|\b\d+ (?:skipped|deselected)\b.* in [\d.]+s|Missing script/im; // and SOME_RAN finds none
+const SOME_RAN = /\b[1-9]\d* (?:passed|passing)\b|[#ℹ] pass [1-9]/;
+const noneRan = (text: string): boolean => NONE_RAN.test(text) && !SOME_RAN.test(text);
+const OUTPUT_CUT = /\[[\w ]+ (?:characters|lines|chars) truncated\]|characters truncated|truncated output|<truncated|output (?:was )?truncated|lines omitted/i;
+
+// The lines with which a runner sums up: one for each run of it.
+function sums(output: string): number {
+  const n = (re: RegExp) => (output.match(re) ?? []).length;
+  const files = n(/^\s*Test (?:Files|Suites):?\s+.*\d/gm);
+  const tests = n(/^\s*Tests:?\s+.*\b[1-9]\d* passed/gm);
+  if (files || tests) return files === tests ? files : 99;
+  return n(/^[= ]*[1-9]\d* passed\b.* in [\d.]+s\b/gm) + n(/^\s*[#ℹ] fail 0\b/gm);
+}
+const plain = (output: string) => output.replace(/\x1b\[[\d;]*[A-Za-z]/g, '');
+
+// All that this file reads in an output, wherever it stands: for who keeps only some of a long one.
+const TELLS = [WENT_ON, NONE_RAN, SOME_RAN, OUTPUT_CUT, HOOKED, ...Object.values(FAILS), /^\s*(?:Test (?:Files|Suites)|Tests):?\s+.*\d|\b[1-9]\d* passed\b.* in |[#ℹ] fail 0|cwd (?:was reset|remains)|exit|status|code|^.{0,80}\b\d{1,3}\s*$/i];
+export function tellingLines(output: string, max = 60): string {
+  const out: string[] = [];
+  for (const line of plain(output).split('\n').map((l) => l.slice(0, 400))) if (TELLS.some((re) => re.test(line)) && out.push(line) > max) {
+    out.push('[more lines truncated]'); // OUTPUT_CUT
+    break;
+  }
+  return out.join('\n');
+}
+
+// A long output, short: its start and its end, in whole lines where it has some, and the lines between them that tell.
+export function shorten(text: string, head: number, tail: number, sign = ''): string {
+  if (text.length <= head + tail) return text;
+  const from = text.lastIndexOf('\n', head) + 1 || head;
+  const next = text.indexOf('\n', text.length - tail) + 1;
+  const to = next > 0 && next < text.length ? next : text.length - tail;
+  return [text.slice(0, from).trimEnd(), sign, tellingLines(text.slice(from, to)), text.slice(to)].filter(Boolean).join('\n');
+}
+// Before 37 the app kept only the start of what a chat outside printed. Whether that went on in the background stood at the end.
+const NO_END = /… \(truncated\)\s*$/;
+
+// "echo exit $?" right behind it, or the same of the first one in a pipe: then its own number is in the output.
+function saidCode(reading: Reading, i: number, output: string): number | null {
+  const { steps } = reading;
+  let next = i + 1;
+  const pipe = steps[i]!.part.after === '|';
+  while (pipe && steps[next]?.part.before === '|') next++;
+  const s = steps[next];
+  if (!s || steps[i]!.part.before === '||' || !(s.part.before === ';' || s.part.before === '\n') || s.part.words[0] !== 'echo' || s.part.group !== steps[i]!.part.group || s.part.writes.length || s.part.after === '|') return null;
+  const said = s.part.words.slice(1).filter((w) => w !== '-e' && w !== '-n').join(' ');
+  const sign = pipe ? /\$\{(?:PIPESTATUS\[0\]|pipestatus\[1\])\}/ : /\$\?|\$\{\?\}/;
+  const [front, back, ...more] = said.split(sign);
+  if (back === undefined || more.length || /[$`]/.test(front! + back) || (pipe && i > 0 && steps[i]!.part.before === '|')) return null;
+  if (!(front! + back).trim() && OUTPUT_CUT.test(output)) return null; // nothing marks it as this one
+  const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const hits = [...output.matchAll(new RegExp(`^${esc(front!)}(\\d{1,3})${esc(back)}\\s*$`, 'gm'))];
+  return hits.length === 1 ? Number(hits[0]![1]) : null;
+}
+
+const FREE = new Set(['cd', 'export', 'set', 'echo', 'mkdir']);
+
+// How each step of a command ended. ok: its CLI saw no error. output: all of it, or at least its telling lines.
+export function endsOf(reading: Reading, ok: boolean, output: string): End[] {
+  const text = plain(output);
+  const { steps, loose } = reading;
+  const ends: End[] = steps.map(() => 'unknown');
+  if (loose || (ok && NO_END.test(text)) || WENT_ON.test(text) || NO_FOLDER.test(text)) return ends;
+  const parts = steps.map((s) => s.part);
+  const answers = ANSWERS.has(nameOf(bare(parts.at(-1)?.words ?? [])[0]));
+  // Options of the shell that make every step count.
+  const sets = (i: number) => parts.slice(0, i).filter((p) => p.words[0] === 'set' && !p.group);
+  const has = (p: Part, letter: string, name: string) => !!letter && p.words.some((w) => new RegExp(`^-[a-z]*${letter}`).test(w)) || p.words.includes(name);
+  const on = (list: Part[], letter: string, name: string) => list.some((p) => has(p, letter, name)) && !list.some((p) => p.words.some((w) => w.startsWith('+')));
+  const proven = steps.map(() => false); // it ran, whatever came of it
+  const checks = steps.filter((s) => s.kind);
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const s = steps[i]!;
+    const strict = on(sets(i), 'e', 'errexit') && !s.part.group;
+    const pipefail = on(sets(i), '', 'pipefail');
+    let counts = !answers && parts.at(-1)!.after !== '&' && s.part.before !== '||';
+    for (let k = i; counts && k < parts.length - 1; k++) {
+      const sign = parts[k]!.after;
+      const last = sign === ';' || sign === '\n'; // with -e a step ends all, but not one in front of an &&
+      counts = sign === '&&' || (sign === '|' && pipefail) || (last && strict && parts.slice(i, k).every((p) => p.after !== '&&'));
+    }
+    if (!s.kind) {
+      if (ok && counts) ends[i] = 'passed';
+    } else {
+      const code = saidCode(reading, i, text);
+      const bad = FAILS[s.kind].test(text);
+      const none = s.kind === 'test' && noneRan(text);
+      const first = parts.slice(0, i).every((p) => !bare(p.words).length || FREE.has(p.words[0]!)); // nothing in front of it can be what failed
+      const only = checks.filter((c) => c.kind === s.kind).length === 1;
+      if (code !== null && (code === 0 || first)) {
+        ends[i] = code !== 0 ? 'failed' : bad || none || !s.sure ? 'unknown' : 'passed';
+        proven[i] = true;
+      } else if (ok && counts) ends[i] = !bad && !none && (s.sure || (s.kind === 'test' && sums(text) > 0)) ? 'passed' : 'unknown';
+      else if (!ok && first && parts.slice(i).every((p, k, all) => (k === all.length - 1 ? p.after !== '&' : p.after === '|' && pipefail))) ends[i] = 'failed';
+      else if (bad && only) {
+        ends[i] = 'failed';
+        proven[i] = true;
+      } else if (s.kind === 'test' && s.direct && s.sure && !bad && !none && !OUTPUT_CUT.test(text) && sums(text) === 1 && speaksAlone(parts, i)) {
+        ends[i] = 'passed';
+        proven[i] = true;
+      }
+    }
+    // What came behind it with an && ran: so this one passed.
+    const next = i + 1;
+    if (ends[i] === 'unknown' && s.part.after === '&&' && s.part.before !== '||' && next < steps.length && proven[next] && (!s.kind || (s.sure && !FAILS[s.kind].test(text) && !(s.kind === 'test' && noneRan(text))))) ends[i] = 'passed';
+    if (ends[i] === 'passed') proven[i] = true;
+  }
+  return ends;
+}
+const QUIET = new Set(['cd', 'export', 'set', 'source', '.', 'echo', 'mkdir', 'cp', 'mv', 'rm', 'ln', 'touch', 'sleep', 'date', 'pwd', 'true']);
+// It prints nothing that reads like the end of a test.
+const quiet = (p: Part): boolean => {
+  const w = bare(p.words);
+  return !w.length || QUIET.has(w[0]!) || (w[0] === 'sed' && w.some((x) => /^-i/.test(x))) || (w[0] === 'git' && ['add', 'status', 'checkout', 'switch', 'fetch'].includes(w[1]!));
+};
+// Is all of the output its own, with its end: as it is, or through what drops only the front? Or was it written to a file,
+// and the end of that shown behind it?
+function speaksAlone(parts: readonly Part[], i: number): boolean {
+  const p = parts[i]!;
+  if (p.before === '||' || p.before === '|' || p.after === '&' || p.adds) return false;
+  let k = i + 1;
+  for (; k < parts.length && parts[k]!.before === '|'; k++) if (!['tail', 'cat', 'tee'].includes(parts[k]!.words[0]!)) return false;
+  if (p.writes.length) {
+    const next = parts[k];
+    if (p.writes.length > 1 || !next || next.before === '||' || next.after === '|' || !['tail', 'cat'].includes(next.words[0]!) || next.words.filter((w) => !/^-/.test(w)).length !== 2 || next.words.at(-1) !== p.writes[0]) return false;
+    k++;
+  }
+  return [...parts.slice(0, i), ...parts.slice(k)].every(quiet);
 }
 
 // Why something failed, in one line of what it printed; empty: it printed nothing.

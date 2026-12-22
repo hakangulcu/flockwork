@@ -9,9 +9,9 @@
 .trail-s{flex:none;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--s16) var(--s32);max-height:45%;overflow-y:auto}.trail-s h3{margin-bottom:var(--s8)}.trail-s p{color:var(--second)}
 .trail-s ul,ul.trail-s{list-style:none;margin:0;padding:0}.trail-s li>button{display:flex;align-items:flex-start;gap:var(--s8);width:calc(100% + var(--s16));margin:0 calc(-1*var(--s8));padding:var(--s4) var(--s8);border-radius:var(--r-card)}.trail-s li>button:hover{background:var(--hover)}
 .trail-s li>button>span:not(.trail-m,.ui-sign){flex:1}.trail-s li>button>.ui-sign{margin-top:var(--s4)}
-.trail-s li>button>span:not(.trail-m)>:is(span,small){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.trail-s .code{font:var(--small)/20px var(--mono)}.trail-s small{color:var(--second)}.trail-s small.warn{color:var(--needs)}
+.trail-s li>button>span:not(.trail-m)>:is(span,small){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.trail-s .code{font:var(--small)/20px var(--mono)}.trail-s small{color:var(--second)}.trail-s small.warn{color:var(--needs)}.trail-s li>button>span:not(.trail-m)>small:is(.warn,.said){white-space:normal;overflow-wrap:anywhere}.trail-s .in{color:var(--second)}
 .trail-s .ui-button{margin-left:calc(-1*var(--s8))}
-.trail-s.short{display:block;max-height:none;padding:var(--s4) var(--in) var(--s12);box-shadow:inset 0 -1px var(--line)}.trail-s.short li:not(:has(button)){padding:var(--s4) 0;color:var(--second)}
+.trail-s.short{display:block;max-height:none;padding:var(--s4) var(--in) var(--s12);box-shadow:inset 0 -1px var(--line)}.trail-s.short li>button>span:not(.trail-m)>span{white-space:normal;overflow-wrap:anywhere}.trail-s.short li:not(:has(button)){padding:var(--s4) 0;color:var(--second)}
 .trail-t{flex:1;min-height:0;padding:var(--s16) var(--s12);border-radius:var(--r-area);overflow-y:auto;overflow-x:hidden}.trail-none{padding:var(--s8) var(--s12);color:var(--second)}
 /* a line, 32 px high; who worked on it 64 (Trail.tsx counts on both). --d: how far in it stands */
 .trail-r{position:relative;height:32px;padding-left:calc(var(--d)*var(--s24));white-space:nowrap;cursor:default}.trail-r.part{height:64px}

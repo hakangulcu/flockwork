@@ -16,7 +16,7 @@ import type { Account, ExistingChat } from '../../shared/protocol.js';
 import { EDIT_TOOLS, claudeConfigRoot, encodeClaudeFolder, findTranscript, num, toolResult } from './claude-common.js';
 import { INTERRUPTED_THERE } from '../../shared/cuts.js';
 import { onlyBegins, wordsOf } from '../letters.js';
-import { appendSeenKeys, capText, expandHome, isPidAlive, lineHash, realPath, runsPrint, sanitizeValue, type Process } from './common.js';
+import { appendSeenKeys, capOutput, capText, expandHome, isPidAlive, lineHash, realPath, runsPrint, sanitizeValue, type Process } from './common.js';
 import type { DescribedSession, FollowCursor, ImportedTranscript, ImportedTranscriptEntry, OpenSession, OutsideStatus, PeerLine } from './types.js';
 import { CLAUDE_FILE_LINES, NOT_JSON, TurnLines, failedOn, type TurnState, type UnreadableLine } from './unreadable.js';
 
@@ -613,7 +613,7 @@ export function parseClaudeLines(
               const stripped = stripBase64Images(block);
               const res = toolResult(stripped, edit, results.length === 1 ? m.toolUseResult : undefined, () => null);
               const peer = call?.name === SEND_MESSAGE && results.length === 1 ? sentPeer(call.input, m.toolUseResult) : null;
-              entries.push({ at, key, item: { ...res, text: capText(res.text, TOOL_TEXT_MAX), ...(m.toolUseResult === 'User rejected tool use' ? { refused: true as const } : {}) }, ...(peer ? { peer } : {}) });
+              entries.push({ at, key, item: { ...res, text: capOutput(res.text, TOOL_TEXT_MAX), ...(m.toolUseResult === 'User rejected tool use' ? { refused: true as const } : {}) }, ...(peer ? { peer } : {}) });
             }
           }
           inTurn = true;

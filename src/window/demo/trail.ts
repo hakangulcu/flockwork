@@ -18,6 +18,7 @@ export function demoTrail(state: ClientState, of: TrailOf, { rows, whole, brief 
       const t = app.tasks.find((x) => x.id === id);
       return t && { chats: [...app.chats, ...app.removedChats].filter((c) => c.taskId === id).map((c) => c.id), folders: [t.worktreePath, t.codeWorktreePath].filter((f) => f !== null) };
     },
+    near: (folders) => [...app.chats, ...app.removedChats].filter((c) => folders.some((f) => c.cwd === f || c.cwd.startsWith(`${f}/`))).map((c) => c.id),
     message: (id) => app.messages.find((m) => m.id === id),
     answerTo: (id) => app.messages.find((m) => m.kind === 'answer' && m.replyTo === id),
     sentBy: (id, from, to, limit, newest) => {
@@ -105,10 +106,10 @@ export function refundStory(lead: Chat, now: number): Story {
     [33, { type: 'question_answered', requestId: 'rf-q', text: 'The one charged first' }],
     [32.8, call('l3', 'Write', { file_path: `${where}/docs/refunds.md` })],
     [32.7, back('l3', '', true, [{ ...diff(`${where}/docs/refunds.md`, 1, '+# Refunds over several cards', '+', '+The card that was charged first gets its money back first.', '+One refund per charge, never more than the charge.'), created: true }])],
-    [32.5, call('l4', 'Bash', { command: `python3 ask.py second-opinion "${review.slice(0, 40)}"` })],
+    [32.5, call('l4', 'Bash', { command: `agy -p "${review.slice(0, 40)}"` })],
   );
   send('run-t-sw1-gem-1', LEAD, GEM, 'ask', review, 32.4);
-  lines(GEM, [32.4, user(review)], [32.2, call('g1', 'view_file', { AbsolutePath: `${where}/src/refunds/split.ts` })], [32.1, back('g1', '…')], [32, call('g2', 'view_file', { AbsolutePath: `${where}/docs/refunds.md` })], [31.9, back('g2', '…')], [31.5, call('g3', 'run_command', { CommandLine: 'npm test -- refunds' })], [31, back('g3', '6 passed')], [30.6, says('The rounding breaks first. With 10.01 over two cards, both halves round up and the second refund is one cent too large, so the provider refuses it.\n\nGive the last charge what is left, not its share.')]);
+  lines(GEM, [32.4, user(review)], [32.2, call('g1', 'view_file', { AbsolutePath: `${where}/src/refunds/split.ts` })], [32.1, back('g1', '…')], [32, call('g2', 'view_file', { AbsolutePath: `${where}/docs/refunds.md` })], [31.9, back('g2', '…')], [31.5, call('g3', 'run_command', { CommandLine: 'npm test -- refunds' })], [31, back('g3', 'Command exited with code 0.\n\nCommand output:\n6 passed')], [30.6, says('The rounding breaks first. With 10.01 over two cards, both halves round up and the second refund is one cent too large, so the provider refuses it.\n\nGive the last charge what is left, not its share.')]);
   send('run-t-sw1-gem-1-answer', GEM, LEAD, 'answer', 'The rounding breaks first. With 10.01 over two cards, both halves round up and the second refund is one cent too large, so the provider refuses it.\n\nGive the last charge what is left, not its share.', 30.6, { replyTo: 'run-t-sw1-gem-1' });
   lines(LEAD, [30.5, back('l4', 'The rounding breaks first.')], [30.2, call('l5', 'mcp__orchestrator__ask', { chat: 'Tester', message: askTests, summary: 'List and write the missing tests for two cards.' })]);
   send('rf-tests', LEAD, TESTER, 'ask', askTests, 30.1, { summary: 'List and write the missing tests for two cards.', reason: 'It wrote the tests of the orders.' });
@@ -232,7 +233,7 @@ export function finishedStory(of: Finished, lead: Chat, coder: Chat, now: number
         [12, back('c6', 'added 1 package')],
         [11, call('c7', 'Bash', { command: 'npx autocannon http://localhost:3000' })],
         [10, back('c7', 'Error: connect ECONNREFUSED 127.0.0.1:3000', false)],
-        [8, call('c8', 'Bash', { command: 'npm run typecheck && npm test 2>&1 | tail -20' })],
+        [8, call('c8', 'Bash', { command: 'npm run typecheck && npm test' })],
         [6, back('c8', ' Test Files  31 passed (31)\n      Tests  412 passed (412)\n   Duration  41 s')],
         [4, call('c9', 'Edit', { file_path: docs })],
         [4, back('c9', '', true, [diff(docs, 40, '+The limit holds for each shop, not for each key.')])],

@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import type { Trail, TrailSummary } from '../../shared/protocol';
 import { shortPath, type Model, type Shape } from '../model';
-import { checkRows, decisionText, inFolder, sumLines, sumOf, when } from '../trail';
+import { checkRows, decisionText, inFolder, noTest, sumLines, when } from '../trail';
 import { Area, Button, Sign } from './parts';
 
 const FEW = 3; // lines of one part until the user asks for all
@@ -21,6 +21,7 @@ interface Shown {
   text: React.ReactNode;
   code?: boolean;
   title: string;
+  said?: string; // what the user answered, whole
   under?: string;
   warn?: string;
   end?: React.ReactNode;
@@ -33,6 +34,7 @@ function Lead({ r, onStep }: { r: Shown; onStep(id: string): void }) {
         {r.is && <Sign is={r.is} />}
         <span>
           <span className={r.code ? 'code' : undefined}>{r.text}</span>
+          {r.said && <small className="said">{r.said}</small>}
           {r.under && <small>{r.under}</small>}
           {r.warn && <small className="warn">{r.warn}</small>}
         </span>
@@ -43,10 +45,11 @@ function Lead({ r, onStep }: { r: Shown; onStep(id: string): void }) {
 }
 
 // folded: what stands behind a word, such as "4 settled".
-function Part({ title, none, rows, more, folded, foldedAs, onStep, children }: { title: string; none: string; rows: Shown[]; more?: string; folded?: Shown[]; foldedAs?: string; onStep(id: string): void; children?: React.ReactNode }) {
+// total: all there are, where only the newest are in `rows`.
+function Part({ title, none, rows, total = rows.length, folded, foldedAs, onStep, children }: { title: string; none: string; rows: Shown[]; total?: number; folded?: Shown[]; foldedAs?: string; onStep(id: string): void; children?: React.ReactNode }) {
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState(false);
-  const rest = rows.length - FEW;
+  const rest = total - FEW;
   return (
     <section>
       <h3>{title}</h3>
@@ -59,9 +62,10 @@ function Part({ title, none, rows, more, folded, foldedAs, onStep, children }: {
       </ul>
       {rest > 0 && (
         <Button small aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? 'Show fewer' : `${rest} more${more ? ` ${more}` : ''}`}
+          {all ? 'Show fewer' : `${rest} more`}
         </Button>
       )}
+      {all && total > rows.length && <p>Only {rows.length} are listed. The steps below have the others.</p>}
       {!!folded?.length && (
         <>
           <Button small aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -89,30 +93,31 @@ export function Summary({ model, trail: { summary: s }, onStep }: { model: Model
     const who = `${name(p.chatId)}, ${when(p.at)}`;
     const chat = !code && p.kind !== 'tool' && p.kind !== 'error' && p.kind !== 'note' && p.kind !== 'agent';
     const text = file ? shortPath(inFolder(p.text, model.named(p.chatId)?.cwd)) : chat ? `${name(p.chatId)}: ${p.why ?? p.text}` : p.kind === 'agent' ? `Agent failed: ${p.text}` : p.text;
-    return { key: p.step + p.text, step: p.step, is: p.settled ? 'done' : 'crashed', code, text, title: [text, p.why].filter(Boolean).join('\n'), under: [who, chat ? p.text : p.why].filter(Boolean).join(' · ') };
+    return { key: p.step + p.text, step: p.step, is: p.settled ? 'done' : p.maybe ? 'paused' : 'crashed', code, text: p.folder ? <>{text} <span className="in">in {p.folder.startsWith('/') ? shortPath(p.folder) : p.folder}</span></> : text, title: [text, p.folder && `in ${p.folder}`, p.why].filter(Boolean).join('\n'), under: [p.maybe, who, chat ? p.text : p.why].filter(Boolean).join(' · ') };
   };
+  const left = s.partial ? ' Not all of the work was read.' : '';
   const open = s.problems.filter((p) => !p.settled);
   const settled = s.problems.filter((p) => p.settled);
   const decision = (d: TrailSummary['decisions'][number]): Shown => {
     const code = d.kind !== 'question' && !(d.kind === 'waiting' && !d.answer && /\?$/.test(d.text));
-    return { key: d.step, step: d.step, ...(d.kind === 'waiting' ? { is: 'waiting' as const } : {}), code, text: d.text, title: d.text, under: `${decisionText(d)} · ${name(d.chatId)}, ${when(d.at)}` };
+    return { key: d.step, step: d.step, ...(d.kind === 'waiting' ? { is: 'waiting' as const } : {}), code, text: d.text, title: `${d.text}\n${decisionText(d)}`, said: decisionText(d), under: `${name(d.chatId)}, ${when(d.at)}` };
   };
   const quiet = s.decisions.filter((d) => d.kind === 'allowed' || d.kind === 'unknown');
   const said = s.decisions.filter((d) => !quiet.includes(d)).sort((a, b) => Number(b.kind === 'waiting') - Number(a.kind === 'waiting'));
   const allowed = quiet.filter((d) => d.kind === 'allowed').length;
   const unknown = quiet.length - allowed;
-  const total = sumOf(s);
+  const total = s.changed;
   return (
     <Area className="trail-s" aria-label="In short">
       <Part
         title="Checks"
-        none={s.checks.some((c) => c.kind === 'test') ? '' : 'No test was run.'}
-        rows={checks.map((c) => ({ key: c.words, step: c.step, is: c.is, text: c.words, title: c.text, under: `${c.by === 'user' ? 'You' : name(c.chatId)}, ${when(c.at)} · ${c.text}`, warn: c.after }))}
+        none={s.checks.some((c) => c.kind === 'test') ? left : `${noTest(s)}.`}
+        rows={checks.map((c, i) => ({ key: `${i} ${c.words}`, step: c.step, is: c.is, text: c.words, title: `${c.words}\n${c.text}`, under: `${c.covered ? 'All tests passed later · ' : ''}${c.by === 'user' ? 'You' : name(c.chatId)}, ${when(c.at)} · ${c.text}`, warn: c.after }))}
         onStep={onStep}
       />
       <Part
         title="Changes"
-        none={s.files.length ? '' : 'No file was changed with an edit tool.'}
+        none={(s.files.length ? '' : 'No file was changed with an edit tool.') + left}
         rows={s.files.map((f) => ({ key: f.path, step: f.step, code: true, text: shortPath(inFolder(f.path, folderOf(model, f.step))), title: f.path, under: f.away ? 'Outside its folder' : undefined, end: <Lines {...f} /> }))}
         onStep={onStep}
       >
@@ -122,10 +127,10 @@ export function Summary({ model, trail: { summary: s }, onStep }: { model: Model
           </p>
         )}
       </Part>
-      <Part title="Problems" none={open.length ? '' : settled.length ? 'None is open.' : 'Nothing failed.'} rows={open.map(problem)} more="open" folded={settled.map(problem)} foldedAs={`${settled.length} settled`} onStep={onStep} />
+      <Part title="Problems" none={(open.length ? '' : settled.length ? 'None is open.' : s.partial ? 'Nothing failed in what was read.' : 'Nothing failed.') + left} rows={open.map(problem)} total={s.counts.open + s.counts.maybe} folded={settled.map(problem)} foldedAs={`${s.counts.settled} settled`} onStep={onStep} />
       <Part
         title="Decisions"
-        none={s.decisions.length ? '' : 'You were not asked anything.'}
+        none={(s.decisions.length ? '' : s.partial ? 'No question to you was seen.' : 'You were not asked anything.') + left}
         rows={said.map(decision)}
         folded={quiet.map(decision)}
         foldedAs={[allowed && `You allowed ${allowed} ${allowed === 1 ? 'command' : 'commands'}`, unknown && `${unknown} without a known answer`].filter(Boolean).join(', ')}
@@ -141,7 +146,7 @@ const folderOf = (model: Model, step: string) => model.named(step.slice(2, step.
 export function ShortSummary({ trail, onStep }: { trail: Trail; onStep(id: string): void }) {
   return (
     <ul className="trail-s short" aria-label="In short">
-      {sumLines(trail.summary).map((l) => (l.step ? <Lead key={l.text} r={{ key: l.text, step: l.step, is: l.is, text: l.text, title: l.text }} onStep={onStep} /> : <li key={l.text}>{l.text}</li>))}
+      {sumLines(trail.summary).map((l) => (l.step ? <Lead key={l.text} r={{ key: l.text, step: l.step, is: l.is, text: l.text, title: [l.text, l.title].filter(Boolean).join('\n') }} onStep={onStep} /> : <li key={l.text}>{l.text}</li>))}
     </ul>
   );
 }

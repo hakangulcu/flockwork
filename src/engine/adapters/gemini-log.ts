@@ -2,8 +2,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { describeTool } from '../../shared/describe.js';
+import { exitCode } from '../../shared/checks.js';
 import type { TranscriptItem } from '../../shared/protocol.js';
-import { appendSeenKeys, capText, lineHash, sanitizeValue } from './common.js';
+import { appendSeenKeys, capOutput, capText, lineHash, sanitizeValue } from './common.js';
 import { lineDiff } from './diff.js';
 import { serverIn } from './gemini-config.js';
 import type { FollowCursor, ImportedTranscript, ImportedTranscriptEntry } from './types.js';
@@ -42,7 +43,7 @@ function toolName(call: Json, appServer: string): string {
 // The result of a call. The log does not say which call it is of: results come in the order of the calls.
 export function resultOf(call: Call, l: Json): TranscriptItem & { type: 'tool_result' } {
   const text = String(l.content ?? '').replace(/^(?:(?:Created|Completed) At:?[^\n]*\n)+/, '');
-  const ok = l.status !== 'ERROR' && l.status !== 'CANCELED' && !l.exit_code;
+  const ok = l.status !== 'ERROR' && l.status !== 'CANCELED' && !(l.exit_code ?? exitCode(text));
   const said = l.status === 'ERROR' ? String(l.error ?? text) : text;
   const { Path: file, Edits: edits, Target: target, Replacement: replacement, Content: content } = call.args;
   const changes = Array.isArray(edits) ? edits : typeof target === 'string' ? [{ Target: target, Replacement: replacement }] : [];
@@ -225,7 +226,7 @@ export function parseGeminiLines(
         if (behind) tasks.push({ id: behind, text: call.stepText, since: call.since });
         if (emit) {
           const res = resultOf({ callId: call.callId, name: call.name, args }, l);
-          entries.push({ at: ended, key, item: { ...res, text: capText(res.text, TOOL_TEXT_MAX) } });
+          entries.push({ at: ended, key, item: { ...res, text: capOutput(res.text, TOOL_TEXT_MAX) } });
         }
         inTurn = true;
         step = pending.length ? { text: pending[0]!.stepText, since: pending[0]!.since } : { text: 'Thinking', since: ended };
