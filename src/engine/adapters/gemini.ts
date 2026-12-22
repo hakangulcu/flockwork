@@ -42,14 +42,14 @@ import { StringDecoder } from 'node:string_decoder';
 import * as acp from '@agentclientprotocol/sdk';
 import { isAuthError } from '../../shared/clean.js';
 import type { Account, Effort, ExistingChat, FileDiff, ImageRef, LimitWindow, ModelInfo, PermissionMode, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
-import { EFFORTS, EventHub, StderrTail, chatEnv, findCli, imageNote, nearest, parseLine, parseVersion, slashName, killTree, runCommand, stopProcess, withEmptyDir, withTimeout } from './common.js';
+import { EFFORTS, EventHub, StderrTail, chatEnv, findCli, imageNote, nearest, parseLine, parseVersion, removeDir, slashName, killTree, runCommand, stopProcess, withEmptyDir, withTimeout } from './common.js';
 import { runAuthCommand, startAuthPty } from './auth-pty.js';
 import { lineDiff } from './diff.js';
 import { geminiBrainDir, geminiEnv, geminiHome, inspectSecondaryGemini, isSecondaryGemini, syncSecondaryGeminiConfig } from './gemini-common.js';
 import { writeChatFolder } from './gemini-config.js';
 import { GeminiAgents } from './gemini-agents.js';
 import { firstGeminiPrompt, geminiSubagentIds, logOf, readGeminiTranscript, type Call } from './gemini-log.js';
-import { geminiOpenElsewhereIds, geminiOpenSessions, ownGeminiPids, type GeminiPresenceOptions } from './gemini-presence.js';
+import { geminiOpenElsewhereIds, geminiOpenSessions, geminiOpenSince, ownGeminiPids, type GeminiPresenceOptions } from './gemini-presence.js';
 import { AGY_SCREEN_ENV, GeminiScreen } from './gemini-screen.js';
 import { loadPty } from './pty-screen.js';
 import { SessionLoadError, type AccountProbe, type Adapter, type ChatProcess, type ChatProcessEvent, type LimitsRead, type PromptImage, type StartOptions, type TurnUsage } from './types.js';
@@ -125,7 +125,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
     let ptyPid: number | null = null;
     const onExit = () => {
       if (ptyPid !== null) ownGeminiPids.delete(ptyPid);
-      fs.rmSync(dir, { recursive: true, force: true });
+      removeDir(dir);
     };
     try {
       const gitFolder = options.repoGitFolder ? gitFolderOf(o.cwd) : null;
@@ -353,6 +353,8 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
     },
 
     openSessions: (accounts, processes, asked) => geminiOpenSessions(accounts, home, processes, options.presence, asked),
+
+    openSince: geminiOpenSince,
 
     async describeSession(account, { sessionId, cwd }) {
       const brain = geminiBrainDir(account, home);
@@ -618,7 +620,11 @@ class GeminiChat implements ChatProcess {
     private readonly onTier: (tier: string) => void,
     brain: string,
   ) {
-    this.agents = new GeminiAgents(brain, options.mcp.name, (item) => this.item(item), (line) => this.unreadable(line));
+    const said = (item: TranscriptItem) => {
+      this.item(item);
+      if (item.type === 'subagent' && item.status === 'started') this.lookAtAgents(); // also one that was woken: its end may be no line
+    };
+    this.agents = new GeminiAgents(brain, options.mcp.name, said, (line) => this.unreadable(line));
     this.permissionMode = options.permissionMode;
     this.instructionsPending = !options.resumeSessionId && options.instructions.trim() !== '';
     child.stderr.on('data', (d) => this.stderr.push(d));

@@ -27,6 +27,8 @@ const DEFAULT_LOOK_MS = 2_000;
 const DEFAULT_DEBOUNCE_MS = 150;
 const NO_FILE_MS = 30_000; // a session without a file is looked for again after this
 const UNSURE_MS = 5_000; // the look at the open sessions says within this which process has one
+const SILENT_MS = 30 * 60_000; // an agy agent that wrote nothing for as long has ended, when nobody knows how old its CLI is
+const FIRST_STEPS = 100; // so many of an agy agent that ran before the app found the chat
 const TOLD_LINES = 2_000; // the app's own lines of agents that the CLI's files still have are among so many last ones
 const TYPED_MS = 3_000; // the engine knows within this that the user typed a prompt on the app's own screen
 const AGREE_MS = 1_500; // the session file and what the CLI says of itself agree within this
@@ -50,6 +52,19 @@ export type ReadLinesResult =
       mtimeMs: number;
       truncated: boolean;
     };
+
+// The whole lines of a file up to here, as far back as a transcript is read.
+async function linesBefore(file: string, end: number): Promise<string[]> {
+  const from = Math.max(0, end - TRANSCRIPT_MAX_BYTES);
+  const handle = await fs.promises.open(file, 'r').catch(() => null);
+  if (!handle) return [];
+  try {
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(end - from), 0, end - from, from);
+    return buffer.toString('utf8', 0, bytesRead).split('\n').slice(from ? 1 : 0);
+  } finally {
+    await handle.close();
+  }
+}
 
 export function loadFollowCursor(store: Store, chatId: Id): FollowCursor | null {
   const raw = store.setting(`${FOLLOW_KEY_PREFIX}${chatId}`);
@@ -234,13 +249,15 @@ interface WatchEntry {
   waits: boolean; // for the user, or for a command behind its turn: no silence to report
   caughtUp: boolean;
   inFlight: Promise<void> | null;
-  rerun: boolean;
-  rerunForce: boolean;
+  next: Promise<void> | null; // the read after it
+  force: boolean; // for the next read
   followedAt: number;
   claude: ClaudeOutsideAgents | null;
   agentsSince: IsoTime | null; // the chat's own turn is over since then, and its agents go on
-  // Gemini: the subagents it started while followed, each in a session of its own, and the chat's `agents` they make.
-  agy: { agents: GeminiAgents; tree: AgentTree; calls: Map<string, Call> } | null;
+  // Gemini: the subagents it started, each in a session of its own, and the chat's `agents` they make.
+  agy: AgyAgents | null;
+  agyFrom: number; // its file was read up to here before the app followed the chat
+  agyLater: ImportedTranscriptEntry[]; // new since then, until those from before are taken up
 }
 
 // A chat that is not open outside: where its session file was when it was last read.
@@ -250,6 +267,22 @@ interface Known {
   size: number;
   mtimeMs: number;
   retryAt: number;
+}
+
+// Keeps which lines of a chat ran outside the app (Chat.outside). from null: up to `to`, from where that began.
+export function ranOutside(chat: Chat, from: number | null, to: number | null): void {
+  const list = [...(chat.outside ?? [])];
+  const open = list.at(-1)?.[1] === null ? list.pop()! : null;
+  const start = open?.[0] ?? from;
+  if (start === null) return;
+  chat.outside = to !== null && to < start ? list : [...list, [start, to] as [number, number | null]].slice(-50);
+}
+
+interface AgyAgents {
+  agents: GeminiAgents;
+  tree: AgentTree;
+  calls: Map<string, Call>;
+  past: ImportedTranscriptEntry[] | null; // what they did before the app followed the chat, while that is read
 }
 
 export class OutsideFollower {
@@ -432,25 +465,23 @@ export class OutsideFollower {
   pollOne(chatId: Id, opts: { force?: boolean } = {}): Promise<void> {
     const entry = this.watched.get(chatId);
     if (!entry || this.deps.closing()) return Promise.resolve();
-    if (opts.force) entry.rerunForce = true;
-    if (entry.inFlight) {
-      entry.rerun = true;
-      return entry.inFlight;
-    }
-    const run = (async () => {
-      let force = !!opts.force;
-      for (;;) {
-        entry.rerun = false;
-        entry.rerunForce = false;
-        await this.runPoll(entry, force);
-        if (!entry.rerun || this.deps.closing() || !this.watched.has(chatId)) break;
-        force = entry.rerunForce;
-      }
-    })()
+    if (opts.force) entry.force = true;
+    // One read at a time. All who ask during one get the next: when reads take longer than the time between two, somebody
+    // always asks, and still nobody waits for more than two.
+    if (!entry.inFlight) return this.read(entry);
+    entry.next ??= entry.inFlight.then(() => {
+      entry.next = null;
+      return this.watched.get(chatId) === entry && !this.deps.closing() ? this.read(entry) : undefined;
+    });
+    return entry.next;
+  }
+
+  private read(entry: WatchEntry): Promise<void> {
+    const { force } = entry;
+    entry.force = false;
+    const run = this.runPoll(entry, force)
       .catch((err: unknown) => this.deps.log(`reading an outside chat failed: ${appError(err)}`))
-      .finally(() => {
-        entry.inFlight = null;
-      });
+      .finally(() => (entry.inFlight = null));
     entry.inFlight = run;
     return run;
   }
@@ -506,6 +537,7 @@ export class OutsideFollower {
   private async lock(chat: Chat, starting: boolean): Promise<void> {
     if (!starting && this.deps.ownCli(chat.id) === 'idle') this.deps.endOwnCli(chat);
     chat.openElsewhere = true;
+    ranOutside(chat, this.deps.store.lastSeq(chat.id) + 1, null);
     this.deps.locked(chat);
     this.deps.saveChat(chat);
     this.watch(chat, { catchUp: true });
@@ -522,6 +554,7 @@ export class OutsideFollower {
     if (this.deps.getChat(chat.id) !== chat || !chat.openElsewhere || this.deps.closing()) return;
     this.atRest(chat);
     chat.openElsewhere = false;
+    ranOutside(chat, null, this.deps.store.lastSeq(chat.id));
     chat.step = null;
     chat.quietSince = null;
     this.deps.freed(chat);
@@ -570,12 +603,14 @@ export class OutsideFollower {
       waits: false,
       caughtUp: true,
       inFlight: null,
-      rerun: false,
-      rerunForce: false,
+      next: null,
+      force: false,
       followedAt: Date.now(),
       claude: null,
       agentsSince: null,
       agy: null,
+      agyFrom: cursor?.offset ?? 0,
+      agyLater: [],
     };
   }
 
@@ -677,7 +712,10 @@ export class OutsideFollower {
     if (!account) return;
     await this.readMain(chat, entry, { force });
     if (account.provider === 'claude') await this.readAgents(chat, entry);
-    else entry.agy?.agents.look();
+    else {
+      if (!entry.agy) await this.takeUpAgy(chat, entry);
+      entry.agy?.agents.look();
+    }
     entry.status = (await this.deps.getAdapter(account.provider)?.outsideStatus?.(chat.sessionId).catch(() => null)) ?? null;
     if (entry.cursor && this.watched.get(chat.id) === entry && !this.deps.closing()) this.applyCardState(chat, entry, entry.cursor);
   }
@@ -802,37 +840,101 @@ export class OutsideFollower {
     }
     if (fresh.length) this.deps.wrote(chat, fresh, parsed.model);
     if (followed) entry.claude?.heard(read.lines, parsed.entries);
-    if (followed && provider === 'gemini' && fresh.length) this.agyStarts(chat, entry, file, fresh);
+    if (followed && provider === 'gemini') {
+      if (fresh.length) this.agyStarts(chat, entry, fresh);
+      if (entry.agy) this.agyCanceled(chat, entry.agy, read.lines);
+    }
     return true;
   }
 
-  // agy writes what each subagent does into the log of a session of its own, which the result of the call that started it
-  // names. Those started before the app followed the chat are history.
-  private agyStarts(chat: Chat, entry: WatchEntry, file: string, fresh: readonly ImportedTranscriptEntry[]): void {
-    const agy = (entry.agy ??= (() => {
-      const tree = new AgentTree(() => new Date(this.deps.now()).toISOString());
-      const brain = path.resolve(file, '../../../..'); // <brain>/<session>/.system_generated/logs/transcript_full.jsonl
-      const agents = new GeminiAgents(brain, 'orchestrator', (item) => {
-        const now = this.deps.getChat(chat.id);
-        if (!now || this.watched.get(chat.id) !== entry || this.deps.closing()) return;
-        this.deps.appendTranscriptAt(now.id, new Date(this.deps.now()).toISOString(), item);
-        entry.lastSign = this.deps.now();
-        if (tree.follow(item)) this.showAgents(now, tree);
-      }, (line) => this.watched.get(chat.id) === entry && !this.deps.closing() && this.deps.unreadable(chat, [line]));
-      return { agents, tree, calls: new Map<string, Call>() };
-    })());
+  // agy writes what each subagent does into the log of a session of its own, which the result of the call that
+  // started it names.
+  private agyStarts(chat: Chat, entry: WatchEntry, fresh: readonly ImportedTranscriptEntry[]): void {
+    const { agy } = entry;
+    if (!agy) return void entry.agyLater.push(...fresh);
     for (const { item } of fresh) {
       if (item.type === 'user_text' && agy.tree.shown) {
         agy.tree.nextMessage(); // what ended leaves
         this.showAgents(chat, agy.tree);
       }
-      if (item.type === 'tool_call' && item.name === 'invoke_subagent') agy.calls.set(item.callId, { callId: item.callId, name: item.name, args: (item.input ?? {}) as Call['args'] });
-      if (agy.tree.follow(item)) this.showAgents(chat, agy.tree);
-      const call = item.type === 'tool_result' ? agy.calls.get(item.callId) : undefined;
-      if (!call || item.type !== 'tool_result') continue;
-      agy.calls.delete(item.callId);
-      agy.agents.started(chat.sessionId!, call, item.text, item.ok);
+      this.agyItem(chat, agy, item);
     }
+  }
+
+  private agyItem(chat: Chat, agy: AgyAgents, item: TranscriptItem): void {
+    if (item.type === 'tool_call' && item.name === 'invoke_subagent') agy.calls.set(item.callId, { callId: item.callId, name: item.name, args: (item.input ?? {}) as Call['args'] });
+    if (agy.tree.follow(item) && !agy.past) this.showAgents(chat, agy.tree);
+    const call = item.type === 'tool_result' ? agy.calls.get(item.callId) : undefined;
+    if (!call || item.type !== 'tool_result') return;
+    agy.calls.delete(item.callId);
+    agy.agents.started(chat.sessionId!, call, item.text, item.ok);
+  }
+
+  // The user canceled an agent: only a message to the session says so.
+  private agyCanceled(chat: Chat, agy: AgyAgents, lines: readonly string[]): void {
+    for (const l of lines) if (l.includes('has been explicitly canceled')) agy.agents.told(chat.sessionId!, l.replaceAll('\\"', '"'));
+  }
+
+  // Those that the session started before the app followed it, and that still work, with what they do now. What has ended
+  // is history, but the transcript gets the end of an agent that it has as working, and what that one did till then.
+  private async takeUpAgy(chat: Chat, entry: WatchEntry): Promise<void> {
+    const file = entry.cursor?.file;
+    if (!file) return;
+    const adapter = this.deps.getAdapter('gemini');
+    const since = adapter?.openSince ? adapter.openSince(chat.sessionId!) : 0;
+    if (since === null && Date.now() - entry.followedAt < UNSURE_MS) return;
+    let at = new Date(this.deps.now()).toISOString();
+    const tree = new AgentTree(() => (agy.past ? (agents.when ?? at) : new Date(this.deps.now()).toISOString()));
+    const brain = path.resolve(file, '../../../..'); // <brain>/<session>/.system_generated/logs/transcript_full.jsonl
+    const follows = () => this.watched.get(chat.id) === entry && !this.deps.closing();
+    const agents = new GeminiAgents(brain, 'orchestrator', (item) => {
+      const now = this.deps.getChat(chat.id);
+      if (!now || !follows()) return;
+      const changed = tree.follow(item);
+      if (agy.past) return void agy.past.push({ at: agents.when ?? at, item });
+      this.deps.appendTranscriptAt(now.id, new Date(this.deps.now()).toISOString(), item);
+      entry.lastSign = this.deps.now();
+      if (changed) this.showAgents(now, tree);
+    }, (line) => follows() && !agy.past && this.deps.unreadable(chat, [line]));
+    agents.since = since ?? Date.now() - SILENT_MS;
+    const agy: AgyAgents = { agents, tree, calls: new Map(), past: [] };
+    entry.agy = agy;
+
+    const lines = await linesBefore(file, entry.agyFrom);
+    if (!follows()) return;
+    const blank = { lastAt: at, inTurn: false, step: null, calls: [], tasks: [], seenKeys: [] };
+    for (const e of parseGeminiLines(lines, chat.sessionId!, blank, 'replace').entries) {
+      if (e.item.type !== 'tool_call' && e.item.type !== 'tool_result') continue;
+      ({ at } = e);
+      this.agyItem(chat, agy, e.item);
+      if (e.item.type === 'tool_result') await new Promise(setImmediate); // an agent's log is read as a whole
+      if (!follows()) return;
+    }
+    this.agyCanceled(chat, agy, lines);
+    at = new Date(this.deps.now()).toISOString();
+    agents.past();
+    const { past } = agy;
+    agy.past = null;
+    tree.nextMessage(); // what ended leaves
+    if (past!.length) this.agyPast(chat, past!);
+    if (tree.shown) this.showAgents(chat, tree);
+    this.agyStarts(chat, entry, entry.agyLater.splice(0));
+  }
+
+  private agyPast(chat: Chat, past: readonly ImportedTranscriptEntry[]): void {
+    const { steps, states } = this.deps.store.agentLines(chat.id);
+    const ends = new Map(past.flatMap((e) => (e.item.type === 'subagent' ? [[e.item.callId, e] as const] : [])));
+    const by = new Map(past.flatMap(({ item }) => (item.type === 'tool_call' ? [[item.callId, item.subagentOf!] as const] : [])));
+    this.deps.store.atomic(() => {
+      for (const [callId, last] of ends) {
+        const told = states.get(callId);
+        const works = last.item.type === 'subagent' && last.item.status === 'started';
+        const known = told === 'started';
+        if (!known && !works) continue;
+        const missing = past.filter(({ item }) => (item.type === 'tool_call' || item.type === 'tool_result') && by.get(item.callId) === callId && !steps.has(`${item.type} ${item.callId}`));
+        for (const e of [...(known ? [] : [last]), ...(told ? missing : missing.slice(-FIRST_STEPS)), ...(works ? [] : [last])]) this.deps.appendTranscriptAt(chat.id, e.at, e.item);
+      }
+    });
   }
 
   private showAgents(chat: Chat, tree: AgentTree): void {

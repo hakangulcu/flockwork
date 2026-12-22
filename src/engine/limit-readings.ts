@@ -1,0 +1,346 @@
+// What is known of each account's limits: what its CLI says, at the start, after a turn and on a timer, and what a refused
+// turn showed. Kept over restarts. Which chats a limit holds, and what goes on when there is room, is for limits.ts: it
+// hears of each reading (host.read).
+import type { Account, AccountLimits, EngineEvent, Id, IsoTime, LimitWindow, ModelLimit } from '../shared/protocol.js';
+import type { Adapter, LimitsRead } from './adapters/types.js';
+import { isAccountFull, isModelFull } from './handover.js';
+import type { Store } from './store.js';
+
+// How often a CLI with standalone limit checks (agy usage --json) is asked: every 5 min (well inside the window's
+// 15-min "as of" threshold), 5 s after a turn ends (coalescing bursts), with a 15 s timeout so a slow CLI never sticks.
+export const LIMITS_POLL = { intervalMs: 5 * 60_000, afterTurnMs: 5_000, timeoutMs: 15_000 };
+
+export interface ReadingsHost {
+  store: Pick<Store, 'putLimits' | 'deleteLimits'>;
+  limitRetryMs: number; // how long an account counts as full when nothing says when it resets
+  quitting: AbortSignal;
+  now(): number;
+  closing(): boolean;
+  account(id: Id): Account | undefined;
+  adapterOf(account: Account): Adapter | undefined;
+  emit(event: EngineEvent): void;
+  // An account was read. clears: it was full and has room again; models: those that have. atStart: its first reading since
+  // the app started, which may be hours after its last one.
+  read(accountId: Id, clears: boolean, models: ReadonlySet<string>, atStart: boolean): void;
+}
+
+export class LimitReadings {
+  readonly poll: typeof LIMITS_POLL;
+  private readonly reads = new Map<Id, { run: Promise<void>; stop: AbortController; gen: number }>(); // one standalone readLimits in flight per account
+  private readonly gens = new Map<Id, number>(); // bumped on sign-out/remove so stale readings never write back
+  private readonly timers = new Map<Id, { timer: NodeJS.Timeout; kind: 'poll' | 'turn' }>();
+  private readonly rerun = new Set<Id>(); // a turn ended while a read was in flight
+  private readonly unsupported = new Set<Id>(); // CLI cannot report limits at all; cleared on rescan
+  private readonly atStart: Set<Id>; // accounts not probed since the app started: room they have then may be hours old
+
+  constructor(
+    private readonly limits: Map<Id, AccountLimits>, // the last known ones; only these methods change them
+    accounts: Iterable<Id>,
+    private readonly host: ReadingsHost,
+    poll: Partial<typeof LIMITS_POLL> = {},
+  ) {
+    this.atStart = new Set(accounts);
+    this.poll = { ...LIMITS_POLL, ...poll };
+  }
+
+  accountFull(accountId: Id): { full: boolean; resetsAt: string | null } {
+    return isAccountFull(this.limits.get(accountId), this.host.now());
+  }
+
+  modelFull(accountId: Id, model: string | null): { full: boolean; resetsAt: string | null } {
+    return isModelFull(this.limits.get(accountId), model, this.host.now());
+  }
+
+  // The readings in flight.
+  running(): Promise<void>[] {
+    return [...this.reads.values()].map((l) => l.run);
+  }
+
+  // An account was probed: its CLI may be able to report limits now. Null: chats on it cannot run.
+  probed(account: Account): { read: Promise<void>; atStart: boolean } | null {
+    this.unsupported.delete(account.id);
+    const atStart = this.atStart.delete(account.id);
+    if (account.installed !== false && account.signedIn !== false) return { read: this.refreshLimits(account, atStart), atStart };
+    this.clearLimitsTimer(account.id);
+    return null;
+  }
+
+  // Turn readings are the main source for Claude: they push back the standalone poll timer.
+  turnRead(account: Account, fiveHour: LimitWindow | null, weekly: LimitWindow | null): void {
+    this.recordLimits(account.id, fiveHour, weekly, this.host.now());
+    if (this.host.adapterOf(account)?.readLimits && !this.unsupported.has(account.id)) this.armLimitsTimer(account.id, 'poll', this.poll.intervalMs);
+  }
+
+  // A turn has ended. asked: it hit a limit without a reset time, so a reading that is on its way was asked for that.
+  turnOver(accountId: Id, asked: boolean): void {
+    if (!(asked && this.reads.has(accountId))) this.scheduleLimitsRefresh(accountId);
+  }
+
+  // The account is signed out or gone: nothing is known of its limits, and no reading that is on its way counts.
+  forget(accountId: Id): void {
+    this.gens.set(accountId, (this.gens.get(accountId) ?? 0) + 1);
+    this.clearLimitsTimer(accountId);
+    this.rerun.delete(accountId);
+    this.unsupported.delete(accountId);
+    this.limits.delete(accountId);
+    this.host.store.deleteLimits(accountId);
+  }
+
+  // Ends the reading that is on its way, if there is one: its end.
+  abort(accountId: Id): Promise<void> | null {
+    const read = this.reads.get(accountId);
+    read?.stop.abort();
+    return read?.run ?? null;
+  }
+
+  shutdown(): void {
+    for (const { timer } of this.timers.values()) clearTimeout(timer);
+    this.timers.clear();
+    this.rerun.clear();
+  }
+
+  // readAt: when the reading began.
+  private recordLimits(accountId: Id, fiveHour: LimitWindow | null, weekly: LimitWindow | null, readAt: number, incomingModels?: Record<string, LimitWindow>, atStart = false): void {
+    this.unsupported.delete(accountId);
+    const prev = this.limits.get(accountId);
+    const now = this.host.now();
+    const prevBlocked = prev?.blockedUntil && Date.parse(prev.blockedUntil) > now ? prev.blockedUntil : null;
+    const prevBlockedAt = prev?.blockedAt ?? null;
+    const blockedAtMs = prevBlockedAt ? Date.parse(prevBlockedAt) : prevBlocked ? Date.parse(prev!.updatedAt) : 0;
+    // A fresh reading started AFTER the rejection that shows room in both windows wins (handles early resets),
+    // while an in-flight reading started before the rejection must never reopen a blocked account.
+    const hasRoom = (fiveHour !== null || weekly !== null) && (!fiveHour || fiveHour.usedPct < 100) && (!weekly || weekly.usedPct < 100);
+    const clearsBlock = !!prevBlocked && hasRoom && readAt > blockedAtMs;
+
+    // Merge per-model limits: keep active model blocks when a reading omits models (normal turn rate_limit_event),
+    // and clear a model block only on a fresh reading started AFTER that model's rejection showing usedPct < 100.
+    const nextModels: Record<string, ModelLimit> = {};
+    const clearedModels = new Set<string>();
+    const modelKeys = new Set([...Object.keys(prev?.models ?? {}), ...Object.keys(incomingModels ?? {})]);
+    for (const key of modelKeys) {
+      const prevM = prev?.models?.[key];
+      const incM = incomingModels?.[key];
+      const prevMB = prevM?.blockedUntil && Date.parse(prevM.blockedUntil) > now ? prevM.blockedUntil : null;
+      const prevMBAt = prevM?.blockedAt ?? null;
+      const prevMBAtMs = prevMBAt ? Date.parse(prevMBAt) : prevMB ? Date.parse(prev!.updatedAt) : 0;
+      const clearsModel = !!prevMB && !!incM && incM.usedPct < 100 && readAt > prevMBAtMs;
+      if (clearsModel) clearedModels.add(key);
+      if (incM) {
+        const entry: ModelLimit = {
+          usedPct: incM.usedPct,
+          resetsAt: incM.resetsAt,
+          ...(prevMB && !clearsModel ? { blockedUntil: prevMB, ...(prevMBAt ? { blockedAt: prevMBAt } : {}) } : {}),
+        };
+        if (incM.usedPct >= 100 && incM.resetsAt && Date.parse(incM.resetsAt) > now) {
+          if (!entry.blockedUntil || Date.parse(incM.resetsAt) > Date.parse(entry.blockedUntil)) {
+            entry.blockedUntil = incM.resetsAt;
+            entry.blockedAt ??= this.iso();
+          }
+        }
+        nextModels[key] = entry;
+      } else if (prevM) {
+        const prevResetFuture = prevM.resetsAt && Date.parse(prevM.resetsAt) > now;
+        if (prevMB || (prevM.usedPct != null && (prevM.usedPct < 100 || prevResetFuture))) {
+          nextModels[key] = {
+            ...(prevM.usedPct != null ? { usedPct: prevM.usedPct } : {}),
+            resetsAt: prevM.resetsAt,
+            ...(prevMB ? { blockedUntil: prevMB, ...(prevMBAt ? { blockedAt: prevMBAt } : {}) } : {}),
+          };
+        }
+      }
+    }
+
+    const limits: AccountLimits = {
+      accountId,
+      fiveHour,
+      weekly,
+      updatedAt: this.iso(),
+      reported: true,
+      ...(prevBlocked && !clearsBlock ? { blockedUntil: prevBlocked, ...(prevBlockedAt ? { blockedAt: prevBlockedAt } : {}) } : {}),
+      ...(Object.keys(nextModels).length ? { models: nextModels } : {}),
+    };
+    this.limits.set(accountId, limits);
+    const reset = this.knownLimitReset(accountId);
+    if (reset && (!limits.blockedUntil || Date.parse(reset) > Date.parse(limits.blockedUntil))) {
+      limits.blockedUntil = reset;
+      limits.blockedAt ??= this.iso();
+    }
+    this.host.store.putLimits(limits);
+    this.host.emit({ type: 'limits', limits });
+    this.host.read(accountId, clearsBlock, clearedModels, atStart);
+  }
+
+  // Marks an account as full until resetsAt (or now + limitRetryMs when unknown), persisted across restarts.
+  recordBlocked(accountId: Id, resetsAt: string | null): void {
+    const now = this.host.now();
+    const until = resetsAt && Date.parse(resetsAt) > now ? resetsAt : new Date(now + this.host.limitRetryMs).toISOString();
+    const prev = this.limits.get(accountId);
+    const existing = prev?.blockedUntil && Date.parse(prev.blockedUntil) > now ? prev.blockedUntil : null;
+    const blockedUntil = existing && Date.parse(existing) > Date.parse(until) ? existing : until;
+    const blockedAt = this.iso();
+    const limits: AccountLimits = prev
+      ? { ...prev, blockedUntil, blockedAt }
+      : { accountId, fiveHour: null, weekly: null, updatedAt: blockedAt, blockedUntil, blockedAt };
+    this.limits.set(accountId, limits);
+    this.host.store.putLimits(limits);
+    this.host.emit({ type: 'limits', limits });
+  }
+
+  // Marks a single model family as full on this account without marking the whole account full.
+  recordModelBlocked(accountId: Id, modelKey: string, resetsAt: string | null): void {
+    const now = this.host.now();
+    const until = resetsAt && Date.parse(resetsAt) > now ? resetsAt : new Date(now + this.host.limitRetryMs).toISOString();
+    const prev = this.limits.get(accountId);
+    const prevEntry = prev?.models?.[modelKey];
+    const existing = prevEntry?.blockedUntil && Date.parse(prevEntry.blockedUntil) > now ? prevEntry.blockedUntil : null;
+    const blockedUntil = existing && Date.parse(existing) > Date.parse(until) ? existing : until;
+    const blockedAt = this.iso();
+    const entry: ModelLimit = {
+      ...(prevEntry?.usedPct != null ? { usedPct: prevEntry.usedPct } : {}),
+      resetsAt: resetsAt ?? prevEntry?.resetsAt ?? null,
+      blockedUntil,
+      blockedAt,
+    };
+    const models = { ...(prev?.models ?? {}), [modelKey]: entry };
+    const limits: AccountLimits = prev
+      ? { ...prev, models }
+      : { accountId, fiveHour: null, weekly: null, updatedAt: blockedAt, models };
+    this.limits.set(accountId, limits);
+    this.host.store.putLimits(limits);
+    this.host.emit({ type: 'limits', limits });
+  }
+
+  // The reset time of an already-known exhausted window for this account (or for one model when `model` is set),
+  // as long as it is still in the future.
+  knownLimitReset(accountId: Id, model?: string | null): string | null {
+    const l = this.limits.get(accountId);
+    if (!l) return null;
+    const now = this.host.now();
+    if (model) {
+      return isModelFull(l, model, now).resetsAt;
+    }
+    const full = [l.fiveHour, l.weekly]
+      .filter((w): w is LimitWindow & { resetsAt: string } => !!w && w.usedPct >= 100 && !!w.resetsAt && Date.parse(w.resetsAt) > now)
+      .sort((a, b) => Date.parse(a.resetsAt) - Date.parse(b.resetsAt));
+    return full.at(-1)?.resetsAt ?? null;
+  }
+
+  private clearLimitsTimer(accountId: Id): void {
+    const pending = this.timers.get(accountId);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.timers.delete(accountId);
+  }
+
+  private armLimitsTimer(accountId: Id, kind: 'poll' | 'turn', delayMs: number): void {
+    this.clearLimitsTimer(accountId);
+    const timer = setTimeout(() => {
+      this.timers.delete(accountId);
+      const current = this.host.account(accountId);
+      if (current) void this.refreshLimits(current);
+    }, delayMs);
+    timer.unref();
+    this.timers.set(accountId, { timer, kind });
+  }
+
+  // Coalesces post-turn limit refreshes for providers that do not report limits with a turn (Gemini).
+  // Claude reports limits with each turn; its standalone /usage runs at start, before picking, on unknown-reset limits, and on the poll timer.
+  private scheduleLimitsRefresh(accountId: Id): void {
+    if (this.host.closing() || this.unsupported.has(accountId)) return;
+    const account = this.host.account(accountId);
+    if (!account || account.provider === 'claude' || !this.host.adapterOf(account)?.readLimits) return;
+    if (account.installed === false || account.signedIn === false) return;
+    if (this.reads.has(accountId)) {
+      this.rerun.add(accountId);
+      return;
+    }
+    if (this.timers.get(accountId)?.kind === 'turn') return;
+    this.armLimitsTimer(accountId, 'turn', this.poll.afterTurnMs);
+  }
+
+  // Asks an account's CLI for its limits without a chat, at most one question in flight per account.
+  // A failed, slow or signed-out answer is silent and keeps the last reading with its "as of" time.
+  refreshLimits(account: Account, atStart = false): Promise<void> {
+    if (this.host.closing() || this.unsupported.has(account.id)) return Promise.resolve();
+    const adapter = this.host.adapterOf(account);
+    if (!adapter?.readLimits || account.installed === false || account.signedIn === false || account.auth?.kind === 'signing_out') return Promise.resolve();
+    const running = this.reads.get(account.id);
+    if (running) return running.run;
+    this.clearLimitsTimer(account.id);
+    const startedAt = this.host.now();
+    const gen = (this.gens.get(account.id) ?? 0) + 1;
+    this.gens.set(account.id, gen);
+    const stop = new AbortController();
+    const onQuit = () => stop.abort();
+    if (this.host.quitting.aborted) stop.abort();
+    else this.host.quitting.addEventListener('abort', onQuit, { once: true });
+
+    const run = (async () => {
+      let result: LimitsRead;
+      try {
+        result = await adapter.readLimits!(account, { signal: stop.signal, timeoutMs: this.poll.timeoutMs });
+      } catch {
+        return;
+      }
+      if (
+        this.host.closing() ||
+        stop.signal.aborted ||
+        this.gens.get(account.id) !== gen ||
+        !this.host.account(account.id) ||
+        account.auth?.kind === 'signing_out' ||
+        account.signedIn === false
+      ) {
+        return;
+      }
+      if (result === 'unsupported') {
+        this.unsupported.add(account.id);
+        if (!this.limits.has(account.id)) {
+          const limits: AccountLimits = { accountId: account.id, fiveHour: null, weekly: null, updatedAt: this.iso(), reported: false };
+          this.limits.set(account.id, limits);
+          this.host.emit({ type: 'limits', limits });
+        }
+        return;
+      }
+      if (!result || (!result.fiveHour && !result.weekly)) return;
+      this.recordLimits(account.id, result.fiveHour, result.weekly, startedAt, result.models, atStart);
+    })().finally(() => {
+      this.host.quitting.removeEventListener('abort', onQuit);
+      if (this.reads.get(account.id)?.gen === gen) this.reads.delete(account.id);
+      if (this.host.closing() || stop.signal.aborted || this.gens.get(account.id) !== gen || this.unsupported.has(account.id)) return;
+      const current = this.host.account(account.id);
+      if (!current || current.installed === false || current.signedIn === false || current.auth?.kind === 'signing_out') return;
+      if (this.rerun.delete(account.id)) this.armLimitsTimer(account.id, 'turn', this.poll.afterTurnMs);
+      else this.armLimitsTimer(account.id, 'poll', this.poll.intervalMs);
+    });
+    this.reads.set(account.id, { run, stop, gen });
+    return run;
+  }
+
+  // The time of this model's limit on the account is over, or a turn on it worked before that. False: it had none.
+  clearModel(accountId: Id, model: string): boolean {
+    const prev = this.limits.get(accountId);
+    if (!prev?.models?.[model]) return false;
+    this.putModels(prev, Object.entries(prev.models).filter(([key]) => key !== model));
+    return true;
+  }
+
+  // Prune expired per-model blocks on this account so snapshots reflect the reset cleanly.
+  dropExpired(accountId: Id): void {
+    const prev = this.limits.get(accountId);
+    if (!prev?.models) return;
+    const kept = Object.entries(prev.models).filter(([key, m]) => this.modelFull(accountId, key).full || !m.blockedUntil);
+    if (kept.length < Object.keys(prev.models).length) this.putModels(prev, kept);
+  }
+
+  private putModels(prev: AccountLimits, models: [string, ModelLimit][]): void {
+    const limits: AccountLimits = { ...prev, models: Object.fromEntries(models) };
+    if (!models.length) delete limits.models;
+    this.limits.set(prev.accountId, limits);
+    this.host.store.putLimits(limits);
+    this.host.emit({ type: 'limits', limits });
+  }
+
+  private iso(): IsoTime {
+    return new Date(this.host.now()).toISOString();
+  }
+}

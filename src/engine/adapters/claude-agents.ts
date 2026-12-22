@@ -5,7 +5,7 @@ import type { TranscriptItem } from '../../shared/protocol.js';
 import type { Json } from './claude-common.js';
 
 const LATE_MS = 1_000; // a call that was on its way when Esc ended its agent
-const META_MS = 2_000; // the CLI writes an agent's file about 30 ms after it says that it started
+const META_MS = 30_000; // the CLI writes an agent's file about 30 ms after it says that it started; a busy disk takes seconds
 
 interface Agent {
   callId: string;

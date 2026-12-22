@@ -201,10 +201,14 @@ describe('task worktrees', () => {
   it('a setup command that runs too long is stopped with everything it started', async () => {
     const dir = path.join((h = await startHarness()).dataDir, 'setup');
     mkdirSync(dir);
-    const out = await runSetup('sleep 30 & echo $! > child.pid; wait', dir, 300).done;
-    expect(out.ok).toBe(false);
-    expect(out.text).toMatch(/^Setup command ".*" timed out after 0 s and was stopped\./);
-    const child = Number(readFileSync(path.join(dir, 'child.pid'), 'utf8'));
+    const pid = path.join(dir, 'child.pid');
+    // On a busy Mac the shell can take longer than that to come this far.
+    for (let ms = 300; !existsSync(pid) && ms < 10_000; ms *= 2) {
+      const out = await runSetup('sleep 30 & echo $! > child.pid; wait', dir, ms).done;
+      expect(out.ok).toBe(false);
+      expect(out.text).toMatch(/^Setup command ".*" timed out after \d s and was stopped\./);
+    }
+    const child = Number(readFileSync(pid, 'utf8'));
     await h.waitFor(() => !alive(child), 'the background child stopped');
   });
 

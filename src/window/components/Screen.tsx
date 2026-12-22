@@ -11,6 +11,7 @@ import { Model } from '../model';
 import { CONTRAST, THEMES, USUAL, fontOf, lookNow, onLook, setLook, useLook } from '../state/look';
 import { onScreen } from '../state/screens';
 import { PermissionCard, type Run } from './chat';
+import { Button, MessageBar } from './parts';
 
 // Does this chat show on a screen of its own? A chat that does not run would get one when it starts.
 export const hasScreen = (model: Model, c: Chat): boolean =>
@@ -21,7 +22,7 @@ export function whyNoScreen(model: Model, c: Chat): string | null {
   if (c.openElsewhere || c.found || hasScreen(model, c)) return null;
   const { provider } = model.account(c.accountId);
   if (provider === 'local') return 'Drawn by the app: a local model has no screen of its own.';
-  if (!model.app.ownScreen[provider]) return `Drawn by the app: Setup > ${provider === 'gemini' ? 'Gemini' : 'Claude'} chats is on "No screen".`;
+  if (!model.app.ownScreen[provider]) return `Drawn by the app: Settings > Chats > ${provider === 'gemini' ? 'Gemini' : 'Claude'} chats is on "No screen".`;
   if (!startsOnScreen(model.app.ownScreen, provider, c, model.project(c.projectId)))
     return "Drawn by the app: agy asks in each new folder whether you trust it, so a Gemini chat has its real screen only in the project's own folder.";
   return 'Drawn by the app: this chat started without a screen. Stop it and start it again to get its real one.';
@@ -29,7 +30,7 @@ export function whyNoScreen(model: Model, c: Chat): string | null {
 
 export function NoScreen({ model, c }: { model: Model; c: Chat }) {
   const why = whyNoScreen(model, c);
-  return why && <div className="ro live">{why}</div>;
+  return why && <p className="cp-foot">{why}</p>;
 }
 
 const HINT_MS = 400;
@@ -97,25 +98,23 @@ export function Screen(props: {
           onAnswer={(allow) => void run({ type: 'answer_permission', chatId: c.id, requestId: o.requestId, allow }).then(() => props.onAnswered(c.id, o.requestId))}
         />
       ))}
-      {c.screenWaits && (
-        <div className="ro" role="status">
-          {c.screenWaits}
-        </div>
-      )}
       {c.runs === 'screen' ? (
         <Live c={c} run={run} draft={props.draft} onDrafted={props.onDrafted} />
       ) : starts || c.state === 'starting' ? (
-        <div className="screen" data-look={theme}>
+        <div className="screen" style={{ background: THEMES[theme].background, color: THEMES[theme].foreground }}>
           <p>Starting {cli}…</p>
         </div>
       ) : (
         <>
-          <div className="ro">
-            {cli} does not run here now.{' '}
-            <button className="mini" onClick={() => void start()}>
-              Start it
-            </button>
-          </div>
+          <MessageBar
+            actions={
+              <Button small onClick={() => void start()}>
+                Start it
+              </Button>
+            }
+          >
+            {cli} does not run here now.
+          </MessageBar>
           {props.children}
         </>
       )}
@@ -150,7 +149,7 @@ function Live({ c, run, draft, onDrafted }: { c: Chat; run: Run; draft: string; 
       const shown = el.querySelector('.xterm-screen')?.getBoundingClientRect();
       if (!shown?.width || !shown.height || el.clientWidth < 40 || el.clientHeight < 40) return; // hidden
       if (term.options.fontSize === look.size) cell = { width: shown.width / term.cols, height: shown.height / term.rows };
-      const [width, height] = [el.clientWidth - 24, el.clientHeight - 12];
+      const [width, height] = [el.clientWidth - 24, el.clientHeight - 24];
       const cols = Math.max(20, Math.floor(width / cell.width));
       const rows = Math.max(5, Math.floor(height / cell.height));
       if (focus || cols !== wish.cols || rows !== wish.rows) {
@@ -283,11 +282,9 @@ function Live({ c, run, draft, onDrafted }: { c: Chat; run: Run; draft: string; 
   }, [draft, onDrafted]);
   return (
     <div className="screen-box">
-      <div className="screen" data-look={theme} ref={box} />
+      <div className="screen" style={{ background: THEMES[theme].background }} ref={box} />
       {other && (
-        <div className="screen-hint" role="status">
-          Shown at the size of your terminal window. Click the screen to use it at this size.
-        </div>
+        <MessageBar className="screen-hint">Shown at the size of your terminal window. Click the screen to use it at this size.</MessageBar>
       )}
     </div>
   );

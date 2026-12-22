@@ -41,6 +41,7 @@ export interface ShellLines {
 export type ShellLinesAction = 'look' | 'preview' | 'add' | 'remove';
 
 export interface OrchestratorBridge {
+  times: string | undefined; // how this Mac writes times, as a locale (times.ts)
   connection(): Promise<ConnectionInfo>;
   setRunningCount(n: number): void; // chats that would stop if the app quit now
   notify(n: { chatId: string; title: string; body: string }): void; // a Mac notification

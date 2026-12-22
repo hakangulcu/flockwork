@@ -2,8 +2,10 @@
 // A tool call and its result are one row; a subagent's tool calls sit under its call; runs of reads and
 // searches collapse into one row with a count.
 import type { ChatAgent, FileDiff, Id, ImageRef, TranscriptEvent, TranscriptItem, UserQuestion } from '../shared/protocol';
+import { cutOf } from '../shared/cuts';
 import { toolArgs } from '../shared/describe';
 import { preview } from './markdown';
+import { asSettings } from './settingsName';
 import type { Said } from './state/live';
 
 export interface ToolCall {
@@ -141,12 +143,12 @@ export function buildRows(events: TranscriptEvent[], live = true, said: readonly
         // The CLI sends an API error as a text of the chat first, and then as the turn's error: one line is enough.
         const last = rows.at(-1);
         if (last?.kind === 'text' && last.text.trim() === item.text.trim()) rows.pop();
-        rows.push({ kind: 'error', key, text: item.text });
+        rows.push({ kind: 'error', key, text: asSettings(item.text) });
         break;
       }
       case 'note':
-        stopAll();
-        rows.push({ kind: 'note', key, text: item.text });
+        if (cutOf(item.text)) stopAll();
+        rows.push({ kind: 'note', key, text: asSettings(item.text) });
         break;
       case 'turn_end':
         stopAll();

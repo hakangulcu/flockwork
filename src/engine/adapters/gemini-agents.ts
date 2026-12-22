@@ -4,7 +4,7 @@
 // message too. <brain>/<parent>/.system_generated/subagents/<id>.json says when it was killed, not when it is done or when
 // the user canceled it: of that its parent gets a message. Its descriptor there holds its session (conversationId) and the
 // Role it was given: a chat without a screen learns of a subagent from that file, as its tool result need not name it.
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { TranscriptItem } from '../../shared/protocol.js';
 import { Tail } from './cli-screen.js';
@@ -41,6 +41,10 @@ interface Child {
 export class GeminiAgents {
   private readonly children = new Map<string, Child>();
   private readonly pending = new Map<string, { parent: string; call: Call; at: number }>(); // calls whose subagent is not found yet
+  // For agents that ran before the app looked. since: when the CLI began that has the session open now. What last wrote
+  // before that has ended, with or without a word. when: the time of the line that is read.
+  since = 0;
+  when: string | null = null;
   private readonly old = new Set<string>(); // subagents of earlier runs of the session: none of these calls started them
 
   constructor(
@@ -70,7 +74,7 @@ export class GeminiAgents {
   }
 
   private begin(parent: string, call: Call, id: string): void {
-    if (this.children.has(id)) return;
+    if (this.children.has(id) || (this.since && this.wroteAt(id) < this.since)) return;
     const child: Child = { id, parent, call, tail: new Tail(logOf(this.brain, id), 0, () => this.read(child), this.unreadable), calls: [], tasks: new Set(), working: true, answer: null, words: '', final: false, failed: false, at: Date.now(), seen: false, endedAt: 0, held: true, read: false };
     this.children.set(id, child);
     this.works(child);
@@ -84,6 +88,16 @@ export class GeminiAgents {
       this.read(child);
       if (child.working) this.settle(child);
     }
+  }
+
+  // All that was read until now was written before: who has been quiet since then?
+  past(): void {
+    for (const child of this.children.values()) child.at = Math.min(child.at, this.wroteAt(child.id) || child.at);
+    this.look();
+  }
+
+  private wroteAt(id: string): number {
+    return statSync(logOf(this.brain, id), { throwIfNoEntry: false })?.mtimeMs ?? NaN;
   }
 
   // Does the turn of this session wait for an agent it started? Until it has read what that one told it.
@@ -118,11 +132,15 @@ export class GeminiAgents {
     for (const line of child.tail.read()) {
       child.at = Date.now();
       child.seen = true;
+      const { when } = this;
+      this.when = typeof line.created_at === 'string' ? line.created_at : null;
       try {
         this.onLine(child, line);
       } catch (error) {
         // A line this adapter does not understand must never reach the engine as an exception.
         this.unreadable(failedOn(line.type, error));
+      } finally {
+        this.when = when;
       }
     }
   }

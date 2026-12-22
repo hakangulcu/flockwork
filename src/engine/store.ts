@@ -81,6 +81,14 @@ const MIGRATIONS: string[] = [
   `
   CREATE TABLE chat_handoff (chat_id TEXT PRIMARY KEY, data TEXT NOT NULL);
   `,
+  // For the trail of an order (trail.ts): where the turns of a chat begin and end, its agents, what it sent when, and the
+  // answers.
+  `
+  CREATE INDEX IF NOT EXISTS transcript_turns ON transcript (chat_id, seq) WHERE json_extract(item, '$.type') IN ('user_text', 'turn_end');
+  CREATE INDEX IF NOT EXISTS transcript_agents ON transcript (chat_id, json_extract(item, '$.callId'), seq) WHERE json_extract(item, '$.type') = 'subagent';
+  CREATE INDEX IF NOT EXISTS messages_from ON messages (json_extract(data, '$.from'), json_extract(data, '$.at'));
+  CREATE INDEX IF NOT EXISTS messages_reply ON messages (json_extract(data, '$.replyTo')) WHERE json_extract(data, '$.replyTo') IS NOT NULL;
+  `,
 ];
 
 export interface ForkHandoff {
@@ -157,11 +165,15 @@ const parse = <T>(row: Row | undefined): T | undefined => (row ? (JSON.parse(Str
 export class Store {
   readonly db: DatabaseSync;
   private inAtomic = false;
+  private keepNow = false; // this transaction holds something that must not be lost
 
+  // NORMAL: a write does not wait for the disk, so the engine does not stand still while the disk is busy. An end of the
+  // app, also a kill, loses nothing. A power cut or a crash of macOS can take the last writes, always the newest ones and
+  // never a part of a transaction: a chat then reads a message twice. What must not be lost waits for the disk (keep).
   constructor(dataDir: string) {
     mkdirSync(dataDir, { recursive: true });
     this.db = new DatabaseSync(path.join(dataDir, 'orchestrator.db'));
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 2000;');
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 2000;');
     this.migrate();
   }
 
@@ -188,6 +200,14 @@ export class Store {
     this.db.close();
   }
 
+  // Waits until the disk has all that was written so far: a write that waits takes those before it with it, and this one
+  // changes nothing. Not Node's fsync, which also empties the drive's own cache, 20 ms and more each time.
+  keep(): void {
+    if (this.inAtomic) return void (this.keepNow = true);
+    this.keepNow = false;
+    this.db.exec(`PRAGMA synchronous = FULL; PRAGMA user_version = ${this.schemaVersion}; PRAGMA synchronous = NORMAL;`);
+  }
+
   // Writes that belong together: an engine that dies in between leaves all of them or none. An error undoes nothing, as
   // the engine's memory keeps what was done before it.
   atomic<T>(write: () => T): T {
@@ -199,6 +219,7 @@ export class Store {
     } finally {
       this.inAtomic = false;
       this.db.exec('COMMIT');
+      if (this.keepNow) this.keep();
     }
   }
 
@@ -297,6 +318,7 @@ export class Store {
 
   putHandoff(chatId: Id, handoff: ChatHandoff): void {
     this.db.prepare('INSERT OR REPLACE INTO chat_handoff (chat_id, data) VALUES (?, ?)').run(chatId, JSON.stringify(handoff));
+    if (handoff.geminiPlan) this.keep(); // it says how to undo what is about to be done to files
   }
 
   dropHandoff(chatId: Id): void {
@@ -312,6 +334,7 @@ export class Store {
          ON CONFLICT(id) DO UPDATE SET to_id = excluded.to_id, status = excluded.status, data = excluded.data`,
       )
       .run(message.id, message.to, message.kind, message.status, JSON.stringify(message));
+    if (message.status === 'queued') this.keep(); // its sender hears that it goes to the chat
   }
 
   getMessage(id: Id): Message | undefined {
@@ -446,10 +469,13 @@ export class Store {
   /* transcript */
 
   appendTranscript(chatId: Id, at: string, item: TranscriptItem): TranscriptEvent {
-    const row = this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS s FROM transcript WHERE chat_id = ?').get(chatId) as Row;
-    const seq = Number(row.s) + 1;
+    const seq = this.lastSeq(chatId) + 1;
     this.db.prepare('INSERT INTO transcript (chat_id, seq, at, item) VALUES (?, ?, ?, ?)').run(chatId, seq, at, JSON.stringify(item));
     return { chatId, seq, at, item };
+  }
+
+  lastSeq(chatId: Id): number {
+    return Number((this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS s FROM transcript WHERE chat_id = ?').get(chatId) as Row).s);
   }
 
   // The chat's newest transcript item, or its newest of one type. The user's shell commands are no part of its turns.
@@ -466,6 +492,13 @@ export class Store {
     return row ? (JSON.parse(String(row.item)) as Extract<TranscriptItem, { type: T }>) : undefined;
   }
 
+  // Does the chat's transcript have this message?
+  showsMessage(chatId: Id, messageId: Id): boolean {
+    return !!this.db
+      .prepare("SELECT 1 FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') IN ('user_text', 'turn_end') AND json_extract(item, '$.messageId') = ? LIMIT 1")
+      .get(chatId, messageId);
+  }
+
   // The newest `limit` messages of one kind to a chat, oldest first.
   lastMessagesTo(toId: Id, kind: Message['kind'], limit: number): Message[] {
     const rows = this.db.prepare('SELECT data FROM messages WHERE to_id = ? AND kind = ? ORDER BY seq DESC LIMIT ?').all(toId, kind, limit) as Row[];
@@ -478,6 +511,27 @@ export class Store {
         .prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq > ? ORDER BY seq LIMIT ?')
         .all(chatId, afterSeq, limit) as Row[]
     ).map((r) => ({ chatId, seq: Number(r.seq), at: String(r.at), item: JSON.parse(String(r.item)) as TranscriptItem }));
+  }
+
+  // The messages that were given to the chat and after which it went on itself, not only an agent of it: it may have read
+  // them.
+  messagesPassed(chatId: Id): Set<Id> {
+    const ofType = (types: string) => `chat_id = ? AND json_extract(item, '$.type') IN (${types})`;
+    const rows = this.db
+      .prepare(`SELECT json_extract(item, '$.messageId') AS id FROM transcript WHERE ${ofType("'user_text'")} AND seq < (SELECT max(seq) FROM transcript WHERE ${ofType("'assistant_text', 'tool_call', 'thinking'")} AND json_extract(item, '$.subagentOf') IS NULL)`)
+      .all(chatId, chatId) as Row[];
+    return new Set(rows.flatMap((r) => (r.id ? [String(r.id)] : [])));
+  }
+
+  // What the transcript of a chat has of its agents: their calls and results ("<type> <call id>"), and the last state of each.
+  agentLines(chatId: Id): { steps: Set<string>; states: Map<string, string> } {
+    const rows = this.db
+      .prepare(`SELECT json_extract(item, '$.type') AS type, json_extract(item, '$.callId') AS id, json_extract(item, '$.status') AS status FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') IN ('tool_call', 'tool_result', 'subagent') ORDER BY seq`)
+      .all(chatId) as Row[];
+    return {
+      steps: new Set(rows.flatMap((r) => (r.type === 'subagent' ? [] : [`${r.type} ${r.id}`]))),
+      states: new Map(rows.flatMap((r) => (r.type === 'subagent' ? [[String(r.id), String(r.status)] as const] : []))),
+    };
   }
 
   // The newest `limit` transcript events of a chat, oldest first.

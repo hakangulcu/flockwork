@@ -1,25 +1,7 @@
-// Pure helpers for the "Needs you" triage queue: keeps row order stable while
-// chats arrive or leave so nothing jumps under the mouse.
-import type { Chat, Id } from '../shared/protocol';
-import { Model, asksThere, awaitsAnswer, foundPlace, isQuiet, restsOnYou, wantsTo } from './model';
-
-// Initial ordering when the popover opens: active prompts first, then other waiting/quiet/trouble chats.
-export function needsRank(model: Model, c: Chat): number {
-  if (awaitsAnswer(c)) return 0;
-  if (c.screenWaits || restsOnYou(c)) return 1;
-  if (isQuiet(c)) return 2;
-  return 3;
-}
-
-// Keep every still-present id in its previous position and append newly arrived ids at the end.
-export function stableOrder(prev: readonly Id[], current: readonly Id[]): Id[] {
-  const cur = new Set(current);
-  const kept = prev.filter((id) => cur.has(id));
-  const seen = new Set(kept);
-  const added = current.filter((id) => !seen.has(id));
-  const next = [...kept, ...added];
-  return next.length === prev.length && next.every((id, i) => id === prev[i]) ? (prev as Id[]) : next;
-}
+// What a chat needs from the user, in full.
+import type { Chat } from '../shared/protocol';
+import { Model, asksThere, foundPlace, wantsTo } from './model';
+import { asSettings } from './settingsName';
 
 // Full-text details for a chat that needs the user, never ellipsized.
 export function needsDetail(model: Model, c: Chat): {
@@ -55,7 +37,7 @@ export function needsDetail(model: Model, c: Chat): {
     return { headline: 'Asked you', body: ask.raw ?? 'Open the chat to answer.', pending: null, questions: [] };
   }
   if (asksThere(c)) return { headline: 'Asks you something', body: `Answer it in ${foundPlace(c, 'its')}.`, pending: null, questions: [] };
-  if (c.screenWaits) return { headline: 'Waiting on its screen', body: c.screenWaits, pending: null, questions: [] };
+  if (c.screenWaits) return { headline: 'Waiting on its screen', body: asSettings(c.screenWaits), pending: null, questions: [] };
   if (c.needs?.length) {
     return {
       headline: 'Needs you',
@@ -69,7 +51,7 @@ export function needsDetail(model: Model, c: Chat): {
     const err = [...items].reverse().find((e) => e.item.type === 'error')?.item;
     return {
       headline: 'Crashed',
-      body: err?.type === 'error' ? err.text : 'Open the chat to see what happened.',
+      body: err?.type === 'error' ? asSettings(err.text) : 'Open the chat to see what happened.',
       pending: null,
       questions: [],
     };

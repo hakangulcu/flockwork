@@ -197,6 +197,8 @@ export interface ChatProcess {
   canRestart?(): boolean; // nothing would be lost: no turn, no background task, nothing half typed
   // End the current turn and the command that runs in it, keep the chat. Returns the sendNow texts the CLI had not read.
   interrupt(): Promise<string[]>;
+  // Which of those the CLI runs by itself now, as its next turn: right after an interrupt, where it cannot give them back.
+  goesOnWith?(): string[];
   // End the turn, the process and everything it runs; the session can be continued later. Resolves when all is gone.
   stop(): Promise<void>;
   kill(): Promise<void>; // for a stop that takes too long: ends the process and everything below it, in any group
@@ -312,7 +314,7 @@ export interface Adapter {
   peerLines?(account: Account, sessionId: string, since: number): Promise<ImportedTranscriptEntry[]>;
   // Of a session that is open outside. Null: the CLI does not say.
   outsideStatus?(sessionId: string): Promise<OutsideStatus | null>;
-  // Claude: when the process that has it open began (ms). Null: not known yet.
+  // When the process that has it open began (ms). Null: not known yet.
   openSince?(sessionId: string): number | null;
   // Resolves the session transcript file path on disk (read only), if available.
   sessionFile?(account: Account, sessionId: string, cwd: string): string | null;

@@ -2,6 +2,8 @@
 // runs the "title" command of --settings, in the order the real one does (1.6.0). It starts the MCP server of the app's
 // plugin for real, when /mcp opens.
 // Usage: node fake-agy-screen.mjs <scenario.json> <agy args...>
+// orders?: a file in the scenario (fake-orders.mjs): a prompt that names one of its orders does that; `-p <order>` runs it without
+// a screen, it asks for trust once per folder and account, and what is no chat goes to fake-agy.mjs.
 // Scenario: { record, home, trust?: true (asks first; Enter is yes, "2" is no), quietTrust?: true (its state does not tell of that question), slowStep?: true (what Alt+M sends never reaches the
 // model before the turn ends), losesEnter?: true (the first one after a message), pearLag?: ms (until a prompt with that word
 // is taken), trustTakes?: ms (from the answer until the question is gone), trustLag?: ms (from then until it has started), asksAfter?: ms (from its start until a question opens, in
@@ -24,8 +26,13 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
+import { agyAgents, follow, ordersOf, PRINT_MS, shell, spent, trustedIn } from './fake-orders.mjs';
 
 const [scenarioPath, ...args] = process.argv.slice(2);
+if (['models', '--version', 'login', 'usage', 'acp'].includes(args[0]) && JSON.parse(fs.readFileSync(scenarioPath, 'utf8')).orders) {
+  await import('./fake-agy.mjs');
+  await new Promise(() => {}); // that one ends the process
+}
 if (args[0] === 'models') {
   console.log('Fetching available models...\ngemini-4-neon-high\tGemini Neon (High)\ngemini-4-neon-low\tGemini Neon (Low)');
   process.exit(0);
@@ -33,10 +40,12 @@ if (args[0] === 'models') {
 const scenario = JSON.parse(fs.readFileSync(scenarioPath, 'utf8'));
 const record = (entry) => fs.appendFileSync(scenario.record, JSON.stringify(entry) + '\n');
 const arg = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
-const settings = JSON.parse(fs.readFileSync(arg('--settings'), 'utf8'));
-const plugin = path.join(arg('--add-dir'), '.agents/plugins/orchestrator');
-const server = JSON.parse(fs.readFileSync(path.join(plugin, 'mcp_config.json'), 'utf8')).mcpServers.orchestrator;
-const rules = fs.readdirSync(path.join(plugin, 'rules')).map((f) => fs.readFileSync(path.join(plugin, 'rules', f), 'utf8'));
+if (scenario.orders) process.title = ['agy', ...args].join(' '); // ps shows it as it shows the real one
+const prints = arg('-p');
+const settings = prints ? {} : JSON.parse(fs.readFileSync(arg('--settings'), 'utf8'));
+const plugin = path.join(arg('--add-dir') ?? '', '.agents/plugins/orchestrator');
+const server = prints ? null : JSON.parse(fs.readFileSync(path.join(plugin, 'mcp_config.json'), 'utf8')).mcpServers.orchestrator;
+const rules = prints ? [] : fs.readdirSync(path.join(plugin, 'rules')).map((f) => fs.readFileSync(path.join(plugin, 'rules', f), 'utf8'));
 record({
   kind: 'start',
   args,
@@ -68,8 +77,9 @@ let stale = true; // at first the title command gets a model and a mode that are
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const signal = (state, kind, msg) => `\x1b]7501;state=${state}${kind ? `:kind=${kind}` : ''}:app=antigravity${msg ? `:msg=${Buffer.from(msg).toString('base64')}` : ''}\x1b\\`;
-const draw = () => process.stdout.write(`\r\x1b[K> ${line}`);
+const draw = () => prints || process.stdout.write(`\r\x1b[K> ${line}`);
 const title = () =>
+  settings.title &&
   execFileSync('/bin/sh', ['-c', settings.title.command], {
     input: JSON.stringify({
       conversation_id: session,
@@ -84,7 +94,7 @@ const title = () =>
 const say = (state, kind, msg) => {
   agent = { working: 'working', blocked: 'tool_use' }[state] ?? 'idle';
   asking = state === 'blocked' && kind === 'permission';
-  process.stdout.write(signal(state, kind, msg));
+  if (!prints) process.stdout.write(signal(state, kind, msg));
   title();
 };
 const log = (entry, of = session) => {
@@ -104,6 +114,7 @@ const input = (text) => {
 
 async function run(text) {
   session ||= randomUUID();
+  holds();
   input(text);
   let ended;
   const stopped = new Promise((resolve) => (ended = resolve));
@@ -112,7 +123,8 @@ async function run(text) {
   turn = { stop: () => ended(null), next };
   if (scenario.sayLag) await sleep(scenario.sayLag); // its log is ahead of its state
   say('working');
-  const answer = await Promise.race([stopped, work(text.trim().split(/\s/)[0], text, more)]);
+  const order = orderIn(text);
+  const answer = await Promise.race([stopped, order ? sleep(prints ? PRINT_MS : 0).then(() => follow(order, obeys, orderIn)) : work(text.trim().split(/\s/)[0], text, more)]);
   turn = dialog = null;
   if (answer === null) {
     // Esc: what the model has not read stands in the line again.
@@ -121,7 +133,8 @@ async function run(text) {
     queued = [];
     say('idle');
   } else {
-    if (answer) model({ content: answer, ...(text.startsWith('RENAMED') ? { type: 'MODEL_REPLY' } : {}) });
+    if (prints) console.log(JSON.stringify({ conversation_id: session, status: 'SUCCESS', response: answer }));
+    if (answer) model({ content: answer, ...(order && spent), ...(text.startsWith('RENAMED') ? { type: 'MODEL_REPLY' } : {}) });
     say('done', null, answer);
   }
   draw();
@@ -129,6 +142,34 @@ async function run(text) {
   if (waiting.length) await run(waiting.join('\n'));
 }
 
+/* ---------- orders (fake-orders.mjs) ---------- */
+
+const orderIn = ordersOf(scenario);
+const cliDir = () => path.join(scenario.useEnvHome || !scenario.home ? process.env.HOME : scenario.home, '.gemini/antigravity-cli');
+let held = null;
+// The real one holds this file open while it has the conversation.
+function holds() {
+  if (!scenario.orders || held === session) return;
+  held = session;
+  fs.mkdirSync(path.join(cliDir(), 'presence'), { recursive: true });
+  fs.openSync(path.join(cliDir(), 'presence', `${session}.lock`), 'a');
+}
+const uses = async (name, callArgs, run) => {
+  model({ ...spent, tool_calls: [{ name, args: callArgs }] });
+  const { text, ...more } = await run();
+  result({ content: text, ...more });
+  return text;
+};
+const obeys = {
+  tool: (name, callArgs) =>
+    uses(`mcp_orchestrator_orchestrator_${name}`, callArgs, async () => {
+      const answer = await mcp.ask('tools/call', { name, arguments: callArgs });
+      return { text: answer.content.map((c) => c.text).join('\n'), ...(answer.isError ? { status: 'ERROR' } : {}) };
+    }),
+  command: (line) => uses('run_command', { CommandLine: line }, () => shell(line).then(({ code, out }) => ({ text: out, exit_code: code }))),
+  write: (file, text) => uses('write_to_file', { TargetFile: path.join(process.cwd(), file), CodeContent: text }, async () => (fs.writeFileSync(file, text), { text: 'ok' })),
+  agents: (jobs) => agyAgents(jobs, session, cliDir(), log),
+};
 // One subagent in the log of its own session, as agy 1.6.1 writes it.
 const child = (id) => ({
   told: (text) => log({ source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: text }, id),
@@ -384,6 +425,10 @@ function press(k) {
   draw();
 }
 
+if (prints) {
+  await run(prints);
+  process.exit(0);
+}
 process.stdin.setRawMode(true);
 process.stdin.setEncoding('utf8');
 let pending = '';
@@ -392,15 +437,17 @@ process.stdin.on('data', (data) => {
   if (pending.lastIndexOf('\x1b[200~') > pending.lastIndexOf('\x1b[201~')) return; // the rest of the paste follows
   const all = pending;
   pending = '';
-  record({ kind: 'keys', data: all });
+  record({ kind: 'keys', data: all, pid: process.pid });
   for (const k of all.match(/\x1b\[200~[\s\S]*?\x1b\[201~|\x1bm|\x1b\[Z|[\s\S]/gu) ?? []) press(k);
 });
 process.stdout.write(`\x1b[?2004hagy ${process.stdout.columns}x${process.stdout.rows}\r\n${signal('blocked', 'auth', 'Sign in required')}`);
 await sleep(30);
-if (scenario.trust) {
+const trust = scenario.orders && scenario.trust ? trustedIn(path.join(process.env.HOME, '.gemini/fake-trusted.json'), process.cwd()) : null;
+if (trust ? !trust.yes : scenario.trust) {
   const yes = new Promise((resolve) => (dialog = (key) => (key === '2' ? process.exit(1) : key === '\r' && resolve())));
   process.stdout.write(`${process.cwd()}\r\n\r\nDo you trust this folder?\r\n\r\n> 1. Yes, I trust this folder\r\n  2. No, exit\r\n${scenario.quietTrust ? '' : signal('blocked', 'permission', 'Trust this folder?')}`);
   await yes;
+  trust?.keep();
   dialog = null;
   await sleep(scenario.trustTakes ?? 0);
   process.stdout.write('\x1b[2J\x1b[H');

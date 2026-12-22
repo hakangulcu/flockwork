@@ -22,7 +22,7 @@ import { IN_CHAT } from '../../shared/orch.js';
 import type { Account, LocalAccountConfig, LocalLoadedModel, LocalProbeResult, ModelInfo } from '../../shared/protocol.js';
 import { ClaudeChat, CLAUDE_MISSING, STREAM_ARGS, TESTED_CLAUDE_VERSIONS } from './claude.js';
 import { READER_SUBAGENT_HOOK, claudeArgs, claudeConfigRoot, hasTranscript, num, type Json } from './claude-common.js';
-import { expandHome, findCli, parseVersion, runCommand } from './common.js';
+import { expandHome, findCli, parseVersion, removeDir, runCommand } from './common.js';
 import { TOOL_TIMEOUT_MS, type AccountProbe, type Adapter } from './types.js';
 
 export const LOCAL_ENV_ALLOWLIST = ['HOME', 'PATH', 'USER', 'SHELL', 'TERM', 'LANG', 'TMPDIR', IN_CHAT] as const;
@@ -548,7 +548,7 @@ export function createLocalAdapter(options: LocalAdapterOptions = {}): Adapter {
       };
 
       const dir = newDir();
-      const cleanup = () => rmSync(dir, { recursive: true, force: true });
+      const cleanup = () => removeDir(dir);
       try {
         const settingsFile = path.join(dir, 'settings.json');
         writeFileSync(settingsFile, JSON.stringify(settingsObj), { mode: 0o600, flag: 'wx' });

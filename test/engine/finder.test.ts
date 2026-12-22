@@ -11,7 +11,7 @@ import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import type { OpenSession } from '../../src/engine/adapters/types.js';
-import type { RepoEntry, TakenOver, TranscriptEvent } from '../../src/shared/protocol.js';
+import type { RepoEntry, TakenOver, Trail, TranscriptEvent } from '../../src/shared/protocol.js';
 import { Store } from '../../src/engine/store.js';
 import { ACCOUNTS, git, startHarness, type Harness, type ToolReply } from './harness.js';
 
@@ -81,7 +81,7 @@ async function open(sid: string, cwd: string, args = '', record: Record<string, 
     },
   };
 }
-const chats = () => h.engine.snapshot().chats;
+const chats = () => h.chats();
 const projectOf = (name: string) => h.engine.snapshot().projects.find((p) => p.id === h.chat(name)?.projectId);
 const looks = (ms = 250) => new Promise((r) => setTimeout(r, ms)); // a dozen looks
 const NEW_LOOKS = 1_300; // what the records say is read again after a second
@@ -338,9 +338,9 @@ it('ends the agents of a chat with its terminal, and takes none of them for aliv
   const dir = repo('code/app');
   session('s-1', dir, 'Fix the login');
   write(fileOf('s-1', dir), said(dir, 'u1', 'Again'), calls('c-a', 'Agent', { description: 'x' }));
+  const cli = await open('s-1', dir); // first: an agent that wrote before this process began has ended with an earlier one
   const a = agentOf('s-1', dir, 'a', { toolUseId: 'c-a' });
   a.does(runs('a-1', 'npm test'));
-  const cli = await open('s-1', dir);
   await start();
   await h.waitFor(() => h.chat('Fix the login'), 'the chat');
   await saw('Fix the login', ['- > a: working, Running npm test']);
@@ -470,6 +470,9 @@ it('makes a found chat one of the app when the user imports it, with nothing twi
   h.scripts.set('Fix the login', () => 'on it');
   await h.cmd({ type: 'send', chatId: id, text: 'go on' });
   await h.waitFor(() => h.turns.find((t) => t.result === 'on it'), 'it goes on in the app');
+  const trail = async (seq?: number) => (await h.cmd<Trail>({ type: 'get_trail', of: { chatId: id, ...(seq ? { seq } : {}) } })).steps.map((s) => [s.text, s.state, !!s.fromFile]);
+  expect((await trail(1))[0]).toEqual(['Fix the login', 'done', true]);
+  expect(await trail()).toEqual([['go on', 'done', false]]);
 });
 
 it('goes on here with a closed chat: the same session, now a chat of the app in a project of the user, and no turn starts by itself', async () => {
@@ -534,6 +537,13 @@ it('goes on in a copy of a chat that is still open, in the task it stands in and
   await h.waitFor(() => replies.length, 'the answer');
   expect(replies[0]).toMatchObject({ isError: false, text: expect.stringContaining('the answer') });
   expect(h.claude.started.find((s) => s.name === 'Beta')!.options).toMatchObject({ resumeSessionId: 's-1', forkSession: true, cwd: below });
+  // The order that goes on in the terminal ends in the copy where the copy began. What it is asked here is another one.
+  const { seq } = (await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId: h.chat('Beta').id, afterSeq: 0 })).find((e) => e.item.type === 'tool_call')!;
+  const there = (await h.cmd<Trail>({ type: 'get_trail', of: { chatId: h.chat('Beta').id, seq } })).steps;
+  expect(there.map((s) => [s.kind, s.state])).toEqual([['order', 'stopped'], ['file', 'stopped']]);
+  expect(there[0]).toMatchObject({ text: 'And the tests', fromFile: true });
+  const { steps } = await h.cmd<Trail>({ type: 'get_trail', of: { chatId: h.chat('Beta').id } });
+  expect(steps.map((s) => [s.kind, s.text, !!s.fromFile])).toEqual([['order', 'go', false], ['ask', 'what is it?', false]]);
 });
 
 it('goes on here with a chat that left the map, in the repository it was in, and removes one for good', async () => {
@@ -558,6 +568,34 @@ it('goes on here with a chat that left the map, in the repository it was in, and
   expect(chats().map((c) => c.id)).toEqual([login]);
   expect(projectOf('Fix the login')).toMatchObject({ found: false, repoPath: dir, baseBranch: 'trunk' });
   expect((await lines('Fix the login')).slice(0, 2)).toEqual(['Fix the login', 'Done.']);
+});
+
+it('keeps the order that was cut in the terminal apart from the one the user gives here, in the trail of each, also while the chat is off the map', async () => {
+  const dir = repo('code/app');
+  session('s-1', dir, 'Fix the login');
+  const cli = await open('s-1', dir);
+  await start();
+  await h.waitFor(() => h.chat('Fix the login'), 'the chat');
+  const { id } = h.chat('Fix the login');
+  write(fileOf('s-1', dir), said(dir, 'n1', 'And the tests'), { type: 'assistant', uuid: 'n2', message: { model: 'sonnet', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'npm test' } }] } }, result('t1', '9 passed'));
+  await until(async () => (await lines('Fix the login')).includes('9 passed'), 'its work there');
+  cli.close(); // in the middle of the turn
+  await h.waitFor(() => h.chat('Fix the login').closedAt, 'closed');
+  const trail = (seq?: number) => h.cmd<Trail>({ type: 'get_trail', of: { chatId: id, seq } });
+  const cut = { live: false, steps: [{ text: 'And the tests', state: 'stopped', fromFile: true }, { text: 'npm test' }] };
+  clock += 31 * MINUTE;
+  await h.waitFor(() => !chats().length, 'off the map');
+  expect(await trail()).toMatchObject(cut);
+
+  await h.cmd({ type: 'take_over_chat', chatId: id });
+  h.scripts.set('Fix the login', () => 'Pushed');
+  await h.cmd({ type: 'send', chatId: id, text: 'Now push it' });
+  await h.waitFor(() => h.turns.some((t) => t.result === 'Pushed') && h.chat('Fix the login').state !== 'working', 'the turn here');
+  const { steps } = await trail();
+  expect(steps).toMatchObject([{ kind: 'order', text: 'Now push it', state: 'done' }]);
+  expect(steps[0]!.fromFile).toBeUndefined();
+  const before = steps[0]!.rows!.ranges[0]![0] - 1;
+  expect(await trail(before)).toMatchObject(cut);
 });
 
 it('keeps a repository below a project without git apart from it, on the map and from the history, and brings that project back', async () => {
@@ -1007,10 +1045,13 @@ it('goes on here with a chat that a command started: under its caller, never as 
   await h.cmd({ type: 'restart_chat', chatId: beta.id });
   await h.waitFor(() => h.claude.started.length, 'its CLI');
 
+  clock += MINUTE; // the lines of its file have the real time
   // The caller runs it again: the app's own CLI lets go of the session, and what the user writes waits for the end of the run.
   const second = await startedBy(alpha.pid, 'python3 ask.py "again"', 's-b', temp);
   await h.waitFor(() => h.chat(beta.name).openElsewhere, 'the second run');
-  write(b, said(temp, 'q2', 'And the risks?'), answered('a2', 'None'));
+  write(b, said(temp, 'q2', 'And the risks?'));
+  await h.waitFor(() => messages().length === 3, 'the second ask'); // that it is open is seen elsewhere, and maybe before the look that says who runs it
+  write(b, answered('a2', 'None'));
   await expect(h.cmd({ type: 'send', chatId: beta.id, text: 'mine' })).rejects.toThrow('read only until it is closed there');
   second.close();
   await h.waitFor(() => messages().length === 4 && !h.chat(beta.name).openElsewhere, 'its end');
@@ -1023,6 +1064,15 @@ it('goes on here with a chat that a command started: under its caller, never as 
   expect(h.engine.snapshot().messages.filter((m) => m.to === h.chat('Alpha').id && m.kind === 'note')).toEqual([]);
   expect(h.chat(beta.name)).toMatchObject({ found: null, parentId: h.chat('Alpha').id });
   expect(h.claude.started).toHaveLength(2); // the one that let go, and one for this turn
+  // Each run belongs to the trail of its caller, and what the user asks here is an order of its own.
+  const trail = await h.cmd<Trail>({ type: 'get_trail', of: { chatId: beta.id } });
+  expect(trail.steps).toMatchObject([{ kind: 'order', text: 'mine', state: 'done' }]);
+  expect(trail.steps[0]!.fromFile).toBeUndefined();
+  for (const m of messages().filter((x) => x.kind === 'ask')) {
+    const run = await h.cmd<Trail>({ type: 'get_trail', of: { messageId: m.id } });
+    expect(run.steps.filter((s) => s.chatId === beta.id)).toMatchObject([{ kind: 'started', text: 'Review the plan', state: 'done', fromFile: true }, { kind: 'started', text: 'And the risks?', state: 'done', fromFile: true }]);
+    expect(run.at).toBe(`m:${m.id}`);
+  }
 
   // In a copy while it runs: what the run answers is not said to the copy.
   const third = await startedBy(alpha.pid, 'python3 ask.py "count"', 's-c', temp);
@@ -1032,6 +1082,7 @@ it('goes on here with a chat that a command started: under its caller, never as 
   expect(h.chat('Count the tests')).toMatchObject({ found: null, parentId: h.chat('Alpha').id, openElsewhere: false });
   await h.waitFor(() => messages()[4]!.status === 'failed', 'its ask');
   expect(messages()[4]!.statusReason).toBe('The app stopped showing that chat before it answered.');
+  expect((await h.cmd<Trail>({ type: 'get_trail', of: { chatId: h.chat('Count the tests').id } })).steps.at(-1)).toMatchObject({ kind: 'started', text: 'Count the tests', state: 'failed', fromFile: true, notes: expect.arrayContaining(['The app stopped showing that chat before it answered.']) });
   third.close();
   fs.rmSync(temp, { recursive: true });
 }, 20_000);

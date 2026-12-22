@@ -1,0 +1,613 @@
+// What the load test (docs/load-test.md) found, each in a run of its own.
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, promises, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
+import { processStart, type Process } from '../../src/engine/adapters/common.js';
+import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
+import { logOf } from '../../src/engine/adapters/gemini-log.js';
+import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
+import type { Adapter } from '../../src/engine/adapters/types.js';
+import { StartedChats } from '../../src/engine/started.js';
+import { Store } from '../../src/engine/store.js';
+import type { TranscriptEvent } from '../../src/shared/protocol.js';
+import { FakeAdapter, gate, git, startHarness, type Harness } from './harness.js';
+
+let h: Harness;
+const made: string[] = []; // folders of a test
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await h?.close();
+  h = undefined as never; // the next test may need none
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe('a chat that waits for a late answer', () => {
+  it.each([false, true])('works while it does something else, and waits again after it (moved to another account first: %s)', async (moved) => {
+    h = await startHarness({ askWaitMs: 50 });
+    await h.setup({ Asker: 'Claude Work', Slow: 'Claude Personal' });
+    const answer = gate();
+    const work = gate();
+    h.scripts.set('Slow', async () => (await answer.promise, 'the slow answer'));
+    h.scripts.set('Asker', async (p, ctx) => {
+      if (p === 'go') return (await ctx.call('ask', { chat: 'Slow', message: 'take your time' })).text;
+      if (p.includes('now this')) await work.promise;
+      return 'done';
+    });
+    const chatId = h.chat('Asker').id;
+    await h.cmd({ type: 'send', chatId, text: 'go' });
+    await h.waitFor(() => h.chat('Asker').state === 'waiting_for_chat' && h.turns.find((t) => t.chat === 'Asker')?.result, 'Asker waits');
+    if (moved) await h.cmd({ type: 'move_chat_account', chatId, accountId: h.account('Claude Personal').id });
+    await h.cmd({ type: 'send', chatId, text: 'now this' });
+    await h.waitFor(() => h.turns.filter((t) => t.chat === 'Asker').length === 2, 'its second turn');
+    await h.waitFor(() => h.chat('Asker').state === 'working', 'it works');
+    expect(h.chat('Asker').waitingFor).toBeNull();
+
+    work.open();
+    await h.waitFor(() => h.chat('Asker').state === 'waiting_for_chat', 'it waits again');
+    expect(h.chat('Asker').waitingFor).toBe(h.chat('Slow').id);
+    answer.open();
+    await h.waitFor(() => h.turns.filter((t) => t.chat === 'Asker').length === 3 && h.chat('Asker').state === 'finished_unread', 'it read the answer');
+  });
+});
+
+describe('the look for merges', () => {
+  it('asks git once for all tasks of a repository, and about a task only when its branch or the base moved', async () => {
+    const TASKS = 6;
+    h = await startHarness({ mergeLook: { firstMs: 200, waitingMs: 200, usualMs: 200 } });
+    const { projectId } = await h.setup({ Alpha: 'Claude Work' });
+    git(h.repo, 'remote', 'remove', 'origin');
+    const tasks = [];
+    for (let i = 0; i < TASKS; i++) tasks.push(await h.cmd<{ id: string; worktreePath: string; branch: string }>({ type: 'create_task', projectId, name: `Task ${i}` }));
+    const trace = path.join(h.dataDir, 'git-trace');
+    vi.stubEnv('GIT_TRACE', trace); // git writes there what it runs
+    const ran = () => (existsSync(trace) ? readFileSync(trace, 'utf8').split('\n').flatMap((l) => / git (\S+)/.exec(l.split('trace: built-in:')[1] ?? '')?.[1] ?? []) : []);
+    await h.waitFor(() => ran().filter((x) => x === 'log').length >= TASKS, 'the first look at every task');
+    await new Promise((r) => setTimeout(r, 300)); // its last question
+    writeFileSync(trace, '');
+    await h.waitFor(() => ran().length >= 6, 'some more looks');
+    expect(new Set(ran())).toEqual(new Set(['remote', 'for-each-ref']));
+
+    const { id, worktreePath, branch } = tasks[2]!;
+    writeFileSync(path.join(worktreePath, 'new.md'), 'new\n');
+    git(worktreePath, 'add', '.');
+    git(worktreePath, 'commit', '-q', '-m', 'the work');
+    git(h.repo, 'merge', '-q', '--ff-only', branch);
+    const of = (task: string) => h.engine.snapshot().tasks.find((t) => t.id === task)!;
+    await h.waitFor(() => of(id).merged, 'the merge is noticed');
+    expect(tasks.filter((t) => of(t.id).merged)).toHaveLength(1);
+  });
+});
+
+describe('the look for merges, when it knows a branch already', () => {
+  const setup = async () => {
+    h = await startHarness({ mergeLook: { firstMs: 100, waitingMs: 100, usualMs: 100 } });
+    const { projectId } = await h.setup({ Alpha: 'Claude Work' });
+    git(h.repo, 'remote', 'remove', 'origin');
+    return () => h.cmd<{ id: string; worktreePath: string; branch: string }>({ type: 'create_task', projectId, name: 'Fix login' });
+  };
+  const merged = (id: string) => h.engine.snapshot().tasks.find((t) => t.id === id)!.merged;
+  const works = (t: { worktreePath: string; branch: string }) => {
+    writeFileSync(path.join(t.worktreePath, 'new.md'), 'new\n');
+    git(t.worktreePath, 'add', '.');
+    git(t.worktreePath, 'commit', '-q', '-m', 'the work');
+    git(h.repo, 'merge', '-q', '--ff-only', t.branch);
+  };
+
+  it('a new task whose branch has the name and the commit of a merged one is not merged', async () => {
+    const create = await setup();
+    const first = await create();
+    works(first);
+    await h.waitFor(() => merged(first.id), 'the merge');
+    await h.cmd({ type: 'finish_task', taskId: first.id });
+    git(h.repo, 'branch', '-d', first.branch);
+    const second = await create();
+    expect(second.branch).toBe(first.branch);
+    await new Promise((r) => setTimeout(r, 1_000)); // some looks
+    expect(merged(second.id)).toBeFalsy();
+  });
+
+  it('one question that git could not answer does not hide a merge', async () => {
+    const create = await setup();
+    const task = await create();
+    await new Promise((r) => setTimeout(r, 500));
+    const bin = path.join(h.dataDir, 'bin');
+    mkdirSync(bin);
+    const real = execFileSync('which', ['git']).toString().trim();
+    writeFileSync(path.join(bin, 'git'), `#!/bin/sh\nif [ "$1" = log ] && [ "$2" = -g ] && mkdir ${bin}/failed 2>/dev/null; then exit 128; fi\nexec ${real} "$@"\n`, { mode: 0o755 });
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    works(task);
+    await h.waitFor(() => existsSync(path.join(bin, 'failed')), 'it fails once');
+    await h.waitFor(() => merged(task.id), 'the merge');
+  });
+});
+
+describe('the agents of an agy chat in a terminal, when the app begins to follow it', () => {
+  const MAIN = 'aaaaaaaa-0000-4222-8333-444444444444';
+  let root = '';
+  let since = 0; // when the CLI began
+  const spies: { mockRestore(): void }[] = [];
+  const at = (session: string) => logOf(geminiBrainDir({ configDir: null }, path.join(root, 'home')), session);
+  const steps = new Map<string, number>();
+  const log = (session: string, line: object) => {
+    const step = steps.get(session) ?? 0;
+    steps.set(session, step + 1);
+    mkdirSync(path.dirname(at(session)), { recursive: true });
+    writeFileSync(at(session), `${JSON.stringify({ step_index: step, status: 'DONE', created_at: new Date().toISOString(), ...line })}\n`, { flag: 'a' });
+  };
+  const user = (text: string) => log(MAIN, { type: 'USER_INPUT', content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>` });
+  const calls = (id: string, parent = MAIN) => log(parent, { type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'invoke_subagent', args: { Role: id, TypeName: 'self', Prompt: 'x' } }] });
+  const begins = (id: string, parent = MAIN) => {
+    log(id, { type: 'USER_INPUT', content: 'x' });
+    log(parent, { type: 'GENERIC', content: JSON.stringify({ conversationId: id }) });
+  };
+  const runs = (id: string, command: string) => log(id, { type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'run_command', args: { CommandLine: command } }] });
+  const ends = (id: string, parent = MAIN) => {
+    log(id, { type: 'GENERIC', content: 'ok' });
+    log(id, { type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'send_message', args: { Recipient: parent, Message: `${id} is done` } }] });
+    log(id, { type: 'GENERIC', content: 'Message sent.' });
+    log(id, { type: 'PLANNER_RESPONSE', content: 'told it' });
+    log(parent, { type: 'SYSTEM_MESSAGE', content: `[Message] timestamp=x sender=${id} priority=MESSAGE_PRIORITY_HIGH content=${id} is done` });
+  };
+  const start = async (dir: string) => {
+    h = await startHarness({ home: path.join(root, 'home'), dataDir: path.join(root, dir), processes: () => [{ pid: 1, ppid: 0, tty: null, startedAt: 'x', command: '/sbin/launchd' }], openElsewhereCheckMs: 20, followPollMs: 20 });
+    await h.waitFor(() => chat()?.openElsewhere, 'the chat');
+  };
+  const killed = async (from: string, to: string, meanwhile = () => {}) => {
+    cpSync(path.join(root, from), path.join(root, to), { recursive: true });
+    await h.close(true);
+    meanwhile();
+    await start(to);
+  };
+  const chat = () => h.engine.snapshot().chats.find((c) => c.sessionId === MAIN)!;
+  const agents = () => (chat().agents ?? []).map((a) => [a.name, a.state, a.step, chat().agents!.find((x) => x.id === a.parentId)?.name ?? null]);
+  const shows = (...list: unknown[]) => vi.waitFor(() => expect(agents()).toEqual(list), { timeout: 5_000, interval: 20 });
+  // What the transcript has of an agent, in its order: its own steps, and what became of it.
+  const told = async (id: string) => {
+    const items = (await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId: chat().id, afterSeq: 0 })).map((e) => e.item);
+    const call = items.flatMap((i) => (i.type === 'tool_call' && (i.input as { Role?: string }).Role === id ? [i.callId] : []))[0];
+    return items.flatMap((i) => (i.type === 'tool_call' && i.subagentOf === call ? [(i.input as { CommandLine?: string }).CommandLine ?? i.name] : i.type === 'subagent' && i.callId === call ? [i.status] : []));
+  };
+
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orch-agy-')));
+    made.push(root);
+    since = 0;
+    steps.clear();
+    const home = path.join(root, 'home');
+    mkdirSync(path.join(home, 'work'), { recursive: true });
+    const real = createGeminiAdapter({ home, command: 'false' });
+    const fake = FakeAdapter.prototype as Adapter; // before the engine starts: it asks at once
+    const sessions = { openSessions: fake.openSessions, openElsewhereIds: fake.openElsewhereIds, describeSession: fake.describeSession, openSince: fake.openSince };
+    spies.push(vi.spyOn(FakeAdapter.prototype, 'sessionFile').mockImplementation((a, id, cwd) => real.sessionFile!(a, id, cwd)), vi.spyOn(FakeAdapter.prototype, 'readTranscript').mockImplementation((a, id) => real.readTranscript!(a, id, '')));
+    Object.assign(fake, {
+      openSessions: async (accounts: { id: string }[]) => [{ pid: 7, sessionId: MAIN, accountId: accounts[0]!.id, cwd: path.join(home, 'work'), name: null, where: 'terminal', headless: false }],
+      openElsewhereIds: async (_: unknown, ids: string[]) => new Set(ids),
+      describeSession: real.describeSession,
+      openSince: () => since,
+    });
+    spies.push({ mockRestore: () => void Object.assign(fake, sessions) });
+  });
+  afterEach(() => {
+    for (const x of spies.splice(0)) x.mockRestore();
+  });
+
+  it('shows those at work after a kill, once, until they end', async () => {
+    user('go');
+    calls('one');
+    begins('one');
+    calls('two');
+    begins('two');
+    await start('first');
+    runs('one', 'npm test');
+    runs('two', 'npm run lint');
+    await shows(['one', 'working', 'Running npm test', null], ['two', 'working', 'Running npm run lint', null]);
+    await killed('first', 'second', () => {
+      ends('two');
+      log('one', { type: 'GENERIC', content: 'ok' });
+      runs('one', 'npm run build');
+    });
+    await shows(['one', 'working', 'Running npm run build', null]);
+    expect(await told('one')).toEqual(['started', 'npm test', 'npm run build']);
+    expect(await told('two')).toEqual(['started', 'npm run lint', 'send_message', 'done']);
+    // Quit, and started again.
+    await h.close(true);
+    await start('second');
+    await shows(['one', 'working', 'Running npm run build', null]);
+    ends('one');
+    await shows(['one', 'done', null, null]);
+    expect(await told('one')).toEqual(['started', 'npm test', 'npm run build', 'send_message', 'done']);
+    expect(await told('two')).toEqual(['started', 'npm run lint', 'send_message', 'done']);
+  });
+
+  it('shows one whose call was read before a kill, and its result after it', async () => {
+    user('go');
+    await start('first');
+    calls('one');
+    await h.waitFor(() => chat().step?.text.includes('one') || chat().step?.text !== 'Thinking', 'the call');
+    await killed('first', 'second');
+    begins('one');
+    runs('one', 'npm test');
+    await shows(['one', 'working', 'Running npm test', null]);
+    expect(await told('one')).toEqual(['started', 'npm test']);
+  });
+
+  it('shows those of a chat that it finds, with their own agents, and nothing that has ended', async () => {
+    user('go');
+    calls('old');
+    begins('old');
+    ends('old');
+    log(MAIN, { type: 'PLANNER_RESPONSE', content: 'Done.' });
+    user('more');
+    calls('one');
+    begins('one');
+    calls('under', 'one');
+    begins('under', 'one');
+    runs('under', 'npm test');
+    calls('over');
+    begins('over');
+    ends('over');
+    await start('first');
+    await shows(['one', 'working', 'Thinking', null], ['under', 'working', 'Running npm test', 'one']);
+    await killed('first', 'second');
+    await shows(['one', 'working', 'Thinking', null], ['under', 'working', 'Running npm test', 'one']);
+    ends('under', 'one');
+    ends('one');
+    await shows(['one', 'done', null, null], ['under', 'done', null, 'one']);
+  });
+
+  it('does not show one whose CLI died, or that the user canceled', async () => {
+    user('go');
+    calls('dead');
+    begins('dead');
+    runs('dead', 'npm test');
+    utimesSync(at('dead'), new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+    since = Date.now() - 30_000;
+    calls('canceled');
+    begins('canceled');
+    log(MAIN, { type: 'SYSTEM_MESSAGE', content: '[Message] timestamp=x sender=system priority=x content=Subagent "canceled" has been explicitly canceled by the user' });
+    calls('one');
+    begins('one');
+    await start('first');
+    await shows(['one', 'working', 'Thinking', null]);
+  });
+});
+
+describe('a session that is open elsewhere, on a slow disk', () => {
+  it('a message to its chat is answered, also when each read takes longer than the time between two', async () => {
+    h = await startHarness({ followPollMs: 20, openElsewhereCheckMs: 60_000 });
+    await h.setup({ Worker: 'Claude Work' });
+    h.scripts.set('Worker', () => 'done');
+    const chatId = h.chat('Worker').id;
+    await h.cmd({ type: 'send', chatId, text: 'work' });
+    await h.waitFor(() => h.chat('Worker').state === 'finished_unread', 'its turn');
+    const file = path.join(h.dataDir, 'session.jsonl');
+    writeFileSync(file, `${JSON.stringify({ type: 'user', uuid: 'u1', timestamp: new Date().toISOString(), message: { role: 'user', content: 'from the terminal' } })}\n`);
+    Object.assign(h.claude, { sessionFile: () => file, openElsewhereIds: async (_: unknown, ids: string[]) => new Set(ids) });
+    const { stat } = promises;
+    const slow = vi.spyOn(promises, 'stat').mockImplementation((async (...args: Parameters<typeof stat>) => {
+      if (args[0] === file) await new Promise((r) => setTimeout(r, 60));
+      return stat(...args);
+    }) as typeof stat);
+    try {
+      const late = new Promise((r) => setTimeout(r, 3_000, 'no word'));
+      expect(await Promise.race([late, h.cmd({ type: 'send', chatId, text: 'go on' }).catch((err: Error) => err.message)])).toContain('is open elsewhere');
+    } finally {
+      slow.mockRestore();
+    }
+  });
+});
+
+describe('whose command started a run that stands alone after a kill', () => {
+  const T = Date.parse('2026-12-22T10:00:00Z');
+  const ps = (ms: number) => new Date(ms).toUTCString().replace(/^(\w+), 0?(\d+) (\w+) (\d+) (\S+) GMT$/, (_, day, d, month, year, time) => `${day} ${month} ${d.padStart(2)} ${time} ${year}`);
+  const REVIEW = "agy -p 'Run npm test and fix what fails'";
+  const wrapped = (command: string) => `/bin/zsh -c source /Users/x/.claude/shell-snapshots/snapshot-zsh-1.sh 2>/dev/null || true && setopt NO_EXTENDED_GLOB && eval ${command} < /dev/null && pwd -P >| /tmp/claude-1-cwd`;
+  // The chats A and B had these commands without a result, so many seconds before the run began.
+  const callerOf = (a: [string, number] | null, b: [string, number] | null, shell: string | null, run = 'agy -p Run npm test and fix what fails') => {
+    const line = (c: [string, number] | null) => (c ? [{ seq: 1, at: new Date(T - c[1] * 1_000).toISOString(), item: { type: 'tool_call', callId: 'c', name: 'Bash', input: { command: c[0] }, subagentOf: null } }] : []);
+    const lines: Record<string, unknown[]> = { A: line(a), B: line(b) };
+    const started = new StartedChats({
+      store: { setting: () => undefined, putSetting() {}, lastTranscriptEvents: (id: string) => lines[id] } as never,
+      chat: (id) => ({ id, accountId: 'x' }) as never, chatWith: () => undefined, ownChat: () => undefined, canTalk: () => true, saveMessage() {},
+    });
+    started.engineDied([{ pid: 11, chatId: 'A', startedAt: ps(T - 60_000) }, { pid: 12, chatId: 'B', startedAt: ps(T - 60_000) }]);
+    const p: Process = { pid: 500, ppid: shell ? 499 : 1, tty: null, startedAt: ps(T + 1_000), command: run };
+    const all = [...(shell ? [{ pid: 499, ppid: 1, tty: null, startedAt: ps(T), command: shell }] : []), p];
+    started.look(all, [{ pid: 500, sessionId: 'S', accountId: 'x', cwd: '/', name: null, where: 'other_app', headless: true }]);
+    return started.callerOf(p, 'x')?.id;
+  };
+  const DAY = 86_400;
+
+  it.each<[string, string | undefined, Parameters<typeof callerOf>]>([
+    ['the whole command counts more than a part of it', 'A', [[REVIEW, 0], ['npm test', 5], wrapped(REVIEW)]],
+    ['words of the shell around a command say nothing', undefined, [null, ['pwd', 5], wrapped(REVIEW)]],
+    ['a part of the prompt says nothing', undefined, [null, ['npm test', 5], wrapped(REVIEW)]],
+    ['a command of a day before is no command of this run', undefined, [null, [REVIEW, DAY], wrapped(REVIEW)]],
+    ['of two that ran the same, the nearest one before', 'A', [[REVIEW, 1], [REVIEW, 600], wrapped(REVIEW)]],
+    ['two at the same moment: nobody knows', undefined, [[REVIEW, 1], [REVIEW, 1], wrapped(REVIEW)]],
+    ['the shell is gone, and the CLI is a part of the command', 'A', [[`cd /tmp && ${REVIEW} | tail -5`, 1], ['npm test', 1], null]],
+    ['a script of the command runs it', 'A', [['cd tools && python3 review-all.py --fast', 1], null, 'python3 review-all.py --fast']],
+  ])('%s', (_what, who, args) => expect(callerOf(...args)).toBe(who));
+
+  it('a process of the user that got the number of an old CLI is not that CLI', () => {
+    const lines: Record<string, unknown[]> = { A: [] };
+    const started = new StartedChats({
+      store: { setting: () => undefined, putSetting() {}, lastTranscriptEvents: (id: string) => lines[id] } as never,
+      chat: (id) => ({ id, accountId: 'x' }) as never, chatWith: () => undefined, ownChat: () => undefined, canTalk: () => true, saveMessage() {},
+    });
+    started.engineDied([{ pid: 812, chatId: 'A', startedAt: ps(T - 60_000) }]);
+    const mine: Process = { pid: 900, ppid: 812, tty: 'ttys001', startedAt: ps(T + 5_000), command: 'claude' };
+    started.look([{ pid: 812, ppid: 1, tty: 'ttys001', startedAt: ps(T), command: '-zsh' }, mine], [{ pid: 900, sessionId: 'S', accountId: 'x', cwd: '/', name: null, where: 'terminal', headless: false }]);
+    expect(started.callerOf(mine, 'x')).toBeNull();
+  });
+});
+
+describe('a chat that a command started, when the engine was killed', () => {
+  const SESSION = 'aaaaaaaa-1111-4222-8333-444444444444';
+  const PROMPT = 'Look at the "login" part';
+
+  // An engine died while the chat Caller ran this command.
+  const killedDuring = async (root: string, running: ChildProcess[], command: string) => {
+    const home = path.join(root, 'home');
+    const work = path.join(home, 'work');
+    for (const dir of [work, path.join(home, '.claude/sessions')]) mkdirSync(dir, { recursive: true });
+    const caller = spawn('sleep', ['60']);
+    running.push(caller);
+    h = await startHarness({ home, dataDir: path.join(root, 'first') });
+    h.claude.pid = caller.pid!;
+    await h.setup({ Caller: 'Claude Work' });
+    h.scripts.set('Caller', async (_p, ctx) => {
+      ctx.emit({ type: 'item', item: { type: 'tool_call', callId: 'c1', name: 'Bash', input: { command }, subagentOf: null } });
+      return new Promise(() => {}); // until the engine dies
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Caller').id, text: 'go' });
+    await h.waitFor(() => h.chat('Caller').step?.text.includes('-p'), 'the command runs');
+    const store = new Store(h.dataDir);
+    const left = await h.waitFor(() => (store.listProcesses().length ? store.listProcesses() : null), 'its process is kept');
+    store.close();
+    const dataDir = path.join(root, 'second');
+    cpSync(h.dataDir, dataDir, { recursive: true }); // as a kill leaves it
+    const callerId = h.chat('Caller').id;
+    await h.close();
+    return { home, work, dataDir, callerId, caller, left };
+  };
+
+  // found: before the CLI of its caller is gone, or only after it. Long after: the run ended before the next engine began.
+  it.each([
+    ['claude', 'before'],
+    ['claude', 'after'],
+    ['gemini', 'after'],
+    ['claude', 'long after'],
+  ])('is found under its caller, with its question and answer (%s, %s the end of its CLI)', async (provider, found) => {
+    const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orch-killed-')));
+    made.push(root);
+    const running: ChildProcess[] = []; // they stand in for the two CLIs
+    const startOf = async (pid: number) => (await processStart(pid))!;
+    try {
+      const { home, work, dataDir, callerId, caller } = await killedDuring(root, running, `cd /tmp && ${provider === 'claude' ? 'claude' : 'agy'} -p '${PROMPT}' | tail -5`);
+      const run = spawn('sleep', ['60']);
+      running.push(run);
+
+      // Its CLI is a child of the caller's, or of nobody any more.
+      const launchd = { pid: 1, ppid: 0, tty: null, startedAt: 'x', command: '/sbin/launchd' };
+      let processes: Process[] = [{ pid: caller.pid!, ppid: 1, tty: null, startedAt: await startOf(caller.pid!), command: 'claude' }].filter(() => found === 'before');
+      const mine: Process = { pid: run.pid!, ppid: found === 'before' ? caller.pid! : 1, tty: null, startedAt: await startOf(run.pid!), command: `${provider === 'claude' ? 'claude' : 'agy'} -p ${PROMPT}` };
+      processes.push(launchd, ...(found === 'long after' ? [] : [mine]));
+      const at = () => new Date().toISOString();
+      const claudeFile = path.join(home, '.claude/projects', encodeClaudeFolder(work), `${SESSION}.jsonl`);
+      const agyFile = logOf(geminiBrainDir({ configDir: null }, home), SESSION);
+      const write = (...lines: object[]) => {
+        const file = provider === 'claude' ? claudeFile : agyFile;
+        mkdirSync(path.dirname(file), { recursive: true });
+        writeFileSync(file, lines.map((l) => `${JSON.stringify(l)}\n`).join(''), { flag: 'a' });
+      };
+      if (provider === 'claude') {
+        if (found !== 'long after') writeFileSync(path.join(home, '.claude/sessions', `${run.pid}.json`), JSON.stringify({ pid: run.pid, sessionId: SESSION, cwd: work, procStart: mine.startedAt, kind: 'interactive', entrypoint: 'sdk-cli', status: 'busy', updatedAt: Date.now() }));
+        write({ type: 'user', uuid: 'u1', timestamp: at(), cwd: work, message: { role: 'user', content: PROMPT } });
+      } else write({ step_index: 0, created_at: at(), status: 'DONE', type: 'USER_INPUT', content: PROMPT });
+      const answers = () =>
+        provider === 'claude'
+          ? write({ type: 'assistant', uuid: 'a1', timestamp: at(), message: { model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text: 'It is fine.' }] } })
+          : write({ step_index: 1, created_at: at(), status: 'DONE', type: 'PLANNER_RESPONSE', content: 'It is fine.' });
+      if (found === 'long after') answers();
+      h = await startHarness({ home, dataDir, processes: () => processes, openElsewhereCheckMs: 20, followPollMs: 20 });
+      if (provider === 'gemini') {
+        const { describeSession, readTranscript, sessionFile } = createGeminiAdapter({ home, command: 'false' });
+        const open = () => (processes.includes(mine) ? [{ pid: mine.pid, sessionId: SESSION, accountId: h.account('Gemini').id, cwd: work, name: null, where: 'other_app' as const, headless: true }] : []);
+        Object.assign(h.gemini, { describeSession, readTranscript, sessionFile, openSessions: async () => open(), openElsewhereIds: async () => new Set(open().map((s) => s.sessionId)) });
+      }
+      const started = await h.waitFor(() => h.engine.snapshot().chats.find((c) => c.found === 'command'), 'the started chat');
+      expect(started).toMatchObject({ parentId: callerId, projectId: h.chat('Caller').projectId, sessionId: SESSION });
+
+      if (found !== 'long after') answers();
+      await new Promise((r) => setTimeout(r, 200)); // some looks
+      processes = [launchd];
+      const between = () => h.engine.snapshot().messages.filter((m) => [m.from, m.to].includes(started.id)).map((m) => [m.from === callerId, m.kind, m.text]);
+      await h.waitFor(() => between().length === 2, 'the exchange');
+      expect(between()).toEqual([[true, 'ask', PROMPT], [false, 'answer', 'It is fine.']]);
+    } finally {
+      for (const p of running) p.kill('SIGKILL');
+    }
+  });
+
+  describe('and that was over before the next one looked', () => {
+    const launchd: Process = { pid: 1, ppid: 0, tty: null, startedAt: 'x', command: '/sbin/launchd' };
+    const OWN = 'bbbbbbbb-1111-4222-8333-444444444444';
+    const DAYS = 3 * 86_400_000;
+    // A session of Claude that was used just now.
+    const session = (home: string, work: string, id: string, prompt: string, age = 0) => {
+      const file = path.join(home, '.claude/projects', encodeClaudeFolder(work), `${id}.jsonl`);
+      mkdirSync(path.dirname(file), { recursive: true });
+      const lines = [
+        { type: 'user', uuid: `u-${id}`, timestamp: new Date(Date.now() - age).toISOString(), cwd: work, message: { role: 'user', content: prompt } },
+        { type: 'assistant', uuid: `a-${id}`, timestamp: new Date().toISOString(), message: { model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text: 'It is fine.' }] } },
+      ];
+      writeFileSync(file, lines.map((l) => `${JSON.stringify(l)}\n`).join(''));
+    };
+    const found = () => h.engine.snapshot().chats.filter((c) => c.found === 'command').map((c) => c.sessionId);
+    const looks = () => new Promise((r) => setTimeout(r, 1_000));
+
+    it.each([
+      ['is older than the command, and the run left no session', false, DAYS],
+      ['is older than the command, and the run goes on', true, DAYS],
+      ['began after the command, and the run goes on', true, 0],
+    ])('a chat of the user is no run of it: it %s', async (_what, alive, age) => {
+      const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orch-killed-')));
+      made.push(root);
+      const running: ChildProcess[] = [];
+      try {
+        const { home, work, dataDir } = await killedDuring(root, running, "claude -p 'Fix the bug, then run the tests'");
+        session(home, work, OWN, 'run the tests', age);
+        const processes = [launchd];
+        if (alive) {
+          const run = spawn('sleep', ['60']);
+          running.push(run);
+          const startedAt = (await processStart(run.pid!))!;
+          session(home, work, SESSION, 'Fix the bug, then run the tests');
+          writeFileSync(path.join(home, '.claude/sessions', `${run.pid}.json`), JSON.stringify({ pid: run.pid, sessionId: SESSION, cwd: work, procStart: startedAt, kind: 'interactive', entrypoint: 'sdk-cli', status: 'busy', updatedAt: Date.now() }));
+          processes.push({ pid: run.pid!, ppid: 1, tty: null, startedAt, command: 'claude -p Fix the bug, then run the tests' });
+        }
+        h = await startHarness({ home, dataDir, processes: () => processes, openElsewhereCheckMs: 20, followPollMs: 20 });
+        if (alive) await h.waitFor(() => found().includes(SESSION), 'the run');
+        await looks();
+        expect(found()).toEqual(alive ? [SESSION] : []);
+      } finally {
+        for (const p of running) p.kill('SIGKILL');
+      }
+    });
+
+    it.each(['claude', 'agy'])('is looked for once, also when it has left the map and the app is killed again (%s)', async (cli) => {
+      const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orch-killed-')));
+      made.push(root);
+      const running: ChildProcess[] = [];
+      const spies = [];
+      try {
+        const { home, work, dataDir, left } = await killedDuring(root, running, `${cli} -p '${PROMPT}'`);
+        if (cli === 'claude') session(home, work, SESSION, PROMPT);
+        else {
+          const file = logOf(geminiBrainDir({ configDir: null }, home), SESSION);
+          const at = new Date().toISOString();
+          mkdirSync(path.dirname(file), { recursive: true });
+          writeFileSync(file, [{ step_index: 0, created_at: at, status: 'DONE', type: 'USER_INPUT', content: PROMPT }, { step_index: 1, created_at: at, status: 'DONE', type: 'PLANNER_RESPONSE', content: 'It is fine.' }].map((l) => `${JSON.stringify(l)}\n`).join(''));
+          const real = createGeminiAdapter({ home, command: 'false' });
+          // The engine asks right after its start: so before there is one to change.
+          spies.push(
+            vi.spyOn(FakeAdapter.prototype, 'listExisting').mockImplementation(async (a) => [{ accountId: a.id, sessionId: SESSION, cwd: work, title: PROMPT, model: null, lastUsedAt: new Date().toISOString(), openElsewhere: false }]),
+            vi.spyOn(FakeAdapter.prototype, 'sessionFile').mockImplementation((a, id, cwd) => real.sessionFile!(a, id, cwd)),
+            vi.spyOn(FakeAdapter.prototype, 'readTranscript').mockImplementation((a, id) => real.readTranscript!(a, id, work)),
+          );
+        }
+        const start = (dir: string) => startHarness({ home, dataDir: dir, processes: () => [launchd], openElsewhereCheckMs: 20, followPollMs: 20 });
+        h = await start(dataDir);
+        await h.waitFor(() => found().length, 'the run');
+
+        const again = path.join(root, 'third');
+        cpSync(dataDir, again, { recursive: true });
+        await h.close();
+        const store = new Store(again);
+        for (const p of left) store.putProcess(p);
+        for (const c of store.listChats()) if (c.found) store.putChat({ ...c, closedAt: new Date(Date.now() - 31 * 60_000).toISOString(), leftAt: new Date(Date.now() - 60_000).toISOString() });
+        store.close();
+        h = await start(again);
+        await looks();
+        expect(found()).toEqual([]);
+      } finally {
+        for (const x of spies) x.mockRestore();
+        for (const p of running) p.kill('SIGKILL');
+      }
+    });
+  });
+});
+
+describe('a message that came into a turn, when the engine was killed before that turn ended', () => {
+  it('goes to the chat again with a word that it may have read it, stands once in its transcript, and gets its reply', async () => {
+    h = await startHarness();
+    await h.setup({ Worker: 'Claude Work', Teller: 'Claude Personal' });
+    const next = gate();
+    h.scripts.set('Worker', async (_p, ctx) => {
+      await next.promise;
+      ctx.emit({ type: 'item', item: { type: 'assistant_text', text: 'I read about the port' } });
+      return new Promise(() => {}); // until the engine dies
+    });
+    h.scripts.set('Teller', async (p, ctx) => (p === 'go' ? (await ctx.call('tell', { chat: 'Worker', message: 'the port moved' })).text : 'read'));
+    const workerId = h.chat('Worker').id;
+    await h.cmd({ type: 'send', chatId: workerId, text: 'work' });
+    await h.waitFor(() => h.chat('Worker').state === 'working', 'Worker works');
+    await h.cmd({ type: 'send', chatId: h.chat('Teller').id, text: 'go' });
+    await h.waitFor(() => h.proc('Worker').sentNow.length, 'it is in the turn');
+    next.open();
+    await h.waitFor(() => h.events.some((e) => e.type === 'transcript' && e.event.item.type === 'assistant_text'), 'it went on');
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), 'orch-killed-'));
+    made.push(h.dataDir);
+    cpSync(h.dataDir, dataDir, { recursive: true }); // as a kill leaves it
+    await h.close(true);
+    h = await startHarness({ dataDir });
+    h.scripts.set('Worker', () => 'I know the port');
+    h.scripts.set('Teller', () => 'read');
+    await h.cmd({ type: 'send', chatId: workerId, text: 'go on' });
+
+    const again = await h.waitFor(() => h.turns.find((t) => t.chat === 'Worker'), 'the next turn');
+    expect(again.prompt).toMatch(/\[From the app\] You may have read this message already: .*\n\[From chat "Teller".*\n(?:For the user: .*\n)?the port moved/);
+    const reply = await h.waitFor(() => h.turns.find((t) => t.chat === 'Teller'), 'the reply');
+    expect(reply.prompt).toContain('I know the port');
+    const texts = (await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId: workerId, afterSeq: 0 })).flatMap(({ item }) => (item.type === 'user_text' ? [item.text] : []));
+    expect(texts.filter((t) => t.includes('the port moved'))).toHaveLength(1);
+  });
+
+  it('has no such word when only an agent of the chat went on after it', async () => {
+    h = await startHarness();
+    await h.setup({ Worker: 'Claude Work' });
+    const chatId = h.chat('Worker').id;
+    h.scripts.set('Worker', () => new Promise(() => {}));
+    await h.cmd({ type: 'send', chatId, text: 'work' });
+    await h.waitFor(() => h.chat('Worker').state === 'working', 'it works');
+    await h.cmd({ type: 'send', chatId, text: 'the port moved' });
+    await h.waitFor(() => h.proc('Worker').sentNow.length, 'it is in the turn');
+    h.proc('Worker').emit({ type: 'item', item: { type: 'tool_call', callId: 's1', name: 'Bash', input: { command: 'ls' }, subagentOf: 'c1' } });
+    const dataDir = mkdtempSync(path.join(os.tmpdir(), 'orch-killed-'));
+    made.push(h.dataDir);
+    cpSync(h.dataDir, dataDir, { recursive: true });
+    await h.close(true);
+    h = await startHarness({ dataDir });
+    h.scripts.set('Worker', () => 'ok');
+    await h.cmd({ type: 'send', chatId, text: 'go on' });
+    expect((await h.waitFor(() => h.turns[0], 'the next turn')).prompt).toBe('the port moved\n\ngo on');
+  });
+});
+
+describe('an ask that was on its way when a question came', () => {
+  const userSaysYes = async (name: string) => {
+    const request = await h.waitFor(() => h.chat(name).openRequests?.[0], `the request of ${name}`);
+    await h.cmd({ type: 'answer_permission', chatId: h.chat(name).id, requestId: request.requestId, allow: true });
+  };
+  const answersTo = (text: string) => {
+    const { messages } = h.engine.snapshot();
+    const id = messages.find((m) => m.text === text)?.id;
+    return messages.filter((m) => m.kind === 'answer' && m.replyTo === id).map((m) => m.text);
+  };
+
+  it('is no answer to it', async () => {
+    h = await startHarness();
+    await h.setup({ Worker: 'Claude Work', Middle: 'Claude Work', Boss: 'Claude Work' });
+    // Their asks to Boss, which may do more, wait on their way for the user.
+    for (const name of ['Worker', 'Middle']) await h.cmd({ type: 'set_permission_mode', chatId: h.chat(name).id, mode: 'manual' });
+    h.scripts.set('Boss', async (p, ctx) => (p.includes('the plan?') ? (await ctx.call('ask', { chat: 'Worker', message: 'which month?' }), 'the plan') : 'ok'));
+    h.scripts.set('Middle', async (p, ctx) => (p.includes('ask Boss') ? (await ctx.call('ask', { chat: 'Boss', message: 'the plan?' })).text : 'ok'));
+    h.scripts.set('Worker', async (p, ctx) => {
+      if (p !== 'go') return 'ok';
+      const first = ctx.call('ask', { chat: 'Middle', message: 'ask Boss' });
+      const second = ctx.call('ask', { chat: 'Boss', message: 'something else' });
+      expect((await first).text).toContain('which month?');
+      await userSaysYes('Worker');
+      await second;
+      return (await ctx.call('ask', { chat: 'Boss', message: 'May' })).text;
+    });
+    await h.cmd({ type: 'send', chatId: h.chat('Worker').id, text: 'go' });
+    await userSaysYes('Middle');
+    await h.waitFor(() => answersTo('which month?').length, 'the answer');
+    expect(answersTo('which month?')).toEqual(['May']);
+  });
+});

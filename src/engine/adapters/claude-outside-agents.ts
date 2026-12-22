@@ -10,7 +10,8 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { TranscriptItem } from '../../shared/protocol.js';
 import { AgentTree } from '../agents.js';
-import { BLANK, claudeSinceOrder, INTERRUPTED, isOrder, parseClaudeLines, TRANSCRIPT_MAX_BYTES, type ClaudeParseState } from './claude-history.js';
+import { INTERRUPTED_THERE } from '../../shared/cuts.js';
+import { BLANK, claudeSinceOrder, isOrder, parseClaudeLines, TRANSCRIPT_MAX_BYTES, type ClaudeParseState } from './claude-history.js';
 import { capText } from './common.js';
 import type { ImportedTranscriptEntry } from './types.js';
 import type { UnreadableLine } from './unreadable.js';
@@ -250,7 +251,7 @@ export class ClaudeOutsideAgents {
     const steps: Entry[] = [];
     for (const { at, item } of entries) {
       if (item.type === 'assistant_text') a.words = item.text;
-      else if (item.type === 'note' && item.text === INTERRUPTED) this.ends.set(a.id, { at: Date.parse(at), status: 'failed', text: '' });
+      else if (item.type === 'note' && item.text === INTERRUPTED_THERE) this.ends.set(a.id, { at: Date.parse(at), status: 'failed', text: '' });
       else if (item.type === 'tool_call' || item.type === 'tool_result') steps.push({ at, item });
       if (item.type === 'tool_call' && item.name === 'SubagentHandback') a.words = String((item.input as Json | null)?.message ?? a.words);
     }

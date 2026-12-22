@@ -273,7 +273,7 @@ describe('asks between chats', () => {
       await h.cmd({ type: 'send', chatId: h.chat(name).id, text: 'go' });
     }
     expect(await h.waitFor(resultOf('Gem'), 'Gemini ticket')).toMatch(/Ticket \w+/);
-    expect(h.chat('Work').waitingFor).toBe(h.chat('Slow').id);
+    await h.waitFor(() => h.chat('Work').waitingFor === h.chat('Slow').id, 'the ask of Work');
     hold.open();
     expect(await h.waitFor(resultOf('Work'), 'Work answered')).toBe('answer to Work');
   });
@@ -560,13 +560,14 @@ describe('a chat the user stopped', () => {
     await h.waitFor(() => h.chat('A').state === 'working', 'A works');
     const old = h.proc('A');
     h.claude.stopBehaviour = 'hang';
+    const kill = old.kill.bind(old);
+    let startsBefore = 0;
+    old.kill = () => ((startsBefore = startsOf('A')), kill());
     const stopped = stop('A');
     expect(h.chat('A')).toMatchObject({ state: 'stopped', stopping: true });
     await send('A', 'no, do it this way');
-    await new Promise((r) => setTimeout(r, 50));
-    expect([startsOf('A'), old.killCalls]).toEqual([1, 0]);
     expect((await h.waitFor(() => turnsOf('A')[1], 'the new turn')).prompt).toBe('no, do it this way');
-    expect([startsOf('A'), old.killCalls]).toEqual([2, 1]);
+    expect([startsBefore, startsOf('A'), old.killCalls]).toEqual([1, 2, 1]);
     await stopped;
     expect(h.chat('A').stopping).toBe(false);
     h.claude.stopBehaviour = 'ok';
@@ -797,7 +798,11 @@ describe('a message to a chat in a turn, more than one at a time', () => {
       return 'job done: 42';
     });
     const teller = (message: string) => async (p: string, ctx: TurnContext) => {
-      if (p === 'both') return JSON.stringify(await Promise.all([ctx.call('ask', { chat: 'Coder', message: 'a question' }), ctx.call('tell', { chat: 'Coder', message: 'a note too' })]));
+      if (p === 'both') {
+        const answer = ctx.call('ask', { chat: 'Coder', message: 'a question' });
+        await h.waitFor(() => turnsOf('Coder')[1], 'Coder at the question');
+        return JSON.stringify(await Promise.all([answer, ctx.call('tell', { chat: 'Coder', message: 'a note too' })]));
+      }
       return p === 'go' || p === 'again' ? (await ctx.call('tell', { chat: 'Coder', message: p === 'go' ? message : 'hang' })).text : 'read';
     };
     h.scripts.set('Lead', teller('do the job'));
@@ -1128,7 +1133,8 @@ describe('a turn that ends while an ask of its own is still open', () => {
     ['during another turn of the waiting chat', /final reply\]\nother job done\n\n\[From the app\] "Worker" has given no sign since/],
     ['at the end of a chain', /^\[Before it had[^]*final: [^]*no Worker\n\n> \[From the app\] "Worker" has given no sign since[^\n]*goes to "Mid"\.$/],
   ])('a chat that hangs holds no asker: it goes quiet %s', async (when, expected) => {
-    h = await startHarness({ askWaitMs: 5_000, geminiAskWaitMs: when === 'in the turn that asked it' ? 5_000 : 20, quietMs: 120, quietCheckMs: 10 });
+    let clock = Date.now();
+    h = await startHarness({ askWaitMs: 5_000, geminiAskWaitMs: when === 'in the turn that asked it' ? 5_000 : 20, quietMs: 120, quietCheckMs: 10, now: () => clock });
     await h.setup({ Top: 'Claude Work', Lead: 'Gemini', Mid: 'Gemini', Worker: 'Claude Personal', Other: 'Claude Personal' });
     const asksWorker: Parameters<typeof h.scripts.set>[1] = async (p, ctx) => {
       if (p.startsWith('[From the app]')) return 'no Worker';
@@ -1148,8 +1154,11 @@ describe('a turn that ends while an ask of its own is still open', () => {
       await ctx.call('ask', { chat: 'Mid', message: 'count' });
       return 'still waiting for Mid';
     });
-    // The other chats' CLIs give signs.
-    const alive = setInterval(() => ['Lead', 'Mid'].forEach((n) => h.proc(n)?.emit({ type: 'alive' })), 20);
+    // The other chats' CLIs give signs. Time only passes with them, so that a slow machine makes no other chat quiet.
+    const alive = setInterval(() => {
+      clock += 20;
+      ['Lead', 'Mid'].forEach((n) => h.proc(n)?.emit({ type: 'alive' }));
+    }, 20);
     try {
       await user('Top');
       if (when.startsWith('during')) {
@@ -1165,7 +1174,8 @@ describe('a turn that ends while an ask of its own is still open', () => {
   });
 
   it('a master woken by the quiet notice ends the hang, and its own asker gets the answer of that turn', async () => {
-    h = await startHarness({ askWaitMs: 5_000, geminiAskWaitMs: 30, quietMs: 150, quietCheckMs: 10 });
+    let clock = Date.now();
+    h = await startHarness({ askWaitMs: 5_000, geminiAskWaitMs: 30, quietMs: 150, quietCheckMs: 10, now: () => clock });
     const { projectId } = await h.setup({ Top: 'Claude Work', Lead: 'Gemini' });
     await h.cmd({
       type: 'open_chat', projectId, taskId: null, parentId: h.chat('Lead').id, name: 'Kid', accountId: h.account('Claude Work').id,
@@ -1179,6 +1189,8 @@ describe('a turn that ends while an ask of its own is still open', () => {
       return 'done without Kid';
     });
     await user('Top');
+    await h.waitFor(resultOf('Lead'), 'Lead waits');
+    clock += 200; // only now Kid is quiet, however slow the machine is
     expect(await h.waitFor(resultOf('Top'), 'Top result')).toBe(joined('"Kid"', 'done without Kid'));
   });
 });
@@ -2763,6 +2775,11 @@ describe('a message that waits', () => {
       expect(last.prompt).toContain('the port moved');
       expect(prompts.join('\n')).toSatisfy((t: string) => all.every((x) => once(t, x)));
       expect(status(...all)).toEqual(['delivered', 'delivered', 'delivered', 'answered']); // the tell got the reply of that turn
+      // The window shows each once, also what the cut turn had, and one end of that turn.
+      const items = ((await h.engine.handleCommand({ id: 'x', type: 'get_transcript', chatId: h.chat('Lead').id, afterSeq: 0 })) as { item: TranscriptItem }[]).map((e) => e.item);
+      const shown = items.flatMap((i) => (i.type === 'user_text' ? [i.text] : [])).join('\n');
+      expect(all.filter((x) => !once(shown, x))).toEqual([]);
+      expect(items.flatMap((i) => (i.type === 'turn_end' && i.cut ? [i.cut] : []))).toEqual(how === 'a stop' ? ['stopped'] : how === 'a crash of the chat' ? ['error'] : ['quit']);
     },
   );
 
@@ -2971,8 +2988,7 @@ describe('a message that waits', () => {
   it('at a limit that resets while the app is closed, the next start says so', async () => {
     h = await startHarness();
     await h.setup({ Lead: 'Claude Work' });
-    const resetsAt = new Date(Date.now() + 300).toISOString();
-    h.scripts.set('Lead', (_p, ctx) => (ctx.emit({ type: 'account_limit', resetsAt }), ''));
+    h.scripts.set('Lead', (_p, ctx) => (ctx.emit({ type: 'account_limit', resetsAt: new Date(Date.now() + 300).toISOString() }), ''));
     await send('Lead', 'do it');
     await h.waitFor(() => h.chat('Lead').state === 'account_limit', 'the limit');
     await end('a quit', 'Lead');
@@ -3031,27 +3047,30 @@ describe('a message that waits', () => {
     await h.setup({ Lead: 'Claude Work', Idle: 'Claude Work', Worker: 'Claude Personal' });
     const [work, hit] = [gate(), gate()];
     h.scripts.set('Worker', () => work.promise.then(() => 'RESULT-42'));
-    const resetsAt = new Date(Date.now() + 300).toISOString();
+    const FAR = '2099-01-01T00:00:00Z';
     h.scripts.set('Lead', async (p, ctx) => {
       if (p !== 'go') return 'went on';
       await ctx.call('ask', { chat: 'Worker', message: 'long job' });
       await hit.promise;
-      ctx.emit({ type: 'account_limit', resetsAt });
+      ctx.emit({ type: 'account_limit', resetsAt: FAR });
       return '';
     });
     await send('Lead');
     await h.waitFor(() => row('long job') && h.chat('Lead').state === 'working', 'ticket');
-    h.proc('Idle').emit({ type: 'account_limit', resetsAt });
+    h.proc('Idle').emit({ type: 'account_limit', resetsAt: FAR });
     hit.open();
     await h.waitFor(resultOf('Lead') && (() => h.chat('Lead').state === 'account_limit'), 'Lead at its limit');
     work.open();
     await h.waitFor(() => row('RESULT-42'), 'the answer');
     expect(status('RESULT-42')).toEqual(['queued']);
+    // Only now the reset comes near: a slow machine would else reach it before the answer.
+    const resetsAt = new Date(Date.now() + 100).toISOString();
     h.events.length = 0;
+    for (const n of ['Lead', 'Idle']) h.proc(n).emit({ type: 'account_limit', resetsAt });
     await h.waitFor(() => h.chat('Lead').state !== 'account_limit' && h.chat('Idle').state !== 'account_limit', 'the limit is over');
     await settle();
     expect(turnsOf('Lead')).toHaveLength(1);
-    expect(h.events.filter((e) => e.type === 'notify')).toEqual([
+    expect(h.events.filter((e) => e.type === 'notify' && !e.title.includes('limit'))).toEqual([ // not that they hit it
       { type: 'notify', chatId: h.chat('Lead').id, title: 'Claude Work can work again', body: 'Work waits in Lead (1 message). Write to it to go on.' },
     ]);
     await send('Lead', 'go on');
@@ -3340,8 +3359,8 @@ describe('after a restart', () => {
     expect(turn.prompt).toContain(`${letterA}\n\n${letterB}`);
     const items = (await h.cmd<{ item: TranscriptItem }[]>({ type: 'get_transcript', chatId: h.chat('Busy').id, afterSeq: 0 })).map((e) => e.item);
     expect(items.filter((i) => i.type === 'user_text').slice(-2)).toEqual([
-      { type: 'user_text', text: letterA, from: h.chat('A').id },
-      { type: 'user_text', text: letterB, from: h.chat('B').id },
+      { type: 'user_text', text: letterA, from: h.chat('A').id, messageId: expect.any(String) },
+      { type: 'user_text', text: letterB, from: h.chat('B').id, messageId: expect.any(String) },
     ]);
   });
 

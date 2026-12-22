@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TranscriptItem } from '../shared/protocol.js';
 import { tempDir } from './adapters/__fixtures__/harness.js';
 import { ClaudeAgents } from './adapters/claude-agents.js';
+import { ClaudeOutsideAgents } from './adapters/claude-outside-agents.js';
 import { GeminiAgents } from './adapters/gemini-agents.js';
 import { logOf } from './adapters/gemini-log.js';
 import { AgentTree } from './agents.js';
@@ -99,6 +100,48 @@ describe('an agent is at work only while its CLI says so', () => {
       await vi.waitFor(() => expect(states(t)).toEqual(['- > x (call-x): failed', '- > y (call-y): failed']));
       a.close();
     }
+  });
+
+  it('Claude: the files that name their calls come late, and each stands under the agent that started it', async () => {
+    vi.useFakeTimers();
+    const { t, a, hook, calls, file } = claude();
+    calls('c1');
+    file('p', 'c1');
+    a.started(hook('p'));
+    for (const [callId, by] of [['c2', null], ['c3', 'p']] as const) {
+      a.called(callId, { subagent_type: 'Plan', description: callId }, by);
+      t.follow(call(callId, 'Agent', { subagent_type: 'Plan', description: callId }, by && 'c1'));
+    }
+    a.started(hook('x')); // of c3
+    a.started(hook('y')); // of c2
+    await vi.advanceTimersByTimeAsync(5_000);
+    file('x', 'c3');
+    file('y', 'c2');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(states(t).sort()).toEqual(['- > p (c1): working', '- > y (c2): working', 'p > x (c3): working']);
+    a.close();
+  });
+
+  it('Claude outside the app: the user writes between the call of an agent and the start of the one it called', async () => {
+    const session = path.join(tempDir(), 's.jsonl');
+    const dir = path.join(session.replace('.jsonl', ''), 'subagents');
+    fs.mkdirSync(dir, { recursive: true });
+    const line = (l: object) => `${JSON.stringify({ timestamp: new Date().toISOString(), uuid: String(Math.random()), ...l })}\n`;
+    const starts = (id: string, about: object) => {
+      fs.writeFileSync(path.join(dir, `agent-${id}.jsonl`), line({ type: 'user', isSidechain: true, message: { role: 'user', content: 'look' } }));
+      fs.writeFileSync(path.join(dir, `agent-${id}.meta.json`), JSON.stringify({ agentType: 'Plan', spawnDepth: 1, ...about }));
+    };
+    fs.writeFileSync(session, '');
+    const o = new ClaudeOutsideAgents(session, () => ({ calls: new Set(), agents: new Map() }));
+    let { offsets } = await o.look(0, {}, null);
+    starts('p', { toolUseId: 'c1', description: 'top' });
+    fs.appendFileSync(path.join(dir, 'agent-p.jsonl'), line({ type: 'assistant', isSidechain: true, message: { role: 'assistant', content: [{ type: 'tool_use', id: 'c2', name: 'Agent', input: { description: 'under', subagent_type: 'Plan' } }] } }));
+    ({ offsets } = await o.look(0, offsets, null));
+    o.heard([], [{ at: new Date(Date.now() + 1_000).toISOString(), item: { type: 'user_text', text: 'and the tests?', from: 'user' } }] as never);
+    ({ offsets } = await o.look(0, offsets, null));
+    starts('k', { toolUseId: 'c2', parentAgentId: 'p', description: 'under', spawnDepth: 2 });
+    await o.look(0, offsets, null);
+    expect(states(o.tree)).toEqual(['- > p (top): working', 'p > k (under): working']);
   });
 
   const agy = () => {

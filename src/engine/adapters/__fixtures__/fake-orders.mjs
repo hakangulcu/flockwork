@@ -1,0 +1,98 @@
+// What both fakes on a screen do when their scenario names a file of orders (test/real/): a prompt that names one, such as
+// "Order S1", is done step by step, with the tools, subagents and commands that a real chat would use for it.
+// The file: { "<id>": { does: [step, ...], says: the reply } }. A step is { ask: { chat, message } }, { askMany: [{ chat, message },
+// ...] }, { agents: [{ name, prompt, agents?, waits? }, ...] } (side by side; `agents`: what it starts itself; waits: not in
+// the background), { run: a command }, { interrupt: { chat, reason } }, { thinks: ms before it goes on }
+// or { write: { file, text } }.
+import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+
+const why = { reason: 'the order says so', summary: 'Does a step of its order' };
+export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export function ordersOf(scenario) {
+  const orders = scenario.orders ? JSON.parse(fs.readFileSync(scenario.orders, 'utf8')) : {};
+  return (text) => orders[/^Order ([A-Z]\d+)\./m.exec(text)?.[1]]; // in the middle of a line, a note or another order quotes one
+}
+
+// cli: { tool(name, input): the text of the app's tool, agents(jobs): true if they go on in the background, command(line), write(file, text) }
+export async function follow(order, cli, orderIn) {
+  const call = async (name, input) => {
+    let text = await cli.tool(name, input);
+    // Another chat's question can end the call: the text says with which call it is answered, and that one waits on.
+    for (let how; (how = /with (ask|tell)\(chat: "([^"]+)"(?:, ticket: "([^"]+)")?, message: \.\.\.\)/.exec(text)); ) {
+      text = await cli.tool(how[1], { chat: how[2], ...(how[3] ? { ticket: how[3] } : {}), message: orderIn(text)?.says ?? 'yes', ...why });
+    }
+  };
+  for (const step of order.does) {
+    if (step.ask) await call('ask', { ...step.ask, ...why });
+    if (step.askMany) await call('ask_many', { asks: step.askMany.map((a) => ({ ...a, ...why })) });
+    if (step.agents && (await cli.agents(step.agents)) === true) return 'I wait for them.'; // it says the rest when they have reported
+    if (step.interrupt) await cli.tool('interrupt', step.interrupt);
+    if (step.thinks) await sleep(step.thinks);
+    if (step.run) await cli.command(step.run);
+    if (step.write) await cli.write(step.write.file, step.write.text);
+  }
+  return order.says;
+}
+
+// Runs a command as a CLI does: with a shell of its own, and until the CLI ends. stop: a promise that ends it before.
+export const shell = (line, stop) =>
+  new Promise((resolve) => {
+    const child = spawn('/bin/sh', ['-c', line], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const end = () => child.kill('SIGKILL');
+    process.once('exit', end);
+    void stop?.then(end);
+    let out = '';
+    for (const s of [child.stdout, child.stderr]) s.on('data', (d) => (out += d));
+    child.on('close', (code) => (process.off('exit', end), resolve({ code, out: out.trim() })));
+  });
+
+// Has the user trusted this folder for this account? Kept in a file, as the CLIs do.
+export function trustedIn(file, folder) {
+  const all = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n') : [];
+  return { yes: all.includes(folder), keep: () => fs.appendFileSync(file, `${folder}\n`) }; // several of them write at once
+}
+
+export const PRINT_MS = 3_000; // so long a run with -p takes, at the least
+
+/* ---------- agy's subagents, as 1.6.1 writes them ---------- */
+
+export const spent = { model: 'gemini-helium-low', input_tokens: 900, cache_read_tokens: 15_000, output_tokens: 80 }; // by one reply
+
+// Side by side: each has a session of its own and a file beside the session `by` that started it, and tells that one what it
+// found. log(entry, session): writes a line into the log of a session.
+export async function agyAgents(jobs, by, cliDir, log) {
+  const lines = (of) => ({
+    calls: (name, args) => log({ source: 'MODEL', type: 'PLANNER_RESPONSE', ...spent, tool_calls: [{ name, args }] }, of),
+    gets: (content) => log({ source: 'MODEL', type: 'GENERIC', content }, of),
+    says: (content) => log({ source: 'MODEL', type: 'PLANNER_RESPONSE', ...spent, content }, of),
+    told: (content) => log({ source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content }, of),
+  });
+  const parent = lines(by);
+  const works = async (id, job) => {
+    const me = lines(id);
+    me.told(job.prompt);
+    me.calls('view_file', { AbsolutePath: path.join(process.cwd(), 'README.md') });
+    await sleep(300 + Math.random() * 700);
+    me.gets('read');
+    if (job.agents) await agyAgents(job.agents, id, cliDir, log);
+    me.calls('send_message', { Message: `${job.name}: 12`, Recipient: by });
+    me.gets('Message sent');
+    me.says('told it');
+    parent.told(`<SYSTEM_MESSAGE>\n[Message] timestamp=now sender=${id} priority=MESSAGE_PRIORITY_HIGH content=${job.name}: 12\n</SYSTEM_MESSAGE>`);
+  };
+  await Promise.all(
+    jobs.map((job, i) => {
+      const id = randomUUID();
+      parent.calls('invoke_subagent', { Prompt: job.prompt, Role: job.name, TypeName: 'self' });
+      const dir = path.join(cliDir, 'brain', by, '.system_generated/subagents');
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, `${id}.json`), JSON.stringify({ conversationId: id, subagentDescriptor: { typeName: 'self', role: job.name }, state: 'SUBAGENT_STATE_ALIVE', spawnStepIndex: i }));
+      parent.gets(`Created At: now\nCreated the following subagent:\n{\n  "conversationId": "${id}"\n}`);
+      return works(id, job);
+    }),
+  );
+}

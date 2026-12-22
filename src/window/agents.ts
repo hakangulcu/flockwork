@@ -1,5 +1,6 @@
 // A chat's agents as the window lists them: each under the one that started it, in the order they started.
 import type { Chat, ChatAgent } from '../shared/protocol';
+import type { Shape } from './model';
 
 export interface AgentLine {
   agent: ChatAgent;
@@ -28,4 +29,4 @@ export const workingAgents = (c: Chat): ChatAgent[] => (c.agents ?? []).filter((
 
 export const agentState = (a: ChatAgent): string => ({ working: 'working', done: 'finished', failed: 'did not finish' })[a.state];
 // The dot of an agent, as chats have them.
-export const agentDot = (a: ChatAgent): string => ({ working: 'working', done: 'done', failed: 'crashed' })[a.state];
+export const agentDot = (a: ChatAgent): Shape => ({ working: 'working', done: 'done', failed: 'crashed' } as const)[a.state];

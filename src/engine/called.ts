@@ -7,18 +7,24 @@
 //   accounts (Keep separate) stands between the two chats. The app says "probably", unless the command resumes that session
 //   or is a run of one prompt that prints it as its own.
 // - agy writes a new chat's id nowhere when the command does not print it: such a call shows nothing here.
+// - One more case: a run that a chat of the app started, and that was over before the engine looked again after a kill.
+//   Only its session file is left. It counts as called when it is the only session that began since the command that was
+//   cut and whose first prompt stands in it. Each command is looked for once, for good.
 import fs from 'node:fs';
 import { appError } from '../shared/clean.js';
 import type { Account, Chat, ExistingChat, Id } from '../shared/protocol.js';
 import type { Adapter, ImportedTranscriptEntry } from './adapters/types.js';
-import { runsBehind, type Call, type StartedChats } from './started.js';
+import { plain, runsBehind, type Call, type StartedChats } from './started.js';
 import type { Store } from './store.js';
 
 const RUNS_CLI = /\b(agy|claude)\b/;
 const IDS = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi;
-const RUNS_PROMPT = /\b(?:agy|claude)\b[^|;&\n]*\s(?:-p|--print|--prompt)\b/;
+const RUNS_PROMPT = /\b(agy|claude)\b[^|;&\n]*\s(?:-p|--print|--prompt)\b/;
 const CHECK_MS = 2_000;
 const LOOK_MS = 30 * 60_000; // a call that started longer ago is history
+const LOOKED = 'cut-commands-looked'; // setting: up to when the commands that a kill cut were looked for
+const HEAD_BYTES = 64 * 1024;
+const PROMPT_SAYS = 10; // so many letters of a prompt say which command it stood in
 
 export interface CalledDeps {
   now(): number;
@@ -34,6 +40,18 @@ export interface CalledDeps {
   // Shows it under the chat that called it. False: the switch for open chats is off. Null: it cannot be shown.
   show(by: Chat, account: Account, sessionId: string, listed: ExistingChat | undefined, doubt: boolean): Promise<Chat | null | false>;
   log(line: string): void;
+}
+
+// When its first line was written; NaN when it does not say so.
+async function begun(file: string | null | undefined): Promise<number> {
+  const handle = file ? await fs.promises.open(file, 'r').catch(() => null) : null;
+  if (!handle) return NaN;
+  try {
+    const { buffer, bytesRead } = await handle.read(Buffer.alloc(HEAD_BYTES), 0, HEAD_BYTES, 0);
+    return Date.parse(/"(?:timestamp|created_at)":\s*"([^"]+)"/.exec(buffer.toString('utf8', 0, bytesRead))?.[1] ?? '');
+  } finally {
+    await handle.close();
+  }
 }
 
 const ignoredKey = (sessionId: string) => `not-called:${sessionId}`;
@@ -81,6 +99,40 @@ export class CalledChats {
       }
     }
     for (const [key, call] of this.calls) if (now - call.at > LOOK_MS) this.calls.delete(key);
+  }
+
+  // After the first look of an engine that follows one that was killed. Most often no such command was cut, and it costs
+  // nothing.
+  async cut(): Promise<void> {
+    try {
+      const { started, store } = this.deps;
+      const cuts = started.cutCommands.filter((c) => RUNS_PROMPT.test(c.command));
+      const looked = Number(store.setting(LOOKED) ?? 0);
+      const fresh = cuts.filter((c) => c.at > looked);
+      if (fresh.length) store.putSetting(LOOKED, String(Math.max(...fresh.map((c) => c.at))));
+      for (const { by, callId, command, text, at } of fresh) {
+        const chat = this.deps.chats().find((c) => c.id === by);
+        if (!chat) continue;
+        const accounts = this.deps.accounts().filter((a) => (a.provider === 'gemini') === (RUNS_PROMPT.exec(command)![1] === 'agy'));
+        const fits: { e: ExistingChat; account: Account }[] = []; // also one that still runs: it can be the run
+        for (const account of accounts) {
+          for (const e of await this.deps.listExisting(account.id)) {
+            const prompt = plain(e.title);
+            if (Date.parse(e.lastUsedAt) < at || prompt.length < PROMPT_SAYS || !text.includes(prompt)) continue;
+            if ((await begun(this.deps.adapterOf(account)?.sessionFile?.(account, e.sessionId, e.cwd))) >= at) fits.push({ e, account });
+          }
+        }
+        // Rather none than a wrong one.
+        if (fits.length !== 1) continue;
+        const { e, account } = fits[0]!;
+        const others = cuts.some((c) => c.by !== by && c.text.includes(plain(e.title)));
+        if (others || e.openElsewhere || !this.deps.canTalk(chat.accountId, account.id) || e.inAppChat || e.removedChat || e.removedProject || this.deps.closing() || this.known(chat, e.sessionId)) continue;
+        const shown = await this.deps.show(chat, account, e.sessionId, e, true);
+        if (shown) started.called(chat, shown, { callId, at, to: null, behind: true }, true);
+      }
+    } catch (err) {
+      this.deps.log(`looking for what a cut command started failed: ${appError(err)}`);
+    }
   }
 
   // A chat outside the app that this one wrote to or heard from with Claude Code's own messaging: its session is sure.

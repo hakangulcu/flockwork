@@ -1,9 +1,12 @@
-// The `orch` command in Setup: what it does, where it is, Install and Remove.
+// The `orch` command in Settings: what it does, where it is, Install and Remove.
 import { useEffect, useState } from 'react';
 import type { OrchAction, OrchCommand } from '../../main/bridge';
-import { ShellRow, bridgeError } from './ShellRow';
+import { asSettings } from '../settingsName';
+import { ShellLine, bridgeError } from './ShellRow';
+import { Line } from './line';
+import { Button } from './parts';
 
-export function OrchRow() {
+export function OrchLines() {
   const bridge = window.orchestrator;
   const [command, setCommand] = useState<OrchCommand | null>(null);
   const [error, setError] = useState('');
@@ -19,38 +22,54 @@ export function OrchRow() {
   if (!command && !error) return null; // opened outside the app
   const { file, state, problem } = command ?? { file: null, state: 'none', problem: null };
   return (
-    <div>
-      <h3 style={{ marginTop: 18 }}>
-        The <code>orch</code> command
-      </h3>
-      <p className="note" style={{ margin: '6px 0' }}>
-        Type <code>orch claude</code> or <code>orch agy</code> in a terminal window, in the folder of a project: the CLI runs there and here at the same time, and you can type in
-        either.
-      </p>
-      {file && !problem && (
-        <p className="note" style={{ margin: '6px 0', overflowWrap: 'anywhere' }}>
-          {state === 'none' ? 'It goes to ' : state === 'installed' ? 'It is at ' : 'It is for an earlier version or another folder of the app. Install it again: '}
-          <code>{file}</code>
-        </p>
-      )}
-      {(problem || error) && (
-        <p className="note" role="alert" style={{ margin: '6px 0', overflowWrap: 'anywhere' }}>
-          {error || problem}
-        </p>
-      )}
-      <div className="acct-acts">
-        {state !== 'installed' && !problem && (
-          <button type="button" className="btn" onClick={() => void act('install')}>
-            Install
-          </button>
-        )}
+    <>
+      <Line
+        setting="orch"
+        words={
+          <>
+            The <code>orch</code> command opens a chat here and in your terminal at once
+          </>
+        }
+        about={
+          <>
+            Type <code>orch claude</code> or <code>orch agy</code> in a terminal window, in the folder of a project: the CLI runs there and here at the same time, and you can type in
+            either.{' '}
+            {file && !problem && (
+              <>
+                {state === 'none' ? 'It goes to ' : 'It is at '}
+                <code>{file}</code>.
+              </>
+            )}
+          </>
+        }
+        below={
+          <>
+            {file && state === 'outdated' && !problem && (
+              <p className="note">
+                It is for an earlier version or another folder of the app. Install it again: <code>{file}</code>
+              </p>
+            )}
+            {(problem || error) && (
+              <p className="note" role="alert">
+                {error || asSettings(problem!)}
+              </p>
+            )}
+          </>
+        }
+      >
+        <span className="st-is">{state === 'installed' ? 'Installed' : state === 'none' ? 'Not installed' : 'Out of date'}</span>
         {state !== 'none' && (
-          <button type="button" className="btn" onClick={() => void act('remove')}>
+          <Button type="button" onClick={() => void act('remove')}>
             Remove
-          </button>
+          </Button>
         )}
-      </div>
-      <ShellRow installed={state === 'installed'} />
-    </div>
+        {state !== 'installed' && !problem && (
+          <Button type="button" onClick={() => void act('install')}>
+            Install
+          </Button>
+        )}
+      </Line>
+      <ShellLine installed={state === 'installed'} />
+    </>
   );
 }
