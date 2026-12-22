@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 56;
+export const PROTOCOL_VERSION = 57;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -679,7 +679,7 @@ export type TranscriptItem =
   // agentId, kind, model, run: with 'started', as the CLI gives them; text: with 'done', its answer; stopped: with 'failed',
   // somebody ended it. An agent that ended can start again.
   | { type: 'subagent'; callId: string; status: 'started' | 'progress' | 'done' | 'failed'; description: string; agentId?: string; kind?: string; model?: string; run?: AgentRun; text?: string; stopped?: true }
-  // about: what the user needs to decide where they read it. Missing: a request of the app itself, or from before 56.
+  // about: what the user needs to decide where they read it. Missing: a request of the app itself, or from before 57.
   | { type: 'permission_request'; requestId: string; tool: string; input: unknown; about?: RequestAbout }
   | { type: 'permission_about'; requestId: string; about: RequestAbout } // in place of the one the open request came with: git has answered
   | { type: 'permission_closed'; requestId: string; allow?: boolean } // allow: the user's answer in the app; else it was answered on the chat's own screen, or withdrawn by its CLI
