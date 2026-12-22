@@ -75,6 +75,7 @@ const OWN_KINDS = new Set(['general-purpose', 'claude', 'Explore', 'Plan', 'clau
 const APP_TOOL = /__(ask|ask_many|tell|open_chat|new_task|interrupt|need_user|list_chats)$/;
 const LOOK_COMMANDS = new Set(['cat', 'cd', 'cut', 'date', 'diff', 'du', 'echo', 'file', 'find', 'grep', 'head', 'jq', 'less', 'ls', 'nl', 'pwd', 'rg', 'sed', 'sort', 'stat', 'tail', 'test', 'tr', 'tree', 'true', 'uniq', 'wc', 'which']);
 const LOOK_GIT = /^git(?: -C \S+)? (?:status|log|diff|show|blame|grep|ls-files|rev-parse|branch(?: -[avr]+| --\S+)*$|remote -v|fetch)/;
+const GOES_THERE = /^(?:cd\s+(?:"[^"]*"|\S+?)\s*(?:;|&&|\n)\s*)+/; // where a command runs. The summary says the rest as it was given: a merge is decided on it
 const COMMITS = /\bgit\b[^|;&\n]*\s(?:commit|merge|push|rebase|cherry-pick|revert|am)(?![-\w])|\bgh pr (?:create|merge)\b/;
 const RUNS_CLI = /(?:^|[\s/;&|("'])(?:claude|agy)(?:\s|$)/;
 const REFUSED = /^(?:Refused|Not sent)\b/; // the app's own words in the reply of its own tools
@@ -1537,7 +1538,7 @@ class Builder {
       const command = commandOf(c.input);
       const { run_in_background: behind, Cwd } = toolArgs(c.input);
       return this.facts.command({
-        chatId, by: chatId, agent: owner.kind === 'agent' ? owner.id : null, seq: c.seq, at: c.at, text: command, said: script(bareCommand(command)), live, step, own: own || c.kind === 'look',
+        chatId, by: chatId, agent: owner.kind === 'agent' ? owner.id : null, seq: c.seq, at: c.at, text: command, said: script(command.replace(GOES_THERE, '')), live, step, own: own || c.kind === 'look',
         ...(typeof Cwd === 'string' && Cwd ? { cwd: Cwd } : {}),
         // A command of agy that does not say how it ended is not known to have worked.
         end: c.end && { ms: c.end.ms, ok: c.end.ok && !exitCode(c.end.text), text: c.end.text, behind: behind === true || wentOn(c.end.text) || (c.name === 'run_command' && c.end.ok && exitCode(c.end.text) === null) },
