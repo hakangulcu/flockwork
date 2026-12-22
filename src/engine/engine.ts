@@ -257,6 +257,7 @@ const MERGE_LOOK = { firstMs: 15_000, waitingMs: 60_000, usualMs: 5 * 60_000 };
 const MERGE_LOOK_MAX_MS = 60 * 60_000;
 const WARM_MS = 60 * 60_000; // Claude keeps a main chat's cache one hour
 const GIVEN_BEFORE = '[From the app] You may have read this message already: the turn it came into was cut, and no reply to it went out.';
+const PAST_AGAIN_MS = 60_000; // after they could not be read
 const TITLE_LOOK_MS = 60_000; // how often the session of a chat called by its first words is asked for a title of its own
 const LEFT_LOOK_MS = 3_000; // the CLIs that a dead engine left wait at most this long for their end
 
@@ -808,6 +809,9 @@ export class Engine {
         chats: () => [...this.chats.values()].filter((c) => this.accounts.get(c.accountId)?.provider === 'claude'),
         left: () => this.leftChats(),
         bring,
+        bringLate: async () => {
+          for (const sessionId of closed.late()) await bring(sessionId);
+        },
         chat: (id) => this.chats.get(id) ?? this.removed.get(id),
         chatWith: (sessionId) => [...this.chats.values()].find((c) => c.sessionId === sessionId) ?? leftChat(sessionId),
         saveChat: (chat) => this.saveChat(chat),
@@ -989,7 +993,7 @@ export class Engine {
           this.links.dropped(chat.id);
           return true;
         },
-        pastMessages: (chat) => this.pastMessages(chat),
+        pastMessages: () => this.pastOfFound(),
         log: (line) => this.log(line),
       },
       options.openElsewhereCheckMs,
@@ -7968,21 +7972,41 @@ export class Engine {
   private async pastMessages(chat: Chat, since: IsoTime | null = null): Promise<void> {
     const account = this.accounts.get(chat.accountId);
     if (!account || !chat.sessionId || account.provider === 'local') return;
+    this.pastLook.set(chat.id, Infinity);
     try {
       if (since) this.store.putSetting(pastKey(chat.id), ''); // it may close before all is read
       this.peers.seen(chat, (await this.adapters[account.provider]?.peerLines?.(account, chat.sessionId, Math.max(this.now() - PAST_MESSAGES_MS, Date.parse(since ?? '') || 0))) ?? []);
       await this.peers.settled();
       if (!this.closing) this.store.putSetting(pastKey(chat.id), 'read');
     } catch (err) {
+      this.pastLook.set(chat.id, this.now() + PAST_AGAIN_MS);
       this.log(`reading the past messages of ${this.who(chat.id, chat)} failed: ${appError(err)}`);
     }
+  }
+
+  // A chat comes in as an open one, by a command that names it, by a message or by who started it: whichever way, its past is
+  // read once, in the running app. A message that waits for it gets its other side then.
+  private async pastOfFound(): Promise<void> {
+    for (const chat of [...this.chats.values(), ...this.leftChats()]) {
+      if (this.closing || !this.showOpenChats) return;
+      if (chat.found && this.pastUnread(chat)) await this.pastMessages(chat);
+    }
+  }
+
+  private readonly pastLook = new Map<Id, number>(); // when to look at it again: never once it is read, or while it is
+
+  private pastUnread(chat: Chat): boolean {
+    if ((this.pastLook.get(chat.id) ?? 0) > this.now()) return false;
+    if (!this.store.setting(pastKey(chat.id))) return true;
+    this.pastLook.set(chat.id, Infinity);
+    return false;
   }
 
   // For the chats that were in the app before it read them all, and those for which it closed in the middle of that.
   private async pastOfEarlierImports(): Promise<void> {
     for (const chat of [...this.chats.values(), ...this.leftChats()]) {
       if (this.closing) return;
-      if (!this.store.setting(pastKey(chat.id))) await this.pastMessages(chat);
+      if (this.pastUnread(chat)) await this.pastMessages(chat);
     }
   }
 
