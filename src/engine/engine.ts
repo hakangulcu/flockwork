@@ -4162,7 +4162,7 @@ export class Engine {
     const step = this.doing(target);
     const was = step ? `It was ${step[0]!.toLowerCase()}${step.slice(1)}, for ${span(this.now() - Date.parse(target.step!.since))}. ` : '';
     this.newMessage({ from: caller.id, to: target.id, kind: 'interrupt', text: args.reason, status: 'delivered' });
-    this.transcript(target.id, { type: 'note', text: interruptedBy(caller.name, args.reason) });
+    this.transcript(target.id, { type: 'note', text: interruptedBy(caller.name, `"${plainName(args.reason)}"`) });
 
     // Its waiting calls end with the turn, and the jobs that needed them. Its tickets stay: their answers come to it as
     // messages, as it was told.
@@ -5093,7 +5093,7 @@ export class Engine {
     const orders = all.filter((q) => (q.from === 'user' ? !q.byApp && !q.shell && !slashName(q.text) : this.isOrder(chat, q.messageId)) && !again(q));
     if (orders.length) this.newOrder(chat, r, orders.some((q) => q.from === 'user'), all.some(again));
     r.turnFor = all.some((q) => q !== d && q.from === 'user' && !q.shell) ? 'user' : turnFor(d);
-    r.userSpokeLast = d.from === 'user' && !d.byApp && !(chat.readOutside && all.some(again)); // not where it goes on with what a cut turn read outside
+    r.userSpokeLast = d.from === 'user' && !d.byApp && !chat.readOutside; // still there: this goes on with what a cut turn read
     r.commandTurn = command;
     r.lastStep = null;
     r.toolNames.clear();

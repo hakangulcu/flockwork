@@ -1695,7 +1695,7 @@ describe('a chat that gives no sign', () => {
     expect(messages.find((m) => m.kind === 'interrupt')).toMatchObject({ from: h.chat('Lead').id, to: h.chat('Kid').id, text: 'the tests never end' });
     expect(messages.find((m) => m.text === 'run the tests')!.status).toBe('failed');
     const items = await h.cmd<{ item: TranscriptItem }[]>({ type: 'get_transcript', chatId: h.chat('Kid').id, afterSeq: 0 });
-    expect(items.find((e) => e.item.type === 'note')!.item).toMatchObject({ text: '"Lead" interrupted this turn: the tests never end' });
+    expect(items.find((e) => e.item.type === 'note')!.item).toMatchObject({ text: '"Lead" interrupted this turn: "the tests never end"' });
   });
 
   it('wakes a chat that waits on a ticket once, tells the user when no chat waits, and is forgotten at the next sign', async () => {

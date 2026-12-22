@@ -353,7 +353,7 @@ function formatTranscriptItem(item: TranscriptItem, nameOf: (id: string) => stri
       return qs ? `[Asked user] ${asQuote(trim(withoutKeys(qs), 300))}` : null;
     }
     case 'question_answered':
-      return `[User answered] ${asQuote(trim(withoutKeys(item.text), 300))}`;
+      return `[User answered] ${furtherLines(trim(withoutKeys(item.text), 300), '  ')}`;
     case 'shell':
       return `[User shell] !${trim(clean(oneLine(item.command)), 160)}`;
     case 'shell_end': {
