@@ -513,6 +513,21 @@ it('while a cut turn waits without the rules and without a reset time: it starts
   expect(prompts('A')).toHaveLength(2);
 });
 
+it('one model is full and nobody says until when: a reading that does not name the model makes no reset time of the next try, and no news of room', async () => {
+  await h.close();
+  await start({ limitRetryMs: 500 });
+  await h.setup({ A: 'Work' });
+  await rule('off');
+  h.claude.silent = true;
+  h.scripts.set('A', (_p, ctx) => (ctx.emit({ type: 'works' }), ctx.emit({ type: 'account_limit', resetsAt: null, model: 'sonnet' }), ''));
+  await send('A', 'the job');
+  await h.waitFor(() => h.chat('A').state === 'account_limit' && h.turns[0]?.result === '', 'it waits');
+  await read('Work');
+  expect(h.chat('A').limitResetsAt).toBeNull();
+  await h.waitFor(() => told().length > 1, 'the word');
+  expect(told()[1]).toMatch(/^A waits at its limit \| Sonnet on Work does not say when it can work again/);
+});
+
 it.each(['a new setting starts its CLI again', 'a new setting does, and the CLI is slow to start', 'the user has it go on with another model, and that is full too'])('while a cut turn waits without the rules and without a reset time: the user hears how to go on, also when %s', async (which) => {
   await h.close();
   await start({ limitRetryMs: 150 });

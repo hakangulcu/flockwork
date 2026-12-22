@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { stillWaits } from '../../shared/messages';
 import type { AppState, ChatAgent, ChatState, EngineEvent, Message } from '../../shared/protocol';
 import { makeDemo } from '../demo/data';
-import { MESSAGE_CAP, initialState, reduce, type ClientAction, type ClientState } from './reducer';
+import { MESSAGE_CAP, initialState, oldestInLine, reduce, type ClientAction, type ClientState } from './reducer';
 
 const demo = () => makeDemo(Date.parse('2026-12-17T12:00:00Z'));
 const snapshot = () => (demo().events[0] as Extract<EngineEvent, { type: 'snapshot' }>).state;
@@ -71,8 +72,9 @@ describe('reduce', () => {
 
     const many = Array.from({ length: MESSAGE_CAP }, (_, i) => ({ type: 'message', message: msg(`b${i}`, '2026-12-17T13:00:00Z') }) as const);
     const full = apply(answered, ...many);
-    expect(app(full).messages).toHaveLength(MESSAGE_CAP);
-    expect(app(full).messagesHidden).toBe(hidden + app(answered).messages.length);
+    const waits = app(answered).messages.filter(stillWaits).length;
+    expect(app(full).messages).toHaveLength(waits + MESSAGE_CAP);
+    expect(app(full).messagesHidden).toBe(hidden + app(answered).messages.length - waits);
   });
 
   it('takes a found chat that left off the map, and what found chats wrote before is not live news', () => {
@@ -131,6 +133,31 @@ describe('reduce', () => {
     expect(app(s).messages.slice(0, 2).map((m) => m.id)).toEqual(['o1', 'o2']);
     expect(app(s).messagesHidden).toBe(app(s0).messagesHidden - 2);
     expect(apply(s, { type: 'older_messages', messages: [] }).app!.messagesHidden).toBe(0);
+  });
+
+  it('keeps what still waits, however many messages come after it, and "Show older" goes on where it left off', () => {
+    const minute = (n: number) => new Date(Date.parse('2026-12-17T10:00:00Z') + n * 60_000).toISOString();
+    const all = [msg('question', minute(0), { kind: 'ask' }), msg('for-stopped', minute(1), { status: 'queued' }), msg('note', minute(2), { from: 'app', kind: 'note', status: 'queued' })];
+    for (let i = 3; i < MESSAGE_CAP + 200; i++) all.push(msg(`m${i}`, minute(i)));
+    const ids = (s: ClientState) => app(s).messages.map((m) => m.id);
+    const newest = all.slice(-MESSAGE_CAP);
+    // As they come one by one, and as the engine's snapshot has them.
+    const empty = { ...snapshot(), messages: [], messagesHidden: 0 };
+    const came = apply(initialState, { type: 'snapshot', state: empty }, ...all.map((message) => ({ type: 'message', message }) as const));
+    const read = apply(initialState, { type: 'snapshot', state: { ...empty, messages: [...all.slice(0, 2), ...newest], messagesHidden: 198 } });
+    for (const s of [came, read]) {
+      expect(ids(s)).toEqual(['question', 'for-stopped', ...newest.map((m) => m.id)]);
+      expect(app(s).messagesHidden).toBe(198);
+      expect(oldestInLine(s)).toBe(newest[0]!.id);
+      // The next page joins the newest ones, and stays when a message comes.
+      const page = apply(s, { type: 'older_messages', messages: all.slice(150, 200) });
+      const next = apply(page, { type: 'message', message: msg('new', minute(9999)) });
+      expect(ids(next)).toEqual(['question', 'for-stopped', ...all.slice(150).map((m) => m.id), 'new']);
+      expect([oldestInLine(next), app(next).messagesHidden]).toEqual(['m150', 148]);
+      const whole = apply(next, { type: 'older_messages', messages: all.slice(0, 150) });
+      expect(ids(whole)).toEqual([...all.map((m) => m.id), 'new']);
+      expect(app(whole).messagesHidden).toBe(0);
+    }
   });
 
   it('keeps each transcript sorted by seq without duplicates', () => {

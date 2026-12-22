@@ -29,7 +29,7 @@ import { wholeTask } from './trail';
 import type { PaletteAction } from './palette';
 import { heldAgain, matchShortcut } from './shortcuts';
 import type { Connection, ConnectionStatus } from './state/client';
-import { initialState, reduce, sameScope } from './state/reducer';
+import { initialState, oldestInLine, reduce, sameScope } from './state/reducer';
 import { takeLive } from './state/live';
 import { takeScreen } from './state/screens';
 import { useSeen } from './state/seen';
@@ -829,9 +829,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const older = () => {
     if (!app || olderBusy) return;
     setOlderBusy(true);
-    const first = app.messages[0];
     conn
-      .send({ type: 'get_messages', beforeId: first?.id ?? null, limit: 50 })
+      .send({ type: 'get_messages', beforeId: oldestInLine(client), limit: 50 })
       .then(
         (data) => dispatch({ type: 'older_messages', messages: Array.isArray(data) ? (data as Message[]) : [] }),
         (e: unknown) => say(e instanceof Error ? e.message : String(e)),

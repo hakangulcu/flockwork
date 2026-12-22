@@ -20,7 +20,7 @@ export const signInExpired = (a: Account, now: number): boolean => a.provider !=
 export const canSignIn = (a: Account, now: number): boolean =>
   a.provider !== 'local' && a.installed !== false && !a.auth && (a.signedIn !== true || signInExpired(a, now));
 
-const fullWords = (until: string, now: number) => (until ? `Full until ${resetTime(until, now).replace(/^at /, '')}` : 'Full');
+export const fullWords = (until: string, now: number) => (until ? `Full until ${resetTime(until, now).replace(/^at /, '')}` : 'Full');
 
 // tone: it cannot be used as it is (stuck), or there is something to look at (needs).
 export function accountWords(model: Model, a: Account): { text: string; tone?: 'needs' | 'stuck' } {

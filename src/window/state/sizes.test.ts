@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import type { Chat } from '../../shared/protocol';
 import { ALLOW_HOLD_MS, mayAllow, standing, type Place, type Stood } from '../allowGuard';
 import { makeDemo } from '../demo/data';
-import { Model } from '../model';
+import { stateOf } from '../map/scene';
+import { Model, taskRun } from '../model';
 import { buildPaletteItems, filterPalette, resolvePaletteSelection, stepPaletteSelection } from '../palette';
 import { handoverRulesForNewAccount, handoverRulesMissing, rulesEqual, withAccountInHandover } from '../rulesHelper';
 import { heldAgain, matchShortcut } from '../shortcuts';
@@ -266,6 +268,20 @@ describe('panel sizes', () => {
     const detail = needsDetail(model, model.chat('c-tcode')!);
     expect(detail.pending).not.toBeNull();
     expect(detail.pending!.requestId).toBe('perm-1');
+  });
+
+  it.each<[string, Partial<Chat>, boolean, string]>([
+    ['starts', { state: 'starting' }, false, 'starting'],
+    ['waits for another chat', { state: 'waiting_for_chat', waitingFor: 'c-tlead' }, false, 'blocked'],
+    ['has work that nobody read', { state: 'finished_unread' }, false, 'unread'],
+    ['is not known, without the engine', { state: 'working', quietSince: '2026-12-17T11:00:00Z', agents: [{ id: 'a', parentId: null, callId: 'a', name: 'a', kind: '', state: 'working', step: null, startedAt: '2026-12-17T11:00:00Z', endedAt: null }] }, true, 'offline'],
+  ])('a folded task whose chat %s has the sign of that chat, as on the map, not the tick of done', (_, x, offline, sign) => {
+    const now = Date.parse('2026-12-17T12:00:00Z');
+    const { app } = makeDemo(now).events.reduce(reduce, initialState);
+    const chat: Chat = { ...app!.chats.find((c) => c.id === 'c-tcode')!, step: null, agents: [], quietSince: null, ...x };
+    const m = new Model({ ...app!, chats: [chat] }, {}, new Set(), now, {}, offline);
+    expect([m.dot(m.chats[0]!), taskSummary(m, m.chats).dot, stateOf(m, { chats: m.chats, task: null }).is]).toEqual([sign, sign, sign]);
+    expect(taskRun(m.chats)).toBe(['starting', 'blocked'].includes(sign) ? 'Stop' : 'Done');
   });
 
   it('folded task summary never hides waiting, crashed, or account-limit chats', () => {

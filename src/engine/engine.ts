@@ -200,7 +200,6 @@ import {
 } from './worktrees.js';
 
 export const MCP_SERVER_NAME = 'orchestrator';
-const SNAPSHOT_MESSAGES = 500;
 const JOBS = 3; // how many of a chat's last jobs other chats see
 const JOB_CHARS = 100;
 const cut = (line: string) => (line.length > JOB_CHARS ? `${cutTo(line, JOB_CHARS - 1).trimEnd()}…` : line);
@@ -2040,6 +2039,7 @@ export class Engine {
   }
 
   snapshot(): AppState {
+    const messages = this.store.newestMessages();
     return {
       protocolVersion: PROTOCOL_VERSION,
       accounts: [...this.accounts.values()],
@@ -2050,8 +2050,8 @@ export class Engine {
       chats: [...this.chats.values()],
       // A found one whose project the user removed only names old messages: the window lists the others as closed.
       removedChats: [...this.removed.values()].map((c) => (c.found && this.removedProjects.has(c.projectId) ? { ...c, found: null } : c)),
-      messages: this.store.messagesBefore(null, SNAPSHOT_MESSAGES),
-      messagesHidden: Math.max(0, this.store.countMessages() - SNAPSHOT_MESSAGES),
+      messages,
+      messagesHidden: Math.max(0, this.store.countMessages() - messages.length),
       pairs: this.links.list(),
       rules: [...this.rules.values()],
       accountsFile: this.accountsFile,

@@ -22,6 +22,12 @@ export function chatUrgency(model: Model, c: Chat): number {
   return 5;
 }
 
+// The sign of chats of which none wants anything from the user: a task's in the chats list, and an area's on the map.
+export function signTogether(model: Model, chats: readonly Chat[]): Shape {
+  const signs = new Set(chats.map((c) => model.dot(c)));
+  return (['offline', 'working', 'starting', 'blocked', 'unread', 'done', 'new', 'paused'] as const).find((s) => signs.has(s)) ?? 'new';
+}
+
 export function taskSummary(model: Model, chats: readonly Chat[]): TaskSummary {
   const needs = chats.filter((c) => model.needsYou(c));
   const waiting = chats.filter((c) => model.waitsForYou(c) || isQuiet(c) || (model.needsYou(c) && c.state !== 'crashed'));
@@ -35,7 +41,7 @@ export function taskSummary(model: Model, chats: readonly Chat[]): TaskSummary {
 
   const hasWait = waiting.length > 0;
   const hasBad = crashed.length > 0 || limited.length > 0;
-  const dot = hasWait ? 'waiting' : crashed.length > 0 ? 'crashed' : limited.length > 0 ? 'limit' : working > 0 ? 'working' : chats.length ? 'done' : 'new';
+  const dot = hasWait ? 'waiting' : crashed.length > 0 ? 'crashed' : limited.length > 0 ? 'limit' : signTogether(model, chats);
   const border = hasWait ? 'waiting' : hasBad ? 'bad' : '';
   return { dot, border, needCount: needs.length, badCount: crashed.length + limited.length, working, agents, alerts };
 }
