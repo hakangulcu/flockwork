@@ -34,7 +34,7 @@ export interface CalledDeps {
   accounts(): Account[];
   adapterOf(account: Account): Adapter | undefined;
   listExisting(accountId: Id): Promise<ExistingChat[]>; // annotated
-  canTalk(a: Id, b: Id): boolean; // no wall between the two accounts
+  canTalk(a: Chat, b: Chat | Id): boolean; // no wall between it and the other chat, or an account
   saveChat(chat: Chat): void;
   started: StartedChats;
   // Shows it under the chat that called it. False: the switch for open chats is off. Null: it cannot be shown.
@@ -106,6 +106,8 @@ export class CalledChats {
   async cut(): Promise<void> {
     try {
       const { started, store } = this.deps;
+      await started.cutKnown;
+      if (this.deps.closing()) return;
       const cuts = started.cutCommands.filter((c) => RUNS_PROMPT.test(c.command));
       const looked = Number(store.setting(LOOKED) ?? 0);
       const fresh = cuts.filter((c) => c.at > looked);
@@ -113,7 +115,7 @@ export class CalledChats {
       for (const { by, callId, command, text, at } of fresh) {
         const chat = this.deps.chats().find((c) => c.id === by);
         if (!chat) continue;
-        const accounts = this.deps.accounts().filter((a) => (a.provider === 'gemini') === (RUNS_PROMPT.exec(command)![1] === 'agy'));
+        const accounts = this.deps.accounts().filter((a) => a.provider !== 'grok' && (a.provider === 'gemini') === (RUNS_PROMPT.exec(command)![1] === 'agy'));
         const fits: { e: ExistingChat; account: Account }[] = []; // also one that still runs: it can be the run
         for (const account of accounts) {
           for (const e of await this.deps.listExisting(account.id)) {
@@ -126,7 +128,7 @@ export class CalledChats {
         if (fits.length !== 1) continue;
         const { e, account } = fits[0]!;
         const others = cuts.some((c) => c.by !== by && c.text.includes(plain(e.title)));
-        if (others || e.openElsewhere || !this.deps.canTalk(chat.accountId, account.id) || e.inAppChat || e.removedChat || e.removedProject || this.deps.closing() || this.known(chat, e.sessionId)) continue;
+        if (others || e.openElsewhere || !this.deps.canTalk(chat, account.id) || e.inAppChat || e.removedChat || e.removedProject || this.deps.closing() || this.known(chat, e.sessionId)) continue;
         const shown = await this.deps.show(chat, account, e.sessionId, e, true);
         if (shown) started.called(chat, shown, { callId, at, to: null, behind: true }, true);
       }
@@ -162,7 +164,7 @@ export class CalledChats {
   // A wall went up: what it stands between is offered no more.
   prune(): void {
     for (const chat of this.deps.chats()) {
-      const kept = chat.called?.filter((x) => this.deps.canTalk(chat.accountId, x.accountId));
+      const kept = chat.called?.filter((x) => this.deps.canTalk(chat, x.accountId));
       if (kept && kept.length !== chat.called!.length) {
         chat.called = kept;
         this.deps.saveChat(chat);
@@ -217,7 +219,7 @@ export class CalledChats {
         }
         this.pending.delete(key);
         const [owner] = owners;
-        if (!this.deps.canTalk(p.chat.accountId, owner!.id)) continue;
+        if (!this.deps.canTalk(p.chat, owner!.id)) continue;
         const e = (await this.deps.listExisting(owner!.id)).find((x) => x.sessionId === p.sessionId);
         // removedChat, removedProject: the user took it out of the app.
         if (e?.inAppChat || e?.removedChat || e?.removedProject || this.deps.closing() || this.known(p.chat, p.sessionId)) continue;

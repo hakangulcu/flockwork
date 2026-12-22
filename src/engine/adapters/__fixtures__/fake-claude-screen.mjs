@@ -12,7 +12,7 @@
 // account. Its subagents go to the background, and each report is a turn of its own, unless the call or the app's hook says
 // run_in_background: false. From version 2.1.354 on a report is a line of its own, and a notice that nobody answers follows
 // its turn; before, that notice was the report. An account whose settings.json names an ANTHROPIC_BASE_URL is at its limit when that says so.
-// What a prompt does is its first word: BROKEN writes a line that is not JSON and one of an unknown shape before its answer, RENAMED answers in a line of an
+// What a prompt does is its first word: BROKEN writes a line that is not JSON and one of an unknown shape before its answer, CRON plans a prompt for later, RENAMED answers in a line of an
 // unknown type, HOLD works until Esc, MUTE does so without a word, RUN does so with a command that
 // needs no permission, ASK wants permission for a command (any key but Esc is yes, on the screen), SOON does so after 600 ms, QUESTION asks the user ("1" on the screen), LIMIT hits the account's limit once, ERR ends in an API error, CHILD
 // starts a command that outlives the turn, AGENT starts a subagent that starts another one, and calls again when it is
@@ -57,6 +57,7 @@ async function screen() {
   let mounted = false; // before this, keys go into the line and an Enter is lost
   let limited = '';
   let running = []; // agents that outlive the turn
+  let crons = []; // prompts for later
   let afterStop = null;
   // Forked/branched lines held until the first write (or normal exit), as Claude Code 2.1.353 creates fork files late.
   let pendingForkLines = null;
@@ -175,7 +176,7 @@ async function screen() {
       if (word === 'RENAMED') write({ type: 'model_reply', message: { content: how } });
       else if (order || report) speaks([{ type: 'text', text: how }]), prints && process.stdout.write(how);
       else says({ type: 'text', text: how });
-      await hook('Stop', { last_assistant_message: how, background_tasks: running });
+      await hook('Stop', { last_assistant_message: how, background_tasks: running, session_crons: crons });
       await afterStop?.();
       afterStop = null;
       write({ type: 'system', subtype: 'turn_duration' });
@@ -427,6 +428,7 @@ async function screen() {
       await (behind ? until('started') : null);
     }
     if (word === 'WAKE') await wake();
+    if (word === 'CRON') crons = [{ id: 'c1', schedule: '0 9 * * *', recurring: true, prompt }];
     if (word === 'SOON') await new Promise((resolve) => setTimeout(resolve, 600));
     if (word === 'ASK' || word === 'SOON' || word === 'QUESTION') return ask(word, prompt);
     await hook('MessageDisplay', { message_id: randomUUID(), index: 0, delta: 'done', final: false });

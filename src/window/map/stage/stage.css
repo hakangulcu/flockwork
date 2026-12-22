@@ -1,0 +1,13 @@
+/* The stage: only what makes it move. How a body looks is its own matter; --k keeps a size on the screen: calc(13px*var(--k)). */
+.stage{position:relative;flex:1;height:100%;overflow:clip;touch-action:none;cursor:grab;user-select:none;-webkit-user-select:none;outline:none}
+.stage[data-hand=pulls]{cursor:grabbing}.stage[data-hand] :is(.stage-body,.stage-body *){cursor:inherit}
+.stage-world{--k:1;--stage-move:280ms cubic-bezier(.2,.7,.2,1);position:absolute;left:0;top:0;transform-origin:0 0}
+/* No will-change here, measured: a layer of its own doubled the work of the window's own thread, and the frames were no better. */
+.stage-links{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible;pointer-events:none}
+/* What gets another place goes there from where it is at that moment, and its line with it. What changes in one body is not
+   laid out in the others. */
+.stage-body{position:absolute;left:0;top:0;contain:layout style;cursor:default;transition:transform var(--stage-move),opacity var(--stage-move)}
+.stage-links path{transition:d var(--stage-move)}
+.stage-body [data-grip]{cursor:grab}.stage[data-hand=carries]{cursor:grabbing}.stage[data-hand=carries] :is(.stage-body,.stage-links path){transition:none}
+@starting-style{.stage-body[data-new]{opacity:0;transform:var(--from,none)}}
+@media (prefers-reduced-motion:reduce){.stage-body,.stage-links path{transition:none}}

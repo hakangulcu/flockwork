@@ -51,6 +51,9 @@ const CHOICE_MS = 2_000; // a key that changes the mode is reported within this
 const ASK_MS = 300; // a tool that has been let go asks for its permission within this, unless a hook of the user's is slow
 const HOLD_MS = 3_000; // no tool waits longer than this for the app's typing
 const MENU_MS = 1_000; // a menu that has just opened takes no key yet
+// Claude can ask whether to go on with a long conversation after a break, or with a summary of it, before it starts: at about
+// 100,000 tokens, as its users report. On a screen only the user could answer that.
+const LONG_TOKENS = 80_000;
 const PIECE = /[\s\S]{1,600}(?<!\s)(?!\s)|[\s\S]{1,600}/gu; // of one line: no cut beside a space, which the CLI would drop
 
 const NO_HOOKS = 'Claude runs, but its hooks do not reach the app: your Claude settings may turn them off. Turn them on, or choose "No screen" for Claude chats in Setup.';
@@ -128,6 +131,10 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private readonly edits = new Map<string, { name: string; input: Json }>(); // edit tool calls waiting for their result
   private readonly agents = new ClaudeAgents((item) => this.item(item));
   private background = 0; // tasks that run on after the turn
+  // The prompts that it has planned for later, as it says at the end of a turn. 'unsaid': only the chat's history can tell.
+  // 'cut': nobody knows what it left, because its turn was cut or it went to another session.
+  private planned: number | 'unsaid' | 'cut' = 'unsaid';
+  private granted = false; // the user gave this process a folder, or a yes on its screen: a new one may not know of it
 
   private cost: number | null = null;
   private costSoFar: number | null; // null: what it says next
@@ -217,6 +224,13 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   canRestart(): boolean {
     return this.ready && !this.turnOpen && !this.background && this.line.clear && !this.justTyped() && this.status() !== 'waiting';
+  }
+
+  // Its own word, that it is idle, also covers a command behind its turn ('shell'). Of a plan mode the app knows only "manual".
+  canSleep({ contextTokens, scheduled }: { contextTokens: number | null; scheduled(): boolean }): boolean {
+    if (this.mayPlan || this.granted || contextTokens === null || contextTokens >= LONG_TOKENS) return false;
+    if (this.planned === 'unsaid' ? scheduled() : this.planned !== 0) return false;
+    return this.canRestart() && this.status() === 'idle';
   }
 
   async interrupt(): Promise<string[]> {
@@ -458,6 +472,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private works(): void {
     this.account?.end();
     this.busy = true;
+    this.planned = 'cut';
     this.escaped = false;
     this.idleSeen = 0;
     this.lastWords = '';
@@ -526,7 +541,9 @@ export class ScreenChat extends CliScreen implements ChatProcess {
         this.agents.promptEnded(Array.isArray(body.background_tasks) ? body.background_tasks.map((t: Json) => String(t?.id)) : null);
         if (Array.isArray(body.background_tasks) && !this.background) this.emit({ type: 'agents_rest' });
         this.contextWindow = num(body.context_window?.context_window_size) ?? this.contextWindow;
-        return this.ends(String(body.last_assistant_message ?? ''));
+        this.ends(String(body.last_assistant_message ?? ''));
+        if (Array.isArray(body.background_tasks)) this.planned = Array.isArray(body.session_crons) ? body.session_crons.length : 'unsaid';
+        return;
       case 'StopFailure': {
         this.agents.promptEnded(null);
         const error = String(body.last_assistant_message || body.error || 'The turn ended with an error.');
@@ -584,6 +601,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.cost = null;
     this.costSoFar = expectingFork ? (this.options.costSoFar ?? null) : body.source === 'clear' ? 0 : null;
     if (!branched) this.contextTokens = null;
+    this.planned = 'cut';
     this.line.ran();
     this.emit({ type: 'session', sessionId: id, ...(branched ? { branched: true } : {}) });
   }
@@ -752,6 +770,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       if (r.tool !== body.tool_name) continue;
       const question = r.tool === QUESTION_TOOL; // its input comes back with the answers in it
       if (question ? !same(r.input.questions, input.questions) : !same(r.input, input)) continue;
+      if (!question) this.granted = true;
       const byUser = question && this.line.lastKey > r.at;
       return this.closeRequest(id, byUser ? Object.values((input.answers ?? {}) as Json).join('; ') : undefined);
     }
@@ -806,6 +825,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     }
     // What a command of the user's left: it ran, so the line is empty again.
     if (m.type !== 'assistant' && /^\s*<command-name>|^Unknown command/.test(textOf(m.content ?? m.message?.content))) this.line.ran();
+    if (m.type !== 'assistant' && /^\s*<command-name>\/add-dir\b/.test(textOf(m.content ?? m.message?.content))) this.granted = true;
     if (m.type === 'system' && m.subtype === 'informational' && this.command) return this.commandDone(String(m.content ?? ''));
     if (m.type !== 'user') return;
     const content = m.message?.content;
@@ -904,7 +924,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private stopped(): void {
     if (!this.busy) return;
     if (this.ending) return this.ending.now();
-    this.agents.promptEnded(null);
+    this.agents.promptEnded(null, true);
     this.cliDone('', this.interrupting ? undefined : INTERRUPTED);
   }
 
@@ -966,6 +986,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
         sessionCostUsd: this.cost,
         contextTokens: this.contextTokens,
         contextWindow: this.contextWindow,
+        replies: [...this.spent.keys()],
       },
     });
     if (!this.turnOpen) this.setState('idle'); // a listener may already have started the next prompt

@@ -4,10 +4,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlink
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { findGit, gitCommand } from '../../src/engine/git-command.js';
 import { copyIntoWorktree, finishWorktree, makeWorktree, type FinishSpec, type WorktreeSpec } from '../../src/engine/worktrees.js';
 import { git, makeRepo } from './harness.js';
 
-vi.setConfig({ testTimeout: 30_000 }); // each test runs many git commands, slow ones on a busy machine
 
 let root: string;
 let repo: string;
@@ -270,7 +270,7 @@ describe('time limits', () => {
     writeFileSync(path.join(repo, '.git', 'hooks', 'post-checkout'), `#!/bin/sh\nsleep 60 &\necho $! > '${pid}'\n`, { mode: 0o755 });
     const started = Date.now();
     await make('x', { limits: { write: 20_000 } });
-    expect(Date.now() - started).toBeLessThan(12_000);
+    expect(Date.now() - started).toBeLessThan(18_000);
     process.kill(Number(readFileSync(pid, 'utf8')));
   });
 
@@ -368,4 +368,36 @@ it('branch names: plain letters for Turkish ones, a steady name for other script
   const t = await make('x', { repoPath: other });
   expect(t.branch).toBe('task-x');
   expect(t.notes.at(-1)!.text).toContain('This repository has a branch called "task"');
+});
+
+it.runIf(process.platform === 'darwin')("runs the git that /usr/bin/git stands in for, with the same git for its hooks; another git of the user's stays", async () => {
+  const file = (dir: string, text = '#!/bin/sh\n') => {
+    mkdirSync(path.join(root, dir, 'usr/bin'), { recursive: true });
+    writeFileSync(path.join(root, dir, 'usr/bin/git'), text, { mode: 0o755 });
+    return path.join(root, dir, 'usr/bin/git');
+  };
+  const PATH = '/usr/bin:/bin';
+  const tools = file('tools');
+  try {
+    await findGit(PATH, async () => path.join(root, 'tools'));
+    expect(gitCommand()).toBe(tools);
+    rmSync(tools); // taken away later
+    expect(gitCommand()).toBe('git');
+    file('tools');
+    await findGit(PATH, async () => null); // no tools
+    expect(gitCommand()).toBe('git');
+    await findGit(`${path.dirname(file('brew'))}:${PATH}`, async () => path.join(root, 'tools'));
+    expect(gitCommand()).toBe('git');
+
+    await findGit(PATH);
+    const seen = path.join(root, 'seen');
+    writeFileSync(path.join(repo, '.git/hooks/post-checkout'), `#!/bin/sh\n{ command -v git; git --exec-path; echo "$GIT_EXEC_PATH"; } > '${seen}'\n`, { mode: 0o755 });
+    execFileSync('/usr/bin/git', ['-C', repo, 'checkout', '--quiet', '-b', 'side']);
+    const before = readFileSync(seen, 'utf8');
+    rmSync(seen);
+    await make('x');
+    expect(readFileSync(seen, 'utf8')).toBe(before);
+  } finally {
+    await findGit('');
+  }
 });

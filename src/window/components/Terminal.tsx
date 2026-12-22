@@ -11,6 +11,7 @@ import { buildRows, duration, mainArg, onlyLooks, todosOf, toolName, type Row, t
 import { sayIn, useBeside } from '../state/live';
 import type { Tab } from '../state/tab';
 import { Composer, DiffView, FirstMessage, Folded, Img, Long, PermissionCard, QuestionCard, ShellRow, inputOf, useUnfolded, writeTo, type Run } from './chat';
+import { Gap, useLines } from './Gap';
 import { accColor } from './icons';
 import { Markdown } from './Markdown';
 import { TrailButton } from './TrailButton';
@@ -59,11 +60,11 @@ export function Terminal(props: {
 }) {
   const { model, c, run, onAnswered } = props;
   const info = model.infoOf(c);
-  const events = model.transcripts[c.id];
+  const { events, lead, place, end, begin, fill, times } = useLines(model, c);
   const running = isRunning(c) || awaitsAnswer(c) || (c.openElsewhere && c.state === 'working');
   const { live, said } = useBeside(c.id);
   const agents = workingAgents(c).map((a) => a.callId).join('\n');
-  const done = useMemo(() => buildRows(events ?? [], running, said, new Set(agents.split('\n'))), [events, running, said, agents]);
+  const done = useMemo(() => buildRows(events ?? [], running, said, new Set(agents.split('\n')), lead), [events, running, said, agents, lead]);
   // What is being written stands behind the rest, until its finished text comes there.
   const rows = useMemo(
     () => [
@@ -136,6 +137,8 @@ export function Terminal(props: {
         );
       case 'shell':
         return <ShellRow c={c} row={row} />;
+      case 'gap':
+        return <Gap gap={row} fill={fill} onBegin={begin} />;
       case 'said':
         return (
           <Line sign=">" className="mine">
@@ -179,7 +182,7 @@ export function Terminal(props: {
         box.current?.querySelector<HTMLElement>('.say textarea')?.focus({ preventScroll: true });
       }}
     >
-      <Transcript rows={rows} draw={draw} empty={<FirstMessage model={model} c={c} loading={!events} />} after={(stops || c.openElsewhere) && <Working key={c.id} model={model} c={c} />} />
+      <Transcript rows={rows} draw={draw} place={place} times={times} end={end} empty={<FirstMessage model={model} c={c} loading={!events} />} after={(stops || c.openElsewhere) && <Working key={c.id} model={model} c={c} />} />
       {!c.found && !c.openElsewhere && (
         <Composer
           term
@@ -219,7 +222,7 @@ function Out({ children, bad }: { children: React.ReactNode; bad?: boolean }) {
 // "Lead > ...", in its account's colour: what it wrote for the user first, the letter to the chat folded.
 function From({ model, from, text, id, onOpen }: { model: Model; from: Id; text: string; id: string; onOpen(id: Id): void }) {
   const f = model.named(from);
-  const a = f && model.account(f.accountId);
+  const a = f && model.accountOf(f);
   const m = useMemo(() => readIncoming(from === 'app' ? appWords(text) : text, f?.name), [text, from, f?.name]);
   return (
     <div className="ln1 from" style={{ '--c': a && accColor(a) } as React.CSSProperties}>
@@ -344,7 +347,7 @@ function Working({ model, c }: { model: Model; c: Chat }) {
     const t = setInterval(() => tick((n) => n + 1), 1000);
     return () => clearInterval(t);
   }, []);
-  const events = model.transcripts[c.id] ?? [];
+  const events = model.linesOf(c.id);
   // An outside CLI writes no line for what it does now: its step says what, and since when.
   const since = c.openElsewhere ? c.step?.since : (events[events.findLastIndex((e) => e.item.type === 'turn_end') + 1]?.at ?? c.step?.since);
   const waits = c.waitingFor && model.chat(c.waitingFor);

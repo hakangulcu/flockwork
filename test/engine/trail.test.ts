@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Store } from '../../src/engine/store.js';
 import { readTrail } from '../../src/engine/trail.js';
-import type { Chat, Message, Trail, TrailDetail, TrailOf, TrailRows, TranscriptItem } from '../../src/shared/protocol.js';
+import type { Chat, Message, Task, Trail, TrailDetail, TrailOf, TrailRows, TrailSummary, TranscriptItem } from '../../src/shared/protocol.js';
 import { startHarness } from './harness.js';
 
 let dir: string;
@@ -37,8 +37,16 @@ const message = (id: string, from: string, to: string, kind: Message['kind'], te
   store.putMessage(m);
   return m;
 };
-const read = (of: TrailOf) => readTrail(store, (id) => chats.get(id), of) as Promise<Trail>;
-const detail = (rows: TrailRows | undefined, whole = false) => readTrail(store, (id) => chats.get(id), { chatId: '' }, rows, whole) as Promise<TrailDetail>;
+let finished = ''; // when a task of these tests was
+const known = {
+  chat: (id: string) => chats.get(id),
+  task: (id: string) => ({ id, status: id.startsWith('Done') ? 'done' : 'open', log: [{ at: finished, level: 'info', text: 'Removed the worktree.' }], createdAt: '' }) as unknown as Task,
+  chats: () => chats.values(),
+  leftOf: () => 0,
+  worktreesOf: (t: Task) => (t.id === 'Done, no folder' ? [] : ['/r']),
+};
+const read = (of: TrailOf) => readTrail(store, known, of) as Promise<Trail>;
+const detail = (rows: TrailRows | undefined, whole = false) => readTrail(store, known, { chatId: '' }, { rows, whole }) as Promise<TrailDetail>;
 // The tree as text: "- ask Beta: What is X? [done]".
 const drawn = (t: Trail) => {
   const depth = new Map<string | null, number>([[null, -1]]);
@@ -180,6 +188,11 @@ it('reads a chat from its session file: the order can be older than its lines, a
   const t = await read({ chatId: 'Out' });
   expect(t).toMatchObject({ live: false, steps: [{ kind: 'order', state: 'done', text: '', fromFile: true, notes: [expect.stringContaining('The order itself is not in the app')] }, {}, {}, {}] });
   expect(t.steps.map((s) => s.text)).toEqual(expect.arrayContaining(['Look around', 'make', '/r/a.ts']));
+  // Where the app's copy begins, its oldest order says that there was more, and only that one.
+  chat('Long', { found: 'terminal' });
+  const first = lines('Long', { type: 'note', text: 'Earlier messages from this outside chat were left out.' }, user('Fix the login'), says('Done'), user('And the logout'), says('Done')) + 1;
+  expect(await read({ chatId: 'Long', seq: first })).toMatchObject({ steps: [{ text: 'Fix the login', state: 'done' }], notes: [expect.stringContaining('Older work is not shown')] });
+  expect((await read({ chatId: 'Long' })).notes).toEqual([]);
   chat('Empty');
   expect((await read({ chatId: 'Empty' })).steps[0]).toMatchObject({ kind: 'order', state: 'stopped', notes: [expect.stringContaining('no order in this chat')] });
 });
@@ -359,15 +372,33 @@ it('tells the user\'s next order from what a CLI goes on with by itself after th
   const start = (id: string): TranscriptItem[] => [call(id, 'Agent', { description: id, prompt: 'Go' }), { type: 'subagent', callId: id, status: 'started', description: '', agentId: id }, back(id, 'Async agent launched')];
   const report = (id: string): TranscriptItem => ({ type: 'subagent', callId: id, status: 'done', description: '', text: 'found' });
   // A CLI without a screen: that turn has no end.
-  lines('Lead', user('One'), ...start('a1'), says('Started'), end, report('a1'), call('1', 'Bash', { command: 'use it' }), back('1'), says('Used'));
+  const deeper: TranscriptItem[] = [call('n1', 'Agent', { description: 'n1', prompt: 'Look' }, 'a1'), { type: 'subagent', callId: 'n1', status: 'started', description: '', agentId: 'n1' }];
+  lines('Lead', user('One'), ...start('a1'), ...deeper, says('Started'), end, report('a1'), call('1', 'Bash', { command: 'use it' }), back('1'), says('Used'));
   const two = lines('Lead', user('Two'), ...start('a2'), ...start('a3'), says('ok'), end, report('a2'), says('Used too'), end);
   const three = lines('Lead', user('Three'), says('ok'), end);
-  const late = lines('Lead', report('a3'), call('2', 'Bash', { command: 'use the last' }), back('2'), says('All used'), end);
-  const first = ['order Lead: One [done]', '  agent a1: Go [done]', '  command Lead: use it [done]'];
+  // An agent of an agent wakes nobody here.
+  const late = lines('Lead', report('a3'), report('n1'), call('2', 'Bash', { command: 'use the last' }), back('2'), says('All used'), end);
+  const first = ['order Lead: One [done]', '  agent a1: Go [done]', '    agent n1: Look [done]', '  command Lead: use it [done]'];
   const second = ['order Lead: Two [done]', '  agent a2: Go [done]', '  agent a3: Go [done]', '  command Lead: use the last [done]'];
   expect(drawn(await read({ chatId: 'Lead', seq: two - 1 }))).toEqual(first);
-  for (const seq of [two, late + 1]) expect(drawn(await read({ chatId: 'Lead', seq }))).toEqual(second);
+  for (const seq of [two, late + 2]) expect(drawn(await read({ chatId: 'Lead', seq }))).toEqual(second);
   expect(drawn(await read({ chatId: 'Lead', seq: three }))).toEqual(['order Lead: Three [done]']);
+
+  // The same outside the app, where no line ends a turn.
+  chat('Out', { found: 'terminal' });
+  const one = lines('Out', user('One'), ...start('a1'), ...deeper, says('It works'), report('a1'), says('Good'));
+  const next = lines('Out', user('Two'), ...start('b'), says('It looks'), report('b'), report('n1'), call('3', 'Bash', { command: 'mend it' }), back('3'), says('Mended'));
+  expect(drawn(await read({ chatId: 'Out', seq: one }))).toEqual(['order Out: One [done]', '  agent a1: Go [done]', '    agent n1: Look [done]']);
+  expect(drawn(await read({ chatId: 'Out', seq: next }))).toEqual(['order Out: Two [done]', '  agent b: Go [done]', '  command Out: mend it [done]']);
+});
+
+it('says of an agent that somebody stopped that it was stopped, and calls it no failure', async () => {
+  chat('Lead');
+  const order = lines('Lead', user('One'), call('a1', 'Agent', { description: 'Hunt', prompt: 'Go' }), { type: 'subagent', callId: 'a1', status: 'started', description: '', agentId: 'a1' }, back('a1', 'Async agent launched'), { type: 'subagent', callId: 'a1', status: 'failed', stopped: true, description: '' }, says('ok'), end);
+  const agent = (await read({ chatId: 'Lead', seq: order })).steps.find((s) => s.kind === 'agent')!;
+  expect(agent).toMatchObject({ state: 'stopped', notes: expect.arrayContaining(['It was stopped before it was done.']) });
+  expect(agent.tags ?? []).not.toContain('problem');
+  expect(agent.ms).not.toBeNull();
 });
 
 it('knows from an older line without an id, and from the news of an ask or tell that failed, what it was about', async () => {
@@ -496,6 +527,162 @@ it('gives each run of a started chat to the chat that made that run', async () =
   }
   expect(drawn(await read({ chatId: 'Gem' }))).toEqual(['order Two: Order Two [done]', '  started Gem: review [done]']);
   expect(drawn(await read({ chatId: 'Gem', seq: 1 }))).toEqual(['order One: Order One [done]', '  started Gem: review [done]']);
+});
+
+it('shows a chat and the command that only started it as one row; what did more, or only ran at the same time, keeps its own', async () => {
+  chat('Lead');
+  chat('Gem', { found: 'command' });
+  for (const [id, command, ok] of [['1', 'cd web && agy -p "Is it right?"', true], ['2', 'git commit -am fix && git push && agy -p "Is it right?"', true], ['3', 'terraform apply', true], ['4', 'agy -p again', false]] as const) {
+    lines('Lead', ...(id === '1' ? [user('Ask Gemini')] : []), call(id, 'Bash', { command }));
+    const seq = lines('Gem', user(`Is it right? ${id}`));
+    message(`run-Gem-${seq}`, 'Lead', 'Gem', 'ask', `Is it right? ${id}`);
+    lines('Gem', says('Yes'));
+    message(`run-Gem-${seq}-answer`, 'Gem', 'Lead', 'answer', 'Yes', { replyTo: `run-Gem-${seq}` });
+    lines('Lead', back(id, ok ? 'Yes' : 'Error: no network', ok));
+  }
+  lines('Lead', says('It is'), end);
+  const t = await read({ chatId: 'Lead' });
+  expect(drawn(t)).toEqual([
+    'order Lead: Ask Gemini [done]',
+    '  started Gem: Is it right? 1 [done]',
+    '  commit Lead: git commit -am fix && git push && agy -p "Is it right?" [done change]',
+    '  started Gem: Is it right? 2 [done]',
+    '  command Lead: terraform apply [done]',
+    '  started Gem: Is it right? 3 [done]',
+    '  started Gem: Is it right? 4 [done problem]',
+  ]);
+  expect(t.steps[5]!.notes).toEqual([expect.stringContaining('does not know which command started it')]);
+  expect(t.steps[6]!.notes).toContain('The command that ran it failed: no network');
+});
+
+it('shows every order in a task, whoever got it, or those of one chat, and sums up checks, files, problems and decisions', async () => {
+  for (const id of ['Boss', 'Other']) chat(id, { cwd: '/main' });
+  for (const id of ['Lead', 'Coder']) chat(id, { taskId: 'T', cwd: '/r' });
+  chat('Old', { taskId: 'T', cwd: '/r', removedAt: '2026-12-21T12:00:00.000Z' });
+  lines('Other', user('Not of the task'), call('1', 'Edit', { file_path: '/main/x.ts' }), back('1', '', true, '/main/x.ts'), end);
+  // From outside the task, and only that part of the order.
+  lines('Boss', user('Plan the week'));
+  tells('Boss', 'Old', 'Look at the login', 'told');
+  reads('Boss', 'Old', 'Look at the login', 'told');
+  lines('Old', call('1', 'Bash', { command: 'npm run build' }), back('1', 'error: no space', false), says('It cannot build'), end);
+  lines('Lead', user('Fix the login'), { type: 'question', requestId: 'q', questions: [{ question: 'Keep the old name?', header: '', options: [], multiSelect: false }] }, { type: 'question_answered', requestId: 'q', text: 'Yes' });
+  lines('Lead', call('a', 'Agent', { description: 'Find callers', prompt: 'Find' }), { type: 'subagent', callId: 'a', status: 'failed', description: '' } as TranscriptItem);
+  tells('Lead', 'Coder', 'Fix it', 'fix');
+  lines('Lead', says('Told'), end);
+  const fix = reads('Lead', 'Coder', 'Fix it', 'fix');
+  lines('Coder', call('1', 'Bash', { command: 'npx vitest run login' }), back('1', '1 failed', false), call('2', 'Edit', { file_path: '/r/a.ts' }), back('2', '', true, '/r/a.ts'), call('3', 'Bash', { command: 'npx vitest run 2>&1 | tail -5' }), back('3', `${'x'.repeat(5_000)}\n Test Files  2 passed (2)\n      Tests  9 passed (9)`));
+  lines('Coder', { type: 'error', text: 'The process ended with code 1' }, end);
+  // An order of its own, later.
+  lines('Coder', user('Go on'), call('4', 'Edit', { file_path: '/r/a.ts' }), back('4', '', true, '/r/a.ts'), call('5', 'Write', { file_path: '/tmp/notes.md' }), back('5', '', true, '/tmp/notes.md'));
+  lines('Coder', call('6', 'Bash', { command: 'git push' }), { ...back('6', 'The user refused this', false), refused: true } as TranscriptItem, call('7', 'Bash', { command: 'npx tsc --noEmit | head' }), back('7', ''), says('Ready'), end);
+
+  const t = await read({ taskId: 'T' });
+  expect(drawn(t).filter((l) => !/^ +(file|command|refused|error)/.test(l))).toEqual([
+    'tell Old: Look at the login [done]',
+    'order Lead: Fix the login [done]',
+    '  question Lead: Keep the old name? [done decision]',
+    '  agent Find callers: Find [failed problem]',
+    '  tell Coder: Fix it [failed problem]',
+    'order Coder: Go on [done]',
+  ]);
+  const s = t.summary;
+  const at = (id: string) => t.steps.find((x) => x.id === id)?.text;
+  expect(s.checks.map((c) => [c.kind, c.name, c.chatId, c.end, c.after, at(c.step)])).toEqual([
+    ['build', '', 'Old', 'failed', { files: 1, commands: 0 }, 'npm run build'],
+    ['types', '', 'Coder', 'unknown', { files: 0, commands: 0 }, 'tsc --noEmit | head'],
+    ['test', '', 'Coder', 'passed', { files: 1, commands: 0 }, 'vitest run 2>&1 | tail -5'],
+    ['test', 'login', 'Coder', 'failed', { files: 1, commands: 0 }, 'vitest run login'],
+  ]);
+  expect([s.checks[3]!.covered, s.counts, s.changed]).toEqual([true, { open: 2, maybe: 2, settled: 0 }, { files: 1, added: 4, removed: 2 }]);
+  expect(s.files).toMatchObject([{ path: '/tmp/notes.md', away: true }, { path: '/r/a.ts', added: 4, removed: 2 }]);
+  expect(s.problems.map((p) => [p.settled ? 'settled' : (p.maybe ?? 'open'), p.text, p.why])).toEqual([
+    ['open', 'npm run build', 'no space'],
+    ['open', 'Find callers', undefined],
+    ['All tests passed later', 'npx vitest run login', '1 failed'],
+    ['The chat went on later', 'The process ended with code 1', undefined],
+  ]);
+  expect(s.decisions.map((d) => [d.kind, d.text, d.answer])).toEqual([['question', 'Keep the old name?', 'Yes'], ['refused', 'git push', undefined]]);
+
+  // One chat, and where a chat is in the whole.
+  expect(drawn(await read({ taskId: 'T', chatId: 'Coder', only: true })).filter((l) => !l.startsWith(' '))).toEqual(['tell Coder: Fix it [failed problem]', 'order Coder: Go on [done]']);
+  expect(t.steps.find((x) => x.id === t.at)?.text).toBe('Go on');
+  expect(await read({ taskId: 'T', chatId: 'Lead' })).toEqual({ ...t, at: 'o:Lead:1' });
+  // The same step by step ids as the order alone, so that one leads to the other.
+  const alone = await read({ chatId: 'Coder', seq: fix });
+  expect(alone.steps.map((x) => x.id)).toEqual(t.steps.filter((x) => alone.steps.some((y) => y.id === x.id)).map((x) => x.id));
+  const brief = (await readTrail(store, known, { taskId: 'T' }, { brief: true })) as Trail;
+  expect([brief.summary, brief.steps.map((x) => x.kind)]).toEqual([s, ['tell', 'order', 'agent', 'tell', 'order']]);
+});
+
+// One case each: what a chat of a task ran, and what the summary says of it.
+const FAILS = 'FAIL src/a.test.ts\n 3 failed';
+const bash = (command: string, out = 'ok', ok = true): TranscriptItem[] => {
+  const id = `b${(now += 1)}`;
+  return [call(id, 'Bash', { command }), back(id, out, ok)];
+};
+const agent = (type: string | undefined, ...items: TranscriptItem[]): TranscriptItem[] => [call('ag', 'Agent', { description: 'Test it', prompt: 'p', ...(type ? { subagent_type: type } : {}) }), ...items.map((i) => (i.type === 'tool_call' ? { ...i, subagentOf: 'ag' } : i)), { type: 'subagent', callId: 'ag', status: 'done', description: '', text: 'ok' }, back('ag')];
+const tool = (name: string, ok = true): TranscriptItem[] => [call(`t${name}${ok}`, 'mcp__db__apply_migration', { name }), back(`t${name}${ok}`, ok ? 'ok' : 'relation exists', ok)];
+const LONG = '# deploy step\naws s3 sync dist x\n'.repeat(100);
+// "test in web passed, 2 files and 1 command after it"
+const checked = ({ checks }: TrailSummary) => checks.map(({ kind, name, folder, end: how, after: { files, commands } }) => `${kind}${name ? ` (${name})` : ''}${folder === null ? ' in ?' : folder ? ` in ${folder}` : ''} ${how}${files || commands ? `, ${files} files and ${commands} commands after it` : ''}`).sort();
+it.each<[string, TranscriptItem[], string[], string[]]>([
+  ['a timeout settles nothing', [...bash('npm test', FAILS, false), ...bash('npm test', '> vitest run\n\nCommand did not complete within its 300s timeout and was moved to the background (ID: b1).')], ['test unknown'], ['open npm test']],
+  ['the same command in another folder is another one', [...bash('cd web && npm test', FAILS, false), ...bash('cd api && npm test')], ['test in web failed', 'test in api passed'], ['open npm test']],
+  ['in the same folder it settles', [...bash('cd /r/web && npm test', FAILS, false), ...bash('cd /r/web && ls'), ...bash('npm test 2>&1')], ['test in web passed'], ['settled npm test']],
+  ['after a new turn the shell can stand elsewhere', [...bash('cd web && npm test'), end, user('go on'), ...bash('npm test')], ['test in ? passed', 'test in web passed'], []],
+  ['a tool can take a chat to another worktree', [call('w', 'EnterWorktree', { name: 'x' }), back('w'), ...bash('npm test')], ['test in ? passed'], []],
+  ['another config is another run', [...bash('npx vitest run --config e2e.ts', FAILS, false), ...bash('npx vitest run')], ['test (--config e2e.ts) failed', 'test passed'], ['open npx vitest run --config e2e.ts']],
+  ['a tool with another input settles nothing for certain', [...tool('add_users', false), ...tool('other')], [], ['maybe Using db']],
+  ['with the same input it does', [...tool('add_users', false), ...tool('add_users')], [], ['settled Using db']],
+  ['the text of a script is no command, also a long one', bash(`cat > /tmp/ci.sh <<'EOF'\nset -euo pipefail\nnpm test\nnpm run build\n${LONG}EOF`), [], []],
+  ['the end of a long command counts', bash(`npx vitest run ${'src/some/long/path/file.test.ts '.repeat(60)}|| true`, '3 bad'), [expect.stringMatching(/^test \(src.* unknown$/)], []],
+  ['single files are not the tests', bash('npx vitest run src/a.test.ts'), ['test (src/a.test.ts) passed'], []],
+  ['one that failed in the middle of a long output', bash('npm test --workspaces | tail -300', `${'x\n'.repeat(400)} Test Files  1 failed | 1 passed (2)\n      Tests  9 passed (9)\n${'y\n'.repeat(300)} Test Files  2 passed (2)\n      Tests  9 passed (9)\n`), ['test (--workspaces) failed'], ['open npm test --workspaces | tail -300']],
+  ['what may have changed files after it', [...bash('npm test'), ...bash('git merge origin/main', ''), ...bash("sed -i '' 's/a/b/' src/*.ts", ''), ...bash('git status | head', '')], ['test passed, 0 files and 2 commands after it'], []],
+  ['an agent works in the folder of its chat', agent('general-purpose', ...bash('npm test')), ['test passed'], []],
+  ['one of a kind that the user made can have a worktree', agent('coder', ...bash('npm test')), ['test in ? passed'], []],
+])('says "passed" and "settled" only where it is certain: %s', async (_name, items, checks, problems) => {
+  chat('L', { taskId: 'T', cwd: '/r' });
+  lines('L', user('go'), ...items, says('x'), end);
+  const { summary } = await read({ taskId: 'T' });
+  expect(checked(summary)).toEqual(checks.sort());
+  expect(summary.problems.map((p) => `${p.settled ? 'settled' : p.maybe ? 'maybe' : 'open'} ${p.text}`)).toEqual(problems);
+});
+
+it('counts neither the checks nor the files of a chat that works elsewhere, but what others changed in the same folder', async () => {
+  chat('L', { taskId: 'T', cwd: '/r' });
+  chat('Q', { cwd: '/other' });
+  chat('Near', { cwd: '/r/web' });
+  lines('L', user('go'), ...bash('npm test', FAILS, false));
+  tells('L', 'Q', 'Look', 'tt');
+  reads('L', 'Q', 'Look', 'tt');
+  lines('Q', call('e', 'Edit', { file_path: '/other/z.ts' }), back('e', '', true, '/other/z.ts'), ...bash('npm test'), ...bash('npm run build'), says('x'), end);
+  lines('Near', user('mine'), call('e', 'Edit', { file_path: '/r/web/n.ts' }), back('e', '', true, '/r/web/n.ts'), ...bash('npm run generate'), end);
+  lines('L', says('x'), end);
+  const { summary: s } = await read({ taskId: 'T' });
+  expect([checked(s), s.changed.files, s.counts]).toEqual([['test failed, 1 files and 1 commands after it'], 0, { open: 1, maybe: 0, settled: 0 }]);
+});
+
+it('finds the chats that an older version let go at Finish by the folder they worked in, up to then, and else says that some may be missing', async () => {
+  chat('Term', { taskId: null, found: 'terminal', cwd: '/r/web' });
+  lines('Term', user('For the task'), says('x'), end);
+  finished = tick();
+  lines('Term', user('For something else'), says('x'), end);
+  expect(drawn(await read({ taskId: 'Done' }))).toEqual(['order Term: For the task [done]']);
+  expect((await read({ taskId: 'Done, no folder' })).notes).toEqual([expect.stringContaining('may be missing here')]);
+});
+
+it('takes the decisions from the lines, also behind more steps than the tree has room for, and says when lines are missing', async () => {
+  chat('L', { taskId: 'T', cwd: '/r' });
+  store.atomic(() => {
+    lines('L', user('first'), { type: 'question', requestId: 'q', questions: [{ question: 'Drop the table?', header: '', options: [], multiSelect: false }] }, { type: 'question_answered', requestId: 'q', text: 'No' }, says('x'), end);
+    for (let o = 0; o < 26; o++) lines('L', user(`order ${o}`), ...Array.from({ length: 100 }, (_, i) => bash(`node s${o}-${i}.js`)).flat(), end);
+  });
+  const all = await read({ taskId: 'T' });
+  expect([all.steps.length > 2_400, all.summary.decisions.map((d) => d.answer), all.summary.partial]).toEqual([true, ['No'], undefined]);
+  chat('Out', { taskId: 'S', cwd: '/r' });
+  lines('Out', { type: 'note', text: 'Earlier messages from this outside chat were left out: read the session file.' } as TranscriptItem, user('go'), says('x'), end);
+  expect((await read({ taskId: 'S' })).summary.partial).toBe(true);
 });
 
 it('never shows a turn that was cut as finished: interrupted, stopped, at a limit, or cut by the quit of the app', async () => {

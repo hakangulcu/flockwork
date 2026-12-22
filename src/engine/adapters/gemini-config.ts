@@ -144,7 +144,7 @@ export function writeChatFolder(dir: string, realHome: string, o: StartOptions, 
       // A reading chat has no tool that changes files. agy does not say which tools of the user's MCP servers only read: those
       // are off too. One of a server this app does not find, such as another plugin's, asks on the screen.
       allow: [...eff.permissions.allow.filter((r) => !o.readOnly || !r.startsWith('mcp(')), `mcp(${serverIn(o.mcp.name)}/*)`],
-      deny: uniq([...eff.permissions.deny, ...(o.readOnly ? ['write_file(*)', ...servers.map((name) => `mcp(${name}/*)`)] : [])]),
+      deny: uniq([...eff.permissions.deny, ...(o.readOnly ? ['write_file(*)', ...servers.map((name) => `mcp(${name}/*)`)] : []), ...(o.forbids?.push ? ['command(git push)', 'command(gh pr create)'] : [])]),
       ask: eff.permissions.ask,
     },
     ...(eff.enableTerminalSandbox !== undefined ? { enableTerminalSandbox: eff.enableTerminalSandbox } : {}),

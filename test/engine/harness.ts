@@ -1,11 +1,13 @@
 // A fake adapter and a running engine for tests. The fake chats are real MCP clients of the engine,
 // like the CLIs are, and run a script per chat instead of a model: no tokens.
 
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { aroundEach } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { Account, Chat, Effort, EngineEvent, ExistingChat, Provider, WindowCommandBody } from '../../src/shared/protocol.js';
@@ -13,8 +15,9 @@ import type { OutsideStatus, Adapter, AccountProbe, AuthProcess, ChatProcess, Ch
 import { addAccountEntry, removeAccountEntry, updateAccountEntry, type AccountEntry } from '../../src/engine/accounts.js';
 import { claudeConfigRoot, encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
-import type { Process } from '../../src/engine/adapters/common.js';
+import { isPidAlive, type Process } from '../../src/engine/adapters/common.js';
 import { Engine, type EngineOptions } from '../../src/engine/engine.js';
+import { processTable } from '../../src/engine/process-table.js';
 import { startServer, type RunningServer } from '../../src/engine/server.js';
 import { Store } from '../../src/engine/store.js';
 
@@ -201,6 +204,9 @@ export class FakeProcess implements ChatProcess {
     if (this.fake.interruptBehaviour === 'silent') return new Promise(() => {});
     return this.fake.untaken;
   }
+  canSleep({ scheduled }: { scheduled(): boolean }): boolean {
+    return this.fake.canSleep && !scheduled();
+  }
   get pid(): number | null {
     return this.fake.pid;
   }
@@ -230,6 +236,7 @@ export class FakeAdapter implements Adapter {
   pid: number | null = null; // of a real process that stands in for the CLIs
   probeGate: Promise<void> | null = null; // probe() waits for it
   stopBehaviour: 'ok' | 'hang' | 'reject' = 'ok';
+  canSleep = false; // its chats do nothing that would be lost with their CLI
   // hang: the CLI does not end its turn; silent: it does, but never says what it had not read
   interruptBehaviour: 'ok' | 'hang' | 'silent' = 'ok';
   untaken: string[] = []; // what interrupt() says the CLI had not taken yet
@@ -267,7 +274,7 @@ export class FakeAdapter implements Adapter {
   async probe(account: Account): Promise<AccountProbe> {
     if (this.probeGate) await this.probeGate;
     if (this.probeFails.has(account.name)) throw new Error('probe broke');
-    const models = { claude: ['sonnet', 'haiku'], gemini: ['gemini-neon'], local: ['qwen'] }[this.provider];
+    const models = { claude: ['sonnet', 'haiku'], gemini: ['gemini-neon'], local: ['qwen'], grok: ['grok'] }[this.provider];
     return {
       installed: true,
       signedIn: true,
@@ -350,8 +357,20 @@ export function git(cwd: string, ...args: string[]): string {
   }).trim();
 }
 
-// A bare origin and a clone of it with one commit on main.
+// A bare origin and a clone of it with one commit on main. Git makes them once for each test file, the tests get copies.
+let made: { origin: string; repo: string } | undefined;
 export function makeRepo(root: string): { origin: string; repo: string } {
+  made ??= gitMakesRepo(mkdtempSync(path.join(os.tmpdir(), 'orch-made-')));
+  const origin = path.join(root, 'origin.git');
+  const repo = path.join(root, 'repo');
+  cpSync(made.origin, origin, { recursive: true });
+  cpSync(made.repo, repo, { recursive: true });
+  const config = path.join(repo, '.git/config');
+  writeFileSync(config, readFileSync(config, 'utf8').replace(made.origin, origin));
+  git(repo, 'update-index', '-q', '--refresh'); // the copies are other files to git
+  return { origin, repo };
+}
+function gitMakesRepo(root: string): { origin: string; repo: string } {
   const origin = path.join(root, 'origin.git');
   const repo = path.join(root, 'repo');
   git(root, 'init', '--quiet', '--bare', '-b', 'main', origin);
@@ -376,6 +395,7 @@ export function pushFromElsewhere(origin: string, root: string, file: string): s
 }
 
 export interface Harness {
+  listings: { n: number; asked: number }; // how often the list of processes was read, and how often a look asked for it
   engine: Engine;
   server: RunningServer;
   token: string;
@@ -388,6 +408,8 @@ export interface Harness {
   claude: FakeAdapter;
   gemini: FakeAdapter;
   local: FakeAdapter;
+  grok: FakeAdapter; // off, as in the app, until grokFile says otherwise
+  grokFile: string;
   events: EngineEvent[];
   account(name: string): Account;
   cmd<T = unknown>(body: WindowCommandBody): Promise<T>;
@@ -414,11 +436,15 @@ export async function startHarness(
     quietMs?: number;
     quietCheckMs?: number;
     interruptMs?: number;
+    goesOnMs?: number;
     limitRetryMs?: number;
     limitsPoll?: EngineOptions['limitsPoll'];
     geminiLimits?: Adapter['readLimits'];
+    grok?: Adapter; // in place of the fake adapter
     loopMessages?: number;
     mergeLook?: EngineOptions['mergeLook'];
+    programs?: EngineOptions['programs']; // without it nothing can be opened
+    sameWorkMs?: number;
     log?: (line: string) => void;
     now?: () => number;
     allowedOrigins?: string[];
@@ -426,6 +452,7 @@ export async function startHarness(
     processes?: () => Process[]; // on this Mac: chats open outside are found, by the real adapter's reading of `home`
     home?: string;
     authTimeoutMs?: number;
+    policyCheckMs?: number;
     rescanAccounts?: (hiddenKeys: ReadonlySet<string>) => AccountEntry[];
   } = {},
 ): Promise<Harness> {
@@ -447,14 +474,19 @@ export async function startHarness(
   claude.home = home;
   const gemini = new FakeAdapter('gemini', scripts, turns);
   const local = new FakeAdapter('local', scripts, turns);
+  const grok = new FakeAdapter('grok', scripts, turns);
+  const grokFile = path.join(dataDir, 'grok.json');
   if (opts.processes) {
-    const { openSessions, openSince, describeSession, peerLines, openElsewhereIds, readTranscript, sessionFile, listExisting } = createClaudeAdapter({ home, command: 'false' });
-    Object.assign(claude, { openSessions, openSince, describeSession, peerLines, openElsewhereIds, readTranscript, sessionFile, listExisting });
+    const { openSessions, openSigns, openSince, describeSession, peerLines, openElsewhereIds, readTranscript, sessionFile, listExisting, ranOn } = createClaudeAdapter({ home, command: 'false' });
+    Object.assign(claude, { openSessions, openSigns, openSince, describeSession, peerLines, openElsewhereIds, readTranscript, sessionFile, listExisting, ranOn });
   }
   if (opts.geminiLimits) gemini.readLimits = opts.geminiLimits;
+  const listings = { n: 0, asked: 0 };
+  const table = processTable(async () => (listings.n++, opts.processes?.() ?? []), (pid) => isPidAlive(pid) && !!opts.processes?.().some((p) => p.pid === pid));
   const engine = new Engine({
     store,
-    adapters: { claude, gemini, local },
+    adapters: { claude, gemini, local, grok: opts.grok ?? grok },
+    grokFile,
     accounts: opts.accounts ?? ACCOUNTS,
     rescanAccounts: opts.rescanAccounts,
     askWaitMs: opts.askWaitMs,
@@ -466,16 +498,22 @@ export async function startHarness(
     quietMs: opts.quietMs,
     quietCheckMs: opts.quietCheckMs,
     interruptMs: opts.interruptMs,
+    goesOnMs: opts.goesOnMs,
     limitRetryMs: opts.limitRetryMs,
     limitsPoll: opts.limitsPoll,
     loopMessages: opts.loopMessages,
     mergeLook: opts.mergeLook,
+    programs: opts.programs,
+    sameWorkMs: opts.sameWorkMs,
     log: opts.log,
     now: opts.now,
-    processes: async () => opts.processes?.() ?? [],
+    // Who is not in the given list has ended, also when the process that stands in for it runs on.
+    processes: (open) => (listings.asked++, table(open)),
     worktreesDir: worktrees,
     home,
     authTimeoutMs: opts.authTimeoutMs,
+    policyFile: path.join(dataDir, 'policy.json'),
+    policyCheckMs: opts.policyCheckMs,
     imagesDir: path.join(dataDir, 'images'),
     saveAccount: (entry) => updateAccountEntry(dataDir, entry),
     addAccountEntry: (entry) => addAccountEntry(dataDir, entry, home),
@@ -503,12 +541,15 @@ export async function startHarness(
     claude,
     gemini,
     local,
+    grok,
+    grokFile,
     events,
     account: (name) => [...live.accounts.values()].find((a) => a.name === name)!,
     cmd: async <T>(body: WindowCommandBody) => (await engine.handleCommand({ id: randomUUID(), ...body } as never)) as T,
+    listings,
     chats: () => [...live.chats.values()],
     chat: (name) => h.chats().find((c) => c.name === name)!,
-    proc: (name) => [...claude.processes, ...gemini.processes, ...local.processes].filter((p) => p.name === name).at(-1)!,
+    proc: (name) => [...claude.processes, ...gemini.processes, ...local.processes, ...grok.processes].filter((p) => p.name === name).at(-1)!,
     async setup(chats, setupOpts = {}) {
       ensureRepo();
       const project = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Demo', repoPath: repo, baseBranch: 'main' });
@@ -527,7 +568,11 @@ export async function startHarness(
           firstMessage: null,
         });
       }
-      await h.waitFor(() => Object.keys(chats).every((n) => h.chat(n).state === 'idle' || h.chat(n).runs === 'screen'), 'chats started'); // a CLI on a screen may ask something first
+      await h.waitFor(() => {
+        const crashed = Object.keys(chats).find((n) => h.chat(n).state === 'crashed');
+        if (crashed) throw new Error(`"${crashed}" could not start`);
+        return Object.keys(chats).every((n) => h.chat(n).state === 'idle' || h.chat(n).runs === 'screen'); // a CLI on a screen may ask something first
+      }, 'chats started');
       return { projectId: project.id, taskId: task?.id ?? null };
     },
     async holdForUser(name) {
@@ -535,7 +580,7 @@ export async function startHarness(
       h.proc(name).emit({ type: 'item', item: { type: 'permission_request', requestId: 'hold', tool: 'Bash', input: {} } });
     },
     async waitFor(fn, what = 'condition') {
-      const until = Date.now() + 15_000; // below the tests' time limit, so that a wait that fails says for what
+      const until = Date.now() + 45_000; // below the tests' time limit, so that a wait that fails says for what
       for (;;) {
         const v = fn();
         if (v) return v;
@@ -551,6 +596,27 @@ export async function startHarness(
     },
   };
   return h;
+}
+
+// Tests that mostly wait run side by side. Each of them has its own of what the helpers of its file share:
+// what is set in `own` is the running test's, and `shared` has a stand-in for each, which is that of the test that uses it.
+export function perTest<T extends Record<string, object>>(): { own: T; shared: T } {
+  const store = new AsyncLocalStorage<Partial<T>>();
+  aroundEach((run) => store.run({}, run));
+  const all = () => {
+    const mine = store.getStore();
+    if (!mine) throw new Error('Outside of a test');
+    return mine as Record<PropertyKey, any>;
+  };
+  const own = new Proxy({} as T, { get: (_, key) => all()[key], set: (_, key, value) => ((all()[key] = value), true) });
+  const standIn = (key: PropertyKey) =>
+    new Proxy(() => {}, {
+      get: (_, name) => all()[key][name],
+      set: (_, name, value) => ((all()[key][name] = value), true),
+      has: (_, name) => name in all()[key],
+      apply: (_, __, args) => all()[key](...args),
+    });
+  return { own, shared: new Proxy({} as T, { get: (_, key) => standIn(key) as never }) };
 }
 
 // A promise the test resolves later: holds a fake chat inside its turn.

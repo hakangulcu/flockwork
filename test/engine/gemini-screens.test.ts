@@ -1,11 +1,15 @@
 // Gemini chats on a screen of their own, with the engine and a fake agy.
-import { appendFileSync, chmodSync, mkdirSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { expect, it, vi } from 'vitest';
+import { expect, it as alone, vi } from 'vitest';
 import { isPidAlive } from '../../src/engine/adapters/common.js';
+import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf } from '../../src/engine/adapters/gemini-log.js';
-import { h, records, begin, beginPlain, keys, send, prompts, times, answers, typedAndSent, starts, items, said, usersWords, until, answered, holds, letAgentsEnd, home, waitsFor, status, tell, beMaster, escs } from './agy-screen.js';
+import { h, records, begin, beginPlain, keys, send, prompts, times, answers, typedAndSent, starts, items, said, usersWords, until, answered, holds, letAgentsEnd, home, waitsFor, status, tell, beMaster, escs, sleep } from './agy-screen.js';
+import { SLEEP_AFTER_MS } from '../../src/engine/sleep.js';
+
+const it = alone.concurrent; // they mostly wait for their CLIs
 
 it('types a message as it was written, shows the turn, and has the app\'s tools and its instructions from the first turn on', async () => {
   await begin();
@@ -30,7 +34,7 @@ it('types a message as it was written, shows the turn, and has the app\'s tools 
 
 it('a reader cannot change files, and "Ask first" and "Auto" are agy\'s own modes; the user\'s rules stay', async () => {
   const theirs = { allow: ['command(git status)', 'mcp(*)'], deny: ['read_file(/secret)'], ask: ['command(rm)'] };
-  await begin(['A'], {}, { permissions: theirs, title: { type: 'command', command: 'cat > /dev/null' } });
+  await begin(['A'], {}, { permissions: theirs, title: { type: 'command', command: 'cat > /dev/null' } }, { policyCheckMs: 100 });
   await send('EDIT it');
   await answered('refused');
   const { permissions, agentMode } = starts()[0]!.settings;
@@ -50,6 +54,11 @@ it('a reader cannot change files, and "Ask first" and "Auto" are agy\'s own mode
   expect(starts()[1]!.args.join(' ')).toContain(`--conversation ${h.chat('A').sessionId}`);
   expect(agentMode).toBe(''); // asks first: agy would start in auto
   expect(starts()[1]!.settings.permissions.deny).toContain('write_file(*)');
+
+  // Under company's rules that forbid it, agy itself refuses a push.
+  writeFileSync(path.join(h.dataDir, 'policy.json'), '{ "version": 1, "push": false }');
+  await h.waitFor(() => starts().length === 3, 'started again');
+  expect(starts()[2]!.settings.permissions.deny).toEqual([...theirs.deny, 'write_file(*)', 'mcp(theirs/*)', 'command(git push)', 'command(gh pr create)']);
 });
 
 it('types only into an empty line, says what the message waits for, and then types it once', async () => {
@@ -297,7 +306,7 @@ it('a stop, and a crash, leave no process behind', async () => {
 it('"No screen" in Setup counts for Gemini alone', async () => {
   await begin();
   await h.cmd({ type: 'set_own_screen', provider: 'gemini', on: false });
-  expect(h.engine.snapshot().ownScreen).toEqual({ claude: true, gemini: false, local: false });
+  expect(h.engine.snapshot().ownScreen).toMatchObject({ claude: true, gemini: false, local: false });
   let screen: unknown = 'not started';
   h.gemini.start = (o) => ((screen = o.screen), Promise.reject(new Error('enough')));
   await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
@@ -331,7 +340,7 @@ it('a turn goes on while a subagent works, so an ask gets what it found; a stop 
   expect(starts()).toHaveLength(2); // the same CLIs
 });
 
-it('a turn waits for a subagent whose command runs in the background, and not for one that is gone without a report', async () => {
+alone('a turn waits for a subagent whose command runs in the background, and not for one that is gone without a report', async () => {
   await begin(['Boss', 'Behind', 'Mute', 'Canceled', 'Silent']);
   const ask = async (chat: string, message: string) => (await h.engine.toolAsk(h.chat('Boss').id, { chat, message, reason: 'it knows' })).text;
   const silent = ask('Silent', 'AGENT');
@@ -379,14 +388,41 @@ it('shows a subagent and the one it started, with what they do and answer', asyn
   ]);
   await until('its word', async () => (await said()).includes('done: AGENTS now')); // else their report is of that turn
   // What one of them writes is a sign of the chat, also what is no step.
-  await new Promise((r) => setTimeout(r, 1_500)); // its screen rests
-  clock += 25_000;
-  await h.waitFor(() => h.chat('A').quietSince, 'nobody writes');
-  appendFileSync(logOf(geminiBrainDir({ configDir: null }, home), agents()[1]!.id), `${JSON.stringify({ type: 'SYSTEM_MESSAGE', status: 'DONE', content: 'a word to it' })}\n`);
-  await h.waitFor(() => !h.chat('A').quietSince, 'a sign of the subagent');
+  await h.waitFor(() => ((clock += 200), h.chat('A').quietSince), 'nobody writes'); // the clock goes on: its screen may still say something
+  const log = logOf(geminiBrainDir({ configDir: null }, home()), agents()[1]!.id);
+  await until('a sign of the subagent', async () => {
+    appendFileSync(log, `${JSON.stringify({ type: 'SYSTEM_MESSAGE', status: 'DONE', content: 'a word to it' })}\n`);
+    await new Promise((r) => setTimeout(r, 400)); // the app takes one sign a second: a word right after another sign is none
+    return !h.chat('A').quietSince;
+  });
   letAgentsEnd();
   await answered('all done');
   expect(agents().every((a) => a.state === 'done')).toBe(true);
   expect(h.events.filter((e) => e.type === 'notify' && e.title === 'A finished')).toMatchObject([{ body: 'all done' }]);
   expect((await items()).flatMap((i) => (i.type === 'subagent' && i.status === 'done' ? [i.text] : []))).toEqual(['deep is done', 'lead is done']);
+});
+
+it('an idle agy is ended after a while, but not with something half typed, and goes on in the same conversation', async () => {
+  let clock = Date.now();
+  await begin(['A'], {}, {}, { now: () => clock });
+  h.gemini.onSessionFile = createGeminiAdapter({ home: home(), command: 'false' }).sessionFile;
+  const rest = async () => {
+    await sleep(1_600); // the user types no more
+    const engine = h.engine as unknown as { checkQuiet(): void };
+    engine.checkQuiet();
+    clock += SLEEP_AFTER_MS;
+    engine.checkQuiet();
+  };
+  await send('one');
+  await answered('done: one');
+  await keys('half');
+  await rest();
+  expect(h.chat('A').runs).toBe('screen');
+  await keys('\x7f'.repeat(4));
+  await rest();
+  expect(h.chat('A')).toMatchObject({ runs: null, state: 'finished_unread' });
+  await send('two');
+  await answered('done: two');
+  expect(prompts()).toEqual(['one', 'two']);
+  expect(starts().at(-1).args.join(' ')).toContain(h.chat('A').sessionId);
 });

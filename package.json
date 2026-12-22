@@ -12,13 +12,15 @@
     "typecheck": "tsc -p tsconfig.test.json && tsc --noEmit -p tsconfig.window.json",
     "test": "vitest run",
     "load": "node test/load/run.mjs",
+    "same": "node test/same/run.mjs",
     "build:engine": "tsc -p tsconfig.json",
     "engine": "npm run build:engine && node dist/engine/main.js",
     "build:window": "vite build",
     "build": "npm run build:engine && npm run build:window",
     "app": "npm run build && node scripts/app.mjs",
     "dev": "npm run build:engine && node scripts/dev.mjs",
-    "real-test": "npm run build && node test/real/run.mjs"
+    "real-test": "npm run build && node test/real/run.mjs",
+    "cli-check": "node --disable-warning=ExperimentalWarning test/real/cli-check.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.15.0",
