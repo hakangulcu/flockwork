@@ -173,7 +173,7 @@ export class Promises {
     for (const [name, s] of this.all) {
       const chat = this.look().chat(name);
       if (!chat || !['idle', 'finished_unread', 'account_limit'].includes(chat.state) || cardSays(chat) || this.look().looks(chat.id)) continue;
-      if (chat.state === 'account_limit' ? s.limit : s.named) continue;
+      if (chat.state === 'account_limit' || chat.limitResetsAt ? s.limit : s.named) continue; // also there while its CLI was started again
       const left = [...s.owed].filter((id) => (id === 'cut' ? s.cut : this.look().message(id)?.status === 'queued' && !this.look().heard(id)));
       if (left.length) this.breaks(`3: nobody heard of what waits in ${name} (${chat.state}): ${left.map((id) => (id === 'cut' ? id : this.look().message(id)!.text.slice(0, 60))).join(', ')}`);
     }
