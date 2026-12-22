@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 35;
+export const PROTOCOL_VERSION = 37;
 
 /* ---------- basics ---------- */
 
@@ -555,9 +555,10 @@ export interface LiveText {
 /* ---------- the trail: one order of the user and all that came of it ---------- */
 
 // Which order: the one that this line of a chat's transcript belongs to (without seq: its last one), or the one that this
-// message was sent for.
-// only: from this message on, without what it was sent for. For a part whose own steps were left out (TrailStep.more).
-export type TrailOf = { chatId: Id; seq?: number } | { messageId: Id; only?: true };
+// message was sent for. Or all orders in a task: `at` is then the last one of `chatId`, and `only` leaves the other chats out,
+// but for what that one asked them.
+// only, of a message: from this message on, without what it was sent for. For a part whose own steps were left out (TrailStep.more).
+export type TrailOf = { chatId: Id; seq?: number } | { messageId: Id; only?: true } | { taskId: Id; chatId?: Id; only?: true };
 
 // stopped: it did not go on to its end, or the app did not see one.
 export type TrailState = 'queued' | 'working' | 'waiting' | 'done' | 'failed' | 'stopped';
@@ -622,11 +623,35 @@ export interface TrailStep {
   more?: true; // something under it is left out here: get_trail of { messageId, only } begins at this step
 }
 
+export type CheckKind = 'test' | 'types' | 'build';
+
+// What one wants to know first of finished work. Each `step` is the id of the step that shows it.
+export interface TrailSummary {
+  // The last command of each kind, the newest first. No 'test' among them: the app saw none.
+  checks: {
+    kind: CheckKind;
+    text: string; // the command
+    chatId: Id;
+    by: Id | 'user';
+    at: IsoTime;
+    end: 'passed' | 'failed' | 'running' | 'unknown'; // unknown: neither its end nor its output says it
+    after: number; // files that were changed after it began
+    step: string;
+  }[];
+  // Changed with an edit tool, the last one first. A line that was changed twice counts twice.
+  files: { path: string; added: number; removed: number; step: string; away?: true }[]; // away: outside the folders of the work
+  // What went wrong, those still open first: it never worked after that.
+  problems: { kind: TrailKind; text: string; chatId: Id; at: IsoTime; why?: string; settled?: true; step: string }[];
+  // What the user was asked, oldest first. No answer: it waits, or the app does not know it.
+  decisions: { kind: 'question' | 'allowed' | 'refused' | 'unknown' | 'waiting'; text: string; answer?: string; chatId: Id; at: IsoTime; step: string }[];
+}
+
 export interface Trail {
-  steps: TrailStep[]; // each behind the one it belongs to, in the order they began
+  steps: TrailStep[]; // each behind the one it belongs to, in the order they began; more than one without a parent: a task
   at: string; // the step that was asked for
   live: boolean; // something of it still goes on
   notes: string[]; // what is left out, and why
+  summary: TrailSummary;
 }
 
 // One step in full.
@@ -880,8 +905,8 @@ export type WindowCommandBody =
   | { type: 'get_transcript'; chatId: Id; afterSeq: number } // reply data: TranscriptEvent[]
   // One order and all that came of it. Only the window can read it, no chat can: it shows chats of every account. Reply data:
   // Trail; with rows: the TrailDetail of that step.
-  // whole: long texts of the step in full, up to a limit.
-  | { type: 'get_trail'; of: TrailOf; rows?: TrailRows; whole?: boolean }
+  // whole: long texts of the step in full, up to a limit. brief: only who worked on it, with the summary of all.
+  | { type: 'get_trail'; of: TrailOf; rows?: TrailRows; whole?: boolean; brief?: boolean }
   | { type: 'get_image'; imageId: Id } // reply data: { mimeType, data } with data in base64 (not `id`: that is the command's)
   | { type: 'get_messages'; beforeId: Id | null; limit: number } // reply data: Message[], older ones
   | { type: 'set_rules'; rules: RuleSet }

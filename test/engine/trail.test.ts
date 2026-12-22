@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Store } from '../../src/engine/store.js';
 import { readTrail } from '../../src/engine/trail.js';
-import type { Chat, Message, Trail, TrailDetail, TrailOf, TrailRows, TranscriptItem } from '../../src/shared/protocol.js';
+import type { Chat, Message, Task, Trail, TrailDetail, TrailOf, TrailRows, TranscriptItem } from '../../src/shared/protocol.js';
 import { startHarness } from './harness.js';
 
 let dir: string;
@@ -37,8 +37,13 @@ const message = (id: string, from: string, to: string, kind: Message['kind'], te
   store.putMessage(m);
   return m;
 };
-const read = (of: TrailOf) => readTrail(store, (id) => chats.get(id), of) as Promise<Trail>;
-const detail = (rows: TrailRows | undefined, whole = false) => readTrail(store, (id) => chats.get(id), { chatId: '' }, rows, whole) as Promise<TrailDetail>;
+const known = {
+  chat: (id: string) => chats.get(id),
+  task: (id: string) => ({ id, worktreePath: '/r', codeWorktreePath: null }) as Task,
+  chatsOf: (task: string) => [...chats.values()].filter((c) => c.taskId === task).map((c) => c.id),
+};
+const read = (of: TrailOf) => readTrail(store, known, of) as Promise<Trail>;
+const detail = (rows: TrailRows | undefined, whole = false) => readTrail(store, known, { chatId: '' }, { rows, whole }) as Promise<TrailDetail>;
 // The tree as text: "- ask Beta: What is X? [done]".
 const drawn = (t: Trail) => {
   const depth = new Map<string | null, number>([[null, -1]]);
@@ -496,6 +501,87 @@ it('gives each run of a started chat to the chat that made that run', async () =
   }
   expect(drawn(await read({ chatId: 'Gem' }))).toEqual(['order Two: Order Two [done]', '  started Gem: review [done]']);
   expect(drawn(await read({ chatId: 'Gem', seq: 1 }))).toEqual(['order One: Order One [done]', '  started Gem: review [done]']);
+});
+
+it('shows a chat and the command that started it as one row, and a test that ran meanwhile as its own', async () => {
+  chat('Lead');
+  chat('Gem', { found: 'command' });
+  for (const [id, command, ok] of [['1', 'python3 ask.py review "Is it right?"', true], ['2', 'npm test', true], ['3', './ask.sh again', false]] as const) {
+    lines('Lead', ...(id === '1' ? [user('Ask Gemini')] : []), call(id, 'Bash', { command }));
+    const seq = lines('Gem', user(`Is it right? ${id}`));
+    message(`run-Gem-${seq}`, 'Lead', 'Gem', 'ask', `Is it right? ${id}`);
+    lines('Gem', says('Yes'));
+    message(`run-Gem-${seq}-answer`, 'Gem', 'Lead', 'answer', 'Yes', { replyTo: `run-Gem-${seq}` });
+    lines('Lead', back(id, ok ? 'Yes' : 'Error: no network', ok));
+  }
+  lines('Lead', says('It is'), end);
+  const t = await read({ chatId: 'Lead' });
+  expect(drawn(t)).toEqual([
+    'order Lead: Ask Gemini [done]',
+    '  started Gem: Is it right? 1 [done]',
+    '  command Lead: npm test [done]',
+    '  started Gem: Is it right? 2 [done]',
+    '  started Gem: Is it right? 3 [done problem]',
+  ]);
+  expect(t.steps[1]!.notes).toEqual([expect.stringContaining('python3 ask.py review')]);
+  expect(t.steps[4]!.notes).toContain('The command that ran it failed: no network');
+});
+
+it('shows every order in a task, whoever got it, or those of one chat, and sums up checks, files, problems and decisions', async () => {
+  for (const id of ['Boss', 'Other']) chat(id, { cwd: '/main' });
+  for (const id of ['Lead', 'Coder']) chat(id, { taskId: 'T', cwd: '/r' });
+  chat('Old', { taskId: 'T', cwd: '/r', removedAt: '2026-12-21T12:00:00.000Z' });
+  lines('Other', user('Not of the task'), call('1', 'Edit', { file_path: '/main/x.ts' }), back('1', '', true, '/main/x.ts'), end);
+  // From outside the task, and only that part of the order.
+  lines('Boss', user('Plan the week'));
+  tells('Boss', 'Old', 'Look at the login', 'told');
+  reads('Boss', 'Old', 'Look at the login', 'told');
+  lines('Old', call('1', 'Bash', { command: 'npm run build' }), back('1', 'error: no space', false), says('It cannot build'), end);
+  lines('Lead', user('Fix the login'), { type: 'question', requestId: 'q', questions: [{ question: 'Keep the old name?', header: '', options: [], multiSelect: false }] }, { type: 'question_answered', requestId: 'q', text: 'Yes' });
+  lines('Lead', call('a', 'Agent', { description: 'Find callers', prompt: 'Find' }), { type: 'subagent', callId: 'a', status: 'failed', description: '' } as TranscriptItem);
+  tells('Lead', 'Coder', 'Fix it', 'fix');
+  lines('Lead', says('Told'), end);
+  const fix = reads('Lead', 'Coder', 'Fix it', 'fix');
+  lines('Coder', call('1', 'Bash', { command: 'npm test -- login' }), back('1', '1 failed', false), call('2', 'Edit', { file_path: '/r/a.ts' }), back('2', '', true, '/r/a.ts'), call('3', 'Bash', { command: 'npm test 2>&1 | tail -5' }), back('3', `${'x'.repeat(5_000)}\n Test Files  2 passed (2)\n      Tests  9 passed (9)`));
+  lines('Coder', { type: 'error', text: 'The process ended with code 1' }, end);
+  // An order of its own, later.
+  lines('Coder', user('Go on'), call('4', 'Edit', { file_path: '/r/a.ts' }), back('4', '', true, '/r/a.ts'), call('5', 'Write', { file_path: '/tmp/notes.md' }), back('5', '', true, '/tmp/notes.md'));
+  lines('Coder', call('6', 'Bash', { command: 'git push' }), { ...back('6', 'The user refused this', false), refused: true } as TranscriptItem, call('7', 'Bash', { command: 'npx tsc --noEmit | head' }), back('7', ''), says('Ready'), end);
+
+  const t = await read({ taskId: 'T' });
+  expect(drawn(t).filter((l) => !/^ +(file|command|refused|error)/.test(l))).toEqual([
+    'tell Old: Look at the login [done]',
+    'order Lead: Fix the login [done]',
+    '  question Lead: Keep the old name? [done decision]',
+    '  agent Find callers: Find [failed problem]',
+    '  tell Coder: Fix it [failed problem]',
+    'order Coder: Go on [done]',
+  ]);
+  const s = t.summary;
+  const at = (id: string) => t.steps.find((x) => x.id === id)?.text;
+  expect(s.checks.map((c) => [c.kind, c.chatId, c.end, c.after, at(c.step)])).toEqual([
+    ['types', 'Coder', 'unknown', 0, 'npx tsc --noEmit | head'],
+    ['test', 'Coder', 'passed', 1, 'npm test 2>&1 | tail -5'],
+    ['build', 'Old', 'failed', 1, 'npm run build'],
+  ]);
+  expect(s.files).toMatchObject([{ path: '/tmp/notes.md', away: true }, { path: '/r/a.ts', added: 4, removed: 2 }]);
+  expect(s.problems.map((p) => [p.settled ? 'settled' : 'open', p.text, p.why])).toEqual([
+    ['open', 'npm run build', 'no space'],
+    ['open', 'Find callers', undefined],
+    ['settled', 'npm test -- login', '1 failed'], // all of them passed later
+    ['settled', 'The process ended with code 1', undefined], // the chat went on
+  ]);
+  expect(s.decisions.map((d) => [d.kind, d.text, d.answer])).toEqual([['question', 'Keep the old name?', 'Yes'], ['refused', 'git push', undefined]]);
+
+  // One chat, and where a chat is in the whole.
+  expect(drawn(await read({ taskId: 'T', chatId: 'Coder', only: true })).filter((l) => !l.startsWith(' '))).toEqual(['tell Coder: Fix it [failed problem]', 'order Coder: Go on [done]']);
+  expect(t.steps.find((x) => x.id === t.at)?.text).toBe('Go on');
+  expect(await read({ taskId: 'T', chatId: 'Lead' })).toEqual({ ...t, at: 'o:Lead:1' });
+  // The same step by step ids as the order alone, so that one leads to the other.
+  const alone = await read({ chatId: 'Coder', seq: fix });
+  expect(alone.steps.map((x) => x.id)).toEqual(t.steps.filter((x) => alone.steps.some((y) => y.id === x.id)).map((x) => x.id));
+  const brief = (await readTrail(store, known, { taskId: 'T' }, { brief: true })) as Trail;
+  expect([brief.summary, brief.steps.map((x) => x.kind)]).toEqual([s, ['tell', 'order', 'agent', 'tell', 'order']]);
 });
 
 it('never shows a turn that was cut as finished: interrupted, stopped, at a limit, or cut by the quit of the app', async () => {

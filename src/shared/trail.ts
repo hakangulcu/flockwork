@@ -6,13 +6,18 @@
 //   chat did for others in between is left out. A word of the app goes on with the turn before it.
 // - A line names the message it brought. What sent a message is not kept: that call is found by its text, or, for a chat that
 //   a command started, by the time; where more than one fits, the step says so.
+// - The trail of a task is that of each order in it, one beside the other: the newest is read first, so that what does not
+//   fit any more is the oldest. An order that came from outside the task begins where it came in.
+// - The summary is counted from the calls themselves, also where the tree has no room for their steps.
 // - A turn of the app has an end, which says how it ended. Only for what ran outside is that taken from its last line.
-import type { Chat, FileDiff, Id, IsoTime, Message, Trail, TrailDetail, TrailKind, TrailOf, TrailRows, TrailState, TrailStep, TrailTag, TranscriptEvent, TranscriptItem } from './protocol.js';
+import type { Chat, CheckKind, FileDiff, Id, IsoTime, Message, Trail, TrailDetail, TrailKind, TrailOf, TrailRows, TrailState, TrailStep, TrailSummary, TrailTag, TranscriptEvent, TranscriptItem } from './protocol.js';
+import { checksIn, closingLine, failLine, tryOf } from './checks.js';
 import { cutOf, type TurnCut } from './cuts.js';
 import { describeTool, toolArgs } from './describe.js';
 
 export interface TrailSource {
   chat(id: Id): Chat | undefined; // also one that is not in the app any more
+  task(id: Id): { chats: Id[]; folders: string[] } | undefined; // all chats that it has or had, and where its code is
   message(id: Id): Message | undefined;
   answerTo(id: Id): Message | undefined;
   // What a chat sent between two times, oldest first; of too many the newest, with `newest`.
@@ -33,6 +38,7 @@ export interface TrailSource {
 
 const PAGE = 100; // lines between two pauses
 const MAX_ROWS = 20_000; // lines of one trail
+const TASK_ROWS = 60_000; // and of a task's
 const MAX_LOOKS = 40_000; // lines read only to find something in them
 const MAX_PARTS = 500; // chats' turns and agents
 const MAX_LEAVES = 400; // steps of one chat or agent
@@ -239,10 +245,26 @@ const CUT_WORDS: Record<TurnCut, string> = {
   error: 'It broke off with an error.',
   quit: 'The app quit before it was done.',
 };
+const CUT_BEFORE = 'An earlier turn of it was cut.';
 const TOO_LONG = 'Its lines are not read to the end here: this order is too long. Open the chat to see the rest.';
 const NOT_FOLLOWED = 'What it asked other chats for is left out here.';
 
 type Work<T> = Generator<undefined, T>;
+
+// How one try of something ended. The last one of the same key tells whether it works now.
+interface Tried {
+  key: string;
+  ms: number;
+  ok: boolean;
+  kind: TrailKind;
+  text: string;
+  why: string;
+  chatId: Id;
+  step: string;
+  check?: boolean;
+  tests?: string[]; // the words of a command that only tests
+}
+const plainPath = (p: string): string => p.replace(/^\/private(?=\/)/, '');
 
 class Builder {
   readonly steps = new Map<string, TrailStep>();
@@ -253,6 +275,15 @@ class Builder {
   private came: { e: TranscriptEvent; owner: string; live: boolean }[] = []; // words of other chats in the middle of an order
   private readonly wokenBy = new Map<string, Message | null>();
   private readonly seen: { chatId: Id; ranges: [number, number][] }[] = [];
+  private within: Set<Id> | null = null; // the chats of a task: the way up ends at them
+  private folders: string[] = [];
+  // For the summary.
+  private tried: Tried[] = [];
+  private edits: { path: string; ms: number; added: number; removed: number; step: string }[] = [];
+  private checks = new Map<CheckKind, TrailSummary['checks'][number] & { ms: number }>();
+  private readonly answers = new Map<string, string>(); // what the user said to a question, by its step
+  private readonly worked = new Map<Id, number>(); // when a chat itself last did something
+  private readonly cut = new Set<string>(); // steps of chats whose last turn was cut
 
   constructor(private readonly src: TrailSource) {}
 
@@ -468,6 +499,7 @@ class Builder {
       if (!m || been.has(m.id)) return { root: { chatId, row, message: null }, on };
       been.add(m.id);
       on ??= `m:${m.id}`;
+      if (this.within && m.from !== 'user' && !this.within.has(m.from)) return { root: { chatId: m.to, row: null, message: m, far: true }, on };
       below = m;
       chatId = m.from;
       seq = yield* this.sentAt(m);
@@ -478,6 +510,7 @@ class Builder {
   }
 
   *build(of: TrailOf): Work<Trail> {
+    if ('taskId' in of) return yield* this.task(of);
     let root: Root;
     let on: string | null = null;
     let asked: Message | null = null;
@@ -510,16 +543,65 @@ class Builder {
       this.steps.clear();
       this.seen.length = 0;
       this.came = [];
+      this.tried = [];
+      this.edits = [];
+      this.checks.clear();
       this.left = MAX_ROWS;
       this.looks = MAX_LOOKS;
       this.parts = 0;
       if (cutShort) this.notes.add('The order this was for is too large to show with this part in it, so the part stands alone.');
       yield* this.root({ chatId: asked.to, row: null, message: asked, far: cutShort });
     }
+    return yield* this.whole(on);
+  }
+
+  private *whole(at: string | null): Work<Trail> {
     yield* this.words();
     const steps = this.sorted();
-    const first = steps[0]!;
-    return { steps, at: on && this.steps.has(on) ? on : first.id, live: steps.some((s) => ['queued', 'working', 'waiting'].includes(s.state)), notes: [...this.notes] };
+    yield;
+    const summary = this.summary(steps);
+    yield;
+    return { steps, at: at && this.steps.has(at) ? at : (steps[0]?.id ?? ''), live: steps.some((s) => ['queued', 'working', 'waiting'].includes(s.state)), notes: [...this.notes], summary };
+  }
+
+  // Every order in a task, or in one chat of it.
+  private *task({ taskId, chatId, only }: { taskId: Id; chatId?: Id; only?: true }): Work<Trail> {
+    const task = this.src.task(taskId);
+    if (!task) throw new Error('That task is not in the app any more.');
+    this.within = new Set(only && chatId ? [chatId] : task.chats);
+    this.folders = task.folders;
+    this.left = TASK_ROWS;
+    const begins: TranscriptEvent[] = [];
+    for (const id of this.within) {
+      const first = this.src.rows(id, 1, 1, 1);
+      begins.push(...first);
+      for (let from = 1; ; ) {
+        const marks = this.src.marks(id, from, PAGE);
+        yield;
+        begins.push(...marks.filter((e) => e.item.type === 'user_text' && e.seq !== first[0]?.seq));
+        if (marks.length < PAGE) break;
+        from = marks.at(-1)!.seq + 1;
+      }
+    }
+    begins.sort((a, b) => ms(b.at) - ms(a.at) || b.seq - a.seq);
+    const has = (e: TranscriptEvent) => this.seen.some((s) => s.chatId === e.chatId && s.ranges.some(([a, b]) => e.seq >= a && e.seq <= b));
+    for (const e of begins) {
+      if (has(e)) continue;
+      if (this.left <= 0) {
+        this.notes.add('This task is very long: its oldest orders are left out here, also in the summary.');
+        break;
+      }
+      const { root } = yield* this.up(e.chatId, e.seq);
+      this.looks = MAX_LOOKS;
+      if (!this.steps.has(orderId(root))) yield* this.root(root);
+      if (has(e)) continue;
+      // Its order does not lead to it any more, or it was read in the middle of something else.
+      const message = this.messageOf(e) ?? null;
+      const alone: Root = message ? { chatId: e.chatId, row: null, message, far: true } : { chatId: e.chatId, row: e, message: null };
+      if (!this.steps.has(orderId(alone))) yield* this.root(alone);
+    }
+    const last = [...this.steps.values()].filter((s) => (chatId ? isOrder(s) && s.chatId === chatId : !s.parentId));
+    return yield* this.whole(last.reduce<TrailStep | null>((a, b) => (a && a.at >= b.at ? a : b), null)?.id ?? null);
   }
 
   // What other chats told or asked in the middle of an order, unless it stands in this trail as a part.
@@ -548,7 +630,8 @@ class Builder {
     }
   }
 
-  private *root({ chatId, row, message, far }: Root): Work<void> {
+  private *root(root: Root): Work<void> {
+    const { chatId, row, message, far } = root;
     if (message && message.from !== 'user') {
       const by = this.src.chat(message.from)?.name;
       if (!far) this.notes.add(`What ${by ? `"${by}"` : 'the chat that asked'} did this for is not known: the app did not find it in the lines it has.`);
@@ -556,7 +639,7 @@ class Builder {
     }
     const item = row?.item.type === 'user_text' ? row.item : null;
     const step: TrailStep = {
-      id: `o:${chatId}:${row?.seq ?? message?.id ?? 0}`,
+      id: orderId(root),
       parentId: null,
       kind: 'order',
       chatId,
@@ -889,6 +972,8 @@ class Builder {
     const chat = this.src.chat(step.chatId);
     const w = yield* this.follow(start, order, answer?.at ?? null);
     this.seen.push({ chatId: step.chatId, ranges: w.ranges });
+    const own = w.rows.findLast(works);
+    if (own) this.worked.set(step.chatId, Math.max(ms(own.at), this.worked.get(step.chatId) ?? 0));
     const last = this.lastOwn(w.rows);
     const outside = this.outside(start) !== null;
     const moved = !!last && this.outside(last) !== null && !chat?.found && !chat?.openElsewhere; // the chat goes on here, not this order
@@ -909,22 +994,25 @@ class Builder {
     if (!busy && how?.cut) {
       note(step, CUT_WORDS[how.cut]);
       tag(step, 'problem');
+      this.cut.add(step.id);
     } else if (step.state === 'stopped') note(step, 'The app did not see it end.');
     const before = w.rows.findLast((e) => e !== last && e.item.type === 'turn_end' && !!e.item.cut && e.item.cut !== 'limit')?.item;
     if (before?.type === 'turn_end' && (busy || !how?.cut)) {
-      note(step, `An earlier turn of it was cut. ${CUT_WORDS[before.cut!]}`);
+      note(step, `${CUT_BEFORE} ${CUT_WORDS[before.cut!]}`);
       tag(step, 'problem');
     }
     const { calls, agents } = yield* this.digest(step, w, busy !== undefined, chat);
     yield* this.messages(step, start, w, calls, agents, depth);
-    const own = calls.filter((c) => c.owner);
-    for (const c of own) {
-      if (c.kind !== 'message' || c.told || !c.end || c.end.ok) continue;
+    const mine = calls.filter((c) => c.owner);
+    for (const c of mine) {
+      if (c.kind !== 'message' || !c.end || (c.told && !c.end.ok)) continue;
+      this.tried.push({ key: `t ${step.chatId} ${c.name} ${String(toolArgs(c.input).chat)}`, ms: c.end.ms, ok: c.end.ok, kind: 'tool', text: describeTool(c.name, c.input), why: line(c.end.text), chatId: step.chatId, step: stepId(step.chatId, c.seq) });
+      if (c.end.ok) continue;
       const refused = REFUSED.test(c.end.text);
       this.leaf(c, refused ? 'refused' : 'tool', describeTool(c.name, c.input), { state: 'failed', tags: refused ? ['decision', 'problem'] : ['problem'], notes: [line(c.end.text)] });
     }
     yield;
-    this.leaves(own, busy !== undefined); // the ones that no other step tells of
+    this.leaves(mine, busy !== undefined); // the ones that no other step tells of
     yield;
   }
 
@@ -980,6 +1068,7 @@ class Builder {
   private *sent(m: Message, step: TrailStep, exact: Call[], calls: Call[], agents: Agent[], depth: number, doubt: string): Work<void> {
     if (m.kind === 'tell' && m.status === 'failed' && m.replyTo) return; // held back: the reply said it
     let owner = step.id;
+    let ran: Call | null = null; // the command that started it: one row with it
     if (isRun(m)) {
       const said = /^(?:.* )?Its agent "(.*)" ran the command\.$/.exec(m.reason ?? '')?.[1];
       const named = said ? agents.filter((a) => a.name === said) : [];
@@ -988,7 +1077,16 @@ class Builder {
       const [one, more] = direct.length ? direct : by(calls.filter((c) => c.owner && near(c, m)));
       if (one && !more) {
         owner = one.owner!;
-        if (direct.length) one.told = true;
+        if (direct.length) ran = one;
+        else {
+          doubt ||= 'The app does not know which command started it: it stands here by its time.';
+          // A test or a commit is news of its own, whatever began while it ran.
+          const command = commandOf(one.input);
+          if (one.kind === 'command' && !checksIn(command).length) {
+            ran = one;
+            doubt = `The app does not see which command started it. While it began, this one ran: ${line(command, 160)}`;
+          }
+        }
       } else {
         if (named.length === 1) owner = named[0]!.id;
         doubt ||= 'The app does not know which command started it: it stands here by its time.';
@@ -1001,7 +1099,19 @@ class Builder {
       }
     }
     if (!this.steps.has(owner)) owner = step.id;
-    if (m.kind === 'ask' || m.kind === 'tell') return yield* this.asked(m, owner, depth + 1, doubt);
+    if (ran) {
+      ran.told = true;
+      this.count(ran, this.steps.get(owner)!, `m:${m.id}`, false);
+    }
+    if (m.kind === 'ask' || m.kind === 'tell') {
+      yield* this.asked(m, owner, depth + 1, doubt);
+      const s = this.steps.get(`m:${m.id}`);
+      if (s && ran?.end && !ran.end.ok) {
+        note(s, `The command that ran it failed: ${failLine(ran.end.text) || 'it printed nothing'}`);
+        tag(s, 'problem');
+      }
+      return;
+    }
     const kind = ({ open_chat: 'opened', new_task: 'task', interrupt: 'interrupt' } as Partial<Record<Message['kind'], TrailKind>>)[m.kind];
     if (!kind) return;
     this.put({ id: `m:${m.id}`, parentId: owner, kind, chatId: m.to === 'user' ? step.chatId : m.to, by: m.from, text: gist(m), state: 'done', at: m.at, ms: null, tags: ['decision'], ...(m.reason ? { why: m.reason } : {}), rows: { chatId: step.chatId, ranges: [], messageId: m.id } });
@@ -1205,7 +1315,7 @@ class Builder {
       owner.more = true;
       return;
     }
-    this.put({ id: `s:${owner.chatId}:${c.seq}`, parentId: owner.id, kind, chatId: owner.chatId, by: owner.chatId, text: line(text, 200), state: 'done', at: c.at, ms: null, rows: { chatId: owner.chatId, ranges: [[c.seq, c.seq]], ...(c.callId ? { calls: [c.callId] } : {}) }, ...x });
+    this.put({ id: stepId(owner.chatId, c.seq), parentId: owner.id, kind, chatId: owner.chatId, by: owner.chatId, text: line(text, 200), state: 'done', at: c.at, ms: null, rows: { chatId: owner.chatId, ranges: [[c.seq, c.seq]], ...(c.callId ? { calls: [c.callId] } : {}) }, ...x });
   }
 
   // What the user was asked, and what the app or the CLI said.
@@ -1228,6 +1338,7 @@ class Builder {
       else if (e !== start && ((item.type === 'user_text' && item.from !== 'app') || (item.type === 'note' && item.text.startsWith('Message from')))) this.came.push({ e, owner: step.id, live });
       else if (item.type === 'question') {
         const a = answers.get(item.requestId);
+        if (a?.item.type === 'question_answered') this.answers.set(stepId(chatId, e.seq), a.item.text);
         this.leaf(at(e), 'question', item.questions.map((q) => q.question).join(' ') || 'A question the app could not show', {
           tags: ['decision'],
           state: a ? 'done' : live ? 'waiting' : 'stopped',
@@ -1259,6 +1370,7 @@ class Builder {
       } else if (item.type === 'shell') {
         const end = answers.get(item.id);
         const code = end?.item.type === 'shell_end' ? end.item.exitCode : null;
+        this.ran(item.command, { chatId, by: 'user', at: e.at, step: stepId(chatId, e.seq), live }, end?.item.type === 'shell_end' ? { ms: ms(end.at), ok: code === 0, text: end.item.text } : null);
         this.leaf(at(e), 'command', script(item.command), { by: 'user', state: end ? (code === 0 ? 'done' : 'failed') : live ? 'working' : 'stopped', ms: end ? ms(end.at) - ms(e.at) : null, tags: end && code !== 0 ? ['problem'] : [], rows: { chatId, ranges: [[e.seq, e.seq], ...(end ? [[end.seq, end.seq] as [number, number]] : [])] } });
       }
     }
@@ -1293,6 +1405,8 @@ class Builder {
       const running = live && g.some((c) => !c.end);
       const took = g.some((c) => c.end) ? g.reduce((sum, c) => sum + (c.end ? Math.max(0, c.end.ms - c.ms) : 0), 0) : null;
       const all = this.steps.get(first.owner!)!;
+      const bad = new Set<Call>(); // failed, also where only their output says it
+      if (!isReading(first.kind)) for (const c of g) if (this.count(c, all, stepId(all.chatId, first.seq), live)) bad.add(c);
       if (isReading(first.kind)) {
         const { chatId, ranges, agent } = all.rows!;
         this.leaf(first, 'reads', counted(g), { id: `r:${first.owner}`, state: running ? 'working' : 'done', rows: { chatId, ranges, ...(agent ? { agent } : {}), reads: true } });
@@ -1306,13 +1420,13 @@ class Builder {
       }
       const kept = g.slice(-MANY_CALLS);
       const rows: TrailRows = { chatId: all.chatId, ranges: [[kept[0]!.seq, kept.reduce((max, c) => Math.max(max, c.last), 0)]], calls: kept.map((c) => c.callId) };
-      const failed = g.some((c) => c.end && !c.end.ok);
-      const state: TrailState = running ? 'working' : !end.end ? 'stopped' : end.end.ok ? 'done' : 'failed';
+      const state: TrailState = running ? 'working' : !end.end ? 'stopped' : bad.has(end) ? 'failed' : 'done';
       const change = ['commit', 'file'].includes(first.kind) && g.some((c) => c.end?.ok);
-      const x: Partial<TrailStep> = { state, ms: running ? null : took, rows, tags: [...(change ? (['change'] as const) : []), ...(failed ? (['problem'] as const) : [])], ...(g.length > 1 ? { count: g.length } : {}), ...(kept.length < g.length ? { notes: [`Only the last ${MANY_CALLS} are shown here.`] } : {}) };
+      const x: Partial<TrailStep> = { state, ms: running ? null : took, rows, tags: [...(change ? (['change'] as const) : []), ...(bad.size ? (['problem'] as const) : [])], ...(g.length > 1 ? { count: g.length } : {}) };
+      const notes = [...(kept.length < g.length ? [`Only the last ${MANY_CALLS} are shown here.`] : []), ...(end.end?.ok && bad.has(end) ? ['Its output says that it failed. The command around it ended without an error.'] : [])];
+      if (notes.length) x.notes = notes;
       if (first.kind === 'file') {
-        const lines = { added: 0, removed: 0 };
-        for (const c of g) for (const d of c.end?.diffs ?? []) for (const h of d.hunks) for (const l of h.lines) l.startsWith('+') ? lines.added++ : l.startsWith('-') ? lines.removed++ : 0;
+        const lines = linesOf(g.flatMap((c) => c.end?.diffs ?? []));
         this.leaf(first, 'file', editedFile(first.input, first.end?.diffs), { ...x, ms: null, ...(lines.added || lines.removed ? { lines } : {}) });
       } else if (first.kind === 'tool') {
         const [, server, tool] = /^mcp__(.+?)__(.+)$/.exec(first.name) ?? [];
@@ -1322,6 +1436,109 @@ class Builder {
         this.leaf(first, first.kind === 'commit' ? 'commit' : 'command', first.kind === 'commit' ? text : script(text), x);
       }
     }
+  }
+
+  /* ---------- the summary ---------- */
+
+  // Keeps what one call says for it. True: it failed.
+  private count(c: Call, owner: TrailStep, step: string, live: boolean): boolean {
+    const { chatId } = owner;
+    if (c.kind === 'command' || c.kind === 'commit') return this.ran(commandOf(c.input), { chatId, by: chatId, at: c.at, step, live }, c.end && { ms: c.end.ms, ok: c.end.ok, text: c.end.text, behind: toolArgs(c.input).run_in_background === true || BEHIND.test(c.end.text) });
+    if (!c.end) return false;
+    const { ok, text } = c.end;
+    const path = c.kind === 'file' ? editedFile(c.input, c.end.diffs) : '';
+    this.tried.push({ key: path ? `f ${plainPath(path)}` : `t ${chatId} ${c.name}`, ms: c.end.ms, ok, kind: path ? 'file' : 'tool', text: path || wants(c.name, c.input), why: failLine(text), chatId, step });
+    if (path && ok) this.edits.push({ path, ms: c.end.ms, ...linesOf(c.end.diffs), step });
+    return !ok;
+  }
+
+  private ran(command: string, of: { chatId: Id; by: Id | 'user'; at: IsoTime; step: string; live: boolean }, end: { ms: number; ok: boolean; text: string; behind?: boolean } | null): boolean {
+    const text = script(command.replace(GOES_THERE, ''));
+    const checks = checksIn(command);
+    const ends: { kind: CheckKind; end: TrailSummary['checks'][number]['end'] }[] = [];
+    for (const { kind, tells, then } of checks.toReversed()) {
+      const went = !end ? (of.live ? 'running' : 'unknown') : end.behind ? 'unknown' : tells ? (end.ok ? 'passed' : 'failed') : (closingLine(kind, end.text) ?? 'unknown');
+      // What came behind it has a result, so it passed.
+      const passed = went === 'unknown' && ends.some((x) => x.kind === then && (x.end === 'passed' || x.end === 'failed'));
+      ends.unshift({ kind, end: passed ? 'passed' : went });
+    }
+    for (const x of ends) {
+      const last = this.checks.get(x.kind);
+      if (!last || last.ms <= ms(of.at)) this.checks.set(x.kind, { ...x, text, chatId: of.chatId, by: of.by, at: of.at, ms: ms(of.at), after: 0, step: of.step });
+    }
+    if (!end) return false;
+    const failed = !end.ok || ends.some((x) => x.end === 'failed');
+    // Of a check that may have failed nobody can say that it works now.
+    if (!failed && ends.some((x) => x.end === 'unknown')) return false;
+    const words = tryOf(command);
+    this.tried.push({ key: `c ${words.join(' ')}`, ms: end.ms, ok: !failed, kind: 'command', text, why: failLine(end.text), chatId: of.chatId, step: of.step, check: checks.length > 0, ...(checks[0]?.kind === 'test' && !words.some((w) => /^[;|&\n]/.test(w)) ? { tests: words } : {}) });
+    return failed;
+  }
+
+  private summary(steps: readonly TrailStep[]): TrailSummary {
+    const shown = (s: string) => (this.steps.has(s) ? s : (steps.find((x) => x.rows?.chatId && s.startsWith(`s:${x.chatId}:`) && x.rows.ranges.some(([a, b]) => holdsLine(s, a, b)))?.id ?? steps[0]!.id));
+
+    // Files, and which of them changed behind a check.
+    const folders = [...new Set([...this.folders, ...this.seen.flatMap((s) => this.src.chat(s.chatId)?.cwd ?? [])].map(plainPath))];
+    const files = new Map<string, TrailSummary['files'][number] & { ms: number }>();
+    for (const e of this.edits.sort((a, b) => a.ms - b.ms)) {
+      const path = plainPath(e.path);
+      const has = files.get(path);
+      const away = path.startsWith('/') && folders.length > 0 && !folders.some((f) => path.startsWith(`${f}/`));
+      files.delete(path);
+      files.set(path, { path: e.path, added: e.added + (has?.added ?? 0), removed: e.removed + (has?.removed ?? 0), step: e.step, ms: e.ms, ...(away ? { away } : {}) });
+    }
+    const changed = [...files.values()].reverse();
+
+    // What was tried, by its key: the last try tells.
+    const problems: (TrailSummary['problems'][number] & { rank: number })[] = [];
+    const add = (p: Omit<TrailSummary['problems'][number], 'at' | 'settled'> & { ms: number }, settled: boolean, rank: number) => problems.push({ kind: p.kind, text: p.text, chatId: p.chatId, at: new Date(p.ms).toISOString(), ...(p.why ? { why: p.why } : {}), ...(settled ? { settled } : {}), step: p.step, rank });
+    const last = new Map<string, { bad: Tried | null; ok: number }>();
+    for (const t of this.tried.sort((a, b) => a.ms - b.ms)) {
+      const x = last.get(t.key) ?? { bad: null, ok: -1 };
+      last.set(t.key, t.ok ? { ...x, ok: t.ms } : { ...x, bad: t });
+    }
+    const passed = this.tried.filter((t) => t.ok && t.tests);
+    for (const { bad, ok } of last.values()) {
+      if (!bad) continue;
+      // All tests passed later: then these did too.
+      const wider = !!bad.tests && passed.some((t) => t.ms > bad.ms && t.tests!.length < bad.tests!.length && t.tests!.every((w, i) => w === bad.tests![i]));
+      add({ ...bad, step: shown(bad.step) }, ok >= bad.ms || wider, bad.check ? 0 : 3);
+    }
+    // Chats and agents.
+    const isPart = (s: TrailStep) => isOrder(s) || s.kind === 'agent';
+    const parts = steps.filter(isPart);
+    const later = (s: TrailStep) => parts.some((x) => x !== s && x.state === 'done' && x.kind === s.kind && x.by === s.by && x.chatId === s.chatId && x.name === s.name && x.at > s.at);
+    const wentOn = (chatId: Id, at: number) => (this.worked.get(chatId) ?? 0) > at;
+    const told = new Set(steps.filter((s) => (s.kind === 'error' || s.kind === 'note') && s.tags?.includes('problem')).map((s) => s.parentId));
+    for (const s of steps) {
+      const [at, why] = [ms(s.at), s.kind === 'agent' ? undefined : s.notes?.at(-1)];
+      const of = { kind: s.kind, text: s.name ?? s.text, chatId: s.chatId, step: s.id };
+      if (s.kind === 'error' || s.kind === 'note') {
+        if (s.tags?.includes('problem')) add({ ...of, ms: at }, wentOn(s.chatId, at), 1);
+      } else if (s.kind === 'said') {
+        if (s.tags?.includes('problem')) add({ ...of, ms: at, why }, false, 2);
+      } else if (isPart(s) && (s.tags?.includes('problem') || s.state === 'failed')) {
+        if (this.cut.has(s.id)) {
+          const end = at + (s.ms ?? 0);
+          if (!told.has(s.id)) add({ ...of, ms: end, why }, wentOn(s.chatId, end) || later(s), 1);
+        } else if (s.state === 'failed' || s.state === 'stopped') add({ ...of, ms: at, why }, later(s), 2);
+        else if (s.notes?.some((n) => n.startsWith(CUT_BEFORE)) && !told.has(s.id)) add({ ...of, ms: at, why }, true, 2);
+      }
+    }
+    problems.sort((a, b) => Number(!!a.settled) - Number(!!b.settled) || a.rank - b.rank || b.at.localeCompare(a.at));
+
+    const decisions = steps.flatMap((s): TrailSummary['decisions'] => {
+      const kind = s.kind === 'question' ? (s.state === 'waiting' ? 'waiting' : 'question') : s.kind === 'refused' && s.by === 'user' ? 'refused' : s.kind !== 'permission' ? null : ({ done: 'allowed', failed: 'refused', waiting: 'waiting' } as const)[s.state as 'done'] ?? 'unknown';
+      const answer = this.answers.get(s.id);
+      return kind ? [{ kind, text: s.text, ...(answer ? { answer } : {}), chatId: s.chatId, at: s.at, step: s.id }] : [];
+    });
+    return {
+      checks: [...this.checks.values()].sort((a, b) => b.ms - a.ms).map(({ ms: began, ...c }) => ({ ...c, after: changed.filter((f) => !f.away && f.ms > began).length, step: shown(c.step) })),
+      files: changed.map(({ ms: _, ...f }) => ({ ...f, step: shown(f.step) })),
+      problems: problems.map(({ rank: _, ...p }) => p),
+      decisions: decisions.sort((a, b) => a.at.localeCompare(b.at)),
+    };
   }
 
   // Each step behind the one it belongs to, in the order they began; what was only read comes last.
@@ -1346,6 +1563,20 @@ class Builder {
   }
 }
 
+const stepId = (chatId: Id, seq: number): string => `s:${chatId}:${seq}`;
+const orderId = ({ chatId, row, message }: Root): string => (message && message.from !== 'user' ? `m:${message.id}` : `o:${chatId}:${row?.seq ?? message?.id ?? 0}`);
+const isOrder = (s: TrailStep): boolean => ['order', 'ask', 'tell', 'started'].includes(s.kind);
+const holdsLine = (step: string, from: number, to: number): boolean => {
+  const seq = Number(step.slice(step.lastIndexOf(':') + 1));
+  return seq >= from && seq <= to;
+};
+const BEHIND = /^(?:Command running in background|It runs on in the background)/;
+function linesOf(diffs: readonly FileDiff[]): { added: number; removed: number } {
+  const lines = { added: 0, removed: 0 };
+  for (const d of diffs) for (const h of d.hunks) for (const l of h.lines) l.startsWith('+') ? lines.added++ : l.startsWith('-') ? lines.removed++ : 0;
+  return lines;
+}
+
 function note(step: TrailStep, text: string): void {
   if (!step.notes?.includes(text)) step.notes = [...(step.notes ?? []), text];
 }
@@ -1363,6 +1594,12 @@ function counted(calls: readonly Call[]): string {
 }
 
 export const buildTrail = (src: TrailSource, of: TrailOf): Work<Trail> => new Builder(src).build(of);
+
+// Only who worked on it, with the summary of all.
+export function* briefly(work: Work<Trail>): Work<Trail> {
+  const trail = yield* work;
+  return { ...trail, steps: trail.steps.filter((s) => isOrder(s) || s.kind === 'agent') };
+}
 
 // All of it at once.
 export function finish<T>(work: Generator<undefined, T>): T {

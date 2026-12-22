@@ -7976,7 +7976,16 @@ export class Engine {
         this.chat(cmd.chatId);
         return this.store.transcriptAfter(cmd.chatId, cmd.afterSeq);
       case 'get_trail':
-        return readTrail(this.store, (id) => this.chats.get(id) ?? this.removed.get(id), cmd.of, cmd.rows, cmd.whole);
+        return readTrail(
+          this.store,
+          {
+            chat: (id) => this.chats.get(id) ?? this.removed.get(id),
+            task: (id) => this.tasks.get(id) ?? this.removedTasks.get(id),
+            chatsOf: (id) => [...this.chats.values(), ...this.removed.values()].filter((c) => c.taskId === id).map((c) => c.id),
+          },
+          cmd.of,
+          cmd,
+        );
       case 'get_image':
         if (!this.images) throw new Error('This engine keeps no images.');
         return this.images.read(cmd.imageId);

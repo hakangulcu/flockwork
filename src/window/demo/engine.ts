@@ -756,7 +756,7 @@ export class DemoEngine implements Connection {
       case 'get_transcript':
         return (this.state.transcripts[body.chatId] ?? []).filter((e) => e.seq > body.afterSeq);
       case 'get_trail':
-        return demoTrail(this.state, body.of, body.rows, body.whole);
+        return demoTrail(this.state, body.of, body);
       case 'get_messages': {
         if (this.olderGiven) return [];
         this.olderGiven = true;

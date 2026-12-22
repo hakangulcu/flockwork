@@ -1,19 +1,23 @@
 // One full trail for the demo at full work: an order to the lead of "Refund flow", its agents, a question to the user, a
 // Gemini chat that a command started, a tester, and the coder that is still at it. Every name here is made up.
 import type { Chat, EngineEvent, FileDiff, Id, Message, Trail, TrailDetail, TrailOf, TrailRows, TranscriptEvent, TranscriptItem } from '../../shared/protocol';
-import { buildTrail, finish, trailDetail, type TrailSource } from '../../shared/trail';
+import { briefly, buildTrail, finish, trailDetail, type TrailSource } from '../../shared/trail';
 import type { ClientState } from '../state/reducer';
 
 const MIN = 60_000;
 const [LEAD, CODER, TESTER, GEM] = ['t-sw1-lead', 't-sw1-code', 't-sw1-rev', 't-sw1-gem'];
 
 // What the engine reads from its store.
-export function demoTrail(state: ClientState, of: TrailOf, rows?: TrailRows, whole?: boolean): Trail | TrailDetail {
+export function demoTrail(state: ClientState, of: TrailOf, { rows, whole, brief }: { rows?: TrailRows; whole?: boolean; brief?: boolean }): Trail | TrailDetail {
   const app = state.app!;
   const lines = (id: Id) => state.transcripts[id] ?? [];
   const isMark = (e: TranscriptEvent) => e.item.type === 'user_text' || e.item.type === 'turn_end';
   const src: TrailSource = {
     chat: (id) => [...app.chats, ...app.removedChats].find((c) => c.id === id),
+    task: (id) => {
+      const t = app.tasks.find((x) => x.id === id);
+      return t && { chats: [...app.chats, ...app.removedChats].filter((c) => c.taskId === id).map((c) => c.id), folders: [t.worktreePath, t.codeWorktreePath].filter((f) => f !== null) };
+    },
     message: (id) => app.messages.find((m) => m.id === id),
     answerTo: (id) => app.messages.find((m) => m.kind === 'answer' && m.replyTo === id),
     sentBy: (id, from, to, limit, newest) => {
@@ -28,7 +32,7 @@ export function demoTrail(state: ClientState, of: TrailOf, rows?: TrailRows, who
     markBefore: (id, seq) => lines(id).findLast((e) => e.seq <= seq && isMark(e)),
     seqAt: (id, at) => lines(id).findLast((e) => isMark(e) && e.at <= at)?.seq ?? (lines(id)[0] && lines(id)[0]!.at <= at ? lines(id)[0]!.seq : 0),
   };
-  return rows ? finish(trailDetail(src, rows, whole)) : finish(buildTrail(src, of));
+  return rows ? finish(trailDetail(src, rows, whole)) : finish(brief ? briefly(buildTrail(src, of)) : buildTrail(src, of));
 }
 
 const diff = (path: string, start: number, ...lines: string[]): FileDiff => ({ path, created: false, truncated: false, hunks: [{ oldStart: start, newStart: start, lines }] });
@@ -175,4 +179,68 @@ export function refundStory(lead: Chat, now: number): Story {
   ];
   const gem: Chat = { ...lead, id: GEM, name: 'Second opinion', accountId: 'acc-gemini', parentId: LEAD, model: 'gemini-4-neon', effort: null, sessionId: `demo-${GEM}`, state: 'idle', waitingFor: null, step: null, found: 'command', closedAt: new Date(now - 30 * MIN).toISOString(), agents: undefined, unread: false };
   return { chats: [gem], messages, transcripts, live };
+}
+
+export interface Finished {
+  order: string;
+  question: string;
+  said: string; // what the user answered
+  files: [string, string, string]; // the code, its test, the docs
+  tests: string; // the command
+  last: string; // the last words of the coder
+}
+
+// A task whose work ended so many minutes ago: a test failed and passes now, a measurement never ran, and the docs changed
+// after the last test.
+export function finishedStory(of: Finished, lead: Chat, coder: Chat, now: number, ended: number): { messages: Message[]; events: EngineEvent[] } {
+  const at = (min: number) => new Date(now - (ended + min) * MIN).toISOString();
+  const lines = (chatId: Id, ...list: [number, TranscriptItem][]) => list.map(([min, item], i): EngineEvent => ({ type: 'transcript', event: { chatId, seq: i + 1, at: at(min), item } }));
+  const [code, test, docs] = of.files.map((f) => `${coder.cwd}/${f}`) as [string, string, string];
+  const id = `${coder.id}-ask`;
+  const ask: Message = { id, from: lead.id, to: coder.id, kind: 'ask', text: of.order, replyTo: null, status: 'answered', reason: 'It writes the code of this task.', at: at(28) };
+  const requestId = `${coder.id}-allow`;
+  const install = { command: 'npm install --save-dev autocannon' };
+  return {
+    messages: [ask, { ...ask, id: `${id}-answer`, from: coder.id, to: lead.id, kind: 'answer', text: of.last, replyTo: id, status: 'delivered', reason: null, at: at(1) }],
+    events: [
+      ...lines(
+        lead.id,
+        [32, user(of.order)],
+        [31, { type: 'question', requestId: `${lead.id}-q`, questions: [{ question: of.question, header: 'Question', options: [], multiSelect: false }] }],
+        [29, { type: 'question_answered', requestId: `${lead.id}-q`, text: of.said }],
+        [28, call('l1', 'mcp__orchestrator__ask', { chat: coder.name, message: of.order })],
+        [1, back('l1', of.last)],
+        [0, says('It is ready for you.')],
+        [0, end(52_000, 1_900)],
+      ),
+      ...lines(
+        coder.id,
+        [28, { type: 'user_text', text: `[From chat "${lead.name}"]\n${of.order}`, from: lead.id, messageId: id }],
+        [26, call('c1', 'Edit', { file_path: code })],
+        [26, back('c1', '', true, [diff(code, 12, '-  return all;', '+  const found = all.filter(fits);', '+  return found.slice(0, limit);')])],
+        [24, call('c2', 'Write', { file_path: test })],
+        [24, back('c2', '', true, [{ ...diff(test, 1, "+it('stops at the limit', () => {", '+  expect(run(limit + 1)).toHaveLength(limit);', '+});'), created: true }])],
+        [22, call('c3', 'Bash', { command: of.tests })],
+        [21, back('c3', `FAIL  ${of.files[1]}\n  expected 301 to equal 300`, false)],
+        [18, call('c4', 'Edit', { file_path: code })],
+        [18, back('c4', '', true, [diff(code, 13, '-  const found = all.filter(fits);', '+  const found = [...all].filter(fits);')])],
+        [16, call('c5', 'Bash', { command: of.tests })],
+        [15, back('c5', '14 passed')],
+        [14, { type: 'permission_request', requestId, tool: 'Bash', input: install }],
+        [14, call('c6', 'Bash', install)],
+        [12, { type: 'permission_closed', requestId, allow: true }],
+        [12, back('c6', 'added 1 package')],
+        [11, call('c7', 'Bash', { command: 'npx autocannon http://localhost:3000' })],
+        [10, back('c7', 'Error: connect ECONNREFUSED 127.0.0.1:3000', false)],
+        [8, call('c8', 'Bash', { command: 'npm run typecheck && npm test 2>&1 | tail -20' })],
+        [6, back('c8', ' Test Files  31 passed (31)\n      Tests  412 passed (412)\n   Duration  41 s')],
+        [4, call('c9', 'Edit', { file_path: docs })],
+        [4, back('c9', '', true, [diff(docs, 40, '+The limit holds for each shop, not for each key.')])],
+        [2, call('c10', 'Bash', { command: 'git commit -am "Add the limit and its test"' })],
+        [2, back('c10', '3 files changed')],
+        [1, says(of.last)],
+        [1, end(120_000, 8_400)],
+      ),
+    ],
+  };
 }

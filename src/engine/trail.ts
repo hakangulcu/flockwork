@@ -1,7 +1,7 @@
 // The trail of an order (shared/trail.ts), read from the store: only short parts of a transcript, found with an index.
 import { setImmediate as breath } from 'node:timers/promises';
-import type { Chat, Id, Message, Trail, TrailDetail, TrailOf, TrailRows, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
-import { buildTrail, trailDetail, type TrailSource } from '../shared/trail.js';
+import type { Chat, Id, Message, Task, Trail, TrailDetail, TrailOf, TrailRows, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
+import { briefly, buildTrail, trailDetail, type TrailSource } from '../shared/trail.js';
 import type { Store } from './store.js';
 
 type Row = Record<string, unknown>;
@@ -15,13 +15,14 @@ const PAGE = 100;
 const PAGES = 400;
 const KEPT_CHARS = 24_000_000; // of all pages kept
 const LONG = 600; // what a trail needs of a long text
+const LAST = 400; // and of what a command printed also the end: there a test runner says how it went
 
 const parse = (chatId: Id, r: Row): TranscriptEvent => ({ chatId, seq: Number(r.seq), at: String(r.at), item: JSON.parse(String(r.item)) as TranscriptItem });
 
 // A line as a trail needs it: long texts cut short, and of a change only which lines came and went.
 function slim(e: TranscriptEvent): TranscriptEvent {
   const { item } = e;
-  if (item.type === 'tool_result') return { ...e, item: { ...item, text: item.text.slice(0, LONG), ...(item.diffs ? { diffs: item.diffs.map((d) => ({ ...d, hunks: d.hunks.map((h) => ({ ...h, lines: h.lines.map((l) => l.slice(0, 1)) })) })) } : {}) } };
+  if (item.type === 'tool_result') return { ...e, item: { ...item, text: item.text.length > LONG + LAST ? `${item.text.slice(0, LONG)}\n${item.text.slice(-LAST)}` : item.text, ...(item.diffs ? { diffs: item.diffs.map((d) => ({ ...d, hunks: d.hunks.map((h) => ({ ...h, lines: h.lines.map((l) => l.slice(0, 1)) })) })) } : {}) } };
   if (item.type === 'tool_call') return { ...e, item: { ...item, input: short(item.input) } };
   return item.type === 'thinking' || item.type === 'subagent' ? { ...e, item: { ...item, text: '' } } : e;
 }
@@ -61,7 +62,14 @@ class Pages {
 }
 const pagesOf = new WeakMap<Store, Pages>();
 
-function sourceOf(store: Store, chat: (id: Id) => Chat | undefined): TrailSource {
+// What the engine has in memory: also chats that it removed.
+export interface Known {
+  chat(id: Id): Chat | undefined;
+  task(id: Id): Task | undefined;
+  chatsOf(taskId: Id): Id[];
+}
+
+function sourceOf(store: Store, { chat, task, chatsOf }: Known): TrailSource {
   const { db } = store;
   let pages = pagesOf.get(store);
   if (!pages) pagesOf.set(store, (pages = new Pages()));
@@ -93,6 +101,10 @@ function sourceOf(store: Store, chat: (id: Id) => Chat | undefined): TrailSource
   };
   return {
     chat,
+    task: (id) => {
+      const t = task(id);
+      return t && { chats: chatsOf(id), folders: [t.worktreePath, t.codeWorktreePath].filter((f) => f !== null) };
+    },
     message: (id) => message(byId.get(id)),
     answerTo: (id) => message(reply.get(id)),
     sentBy: (id, from, to, limit, fromEnd) => {
@@ -120,11 +132,11 @@ function sourceOf(store: Store, chat: (id: Id) => Chat | undefined): TrailSource
   };
 }
 
-// chat: any chat that the app has or had. The user sees all of their own; no chat ever gets a trail. A large one is made in
+// The user sees all of their own; no chat ever gets a trail. A large one is made in
 // short stretches: the engine serves the chats in between.
-export async function readTrail(store: Store, chat: (id: Id) => Chat | undefined, of: TrailOf, rows?: TrailRows, whole = false): Promise<Trail | TrailDetail> {
-  const source = sourceOf(store, chat);
-  const work: Generator<undefined, Trail | TrailDetail> = rows ? trailDetail(source, rows, whole) : buildTrail(source, of);
+export async function readTrail(store: Store, known: Known, of: TrailOf, { rows, whole = false, brief = false }: { rows?: TrailRows; whole?: boolean; brief?: boolean } = {}): Promise<Trail | TrailDetail> {
+  const source = sourceOf(store, known);
+  const work: Generator<undefined, Trail | TrailDetail> = rows ? trailDetail(source, rows, whole) : brief ? briefly(buildTrail(source, of)) : buildTrail(source, of);
   for (let since = performance.now(); ; ) {
     const r = work.next();
     if (r.done) return r.value;
