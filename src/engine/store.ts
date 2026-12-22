@@ -4,7 +4,7 @@
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { packed, unpacked } from './packed.js';
+import { isLong, packed, unpacked } from './packed.js';
 import type {
   Account,
   AccountLimits,
@@ -172,6 +172,7 @@ export class Store {
   private readonly hot = new Map<string, StatementSync>(); // to compile one costs as much as to run it
   private lastItem: { item: TranscriptItem; text: string } | null = null; // the line that was written last
   private packedMs = 0; // spent on packing in this transaction
+  private readonly toPack: { chatId: Id; seq: number; item: TranscriptItem }[] = []; // stored as they are, for want of time
   private readonly seqs = new Map<Id, number>(); // the last line of each transcript: only this process writes them
 
   // NORMAL: a write does not wait for the disk, so the engine does not stand still while the disk is busy. An end of the
@@ -488,14 +489,35 @@ export class Store {
   appendTranscript(chatId: Id, at: string, item: TranscriptItem): TranscriptEvent {
     const seq = this.lastSeq(chatId) + 1;
     const since = performance.now();
-    const { text, plain, later } = packed(item, !this.inAtomic || this.packedMs < PACK_MS);
+    const wait = this.inAtomic && this.packedMs >= PACK_MS && isLong(item);
+    const { text, plain, later } = wait ? { text: JSON.stringify(item), plain: true } : packed(item);
     this.packedMs += performance.now() - since;
     this.every('INSERT INTO transcript (chat_id, seq, at, item) VALUES (?, ?, ?, ?)').run(chatId, seq, at, text);
     this.seqs.set(chatId, seq);
     this.lastItem = plain ? { item, text } : null;
     // An engine that dies before that has it unpacked.
-    void later?.then((short) => this.db.isOpen && this.every('UPDATE transcript SET item = ? WHERE chat_id = ? AND seq = ?').run(short, chatId, seq)).catch(() => {});
+    void later?.then((short) => this.db.isOpen && this.putPacked(chatId, seq, short)).catch(() => {});
+    if (wait && this.toPack.push({ chatId, seq, item }) === 1) setImmediate(() => this.packSome());
     return { chatId, seq, at, item };
+  }
+
+  private putPacked(chatId: Id, seq: number, text: string): void {
+    this.every('UPDATE transcript SET item = ? WHERE chat_id = ? AND seq = ?').run(text, chatId, seq);
+  }
+
+  // A piece in each round of the event loop.
+  private packSome(): void {
+    if (!this.db.isOpen) return;
+    const until = performance.now() + PACK_MS;
+    this.atomic(() => {
+      while (this.toPack.length && performance.now() < until) {
+        const { chatId, seq, item } = this.toPack.shift()!;
+        const { text, later } = packed(item);
+        if (later) void later.then((short) => this.db.isOpen && this.putPacked(chatId, seq, short)).catch(() => {});
+        else this.putPacked(chatId, seq, text);
+      }
+    });
+    if (this.toPack.length) setImmediate(() => this.packSome());
   }
 
   // A line as JSON. The one that was just written is there already.
