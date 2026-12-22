@@ -386,9 +386,11 @@ async function play() {
       }
     } else if (views.at(-1).project !== undefined) {
       const onMap = views.at(-1).project !== 'home';
+      // Every other time the map stays still, near enough to be read all the time.
+      const moved = (Math.floor(second / 12) + Math.floor(second / 60)) % 2;
       if (second % 12 === 0) await look([0, 1, 2, null, 'home'][(second / 12) % 5]);
       else if (onMap && second % 12 === 2) await app.page('unfold()');
-      else if (onMap && second % 12 === 5) void moveIt();
+      else if (onMap && moved && second % 12 === 5) void moveIt();
       else if (onMap && second % 12 === 11) await app.page('foldAll()');
     }
     await wait(1_000);
