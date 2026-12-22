@@ -7,7 +7,7 @@ import { half } from '../wings/paths';
 
 const NEAR = 48; // px from the edge of the window
 const EDGE = 24; // px that what has to be whole stands inside the edge
-const TOOLS = 60; // px at the lower edge: the map ends above its tools
+const TOOLS = 68; // px at the lower edge: the map fades out above its tools
 const FASTEST = 900; // px a second, at the edge itself and outside it
 
 // at: the pointer, in px of the window; wide: as much of it as nothing covers. Says true while the map goes along. It ends when the

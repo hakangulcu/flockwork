@@ -55,10 +55,10 @@ export function MapNext({ ref, acts, run, conn, since, shows, onMerges, onUndoab
   const { arranged } = hands.props;
   const keeps = useMemo(() => new Set([...ready.keys(), ...(arranged ? [...arranged.places.keys(), ...arranged.groups.flatMap((g) => g.chats)] : [])]), [ready, arranged]);
 
-  const wants = (id: Id): ReactNode => {
-    const over = overChat(acts, id);
+  const wants = (id: Id, folded: boolean): ReactNode => {
+    const over = overChat(acts, id, folded);
     const t = model.task(ready.get(id) ?? null);
-    if (!t) return over;
+    if (!t || folded) return over;
     return (
       <>
         {over}

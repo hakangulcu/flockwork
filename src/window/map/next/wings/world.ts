@@ -2,7 +2,7 @@
 // place; who is new comes behind the others. No sizes and no drawing here.
 import { STILL_READING } from '../../../model';
 import { asksHim, atWork, talks, teams, wordsOf, works, type MapAgent, type MapChat, type MapEvent, type MapState } from '../../../../shared/map-data';
-import type { Chat as Protocol, Id, Message, TranscriptEvent } from '../../../../shared/protocol';
+import { OWN_REQUESTS, type Chat as Protocol, type Id, type Message, type TranscriptEvent } from '../../../../shared/protocol';
 import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Saying, type Squad, type Talk, type Trip, type Wing, isSilent, level, one, wide } from './model';
 import { clockOf } from '../../../calm/parts';
 import { FAILED, SILENT, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, silentFor, usedUp } from '../../../../shared/says';
@@ -121,6 +121,29 @@ function saysOf(lines: readonly TranscriptEvent[] = []): Say[] {
   return out;
 }
 
+// Since when a chat waits for an answer: the oldest request that nobody answered.
+const oldest = new WeakMap<readonly TranscriptEvent[], number | null>();
+function askedAt(lines: readonly TranscriptEvent[] = []): number | null {
+  let at = oldest.get(lines);
+  if (at === undefined) {
+    const open = new Map<string, number>();
+    const own = new Set<string>(); // of the app itself: they outlive the turn
+    for (const { item, at: when } of lines) {
+      if (item.type === 'permission_request' || item.type === 'question') {
+        if (!open.has(item.requestId)) open.set(item.requestId, Date.parse(when));
+        if (item.type === 'permission_request' && OWN_REQUESTS.includes(item.tool)) own.add(item.requestId);
+      } else if (item.type === 'permission_closed' || item.type === 'question_answered') open.delete(item.requestId);
+      else if (item.type === 'turn_end') for (const id of open.keys()) if (!own.has(id) && !item.open?.includes(id)) open.delete(id);
+    }
+    oldest.set(lines, (at = open.size ? Math.min(...open.values()) : null));
+  }
+  return at;
+}
+// When it failed.
+export const failedAt = (c: Chat): number => time(c.now.words?.failed?.at ?? c.now.lastTurnAt) ?? c.born;
+// Those who ask him, who waits longest first.
+export const askers = (m: Model): Chat[] => m.chats.filter((c) => c.asks !== null).sort((a, b) => a.since - b.since || (a.id < b.id ? -1 : 1));
+
 // Nothing new for this map: only another project moved on, or a chat ran a command between two sentences.
 export function sameHere(was: Input, now: Input): boolean {
   if (was.project !== now.project || was.app.messages !== now.app.messages || was.app.tasks !== now.app.tasks || was.app.removedChats !== now.app.removedChats || was.app.accounts !== now.app.accounts) return false;
@@ -189,6 +212,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
       c.order = typed && !typed.byChat && (!order || typed.at > order.at) ? { at: Date.parse(typed.at), text: bare(typed.text) } : order ? { at: Date.parse(order.at), text: bare(wordsOf(order)) } : null;
       const asked = c.asks !== null;
       c.asks = !offline && asksHim(now1) ? (now1.openRequests?.[0]?.question ?? now1.needs?.[0]?.what ?? now1.screenWaits ?? now1.step?.text ?? '') : null;
+      if (c.asks !== null) c.since = askedAt(transcripts[c.id]) ?? time(now1.needs?.[0]?.at ?? now1.step?.since ?? now1.lastTurnAt) ?? c.born;
       // Nothing moves away under him when one was answered: the map stands, and the card keeps its room (layout.ts).
       if (asked && c.asks === null && !m.all) stand(m);
       c.works = !offline && atWork(now1);
@@ -216,7 +240,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
   m.places = arranged?.places ?? m.places;
   // One looks first at who asks him, then at what failed, then where most goes on.
   const urgent = (c: Chat): number => (c.asks !== null ? 1e6 : c.now.state === 'crashed' ? 1e5 : c.agents.filter(isLive).length + (c.works ? 0.5 : 0));
-  const most = (l: readonly Chat[]) => [...l].sort((a, b) => urgent(b) - urgent(a) || b.last - a.last)[0]?.id ?? null;
+  const most = (l: readonly Chat[]) => [...l].sort((a, b) => urgent(b) - urgent(a) || (a.asks !== null ? a.since - b.since : 0) || b.last - a.last)[0]?.id ?? null;
   if (chats.length) m.opened ??= now;
   if (!m.first || !m.byId.has(m.first) || opens(m)) m.first = most(chats);
   inOrder(m);
@@ -305,10 +329,10 @@ const stands = (m: Model, id: string) => m.byId.has(id) || m.talks.has(id) || m.
 function newChat(now: MapChat, vis: number): Chat {
   const born = Date.parse(now.createdAt);
   return {
-    is: 'chat', id: now.id, now, name: now.name, role: now.name, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, ends: [], says: [], order: null, asks: null, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
+    is: 'chat', id: now.id, now, name: now.name, role: now.name, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, ends: [], says: [], order: null, asks: null, since: 0, folded: false, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
     up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, low: { L: 0, R: 0 }, brief: { L: false, R: false },
     away: false, bunch: null, led: [], t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], end: '', foot: [] },
-    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, kept: 0, askH: 0, askY: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
+    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, inside: 1, kept: 0, askH: 0, askF: 0, askY: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
   };
 }
 
@@ -652,7 +676,7 @@ export function overWords(m: Model, c: Chat, what = ''): string[] {
 export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; chats: number; agents: number; reads: boolean }): Top {
   const work = at?.chats ?? m.chats.filter((c) => c.works).length;
   const agents = at?.agents ?? countOf(m, m.agents).work;
-  const asks = m.chats.filter((c) => c.asks !== null);
+  const asks = askers(m);
   const waits = at?.asks.length ?? asks.length;
   const silent = silentOnes(m);
   const hush = m.chats.filter((c) => stateOf(m, c).k === 'silent').sort((a, b) => (a.now.quietSince! < b.now.quietSince! ? -1 : 1));

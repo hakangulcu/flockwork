@@ -132,6 +132,8 @@ export interface Chat {
   says: Say[]; // the last ones, the newest last
   order: Say | null; // what he told it last
   asks: string | null; // what it asks him
+  since: number; // when it began to ask, as far as the window knows
+  folded: boolean; // its question stands there in few words and without buttons: another one waits longer, and there is no room for both
   works: boolean;
   restarted: number | null; // when he started it again after it failed, until something goes on in it
   last: number;
@@ -167,9 +169,11 @@ export interface Chat {
   X: number; // where it wants to be
   Y: number;
   vis: number;
+  inside: number; // 0: more than half of it lies outside a window that cuts the map, so that it is only counted
   h?: number;
   kept: number; // the room its card had while it asked
   askH: number; // px of the map that the buttons of its question take
+  askF: number; // and its question while it is folded
   askY: number; // where they stand, from the middle of the card
   U: number;
   D: number;
@@ -283,6 +287,12 @@ export function valuesOf(get: (name: string) => string): Values {
   ) as Values;
 }
 
+// what: the question or the word that it is about.
+export interface Focus {
+  what: string;
+  ids: Id[];
+  talk: [Id, Id] | null; // the newest talk, if it has room too
+}
 export type Look = [k: number, tx: number, ty: number];
 export interface Model {
   v: Values;
@@ -327,7 +337,9 @@ export interface Model {
   ty: number;
   auto: boolean;
   all: boolean; // he pressed Fit: all of it in the window, however small
-  over: boolean; // it is larger than the window
+  cut: boolean; // it cannot be read as a whole, so it keeps its letters and is cut at the edge
+  tight: boolean; // height is what is missing
+  focus: Focus | null; // who has to be in the window then
   near: number; // 0: from so far that only names can be read
   aim: Look | null;
   back: { auto: boolean; look: Look } | null;
@@ -366,13 +378,14 @@ export interface Model {
   sayings: Map<string, Saying>;
   joined: Set<string> | null; // what stays lit
   hits: [id: string, x: number, y: number, w: number, h: number][];
+  gone: Model['hits']; // the same of what belongs to a card outside the window
 }
 
 export function newModel(v: Values, measure: Model['measure'], now: number): Model {
   return {
     shows: null,
-    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], opened: null, mid: null, laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, all: false, over: false, near: 1, aim: null, back: null,
-    seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, rows: 0, rowsOf: null, recount: false, fresh: false, counted: { news: '', key: '', now: -Infinity, clock: -Infinity }, lost: -Infinity, free: null, loose: 0, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, head: 34, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, keyed: false, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), joined: null, hits: [],
+    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], opened: null, mid: null, laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, all: false, cut: false, tight: false, focus: null, near: 1, aim: null, back: null,
+    seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, rows: 0, rowsOf: null, recount: false, fresh: false, counted: { news: '', key: '', now: -Infinity, clock: -Infinity }, lost: -Infinity, free: null, loose: 0, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, head: 34, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, keyed: false, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), joined: null, hits: [], gone: [],
   };
 }
 

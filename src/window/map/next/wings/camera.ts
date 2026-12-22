@@ -3,42 +3,83 @@
 import { farKey, farY } from './beyond';
 import { bend } from './calm';
 import { bounds, layout } from './layout';
-import { calm, clamp, level, mix, wide, type Look, type Model } from './model';
+import { isCut, those, type Edge } from './edge';
+import { calm, clamp, level, mix, one, wide, type Chat, type Focus, type Look, type Model, type Msg } from './model';
+import type { Id } from '../../../../shared/protocol';
 import { HEAD } from '../hands/places';
 import { half, winged } from './paths';
-import { countRows, recountRows } from './rows';
+import { asIfStill, countRows, recountRows } from './rows';
 import { grown, width, wrap } from './text';
-import { opens } from './world';
+import { askers, failedAt, opens } from './world';
 
 const [LEAST, MOST] = [0.12, 2.6];
+type Box = [x0: number, y0: number, x1: number, y1: number];
+const around = (all: readonly Box[]): Box => [Math.min(...all.map((b) => b[0])), Math.min(...all.map((b) => b[1])), Math.max(...all.map((b) => b[2])), Math.max(...all.map((b) => b[3]))];
 
-export const SMALL = 0.93; // it opens as large as it was drawn, and never smaller than this by itself: 13 px are 12 then
-const FULL = 1;
+export const SMALL = 0.93; // down to here no letter grows, and 13 px are 12
+const WHOLE = 11.95; // px of a word on the screen: when it would be smaller, all of the map cannot be read
+const CUTS = [0.84, 0.8, 0.76, 0.72, 0.68]; // how small a map is drawn that is cut: letters and cards grow against it
+const [ROOF, FOOT, EDGE] = [22, 88, 24]; // px that stay free below the sentence, above the lower edge, at the sides
 
-// What the map wants to show by itself: all of it if that can be read, else the part where most goes on, at full size.
+// What the map wants to show by itself: all of it if that can be read, else the part that he needs, with letters that he can read.
 function wanted(m: Model): Look {
   const f = fitted(m);
-  m.over = !m.all && f[0] < SMALL;
-  if (!m.over) return f;
-  const [x0, y0, x1, y1] = m.seen!;
-  const pad = mix(m, 22, 44);
-  const k = clamp((m.VW - 2 * pad) / (x1 - x0), SMALL, FULL);
-  const top = m.top.bottom + 26;
-  const [w, h] = [m.VW - 2 * pad, m.VH - top - 60];
-  // Where one looks first is in the window, with him beside it if there is room for both.
-  const o = m.byId.get(m.first ?? '');
-  const mid = (o?.y ?? m.him.y) * k;
-  const right = o ? (o.x + half(m)) * k + pad : 0;
-  const tx = (x1 - x0) * k <= w ? pad + (w - (x0 + x1) * k) / 2 : Math.min(pad - x0 * k, m.VW - right);
-  const ty = (y1 - y0) * k <= h ? top + (h - (y0 + y1) * k) / 2 : clamp(m.VH * 0.52 - mid, m.VH - 60 - y1 * k, top - y0 * k);
-  // What asks him does not lie under the tools.
-  const h1 = o?.is === 'chat' ? (o.h ?? 0) : 0;
-  const over = o ? (o.y + h1 / 2) * k + ty - (m.VH - 72) : 0;
-  // As much of what stands above it as there is room for: its agents, and what they are for.
-  const crown = o?.is === 'chat' && m.unfolded === o.id ? Math.max(o.U, ...o.parts.filter((p) => p.half === 'up' && p.n).map((p) => p.head + (o.titles! > 0.5 ? 72 : 12) * m.Z)) : h1 / 2;
-  const above = Math.max(h1 / 2, Math.min(crown, (m.VH - 72 - top) / k - h1 / 2));
-  const under = o ? top - ((o.y - above) * k + ty) : 0; // nor below the sentence at the top
-  return [k, tx, under > 0 ? ty + under : over > 0 ? ty - Math.min(over, -under) : ty];
+  return isCut(m) ? part(m) : f;
+}
+const cutSize = (m: Model): number => (one(m, 'type-least') + 0.3) / grown(m, 14);
+
+function chatOf(m: Model, id: Id): Chat | undefined {
+  const c = m.byId.get(id);
+  return c?.is === 'chat' ? c : undefined;
+}
+// Who has to be in the window: who waits longest for him, else who failed last, else who has the newest word, else where most goes on.
+// While he looks it is another one only when somebody else asks or failed, or when who wrote the newest word is outside: the map
+// does not move with each word.
+function focus(m: Model): Focus | null {
+  const c = askers(m)[0] ?? m.chats.filter((q) => q.now.state === 'crashed').sort((a, b) => failedAt(b) - failedAt(a))[0];
+  const last = [...m.newest.values()].reduce<Msg | null>((a, b) => (a && a.at >= b.at ? a : b), null);
+  const was = m.focus?.ids.every((id) => chatOf(m, id)) ? m.focus : null;
+  const talk: Focus['talk'] = last && [last.from.id, last.to.id];
+  if (c) return was?.what === c.id ? was : { what: c.id, ids: [c.id], talk: last && last.from.parent === last.to.parent ? talk : null };
+  if (was?.what === 'word' && (!talk || (chatOf(m, talk[0])?.inside ?? 1) > 0.5)) return was;
+  if (talk) return { what: 'word', ids: talk, talk: null };
+  const o = chatOf(m, m.first ?? '') ?? m.roots[0];
+  return o ? { what: 'most', ids: [o.id], talk: null } : null;
+}
+// A map that is cut: in the middle of the window stands who has to be in it, with the one it works for and the newest talk if there is
+// room for them. No empty ground beside the map, and nobody half below the sentence.
+function part(m: Model): Look {
+  const k = cutSize(m);
+  const [x0, y0, x1, y1] = bounds(m);
+  const [H, top] = [half(m), m.top.bottom + ROOF];
+  const [w, h] = [m.VW - 2 * EDGE, m.VH - top - FOOT];
+  m.focus = focus(m);
+  const chats = (ids: readonly Id[]) => ids.map((id) => chatOf(m, id)).filter((c) => c !== undefined);
+  const card = (c: Chat): Box => [c.x - H, c.y - c.h! / 2, c.x + H, c.y + c.h! / 2];
+  const hasRoom = (b: Box) => (b[2] - b[0]) * k < w && (b[3] - b[1]) * k < h;
+  const its = chats(m.focus?.ids ?? []);
+  const [first] = its; // who asks, or who wrote it
+  let [l, u, r, d]: Box = first ? card(first) : [m.him.x, m.him.y, m.him.x, m.him.y];
+  if (first) for (const more of [around(its.map(card)), around([...its, ...(first.parent ? [first.parent] : [])].map(card))]) if (hasRoom(more)) [l, u, r, d] = more;
+  const put = (lo: number, hi: number, a: number, b: number, from: number, long: number) => ((hi - lo) * k <= long ? from + (long - (lo + hi) * k) / 2 : clamp(from + long / 2 - ((a + b) / 2) * k, from + long - hi * k, from - lo * k));
+  const tx = put(x0, x1, l, r, EDGE, w);
+  // Of the lower one of the talk at least the name.
+  const talk = chats(m.focus?.talk ?? []).sort((a, b) => a.y - b.y);
+  if (talk.length > 1) {
+    const [up, low] = talk as [Chat, Chat];
+    const [t, b] = [Math.min(u, up.y - up.h! / 2), Math.max(d, low.y - low.h! / 2 + 68)];
+    if ((b - t) * k <= h && talk.every((c) => (c.x - H) * k + tx >= 0 && (c.x + H) * k + tx <= m.VW)) [u, d] = [t, b];
+  }
+  let ty = put(y0, y1, u, d, top, h);
+  let under = 0;
+  for (const c of m.chats) {
+    if (c.vis < 0.5) continue;
+    const said = c.his && c.order ? wrap(m, c.order.text, 14, 400, mix(m, 228, 290), level(m, 'order')).length * 20 * m.Z + 30 : 0;
+    const high = Math.min(c.y - c.h! / 2, c.y - said);
+    if (high * k + ty < top && (c.y + c.h! / 2) * k + ty > top - 6) under = Math.max(under, top - high * k - ty);
+  }
+  if (under && d * k + ty + under < m.VH - FOOT) ty += under;
+  return [k, tx, ty];
 }
 
 // spare: px below it that have to be free too.
@@ -115,6 +156,52 @@ export const anew = (m: Model) => {
   m.step = { right: 0, below: false };
 };
 
+// Height is what is missing, and not width.
+const isTall = (m: Model): boolean => {
+  const [x0, y0, x1, y1] = m.seen ?? bounds(m);
+  return (m.VH - 86) / (y1 - y0) < (m.VW - 2 * mix(m, 22, 44)) / (x1 - x0);
+};
+// How large it is when all of it is in the window.
+const measured = (m: Model, lay: () => void): number => {
+  lay();
+  anew(m);
+  const k = fitted(m)[0];
+  anew(m);
+  return k;
+};
+const isRead = (m: Model, k: number): boolean => k * grown(m, 14) >= WHOLE;
+// Draws it smaller, with letters and cards that grow against it, until all of it is in the window.
+function shrink(m: Model, k: number, lay: () => void): number {
+  for (let i = 0, q = steps(k); i < 4 && q < 0.93 && q !== m.KF; i++) {
+    setScale(m, q);
+    k = measured(m, lay);
+    q = Math.min(q, steps(k));
+  }
+  return k;
+}
+// All of it cannot be read: first its whole width has to fit, else its whole height, and else it is cut on both sides.
+function cutIt(m: Model, lay: () => void): void {
+  m.cut = true;
+  const fits = (sizes: readonly number[], ok: (wide: boolean, high: boolean) => boolean): boolean => {
+    for (const q of sizes) {
+      setScale(m, q);
+      m.head = headFor(m, cutSize(m));
+      lay();
+      const [x0, y0, x1, y1] = bounds(m);
+      const high = (y1 - y0) * cutSize(m) <= m.VH - m.top.bottom - ROOF - FOOT;
+      if (!ok((x1 - x0) * cutSize(m) <= m.VW - 2 * EDGE, high)) continue;
+      if (!high && !m.tight) {
+        m.tight = true;
+        lay();
+      }
+      return true;
+    }
+    return false;
+  };
+  void (fits(CUTS, (wide) => wide) || fits(CUTS.slice(0, 3), (_, high) => high) || fits(CUTS.slice(0, 1), () => true));
+  anew(m);
+}
+
 // Fits all at once, in the roomiest way that can be read. soft: the look glides there.
 export function settle(m: Model, soft = false): void {
   if (!m.auto) return;
@@ -122,6 +209,7 @@ export function settle(m: Model, soft = false): void {
   const [was, alive]: [Look, boolean] = [[m.k, m.tx, m.ty], m.alive];
   m.alive = false;
   m.rows = 0; // its size is chosen without the list
+  [m.cut, m.tight, m.focus] = [false, false, null];
   // While it opens, who stands above what he placed is found anew each time: from the places of the app, as large as they are now.
   // Else each try begins with what the map remembered before the first one.
   const from = opens(m) ? null : m.laid;
@@ -131,25 +219,18 @@ export function settle(m: Model, soft = false): void {
   };
   setScale(m, 1);
   m.head = HEAD;
-  if (!m.all) {
-    for (const l of [0, 1]) {
-      setLevel(m, l);
-      layAll();
-      anew(m);
-      if (fitted(m)[0] >= SMALL) break;
-    }
-  } else for (let l = 0; l < 3; l++) {
+  for (let l = 0; l < 3; l++) {
     setLevel(m, l);
     layAll();
     anew(m);
-    const k = fitted(m)[0];
+    let k = fitted(m)[0];
+    if (k < 0.9 && isTall(m)) m.tight = true;
     if (k < 0.9 && l < 2) continue;
-    for (let i = 0, q = steps(k); i < 4 && q < 0.93 && q !== m.KF; i++) {
-      setScale(m, q);
-      layAll();
-      anew(m);
-      q = Math.min(q, steps(fitted(m)[0]));
-      anew(m);
+    anew(m);
+    k = shrink(m, k, layAll);
+    if (!m.all && !isRead(m, k)) {
+      cutIt(m, layAll);
+      break;
     }
     for (let i = 0; i < 6 && headFor(m, fitted(m)[0]) > m.head + 1; i++) {
       m.head = headFor(m, fitted(m)[0]) * 1.02;
@@ -165,6 +246,22 @@ export function settle(m: Model, soft = false): void {
   m.swift = soft ? 0.9 : 0;
   m.alive = soft && alive;
 }
+// While the day goes on: the next closer way to show it, and when it cannot be read as a whole any more, it is cut.
+function closer(m: Model, k: number): void {
+  m.moving = m.recount = true;
+  if (isTall(m)) m.tight = true;
+  if (m.level < 2) return setLevel(m, m.level + 1);
+  const [cut, KF, tight, head] = asIfStill(m, () => {
+    const lay = () => layout(m);
+    if (m.all || isRead(m, shrink(m, k, lay))) return [false, Math.min(m.KF, steps(k)), m.tight, m.head] as const;
+    cutIt(m, lay);
+    return [true, m.KF, m.tight, m.head] as const;
+  });
+  [m.cut, m.tight] = [cut, tight];
+  setScale(m, KF);
+  m.head = cut ? head : Math.max(m.head, headFor(m, k) * 1.02);
+  if (cut) anew(m);
+}
 
 // One step. Says true while it moves.
 export function look(m: Model): boolean {
@@ -179,16 +276,14 @@ export function look(m: Model): boolean {
   if (m.shows) follow(m);
   const to = m.auto ? wanted(m) : m.aim;
   if (m.auto && to) {
-    const closer = m.all ? to[0] < 0.86 && (m.level < 2 || steps(to[0]) < m.KF || headFor(m, to[0]) > m.head * 1.05) : m.level === 0 && fitted(m)[0] < SMALL;
-    m.low = closer ? m.low + m.dt : 0;
+    // A map that is cut is shown whole again once all of it can be read as it stands.
+    const k = isCut(m) ? fitted(m)[0] : to[0];
+    const other = isCut(m) ? k >= cutSize(m) : k < 0.86 && (m.level < 2 || steps(k) < m.KF || headFor(m, k) > m.head * 1.05);
+    m.low = other ? m.low + m.dt : 0;
     if (m.low > 0.6) {
       m.low = 0;
-      if (m.level < 2) setLevel(m, m.level + 1);
-      else {
-        setScale(m, Math.min(m.KF, steps(to[0])));
-        m.head = Math.max(m.head, headFor(m, to[0]) * 1.02);
-      }
-      m.moving = m.recount = true;
+      if (!isCut(m)) closer(m, k);
+      else [m.cut, m.moving, m.recount] = [false, true, true];
     }
   }
   if (!to) {
@@ -284,8 +379,8 @@ function reveal(m: Model, x: number, y: number, wide: number, covered: number, h
   // One that is wider than the room shows its left end, where its name begins.
   const dx = sx - w < 24 || 2 * w > room - 48 ? 24 + w - sx : sx + w > room - 24 ? room - 24 - w - sx : 0;
   // Its upper edge stands clear of the sentence at the top left, its lower one of the tools; of a very high one the upper edge counts.
-  const least = high * k + (sx + dx - w < m.top.right + 14 ? m.top.bottom + 14 : 20);
-  const dy = sy < Math.max(80, least) ? Math.max(80, least) - sy : Math.min(0, Math.max(least, m.VH - Math.max(90, high * k + 72)) - sy);
+  const least = high * k + (isCut(m) || sx + dx - w < m.top.right + 14 ? m.top.bottom + ROOF : 20);
+  const dy = sy < Math.max(80, least) ? Math.max(80, least) - sy : Math.min(0, Math.max(least, m.VH - Math.max(90, high * k + 92)) - sy);
   if (Math.abs(dx) + Math.abs(dy) < 0.5) return;
   m.back ??= { auto: m.auto, look: [k, tx, ty] };
   m.auto = false;
@@ -301,23 +396,17 @@ export function unreveal(m: Model): void {
   m.aim = auto ? null : look;
 }
 
-// The chats that lie outside the window, and where to look for them.
-export type Edge = 'above' | 'below' | 'left' | 'right';
-export function outside(m: Model): { edge: Edge; n: number; id: string }[] {
-  const out = new Map<Edge, { n: number; id: string; far: number }>();
-  for (const c of [...m.chats, ...m.far.map((f) => ({ id: `beyond:${farKey(f)}`, x: f.here.x, y: farY(f), h: f.h }))]) {
-    const [x, y, w, h] = [c.x * m.k + m.tx, c.y * m.k + m.ty, half(m) * m.k, ((c.h ?? 0) / 2) * m.k];
-    const far: [Edge, number][] = [['above', -(y + h - 40)], ['below', y - h - m.VH + 40], ['left', -(x + w - 40)], ['right', x - w - m.VW + 40]];
-    const [edge, by] = far.reduce((a, b) => (b[1] > a[1] ? b : a));
-    if (by <= 0) continue;
-    const had = out.get(edge);
-    if (!had) out.set(edge, { n: 1, id: c.id, far: by });
-    else out.set(edge, { n: had.n + 1, ...(by < had.far ? { id: c.id, far: by } : { id: had.id, far: had.far }) });
-  }
-  return [...out].map(([edge, { n, id }]) => ({ edge, n, id }));
-}
-// Slides to one that lies outside, at the size one looks at now.
-export function slideTo(m: Model, x: number, y: number): void {
+// Goes to those that lie outside in that direction, at the size one looks at now, and at most one window far.
+export function slideTo(m: Model, edge: Edge): void {
+  const its = those(m, edge);
+  if (!its.length) return;
+  const { k, tx, ty, VW, VH } = m;
+  const far = (of: (b: (typeof its)[number]) => number, most: (...n: number[]) => number) => most(...its.map(of)) * k;
+  const page = Math.max(VH / 2, VH - 220);
   byHand(m);
-  m.aim = [m.k, m.VW / 2 - x * m.k, m.VH / 2 - y * m.k];
+  m.swift = 0.9;
+  if (edge === 'below') m.aim = [k, tx, Math.max(ty - page, VH - 120 - far((b) => b.y1, Math.max))];
+  else if (edge === 'above') m.aim = [k, tx, Math.min(ty + page, m.top.bottom + 30 - far((b) => b.y0, Math.min))];
+  else if (edge === 'left') m.aim = [k, Math.min(tx + VW * 0.7, 40 - far((b) => b.x0, Math.min)), ty];
+  else m.aim = [k, Math.max(tx - VW * 0.7, VW - 40 - far((b) => b.x1, Math.max)), ty];
 }

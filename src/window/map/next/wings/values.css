@@ -43,12 +43,14 @@
 .wings-names{margin-left:14px}
 /* what lies outside the window, in the row of the tools: nothing lies on the map itself */
 .wings-edge{margin-right:6px;color:var(--c-ink1);white-space:nowrap}
-/* names may lie under these, so they stand on the ground */
-:is(.wings-top,.wings-tools)::before{content:"";position:absolute;inset:-8px calc(var(--spare,0px) - 14px) -8px -14px;z-index:-1;border-radius:14px;background:var(--c-ground);opacity:0;transition:opacity .2s}
-.wings[data-free] :is(.wings-top,.wings-tools)::before{opacity:1}
-/* a map larger than the window ends above its tools */
-.wings[data-free]::after{content:"";position:absolute;left:0;right:0;bottom:0;height:60px;z-index:3;pointer-events:none;background:linear-gradient(transparent,var(--c-ground) 10px)}
+/* where a map ends that is cut or was moved: it fades out below the sentence and above the tools. Nothing under these two can be pressed */
+.wings-band{position:absolute;left:0;z-index:2;background:var(--c-ground);opacity:0;pointer-events:none;transition:opacity .2s}
+.wings-band[data-at=top]{top:0;width:calc(var(--head-right,0px) + 90px);height:calc(var(--head-low,0px) + 20px);mask:linear-gradient(90deg,#000 calc(100% - 80px),transparent),linear-gradient(#000 calc(100% - 18px),transparent);mask-composite:intersect}
+.wings[data-cut] .wings-band[data-at=top]{width:calc(100% + 90px)}
+.wings-band[data-at=foot]{right:0;bottom:0;height:92px;mask:linear-gradient(transparent,#000 26px)}
+.wings[data-free] .wings-band{opacity:1;pointer-events:auto}
 /* the buttons of a card that waits for him. They have no colour: blue is Gemini here */
 .wings-ask{--fill:var(--c-ink);--on-fill:var(--c-ground);--link:var(--c-ink2);position:absolute;left:0;top:0;z-index:2;transform-origin:0 0;font:var(--c-words)}.wings-ask:has(.ask-pop){z-index:7}
 .wings-ask :is(.request,.acts){margin-left:0;margin-right:0}.wings-ask .request{width:100%;margin-top:0;background:var(--c-ground);color:var(--c-ink)}.wings-ask .acts{height:28px;font:var(--c-small)}
+.wings-ask[data-shut] :is(button,a,input,textarea,summary){visibility:hidden}
 .wings-ask .ask-pop{background:var(--c-card);border:1px solid var(--c-edge)}
