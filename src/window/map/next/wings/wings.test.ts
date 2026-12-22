@@ -889,6 +889,25 @@ it('a card of the group that begins to ask while he holds another one keeps its 
   expect([now.a, now.b, now.c!.y > 300]).toEqual([places.a, places.b, true]);
 });
 
+it('a drop and its Undo leave all where they stood, also when a card grew since he put it there', () => {
+  const day = with1(['a', 'b', 'c', 'd', 'e']);
+  const m = open(day, 1440, 900);
+  rest(m);
+  byHand(m);
+  const all = () => Object.fromEntries(m.chats.map((c) => [c.id, corner(m, c)]));
+  const b = corner(m, m.byId.get('b') as Chat);
+  const there = { e: { x: b.x, y: b.y - 15 } }; // a little above b, so b stands below it
+  put(m, day, there);
+  const asks = { ...day, app: { ...day.app, chats: day.app.chats.map((q) => (q.id === 'c' ? { ...q, state: 'asked_you' as const, step: null, openRequests: [{ requestId: 'r', question: 'Who gets the last cent when 10.00 is split by three, and what do the old receipts say about it?' }] as MapChat['openRequests'] } : q)) } };
+  put(m, asks, there);
+  const was = all();
+  expect(was.b!.y).toBeGreaterThan(was.e!.y);
+  put(m, asks, { e: { x: 1500, y: 2500 } });
+  expect(all()).not.toEqual(was);
+  put(m, asks, there);
+  expect(all()).toEqual(was);
+});
+
 // His chats by name, each a minute younger than the one before, and who leads whom.
 function with1(names: readonly string[], leads: Record<string, string> = {}): Day {
   const plain = dayOf('alone', NOW);

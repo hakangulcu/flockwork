@@ -73,7 +73,14 @@ export function stand(m: Model): Laid['him'] | null {
   if (!m.roots.length) return (m.laid = null);
   const plan = planOf(m);
   const key = JSON.stringify([plan, [...m.places], [...plan.talks]]);
-  if (m.laid?.key !== key) m.laid = { key, ...laidOut(plan, m.laid) };
+  if (!m.laid) m.stood.clear();
+  if (m.laid?.key !== key) {
+    // The same places and groups again, as after an Undo: then who stood above whom holds again too.
+    const arranged = JSON.stringify([[...m.places].sort(([a], [b]) => (a < b ? -1 : 1)), plan.groups.map((g) => [g.id, [...g.chats].sort()])]);
+    const { from, his, sides } = m.laid?.arranged === arranged ? m.laid : (m.stood.get(arranged) ?? m.laid ?? {});
+    m.laid = { key, arranged, ...laidOut(plan, m.laid && { ...m.laid, from: from ?? null, his: his ?? [], sides: sides ?? new Map() }) };
+    m.stood.set(arranged, { from: m.laid.from, his: m.laid.his, sides: m.laid.sides });
+  }
   for (const c of m.chats) ({ x: c.X, y: c.Y } = m.laid.at.get(c.id) ?? { x: c.X, y: c.Y });
   return m.laid.him;
 }
