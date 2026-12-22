@@ -547,6 +547,27 @@ it('a chat leaves the group that it is in together with the one that leads it, d
   for (const act of [outOfGroup(m, kid.id), drag(m, kid.id, 700, 300).act]) expect([act?.tasks, Object.keys(act?.places ?? {})]).toEqual([{ [kid.id]: null }, [kid.id]]);
 });
 
+it('what he holds lies over the words beside another card, until it has settled after he let go', () => {
+  const day = dayOf('stress', NOW);
+  const m = open(day, 2324, 1300);
+  rest(m);
+  byHand(m);
+  const q = m.chats.find((c) => c.open < 0.02 && c.agents.length)!;
+  const c = m.roots.find((r) => r !== q && !withLed(r).includes(q))!;
+  [m.k, m.tx, m.ty] = [1, 1100 - q.x, 650 - q.y];
+  const words = `${q.t.n.work} at work`;
+  const under = () => drawn(m).covered.includes(words);
+  expect(under()).toBe(false);
+  m.held = lift(m, c.id)!;
+  const to = { x: q.x + 2 * half(m), y: q.y };
+  carry(m, m.held, { x: to.x - c.x, y: to.y - c.y }, to);
+  expect(under()).toBe(true);
+  m.held = null;
+  expect(under()).toBe(true); // it only begins to glide
+  rest(m);
+  expect([under(), m.hand.size]).toEqual([false, 0]);
+});
+
 it('a chat that he put beside a group of the app keeps its place when another one leaves that group', () => {
   const day = newChat(dayOf('stress', NOW), null);
   const m = open(day, 2324, 1300);

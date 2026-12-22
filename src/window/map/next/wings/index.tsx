@@ -137,8 +137,9 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const s = m.Z * m.k;
       box.style.width = `${(2 * half(m) - 2 * one(m, 'card-pad')) / m.Z}px`;
       box.style.transform = `translate(${(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx}px,${(c.y + c.askY) * m.k + m.ty}px) scale(${s})`;
-      const under = m.held?.all.some(([q]) => q !== c && Math.abs(q.x - c.x) < 2 * half(m) && Math.abs(q.y - c.y) < (q.h! + c.h!) / 2) && !m.held.all.some(([q]) => q === c);
-      const seen = under ? 0 : (m.joined && !m.joined.has(id) && !calls(c) ? one(m, 'dim') : c.vis) * m.near; // what he holds lies over it
+      const inHand = m.hand.has(id);
+      const under = !inHand && m.hand.size > 0 && m.chats.some((q) => m.hand.has(q.id) && q.x - q.ext.L < c.x + half(m) && q.x + q.ext.R > c.x - half(m) && q.y - q.U < c.y + c.h! / 2 && q.y + q.D > c.y - c.h! / 2);
+      const seen = under ? 0 : (!inHand && m.joined && !m.joined.has(id) && !calls(c) ? one(m, 'dim') : c.vis) * m.near; // what he holds lies over it
       box.style.opacity = String(seen);
       box.style.visibility = seen < 0.02 ? 'hidden' : '';
       const need = box.offsetHeight * m.Z;

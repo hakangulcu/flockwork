@@ -3,7 +3,7 @@
 import { signOf } from '../../../calm/parts';
 import { farKey } from './beyond';
 import { foundPlace } from '../../../model';
-import { BUNCH, led } from '../hands/places';
+import { BUNCH, led, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
 import { HALVES, MIN, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, one, level, mix, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Saying, type Talk } from './model';
 import { agentCurve, at, half, leadCurves, part, talkCurves, tripCurves, winged, type Curve } from './paths';
@@ -26,7 +26,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const Z = m.Z;
   const H = half(m);
   const vendor = (c: Pick<Chat, 'vendor'>) => (C as unknown as Record<string, string>)[c.vendor ?? ''] ?? C.ink2;
-  const lit = (...ids: string[]) => (m.joined && !ids.some((i) => m.joined!.has(i) || calls(m.byId.get(i))) ? one(m, 'dim') : 1);
+  let onTop = false; // what he holds is painted: above all others, and nothing of it is dimmed
+  const lit = (...ids: string[]) => (!onTop && m.joined && !ids.some((i) => m.joined!.has(i) || calls(m.byId.get(i))) ? one(m, 'dim') : 1);
   const both = (a: string, b: string) => Math.min(lit(a), lit(b));
   const isOn = (id: string) => id === m.hov || id === m.sel;
   const speed = (rate: number) => (m.alive ? 1 - Math.exp(-m.dt * rate) : 1);
@@ -112,10 +113,10 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
 
   /* ---------- 1. who leads whom: calm and lasting ---------- */
 
-  function leads(): void {
+  function leads(chats: readonly Chat[]): void {
     // One stroke for all that share a trunk, so that it is not darker than its branches.
     const sets = new Map<string, { alpha: number; ways: Curve[][] }>();
-    for (const c of m.chats) {
+    for (const c of chats) {
       if ((!c.parent && !c.his) || m.loud.has(c.id)) continue; // a talk now is the line itself
       const from = c.parent?.id ?? 'you';
       const alpha = c.vis * both(c.id, from);
@@ -433,7 +434,10 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       text(plural(m.older.length, 'older chat'), x, y + r + 26, small, 400, isOn('older') ? C.ink : C.ink3, 'center', near * lit('older'));
       hit('older', x - 60, y + r + 10, 120, 24);
     }
-    for (const c of m.roots) {
+  }
+  function orders(chats: readonly Chat[]): void {
+    const r = one(m, 'him-r');
+    for (const c of chats) {
       if (!c.order || !c.his || c.vis < 0.05) continue;
       const wing = winged(m, c, 'L');
       const w = Math.min(wing ? mix(m, 228, 290) : mix(m, 240, 330), c.x - (wing ? c.bow.L + 14 : H + 26) - m.him.x - r - (m.roots.length > 3 ? 58 : Math.abs(c.y - m.him.y) < 1 ? 40 : wide(m, 'fork') + 14));
@@ -456,8 +460,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
 
   /* ---------- what he put together: only its name ---------- */
 
-  function names(): void {
-    for (const b of m.bunches) {
+  function names(bunches: readonly Bunch[]): void {
+    for (const b of bunches) {
       const id = BUNCH + b.id;
       const [on, x] = [isOn(id) || m.held?.id === id || m.held?.into === b.id, Math.min(...b.chats.map((c) => c.x - H))];
       const { y, h, w } = b.frame;
@@ -474,10 +478,11 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       // Never smaller than a word one can read, and high enough for the hand: he moves the group by it. Far away nothing stands beside it.
       const size = Math.max(least + 1, grown(m, small) * k);
       const top = y + m.head;
-      const above = Math.max(-Infinity, ...m.chats.filter((c) => c.vis > 0.3 && c.x + H > x && c.x - H < x + 2 * H && c.y < top).map((c) => c.y + c.h! / 2));
+      const others = m.chats.filter((c) => c.vis > 0.3);
+      const above = Math.max(-Infinity, ...others.filter((c) => c.x + H > x && c.x - H < x + 2 * H && c.y < top).map((c) => c.y + c.h! / 2));
       if ((top - above) * k < size + 5) continue; // no room for it above the card
       // From far it may be longer than the card is wide, up to what stands next to it at that height.
-      const next = Math.min(b.frame.x + Math.max(w, 260 / k), ...m.chats.filter((c) => c.vis > 0.3 && c.x - H > x + H && c.y - c.h! / 2 < top && c.y + c.h! / 2 > top - 31 / k).map((c) => c.x - H - 10 / k));
+      const next = Math.min(b.frame.x + Math.max(w, 260 / k), ...others.filter((c) => c.x - H > x + H && c.y - c.h! / 2 < top && c.y + c.h! / 2 > top - 31 / k).map((c) => c.x - H - 10 / k));
       const s = wrapAt(m, b.name, size, 600, Math.floor((near < 0.5 ? next - x : 2 * H) * k), 1)[0]!;
       const [sx, sy] = [X(x), Y(top) - Math.max(5, 14 * k)];
       if (alpha > 0.5) {
@@ -926,21 +931,29 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   g.fillRect(0, 0, m.VW, m.VH);
   g.textBaseline = 'alphabetic';
   g.lineCap = 'round';
-  leads();
-  for (const a of m.agents) agentLine(a);
-  for (const t of [...m.talks.values()].sort((a, b) => a.last - b.last)) talkLine(t);
-  for (const t of m.talks.values()) talk(t);
-  for (const f of m.far) beyond(f);
-  trips();
-  names();
-  // What he holds is above all others.
-  const held = new Set(m.held?.all.map(([c]) => c));
-  for (const c of [...m.chats].sort((a, b) => Number(held.has(a)) - Number(held.has(b)))) card(c);
-  for (const c of m.chats) {
-    cameOut(c);
-    wings(c);
-  }
-  if (m.chats.length || m.older.length) him();
+  const layer = (hand: boolean): void => {
+    onTop = hand;
+    const of = <T,>(all: readonly T[], ids: (o: T) => (string | undefined)[]): readonly T[] => (m.hand.size ? all.filter((o) => ids(o).every((id) => id !== undefined && m.hand.has(id)) === hand) : all);
+    const chats = of(m.chats, (c) => [c.id]);
+    const talks = of([...m.talks.values()], (t) => [t.a.id, t.b.id]);
+    leads(of(m.chats, (c) => [c.id, c.parent?.id]));
+    for (const a of of(m.agents, (a) => [a.chat.id])) agentLine(a);
+    for (const t of [...talks].sort((a, b) => a.last - b.last)) talkLine(t);
+    for (const t of talks) talk(t);
+    for (const f of of(m.far, (f) => [f.here.id])) beyond(f);
+    if (!hand) trips();
+    names(of(m.bunches, (b) => [BUNCH + b.id]));
+    for (const c of chats) card(c);
+    for (const c of chats) {
+      cameOut(c);
+      wings(c);
+    }
+    if (!hand && (m.chats.length || m.older.length)) him();
+    if (chats.length) orders(of(m.roots, (c) => [c.id]));
+  };
+  layer(false);
+  if (m.hand.size) layer(true);
+  onTop = false;
   tip();
   g.globalAlpha = 1;
 }

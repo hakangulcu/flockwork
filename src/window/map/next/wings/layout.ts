@@ -150,6 +150,8 @@ export function layout(m: Model): void {
     ease(m, o, 'x', o.X, 7);
     ease(m, o, 'y', o.Y, 7);
   }
+  if (m.held) m.hand = new Set([m.held.id, ...m.held.all.map(([c]) => c.id)]);
+  else if (m.hand.size && !m.chats.some((c) => m.hand.has(c.id) && Math.hypot(c.X - c.x, c.Y - c.y) > 0.5)) m.hand = new Set();
   frames(m);
   moved(m);
   for (const c of m.chats)
