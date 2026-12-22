@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setImmediate as breath } from 'node:timers/promises';
 import { describeTool } from '../../shared/describe.js';
+import { withoutShell } from '../../shared/own-words.js';
 import type { Account, ExistingChat } from '../../shared/protocol.js';
 import { parseClaudePast, readPast, withPastAgents } from './claude-past.js';
 import { EDIT_TOOLS, claudeConfigRoot, encodeClaudeFolder, findTranscript, num, toolResult, usedBy } from './claude-common.js';
@@ -416,7 +417,7 @@ function asTyped(content: unknown, of: Json): string {
   const parts: unknown[] = Array.isArray(content) ? content.map((b) => (b?.type === 'text' ? b.text : null)) : [content];
   return parts
     .map((part) => {
-      const text = typeof part === 'string' ? part.replace(PASTE_TAG, '').trim() : '';
+      const text = typeof part === 'string' ? withoutShell(part).replace(PASTE_TAG, '').trim() : '';
       const [, command, words] = COMMAND.exec(text) ?? [];
       if (command) return `${command} ${words ?? ''}`.trim();
       return CLI_TAG.test(text) || (!known && LIKE_CLI_TAG.test(text)) ? '' : text;

@@ -2,6 +2,7 @@
 // tells something, what it asks, what the user asked it for. Worked out once per line, as the line comes, whoever wrote it:
 // the app's own chats, and those that are found in terminals and in the Claude app. What the rules are stands in shared/says.ts.
 import type { Chat, ChatWords, Id, TranscriptEvent } from '../shared/protocol.js';
+import { hasTags, ownWords } from '../shared/own-words.js';
 import { heard, skipped } from '../shared/says.js';
 import { orderOf } from '../shared/sentence.js';
 import { onlyBegins, plainName, wordsOf } from './letters.js';
@@ -40,6 +41,7 @@ export class Words {
     if (older) store.putSetting(ENDS, this.deps.iso());
     for (const c of chats) {
       if (c.createdAt < from) c.lookedAt ??= from; // goes to the disk with whatever is kept of the chat next
+      if (hasTags(`${c.words?.asked?.text} ${c.words?.said?.text}`)) delete c.words;
       if ((c.words?.seq ?? 0) < store.lastSeq(c.id)) this.catchUp(c);
       else if (older && c.words && !c.removedAt && !c.leftAt) {
         this.older.add(c.id);
@@ -129,9 +131,10 @@ export function wholeName(name: string, first: () => string | null): string | nu
   const [, bare, number] = /^(.*?)( \(\d+\))?$/s.exec(name)!;
   const signed = /(?:…|\.\.)$/.test(bare!);
   if (!signed && (bare!.length < CUT_AT / 2 || bare!.length > CUT_AT)) return null;
-  const order = first();
-  if (!order) return null;
-  const flat = [order, wordsOf(order), order.replace(/^\s*\/plan\s+/, '')].map((t) => plainName(t.replace(/\s+/g, ' '))).find((t) => onlyBegins(bare!, t));
+  const raw = first();
+  if (!raw) return null;
+  const order = ownWords(raw);
+  const flat = [order, raw, wordsOf(order), order.replace(/^\s*\/plan\s+/, '')].map((t) => plainName(t.replace(/\s+/g, ' '))).find((t) => onlyBegins(bare!, t));
   if (!flat) return null;
   const cut = bare!.replace(/[\s.…]+$/, '');
   const next = /^\S*(?:\s+\S+)?/.exec(flat.slice(cut.length))![0];

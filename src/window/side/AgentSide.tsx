@@ -42,7 +42,7 @@ export function AgentSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing,
     return (
       <Frame s={s} thing={thing} name="This agent is no longer listed" who={who}>
         <Body thing={thing}>
-          <p className="s-none">Agents leave the list when their chat gets a new order. What it brought is in the chat.</p>
+          <p className="s-none">What it brought is in the chat.</p>
         </Body>
         {foot}
       </Frame>
@@ -98,7 +98,7 @@ function Did({ s, thing, c, a, by }: { s: SideProps; thing: Thing; c: Chat; a: C
           )}
         </section>
       )}
-      {!works && !answer && !a.result && events && <p className="s-none">{a.state === 'done' ? 'It finished without a written result.' : `It gave nothing back: it ${a.state === 'failed' ? 'did not finish' : 'was stopped'}.`}</p>}
+      {!works && !answer && !a.result && events && <p className="s-none">{late ? 'Only its last steps were read.' : a.state === 'done' ? 'It finished without a written result.' : `It gave nothing back: it ${a.state === 'failed' ? 'did not finish' : 'was stopped'}.`}</p>}
       {job && (
         <section className="s-asked" aria-label="What it was asked">
           <Long id={`${a.id}/job`} height={106}>

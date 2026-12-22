@@ -75,7 +75,7 @@ button.k-line:hover,button.k-line:hover b{color:var(--c-ink)}button.k-line:hover
 /* a request: all of it, and Allow once its end was in sight */
 .s-chat .permit .ask-top{justify-content:space-between;font:var(--c-small)}.s-chat .permit .ui-chip{padding:0;background:none;color:var(--c-waits);font:var(--c-small);font-weight:600}.s-chat .permit .ui-chip .ui-sign{display:none}
 .s-chat .permit .req{flex:0 1 auto;min-height:46px;max-height:none;margin-top:14px;padding:12px 14px;border:1px solid var(--c-line);border-radius:10px;background:var(--k-code);overflow-y:auto}.s-chat .permit .req :is(code,pre){font-size:13px;line-height:20px;color:var(--c-ink)}.s-chat .permit .req .add{color:var(--c-codex)}.s-chat .permit .req .del{color:var(--c-failed)}
-.s-chat .permit .about{margin-top:8px}.s-chat .permit .req>.about{margin:0 0 10px}
+.req .about{margin:0 0 10px;color:var(--second);font-size:var(--small)}.req .about p{margin:0}
 .s-chat .permit .ui-actions{gap:10px;margin-top:16px}.s-chat .permit .ui-actions .ui-button:disabled{opacity:.4}
 .s-chat .permit .ui-actions:has(>.ui-button:first-child:disabled)::after{content:"Read it to its end, then allow it";margin-left:4px;color:var(--c-ink2);font:var(--c-small)}
 .s-chat .permit .ask-all{flex:0 1 auto;min-height:48px;margin-top:0;overflow-y:auto}.s-chat .permit .q>small{color:var(--c-ink2)}

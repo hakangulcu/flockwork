@@ -1,6 +1,7 @@
 // What the search in all chats finds a line of a transcript by, and how it shows it. The engine keeps an index in front of
 // this (engine/search.ts).
 import { toolArgs } from './describe.js';
+import { ownWords } from './own-words.js';
 import type { FoundPlace, Id, TranscriptItem } from './protocol.js';
 
 const MOST = 50_000; // characters of one line that can be found
@@ -67,7 +68,7 @@ export function lineOf(item: TranscriptItem): Line | null {
   };
   switch (item.type) {
     case 'user_text':
-      return line(item.from, item.from === 'user' ? item.text : item.text.replace(FRAMES, ''));
+      return line(item.from, item.from === 'user' ? ownWords(item.text) : item.text.replace(FRAMES, ''));
     case 'assistant_text':
       return line(null, item.text);
     case 'tool_call':

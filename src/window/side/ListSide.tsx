@@ -1,6 +1,7 @@
 // Several of one kind: the agents of a team, the silent or failed ones, what he asked for, older chats. Each line is a way to it.
 import type { ReactNode } from 'react';
-import type { Chat, ChatAgent } from '../../shared/protocol';
+import { wordsOf } from '../../shared/map-data';
+import type { Chat, ChatAgent, Message } from '../../shared/protocol';
 import { nameOf } from '../../shared/says';
 import { Row, Sign, lasted } from '../calm/parts';
 import type { Model } from '../model';
@@ -31,7 +32,7 @@ export function TeamSide({ s, thing, c }: { s: SideProps; thing: ListOf<'team'>;
         <Some title={one ? '' : 'Finished'} of={newest(of('done'))} s={s} />
         <Some title={one ? '' : 'At work'} of={work} s={s} />
         <Some title={one ? '' : 'Stopped'} of={newest(of('stopped'))} s={s} />
-        {!all.length && <p className="s-none">These agents left the list when their chat got its next order.</p>}
+        {!all.length && <p className="s-none">These agents are no longer listed. What they brought is in the chat.</p>}
       </Body>
       <Foot to={<Go onClick={() => s.onGo({ kind: 'chat', id: c.id })}>{goTo(c)}</Go>}>Only {nameOf(c)} can write to them.</Foot>
     </Frame>
@@ -92,9 +93,16 @@ function Some({ title, of, s, whose }: { title: string; of: One[]; s: SideProps;
 // His last order to each chat, of this project or of all.
 export function YouSide({ s, thing }: { s: SideProps; thing: ListOf<'you'> }) {
   const { model } = s;
+  // As the map says them: from what the chat was told, or from the message itself where that is newer.
+  const sent = new Map<string, Message>();
+  for (const m of model.app.messages) if (m.from === 'user' && m.kind === 'user' && !m.byApp && m.status !== 'dropped' && m.status !== 'failed') sent.set(m.to, m);
   const all = model.chats
     .filter((c) => s.project === 'all' || c.projectId === s.project)
-    .flatMap((c) => (c.words?.asked && !c.words.asked.byChat ? [{ c, asked: c.words.asked }] : []))
+    .flatMap((c) => {
+      const [told, m] = [c.words?.asked, sent.get(c.id)];
+      if (told && !told.byChat && !(m && m.at > told.at)) return [{ c, asked: { text: told.text, at: told.at } }];
+      return m ? [{ c, asked: { text: wordsOf(m), at: m.at } }] : [];
+    })
     .sort((x, y) => y.asked.at.localeCompare(x.asked.at));
   return (
     <Frame s={s} thing={thing} name="You" about={<p className="s-words">What you asked for last, in each chat</p>}>

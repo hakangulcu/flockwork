@@ -45,6 +45,7 @@
 .t-foot:has(>[data-waits]){border-top:1.6px solid var(--c-waits-edge)}
 .t-foot{flex:none;max-height:60%;overflow-y:auto;border-top:1px solid var(--c-line)}
 .t-end{display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px 20px;padding:16px var(--c-side-pad)}
+.t-end+.t-end{border-top:1px solid var(--c-line)}
 .t-end[data-waits]{background:var(--c-waits-tint)}
 .t-where{flex:1 1 300px;min-width:0;overflow-wrap:anywhere}.t-where ul{margin:4px 0;padding:0;list-style:none}.t-where .ui-button{margin-top:8px}
 .t-name{font-size:16px;line-height:23px;font-weight:600}
@@ -52,6 +53,7 @@
 .t-do{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
 .c-side .t-foot .ui-button{height:32px;padding:0 14px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);color:var(--c-ink);font:var(--c-words);font-weight:500}.c-side .t-foot .ui-button:is(.filled,.danger){border-color:transparent;color:var(--on-fill)}
 .t-back{display:flex;align-items:flex-end;gap:8px;padding:0 var(--c-side-pad) 18px}.t-end[data-waits]+.t-back{padding-top:14px}
+.t-to{max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .t-back textarea{flex:1;min-width:0;min-height:32px;max-height:132px;padding:5px 12px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);background:transparent;color:var(--c-ink);font:var(--c-words);line-height:20px;resize:none;field-sizing:content}.t-back textarea:focus{outline:0;border-color:var(--c-ink3)}.t-back textarea::placeholder{color:var(--c-ink3)}
 
 /* the whole window: what he judges at the left, how it came about at the right */

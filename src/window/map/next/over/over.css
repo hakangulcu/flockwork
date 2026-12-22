@@ -11,10 +11,13 @@
 .ov :is(button,input,a,summary),.ov-whole{pointer-events:auto}
 .ov-whole{max-height:246px;overflow:auto;overscroll-behavior:contain;margin-top:2px;padding:10px 12px;border:1px solid var(--c-line);border-radius:var(--c-r-control);background:var(--c-ground)}
 .ov-whole :is(code,pre){display:block;margin:0;font:13px/20px var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;background:none;padding:0}
+.ov-whole .about{margin-bottom:8px;font:var(--c-small);color:var(--c-ink2)}
 .ov-whole:focus-visible{outline:2px solid var(--c-ink2);outline-offset:2px}
 .ov-acts{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:6px;font:var(--c-small);color:var(--c-ink2)}
 .ov-acts .ui-button{height:30px;padding:0 10px;font-size:14px}.ov-acts .ui-button.filled{padding:0 16px}
 .ov-acts>.ui-button.text:first-child{padding:0 12px;border:1px solid var(--c-edge);background:var(--c-card);color:var(--c-ink)}.ov-acts>.ui-button.text:first-child:hover{border-color:var(--c-ink3);background:var(--c-card)}
+/* a task that is ready: what is known of its tests */
+.ov-tests{font:var(--c-small);color:var(--c-ink2)}.ov-tests[data-is=bad]{color:var(--c-failed);font-weight:500}
 /* a question with its answers: a press picks one, Answer sends it, as on Home */
 .ov .permit+.ov-acts{position:absolute;right:0;bottom:11px;margin:0}
 .ov .permit{gap:12px;margin:0;padding:0;background:none}.ov .ask-top{display:none}.ov .q h3{margin:0;font:600 16px/22px var(--c-font)}.ov .ask-all{gap:16px}

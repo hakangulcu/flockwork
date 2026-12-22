@@ -1,10 +1,10 @@
 // What All projects shows, from the state of the app: a column for each project. At its top, on one line, those who work, wait
 // or ask, each under the one that started it; on its ground those that rest. No look, no sizes. Pure. ProjectsPage.tsx draws it.
-import { countOf } from '../counts';
 import { atWork, asksHim, steady, talks, teams, works, type MapAgent, type MapState, type Talk } from '../../shared/map-data';
 import type { Chat, Id, IsoTime, Provider } from '../../shared/protocol';
-import { chatSays, isNew, nameOf } from '../../shared/says';
+import { chatSays, isNew, nameIn } from '../../shared/says';
 import { lasted } from '../calm/parts';
+import { countOf } from '../counts';
 import type { Model } from '../model';
 import type { Dot } from './wing';
 
@@ -14,7 +14,7 @@ const FRESH = 3 * 60_000; // a talk is bright for so long, as on the map
 const TEAMS = 3; // of a chat, in words
 const FEW = 8; // up to so many agents at work, their number is enough
 
-// asks: it goes on only when he does something. limit: its account is used up, and that ends without him. quiet: at work, but
+// asks: it waits for him, as counts.ts has it. limit: its account is used up, which is no question to him. quiet: at work, but
 // without a sign for long.
 export type Is = 'asks' | 'failed' | 'limit' | 'works' | 'quiet' | 'waits' | 'rests';
 
@@ -68,7 +68,8 @@ export interface Column {
   name: string;
   found: boolean;
   asks: { chatId: Id; name: string; text: string }[]; // the one that holds up most others first, then the oldest
-  chats: number; // at work, with signs of it
+  waits: number; // for him, as the tab of the project counts them: also what failed or went silent and he has not seen
+  chats: number; // at work
   agents: number;
   failed: number;
   order: { text: string; at: IsoTime; chatId: Id } | null; // his last one to those that stand there
@@ -106,7 +107,7 @@ function columnOf(model: Model, app: MapState, p: Model['projects'][number], { r
   const pieces: Piece[] = [];
   const rests: Rest[] = [];
   const asking: { id: Id; piece: Piece }[] = [];
-  const out: Column = { id: p.id, name: p.name, found: !!p.found, asks: [], chats: 0, agents: 0, failed: 0, order: null, pieces, offers: [], rests, last: lastOf(model, p.id) };
+  const out: Column = { id: p.id, name: p.name, found: !!p.found, asks: [], ...atWorkIn(model, p.id), failed: 0, order: null, pieces, offers: [], rests, last: lastOf(model, p.id) };
 
   for (const w of groups) {
     const members = w.chats.flatMap((m) => {
@@ -133,10 +134,21 @@ function columnOf(model: Model, app: MapState, p: Model['projects'][number], { r
       out.failed += Number(is === 'failed');
     }
   }
-  const { chats, agents } = countOf(model, model.chats.filter((c) => c.projectId === p.id));
-  Object.assign(out, { chats, agents });
-  const all = flat(pieces);
+  let all = flat(pieces);
   join(model, p.id, all, spoken);
+  if (!was) {
+    // When he comes in, who asks stands first, then what failed. Two that talk one below the other stay together.
+    const blocks: Piece[][] = [];
+    for (const x of pieces) x.talk ? blocks.at(-1)!.push(x) : blocks.push([x]);
+    const rank = (block: Piece[]) => ['asks', 'failed'].findIndex((is) => flat(block).some((x) => x.is === is)) >>> 0;
+    const order = blocks.toSorted((a, b) => (rank(a) < rank(b) ? -1 : rank(a) > rank(b) ? 1 : 0)).flat();
+    if (order.some((x, i) => x !== pieces[i])) {
+      pieces.splice(0, pieces.length, ...order);
+      all = flat(pieces);
+      for (const x of all) x.talk = x.beyond = null;
+      join(model, p.id, all, spoken);
+    }
+  }
   for (const { id } of all) {
     const asked = model.chat(id)?.words?.asked;
     if (asked && !asked.byChat && asked.at > (out.order?.at ?? '')) out.order = { text: asked.text, at: asked.at, chatId: id };
@@ -166,15 +178,22 @@ function join(model: Model, project: Id, all: readonly Piece[], spoken: Around['
       const other = model.named(id);
       if (!other || t.ageMs >= HOUR || (x.beyond && x.beyond.at >= t.lastAt)) continue;
       const where = other.projectId === project ? '' : `, in ${model.project(other.projectId)?.name ?? 'another project'}`;
-      x.beyond = { ...row, who: `${row.down ? 'from' : 'to'} ${nameOf(other).replace(/[.,…]+$/, '')}${where}` };
+      x.beyond = { ...row, who: `${row.down ? 'from' : 'to'} ${nameOf(model, other).replace(/[.,…]+$/, '')}${where}` };
     }
   });
+}
+
+const nameOf = (model: Model, c: Chat): string => nameIn(c, model.task(c.taskId)); // several tasks stand here, each with its own "Coder"
+
+function atWorkIn(model: Model, project: Id): { waits: number; chats: number; agents: number } {
+  const { waits, chats, agents } = countOf(model, model.chats.filter((c) => c.projectId === project));
+  return { waits: waits.length, chats, agents };
 }
 
 function isOf(model: Model, c: Chat): Is {
   if (model.offline) return atWork(c) ? 'works' : 'rests'; // so it was; nobody is said to ask
   if (c.state === 'account_limit') return 'limit';
-  if (asksHim(c) || model.waitsForYou(c)) return 'asks';
+  if (model.live(c) && (model.waitsForYou(c) || c.needs?.length)) return 'asks';
   if (c.state === 'crashed') return model.needsYou(c) || model.now - Date.parse(c.lastTurnAt ?? c.createdAt) < DAY ? 'failed' : 'rests';
   if (c.state === 'waiting_for_chat') return 'waits';
   return !atWork(c) ? 'rests' : c.quietSince ? 'quiet' : 'works';
@@ -197,7 +216,7 @@ function pieceOf(model: Model, c: Chat, is: Is): Piece {
   const waitsFor = is === 'waits' ? model.named(c.waitingFor) : undefined;
   return {
     id: c.id,
-    name: nameOf(c),
+    name: nameOf(model, c),
     vendor: account.provider,
     account: account.name,
     is,
@@ -205,7 +224,7 @@ function pieceOf(model: Model, c: Chat, is: Is): Piece {
     at: says?.at ?? null,
     since: is === 'quiet' ? c.quietSince : null,
     until: is === 'limit' ? model.limitReset(c) : null,
-    waitsFor: waitsFor ? nameOf(waitsFor) : '',
+    waitsFor: waitsFor ? nameOf(model, waitsFor) : '',
     agents: {
       working,
       dots: (c.agents ?? []).map(({ id }) => ({ id, is: agents.get(id)!.state !== 'working' ? agents.get(id)!.state : model.offline ? 'stopped' : late.has(id) ? 'late' : 'working' })),
@@ -231,7 +250,7 @@ function restOf(model: Model, c: Chat, ready: ReadonlyMap<Id, string>): Rest {
   const says = saysOf(model, c);
   return {
     id: c.id,
-    name: nameOf(c),
+    name: nameOf(model, c),
     vendor: model.accountOf(c).provider,
     text: says?.kind === 'said' && !says.goesOn && !says.old ? says.text : '', // from the middle of its work, or before his last order: no result
     fresh: isNew([c], { now: model.now, merged: !!model.task(c.taskId)?.merged }),
@@ -244,7 +263,7 @@ function lastOf(model: Model, project: Id): Column['last'] {
   let last: Column['last'] = null;
   for (const c of model.chats) {
     const said = c.projectId === project ? c.words?.said : undefined;
-    if (said && !said.weak && said.at > (last?.at ?? '')) last = { chatId: c.id, name: nameOf(c), text: said.text, at: said.at };
+    if (said && !said.weak && said.at > (last?.at ?? '')) last = { chatId: c.id, name: nameOf(model, c), text: said.text, at: said.at };
   }
   return last;
 }
@@ -268,7 +287,6 @@ export function fitted(pieces: readonly Piece[], room: number): { pieces: readon
 }
 
 /* ---------- in words ---------- */
-
 
 // 14:05 today, else the day.
 export function dayOf(at: IsoTime, now: number, clock: (at: IsoTime) => string): string {

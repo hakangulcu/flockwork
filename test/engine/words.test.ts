@@ -98,8 +98,13 @@ it('keeps them of a chat in a terminal, line by line and over a restart, and of 
   expect(chatSays(h.chat('Own'))!.text).toBe('The menu has a search now, also on the phone.');
 
   await h.close(true);
+  const store = new Store(h.dataDir); // of a version that did not know the tags of the CLI
+  const old = store.listChats().find((c) => c.id === ownId)!;
+  store.putChat({ ...old, words: { ...old.words!, asked: { text: '<bash-input>npm test</bash-input>', at: old.words!.asked!.at } } });
+  store.close();
   h = open = await startHarness(opts);
   await h.waitFor(() => found(), 'the chat after a restart');
+  await h.waitFor(() => h.chat('Own').words?.asked?.text === 'Add a search.', 'what the user asked, without the tags');
   expect(says()!.text).toBe(text);
   expect(isNew([found()])).toBe(true);
   expect(chatSays(h.chat('Own'))!.text).toBe('The menu has a search now, also on the phone.');

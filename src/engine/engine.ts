@@ -1229,7 +1229,8 @@ export class Engine {
     for (const p of this.emptyFound()) this.dropProject(p);
     this.search.start();
     this.words.start([...this.chats.values(), ...this.removed.values()]);
-    this.finder.start(); // first: what it read serves the follower's look too
+    const read = this.finder.start(); // first: what it read serves the follower's look too
+    if (this.finder.reads) void read.then(() => !this.closing && this.emit({ type: 'open_chats_read' }));
     // What a CLI started ends with it, so the app looks once before that.
     const seen = Promise.race([this.finder.look(), new Promise((resolve) => setTimeout(resolve, LEFT_LOOK_MS).unref())]);
     for (const l of left) {
@@ -2067,6 +2068,7 @@ export class Engine {
       grokOn: this.grok.on,
       loopBrake: this.loopBrake,
       showOpenChats: this.showOpenChats,
+      ...(this.finder.reads ? { readsOpenChats: true } : {}),
       openWith: this.opener?.offered(),
       apiKeySet: 'ANTHROPIC_API_KEY' in process.env,
       setup: this.setupState(),
@@ -7144,9 +7146,13 @@ export class Engine {
   }
 
   // The same for a chat that is there, with what it is set to. What runs goes on while the company's rules cannot be read.
-  private async assertMayWork(chat: Chat): Promise<void> {
+  // Without such rules nothing is waited for, not even a moment: messages keep the order that they came in.
+  private assertMayWork(chat: Chat): Promise<void> | void {
     if (this.policy.broken && this.runtime(chat.id).inTurn) return;
-    if (this.policy.on) await this.policy.askAgain(this.accountOf(chat));
+    if (this.policy.on) return this.policy.askAgain(this.accountOf(chat)).then(() => this.assertMayNow(chat));
+    this.assertMayNow(chat);
+  }
+  private assertMayNow(chat: Chat): void {
     const why = this.policy.refusal(chat);
     if (why) throw new Error(`Refused: ${why}.`);
     this.assertAllowed(chat.projectId, chat.taskId, this.accountOf(chat));
@@ -7181,7 +7187,8 @@ export class Engine {
     const waited = this.atLimit.inMove(chat.id);
     const refusal = await this.atLimit.whyNot(chat, null);
     if (refusal) throw new Error(refusal.why);
-    await this.assertMayWork(chat);
+    const asks = this.assertMayWork(chat);
+    if (asks) await asks;
     if (!r.proc && !existsSync(chat.cwd)) {
       throw new Error(`"${chat.name}" cannot start: its folder ${chat.cwd} is gone${chat.taskId ? ' (Finish removed the task worktree)' : ''}.`);
     }
@@ -8481,7 +8488,8 @@ export class Engine {
         if (await this.stillOpenElsewhere(chat)) throw new Error(`"${chat.name}" is open elsewhere: read only until it is closed there.`);
         const done = this.doneText(chat);
         if (done) throw new Error(done);
-        await this.assertMayWork(chat);
+        const asks = this.assertMayWork(chat);
+        if (asks) await asks;
         this.assertRunnable(this.accountOf(chat));
         if (!existsSync(chat.cwd)) throw new Error(`"${chat.name}" cannot start: its folder ${chat.cwd} is gone.`);
         // The user starts it on purpose: what other chats sent it meanwhile is its first turn, all of it in the order it was

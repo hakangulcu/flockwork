@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from 'vitest';
-import type { AppState, Chat, Message } from '../../shared/protocol';
+import type { AppState, Chat, Message, Task } from '../../shared/protocol';
 import { makeDemo } from '../demo/data';
 import { withProjects } from '../demo/projects-day';
 import { Model } from '../model';
@@ -9,7 +9,10 @@ import { after, openOf, type Kept } from './kept';
 const NOW = Date.parse('2026-05-06T14:00:00Z');
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
 let state: AppState;
+let makeTask: Task;
 beforeEach(() => {
+  const demo = makeDemo(NOW).events[0]!;
+  if (demo.type === 'snapshot') makeTask = demo.state.tasks[0]!;
   const first = withProjects(makeDemo(NOW), 'five', NOW).events[0]!;
   if (first.type === 'snapshot') state = first.state;
 });
@@ -69,14 +72,21 @@ it('tells a chat without a sign from one that broke', () => {
   expect(shop.find((x) => x.name === 'Price rounding')).toMatchObject({ is: 'failed', text: 'Stopped by an error: the CLI ended with code 1.' });
 });
 
-it('never says that a chat at its limit asks him, also when nothing ends that', () => {
-  const at = () => [flat(col('atlas').pieces)[0]!.is, col('atlas').asks.map((a) => a.name)];
+it('says of a chat at its limit until when, and never that it waits for him', () => {
   change('Nightly import', { state: 'account_limit', step: null, agents: undefined, limitResetsAt: ago(-95) });
-  expect(at()).toEqual(['limit', ['Search filters']]);
-  expect(flat(col('atlas').pieces)[0]!.until).toBe(ago(-95));
+  expect(flat(col('atlas').pieces)[0]).toMatchObject({ is: 'limit', until: ago(-95) });
   change('Nightly import', { limitResetsAt: null });
   state = { ...state, limits: [], rules: [] };
-  expect(at()).toEqual(['limit', ['Search filters']]);
+  expect(flat(col('atlas').pieces)[0]).toMatchObject({ is: 'limit', until: null });
+  expect(col('atlas').asks.map((a) => a.name)).toEqual(['Search filters']);
+});
+
+it('says of which task a chat is, where it stands and where it asks', () => {
+  state = { ...state, tasks: [{ ...makeTask, id: 't', projectId: 'atlas', name: 'Old token table' }] };
+  change('Search filters', { taskId: 't', name: 'Coder' });
+  expect(names(col('atlas'))).toContain('Old token table · Coder');
+  expect(col('atlas').asks[0]!.name).toBe('Old token table · Coder');
+  expect(flat(col('atlas').pieces).find((x) => x.name === 'Filter tests')!.waitsFor).toBe('Old token table · Coder');
 });
 
 it('gives as a result only what came at the end, after his last order', () => {
@@ -102,25 +112,31 @@ it('puts calm work into a number where there is no room, never what asks or fail
     return [flat(pieces).map((x) => x.name), more];
   };
   expect(some(col('atlas'), 1)).toEqual([['Search filters'], 2]);
-  expect(some(col('little-shop'), 2)).toEqual([['Dark theme', 'Price rounding'], 2]);
+  expect(some(col('little-shop'), 2)).toEqual([['Price rounding', 'Dark theme'], 2]);
   change('Sign-in flow', { state: 'asked_you' });
   expect(some(col('harbor'), 1)).toEqual([['Offline sync', 'Sign-in flow'], 1]); // with the one that leads it
 });
 
-it('keeps a project whole where he is needed or something goes on, and folds the quiet ones for lack of room', () => {
-  const all = [
-    { id: 'old', asks: false, works: false, at: '1' },
-    { id: 'new', asks: false, works: false, at: '2' },
-    { id: 'busy', asks: false, works: true, at: '1' },
-    { id: 'asks', asks: true, works: false, at: '1' },
-  ];
+it('keeps all whole where they fit, else those where he is needed most, and leaves the others in the stack', () => {
+  const of = (id: string, at: string, x = {}) => ({ id, asks: false, failed: false, works: false, at, ...x });
+  const all = [of('old', '1'), of('new', '2'), of('busy', '1', { works: true }), of('busier', '3', { works: true }), of('broke', '1', { failed: true, works: true }), of('asks', '1', { asks: true })];
   const none: Kept = { folded: [], opened: [], hidden: [] };
-  const open = (kept: Kept, cols: number) => [...openOf(all, kept, cols)].sort();
-  expect(open(none, 4)).toEqual(['asks', 'busy', 'new', 'old']);
-  expect(open(none, 3)).toEqual(['asks', 'busy']); // the third holds the folded ones
-  expect(open(none, 1)).toEqual(['asks', 'busy']); // more than fit: he scrolls
-  expect(open(after(none, 'open', 'old'), 3)).toEqual(['asks', 'busy', 'old']);
-  expect(open(after(after(none, 'open', 'asks'), 'fold', 'asks'), 9)).toEqual(['busy', 'new', 'old']);
+  const open = (kept: Kept, cols: number, beside: number) => [...openOf(all, kept, { cols, beside })];
+  expect(open(none, 6, 5)).toHaveLength(6);
+  expect(open(none, 5, 5)).toEqual(['asks', 'broke', 'busier', 'busy', 'new']);
+  expect(open(none, 1, 1)).toEqual(['asks']);
+  expect(open(after(after(none, 'open', 'old'), 'open', 'new'), 1, 1)).toEqual(['new', 'old']); // by hand: more than fit, he scrolls
+  expect(open(after(after(none, 'open', 'asks'), 'fold', 'asks'), 9, 9)).toEqual(['broke', 'busier', 'busy', 'new', 'old']);
+});
+
+it('puts who asks first, then what failed, when he comes in, and leaves two that talk together', () => {
+  expect(names(col('little-shop'))).toEqual(['Price rounding', 'Dark theme', 'Cost report', 'Push alerts']);
+  expect(names(col('atlas'))).toEqual(['Nightly import', 'Search filters', 'Filter tests']);
+  state = { ...state, messages: [] };
+  expect(names(col('atlas'))).toEqual(['Search filters', 'Filter tests', 'Nightly import']);
+  const first = columns();
+  change('Push alerts', { state: 'asked_you', quietSince: null });
+  expect(names(col('little-shop', first))).toEqual(['Price rounding', 'Dark theme', 'Cost report', 'Push alerts']); // while he is here
 });
 
 it('writes the day of what is over', () => {

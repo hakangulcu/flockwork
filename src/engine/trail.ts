@@ -2,6 +2,7 @@
 import { setImmediate as breath } from 'node:timers/promises';
 import type { Chat, Id, Message, Task, TaskTime, Trail, TrailDetail, TrailOf, TrailRows, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
 import { shorten } from '../shared/checks.js';
+import { ownWords, withoutNote } from '../shared/own-words.js';
 import { briefly, buildTrail, trailDetail, type TrailSource } from '../shared/trail.js';
 import { isShell, plainPath } from '../shared/trail-summary.js';
 import { lengthOf, unpacked } from './packed.js';
@@ -21,7 +22,10 @@ const LONG = 600; // what a trail needs of a long text
 const LAST = 400; // and of what a command printed also the end, and what lies between that says how a test or a build went
 const COMMAND = 20_000; // a command is read whole: its end can change what its result means
 
-const parse = (chatId: Id, r: Row): TranscriptEvent => ({ chatId, seq: Number(r.seq), at: String(r.at), item: unpacked(String(r.item)) });
+const parse = (chatId: Id, r: Row): TranscriptEvent => ({ chatId, seq: Number(r.seq), at: String(r.at), item: untagged(unpacked(String(r.item))) });
+// A line that was kept before the tags were known.
+const untagged = (item: TranscriptItem): TranscriptItem =>
+  item.type === 'user_text' && item.from === 'user' ? { ...item, text: ownWords(item.text) || item.text } : item.type === 'subagent' && item.text ? { ...item, text: withoutNote(item.text) } : item;
 
 // A line as a trail needs it: long texts cut short, and of a change only which lines came and went.
 function slim(item: TranscriptItem): TranscriptItem {

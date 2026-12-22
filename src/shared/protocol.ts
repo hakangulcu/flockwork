@@ -1007,6 +1007,7 @@ export interface AppState {
   grokOn: boolean; // the user switched Grok on in the app's data: accounts of it can be added
   loopBrake: boolean; // two chats that write to each other LOOP_MESSAGES times without a word from the user wait for it
   showOpenChats: boolean; // the chats that are open on this Mac show by themselves (Chat.found)
+  readsOpenChats?: boolean; // the engine has begun and reads them for the first time, which can take half a minute: more will come
   openWith?: OpenWith; // missing: nothing can be opened from here
   apiKeySet: boolean; // ANTHROPIC_API_KEY is in the engine's environment, so in every chat's too; never the key
   setup?: SetupState; // guided setup completion, cross-account chat switch, and live per-account sharing state
@@ -1039,6 +1040,7 @@ export type EngineEvent =
   | { type: 'own_screen'; provider: Provider; on: boolean }
   | { type: 'loop_brake'; on: boolean }
   | { type: 'show_open_chats'; on: boolean }
+  | { type: 'open_chats_read' } // AppState.readsOpenChats is over
   | { type: 'open_with'; openWith: OpenWith }
   | { type: 'same_work'; list: SameWork[] } // all of it, whenever something of it changes; no chat can read it
   | { type: 'setup'; setup: SetupState }

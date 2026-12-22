@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useReducer, useRef, us
 import type { Chat, Id, Message, RuleScope, TakenOver, TrailOf, TranscriptPart, WindowCommandBody } from '../shared/protocol';
 import type { EngineState, OrchestratorBridge } from '../main/bridge';
 import { ImportDialog, NewChatDialog, NewProjectDialog, RemoveProjectDialog } from './components/dialogs';
+import { taken } from './allowGuard';
 import { AllProjects } from './components/AllProjects';
 import { StatusBar, Tree, runningCount } from './components/chrome';
 import { Home, type HomeAct } from './components/Home';
@@ -22,8 +23,8 @@ import { FirstSteps } from './calm/settings/FirstSteps';
 import { EmptyProject } from './calm/settings/EmptyProject';
 import { isNew } from './calm/settings/first';
 import { MapView } from './map/MapView';
-import { overChat } from './map/next/over/Over';
 import type { OverActs } from './map/next/over/state';
+import type { TaskActs } from './map/taskItems';
 import type { WingsHandle } from './map/next/wings';
 import { OpenSide } from './side/OpenSide';
 import { projectOf, type Thing } from './side/thing';
@@ -36,7 +37,7 @@ import { readyTasks, type Merges } from './home';
 import { beneath, whatShuts, type Spot } from './state/back';
 import { useLookedAt } from './state/look-back';
 import { preview } from './markdown';
-import { Model, awaitsAnswer, goesOnNow, isRunning, readNow, withoutProject } from './model';
+import { Model, STILL_READING, awaitsAnswer, goesOnNow, isRunning, readNow, withoutProject } from './model';
 import { wholeTask } from './trail';
 import type { PaletteAction } from './palette';
 import { heldAgain, matchShortcut } from './shortcuts';
@@ -72,7 +73,7 @@ interface Toast {
 const TYPED = ['newchat:msg']; // outlives a closed New chat dialog; a started chat forgets it
 const NextHome = lazy(() => import('./home-new/HomeNew').then((m) => ({ default: m.HomeNew })));
 const NextProjects = lazy(() => import('./projects/ProjectsPage').then((m) => ({ default: m.ProjectsPage })));
-const NextMap = lazy(() => import('./map/next/wings').then((m) => ({ default: m.Wings })));
+const NextMap = lazy(() => import('./map/next/hands').then((m) => ({ default: m.MapNext })));
 const LATELY = 12 * 3600_000;
 const TOAST_MS = 6000; // also how long Undo works
 
@@ -92,7 +93,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [search, setSearch] = useState<string | null>(null); // in all chats, for this at first; null: it does not show
   const [logOpen, setLogOpen] = useShown('log:open');
-  const [treeOpen, setTreeOpen] = useShown('tree:open');
+  const [treeOpen, setTreeOpen] = useShown(NEXT ? 'tree:next' : 'tree:open');
   const [foldEvent, setFoldEvent] = useState({ key: '', seq: 0, all: 0 }); // the last area folded or opened by hand; all: how often all were
   const [merges, setMerges] = useState<Merges>(() => new Map()); // what git said while Home showed
   const [zoomCmd, setZoomCmd] = useState<{ dir: 'in' | 'out' | 'fit' | 'undo'; seq: number } | null>(null);
@@ -265,7 +266,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     const next = [...ids];
     setOrder(everyProject.map((p) => (ids.includes(p.id) ? next.shift()! : p.id)));
   };
-  const { folded, fold, over } = useFolds(model, client.app, sel);
+  const { folded, fold, over } = useFolds(model, demo === null ? client.app : null, sel);
   const mapShows = shown !== 'all' && !settings && !(full && panel === 'chat');
   useEffect(() => {
     if (!mapShows) over(false); // a map that goes away under the pointer does not say that it left
@@ -324,7 +325,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   // Every chat tells the window what it does, for days: of those that nobody looks at only the newest lines stay.
   const letGo = useRef(new Set<Id>());
   useEffect(() => {
-    if (status !== 'open') return;
+    if (status !== 'open' || demo !== null) return; // the demo gives all lines at once, so it would ask for ever
     for (const id of tooLong(client.transcripts, reading.current)) {
       if (letGo.current.has(id)) continue;
       letGo.current.add(id);
@@ -334,7 +335,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         .catch(() => {})
         .finally(() => letGo.current.delete(id));
     }
-  }, [client.transcripts, panel, sel, status, lines]);
+  }, [client.transcripts, panel, sel, status, lines, demo]);
 
   // A chat that finishes while you look at it is read.
   useEffect(() => {
@@ -1088,9 +1089,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         return goTask(a.projectId, a.taskId);
       case 'allow':
       case 'deny':
-        return answer(a.chatId, a.requestId, a.do === 'allow');
+        return taken(answer(a.chatId, a.requestId, a.do === 'allow'));
       case 'answer':
-        return run({ type: 'answer_question', chatId: a.chatId, requestId: a.requestId, answers: a.answers }).then(() => dispatch({ type: 'permission_answered', chatId: a.chatId, requestId: a.requestId }));
+        return taken(run({ type: 'answer_question', chatId: a.chatId, requestId: a.requestId, answers: a.answers }).then(() => dispatch({ type: 'permission_answered', chatId: a.chatId, requestId: a.requestId })));
       case 'stop':
         return void run({ type: 'stop_chat', chatId: a.chatId }, `Stopped ${a.name}`).catch(() => {});
       case 'restart':
@@ -1126,7 +1127,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       {offbar}
       <div className="over">
         <Empty>
-          <p>{model.app.showOpenChats ? 'No chat is open on this Mac: start one here, or in a terminal, and it shows here by itself.' : 'No chats yet: start one here.'}</p>
+          <p>{model.app.readsOpenChats ? `${STILL_READING}.` : model.app.showOpenChats ? 'No chat is open on this Mac: start one here, or in a terminal, and it shows here by itself.' : 'No chats yet: start one here.'}</p>
           {noAccount && <p>{noAccount}</p>}
           <Actions>
             {noAccount && (
@@ -1149,7 +1150,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     onOpenChat: open,
     onFullChat: openFull,
     onOpenAgent: openAgent,
-    onAnswer: (chatId, requestId, allow) => void answer(chatId, requestId, allow).catch(() => {}), // run said why
+    onAnswer: (chatId, requestId, allow) => taken(answer(chatId, requestId, allow)), // run said why
     onReply: (chatId, requestId, answers) => onHome({ do: 'answer', chatId, requestId, answers }),
     onStop: (id) => void run({ type: 'stop_chat', chatId: id }, `Stopped ${model.chat(id)?.name ?? 'the chat'}`),
     onRestart: (id) => void run({ type: 'restart_chat', chatId: id }, `Restarting ${model.chat(id)?.name ?? 'the chat'}`),
@@ -1162,6 +1163,11 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     onRules: openLimits,
     onRemove: remove,
     onContinue: takeOver,
+  };
+  const taskActs: TaskActs = {
+    onPickTask: openTask,
+    onNewChatIn: newChatIn,
+    onStopTask: (id) => void run({ type: 'stop_task', taskId: id }, `Stopped everyone in ${model.task(id)?.name ?? 'the task'}`),
   };
   const overMap = (
     <>
@@ -1214,7 +1220,14 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             sideWidth={side.covers}
             onOpen={openThing}
             onBlank={() => (side.shown ? side.onShut() : panel && shutAll())}
-            wants={(id) => overChat(chatActs, id)}
+            onBeyond={(id) => toItsMap({ kind: 'chat', id })}
+            onMessages={() => showLog(true)}
+            acts={{ ...chatActs, ...taskActs }}
+            run={run}
+            conn={conn}
+            since={since}
+            shows={page === 'map'}
+            onMerges={setMerges}
           />
         </Suspense>
         {overMap}
@@ -1244,10 +1257,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             onList={() => setTreeOpen(!treeOpen)}
             {...chatActs}
             onPickMsg={pickMessage}
-            onPickTask={openTask}
+            {...taskActs}
             onToggleFold={toggleFold}
-            onNewChatIn={newChatIn}
-            onStopTask={(id) => void run({ type: 'stop_task', taskId: id }, `Stopped everyone in ${model.task(id)?.name ?? 'the task'}`)}
             starting={startingTasks}
             onStartSuggested={startSuggested}
             onDismissSuggested={(id) => void run({ type: 'dismiss_task', taskId: id }, `${model.task(id)?.name ?? 'The task'} dismissed`)}

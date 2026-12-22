@@ -3,10 +3,10 @@
 // and the page keeps its places. brought.ts works out what there is; here it is placed and drawn.
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Said, Sign, Time, Who, lasted } from '../calm/parts';
-import { AllowButton, RequestButton } from '../components/AllowButton';
+import { RequestButton } from '../components/AllowButton';
 import { QuestionCard } from '../components/chat';
 import type { HomeAct } from '../components/Home';
-import { ToolInput } from '../components/writePreview';
+import { AllowRead, WholeRequest, useRead } from '../components/WholeRequest';
 import { mergeAsks, share, type Merges } from '../home';
 import type { Model } from '../model';
 import { sameThing, type Thing } from '../side/thing';
@@ -28,7 +28,7 @@ export interface HomeNewProps {
   onOpen(thing: Thing): void;
   onMap(projectId: string): void;
   onAll(): void;
-  onAct(a: HomeAct): void | Promise<unknown>; // of an answer: fails when it did not arrive
+  onAct(a: HomeAct): void | Promise<boolean>; // of an answer: whether the engine took it
   onMerges(known: Merges): void;
   children?: ReactNode; // what lies over it: messages of the app
 }
@@ -211,7 +211,9 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
 
   /* away and back */
   const lines = useRef<{ since: string; rows: Rows | null }>({ since, rows: came?.rows ?? null });
-  if (lines.current.since !== since || settles) lines.current = { since, rows: null };
+  // Read here and written by the list: React can call this once more without drawing the list again.
+  const kept = lines.current.since === since && !settles ? lines.current.rows : null;
+  const keep = (rows: Rows) => void (lines.current = { since, rows });
   const leave = () => {
     touched.current = true;
     const item = document.activeElement?.closest<HTMLElement>('[data-item]')?.dataset.item ?? '';
@@ -244,12 +246,11 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
       if (a.do === 'task') leave();
       onAct(a);
     },
-    answer: (p, said, a) => {
-      // Only once it arrived. When it did not, App says why and the request stands as it was.
-      Promise.resolve(onAct(a)).then(
-        () => setAnswers((x) => ({ ...x, [p.key]: { text: said, at: Date.now() } })),
-        () => {},
-      );
+    // The words of it stand there once it arrived. When it did not, App says why and the request stands as it was.
+    answer: async (p, said, a) => {
+      const ok = (await onAct(a)) !== false;
+      if (ok) setAnswers((x) => ({ ...x, [p.key]: { text: said, at: Date.now() } }));
+      return ok;
     },
     seen: (x) => void conn.send({ type: 'close_need', chatId: x.chatId, needId: x.id }).catch(() => {}),
     // Where it stands, if it has a card; else the places are made anew around it.
@@ -286,7 +287,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
             ))}
           </svg>
           <header className="hn-head" style={{ maxWidth: room.width - 64 }}>
-            <h1 data-asks={home.asks || undefined}>{empty ? 'Nobody works for you yet' : home.title}</h1>
+            <h1 data-asks={home.asks || undefined}>{empty && !model.app.readsOpenChats ? 'Nobody works for you yet' : home.title}</h1>
             {empty ? <p>What should be done first?</p> : home.lines.map((l) => <p key={l}>{l}</p>)}
             {noAccount && !empty && (
               <p>
@@ -318,7 +319,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
           )}
           {!empty && (
             <section className="hn-right" aria-label="Results" style={room.narrow ? undefined : { width: any ? room.side : room.main + (room.under ? 0 : 40), marginLeft: any ? room.gap : -room.line * 0.45, marginTop: any && room.under ? 36 : (made?.right ?? 120) }}>
-              <Right beside={beside} ended={home.ended} lines={lines} most={Math.max(3, Math.floor((size.h - 250) / 70) - beside.also.length - home.ended.length - beside.work.length)} any={any} does={does} onAll={onAll} />
+              <Right beside={beside} ended={home.ended} was={kept} keep={keep} most={Math.max(3, Math.floor((size.h - 250) / 70) - beside.also.length - home.ended.length - beside.work.length)} any={any} does={does} onAll={onAll} />
             </section>
           )}
         </div>
@@ -337,7 +338,7 @@ interface Does {
   result(x: Out): void;
   map(projectId: string): void;
   act(a: HomeAct): void;
-  answer(p: Piece, said: string, a: HomeAct): void;
+  answer(p: Piece, said: string, a: HomeAct): Promise<boolean>;
   wide(p: Piece, w: Waiting): void;
   seen(x: Ended): void;
 }
@@ -499,10 +500,12 @@ function Asks({ p, w, wide, does }: { p: Piece; w: Waiting; wide: boolean; does:
   );
 }
 
-// The way to answer it. Allow stands only beside a command that can be read to its end.
+// The way to answer it.
 function Ask({ p, w, does }: { p: Piece; w: Waiting; does: Does }) {
   const { card, question } = w;
   const { ask, pending } = card;
+  const about = { place: w.folder && `In ${w.folder}`, facts: [] };
+  const reading = useRead(pending && { ...pending, about });
   if (ask)
     return (
       <div className="hn-ask">
@@ -513,10 +516,9 @@ function Ask({ p, w, does }: { p: Piece; w: Waiting; does: Does }) {
     const key = `${card.id}:${pending.requestId}`;
     return (
       <div className="hn-ask">
-        <ToolInput tool={pending.tool} input={pending.input} all />
-        {w.folder && <p className="hn-small">in {w.folder}</p>}
+        <WholeRequest className="hn-whole" reading={reading} tool={pending.tool} input={pending.input} about={about} />
         <div className="hn-buttons">
-          <AllowButton requestKey={key} onAllow={() => does.answer(p, 'Allow', { do: 'allow', chatId: card.id, requestId: pending.requestId })} />
+          <AllowRead reading={reading} requestKey={key} onAllow={() => does.answer(p, 'Allow', { do: 'allow', chatId: card.id, requestId: pending.requestId })} />
           <RequestButton requestKey={key} onPress={() => does.answer(p, 'Deny', { do: 'deny', chatId: card.id, requestId: pending.requestId })}>
             Deny
           </RequestButton>
@@ -614,13 +616,13 @@ function Line({ item, mark, text, small, at, time, bold, failed, lit, cut, most 
   );
 }
 
-function Right({ beside, ended, lines, most, any, does, onAll }: { beside: Beside; ended: readonly Ended[]; lines: RefObject<{ rows: Rows | null }>; most: number; any: boolean; does: Does; onAll(): void }) {
+function Right({ beside, ended, was, keep, most, any, does, onAll }: { beside: Beside; ended: readonly Ended[]; was: Rows | null; keep(rows: Rows): void; most: number; any: boolean; does: Does; onAll(): void }) {
   const [held, setHeld] = useState(false);
   const [all, setAll] = useState(false);
   const { also, work, older } = beside;
-  const { rows, more, now } = rowsOf(lines.current.rows, beside.out, held);
+  const { rows, more, now } = rowsOf(was, beside.out, held);
   useLayoutEffect(() => {
-    if (now.keys.length) lines.current.rows = now;
+    if (now.keys.length) keep(now);
   });
   const shown = all ? rows : rows.slice(0, most);
   const small = (p: Piece) => [p.name, p.project.name].filter(Boolean).join(' · ');
