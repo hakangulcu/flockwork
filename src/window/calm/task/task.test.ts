@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { Chat, TrailStep, TrailSummary } from '../../../shared/protocol';
-import { leadOf, takerOf, testsOf, wayOf } from './words';
+import { cameOf, leadOf, takerOf, testsOf, wayOf } from './words';
 
 const at = '2026-12-22T10:00:00Z';
 const summary: TrailSummary = { checks: [], files: [], changed: { files: 0, added: 0, removed: 0 }, problems: [], counts: { open: 0, maybe: 0, settled: 0 }, decisions: [] };
@@ -29,6 +29,14 @@ it('tells what happened on the way by time: agents called together are one line,
   const steps = [step('commit', 9, { kind: 'commit' }), step('root', 0, { parentId: null, kind: 'order', by: 'user' }), step('a1', 1, { kind: 'agent' }), step('a2', 2, { kind: 'agent' }), step('edit', 3, { kind: 'file' }), step('asked', 4, { kind: 'question', state: 'waiting' }), step('a3', 5, { kind: 'agent' }), step('went well', 6, {}), step('broke', 7, { state: 'failed' }), step('never', 8, { kind: 'order', at: '' })];
   const lines = wayOf({ steps, summary: { ...summary, problems: [{ kind: 'command', text: 'broke', chatId: 'c', at, step: 'broke' }] } });
   expect(lines.map((l) => [l.key, l.agents.length, l.is])).toEqual([['root', 0, undefined], ['a1', 2, undefined], ['asked', 0, 'waits'], ['a3', 1, undefined], ['broke', 0, 'bad'], ['commit', 0, undefined]]);
+});
+
+it('shows the words of the coder alone when the lead only says that it is ready', () => {
+  const his = 'A refund now goes back over all cards of an order.';
+  expect(cameOf('It is ready for you.', his)).toEqual({ lead: '', coder: his });
+  expect(cameOf('**Done.**', his)).toEqual({ lead: '', coder: his });
+  expect(cameOf('It is ready, but two tests fail.', his)).toEqual({ lead: 'It is ready, but two tests fail.', coder: his });
+  expect(cameOf('It is ready for you.', '')).toEqual({ lead: 'It is ready for you.', coder: '' });
 });
 
 it('sends a task back only to a chat that takes the words as an order, not as the answer to its question', () => {
