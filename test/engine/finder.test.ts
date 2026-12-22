@@ -1827,6 +1827,50 @@ it('knows a CLI that runs inside another command, or behind it, and waits for th
   expect(chats().map((c) => c.name).sort()).toEqual(['Caller', ...[1, 2, 3, 4, 5, 9].map((n) => `Session ${n}`)]);
 });
 
+it('keeps every run of a chat that a script started and asks again, in whichever order they are read, also over a restart', async () => {
+  const dir = repo('code/app');
+  const at = (minutes: number, seconds = 0) => ({ timestamp: new Date(clock - minutes * MINUTE + seconds * 1_000).toISOString() });
+  const ids = { Both: 'aaaabbbb-2222-4333-8444-555555555555', Turned: 'bbbbcccc-2222-4333-8444-555555555555', Later: 'ccccdddd-2222-4333-8444-555555555555' };
+  const runs = (name: keyof typeof ids, minutes: number, script = 'ask') =>
+    write(fileOf('s-c', dir), { ...commands(`${name}${minutes}`, `python3 ~/agy/${script}.py`), ...at(minutes) }, { ...result(`${name}${minutes}`, `conversation ${ids[name]}: written`), ...at(minutes, 20) });
+  const asked = (name: keyof typeof ids, minutes: number, text: string) => write(fileOf(ids[name], dir), { ...said(dir, `u${minutes}`, text), ...at(minutes, 5) }, { ...answered(`a${minutes}`, `Did: ${text}`), ...at(minutes, 9) });
+  const both = (name: string) => {
+    const [x, caller] = [h.chat(name)?.id, h.chat('Caller')?.id];
+    return messages().filter((m) => m.from === x || m.to === x).map((m) => [m.kind, m.text, m.from === caller || m.to === caller]);
+  };
+  const want = (name: string) => [name, 'And the tests'].flatMap((text) => [['ask', text, true], ['answer', `Did: ${text}`, true]]);
+  const has = async (name: string) => {
+    await h.waitFor(() => both(name).length >= 4, `both runs of ${name}`).catch(() => {});
+    await looks();
+    expect(both(name)).toEqual(want(name));
+    expect(h.chat(name).parentId).toBe(h.chat('Caller').id);
+  };
+  session('s-c', dir, 'Caller');
+  asked('Both', 10, 'Both');
+  asked('Both', 5, 'And the tests');
+  runs('Both', 10);
+  runs('Both', 5);
+  runs('Both', 4, 'list'); // only names it
+  asked('Turned', 10, 'Turned');
+  asked('Turned', 5, 'And the tests');
+  runs('Turned', 5);
+  asked('Later', 10, 'Later');
+  runs('Later', 10);
+  await open('s-c', dir);
+  await start();
+  await has('Both');
+  await h.waitFor(() => both('Later').length === 2, 'the first run');
+  expect(h.chat('Turned')).toBeUndefined(); // it was there before the only command that names it so far
+  runs('Turned', 10);
+  await has('Turned');
+
+  await h.close(true);
+  asked('Later', 3, 'And the tests');
+  runs('Later', 3);
+  await start();
+  for (const name of Object.keys(ids)) await has(name);
+});
+
 it('goes on here with a chat that a command started: under its caller, never as a project of its temporary folder, and read only while the caller runs it again', async () => {
   const dir = repo('code/app');
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-started-'));

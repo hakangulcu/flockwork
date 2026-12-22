@@ -770,6 +770,7 @@ export class Engine {
       {
         started: this.started,
         show: (by, account, sessionId, listed, doubt) => this.showCalled(by, account, sessionId, listed, doubt),
+        found: () => [...this.chats.values(), ...this.leftChats()].filter((c) => c.found),
         now: () => this.now(),
         closing: () => this.closing,
         store: this.store,
