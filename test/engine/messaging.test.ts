@@ -560,13 +560,14 @@ describe('a chat the user stopped', () => {
     await h.waitFor(() => h.chat('A').state === 'working', 'A works');
     const old = h.proc('A');
     h.claude.stopBehaviour = 'hang';
+    const kill = old.kill.bind(old);
+    let startsBefore = 0;
+    old.kill = () => ((startsBefore = startsOf('A')), kill());
     const stopped = stop('A');
     expect(h.chat('A')).toMatchObject({ state: 'stopped', stopping: true });
     await send('A', 'no, do it this way');
-    await new Promise((r) => setTimeout(r, 50));
-    expect([startsOf('A'), old.killCalls]).toEqual([1, 0]);
     expect((await h.waitFor(() => turnsOf('A')[1], 'the new turn')).prompt).toBe('no, do it this way');
-    expect([startsOf('A'), old.killCalls]).toEqual([2, 1]);
+    expect([startsBefore, startsOf('A'), old.killCalls]).toEqual([1, 2, 1]);
     await stopped;
     expect(h.chat('A').stopping).toBe(false);
     h.claude.stopBehaviour = 'ok';
