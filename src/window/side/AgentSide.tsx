@@ -5,14 +5,14 @@ import type { Chat, ChatAgent, TranscriptEvent } from '../../shared/protocol';
 import { nameOf } from '../../shared/says';
 import { startedBy, workingAgents } from '../agents';
 import { resultLine } from '../../shared/result';
-import { Row, Sign, Time, clockOf, lasted } from '../calm/parts';
+import { Row, Sign, Time, lasted } from '../calm/parts';
 import { Long, setUnfolded, type Run } from '../components/chat';
 import { useAgentLines } from '../components/Gap';
 import { Markdown } from '../components/Markdown';
 import { StepRow, StepsRow, namesOf, opened } from '../components/Talk';
 import { agentRows } from '../rows';
 import { seqOf, talkRows, type Steps, type TalkRow } from '../steps';
-import { isSilent, lastSign, standsOf } from './around';
+import { isSilent, lastSign, standsOf, whenAt } from './around';
 import { Body, Foot, Frame, Go, vendorOf, type SideProps } from './parts';
 import type { Thing } from './thing';
 
@@ -36,25 +36,27 @@ export function AgentSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing,
       </button>
     </span>
   );
-  const foot = <Foot to={<Go onClick={() => s.onGo({ kind: 'chat', id: c.id })}>Write to {short(nameOf(c))}</Go>}>Only {nameOf(c)} can write to it.</Foot>;
+  const foot = <Foot to={<Go onClick={() => s.onGo({ kind: 'chat', id: c.id })}>{goTo(c)}</Go>}>Only {nameOf(c)} can write to it.</Foot>;
   if (!a)
     return (
-      <Frame s={s} thing={thing} name="An agent that is gone" who={who}>
+      <Frame s={s} thing={thing} name="This agent is no longer listed" who={who}>
         <Body thing={thing}>
-          <p className="s-none">An agent leaves the list when its chat gets the next order. What it gave back stands in the chat.</p>
+          <p className="s-none">Agents leave the list when their chat gets a new order. What it brought is in the chat.</p>
         </Body>
         {foot}
       </Frame>
     );
   return (
-    <Frame s={s} thing={thing} name={a.name} who={who} about={<p className="s-words" data-silent={isSilent(a, model.now) || undefined}>{[standsOf(a, model.now), a.run?.name].filter(Boolean).join(' · ')}</p>}>
+    <Frame s={s} thing={thing} name={a.name} who={who} about={<p className="s-words" data-silent={isSilent(a, model.now, c.agents) || undefined}>{[standsOf(a, model.now, c.agents), a.run?.name].filter(Boolean).join(' · ')}</p>}>
       <Did s={s} thing={thing} c={c} a={a} by={up && 'callId' in up ? up.name : nameOf(c)} />
       {foot}
     </Frame>
   );
 }
 
-export const short = (name: string) => (name.length > 28 ? 'the chat' : name);
+export const short = (name: string) => (name.length > 28 ? `${name.slice(0, 26).trimEnd()}…` : name);
+// One outside the app, or closed, takes no message here.
+export const goTo = (c: Chat) => `${c.found || c.openElsewhere || c.closedAt ? 'Open' : 'Write to'} ${short(nameOf(c))}`;
 
 const plain = (text: string) => text.replace(/[*`#\s.]+/g, ' ').trim();
 const same = (answer: string, line?: string) => !!line && plain(answer) === plain(line);
@@ -70,6 +72,7 @@ function Did({ s, thing, c, a, by }: { s: SideProps; thing: Thing; c: Chat; a: C
   const said = did.find((r) => r.kind === 'text');
   const works = a.state === 'working';
   const began = events?.find((e) => 'subagentOf' in e.item && e.item.subagentOf === a.callId)?.at; // its first step that is held
+  const late = before === undefined && !!began && Date.parse(began) - Date.parse(a.startedAt) > LATE_MS;
   const list = did.filter((r) => !works || r !== said);
   return (
     <Body thing={thing}>
@@ -85,7 +88,7 @@ function Did({ s, thing, c, a, by }: { s: SideProps; thing: Thing; c: Chat; a: C
       )}
       {works && (
         <section className="s-now" aria-label="Now">
-          <p>{isSilent(a, model.now) ? `No sign for ${lasted(model.now - Date.parse(lastSign(a)))}${a.step ? `. Last: ${a.step}` : ''}` : (a.step ?? 'It works')}</p>
+          <p>{isSilent(a, model.now, c.agents) ? `Silent for ${lasted(model.now - Date.parse(lastSign(a, c.agents)))}${a.step ? `. Last: ${a.step}` : ''}` : (a.step ?? 'It works')}</p>
           {said?.kind === 'text' && (
             <>
               <Markdown text={said.text} />
@@ -94,24 +97,23 @@ function Did({ s, thing, c, a, by }: { s: SideProps; thing: Thing; c: Chat; a: C
           )}
         </section>
       )}
-      {!works && !answer && !a.result && events && <p className="s-none">{a.state === 'done' ? 'It gave nothing back in words.' : `It gave nothing back: it ${a.state === 'failed' ? 'did not finish' : 'was stopped'}.`}</p>}
+      {!works && !answer && !a.result && events && <p className="s-none">{a.state === 'done' ? 'It finished without a written result.' : `It gave nothing back: it ${a.state === 'failed' ? 'did not finish' : 'was stopped'}.`}</p>}
       {job && (
         <section className="s-asked" aria-label="What it was asked">
           <Long id={`${a.id}/job`} height={106}>
             <Markdown text={job} />
           </Long>
-          <Time at={a.startedAt}>{by}, {clockOf(a.startedAt)}</Time>
+          <Time at={a.startedAt}>{by}, {whenAt(a.startedAt, model.now)}</Time>
         </section>
       )}
       <section>
-        {(list.length > 0 || !events) && <h3>What it did</h3>}
+        {(list.length > 0 || !events) && <h3>{late ? `What it did last, from ${whenAt(began!, model.now)} on` : 'What it did'}</h3>}
         {!events && <p className="s-none">Reading what it did…</p>}
         {list.slice(0, shown).map((r) => (
-          <Row key={r.key} at={at(r.key) ?? lastSign(a)} plain>
+          <Row key={r.key} at={at(r.kind === 'steps' ? r.steps.at(-1)!.key : r.key) ?? lastSign(a)} plain>
             <DidRow row={r} run={run} />
           </Row>
         ))}
-        {before === undefined && list.length <= shown && began && Date.parse(began) - Date.parse(a.startedAt) > LATE_MS && <p className="s-none">What it did before {clockOf(began)} was not read.</p>}
         {(list.length > shown || before !== undefined) && (
           <button
             className="s-link s-more"

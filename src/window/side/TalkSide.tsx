@@ -3,7 +3,7 @@
 import { useContext, useEffect, useState } from 'react';
 import type { Id, Message } from '../../shared/protocol';
 import { nameOf } from '../../shared/says';
-import { Sign, Time, clockOf } from '../calm/parts';
+import { Sign, Time } from '../calm/parts';
 import { useUnfolded } from '../components/chat';
 import { Markdown } from '../components/Markdown';
 import { gist } from '../exchanges';
@@ -12,7 +12,8 @@ import type { Model } from '../model';
 import { LoadLines } from '../state/transcript';
 import { countOf, lettersOf, lineOf } from './letters';
 import { Body, Foot, Frame, Go, Named, Words, vendorOf, type SideProps } from './parts';
-import { short } from './AgentSide';
+import { goTo } from './AgentSide';
+import { dayOf, whenAt } from './around';
 import type { Thing } from './thing';
 
 const FIRST = 40;
@@ -37,7 +38,7 @@ export function TalkSide({ s, thing }: { s: SideProps; thing: Extract<Thing, { k
   const first = letters.at(-1);
   const boss = [a, b].map((c) => c.parentId ?? c.startedBy?.chatId);
   const up = boss[0] && boss[0] === boss[1] ? model.named(boss[0]) : undefined;
-  const says = [all === 1 ? '1 letter' : `${all} letters`, first && all === letters.length && all > 1 && `since ${dayOf(first.at, model.now)}${clockOf(first.at)}`].filter(Boolean).join(' ');
+  const says = [all === 1 ? '1 message' : `${all} messages`, first && all === letters.length && all > 1 && `since ${whenAt(first.at, model.now)}`].filter(Boolean).join(' ');
   return (
     <Frame
       s={s}
@@ -48,7 +49,7 @@ export function TalkSide({ s, thing }: { s: SideProps; thing: Extract<Thing, { k
           {[...new Set([a, b].map((c) => vendorOf(model, c)))].map((v) => (
             <Sign key={v ?? ''} vendor={v} />
           ))}
-          They write to each other
+          Talk between two chats
         </span>
       }
       about={<Words words={[{ key: 'n', text: says }, ...(up ? [{ key: 'up', text: `both work for ${nameOf(up)}`, ...(model.chat(up.id) && { to: { kind: 'chat' as const, id: up.id } }) }] : [])]} onGo={s.onGo} />}
@@ -58,12 +59,12 @@ export function TalkSide({ s, thing }: { s: SideProps; thing: Extract<Thing, { k
           const day = dayOf(m.at, model.now);
           return (
             <div key={m.id}>
-              {day !== (i ? dayOf(letters[i - 1]!.at, model.now) : '') && <h3>{day.trim() || 'Today'}</h3>}
+              {day !== (i ? dayOf(letters[i - 1]!.at, model.now) : '') && <h3 className="s-day">{day || 'today'}</h3>}
               <Letter model={model} m={m} newest={i === 0} right={m.from === b.id} onGo={s.onGo} />
             </div>
           );
         })}
-        {!letters.length && <p className="s-none">{all ? 'Their letters are older than what is loaded.' : 'They have not written to each other yet.'}</p>}
+        {!letters.length && <p className="s-none">{all ? 'Their messages are older than what is loaded.' : 'They have not written to each other yet.'}</p>}
         {(letters.length > shown || more) && (
           <button
             className="s-link s-more"
@@ -73,27 +74,19 @@ export function TalkSide({ s, thing }: { s: SideProps; thing: Extract<Thing, { k
               if (letters.length <= shown + FIRST && more) setWants(letters.length);
             }}
           >
-            {wants !== null ? 'Reading older letters…' : `${all - Math.min(shown, letters.length)} older`}
+            {wants !== null ? 'Reading older messages…' : `${all - Math.min(shown, letters.length)} older`}
           </button>
         )}
       </Body>
       <Foot
         to={
           <>
-            {[a, b].map((c) => model.chat(c.id) && <Go key={c.id} onClick={() => s.onGo({ kind: 'chat', id: c.id })}>Write to {short(nameOf(c))}</Go>)}
+            {[a, b].map((c) => model.chat(c.id) && <Go key={c.id} onClick={() => s.onGo({ kind: 'chat', id: c.id })}>{goTo(c)}</Go>)}
           </>
         }
-      >
-        You can write to either.
-      </Foot>
+      />
     </Frame>
   );
-}
-
-// "" for today, else "Yesterday, " or "12 Dec, ".
-function dayOf(at: string, now: number): string {
-  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
-  return days <= 0 ? '' : days === 1 ? 'Yesterday ' : `${new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} `;
 }
 
 function Letter({ model, m, newest, right, onGo }: { model: Model; m: Message; newest: boolean; right: boolean; onGo(t: Thing): void }) {
@@ -131,7 +124,7 @@ function Letter({ model, m, newest, right, onGo }: { model: Model; m: Message; n
       {to && m.status !== 'failed' && m.status !== 'queued' && (
         <p className="s-line way">
           <button className="s-link" onClick={go}>
-            In the chat of {nameOf(to)}
+            Show it in {nameOf(to)}
           </button>
           {way === 'looks' && ' Looking for it…'}
           {way === 'none' && ' Its line was not found there.'}
