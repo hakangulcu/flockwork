@@ -62,7 +62,7 @@ class Shown {
   cutAfter(chat, at) {
     return Math.min(...this.played.chats.get(chat).cuts.map((cut) => cut.at).filter((cut) => cut >= at));
   }
-  // Until when a step that began then had to show: null when the map did not have to show it. An agent has a line or a dot
+  // Until when a step that began then had to show: null when the map did not have to show it. An agent has a line
   // of its own, or is one of a number.
   due = (source, at) => {
     const [chat, agent] = source.split('.');

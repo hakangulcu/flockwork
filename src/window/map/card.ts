@@ -75,6 +75,7 @@ export interface Form {
 // open: its agents stand in a tree of their own.
 export function formsOf(model: Model, c: Chat, open: boolean): Form[] {
   const w = wordsOf(model, c, open);
+  const beside = !open && c.agents?.length ? wordsOf(model, c, true) : w; // with its agents on it, it says something else
   const p = w.want === 'permission' ? model.infoOf(c).open[0] : undefined;
   const base = BAND + 8 + 20 * w.name + (w.tag === 'below' ? LINE : 0) + 2 + (w.want ? 8 + 24 : 0) + (p ? 8 + 8 + LINE * codeLines(p) : 0) + 10;
   const n = open ? 0 : (c.agents?.length ?? 0);
@@ -83,8 +84,8 @@ export function formsOf(model: Model, c: Chat, open: boolean): Form[] {
     const h = base + LINE * lines + (agents === 'names' ? 15 + 22 * n : agents ? 15 + 29 + (n < MANY_AGENTS ? 0 : LINE) : 0);
     if (!forms.length || h < forms.at(-1)!.h) forms.push({ h, lines, agents });
   };
-  if (n && n <= NAMED) add(w.lines, 'names');
-  if (n > 1) add(w.lines, 'count');
+  if (n && n <= NAMED) add(beside.lines, 'names');
+  if (n > 1) add(beside.lines, 'count');
   add(w.lines, null);
   add(1, null);
   return forms;

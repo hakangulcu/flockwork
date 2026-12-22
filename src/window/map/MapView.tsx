@@ -153,8 +153,9 @@ export function MapView(props: MapProps) {
   const arrangedKey = JSON.stringify(arranged ?? {});
   const measured = box.height > 0;
   const board = useMemo(() => {
-    const b = keepSame(last.current.view === view ? last.current.board : undefined, placeMap(input, { width: room, height: box.height || innerHeight }, arranged, placeOf(view).kept ?? { ...EMPTY, order: orderOf(view) }, holds && measured));
-    last.current = { view, seq: measured ? seq : '', board: b };
+    const b = keepSame(last.current.view === view ? last.current.board : undefined, placeMap(input, { width: room, height: box.height || innerHeight }, arranged, placeOf(view).kept ?? { ...EMPTY, order: orderOf(view) }, holds));
+    if (!measured) return b; // nobody sees this one: how high the map is comes right after it
+    last.current = { view, seq, board: b };
     keepPlace(view, { kept: b.kept });
     return b;
   }, [inputKey, room, view, seq, arrangedKey, measured]); // eslint-disable-line react-hooks/exhaustive-deps
