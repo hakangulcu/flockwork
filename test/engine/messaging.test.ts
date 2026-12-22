@@ -798,7 +798,11 @@ describe('a message to a chat in a turn, more than one at a time', () => {
       return 'job done: 42';
     });
     const teller = (message: string) => async (p: string, ctx: TurnContext) => {
-      if (p === 'both') return JSON.stringify(await Promise.all([ctx.call('ask', { chat: 'Coder', message: 'a question' }), ctx.call('tell', { chat: 'Coder', message: 'a note too' })]));
+      if (p === 'both') {
+        const answer = ctx.call('ask', { chat: 'Coder', message: 'a question' });
+        await h.waitFor(() => turnsOf('Coder')[1], 'Coder at the question');
+        return JSON.stringify(await Promise.all([answer, ctx.call('tell', { chat: 'Coder', message: 'a note too' })]));
+      }
       return p === 'go' || p === 'again' ? (await ctx.call('tell', { chat: 'Coder', message: p === 'go' ? message : 'hang' })).text : 'read';
     };
     h.scripts.set('Lead', teller('do the job'));
