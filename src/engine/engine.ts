@@ -156,7 +156,7 @@ import { CalledChats } from './called.js';
 import { isRunAsk, probably, StartedChats } from './started.js';
 import { readPart } from './history.js';
 import { inside, readTrail, timesIn } from './trail.js';
-import { recordEnds, TITLED, writeRecord } from './record.js';
+import { RAN_OUTSIDE, recordEnds, TITLED, writeRecord } from './record.js';
 import { ChatFinder, CLOSED_STAYS_MS } from './finder.js';
 import { ClaudeApp } from './claude-app.js';
 import { ClosedChats } from './closed.js';
@@ -2236,7 +2236,8 @@ export class Engine {
 
   private ranOn(chatId: Id): { ranOn?: { accountId: Id; model: string } } {
     const chat = this.chats.get(chatId);
-    return chat ? { ranOn: { accountId: chat.accountId, model: chat.model } } : {};
+    const accountId = chat && usedAccount(chat);
+    return accountId ? { ranOn: { accountId, model: chat.model } } : {};
   }
 
   private transcriptAt(chatId: Id, at: string, item: TranscriptItem): void {
@@ -8931,6 +8932,7 @@ export class Engine {
         restoredBack = { chat, prev };
         if (item.name?.trim()) this.store.putSetting(TITLED + chat.id, name);
         this.keepFrom(chat, places);
+        if (runsOn !== undefined) this.store.putSetting(RAN_OUTSIDE + chat.id, `${this.iso()} ${runsOn ?? ''}`);
         if (target.isCopy) {
           chat.sessionId = null;
           chat.importedFrom = { accountId: account.id, sessionId: existing.sessionId };
@@ -9034,6 +9036,7 @@ export class Engine {
       created = chat;
       if (item.name?.trim()) this.store.putSetting(TITLED + chat.id, name); // the user typed it
       this.keepFrom(chat, places);
+      if (runsOn !== undefined) this.store.putSetting(RAN_OUTSIDE + chat.id, `${this.iso()} ${runsOn ?? ''}`);
       if (target.isCopy) {
         chat.importedFrom = { accountId: account.id, sessionId: existing.sessionId };
         this.saveChat(chat);

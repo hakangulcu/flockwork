@@ -11,7 +11,7 @@ import { promises as fs } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { setImmediate as breath } from 'node:timers/promises';
-import type { Chat, Id, IsoTime, Project, RecordApart, RecordResult, Task, Trail, TrailOf, TrailRows, TrailState, TrailStep, WindowCommandBody } from '../shared/protocol.js';
+import { usedAccount, type Chat, type Id, type IsoTime, type Project, type RecordApart, type RecordResult, type Task, type Trail, type TrailOf, type TrailRows, type TrailState, type TrailStep, type WindowCommandBody } from '../shared/protocol.js';
 import { slug } from '../shared/slug.js';
 import { buildTrail, trailDetail } from '../shared/trail.js';
 import { hide, leaveOut, ownSecrets, uncut } from './hide.js';
@@ -45,6 +45,8 @@ type Row = Record<string, unknown>;
 
 // Who gave a chat its name, kept beside it: a chat from outside the app is called by its first words else.
 export const TITLED = 'titled:';
+// Of a chat that was taken over from the Claude app: until when it ran there, and on which account (nothing: not known).
+export const RAN_OUTSIDE = 'ran-outside:';
 
 /* ---------- what is in it ---------- */
 
@@ -225,11 +227,12 @@ class Collector {
 
   /* ----- the accounts a chat was on ----- */
 
+  // Where a chat of the Claude app ran nobody may know (usedAccount): then it is null here too, not the account of its folder.
   // The chat knows only its last move. Its lines know when the others were, and its later turns say their account.
   private async past(chat: Chat): Promise<Past> {
     const known = this.pasts.get(chat.id);
     if (known) return known;
-    const p: Past = { moves: [], on: [chat.accountId] };
+    const p: Past = { moves: [], on: [usedAccount(chat)] };
     const { moved } = chat;
     if (moved) {
       const { db } = this.deps.store;
@@ -240,7 +243,7 @@ class Collector {
         await this.pace.rest();
       }
       if (!p.moves.length || p.moves.at(-1)! < moved.at) p.moves.push(moved.at);
-      p.on = [...p.moves.slice(1).map(() => null), moved.fromAccountId, chat.accountId];
+      p.on = [...p.moves.slice(1).map(() => null), moved.fromAccountId, usedAccount(chat)];
       if (p.on.includes(null)) {
         const turns = db.prepare("SELECT seq, at, json_extract(item, '$.ranOn.accountId') AS account FROM transcript WHERE chat_id = ? AND seq > ? AND json_extract(item, '$.type') IN ('user_text', 'turn_end') ORDER BY seq LIMIT ?");
         for (let after = 0; ; ) {
@@ -252,6 +255,12 @@ class Collector {
         }
       }
     }
+    const outside = this.deps.store.setting(RAN_OUTSIDE + chat.id);
+    if (outside) {
+      const [until, account] = outside.split(' ');
+      p.moves.unshift(until!);
+      p.on.unshift(account || null);
+    }
     this.pasts.set(chat.id, p);
     return p;
   }
@@ -260,7 +269,7 @@ class Collector {
     return on[moves.filter((m) => m <= at).length]!;
   }
   private async accountsOf(chat: Chat): Promise<(Id | null)[]> {
-    return [...(await this.past(chat)).on, ...(chat.importedFrom ? [chat.importedFrom.accountId] : [])];
+    return [...(await this.past(chat)).on, chat.accountId, ...(chat.importedFrom ? [chat.importedFrom.accountId] : [])];
   }
   // Was it ever on an account that is left out, or may have been?
   async everApart(chat: Chat): Promise<boolean> {
@@ -308,7 +317,8 @@ class Collector {
 
   // May this chat be named? Notes what is left out when not.
   private allowed(c: Chat): boolean {
-    if (this.accountApart(c.accountId)) this.left.account.add(c.accountId);
+    const out = [c.accountId, usedAccount(c)].filter((x) => x && this.accountApart(x)) as Id[];
+    if (out.length) for (const x of out) this.left.account.add(x);
     else if (this.projectApart(c.projectId)) this.left.project.add(c.projectId);
     else return true;
     return false;
@@ -739,7 +749,7 @@ async function write(deps: RecordDeps, ask: RecordAsk, all: Collector, got: Coll
   const inIt = [...chatsIn].map((id) => all.chats.get(id)!);
   const tasksIn = new Set<Id>([...inIt.flatMap((c) => c.taskId ?? []), ...merges.map((m) => m.task.id), ...(task ? [task.id] : [])]);
   const projectsIn = new Set<Id>([...inIt.map((c) => c.projectId), ...[...tasksIn].flatMap((id) => tasks.get(id)?.projectId ?? []), ...(project ? [project.id] : [])]);
-  const accountsIn = new Set<Id>([...inIt.map((c) => c.accountId), ...orders.flatMap((o) => o.ranOn.flatMap((r) => r.account ?? []))].filter((id) => !all.accountApart(id)));
+  const accountsIn = new Set<Id>([...inIt.flatMap((c) => usedAccount(c) ?? []), ...orders.flatMap((o) => o.ranOn.flatMap((r) => r.account ?? []))].filter((id) => !all.accountApart(id)));
   const called = new Map<Id, Called>();
   for (const c of inIt) called.set(c.id, await names.chat(c));
   for (const id of tasksIn) if (tasks.has(id)) called.set(id, await names.task(tasks.get(id)!));
@@ -755,7 +765,7 @@ async function write(deps: RecordDeps, ask: RecordAsk, all: Collector, got: Coll
     ...[...left.account].map((id) => accounts.get(id)?.name),
     ...[...left.project].map((id) => projects.get(id)?.name),
     ...[...left.task].flatMap((id) => [tasks.get(id)?.name, tasks.get(id)?.branch, slug(tasks.get(id)?.name ?? '')]),
-    ...deps.chats.filter((c) => left.account.has(c.accountId) || left.project.has(c.projectId) || called.get(c.id)?.label).map((c) => c.name),
+    ...deps.chats.filter((c) => left.account.has(c.accountId) || left.account.has(usedAccount(c) ?? '') || left.project.has(c.projectId) || called.get(c.id)?.label).map((c) => c.name),
   ].filter((x): x is string => !!x && x.length >= 4) : []);
   let long = new Map<string, string>(); // what one order says goes into both files
   const clean = (text: string): string => {
@@ -786,7 +796,7 @@ async function write(deps: RecordDeps, ask: RecordAsk, all: Collector, got: Coll
       const fence = '`'.repeat(Math.max(3, ...[...safe.matchAll(/`+/g)].map((x) => x[0].length + 1)));
       say(`${fence}text\n${safe}\n${fence}\n`);
     };
-    const accountName = (id: Id | null) => (id ? plain(accounts.get(id)?.name ?? 'an account that is gone') : 'an account that is not known any more');
+    const accountName = (id: Id | null) => (id ? plain(accounts.get(id)?.name ?? 'an account that is gone') : 'account not known');
     const who = (id: Id) => (id === 'user' ? 'the user' : id === 'app' ? 'the app' : `**${plain(nameOf(id, 'a chat that is gone'))}**`);
 
     /* ----- the head ----- */
@@ -828,7 +838,7 @@ async function write(deps: RecordDeps, ask: RecordAsk, all: Collector, got: Coll
       if (t) fact({ fact: 'task', id, ...titled(id), project: t.projectId, status: t.status, branch: await names.branch(t.branch), base: await names.branch(t.baseBranch), createdAt: t.createdAt });
     }
     for (const c of inIt) {
-      fact({ fact: 'chat', id: c.id, ...titled(c.id), account: c.accountId, project: c.projectId, task: c.taskId, modelNow: c.model || null, outside: !!c.found, removed: !!c.removedAt });
+      fact({ fact: 'chat', id: c.id, ...titled(c.id), account: usedAccount(c), project: c.projectId, task: c.taskId, modelNow: c.model || null, outside: !!c.found, removed: !!c.removedAt });
       await flush();
     }
 

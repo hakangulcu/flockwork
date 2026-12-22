@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSyn
 import os from 'node:os';
 import path from 'node:path';
 import { hide, uncut } from '../../src/engine/hide.js';
-import { TITLED, writeRecord, type RecordAsk, type RecordDeps } from '../../src/engine/record.js';
+import { RAN_OUTSIDE, TITLED, writeRecord, type RecordAsk, type RecordDeps } from '../../src/engine/record.js';
 import { Store } from '../../src/engine/store.js';
 import { syncedBy } from '../../src/engine/synced.js';
 import type { Chat, Message, Project, RecordResult, SharingPlan, Task, TranscriptItem } from '../../src/shared/protocol.js';
@@ -252,7 +252,7 @@ it('says nothing that the app does not know: tokens, a model, an account, a gues
   ]);
   expect(r.facts.at(-1)).toMatchObject({ tokens: null, ordersWithoutTokens: 4 });
   expect(r.md).toContain('**Lead** probably ran, with a command, **Gem**');
-  expect(r.md).toContain('- On an account that is not known any more, model not recorded');
+  expect(r.md).toContain('- On account not known, model not recorded');
   expect(r.md).toContain('tokens not reported');
   expect(r.md).toContain('5 orders: 4 by the user, 1 by chats.');
   expect(r.md).not.toMatch(/\b0 tokens/);
@@ -295,6 +295,36 @@ it('counts the orders whose account nobody knows any more, when one is kept sepa
   expect(r.md).toContain('2 orders left out: their account is not known');
   expect(r.md).toContain('at least 105 tokens in');
   expect(r.facts.at(-1)).toMatchObject({ tokens: { atLeast: true } });
+});
+
+it('books a chat of the Claude app on the account it uses, not on that of its folder', async () => {
+  const old: TranscriptItem = { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null };
+  // All lie in the folder of account a. Taken: the user took it over at 10:01:30, and went on with it on a.
+  for (const [id, x] of [['Unknown', { found: 'claude_app', runsOn: null }], ['Known', { found: 'claude_app', runsOn: 'b' }], ['Terminal', { found: 'terminal' }], ['Taken', {}]] as const) {
+    chat(id, { taskId: null, ...x });
+    store.putSetting(TITLED + id, id);
+    lines(id, user(`Order of ${id}`), says('ok'), old);
+  }
+  store.putSetting(`${RAN_OUTSIDE}Taken`, `${tick()} `);
+  lines('Taken', user('Later'), says('ok'), end());
+  deps.accounts = [...deps.accounts, { id: 'b', name: 'Second', provider: 'claude' }];
+  const on = (r: Awaited<ReturnType<typeof record>>) => r.of('order').map((o) => [o.to, (o.ranOn as { account: string | null }[]).map((x) => x.account)]);
+
+  // Nothing is kept separate: it says that nobody knows it.
+  deps.separate = () => false;
+  const open = await record();
+  expect(on(open)).toEqual([['Unknown', [null]], ['Known', ['b']], ['Terminal', ['a']], ['Taken', [null]], ['Taken', ['a']]]);
+  expect(open.of('chat').map((c) => c.account)).toEqual([null, 'b', 'a', 'a']);
+  expect(open.md).toContain('| account not known | 2 |');
+
+  // Any account is: then an account that nobody knows counts as one that is, and so does the used one.
+  deps.separate = (id) => id === 'b';
+  const r = await record();
+  expect(on(r)).toEqual([['Terminal', ['a']], ['Taken', ['a']]]);
+  expect(r.facts[0]).toMatchObject({ leftOut: { accounts: 1, orders: 2 } });
+  expect(r.md + r.jsonl).not.toMatch(/Unknown|Known|Second|\*Taken/);
+  expect(r.apart.map((a) => a.id)).toEqual(['b']);
+  expect(on(await record({ also: ['b'] }))).toEqual(on(open));
 });
 
 it('says what a command did: not done when it went on in the background, and no push where nothing was pushed', async () => {
