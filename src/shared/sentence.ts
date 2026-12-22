@@ -2,8 +2,9 @@
 // is in the text it came from; only signs of the Markdown, an emoji in front and a colon at its end are gone. Pure.
 
 const READ = 12_000; // of a long text: what tells something stands at its beginning
-const LONGEST = 400;
-const SHORT = 25; // a shorter one takes the next along, as people read them together
+const LONGEST = 600; // whole sentences up to here: in Turkish the news stands at the end. A page cuts by its lines
+const ROOM = 60; // a shorter one takes the next along, as people read them together
+const LITTLE = 25; // less than this in all, such as "The tests pass.", says too little alone: an earlier one says more
 
 type Block = { kind: 'text' | 'heading'; text: string };
 
@@ -66,6 +67,8 @@ export function plain(text: string): string {
     .replace(/(?<![\p{L}\p{N}_])(__?)(?=[^\s_])(.+?)(?<=[^\s_])\1(?![\p{L}\p{N}_])/gu, '$2')
     .replace(/\\([\\`*_{}[\]()#+.!|<>~-])/g, '$1')
     .replace(/\uE000(\d+)\uE001/g, (_all, n: string) => code[Number(n)] ?? '')
+    .replace(/\s*\((?:commits? )?(?=[a-f]*\d)[0-9a-f]{7,40}(?:(?:, and|,| and| ve) (?=[a-f]*\d)[0-9a-f]{7,40})*\)/g, '')
+    .replace(/(?:\s*:)?\s*\(?https?:\/\/[^\s)]+?\)?(?=[.!?]?$|[.!?]\s)/g, '')
     .replace(/[\p{Cc}\u200B\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
@@ -73,7 +76,7 @@ export function plain(text: string): string {
 }
 
 // After these a point ends no sentence, whatever comes next.
-const NEVER_LAST = /(?:^|[\s("'“‘«[])(?:e\.g|i\.e|vs|cf|approx|dr|mr|mrs|ms|prof|st|fig|sec|örn|bkz|sn|doç|av|mad|sf|[a-zçğıöşü])\.$/i;
+const NEVER_LAST = /(?:^|[\s("'“‘«[])(?:e\.g|i\.e|z\. ?b|d\. ?h|u\. ?a|bzw|vs|cf|approx|dr|mr|mrs|ms|prof|st|fig|sec|örn|bkz|sn|doç|av|mad|sf|[a-zçğıöşü])\.$/i;
 // After these it does when a capital letter follows.
 const MAY_BE_LAST = /(?:^|[\s("'“‘«[])(?:etc|vb|vs|vd|a\.m|p\.m|ca|min|max|inc|ltd|şti|yy|no|nr|\d+)\.$/i;
 const END = /(?:\.{3}|[.!?…])+(["'”’»)\]]*)(?=\s|$)/g;
@@ -132,10 +135,10 @@ export function short(text: string, longest = LONGEST): string {
 
 export interface Found {
   text: string;
-  tells: boolean; // false: there was nothing better than "Understood." or "Let me look."
+  tells: boolean; // false: there was nothing better than "Understood.", "Let me look." or a few letters
 }
 
-// Null: no sentence in it, as in a text that is only code or a table.
+// Null: no sentence in it, as in a text that is only code or a table. headings: of an order, whose title names it.
 export function sentenceOf(text: string, headings = false): Found | null {
   const blocks = blocksOf(text).map((b) => ({ ...b, sentences: sentencesIn(plain(b.text)).filter((s) => /[\p{L}\p{N}]/u.test(s)) }));
   const done = (s: string) => short(s.replace(/\s*[:：]$/, ''));
@@ -145,8 +148,9 @@ export function sentenceOf(text: string, headings = false): Found | null {
       const i = b.sentences.findIndex((s) => tells(s) && (b.kind === 'text' || headings || wordsIn(s).length >= 4));
       if (i < 0) continue;
       let out = b.sentences[i]!;
-      for (let n = i + 1; n < b.sentences.length && out.length < SHORT && !out.endsWith(':'); n++) out += ` ${b.sentences[n]}`;
-      return { text: done(out), tells: true };
+      for (let n = i + 1; n < b.sentences.length && out.length < (headings ? LITTLE : ROOM) && !out.endsWith(':') && out.length + b.sentences[n]!.length < LONGEST && tells(b.sentences[n]!); n++) out += ` ${b.sentences[n]}`;
+      out = done(out);
+      return { text: out, tells: headings || out.length >= LITTLE };
     }
   }
   const first = blocks.find((b) => b.kind === 'text' && b.sentences.length)?.sentences[0];
@@ -160,7 +164,7 @@ const LONG_PATH = new RegExp(String.raw`(?<![\w/.:])@?((?:~|\.{1,2})?\/(?:[^\s/'
 // An order in one sentence. The file that stands in front of it goes when a sentence of its own follows; when the words go on
 // from it ("START.md dosyasını oku"), only its folders do.
 export function orderOf(order: string): Found | null {
-  let text = order.trimStart();
+  let text = order.replace(/\[Pasted text[^\]]*\]/g, '').trimStart().replace(/^\/[a-z][\w:-]*(?=\s|$)\s*/i, '');
   for (let m = PATH_FIRST.exec(text); m; m = PATH_FIRST.exec(text)) {
     const rest = text.slice(m[0].length);
     if (!sentenceOf(rest, true)?.tells || !(m[3] || m[4]!.includes('\n') || /^["'“(]?\p{Lu}/u.test(rest))) break;

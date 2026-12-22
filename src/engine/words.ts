@@ -1,0 +1,127 @@
+// Keeps the few words of each chat that a page shows without its transcript (Chat.words): the last sentence it wrote that
+// tells something, what it asks, what the user asked it for. Worked out once per line, as the line comes, whoever wrote it:
+// the app's own chats, and those that are found in terminals and in the Claude app. What the rules are stands in shared/says.ts.
+import type { Chat, Id, TranscriptEvent } from '../shared/protocol.js';
+import { heard } from '../shared/says.js';
+import { orderOf } from '../shared/sentence.js';
+import { onlyBegins, plainName, wordsOf } from './letters.js';
+import type { Store } from './store.js';
+
+const AT_ONCE = 50; // lines of a chat in one go; of more, as when a long session comes in, only the end is read
+const LOOKED = 'lookedFrom';
+
+export interface WordsDeps {
+  store: Store;
+  getChat(id: Id): Chat | undefined;
+  save(chat: Chat): void; // and tells the window
+  iso(): string;
+  closing(): boolean;
+  log(line: string): void;
+}
+
+export class Words {
+  private readonly behind = new Set<Id>(); // their lines are read from the store at the next chance
+  private readonly changed = new Set<Id>();
+  private readonly came = new Map<Id, number>(); // lines since the last flush
+  private timer: NodeJS.Immediate | null = null;
+
+  constructor(private readonly deps: WordsDeps) {}
+
+  // After a start: what was written since the words were last kept, and the chats of a version that kept none. None of
+  // what those had said by then is new for the user: else the first day would be a wall of news.
+  start(chats: readonly Chat[]): void {
+    const { store } = this.deps;
+    const first = !store.setting(LOOKED);
+    store.atomic(() => {
+      if (first) store.putSetting(LOOKED, this.deps.iso());
+      for (const c of chats) {
+        if (first && !c.lookedAt) store.putChat(Object.assign(c, { lookedAt: this.deps.iso() }));
+        if ((c.words?.seq ?? 0) < store.lastSeq(c.id)) this.catchUp(c);
+      }
+    });
+  }
+
+  // The words are read from the store soon.
+  catchUp(chat: Chat): void {
+    this.behind.add(chat.id);
+    this.soon();
+  }
+
+  follow({ chatId, seq, at, item }: TranscriptEvent): void {
+    const chat = this.deps.getChat(chatId);
+    if (!chat) return;
+    const n = (this.came.get(chatId) ?? 0) + 1;
+    this.came.set(chatId, n);
+    if (this.behind.has(chatId) || n > AT_ONCE || (chat.words?.seq ?? 0) !== seq - 1) return this.catchUp(chat);
+    const next = heard(chat.words, item, at, seq);
+    if (next !== chat.words) this.changed.add(chatId);
+    chat.words = next;
+    if (item.type === 'user_text') this.nameOf(chat);
+    this.soon();
+  }
+
+  private soon(): void {
+    this.timer ??= setImmediate(() => {
+      this.timer = null;
+      this.flush();
+    }).unref();
+  }
+
+  // One chat that is behind at a time: the engine does other things in between.
+  private flush(): void {
+    if (this.deps.closing()) return;
+    this.came.clear();
+    const [id] = this.behind;
+    if (id !== undefined) {
+      this.behind.delete(id);
+      const chat = this.deps.getChat(id);
+      if (chat && this.read(chat)) this.changed.add(id);
+    }
+    for (const id of this.changed) {
+      const chat = this.deps.getChat(id);
+      if (chat) this.deps.save(chat);
+    }
+    this.changed.clear();
+    if (this.behind.size) this.soon();
+  }
+
+  private read(chat: Chat): boolean {
+    try {
+      for (const { item, at, seq } of this.deps.store.saidSince(chat.id, chat.words?.seq ?? 0)) chat.words = heard(chat.words, item, at, seq);
+      const last = this.deps.store.lastSeq(chat.id);
+      if (!last) return false;
+      chat.words = { ...chat.words, seq: last };
+      this.nameOf(chat);
+      return true;
+    } catch (err) {
+      this.deps.log(`reading what a chat said failed: ${err instanceof Error ? err.name : 'unknown'}`);
+      return false;
+    }
+  }
+
+  private nameOf(chat: Chat): void {
+    const w = chat.words!;
+    if (w.name?.of === chat.name) return;
+    const name = wholeName(chat.name, () => this.deps.store.firstOrder(chat.id));
+    if (name) w.name = { of: chat.name, text: name };
+    else delete w.name;
+  }
+}
+
+const CUT_AT = 40; // the window cuts a name there, without a sign (newChat.ts)
+
+// The first sentence of an order whose beginning, cut off, is this name; null when the name is one by itself.
+export function wholeName(name: string, first: () => string | null): string | null {
+  const [, bare, number] = /^(.*?)( \(\d+\))?$/s.exec(name)!;
+  const signed = /(?:…|\.\.)$/.test(bare!);
+  if (!signed && (bare!.length < CUT_AT / 2 || bare!.length > CUT_AT)) return null;
+  const order = first();
+  if (!order) return null;
+  const flat = [order, wordsOf(order), order.replace(/^\s*\/plan\s+/, '')].map((t) => plainName(t.replace(/\s+/g, ' '))).find((t) => onlyBegins(bare!, t));
+  if (!flat) return null;
+  const cut = bare!.replace(/[\s.…]+$/, '');
+  const next = /^\S*(?:\s+\S+)?/.exec(flat.slice(cut.length))![0];
+  if (!signed && (!next || cut.length + next.length <= CUT_AT)) return null; // it would have had room: the user's own words
+  const whole = orderOf(order);
+  return whole?.tells ? whole.text + (number ?? '') : null;
+}

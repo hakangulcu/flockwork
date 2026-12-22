@@ -534,6 +534,31 @@ export class Store {
     };
   }
 
+  // What says how a chat stands, of the lines after this one, oldest first: its newest texts, questions and errors, the user's
+  // last orders, and the last lines of all kinds.
+  saidSince(chatId: Id, after: number): TranscriptEvent[] {
+    const newest = (types: string, limit: number) =>
+      `SELECT * FROM (SELECT seq, at, item FROM transcript WHERE chat_id = ?1 AND seq > ?2${types} ORDER BY seq DESC LIMIT ${limit})`;
+    const type = "json_extract(item, '$.type')";
+    const rows = this.db
+      .prepare(
+        `${newest(` AND ${type} IN ('assistant_text', 'question', 'question_answered', 'error', 'note')`, 40)}
+         UNION ${newest(` AND ${type} IN ('user_text', 'turn_end')`, 20)}
+         UNION ${newest(` AND ${type} IN ('user_text', 'turn_end') AND json_extract(item, '$.from') = 'user'`, 3)}
+         UNION ${newest('', 40)} ORDER BY seq`,
+      )
+      .all(chatId, after) as Row[];
+    return rows.map((r) => ({ chatId, seq: Number(r.seq), at: String(r.at), item: JSON.parse(String(r.item)) as TranscriptItem }));
+  }
+
+  // The first thing the user or another chat wrote to it.
+  firstOrder(chatId: Id): string | null {
+    const row = this.db
+      .prepare("SELECT json_extract(item, '$.text') AS text FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') IN ('user_text', 'turn_end') AND json_extract(item, '$.type') = 'user_text' ORDER BY seq LIMIT 1")
+      .get(chatId) as Row | undefined;
+    return row ? String(row.text) : null;
+  }
+
   // The newest `limit` transcript events of a chat, oldest first.
   lastTranscriptEvents(chatId: Id, limit: number): TranscriptEvent[] {
     return (

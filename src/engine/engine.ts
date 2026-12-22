@@ -149,6 +149,7 @@ import { OutsideFollower, ranOutside, filterFreshImportEntries, loadFollowCursor
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
 import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, pushTask, type TaskBranch, type Work } from './merge.js';
 import { Unreadable } from './unreadable.js';
+import { Words } from './words.js';
 import {
   baseBranchProblem,
   branchNameProblem,
@@ -513,6 +514,7 @@ export class Engine {
   readonly auth: AccountAuth;
   readonly outside: OutsideFollower;
   private readonly unreadable: Unreadable;
+  private readonly words: Words;
   private readonly called: CalledChats;
   private readonly started: StartedChats;
   private readonly peers: PeerMessages;
@@ -681,6 +683,14 @@ export class Engine {
       who: (chat) => this.who(chat.id, chat),
       note: (chat, text) => this.transcript(chat.id, { type: 'note', text }),
       notify: (chat, title, body) => this.notify(chat, title, body),
+      log: (line) => this.log(line),
+    });
+    this.words = new Words({
+      store: this.store,
+      getChat: (id) => this.chats.get(id),
+      save: (chat) => this.saveChat(chat),
+      iso: () => this.iso(),
+      closing: () => this.closing,
       log: (line) => this.log(line),
     });
     this.outside = new OutsideFollower(
@@ -991,6 +1001,7 @@ export class Engine {
       });
     }
     for (const p of this.emptyFound()) this.dropProject(p);
+    this.words.start([...this.chats.values(), ...this.removed.values()]);
     this.finder.start(); // first: what it read serves the follower's look too
     // What a CLI started ends with it, so the app looks once before that.
     const seen = Promise.race([this.finder.look(), new Promise((resolve) => setTimeout(resolve, LEFT_LOOK_MS).unref())]);
@@ -1953,7 +1964,9 @@ export class Engine {
       // agy may give a title where the name is missing, and that can hold the command.
       this.log(`${this.who(chatId)} asks for permission: ${/^[\w.:-]{1,100}$/.test(item.tool) ? item.tool : 'a tool without a name'} (request ${item.requestId.slice(-8)})`);
     } else if (item.type === 'permission_closed') this.log(`${this.who(chatId)}: request ${item.requestId.slice(-8)} was answered on its screen or withdrawn`);
-    this.emit({ type: 'transcript', event: this.store.appendTranscript(chatId, at, item) });
+    const event = this.store.appendTranscript(chatId, at, item);
+    this.emit({ type: 'transcript', event });
+    this.words.follow(event);
   }
 
   private lastTranscriptAt(chatId: Id): string | null {
@@ -6793,6 +6806,7 @@ export class Engine {
       this.removed.delete(before.id);
       this.chats.set(before.id, before);
       Object.assign(before, { ...there, closedAt: null, leftAt: null });
+      this.words.catchUp(before);
       this.saveChat(before);
       this.outside.watch(before, { catchUp: true });
       return before;
@@ -7062,6 +7076,7 @@ export class Engine {
     if (transcript?.truncated) add(transcript.entries[0]?.at ?? this.iso(), { type: 'note', text: 'Earlier messages from this outside chat were left out.' });
     for (const e of transcript?.entries ?? []) add(e.at, e.item);
     ranOutside(chat, 1, chat.found || chat.openElsewhere ? null : this.store.lastSeq(chat.id));
+    this.words.catchUp(chat);
     this.saveChat(chat);
     this.keepCost(sessionId, transcript);
     if (chat.sessionId === sessionId && transcript?.cursor) saveFollowCursor(this.store, chat.id, transcript.cursor);
@@ -7966,6 +7981,7 @@ export class Engine {
       case 'mark_read': {
         const chat = this.chat(cmd.chatId);
         chat.unread = false;
+        chat.lookedAt = [this.iso(), chat.words?.answeredAt ?? ''].sort().at(-1)!; // a session file can be ahead of this clock
         if (chat.state === 'finished_unread') chat.state = 'idle';
         this.saveChat(chat);
         return null;

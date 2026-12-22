@@ -340,17 +340,16 @@ export interface ChatMoved {
 // in says.ts read them.
 export interface ChatWords {
   seq: number; // the line of its transcript up to which they go
-  name?: string; // the first sentence of its first order, when its name is only the start of that
+  name?: { of: string; text: string }; // the first sentence of its first order, while its name (`of`) is only the start of that
   asked?: { text: string; at: IsoTime }; // the user's last order, in one sentence
   orderAt?: IsoTime; // its newest order, whoever gave it
   orderBy?: 'user' | 'chat';
-  silent?: true; // it wrote nothing since then
   // The last sentence it wrote that tells something. midWork: it went on after it, or was cut. weak: there is no better one.
   said?: { text: string; at: IsoTime; midWork?: true; weak?: true };
   answeredAt?: IsoTime; // when it last wrote anything
   userAt?: IsoTime; // when the user last wrote to it or interrupted it, here or outside
-  // What it asks the user now, and how many more questions. byApp: in the app's words. own: one of OWN_REQUESTS.
-  asks?: { text: string; at: IsoTime; id: Id; more?: number; byApp?: true; own?: true };
+  // What it asks the user now, all its questions. byApp: in the app's words. own: one of OWN_REQUESTS.
+  asks?: { text: string; at: IsoTime; id: Id; byApp?: true; own?: true };
   call?: { id: Id; text: string }; // the tool call that has no result yet, as a request: outside, it may wait for the user's yes
   failed?: { text: string; at: IsoTime }; // the error after which nothing came
 }

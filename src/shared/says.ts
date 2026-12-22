@@ -20,7 +20,13 @@ export interface Says {
   goesOn?: true;
   // It said this before it got its newest order: put the time in front, so that nobody reads it as the state of that one.
   old?: true;
-  more?: number; // asks: so many more questions stand behind this one
+  before?: true; // it wrote something after this, but no more than "Understood."
+}
+
+export interface Around {
+  now?: number;
+  account?: (id: Id) => string; // its name
+  clock?: (at: IsoTime) => string; // a time as the page writes it
 }
 
 const agentsOf = (c: Chat, state: ChatAgent['state']): ChatAgent[] => (c.agents ?? []).filter((a) => a.state === state);
@@ -32,51 +38,69 @@ function asksNow(c: Chat): Omit<Says, 'chatId'> | null {
   if (c.screenWaits) return { kind: 'asks', text: c.screenWaits, at: null, quoted: false };
   const there = asksOutside(c);
   if (there || c.state === 'asked_you' || c.state === 'needs_permission') {
-    if (w?.asks) return { kind: 'asks', text: w.asks.text, at: w.asks.at, quoted: !w.asks.byApp, ...(w.asks.more ? { more: w.asks.more } : {}) };
-    if (there) return { kind: 'asks', text: w?.call?.text ?? 'It waits for your answer.', at: c.step!.since, quoted: false };
+    if (w?.asks) return { kind: 'asks', text: w.asks.text, at: w.asks.at, quoted: !w.asks.byApp };
+    if (there) return { kind: 'asks', text: w?.call?.text ?? 'It asks you something.', at: c.step!.since, quoted: false };
     // It asked in its text: the sentence with the question mark is in its last answer.
     if (c.state === 'asked_you' && w?.said) return { kind: 'asks', text: w.said.text, at: w.said.at, quoted: true };
     return { kind: 'asks', text: c.state === 'asked_you' ? 'It asks you something.' : 'It wants your permission.', at: null, quoted: false };
   }
   const need = c.needs?.at(-1);
-  return need ? { kind: 'asks', text: short(plain(need.what)), at: need.at, quoted: true, ...(c.needs!.length > 1 ? { more: c.needs!.length - 1 } : {}) } : null;
+  return need ? { kind: 'asks', text: short(plain(need.what)), at: need.at, quoted: true } : null;
 }
 
-function failedNow(c: Chat, now: number): Omit<Says, 'chatId'> | null {
+function failedNow(c: Chat, { now = Date.now(), account, clock }: Around): Omit<Says, 'chatId'> | null {
   const why = c.words?.failed;
-  if (c.quietSince) return { kind: 'failed', text: `No answer for ${span(now - Date.parse(c.quietSince))}.`, at: c.quietSince, quoted: false };
-  if (c.state === 'crashed' || (why && !works(c))) return { kind: 'failed', text: why?.text ?? 'It ended with an error.', at: why?.at ?? c.lastTurnAt, quoted: false };
-  if (c.state === 'account_limit') return { kind: 'failed', text: 'Its account is at its limit.', at: c.lastTurnAt, quoted: false };
+  if (c.quietSince) return { kind: 'failed', text: `It has said nothing for ${span(now - Date.parse(c.quietSince))}.`, at: c.quietSince, quoted: false };
+  if (c.state === 'account_limit') return { kind: 'failed', text: `${account?.(c.accountId) ?? 'Its account'} is full${c.limitResetsAt && clock ? ` until ${clock(c.limitResetsAt)}` : ''}.`, at: c.lastTurnAt, quoted: false };
+  if (c.state === 'crashed') return { kind: 'failed', text: why ? `It crashed: ${why.text}` : 'It crashed.', at: why?.at ?? c.lastTurnAt, quoted: false };
+  if (why && !works(c)) return { kind: 'failed', text: why.text, at: why.at, quoted: false };
   if (c.failedCommand && !works(c)) return { kind: 'failed', text: `The command “${short(plain(`\`${c.failedCommand.split('\n')[0]!}\``), 80)}” failed.`, at: c.lastTurnAt, quoted: false };
   return null;
 }
 
-// Null: nobody has said anything yet.
-export function chatSays(c: Chat, now = Date.now()): Says | null {
-  const first = asksNow(c) ?? failedNow(c, now);
+// Null: nobody has said anything yet, not even an order.
+export function chatSays(c: Chat, around: Around = {}): Says | null {
+  const first = asksNow(c) ?? failedNow(c, around);
   if (first) return { ...first, chatId: c.id };
-  const { said, asked, orderAt = '', silent } = c.words ?? {};
-  const order = asked && { kind: 'you-asked' as const, text: asked.text, at: asked.at, quoted: true, chatId: c.id };
-  if (!said || (order && (said.weak || (silent && asked.at >= orderAt)))) return order ?? null;
-  return { kind: 'said', text: said.text, at: said.at, quoted: true, chatId: c.id, ...(said.midWork || works(c) ? { goesOn: true as const } : {}), ...(said.at < orderAt ? { old: true as const } : {}) };
+  const { said, asked, orderAt = '', answeredAt = '' } = c.words ?? {};
+  if (!said || (said.weak && asked)) return asked ? { kind: 'you-asked', text: asked.text, at: asked.at, quoted: true, chatId: c.id } : null;
+  return {
+    kind: 'said',
+    text: said.text,
+    at: said.at,
+    quoted: true,
+    chatId: c.id,
+    ...(said.midWork || works(c) ? { goesOn: true as const } : {}),
+    ...(said.at < orderAt ? { old: true as const } : said.at < answeredAt ? { before: true as const } : {}),
+  };
 }
 
-// The same for a task or any other work of several chats. messages: those of the app; what its chats wrote each other has a
-// line for the user (Message.summary), which often tells best how it goes.
-export function taskSays(chats: readonly Chat[], messages: readonly Message[] = [], now = Date.now()): Says | null {
-  const all = chats.flatMap((c) => chatSays(c, now) ?? []);
+const AGED = 10 * 60_000; // what it said while it works is news for so long
+
+// All of it as the line under a name, with the age where the sentence alone would mislead.
+export function lineOf(s: Says, { now = Date.now(), clock }: Around = {}): string {
+  if (s.kind === 'you-asked') return `You asked: ${s.text}`;
+  if (s.kind !== 'said' || !s.at) return s.text;
+  if (s.old) return `Its last answer, ${clock?.(s.at) ?? `${span(now - Date.parse(s.at))} ago`}: ${s.text}`;
+  return s.before || (s.goesOn && now - Date.parse(s.at) >= AGED) ? `${s.text} (${span(now - Date.parse(s.at))} ago)` : s.text;
+}
+
+// The same for a task or any other work of several chats: what waits or failed, else what its lead said last or the line for
+// the user (Message.summary) in what its chats wrote each other since. messages: those of the app.
+export function taskSays(chats: readonly Chat[], messages: readonly Message[] = [], around: Around = {}): Says | null {
+  const all = chats.flatMap((c) => chatSays(c, around) ?? []);
   const oldest = (kind: Says['kind']) => all.filter((s) => s.kind === kind).sort((a, b) => (a.at ?? '').localeCompare(b.at ?? ''))[0];
   const first = oldest('asks') ?? oldest('failed');
   if (first) return first;
   const ids = new Set(chats.map((c) => c.id));
   const goesOn = chats.some(works);
   const newest = (list: Says[]) => list.sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''))[0];
-  const forUser = new Set(chats.filter((c) => c.words?.orderBy !== 'chat').map((c) => c.id));
+  const leads = new Set(chats.filter((c) => !c.parentId || !ids.has(c.parentId)).map((c) => c.id));
   const said = all.filter((s) => s.kind === 'said');
   const line = messages.findLast((m) => !!m.summary?.trim() && m.status !== 'dropped' && m.status !== 'failed' && ids.has(m.from) && ids.has(m.to));
   const best =
     newest([
-      ...said.filter((s) => forUser.has(s.chatId) && !s.old),
+      ...said.filter((s) => leads.has(s.chatId)),
       ...(line ? [{ kind: 'said' as const, text: short(plain(line.summary!)), at: line.at, quoted: true, chatId: line.from }] : []),
     ]) ?? newest(said) ?? newest(all);
   if (!best) return null;
@@ -87,20 +111,21 @@ export function taskSays(chats: readonly Chat[], messages: readonly Message[] = 
 
 // What a chat is called on a page. Some chats have no name but the start of their first order, cut off: these show its whole
 // first sentence. A name that the user or the CLI gave stays.
-export const nameOf = (c: Pick<Chat, 'name' | 'words'>): string => c.words?.name ?? c.name;
+export const nameOf = (c: Pick<Chat, 'name' | 'words'>): string => (c.words?.name?.of === c.name ? c.words.name.text : c.name);
 
 /* ---------- new for the user, or earlier ---------- */
 
-// Its last answer came after the user last looked at it: opened it here, or wrote to it, wherever that was. Not while it
-// works, not what they stopped themselves, and not an answer to another chat. For a task: all its chats.
-export function isNew(chats: readonly Chat[]): boolean {
-  return !chats.some(works) && chats.some(newOf);
+const NEWS_FOR = 3 * 24 * 60 * 60_000;
+
+// It rests, its last answer was for the user, and came after they last looked at it: pressed its line here (mark_read), or
+// wrote to it, wherever that was. Not what they stopped themselves, not after three days, and not once its task is merged.
+// chats: one, or all of a task. The engine keeps when they looked, so it holds over a restart.
+export function isNew(chats: readonly Chat[], { now = Date.now(), merged = false }: { now?: number; merged?: boolean } = {}): boolean {
+  return !merged && !chats.some(works) && chats.some((c) => newOf(c, now));
 }
-function newOf(c: Chat): boolean {
-  if (c.state === 'stopped' || c.found === 'command') return false;
-  if (c.unread) return true;
+function newOf(c: Chat, now: number): boolean {
   const { answeredAt, userAt, orderBy } = c.words ?? {};
-  if (!answeredAt || orderBy === 'chat') return false;
+  if (!answeredAt || c.state === 'stopped' || c.found === 'command' || (orderBy === 'chat' && !c.unread) || now - Date.parse(answeredAt) >= NEWS_FOR) return false;
   return [c.lookedAt, userAt, c.stoppedAt].every((at) => !at || at < answeredAt);
 }
 
@@ -113,10 +138,10 @@ const STATES = [
   ['stopped', 'stopped'],
 ] as const;
 
-// "41 agents: 1 failed, 38 at work, 2 done". '' for none.
-export function agentsSay(agents: readonly { state: string }[]): string {
+// "41 agents: 1 failed, 38 at work, 2 done". '' for none, and when all of them ended before the chat's newest order.
+export function agentsSay({ agents = [], words }: { agents?: readonly { state: string; endedAt: IsoTime | null }[]; words?: Pick<ChatWords, 'orderAt'> }): string {
   const n = agents.length;
-  if (!n) return '';
+  if (!n || agents.every((a) => a.endedAt && a.endedAt < (words?.orderAt ?? ''))) return '';
   const parts = STATES.flatMap(([state, word]) => {
     const of = agents.filter((a) => a.state === state).length;
     return of ? [{ of, word }] : [];
@@ -142,9 +167,10 @@ function wants(tool: string, input: unknown): string {
   return server ? `It wants to use ${name.join('__').replace(/_/g, ' ')} of ${server.replace(/_/g, ' ')}.` : `It wants to use ${tool}.`;
 }
 
-function questionIn(questions: unknown): { text: string; more?: number } | null {
-  const list = Array.isArray(questions) ? (questions as ({ question?: unknown } | null)[]).flatMap((q) => (typeof q?.question === 'string' && q.question.trim() ? [q.question] : [])) : [];
-  return list.length ? { text: short(plain(list[0]!)), ...(list.length > 1 ? { more: list.length - 1 } : {}) } : null;
+// All that it asks, one after the other.
+function questionIn(questions: unknown): string | null {
+  const list = Array.isArray(questions) ? (questions as ({ question?: unknown } | null)[]).flatMap((q) => (typeof q?.question === 'string' && q.question.trim() ? [plain(q.question)] : [])) : [];
+  return list.length ? short(list.join(' ')) : null;
 }
 
 // Its words after one more line of its transcript. The same object when nothing changed that a page shows (`call` and `seq`
@@ -154,18 +180,18 @@ export function heard(was: ChatWords | undefined, item: TranscriptItem, at: IsoT
   w.seq = seq;
   switch (item.type) {
     case 'user_text': {
-      const { asks, failed: _failed, silent: _silent, ...rest } = w;
+      const { asks, failed: _failed, ...rest } = w;
       delete rest.call;
       const own = asks?.own ? { asks } : {}; // the app's own request outlives the turn
       if (item.from === 'app') return { ...rest, ...own };
-      if (item.from !== 'user') return { ...rest, ...own, orderAt: at, orderBy: 'chat', silent: true };
+      if (item.from !== 'user') return { ...rest, ...own, orderAt: at, orderBy: 'chat' };
       const order = orderOf(item.text);
-      return { ...rest, ...own, orderAt: at, orderBy: 'user', userAt: at, silent: true, ...(order?.tells ? { asked: { text: order.text, at } } : {}) };
+      return { ...rest, ...own, orderAt: at, orderBy: 'user', userAt: at, ...(order?.tells ? { asked: { text: order.text, at } } : {}) };
     }
     case 'assistant_text': {
       const found = sentenceOf(item.text);
       if (!item.text.trim()) return w;
-      const { failed: _failed, silent: _silent, call: _call, ...rest } = w;
+      const { failed: _failed, call: _call, ...rest } = w;
       const next: ChatWords = { ...rest, answeredAt: at };
       if (found && (found.tells || !w.said || w.said.weak)) next.said = { text: found.text, at, ...(item.goesOn ? { midWork: true as const } : {}), ...(found.tells ? {} : { weak: true as const }) };
       return next;
@@ -175,14 +201,14 @@ export function heard(was: ChatWords | undefined, item: TranscriptItem, at: IsoT
       const asked = QUESTIONS.has(item.name) ? questionIn((toolArgs(item.input) as { questions?: unknown }).questions) : null;
       w.call = { id: item.callId, text: wants(item.name, item.input) };
       const said = w.said && !w.said.midWork && w.said.at >= (w.orderAt ?? '') ? { said: { ...w.said, midWork: true as const } } : {};
-      return asked ? { ...w, ...said, asks: { ...asked, at, id: item.callId } } : 'said' in said ? { ...w, ...said } : w;
+      return asked ? { ...w, ...said, asks: { text: asked, at, id: item.callId } } : 'said' in said ? { ...w, ...said } : w;
     }
     case 'tool_result':
       if (w.call?.id === item.callId) delete w.call;
       return closed(w, item.callId);
     case 'question': {
       const asked = questionIn(item.questions);
-      return { ...w, asks: { ...(asked ?? { text: 'It asks you something.', byApp: true as const }), at, id: item.requestId } };
+      return { ...w, asks: { text: asked ?? 'It asks you something.', at, id: item.requestId, ...(asked ? {} : { byApp: true as const }) } };
     }
     case 'permission_request':
       if (w.asks && !w.asks.own) return w; // the oldest one first, as the page shows them
