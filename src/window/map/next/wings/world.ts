@@ -572,7 +572,7 @@ export function newest(m: Model): void {
 export const latest = (t: Talk): Msg | undefined => t.owed ?? t.list.at(-1);
 export const isLarge = (m: Model, t: Talk, msg: Msg): boolean => m.newest.get(around(t)) === msg && m.now - msg.at < one(m, 'large') * MIN && m.chats.length <= one(m, 'many'); // among many no letter is louder than a name
 // What somebody said: large when it is the newest around that lead, and whole in any case.
-export function saying(m: Model, msg: Msg, room: number, large: boolean, last: boolean): Omit<Saying, 'a'> {
+export function saying(m: Model, msg: Msg, room: number, large: boolean, last: boolean): Saying {
   const words = one(m, 'type-words');
   let size = large ? level(m, 'type-newest') : words;
   let weight = large || last ? 600 : 400;

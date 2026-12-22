@@ -1,8 +1,12 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test } from 'vitest';
 import type { AppState, Chat, ChatAgent, Message, PartOf, TranscriptEvent } from '../../shared/protocol';
 import { Model } from '../model';
 import { aroundOf, isSilent, standsOf } from './around';
+import { TeamSide } from './ListSide';
 import { countOf, lettersOf, lineOf } from './letters';
+import type { SideProps } from './parts';
 import { back, begin, further, shownOf, still } from './path';
 import { projectOf, type Thing } from './thing';
 
@@ -77,4 +81,20 @@ test('a letter leads to its line in a chat of 19,000 lines without reading all o
 test('everything that is open has a way to the map of its project, a task also before it has a chat', () => {
   const model = modelOf({ tasks: [{ id: 't', projectId: 'q', status: 'open' }] as AppState['tasks'], chats: [chat('a'), chat('b')] });
   expect([{ kind: 'task', id: 't' } as Thing, A, TALK, { kind: 'you' } as Thing].map((t) => projectOf(model, t))).toEqual(['q', 'p', 'p', undefined]);
+});
+
+test('the line under the title of a team says only what the title does not say', () => {
+  const some = (n: number, state: ChatAgent['state']) => Array.from({ length: n }, (_, i) => agent(`${state}${i}`, { state, endedAt: state === 'working' ? null : ago(3) }));
+  const under = (name: string, agents: ChatAgent[], agentsMore?: number) => {
+    const c = chat('lead', { agents, agentsMore });
+    const thing = { kind: 'team' as const, chatId: 'lead', name, agentIds: agents.map((a) => a.id) };
+    const s = { model: modelOf({ chats: [c] }), room: [300, 900], width: 460 } as unknown as SideProps;
+    return /<p class="s-words">(.*?)<\/p>/.exec(renderToStaticMarkup(createElement(TeamSide, { s, thing, c })))?.[1];
+  };
+  const over = [...some(8, 'done'), ...some(1, 'stopped')];
+  expect(under('8 finished, 1 stopped', over)).toBeUndefined();
+  expect(under('8 finished, 1 stopped, 40 more ended', over, 40)).toBeUndefined();
+  expect(under('18 finished', over)).toBe('8 finished · 1 stopped');
+  expect(under('2 agents', [...some(1, 'working'), ...some(1, 'done')])).toBe('1 at work · 1 finished');
+  expect(under('Fault hunt, find', over)).toBe('9 agents · 8 finished · 1 stopped');
 });

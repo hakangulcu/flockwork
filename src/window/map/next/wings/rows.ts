@@ -4,7 +4,9 @@
 import { SMALL, fitted, anew } from './camera';
 import { isCut } from './edge';
 import { layout } from './layout';
-import { MIN, level, type Chat, type Model } from './model';
+import { MIN, level, one, type Chat, type Model } from './model';
+import { ground } from '../hands/places';
+import { half } from './paths';
 
 const [SPARE, SURE] = [60, 600]; // a row comes back when so many px more are free, and still are after so many ms
 const APART = 250; // ms between two counts while the day goes on
@@ -92,6 +94,17 @@ export function recountRows(m: Model): void {
   if (next > rows) m.free = null;
   else m.loose = 1.2; // the map takes back the room of the list
   m.rows = next;
+}
+
+// How far down there is room under a card now: up to 12 above what is drawn below it. What he holds lies over the words.
+export function roofOf(m: Model, c: Chat): number {
+  const [H, r, low] = [half(m), one(m, 'him-r'), c.y + c.h! / 2];
+  const all = [
+    ...m.chats.filter((q) => q !== c && q.vis > 0.05 && (!m.hand.has(q.id) || m.hand.has(c.id))).flatMap((q) => ground(m, q).map((b) => [q.x + b[0], q.y + b[1], q.x + b[2], q.y + b[3]] as const)),
+    ...m.bunches.map(({ frame: f }) => [f.x, f.y, f.x + 2 * H, f.y + m.head] as const),
+    [m.him.x - r, m.him.y - r, m.him.x + r, m.him.y + r] as const,
+  ];
+  return Math.min(...all.filter(([x0, , x1, y1]) => x0 < c.x + H && x1 > c.x - H && y1 > low).map(([, y0]) => y0)) - 12;
 }
 
 // Lays the map as it would stand at rest, and puts all back: what glides goes on gliding from where it is.
