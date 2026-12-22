@@ -16,7 +16,7 @@ import { RUN_ID, type Store } from './store.js';
 
 const KEPT = 'startedRuns';
 const RUNS_CLI = /(?:^|\/)(?:claude|agy)(?:\s|$)/;
-const FIRST_LOOK = 600; // of the lines a chat has when its first run is seen: more than an import keeps
+const FIRST_LOOK = 600; // of the lines a chat has when its first run is seen
 const READ_MS = 10_000; // what a run wrote is read by then, also when its last line was cut
 const RESTS_MS = 3_000; // nobody is known to run it, and its file is as old as this: nobody does
 const GONE_MS = 60_000; // what stood above a process is known for this long after its end

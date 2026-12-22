@@ -213,6 +213,7 @@ export interface ImportedTranscriptEntry {
   item: TranscriptItem;
   key?: string; // line deduplication key (Claude uuid or raw-line hash), kept out of stored transcript items
   peer?: PeerLine; // Claude: a message this chat sent to, or got from, another Claude chat with Claude Code's own messaging
+  within?: true; // the user wrote it while the chat worked: no turn begins with it
 }
 
 // One side of a message between two Claude chats outside the app (Claude Code's SendMessage). msgId is the same on both
@@ -278,7 +279,7 @@ export interface ImportedTranscript {
   entries: ImportedTranscriptEntry[]; // oldest first, capped
   truncated: boolean; // earlier part of the session was left out
   userPrompts: string[]; // real user prompts in order, for the default card
-  model?: string | null; // latest model seen in the 2 MB tail, when the shorter list scan missed it
+  model?: string | null; // latest model seen in what was read, when the shorter list scan missed it
   costUsd?: number | null; // Claude: last valid cost-state totalCostUSD seen in the file
   contextTokens?: number | null; // Claude: what its last turn read
   cursor?: FollowCursor | null; // offset and parser state at end of read, for live following

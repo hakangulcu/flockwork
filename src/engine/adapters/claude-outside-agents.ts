@@ -12,6 +12,7 @@ import type { TranscriptItem } from '../../shared/protocol.js';
 import { AgentTree } from '../agents.js';
 import { INTERRUPTED_THERE } from '../../shared/cuts.js';
 import { BLANK, claudeSinceOrder, isOrder, parseClaudeLines, TRANSCRIPT_MAX_BYTES, type ClaudeParseState } from './claude-history.js';
+import { notified } from './claude-past.js';
 import { capText } from './common.js';
 import type { ImportedTranscriptEntry } from './types.js';
 import type { UnreadableLine } from './unreadable.js';
@@ -56,6 +57,7 @@ interface Agent {
 export interface ToldAgents {
   calls: Set<string>;
   agents: Map<string, string>;
+  runs?: Map<string, string>; // of workflows -> the last call that started each
 }
 
 export interface AgentNews {
@@ -93,7 +95,12 @@ export class ClaudeOutsideAgents {
   heard(lines: readonly string[], entries: readonly ImportedTranscriptEntry[]): void {
     for (const line of lines) if (line.includes('<task-notification>') && line.includes('"type":"queue-operation"')) this.notified(line);
     this.results(entries);
-    for (const { item } of entries) if (item.type === 'tool_call' && STARTS.includes(item.name)) this.told.calls.add(item.callId);
+    for (const { item } of entries) {
+      if (item.type === 'tool_call' && STARTS.includes(item.name)) this.told.calls.add(item.callId);
+      if (item.type !== 'subagent' || !item.agentId) continue; // a workflow, which stands there already
+      this.told.agents.set(item.callId, item.status);
+      (this.told.runs ??= new Map()).set(item.agentId, item.callId);
+    }
     const order = Date.parse(entries.findLast(isOrder)?.at ?? '');
     if (!(order > this.order)) return;
     this.order = order;
@@ -111,6 +118,11 @@ export class ClaudeOutsideAgents {
     for (const [a, end] of over.sort(([, x], [, y]) => x.at - y.at)) {
       if (end.at > this.order) this.nextMessage();
       this.ended(a, end);
+    }
+    // A workflow itself is no agent on the card: only the transcript says that it is over.
+    for (const callId of this.told.runs?.values() ?? []) {
+      const end = this.told.agents.get(callId) === 'started' && this.ends.get(callId);
+      if (end) this.tell(end.at, { type: 'subagent', callId, status: end.status, description: '', ...(end.text ? { text: end.text } : {}) });
     }
     this.nextMessage();
     return this.news;
@@ -132,8 +144,10 @@ export class ClaudeOutsideAgents {
   }
 
   private async takeUp(since: number, offsets: Record<string, number> | undefined, floor: string | null): Promise<[Agent, End][]> {
+    this.told = this.inTranscript();
     if (!this.agents.size) return [];
-    const lines = await claudeSinceOrder(this.file);
+    const { runs, agents } = this.told;
+    const lines = await claudeSinceOrder(this.file, [...(runs?.values() ?? [])].filter((callId) => agents.get(callId) === 'started'));
     this.heard(lines, parseClaudeLines(lines, BLANK, 'replace').entries);
     this.leave = false;
     this.told = this.inTranscript();
@@ -286,11 +300,10 @@ export class ClaudeOutsideAgents {
 
   private notified(line: string): void {
     const l = json(line);
-    if (l?.operation !== 'enqueue' || typeof l.content !== 'string' || !l.content.startsWith('<task-notification>')) return;
-    const id = /<task-id>([^<]+)<\/task-id>/.exec(l.content)?.[1];
-    const status = /<status>([^<]+)<\/status>/.exec(l.content)?.[1];
-    const text = /<result>([^]*)<\/result>/.exec(l.content)?.[1] ?? '';
-    if (id && status) this.ends.set(id, { at: Date.parse(l.timestamp) || Date.now(), status: status === 'completed' ? 'done' : 'failed', text: capText(text, TEXT_MAX) });
+    const end = l?.operation === 'enqueue' ? notified(l.content) : null;
+    if (!end) return;
+    const { id, callId, status, text } = end;
+    for (const key of [id, callId]) if (key) this.ends.set(key, { at: Date.parse(l!.timestamp) || Date.now(), status, text });
   }
 
   // A call that waits for its agent has its result when that has ended.
@@ -318,6 +331,12 @@ export class ClaudeOutsideAgents {
 
   /* ---------- the tree and the transcript ---------- */
 
+  // The call that started the workflow whose agent this is: its folder has the name of the run.
+  private runOf(a: Agent): string | null {
+    const [folder, run] = a.name.split(path.sep);
+    return (folder === 'workflows' && this.told.runs?.get(run!)) || null;
+  }
+
   // It works, for the first time or again. over: it has ended since, before the app looked.
   private async begins(a: Agent, over = false): Promise<void> {
     const at = this.takenUp && a.endedAt ? Date.now() : a.startMs;
@@ -331,7 +350,7 @@ export class ClaudeOutsideAgents {
     const started: TranscriptItem = { type: 'subagent', callId: a.callId, status: 'started', description: a.job, agentId: a.id, kind: a.kind };
     this.tree.follow(started);
     a.shown = a.works = this.news.changed = true;
-    if (!this.told.calls.has(a.callId)) this.tell(at, call(by?.callId ?? null, await this.jobOf(a)));
+    if (!this.told.calls.has(a.callId)) this.tell(at, call(by?.callId ?? this.runOf(a), await this.jobOf(a)));
     const told = this.told.agents.get(a.callId);
     if (told !== 'started' && !(over && told)) this.tell(at, started);
   }

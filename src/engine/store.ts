@@ -2,8 +2,10 @@
 // Records are stored as JSON next to the few columns that queries need.
 
 import { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
+import { setImmediate as breath } from 'node:timers/promises';
 import type {
   Account,
   AccountLimits,
@@ -159,6 +161,8 @@ export interface ChatPid {
 type Row = Record<string, unknown>;
 // The ids of what a command of one chat asked another begin so (started.ts).
 export const RUN_ID = 'run-';
+const AHEAD = 'ahead:'; // and the id of a chat that is not there yet, whose lines are
+const AHEAD_MS = 8; // of writing before the engine may do something else
 
 const parse = <T>(row: Row | undefined): T | undefined => (row ? (JSON.parse(String(row.data)) as T) : undefined);
 
@@ -175,6 +179,8 @@ export class Store {
     this.db = new DatabaseSync(path.join(dataDir, 'orchestrator.db'));
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 2000;');
     this.migrate();
+    // Lines that never got their chat.
+    this.db.exec(`DELETE FROM transcript WHERE chat_id IN (SELECT substr(key, ${AHEAD.length + 1}) FROM settings WHERE key LIKE '${AHEAD}%'); DELETE FROM settings WHERE key LIKE '${AHEAD}%'`);
   }
 
   get schemaVersion(): number {
@@ -474,6 +480,24 @@ export class Store {
     return { chatId, seq, at, item };
   }
 
+  // The past of a chat that is about to come into the app can be thousands of lines: they are written before it is there, in
+  // short stretches. Gives the id that the chat must get, and `arrived` belongs into the same transaction.
+  async linesAhead(lines: readonly { at: string; item: TranscriptItem }[]): Promise<Id> {
+    const id = randomUUID();
+    this.putSetting(AHEAD + id, '');
+    const add = this.db.prepare('INSERT INTO transcript (chat_id, seq, at, item) VALUES (?, ?, ?, ?)');
+    for (let n = 0; n < lines.length; await breath()) {
+      this.atomic(() => {
+        for (const since = performance.now(); n < lines.length && performance.now() - since < AHEAD_MS; n++) add.run(id, n + 1, lines[n]!.at, JSON.stringify(lines[n]!.item));
+      });
+    }
+    return id;
+  }
+
+  arrived(chatId: Id): void {
+    this.db.prepare('DELETE FROM settings WHERE key = ?').run(AHEAD + chatId);
+  }
+
   lastSeq(chatId: Id): number {
     return Number((this.db.prepare('SELECT COALESCE(MAX(seq), 0) AS s FROM transcript WHERE chat_id = ?').get(chatId) as Row).s);
   }
@@ -532,6 +556,14 @@ export class Store {
       steps: new Set(rows.flatMap((r) => (r.type === 'subagent' ? [] : [`${r.type} ${r.id}`]))),
       states: new Map(rows.flatMap((r) => (r.type === 'subagent' ? [[String(r.id), String(r.status)] as const] : []))),
     };
+  }
+
+  // The calls of a chat that started agents, and all that its transcript says of these since, oldest first.
+  agentsTold(chatId: Id): { calls: Set<string>; states: { callId: string; status: string; agentId: string | null }[] } {
+    const at = (key: string) => `json_extract(item, '$.${key}')`;
+    const calls = this.db.prepare(`SELECT ${at('callId')} AS id FROM transcript WHERE chat_id = ? AND ${at('type')} = 'tool_call' AND ${at('name')} IN ('Agent', 'Task')`).all(chatId) as Row[];
+    const states = this.db.prepare(`SELECT ${at('callId')} AS callId, ${at('status')} AS status, ${at('agentId')} AS agentId FROM transcript WHERE chat_id = ? AND ${at('type')} = 'subagent' ORDER BY seq`).all(chatId) as Row[];
+    return { calls: new Set(calls.map((r) => String(r.id))), states: states.map((r) => ({ callId: String(r.callId), status: String(r.status), agentId: r.agentId === null ? null : String(r.agentId) })) };
   }
 
   // The newest `limit` transcript events of a chat, oldest first.

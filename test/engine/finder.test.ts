@@ -376,6 +376,69 @@ it('shows the agents of a chat in a terminal, those that ran before it was found
   expect(await steps(name)).toEqual([...all, 'b-3 gave', 'c-b calls b-4']);
 });
 
+it('gives an agent to the order that caused it, however late it begins: of a workflow, or called again, also before the app found the chat', async () => {
+  const dir = repo('code/app');
+  const name = 'Hunt the faults';
+  const chat = (...l: Record<string, unknown>[]) => write(fileOf('s-1', dir), ...l);
+  const ago = (min: number) => new Date(Date.now() - min * MINUTE);
+  const at = (min: number, ...l: Record<string, unknown>[]) => l.map((x) => ({ timestamp: ago(min).toISOString(), ...x }));
+  const result = (id: string, content: string, toolUseResult: Record<string, unknown>) => ({ ...gave(id, content), toolUseResult });
+  const ends = (uuid: string) => [answered(uuid, 'It works.'), { type: 'system', uuid: `${uuid}-end`, subtype: 'turn_duration', durationMs: 5 }];
+  const run = path.join(fileOf('s-1', dir).replace('.jsonl', ''), 'subagents/workflows/wf_1-0d4');
+  const ofRun = (id: string, phase: string) => agentOf('s-1', dir, id, { agentType: 'workflow-subagent', workflowPhase: phase }, 'workflows/wf_1-0d4');
+  const journal = (agentId: string, given: unknown) => write(path.join(run, 'journal.jsonl'), { type: 'result', agentId, result: given });
+
+  chat(...at(60, said(dir, 'u1', name), calls('c-wf', 'Workflow', { script: 'export const meta = {}' })));
+  chat(...at(59, result('c-wf', 'Workflow launched in background. Task ID: wt1', { status: 'async_launched', taskId: 'wt1', taskType: 'local_workflow', workflowName: 'hunt-faults', runId: 'wf_1-0d4' }), ...ends('e1')));
+  ofRun('w1', 'Find').wrote(+ago(58));
+  journal('w1', { findings: 2 });
+  chat(...at(50, said(dir, 'u2', 'Now the docs'), calls('c-a', 'Agent', { description: 'Write docs', subagent_type: 'Explore', prompt: 'Write' }), result('c-a', 'Async agent launched successfully.', { status: 'async_launched', agentId: 'a' }), ...ends('e2')));
+  chat(...at(40, said(dir, 'u3', 'And the tests'), ...ends('e3')));
+  ofRun('w2', 'Find').wrote(+ago(38));
+  // Its report wakes the chat behind the order after it, and the next message calls it again.
+  chat(...at(36, over('a', 'completed', 'The docs are there'), runs('docs', 'npm run docs'), gave('docs', 'ok'), ...ends('e4')));
+  chat(...at(30, said(dir, 'u5', 'Let it add a picture'), calls('c-msg', 'SendMessage', { to: 'a', message: 'Add a picture' }), result('c-msg', '{"success":true}', { success: true, resumedAgentId: 'a' }), ...ends('e5')));
+  chat(...at(20, said(dir, 'u6', 'What is next?'), ...ends('e6')));
+  chat(...at(15, over('a', 'completed', 'With a picture'), runs('look', 'npm run pictures'), gave('look', 'ok'), ...ends('e7')));
+  agentOf('s-1', dir, 'a', { toolUseId: 'c-a', finished: true }).wrote(+ago(15));
+  await openLong('s-1', dir);
+  await start();
+  await h.waitFor(() => h.chat(name), 'the chat');
+  const trail = async (order: string) => {
+    const { id: chatId } = h.chat(name);
+    const { seq } = (await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId, afterSeq: 0 })).find(({ item }) => item.type === 'user_text' && item.text === order)!;
+    const { steps } = await h.cmd<Trail>({ type: 'get_trail', of: { chatId, seq } });
+    return steps.map((s) => `${steps.find((p) => p.id === s.parentId)?.name ?? '-'} > ${s.kind} ${s.name ?? s.text}: ${s.state}`);
+  };
+  await until(async () => (await steps(name)).includes('w2 started'), 'the agents');
+  expect(await trail(name)).toEqual([`- > order ${name}: done`, '- > agent hunt-faults: working', 'hunt-faults > agent job of w1: done', 'hunt-faults > agent job of w2: working']);
+  expect(await trail('Now the docs')).toEqual(['- > order Now the docs: done', '- > agent Write docs: done', '- > command npm run docs: done']);
+  expect(await trail('And the tests')).toEqual(['- > order And the tests: done']);
+  expect(await trail('Let it add a picture')).toEqual(['- > order Let it add a picture: done', '- > agent Write docs: done', '- > command npm run pictures: done']);
+  expect(await trail('What is next?')).toEqual(['- > order What is next?: done']);
+
+  // The next one of the workflow begins now, behind another order, and then all of it ends.
+  chat(said(dir, 'u8', 'Thanks'), ...ends('e8'));
+  ofRun('w3', 'Check').does(runs('w3-1', 'npm test'), gave('w3-1', 'ok'));
+  await until(async () => (await steps(name)).includes('w3-1 gave'), 'the late agent');
+  for (const id of ['w2', 'w3']) journal(id, 'fine');
+  await until(async () => (await steps(name)).includes('w3 done: fine'), 'its end');
+  chat({ type: 'queue-operation', operation: 'enqueue', content: '<task-notification>\n<task-id>wt1</task-id>\n<tool-use-id>c-wf</tool-use-id>\n<status>completed</status>\n<result>All found</result>\n</task-notification>' });
+  await until(async () => (await steps(name)).includes('c-wf done: All found'), 'the end of the workflow');
+  expect(await trail(name)).toEqual([
+    `- > order ${name}: done`,
+    '- > agent hunt-faults: done',
+    'hunt-faults > agent job of w1: done',
+    'hunt-faults > agent job of w2: done',
+    'hunt-faults > agent job of w3: done',
+    'job of w3 > command npm test: done',
+  ]);
+  expect(await trail('Thanks')).toEqual(['- > order Thanks: done']);
+  const told = (await steps(name)).filter((s) => /^(?:w\d|c-wf|c-a) (?:started|done)|calls w\d$/.test(s));
+  const once = ['c-wf calls w1', 'c-wf calls w2', 'c-wf calls w3', 'c-wf done: All found', 'c-wf started', 'w1 done: {"findings":2}', 'w1 started', 'w2 done: fine', 'w2 started', 'w3 done: fine', 'w3 started'];
+  expect(told.sort()).toEqual([...once, 'c-a done: The docs are there', 'c-a done: With a picture', 'c-a started', 'c-a started'].sort());
+});
+
 it('ends the agents of a chat with its terminal, and takes none of them for alive when it is opened again', async () => {
   const dir = repo('code/app');
   session('s-1', dir, 'Fix the login');

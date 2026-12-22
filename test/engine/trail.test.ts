@@ -180,6 +180,11 @@ it('reads a chat from its session file: the order can be older than its lines, a
   const t = await read({ chatId: 'Out' });
   expect(t).toMatchObject({ live: false, steps: [{ kind: 'order', state: 'done', text: '', fromFile: true, notes: [expect.stringContaining('The order itself is not in the app')] }, {}, {}, {}] });
   expect(t.steps.map((s) => s.text)).toEqual(expect.arrayContaining(['Look around', 'make', '/r/a.ts']));
+  // Where the app's copy begins, its oldest order says that there was more, and only that one.
+  chat('Long', { found: 'terminal' });
+  const first = lines('Long', { type: 'note', text: 'Earlier messages from this outside chat were left out.' }, user('Fix the login'), says('Done'), user('And the logout'), says('Done')) + 1;
+  expect(await read({ chatId: 'Long', seq: first })).toMatchObject({ steps: [{ text: 'Fix the login', state: 'done' }], notes: [expect.stringContaining('Older work is not shown')] });
+  expect((await read({ chatId: 'Long' })).notes).toEqual([]);
   chat('Empty');
   expect((await read({ chatId: 'Empty' })).steps[0]).toMatchObject({ kind: 'order', state: 'stopped', notes: [expect.stringContaining('no order in this chat')] });
 });
