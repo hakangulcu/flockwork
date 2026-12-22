@@ -153,7 +153,10 @@ function accountFor(accounts: Account[], start: OrchStart, home: string): { acco
 
 function modelFor(account: Account, start: OrchStart, { defaults, policy }: Pick<MergedRules, 'defaults' | 'policy'>): { model: string; effort: Effort | null } {
   const { models } = account;
-  if (!models.length) throw new Error(`The models of ${account.name} are still being read. Try again in a moment.`);
+  if (!models.length) {
+    if (start.model || start.effort) throw new Error(`The models of ${account.name} are not known now, so ${start.model ? `model "${plainName(start.model)}"` : `effort "${plainName(start.effort!)}"`} cannot be checked. Leave it out, or try again in a moment.`);
+    return { model: '', effort: defaults.effort ?? 'high' }; // the engine takes the default, as far as it is offered
+  }
   const wanted = start.model && nameKey(start.model);
   const may = models.filter((m) => !policyModel(policy, account, m.id));
   const model = wanted ? models.find((m) => nameKey(m.id) === wanted || nameKey(m.label) === wanted) : (may.find((m) => m.id === defaults.model) ?? may[0] ?? models[0]!);

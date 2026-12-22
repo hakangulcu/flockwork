@@ -8,6 +8,8 @@ import { useEscape } from '../escape';
 import { accountText } from '../accountWords';
 import { Model, isWorking, knowsParts } from '../model';
 import { openLines, useLink } from '../openIn';
+import { HandOver, type Handing } from '../calm/dialogs/HandOver';
+import { NEXT } from '../state/pages';
 import type { Run } from './chat';
 import { Icon, Mark, accColor } from './icons';
 import { IconButton } from './parts';
@@ -28,6 +30,7 @@ export function ChatMenu(props: {
   const link = useLink(run, model.task(c.taskId), c.state);
   const [open, setOpen] = useState(false);
   const [page, setPage] = useState<Page | null>(null);
+  const [handing, setHanding] = useState<Handing | null>(null); // asked in a dialog, in the new look
   const box = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const from = useRef<Page | null>(null); // the line that opened the page: back on it afterwards
@@ -38,6 +41,10 @@ export function ChatMenu(props: {
     if (back) box.current?.querySelector('button')?.focus();
   };
   const go = (to: Page | null) => {
+    if (NEXT && (to === 'Account' || to === 'heir')) {
+      shut(true); // the focus comes back to the button after the dialog
+      return setHanding(to === 'heir' ? 'chats' : 'account');
+    }
     if (to) from.current = to;
     setPage(to);
   };
@@ -101,6 +108,7 @@ export function ChatMenu(props: {
           {page ? <Choices {...props} page={page} onBack={() => setPage(null)} onShut={() => shut(true)} /> : <All {...props} link={link} onPage={go} onShut={() => shut(false)} />}
         </div>
       )}
+      {handing && <HandOver model={model} c={c} what={handing} run={run} onClose={() => setHanding(null)} />}
     </div>
   );
 }
