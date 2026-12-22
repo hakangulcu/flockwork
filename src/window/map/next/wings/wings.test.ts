@@ -252,6 +252,19 @@ it.each([[1728, 1117], [1440, 900], [1020, 700]])('brings what was opened clear 
     }
 });
 
+it('brings the card he pressed clear of the sentence at the top left', () => {
+  for (const day of ['led', 'swarm'] as const) {
+    const m = open(dayOf(day, NOW), 1440, 900);
+    m.top = { right: 370, bottom: 100 };
+    rest(m);
+    for (const c of [...m.chats]) {
+      press(m, c.id, 700);
+      const [left, high] = [(c.x - 150) * m.k + m.tx, (c.y - c.h! / 2) * m.k + m.ty];
+      expect(left > 370 || high > 100, `${day} ${c.id}`).toBe(true);
+    }
+  }
+});
+
 it('zooms from where the map is, also right after the side is shut', () => {
   const m = open(dayOf('led', NOW), 1440, 900);
   rest(m);
