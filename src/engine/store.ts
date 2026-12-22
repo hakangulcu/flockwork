@@ -22,6 +22,7 @@ import type {
   TranscriptEvent,
   TranscriptItem,
 } from '../shared/protocol.js';
+import { copyBefore, copyThere, dropOldCopies, newerData } from './store-copy.js';
 import type { AsideItem, GeminiSessionFingerprint } from './adapters/gemini-common.js';
 import type { CodeFacts } from './handover-facts.js';
 
@@ -30,6 +31,8 @@ export const SEARCH_TEXT = `
   CREATE VIRTUAL TABLE IF NOT EXISTS search_text USING fts5 (text, tokenize = 'trigram case_sensitive 1', content = '', contentless_delete = 1, detail = none);
   INSERT INTO search_text (search_text, rank) VALUES ('automerge', 0), ('crisismerge', 1000);
 `;
+
+const SENTENCE = '<newerData>'; // stands for it in a migration
 
 // Each entry moves the schema one version up. Append only; never edit a shipped migration.
 const MIGRATIONS: string[] = [
@@ -104,11 +107,11 @@ const MIGRATIONS: string[] = [
   `
   CREATE TABLE IF NOT EXISTS used (
     id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, account_id TEXT NOT NULL, at INTEGER NOT NULL,
-    input INTEGER, output INTEGER, cached INTEGER, cost REAL, fixed INTEGER NOT NULL, agent TEXT
+    input INTEGER, output INTEGER, cached INTEGER, cost REAL, fixed INTEGER NOT NULL, agent TEXT, task_id TEXT
   ) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS agent_files (file TEXT PRIMARY KEY, read_to INTEGER NOT NULL, at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS worked (
-    chat_id TEXT NOT NULL, account_id TEXT NOT NULL, slot INTEGER NOT NULL, ms INTEGER NOT NULL, PRIMARY KEY (chat_id, account_id, slot)
+    chat_id TEXT NOT NULL, task_id TEXT NOT NULL, account_id TEXT NOT NULL, slot INTEGER NOT NULL, ms INTEGER NOT NULL, PRIMARY KEY (chat_id, task_id, account_id, slot)
   ) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS limit_marks (account_id TEXT NOT NULL, period TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (account_id, period));
   CREATE TABLE IF NOT EXISTS task_progress (task_id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -126,6 +129,12 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX IF NOT EXISTS search_pieces_chat ON search_pieces (chat_id, to_seq);
   ${SEARCH_TEXT}
+  `,
+  // Versions that only know the schemas up to 9 do not look at the number. But they write each account at their start,
+  // before all else, with an INSERT also for one that is there: this stops them there. putAccount does not do that.
+  `
+  CREATE TRIGGER IF NOT EXISTS accounts_older_version BEFORE INSERT ON accounts WHEN EXISTS (SELECT 1 FROM accounts WHERE id = NEW.id)
+    BEGIN SELECT RAISE(ABORT, '${SENTENCE}'); END;
   `,
 ];
 
@@ -210,6 +219,8 @@ const parse = <T>(row: Row | undefined): T | undefined => (row ? (JSON.parse(Str
 export class Store {
   readonly db: DatabaseSync;
   readonly written = new Set<Id>(); // chats with new lines, until the search has read them
+  private readonly file: string;
+  updated: string | null = null; // what was done with the data of an older version, for the log
   private inAtomic = false;
   private keepNow = false; // this transaction holds something that must not be lost
   private readonly hot = new Map<string, StatementSync>(); // to compile one costs as much as to run it
@@ -222,12 +233,21 @@ export class Store {
   // never a part of a transaction: a chat then reads a message twice. What must not be lost waits for the disk (keep).
   constructor(dataDir: string) {
     mkdirSync(dataDir, { recursive: true });
-    this.db = new DatabaseSync(path.join(dataDir, 'orchestrator.db'));
-    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 2000;');
-    this.db.exec(`PRAGMA journal_size_limit = ${WAL_BYTES};`);
-    this.migrate();
-    // Lines that never got their chat.
-    this.db.exec(`DELETE FROM transcript WHERE chat_id IN (SELECT substr(key, ${AHEAD.length + 1}) FROM settings WHERE key LIKE '${AHEAD}%'); DELETE FROM settings WHERE key LIKE '${AHEAD}%'`);
+    this.file = path.join(dataDir, 'orchestrator.db');
+    this.db = new DatabaseSync(this.file);
+    try {
+      this.db.exec('PRAGMA busy_timeout = 2000');
+      if (this.schemaVersion > MIGRATIONS.length) throw new Error(newerData(copyThere(dataDir, MIGRATIONS.length)));
+      this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
+      this.db.exec(`PRAGMA journal_size_limit = ${WAL_BYTES};`);
+      this.migrate(this.file);
+      // Lines that never got their chat.
+      this.db.exec(`DELETE FROM transcript WHERE chat_id IN (SELECT substr(key, ${AHEAD.length + 1}) FROM settings WHERE key LIKE '${AHEAD}%'); DELETE FROM settings WHERE key LIKE '${AHEAD}%'`);
+      dropOldCopies(dataDir);
+    } catch (err) {
+      this.db.close();
+      throw err;
+    }
   }
 
   get schemaVersion(): number {
@@ -235,18 +255,35 @@ export class Store {
     return Number(row.user_version);
   }
 
-  private migrate(): void {
-    for (let v = this.schemaVersion; v < MIGRATIONS.length; v++) {
-      this.db.exec('BEGIN');
-      try {
-        this.db.exec(MIGRATIONS[v]!);
-        this.db.exec(`PRAGMA user_version = ${v + 1}`);
-        this.db.exec('COMMIT');
-      } catch (err) {
-        this.db.exec('ROLLBACK');
-        throw err;
+  // All steps or none: an update that is cut leaves the data as it was, and the next start does it again.
+  private migrate(file: string): void {
+    if (this.schemaVersion === MIGRATIONS.length) return;
+    this.db.exec('PRAGMA wal_checkpoint(TRUNCATE); BEGIN IMMEDIATE'); // all of it in the one file, and nobody else writes
+    try {
+      const from = this.schemaVersion;
+      if (from && from < MIGRATIONS.length) {
+        this.updated = `data of an older version (${from}) updated to ${MIGRATIONS.length}`;
+        try {
+          this.updated += `; as it was: ${copyBefore(file, from)}`;
+        } catch (err) {
+          this.updated += `; no copy of it as it was: ${(err as Error).message}`; // the update needs none
+        }
       }
+      const sentence = newerData(from ? copyThere(path.dirname(file), from) : null);
+      for (let v = from; v < MIGRATIONS.length; v++) this.db.exec(`${MIGRATIONS[v]!.replace(SENTENCE, sentence)}; PRAGMA user_version = ${v + 1}`);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      if (this.db.isTransaction) this.db.exec('ROLLBACK'); // SQLite may have done it, as on a full disk
+      throw err;
     }
+  }
+
+  // All as it is now, to read in pieces while the engine writes on. Whoever takes it closes it.
+  asItIs(): DatabaseSync {
+    const db = new DatabaseSync(this.file, { readOnly: true });
+    db.exec('BEGIN');
+    db.prepare('SELECT 1 FROM settings LIMIT 1').get(); // it begins with the first read
+    return db;
   }
 
   close(): void {
@@ -291,10 +328,11 @@ export class Store {
     return row ? String(row.id) : undefined;
   }
 
+  // Not one INSERT with ON CONFLICT: that is how the database knows an older version.
   putAccount(key: string, account: Account): void {
-    this.db
-      .prepare('INSERT INTO accounts (id, key, data) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET key = excluded.key, data = excluded.data')
-      .run(account.id, key, JSON.stringify(account));
+    const data = JSON.stringify(account);
+    if (this.db.prepare('UPDATE accounts SET key = ?, data = ? WHERE id = ?').run(key, data, account.id).changes) return;
+    this.db.prepare('INSERT INTO accounts (id, key, data) VALUES (?, ?, ?)').run(account.id, key, data);
   }
 
   setting(key: string): string | undefined {
@@ -345,7 +383,7 @@ export class Store {
     this.atomic(() => {
       this.db.prepare('DELETE FROM transcript WHERE chat_id = ?').run(id);
       this.db.prepare("DELETE FROM messages WHERE to_id = ? OR json_extract(data, '$.from') = ?").run(id, id);
-      this.db.prepare('DELETE FROM settings WHERE key IN (?, ?, ?, ?, ?, ?, ?)').run(`follow:${id}`, `follow-agents:${id}`, `untitled:${id}`, `titled:${id}`, `held:${id}`, `from:${id}`, pastKey(id));
+      this.db.prepare('DELETE FROM settings WHERE key IN (?, ?, ?, ?, ?, ?, ?, ?)').run(`follow:${id}`, `follow-agents:${id}`, `untitled:${id}`, `titled:${id}`, `held:${id}`, `ran-outside:${id}`, `from:${id}`, pastKey(id));
       this.db.prepare('DELETE FROM chats WHERE id = ?').run(id);
     });
   }

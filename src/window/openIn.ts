@@ -1,7 +1,9 @@
 // What the menus of a task and of a chat offer to open it in. The engine finds the folder, the program and the page itself.
 import { useEffect, useState } from 'react';
-import type { Id, OpenIn, OpenWith, Task } from '../shared/protocol';
+import { opensAsFile } from '../shared/plain-file';
+import type { Id, MergeCommits, OpenIn, OpenWith, Task, WindowCommandBody } from '../shared/protocol';
 import type { Run } from './components/chat';
+import type { MenuItem } from './components/parts';
 import { shortPath } from './model';
 
 export interface OpenLine {
@@ -11,7 +13,7 @@ export interface OpenLine {
   onPick(): void;
 }
 
-export const editorOf = (w: OpenWith | undefined): string | undefined => w?.editors.find((x) => x.id === w.editor)?.name;
+const editorOf = (w: OpenWith | undefined): string | undefined => w?.editors.find((x) => x.id === w.editor)?.name;
 
 // folder: null when there is none, as after Finish. link: from useLink.
 export function openLines(w: OpenWith | undefined, run: Run, of: { taskId: Id } | { chatId: Id }, folder: string | null, link: string | null): OpenLine[] {
@@ -25,6 +27,17 @@ export function openLines(w: OpenWith | undefined, run: Run, of: { taskId: Id } 
     ...(link ? [line('github', 'Open on GitHub', link)] : []),
   ];
 }
+
+// A changed file, by its place in the list that shows it. One that an editor could take for a project is shown in Finder.
+export function fileLine(w: OpenWith | undefined, run: (body: WindowCommandBody) => Promise<unknown>, taskId: Id, name: string, file: { at: MergeCommits; no: number }): OpenLine | null {
+  if (!w) return null;
+  const editor = opensAsFile(name) ? editorOf(w) : undefined;
+  const what = editor ? 'editor' : 'finder';
+  return { key: what, label: editor ? `Open in ${editor}` : 'Show in Finder', title: name, onPick: () => void run({ type: 'open_in', of: { taskId }, what, file }).catch(() => {}) };
+}
+
+// The menu of a task with these lines in it. They come last: one that comes or goes while it is open moves no other.
+export const withOpen = (items: readonly MenuItem[], opens: readonly MenuItem[]): MenuItem[] => [...items, ...(items.length && opens.length ? (['line'] as const) : []), ...opens];
 
 // The page of a task's branch once it is pushed. Asked again when the task changes, or `again` does, and when the window gets
 // the focus: a chat or the user may have pushed it.
