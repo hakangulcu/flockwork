@@ -48,7 +48,7 @@ export function linesFor(orch: string, openEnd: string | null = null): string {
 }
 
 // Runs the user's shell away from any terminal. Null: it did not end in time, or not well.
-function ask(shell: string, args: string[], env: NodeJS.ProcessEnv): Promise<string | null> {
+export function ask(shell: string, args: string[], env: NodeJS.ProcessEnv): Promise<string | null> {
   return new Promise((resolve) => {
     const child = spawn(shell, args, { env, stdio: ['ignore', 'pipe', 'ignore'], detached: true });
     let out = '';

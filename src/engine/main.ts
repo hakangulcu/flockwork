@@ -18,6 +18,7 @@ import { findGit } from './git-command.js';
 import { acquireLock, cleanEnv, watchParent } from './lifecycle.js';
 import { macPrograms } from './open-in.js';
 import { parseOrigins, startServer } from './server.js';
+import { addShellPath } from './shell.js';
 import { Store } from './store.js';
 
 let writeLog: ((line: string) => void) | null = null; // the log file itself, once the app that wrote it is gone
@@ -68,6 +69,7 @@ async function main(): Promise<void> {
     saveAccount: (entry) => updateAccountEntry(dataDir, entry),
     addAccountEntry: (entry) => addAccountEntry(dataDir, entry, home),
     removeAccountEntry: (entry) => removeAccountEntry(dataDir, entry, home),
+    beforeRescan: () => addShellPath(process.env), // for finding the CLIs, and for the chats
     rescanAccounts: (hidden) => loadAccountEntries(dataDir, home, process.env.PATH ?? '', hidden),
     accountsFile: path.join(dataDir, 'accounts.json'),
     programs: process.platform === 'darwin' ? macPrograms(home) : undefined,
