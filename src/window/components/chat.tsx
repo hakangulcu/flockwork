@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ImageCache } from '../state/images';
 import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type FileDiff, type Id, type ImageRef, type ImportChatsResult, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
-import { fold } from '../../shared/text';
+import { fold as foldLetters } from '../../shared/text';
 import { appWords, readIncoming, senderOf } from '../exchanges';
 import { preview } from '../markdown';
 import { answerTo } from '../chatNow';
@@ -206,13 +206,13 @@ export function Composer(props: ComposerProps) {
 
   // The "/" menu: while the first word is a command being typed.
   const typed = /^\/(\S*)$/.exec(draft)?.[1];
-  const query = fold(typed ?? '');
+  const query = foldLetters(typed ?? '');
   const matches =
     typed === undefined
       ? []
       : commandsOf(c)
-          .filter((x) => fold(x.name).includes(query))
-          .sort((a, b) => Number(!fold(a.name).startsWith(query)) - Number(!fold(b.name).startsWith(query)))
+          .filter((x) => foldLetters(x.name).includes(query))
+          .sort((a, b) => Number(!foldLetters(a.name).startsWith(query)) - Number(!foldLetters(b.name).startsWith(query)))
           .slice(0, 60);
   const menu = typed !== undefined && !menuShut && !list;
   const options = list ? list.choices.length : menu ? matches.length : 0;

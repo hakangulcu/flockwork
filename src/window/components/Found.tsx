@@ -110,7 +110,7 @@ export function History({ model, view, busy, onContinue, onRemove, onImport, clo
             <h3 title={shortPath(g.folder)}>{g.name}</h3>
             {g.chats.map(row)}
             {g.started.map((x) => (
-              <details key={x.key} open={words.length > 0 || undefined}>
+              <details key={x.key} open={!!typed || undefined}>
                 <summary>
                   {chatsText(x.chats.length)} started by {x.by}
                 </summary>
@@ -119,7 +119,7 @@ export function History({ model, view, busy, onContinue, onRemove, onImport, clo
             ))}
           </section>
         ))}
-        {!groups.length && <p className="note">{words.length ? `No closed chat matches “${filter.trim()}”.` : 'None yet. A chat that you close in a terminal is listed here for 14 days.'}</p>}
+        {!groups.length && <p className="note">{typed ? `No closed chat matches “${filter.trim()}”.` : 'None yet. A chat that you close in a terminal is listed here for 14 days.'}</p>}
         <p className="note">
           Kept for 14 days.{' '}
           <button className="lnk" onClick={onImport}>

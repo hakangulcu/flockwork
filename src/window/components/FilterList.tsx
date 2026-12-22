@@ -78,7 +78,7 @@ export function FilterList<T>({ items, idOf, textOf, label, placeholder, selecte
           </button>
         ))}
         {found.length > SHOWN && <p className="note">{found.length - SHOWN} more: type to find them.</p>}
-        {!found.length && words.length > 0 && <p className="note">Nothing matches “{filter.trim()}”.</p>}
+        {!found.length && fits && <p className="note">Nothing matches “{filter.trim()}”.</p>}
         {children}
       </div>
     </>
