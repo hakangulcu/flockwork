@@ -102,7 +102,7 @@ import {
   undoGeminiPlan,
 } from './adapters/gemini-common.js';
 import { logOf } from './adapters/gemini-log.js';
-import { EFFORTS, isPidAlive, killTree, listProcesses, nearest, processStart, realPath, slashName, type Process } from './adapters/common.js';
+import { EFFORTS, isPidAlive, killTree, nearest, processStart, realPath, slashName, type Process } from './adapters/common.js';
 import { appError, factsIn, isAuthError } from '../shared/clean.js';
 import { buildHandoverBrief, mapModelAndEffort, modelLimitLabel } from './handover.js';
 import { AtLimit } from './limits.js';
@@ -144,6 +144,7 @@ import { CalledChats } from './called.js';
 import { isRunAsk, probably, StartedChats } from './started.js';
 import { readTrail } from './trail.js';
 import { ChatFinder } from './finder.js';
+import { processTable, type ProcessTable } from './process-table.js';
 import { PeerMessages } from './peers.js';
 import { OutsideFollower, ranOutside, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
@@ -397,7 +398,7 @@ export interface EngineOptions {
   accountsFile?: string | null; // shown in Setup
   // How often chats open elsewhere are checked again, so one opened or closed outside the app is noticed (default 2 s).
   openElsewhereCheckMs?: number;
-  processes?: () => Promise<Process[]>; // every process on this Mac: where chats that are open outside are looked for
+  processes?: ProcessTable; // every process on this Mac: where chats that are open outside are looked for
   // How often watched outside session files are stat-polled alongside fs.watch (default 1 s).
   followPollMs?: number;
   mergeLook?: typeof MERGE_LOOK;
@@ -751,7 +752,7 @@ export class Engine {
         busy: () => [...this.chats.values()].some((c) => c.state === 'working' && this.accounts.get(c.accountId)?.provider !== 'local'),
         started: this.started,
         chatWith: (accountId, sessionId) => this.chatWith(accountId, sessionId),
-        processes: options.processes ?? listProcesses,
+        processes: options.processes ?? processTable(),
         accounts: () => [...this.accounts.values()].filter((a) => a.provider !== 'local'),
         adapterOf: (a) => this.adapters[a.provider],
         foundChats: () => [...this.chats.values()].filter((c) => c.found),

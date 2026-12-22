@@ -77,6 +77,11 @@ export async function claudeOpenSessions(accounts: readonly Account[], home: str
   return open;
 }
 
+// The processes that have a record. Only these can have a session open.
+export async function claudeOpenSigns(accounts: readonly Account[], home: string, ownPids: ReadonlySet<number>): Promise<string[]> {
+  return (await sessionRecords(recordDirs(accounts, home), true)).filter((r) => !ownPids.has(r.pid) && isPidAlive(r.pid)).map(checkedKey);
+}
+
 // Several accounts can have a file of the session: a chat that moves takes a copy with the same id along, which is the newer
 // file. The process writes to its own, so the last line says it, once it has written one.
 function ownerOf(accounts: readonly Account[], home: string, sessionId: string, cwd: string, p: Process): string | null {

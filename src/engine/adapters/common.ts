@@ -266,17 +266,30 @@ interface Tree {
 // After SIGKILL: a process the system cannot end must not hold its chat for good.
 const KILLED_WAIT_MS = 1_000;
 
+let nextGroups: Promise<string> | null = null; // it has not begun
+let lastGroups: Promise<string> = Promise.resolve('');
+
+// Every process with its parent and its group, from a ps that begins after the call. One at a time, and one for all who ask
+// while it runs: when the app stops, every chat asks.
+function groupsNow(): Promise<string> {
+  nextGroups ??= lastGroups = lastGroups.then(() => {
+    nextGroups = null;
+    return new Promise((resolve) => {
+      try {
+        execFile('ps', ['-A', '-o', 'pid=,ppid=,pgid='], (err, stdout) => resolve(err ? '' : stdout));
+      } catch {
+        resolve('');
+      }
+    });
+  });
+  return nextGroups;
+}
+
 // From one `ps` listing: signals go to the CLI's group and to every group led by one of its descendants (any other
 // descendant by pid), never to a group whose leader is not the CLI or below it. What is in the CLI's group counts as below
 // it: the CLI itself, or the shell of a user's command, may have ended before what it started.
 async function processTree(root: number): Promise<Tree> {
-  const listing = await new Promise<string>((resolve) => {
-    try {
-      execFile('ps', ['-A', '-o', 'pid=,ppid=,pgid='], (err, stdout) => resolve(err ? '' : stdout));
-    } catch {
-      resolve('');
-    }
-  });
+  const listing = await groupsNow();
   const below = new Map<number, { pid: number; pgid: number }[]>();
   const add = (parent: number, p: { pid: number; pgid: number }) => below.set(parent, [...(below.get(parent) ?? []), p]);
   for (const line of listing.split('\n')) {

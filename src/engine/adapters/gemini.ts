@@ -49,7 +49,7 @@ import { geminiBrainDir, geminiEnv, geminiHome, inspectSecondaryGemini, isSecond
 import { writeChatFolder } from './gemini-config.js';
 import { GeminiAgents } from './gemini-agents.js';
 import { firstGeminiPrompt, geminiSubagentIds, logOf, readGeminiTranscript, type Call } from './gemini-log.js';
-import { geminiOpenElsewhereIds, geminiOpenSessions, geminiOpenSince, ownGeminiPids, type GeminiPresenceOptions } from './gemini-presence.js';
+import { geminiOpenElsewhereIds, geminiOpenSessions, geminiOpenSigns, geminiOpenSince, ownGeminiPids, type GeminiPresenceOptions } from './gemini-presence.js';
 import { AGY_SCREEN_ENV, GeminiScreen } from './gemini-screen.js';
 import { loadPty } from './pty-screen.js';
 import { SessionLoadError, type AccountProbe, type Adapter, type ChatProcess, type ChatProcessEvent, type LimitsRead, type PromptImage, type StartOptions, type TurnUsage } from './types.js';
@@ -353,6 +353,8 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
     },
 
     openSessions: (accounts, processes, asked) => geminiOpenSessions(accounts, home, processes, options.presence, asked),
+
+    openSigns: (accounts) => geminiOpenSigns(accounts, home, command(), options.presence),
 
     openSince: geminiOpenSince,
 

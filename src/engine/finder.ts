@@ -14,6 +14,7 @@ import type { Account, Chat, Id, Project } from '../shared/protocol.js';
 import { realPath, type Process } from './adapters/common.js';
 import type { Adapter, DescribedSession, OpenSession } from './adapters/types.js';
 import { gitPlace, inTempFolder } from './repos.js';
+import type { ProcessTable } from './process-table.js';
 import type { StartedChats } from './started.js';
 
 const LOOK_MS = 2_000;
@@ -31,7 +32,7 @@ export interface FinderDeps {
   on(): boolean; // the switch in Setup
   busy(): boolean; // a chat works: it may start another one, which can be over in seconds
   started: StartedChats;
-  processes(): Promise<Process[]>;
+  processes: ProcessTable;
   accounts(): Account[];
   adapterOf(account: Account): Adapter | undefined;
   foundChats(): Chat[]; // on the map
@@ -109,7 +110,7 @@ export class ChatFinder {
       if (adapter?.openSessions) byProvider.set(adapter, [...(byProvider.get(adapter) ?? []), account]);
     }
     if (!byProvider.size) return;
-    const processes = await this.deps.processes();
+    const processes = await this.deps.processes(byProvider);
     if (!processes.length) return;
     const { started } = this.deps;
     await started.cutKnown;

@@ -7,6 +7,7 @@
 // lock file exists for a session, we fall back to checking recent writes (mtime) on the session's log/DB
 // files. Never reads any key, token or credential file.
 
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Account } from '../../shared/protocol.js';
@@ -192,6 +193,26 @@ export async function geminiOpenSessions(accounts: readonly Account[], realHome:
   return running.map((p) => {
     const a = asked.get(keyOf(p));
     return { pid: p.pid, sessionId: a?.lock?.sessionId ?? null, accountId: a?.lock?.accountId ?? null, cwd: a?.cwd ?? realHome, name: null, where: p.tty ? 'terminal' : 'other_app', headless: headless(p) };
+  });
+}
+
+// The processes with the name of agy, or of the file that it is a link to, and the folders where a conversation that is
+// opened for the first time leaves a file. pgrep takes a twentieth of what a ps of all processes takes.
+export async function geminiOpenSigns(accounts: readonly Account[], realHome: string, cli: string | null, opts: GeminiPresenceOptions = {}): Promise<string[] | null> {
+  const own = opts.ownPids ?? ownGeminiPids;
+  const names = [...new Set(['agy', ...(cli ? [path.basename(realPath(cli))] : [])])].map((n) => n.slice(0, 16).replace(/[^\w-]/g, '\\$&'));
+  const [pids, folders] = await Promise.all([pidsNamed(names.join('|')), signOf(accounts.map((a) => geminiPresenceDir(a, realHome)))]);
+  return pids && [...pids.filter((pid) => !own.has(pid)).map(String), `presence ${folders}`];
+}
+
+// Null: pgrep failed. It ends with 1 when there is none.
+function pidsNamed(pattern: string): Promise<number[] | null> {
+  return new Promise((resolve) => {
+    try {
+      execFile('/usr/bin/pgrep', ['-a', '-x', pattern], { timeout: 10_000 }, (err, stdout) => resolve(err && err.code !== 1 ? null : String(stdout).split('\n').filter(Boolean).map(Number)));
+    } catch {
+      resolve(null);
+    }
   });
 }
 
