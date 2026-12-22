@@ -437,8 +437,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const openNewChat = () => openNew();
   const openNewTask = () => openNew({ where: '+', coder: true });
   const newChatIn = (taskId: Id) => openNew({ where: 't:' + taskId });
-  const nextNeeding = (of: readonly Id[] = needing) => {
-    const next = of[(of.indexOf(sel ?? '') + 1) % of.length];
+  const nextNeeding = () => {
+    const next = needing[(needing.indexOf(sel ?? '') + 1) % needing.length];
     if (next) open(next);
   };
   // "/new" and "/resume" in a chat: the dialogs, for the place and the account of that chat.
@@ -930,7 +930,6 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         return;
     }
   };
-  const needingHere = needing.filter((id) => shown === 'all' || model.chat(id)?.projectId === shown);
   const onHome = (a: HomeAct) => {
     switch (a.do) {
       case 'chat':
@@ -1220,8 +1219,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           </Settings>
         )}
       </div>
-      <StatusBar hidden={!!settings} model={model} view={shown} needs={needingHere.length} status={status} engineNote={engineNote} onNeeds={() => nextNeeding(needingHere)} onSetup={openSetup}>
-        <Waiting model={model} view={shown} log={logShows} onPick={pickMessage} onLog={showLog} />
+      <StatusBar hidden={!!settings} model={model} needs={needing.length} status={status} engineNote={engineNote} onNeeds={nextNeeding} onSetup={openSetup}>
+        <Waiting model={model} log={logShows} onOpenChat={open} onLog={showLog} />
       </StatusBar>
       {demo === null && lastRun && (
         <MessageBar className="at-end" onDismiss={() => setLastRun(null)}>
