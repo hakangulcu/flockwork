@@ -155,7 +155,7 @@ import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatNa
 import { CalledChats } from './called.js';
 import { isRunAsk, probably, StartedChats } from './started.js';
 import { readPart } from './history.js';
-import { inside as holds, readTrail, timesIn } from './trail.js';
+import { inside as liesIn, readTrail, timesIn } from './trail.js';
 import { RAN_OUTSIDE, recordEnds, TITLED, writeRecord } from './record.js';
 import { ChatFinder, CLOSED_STAYS_MS } from './finder.js';
 import { ClaudeApp } from './claude-app.js';
@@ -1462,6 +1462,14 @@ export class Engine {
     throw new Error(`${where}, and ${apart} is kept separate. Go on with it in the Claude app, or ${back}turn off "Keep it separate from the other accounts" for ${apart} in Setup.`);
   }
 
+  // The same for a chat of the app, which may have gone on in the Claude app since it last ran here.
+  private async assertRanHere(chat: Chat): Promise<void> {
+    const account = this.accounts.get(chat.accountId);
+    if (!account || !chat.sessionId) return;
+    const runsOn = await this.adapters[account.provider]?.ranOn?.([...this.accounts.values()], account, chat.sessionId, chat.cwd).catch(() => null);
+    if (runsOn !== undefined) this.assertNoWallToFolder({ accountId: account.id, found: 'claude_app', runsOn }, chat.name);
+  }
+
   private moveWallReason(fromAccountId: Id, toAccountId: Id): string | null {
     if (this.canAccountsMove(fromAccountId, toAccountId)) return null;
     const company = this.policy.moving(fromAccountId, toAccountId);
@@ -2629,6 +2637,8 @@ export class Engine {
       if (r.startGen !== gen) throw new Error('Stopped before it started.');
       const blocked = this.cannotRun(account) ?? this.rulesFor(chat.projectId, chat.taskId).closed?.[account.provider];
       if (blocked) throw new Error(blocked);
+      await this.assertRanHere(chat);
+      if (r.startGen !== gen) throw new Error('Stopped before it started.');
       this.settleFork(chat);
       let handoff = this.store.handoff(chat.id);
       let fork = handoff?.fork;
@@ -3994,6 +4004,7 @@ export class Engine {
       const code = await this.codeFacts(chat);
       const turn = this.inLine();
       if (turn) await turn;
+      await this.assertRanHere(chat);
 
       // Re-check invariants after awaiting process exit.
       if (this.closing) throw new Error('The app is closing.');
@@ -4382,6 +4393,7 @@ export class Engine {
   private async startFreshChat(chat: Chat): Promise<Chat> {
     if (this.atLimit.isMoving(chat.id)) throw new Error(`"${chat.name}" is already moving.`);
     if (await this.stillOpenElsewhere(chat)) throw new Error(`"${chat.name}" is open elsewhere: read only until it is closed there.`);
+    await this.assertRanHere(chat);
     const done = this.doneText(chat);
     if (done) throw new Error(done);
     const r = this.runtime(chat.id);
@@ -6997,7 +7009,7 @@ export class Engine {
 
   // When a session that worked in this folder came into the task: one in its worktree did from the start.
   private cameInto(task: Task, cwd: string): IsoTime {
-    return this.worktreesOf(task).some((f) => holds(f, cwd)) ? task.createdAt : this.iso();
+    return this.worktreesOf(task).some((f) => liesIn(f, cwd)) ? task.createdAt : this.iso();
   }
 
   // The chat goes to another task or folder, or out of its task. What it did stays with the task where it did it.
@@ -8868,7 +8880,7 @@ export class Engine {
     const transcript = (await adapter.readTranscript?.(account, existing.sessionId, existing.cwd).catch(() => null)) ?? null;
     const runsOn = await adapter.ranOn?.([...this.accounts.values()], account, existing.sessionId, existing.cwd).catch(() => null);
     const known = this.removedChat(account.id, item.sessionId) ?? this.foundChat(account.id, item.sessionId);
-    if (known) this.assertNoWallToFolder(known, known.name);
+    if (known && !runsOn) this.assertNoWallToFolder(known, known.name); // what the file says for certain is newer
     if (runsOn !== undefined) this.assertNoWallToFolder({ accountId: account.id, found: 'claude_app', runsOn }, known?.name ?? existing.name ?? existing.title);
     const id = known ? undefined : await this.store.linesAhead(pastLines(transcript));
     this.project(project.id); // throws when it was removed during the wait
