@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { ChatProcessEvent } from '../../src/engine/adapters/types.js';
 import { normalizedAccountKey } from '../../src/engine/accounts.js';
 import { parseSharingConsent } from '../../src/engine/sharing.js';
+import { Store } from '../../src/engine/store.js';
 import type { RuleSet, TranscriptItem } from '../../src/shared/protocol.js';
 import { gate, startHarness, type Harness, type TurnContext } from './harness.js';
 
@@ -32,13 +33,20 @@ const read = (name: string) => (h.engine as unknown as { readings: { refreshLimi
 const told = () => h.events.flatMap((e) => (e.type === 'notify' ? [`${e.title} | ${e.body}`] : []));
 const transcript = async (name: string) => (await h.cmd<{ item: TranscriptItem }[]>({ type: 'get_transcript', chatId: id(name), afterSeq: 0 })).map((e) => e.item);
 
-function rule(mode: 'order' | 'off', names = ACCOUNTS.map((a) => a.name)): Promise<unknown> {
+function rule(mode: 'order' | 'off', names = ACCOUNTS.map((a) => a.name), allowed?: string[]): Promise<unknown> {
   const accounts = names.map((n) => h.account(n).id);
   const rules: RuleSet = {
-    scope: { level: 'app' }, allowedAccounts: null, allowedProviders: null, defaults: { accountId: null, model: null, effort: null },
+    scope: { level: 'app' }, allowedAccounts: allowed?.map((n) => h.account(n).id) ?? null, allowedProviders: null, defaults: { accountId: null, model: null, effort: null },
     mayPublish: null, maxChatAgeMinutes: null, handover: { mode, accounts }, text: '',
   };
   return h.cmd({ type: 'set_rules', rules });
+}
+
+// Keep separate, in one group.
+function separate(...names: string[]): void {
+  const consent = { decidedAt: FAR, choices: {}, separate: true, group: 'separate:both' };
+  const accounts = Object.fromEntries(names.map((n) => [normalizedAccountKey(h.account(n), h.dataDir), { ...consent, accountId: h.account(n).id }]));
+  (h.engine as unknown as { sharingConsent: unknown }).sharingConsent = parseSharingConsent(JSON.stringify({ accounts }));
 }
 
 // A chat works a little, and then hits the limit of its account while that is in `full`. `late`: what it does before its turn ends.
@@ -674,9 +682,7 @@ it('Keep separate: a cut turn passes over such an account, and does not leave on
   const more = ['Third', 'Fourth'].map((name) => ({ ...ACCOUNTS[1]!, name, configDir: `~/.claude-${name}` }));
   await start({ accounts: [...ACCOUNTS, ...more] });
   await h.setup({ A: 'Work', B: 'Personal' });
-  const consent = { decidedAt: FAR, choices: {}, separate: true, group: 'separate:both' };
-  const accounts = Object.fromEntries(['Personal', 'Third'].map((n) => [normalizedAccountKey(h.account(n), h.dataDir), { ...consent, accountId: h.account(n).id }]));
-  (h.engine as unknown as { sharingConsent: unknown }).sharingConsent = parseSharingConsent(JSON.stringify({ accounts }));
+  separate('Personal', 'Third');
   await rule('order', ['Personal', 'Third', 'Fourth']);
   looked.open();
   full = { Work: FAR, Personal: FAR };
@@ -698,26 +704,35 @@ it('with the rule off, a chat on an account that reads as full still gets a mess
   expect(at('A')).toBe('Work');
 });
 
-it('a limit that will be full before it resets: said once, to who has a chat at work that stops there, and kept over a restart', async () => {
+// The app with a clock of its own. begin: it starts, also again; work: Work uses 3 points in 5 minutes for so long.
+function byTheClock() {
   const { dataDir } = h;
-  await h.close(true);
   let now = Date.now();
   const resets = new Date(now + 300 * 60_000).toISOString();
-  const begin = async () => {
+  used = { Work: 50 };
+  const begin = async (between: (kept: Store) => void = () => {}): Promise<void> => {
+    await h.close(true);
+    const kept = new Store(dataDir);
+    between(kept);
+    kept.close();
     await start({ dataDir, now: () => now });
     h.claude.readLimits = async (a) => ({ fiveHour: { usedPct: used[a.name] ?? 5, resetsAt: resets }, weekly: { usedPct: 5, resetsAt: FAR } });
   };
-  const work = async (minutes: number) => {
+  const work = async (minutes: number): Promise<void> => {
     for (let m = 0; m < minutes; m += 5) {
       now += 5 * 60_000;
       used.Work! += 3;
       await read('Work');
     }
   };
+  return { begin, work, resets };
+}
+const warned = () => told().filter((t) => t.startsWith('Work will be full at '));
+
+it('a limit that will be full before it resets: said once, to who has a chat at work that stops there, and kept over a restart', async () => {
+  const { begin, work, resets } = byTheClock();
   const pace = () => h.engine.snapshot().limits.find((l) => l.accountId === h.account('Work').id)!.pace;
-  const warned = () => told().filter((t) => t.startsWith('Work will be full at '));
   const listed = () => JSON.parse(h.engine.toolListChats(id('Other')).text).limitsLeft.map((l: { fullAtThisPace?: string }) => l.fullAtThisPace);
-  used = { Work: 50 };
   await begin();
   const turn = gate();
   h.scripts.set('A', () => turn.promise.then(() => 'done'));
@@ -736,7 +751,6 @@ it('a limit that will be full before it resets: said once, to who has a chat at 
   turn.open();
   await h.waitFor(() => done('A'), 'its end');
 
-  await h.close(true);
   await begin();
   h.scripts.set('A', () => new Promise(() => {}));
   await send('A', 'more');
@@ -748,4 +762,31 @@ it('a limit that will be full before it resets: said once, to who has a chat at 
   used.Work = 97;
   await work(5);
   expect(pace()).toBeUndefined();
+});
+
+it.each([
+  ['has room', async () => {}, ' Start new chats on another account, or move one between two turns.'],
+  ['is full too', async () => void ((used.Personal = 100), await read('Personal')), ''],
+  ['is not allowed by the rules of the chat', () => rule('off', ACCOUNTS.map((a) => a.name), ['Work']), ''],
+  ['is kept separate', async () => separate('Personal'), ' Start new chats on another account.'],
+])('the warning says only what can be done: the other account %s', async (_, given, advice) => {
+  const { begin, work } = byTheClock();
+  await begin();
+  await rule('off');
+  await given();
+  h.scripts.set('A', () => new Promise(() => {}));
+  await send('A', 'the job');
+  await h.waitFor(() => h.chat('A').state === 'working', 'its turn');
+  await work(40);
+  expect(warned().map((t) => t.split('A works on it.')[1])).toEqual([advice]);
+});
+
+it.each(['{"cut', 'null', `{"Work":{"fiveHour":{"resetsAt":${Date.parse(FAR)}}}}`])('settings of the app that are damaged (%s) count as missing: it starts, and reads limits', async (damaged) => {
+  const { begin, work } = byTheClock();
+  const account = h.account('Work').id;
+  await begin((kept) => {
+    for (const key of ['limitCuts', 'limitEnded', 'contextWindows', 'startedRuns', 'limitPace']) kept.putSetting(key, damaged.replace('Work', account));
+  });
+  await work(5);
+  expect(h.engine.snapshot().limits.find((l) => l.accountId === account)!.fiveHour!.usedPct).toBe(53);
 });

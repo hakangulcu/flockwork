@@ -12,6 +12,7 @@ import type { Chat, Id, IsoTime, Message, TranscriptEvent } from '../shared/prot
 import { runsPrint, type Process } from './adapters/common.js';
 import type { OpenSession } from './adapters/types.js';
 import { loadFollowCursor } from './outside.js';
+import { isMap, isNumber, isText, listOf, saved } from './saved.js';
 import { RUN_ID, type Store } from './store.js';
 
 const KEPT = 'startedRuns';
@@ -46,6 +47,8 @@ interface Runs {
   open: { ask: Id; by: Id; reply: { text: string; at: IsoTime } | null; final: boolean; why: string | null; key: string } | null;
   runs: Run[];
 }
+
+const isRuns = (v: unknown): v is Runs => isMap(v) && isText(v.chatId) && isNumber(v.seq) && Array.isArray(v.runs) && v.runs.every(isMap);
 
 // A command that names a session, as called.ts read it.
 export interface Call {
@@ -96,7 +99,7 @@ export class StartedChats {
   cutCommands: readonly CutCommand[] = []; // of these chats, without a result
 
   constructor(private readonly deps: StartedDeps) {
-    this.kept = JSON.parse(deps.store.setting(KEPT) ?? '[]') as Runs[];
+    this.kept = listOf(saved(deps.store, KEPT), isRuns);
   }
 
   // The engine that ran these CLIs died.

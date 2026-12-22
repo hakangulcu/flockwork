@@ -104,10 +104,11 @@ import {
 import { logOf } from './adapters/gemini-log.js';
 import { EFFORTS, isPidAlive, killTree, listProcesses, nearest, processStart, realPath, slashName, type Process } from './adapters/common.js';
 import { appError, factsIn, isAuthError } from '../shared/clean.js';
-import { buildHandoverBrief, mapModelAndEffort, modelLimitLabel, pickHandoverAccount } from './handover.js';
+import { buildHandoverBrief, claudeModelKey, mapModelAndEffort, modelLimitLabel, pickHandoverAccount } from './handover.js';
 import { AtLimit } from './limits.js';
 import { LimitReadings, type LIMITS_POLL } from './limit-readings.js';
 import { paceLine, paceNews } from './pace.js';
+import { isNumber, mapOf, saved } from './saved.js';
 import { ImageStore, inspectImage } from './images.js';
 import { Screens, type Viewer } from './screens.js';
 import { accountKey, normalizeLocalConfig, normalizedAccountKey, parseHiddenAccounts, parseRemovedAccounts, pickNewAccountLook, sameAccount, unusableAccountFolders, type AccountEntry } from './accounts.js';
@@ -631,7 +632,7 @@ export class Engine {
     this.ownScreen = { claude: this.store.setting('claudeScreen') !== 'off', gemini: this.store.setting('geminiScreen') !== 'off', local: false };
     this.loopBrake = this.store.setting('loopBrake') !== 'off';
     this.showOpenChats = this.store.setting('showOpenChats') !== 'off';
-    this.contextWindows = JSON.parse(this.store.setting('contextWindows') ?? '{}') as Record<string, number>;
+    this.contextWindows = mapOf(saved(this.store, 'contextWindows'), isNumber);
     this.chatsCrossAccount = this.store.setting('chatsCrossAccount') !== 'false';
     this.setupCompletedAt = this.store.setting('setupCompletedAt') ?? null;
     this.setupOpenedAt = this.store.setting('setupOpenedAt') ?? null;
@@ -2215,8 +2216,17 @@ export class Engine {
         triedAccounts: new Set(), cannotRun: (a) => this.cannotRun(a), isWalled: (from, to) => !this.canAccountsMove(from, to), now: this.now(),
         requiredModel: model, currentModel: chat.model, currentEffort: chat.effort,
       });
-    const others = [...this.accounts.values()].some((a) => a !== account && a.provider !== 'local' && !this.cannotRun(a));
-    for (const n of paceNews(limits, account, this.chats.values(), this.now(), others, (c, model) => !moves(c, model))) {
+    // The accounts with room that the rules of this chat allow. Two Gemini accounts of one address have one limit.
+    const elsewhere = (chat: Chat, model: string | null) => {
+      const rules = this.rulesFor(chat.projectId, chat.taskId);
+      const own = account.provider === 'claude' ? claudeModelKey(chat.model, account.models) : null;
+      const room = [...this.accounts.values()].filter((a) =>
+        a !== account && a.provider !== 'local' && !this.cannotRun(a) && !accountRefusal(rules, a) && !this.readings.accountFull(a.id).full && !this.readings.modelFull(a.id, model).full &&
+        !(a.provider === 'gemini' && account.provider === 'gemini' && a.email && a.email.toLowerCase() === account.email?.toLowerCase()));
+      const moves = !chat.openElsewhere && !chat.found && room.some((a) => this.canAccountsMove(account.id, a.id) && !(a.provider === 'claude' && this.readings.modelFull(a.id, own).full));
+      return { opens: room.length > 0, moves };
+    };
+    for (const n of paceNews(limits, account, this.chats.values(), this.now(), (c, model) => !moves(c, model), elsewhere)) {
       if (this.readings.paces.tell(accountId, n.p)) this.notify(n.chat, n.title, n.body);
     }
   }

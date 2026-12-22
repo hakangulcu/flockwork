@@ -14,6 +14,7 @@ import type { LimitReadings } from './limit-readings.js';
 import { Brake, changed, errandOf, inWords, NONE, partsOf, type HeldTurn, type Hit, type LimitState, type Look, type Move, type Wait } from './limit-state.js';
 import { noManager } from './ranks.js';
 import { accountRefusal, type MergedRules } from './rules.js';
+import { isText, listOf, saved } from './saved.js';
 import type { Store } from './store.js';
 
 // Work that waited at a limit and goes on by itself. `to`: on which account; null when that failed.
@@ -90,8 +91,8 @@ export class AtLimit {
   private readonly dropped = new Map<Id, { cut: boolean; who: string; turn: Turn }>(); // the start of the app took them off their limit (drop)
 
   constructor(private readonly host: LimitsHost) {
-    this.cutChats = new Set(JSON.parse(host.store.setting('limitCuts') ?? '[]') as Id[]);
-    this.ended = new Set(JSON.parse(host.store.setting('limitEnded') ?? '[]') as Id[]);
+    this.cutChats = new Set(listOf(saved(host.store, 'limitCuts'), isText));
+    this.ended = new Set(listOf(saved(host.store, 'limitEnded'), isText));
   }
 
   private of(chatId: Id): ChatAtLimit {
