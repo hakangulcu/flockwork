@@ -460,21 +460,24 @@ export function lettering(m: Model): Lettering {
   if (known.now && !look && !tries && by === 0 && farthest(is, known.is) === 0 && known.tried === passing && known.now.lines.every((l, i) => l.t === talks[i]!.t && l.hot === talks[i]!.hot)) return known.now;
   known.is = is;
   if (known.came) m.moving = true;
+  const moved = !looked || farthest(at.cards, looked.at.cards) > CHANGED;
   if (look) [known.looked, known.outs] = [{ at, k: m.k, news, fits: m.auto, window, outs: lie }, outs];
   if (still) known.tried = passing;
-  known.now = placed(m, known, talks, look, look || tries);
+  known.now = placed(m, known, talks, look, look || tries, moved);
   if (known.gone.size && !m.held) m.moving = true; // they come back in the next frame that stands still
   return known.now;
 }
 
-function placed(m: Model, known: Known, talks: TalkLine[], look: boolean, tries: boolean): Lettering {
+function placed(m: Model, known: Known, talks: TalkLine[], look: boolean, tries: boolean, moved: boolean): Lettering {
   const { places, gone } = known;
   const wires = wiresOf(m, known, talks);
   const tips: Lettering['tips'] = new Map();
   const items = itemsOf(m, known, talks, wires, tips);
   const things = thingsOf(m);
-  const goal = look && m.auto ? wanted(m) : null;
-  const seen = (b: Box) => !goal || inSight(m, b, goal);
+  // Places that he sees come first. By hand what has its place out of sight keeps it, unless a card stands elsewhere now.
+  const goal: Look = m.auto && look ? wanted(m) : (m.aim ?? [m.k, m.tx, m.ty]);
+  const seen = (b: Box) => inSight(m, b, goal);
+  const leaves = look && (m.auto || moved);
   if (look) {
     gone.clear();
     // Of who is gone nothing is kept.
@@ -538,10 +541,12 @@ function placed(m: Model, known: Known, talks: TalkLine[], look: boolean, tries:
     const there = { boxes: taken, lines: lasting.filter((l) => l.id !== o.line!.id) };
     const kept = boxOf(o, had);
     let place = kept && stands(kept, there, o.line) && (had!.form !== COUNT || isAlone(kept, there.lines)) ? had! : null;
-    if ((o.passing ? tries && !place : look) && (!place || place.form > 0 || !seen(kept!))) {
+    const hidden = leaves && !!kept && !seen(kept);
+    if ((o.passing ? tries && !place : look) && (!place || place.form > 0 || hidden)) {
       const later = rest.slice(i + 1).map((q) => boxOf(q, places.get(q.id))).filter((b) => b !== null);
-      const next = placeOf(o.line, o.forms.map((f, n) => (f && (!place || n < place.form || !seen(kept!)) ? f.size : null)), there, later, seen, COUNT);
-      if (next && (!place || next.form < place.form || (!seen(kept!) && seen(boxOf(o, next)!)))) place = next;
+      const next = placeOf(o.line, o.forms.map((f, n) => (f && (!place || n < place.form || hidden) ? f.size : null)), there, later, seen, COUNT);
+      const better = !next || !place || (seen(boxOf(o, next)!) ? next.form < place.form || hidden : next.form < place.form && !seen(kept!));
+      if (next && better) place = next;
       if (place) places.set(o.id, place);
       else places.delete(o.id);
     } else if (!place && had && !o.passing) gone.add(o.id);

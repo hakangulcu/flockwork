@@ -22,6 +22,8 @@ import { recountRows } from './rows';
 import { AGAIN, clock, joinedTo, latest, short, stateOf, sync, topOf } from './world';
 
 vi.stubGlobal('Path2D', class {});
+// The afternoon of today: just after midnight a time of yesterday has its day before it.
+vi.useFakeTimers({ toFake: ['Date'], now: new Date().setHours(15, 0, 0, 0) });
 const NOW = Date.now();
 const css = readFileSync(new URL('./values.css', import.meta.url), 'utf8');
 const values = valuesOf((n) => new RegExp(`${n}:([^;}]+)`).exec(css)![1]!);
@@ -1867,6 +1869,26 @@ it('after a drop the words of a talk stand beside its line as it is drawn, also 
     expect(mine.length).toBeGreaterThan(0);
     for (const w of mine) expect([w.s, lines.some((l) => l.points.some(([x, y]) => x > w.x0 - 60 && x < w.x1 + 60 && y > w.y0 - 90 && y < w.y1 + 90))]).toEqual([w.s, true]);
   }
+});
+
+it('after a drop the words stand where he sees them if there is room, and moving the map leaves them there', () => {
+  // Two talks share the way at the right side of the first, and right of that way the window ends.
+  const day = spoken('ahg', '', [['a', 'h', 6, TOLD[3]!], ['g', 'a', 2, TOLD[2]!]]);
+  const m = open(day, 2324, 1189);
+  rest(m);
+  byHand(m);
+  const { x, y } = corner(m, m.byId.get('a') as Chat);
+  m.tx = m.VW - (x + 2 * half(m) + 70) * m.k;
+  m.ty = 200 - y * m.k;
+  put(m, day, { h: { x: x - 160, y: y + 400 }, g: { x: x - 160, y: y + 560 } });
+  const read = () => drawn(m).words.map((w) => w.s);
+  for (const b of (drawn(m), m.lettering!.now!.blocks.filter((q) => q.of !== 'you'))) expect(read()).toEqual(expect.arrayContaining(b.rows.map((q) => q.s)));
+  expect(new Set(m.lettering!.now!.blocks.map((b) => b.of))).toEqual(new Set(['a|h', 'a|g']));
+  expect(faults(drawn(m))).toEqual([]);
+  const was = placesNow(m);
+  m.tx -= 900;
+  read();
+  expect(placesNow(m)).toEqual(was);
 });
 
 it('words go while he holds a card over them, and come back when he let go elsewhere; nothing is cut, and the others stay', () => {
