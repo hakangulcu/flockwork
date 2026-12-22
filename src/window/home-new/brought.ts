@@ -5,7 +5,7 @@ import type { Chat, ChatAgent, Id, IsoTime, Provider, TranscriptItem, UserQuesti
 import { toolArgs } from '../../shared/describe';
 import { teams, type Team } from '../../shared/map-data';
 import { chatSays, isNew, lineOf, nameOf, taskSays, type Says } from '../../shared/says';
-import { LOW_LEFT, Model, asksThere, clock, foundPlace, isWorking, limitsText, resetTime, shortPath } from '../model';
+import { LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking, limitsText, resetTime, shortPath } from '../model';
 import { foundFolders, fullUntil, needCards, readyTasks, type FoundFolder, type Merges, type NeedCard, type ReadyTask } from '../home';
 import { dayOf } from '../projects/columns';
 import type { Thing } from '../side/thing';
@@ -353,9 +353,9 @@ export function homeNow(model: Model, pieces: Piece[], lookedAt: string): HomeNo
   const waiting = pieces.flatMap((p) => p.waits).filter((w) => at.waits.some((c) => c.id === w.card.id));
   return {
     offline: model.offline,
-    title: model.offline ? 'Not connected' : titleOf(at.waits.length, waiting[0]),
+    title: model.offline ? 'Not connected' : at.reads && !at.waits.length ? STILL_READING : titleOf(at.waits.length, waiting[0]),
     asks: at.waits.length > 0,
-    lines: model.offline ? ['What stands here is from before. What the chats do now is not known.'] : [`${newsLine(news, from, model.now)} · ${atWorkWords(at) || (at.waits.length ? 'Nobody else is at work' : 'Nobody is at work')}`, ...accountLines(model), ...movedLines(model, lookedAt)],
+    lines: model.offline ? ['What stands here is from before. What the chats do now is not known.'] : [at.reads ? (at.waits.length ? STILL_READING : '') : `${newsLine(news, from, model.now)} · ${atWorkWords(at) || (at.waits.length ? 'Nobody else is at work' : 'Nobody is at work')}`, ...accountLines(model), ...movedLines(model, lookedAt)].filter(Boolean),
     pieces,
     folders: model.ownProjects.length ? null : foundFolders(model),
   };

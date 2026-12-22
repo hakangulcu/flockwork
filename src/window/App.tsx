@@ -36,7 +36,7 @@ import { readyTasks, type Merges } from './home';
 import { beneath, whatShuts, type Spot } from './state/back';
 import { useLookedAt } from './state/look-back';
 import { preview } from './markdown';
-import { Model, awaitsAnswer, goesOnNow, isRunning, readNow, withoutProject } from './model';
+import { Model, STILL_READING, awaitsAnswer, goesOnNow, isRunning, readNow, withoutProject } from './model';
 import { wholeTask } from './trail';
 import type { PaletteAction } from './palette';
 import { heldAgain, matchShortcut } from './shortcuts';
@@ -1126,7 +1126,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       {offbar}
       <div className="over">
         <Empty>
-          <p>{model.app.showOpenChats ? 'No chat is open on this Mac: start one here, or in a terminal, and it shows here by itself.' : 'No chats yet: start one here.'}</p>
+          <p>{model.app.readsOpenChats ? `${STILL_READING}.` : model.app.showOpenChats ? 'No chat is open on this Mac: start one here, or in a terminal, and it shows here by itself.' : 'No chats yet: start one here.'}</p>
           {noAccount && <p>{noAccount}</p>}
           <Actions>
             {noAccount && (

@@ -6,7 +6,7 @@ import { Card, Said, Sign, Time, lasted } from '../calm/parts';
 import { Icon } from '../components/icons';
 import { Menu } from '../components/parts';
 import { atWorkWords, countOf, NOBODY_WAITS } from '../counts';
-import { clock, type Model } from '../model';
+import { clock, STILL_READING, type Model } from '../model';
 import { sameThing, type Thing } from '../side/thing';
 import { kept as same } from '../state/same';
 import { useSession } from '../state/session';
@@ -212,8 +212,8 @@ export function ProjectsPage(props: ProjectsPageProps) {
         <header className="pj-top">
           {!model.offline && (
             <h1>
-              {atWorkWords(total) || 'Nobody is at work'}
-              {atWork.length > 0 && atWork.length < all.length && ` in ${atWork.length === 1 ? atWork[0]!.name : `${atWork.length} of ${all.length} projects`}`}
+              {total.reads ? STILL_READING : atWorkWords(total) || 'Nobody is at work'}
+              {!total.reads && atWork.length > 0 && atWork.length < all.length && ` in ${atWork.length === 1 ? atWork[0]!.name : `${atWork.length} of ${all.length} projects`}`}
             </h1>
           )}
           {notes.length > 0 && (
@@ -226,7 +226,7 @@ export function ProjectsPage(props: ProjectsPageProps) {
               {notes.length > 3 && <span>and {notes.length - 3} more</span>}
             </p>
           )}
-          {calm && !model.offline && (
+          {calm && !model.offline && !total.reads && (
             <p>{atWorkWords(total) || !lastOne?.last ? NOBODY_WAITS : `${NOBODY_WAITS}. Last answer ${whenOf(lastOne.last.at, model.now)}, in ${lastOne.name}.`}</p>
           )}
           {through.map(({ c, first, more }) => (

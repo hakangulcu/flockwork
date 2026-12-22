@@ -28,7 +28,7 @@ export interface WingsProps {
   app: MapState;
   transcripts: Readonly<Record<Id, readonly TranscriptEvent[]>>;
   project: Id;
-  counts?: { waits: readonly { id: string }[]; chats: number; agents: number }; // who waits and who is at work, as all pages count it; else the map counts
+  counts?: { waits: readonly { id: string }[]; chats: number; agents: number; reads: boolean }; // who waits and who is at work, as all pages count it; else the map counts
   offline?: boolean; // the state is old
   opened: Thing | null; // it stays lit with all it is joined to, the rest steps back
   sideWidth?: number; // px at the right that the side covers
@@ -396,7 +396,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
                 {say.asks.text}
               </button>
             ) : (
-              !offline && !say.failed && !say.limits && <span>{NOBODY_WAITS}</span>
+              !offline && !counts?.reads && !say.failed && !say.limits && <span>{NOBODY_WAITS}</span>
             )}
             {say.failed > 0 && (
               <button className="c-link" data-is="failed" onClick={many([...failedOnes(m), ...m.chats.filter((c) => c.now.state === 'crashed')], 'failed')}>

@@ -272,7 +272,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
             ))}
           </svg>
           <header className="hn-head" style={shift ? { transform: `translateX(${shift}px)` } : undefined}>
-            <h1 data-asks={home.asks || undefined}>{empty ? 'Nobody works for you yet' : home.title}</h1>
+            <h1 data-asks={home.asks || undefined}>{empty && !model.app.readsOpenChats ? 'Nobody works for you yet' : home.title}</h1>
             {empty ? <p>What should be done first?</p> : home.lines.map((l) => <p key={l}>{l}</p>)}
             {noAccount && !empty && (
               <p>
