@@ -1,10 +1,10 @@
-// The agents of a chat, drawn as tray.ts has them: under its card, or unfolded as a whole tree at the bottom of its area.
+// The agents of a chat: on its card, or unfolded as a whole tree at the bottom of its area.
 import type { Chat, ChatAgent, Id } from '../../shared/protocol';
 import { agentDot } from '../agents';
-import { Button, Dots, Sign } from '../components/parts';
-import { agentsText } from '../taskFold';
+import { Button, Sign } from '../components/parts';
+import { agentsText, countsOf } from '../taskFold';
 import type { Tree } from './layout';
-import { DOT, countsText, footIn, linesOf, type AgentLine } from './tray';
+import { MANY_AGENTS, countsText, linesOf, tallyText, type AgentLine } from './tray';
 
 const nameOf = (a: ChatAgent) => a.name || a.kind || 'Agent';
 const doing = (a: ChatAgent) => (a.state === 'working' ? (a.step ?? 'Working') : a.state === 'done' ? 'Done' : 'Failed');
@@ -32,32 +32,35 @@ const Count = ({ agents }: { agents: readonly ChatAgent[] }) => (
   </>
 );
 
-export function AgentFoot({ c, x, y, w, room, onAgent, onFold }: { c: Chat; x: number; y: number; w: number; room: number } & Acts) {
-  const foot = footIn(c, room);
-  if (!foot) return null;
+// On its card: a few by their names, else how many there are and how far they got.
+export function AgentsOf({ c, names, onAgent, onOpen }: { c: Chat; names: boolean; onAgent(id: Id): void; onOpen(): void }) {
   const agents = c.agents!;
-  const all = { title: 'Show each of them, and who started whom', 'aria-expanded': false, onClick: () => onFold('') };
+  if (names)
+    return (
+      <div className="ags">
+        {linesOf(agents).map((l) => (
+          <div className="al" key={l.key} style={{ '--d': l.depth } as React.CSSProperties}>
+            <Agent a={l.a!} onAgent={onAgent} />
+          </div>
+        ))}
+      </div>
+    );
+  const n = countsOf(agents);
+  const many = agents.length >= MANY_AGENTS;
+  const part = (of: number) => ({ width: `${(100 * of) / agents.length}%` });
+  const all = `${agentsText(agents.length)}: ${[n.working && `${n.working} work`, n.failed && `${n.failed} failed`, n.done && `${n.done} done`].filter(Boolean).join(', ')}`;
   return (
-    <div className="foot" style={{ left: x, top: y, width: w, height: foot.h }}>
-      {foot.as === 'count' && (
-        <button className="an" {...all}>
-          <Sign is={agentDot(agents.find((a) => a.state === 'working') ?? agents.find((a) => a.state === 'failed') ?? agents[0]!)} />
-          <Count agents={agents} />
-        </button>
-      )}
-      {foot.as === 'lines' && linesOf(agents).map((l, i, all) => <Line key={l.key} l={l} up={upOf(all, i)} onAgent={onAgent} onFold={onFold} />)}
-      {foot.as === 'cluster' && (
-        <div className="cluster">
-          <button className="an" {...all}>
-            <Count agents={agents} />
-          </button>
-          <Dots dots={agents.map((a) => ({ id: a.id, state: a.state, name: `${nameOf(a)}: ${doing(a)}` }))} cols={Math.floor((w - 24) / DOT)} pitch={DOT} onPick={onAgent} />
-          {foot.failed.map((a) => (
-            <Agent key={a.id} a={a} onAgent={onAgent} />
-          ))}
-        </div>
-      )}
-    </div>
+    <button className="ags count" title={`${all}\nClick to see each of them, and who started whom`} aria-label={all} aria-expanded={false} onClick={onOpen}>
+      <span>
+        <b>{agentsText(agents.length)}</b>
+        {!many && <span>{tallyText(agents)}</span>}
+      </span>
+      {many && <span className="tally">{tallyText(agents)}</span>}
+      <span className="bar">
+        {n.failed > 0 && <i className="failed" style={part(n.failed)} />}
+        {n.working > 0 && <i className="working" style={part(n.working)} />}
+      </span>
+    </button>
   );
 }
 
@@ -87,10 +90,10 @@ export function AgentTree({ c, x, y, box, open, onAgent, onFold }: { c: Chat; x:
     <section className="agent-tree" style={{ left: x, top: y, width: box.w, height: box.h }} aria-label={`Agents of ${c.name}`}>
       <header>
         <b>{c.name}</b>
-        <span>{[agentsText(c.agents!.length), countsText(c.agents!)].filter(Boolean).join(', ')}</span>
         <Button small aria-expanded onClick={() => onFold('')}>
           Fold
         </Button>
+        <span>{[agentsText(c.agents!.length), countsText(c.agents!)].filter(Boolean).join(', ')}</span>
       </header>
       <div className="cols">
         {box.starts.map((from, i) => (

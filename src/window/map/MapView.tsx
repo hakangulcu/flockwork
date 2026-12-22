@@ -1,26 +1,29 @@
-// The map: the areas of one project, or a card for every task of all of them. It places what scene.ts says is there where
-// layout.ts puts it, draws the lines, and pans, zooms and walks. The cards themselves are in AreaView.tsx and ChatCard.tsx.
+// The map of a project. It places what scene.ts says is there where layout.ts puts it, draws the lines, and pans, zooms and
+// walks. The cards themselves are in AreaView.tsx and ChatCard.tsx, and what shows from far is in FarView.tsx.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
 import { accColor } from '../components/icons';
-import { Button, Chip, Menu, type MenuItem } from '../components/parts';
+import { Menu, type MenuItem } from '../components/parts';
 import { useOpenTrail } from '../components/TrailButton';
 import { Model, alternateModel, freeMoveAccount, taskRun, wantsTo } from '../model';
-import { AreaView, FarCard, farChat, farOf } from './AreaView';
-import { EDGE, START, columnsOf, farScene, fit, near, placeFar, placeMap, reveal, round, route, sceneOf, within, type Board, type Card, type Dir, type FarBoard, type Rect, type Room, type Scene, type View } from './layout';
+import { AreaView } from './AreaView';
+import { FarAreas, type FarZoom } from './FarView';
+import { Chips, Legend, Lines, type Drawn } from './TalkLines';
+import { betweenOf, middles, placeMap, sceneOf, type Arranged, type Board, type GroupBox, type Rect } from './layout';
+import { round, route, type Scene } from './lines';
 import { isFresh, keepOrder, keepPlace, orderOf, placeOf, readUnfolded, toggled } from './places';
-import { areasOf, farBand, mapAreas, pairOf, ranked, stateOf, talksOf, wantOf, type AreaData, type Talk } from './scene';
+import { areasOf, linksOf, mapAreas, pairOf, signOf, stateOf, talksOf, wantOf, type AreaData, type Link, type Talk } from './scene';
+import { MARGIN, START, centred, fit, near, outside, reveal, sees, step, within, type Dir, type Room, type View } from './view';
 import './map.css';
 
 export interface MapProps {
   model: Model;
-  view: string;
-  room: number; // the width the map is laid out for: the window without the tree, whatever else is open
+  view: string; // the project
+  room: number; // the width of the window without the tree: the map is put in order again when it changes, and for nothing that opens beside the map
+  arranged?: Arranged; // by the user: groups of tasks, and what stands where they put it
   sel: string | null;
   only: Id | null;
   folded: ReadonlySet<string>; // the areas that are slim
-  opened: ReadonlySet<string>; // the ones the user opened, which stay so
-  quiet: ReadonlySet<string>; // the ones in which nothing goes on
   ready: ReadonlyMap<Id, string>; // tasks that are ready to merge or to push, in words
   foldEvent: { key: string; seq: number; all: number }; // the last area folded or opened by hand
   zoomCmd: { dir: 'in' | 'out' | 'fit'; seq: number } | null;
@@ -38,8 +41,6 @@ export interface MapProps {
   onPickTask(id: Id): void;
   onToggleFold(key: string, all?: boolean): void;
   onNewChatIn(taskId: Id): void; // from a task
-  onGo(projectId: Id): void;
-  onGoTask(projectId: Id, taskId: Id): void;
   onStopTask(id: Id): void;
   starting: ReadonlySet<Id>; // suggested tasks being started
   onStartSuggested(id: Id): void;
@@ -80,8 +81,11 @@ export interface MapActs {
 
 const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion:reduce)').matches;
 const NONE: readonly Id[] = [];
-const FAR = 0.68; // smaller than this a task is one card, without its chats
+const LEAST_TEXT = 12; // px on the screen
+const FAR = LEAST_TEXT / 14; // smaller than this the text of a card is too small to read: the map is seen from far
+const SMALL = LEAST_TEXT / 13; // smaller than this its small text is as large as the other
 const BIGGEST = 1.6;
+const GLIDE = 200; // ms
 
 // An area that did not change is the same object: it is not drawn again.
 function keepSame(was: Board | undefined, board: Board): Board {
@@ -94,13 +98,17 @@ export function MapView(props: MapProps) {
   const { model, view, sel, only, overlay, room, folded } = props;
   const mapRef = useRef<HTMLElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
+  const farRef = useRef<HTMLDivElement>(null);
+  const farZoom = useRef<FarZoom>(null);
   const flyRef = useRef<SVGGElement>(null);
   const openTrail = useOpenTrail();
   // hold: what is chosen stays in view when something beside the map opens or grows, until the user moves the map.
   // back: where the map was before a chat was chosen; null: the user moved it since.
   const t = useRef<View & { hold: boolean; back: View | null; far: boolean }>({ ...START, hold: false, back: null, far: false });
+  const drawn = useRef<View & { raf: number }>({ ...START, raf: 0 }); // what the screen shows, on its way there
   const skip = useRef(false); // the click that ends a pan is none
-  const [box, setBox] = useState<Room>({ width: 0, height: 0 });
+  const win = `${Math.round(room / 100)} ${Math.round(innerHeight / 100)}`;
+  const [box, setBox] = useState<Room & { win: string }>({ width: 0, height: 0, win }); // of the map, and in which window it had it
   const [unfolded, setUnfolded] = useState(readUnfolded);
   const [showAll, setShowAll] = useState<ReadonlySet<string>>(new Set());
   const [turn, setTurn] = useState(0); // counts how often the map is to be put in order
@@ -111,16 +119,18 @@ export function MapView(props: MapProps) {
 
   useLayoutEffect(() => {
     const el = mapRef.current!;
-    const ro = new ResizeObserver(() => {
-      const b = { width: el.clientWidth, height: el.clientHeight };
+    const look = () => {
+      const b = { width: el.clientWidth, height: el.clientHeight, win };
       const on = !!b.width && !!b.height; // else it is hidden under a full-size chat or behind Home
       if (on !== shows.current) looked.current(on);
       shows.current = on;
-      if (on) setBox((o) => (o.width === b.width && o.height === b.height ? o : b));
-    });
+      if (on) setBox((o) => (o.width === b.width && o.height === b.height && o.win === win ? o : b));
+    };
+    look(); // before the first picture
+    const ro = new ResizeObserver(look);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [win]);
   // The part of the map that no panel covers.
   const area = useMemo<Room>(() => ({ width: box.width - overlay > 280 ? box.width - overlay : box.width, height: box.height }), [box, overlay]);
 
@@ -132,14 +142,19 @@ export function MapView(props: MapProps) {
   const input = useMemo(() => mapAreas(model, areas, folded, showAll, unfolded, chosen), [model, areas, folded, showAll, unfolded, chosen]);
   const inputKey = JSON.stringify(input);
   const last = useRef<{ view: string; seq: string; board?: Board }>({ view: '', seq: '' });
-  const seq = `${turn} ${props.foldEvent.all} ${columnsOf(room)}`;
+  // The map is put in order for the part of it that one sees then; a list or a panel that opens changes nothing.
+  const seq = `${turn} ${props.foldEvent.all} ${box.win}`;
   const holds = last.current.view === view ? last.current.seq === seq : isFresh(view);
+  const { arranged } = props;
+  const arrangedKey = JSON.stringify(arranged ?? {});
+  const measured = box.height > 0;
   const board = useMemo(() => {
-    const b = keepSame(last.current.view === view ? last.current.board : undefined, placeMap(input, room, placeOf(view).kept ?? { ...EMPTY, order: orderOf(view) }, holds));
+    const b = keepSame(last.current.view === view ? last.current.board : undefined, placeMap(input, { width: area.width || room, height: box.height || innerHeight }, arranged, placeOf(view).kept ?? { ...EMPTY, order: orderOf(view) }, holds));
+    if (!measured) return b; // nobody sees this one: how high the map is comes right after it
     last.current = { view, seq, board: b };
     keepPlace(view, { kept: b.kept });
     return b;
-  }, [inputKey, room, view, seq]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [inputKey, view, seq, arrangedKey, measured]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (project) keepOrder(view, board.kept.order);
   }, [board.kept.order.join()]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -157,15 +172,6 @@ export function MapView(props: MapProps) {
     };
   }, [view]);
 
-  // All projects: a band each, with a card for every task or chat.
-  const bands = useMemo(() => (project ? [] : model.projects.map((p) => ({ p, areas: ranked(model, areasOf(model, p)) }))), [model, project]);
-  const bandKey = JSON.stringify(bands.map(({ p, areas: l }) => farBand(model, p.id, l, props.quiet, showAll.has(p.id))));
-  const farBoard = useMemo(() => {
-    const b = placeFar(JSON.parse(bandKey), room, placeOf('all').far, holds);
-    if (!project) keepPlace('all', { far: b.shown });
-    return b;
-  }, [bandKey, room, seq]); // eslint-disable-line react-hooks/exhaustive-deps
-  const size = project ? board : farBoard;
 
   const act = useRef<MapActs>(null as unknown as MapActs);
   const unfoldedNow = useRef(unfolded);
@@ -188,81 +194,88 @@ export function MapView(props: MapProps) {
   /* ---------- the lines ---------- */
 
   const picked = sel?.startsWith('m#') ? model.exchange(sel.slice(2)) : undefined;
-  const talks = talksOf(model, project?.id ?? null, chosen);
-  const areaOf = useMemo(() => new Map([...areas, ...bands.flatMap((b) => b.areas)].flatMap((a) => a.chats.map((c) => [c.id, a.key]))), [areas, bands]);
-  const near_ = useMemo(() => sceneOf(board), [board]);
-  const far_ = useMemo(() => (project ? wholeAreas(board) : farScene(farBoard)), [board, farBoard, project]);
+  const isPicked = (x: Talk) => !!picked && [picked.ask?.id, picked.answer?.id].includes(x.message.id);
+  const talks = talksOf(model, view, chosen);
+  const areaOf = useMemo(() => new Map(areas.flatMap((a) => a.chats.map((c) => [c.id, a.key]))), [areas]);
+  const cards = useMemo<Record<string, Rect>>(() => Object.assign({}, ...board.areas.map((a) => a.cards)), [board]);
   // Between a chat and its manager the line that is there carries it.
   const bosses = useMemo(() => new Map([...board.areas.flatMap((a) => a.boss), ...board.links].map((l) => [pairOf(l.from, l.to), l])), [board]);
-  const lines = useLines(near_, talks.map((x) => (bosses.has(x.key) ? null : x)), (id) => (near_.cards[id] ? id : areaOf.get(id))).map((pts, i) => {
-    const l = bosses.get(talks[i]!.key);
-    return l ? (l.from === talks[i]!.from ? l.pts : l.pts.toReversed()) : pts;
-  });
-  const farLines = useLines(far_, talks, (id) => (far_.cards[id] ? id : areaOf.get(id)));
-  // One sentence for each area: at who asked, else, when that chat's area has other words there, at the one it asked.
-  const told = useMemo(() => {
-    const busy = new Set(areas.filter((a) => a.chats.some((c) => wantOf(model, c))).map((a) => a.key));
-    const out = new Map<string, Talk[]>();
-    for (const x of talks) {
-      const at = [x.from, x.to].map((id) => areaOf.get(id)).filter((k) => k && !busy.has(k));
-      const key = at.find((k) => !out.has(k!)) ?? at[0];
-      if (key) out.set(key, [...(out.get(key) ?? []), x]);
-    }
-    return out;
-  }, [talks.map((x) => x.key + x.message.id).join(), areaOf, areas]); // eslint-disable-line react-hooks/exhaustive-deps
-  const own = useMemo(() => {
-    const c = model.chat(chosen);
-    return c ? [c.id, c.parentId ?? '', ...model.kids(c.id).map((k) => k.id), ...talks.flatMap((x) => [x.from, x.to])] : NONE;
-  }, [chosen, talks.map((x) => x.key).join()]); // eslint-disable-line react-hooks/exhaustive-deps
+  const links = linksOf(talks, (id) => areaOf.get(id), chosen);
+  const linkKey = JSON.stringify(links.map((l) => [l.key, l.talks[0]!.from, l.talks[0]!.to]));
+  const ways = useMemo(() => waysOf(board, links, bosses), [board, bosses, linkKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const lines: Drawn[] = links.flatMap((l, i) => (ways[i] ? [{ link: l, pts: ways[i], color: accColor(model.account(model.chat(l.talks[0]!.from)!.accountId)), icon: model.account(model.chat(l.talks[0]!.from)!.accountId).look.icon, by: model.chat(l.talks[0]!.from)!.name, hot: l.talks.some(isPicked) }] : []));
 
   /* ---------- moving it ---------- */
 
-  // Text is never under 12 px on the screen. A larger or smaller one lays out every card again, so a zoom with the fingers
-  // does it when it rests, and a long one twice a second; between, the map only grows and shrinks.
-  const texts = useRef<{ scale: number; rest?: ReturnType<typeof setTimeout>; most?: ReturnType<typeof setTimeout> }>({ scale: 0 });
-  const fitText = () => {
-    clearTimeout(texts.current.rest);
-    clearTimeout(texts.current.most);
-    const { scale } = t.current;
-    if (texts.current.scale !== scale) worldRef.current?.style.setProperty('--least', `${(12 / Math.min(1, scale)).toFixed(1)}px`);
-    texts.current = { scale };
-  };
-  useEffect(() => () => [texts.current.rest, texts.current.most].forEach(clearTimeout), []);
-  // going: more of the same movement is about to come.
-  const move = (ease: boolean, going = false) => {
+  // Near and far are never seen together, and each has its text at the size it needs in every picture on the way.
+  const draw = (v: View) => {
     const w = worldRef.current;
-    const v = t.current;
     if (!w) return;
-    w.classList.toggle('ease', ease);
-    if (!going) fitText();
-    else if (texts.current.scale !== v.scale) {
-      clearTimeout(texts.current.rest);
-      texts.current.rest = setTimeout(fitText, 120);
-      texts.current.most ??= setTimeout(fitText, 500);
-    }
+    Object.assign(drawn.current, { scale: v.scale, tx: v.tx, ty: v.ty });
     // Between near and far there is a step: one look does not come and go while the fingers rest on it.
-    if (v.far ? v.scale > FAR + 0.04 : v.scale < FAR) w.toggleAttribute('data-far', (v.far = !v.far));
-    w.toggleAttribute('data-tiny', v.scale < 0.5); // from far only names fit
+    const far = v.scale < (t.current.far ? FAR + 0.03 : FAR - 0.001);
+    const goesOn = far !== t.current.far && w.contains(document.activeElement) && focusIn(far);
+    t.current.far = far;
+    w.toggleAttribute('data-far', far);
+    w.toggleAttribute('data-small', v.scale < SMALL);
+    if (far) farRef.current?.style.setProperty('--k', String(1 / v.scale));
+    if (far) farZoom.current?.to(v.scale);
     w.style.transform = `translate(${v.tx}px,${v.ty}px) scale(${v.scale})`;
+    if (goesOn) goesOn();
   };
+  // The keyboard goes on across that step: from a card to its area, and back to the same card, or to the first one there.
+  const lastAt = useRef<string | null>(null); // the chat that had the focus
+  const focusIn = (far: boolean) => {
+    const el = document.activeElement!;
+    const key = el.closest<HTMLElement>('[data-area]')?.dataset.area ?? el.closest<HTMLElement>('[data-at]')?.dataset.at;
+    if (!key) return;
+    if (far) lastAt.current = el.closest('.chat')?.querySelector<HTMLElement>('[data-at]')?.dataset.at ?? null;
+    return () => {
+      const area = worldRef.current!.querySelector(far ? `.far [data-at="${CSS.escape(key)}"]` : `.near [data-area="${CSS.escape(key)}"]`);
+      const all = [...(area?.querySelectorAll<HTMLElement>('[data-at]') ?? [])];
+      const to = far ? (area as HTMLElement | null) : (all.find((x) => x.dataset.at === lastAt.current) ?? all[0] ?? area?.querySelector('button'));
+      focusOn(to);
+    };
+  };
+  // The map is on its way somewhere: it does not turn to what gets the focus then.
+  const onItsWay = useRef(false);
+  const focusOn = (el: HTMLElement | null | undefined) => {
+    onItsWay.current = true;
+    el?.focus({ preventScroll: true });
+    onItsWay.current = false;
+  };
+  const move = (ease: boolean) => {
+    cancelAnimationFrame(drawn.current.raf);
+    const to = { scale: t.current.scale, tx: t.current.tx, ty: t.current.ty };
+    if (!ease || still || document.hidden) return draw(to);
+    const from = { ...drawn.current };
+    const at = performance.now();
+    const go = (now: number) => {
+      const q = Math.min(1, Math.max(0, now - at) / GLIDE);
+      draw(step(from, to, 1 - (1 - q) ** 2));
+      if (q < 1) drawn.current.raf = requestAnimationFrame(go);
+    };
+    drawn.current.raf = requestAnimationFrame(go);
+  };
+  useEffect(() => () => cancelAnimationFrame(drawn.current.raf), []);
 
   const rectOf = (key: string): Rect | undefined => {
     const id = key.startsWith('t:') ? key.slice(2) : key;
-    if (!project) return farBoard.cards[id] ?? farBoard.cards[areaOf.get(id) ?? ''];
     const a = board.areas.find((x) => x.key === (areaOf.get(id) ?? id));
     if (!a || a.key === id) return a;
-    return a.h * t.current.scale <= area.height - 32 && a.w * t.current.scale <= area.width - 32 ? a : near_.cards[id] && a.cards[id];
+    return a.h * t.current.scale <= area.height - 32 && a.w * t.current.scale <= area.width - 32 ? a : a.cards[id];
   };
-  const before = useRef<{ view: string; fitKey: number; sel: string | null; showKey: number; foldSeq: number }>(undefined);
+  const before = useRef<{ view: string; sel: string | null; showKey: number; foldSeq: number; seq: string; win: string }>(undefined);
   useLayoutEffect(() => {
     if (!area.width) return;
     const was = before.current;
     const v = t.current;
-    before.current = { view, fitKey: props.fitKey, sel, showKey: props.showKey, foldSeq: props.foldEvent.seq };
+    before.current = { view, sel, showKey: props.showKey, foldSeq: props.foldEvent.seq, seq, win: box.win };
     const anew = !was || was.view !== view;
     let to: View = { scale: v.scale, tx: v.tx, ty: v.ty };
+    let stood: View = v; // where it is, or was before the chat was chosen
     if (anew) {
-      to = placeOf(view).view ?? START;
+      to = placeOf(view).view ?? fit(board, area);
       v.back = null;
     }
     const shown = (s: string | null | undefined) => (s && !s.startsWith('m#') ? s : null);
@@ -271,7 +284,7 @@ export function MapView(props: MapProps) {
         if (!anew && !shown(was?.sel)) v.back = { ...to };
         v.hold = true;
       } else if (was && shown(was.sel) && v.back) {
-        to = v.back;
+        to = stood = v.back;
         v.back = null;
       }
     }
@@ -282,29 +295,36 @@ export function MapView(props: MapProps) {
     }
     const { all, agents } = show.current;
     show.current = {};
-    if (all) to = fit(size, area);
+    if (all) to = fit(board, area);
     const tree = agents && board.areas.find((a) => a.trees[agents])?.trees[agents];
     if (tree) to = reveal(to, tree, area);
     const at = shown(sel) && v.hold ? rectOf(sel!) : undefined;
     if (at) to = reveal(to, at, area);
-    to = within(to, size, area);
-    if (!anew && to.scale === v.scale && to.tx === v.tx && to.ty === v.ty) return;
+    // Neither an event nor a panel that opens moves what stands, also when that leaves the map off the middle; what is chosen
+    // comes into sight, above.
+    if (!anew && was.win !== box.win) to = centred(to, board, area);
+    const stays = !anew && !all && was.seq === seq && sees(stood, board.areas, area);
+    to = within(to, board, area, stays ? outside(stood, board, area) : undefined);
+    if (!anew && [to.scale - v.scale, to.tx - v.tx, to.ty - v.ty].every((d) => Math.abs(d) < 1e-6)) return;
     Object.assign(v, to);
     move(!anew);
-  }, [board, farBoard, area, view, sel, props.fitKey, props.showKey, props.foldEvent.seq]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [board, area, view, sel, props.fitKey, props.showKey, props.foldEvent.seq]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The user moves it: it stays where they put it.
-  const put = (to: View, ease: boolean, going = false) => {
-    Object.assign(t.current, within(to, latest.current.size, latest.current.area), { hold: false, back: null });
-    move(ease, going);
+  const put = (to: View, ease: boolean) => {
+    const { board, area } = latest.current;
+    const [right, down] = outside(t.current, board, area);
+    const by = to.scale / t.current.scale;
+    Object.assign(t.current, within(to, board, area, [right * by, down * by]), { hold: false, back: null });
+    move(ease);
   };
-  const latest = useRef({ size, area });
-  latest.current = { size, area };
-  const zoom = (f: number, x = latest.current.area.width / 2, y = latest.current.area.height / 2, going = false) => {
+  const latest = useRef({ board, area });
+  latest.current = { board, area };
+  const zoom = (f: number, x = latest.current.area.width / 2, y = latest.current.area.height / 2, ease = true) => {
     const v = t.current;
-    const least = Math.min(0.5, fit(latest.current.size, latest.current.area).scale);
+    const least = Math.min(0.5, fit(latest.current.board, latest.current.area).scale);
     const scale = Math.max(least, Math.min(BIGGEST, v.scale * f));
-    put({ scale, tx: x - ((x - v.tx) * scale) / v.scale, ty: y - ((y - v.ty) * scale) / v.scale }, !going, going);
+    put({ scale, tx: x - ((x - v.tx) * scale) / v.scale, ty: y - ((y - v.ty) * scale) / v.scale }, ease);
   };
   const fitAll = () => {
     Object.assign(t.current, { hold: false, back: null });
@@ -346,7 +366,7 @@ export function MapView(props: MapProps) {
       if ((e.target as Element).closest('.undos,.ask-pop')) return; // a long stack or command preview scrolls
       e.preventDefault();
       const b = map.getBoundingClientRect();
-      if (e.ctrlKey || e.metaKey) zoom(Math.exp(-e.deltaY * 0.01), e.clientX - b.left, e.clientY - b.top, true);
+      if (e.ctrlKey || e.metaKey) zoom(Math.exp(-e.deltaY * 0.01), e.clientX - b.left, e.clientY - b.top, false);
       else put({ ...t.current, tx: t.current.tx - e.deltaX, ty: t.current.ty - e.deltaY }, false);
     };
     map.addEventListener('pointerdown', down);
@@ -364,9 +384,10 @@ export function MapView(props: MapProps) {
   // A dot flies along the line of a message that just arrived.
   useEffect(() => {
     const m = still ? undefined : model.messages.find((x) => x.id === props.liveMessageId && Date.now() - Date.parse(x.at) < 5000); // else the map was hidden when it came
-    const p = m && worldRef.current?.querySelector<SVGPathElement>(`.near [data-p="${CSS.escape(m.from)} ${CSS.escape(m.to)}"],.near [data-p="${CSS.escape(m.to)} ${CSS.escape(m.from)}"]`);
-    if (!p || !flyRef.current) return;
-    const back = p.dataset.p !== `${m.from} ${m.to}`;
+    const ends = m && [`${m.from} ${m.to}`, `${m.to} ${m.from}`, ...[[m.from, m.to], [m.to, m.from]].map((x) => x.map((id) => areaOf.get(id)).join(' '))];
+    const p = ends?.map((k) => worldRef.current?.querySelector<SVGPathElement>(`.near [data-p="${CSS.escape(k)}"]`)).find((x) => x);
+    if (!m || !p || !flyRef.current) return;
+    const back = ![ends![0], ends![2]].includes(p.dataset.p);
     const len = p.getTotalLength();
     const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
     dot.setAttribute('r', '5');
@@ -395,7 +416,7 @@ export function MapView(props: MapProps) {
   /* ---------- the keyboard ---------- */
 
   // One card at a time takes Tab; the arrows go on from it.
-  const layer = () => worldRef.current!.querySelector(`.${project && !t.current.far ? 'near' : 'far'}`)!;
+  const layer = () => worldRef.current!.querySelector(t.current.far ? '.far' : '.near')!;
   const stops = () => [...layer().querySelectorAll<HTMLElement>('[data-at]')];
   useEffect(() => {
     const all = stops();
@@ -406,24 +427,28 @@ export function MapView(props: MapProps) {
     if (!el) return;
     for (const x of worldRef.current!.querySelectorAll<HTMLElement>('[data-at][tabindex="0"]')) x.tabIndex = -1;
     el.tabIndex = 0;
-    const at = el.matches(':focus-visible') && rectOfStop(el.dataset.at!);
+    const at = !onItsWay.current && el.matches(':focus-visible') && rectOfStop(el.dataset.at!);
     if (!at) return;
     Object.assign(t.current, reveal(t.current, at, area));
     move(true);
   };
-  const rectOfStop = (at: string): Rect | undefined => (project ? (t.current.far ? undefined : near_.cards[at]) ?? board.areas.find((a) => a.key === at) : farBoard.cards[at]);
+  const rectOfStop = (at: string): Rect | undefined => (t.current.far ? undefined : cards[at]) ?? board.areas.find((a) => a.key === at);
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || (e.target as Element).closest('input,textarea,.ui-dots,.ask-pop')) return;
-    if (e.key === '+' || e.key === '=') zoom(1.25);
-    else if (e.key === '-') zoom(1 / 1.25);
-    else if (e.key === '0') fitAll();
+    const from = (e.target as Element).closest<HTMLElement>('[data-at]')?.dataset.at;
+    if (['+', '=', '-'].includes(e.key)) {
+      // About what has the focus, so that it stays in sight.
+      const at = from && rectOfStop(from);
+      const v = t.current;
+      const [x, y] = at ? [(at.x + at.w / 2) * v.scale + v.tx, (at.y + at.h / 2) * v.scale + v.ty] : [];
+      zoom(e.key === '-' ? 1 / 1.25 : 1.25, x, y);
+    } else if (e.key === '0') fitAll();
     else {
       const dir = ({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' } as Record<string, Dir>)[e.key];
       const all = dir ? stops() : [];
       if (!all.length) return;
-      const from = (e.target as Element).closest<HTMLElement>('[data-at]')?.dataset.at;
-      const c = project && model.chat(from);
-      const kin = dir === 'up' ? c?.parentId : dir === 'down' ? model.kids(from ?? '').find((k) => near_.cards[k.id])?.id : null;
+      const c = model.chat(from);
+      const kin = dir === 'up' ? c?.parentId : dir === 'down' ? model.kids(from ?? '').find((k) => cards[k.id])?.id : null;
       const rects = Object.fromEntries(all.flatMap((x) => (rectOfStop(x.dataset.at!) ? [[x.dataset.at!, rectOfStop(x.dataset.at!)!]] : [])));
       const to = !from ? all[0]!.dataset.at : kin && rects[kin] ? kin : near(rects, from, dir!);
       all.find((x) => x.dataset.at === to)?.focus({ preventScroll: true });
@@ -437,7 +462,8 @@ export function MapView(props: MapProps) {
     const was = lastSel.current;
     lastSel.current = sel;
     if (sel || !was || (document.activeElement && document.activeElement !== document.body)) return;
-    stops().find((e) => e.dataset.at === was)?.focus({ preventScroll: true });
+    const at = t.current.far ? areaOf.get(was) : was;
+    focusOn(stops().find((e) => e.dataset.at === at));
   }, [sel]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------- what one can do ---------- */
@@ -515,25 +541,16 @@ export function MapView(props: MapProps) {
   })();
 
   const boxes = useMemo(() => new Map(board.areas.map((a) => [a.key, a])), [board]);
-  // A task or chat on the map of all projects opens in its own; one seen from far comes near.
+  // An area seen from far comes near.
   const openFar = useCallback((key: string) => {
     if (skip.current) return;
-    const p = now.current;
-    const task = p.model.task(key);
-    if (p.view === 'all' && p.model.chat(key)) return p.onOpenChat(key);
-    if (p.view === 'all') return task ? p.onGoTask(task.projectId, task.id) : p.onGo(key.slice(key.indexOf(':') + 1));
     const at = last.current.board?.areas.find((a) => a.key === key);
-    if (at) put({ scale: 1, tx: EDGE, ty: latest.current.area.height / 2 - at.y - Math.min(at.h, latest.current.area.height - 32) / 2 }, true);
+    if (!at) return;
+    const { scale } = fit(at, latest.current.area);
+    const { width, height } = latest.current.area;
+    const near = Math.max(scale, SMALL); // near enough to be read
+    put({ scale: near, tx: width / 2 - (at.x + at.w / 2) * near, ty: Math.max(MARGIN.top, (height - at.h * near) / 2) - at.y * near }, true);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const line = (x: Talk, pts: ReturnType<typeof route>[number]) =>
-    pts && (
-      <g key={x.key} className={'talks' + (picked && [picked.ask?.id, picked.answer?.id].includes(x.message.id) ? ' hot' : '')} onClick={(e) => (e.stopPropagation(), act.current.message(x.message.id))}>
-        <title>{x.text}</title>
-        <path className="hit" d={round(pts)} />
-        <path data-p={`${x.from} ${x.to}`} d={round(pts)} />
-      </g>
-    );
 
   return (
     <main
@@ -546,57 +563,52 @@ export function MapView(props: MapProps) {
       onFocus={onFocus}
       onKeyDown={onKeyDown}
     >
-      <div className={'world' + (project ? '' : ' all') + (chosen ? ' chosen' : '')} ref={worldRef} style={{ width: size.w, height: size.h }}>
-        {project && (
-          <div className="near" onClick={(e) => (e.target as Element).closest('button,footer') && e.stopPropagation()}>
-            {areas.map((a) => {
-              const b = boxes.get(a.key);
-              const here = told.get(a.key);
-              return (
-                b && (
-                  <AreaView
-                    key={a.key}
-                    model={model}
-                    a={a}
-                    box={b}
-                    talk={here?.[0]}
-                    talks={(here?.length ?? 1) - 1}
-                    sel={sel && (areaOf.get(sel) === a.key || sel === `t:${a.key}`) ? sel : null}
-                    own={own.length && a.chats.some((c) => own.includes(c.id)) ? own : NONE}
-                    only={only}
-                    showAll={showAll.has(a.key)}
-                    byHand={props.opened.has(a.key)}
-                    ready={props.ready.get(a.key)}
-                    unfolded={unfolded}
-                    starting={props.starting.has(a.key)}
-                    act={act.current}
-                  />
-                )
-              );
-            })}
-            <svg className="lines">
-              {[...board.areas.flatMap((a) => a.boss), ...board.links].map((l) => (
-                <path key={`${l.from} ${l.to}`} className={'boss' + (chosen && (l.from === chosen || l.to === chosen) ? ' kin' : '')} data-p={`${l.from} ${l.to}`} d={round(l.pts)} />
-              ))}
-              {talks.map((x, i) => line(x, lines[i]!))}
-              <g ref={flyRef} />
-            </svg>
-          </div>
-        )}
-        <div className="far" onClick={(e) => (e.target as Element).closest('button') && e.stopPropagation()}>
-          {project
-            ? areas.map((a) => boxes.get(a.key) && <FarCard key={a.key} at={a.key} area={boxes.get(a.key)!.slim ? 'slim' : 'full'} far={farOf(model, a)} rect={boxes.get(a.key)!} picked={sel === `t:${a.key}` || areaOf.get(sel ?? '') === a.key} onOpen={openFar} />)
-            : bands.map(({ p, areas: list }, i) => (
-                <Band key={p.id} model={model} name={p.name} box={farBoard.bands[i]!} areas={list} showAll={showAll.has(p.id)} onGo={() => props.onGo(p.id)} onAll={() => toggleAll(p.id)} />
-              ))}
-          {!project &&
-            bands
-              .flatMap((b) => b.areas)
-              .flatMap((a) => [
-                farBoard.cards[a.key] && <FarCard key={a.key} at={a.key} far={farOf(model, a)} rect={farBoard.cards[a.key]!} onOpen={openFar} />,
-                ...a.chats.map((c) => farBoard.cards[c.id] && <FarCard key={c.id} at={c.id} far={farChat(model, c, a)} rect={farBoard.cards[c.id]!} onOpen={openFar} />),
-              ])}
-          <svg className="lines">{talks.map((x, i) => line(x, farLines[i]!))}</svg>
+      {areas.length > 0 && <Legend signs={new Set(areas.flatMap((a) => [stateOf(model, a).is, ...a.chats.map((c) => signOf(model, c))]))} />}
+      <div className="world" ref={worldRef}>
+        <div className="near" onClick={(e) => (e.target as Element).closest('button,footer') && e.stopPropagation()}>
+          {board.groups.map((g) => (
+            <Group key={g.id} g={g} />
+          ))}
+          {areas.map((a) => {
+            const b = boxes.get(a.key);
+            return (
+              b && (
+                <AreaView
+                  key={a.key}
+                  model={model}
+                  a={a}
+                  box={b}
+                  sel={sel && (areaOf.get(sel) === a.key || sel === `t:${a.key}`) ? sel : null}
+                  only={only}
+                  showAll={showAll.has(a.key)}
+                  ready={props.ready.get(a.key)}
+                  unfolded={unfolded}
+                  starting={props.starting.has(a.key)}
+                  act={act.current}
+                />
+              )
+            );
+          })}
+          <svg className="lines">
+            {[...board.areas.flatMap((a) => a.boss), ...board.links].map((l) => (
+              <path key={`${l.from} ${l.to}`} className={'boss' + (chosen && (l.from === chosen || l.to === chosen) ? ' kin' : '')} data-p={`${l.from} ${l.to}`} d={round(l.pts)} />
+            ))}
+            <Lines all={lines} onPick={act.current.message} />
+            <g ref={flyRef} />
+          </svg>
+          <Chips all={lines} board={board} now={model.now} onPick={act.current.message} />
+        </div>
+        <div className="far" ref={farRef} onClick={(e) => (e.target as Element).closest('button') && e.stopPropagation()}>
+          {board.groups.map((g) => (
+            <Group key={g.id} g={g} />
+          ))}
+          <FarAreas model={model} areas={areas} boxes={boxes} ready={props.ready} isPicked={(at) => sel === `t:${at}` || (!!sel && areaOf.get(sel) === at)} zoom={farZoom} from={FAR} onOpen={openFar} />
+          <svg className="lines">
+            {board.links.map((l) => (
+              <path key={`${l.from} ${l.to}`} className="boss" d={round(l.pts)} />
+            ))}
+            <Lines all={lines.filter((l) => l.link.from !== l.link.to)} onPick={act.current.message} />
+          </svg>
         </div>
       </div>
       {props.toast}
@@ -615,44 +627,39 @@ export function MapView(props: MapProps) {
   );
 }
 
-const EMPTY = { cols: 0, order: [], slots: {}, slims: {}, gone: {}, rooms: {}, shown: {}, saw: {} };
+const EMPTY = { order: [], row: 0, places: {}, groupOf: {}, rooms: {}, shown: {}, saw: {} };
 
-// From far an area is one card.
-const wholeAreas = (b: Board): Scene => ({ cards: Object.fromEntries(b.areas.map((a): [string, Card] => [a.key, { x: a.x, y: a.y, w: a.w, h: a.h, foot: 0, fx: a.x, fw: a.w }])), solids: b.areas, lines: [], borders: [], world: { x: 0, y: 0, w: b.w, h: b.h } });
-
-// The lines between who talks. `at`: the card a chat has there, if any.
-function useLines(scene: Scene, talks: readonly (Talk | null)[], at: (id: Id) => string | undefined) {
-  const pairs = talks.map((x): [string, string] => (x ? [at(x.from) ?? '', at(x.to) ?? ''] : ['', '']));
-  const key = JSON.stringify(pairs);
-  return useMemo(() => route(scene, pairs), [scene, key]); // eslint-disable-line react-hooks/exhaustive-deps
-}
-
-// A project among all of them.
-function Band({ model, name, box, areas, showAll, onGo, onAll }: { model: Model; name: string; box: FarBoard['bands'][number]; areas: readonly AreaData[]; showAll: boolean; onGo(): void; onAll(): void }) {
-  const wants = areas.flatMap((a) => stateOf(model, a).wants.map((c) => wantOf(model, c)));
-  const stuck = wants.filter((w) => w === 'stuck' || w === 'crashed' || w === 'limit').length;
-  const ask = wants.length - stuck;
-  const hidden = new Set(box.hidden);
-  const names = areas.flatMap((a) => [a, ...a.chats.map((c) => ({ key: c.id, name: c.name }))]).flatMap((x) => (hidden.has(x.key) ? [x.name] : []));
+// The frame of a group, with its name.
+function Group({ g }: { g: GroupBox }) {
   return (
-    <section className="band" style={{ transform: `translate(${box.x}px,${box.y}px)`, width: box.w, height: box.h }} aria-label={name}>
+    <section className="frame" data-group={g.id} style={{ transform: `translate(${g.x}px,${g.y}px)`, width: g.w, height: g.h }} aria-label={g.name}>
       <header>
-        <button className="name" title="Open this project" onClick={onGo}>
-          {name}
-        </button>
-        {stuck > 0 && <Chip is="crashed">{stuck} stuck</Chip>}
-        {ask > 0 && (
-          <Chip is="waiting">
-            {ask} {ask === 1 ? 'asks' : 'ask'} you
-          </Chip>
-        )}
-        {(box.hidden.length > 0 || showAll) && (
-          <Button title={showAll ? 'Only those in which something happens' : names.slice(0, 20).join('\n')} onClick={onAll}>
-            {showAll ? 'Fewer' : `${names.length} ${box.more ? 'more' : 'quiet'}`}
-          </Button>
-        )}
-        {!areas.length && <span className="none">Nothing open here</span>}
+        <span className="same-size">
+          <b>{g.name}</b>
+          <span>{g.tasks.length === 0 ? 'Drop a task here' : g.tasks.length === 1 ? '1 task' : `${g.tasks.length} tasks`}</span>
+        </span>
       </header>
     </section>
   );
+}
+
+// Where each line runs: between two areas from edge to edge, within one from card to card. The first ones have the best ways.
+function waysOf(board: Board, links: readonly Link[], bosses: ReadonlyMap<string, { from: string; pts: [number, number][] }>) {
+  const middle = middles(board);
+  const out: ReturnType<typeof route> = links.map(() => null);
+  const put = (scene: Scene, of: readonly number[], pair: (l: Link) => Parameters<typeof route>[1][number]) => route(scene, of.map((i) => pair(links[i]!))).forEach((pts, n) => (out[of[n]!] = pts));
+  const all = links.map((_, i) => i);
+  const free = all.filter((i) => {
+    const l = links[i]!;
+    const boss = bosses.get(l.talks[0]!.key);
+    if (boss) out[i] = boss.from === l.talks[0]!.from ? boss.pts : boss.pts.toReversed();
+    return !boss;
+  });
+  const between = free.filter((i) => links[i]!.from !== links[i]!.to);
+  if (between.length) put(betweenOf(board), between, (l) => [l.from, l.to, [middle(l.talks[0]!.from, l.from), middle(l.talks[0]!.to, l.to)]]);
+  for (const a of board.areas) {
+    const inside = free.filter((i) => links[i]!.from === a.key && links[i]!.to === a.key);
+    if (inside.length && !a.slim) put(sceneOf(a), inside, (l) => [l.talks[0]!.from, l.talks[0]!.to]);
+  }
+  return out;
 }

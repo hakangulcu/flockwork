@@ -21,7 +21,7 @@
     return w.hasAttribute('data-far') ? 'far' : 'near';
   };
   const stateIn = (el) => ['working', 'done', 'failed'].find((s) => el.classList.contains(s));
-  // "38 agents" and "1 failed, 3 done", as the map counts them, with a comma between or not.
+  // "38 agents: 29 work, 2 failed, 7 done" or "8 agents, 1 failed, 3 done", as the map counts them.
   function countIn(text) {
     const all = parseInt(text);
     const failed = Number(/(\d+) failed/.exec(text)?.[1] ?? 0);
@@ -57,25 +57,19 @@
     const cards = [...area.querySelectorAll(':scope>.chat')].map((el) => {
       const says = el.querySelector('.says').textContent;
       const working = Number(/^(\d+) agents? at work/.exec(says)?.[1] ?? 0);
-      // Without room under it the card itself says how many work, and no more.
-      return { el, name: chatIn(el.querySelector('strong').textContent), title: el.querySelector('strong').textContent, says, agents: { as: working ? 'card' : null, working, done: null, failed: null, named: [], inGroups: 0 } };
-    });
-    // Which chat they belong to is told by the place alone: right under its card.
-    const px = (el, side) => parseFloat(el.style[side]);
-    const above = (foot) => cards.find(({ el }) => Math.abs(px(el, 'top') + px(el, 'height') - px(foot, 'top')) < 1 && px(foot, 'left') >= px(el, 'left') - 1 && px(foot, 'left') < px(el, 'left') + px(el, 'width'));
-    for (const foot of area.querySelectorAll(':scope>.foot')) {
-      const card = above(foot);
-      if (!card) continue;
-      const cluster = foot.querySelector('.cluster');
-      if (cluster) {
-        const named = [...cluster.querySelectorAll('.ui-dots>button')].map((d) => [d.getAttribute('aria-label').split(':')[0], stateIn(d)]);
-        card.agents = { as: 'cluster', ...countIn(cluster.querySelector('.an').textContent), named, inGroups: 0 };
-      } else if (foot.querySelector('.al')) {
-        const { count, ...lines } = linesIn(foot);
+      const title = el.querySelector('strong').textContent;
+      const card = { el, name: chatIn(title), title, says, agents: { as: working ? 'card' : null, working, done: null, failed: null, named: [], inGroups: 0 } };
+      // Without room for them the card itself says how many work, and no more.
+      const ags = el.querySelector('.ags');
+      if (!ags) return card;
+      if (ags.matches('.count')) card.agents = { as: 'count', ...countIn(ags.getAttribute('aria-label')), named: [], inGroups: 0 };
+      else {
+        const { count, ...lines } = linesIn(ags);
         card.agents = { as: 'lines', ...count, ...lines };
-      } else card.agents = { as: 'count', ...countIn(foot.querySelector('.an').textContent), named: [], inGroups: 0 };
-      card.steps = foot;
-    }
+      }
+      card.steps = ags;
+      return card;
+    });
     for (const tree of area.querySelectorAll(':scope>.agent-tree')) {
       const card = cards.find((c) => `Agents of ${c.title}` === tree.getAttribute('aria-label'));
       if (!card) continue;
@@ -108,7 +102,7 @@
       const after = new Map();
       for (const c of area.isConnected ? readArea(area) : []) {
         look(c.says);
-        for (const el of c.steps?.querySelectorAll('.an[title],.ui-dots>button') ?? []) look(el.title || el.getAttribute('aria-label'));
+        for (const el of c.steps?.querySelectorAll('.an[title]') ?? []) look(el.title);
         if (!c.name) continue;
         const facts = JSON.stringify(c.agents);
         after.set(c.name, facts);
@@ -235,7 +229,7 @@
       return turn(to);
     },
     // All the agents of one chat, as a tree.
-    unfold: () => click('.near .cluster>[aria-expanded=false]'),
+    unfold: () => click('.near .ags.count'),
     foldAll: async () => {
       for (let i = 0; i < 20 && (await click('.near .agent-tree>header .ui-button')); i++);
     },
@@ -262,7 +256,7 @@
         await tick();
       }
       // The agents of each chat, all of them; then what is still folded in those trees.
-      const shut = () => [...world().querySelectorAll('.near>.area')].flatMap(readArea).find((c) => ['cluster', 'count'].includes(c.agents.as))?.steps.querySelector('[aria-expanded=false]');
+      const shut = () => [...world().querySelectorAll('.near>.area')].flatMap(readArea).find((c) => c.agents.as === 'count')?.steps;
       for (let i = 0, el; i < 500 && (el = shut() ?? world().querySelector('.near .agent-tree .al [aria-expanded=false]')); i++) {
         el.click();
         await tick();

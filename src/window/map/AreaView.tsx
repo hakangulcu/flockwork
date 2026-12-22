@@ -1,28 +1,22 @@
-// The areas of the map: a task or the chats outside tasks with their cards, a folded one as a slim line, a suggested task;
-// and what an area is from far, one card without its chats.
+// The areas of the map: a task or the chats outside tasks with their cards, a folded one as a slim line, a suggested task.
 import { memo } from 'react';
-import type { Chat, Id } from '../../shared/protocol';
-import { AccountIcon, Button, Chip, IconButton, Sign } from '../components/parts';
-import { Model, shortPath, type Shape } from '../model';
+import type { Id } from '../../shared/protocol';
+import { AccountIcon, Button, Chip, IconButton, Sign, Word } from '../components/parts';
+import { Model, shortPath } from '../model';
 import { chatsTitle } from '../taskFold';
-import { AgentFoot, AgentTree } from './AgentTray';
+import { AgentTree } from './AgentTray';
 import { ChatCard } from './ChatCard';
-import { LastLine } from './LastLine';
 import type { MapActs } from './MapView';
 import type { AreaBox, Rect } from './layout';
-import { areaText, saysOf, signOf, stateOf, type AreaData, type Talk, type Unfolded } from './scene';
+import { areaText, howFar, restsSince, stateOf, type AreaData, type Unfolded } from './scene';
 
 interface AreaProps {
   model: Model;
   a: AreaData;
   box: AreaBox;
-  talk: Talk | undefined; // told in its last line
-  talks: number; // how many more
   sel: string | null; // the chosen chat of this area, or t:<its task>
-  own: readonly Id[]; // the chosen chat, and those it has a line to
   only: Id | null;
   showAll: boolean; // of the quiet chats outside tasks
-  byHand: boolean; // the user opened it
   ready: string | undefined; // to merge, or to push
   unfolded: Unfolded;
   starting: boolean; // a suggested task that is being started
@@ -30,13 +24,8 @@ interface AreaProps {
 }
 
 const sameChats = (was: AreaData, a: AreaData) => was.task === a.task && was.chats.length === a.chats.length && a.chats.every((c, i) => c === was.chats[i]);
-const same = ({ model: was, a: wasA, talk: wasTalk, ...x }: AreaProps, { model, a, talk, ...y }: AreaProps) =>
-  (Object.keys(y) as (keyof typeof y)[]).every((k) => x[k] === y[k]) &&
-  sameChats(wasA, a) &&
-  wasTalk?.message === talk?.message &&
-  wasTalk?.text === talk?.text &&
-  a.chats.every((c) => model.showsSame(was, c)) &&
-  (!a.task?.suggestedBy || model.app.chats === was.app.chats);
+const same = ({ model: was, a: wasA, ...x }: AreaProps, { model, a, ...y }: AreaProps) =>
+  (Object.keys(y) as (keyof typeof y)[]).every((k) => x[k] === y[k]) && sameChats(wasA, a) && a.chats.every((c) => model.showsSame(was, c)) && (!a.task?.suggestedBy || model.app.chats === was.app.chats);
 
 const place = (r: Rect): React.CSSProperties => ({ transform: `translate(${r.x}px,${r.y}px)`, width: r.w, height: r.h });
 
@@ -56,9 +45,10 @@ export const AreaView = memo(function AreaView(props: AreaProps) {
         </button>
       </section>
     );
+  const { hidden } = box;
   return (
     <section className={'area' + (picked ? ' picked' : '')} data-area={a.key} style={place(box)} aria-label={a.name} onContextMenu={(e) => act.areaMenu(e, a)}>
-      <header>
+      <header style={{ height: box.head }}>
         {a.task ? (
           <button className="name" title={`${title}\nClick for its details`} onClick={() => act.task(a.task!.id)}>
             {a.name}
@@ -68,29 +58,43 @@ export const AreaView = memo(function AreaView(props: AreaProps) {
             {a.name}
           </h2>
         )}
-        <span className={'more' + (props.byHand ? ' on' : '')}>
-          <Button title="One line for all of it (Option+click: every task)" aria-expanded onClick={(e) => act.fold(a.key, e.altKey)}>
-            Fold
+        {state.word ? (
+          <Word is={state.is}>{state.wants.length > 1 ? `${state.wants.length} need you` : state.word}</Word>
+        ) : a.task?.merged ? (
+          <span className="state" title={`Its work is in ${a.task.baseBranch}. Open the task to finish it.`}>
+            Merged
+          </span>
+        ) : a.task && props.ready ? (
+          <Button small kind="filled" title="Opens the task, where you see its changes and merge them" onClick={() => act.task(a.task!.id)}>
+            {props.ready}
           </Button>
-          {a.task && <IconButton icon="more" label={`More of ${a.name}`} title="More" aria-haspopup="menu" onClick={(e) => act.areaMenu(e, a)} />}
-        </span>
-        {state.word ? <Chip is={state.is}>{state.word}</Chip> : a.task?.merged ? <Chip title={`Its work is in ${a.task.baseBranch}. Open the task to finish it.`}>Merged</Chip> : null}
+        ) : (
+          a.task && a.chats.length > 0 && <span className="state">{howFar(model, a, state)}</span>
+        )}
+        <IconButton small icon="more" label={`More of ${a.name}`} title="More" aria-haspopup="menu" onClick={(e) => act.areaMenu(e, a)} />
       </header>
       {a.chats.map((c) => {
         const card = box.cards[c.id];
-        if (!card) return null;
-        const drawn = card.foot > 0 || !!box.trees[c.id];
-        return (
-          <ChatCard key={c.id} model={model} c={c} x={card.x - box.x} y={card.y - box.y} w={card.w} drawn={drawn} picked={sel === c.id} own={props.own.includes(c.id)} fade={!!props.only && c.accountId !== props.only} act={act} />
-        );
-      })}
-      {a.chats.map((c) => {
-        const card = box.cards[c.id];
-        // Unfolded they stand in their tree alone; their place here stays free for when it folds.
-        return card && card.foot > 0 && !box.trees[c.id] && <AgentFoot key={c.id} c={c} x={card.fx - box.x} y={card.y + card.h - box.y} w={card.fw} room={card.foot} onAgent={(id) => act.agent(c, id)} onFold={(group) => act.foldAgents(c, group)} />;
+        return card && <ChatCard key={c.id} model={model} c={c} x={card.x - box.x} y={card.y - box.y} w={card.w} h={card.h} open={!!box.trees[c.id]} picked={sel === c.id} fade={!!props.only && c.accountId !== props.only} act={act} />;
       })}
       {a.chats.map((c) => box.trees[c.id] && <AgentTree key={c.id} c={c} x={box.trees[c.id]!.x - box.x} y={box.trees[c.id]!.y - box.y} box={box.trees[c.id]!} open={props.unfolded[c.id]} onAgent={(id) => act.agent(c, id)} onFold={(group) => act.foldAgents(c, group)} />)}
-      <LastLine model={model} a={a} state={state} hidden={box.hidden} talk={props.talk} talks={props.talks} showAll={props.showAll} act={act} />
+      {!a.chats.length ? (
+        <footer>
+          <span className="none">No chats yet</span>
+          <Button small kind="filled" onClick={() => act.newChat(a.task!.id)}>
+            New chat
+          </Button>
+        </footer>
+      ) : (
+        a.kind === 'loose' &&
+        (hidden.length > 0 || props.showAll) && (
+          <footer>
+            <button className="lnk quiet" title={props.showAll ? 'Only those in which something happens' : hidden.map((id) => model.chat(id)?.name).join('\n')} onClick={() => act.showAll(a.key)}>
+              {props.showAll ? 'Fewer' : `${hidden.length} ${hidden.every((id) => restsSince(model, model.chat(id)!) !== null) ? 'quiet' : 'more'} ${hidden.length === 1 ? 'chat' : 'chats'}, show`}
+            </button>
+          </footer>
+        )
+      )}
     </section>
   );
 }, same);
@@ -101,7 +105,7 @@ function Offer({ model, a, box, starting, sel, act }: AreaProps) {
   const task = a.task!;
   const by = model.named(task.suggestedBy);
   return (
-    <section className={'area suggested' + (sel === `t:${task.id}` ? ' picked' : '')} style={place(box)} aria-label={`Suggested task: ${task.name}`}>
+    <section className={'area suggested' + (sel === `t:${task.id}` ? ' picked' : '')} data-area={a.key} style={place(box)} aria-label={`Suggested task: ${task.name}`}>
       <header>
         <button className="name" title={`${task.name}\nClick for its details`} onClick={() => act.task(task.id)}>
           {task.name}
@@ -125,49 +129,3 @@ function Offer({ model, a, box, starting, sel, act }: AreaProps) {
     </section>
   );
 }
-
-/* ---------- from far ---------- */
-
-export interface Far {
-  is: Shape;
-  name: string;
-  task?: string; // that a chat works on
-  text: string; // what it wants, else '': then the signs of its chats show
-  signs: Shape[];
-}
-
-export function farOf(model: Model, a: AreaData): Far {
-  const s = stateOf(model, a);
-  const c = s.wants[0];
-  const says = c && saysOf(model, c);
-  return {
-    is: s.is,
-    name: a.name,
-    text: c ? `${c.name}: ${says![0]!.toLowerCase()}${says!.slice(1)}` : a.kind === 'offer' ? 'Suggested' : !a.chats.length ? 'No chats yet' : s.failed ? areaText(model, a, s) : '',
-    signs: a.chats.map((x) => signOf(model, x)),
-  };
-}
-
-export const farChat = (model: Model, c: Chat, a: AreaData): Far => ({ is: signOf(model, c), name: c.name, task: a.task?.name, text: saysOf(model, c), signs: [] });
-
-// Drawn again only when one of its words or signs is another.
-export const FarCard = memo(
-  function FarCard({ at, far, rect, area, picked, onOpen }: { at: string; far: Far; rect: Rect; area?: 'full' | 'slim'; picked?: boolean; onOpen(at: string): void }) {
-    return (
-      <button className={['far-card', area && 'whole', area === 'slim' && 'slim', picked && 'picked'].filter(Boolean).join(' ')} style={place(rect)} data-at={at} tabIndex={-1} onClick={() => onOpen(at)}>
-        <Sign is={far.is} />
-        <strong>
-          {far.name}
-          {far.task && <span>{far.task}</span>}
-        </strong>
-        <span className="says">
-          {far.text ||
-            far.signs.map((s, i) => (
-              <Sign key={i} is={s} />
-            ))}
-        </span>
-      </button>
-    );
-  },
-  (a, b) => a.at === b.at && a.area === b.area && a.picked === b.picked && a.onOpen === b.onOpen && JSON.stringify([a.far, a.rect]) === JSON.stringify([b.far, b.rect]),
-);

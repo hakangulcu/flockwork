@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { EngineEvent } from '../../shared/protocol';
-import { crosses, placeMap, route, sceneOf } from '../map/layout';
-import { areasOf, mapAreas, quietAreas, talksOf } from '../map/scene';
+import { betweenOf, placeMap, sceneOf } from '../map/layout';
+import { crosses, route } from '../map/lines';
+import { areasOf, linksOf, mapAreas, quietAreas, talksOf } from '../map/scene';
 import { Model } from '../model';
 import { initialState, reduce } from '../state/reducer';
 import { withCrowd } from './crowd';
@@ -63,12 +64,18 @@ describe.each([
     const model = new Model(app, state.transcripts, new Set(), T);
     for (const p of app.projects) {
       const areas = areasOf(model, p);
-      const board = placeMap(mapAreas(model, areas, quietAreas(model), new Set()), 1440);
-      const { cards, solids, ...scene } = sceneOf(board);
+      const board = placeMap(mapAreas(model, areas, quietAreas(model), new Set()), { width: 1440, height: 780 });
       const there = board.areas.flatMap((a) => [...Object.keys(a.cards), ...a.hidden]);
       expect(there.sort()).toEqual(app.chats.filter((c) => c.projectId === p.id && model.live(c)).map((c) => c.id).sort());
-      const talks = talksOf(model, p.id).filter((x) => cards[x.from] && cards[x.to]);
-      for (const [i, pts] of route({ cards, solids, ...scene }, talks.map((x) => [x.from, x.to])).entries()) expect(pts && !crosses(pts, solids.map((r) => ({ x: r.x + 1, y: r.y + 1, w: r.w - 2, h: r.h - 2 }))), `${p.name}: ${talks[i]!.text}`).toBe(true);
+      const areaOf = new Map(areas.flatMap((a) => a.chats.map((c) => [c.id, a.key])));
+      for (const l of linksOf(talksOf(model, p.id), (id) => areaOf.get(id))) {
+        const same = board.areas.find((a) => a.key === l.from && a.key === l.to);
+        const [t] = l.talks;
+        if (same && !(same.cards[t!.from] && same.cards[t!.to])) continue;
+        const scene = same ? sceneOf(same) : betweenOf(board);
+        const [pts] = route(scene, [same ? [t!.from, t!.to] : [l.from, l.to]]);
+        expect(pts && !crosses(pts, scene.solids.map((r) => ({ x: r.x + 1, y: r.y + 1, w: r.w - 2, h: r.h - 2 }))), `${p.name}: ${t!.text}`).toBe(true);
+      }
     }
   });
 });

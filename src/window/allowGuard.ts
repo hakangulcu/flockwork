@@ -5,7 +5,7 @@
 export const ALLOW_HOLD_MS = 700;
 
 export interface AllowState {
-  shownAt: number; // timestamp (ms) when this request settled at its current place
+  shownAt: number; // timestamp (ms) since when it stands at its current place
   lastAllowAt: number; // timestamp (ms) of the last answer to any request (0 if none)
 }
 
@@ -23,6 +23,21 @@ export function mayAllow(state: AllowState, press: AllowPress, now: number): boo
   if (now - state.shownAt < ALLOW_HOLD_MS) return false;
   if (state.lastAllowAt > 0 && now - state.lastAllowAt < ALLOW_HOLD_MS) return false;
   return true;
+}
+
+// Where a button stands on the screen: its left, top, right and lower edge.
+export type Place = readonly [number, number, number, number];
+export interface Stood {
+  key: string; // what it does
+  place: Place;
+  since: number;
+}
+
+// Since when it stands where it is and does what it does; null: it is not to be seen. Asked again and again, and at the
+// press itself: it does not matter who moved it.
+export function standing(was: Stood | null, key: string, place: Place | null, now: number): Stood | null {
+  if (!place) return null;
+  return was?.key === key && place.every((v, i) => Math.abs(v - was.place[i]!) <= 2) ? was : { key, place, since: now };
 }
 
 // Module-level timestamp of the last answer across all these buttons, so a second request

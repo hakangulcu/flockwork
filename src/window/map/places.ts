@@ -2,14 +2,14 @@
 // unfolded agents also after a restart.
 import type { Chat, Id } from '../../shared/protocol';
 import { read, write } from '../state/sizes';
-import type { FarShown, Kept, View } from './layout';
+import type { Kept } from './layout';
+import type { View } from './view';
 import type { Unfolded } from './scene';
 
 const FORGET = 10 * 60_000; // away for so long: the map may be put in order again
 
 interface Place {
   kept?: Kept;
-  far?: FarShown;
   view?: View;
   at: number; // when it was last on screen
 }
