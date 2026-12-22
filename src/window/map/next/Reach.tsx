@@ -15,6 +15,7 @@ export interface ReachProps {
   opened: string | null;
   onPoint(id: string | null): void; // the keyboard came to it, or left the map
   onOpen(id: string): void;
+  onMenu(id: string, x: number, y: number, from: HTMLElement): void; // the menu key, or Shift+F10: under its lower left corner
   onBack(): void; // only while something is opened
 }
 
@@ -22,7 +23,7 @@ const DIRS: Partial<Record<string, Dir>> = { ArrowLeft: 'left', ArrowRight: 'rig
 const ALL = { position: 'absolute', left: 0, top: 0, width: 0, height: 0, transformOrigin: '0 0', pointerEvents: 'none', contain: 'layout style' } as const;
 const ONE = { position: 'absolute', left: 0, top: 0, padding: 0, border: 0, background: 'none', outline: 'none', pointerEvents: 'none' } as const;
 
-export const Reach = memo(function Reach({ ref, bodies, opened, onPoint, onOpen, onBack }: ReachProps) {
+export const Reach = memo(function Reach({ ref, bodies, opened, onPoint, onOpen, onMenu, onBack }: ReachProps) {
   const own = useRef<HTMLDivElement>(null);
   const [stop, setStop] = useState<string | null>(null); // the one that Tab goes to
   const focused = useRef<string | null>(null);
@@ -41,6 +42,12 @@ export const Reach = memo(function Reach({ ref, bodies, opened, onPoint, onOpen,
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     const id = idOf(e);
+    if (id && (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey))) {
+      const { left, bottom } = (e.target as HTMLElement).getBoundingClientRect();
+      onMenu(id, left, bottom, e.target as HTMLElement);
+      e.preventDefault();
+      return e.stopPropagation();
+    }
     if (!id || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
     const dir = DIRS[e.key];
     if (dir) {

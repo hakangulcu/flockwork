@@ -29,7 +29,10 @@ function wanted(m: Model): Look {
   // What asks him does not lie under the tools.
   const h1 = o?.is === 'chat' ? (o.h ?? 0) : 0;
   const over = o ? (o.y + h1 / 2) * k + ty - (m.VH - 72) : 0;
-  const under = o ? top - ((o.y - h1 / 2) * k + ty) : 0; // nor below the sentence at the top
+  // As much of what stands above it as there is room for: its agents, and what they are for.
+  const crown = o?.is === 'chat' && m.unfolded === o.id ? Math.max(o.U, ...o.parts.filter((p) => p.half === 'up' && p.n).map((p) => p.head + 72 * m.Z)) : h1 / 2;
+  const above = Math.max(h1 / 2, Math.min(crown, (m.VH - 72 - top) / k - h1 / 2));
+  const under = o ? top - ((o.y - above) * k + ty) : 0; // nor below the sentence at the top
   return [k, tx, under > 0 ? ty + under : over > 0 ? ty - Math.min(over, -under) : ty];
 }
 

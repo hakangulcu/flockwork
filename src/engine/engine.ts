@@ -1221,7 +1221,8 @@ export class Engine {
     for (const p of this.emptyFound()) this.dropProject(p);
     this.search.start();
     this.words.start([...this.chats.values(), ...this.removed.values()]);
-    this.finder.start(); // first: what it read serves the follower's look too
+    const read = this.finder.start(); // first: what it read serves the follower's look too
+    if (this.finder.reads) void read.then(() => !this.closing && this.emit({ type: 'open_chats_read' }));
     // What a CLI started ends with it, so the app looks once before that.
     const seen = Promise.race([this.finder.look(), new Promise((resolve) => setTimeout(resolve, LEFT_LOOK_MS).unref())]);
     for (const l of left) {
@@ -2059,6 +2060,7 @@ export class Engine {
       grokOn: this.grok.on,
       loopBrake: this.loopBrake,
       showOpenChats: this.showOpenChats,
+      ...(this.finder.reads ? { readsOpenChats: true } : {}),
       openWith: this.opener?.offered(),
       apiKeySet: 'ANTHROPIC_API_KEY' in process.env,
       setup: this.setupState(),

@@ -11,6 +11,7 @@ import { IconButton, Menu, type MenuItem } from '../../../components/parts';
 import { useOpenTrail } from '../../../components/TrailButton';
 import { AllowRead, WholeRequest, useRead } from '../../../components/WholeRequest';
 import { chatItems } from '../../chatItems';
+import { nameIn } from '../../../../shared/says';
 import { overOf, stillTold, type Over, type OverActs, type Press, type Told as Answered } from './state';
 import './over.css';
 
@@ -64,7 +65,7 @@ function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
   const reply = (answers: Record<string, string> | null) => says(answers ? Object.values(answers).join(', ') : 'Go on without an answer', () => acts.onReply(c.id, ask!.requestId, answers));
   if (answer !== null) return <Told>{answer}</Told>;
   return (
-    <div className="ov" data-is={tone} role="group" aria-label={`${c.name} ${SAYS[tone]}`}>
+    <div className="ov" data-is={tone} role="group" aria-label={`${nameIn(c, acts.model.task(c.taskId))} ${SAYS[tone]}`}>
       {said && <Said old>{said}</Said>}
       {word && <p className="ov-word">{word}</p>}
       {text && <p className="ov-text">{text}</p>}

@@ -83,23 +83,31 @@ function useOpened(): [ReadonlySet<string>, (key: string) => void] {
 /* ---------- how wide things may be ---------- */
 
 const DISC = 56;
-const NARROW = 980; // below this everything stands one under the other
+const NARROW = 620; // below this everything stands one under the other, without him
+const BESIDE = 900; // below this what came out stands under the cards
 const FOOT = 40; // free under the last card
 interface Room {
+  width: number; // free of what is open at the right
   narrow: boolean;
+  under: boolean;
+  edge: number; // at least so much free at the left
   card: number;
   main: number;
   line: number; // from him to the cards
   gap: number;
   side: number; // what came out
 }
-// covered: beside what is open everything gets narrower. When that is too little the page slides instead.
-function roomOf(width: number, covered: number): Room & { width: number } {
-  const open = width - covered;
-  const w = open >= 1150 ? open : Math.min(width, 1440);
-  const wide = w >= 1900;
-  const r = { narrow: width < NARROW, card: wide ? 400 : w >= 1400 ? 360 : 330, main: wide ? 600 : w >= 1400 ? 500 : 440, line: wide ? 250 : w >= 1400 ? 170 : 100, gap: wide ? 96 : 56 };
-  return { ...r, side: Math.max(280, Math.min(wide ? 620 : 520, w - (r.line + r.main + r.gap + 150))), width: w };
+// covered: beside what is open everything gets narrower, he and his headline stay in sight.
+function roomOf(size: number, covered: number): Room {
+  const width = size - covered;
+  const [narrow, under] = [width < NARROW, width < BESIDE];
+  if (width < 1150) {
+    const main = under ? Math.min(500, width - 24 - DISC - 44 - 24) : 400;
+    return { width, narrow, under, edge: 24, card: Math.min(main, under ? 360 : 330), main, line: 44, gap: under ? 0 : 40, side: under ? main : width - 24 - DISC - 44 - main - 40 - 24 };
+  }
+  const wide = width >= 1900;
+  const [card, main, line, gap] = wide ? [400, 600, 250, 96] : width >= 1400 ? [360, 500, 170, 56] : [330, 440, 100, 56];
+  return { width, narrow, under, edge: wide ? 60 : 36, card, main, line, gap, side: Math.min(wide ? 620 : 520, width - (line + main + gap + 150)) };
 }
 
 /* ---------- the page ---------- */
@@ -204,6 +212,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
   const lines = useRef<{ since: string; rows: Rows | null }>({ since, rows: came?.rows ?? null });
   if (lines.current.since !== since || settles) lines.current = { since, rows: null };
   const leave = () => {
+    touched.current = true;
     const item = document.activeElement?.closest<HTMLElement>('[data-item]')?.dataset.item ?? '';
     left = { at: Date.now(), since, places, rows: lines.current.rows, open, scroll: scroller.current?.scrollTop ?? 0, item };
   };
@@ -234,11 +243,10 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
       if (a.do === 'task') leave();
       onAct(a);
     },
+    // The words of it stand there once it arrived. When it did not, App says why and the request stands as it was.
     answer: async (p, said, a) => {
-      const mine = { text: said, at: Date.now() };
-      setAnswers((x) => ({ ...x, [p.key]: mine }));
       const ok = (await onAct(a)) !== false;
-      if (!ok) setAnswers((x) => (x[p.key] === mine ? Object.fromEntries(Object.entries(x).filter(([key]) => key !== p.key)) : x));
+      if (ok) setAnswers((x) => ({ ...x, [p.key]: { text: said, at: Date.now() } }));
       return ok;
     },
     // Where it stands, if it has a card; else the places are made anew around it.
@@ -258,24 +266,24 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
   const beside = besides(home.pieces, cards.map((p) => p.key), wanted, model.now);
   const any = cards.length > 0 || empty;
   const column = !cards.length || cards.some(isWide) ? room.main : room.card;
-  const total = empty ? DISC + room.line + column : any ? DISC + room.line + column + room.gap + room.side : DISC + room.line + room.side;
-  const x = Math.max(room.width >= 1900 ? 60 : 36, Math.round((room.width - total) * 0.47));
+  const total = empty || (any && room.under) ? DISC + room.line + column : any ? DISC + room.line + column + room.gap + room.side : DISC + room.line + room.side;
+  const x = Math.max(room.edge, Math.round((room.width - total) * 0.47));
   const mainCard = cards.find((p) => p.key === main);
   const drawn = useLines(box, x + DISC, cards.map((p) => `${p.key} ${p.waits.some((w) => w.key === wanted)}`).join(' '), Math.round(size.h * 0.49));
-  const shift = useShift(scroller, box, opened, covered);
+  useInSight(scroller, box, opened, covered);
   const alone = cards.length === 1 && room.line > 150 ? mainCard?.order : null; // there is room for it on the line
 
   return (
     <div className="hn-box">
       <main className="hn c-page" aria-label="Home" ref={scroller} onKeyDown={(e) => ((touched.current = true), arrows(e))} onPointerDown={() => (touched.current = true)} onWheel={() => (touched.current = true)}>
-        <div className="hn-in" data-narrow={room.narrow || undefined} data-dense={dense || undefined} ref={box} style={{ ...(room.narrow ? {} : { paddingLeft: x + DISC + room.line }), ...(shift ? { transform: `translateX(${-shift}px)` } : {}) }}>
+        <div className="hn-in" data-narrow={room.narrow || undefined} data-under={room.under || undefined} data-dense={dense || undefined} ref={box} style={room.narrow ? { width: room.width } : { paddingLeft: x + DISC + room.line }}>
           <svg className="hn-lines" aria-hidden="true">
             {drawn.lines.map((l) => (
               <path key={l.key} d={l.d} data-is={l.is} data-first={l.first || undefined} />
             ))}
           </svg>
-          <header className="hn-head" style={shift ? { transform: `translateX(${shift}px)` } : undefined}>
-            <h1 data-asks={home.asks || undefined}>{empty ? 'Nobody works for you yet' : home.title}</h1>
+          <header className="hn-head" style={{ maxWidth: room.width - 64 }}>
+            <h1 data-asks={home.asks || undefined}>{empty && !model.app.readsOpenChats ? 'Nobody works for you yet' : home.title}</h1>
             {empty ? <p>What should be done first?</p> : home.lines.map((l) => <p key={l}>{l}</p>)}
             {noAccount && !empty && (
               <p>
@@ -287,7 +295,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
             )}
             {home.folders && !empty && <Found home={home} does={does} />}
           </header>
-          <i className="hn-you" aria-hidden="true" style={{ left: x, top: drawn.you, opacity: shift > x ? 0 : 1 }}>
+          <i className="hn-you" aria-hidden="true" style={{ left: x, top: drawn.you }}>
             You
           </i>
           {alone && !empty && (
@@ -306,7 +314,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
             </section>
           )}
           {!empty && (
-            <section className="hn-right" aria-label="Results" style={room.narrow ? undefined : { width: any ? room.side : room.main + 40, marginLeft: any ? room.gap : -room.line * 0.45, marginTop: made?.right ?? 120 }}>
+            <section className="hn-right" aria-label="Results" style={room.narrow ? undefined : { width: any ? room.side : room.main + (room.under ? 0 : 40), marginLeft: any ? room.gap : -room.line * 0.45, marginTop: any && room.under ? 36 : (made?.right ?? 120) }}>
               <Right beside={beside} lines={lines} most={Math.max(3, Math.floor((size.h - 250) / 70) - beside.also.length - beside.work.length)} any={any} does={does} onAll={onAll} />
             </section>
           )}
@@ -379,16 +387,20 @@ function useLines(box: RefObject<HTMLDivElement | null>, from: number, keys: str
   return drawn;
 }
 
-// What he pressed stays in view beside what it opened: the page slides, as the map does, and nothing on it changes.
-function useShift(scroller: React.RefObject<HTMLElement | null>, box: React.RefObject<HTMLDivElement | null>, opened: Thing | null, covered: number): number {
-  const [shift, setShift] = useState(0);
+// What he pressed stays in sight when the page gets narrower beside it, and he finds the page as it was when that is shut.
+function useInSight(scroller: RefObject<HTMLElement | null>, box: RefObject<HTMLDivElement | null>, opened: Thing | null, covered: number) {
+  const before = useRef<number | null>(null);
   useLayoutEffect(() => {
-    const lit = covered ? box.current?.querySelector<HTMLElement>('[data-lit]') : null;
-    if (!lit || !scroller.current) return void (covered || setShift(0));
-    const right = lit.getBoundingClientRect().right - box.current!.getBoundingClientRect().left;
-    setShift((was) => Math.max(was, Math.ceil(right + 24 - (scroller.current!.clientWidth - covered)), 0));
+    const el = scroller.current;
+    if (!el) return;
+    if (covered) {
+      before.current ??= el.scrollTop;
+      box.current?.querySelector<HTMLElement>('[data-lit]')?.scrollIntoView({ block: 'nearest' });
+    } else if (before.current !== null) {
+      el.scrollTop = before.current;
+      before.current = null;
+    }
   }, [scroller, box, opened, covered]);
-  return shift;
 }
 
 /* ---------- a chat ---------- */

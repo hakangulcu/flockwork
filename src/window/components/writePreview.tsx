@@ -17,7 +17,7 @@ function Rows({ rows, edit }: { rows: DiffRow[]; edit: boolean }) {
   );
 }
 
-// all: every line stands there, and none can be folded away: Allow counts on it.
+// all: every line is there, and nothing folds: Allow counts once the end of it was seen.
 export function ToolInput({ tool, input, all }: { tool: string; input: unknown; all?: boolean }) {
   const p = writePreview(tool, input);
   if (!p) return <code className="literal">{literal(fileOf(tool, input) ? allOf(input) : inputText(tool, input))}</code>;

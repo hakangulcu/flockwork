@@ -1,0 +1,15 @@
+// The button that merges or pushes a task that is ready: in the task itself (End.tsx) and on the card of its chat on the map. It
+// says which commits it was pressed for, and the engine refuses it when they are not the newest any more.
+import type { MergeState, Task } from '../../../shared/protocol';
+import { RequestButton } from '../../components/AllowButton';
+import type { Merging } from './useMerge';
+
+// quiet: its tests failed, so it is not the first thing to do.
+export function MergeButton({ t, m, quiet, merging: { doing, act } }: { t: Task; m: MergeState; quiet?: boolean; merging: Merging }) {
+  const push = m.way === 'push';
+  return (
+    <RequestButton requestKey={`${t.id}:${m.way}:${m.at.head}:${m.at.base}`} kind={quiet ? 'text' : 'filled'} disabled={!!doing} onPress={() => act(m.way, { type: push ? 'push_task' : 'merge_task', taskId: t.id, at: m.at })}>
+      {push ? 'Push branch' : `Merge into ${m.base}`}
+    </RequestButton>
+  );
+}

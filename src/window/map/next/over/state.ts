@@ -68,12 +68,16 @@ export function whenOf(iso: string, now: number): string {
 
 const NONE = { word: '', said: '', text: '', place: '', pending: null, facts: [], ask: null, of: 1, notes: [], presses: [] };
 
+export function lastSaid(model: Model, id: Id): string {
+  const last = model.linesOf(id).findLast((e) => e.item.type === 'assistant_text')?.item;
+  return last?.type === 'assistant_text' ? clean(last.text.slice(0, 4000)) : '';
+}
+
 export function overOf(acts: OverActs, c: Chat): Over | null {
   const { model } = acts;
   if (model.offline) return null;
   const ours = !c.found && !c.openElsewhere; // what runs outside the app is only shown
-  const last = model.linesOf(c.id).findLast((e) => e.item.type === 'assistant_text')?.item;
-  const said = last?.type === 'assistant_text' ? clean(last.text.slice(0, 4000)) : '';
+  const said = lastSaid(model, c.id);
   if (c.state === 'stopped' && ours) return { ...NONE, said, tone: 'stopped', key: 'stopped', notes: [c.stopping ? 'It is stopping.' : 'It keeps what it knew. Write to it to go on.'] };
   const card = wantOf(model, c) && needCards(model, [c])[0];
   if (!card) return null;
