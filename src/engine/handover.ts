@@ -158,6 +158,8 @@ export function pickHandoverAccount(input: PickHandoverInput): Account | null {
     ) {
       continue;
     }
+    // From one Codex account to another only the user moves a chat, whatever the rules list.
+    if (currentAccount?.provider === 'codex' && account.provider === 'codex') continue;
     if (accountRefusal(input.rules, account)) continue;
     if (input.currentAccountId && input.isWalled?.(input.currentAccountId, id)) continue;
     if (input.cannotRun(account)) continue;

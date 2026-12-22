@@ -10,7 +10,7 @@ import { STALE_LIMIT_MS, buildHandoverBrief, isAccountFull, mapModelAndEffort, p
 import { emptyRuleSet, mergeRules } from './rules.js';
 import { Store } from './store.js';
 
-const acc = (id: string, name: string, provider: 'claude' | 'gemini', models: Account['models']): Account => ({
+const acc = (id: string, name: string, provider: 'claude' | 'gemini' | 'codex', models: Account['models']): Account => ({
   id,
   name,
   provider,
@@ -361,6 +361,17 @@ describe('pickHandoverAccount', () => {
     expect(
       pickHandoverAccount({ rules: claudeRules, currentAccountId: 'cl1', currentProvider: 'claude', accounts: all, limits: new Map(), triedAccounts: new Set(), cannotRun: () => null, now })?.id,
     ).toBe('cl2');
+  });
+
+  it('never goes from one Codex account to another, but does go to and from the other CLIs', () => {
+    const cx1 = acc('cx1', 'Codex', 'codex', []);
+    const cx2 = acc('cx2', 'Codex 2', 'codex', []);
+    const all = new Map([work, cx1, cx2].map((a) => [a.id, a]));
+    const pick = (from: Account, accounts: string[]) =>
+      pickHandoverAccount({ rules: mergeRules([{ ...emptyRuleSet({ level: 'app' }), handover: { mode: 'order', accounts } }]), currentAccountId: from.id, currentProvider: from.provider, accounts: all, limits: new Map(), triedAccounts: new Set(), cannotRun: () => null, now })?.id ?? null;
+    expect(pick(cx1, ['cx2'])).toBeNull();
+    expect(pick(cx1, ['cx2', 'work'])).toBe('work');
+    expect(pick(work, ['cx2'])).toBe('cx2');
   });
 });
 

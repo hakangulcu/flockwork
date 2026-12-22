@@ -6,7 +6,7 @@ import type { Adapters } from './types.js';
 
 export function createAdapters(
   options: { claude?: ClaudeAdapterOptions; gemini?: GeminiAdapterOptions; local?: LocalAdapterOptions } = {},
-): Adapters {
+): Omit<Adapters, 'codex'> {
   return {
     claude: createClaudeAdapter(options.claude),
     gemini: createGeminiAdapter(options.gemini),

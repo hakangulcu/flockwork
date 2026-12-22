@@ -131,6 +131,7 @@ import {
   type PlanSharingAccount,
   type SharingConsentStore,
 } from './sharing.js';
+import { CODEX_OFF, CodexGate } from './codex-gate.js';
 import { accountRefusal, emptyRuleSet, mergeRules, type MergedRules } from './rules.js';
 import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager } from './ranks.js';
@@ -397,6 +398,7 @@ export interface EngineOptions {
   rescanAccounts?: (hiddenKeys: ReadonlySet<string>) => AccountEntry[];
   authTimeoutMs?: number; // how long a CLI sign-in waits before cancelling (default 5 min)
   accountsFile?: string | null; // shown in Setup
+  codexFile?: string | null; // where the user switches Codex on (codex-gate.ts); without it Codex is off
   // How often chats open elsewhere are checked again, so one opened or closed outside the app is noticed (default 2 s).
   openElsewhereCheckMs?: number;
   processes?: () => Promise<Process[]>; // every process on this Mac: where chats that are open outside are looked for
@@ -447,6 +449,7 @@ const LOOK_ICONS: Account['look']['icon'][] = ['briefcase', 'person', 'star', 'd
 
 export class Engine {
   private readonly store: Store;
+  private readonly codex: CodexGate;
   private readonly adapters: Partial<Adapters>;
   private readonly askWaitMs: number;
   private readonly geminiAskWaitMs: number;
@@ -540,7 +543,8 @@ export class Engine {
 
   constructor(options: EngineOptions) {
     this.store = options.store;
-    this.adapters = options.adapters;
+    this.codex = new CodexGate(options.codexFile ?? null, options.home ?? os.homedir());
+    this.adapters = this.codex.guard(options.adapters);
     this.askWaitMs = options.askWaitMs ?? ASK_WAIT_MS;
     this.geminiAskWaitMs = Math.min(this.askWaitMs, options.geminiAskWaitMs ?? GEMINI_ASK_WAIT_MS);
     this.askProgressMs = options.askProgressMs ?? ASK_PROGRESS_MS;
@@ -628,7 +632,7 @@ export class Engine {
       },
       { authTimeoutMs: options.authTimeoutMs },
     );
-    this.ownScreen = { claude: this.store.setting('claudeScreen') !== 'off', gemini: this.store.setting('geminiScreen') !== 'off', local: false };
+    this.ownScreen = { claude: this.store.setting('claudeScreen') !== 'off', gemini: this.store.setting('geminiScreen') !== 'off', local: false, codex: false };
     this.loopBrake = this.store.setting('loopBrake') !== 'off';
     this.showOpenChats = this.store.setting('showOpenChats') !== 'off';
     this.contextWindows = JSON.parse(this.store.setting('contextWindows') ?? '{}') as Record<string, number>;
@@ -1099,6 +1103,7 @@ export class Engine {
       Object.assign(known, { name: entry.name, look: entry.look, ...(entry.local ? { local: entry.local } : {}) });
       return null;
     }
+    if (entry.provider === 'codex' && !id && !this.codex.on) return null; // written into accounts.json by hand
     const isSecGem = entry.provider === 'gemini' && isSecondaryGemini(entry, this.home);
     const gemAudit = isSecGem ? inspectSecondaryGemini(entry, this.home) : null;
     const account: Account = {
@@ -1354,7 +1359,7 @@ export class Engine {
       };
     }
     if (!target.newAccount) throw new Error('Sharing plan target needs accountId or newAccount.');
-    if (target.newAccount.provider === 'local') throw new Error('Local accounts are added directly, not queued for sharing.');
+    if (target.newAccount.provider === 'local' || target.newAccount.provider === 'codex') throw new Error('An account that shares nothing is added directly, not queued for sharing.');
     const name = target.newAccount.name.trim();
     if (!name || name.length > 60) throw new Error('An account needs a name of 1 to 60 characters.');
     const bad = nameProblem(name);
@@ -1758,6 +1763,7 @@ export class Engine {
       rules: [...this.rules.values()],
       accountsFile: this.accountsFile,
       ownScreen: this.ownScreen,
+      codexOn: this.codex.on,
       loopBrake: this.loopBrake,
       showOpenChats: this.showOpenChats,
       apiKeySet: 'ANTHROPIC_API_KEY' in process.env,
@@ -2179,15 +2185,17 @@ export class Engine {
   }
 
   rulesFor(projectId: Id, taskId: Id | null): MergedRules {
-    return mergeRules([
+    const merged = mergeRules([
       this.rules.get('app'),
       this.rules.get(`project:${projectId}`),
       taskId ? this.rules.get(`task:${taskId}`) : undefined,
     ]);
+    return { ...merged, closed: { codex: this.codex.refusal(projectId, this.projects) } };
   }
 
   // Why chats on this account cannot run now, or null: no adapter for its provider, its CLI is missing, signed out, or signing out.
   private cannotRun(account: Account): string | null {
+    if (account.provider === 'codex' && !this.codex.on) return `${CODEX_OFF}, so chats on ${account.name} cannot run.`;
     if (!this.adapters[account.provider]) return `No ${account.provider} adapter is available in this app, so chats on ${account.name} cannot run.`;
     if (account.auth?.kind === 'signing_out') return `Chats on ${account.name} cannot run while it is signing out.`;
     const problem = accountProblem(account);
@@ -2289,7 +2297,7 @@ export class Engine {
       const turn = this.inLine();
       if (turn) await turn;
       if (r.startGen !== gen) throw new Error('Stopped before it started.');
-      const blocked = this.cannotRun(account);
+      const blocked = this.cannotRun(account) ?? this.rulesFor(chat.projectId, chat.taskId).closed?.[account.provider];
       if (blocked) throw new Error(blocked);
       this.settleFork(chat);
       let handoff = this.store.handoff(chat.id);
@@ -3596,6 +3604,7 @@ export class Engine {
     if (chat.accountId === toAccount.id) return { ...chat };
     const moveWall = this.moveWallReason(chat.accountId, toAccount.id);
     if (moveWall) throw new Error(moveWall);
+    if (opts.why === 'limit' && toAccount.provider === 'codex' && this.accountOf(chat).provider === 'codex') throw new Error('Only the user moves a chat between two Codex accounts.');
     if (this.atLimit.isMoving(chat.id)) throw new Error(`"${chat.name}" is already moving to another account.`);
     const done = this.doneText(chat);
     if (done) throw new Error(done);
@@ -6799,7 +6808,7 @@ export class Engine {
     const account = this.accounts.get(listed.accountId)!;
     const [by, folder] = typeof place === 'string' ? [null, place] : [place, ''];
     const e = await this.placed(listed);
-    const transcript = (await this.adapters[account.provider]!.readTranscript?.(account, s.sessionId, listed.cwd).catch(() => null)) ?? null;
+    const transcript = (await this.adapters[account.provider]?.readTranscript?.(account, s.sessionId, listed.cwd).catch(() => null)) ?? null;
     const branch = by || e.projectId ? null : await defaultBranch(folder);
     // Again after the waits.
     if (this.closing || !this.showOpenChats || this.accounts.get(account.id) !== account) return null;
@@ -7598,7 +7607,7 @@ export class Engine {
         this.screens.resize(this.chat(cmd.chatId).id, cmd.cols, cmd.rows, from, cmd.focus === true);
         return null;
       case 'set_own_screen':
-        if (cmd.provider === 'local') return null;
+        if (cmd.provider === 'local' || cmd.provider === 'codex') return null;
         this.ownScreen = { ...this.ownScreen, [cmd.provider]: cmd.on };
         this.store.putSetting(`${cmd.provider}Screen`, cmd.on ? 'on' : 'off');
         this.emit({ type: 'own_screen', provider: cmd.provider, on: cmd.on });
@@ -7905,6 +7914,7 @@ export class Engine {
         return adapter.probeUrl(cmd.kind, cmd.baseUrl);
       }
       case 'add_account': {
+        this.codex.assertOn(cmd.provider);
         const added = await this.auth.addAccount(cmd);
         this.emitSetup();
         return added;
@@ -7921,6 +7931,7 @@ export class Engine {
         this.emitSetup();
         return null;
       case 'restore_account': {
+        this.codex.assertOn(this.removedAccounts.get(cmd.accountId)?.provider);
         const restored = await this.auth.restoreAccount(cmd.accountId);
         this.emitSetup();
         return restored;

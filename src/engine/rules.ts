@@ -18,6 +18,7 @@ export interface MergedRules {
   maxChatAgeMinutes: Ruled<number> | null;
   handover: LimitHandoverRule | null;
   text: string;
+  closed?: Partial<Record<Provider, string>>; // no rule of the user's in the window: why this provider may not work here (codex-gate.ts)
 }
 
 export function emptyRuleSet(scope: RuleScope): RuleSet {
@@ -72,6 +73,8 @@ export function accountRefusal(
   rules: MergedRules,
   account: { id: Id; name: string; provider: Provider },
 ): string | null {
+  const closed = rules.closed?.[account.provider];
+  if (closed) return closed;
   if (rules.allowedProviders && !rules.allowedProviders.value.includes(account.provider)) {
     return `the ${LEVEL_NAME[rules.allowedProviders.level]} rules allow only ${rules.allowedProviders.value.join(', ') || 'no'} providers, not ${account.provider}`;
   }

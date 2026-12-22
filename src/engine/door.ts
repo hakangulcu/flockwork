@@ -117,6 +117,7 @@ async function addProject(engine: Engine, folder: string): Promise<Project> {
 
 // What names an account in a terminal: Claude's config folder, or the HOME agy runs with.
 const folderOf = (a: Account, home: string): string => (a.provider === 'claude' ? claudeConfigRoot(a, home) : geminiHome(a, home));
+const CLI = { claude: 'claude', gemini: 'agy', local: null, codex: null }; // null: `orch` starts none of these
 
 // The text of the file at placesPath.
 function placesText(engine: Engine, home: string): string {
@@ -125,7 +126,7 @@ function placesText(engine: Engine, home: string): string {
   const folders = [...own.map((p) => p.repoPath), ...tasks.flatMap((t) => (t.worktreePath && own.some((p) => p.id === t.projectId) ? [t.worktreePath] : []))];
   return [
     ...folders.map((f) => `folder ${realPath(f)}`),
-    ...accounts.flatMap((a) => (a.provider === 'local' ? [] : [`${a.provider === 'claude' ? 'claude' : 'agy'} ${realPath(folderOf(a, home))}`])),
+    ...accounts.flatMap((a) => (CLI[a.provider] ? [`${CLI[a.provider]} ${realPath(folderOf(a, home))}`] : [])),
   ]
     .filter((line) => !line.includes('\n'))
     .map((line) => `${line}\n`)

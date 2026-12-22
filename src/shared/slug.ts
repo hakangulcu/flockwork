@@ -43,3 +43,10 @@ export function localAccountSlug(name: string): string {
   const stripped = trimmed.replace(/^local[\s-]+/i, '').trim();
   return slug(stripped || trimmed);
 }
+
+// The suffix for a new Codex account folder (~/.codex-<slug>): strips a leading "Codex ".
+export function codexAccountSlug(name: string): string {
+  const trimmed = name.trim();
+  const stripped = trimmed.replace(/^codex[\s-]+/i, '').trim();
+  return slug(stripped || trimmed);
+}

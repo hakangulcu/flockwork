@@ -269,7 +269,7 @@ export class FakeAdapter implements Adapter {
   async probe(account: Account): Promise<AccountProbe> {
     if (this.probeGate) await this.probeGate;
     if (this.probeFails.has(account.name)) throw new Error('probe broke');
-    const models = { claude: ['sonnet', 'haiku'], gemini: ['gemini-neon'], local: ['qwen'] }[this.provider];
+    const models = { claude: ['sonnet', 'haiku'], gemini: ['gemini-neon'], local: ['qwen'], codex: ['gpt'] }[this.provider];
     return {
       installed: true,
       signedIn: true,
@@ -402,6 +402,8 @@ export interface Harness {
   claude: FakeAdapter;
   gemini: FakeAdapter;
   local: FakeAdapter;
+  codex: FakeAdapter; // off, as in the app, until codexFile says otherwise
+  codexFile: string;
   events: EngineEvent[];
   account(name: string): Account;
   cmd<T = unknown>(body: WindowCommandBody): Promise<T>;
@@ -462,6 +464,8 @@ export async function startHarness(
   claude.home = home;
   const gemini = new FakeAdapter('gemini', scripts, turns);
   const local = new FakeAdapter('local', scripts, turns);
+  const codex = new FakeAdapter('codex', scripts, turns);
+  const codexFile = path.join(dataDir, 'codex.json');
   if (opts.processes) {
     const { openSessions, openSince, describeSession, peerLines, openElsewhereIds, readTranscript, sessionFile, listExisting } = createClaudeAdapter({ home, command: 'false' });
     Object.assign(claude, { openSessions, openSince, describeSession, peerLines, openElsewhereIds, readTranscript, sessionFile, listExisting });
@@ -469,7 +473,8 @@ export async function startHarness(
   if (opts.geminiLimits) gemini.readLimits = opts.geminiLimits;
   const engine = new Engine({
     store,
-    adapters: { claude, gemini, local },
+    adapters: { claude, gemini, local, codex },
+    codexFile,
     accounts: opts.accounts ?? ACCOUNTS,
     rescanAccounts: opts.rescanAccounts,
     askWaitMs: opts.askWaitMs,
@@ -519,12 +524,14 @@ export async function startHarness(
     claude,
     gemini,
     local,
+    codex,
+    codexFile,
     events,
     account: (name) => [...live.accounts.values()].find((a) => a.name === name)!,
     cmd: async <T>(body: WindowCommandBody) => (await engine.handleCommand({ id: randomUUID(), ...body } as never)) as T,
     chats: () => [...live.chats.values()],
     chat: (name) => h.chats().find((c) => c.name === name)!,
-    proc: (name) => [...claude.processes, ...gemini.processes, ...local.processes].filter((p) => p.name === name).at(-1)!,
+    proc: (name) => [...claude.processes, ...gemini.processes, ...local.processes, ...codex.processes].filter((p) => p.name === name).at(-1)!,
     async setup(chats, setupOpts = {}) {
       ensureRepo();
       const project = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Demo', repoPath: repo, baseBranch: 'main' });

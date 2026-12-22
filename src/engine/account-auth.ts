@@ -5,8 +5,8 @@
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { accountProblem, type Account, type Chat, type EngineEvent, type Id, type IsoTime, type LocalAccountConfig, type Provider, type RemovedAccount } from '../shared/protocol.js';
-import { claudeAccountSlug, geminiAccountSlug, localAccountSlug } from '../shared/slug.js';
-import { createClaudeAccountFolder, createGeminiAccountFolder, createLocalAccountFolder, normalizeLocalConfig, pickNewAccountLook, sameAccount, type AccountEntry } from './accounts.js';
+import { claudeAccountSlug, codexAccountSlug, geminiAccountSlug, localAccountSlug } from '../shared/slug.js';
+import { createClaudeAccountFolder, createCodexAccountFolder, createGeminiAccountFolder, createLocalAccountFolder, normalizeLocalConfig, pickNewAccountLook, sameAccount, type AccountEntry } from './accounts.js';
 import { geminiHome, readManagedManifestState, writeManagedManifest } from './adapters/gemini-common.js';
 import type { Adapter, AuthProcess, ChatScreen, SignInMethod } from './adapters/types.js';
 import { nameKey, nameProblem } from './letters.js';
@@ -206,7 +206,7 @@ export class AccountAuth {
 
     // If the user removed the default account (~/.claude or default Gemini) and adds it back by its default or old name,
     // restore it with configDir: null and its original id instead of creating ~/.claude-claude or ~/.gemini-gemini.
-    const defaultWord = isGemini ? 'gemini' : 'claude';
+    const defaultWord = cmd.provider;
     const removedDefault = removed.find(
       (r) =>
         r.provider === cmd.provider &&
@@ -223,8 +223,9 @@ export class AccountAuth {
       return account;
     }
 
-    const folderSlug = isGemini ? geminiAccountSlug(name) : claudeAccountSlug(name);
-    const prefix = isGemini ? '.gemini-' : '.claude-';
+    const isCodex = cmd.provider === 'codex';
+    const folderSlug = isGemini ? geminiAccountSlug(name) : isCodex ? codexAccountSlug(name) : claudeAccountSlug(name);
+    const prefix = `.${cmd.provider}-`;
     const dir = path.join(this.host.home, `${prefix}${folderSlug}`);
     const same = this.host.allAccounts().find((a) => sameAccount(a, { provider: cmd.provider, configDir: dir }, this.host.home));
     if (same) throw new Error(`Another account ("${same.name}") already uses ~/${prefix}${folderSlug}.`);
@@ -257,13 +258,19 @@ export class AccountAuth {
     }
 
     const shareArg = cmd.sharing ?? cmd.shareSettings;
-    const { created, configDir } = isGemini
-      ? createGeminiAccountFolder(dir, this.host.home, shareArg)
-      : createClaudeAccountFolder(dir, this.host.home, shareArg);
+    // Nothing looks for a Codex account by itself: one that is called just "Codex" is the one of the user's own terminal.
+    const own = isCodex && nameKey(name) === 'codex' && !this.host.allAccounts().some((a) => sameAccount(a, { provider: 'codex', configDir: null }, this.host.home));
+    const { created, configDir } = own
+      ? { created: false, configDir: null }
+      : isGemini
+        ? createGeminiAccountFolder(dir, this.host.home, shareArg)
+        : isCodex
+          ? createCodexAccountFolder(dir, this.host.home)
+          : createClaudeAccountFolder(dir, this.host.home, shareArg);
     const look = pickNewAccountLook(cmd.provider, configDir, this.host.allAccounts());
     const entry: AccountEntry = { name, provider: cmd.provider, configDir, look };
     const account = this.host.addManagedAccount(entry);
-    this.host.log(`added account ${account.name} (${created ? 'new folder' : `existing ${isGemini ? 'Gemini' : 'Claude'} folder`})`);
+    this.host.log(`added account ${account.name} (${created ? 'new folder' : `existing ${isGemini ? 'Gemini' : isCodex ? 'Codex' : 'Claude'} folder`})`);
 
     await this.host.probeAccount(account);
     if (cmd.signIn && account.installed !== false && account.signedIn !== true && !this.host.closing()) {

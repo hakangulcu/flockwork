@@ -2,13 +2,13 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 39;
+export const PROTOCOL_VERSION = 53;
 
 /* ---------- basics ---------- */
 
 export type Id = string; // random and stable, made by the engine
 export type IsoTime = string; // new Date().toISOString()
-export type Provider = 'claude' | 'gemini' | 'local';
+export type Provider = 'claude' | 'gemini' | 'local' | 'codex';
 export type PermissionMode = 'auto' | 'accept_edits' | 'manual';
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
@@ -107,6 +107,7 @@ export function accountProblem(
   }
   const claude = a.provider === 'claude';
   if (a.installed === false) {
+    if (a.provider === 'codex') return { what: 'the Codex CLI (codex) is not installed', fix: `Install Codex as OpenAI's official page says, sign in, ${rescan}.` };
     return claude
       ? { what: 'Claude Code (claude) is not installed', fix: `Install Claude Code as its official "Set up Claude Code" page says, sign in, ${rescan}.` }
       : { what: 'the Antigravity CLI (agy) is not installed', fix: `Install the Antigravity CLI from Google's official Antigravity page, sign in with agy, ${rescan}.` };
@@ -764,6 +765,7 @@ export interface AppState {
   rules: RuleSet[];
   accountsFile: string | null; // where the engine keeps accounts.json; null when it has none (tests, demo)
   ownScreen: Record<Provider, boolean>; // this provider's chats that start from now on get a screen of their own
+  codexOn: boolean; // the user switched Codex on in the app's data: accounts of it can be added
   loopBrake: boolean; // two chats that write to each other LOOP_MESSAGES times without a word from the user wait for it
   showOpenChats: boolean; // the chats that are open on this Mac show by themselves (Chat.found)
   apiKeySet: boolean; // ANTHROPIC_API_KEY is in the engine's environment, so in every chat's too; never the key
