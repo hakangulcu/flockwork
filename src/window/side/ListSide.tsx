@@ -68,7 +68,7 @@ function Some({ title, of, s, whose }: { title: string; of: One[]; s: SideProps;
   if (!of.length) return null;
   const { now } = s.model;
   const more = ({ a }: One): ReactNode => {
-    if (a.state !== 'working') return a.result;
+    if (a.state !== 'working') return a.result ?? (a.state === 'failed' ? 'It did not finish.' : undefined);
     return isSilent(a, now) ? `No sign for ${lasted(now - Date.parse(lastSign(a)))}${a.step ? `. Last: ${a.step}` : ''}` : a.step;
   };
   return (
