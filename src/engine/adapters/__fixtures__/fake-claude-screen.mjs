@@ -5,7 +5,8 @@
 // losesEnter?: true (the first one after a paste), slowKeys?: ms until it looks at a key, asksAfter?: ms from a PreToolUse's
 // answer to the question on the screen; the app hears of it as much later, asksAccount?: { option?: other words for
 // "continue", reads?: other words for "read," in the second question, again?: true } (a fork asks whether to copy the session
-// to this account, in two questions as 2.1.353 drew them; again: both of them twice), vim?: true (the first Esc only leaves its INSERT mode) }. It records each start, the keys it got, each
+// to this account, in two questions as 2.1.353 drew them; again: both of them twice), vim?: true (the first Esc only leaves its INSERT mode),
+// toolMs?: how long a command runs that was allowed, shell?: true (a command runs on behind its turns: after the first one the status is 'shell' in place of 'idle') }. It records each start, the keys it got, each
 // prompt it took, each tool that was let go and each command that runs.
 // orders?: a file (fake-orders.mjs): a prompt that names one of its orders does that; it also runs without --settings, as in a
 // terminal of the user's, takes the prompt that ends its command line, also with -p, and asks for trust once per folder and
@@ -15,9 +16,9 @@
 // What a prompt does is its first word: BROKEN writes a line that is not JSON and one of an unknown shape before its answer, CRON plans a prompt for later, CD <folder> leaves its shell there, RENAMED answers in a line of an
 // unknown type, HOLD works until Esc, MUTE does so without a word, RUN does so with a command that
 // needs no permission, ASK wants permission for a command (any key but Esc is yes, on the screen), SOON does so after 600 ms, QUESTION asks the user ("1" on the screen), LIMIT hits the account's limit once, ERR ends in an API error, CHILD
-// starts a command that outlives the turn, AGENT starts a subagent that starts another one, and calls again when it is
+// starts a command that outlives the turn, LATE sends a sign of its work only after its Stop (LATE BARE without a turn_duration), BLOCKED meets a Stop hook of the user's own that takes 2 s and sends Claude back to work, READS has a subagent read a text and an image, AGENT starts a subagent that starts another one, and calls again when it is
 // refused, BACK <ms> (anywhere) starts two in the background, of which one starts one too; they report after so long (without <ms>, once <record>.end is there), AGENTS runs a tree of agents until the file <record>.end is there (with
-// the word "behind" the turn does not wait for them, and the CLI goes on by itself once they are done), anything else is answered with "done: <prompt>". /menu opens a menu (Esc closes
+// the word "behind" the turn does not wait for them, and the CLI goes on by itself once they are done), anything else is answered with "done: <prompt>". /quiet says nothing at all, /menu opens a menu (Esc closes
 // it), /menu 2 one of two levels, "?" in an empty line the help (Esc closes that too, and the status does not tell it), /mode auto and /model <id> set these, /remote-control turns that on, /resume <id> opens a session, and /clear and /exit do what they do.
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -61,6 +62,7 @@ async function screen() {
   let shellAt = process.cwd(); // the folder that its shell stands in
   let bridge = null; // Remote Control
   let afterStop = null;
+  let cutHook = null; // while the user's own Stop hook runs: Esc ends it
   // Forked/branched lines held until the first write (or normal exit), as Claude Code 2.1.353 creates fork files late.
   let pendingForkLines = null;
   if (scenario.orders) process.on('uncaughtException', (err) => (record({ kind: 'broke', error: `${err.stack} ${err.cause ?? ''}` }), process.exit(1)));
@@ -103,7 +105,7 @@ async function screen() {
   const status = (s) => {
     fs.mkdirSync(path.dirname(entry), { recursive: true });
     const more = scenario.orders ? { cwd: process.cwd(), procStart, kind: 'interactive', entrypoint: prints ? 'sdk-cli' : 'cli', updatedAt: Date.now() } : {};
-    fs.writeFileSync(entry, JSON.stringify({ pid: process.pid, sessionId: session, status: s, ...(bridge && { bridgeSessionId: bridge }), ...more }));
+    fs.writeFileSync(entry, JSON.stringify({ pid: process.pid, sessionId: session, status: s === 'idle' && scenario.shell && cost ? 'shell' : s, ...(bridge && { bridgeSessionId: bridge }), ...more }));
   };
   const draw = () => prints || process.stdout.write(`\r\x1b[K> ${line}`);
   // A command of the app's. It may end before it has read what it gets.
@@ -160,7 +162,7 @@ async function screen() {
     const how = await Promise.race([stopped, report ? (running.length ? 'I wait for the others.' : later) : order ? obey(order) : work(word, prompt)]);
     const { spoke, inTool } = turn;
     turn = null;
-    ends = !!scenario.orders;
+    ends = !!scenario.orders || prompt.includes('BLOCKED');
     dialog = null;
     if (how === 'limit') await hook('StopFailure', { error: 'rate_limit', last_assistant_message: "You've hit your limit" });
     else if (how === 'fable_limit') {
@@ -179,9 +181,21 @@ async function screen() {
       else if (order || report) speaks([{ type: 'text', text: how }]), prints && process.stdout.write(how);
       else says({ type: 'text', text: how });
       await hook('Stop', { last_assistant_message: how, background_tasks: running, session_crons: crons });
+      if (prompt.includes('BLOCKED')) {
+        const cut = await Promise.race([sleep(2_000), new Promise((resolve) => (cutHook = () => resolve(true)))]);
+        cutHook = null;
+        if (!cut) {
+          user('Stop hook feedback:\n2 tests fail', { isMeta: true });
+          await hook('PreToolUse', { tool_name: 'Read', tool_input: {}, tool_use_id: 'r1' });
+          await hook('PostToolUse', { tool_name: 'Read', tool_input: {}, tool_use_id: 'r1', tool_response: 'x' });
+          says({ type: 'text', text: 'now they pass: 42' });
+          await hook('Stop', { last_assistant_message: 'now they pass: 42', background_tasks: running, session_crons: crons, stop_hook_active: true });
+        }
+      }
+      if (word === 'LATE') await sleep(600), await hook('MessageDisplay', { message_id: randomUUID(), index: 0, delta: 'done', final: true });
       await afterStop?.();
       afterStop = null;
-      write({ type: 'system', subtype: 'turn_duration' });
+      if (!prompt.startsWith('LATE BARE')) write({ type: 'system', subtype: 'turn_duration' });
     }
     cost += 0.01;
     const isLimit = how === 'limit' || how === 'fable_limit';
@@ -385,6 +399,7 @@ async function screen() {
     }
     if (word === 'CHILD') record({ kind: 'child', pid: spawn('sleep', ['60'], { stdio: 'ignore', detached: true }).pid });
     if (word === 'AGENT') return agent(prompt);
+    if (word === 'READS') await reads();
     if (prompt.includes('BACK')) {
       const input = { subagent_type: 'Explore', description: 'count', prompt: 'count them', run_in_background: true };
       const start = async (by) => {
@@ -529,6 +544,21 @@ async function screen() {
     });
   }
 
+  // With the results as the hook has them.
+  async function reads() {
+    const by = { agent_id: 'reader', agent_type: 'Explore' };
+    await hook('PreToolUse', { tool_name: 'Agent', tool_use_id: 'call-reader', tool_input: { subagent_type: 'Explore', description: 'look' } });
+    await hook('SubagentStart', by);
+    const files = [{ type: 'text', file: { filePath: '/x/a.ts', content: 'let a = 1', numLines: 1, startLine: 1, totalLines: 1 } }, { type: 'image', file: { base64: 'A'.repeat(300_000), type: 'image/png', originalSize: 225_000 } }];
+    for (const [n, tool_response] of files.entries()) {
+      const call = { ...by, tool_name: 'Read', tool_use_id: `read-${n}`, tool_input: { file_path: '/x/a' } };
+      await hook('PreToolUse', call);
+      await hook('PostToolUse', { ...call, tool_response });
+    }
+    await hook('SubagentStop', by);
+    await hook('PostToolUse', { tool_name: 'Agent', tool_use_id: 'call-reader', tool_input: {}, tool_response: { status: 'completed', agentId: 'reader' } });
+  }
+
   async function ask(word, prompt) {
     const id = `toolu_${randomUUID()}`;
     const [tool, input] =
@@ -553,6 +583,7 @@ async function screen() {
       turn.stop();
       return new Promise(() => {});
     }
+    if (allowed && scenario.toolMs) await sleep(scenario.toolMs);
     if (allowed) await hook('PostToolUse', { tool_name: tool, tool_input: tool === 'Bash' ? input : decision.updatedInput, tool_use_id: id, tool_response: 'ok' });
     user([{ type: 'tool_result', tool_use_id: id, content: allowed ? 'ok' : decision.message, is_error: !allowed }]);
     return `${allowed ? 'allowed' : 'refused'}: ${JSON.stringify(decision.updatedInput?.answers ?? null)}`;
@@ -626,12 +657,14 @@ async function screen() {
       })();
     }
     if (command === '/compact') {
+      write({ type: 'system', subtype: 'compact_boundary', compactMetadata: { trigger: 'manual', preTokens: 15, postTokens: 7 } });
       user('<command-name>/compact</command-name>');
       return hook('SessionStart', { source: 'compact' }).then(() => record({ kind: 'compacted' }));
     }
     if (command === '/mode') return void (mode = rest);
     if (command === '/remote-control') return void ((bridge = 'session_1'), status('idle'));
     if (command === '/model') return void ((model = rest), statusLine());
+    if (command === '/quiet') return void user('<command-name>/quiet</command-name>');
     if (command === '/menu') {
       status('waiting');
       let levels = Number(rest ?? 1);
@@ -652,6 +685,7 @@ async function screen() {
       else return enter();
     } else if (k === '?' && !line) over = 1;
     else if (k === '\x1b' && over) over = 0;
+    else if (k === '\x1b' && cutHook) cutHook();
     else if (k === '\x1b') turn ? turn.stop() : (escaped = true);
     else if (k === '\x03' && turn) turn.stop(); // the draft stays
     else if (k === '\x03') line = '';

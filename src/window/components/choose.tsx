@@ -4,6 +4,7 @@ import { createContext, useContext, useEffect, useId, useRef, useState, type Rea
 import { useEscape } from '../escape';
 import { FilterList } from './FilterList';
 import { Icon } from './icons';
+import { fold } from '../../shared/text';
 
 export const LineName = createContext(''); // the id of the sentence it belongs to
 
@@ -116,7 +117,7 @@ function Options<T>({ label, chosen, options, row, onPick, onLeave }: { label: s
     const at = all().indexOf(document.activeElement as HTMLButtonElement);
     const n = options.length;
     // A letter goes to the next one that starts with it, as in a menu of the Mac.
-    const byLetter = e.key.length === 1 && e.key !== ' ' && !e.metaKey ? options.map((_, i) => (at + 1 + i) % n).find((i) => options[i]!.label.toLowerCase().startsWith(e.key.toLowerCase())) : undefined;
+    const byLetter = e.key.length === 1 && e.key !== ' ' && !e.metaKey ? options.map((_, i) => (at + 1 + i) % n).find((i) => fold(options[i]!.label).startsWith(fold(e.key))) : undefined;
     const to = { ArrowDown: (at + 1) % n, ArrowUp: (at - 1 + n) % n, Home: 0, End: n - 1 }[e.key] ?? byLetter;
     if (to === undefined) return;
     e.preventDefault();

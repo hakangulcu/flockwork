@@ -6,21 +6,22 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { setImmediate as breath } from 'node:timers/promises';
-import { packed, unpacked } from './packed.js';
-import type {
-  Account,
-  AccountLimits,
-  Chat,
-  Id,
-  IsoTime,
-  Message,
-  PairCount,
-  Project,
-  RuleScope,
-  RuleSet,
-  Task,
-  TranscriptEvent,
-  TranscriptItem,
+import { isLong, packed, unpacked } from './packed.js';
+import {
+  NOT_FOUND,
+  type Account,
+  type AccountLimits,
+  type Chat,
+  type Id,
+  type IsoTime,
+  type Message,
+  type PairCount,
+  type Project,
+  type RuleScope,
+  type RuleSet,
+  type Task,
+  type TranscriptEvent,
+  type TranscriptItem,
 } from '../shared/protocol.js';
 import { copyBefore, copyThere, dropOldCopies, newerData } from './store-copy.js';
 import type { AsideItem, GeminiSessionFingerprint } from './adapters/gemini-common.js';
@@ -226,6 +227,7 @@ export class Store {
   private readonly hot = new Map<string, StatementSync>(); // to compile one costs as much as to run it
   private lastItem: { item: TranscriptItem; text: string } | null = null; // the line that was written last
   private packedMs = 0; // spent on packing in this transaction
+  private readonly toPack: { chatId: Id; seq: number; item: TranscriptItem }[] = []; // stored as they are, for want of time
   private readonly seqs = new Map<Id, number>(); // the last line of each transcript: only this process writes them
 
   // NORMAL: a write does not wait for the disk, so the engine does not stand still while the disk is busy. An end of the
@@ -344,6 +346,10 @@ export class Store {
     this.every('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(key, value);
   }
 
+  settingsFrom(prefix: string): { key: string; value: string }[] {
+    return (this.db.prepare('SELECT key, value FROM settings WHERE key >= ? AND key < ?').all(prefix, `${prefix}\uffff`) as Row[]).map((r) => ({ key: String(r.key), value: String(r.value) }));
+  }
+
   /* projects, tasks, chats */
 
   listProjects(): Project[] {
@@ -391,7 +397,7 @@ export class Store {
   // Who the chat wrote with: chats, 'user' or 'app'. Not what a command of one chat asked another: the CLI's files have it.
   wroteWith(id: Id): string[] {
     const rows = this.db.prepare(`SELECT DISTINCT json_extract(data, '$.from') AS a, to_id AS b FROM messages WHERE (to_id = ? OR json_extract(data, '$.from') = ?) AND id NOT LIKE '${RUN_ID}%'`).all(id, id) as Row[];
-    return rows.map((r) => String(r.a === id ? r.b : r.a));
+    return rows.map((r) => String(r.a === id ? r.b : r.a)).filter((other) => !other.startsWith(NOT_FOUND));
   }
 
   // The chats with a message that the app made: all but what two chats in terminals told each other (peers.ts) and what a
@@ -548,7 +554,7 @@ export class Store {
       this.db
         .prepare(
           `SELECT ${FROM} AS a, to_id AS b, COUNT(*) AS n, MIN(json_extract(data, '$.at')) AS first, MAX(json_extract(data, '$.at')) AS last FROM messages
-           WHERE kind NOT IN ('note', 'shell') AND ${FROM} NOT IN ('user', 'app', to_id) AND to_id NOT IN ('user', 'app') GROUP BY a, b`,
+           WHERE kind NOT IN ('note', 'shell') AND ${FROM} NOT IN ('user', 'app', to_id) AND to_id NOT IN ('user', 'app') AND to_id NOT LIKE '${NOT_FOUND}%' AND ${FROM} NOT LIKE '${NOT_FOUND}%' GROUP BY a, b`,
         )
         .all() as Row[]
     ).map((r) => ({ from: String(r.a), to: String(r.b), n: Number(r.n), first: String(r.first), last: String(r.last) }));
@@ -592,11 +598,13 @@ export class Store {
   // Every line goes in here, a long result packed.
   private writeLine(chatId: Id, seq: number, at: string, item: TranscriptItem): { text: string; plain: boolean } {
     const since = performance.now();
-    const { text, plain, later } = packed(item, !this.inAtomic || this.packedMs < PACK_MS);
+    const wait = this.inAtomic && this.packedMs >= PACK_MS && isLong(item);
+    const { text, plain, later } = wait ? { text: JSON.stringify(item), plain: true } : packed(item);
     this.packedMs += performance.now() - since;
     this.every('INSERT INTO transcript (chat_id, seq, at, item) VALUES (?, ?, ?, ?)').run(chatId, seq, at, text);
     // An engine that dies before that has it unpacked.
-    void later?.then((short) => this.db.isOpen && this.every('UPDATE transcript SET item = ? WHERE chat_id = ? AND seq = ?').run(short, chatId, seq)).catch(() => {});
+    void later?.then((short) => this.db.isOpen && this.putPacked(chatId, seq, short)).catch(() => {});
+    if (wait && this.toPack.push({ chatId, seq, item }) === 1) setImmediate(() => this.packSome());
     return { text, plain };
   }
 
@@ -616,6 +624,29 @@ export class Store {
   arrived(chatId: Id): void {
     this.written.add(chatId);
     this.db.prepare('DELETE FROM settings WHERE key = ?').run(AHEAD + chatId);
+  }
+
+  private putPacked(chatId: Id, seq: number, text: string): void {
+    this.every('UPDATE transcript SET item = ? WHERE chat_id = ? AND seq = ?').run(text, chatId, seq);
+  }
+
+  // A piece in each round of the event loop.
+  private packSome(): void {
+    if (!this.db.isOpen) return;
+    const until = performance.now() + PACK_MS;
+    try {
+      this.atomic(() => {
+        while (this.toPack.length && performance.now() < until) {
+          const { chatId, seq, item } = this.toPack.shift()!;
+          const { text, later } = packed(item);
+          if (later) void later.then((short) => this.db.isOpen && this.putPacked(chatId, seq, short)).catch(() => {});
+          else this.putPacked(chatId, seq, text);
+        }
+      });
+    } catch {
+      this.toPack.length = 0; // a full disk: these lines stay as they are
+    }
+    if (this.toPack.length) setImmediate(() => this.packSome());
   }
 
   // A line as JSON. The one that was just written is there already.

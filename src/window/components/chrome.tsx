@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { NewBuild, NotesOff, OrchestratorBridge } from '../../main/bridge';
 import { usedAccount, type Account, type Chat, type Id } from '../../shared/protocol';
+import { holds } from '../../shared/text';
 import type { ConnectionStatus } from '../state/client';
 import { useSession } from '../state/session';
 import { Model, clock, isRunning, limitsText, resetTime, isWorking } from '../model';
@@ -75,9 +76,9 @@ export function Tree(props: {
   const tasks = model.tasks.filter((t) => t.projectId === view && (t.status === 'open' || t.status === 'suggested'));
   const done = model.tasks.filter((t) => t.projectId === view && t.status === 'done');
   const [filter, setFilter] = useState('');
-  const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+  const fits = holds(filter);
   const pool = needsOnly ? needChats : cs;
-  const found = words.length ? pool.filter((c) => words.every((w) => c.name.toLowerCase().includes(w))) : null;
+  const found = fits && pool.filter((c) => fits(c.name));
   // The groups are those of the map (standsIn). A group's roots are its chats whose master is not in the same group.
   const together = (a: Chat, b: Chat) => a.projectId === b.projectId && model.live(a) && model.live(b) && model.standsIn(a) === model.standsIn(b);
   const isRoot = (c: Chat) => {

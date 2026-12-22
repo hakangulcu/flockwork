@@ -39,7 +39,7 @@ const sumOf = (text: string): string => createHash('sha256').update(text).digest
 export function linesFor(orch: string, openEnd: string | null = null): string {
   const lines = [
     START,
-    '# Setup in the app made these lines and takes them out again. Where no chat can open in the app, the CLI itself starts.',
+    '# Settings in the app made these lines and takes them out again. Where no chat can open in the app, the CLI itself starts.',
     '# To get the CLI itself at any time: command claude, command agy',
     ...(openEnd ? [`# The file ended without a line break before these lines (${openEnd}).`] : []),
     ...NAMES.map((name) => functionFor(name, quoted(orch))),
@@ -125,7 +125,7 @@ function read(file: string): Content {
     ...nothing,
     bytes,
     broken: true,
-    problem: `The file has ${from === to ? `text of the app in line ${from}` : `lines of the app between line ${from} and ${to}`}, but not as the app wrote them, so the app leaves the file alone. Take them out yourself, then open Setup again.`,
+    problem: `The file has ${from === to ? `text of the app in line ${from}` : `lines of the app between line ${from} and ${to}`}, but not as the app wrote them, so the app leaves the file alone. Take them out yourself, then open Settings again.`,
   };
 }
 
@@ -145,6 +145,9 @@ async function taken({ shell, env }: ShellPlace, bytes: Buffer | null): Promise<
   });
 }
 
+// Lines from when the Settings page was called Setup differ in that word and so in their sum: no reason to renew them.
+const current = (block: string): string => block.replace('# Setup in the app', '# Settings in the app').replace(/\n# <<< .*\n$/, '');
+
 const stampOf = (file: string, bytes: Buffer | null, lines: string): string => createHash('sha256').update(JSON.stringify([file, bytes?.toString('base64') ?? null, lines])).digest('hex');
 
 // preview: also asks the shell, which runs its files as a new terminal window does.
@@ -158,7 +161,7 @@ export async function lookAtLines(place: ShellPlace, preview = false): Promise<S
   const names = preview && !problem ? await taken(place, bytes) : [];
   return {
     file,
-    state: broken ? 'broken' : !block ? 'none' : block.text === lines ? 'added' : 'outdated',
+    state: broken ? 'broken' : !block ? 'none' : current(block.text) === current(lines) ? 'added' : 'outdated',
     lines,
     after: above ? above.split('\n').length : 0,
     problem: problem ?? (names.length ? `Your shell has its own ${names.join(' and ')} already, so the app adds nothing. If you want these lines in its place, take yours out and copy them.` : null),

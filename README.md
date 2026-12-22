@@ -29,12 +29,12 @@ A subagent fits a quick lookup where only the answer matters, like finding every
 *Demo data (`npm run app -- --demo`), not real chats.*
 
 - **Isolated tasks**: shared chats read only; each task gets a git worktree with one coder, and merging is yours (pushing too, unless allowed in Settings).
-- **Several accounts side by side**: run work Claude, personal Claude, Gemini and local models (Ollama on this Mac or a server address) together, watch live limits, and move chats manually or automatically when a limit hits. **Set up accounts**, in four steps, previews every link and file before touching account folders and lets you keep any account separate. Local models only answer: Claude and Gemini chats give them work, never the other way round.
+- **Several accounts side by side**: run work Claude, personal Claude, Gemini and local models (Ollama on this Mac or a server address) together, watch live limits, and move chats manually or automatically when a limit hits. **Set up accounts**, in four steps, previews every link and file before touching account folders and lets you keep any account separate. One exception: before each chat on an extra Gemini account, the app brings the safety rules, hooks, `.zshenv` and `.gitconfig` in that account's folder up to date from `~/.gemini`, also when nothing is shared. Local models only answer: Claude and Gemini chats give them work, never the other way round.
 - **One home screen**: permission requests, questions, crashes and quiet chats of all projects come first, each with its reason, and you answer right there. Below them is what is at work, and beside it what happened since you last looked.
 - **Real CLI screens**: type directly inside Claude Code or Antigravity in the app, or switch to the drawn terminal view.
 - **From your own terminal**: `orch claude` or `orch agy` opens a chat in that terminal window and on the map at once, and you type in either (install it in Settings). If you switch it on there, plain `claude` and `agy` do the same.
 - **Live settings**: set allowed accounts, defaults, effort caps and instructions per app, project or task; open chats pick up changes on their next turn.
-- **Chats you have open elsewhere**: Claude and Gemini chats in your terminals show on the map by themselves, live and read only. **Continue here** goes on with one in the app, on its real screen.
+- **Chats you have open elsewhere**: Claude and Gemini chats in your terminals show on the map by themselves, live and read only. **Continue here** goes on with one in the app, on its real screen, in **Auto**: it does not ask before each command.
 - **Local only**: your own CLIs run as you, the engine listens on `127.0.0.1` only, and there is no telemetry.
 
 ![Home on a busy day in demo mode: cards for the chats that need you, stuck ones first, then the tasks at work and the chats in your terminals](docs/home.png)
@@ -44,8 +44,8 @@ A subagent fits a quick lookup where only the answer matters, like finding every
 Needs macOS, Node.js 22.13+, git, and your own signed-in `claude` (tested with `2.1.352`–`2.1.354`); `agy` (`1.6.0`–`1.6.2`) is optional for Gemini.
 
 ```sh
-npm install              # also downloads Electron (about 100 MB)
-npm run app              # builds and opens out/Orchestrator.app
+npm install
+npm run app              # builds and opens out/Orchestrator.app; the first time it also downloads Electron (about 100 MB)
 npm run app -- --demo    # try with demo data (nothing runs, nothing spent)
 ```
 

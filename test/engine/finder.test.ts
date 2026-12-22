@@ -871,6 +871,95 @@ it('keeps a chat that one on the map names, however long it is closed, and what 
   expect(h.events.filter((e) => e.type === 'snapshot')).toEqual([]); // no project came for them, and none left
 });
 
+it('finds the closed chat at the other end of a message by its id in that file, and says so when no file has it', async () => {
+  const dir = repo('code/app');
+  const talk = { ...calls('1', 'SendMessage', { to: 'builder', summary: 'S1', message: 'Build it' }) };
+  const got = { kind: 'peer', from: 'uds:/tmp/x.sock', verifiedPeerPid: 999991, msg_id: 'm-1', name: 'planner', body: 'Build it' };
+  const ok = (n: string) => gives(n, 'sent', { success: true, message: 'sent', msg_id: `m-${n}` });
+  session('s-plan', dir, 'Planner');
+  session('s-build', dir, 'Builder in a file');
+  session('s-quote', dir, 'Only quotes it');
+  session('s-fork', dir, 'Fork of the planner');
+  for (const sid of ['s-plan', 's-fork']) write(fileOf(sid, dir), talk, ok('1'));
+  write(fileOf('s-plan', dir), calls('2', 'SendMessage', { to: 'ghost', summary: 'S2', message: 'Are you there?' }), ok('2'));
+  write(fileOf('s-build', dir), { type: 'user', uuid: 'g1', isMeta: true, origin: got, message: { role: 'user', content: 'Build it' } });
+  write(fileOf('s-quote', dir), said(dir, 'q1', JSON.stringify({ kind: 'peer', msg_id: 'm-2' })));
+  await open('s-plan', dir);
+  await start();
+  const of = (text: string) => h.engine.snapshot().messages.find((m) => m.text === text);
+  await h.waitFor(() => of('Build it') && of('Are you there?'), 'both messages');
+  await looks();
+  const { id } = h.chat('Planner');
+  expect(of('Build it')).toMatchObject({ from: id, to: h.chat('Builder in a file').id, summary: 'S1' });
+  expect(of('Build it')!.statusReason).toBeUndefined();
+  expect(of('Are you there?')).toMatchObject({ from: id, to: 'not-found:ghost', statusReason: 'To a chat called "ghost", which this app did not find.' });
+  expect(chats().map((c) => c.name).sort()).toEqual(['Builder in a file', 'Planner']);
+  expect(h.engine.snapshot().pairs).toHaveLength(1);
+
+  // It is there after all: the same message gets its chat.
+  const { id: message } = of('Are you there?')!;
+  session('s-ghost', dir, 'Ghost');
+  write(fileOf('s-ghost', dir), { type: 'user', uuid: 'g2', isMeta: true, origin: { ...got, msg_id: 'm-2', body: 'Are you there?' }, message: { role: 'user', content: 'Are you there?' } });
+  await h.close(true);
+  await start();
+  await h.waitFor(() => of('Are you there?')!.to === h.chat('Ghost')?.id, 'its chat');
+  expect(of('Are you there?')).toMatchObject({ id: message, from: id });
+  expect(of('Are you there?')!.statusReason).toBeUndefined();
+  expect(h.engine.snapshot().messages).toHaveLength(2);
+});
+
+const sends = (n: string, to: string, message: string) => [calls(n, 'SendMessage', { to, summary: `S${n}`, message }), gives(n, 'sent', { success: true, message: 'sent', msg_id: `m-${n}` })];
+const gets = (n: string, body: string) => ({ type: 'user', uuid: `got-${n}`, isMeta: true, origin: { kind: 'peer', from: 'uds:/tmp/x.sock', verifiedPeerPid: 999991, msg_id: `m-${n}`, name: 'planner', body }, message: { role: 'user', content: body } });
+
+it('names no chat for a message that a fork has too, also when the app has the first of them or another file lies between', async () => {
+  const [app, web, lib] = [repo('code/app'), repo('code/web'), repo('code/lib')];
+  session('s-out', app, 'Taken out');
+  await open('s-out', app);
+  await start();
+  await h.waitFor(() => h.chat('Taken out'), 'the chat');
+  await h.cmd({ type: 'remove_chat', chatId: h.chat('Taken out').id });
+  session('s-plan', app, 'Planner');
+  write(fileOf('s-plan', app), ...sends('1', 'builder', 'Build it'), ...sends('2', 'tester', 'Test it'));
+  session('s-out-fork', app, 'Fork of the one taken out');
+  for (const sid of ['s-out', 's-out-fork']) write(fileOf(sid, app), gets('2', 'Test it'));
+  for (const [i, [sid, dir]] of ([['s-build-fork', web], ['s-between', lib], ['s-build', web]] as const).entries()) {
+    session(sid, dir, sid);
+    if (dir === web) write(fileOf(sid, dir), gets('1', 'Build it'));
+    fs.utimesSync(fileOf(sid, dir), Date.now() / 1000, Date.now() / 1000 - i);
+  }
+  await open('s-plan', app);
+  await h.waitFor(() => h.engine.snapshot().messages.length === 2, 'both messages');
+  await looks();
+  expect(h.engine.snapshot().messages.map((m) => m.to).sort()).toEqual(['not-found:builder', 'not-found:tester']);
+  expect(chats().map((c) => c.name)).toEqual(['Planner']);
+});
+
+it('keeps one message when a fork of its sender is read before the other chat turns up, and after', async () => {
+  const dir = repo('code/app');
+  for (const sid of ['s-plan', 's-fork-1', 's-fork-2']) {
+    session(sid, dir, sid);
+    write(fileOf(sid, dir), ...sends('1', 'ghost', 'Are you there?'));
+  }
+  await open('s-plan', dir);
+  await start();
+  const all = () => h.engine.snapshot().messages;
+  await h.waitFor(() => all().length, 'the message');
+  const { id } = all()[0]!;
+  const from = h.chat('s-plan').id;
+  await open('s-fork-1', dir);
+  await h.waitFor(() => h.chat('s-fork-1'), 'the first fork');
+  await looks();
+  expect(all()).toMatchObject([{ id, from, to: 'not-found:ghost' }]);
+  session('s-ghost', dir, 'Ghost');
+  write(fileOf('s-ghost', dir), gets('1', 'Are you there?'));
+  await open('s-ghost', dir);
+  await h.waitFor(() => all().some((m) => m.to === h.chat('Ghost')?.id), 'its chat');
+  await open('s-fork-2', dir);
+  await h.waitFor(() => h.chat('s-fork-2'), 'the second fork');
+  await looks();
+  expect(all()).toMatchObject([{ id, from, to: h.chat('Ghost').id }]);
+});
+
 it('makes a found chat one of the app when the user imports it, with nothing twice', async () => {
   const dir = repo('code/app');
   session('s-1', dir, 'Fix the login');
@@ -1224,7 +1313,9 @@ it('shows a chat that another one started through scripts under it, with one ask
   expect(beta).toMatchObject({ parentId: h.chat('Alpha').id, projectId: h.chat('Alpha').projectId, taskId, isCoder: false, unread: false });
   expect(beta.found).toBeTruthy();
   expect(messages()[0]).toMatchObject({ from: h.chat('Alpha').id, to: beta.id, status: 'delivered', reason: 'Its agent "Critic" ran the command.' });
-  write(file, { type: 'assistant', uuid: 'a0', message: { model: 'sonnet', stop_reason: 'tool_use', content: [{ type: 'text', text: 'Let me look' }, { type: 'tool_use', id: 't', name: 'Read', input: {} }] } }, result('t', 'text'), answered('a1', 'The plan is fine'));
+  write(file, { type: 'assistant', uuid: 'a0', message: { model: 'sonnet', stop_reason: 'tool_use', content: [{ type: 'text', text: 'Let me look' }, { type: 'tool_use', id: 't', name: 'Read', input: {} }] } }, result('t', 'text'));
+  // What the user types into the turn is no prompt of its own: the ask stays open.
+  write(file, { type: 'attachment', uuid: 'q', attachment: { type: 'queued_command', prompt: 'look at the dates too', commandMode: 'prompt', origin: { kind: 'human' } } }, answered('a1', 'The plan is fine'));
   first.close();
   await h.waitFor(() => messages().length === 2, 'the answer');
   expect(exchanged()).toEqual([['ask', '<task>Review the plan</task>', 'answered'], ['answer', 'The plan is fine', '']]);
