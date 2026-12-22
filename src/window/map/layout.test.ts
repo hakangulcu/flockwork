@@ -344,27 +344,6 @@ describe('a map laid out before', () => {
 });
 
 describe('an unfolded tree of agents', () => {
-  it('gets room for whole names where it stands, beside, below and in groups, and touches nothing', () => {
-    const wide = (b: Board, key: string) => b.areas.find((a) => a.key === key)!.w;
-    for (let seed = 1; seed <= 60; seed++) {
-      const r = rng(seed);
-      const areas = randomAreas(r).map((a) => ({ ...a, trees: undefined }));
-      const arranged = seed % 2 ? {} : randomArranged(areas, r);
-      const b = placeMap(areas, ROOM, arranged);
-      const a = areas.filter((x) => x.chats.length && !x.slim && x.kind !== 'offer')[int(r, 3)];
-      if (!a) continue;
-      const next = areas.map((x) => (x === a ? { ...a, trees: [{ id: a.chats[0]!.id, name: 'A chat with agents', depths: Array.from({ length: 41 }, () => int(r, 3)) }] } : x));
-      const after = placeMap(next, ROOM, arranged, b.kept, true);
-      tell(seed, () => {
-        expectClean(after, next, arranged.groups);
-        expect(wide(after, a.key)).toBeGreaterThanOrEqual(wide(b, a.key));
-      });
-    }
-    const alone = [task('a')];
-    const open = [{ ...alone[0]!, trees: [{ id: alone[0]!.chats[0]!.id, name: 'x', depths: Array<number>(41).fill(0) }] }];
-    expect(wide(placeMap(open, ROOM, {}, placeMap(alone, ROOM).kept, true), 'a')).toBeGreaterThan(3 * 340);
-  });
-
   it('stands in columns of about the same length, each from one that the chat started', () => {
     const three = Array.from({ length: 50 }, (_, i) => i % 5 && (i % 5 > 2 ? 2 : 1));
     const { starts, most } = columnsIn(three, 3);

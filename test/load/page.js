@@ -20,13 +20,12 @@
     if (!w || w.closest('[hidden]')) return null;
     return w.hasAttribute('data-far') ? 'far' : 'near';
   };
-  const stateIn = (el) => (el.classList.contains('stopped') ? 'failed' : ['working', 'done', 'failed'].find((s) => el.classList.contains(s)));
+  const stateIn = (el) => ['working', 'done', 'failed'].find((s) => el.classList.contains(s));
   // "38 agents: 29 work, 2 failed, 7 done" or "8 agents, 1 failed, 3 done", as the map counts them.
   function countIn(text) {
     const all = parseInt(text);
-    const stopped = Number(/(\d+) stopped/.exec(text)?.[1] ?? 0);
-    const failed = Number(/(\d+) failed/.exec(text)?.[1] ?? 0) + stopped;
-    const done = /agents?,? ?(all )?done$/.test(text) ? all : /^\d+ ended/.test(text) ? all - failed : Number(/(\d+) done/.exec(text)?.[1] ?? 0);
+    const failed = Number(/(\d+) failed/.exec(text)?.[1] ?? 0);
+    const done = /agents?,? ?(all )?done$/.test(text) ? all : Number(/(\d+) done/.exec(text)?.[1] ?? 0);
     return { working: all - failed - done, done, failed };
   }
   const add = (a, b) => ({ working: a.working + b.working, done: a.done + b.done, failed: a.failed + b.failed });
@@ -37,8 +36,7 @@
     for (const l of box.querySelectorAll('.al')) {
       const el = l.querySelector('.an');
       const depth = Number(l.style.getPropertyValue('--d'));
-      if (el.matches('.group')) {
-        if (el.getAttribute('aria-expanded') !== 'false') continue; // its agents stand below it
+      if (el.hasAttribute('aria-expanded')) {
         const group = countIn(el.textContent);
         got.count = add(got.count, group);
         got.inGroups += group.working + group.done + group.failed;
@@ -47,7 +45,7 @@
       const name = el.title.split(':')[0];
       path.length = depth;
       path[depth] = name;
-      const under = Number(/^(\d+) agents? under it/.exec(el.querySelector('b').nextElementSibling.textContent)?.[1] ?? 0);
+      const under = Number(/^(\d+) agents? under it/.exec(el.querySelector('span').textContent)?.[1] ?? 0);
       got.inGroups += under;
       got.count[stateIn(el)]++;
       got.named.push([name, stateIn(el), depth ? (path[depth - 1] ?? '?') : null]);

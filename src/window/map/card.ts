@@ -2,7 +2,6 @@
 // without them. The layout takes the fullest that has room; a card draws what fits in the height it got. Pure.
 // The numbers here and the lines of .chat in map.css go together.
 import type { Chat, Id } from '../../shared/protocol';
-import { agentsAtWork } from '../../shared/describe';
 import { literal } from '../literal';
 import { Model, asksThere, fileOf, foundPlace, inputText, isWorking, shortPath, span, stepText, wantsTo, type Pending } from '../model';
 import { countsOf } from '../taskFold';
@@ -30,8 +29,8 @@ export interface Words {
 
 const upper = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 
-// drawn: its agents show, on the card or in a tree of their own; open: in that tree, and the card says how many work.
-export function wordsOf(model: Model, c: Chat, drawn: boolean, open = false): Words {
+// drawn: its agents show, on the card or in a tree of their own.
+export function wordsOf(model: Model, c: Chat, drawn: boolean): Words {
   const want = wantOf(model, c);
   const p = model.infoOf(c).open[0];
   const rests = restsSince(model, c);
@@ -45,9 +44,6 @@ export function wordsOf(model: Model, c: Chat, drawn: boolean, open = false): Wo
     if (drawn || !countsOf(c.agents ?? []).working) text = upper(stepText(c)!);
     time = span(since);
   }
-  const { working } = countsOf(c.agents ?? []);
-  const at = agentsAtWork(working);
-  if (open && working && !want && !text.toLowerCase().startsWith(at)) text = isWorking(c) && c.state === 'working' ? `${at} · ${text}` : at;
   const wide = widthOf(c.name, 'name');
   const beside = c.isCoder && wide + widthOf(TAG, 'text') + 8 <= INNER - SIGN;
   const busy = isWorking(c) || c.state === 'waiting_for_chat'; // what it says changes all the time: always two lines
@@ -78,7 +74,7 @@ export interface Form {
 
 // open: its agents stand in a tree of their own.
 export function formsOf(model: Model, c: Chat, open: boolean): Form[] {
-  const w = wordsOf(model, c, open, open);
+  const w = wordsOf(model, c, open);
   const beside = !open && c.agents?.length ? wordsOf(model, c, true) : w; // with its agents on it, it says something else
   const p = w.want === 'permission' ? model.infoOf(c).open[0] : undefined;
   const base = BAND + 8 + 20 * w.name + (w.tag === 'below' ? LINE : 0) + 2 + (w.want ? 8 + 24 : 0) + (p ? 8 + 8 + LINE * codeLines(p) : 0) + 10;

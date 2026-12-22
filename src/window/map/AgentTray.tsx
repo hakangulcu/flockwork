@@ -1,30 +1,36 @@
 // The agents of a chat: on its card, or unfolded as a whole tree at the bottom of its area.
 import type { Chat, ChatAgent, Id } from '../../shared/protocol';
-import { useMemo } from 'react';
-import { agentDot, doingOf, farText, foldOf, groupText, lastSigns } from '../agents';
+import { agentDot } from '../agents';
 import { Button, Sign } from '../components/parts';
 import { agentsText, countsOf } from '../taskFold';
 import type { Tree } from './layout';
-import { MANY_AGENTS, linesOf, tallyText, type AgentLine } from './tray';
+import { MANY_AGENTS, countsText, linesOf, tallyText, type AgentLine } from './tray';
 
 const nameOf = (a: ChatAgent) => a.name || a.kind || 'Agent';
-const WORDS = { working: '', done: '', failed: 'Failed', stopped: 'Stopped' } as const;
+const doing = (a: ChatAgent) => (a.state === 'working' ? (a.step ?? 'Working') : a.state === 'done' ? 'Done' : 'Failed');
 
 interface Acts {
   onAgent(id: Id): void;
   onFold(group: Id): void; // '': all of the chat's
 }
 
-// On a card: what it does now is in its hover text.
-function Agent({ a, onAgent }: { a: ChatAgent; onAgent(id: Id): void }) {
+// What it does now is in its hover text. `under`: how many it started that are too deep to show.
+function Agent({ a, under = 0, onAgent }: { a: ChatAgent; under?: number; onAgent(id: Id): void }) {
   return (
-    <button className={'an ' + a.state} title={`${nameOf(a)}: ${a.step ?? a.result ?? (WORDS[a.state] || 'Done')}\nClick to see what it does`} onClick={() => onAgent(a.id)}>
+    <button className={'an ' + a.state} title={`${nameOf(a)}: ${doing(a)}\nClick to see what it does`} onClick={() => onAgent(a.id)}>
       <Sign is={agentDot(a)} />
       <b>{nameOf(a)}</b>
-      <span>{WORDS[a.state]}</span>
+      <span>{a.state === 'failed' ? 'Failed' : under ? `${agentsText(under)} under it` : ''}</span>
     </button>
   );
 }
+
+const Count = ({ agents }: { agents: readonly ChatAgent[] }) => (
+  <>
+    <b>{agentsText(agents.length)}</b>
+    <span>{countsText(agents)}</span>
+  </>
+);
 
 // On its card: a few by their names, else how many there are and how far they got.
 export function AgentsOf({ c, names, onAgent, onOpen }: { c: Chat; names: boolean; onAgent(id: Id): void; onOpen(): void }) {
@@ -42,7 +48,7 @@ export function AgentsOf({ c, names, onAgent, onOpen }: { c: Chat; names: boolea
   const n = countsOf(agents);
   const many = agents.length >= MANY_AGENTS;
   const part = (of: number) => ({ width: `${(100 * of) / agents.length}%` });
-  const all = `${agentsText(agents.length)}: ${[n.working && `${n.working} work`, n.failed && `${n.failed} failed`, n.stopped && `${n.stopped} stopped`, n.done && `${n.done} done`].filter(Boolean).join(', ')}`;
+  const all = `${agentsText(agents.length)}: ${[n.working && `${n.working} work`, n.failed && `${n.failed} failed`, n.done && `${n.done} done`].filter(Boolean).join(', ')}`;
   return (
     <button className="ags count" title={`${all}\nClick to see each of them, and who started whom`} aria-label={all} aria-expanded={false} onClick={onOpen}>
       <span>
@@ -58,37 +64,15 @@ export function AgentsOf({ c, names, onAgent, onOpen }: { c: Chat; names: boolea
   );
 }
 
-// In the tree: its name, and under it what it does or brought back, and since when. `under`: how many it started that are too
-// deep to show.
-function Two({ l: { a, group }, now, sign, onAgent }: { l: AgentLine; now: number; sign: number | undefined; onAgent(id: Id): void }) {
-  const { text, time } = doingOf(a!, now, sign);
-  const about = [a!.state === 'working' ? `At work for ${time}` : `Ended ${time}`, a!.kind !== a!.name && a!.kind].filter(Boolean).join(', ');
-  return (
-    <button className={'an two ' + a!.state} title={`${nameOf(a!)}: ${text}\n${about}\nClick to see all it did`} onClick={() => onAgent(a!.id)}>
-      <Sign is={agentDot(a!)} />
-      <b>{nameOf(a!)}</b>
-      <span>{group.length ? `${agentsText(group.length)} under it, ${text}` : text}</span>
-      <time>{time}</time>
-    </button>
-  );
-}
-
 // `up`: how many lines above the one it hangs from, or the one before it, is.
-function Line({ l, up, now, sign, onAgent, onFold }: { l: AgentLine; up: number; now: number; sign: number | undefined } & Acts) {
-  const { name, far } = l.a ? { name: '', far: '' } : groupText(l);
+function Line({ l, up, onAgent, onFold }: { l: AgentLine; up: number } & Acts) {
   return (
     <div className={'al' + (up ? ' in' : '')} style={{ '--d': l.depth, '--up': up } as React.CSSProperties}>
       {l.a ? (
-        <Two l={l} now={now} sign={sign} onAgent={onAgent} />
-      ) : l.open === undefined ? (
-        <div className="an group" role="heading" aria-level={3}>
-          <b>{name}</b>
-          <span>{far}</span>
-        </div>
+        <Agent a={l.a} under={l.group.length} onAgent={onAgent} />
       ) : (
-        <button className="an group" title={l.open ? 'Fold them' : 'Show each of them'} aria-expanded={l.open} onClick={() => onFold(foldOf(l.key))}>
-          <b>{name}</b>
-          <span>{far}</span>
+        <button className="an" title="Show each of them" aria-expanded={false} onClick={() => onFold(l.key.slice(0, -1))}>
+          <Count agents={l.group} />
         </button>
       )}
     </div>
@@ -100,32 +84,22 @@ const upOf = (lines: readonly AgentLine[], i: number): number => {
   return depth ? i - Math.max(-1, lines.findLastIndex((l, k) => k < i && l.depth <= depth)) : 0;
 };
 
-interface TreeProps extends Acts {
-  c: Chat;
-  x: number;
-  y: number;
-  box: Tree;
-  lines: readonly AgentLine[];
-  now: number;
-  onOver(on: boolean): void; // the pointer is on it: nothing in it moves
-}
-
-export function AgentTree({ c, x, y, box, lines, now, onAgent, onFold, onOver }: TreeProps) {
-  const signs = useMemo(() => lastSigns(c.agents!, now), [c.agents, now]);
+export function AgentTree({ c, x, y, box, open, onAgent, onFold }: { c: Chat; x: number; y: number; box: Tree; open: readonly Id[] | undefined } & Acts) {
+  const lines = linesOf(c.agents!, open);
   return (
-    <section className="agent-tree" style={{ left: x, top: y, width: box.w, height: box.h }} aria-label={`Agents of ${c.name}`} onPointerEnter={() => onOver(true)} onPointerLeave={() => onOver(false)}>
+    <section className="agent-tree" style={{ left: x, top: y, width: box.w, height: box.h }} aria-label={`Agents of ${c.name}`}>
       <header>
         <b>{c.name}</b>
         <Button small aria-expanded onClick={() => onFold('')}>
           Fold
         </Button>
-        <span>{[agentsText(c.agents!.length), farText(c.agents!)].filter(Boolean).join(', ')}</span>
+        <span>{[agentsText(c.agents!.length), countsText(c.agents!)].filter(Boolean).join(', ')}</span>
       </header>
       <div className="cols">
         {box.starts.map((from, i) => (
           <div key={i}>
             {lines.slice(from, box.starts[i + 1]).map((l, k, all) => (
-              <Line key={l.key} l={l} up={upOf(all, k)} now={now} sign={l.a ? signs.get(l.a.id) : undefined} onAgent={onAgent} onFold={onFold} />
+              <Line key={l.key} l={l} up={upOf(all, k)} onAgent={onAgent} onFold={onFold} />
             ))}
           </div>
         ))}

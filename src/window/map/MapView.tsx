@@ -18,7 +18,7 @@ import { glide, listen, pickUp, type InHand } from './hand';
 import { betweenOf, middles, placeMap, sceneOf, type Board, type GroupBox, type Rect } from './layout';
 import { round, route, type Scene } from './lines';
 import { isFresh, keepLook, keepOrder, keepPlace, lookOf, orderOf, placeOf, readUnfolded, toggled } from './places';
-import { areasOf, linksOf, mapAreas, pairOf, signOf, stateOf, talksOf, treesOf, wantOf, type AreaData, type Link, type Talk, type Trees } from './scene';
+import { areasOf, linksOf, mapAreas, pairOf, signOf, stateOf, talksOf, wantOf, type AreaData, type Link, type Talk } from './scene';
 import { useArranged } from './useArranged';
 import { EDGE, MARGIN, START, fit, near, reveal, step, type Dir, type Room, type View } from './view';
 import './map.css';
@@ -77,7 +77,6 @@ export interface MapActs {
   rename(groupId: Id, name: string | null): void; // null: it begins
   agent(c: Chat, agentId: Id): void;
   foldAgents(c: Chat, group: Id): void;
-  overAgents(c: Chat, on: boolean): void; // the pointer comes to its unfolded agents, or leaves them
   answer(c: Chat, requestId: string, allow: boolean): void;
   stop(c: Chat): void;
   restart(c: Chat): void;
@@ -157,10 +156,7 @@ export function MapView(props: MapProps) {
   const project = model.project(view);
   const areas = useMemo(() => (project ? areasOf(model, project) : []), [model, project]);
   const chosen = sel && model.chat(sel) ? sel : null;
-  const [still, setStill] = useState<Id | null>(null); // the pointer is on the agents of this chat
-  const lastTrees = useRef<Trees>({});
-  const trees = useMemo(() => (lastTrees.current = treesOf(model, areas, unfolded, lastTrees.current, still)), [model, areas, unfolded, still]);
-  const input = useMemo(() => mapAreas(model, areas, folded, showAll, unfolded, chosen, trees), [model, areas, folded, showAll, unfolded, chosen, trees]);
+  const input = useMemo(() => mapAreas(model, areas, folded, showAll, unfolded, chosen), [model, areas, folded, showAll, unfolded, chosen]);
   const inputKey = JSON.stringify(input);
   const last = useRef<{ view: string; seq: string; board?: Board }>({ view: '', seq: '' });
   // The map is put in order for the part of it that one sees then; a list or a panel that opens changes nothing.
@@ -210,10 +206,10 @@ export function MapView(props: MapProps) {
   const toggle = useRef(toggleAll);
   toggle.current = toggleAll;
 
-  const hasTrees = board.areas.some((x) => Object.keys(x.trees).length);
+  const trees = board.areas.some((x) => Object.keys(x.trees).length);
   useEffect(() => {
-    if (!hasTrees) now.current.onTree(null); // also when its agents left with the next message
-  }, [hasTrees]);
+    if (!trees) now.current.onTree(null); // also when its agents left with the next message
+  }, [trees]);
 
   /* ---------- the lines ---------- */
 
@@ -605,14 +601,12 @@ export function MapView(props: MapProps) {
         if (name) hands.current.rename(id, name);
       },
       agent: (c, id) => go((p) => p.onOpenAgent(c.id, id)),
-      overAgents: (c, on) => setStill((was) => (on ? c.id : was === c.id ? null : was)),
       foldAgents: (c, group) =>
         go((p) => {
           const next = toggled(unfoldedNow.current, p.model.app.chats, c.id, group);
           setUnfolded(next);
           if (next[c.id]?.includes(group)) show.current = { agents: c.id };
           else setTurn((n) => n + 1);
-          if (!group) setStill(null); // it goes away under the pointer
           if (!group) p.onTree(next[c.id] ? () => act.current.foldAgents(c, '') : null);
         }),
       answer: (c, requestId, allow) => go((p) => p.onAnswer(c.id, requestId, allow)),
@@ -672,7 +666,7 @@ export function MapView(props: MapProps) {
                     only={only}
                     showAll={showAll.has(a.key)}
                     ready={props.ready.get(a.key)}
-                    trees={trees}
+                    unfolded={unfolded}
                     starting={props.starting.has(a.key)}
                     act={act.current}
                   />

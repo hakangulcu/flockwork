@@ -61,11 +61,9 @@
 /* all the agents of a chat, below the cards */
 .agent-tree{position:absolute;padding:var(--s12) var(--s8) var(--s8);border-radius:var(--r-card);background:var(--card)}
 .agent-tree>header{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 var(--s8);line-height:20px;margin-bottom:var(--s8);padding-left:var(--s8)}.agent-tree>header b{overflow-wrap:anywhere}.agent-tree>header span{grid-column:1/-1;color:var(--second);font-size:var(--tiny)}.agent-tree>header .ui-button{height:20px}
-.cols{display:flex;gap:var(--s12)}.cols>div{flex:1}.cols .al{padding-left:calc(var(--s24)*var(--d));position:relative}.cols .an{height:44px;padding:0 var(--s8);font-size:var(--tiny)}.an.group b{flex:none;font-weight:500}.an.group:not([aria-expanded]):hover{background:none}
-/* its name whole, and under it what it does or brought back, and since when */
-.an.two{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-content:center;gap:0 var(--s8);line-height:18px;text-align:left}.an.two b{grid-column:2/-1}.an.two>span:last-of-type{grid-column:2}.an.two time{color:var(--second)}
+.cols{display:flex;gap:var(--s12)}.cols>div{flex:1}.cols .al{padding-left:calc(var(--s24)*var(--d));position:relative}.cols .an{height:28px;padding:0 var(--s8);font-size:var(--tiny)}.al>[aria-expanded] b{flex:none;font-weight:500}
 /* who started it: a line from the sign above */
-.al.in::before{content:"";position:absolute;left:calc(var(--s24)*var(--d) - 10px);bottom:31px;width:10px;height:calc(var(--up)*44px - 8px);border:solid var(--line);border-width:0 0 1.5px 1.5px;border-radius:0 0 0 6px;pointer-events:none}
+.al.in::before{content:"";position:absolute;left:calc(var(--s24)*var(--d) - 10px);bottom:13px;width:10px;height:calc(var(--up)*28px - 8px);border:solid var(--line);border-width:0 0 1.5px 1.5px;border-radius:0 0 0 6px;pointer-events:none}
 
 /* ---------- the lines ---------- */
 .world svg.lines{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible;pointer-events:none}.world .lines path{fill:none;stroke-linejoin:round;stroke-linecap:round}

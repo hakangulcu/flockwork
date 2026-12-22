@@ -29,7 +29,7 @@ const same = ({ model: was, ...a }: CardProps, { model, ...b }: CardProps) => (O
 export const ChatCard = memo(function ChatCard({ model, c, x, y, w, h, open, picked, fade, act }: CardProps) {
   const a = model.account(c.accountId);
   const form = formIn(formsOf(model, c, open), h);
-  const says = wordsOf(model, c, open || !!form.agents, open);
+  const says = wordsOf(model, c, open || !!form.agents);
   const sign = signOf(model, c);
   const need = says.want && (sign === 'crashed' || sign === 'limit' ? 'stuck' : 'needs');
   return (

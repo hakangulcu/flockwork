@@ -1,10 +1,11 @@
 // The agents a chat started, and theirs: the whole tree, and one of them as it works. To look at only: nobody writes to an
 // agent but the one that started it.
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Chat, ChatAgent, Id } from '../../shared/protocol';
-import { agentDot, agentLines, agentState, doingOf, foldOf, groupText, heldLines, lastSigns, startedBy, workingAgents, worksSince, type AgentLine } from '../agents';
+import { agentDot, agentState, agentTree, startedBy, workFirst, workingAgents } from '../agents';
+import { countsText } from '../map/tray';
 import { firstSentence } from '../markdown';
-import { modelLabelOf, type Model } from '../model';
+import type { Model } from '../model';
 import { agentAnswers, agentRows, duration, type Row } from '../rows';
 import { Long, type Run } from './chat';
 import { Icon } from './icons';
@@ -20,69 +21,35 @@ export function Agents(props: { model: Model; c: Chat; run: Run; agentId: Id | n
   const agents = c.agents ?? [];
   const works = workingAgents(c).length > 0;
   const [only, setOnly] = useState<ChatAgent['state'] | null>(null); // one of the counts, pressed
-  const [chosen, setOpen] = useState<readonly Id[] | null>(null); // the groups that are unfolded; null: the user chose none yet
-  const [still, setStill] = useState(false); // the pointer is on the list: nothing in it moves
-  const held = useRef<{ open: readonly Id[]; only: ChatAgent['state'] | null; lines: AgentLine[] } | null>(null);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!works) return;
     const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, [works]);
-  const at = Math.max(now, model.now);
+  const took = (a: ChatAgent) => duration(a.startedAt, a.endedAt ?? new Date(Math.max(now, Date.parse(a.startedAt))).toISOString()).replace(/\.\d/, '');
   const events = model.transcripts[c.id];
   const found = useMemo(() => agentAnswers(events ?? []), [events]);
-  const signs = useMemo(() => lastSigns(agents, at), [c.agents, at]); // eslint-disable-line react-hooks/exhaustive-deps
   const one = agents.find((a) => a.id === props.agentId);
-  if (one) return <OneAgent key={one.id} {...props} a={one} took={tookOf(one, at)} />;
-  const counts = ([['working', 'at work'], ['failed', 'failed'], ['stopped', 'stopped'], ['done', 'done']] as const)
+  if (one) return <OneAgent key={one.id} {...props} a={one} took={took(one)} />;
+  const counts = ([['working', 'at work'], ['failed', 'failed'], ['done', 'done']] as const)
     .map(([state, word]) => ({ state, word, of: agents.filter((a) => a.state === state) }))
     .filter((x) => x.of.length);
   const picked = counts.length > 1 ? counts.find((x) => x.state === only) : undefined; // its last one may have ended
-  // Once all have ended, what they brought back is what one comes for.
-  const open = chosen ?? (agents.some((a) => a.state === 'working' || a.state === 'failed') ? NONE : ALL_ENDED);
-  const fresh = () => (picked ? agentLines(picked.of.map((a) => ({ ...a, parentId: null, run: undefined })), { now: at, open: 'all' }).filter((l) => l.a) : agentLines(agents, { now: at, open }));
-  const as = still && held.current && held.current.only === (picked?.state ?? null) && held.current.open.join() === open.join() ? heldLines(held.current.lines, agents) : null;
-  const lines = as ? [...as.lines, ...(picked ? [] : as.more)] : fresh();
-  held.current = { open, only: picked?.state ?? null, lines };
-  const line = (l: AgentLine) => {
-    const pad = { '--d': Math.min(l.depth, 3) } as React.CSSProperties;
-    if (!l.a) {
-      const { name, far } = groupText(l);
-      const says = (
-        <>
-          <b>{name}</b>
-          {far && <small>{far}</small>}
-        </>
-      );
-      const key = foldOf(l.key);
-      return l.open === undefined ? (
-        <div key={l.key} className="two-lines group" style={pad}>
-          {says}
-        </div>
-      ) : (
-        <button key={l.key} className="two-lines group" style={pad} aria-expanded={l.open} title={l.open ? 'Fold them' : 'Show each of them'} onClick={() => setOpen(l.open ? open.filter((k) => k !== key) : [...open, key])}>
-          {says}
-        </button>
-      );
-    }
-    const a = agents.find((x) => x.id === l.a!.id) ?? l.a;
-    const said = a.state === 'done' && !a.result ? firstSentence(found.get(a.callId) ?? '') : '';
-    const { text, time } = doingOf(said ? { ...a, result: said } : a, at, signs.get(a.id));
-    return (
-      <button key={a.id} className={`two-lines ${a.state}`} style={pad} title={[a.name, a.kind !== a.name && a.kind, a.model && modelLabelOf(a.model, model.account(c.accountId).models)].filter(Boolean).join(', ')} onClick={() => props.onAgent(a.id)}>
-        <Sign is={agentDot(a)} title={agentState(a)} />
-        <b>{a.name}</b>
-        <small>
-          {/* Outside the tree nothing else says whose it is. */}
-          <span title={text}>{picked && a.parentId ? `Started by ${startedBy(c, a).name}, ${text}` : text}</span>
-          <time>· {time}</time>
-        </small>
-      </button>
-    );
-  };
+  const failed = agents.filter((a) => a.state === 'failed');
+  const line = (a: ChatAgent, depth?: number) => (
+    <button key={a.id} className={`two-lines ${a.state}`} style={{ '--d': Math.min(depth ?? 0, 3) } as React.CSSProperties} title={[a.name, a.kind !== a.name && a.kind].filter(Boolean).join(', ')} onClick={() => props.onAgent(a.id)}>
+      <Sign is={agentDot(a)} title={agentState(a)} />
+      <b>{a.name}</b>
+      <small>
+        {/* Outside the tree nothing else says whose it is. */}
+        <span>{[depth === undefined && `Started by ${startedBy(c, a).name}`, a.step ?? ((a.state === 'done' && firstSentence(found.get(a.callId) ?? '')) || agentState(a))].filter(Boolean).join(', ').replace(/^./, (s) => s.toUpperCase())}</span>
+        <time>· {took(a)}</time>
+      </small>
+    </button>
+  );
   return (
-    <div className="scroll agents" onPointerEnter={() => setStill(true)} onPointerLeave={() => setStill(false)}>
+    <div className="scroll agents">
       {agents.length >= MANY &&
         (counts.length > 1 ? (
           <div className="ag-sum" role="group" aria-label="Show only">
@@ -93,16 +60,25 @@ export function Agents(props: { model: Model; c: Chat; run: Run; agentId: Id | n
             ))}
           </div>
         ) : (
-          <p className="ag-sum">{`${agents.length} ${counts[0]!.word}`}</p>
+          <p className="ag-sum">{works ? `${agents.length} at work` : countsText(agents).replace(/^a/, 'A')}</p>
         ))}
-      {lines.map(line)}
+      {picked ? (
+        picked.of.map((a) => line(a))
+      ) : (
+        <>
+          {failed.length > 0 && (
+            <>
+              <h3 className="ag-sum">Failed</h3>
+              {failed.map((a) => line(a))}
+              <h3 className="ag-sum">All agents</h3>
+            </>
+          )}
+          {agentTree(workFirst(agents)).map(({ agent, depth }) => line(agent, depth))}
+        </>
+      )}
     </div>
   );
 }
-
-const NONE: readonly Id[] = [];
-const ALL_ENDED: readonly Id[] = ['ended:'];
-const tookOf = (a: ChatAgent, now: number) => duration(worksSince(a), a.endedAt ?? new Date(Math.max(now, Date.parse(worksSince(a)))).toISOString()).replace(/\.\d/, '');
 
 function OneAgent({ model, c, run, a, took, onAgent }: { model: Model; c: Chat; run: Run; a: ChatAgent; took: string; onAgent(id: Id | null): void }) {
   const events = model.transcripts[c.id];
@@ -136,7 +112,6 @@ function OneAgent({ model, c, run, a, took, onAgent }: { model: Model; c: Chat; 
         <Sign is={agentDot(a)} />
         <b>{a.name}</b>
         {a.kind && a.kind !== a.name && <Chip small>{a.kind}</Chip>}
-        {a.model && <Chip small>{modelLabelOf(a.model, model.account(c.accountId).models)}</Chip>}
         <p>
           Started by{' '}
           {by ? (
@@ -144,7 +119,7 @@ function OneAgent({ model, c, run, a, took, onAgent }: { model: Model; c: Chat; 
               {by.name}
             </button>
           ) : (
-            [c.name, a.run && `workflow ${a.run.name}`].filter(Boolean).join(', ')
+            c.name
           )}
           , {agentState(a)}, {took}
         </p>

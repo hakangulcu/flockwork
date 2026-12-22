@@ -11,6 +11,7 @@ const STARTS = new Set(['Agent', 'Task', 'invoke_subagent']);
 const WAITED = new Set(['Agent', 'Task']); // of these the result is the agent's answer, when the call waited for it
 const WAITS = 'Waiting for its own command';
 const EARLY_MS = 60_000; // an end that came too early: within this it goes on, later it was called again
+export const KEPT = 100; // so many that ended stay
 const SIGN_MS = 10_000; // a sign without a new step shows no more often than this
 
 export class AgentTree {
@@ -134,11 +135,16 @@ export class AgentTree {
     return true;
   }
 
-  // The chat got its next message: what ended leaves, but for the agents that others still work under.
+  // The chat got its next message. As long as one of them works all stay, with what came out: of those that ended the last
+  // hundred, and the ones that others still work under. Once none works, that work is over, and they leave.
   nextMessage(): void {
     const keep = new Set<string>();
     for (const a of this.agents.values())
       if (a.state === 'working') for (let at: ChatAgent | undefined = a; at && !keep.has(at.id); at = this.agents.get(at.parentId ?? '')) keep.add(at.id);
+    if (this.atWork) {
+      const ended = [...this.agents.values()].filter((a) => a.endedAt).sort((a, b) => b.endedAt!.localeCompare(a.endedAt!));
+      for (const a of ended.slice(0, KEPT)) keep.add(a.id);
+    }
     for (const id of [...this.agents.keys()]) {
       if (keep.has(id)) continue;
       this.agents.delete(id);

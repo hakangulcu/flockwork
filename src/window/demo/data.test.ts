@@ -5,7 +5,6 @@ import { crosses, route } from '../map/lines';
 import { areasOf, linksOf, mapAreas, quietAreas, talksOf } from '../map/scene';
 import { Model } from '../model';
 import { initialState, reduce } from '../state/reducer';
-import { withAgents } from './agents-day';
 import { withCrowd } from './crowd';
 import { makeDemo } from './data';
 import { withDay } from './days';
@@ -29,7 +28,6 @@ describe.each([
   ['a day with 200 chats', withMapDay(makeDemo(T), T, 200)],
   ['a day with little on it', withMapDay(makeDemo(T), T, 'few')],
   ['a quiet day', withQuietDay(makeDemo(T), T)],
-  ['a chat with 41 agents', withAgents(withQuietDay(makeDemo(T), T), 41, T)],
 ])('%s', (_, demo) => {
   const state = demo.events.reduce(reduce, initialState);
   const app = state.app!;

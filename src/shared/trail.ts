@@ -218,7 +218,7 @@ interface Agent {
   last: number;
   at: IsoTime;
   endAt: IsoTime | null;
-  status: 'started' | 'done' | 'failed' | null;
+  status: 'started' | 'done' | 'failed' | 'stopped' | null;
   input: Record<string, unknown>;
   name: string;
   kind: string;
@@ -1095,7 +1095,7 @@ class Builder {
         a.kind ||= item.kind ?? '';
         a.last = e.seq;
         if (item.status === 'progress') continue;
-        a.status = item.status;
+        a.status = item.stopped ? 'stopped' : item.status;
         a.begun ||= item.status === 'started';
         a.endAt = item.status === 'started' ? null : e.at;
       } else if (item.type === 'tool_result') {
@@ -1167,7 +1167,7 @@ class Builder {
     const background = a.status === 'started'; // its call can have its result while it works on
     const state: TrailState =
       a.status === 'done' ? 'done'
-      : a.status === 'failed' ? 'failed'
+      : a.status === 'failed' || a.status === 'stopped' ? a.status
       : a.result && !a.result.ok ? 'failed'
       : a.result && !background ? 'done'
       : shown?.state === 'working' || (live && !chat?.agents && !a.result) ? 'working'
@@ -1190,7 +1190,7 @@ class Builder {
     a.name = s.name!;
     if (state === 'working' && shown?.step) s.now = shown.step;
     if (state === 'failed') tag(s, 'problem');
-    if (state === 'stopped') note(s, 'The app did not see it end.');
+    if (state === 'stopped') note(s, a.status === 'stopped' ? CUT_WORDS.stopped : 'The app did not see it end.');
     return s;
   }
 

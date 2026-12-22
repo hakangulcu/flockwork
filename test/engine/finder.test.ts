@@ -365,12 +365,12 @@ it('shows the agents of a chat in a terminal, those that ran before it was found
   b.does(runs('b-3', 'git diff'));
   await saw(name, ['- > slow: stopped', '- > a: working, Thinking', '- > bad: failed', 'a > b: working, Running git diff', '- > w: done', '- > k: stopped']);
 
-  // The next order: what has ended leaves, but for the one that another still works under.
+  // The next order: what has ended stays as long as one of them works.
   a.is({ finished: true });
   chat(over('a', 'completed', 'Lint is clean'));
   await h.waitFor(() => agents(name).includes('- > a: done'), 'the end of a');
   chat(said(dir, 'u5', 'Now the docs'), answered('u6', 'Fine.'));
-  await saw(name, ['- > a: done', 'a > b: working, Running git diff']);
+  await saw(name, ['- > slow: stopped', '- > a: done', '- > bad: failed', 'a > b: working, Running git diff', '- > w: done', '- > k: stopped']);
 
   const all = await steps(name);
   expect([...all].sort()).toEqual([...new Set(all), 'c-b started'].sort()); // the one that was woken
@@ -381,7 +381,9 @@ it('shows the agents of a chat in a terminal, those that ran before it was found
   await h.close(true);
   b.does(gave('b-3', 'ok'), runs('b-4', 'npm run docs'));
   await start();
-  await saw(name, ['- > a: done', 'a > b: working, Running npm run docs']);
+  await h.waitFor(() => agents(name).includes('a > b: working, Running npm run docs'), 'the agents again');
+  expect(agents(name).sort()).toEqual(['- > a: done', '- > bad: failed', '- > k: stopped', '- > slow: stopped', '- > w: done', 'a > b: working, Running npm run docs']);
+  expect(h.chat(name).agents!.find((x) => x.id === 'bad')).toMatchObject({ result: 'no network' });
   await until(async () => (await steps(name)).includes('c-b calls b-4'), 'its steps');
   await looks();
   expect(await steps(name)).toEqual([...all, 'b-3 gave', 'c-b calls b-4']);

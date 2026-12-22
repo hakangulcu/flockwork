@@ -10,7 +10,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { AgentRun, TranscriptItem } from '../../shared/protocol.js';
-import { AgentTree } from '../agents.js';
+import { AgentTree, KEPT } from '../agents.js';
 import { INTERRUPTED_THERE } from '../../shared/cuts.js';
 import { modelOf, runOf } from './claude-agent-files.js';
 import { BLANK, claudeSinceOrder, isOrder, parseClaudeLines, TRANSCRIPT_MAX_BYTES, type ClaudeParseState } from './claude-history.js';
@@ -23,12 +23,13 @@ type Entry = Pick<ImportedTranscriptEntry, 'at' | 'item'>;
 
 const AGREE_MS = 1_000; // the files say within this that an agent ended
 const FIRST_STEPS = 100; // so many of an agent that ran before the app found the chat
+const TAIL_BYTES = 256 * 1024; // what an agent did last is in here, also behind a copy of its requests
 const HEAD_BYTES = 64 * 1024; // the job of an agent stands in its first lines
 const TEXT_MAX = 16_000;
 const STARTS = ['Agent', 'Task'];
 const HANDS_OVER = 'SubagentHandback';
 
-interface End {
+export interface End {
   at: number;
   status: 'done' | 'failed' | 'stopped';
   text: string;
@@ -54,8 +55,7 @@ interface Agent {
   last: number; // the time of the last line that was read; 0: none was
   words: string; // the last it said
   hands: boolean; // it has the tool with which it hands over its report
-  handed: boolean; // and did, since it last did anything else
-  behind: Set<string>; // its own commands in the background
+  behind: Set<string>; // its own commands in the background, since it last handed one over
   over: Set<string>; // those of them that ended
   shown: boolean; // in the tree
   works: boolean;
@@ -66,6 +66,7 @@ interface Agent {
 export interface ToldAgents {
   calls: Set<string>;
   agents: Map<string, string>;
+  ends: Map<string, End>; // how those ended that it knows the end of
 }
 
 export interface AgentNews {
@@ -84,7 +85,7 @@ export class ClaudeOutsideAgents {
   private readonly ends = new Map<string, End>(); // by the agent's id, or the call that started it
   private readonly calls = new Set<string>(); // that started agents
   private readonly nested = new Set<string>(); // those of them that the tree has seen an agent make
-  private told: ToldAgents = { calls: new Set(), agents: new Map() };
+  private told: ToldAgents = { calls: new Set(), agents: new Map(), ends: new Map() };
   private order = 0; // when the chat got its last one
   private leave = false; // it is new: what ended before it leaves
   private takenUp = false;
@@ -152,17 +153,27 @@ export class ClaudeOutsideAgents {
     const before = new Map<Agent, Entry[]>(); // what they did up to where the transcript is
     const over = new Map<Agent, End>();
     const shown = new Set<Agent>();
+    const show = (a: Agent) => {
+      for (let at: Agent | undefined = a; at && !shown.has(at); at = this.agents.get(at.parent ?? '')) shown.add(at);
+    };
     const upTo = (a: Agent) => (offsets ? (offsets[a.name] ?? 0) : a.size);
     for (const a of this.agents.values()) {
       await this.stat(a);
-      if (!a.finished && a.wroteMs >= since) before.set(a, await this.read(a, 0, upTo(a)));
+      const knew = this.told.ends.get(a.callId);
+      if (knew && knew.at >= a.wroteMs - AGREE_MS && !((this.ends.get(a.callId)?.at ?? 0) >= knew.at)) this.ends.set(a.callId, knew);
+      if (a.wroteMs >= since && !(a.finished && (await this.handedOver(a)))) before.set(a, await this.read(a, 0, upTo(a)));
       const end = this.endOf(a, since);
       if (end && end !== 'soon') over.set(a, end);
       if (end && end !== 'soon' && end.at <= this.order) a.endedAt = end.at;
-      else for (let at: Agent | undefined = a; at && !shown.has(at); at = this.agents.get(at.parent ?? '')) shown.add(at);
+      else show(a);
     }
+    // While one works, those that ended since it began are part of the same work: see AgentTree.nextMessage.
+    const began = Math.min(...[...this.agents.values()].filter((a) => !over.has(a)).map((a) => a.startMs));
+    const past = new Set([...over].filter(([a, end]) => !shown.has(a) && end.at >= began).sort(([, x], [, y]) => y.at - x.at).slice(0, KEPT).map(([a]) => a));
+    past.forEach(show);
     for (const a of [...this.agents.values()].sort(byDepth)) {
-      const old = !shown.has(a) ? [] : (before.get(a) ?? (await this.read(a, 0, upTo(a))));
+      const from = past.has(a) ? Math.max(0, upTo(a) - TAIL_BYTES) : 0;
+      const old = !shown.has(a) ? [] : (before.get(a) ?? (await this.read(a, from, upTo(a), from > 0)));
       const fresh = await this.read(a, upTo(a));
       if (shown.has(a)) await this.begins(a, over.has(a));
       this.did(a, [...old, ...fresh], offsets ? fresh : old.filter((e) => !floor || e.at > floor).slice(-FIRST_STEPS));
@@ -238,7 +249,6 @@ export class ClaudeOutsideAgents {
       last: 0,
       words: '',
       hands: false,
-      handed: false,
       behind: new Set(),
       over: new Set(),
       shown: false,
@@ -257,14 +267,21 @@ export class ClaudeOutsideAgents {
     Object.assign(a, { wroteMs: Math.max(st.mtimeMs, a.finished ? 0 : a.metaMs), size: st.size, startMs: Math.min(a.startMs, st.birthtimeMs || st.mtimeMs) });
   }
 
-  // The steps in a part of an agent's own transcript.
-  private async read(a: Agent, from: number, to = a.size): Promise<Entry[]> {
+  // It gave its report, and started nothing in the background after that: `finished` is true then.
+  private async handedOver(a: Agent): Promise<boolean> {
+    const { lines } = await linesIn(path.join(this.dir, a.name), Math.max(0, a.size - TAIL_BYTES), a.size);
+    const at = lines.findLastIndex((l) => l.includes(`"name":"${HANDS_OVER}"`));
+    return at >= 0 && !lines.slice(at).some((l) => /\bbackground\b.{0,10}\bID: /.test(l)); // else it was woken since
+  }
+
+  // The steps in a part of an agent's own transcript. cut: it begins within a line.
+  private async read(a: Agent, from: number, to = a.size, cut = false): Promise<Entry[]> {
     if (to <= from) {
       this.news.offsets[a.name] ??= from;
       return [];
     }
     const start = Math.max(from, to - TRANSCRIPT_MAX_BYTES);
-    const { lines, end } = await linesIn(path.join(this.dir, a.name), start, to, start > from);
+    const { lines, end } = await linesIn(path.join(this.dir, a.name), start, to, cut || start > from);
     this.news.offsets[a.name] = end;
     const { entries, unreadable, state } = parseClaudeLines(lines, a.parse, 'append', a.callId);
     a.parse = state;
@@ -286,8 +303,10 @@ export class ClaudeOutsideAgents {
         const [, stopped] = /Successfully stopped task: ([\w-]+)/.exec(item.text) ?? [];
         if (stopped) a.over.add(stopped);
       }
-      if (item.type === 'tool_call') a.handed = item.name === HANDS_OVER;
-      if (item.type === 'tool_call' && item.name === HANDS_OVER) a.words = String((item.input as Json | null)?.message ?? a.words);
+      if (item.type === 'tool_call' && item.name === HANDS_OVER) {
+        a.words = String((item.input as Json | null)?.message ?? a.words);
+        a.behind.clear();
+      }
     }
     return steps;
   }
@@ -405,6 +424,7 @@ export class ClaudeOutsideAgents {
     this.at = a.endedAt = end.at;
     a.works = false;
     a.parse = BLANK;
+    a.behind.clear();
     const { status, text } = end;
     const item: TranscriptItem = { type: 'subagent', callId: a.callId, status: status === 'done' ? 'done' : 'failed', description: '', ...(text ? { text } : {}), ...(status === 'stopped' ? { stopped: true } : {}) };
     this.tree.follow(item);
@@ -435,7 +455,7 @@ export class ClaudeOutsideAgents {
 }
 
 // Its turn can be over, but it has not handed over its report: it goes on when its command ends.
-const waitsForOwn = (a: Agent): boolean => a.hands && !a.handed && [...a.behind].some((id) => !a.over.has(id));
+const waitsForOwn = (a: Agent): boolean => a.hands && [...a.behind].some((id) => !a.over.has(id));
 const iso = (ms: number): string => new Date(ms).toISOString();
 const byDepth = (a: Agent, b: Agent): number => a.depth - b.depth || a.startMs - b.startMs;
 

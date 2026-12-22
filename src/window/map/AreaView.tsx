@@ -8,7 +8,7 @@ import { AgentTree } from './AgentTray';
 import { ChatCard } from './ChatCard';
 import type { MapActs } from './MapView';
 import type { AreaBox, Rect } from './layout';
-import { areaText, howFar, restsSince, stateOf, type AreaData, type Trees } from './scene';
+import { areaText, howFar, restsSince, stateOf, type AreaData, type Unfolded } from './scene';
 
 interface AreaProps {
   model: Model;
@@ -18,14 +18,13 @@ interface AreaProps {
   only: Id | null;
   showAll: boolean; // of the quiet chats outside tasks
   ready: string | undefined; // to merge, or to push
-  trees: Trees; // the agents that the user unfolded
+  unfolded: Unfolded;
   starting: boolean; // a suggested task that is being started
   act: MapActs;
 }
 
 const sameChats = (was: AreaData, a: AreaData) => was.task === a.task && was.chats.length === a.chats.length && a.chats.every((c, i) => c === was.chats[i]);
-const same = ({ model: was, a: wasA, trees: wasT, ...x }: AreaProps, { model, a, trees, ...y }: AreaProps) =>
-  a.chats.every((c) => wasT[c.id] === trees[c.id]) &&
+const same = ({ model: was, a: wasA, ...x }: AreaProps, { model, a, ...y }: AreaProps) =>
   (Object.keys(y) as (keyof typeof y)[]).every((k) => x[k] === y[k]) && sameChats(wasA, a) && a.chats.every((c) => model.showsSame(was, c)) && (!a.task?.suggestedBy || model.app.chats === was.app.chats);
 
 const place = (r: Rect): React.CSSProperties => ({ transform: `translate(${r.x}px,${r.y}px)`, width: r.w, height: r.h });
@@ -78,7 +77,7 @@ export const AreaView = memo(function AreaView(props: AreaProps) {
         const card = box.cards[c.id];
         return card && <ChatCard key={c.id} model={model} c={c} x={card.x - box.x} y={card.y - box.y} w={card.w} h={card.h} open={!!box.trees[c.id]} picked={sel === c.id} fade={!!props.only && c.accountId !== props.only} act={act} />;
       })}
-      {a.chats.map((c) => box.trees[c.id] && props.trees[c.id] && <AgentTree key={c.id} c={c} x={box.trees[c.id]!.x - box.x} y={box.trees[c.id]!.y - box.y} box={box.trees[c.id]!} lines={props.trees[c.id]!.lines} now={model.now} onAgent={(id) => act.agent(c, id)} onFold={(group) => act.foldAgents(c, group)} onOver={(on) => act.overAgents(c, on)} />)}
+      {a.chats.map((c) => box.trees[c.id] && <AgentTree key={c.id} c={c} x={box.trees[c.id]!.x - box.x} y={box.trees[c.id]!.y - box.y} box={box.trees[c.id]!} open={props.unfolded[c.id]} onAgent={(id) => act.agent(c, id)} onFold={(group) => act.foldAgents(c, group)} />)}
       {!a.chats.length ? (
         <footer>
           <span className="none">No chats yet</span>

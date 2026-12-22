@@ -8,7 +8,6 @@ import { claudeAccountSlug, geminiAccountSlug, localAccountSlug } from '../../sh
 import type { Connection, ConnectionStatus } from '../state/client';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { isRunning, withoutProject } from '../model';
-import { withAgents } from './agents-day';
 import { withCrowd } from './crowd';
 import { withDay, type Day } from './days';
 import { makeDemo, type DemoData } from './data';
@@ -35,16 +34,15 @@ export class DemoEngine implements Connection {
   // `empty`: start with the accounts only, as on a first run, to try adding a project.
   // `crowd`: add busy projects, to try the map with many chats ('task': fifteen of them in a task); 'swarm': about 50 chats at
   // full work instead, with their agents, on a heavy day or the one named (days.ts); a number: a day for the map with at least
-  // that many chats, 'few': one with little on it (map-day.ts); 'quiet': one on which hardly anything goes on (quiet-day.ts);
-  // agents: the same, with a chat that runs so many of them (agents-day.ts).
+  // that many chats, 'few': one with little on it (map-day.ts); 'quiet': one on which hardly anything goes on (quiet-day.ts).
   constructor(
     private readonly stepMs = 3600,
     private readonly empty = false,
-    crowd: false | 'shared' | 'task' | 'swarm' | 'few' | 'quiet' | number | { agents: number } = false,
+    crowd: false | 'shared' | 'task' | 'swarm' | 'few' | 'quiet' | number = false,
     day: Day = 'heavy',
   ) {
     this.data =
-      typeof crowd === 'object' ? withAgents(withQuietDay(makeDemo()), crowd.agents) : crowd === 'quiet' ? withQuietDay(makeDemo()) : typeof crowd === 'number' || crowd === 'few' ? withMapDay(makeDemo(), Date.now(), crowd) : crowd === 'swarm' ? withDay(withSwarm(makeDemo()), day) : crowd ? withCrowd(makeDemo(), Date.now(), crowd === 'task') : makeDemo();
+      crowd === 'quiet' ? withQuietDay(makeDemo()) : typeof crowd === 'number' || crowd === 'few' ? withMapDay(makeDemo(), Date.now(), crowd) : crowd === 'swarm' ? withDay(withSwarm(makeDemo()), day) : crowd ? withCrowd(makeDemo(), Date.now(), crowd === 'task') : makeDemo();
     for (const event of this.data.events) this.state = reduce(this.state, event);
     if (empty) {
       const app = this.state.app!;

@@ -48,15 +48,14 @@ export function readUnfolded(): Unfolded {
   const all = read(UNFOLDED);
   return all && typeof all === 'object' ? Object.fromEntries(Object.entries(all as Unfolded).filter(([, l]) => Array.isArray(l))) : {};
 }
-// `group`: the agent that started them, a phase of a workflow or those that ended ("run:", "ended:"), or '' for all of the
-// chat's.
+// `group`: the agent that started them, or '' for all of the chat's.
 export function toggled(all: Unfolded, chats: readonly Chat[], chatId: Id, group: Id): Unfolded {
   const mine = all[chatId] ?? [];
   const next = { ...all, [chatId]: mine.includes(group) ? (group ? mine.filter((g) => g !== group) : []) : [...mine, group] };
   // Agents go with the chat's next message: what the user chose for the chat itself stays.
   const kept = Object.entries(next).flatMap(([id, l]): [Id, readonly Id[]][] => {
     const agents = chats.find((c) => c.id === id)?.agents ?? [];
-    const has = l.filter((g) => !g || (agents.length > 0 && /^(run|ended):/.test(g)) || agents.some((a) => a.id === g));
+    const has = l.filter((g) => !g || agents.some((a) => a.id === g));
     return has.length ? [[id, has]] : [];
   });
   write(UNFOLDED, kept.length ? Object.fromEntries(kept) : null);

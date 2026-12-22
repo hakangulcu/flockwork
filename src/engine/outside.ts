@@ -977,10 +977,13 @@ export class OutsideFollower {
   }
 
   private toldAgents(chatId: Id): ToldAgents {
-    const told: ToldAgents = { calls: new Set(), agents: new Map() };
-    for (const { item } of this.deps.store.lastTranscriptEvents(chatId, TOLD_LINES)) {
+    const told: ToldAgents = { calls: new Set(), agents: new Map(), ends: new Map() };
+    for (const { at, item } of this.deps.store.lastTranscriptEvents(chatId, TOLD_LINES)) {
       if (item.type === 'tool_call') told.calls.add(item.callId);
-      if (item.type === 'subagent') told.agents.set(item.callId, item.status);
+      if (item.type !== 'subagent') continue;
+      told.agents.set(item.callId, item.status);
+      if (item.status === 'started') told.ends.delete(item.callId);
+      else if (item.status !== 'progress') told.ends.set(item.callId, { at: Date.parse(at), status: item.stopped ? 'stopped' : item.status, text: item.text ?? '' });
     }
     return told;
   }
