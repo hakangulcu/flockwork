@@ -5,12 +5,12 @@ import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { setImmediate as breath } from 'node:timers/promises';
 import type { StatementSync } from 'node:sqlite';
-import type { Chat, EngineEvent, Id, Provider, Task, TaskProgress, UseState } from '../shared/protocol.js';
+import { usedAccount, type Chat, type EngineEvent, type Id, type Provider, type Task, type TaskProgress, type UseState } from '../shared/protocol.js';
 import type { ImportedTranscriptEntry, TurnUsage, Used } from './adapters/types.js';
 import { agentNews } from './agent-files.js';
 import { Progress, progressOf, type Kept, type Stall } from './progress.js';
 import type { Store } from './store.js';
-import { KEPT_MS, SLOT_MS, UseBook, type Cell, type Mark, type UseRow } from './use.js';
+import { KEPT_MS, SLOT_MS, UseBook, bookedOn, type Cell, type Mark, type UseRow } from './use.js';
 import { git } from './worktrees.js';
 
 const SEND_MS = 3_000;
@@ -134,7 +134,7 @@ export class Tally {
     const none = u.inputTokens === null && u.outputTokens === null;
     if (none && !spoke) return;
     const at = this.deps.now();
-    const of = { chatId: chat.id, accountId: chat.accountId, at };
+    const of = { chatId: chat.id, accountId: bookedOn(usedAccount(chat)), at };
     this.deps.store.atomic(() => {
       this.use.add({ ...of, id: `turn ${chat.id} ${at}`, input: u.inputTokens, output: u.outputTokens, cached: u.cacheReadTokens, cost: u.costUsd, fixed: true }, at);
       this.use.claim(u.replies ?? [], of);
@@ -144,11 +144,11 @@ export class Tally {
 
   // By the agents of a Gemini chat, in the app or outside.
   used(chat: Chat, by: readonly Used[]): void {
-    this.add(chat, chat.accountId, by.map((u) => ({ ...u, at: Date.parse(u.at), cost: null, fixed: false })));
+    this.add(chat, usedAccount(chat), by.map((u) => ({ ...u, at: Date.parse(u.at), cost: null, fixed: false })));
   }
 
-  // Read from the file of such a chat. accountId: whose file it is.
-  read(chat: Chat, entries: readonly ImportedTranscriptEntry[], accountId = chat.accountId): void {
+  // Read from the file of such a chat. accountId: whose limits it used; null: nobody knows.
+  read(chat: Chat, entries: readonly ImportedTranscriptEntry[], accountId: Id | null = usedAccount(chat)): void {
     const rows = new Map<string, Line>();
     for (const [i, { at: when, item, key, use }] of entries.entries()) {
       const at = Date.parse(when);
@@ -161,12 +161,12 @@ export class Tally {
     this.add(chat, accountId, [...rows.values()]);
   }
 
-  private add(chat: Chat, accountId: Id, rows: readonly Line[]): void {
+  private add(chat: Chat, accountId: Id | null, rows: readonly Line[]): void {
     if (!rows.length) return;
     const now = this.deps.now();
     let news = false;
     this.deps.store.atomic(() => {
-      for (const r of rows) news = this.use.add({ ...r, chatId: chat.id, accountId }, now) || news;
+      for (const r of rows) news = this.use.add({ ...r, chatId: chat.id, accountId: bookedOn(accountId) }, now) || news;
     });
     if (news) this.soon();
   }
@@ -209,7 +209,7 @@ export class Tally {
       // What they cost is in the cost of the chat's turns, where the app gets one.
       const rows = news.by.map((u) => ({ ...u, at: Date.parse(u.at), cost: outside ? null : 0, fixed: false })).filter((r) => r.at >= from);
       this.deps.store.atomic(() => {
-        this.add(chat, s.accountId, rows);
+        this.add(chat, chat.found ? usedAccount(chat) : s.accountId, rows);
         this.keepRead.run(news.file, news.to, this.deps.now());
       });
     }
@@ -221,10 +221,10 @@ export class Tally {
     if (this.closed || e.type === 'use') return;
     const now = this.deps.now();
     if (e.type === 'chat') {
-      const { id, accountId, state, removedAt, leftAt } = e.chat;
+      const { id, state, removedAt, leftAt } = e.chat;
       if (removedAt || leftAt) this.progress.forget(id);
       if (state === 'working') this.watch(e.chat, now + AGENTS_FOR_MS);
-      if (this.use.sees(id, accountId, state === 'working' && !removedAt && !leftAt, now)) this.soon();
+      if (this.use.sees(id, bookedOn(usedAccount(e.chat)), state === 'working' && !removedAt && !leftAt, now)) this.soon();
     } else if (e.type === 'limits') {
       this.use.limits(e.limits, now);
       this.soon();

@@ -64,6 +64,10 @@ export interface Cell {
   ms: number;
 }
 
+// Of a chat whose account nobody knows (usedAccount): it counts for the chat and its task, and for no account.
+export const NO_ACCOUNT = '';
+export const bookedOn = (accountId: Id | null): Id => accountId ?? NO_ACCOUNT;
+
 const cell = (): Cell => ({ told: false, input: 0, output: 0, cached: null, cost: 0, unpriced: false, gaps: false, agents: null, ms: 0 });
 const plus = (a: number | null, b: number | null): number | null => (b === null ? a : (a ?? 0) + b);
 const slotOf = (at: number): number => Math.floor(at / SLOT_MS);
@@ -275,6 +279,7 @@ export class UseBook {
       if (!mine.week.told && !mine.week.gaps && !mine.week.ms && !share) continue;
       chats.push({ chatId, today: sumOf(mine.today), week: sumOf(mine.week), shares: round(share?.values() ?? []) });
       for (const accountId of by.keys()) {
+        if (accountId === NO_ACCOUNT) continue;
         const a = accounts.get(accountId) ?? { today: cell(), week: cell() };
         accounts.set(accountId, a);
         add(a.today, this.sum(chatId, accountId, day));

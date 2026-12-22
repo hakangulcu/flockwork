@@ -7225,10 +7225,10 @@ export class Engine {
   }
 
   // The lines, cost and place in the file of a session that came into the app.
-  private keepLines(chat: Chat, sessionId: string, transcript: ImportedTranscript | null, add: (at: string, item: TranscriptItem) => void): void {
+  private keepLines(chat: Chat, sessionId: string, transcript: ImportedTranscript | null, add: (at: string, item: TranscriptItem) => void, runsOn?: Id | null): void {
     if (transcript?.truncated) add(transcript.entries[0]?.at ?? this.iso(), { type: 'note', text: 'Earlier messages from this outside chat were left out.' });
     for (const e of transcript?.entries ?? []) add(e.at, e.item);
-    this.tally.read(chat, transcript?.entries ?? []);
+    this.tally.read(chat, transcript?.entries ?? [], runsOn);
     ranOutside(chat, 1, chat.found || chat.openElsewhere ? null : this.store.lastSeq(chat.id));
     this.saveChat(chat);
     this.keepCost(sessionId, transcript);
@@ -8508,7 +8508,7 @@ export class Engine {
         this.saveChat(chat);
         this.store.atomic(() => {
           for (const e of fresh) this.transcriptAt(chat.id, e.at, e.item);
-          this.tally.read(chat, fresh, account.id);
+          this.tally.read(chat, fresh, runsOn === undefined ? account.id : runsOn);
           const last = this.store.lastSeq(chat.id);
           if (prev.found || fresh.length || chat.openElsewhere) ranOutside(chat, prev.found ? 1 : last - fresh.length + 1, chat.openElsewhere ? null : last);
           this.saveChat(chat);
@@ -8605,7 +8605,7 @@ export class Engine {
         this.saveChat(chat);
       }
       this.store.atomic(() => {
-        this.keepLines(chat, existing.sessionId, transcript, (at, item) => this.transcriptAt(chat.id, at, item));
+        this.keepLines(chat, existing.sessionId, transcript, (at, item) => this.transcriptAt(chat.id, at, item), runsOn);
         if (resolved.note) this.transcript(chat.id, { type: 'note', text: resolved.note });
         if (target.fork) this.store.putHandoff(chat.id, { fork: target.fork });
         else if (brief) this.store.putHandoff(chat.id, { brief });

@@ -65,6 +65,27 @@ it('takes a session file that is read again, or copied, only once', async () => 
   store.close();
 });
 
+it('a chat in the Claude app counts for the account of its sign-in, or for none when nobody knows it', async () => {
+  h = await startHarness();
+  await h.setup({});
+  const store = new Store(path.join(h.dataDir, 'own'));
+  const at = new Date().toISOString();
+  const chat = (id: string, runsOn: string | null) => ({ id, name: id, taskId: 't', accountId: 'a', found: 'claude_app', runsOn, sessionId: `s-${id}` }) as Chat;
+  const chats = [chat('known', 'b'), chat('unknown', null)];
+  const open = () => new Tally({ store, now: Date.now, chat: (id) => chats.find((c) => c.id === id), chats: () => [], tasks: new Map(), provider: () => 'claude', sessionFile: () => null, emit: () => {} });
+  let tally = open();
+  for (const c of chats) tally.read(c, [{ at, item: { type: 'assistant_text', text: 'x' }, use: { id: `m-${c.id}`, at, input: 5, output: 7, cached: null } }]);
+  for (let again = 0; again < 2; again++) {
+    const { use } = tally.state();
+    expect(use.accounts.map((a) => [a.accountId, a.today.tokens?.output])).toEqual([['b', 7]]);
+    expect([use.chats.length, use.tasks[0]!.today.tokens?.output]).toEqual([2, 14]);
+    tally.shutdown();
+    tally = open();
+  }
+  tally.shutdown();
+  store.close();
+});
+
 it('counts the agents of a chat from their own files while they still work, also those of a workflow, each request once', async () => {
   h = await startHarness();
   await h.setup({});
