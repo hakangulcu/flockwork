@@ -1798,7 +1798,7 @@ describe('permission requests', () => {
     await h.cmd({ type: 'stop_chat', chatId });
     next.open();
     const items = ((await h.cmd({ type: 'get_transcript', chatId, afterSeq: 0 })) as { item: TranscriptItem }[]).map((e) => e.item);
-    expect(items.flatMap((i) => (i.type === 'turn_end' ? [i.open ?? []] : i.type === 'permission_closed' ? [i.requestId] : []))).toEqual([['of the agent'], [], 'of the agent']);
+    expect(items.flatMap((i) => (i.type === 'turn_end' ? [`open: ${i.open ?? 'none'}`] : i.type === 'permission_closed' ? [i.requestId] : []))).toEqual(['open: of the agent', 'open: none', 'of the agent']);
   });
 
   it('a question to the user shows as asked_you with a notification, and the answer goes back to the chat', async () => {
