@@ -18,7 +18,8 @@
     "build": "npm run build:engine && npm run build:window",
     "app": "npm run build && node scripts/app.mjs",
     "dev": "npm run build:engine && node scripts/dev.mjs",
-    "real-test": "npm run build && node test/real/run.mjs"
+    "real-test": "npm run build && node test/real/run.mjs",
+    "cli-check": "node --disable-warning=ExperimentalWarning test/real/cli-check.mjs"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "^2.15.0",

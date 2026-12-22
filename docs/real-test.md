@@ -43,3 +43,9 @@ What it costs, from the number of steps (the fake run counts them) and the token
 If all subagents go to the background, each Claude account reads up to 4 million tokens, still for less than $0.20. What share of a Claude limit this is, nobody has measured.
 
 The code is in `test/real/`: the chats, their orders and the cases in `plan.ts`, the reader of the CLIs' files in `files.ts`, the comparison in `check.ts`.
+
+## After an update of a CLI: `npm run cli-check`
+
+Run it when the app calls a CLI version untested. In a few seconds and without quota it compares the flags in the CLI's help, and the lines that your own chats of that version already wrote, with what the adapters read, and ends with a verdict per CLI. It shows names of fields and counts, never what your chats say.
+"fine": `npm run cli-check -- --accept` adds the version to the tested ones in the source. "new things": see what they are for, then read them in the adapter or add them to `test/real/cli-shapes.ts`. "broken": the line names the field and our file that reads it.
+It cannot see the CLIs' own screens and hooks. `--real` adds one small real turn (it asks first), and the real test above covers the rest.

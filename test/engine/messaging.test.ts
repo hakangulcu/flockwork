@@ -1191,6 +1191,7 @@ describe('a turn that ends while an ask of its own is still open', () => {
     });
     await user('Top');
     await h.waitFor(resultOf('Lead'), 'Lead waits');
+    await h.waitFor(() => h.turns.some((t) => t.chat === 'Kid'), 'Kid at work'); // else its start would be a sign after the clock
     clock += 200; // only now Kid is quiet, however slow the machine is
     expect(await h.waitFor(resultOf('Top'), 'Top result')).toBe(joined('"Kid"', 'done without Kid'));
   });
@@ -2514,7 +2515,7 @@ describe('what the user hears', () => {
     const says = (text: string) => h.proc('Chat').emit({ type: 'item', item: { type: 'assistant_text', text } });
     const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const start = async (...ids: string[]) => {
-      h = await startHarness();
+      h = await startHarness({ goesOnMs: 200 });
       await h.setup({ Chat: 'Claude Work' });
       h.scripts.set('Chat', (p) => {
         if (p === 'go') for (const id of ids) agent(id, 'started');
@@ -2539,7 +2540,7 @@ describe('what the user hears', () => {
       expect(h.chat('Chat')).toMatchObject({ state: 'working', step: { text: '1 agent at work' } });
       agent('three', 'done');
       own(true);
-      await pause(2_500); // longer than it waits for the CLI to go on
+      await pause(500); // longer than it waits for the CLI to go on
       expect(h.chat('Chat')).toMatchObject({ state: 'working', unread: false });
       expect(notifies('Chat finished')).toEqual([]);
       says('all three are back');
@@ -3237,6 +3238,7 @@ describe('a message that waits', () => {
         { subagent: kid },
         { update: { sessionUpdate: 'tool_call_update', toolCallId: 'inv', status: 'completed' } },
         { update: { sessionUpdate: 'agent_message_chunk', messageId: 'm', content: { type: 'text', text: 'it counts' } } },
+        { update: { sessionUpdate: 'agent_thought_chunk', messageId: 't', content: { type: 'text', text: 'and I wait' } } }, // the word before is complete
         { hold: true },
       ],
     ]);
@@ -3245,7 +3247,8 @@ describe('a message that waits', () => {
     await h.waitFor(() => agents()[0]?.step === 'Running ls', 'the subagent at work');
     expect(agents()).toMatchObject([{ id: 'kid-1', callId: 'inv', parentId: null, name: 'File counter', state: 'working' }]);
     // What it writes is a sign of the chat, also what is no step.
-    clock += 25_000;
+    await h.waitFor(() => h.events.some((e) => e.type === 'transcript' && e.event.item.type === 'assistant_text' && e.event.item.text === 'it counts'), 'the last word of the chat');
+    clock += 25_000; // later than any word: one that comes after this would be a new sign
     await h.waitFor(() => h.chat('G').quietSince, 'nobody writes');
     appendFileSync(logOf(cli.brain, 'kid-1'), `${JSON.stringify({ type: 'SYSTEM_MESSAGE', status: 'DONE', content: 'a word to it' })}\n`);
     await h.waitFor(() => !h.chat('G').quietSince, 'a sign of the subagent');
