@@ -1,7 +1,7 @@
 // The bar at the top: a tab for Home, for all projects and for each of them, the two things to start, and one menu for the rest.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Id, Project } from '../../shared/protocol';
-import { isWorking, type Model } from '../model';
+import type { Model } from '../model';
 import { moved } from '../state/tabs';
 import { Button, IconButton, Menu, MenuButton, Sign, type MenuItem } from './parts';
 import './topbar.css';
@@ -23,7 +23,7 @@ export const tabsOf = (model: Model, projects: readonly Project[]): ProjectTab[]
     const needs = chats.filter((c) => model.needsYou(c)).length;
     const problem = model.problem(chats);
     // The tick only where nothing is left to look at.
-    const is = model.offline ? 'offline' : chats.some((c) => isWorking(c) && !model.needsYou(c)) ? 'working' : needs ? 'waiting' : problem ? 'problem' : chats.length ? 'done' : 'new';
+    const is = model.offline ? 'offline' : chats.some((c) => model.atWork(c)) ? 'working' : needs ? 'waiting' : problem ? 'problem' : chats.length ? 'done' : 'new';
     return { id: p.id, name: p.name, found: p.found, is, needs, ...(is === 'problem' ? { says: `Done, ${problem}` } : {}) };
   });
 

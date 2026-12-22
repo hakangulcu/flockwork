@@ -456,11 +456,16 @@ export function modelLabelOf(id: string, models: ModelInfo[]): string {
 }
 
 // An account's limits for the status bar: the windows it reports, and when it last did.
-export function limitsText(_account: Account, l: AccountLimits | undefined, now: number): { parts: { label: string; left: number; resetsAt: string | null }[]; asOf: string | null; none: string | null } {
+export function limitsText(_account: Account, l: AccountLimits | undefined, now: number): { parts: { label: string; left: number; resetsAt: string | null; over: boolean }[]; asOf: string | null; none: string | null } {
   const parts = [
     { label: '5h', w: l?.fiveHour },
     { label: 'week', w: l?.weekly },
-  ].flatMap((x) => (x.w ? [{ label: x.label, left: Math.max(0, 100 - Math.round(x.w.usedPct)), resetsAt: x.w.resetsAt }] : []));
+  ].flatMap(({ label, w }) => {
+    if (!w) return [];
+    // It has reset since the reading: all of it is left, and nobody has said when the next one ends.
+    const over = !!w.resetsAt && Date.parse(w.resetsAt) <= now;
+    return [{ label, left: over ? 100 : Math.max(0, 100 - Math.round(w.usedPct)), resetsAt: over ? null : w.resetsAt, over }];
+  });
   // reported false: the account's CLI cannot report limits at all.
   if (l?.reported === false) return { parts: [], asOf: null, none: 'limits not reported' };
   // No reading yet: wait for the first answer. A reading without these windows: not reported.
@@ -743,6 +748,10 @@ export class Model {
     if (this.waitsForYou(c) || c.needs?.length) return true;
     const trouble = troubleOf(c);
     return !!trouble && !this.seen.includes(trouble);
+  }
+  // What every count of the chats at work counts: one that needs the user is counted there.
+  atWork(c: Chat): boolean {
+    return !this.offline && isWorking(c) && !this.needsYou(c);
   }
   // How many of its agents failed since the user looked.
   failed(c: Chat): number {
