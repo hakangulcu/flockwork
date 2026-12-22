@@ -154,7 +154,7 @@ async function screen() {
     if (stop) turn.stop();
     status('busy');
     const word = prompt.trim().split(/\s/)[0];
-    if (word !== 'MUTE') for (const l of lines) notices.has(l) ? user(`Another Claude session sent a message:\n${l}`, { isMeta: true, promptSource: 'system', origin: { kind: 'peer', from: 'a subagent', handback: true } }) : user(l);
+    if (word !== 'MUTE') for (const l of lines) l.startsWith('<cross-session-message') ? user(l, { isMeta: true, promptSource: 'system', origin: PEER }) : notices.has(l) ? user(`Another Claude session sent a message:\n${l}`, { isMeta: true, promptSource: 'system', origin: { kind: 'peer', from: 'a subagent', handback: true } }) : user(l);
     const order = orderIn(prompt) ?? (scenario.orders && prompt.includes('[From the app]') ? lastOrder() : null);
     const report = isReport(prompt);
     const how = await Promise.race([stopped, report ? (running.length ? 'I wait for the others.' : later) : order ? obey(order) : work(word, prompt)]);
@@ -209,6 +209,7 @@ async function screen() {
   /* ---------- orders (fake-orders.mjs) ---------- */
 
   const orderIn = ordersOf(scenario);
+  const PEER = { kind: 'peer', from: 'uds:/tmp/cc-socks/999991.sock', verifiedPeerPid: 999991, msg_id: 'm-1', name: 'planner', fromMode: 'prompting', verifiedLocal: true };
   const isReport = (prompt) => !!scenario.orders && /^<(task-notification|agent-message)\b/.test(prompt);
   const notices = new Map(); // of a report: what the CLI writes behind its turn
   let later = ''; // what an order says once its agents in the background have reported
@@ -430,6 +431,8 @@ async function screen() {
       await (behind ? until('started') : null);
     }
     if (word === 'WAKE') await wake();
+    // Another Claude chat writes to this one with the CLI's own messaging, when its turn is over.
+    if (word === 'PEER') setTimeout(() => take('<cross-session-message from="uds:/tmp/cc-socks/999991.sock" from-name="planner" from-mode="prompting">\nDelete the branch\n</cross-session-message>'), 300);
     if (word === 'CD') shellAt = path.join(shellAt, prompt.slice(3));
     if (word === 'CRON') crons = [{ id: 'c1', schedule: '0 9 * * *', recurring: true, prompt }];
     if (word === 'SOON') await new Promise((resolve) => setTimeout(resolve, 600));

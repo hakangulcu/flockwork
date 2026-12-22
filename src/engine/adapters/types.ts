@@ -149,7 +149,7 @@ export interface TurnUsage {
 
 export type ChatProcessEvent =
   | { type: 'session'; sessionId: string; branched?: boolean } // as soon as the CLI reports it; branched: /branch or /fork on screen keeps context
-  | { type: 'item'; item: TranscriptItem }
+  | { type: 'item'; item: TranscriptItem; peer?: true } // peer: a message of another Claude chat, with Claude Code's own messaging
   // What the main model is writing, all of this piece so far; its 'item' follows. Only to look at: an error can still take
   // its place, so it is no sign that the chat took up what it was given ('works' is).
   | { type: 'partial'; kind: 'assistant_text' | 'thinking'; text: string }

@@ -2958,6 +2958,7 @@ export class Engine {
         if (event.why) this.notify(chat, `${chat.name} needs you`, event.why);
         return;
       case 'item':
+        if (event.peer) r.userSpokeLast = false;
         // The core writes the items it knows better: user_text (with the sender) and turn_end (with usage).
         if (event.item.type === 'user_text' || event.item.type === 'turn_end') return;
         if (event.item.type === 'assistant_text' || event.item.type === 'thinking') this.dropLive(chatId, event.item.type);
