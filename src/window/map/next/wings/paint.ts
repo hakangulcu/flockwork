@@ -435,7 +435,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     else dot(a.gx, a.gy, Math.max(1.3, 2.4 * k), C.ink3, alpha * 0.75);
   }
   // Which names stand when there is no room for all: what failed, who is silent, then in order.
-  const rank = (a: Agent) => (a.st === 'failed' ? 0 : isSilent(m, a) ? 1 : 2);
+  const rank = (a: Agent) => (a.st === 'failed' ? 0 : isSilent(m, a) ? 1 : isLive(a) ? 2 : 3);
+  const taken = new Map<Agent[], number[]>(); // the heights where names stand, for each part of a wing
   function wings(c: Chat): void {
     for (const sd of WINGS) {
       const pitch = sd === 'L' ? c.pL : c.pR;
@@ -443,9 +444,11 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const seen = smooth(9.5, 11.5, pitch * k) * near;
       const tight = pitch * k < 16.6;
       for (const hf of HALVES) {
-        if (tight) {
-          const on: number[] = [];
-          const live = c[hf][sd].filter((a) => isLive(a) && a.app > 0.5);
+        const on: number[] = [];
+        const live = c[hf][sd].filter((a) => a.w! > 0.5 && a.app > 0.5);
+        taken.set(c[hf][sd], on);
+        if (!tight) on.push(...live.map((a) => a.y));
+        else {
           for (const a of [...live].sort((a, b) => rank(a) - rank(b) || live.indexOf(a) - live.indexOf(b))) {
             const ok = on.every((y) => Math.abs(y - a.y) >= 16.6 / k);
             if (ok) on.push(a.y);
@@ -456,7 +459,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
         }
         for (const a of c[hf][sd]) {
           mark(a);
-          if (!hidden(a)) wordsOf(c, a, sd, seen * (tight && isLive(a) ? (a.nm ?? 1) : 1));
+          if (!hidden(a)) wordsOf(c, a, sd, seen * (tight ? (a.nm ?? 1) : 1));
         }
       }
     }
@@ -508,6 +511,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const id = `done:${c.id}`;
     for (const sd of WINGS)
       for (const hf of HALVES) {
+        const names = taken.get(c[hf][sd]) ?? [];
         let run: Agent[] = [];
         const end = () => {
           const [n, first, last] = [run.length, run[0], run.at(-1)];
@@ -517,7 +521,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
             const { sg } = first;
             const x = sg > 0 ? Math.max(...run.map((q) => q.x)) : Math.min(...run.map((q) => q.x));
             const y = (first.y + last.y) / 2 + 4.5;
-            text(s, x + sg * 13, y, small, 400, isOn(id) ? C.ink : C.ink3, sg > 0 ? 'left' : 'right', near * lit(...run.map((q) => q.id)) * Math.min(...run.map((q) => 1 - q.w!)));
+            const clear = names.every((n) => Math.abs(n + 5 - y) * k >= 16);
+            if (clear) text(s, x + sg * 13, y, small, 400, isOn(id) ? C.ink : C.ink3, sg > 0 ? 'left' : 'right', near * lit(...run.map((q) => q.id)) * Math.min(...run.map((q) => 1 - q.w!)));
             hit(id, sg > 0 ? x + 6 : x - 126, y - 14, 120, 20);
           }
           run = [];
@@ -533,14 +538,17 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   }
   // What a team is for, above its first one, and how far it is.
   function heads(c: Chat): void {
-    const say = (l: readonly Agent[]) => {
+    // As much as there is room for, what matters first.
+    const counts = (l: readonly Agent[], room: number) => {
       const n = countOf(l);
-      return [n.work && `${n.work} at work`, n.done && `${n.done} finished`, n.failed && `${n.failed} failed`, n.stopped && `${n.stopped} stopped`].filter(Boolean).join(', ');
+      const all = [n.work && `${n.work} at work`, n.failed && `${n.failed} failed`, n.done && `${n.done} finished`, n.stopped && `${n.stopped} stopped`].filter(Boolean);
+      while (all.length > 1 && width(m, all.join(', '), small) > room) all.pop();
+      return all.join(', ');
     };
     const own = [...c.up.L, ...c.dn.L];
     const top = c.up.L.filter((a) => a.app > 0.05 && !a.indent).at(-1);
     if (top) {
-      const [x, y, s] = [top.x - 14, top.y - top.hp! / 2 - 18, say(own)];
+      const [x, y, s] = [top.x - 14, top.y - top.hp! / 2 - 18, counts(own, 400)];
       const alpha = near * lit(...own.map((a) => a.id));
       const w = width(m, s, small);
       text(s, x, y, small, 400, C.ink3, 'right', alpha);
@@ -554,7 +562,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const [x, y] = [a.x + 14, a.y - a.hp! / 2 - (q.up ? 18 : 26)];
       const alpha = near * lit(...l.map((x) => x.id)) * Math.max(...l.map((x) => x.app));
       text(q.name, x, y, words, 600, C.ink, 'left', alpha);
-      text(say(l), x + width(m, q.name, words, 600) + 12, y, small, 400, C.ink3, 'left', alpha);
+      const x1 = x + width(m, q.name, words, 600) + 12;
+      const room = (c.kids.length ? Math.min(...c.kids.map((o) => o.x)) - H - wide(m, 'fork') : c.x + c.ext.R + 60) - x1 - 14;
+      text(counts(l, room), x1, y, small, 400, C.ink3, 'left', alpha);
     }
   }
 

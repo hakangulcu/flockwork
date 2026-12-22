@@ -13,28 +13,29 @@ export function forget(): void {
   lines.clear();
 }
 
-export function widthAt(m: Model, s: string, size: number, weight = 400): number {
-  const f = font(size, weight);
+// scale: how small the map draws it. Small letters stand wider than large ones, so a word is measured as it will be drawn.
+export function widthAt(m: Model, s: string, size: number, weight = 400, scale = 1): number {
+  const f = font(Math.round(size * scale * 10) / 10, weight);
   const key = f + s;
   let w = widths.get(key);
   if (w === undefined) {
     if (widths.size > 20_000) widths.clear();
     widths.set(key, (w = m.measure(s, f)));
   }
-  return w;
+  return w / scale;
 }
-export const width = (m: Model, s: string, size: number, weight = 400): number => widthAt(m, s, grown(m, size), weight);
-export const wrap = (m: Model, s: string, size: number, weight: number, room: number, most: number): string[] => wrapAt(m, s, grown(m, size), weight, room, most);
+export const width = (m: Model, s: string, size: number, weight = 400): number => widthAt(m, s, grown(m, size), weight, m.KF);
+export const wrap = (m: Model, s: string, size: number, weight: number, room: number, most: number): string[] => wrapAt(m, s, grown(m, size), weight, room, most, m.KF);
 
 const JOIN = '\u200b'; // a word that was cut goes on without a space
 const lastEnd = (s: string) => Math.max(s.lastIndexOf('. '), s.lastIndexOf('? '), s.lastIndexOf('! '));
 
 // At most so many lines. What does not fit ends after a whole sentence if one is long enough, else with "…".
-export function wrapAt(m: Model, s: string, size: number, weight: number, room: number, most: number): string[] {
-  const key = `${size}|${weight}|${room}|${most}|${s}`;
+export function wrapAt(m: Model, s: string, size: number, weight: number, room: number, most: number, scale = 1): string[] {
+  const key = `${scale}|${size}|${weight}|${room}|${most}|${s}`;
   const had = lines.get(key);
   if (had) return had;
-  const w = (x: string) => widthAt(m, x, size, weight);
+  const w = (x: string) => widthAt(m, x, size, weight, scale);
   const words: string[] = [];
   for (const x of s.replace(/\s+/g, ' ').trim().split(' ')) {
     if (w(x) <= room) {
@@ -65,7 +66,7 @@ export function wrapAt(m: Model, s: string, size: number, weight: number, room: 
   if (out.length > most) {
     const all = out.slice(0, most).join(' ');
     const end = lastEnd(all);
-    if (end > all.length * 0.45) out = wrapAt(m, all.slice(0, end + 1), size, weight, room, most);
+    if (end > all.length * 0.45) out = wrapAt(m, all.slice(0, end + 1), size, weight, room, most, scale);
     else {
       let l = out[most - 1] ?? '';
       if (w(l) < room * 0.6)
