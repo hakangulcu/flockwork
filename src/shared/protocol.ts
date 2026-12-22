@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 36;
+export const PROTOCOL_VERSION = 46;
 
 /* ---------- basics ---------- */
 
@@ -297,6 +297,25 @@ export interface MergeFile {
 // What the user can ask a task's coder for with one click, on the way to a merge: commit the work, merge the base,
 // merge what others pushed to the branch.
 export type CoderJob = 'commit' | 'merge' | 'pull';
+
+// Two chats work on the same files and nothing of it is merged yet, as git and their edits say for certain. It is gone by
+// itself once one of them is merged, taken back or closed.
+export interface SameWork {
+  id: string; // stays the same for the same two
+  // tasks: both tasks changed these files. main: a chat changes them in the project's main folder, and a task has changed
+  // them. folder: both chats wrote in one folder while both were at work.
+  kind: 'tasks' | 'main' | 'folder';
+  sides: [SameWorkSide, SameWorkSide]; // of 'main' the first is the chat in the main folder
+  files: string[]; // from the repository's root, by name, the first ones
+  fileCount: number;
+  since: IsoTime; // when the second of them began with it
+  usual?: true; // all of them are files that many tasks have changed: the chats are not told
+}
+
+export interface SameWorkSide {
+  chatId: Id | null; // null: the app does not know who
+  taskId: Id | null;
+}
 
 /* ---------- chats ---------- */
 
@@ -754,6 +773,7 @@ export interface AppState {
   showOpenChats: boolean; // the chats that are open on this Mac show by themselves (Chat.found)
   apiKeySet: boolean; // ANTHROPIC_API_KEY is in the engine's environment, so in every chat's too; never the key
   setup?: SetupState; // guided setup completion, cross-account chat switch, and live per-account sharing state
+  sameWork?: SameWork[]; // missing: none
 }
 
 export type EngineEvent =
@@ -777,6 +797,7 @@ export type EngineEvent =
   | { type: 'own_screen'; provider: Provider; on: boolean }
   | { type: 'loop_brake'; on: boolean }
   | { type: 'show_open_chats'; on: boolean }
+  | { type: 'same_work'; list: SameWork[] } // all of it, whenever something of it changes; no chat can read it
   | { type: 'setup'; setup: SetupState }
   // What a chat's CLI draws, only to a window that opened its screen. With `start` it is the whole picture so far, for a
   // terminal of this size that shows nothing yet: when the screen opens, the CLI starts again or the window fell behind.

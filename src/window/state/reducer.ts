@@ -94,6 +94,8 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
       return { ...state, app: { ...app, loopBrake: action.on } };
     case 'show_open_chats':
       return { ...state, app: { ...app, showOpenChats: action.on } };
+    case 'same_work':
+      return { ...state, app: { ...app, sameWork: action.list } };
     case 'setup':
       return { ...state, app: { ...app, setup: action.setup } };
     case 'limits':

@@ -147,6 +147,7 @@ import { PeerMessages } from './peers.js';
 import { OutsideFollower, ranOutside, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
 import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, pushTask, type TaskBranch, type Work } from './merge.js';
+import { SameWorkWatch } from './overlap.js';
 import { Unreadable } from './unreadable.js';
 import {
   baseBranchProblem,
@@ -399,6 +400,7 @@ export interface EngineOptions {
   // How often watched outside session files are stat-polled alongside fs.watch (default 1 s).
   followPollMs?: number;
   mergeLook?: typeof MERGE_LOOK;
+  sameWorkMs?: number; // how long changes are gathered before git is asked whether two chats do the same work
   limitsPoll?: Partial<typeof LIMITS_POLL>;
 }
 
@@ -515,6 +517,7 @@ export class Engine {
   private readonly started: StartedChats;
   private readonly peers: PeerMessages;
   private readonly finder: ChatFinder;
+  private readonly sameWork: SameWorkWatch;
   private readonly stoppedOutside = new Set<Id>(); // chats the user had stopped here before they were opened outside
   private readonly ending = new Map<Id, number>(); // how many CLIs of a chat are on their way out
   private ownScreen: Record<Provider, boolean>;
@@ -733,6 +736,30 @@ export class Engine {
         quietMs: this.quietMs,
       },
     );
+    this.sameWork = new SameWorkWatch(
+      {
+        store: this.store,
+        now: () => this.now(),
+        tasks: () => this.tasks.values(),
+        projects: () => this.projects.values(),
+        chat: (id) => this.chats.get(id),
+        repoOf: (repoPath) => this.repoOf(repoPath),
+        leadOf: (chat) => this.masterOf(chat.accountId, chat) ?? chat,
+        canTalk: (a, b) => this.canChatsTalk(a, b),
+        saveMessage: (m) => void this.saveMessage(m),
+        takeBack: ({ id, to }) => {
+          const r = this.runtimes.get(to);
+          if (r?.given?.includes(id)) return false;
+          if (r) r.queue = r.queue.filter((d) => d.messageId !== id);
+          this.setMessageStatus(id, 'dropped', 'It changed or was over before the chat read it.');
+          return true;
+        },
+        emit: (list) => this.emit({ type: 'same_work', list }),
+        log: (line) => this.log(line),
+      },
+      options.sameWorkMs,
+    );
+    this.onEvent((event) => this.sameWork.saw(event));
     this.finder = new ChatFinder(
       {
         home: this.home,
@@ -996,6 +1023,7 @@ export class Engine {
     }
     this.outside.start();
     this.called.start();
+    this.sameWork.start();
     void seen.then(() => this.called.cut());
     void this.pastOfEarlierImports();
     void this.betterNames().catch((err: unknown) => this.log(`naming the chats from outside failed: ${appError(err)}`));
@@ -1751,6 +1779,7 @@ export class Engine {
       showOpenChats: this.showOpenChats,
       apiKeySet: 'ANTHROPIC_API_KEY' in process.env,
       setup: this.setupState(),
+      sameWork: this.sameWork.list,
     };
   }
 
@@ -1769,6 +1798,7 @@ export class Engine {
     this.outside.shutdown();
     this.called.shutdown();
     this.finder.shutdown();
+    const looked = this.sameWork.shutdown();
     clearInterval(this.quietTimer);
     for (const t of this.mergeTimers) clearInterval(t);
     this.readings.shutdown();
@@ -1800,7 +1830,7 @@ export class Engine {
         await Promise.all([this.within(r.killed), proc && this.end(id, proc)]);
       }),
     );
-    await setupsStopped;
+    await Promise.all([setupsStopped, looked]);
   }
 
   // The promise's value, or undefined when it takes longer than `ms`.

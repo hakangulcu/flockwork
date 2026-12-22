@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { FinishResult, Id, Task } from '../../shared/protocol';
 import { Model, clock, shortPath, tok } from '../model';
 import { saysOf, signOf } from '../map/scene';
+import { sameWorkOf } from '../sameWork';
 import { chatUrgency, chatsText } from '../taskFold';
 import type { Run } from './chat';
 import { RequestButton } from './AllowButton';
@@ -197,7 +198,7 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
         ) : null}
         {isOpen && t.worktreePath && t.branch && (
           <div hidden={asking && !kept}>
-            <MergeBox t={t} coder={coder} run={run} onFinish={kept ? undefined : () => setAsking(true)} />
+            <MergeBox t={t} coder={coder} run={run} same={sameWorkOf(model, t)} onFinish={kept ? undefined : () => setAsking(true)} />
           </div>
         )}
         {started && (
