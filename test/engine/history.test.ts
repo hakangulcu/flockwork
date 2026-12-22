@@ -57,6 +57,8 @@ describe('the parts of a transcript', () => {
     put(...Array.from({ length: 20 }, (_, i) => back(`r${i}`, 'x'.repeat(300_000))), back('huge', 'x'.repeat(3_000_000)));
     expect(seqs((await part({ before: null })).events)).toEqual([21]);
     expect((await part({ before: 21 })).events).toHaveLength(3);
+    put(call('a', null, 'Agent'), agent('a', 'started'), ...Array.from({ length: 20 }, (_, i) => [call(`s${i}`, 'a'), back(`s${i}`, 'x'.repeat(300_000))]).flat());
+    expect((await part({ agent: 'a' })).events.filter((e) => e.item.type === 'tool_result')).toHaveLength(4);
   });
 
   it('bring what still counts from before the newest lines: the order, the last text, the requests that wait, and the agents at work', async () => {

@@ -55,6 +55,9 @@ function unpack(z: string): string {
   }
 }
 
+// How long a line is as whoever reads it gets it, and not as it is stored.
+export const lengthOf = (text: string, item: TranscriptItem): number => Math.max(text.length, item.type === 'tool_result' ? item.text.length : 0);
+
 // The first letters of a result, for one who looks through many.
 export const beginningOf = (item: Result): string => beginnings.get(item) ?? item.text;
 

@@ -60,7 +60,7 @@ describe('a chat that waits for a late answer', () => {
 describe('the look for merges', () => {
   it('asks git once for all tasks of a repository, and about a task only when its branch or the base moved', async () => {
     const TASKS = 6;
-    h = await startHarness({ mergeLook: { firstMs: 200, waitingMs: 200, usualMs: 200 } });
+    h = await startHarness({ mergeLook: { firstMs: 200, waitingMs: 200, usualMs: 200 }, sameWorkMs: 600_000 });
     const { projectId } = await h.setup({ Alpha: 'Claude Work' });
     git(h.repo, 'remote', 'remove', 'origin');
     const tasks = [];
