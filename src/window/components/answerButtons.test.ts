@@ -54,7 +54,11 @@ const card = async () => {
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.stubGlobal('devicePixelRatio', 1);
+  // What the window kept: it was open, with the Home that draws its lines before they are measured.
+  const kept: Record<string, string> = { view: '"all"', 'look:earlier': 'true' };
+  const store = { getItem: (key: string) => kept[key] ?? null, setItem() {}, removeItem() {}, length: 0, key: () => null };
+  const page = { visibilityState: 'visible', hasFocus: () => true, documentElement: { dataset: {}, classList: { contains: () => false } } };
+  for (const [k, v] of Object.entries({ devicePixelRatio: 1, innerWidth: 1440, innerHeight: 900, localStorage: store, sessionStorage: store, document: page })) vi.stubGlobal(k, v);
   Object.assign(w, { buttons: [], state: null, opened: false });
   markAllowAt(0);
 });
@@ -87,11 +91,6 @@ it('a request too long for the card takes no Allow until its end was seen, and a
 });
 
 it('on Home the engine gets what was pressed', async () => {
-  // What the window kept: it was open, with the Home that draws its lines before they are measured.
-  const kept: Record<string, string> = { view: '"all"', 'look:earlier': 'true' };
-  const store = { getItem: (key: string) => kept[key] ?? null, setItem() {}, removeItem() {}, length: 0, key: () => null };
-  const page = { visibilityState: 'visible', hasFocus: () => true, documentElement: { dataset: {}, classList: { contains: () => false } } };
-  for (const [k, v] of Object.entries({ innerWidth: 1440, innerHeight: 900, localStorage: store, sessionStorage: store, document: page })) vi.stubGlobal(k, v);
   const { initialState, reduce } = await import('../state/reducer');
   w.state = makeDemo(Date.now()).events.reduce(reduce, initialState as ClientState);
   const { App } = await import('../App');
