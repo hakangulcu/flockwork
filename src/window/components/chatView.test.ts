@@ -27,7 +27,7 @@ it('has Stop beside what runs, away from Close, and only while something runs; w
   expect(head(works)).toContain('aria-label="Close"');
   expect(text(head(works))).not.toContain('Stop');
   expect(text(drawn({ state: 'idle' }))).not.toContain('Stop');
-  expect(text(drawn({ state: 'crashed' }))).toMatch(/It crashed\..*Restart/);
+  expect(text(drawn({ state: 'crashed' }))).toMatch(/Failed\..*Restart/);
   expect(text(drawn({ state: 'account_limit', limitResetsAt: null }))).toMatch(/is used up\..*Move to Claude Personal/);
   // One that is open elsewhere says where, on every tab, beside the way to go on here.
   for (const tab of ['chat', 'terminal', 'agents', 'happened'] as const) expect(text(drawn({ state: 'working', openElsewhere: true, found: 'terminal' }, [], { tab }))).toMatch(/Open in a terminal\..*Continue here/);

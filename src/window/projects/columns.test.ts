@@ -3,7 +3,7 @@ import type { AppState, Chat, ChatAgent, Message, Task } from '../../shared/prot
 import { makeDemo } from '../demo/data';
 import { withProjects } from '../demo/projects-day';
 import { Model } from '../model';
-import { columnsOf, dayOf, firstOf, fitted, flat, type Column } from './columns';
+import { columnsOf, dayOf, firstOf, fitted, flat, headOf, notesOf, type Column } from './columns';
 import { after, openOf, type Kept } from './kept';
 
 const NOW = Date.parse('2026-05-06T14:00:00Z');
@@ -109,7 +109,7 @@ it('says of a command what it wants, and its first line', () => {
 it('tells a chat without a sign from one that broke', () => {
   const shop = flat(col('little-shop').pieces);
   expect(shop.find((x) => x.name === 'Push alerts')).toMatchObject({ is: 'quiet', text: 'Alerts arrive once, not twice.', does: 'Running npm test' });
-  expect(shop.find((x) => x.name === 'Price rounding')).toMatchObject({ is: 'failed', text: 'Stopped by an error: the CLI ended with code 1.' });
+  expect(shop.find((x) => x.name === 'Price rounding')).toMatchObject({ is: 'failed', text: 'Failed: the CLI ended with code 1.' });
 });
 
 it('says of a chat at its limit until when, and never that it waits for him', () => {
@@ -147,7 +147,7 @@ it('keeps an old crash in sight until he has looked at it, and says nothing of w
 });
 
 it('says of a folded project who asks, else who failed, before the last sentence of any other', () => {
-  expect(firstOf(col('little-shop'))).toMatchObject({ is: 'failed', name: 'Price rounding', text: 'Stopped by an error: the CLI ended with code 1.' });
+  expect(firstOf(col('little-shop'))).toMatchObject({ is: 'failed', name: 'Price rounding', text: 'Failed: the CLI ended with code 1.' });
   change('Push alerts', { state: 'asked_you', quietSince: null });
   expect(firstOf(col('little-shop'))).toMatchObject({ is: 'asks', name: 'Push alerts' });
   expect(firstOf(col('harbor'))).toBeNull();
@@ -190,4 +190,14 @@ it('writes the day of what is over', () => {
   const at = (iso: string) => dayOf(iso, new Date(2026, 4, 6, 14).getTime(), () => '09:00');
   const day = (y: number, m: number, d: number) => at(new Date(y, m, d, 23, 50).toISOString());
   expect([at(new Date(2026, 4, 6, 9).toISOString()), day(2026, 4, 5), day(2026, 4, 1), day(2026, 3, 28), day(2025, 11, 5)]).toEqual(['09:00', 'Yesterday', 'Friday', '28 Apr', '5 Dec 2025']);
+});
+
+it('names in the head of a column who asks, failed or is silent; how many wait for him is said only from three who ask on', () => {
+  const head = (id: string) => headOf(notesOf(col(id), NOW)).said.map((x) => x.says);
+  expect(head('little-shop')).toEqual(['Price rounding failed', 'Push alerts silent for 14 min']); // two need him, and nobody asks
+  const [a, b, c] = flat(col('harbor').pieces).map((x) => x.name);
+  for (const name of [a!, b!]) change(name, { state: 'asked_you' });
+  expect(head('harbor').sort()).toEqual([`${a} waits for you`, `${b} waits for you`].sort());
+  change(c!, { state: 'asked_you' });
+  expect(head('harbor')).toEqual(['3 chats wait for you']);
 });
