@@ -146,7 +146,7 @@ it('says "at least" of a turn that was cut, by a stop or a crash, unless the CLI
   await h.waitFor(() => today('Tells')?.gaps, 'a turn without a word and without a number is a gap too');
 
   await begins('Quit');
-  expect(today('Quit')).not.toHaveProperty('gaps');
+  expect(today('Quit')?.tokens ?? null).toBeNull(); // the end of the turn will say it
   await h.close(true);
   h = await startHarness({ dataDir: h.dataDir });
   expect(today('Quit')).toMatchObject({ tokens: { input: 5, output: 2 } });
