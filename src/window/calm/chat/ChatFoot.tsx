@@ -4,7 +4,7 @@ import { useRef, useState } from 'react';
 import type { Chat } from '../../../shared/protocol';
 import { doingNow, stopOf } from '../../chatNow';
 import { settingsOf } from '../../chatSettings';
-import { useSession } from '../../state/session';
+import { ownWords, useDraft } from '../../state/drafts';
 import { awaitsAnswer, type Model, type OpenQuestion } from '../../model';
 import { Asks, Took, type ChatFootProps } from '../../components/ChatFoot';
 import { ContinueHere } from '../../components/Found';
@@ -50,17 +50,15 @@ export function ChatFoot({ own, ...props }: ChatFootProps & { own: boolean }) {
 // One question: a press on a choice answers it, and so does Enter behind his own words.
 function Question({ c, q: { requestId, questions }, of, run, onAnswered }: { c: Chat; q: OpenQuestion; of: number; run: Run; onAnswered(): void }) {
   const { header, question, options } = questions[0]!;
-  const [words, setWords] = useSession(`own:${c.id}:${requestId}`, '');
+  const [own, setOwn] = useDraft<Record<number, string>>(ownWords(c.id, questions), {}); // App lets go of it once it is answered
+  const words = own[0] ?? '';
   const id = `${c.id}:${requestId}`;
   const sent = useRef(false);
   const answer = (text: string | null) => {
     if (sent.current) return;
     sent.current = true;
     void run({ type: 'answer_question', chatId: c.id, requestId, answers: text === null ? null : { [question]: text } })
-      .then(() => {
-        setWords('');
-        onAnswered();
-      })
+      .then(onAnswered)
       .catch(() => {}) // said by run
       .finally(() => (sent.current = false));
   };
@@ -90,7 +88,7 @@ function Question({ c, q: { requestId, questions }, of, run, onAnswered }: { c: 
           aria-label="Your own answer"
           placeholder={options.length ? 'Or write your own answer' : 'Write your answer'}
           value={words}
-          onChange={(e) => setWords(e.target.value)}
+          onChange={(e) => setOwn({ 0: e.target.value })}
           onKeyDown={(e) => {
             if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
             e.preventDefault();

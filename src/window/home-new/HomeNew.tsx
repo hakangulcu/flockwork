@@ -12,6 +12,7 @@ import type { Model } from '../model';
 import { sameThing, type Thing } from '../side/thing';
 import type { Connection } from '../state/client';
 import { useMerges } from '../state/merges';
+import { useDraft } from '../state/drafts';
 import { read, write } from '../state/sizes';
 import { CARD_LINES, LoadLines } from '../state/transcript';
 import { answered, around, besides, fitting, homeNow, inTurn, piecesOf, shownOf, whenOf, type Answer, type Beside, type HomeNow, type Out, type Piece, type Waiting } from './brought';
@@ -675,11 +676,8 @@ function Right({ beside, lines, most, any, does, onAll }: { beside: Beside; line
 /* ---------- the first start ---------- */
 
 function First({ noAccount, chooses, does }: { noAccount: string | null; chooses: boolean; does: Does }) {
-  const [text, setText] = useState('');
-  const start = () => {
-    if (text.trim()) sessionStorage.setItem('newchat:msg', JSON.stringify(text.trim())); // the dialog has it, and asks for the folder
-    does.act({ do: 'new_chat' });
-  };
+  const [text, setText] = useDraft('newchat:msg', ''); // the dialog has it too, and asks for the folder
+  const start = () => does.act({ do: 'new_chat' });
   return (
     <>
       <article className="hn-card" data-item="first" data-first data-line="works">

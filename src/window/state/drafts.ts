@@ -1,0 +1,119 @@
+// What the user typed and has not sent yet, under a name for each field: it stands there again after a restart. It goes when it was
+// sent and the engine took it, when he empties the field, and 14 days after his last word in it. It may hold anything he pastes, so
+// it is only in the window's own storage and never in a line of a log. Pasted images are not kept.
+import { useCallback, useSyncExternalStore } from 'react';
+import type { Id, UserQuestion } from '../../shared/protocol';
+import { namesOf, read, write } from './sizes';
+
+const PREFIX = 'draft:';
+const LASTS = 14 * 24 * 3600_000;
+const EVERY = 1000; // at most one time to write in this
+
+const shown = new Map<string, unknown>(); // what the fields on screen have
+const waits = new Map<string, unknown>(); // to be written; null: to be dropped
+const away = new Map<string, { text: unknown }>(); // sent, and the engine has not said yet that it has it
+const fields = new Map<string, Set<() => void>>();
+
+const isEmpty = (v: unknown): boolean => v === '' || v === null || v === undefined || v === false || (typeof v === 'object' && Object.values(v).every(isEmpty));
+
+function stored(key: string): unknown {
+  if (waits.has(key)) return waits.get(key);
+  const was = read(PREFIX + key) as { at?: unknown; value?: unknown } | null;
+  return typeof was?.at === 'number' && Date.now() - was.at < LASTS ? was.value : null;
+}
+const valueOf = (key: string): unknown => (shown.has(key) ? shown.get(key) : away.has(key) ? '' : stored(key));
+
+let last = 0;
+let timer: ReturnType<typeof setTimeout> | undefined;
+let composed: EventTarget | null = null; // the field in which letters are being put together (Japanese, an accent)
+const composing = () => !!composed && (composed as Node).isConnected && document.activeElement === composed;
+
+function flush(): void {
+  clearTimeout(timer);
+  timer = undefined;
+  if (!waits.size) return;
+  last = Date.now();
+  for (const [key, value] of waits) write(PREFIX + key, isEmpty(value) ? null : { at: last, value });
+  waits.clear();
+}
+function later(): void {
+  if (timer || !waits.size || composing()) return;
+  timer = setTimeout(() => {
+    timer = undefined;
+    if (!composing()) flush();
+  }, Math.max(0, last + EVERY - Date.now()));
+}
+
+function show(key: string, value: unknown): void {
+  shown.set(key, value);
+  fields.get(key)?.forEach((f) => f());
+  if (!fields.get(key)?.size) shown.delete(key);
+}
+export function setDraft(key: string, value: unknown): void {
+  away.delete(key);
+  waits.set(key, value);
+  show(key, value);
+  later();
+}
+
+// It is on its way: the field is empty at once, but the text stays kept until the engine has taken it. Refused: it is in the field
+// again, unless he has written something else there since.
+export function sendDraft(key: string): { taken(): void; refused(): void } {
+  const sent = { text: valueOf(key) };
+  away.set(key, sent);
+  show(key, '');
+  return {
+    taken: () => {
+      if (away.get(key) !== sent) return;
+      away.delete(key);
+      waits.set(key, null);
+      later();
+    },
+    refused: () => {
+      if (away.get(key) === sent || isEmpty(valueOf(key))) setDraft(key, sent.text);
+    },
+  };
+}
+
+// Every draft whose name begins so (the fields of a dialog that was closed), but for those in `keep`.
+export function forgetDrafts(prefix: string, keep: readonly string[] = []): void {
+  const all = [...namesOf(PREFIX).map((k) => k.slice(PREFIX.length)), ...waits.keys(), ...shown.keys()];
+  for (const key of new Set(all)) if (key.startsWith(prefix) && !keep.includes(key)) setDraft(key, null);
+}
+
+export function useDraft<T>(key: string, initial: T): [T, (next: T | ((prev: T) => T)) => void] {
+  const subscribe = useCallback(
+    (f: () => void) => {
+      const all = fields.get(key) ?? new Set();
+      fields.set(key, all.add(f));
+      return () => {
+        all.delete(f);
+        if (all.size) return;
+        fields.delete(key);
+        shown.delete(key);
+        later(); // the letters that were being put together went with the field
+      };
+    },
+    [key],
+  );
+  // The same object each time, as React asks for it: of a field on screen.
+  const now = () => {
+    if (!shown.has(key)) shown.set(key, valueOf(key));
+    return shown.get(key);
+  };
+  const value = useSyncExternalStore(subscribe, now, () => stored(key));
+  const set = useCallback((next: T | ((prev: T) => T)) => setDraft(key, typeof next === 'function' ? (next as (p: T) => T)((valueOf(key) ?? initial) as T) : next), [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return [(value ?? initial) as T, set];
+}
+
+// His own words to a question. By what it asks, not by its number: a chat that went on after a restart asks anew.
+export const ownWords = (chatId: Id, questions: readonly Pick<UserQuestion, 'question'>[]): string => `own:${chatId}:${questions.map((q) => q.question).join('\n')}`;
+
+// Once, as the window opens. A draft of a chat that is gone waits here too, and nothing offers it.
+for (const key of namesOf(PREFIX)) if (stored(key.slice(PREFIX.length)) === null) write(key, null);
+if (globalThis.document?.addEventListener) {
+  document.addEventListener('compositionstart', (e) => (composed = e.target), true);
+  document.addEventListener('compositionend', () => ((composed = null), later()), true);
+  addEventListener('pagehide', flush);
+  document.addEventListener('visibilitychange', () => document.visibilityState === 'hidden' && flush());
+}

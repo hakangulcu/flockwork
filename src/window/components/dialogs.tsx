@@ -13,7 +13,8 @@ import { BranchPicker } from './BranchPicker';
 import { Choose, type Option } from './choose';
 import { FilterList } from './FilterList';
 import { Own } from './icons';
-import { forget, useSession } from '../state/session';
+import { forgetDrafts, useDraft } from '../state/drafts';
+import { useSession } from '../state/session';
 import { importPlace } from './importPlace';
 import { idOf, nameFrom, noAccountHere, openNewChat, takeBack, taskOfPlace, type Made } from './newChat';
 import { NewChatForm } from '../calm/dialogs/NewChat';
@@ -57,17 +58,19 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
   onSetup(place: string): void; // the page of Settings that decides
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  // The fields survive a page reload; App forgets them when the dialog closes, all but what it should do.
-  const [picked, setPicked] = useSession<Id>('newchat:project', '');
+  // The fields survive a restart; App forgets them when the dialog closes, all but what it should do.
+  const [picked, setPicked] = useDraft<Id>('newchat:project', '');
   const projectId = model.ownProjects.some((p) => p.id === picked) ? picked : first;
   const project = model.project(projectId);
   const managers = model.chats.filter((c) => c.projectId === projectId && model.live(c) && !c.found && !onlyAnswers(model.account(c.accountId)));
-  const [name, setName] = useSession('newchat:name', '');
-  const [where, setWhere] = useSession('newchat:where', '');
-  const [msg, setMsg] = useSession('newchat:msg', '');
-  const [mode, setMode] = useSession<PermissionMode>('newchat:mode', 'auto');
-  const [coder, setCoder] = useSession('newchat:coder', false);
-  const [bases, setBases] = useSession<Record<Id, string>>('newchat:base', {}); // of a new task, per project: never another one's branch
+  const [name, setName] = useDraft('newchat:name', '');
+  const [chosen, setWhere] = useDraft('newchat:where', '');
+  // The task can be over since he chose it: then it is on its own again.
+  const where = chosen.startsWith('t:') && model.task(chosen.slice(2))?.status !== 'open' ? '' : chosen;
+  const [msg, setMsg] = useDraft('newchat:msg', '');
+  const [mode, setMode] = useDraft<PermissionMode>('newchat:mode', 'auto');
+  const [coder, setCoder] = useDraft('newchat:coder', false);
+  const [bases, setBases] = useDraft<Record<Id, string>>('newchat:base', {}); // of a new task, per project: never another one's branch
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [more, setMore] = useState(false);
@@ -94,15 +97,15 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
     ]),
   ];
   const none = noAccountHere(model, rules, projectId, placeTask?.id ?? null);
-  const [accountId, setAccountId] = useSession<Id>('newchat:account', '');
+  const [accountId, setAccountId] = useDraft<Id>('newchat:account', '');
   const acc = accounts.find((a) => a.id === accountId) ?? accounts.find((a) => a.id === rules.accountId) ?? accounts[0];
-  const [modelId, setModelId] = useSession('newchat:model', '');
+  const [modelId, setModelId] = useDraft('newchat:model', '');
   const mi =
     acc?.models.find((m) => m.id === modelId) ??
     acc?.models.find((m) => m.id === rules.model) ??
     (acc?.provider === 'local' && acc.local?.defaultModel ? acc.models.find((m) => m.id === acc.local!.defaultModel) : undefined) ??
     acc?.models[0];
-  const [effort, setEffort] = useSession<Effort | ''>('newchat:effort', '');
+  const [effort, setEffort] = useDraft<Effort | ''>('newchat:effort', '');
   const eff: Effort | null =
     mi && effort && mi.efforts.includes(effort)
       ? effort
@@ -164,7 +167,7 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
         return;
       }
       made.current = {};
-      forget('newchat:'); // it is started: nothing of it is offered again
+      forgetDrafts('newchat:'); // it is started: nothing of it is offered again
       ref.current?.close();
       if (id) onOpened(id);
     } catch (e) {

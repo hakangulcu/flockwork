@@ -12,6 +12,12 @@ import { spanOf } from './Record';
 
 afterEach(() => vi.unstubAllGlobals());
 
+// What stands in the fields of New chat, as the window kept it.
+function typed(fields: Record<string, unknown>) {
+  vi.stubGlobal('localStorage', { getItem: (k: string) => (k.startsWith('draft:newchat:') && k.slice(14) in fields ? JSON.stringify({ at: Date.now(), value: fields[k.slice(14)] }) : null) });
+  return fields;
+}
+
 it('a request offers no Allow until it is known that all of it can be read', () => {
   const buttons = (whole?: boolean) => [...renderToStaticMarkup(createElement(PermissionCard, { requestId: 'c:1', tool: 'Bash', input: { command: 'npm test' }, whole, onAnswer() {} })).matchAll(/<button([^>]*)>([^<]*)</g)].map((m) => (/ disabled=/.test(m[1]!) ? `(${m[2]})` : m[2]));
   expect(buttons()).toEqual(['See what', 'Deny']);
@@ -23,15 +29,14 @@ it('New task keeps the branch picked in a project over a reload, and never offer
   const app = (demo as unknown as { app: ConstructorParameters<typeof Model>[0] }).app;
   const model = new Model(app, {});
   const [one, two] = app.projects;
-  const saved = new Map([['newchat:where', '"+"'], ['newchat:coder', 'true'], ['newchat:base', JSON.stringify({ [one!.id]: 'release/2.4' })]]);
-  vi.stubGlobal('sessionStorage', { getItem: (k: string) => saved.get(k) ?? null });
+  const saved = typed({ where: '+', coder: true, base: { [one!.id]: 'release/2.4' } });
   const html = (projectId: string) => renderToStaticMarkup(createElement(NewChatDialog, { model, projectId, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onSetup() {} }));
   const shown = (projectId: string) => /It writes code, on a new branch from ([^<]*)\.</.exec(html(projectId))?.[1];
   expect(shown(one!.id)).toBe('release/2.4');
   expect(shown(two!.id)).toBe(two!.baseBranch);
   const title = () => /<h2[^>]*>([^<]*)</.exec(html(one!.id))?.[1];
   expect(title()).toBe('New task');
-  saved.set('newchat:where', '""'); // the user chose another place in the sentence
+  saved.where = ''; // the user chose another place in the sentence
   expect(title()).toBe('New chat');
 });
 
@@ -111,7 +116,7 @@ it('New chat asks for the project where none shows, and names it where one does'
 });
 
 it('a name that was typed for a chat shows also while More choices is shut', () => {
-  vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k === 'newchat:name' ? '"Payments"' : null) });
+  typed({ name: 'Payments' });
   const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
   const html = renderToStaticMarkup(createElement(NewChatDialog, { model: new Model(app, {}), projectId: app.projects[0]!.id, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onSetup() {} }));
   expect(html).toContain('Payments');
@@ -130,7 +135,7 @@ it('New chat says what holds: an account whose models are not known, and a task 
   const task = app.tasks.find((t) => t.status === 'open' && t.coderChatId)!;
   task.coderChatId = null; // its coder was removed
   for (const a of app.accounts) a.models = [];
-  vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k === 'newchat:where' ? JSON.stringify(`t:${task.id}`) : null) });
+  typed({ where: `t:${task.id}` });
   const html = renderToStaticMarkup(createElement(NewChatDialog, { model: new Model(app, {}), projectId: task.projectId, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onSetup() {} }));
   expect(html).toContain('aria-label="Model its default model"');
   expect(html).toContain(`Nobody writes the code of ${task.name} now`);
@@ -154,21 +159,20 @@ it('Handing over a chat of a full account offers the one with room, and says wha
 });
 
 it('New chat, Import and Continue here say that the chat will run in Auto, and New chat only while it will', () => {
-  const saved = new Map<string, string>();
-  vi.stubGlobal('sessionStorage', { getItem: (k: string) => saved.get(k) ?? null });
+  const saved = typed({});
   const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
   const [model, projectId, run] = [new Model(app, {}), app.projects[0]!.id, () => new Promise<never>(() => {})];
   const c = { ...app.chats[0]!, found: 'terminal', closedAt: new Date().toISOString() } as Chat;
   const says = (html: string) => html.split('in Auto, so it does not ask you before each command.').length - 1;
   const newChat = () => says(renderToStaticMarkup(createElement(NewChatDialog, { model, projectId, run, onClose() {}, onOpened() {}, onSetup() {} })));
   expect(newChat()).toBe(1);
-  saved.set('newchat:mode', '"manual"');
+  saved.mode = 'manual';
   expect(newChat()).toBe(0);
   expect(says(renderToStaticMarkup(createElement(ImportDialog, { model, projectId, run, onClose() {}, onOpened() {} })))).toBe(1);
   expect(says(renderToStaticMarkup(createElement(ContinueHere, { model, c, goOn: { busy: false, waits: false, onWait() {}, onContinue() {} } })))).toBe(1);
   // The company's rules forbid it: then none of them promises it.
   app.policy = { file: '', problem: null, weak: false, note: null, lines: [], noAuto: true };
-  saved.clear();
+  delete saved.mode;
   const forbidden = new Model(app, {});
   expect([
     says(renderToStaticMarkup(createElement(NewChatDialog, { model: forbidden, projectId, run, onClose() {}, onOpened() {}, onSetup() {} }))),

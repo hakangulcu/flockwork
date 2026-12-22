@@ -27,7 +27,11 @@ The new map cannot do these yet; the earlier look has them: drag tasks and put t
 
 ## Home, the map and the top bar
 
-The window opens on **Home**. Its first lines say how many chats need you, how many work, and which account is full or has less than 15% of its week or of its 5 hours left. Below them it shows, from top to bottom:
+The window opens where you left it, also after you quit the app: on the same page, with the chat or task that was open at the right. The first time, and when that project, chat or task is gone, it opens on **Home**.
+
+What you typed and did not send waits in its field for 14 days, also after a restart: in a chat, in **New chat** and **New task**, in your own answer to a question and in **Send back** of a task. It is kept only on this Mac, in the app's data folder. Pasted images are not kept. The demo keeps its own, and changes nothing of yours.
+
+**Home**: its first lines say how many chats need you, how many work, and which account is full or has less than 15% of its week or of its 5 hours left. Below them it shows, from top to bottom:
 
 - **What needs you**, a line for each chat, with the reason in words and its buttons: first what wants a permission, then what asks you something, is stuck, crashed or is at its limit with no way on. Of each kind the one that others wait for comes first, then the oldest, and a line says how many chats wait for it. When there are more than nine, the last line stands for those after the eighth ("4 more: 3 questions, 1 crashed"). Answer, allow, deny or stop right there. A command that the line cannot show whole opens with **See what** before you can allow it: line by line, with signs that cannot be seen or that turn the reading direction written out, such as `⟨U+202E⟩`. If a chat has several things for you, the oldest shows and the line says how many more there are.
 - **At work now**: one list of the tasks and of the chats outside them, each with its project, what it does and for how long. A chat in a terminal says so, and stands in the same group as on the map: in its task, among those in your terminals or in the Claude app, or with the shared chats. Chats at rest are in one line below ("Eight quiet chats, the last one 13 h ago"); **Show** lists them.

@@ -9,7 +9,7 @@ import { ASK } from '../../components/MergeBox';
 import { Button } from '../../components/parts';
 import type { Model } from '../../model';
 import { sameWorkOf } from '../../sameWork';
-import { useSession } from '../../state/session';
+import { useDraft } from '../../state/drafts';
 import { Mark } from './Mark';
 import { MergeButton } from './MergeButton';
 import type { Finishing } from './useFinish';
@@ -208,7 +208,7 @@ function CopyBranch({ name }: { name: string }) {
 
 // One sentence, and the one who wrote the code goes on.
 function SendBack({ model, run, t, coder, lead, summary, merging }: EndProps) {
-  const [text, setText] = useSession(`task:back:${t.id}`, '');
+  const [text, setText] = useDraft(`task:back:${t.id}`, '');
   const [sending, setSending] = useState(false);
   const c = coder ?? lead;
   const who = takerOf(c, c ? model.infoOf(c) : null);
