@@ -120,6 +120,7 @@ import { LimitReadings, type LIMITS_POLL } from './limit-readings.js';
 import { paceLine, paceNews } from './pace.js';
 import { Tally } from './tally.js';
 import { isNumber, isText, listOf, mapOf, saved } from './saved.js';
+import { Held } from './held.js';
 import { ImageStore, inspectImage } from './images.js';
 import { Screens, type Viewer } from './screens.js';
 import { Sleep } from './sleep.js';
@@ -541,6 +542,7 @@ export class Engine {
   private readonly atLimit: AtLimit;
   private readonly sleep: Sleep;
   private toldKept = ''; // what the store has of toldBy
+  private readonly held: Held;
   private lostAt = -Infinity; // when the disk last did not take what was written
   private readonly projects = new Map<Id, Project>();
   private readonly tasks = new Map<Id, Task>();
@@ -632,7 +634,11 @@ export class Engine {
     this.stopTimeoutMs = options.stopTimeoutMs ?? 5_000;
     this.now = options.now ?? Date.now;
     this.log = options.log ?? (() => {});
-    this.store.onLost = (err) => this.notKept(err);
+    this.held = new Held(this.store, (line) => this.log(line), (chatId) => this.drain(chatId));
+    this.store.onLost = (err) => {
+      this.notKept(err);
+      this.held.fails();
+    };
     this.worktreesDir = options.worktreesDir ?? worktreesRoot();
     this.home = options.home ?? os.homedir();
     this.images = options.imagesDir ? new ImageStore(options.imagesDir) : null;
@@ -1092,10 +1098,11 @@ export class Engine {
       }
     }
     for (const p of this.store.listProjects()) (p.removedAt ? this.removedProjects : this.projects).set(p.id, p);
+    const { unreadable } = this.store; // what belongs to one of these is out of sight with it, and is not written
     for (const t of this.store.listTasks()) {
       // Tasks stored before worktrees existed lack these fields.
       const project = this.projects.get(t.projectId);
-      (this.removedProjects.has(t.projectId) ? this.removedTasks : this.tasks).set(t.id, { ...t, baseBranch: t.baseBranch ?? project?.baseBranch ?? 'main', codeWorktreePath: t.codeWorktreePath ?? null, log: t.log ?? [] });
+      (this.removedProjects.has(t.projectId) || unreadable.has(t.projectId) ? this.removedTasks : this.tasks).set(t.id, { ...t, baseBranch: t.baseBranch ?? project?.baseBranch ?? 'main', codeWorktreePath: t.codeWorktreePath ?? null, log: t.log ?? [] });
     }
     for (const r of this.store.listRules()) this.rules.set(scopeKey(r.scope), { ...r, mayPublish: r.mayPublish ?? null, localFirst: r.localFirst ?? null, handover: r.handover ?? null }); // stored before these fields
     for (const l of this.store.listLimits()) if (this.accounts.has(l.accountId) && l.reported !== false) this.limits.set(l.accountId, l);
@@ -1110,7 +1117,7 @@ export class Engine {
       const last = this.store.lastTranscriptItem(chat.id);
       // Nobody can answer what its last CLI asked: it must not stand in front of what the next one asks.
       if (!chat.found) for (const requestId of this.store.openPermissions(chat.id)) if (!requestId.startsWith(PAIR)) this.store.appendTranscript(chat.id, this.iso(), { type: 'permission_closed', requestId });
-      if (chat.removedAt || chat.leftAt || this.removedProjects.has(chat.projectId)) {
+      if (chat.removedAt || chat.leftAt || this.removedProjects.has(chat.projectId) || unreadable.has(chat.projectId) || unreadable.has(chat.taskId ?? '')) {
         chat.stopping = false; // its project may come back, with its chats stopped (returnProject)
         chat.stoppedAt ??= new Date(this.now()).toISOString();
         chat.shell = null;
@@ -1170,6 +1177,7 @@ export class Engine {
       if (chat.shell) this.shellEnded(chat, { exitCode: null, ended: 'The app closed', text: '' });
       this.atLimit.load(chat);
     }
+    if (unreadable.size) this.tellUnreadable([...unreadable]);
     this.freeTeams(this.chats.values());
     this.policy.start(options.policyCheckMs);
     for (const m of this.store.messagesWithStatus(['queued'])) {
@@ -1222,7 +1230,7 @@ export class Engine {
         this.logFailed(lost);
         if (!this.chats.has(m.from)) return;
         this.dropNotes(m); // one from a stop says that its answer comes
-        note(m, `${m.kind === 'ask' ? 'Your ask' : 'Your message'} to ${to ? `"${to.name}"` : 'the user'} was lost when the app closed${this.onlyAnswers(this.chats.get(m.from)) ? '' : '; ask again if you still need it'}. It said: ${cutTo(m.text, 300)}`);
+        note(m, `${m.kind === 'ask' ? 'Your ask' : 'Your message'} to ${to ? `"${to.name}"` : unreadable.has(m.to) ? 'a chat' : 'the user'} was lost when the app closed${this.onlyAnswers(this.chats.get(m.from)) ? '' : '; ask again if you still need it'}. It said: ${cutTo(m.text, 300)}`);
       });
     }
     this.tally = new Tally({
@@ -2245,6 +2253,7 @@ export class Engine {
   // Ends every chat process, also those still starting; the sessions can be continued after the next start.
   // Each stop() gets stopTimeoutMs; a stop that hangs is left behind (the contract has no kill).
   async shutdown(): Promise<void> {
+    this.held.close();
     this.closing = true;
     this.search.shutdown();
     this.outside.shutdown();
@@ -2349,13 +2358,20 @@ export class Engine {
     this.forgetPid(proc.pid);
   }
 
-  // Kept on disk, so the next engine can end this CLI or shell command if this one dies.
+  // Kept on disk, so the next engine can end this CLI or shell command if this one dies. Never rejects: on a full disk it is
+  // written once there is room.
   private async rememberPid(chatId: Id, pid: number | null | undefined, runs: () => boolean): Promise<void> {
     if (!pid) return;
     const [startedAt, engineStart] = await Promise.all([processStart(pid), processStart(process.pid)]);
-    if (!engineStart || this.closing || !runs()) return;
-    // No start: a shell that is gone already, with what it started still running in its group.
-    this.store.putProcess({ chatId, pid, startedAt: startedAt ?? '', engine: { pid: process.pid, startedAt: engineStart } });
+    while (engineStart && !this.closing && runs()) {
+      try {
+        // No start: a shell that is gone already, with what it started still running in its group.
+        return this.store.putProcess({ chatId, pid, startedAt: startedAt ?? '', engine: { pid: process.pid, startedAt: engineStart } });
+      } catch (err) {
+        this.log(`keeping the number of a process failed: ${appError(err)}`); // the CLI runs all the same
+        await this.held.takesAgain();
+      }
+    }
   }
 
   /* ---------- the log ---------- */
@@ -2794,6 +2810,19 @@ export class Engine {
     });
   }
 
+  // Rows that the start left out (Store.readable).
+  private tellUnreadable(rows: [Id, string][]): void {
+    for (const [id, kind] of rows) this.log(`the ${kind} ${id} cannot be read from the database; it is left as it is`);
+    const said = ['project', 'task', 'chat'].flatMap((kind) => {
+      const n = rows.filter((r) => r[1] === kind).length;
+      return n ? `${n} ${kind}${n > 1 ? 's' : ''}` : [];
+    });
+    const tell = () => {
+      if (!this.closing) this.emit({ type: 'notify', chatId: '', title: 'Some of your data cannot be read', body: `The app starts without ${said.join(', ')}. Nothing was deleted. What belongs to them is not shown either.` });
+    };
+    setTimeout(tell, 1_000).unref(); // the window listens by then
+  }
+
   /* ---------- chat processes ---------- */
 
   private instructionsFor(chat: Chat): string {
@@ -2984,11 +3013,17 @@ export class Engine {
             if (r.proc === proc) this.showLive(chat.id, event.kind, event.text); // nothing else: it is no sign of work done, and not stored
             return;
           }
+          const ends = event.type === 'turn_end' || event.type === 'exit';
+          const handle = () => {
+            this.onProcessEvent(chat.id, proc, event);
+            if (ends) this.outside.ownTurnOver(chat);
+          };
+          const what = `handling a ${event.type} event of ${this.who(chat.id, chat)}`;
+          if (ends || event.type === 'account_limit' || this.held.waits(chat.id)) return this.held.do(chat.id, what, handle);
           try {
-            this.store.atomic(() => this.onProcessEvent(chat.id, proc, event));
-            if (event.type === 'turn_end' || event.type === 'exit') this.outside.ownTurnOver(chat);
+            this.store.atomic(handle);
           } catch (err) {
-            this.log(`handling a ${event.type} event of ${this.who(chat.id, chat)} failed: ${appError(err)}`);
+            this.log(`${what} failed: ${appError(err)}`);
           }
         });
         proc.on(onEnd); // also when the engine has let go of it
@@ -4956,7 +4991,7 @@ export class Engine {
   private drainNow(chatId: Id): void {
     if (this.closing) return;
     const chat = this.chats.get(chatId);
-    if (!chat || this.heldByMerge(chat) || this.atLimit.holdsStart(chatId)) return;
+    if (!chat || this.heldByMerge(chat) || this.atLimit.holdsStart(chatId) || this.held.holdsStart(chatId)) return;
     const r = this.runtime(chatId);
     this.dropOrders(r);
     if (this.atLimit.holdsBack(chat, r)) return;
@@ -7955,6 +7990,7 @@ export class Engine {
   }
 
   private emptyFound(): Project[] {
+    if (this.store.unreadable.size) return []; // it may only look empty
     const used = new Set([...[...this.chats.values()].map((c) => c.projectId), ...this.goingOnIn]);
     return [...this.projects.values()].filter((p) => p.found && !used.has(p.id));
   }

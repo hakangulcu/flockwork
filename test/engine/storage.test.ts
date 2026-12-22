@@ -2,6 +2,7 @@
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Store } from '../../src/engine/store.js';
 import { gate, git, startHarness, type Harness, type Script } from './harness.js';
@@ -116,4 +117,94 @@ it('a restart has the projects and chats in the order they came, whatever was wr
   h = await startHarness({ dataDir });
   const { projects, chats } = h.engine.snapshot();
   expect([...projects, ...chats].map((x) => x.name)).toEqual(['Demo', 'Two', 'A', 'B']);
+});
+
+// B's ask waits in A for the next turn when A's turn ends in a database that takes no write.
+describe('the end of a turn that cannot be written', () => {
+  // Another program holds the write lock.
+  function locked(x: Harness): () => void {
+    storeOf(x).db.exec('PRAGMA busy_timeout = 50');
+    const other = new DatabaseSync(path.join(x.dataDir, 'orchestrator.db'));
+    other.exec('BEGIN IMMEDIATE');
+    const free = () => {
+      if (other.isOpen) other.close();
+    };
+    after.push(free);
+    return free;
+  }
+  const turnEnds = () => storeOf(h).lastTranscriptEvents(h.chat('A').id, 50).filter((e) => e.item.type === 'turn_end').length;
+
+  it.each([
+    ['another program has it', locked, 1],
+    ['the disk is full', commitsFail, 0], // the memory has the end, the disk does not
+  ])('%s: with the next write that works the turn is over, once, and what waited gets its own', async (_why, block, kept) => {
+    const got: string[] = [];
+    const { id, answer } = await working(['A', 'B'], { B: async (_p, ctx) => (got.push((await ctx.call('ask', { chat: 'A', message: '1+1?' })).text), 'thanks') });
+    await h.waitFor(() => h.chat('B').waitingFor === id, 'B waits for A');
+    const room = block(h);
+    answer.open();
+    await new Promise((r) => setTimeout(r, 700)); // longer than the wait for the next try
+    expect(h.turns.filter((t) => t.chat === 'A')).toHaveLength(1);
+    room();
+    await h.waitFor(() => h.chat('A').state === 'finished_unread' && h.turns.filter((t) => t.chat === 'A').length === 2, 'the next turn of A');
+    await h.waitFor(() => got.length, 'B has its answer');
+    expect(got[0]).toContain('SECOND');
+    expect(turnEnds()).toBe(kept + 1);
+    expect(h.turns.filter((t) => t.chat === 'A')).toHaveLength(2);
+  });
+
+  it('a CLI that ends meanwhile has crashed, after the end of its turn', async () => {
+    const { answer } = await working(['A']);
+    const free = locked(h);
+    answer.open();
+    await new Promise((r) => setTimeout(r, 200));
+    h.proc('A').emit({ type: 'exit', code: 1, error: 'gone' });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(h.chat('A').state).toBe('working');
+    free();
+    await h.waitFor(() => h.chat('A').state === 'crashed', 'its end is known');
+    expect(turnEnds()).toBe(1);
+  });
+});
+
+it('a CLI that started on a full disk is kept for the next engine once there is room', async () => {
+  h = await startHarness();
+  const real = spawn('sleep', ['60']);
+  after.push(() => void real.kill());
+  h.claude.pid = real.pid!;
+  const room = commitsFail(h, ['processes']);
+  await h.setup({ A: 'Claude Work' });
+  await h.cmd({ type: 'send', chatId: h.chat('A').id, text: 'go' });
+  await h.waitFor(() => h.chat('A').state === 'finished_unread', 'A finished');
+  await new Promise((r) => setTimeout(r, 300));
+  expect(storeOf(h).listProcesses()).toEqual([]);
+  room();
+  await h.waitFor(() => storeOf(h).listProcesses().some((p) => p.pid === real.pid), 'its process is kept');
+});
+
+it.each([
+  ['chats', ['B'], '1 chat'],
+  ['projects', [], '1 project'],
+])('one row in %s that cannot be read is left out and told, and stays', async (table, chats, said) => {
+  h = await startHarness();
+  await h.setup({ A: 'Claude Work', B: 'Claude Work' });
+  const { dataDir } = h;
+  await h.close(true);
+  const file = path.join(dataDir, 'orchestrator.db');
+  const row = `SELECT data FROM ${table} WHERE rowid = 1`;
+  let db = new DatabaseSync(file);
+  db.exec(`UPDATE ${table} SET data = substr(data, 1, 40) WHERE rowid = 1`);
+  const before = db.prepare(row).get();
+  const count = (d: DatabaseSync) => ['projects', 'chats', 'transcript', 'messages'].map((t) => d.prepare(`SELECT count(*) AS n FROM ${t}`).get()!.n);
+  const rows = count(db);
+  db.close();
+  h = await startHarness({ dataDir });
+  expect(h.chats().map((c) => c.name)).toEqual(chats);
+  await h.waitFor(() => h.events.some((e) => e.type === 'notify' && e.body.includes(`without ${said}.`)), 'the user hears it');
+  await h.close(true);
+  db = new DatabaseSync(file);
+  expect(db.prepare(row).get()).toEqual(before);
+  expect(count(db)).toEqual(rows);
+  db.close();
+  h = undefined as never;
 });
