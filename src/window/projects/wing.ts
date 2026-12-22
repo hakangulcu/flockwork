@@ -16,11 +16,14 @@ export interface Wing {
 const STEP = 8; // between two dots
 const MOST = 22; // on one bow
 const BOW = 12; // between two bows
+const BOWS = 5; // more would leave no room for the card, which says the number
 const FAR = 50; // from the card to the first bow
 const EDGE = 40; // of the card, above and below its middle, where curves begin
 const R = 4; // room for a dot
 
-export function wingOf(all: readonly Dot[]): Wing {
+export function wingOf(them: readonly Dot[]): Wing {
+  const room = BOWS * MOST;
+  const all = them.length > room ? [...them.filter((d) => d.is !== 'done' && d.is !== 'stopped'), ...them.filter((d) => d.is === 'done' || d.is === 'stopped')].slice(0, room) : them;
   const bows = Math.ceil(all.length / MOST);
   const rows = Math.min(all.length, MOST);
   const h = rows * STEP + 2 * R;

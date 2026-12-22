@@ -39,7 +39,7 @@ export interface SideProps {
   onRemove(chatId: Id): void;
   onApp(what: 'new' | 'resume', c: Chat): void;
   onOlder(): Promise<void>; // older letters of all chats
-  tasks: { starting: ReadonlySet<Id>; onStart(taskId: Id): void; onNewChat(taskId: Id): void }; // starting: suggested ones being started
+  tasks: { starting: ReadonlySet<Id>; onStart(taskId: Id): void; onDismiss(taskId: Id): void; onNewChat(taskId: Id): void }; // starting: suggested ones being started
 }
 
 export const vendorOf = (model: Model, c: Chat): Vendor => {
@@ -74,7 +74,7 @@ export function Words({ words, onGo }: { words: readonly Word[]; onGo(t: Thing):
       {words.map((w) => (
         <span key={w.key}>
           {w.to ? (
-            <button className="s-link" data-is={w.is} title={w.text} onClick={() => onGo(w.to!)}>
+            <button className="s-link" data-is={w.is} title={w.text.length > 36 ? w.text : undefined} onClick={() => onGo(w.to!)}>
               {w.text}
             </button>
           ) : (

@@ -12,7 +12,7 @@ import { sameWorkOf } from '../../sameWork';
 import { useSession } from '../../state/session';
 import { Mark } from './Mark';
 import type { Finishing } from './useFinish';
-import type { Merging } from './useMerge';
+import { hasMerge, type Merging } from './useMerge';
 import { takerOf, testsOf } from './words';
 
 export interface EndProps {
@@ -30,13 +30,14 @@ export interface EndProps {
 export function End(p: EndProps) {
   const { t, finishing: f } = p;
   if (t.status === 'done') return <Done {...p} />;
-  if (f.kept) return <Kept {...p} />;
-  if (f.asking) return <AskFinish {...p} />;
+  if (f.asking && !f.kept) return <AskFinish {...p} />;
+  // What kept it says to commit, merge or push: the buttons for that stay below it.
   return (
     <>
-      {t.worktreePath && t.branch ? (
+      {f.kept && <Kept {...p} />}
+      {hasMerge(t) ? (
         <Merge {...p} />
-      ) : (
+      ) : f.kept ? null : (
         <Say name="It has no branch" text="There is nothing to merge. Finish it when you are done.">
           <FinishButton {...p} />
         </Say>
@@ -73,7 +74,8 @@ function Say({ name, text, files = [], note, waits, below, children }: { name: R
   );
 }
 
-const FinishButton = ({ finishing, filled }: EndProps & { filled?: boolean }) => (
+// Not under a Finish that was refused: Check again is there.
+const FinishButton = ({ finishing, filled }: EndProps & { filled?: boolean }) => !finishing.kept && (
   <Button kind={filled ? 'filled' : 'text'} title="Asks first, and checks that nothing would be lost" onClick={() => finishing.setAsking(true)}>
     Finish task
   </Button>

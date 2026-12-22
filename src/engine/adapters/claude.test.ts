@@ -1150,6 +1150,10 @@ describe('claude adapter', () => {
     const reminded = [{ type: 'text', text: '<system-reminder>\nThe plan is open.\n</system-reminder>' }, { type: 'text', text: 'Take the plan' }];
     const day = await read('day', { type: 'mode', mode: 'auto' }, ...many(12, (i) => 600 - i, 'Order'), ...order(2, reminded), ...order(1, 'Fix the login'), middle);
     expect(day).toMatchObject({ truncated: false, orders: [...names(12, 'Order'), 'Take the plan', 'Fix the login', 'And the logout'] });
+    // The tags that the CLI puts around a paste go off, and a line typed with "!" is no order.
+    const queued = (prompt: string) => ({ ...middle, uuid: prompt, attachment: { ...middle.attachment, prompt } });
+    const [shell, paste] = ['<bash-input>ls</bash-input>', '\n\n<pasted_content id="1">\n<b>Rows</b> are lost\n</pasted_content id="1">'];
+    expect((await read('tags', ...order(3, shell), ...order(2, paste), ...order(1, `Why?${paste}`), queued(shell), queued(paste))).orders).toEqual(['<b>Rows</b> are lost', 'Why?\n\n<b>Rows</b> are lost', '<b>Rows</b> are lost']);
     expect(day.entries.filter(({ item }) => item.type === 'tool_result')).toHaveLength(14);
     expect(day.cursor!.offset).toBe(fs.statSync(path.join(dir, 'day.jsonl')).size);
 

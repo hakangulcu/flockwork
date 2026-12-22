@@ -94,7 +94,7 @@ export function allOf(ctx: PaletteContext): Found[] {
       },
       ...(left ? { left: c.id } : { thing: { kind: 'chat', id: c.id } }),
       own: fold(name),
-      rest: fold(`${c.name} ${project} ${task} ${a.name} ${vendor ?? ''} chat ${needs ? 'waits needs you asks' : ''} ${is === 'failed' ? 'failed crashed limit' : is === 'works' ? 'at work working' : left || c.closedAt ? 'closed history' : ''}`),
+      rest: fold(`${c.name} ${project} ${task} ${a.name} ${vendor ?? ''} chat ${live && model.standsIn(c) === 'terminals' ? 'in your terminals' : ''} ${needs ? 'waits needs you asks' : ''} ${is === 'failed' ? 'failed crashed limit' : is === 'works' ? 'at work working' : left || c.closedAt ? 'closed history' : ''}`),
     });
     if (left) return;
     for (const g of c.agents ?? []) agent(c, g, name, project, vendor);

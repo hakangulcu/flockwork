@@ -2,7 +2,7 @@
    calm/values.css; the frame: side/side.css. */
 .t-kind{font:var(--c-small);color:var(--c-ink2);overflow:hidden;text-overflow:ellipsis}
 .c-side .c-side-body:has(>.t-two){padding:4px var(--c-side-pad) 32px}
-.t-claim .c-row,.t-two .c-row{grid-template-columns:58px minmax(0,1fr)}.t-h+.t-claim>.c-row,.t-two h3+.c-row{padding-top:3px}
+.t-claim .c-row,.t-two .c-row{grid-template-columns:60px minmax(0,1fr)}.t-h+.t-claim>.c-row,.t-two h3+.c-row{padding-top:3px}
 .t-h{display:flex;align-items:baseline;gap:12px;margin:22px 0 8px}.t-h>h3,.c-side .t-h>h3{flex:1;margin:0}
 .t-two>div:first-child>section:first-child .t-h{margin-top:14px}
 .t-quiet,.c-side .t-quiet{color:var(--c-ink2);font:var(--c-small)}.t-quiet+.t-quiet{margin-top:4px}
@@ -20,7 +20,7 @@
 .t-but{color:var(--c-ink1);font:var(--c-small)}.t-line .trail-m,.t-sum{flex:none;font:var(--c-small);color:var(--c-ink2);font-variant-numeric:tabular-nums}
 .t-claim+.t-claim>.c-row{border-top:1px solid var(--c-line)}.t-h+.t-claim>.c-row{border-top:0}
 .t-claim .c-row code{color:var(--c-ink2);overflow-wrap:anywhere}
-.t-rests{max-width:760px;margin:0 0 14px 70px}.t-rests .term{display:block;max-height:340px;padding:12px 14px;border-radius:8px;background:var(--c-tint);overflow:auto}.t-rests .s-link{display:inline-block;margin-top:8px;color:var(--c-ink2);font:var(--c-small)}
+.t-rests{max-width:760px;margin:0 0 14px 72px}.t-rests .term{display:block;max-height:340px;padding:12px 14px;border-radius:8px;background:var(--c-tint);overflow:auto}.t-rests .s-link{display:inline-block;margin-top:8px;color:var(--c-ink2);font:var(--c-small)}
 .c-side :is(.add,.del){color:var(--c-ink2)}.c-side :is(.add,.del):hover{color:var(--c-ink)}
 .c-side .brings{margin-top:0;max-width:760px;font:var(--c-small)}.c-side .brings .cs{margin-bottom:10px}.c-side .brings .cs li{color:var(--c-ink);font:var(--c-words)}.c-side .mf{min-height:32px}
 
@@ -30,8 +30,8 @@
 
 /* on the way: a line that leads from him to the end */
 .t-way{max-width:760px;margin:0;padding:0;list-style:none}
-.t-way button{display:grid;grid-template-columns:58px 7px minmax(0,1fr);gap:0 12px;width:100%;padding:0 0 14px;text-align:left}
-.t-way li{position:relative}.t-way li:not(:last-child)::before{content:"";position:absolute;left:73px;top:17px;bottom:-4px;width:1px;background:var(--c-edge)}
+.t-way button{display:grid;grid-template-columns:60px 7px minmax(0,1fr);gap:0 12px;width:100%;padding:0 0 14px;text-align:left}
+.t-way li{position:relative}.t-way li:not(:last-child)::before{content:"";position:absolute;left:75px;top:17px;bottom:-4px;width:1px;background:var(--c-edge)}
 .t-dot{position:relative;width:7px;height:7px;margin-top:7px;border-radius:50%;background:var(--c-ink3)}[data-is=bad]>button>.t-dot{background:var(--c-failed)}[data-is=waits]>button>.t-dot{background:var(--c-waits)}
 .t-head{color:var(--c-ink2);font:var(--c-small)}.t-head b{font-weight:500;color:var(--c-ink)}.t-head i{font-style:normal;color:var(--c-ink3)}.t-head .c-who{vertical-align:bottom}[data-is=bad] .t-head{color:var(--c-failed)}
 .t-text{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}.t-way button:hover .t-text{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--c-edge)}
@@ -45,6 +45,7 @@
 .t-foot:has(>[data-waits]){border-top:1.6px solid var(--c-waits-edge)}
 .t-foot{flex:none;max-height:60%;overflow-y:auto;border-top:1px solid var(--c-line)}
 .t-end{display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px 20px;padding:16px var(--c-side-pad)}
+.t-end+.t-end{border-top:1px solid var(--c-line)}
 .t-end[data-waits]{background:var(--c-waits-tint)}
 .t-where{flex:1 1 300px;min-width:0;overflow-wrap:anywhere}.t-where ul{margin:4px 0;padding:0;list-style:none}.t-where .ui-button{margin-top:8px}
 .t-name{font-size:16px;line-height:23px;font-weight:600}
@@ -72,3 +73,5 @@
 [data-pages=new] .trail-l{padding-left:12px;border-right:1px solid var(--c-line)}[data-pages=new] .trail-d{padding:24px var(--c-side-pad);background:var(--c-card)}
 [data-pages=new] .trail-l>.ui-segments{background:none;gap:14px;padding:0 4px}[data-pages=new] .trail-l>.ui-segments button{padding:0;border-radius:0}[data-pages=new] .trail-l>.ui-segments button[aria-pressed=true]{background:none;color:var(--c-ink);box-shadow:0 2px var(--c-ink)}
 [data-pages=new] .trail-r.now .gist{color:var(--c-ink1)}
+/* what opens more of it, among words that open nothing */
+.c-side[data-kind=task] :is(.t-more,.t-h .s-link,.t-rests .s-link){text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}.c-side[data-kind=task] :is(.t-more,.t-h .s-link,.t-rests .s-link):hover{text-decoration-color:currentColor}

@@ -16,7 +16,7 @@ export function demoTrail(state: ClientState, of: TrailOf, { rows, whole, brief 
     chat: (id) => [...app.chats, ...app.removedChats].find((c) => c.id === id),
     task: (id) => {
       const t = app.tasks.find((x) => x.id === id);
-      return t && { chats: [...app.chats, ...app.removedChats].filter((c) => c.taskId === id).map((c) => c.id), folders: [t.worktreePath, t.codeWorktreePath].filter((f) => f !== null) };
+      return t && { chats: [...app.chats, ...app.removedChats].filter((c) => c.taskId === id).map((c) => c.id), folders: [t.worktreePath ?? app.chats.find((c) => c.taskId === id)?.cwd ?? null, t.codeWorktreePath].filter((f) => f !== null) };
     },
     near: (folders) => [...app.chats, ...app.removedChats].filter((c) => folders.some((f) => c.cwd === f || c.cwd.startsWith(`${f}/`))).map((c) => c.id),
     message: (id) => app.messages.find((m) => m.id === id),

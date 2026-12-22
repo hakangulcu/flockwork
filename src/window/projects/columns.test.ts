@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from 'vitest';
-import type { AppState, Chat, Message } from '../../shared/protocol';
+import type { AppState, Chat, Message, Task } from '../../shared/protocol';
 import { makeDemo } from '../demo/data';
 import { withProjects } from '../demo/projects-day';
 import { Model } from '../model';
@@ -9,7 +9,10 @@ import { after, openOf, type Kept } from './kept';
 const NOW = Date.parse('2026-05-06T14:00:00Z');
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
 let state: AppState;
+let makeTask: Task;
 beforeEach(() => {
+  const demo = makeDemo(NOW).events[0]!;
+  if (demo.type === 'snapshot') makeTask = demo.state.tasks[0]!;
   const first = withProjects(makeDemo(NOW), 'five', NOW).events[0]!;
   if (first.type === 'snapshot') state = first.state;
 });
@@ -67,6 +70,40 @@ it('tells a chat without a sign from one that broke', () => {
   const shop = flat(col('little-shop').pieces);
   expect(shop.find((x) => x.name === 'Push alerts')).toMatchObject({ is: 'quiet', text: 'Alerts arrive once, not twice.' });
   expect(shop.find((x) => x.name === 'Price rounding')).toMatchObject({ is: 'failed', text: 'Stopped by an error: the CLI ended with code 1.' });
+});
+
+it('says of a chat at its limit until when, and never that it waits for him', () => {
+  change('Nightly import', { state: 'account_limit', step: null, agents: undefined, limitResetsAt: ago(-95) });
+  expect(flat(col('atlas').pieces)[0]).toMatchObject({ is: 'limit', until: ago(-95) });
+  change('Nightly import', { limitResetsAt: null });
+  state = { ...state, limits: [], rules: [] };
+  expect(flat(col('atlas').pieces)[0]).toMatchObject({ is: 'limit', until: null });
+  expect(col('atlas').asks.map((a) => a.name)).toEqual(['Search filters']);
+});
+
+it('says of which task a chat is, where it stands and where it asks', () => {
+  state = { ...state, tasks: [{ ...makeTask, id: 't', projectId: 'atlas', name: 'Old token table' }] };
+  change('Search filters', { taskId: 't', name: 'Coder' });
+  expect(names(col('atlas'))).toContain('Old token table · Coder');
+  expect(col('atlas').asks[0]!.name).toBe('Old token table · Coder');
+  expect(flat(col('atlas').pieces).find((x) => x.name === 'Filter tests')!.waitsFor).toBe('Old token table · Coder');
+});
+
+it('gives as a result only what came at the end, after his last order', () => {
+  const rest = () => col('harbor').rests.find((r) => r.name === 'Tidy the release script')!.text;
+  const said = { text: 'I am now moving the payments over.', at: ago(60) };
+  change('Tidy the release script', { words: { seq: 1, orderAt: ago(90), said } });
+  expect(rest()).toBe(said.text);
+  change('Tidy the release script', { words: { seq: 1, orderAt: ago(90), said: { ...said, midWork: true } } });
+  expect(rest()).toBe('');
+  change('Tidy the release script', { words: { seq: 1, orderAt: ago(30), said } });
+  expect(rest()).toBe('');
+});
+
+it('keeps an old crash in sight until he has looked at it, and says nothing of work while it is not connected', () => {
+  change('Price rounding', { lastTurnAt: ago(3000) });
+  expect(col('little-shop').failed).toBe(1);
+  expect(columns(undefined, true).map((c) => c.chats + c.agents)).toEqual([0, 0, 0, 0, 0]);
 });
 
 it('puts calm work into a number where there is no room, never what asks or failed', () => {

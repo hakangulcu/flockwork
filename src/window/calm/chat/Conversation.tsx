@@ -47,11 +47,17 @@ export function Conversation({ model, c, run, place: from, mem, onGo }: { model:
     const at = row.steps.map((x) => seqOf(x.key));
     return opened(row) || (came && from !== undefined && !alone(row) && Math.min(...at) <= from && from <= Math.max(...at));
   };
-  const named = (name: string) => model.chats.find((x) => x.name === name || x.id === name)?.id;
+  // By its name or id; what a letter calls by an id of the Claude app, by the message that the app has of it.
+  const named = (name: string, text: string) =>
+    model.chats.find((x) => x.name === name || x.id === name || x.sessionId === name)?.id ?? (text && name.startsWith('local_') ? model.messages.findLast((m) => m.from === c.id && m.to !== 'user' && m.text.trim() === text.trim())?.to : undefined);
+  const nameById = (id: Id) => {
+    const x = model.named(id);
+    return x && nameOf(x);
+  };
   const rows = useMemo(
-    () => storyOf({ c, rows: built, events: events ?? [], lead, waits: new Set(waiting.split('\n')), chatNamed: named, unfolded: isOpen, open: isUnfolded, place: came ? place : undefined, since }),
+    () => storyOf({ c, rows: built, events: events ?? [], lead, waits: new Set(waiting.split('\n')), chatNamed: named, nameOf: nameById, unfolded: isOpen, open: isUnfolded, place: came ? place : undefined, since }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [built, waiting, folds, place, came, since, c.agents, c.parentId, model.chats.length],
+    [built, waiting, folds, place, came, since, c.agents, c.parentId, model.chats.length, model.messages.length],
   );
   const order = lastOrder(rows);
   useEffect(() => {

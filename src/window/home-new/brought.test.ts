@@ -6,7 +6,7 @@ import { makeDemo } from '../demo/data';
 import { withHomeDay, type HomeDay } from '../demo/home-days';
 import { Model } from '../model';
 import { initialState, reduce, type ClientState } from '../state/reducer';
-import { around, besides, fitting, homeNow, inTurn, piecesOf, type Piece } from './brought';
+import { answered, around, besides, fitting, homeNow, inTurn, piecesOf, type Piece } from './brought';
 import { HomeNew, rowsOf } from './HomeNew';
 
 vi.mock('../state/merges', () => ({ useMerges: () => new Map() }));
@@ -62,17 +62,45 @@ describe('what came out', () => {
     const { s } = day('work');
     const inside = piece(pieces(s), 'h-lead').inside;
     expect(inside.map((x) => `${x.is}: ${x.text}`)).toEqual([
-      'came: Fault hunt, Find: all 12 are through.',
+      'came: Fault hunt, Find: all 12 finished.',
       'came: The basket keeps its lines when a price changes.',
       'came: Two prices were rounded twice, both are mended.',
-      'came: Three more results: Rebuild the part mail, Rebuild the part sign-in, Rebuild the part invoices',
-      'stopped: Three agents were stopped',
+      'came: 3 more results: Rebuild the part mail, Rebuild the part sign-in, Rebuild the part invoices',
+      'stopped: 3 agents stopped',
     ]);
     // Looked at a moment ago: only what came since.
     expect(piece(pieces(change(s, 'h-lead', { lookedAt: ago(10) })), 'h-lead').inside.map((x) => x.is)).toEqual(['stopped']);
     // One that failed counts, also when the chat rests and speaks for the others.
     const agents = s.app!.chats.find((c) => c.id === 'h-lead')!.agents!.map((a) => (a.id === 'b3' ? { ...a, state: 'failed' as const, result: undefined } : a.state === 'working' ? { ...a, state: 'done' as const, endedAt: ago(1) } : a));
     expect(piece(pieces(change(s, 'h-lead', { state: 'idle', step: null, agents })), 'h-lead').inside.filter((x) => x.is !== 'stopped').map((x) => [x.is, x.name])).toEqual([['failed', 'Rebuild the part stock']]);
+  });
+});
+
+describe('several chats in one', () => {
+  const rests = (s: ClientState, id: string, min: number, text: string) => change(s, id, { state: 'idle', step: null, waitingFor: null, parentId: null, lookedAt: undefined }, { said: { text, at: ago(min) }, answeredAt: ago(min), userAt: ago(60), orderBy: undefined, asks: undefined });
+
+  it('in a task each chat that answered him has its line, and one press reads only that one', () => {
+    const two = rests(rests({ ...day('asks').s, transcripts: {} as ClientState['transcripts'] }, 'h-pdf-lead', 20, 'I found three bugs.'), 'h-pdf-code', 10, 'All is built.');
+    const p = piece(pieces(two), 't:t-pdf');
+    expect([p.out!, ...p.inside].map((x) => [x.text, x.isNew, x.marks])).toEqual([
+      ['All is built.', true, ['h-pdf-code']],
+      ['I found three bugs.', true, ['h-pdf-lead']],
+    ]);
+  });
+
+  it('who leads others says his own words under his name', () => {
+    const { s } = day('work');
+    const p = piece(pieces(change(s, 'h-design', {}, { said: { text: 'The page holds.', at: ago(0) }, answeredAt: ago(0) })), 'h-lead');
+    expect([p.chatId, p.says]).toEqual(['h-lead', expect.stringMatching(/^Six of the twelve parts stand/)]);
+  });
+
+  it('what he answered stands until the chat speaks again, and not while something waits', () => {
+    const list = pieces(day('asks').s);
+    const p = piece(list, 'h-rules');
+    const at = Date.parse(p.saysAt!);
+    expect(answered(p, { text: 'Allow', at: at + 1 })).toMatchObject({ text: 'Allow' });
+    expect(answered(p, { text: 'Allow', at: at - 1 })).toBeNull();
+    expect(answered(piece(list, 't:t-pdf'), { text: 'Allow', at: NOW })).toBeNull();
   });
 });
 
@@ -135,13 +163,13 @@ describe('what stands under his name', () => {
 
   it('says who waits, what is new and who works, with a time only when it is true', () => {
     const asks = day('asks');
-    expect(of(asks.s, asks.since)).toEqual(['Four wait for you', 'Five new results · 4 chats and 11 agents at work']);
+    expect(of(asks.s, asks.since)).toEqual(['4 chats wait for you', '5 new results · 4 chats and 11 agents at work']);
     const back = day('back');
     expect(of(back.s, back.since)[0]).toBe('No question is open');
-    expect(of(back.s, back.since)[1]).toMatch(/^Four things came out since .*, one failed · Nobody is at work$/);
-    expect(of(back.s, ago(20))[1]).toBe('Four new results, one failed · Nobody is at work');
+    expect(of(back.s, back.since)[1]).toMatch(/^4 results since .*, 1 failed · Nobody is at work$/);
+    expect(of(back.s, ago(20))[1]).toBe('4 new results, 1 failed · Nobody is at work');
     const calm = day('calm');
-    expect(of(calm.s, calm.since)).toEqual(['No question is open', 'You have read everything · Nobody is at work']);
+    expect(of(calm.s, calm.since)).toEqual(['No question is open', 'Nothing new · Nobody is at work']);
     expect(of(asks.s, asks.since, true)).toEqual(['Not connected', 'What stands here is from before. What the chats do now is not known.']);
   });
 });
