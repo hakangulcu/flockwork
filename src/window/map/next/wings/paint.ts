@@ -3,10 +3,10 @@
 import { signOf } from '../../../calm/parts';
 import { farKey } from './beyond';
 import { foundPlace } from '../../../model';
-import { BUNCH, howMany, type Bunch } from '../hands/places';
+import { BUNCH, ground, howMany, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
 import { HALVES, MIN, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, one, level, mix, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Saying, type Talk } from './model';
-import { agentCurve, at, half, inLine, leadCurves, part, talkCurves, tripCurves, winged, type Curve } from './paths';
+import { agentCurve, at, elsewhere, half, inLine, leadCurves, part, talkCurves, tripCurves, winged, type Curve } from './paths';
 import { clean, font, grown, width, widthAt, wrap, wrapAt } from './text';
 import { foldedWords } from './layout';
 import { calls, cap, doing, isLarge, lastOf, lasted, latest, leadOf, overWords, plural, saying, short, since, when, why } from './world';
@@ -217,6 +217,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   // The room of the chats with all that is around them, of what two say below each other, and of words between two that stand apart.
   const full = m.chats.map((c): [number, number, number, number] => [c.x - c.ext.L, c.y - c.U, c.x + c.ext.R, c.y + c.D]);
   for (const { a, b } of m.talks.values()) if (inLine(m, a, b)) full.push([a.x - H, Math.min(a.y, b.y), a.x + H, Math.max(a.y, b.y)]);
+  // What he placed moves for no word: words on a line go while it lies on them, or nearer than 8.
+  const placed = m.places.size ? m.chats.filter(elsewhere).flatMap((c) => ground(m, c).map((b) => [c.x + b[0] - 8, c.y + b[1] - 8, c.x + b[2] + 8, c.y + b[3] + 8, c] as const)) : [];
+  const covered = (x: number, y: number, w: number, h: number, own?: Chat) => placed.some(([a, b, c, d, q]) => q !== own && x < c && x + w > a && y < d && y + h > b);
   function talkLine(t: Talk): void {
     const last = latest(t);
     const { now } = t;
@@ -267,7 +270,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       // Only where nothing else stands.
       const x0 = p[0] + (right ? 16 : -216);
       const [y0, y1] = [y - 20, y + lines.length * 20 * Z];
-      if (X(x0) < 8 || X(x0 + 200) > m.VW - 8 || full.some(([a, b, c, d]) => x0 < c && x0 + 200 > a && y0 < d && y1 > b)) return;
+      if (X(x0) < 8 || X(x0 + 200) > m.VW - 8 || covered(x0, y0, 200, y1 - y0) || full.some(([a, b, c, d]) => x0 < c && x0 + 200 > a && y0 < d && y1 > b)) return;
       full.push([x0, y0, x0 + 200, y1]);
       clear(x0, y0 + 5, 200, y1 - y0 - 10);
       const word = (i: number) => !t.owed || i < lines.length - 1; // the last line says how long it waits
@@ -326,7 +329,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     text(under, x, y + h - 4, small, 400, C.ink3, 'left', alpha * near);
     hit(t.key, x, y, w, h);
   }
-  const free = (x: number, y: number, w: number, h: number) => X(x) >= 8 && X(x + w) <= m.VW - 8 && !full.some(([a, b, c, d]) => x < c && x + w > a && y < d && y + h > b);
+  const free = (x: number, y: number, w: number, h: number) => X(x) >= 8 && X(x + w) <= m.VW - 8 && !covered(x, y, w, h) && !full.some(([a, b, c, d]) => x < c && x + w > a && y < d && y + h > b);
   // With the chat that leads it: the words stand on the spine, outside the wing, those of the last one only. What the lead said
   // stands above the line, the answer below it where nothing else stands.
   function onSpine(t: Talk, p: Chat, last: Msg, large: boolean, alpha: number, put: (o: Saying, x: number, y: number) => void): void {
@@ -355,6 +358,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const whole = `${who}, ${since(m, t, said)}`;
       const newer = t.now && said === last;
       const title = width(m, whole, small, 500) <= w ? whole : wrap(m, who, small, 500, w, 1)[0]!;
+      if (covered(x, yt - 13, Math.max(width(m, title, small, 500), ...o.lines.map((l) => width(m, l, o.size, o.weight))), y + (n - 1) * o.lh + 19 - yt, p)) return;
       put(o, x, y);
       clear(x, yt - 13, width(m, title, small, 500), 17);
       text(title, x, yt, small, newer ? 500 : 400, newer ? vendor(said.from) : C.ink3, 'left', alpha * near * o.a);

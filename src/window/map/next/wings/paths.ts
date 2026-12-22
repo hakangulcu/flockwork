@@ -134,10 +134,13 @@ function around(m: Model, y0: number, c: Chat, from: Chat | null): Curve[] {
   return bent(way);
 }
 
+// He put it there, or it came along with one that he put there.
+export const elsewhere = (q: Chat): boolean => q.away || (!!q.parent && elsewhere(q.parent));
+
 // The way as the app draws it, unless a card stands on it because he moved something: that one, or for a talk any other.
 function past(m: Model, way: Curve[], c: Chat, from: Chat | null, any = false): Curve[] {
   if (!m.places.size && !m.bunches.length) return way;
-  const there = m.chats.filter((q) => (any || q.away) && q !== c && q !== from).map((q) => boxOf(m, q, 2));
+  const there = m.chats.filter((q) => (any || elsewhere(q)) && q !== c && q !== from).map((q) => boxOf(m, q, 2));
   const behind = ([x, y]: Pt) => there.some(([l, t, r, d]) => x > l && x < r && y > t && y < d);
   const meets = (s: Curve) => {
     const n = Math.min(200, Math.ceil((Math.abs(s[6] - s[0]) + Math.abs(s[7] - s[1])) / 24));
