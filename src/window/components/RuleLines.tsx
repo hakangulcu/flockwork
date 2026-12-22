@@ -253,8 +253,8 @@ export function AskOutside(p: RuleProps) {
   return (
     <Line
       setting="askOutside"
-      words="Ask me before a chat that has read text from outside gives another chat work"
-      about="A web page or a mail can hold words that are meant as orders. The chat then waits for your answer, which holds until you give it a new order. Without this, the other chat is only told where the words may come from. The app goes by the tools and commands a chat uses, so it does not see every way in."
+      words="Ask me before text from outside gives another chat work"
+      about="A web page or a mail can hold words that are meant as orders. A chat that has read one then waits for your answer before it gives another chat work; your answer holds until you give it a new order. Without this, the other chat is only told where the words may come from. The app goes by the tools and commands a chat uses, so it does not see every way in."
     >
       <Own_ p={p} of={(r) => r.askOutside != null} says={(r) => (r.askOutside ? 'On' : 'Off')} />
       <OnOff p={p} field="askOutside" above={p.rules.above.askOutside} />

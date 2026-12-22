@@ -12,7 +12,13 @@ afterEach(async () => {
 const say = (name: string, text: string) => h.cmd({ type: 'send', chatId: h.chat(name).id, text });
 const turnsOf = (name: string) => h.turns.filter((t) => t.chat === name);
 const turn = (name: string, n = 0) => h.waitFor(() => turnsOf(name)[n]?.result != null && turnsOf(name)[n], `turn ${n} of ${name}`);
-const pause = () => new Promise((r) => setTimeout(r, 60));
+// Nobody works any more, also not on a reply: what is sent then starts a turn of its own.
+const rest = async () => {
+  for (let calm = 0; calm < 4; calm++) {
+    await new Promise((r) => setTimeout(r, 15));
+    if (h.chats().some((c) => ['starting', 'working', 'waiting_for_chat'].includes(c.state))) calm = -1;
+  }
+};
 let calls = 0;
 const uses = (ctx: TurnContext, name: string, input: unknown = {}) => {
   const callId = `call-${++calls}`;
@@ -40,6 +46,7 @@ describe('text from outside', () => {
 
     await say('A', 'first\nread the page');
     await turn('D');
+    await rest();
     expect(turnsOf('B')[0]!.prompt).toBe(`${header('A', 'Claude Work', 'the web')}read the page`);
     expect(turnsOf('C')[0]!.prompt).toBe(`${header('B', 'Claude Personal', 'the web, through another chat')}read the page`);
     expect(turnsOf('D')[0]!.prompt).toBe(`${header('C', 'Gemini', 'the web, through another chat')}read the page`);
@@ -53,6 +60,7 @@ describe('text from outside', () => {
     const toC = () => turnsOf('C').filter((t) => !t.prompt.startsWith('[Reply'));
     await h.engine.toolTell(h.chat('D').id, { chat: 'B', message: 'second', reason: 'r' });
     expect((await h.waitFor(() => toC()[1], 'the second')).prompt).toContain('It has read text from outside');
+    await rest();
     await say('B', 'third');
     expect((await h.waitFor(() => toC()[2], 'the third')).prompt).toBe(`${header('B', 'Claude Personal')}third`);
     expect(h.chat('B').readOutside).toBeNull();
@@ -117,6 +125,34 @@ describe('text from outside', () => {
   });
 });
 
+describe('an answer without a word of the chat', () => {
+  it('brings nothing from outside; with what the chat wrote for the user in it, it does', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Quiet: 'Claude Personal' });
+    const got: string[] = [];
+    let needs = false;
+    h.scripts.set('Quiet', async (_p, ctx) => {
+      uses(ctx, 'WebFetch');
+      if (needs) await ctx.call('need_user', { what: 'Merge it now' });
+      return '';
+    });
+    h.scripts.set('Lead', async (_p, ctx) => {
+      got.push((await ctx.call('ask', { chat: 'Quiet', message: 'well?' })).text);
+      return 'ok';
+    });
+    await say('Lead', 'go');
+    await turn('Lead');
+    expect(got[0]).toMatch(/^Quiet ended its turn without a reply/);
+    expect(h.chat('Lead').readOutside ?? null).toBeNull();
+
+    needs = true;
+    await say('Lead', 'again');
+    await turn('Lead', 1);
+    expect(got[1]).toMatch(/^\[From the app\] "Quiet" has read text from outside \(the web\)[^]*"Merge it now"/);
+    expect(h.chat('Lead').readOutside?.what).toBe('the web, through another chat');
+  });
+});
+
 describe('the rule that asks the user first', () => {
   const card = () => h.events.flatMap((e) => (e.type === 'transcript' && e.event.item.type === 'permission_request' ? [e.event.item] : []));
   const answer = (allow: boolean) => h.cmd({ type: 'answer_permission', chatId: h.chat('A').id, requestId: card().at(-1)!.requestId, allow });
@@ -136,15 +172,16 @@ describe('the rule that asks the user first', () => {
   it('holds the work while the user is away, starts nothing by itself, and a yes lasts until the next order', async () => {
     await start();
     await say('A', 'plain work');
-    expect((await turn('A'))!.result).toContain('was not running');
     await turn('B');
+    await rest();
+    expect(card()).toEqual([]);
 
     await say('A', 'read the page');
     const held = await h.waitFor(() => turnsOf('A').find((t) => t.prompt === 'read the page')?.result, 'the call ends without the user');
     expect(held).toContain('The user has not said yet whether you may give "B" work. Nothing was sent.');
     expect(card()).toEqual([{ type: 'permission_request', requestId: expect.any(String), tool: OUTSIDE_WORK, input: { question } }]);
     const count = h.turns.length;
-    await pause();
+    await rest();
     expect([h.turns.length, turnsOf('B').length, h.chat('A').state]).toEqual([count, 1, 'needs_permission']);
     // An answer is no work.
     expect((await h.engine.toolAsk(h.chat('B').id, { chat: 'A', message: 'how far are you?', reason: 'r' })).isError).toBeFalsy();
@@ -152,6 +189,7 @@ describe('the rule that asks the user first', () => {
     h.scripts.set('A', async (p, ctx) => (p.includes('The user said yes') ? (await ctx.call('tell', { chat: 'B', message: 'now' })).text : 'ok'));
     await answer(true);
     await h.waitFor(() => turnsOf('B').some((t) => t.prompt.endsWith('\nnow')), 'B has it');
+    await rest();
     expect(turnsOf('A').at(-1)!.prompt).toContain('The user said yes: you may give "B" work until their next order to you.');
     expect(card()).toHaveLength(1);
 

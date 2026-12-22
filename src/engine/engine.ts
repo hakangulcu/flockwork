@@ -1934,7 +1934,7 @@ export class Engine {
   private newMessage(m: Omit<Message, 'id' | 'at' | 'replyTo' | 'reason'> & Partial<Pick<Message, 'replyTo' | 'reason'>>): Message {
     const by = this.chats.get(m.from) ?? this.removed.get(m.from);
     const local = !!by && this.onlyAnswers(by);
-    const outside = by?.readOutside && { what: by.readOutside.what, sure: by.readOutside.sure };
+    const outside = 'readOutside' in m ? m.readOutside : by?.readOutside && { what: by.readOutside.what, sure: by.readOutside.sure };
     const message = this.saveMessage({ replyTo: null, reason: null, ...m, ...(local ? { byLocal: true } : {}), ...(outside ? { readOutside: outside } : {}), id: randomUUID(), at: this.iso() });
     if (m.status === 'delivered') this.hasRead(message);
     return message;
@@ -3027,7 +3027,7 @@ export class Engine {
       const said = new Set(same.flatMap((a) => a.said ?? []));
       const text = said.size ? `[Before it had every answer it waited for]\n${[...said].join('\n\n')}\n\n[Then, its final reply]\n${whole}` : whole;
       const missing = [...new Set(same.flatMap((a) => a.missing ?? []))];
-      this.answerAsk(rec, chat, [text, ...missing].join('\n\n'), { wake: !(rec.call === null && live.has(rec.from)) });
+      this.answerAsk(rec, chat, [text, ...missing].join('\n\n'), { wake: !(rec.call === null && live.has(rec.from)), wordless: !replied && !said.size && !missing.length });
     }
     // A question it read during the turn and left is its next turn.
     for (const { rec, d } of r.during.splice(0)) {
@@ -3124,7 +3124,7 @@ export class Engine {
       j.needs = j.needs.filter((a) => a !== ask);
       if (j.needs.length || !chat) continue;
       r!.jobs = r!.jobs.filter((x) => x !== j);
-      for (const a of j.askers) this.answerAsk(a, chat, a.said?.join('\n\n') ?? `${chat.name} ended its turn without a reply.`);
+      for (const a of j.askers) this.answerAsk(a, chat, a.said?.join('\n\n') ?? `${chat.name} ended its turn without a reply.`, { wordless: !a.said });
     }
   }
 
@@ -4612,21 +4612,23 @@ export class Engine {
     if (r) r.left = r.left.filter((a) => a !== rec);
   }
 
-  private answerAsk(rec: AskRec, by: Chat, text: string, opts: { wake?: boolean; reason?: string; summary?: string | null } = {}): void {
+  // wordless: the text is the app's alone, with no word of a chat, so nothing that one read from outside is in it.
+  private answerAsk(rec: AskRec, by: Chat, text: string, opts: { wake?: boolean; reason?: string; summary?: string | null; wordless?: boolean } = {}): void {
     const needs = by.needs?.length && !this.onlyAnswers(by) ? `\n\n[From the app] The user is shown already that "${by.name}" waits for them: ${by.needs.map((n) => `"${n.what}"`).join(', ')}. Do not ask them again for it.` : '';
-    if (!rec.done) this.store.atomic(() => this.settleAnswered(rec, by, text + needs, opts));
+    if (!rec.done) this.store.atomic(() => this.settleAnswered(rec, by, text + needs, { ...opts, wordless: opts.wordless && !needs }));
   }
 
-  private settleAnswered(rec: AskRec, by: Chat, text: string, opts: { wake?: boolean; reason?: string; summary?: string | null }): void {
+  private settleAnswered(rec: AskRec, by: Chat, text: string, opts: { wake?: boolean; reason?: string; summary?: string | null; wordless?: boolean }): void {
     this.finishAsk(rec);
     this.dropNotes({ id: rec.messageId, from: rec.from });
     const shown = this.onlyAnswers(by) ? asMaterial(by.name, text) : text;
-    const letter = this.answerLetter(by, rec.id, shown);
+    const outside = opts.wordless ? null : by.readOutside;
+    const letter = this.answerLetter(by, rec.id, shown, outside);
     // In the asker's hands: as the result of its call, or of another call that ends with the same text.
     const read = opts.wake === false || (!!rec.call && !rec.joined);
     if (!rec.silent) {
       this.setMessageStatus(rec.messageId, 'answered');
-      const m = this.newMessage({ from: by.id, to: rec.from, kind: 'answer', text, replyTo: rec.messageId, status: 'queued', reason: opts.reason ?? null, ...(opts.summary ? { summary: opts.summary } : {}) });
+      const m = this.newMessage({ from: by.id, to: rec.from, kind: 'answer', text, replyTo: rec.messageId, status: 'queued', reason: opts.reason ?? null, ...(opts.summary ? { summary: opts.summary } : {}), ...(opts.wordless ? { readOutside: undefined } : {}) });
       rec.answer = m.id;
       const asker = this.chats.get(rec.from);
       if (read && asker) this.handed(asker, m.id, rec.turn);
@@ -4642,7 +4644,7 @@ export class Engine {
     }
     if (rec.call || opts.wake === false) this.goesOn(rec.from, rec);
     if (rec.call) {
-      this.resolveCall(rec, { text: inFront(by.name, by.readOutside) + shown, answer: rec.answer });
+      this.resolveCall(rec, { text: inFront(by.name, outside) + shown, answer: rec.answer });
       return;
     }
     this.updateWaiting(rec.from);
@@ -7386,7 +7388,7 @@ export class Engine {
       q.resumes = [];
       this.updateWaiting(q.from);
       this.saveMessage({ ...m, to: to.id });
-      this.deliver(to, { text: this.letter(asker, m.text, m.summary), from: asker.id, waiter: q, messageId: m.id });
+      this.deliver(to, { text: this.letter(asker, m.text, m.summary, m.readOutside ?? null), from: asker.id, waiter: q, messageId: m.id });
     }
     // Of its notes on its own asks, those on an ask that moves are replaced by the list below, and the others stay with it.
     for (const a of own.filter((x) => moves(x) || toHeir(x))) this.dropNotes({ id: a.messageId, from: from.id });
