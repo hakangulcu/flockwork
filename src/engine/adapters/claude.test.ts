@@ -925,7 +925,7 @@ describe('claude adapter', () => {
         message: { role: 'user', content: 'This session is being continued from a previous conversation...' },
       }),
       // >256 KB trailing noise after the last assistant line so listClaudeChats misses model,
-      // while readClaudeTranscript's 2 MB tail still recovers it.
+      // while readClaudeTranscript still recovers it.
       JSON.stringify({ type: 'progress', pad: 'z'.repeat(300_000) }),
       // Earlier valid cost-state, newer valid cost-state, then invalid ones that must be ignored.
       JSON.stringify({ type: 'cost-state', sessionId: 'main-1', totalCostUSD: 0.42 }),
@@ -950,7 +950,7 @@ describe('claude adapter', () => {
 
     const tr = await readClaudeTranscript(acc, home, 'main-1');
     expect(tr).not.toBeNull();
-    expect(tr!.truncated).toBe(true);
+    expect(tr!.truncated).toBe(false); // the padding is nothing that the app uses
     expect(tr!.model).toBe('claude-sonnet-5-5');
     expect(tr!.costUsd).toBeCloseTo(1.200292, 6);
     expect(readClaudeSessionCost(mainFile)).toBeCloseTo(1.200292, 6);
@@ -966,9 +966,9 @@ describe('claude adapter', () => {
       ].join('\n') + '\n',
     );
     expect(readClaudeSessionCost(buriedFile)).toBeCloseTo(0.75, 6);
-    expect(tr!.userPrompts).toEqual(['fix token refresh']);
-    expect(tr!.entries.map((e) => e.item.type)).toEqual(['user_text', 'thinking', 'tool_call', 'tool_result', 'assistant_text']);
-    const result = tr!.entries[3]!.item;
+    expect(tr!.userPrompts).toEqual(['early prompt', 'fix token refresh']);
+    expect(tr!.entries.map((e) => e.item.type)).toEqual(['user_text', 'user_text', 'thinking', 'tool_call', 'tool_result', 'assistant_text']);
+    const result = tr!.entries[4]!.item;
     expect(result.type).toBe('tool_result');
     if (result.type === 'tool_result') {
       expect(result.text.length).toBeLessThan(4100);

@@ -154,7 +154,7 @@ export async function withPastAgents(file: string, lines: readonly string[], ent
       callOf.set(a.id, a.callId);
       add(a.from, { type: 'tool_call', callId: a.callId, name: 'Agent', input: { description: a.job, subagent_type: a.kind }, subagentOf: by });
       add(a.from, { type: 'subagent', callId: a.callId, status: 'started', description: a.job, agentId: a.id, kind: a.kind });
-      if (a.over) add(a.to, { type: 'subagent', callId: a.callId, status: 'done', description: '', ...(a.text ? { text: a.text } : {}) });
+      if (a.over) add(Math.max(a.to, a.from + 1), { type: 'subagent', callId: a.callId, status: 'done', description: '', ...(a.text ? { text: a.text } : {}) });
     }
   }
   return between(entries, more);
@@ -215,13 +215,15 @@ export function notified(content: unknown): { id: string; callId: string; status
   return status ? { id: word('task-id'), callId: word('tool-use-id'), status: status === 'completed' ? 'done' : 'failed', text: capText(/<result>([^]*)<\/result>/.exec(content)?.[1] ?? '', TEXT_MAX) } : null;
 }
 
-// Each of the others in front of the first line that is later.
+// The others at their time. In the same millisecond a report comes before what it wakes the chat to do, and a start behind the
+// line that says it.
 function between(entries: ImportedTranscriptEntry[], more: ImportedTranscriptEntry[]): ImportedTranscriptEntry[] {
-  more.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  const ends = ({ item }: ImportedTranscriptEntry) => item.type === 'subagent' && item.status !== 'started';
+  more.sort((a, b) => Date.parse(a.at) - Date.parse(b.at) || Number(ends(b)) - Number(ends(a)));
   const out: ImportedTranscriptEntry[] = [];
   let n = 0;
   for (const e of entries) {
-    while (n < more.length && more[n]!.at < e.at) out.push(more[n++]!);
+    for (; n < more.length && (more[n]!.at < e.at || (more[n]!.at === e.at && ends(more[n]!))); n++) out.push(more[n]!);
     out.push(e);
   }
   return [...out, ...more.slice(n)];

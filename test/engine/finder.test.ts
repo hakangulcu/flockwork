@@ -410,7 +410,7 @@ it('gives an agent to the order that caused it, however late it begins: of a wor
     const { steps } = await h.cmd<Trail>({ type: 'get_trail', of: { chatId, seq } });
     return steps.map((s) => `${steps.find((p) => p.id === s.parentId)?.name ?? '-'} > ${s.kind} ${s.name ?? s.text}: ${s.state}`);
   };
-  await until(async () => (await steps(name)).includes('w2 started'), 'the agents');
+  await h.waitFor(() => agents(name).some((s) => s.startsWith('- > w2: working')), 'the first look at the agents');
   expect(await trail(name)).toEqual([`- > order ${name}: done`, '- > agent hunt-faults: working', 'hunt-faults > agent job of w1: done', 'hunt-faults > agent job of w2: working']);
   expect(await trail('Now the docs')).toEqual(['- > order Now the docs: done', '- > agent Write docs: done', '- > command npm run docs: done']);
   expect(await trail('And the tests')).toEqual(['- > order And the tests: done']);

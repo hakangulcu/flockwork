@@ -293,6 +293,11 @@ class Builder {
     return n < 0 ? null : n;
   }
 
+  // Outside the app no line ends a turn. When an agent reports behind the last word of the chat, what comes next is woken by that.
+  private reportsAtRest({ item }: TranscriptEvent, own: TranscriptEvent | undefined): boolean {
+    return item.type === 'subagent' && (item.status === 'done' || item.status === 'failed') && own?.item.type === 'assistant_text' && this.outside(own) !== null && this.over([own]);
+  }
+
   // The last line of the chat's own turn. Outside it is the latest one: what an agent did before comes in behind it.
   private lastOwn(rows: readonly TranscriptEvent[]): TranscriptEvent | undefined {
     const inner = new Set<string>();
@@ -665,6 +670,7 @@ class Builder {
     let next = 0; // where another order begins
     let ended = 0; // the first line behind the end of a turn, until the next one begins with somebody's word
     let alone = false; // the CLI goes on by itself there
+    let own: TranscriptEvent | undefined; // the last thing that the chat itself did
     walk: for (let at = start.seq; ; ) {
       const page = this.src.rows(chatId, at, Infinity, PAGE);
       yield;
@@ -678,13 +684,16 @@ class Builder {
           next = e.seq;
           break walk;
         }
-        if (!w.open && ended && works(e)) {
+        if (!ended && this.reportsAtRest(e, own)) ended = e.seq;
+        if (works(e) || item.type === 'user_text') own = e;
+        if (ended && (!w.open || this.outside(e) !== null) && works(e)) {
           const by = reportIn(w.rows.slice(-BACK).filter((x) => x.seq >= ended));
           if (by && this.ownerOf(w, chatId, by, e.seq) === 'other') {
             next = ended;
             break walk;
           }
-          alone = true;
+          if (w.open) ended = 0;
+          else alone = true;
         }
         if (item.type === 'turn_end' || item.type === 'user_text') {
           ended = item.type === 'turn_end' ? e.seq + 1 : 0;
@@ -884,7 +893,59 @@ class Builder {
     }
     w.times.length = times; // the lines themselves say it when they are taken
     if (n >= FAR_MARKS) w.notes.push('Later turns of it may be missing here: they lie too far behind. Open the chat to see them.');
+    if (reports && this.outside(w.rows[0]!) !== null) yield* this.wokenOutside(w, chatId, next, out.turns);
     return out;
+  }
+
+  // Behind the next order of a chat outside the app: what reports of agents of this one woke it to do, and the agents that it
+  // started then, whose reports wake it once more.
+  private *wokenOutside(w: Walk, chatId: Id, next: number, turns: TranscriptEvent[]): Work<void> {
+    const working = new Set<string>(); // agents of this order
+    const ended = new Set<string>();
+    const calls = new Set<string>(); // of those that began here, or were called again
+    const follow = ({ item }: TranscriptEvent) => {
+      if (item.type === 'subagent' && item.status === 'started') working.add(item.callId);
+      else if (item.type === 'subagent' && item.status !== 'progress') {
+        working.delete(item.callId);
+        ended.add(item.callId);
+      }
+    };
+    for (const e of w.rows) follow(e);
+    let ours = false;
+    let by: string | null = null; // the agent whose report came last, while the chat was at rest
+    let own: TranscriptEvent | undefined;
+    let read = 0;
+    for (let at = next; read < LATER_ROWS && (ours || by || working.size); ) {
+      const page = yield* this.look(chatId, at, Infinity, PAGE);
+      if (!page.length) {
+        w.reached = ours;
+        return;
+      }
+      at = page.at(-1)!.seq + 1;
+      for (const e of page) {
+        const { item } = e;
+        if (this.reportsAtRest(e, own) && item.type === 'subagent') by = item.callId;
+        if (item.type === 'user_text') ours = false;
+        else if (by && works(e)) ours = this.ownerOf(w, chatId, by, e.seq) === 'ours';
+        if (works(e) || item.type === 'user_text') {
+          own = e;
+          by = null;
+        }
+        const begins = item.type === 'subagent' && item.status === 'started';
+        if (begins && !ours && ended.has(item.callId)) calls.delete(item.callId); // by another order
+        const its = item.type === 'tool_call' ? !!item.subagentOf && calls.has(item.subagentOf) : 'callId' in item && calls.has(item.callId);
+        if (ours || its) {
+          turns.push(e);
+          this.senders(w, e);
+          if (begins || (item.type === 'tool_call' && (its || STARTS.has(item.name)))) calls.add(item.callId);
+          follow(e);
+        } else {
+          read++;
+          if (item.type === 'subagent' && item.status !== 'started') follow(e);
+        }
+      }
+    }
+    if (read >= LATER_ROWS) w.notes.push('Later turns of it may be missing here: they lie too far behind. Open the chat to see them.');
   }
 
   /* ---------- steps ---------- */
@@ -901,8 +962,10 @@ class Builder {
     const last = this.lastOwn(w.rows);
     const outside = this.outside(start) !== null;
     const moved = !!last && this.outside(last) !== null && !chat?.found && !chat?.openElsewhere; // the chat goes on here, not this order
-    const busy = w.reached && (!answer || w.woken) && chat && !chat.removedAt && !moved ? BUSY[chat.state] : undefined;
     const how = last && this.ending(last, w.rows);
+    // Outside, a chat whose turn is over counts as working while any agent does, also one of another order.
+    const others = !!how?.over && this.outside(last!) !== null && !!chat?.agents?.some((a) => a.state === 'working') && !chat.agents.some((a) => a.state === 'working' && w.agents.has(a.callId));
+    const busy = w.reached && (!answer || w.woken) && chat && !chat.removedAt && !moved && !others ? BUSY[chat.state] : undefined;
     // A move or a copy may come days behind it.
     const end = w.rows.reduce((max, e) => (e.at > max && (e.item.type !== 'note' || cutOf(e.item.text)) ? e.at : max), start.at);
     step.at = start.at;
