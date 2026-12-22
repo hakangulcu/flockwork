@@ -2,6 +2,8 @@
 // between the limit and the end of its turn, while the app looks for an account, while the chat moves, or while it waits.
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { normalizedAccountKey } from '../../src/engine/accounts.js';
+import { parseSharingConsent } from '../../src/engine/sharing.js';
 import type { RuleSet, TranscriptItem } from '../../src/shared/protocol.js';
 import { gate, startHarness, type Harness, type TurnContext } from './harness.js';
 
@@ -28,8 +30,8 @@ const failure = (what: Promise<unknown>) => what.then(() => 'it worked', (e: Err
 const read = (name: string) => (h.engine as unknown as { readings: { refreshLimits(a: unknown): Promise<void> } }).readings.refreshLimits(h.account(name));
 const transcript = async (name: string) => (await h.cmd<{ item: TranscriptItem }[]>({ type: 'get_transcript', chatId: id(name), afterSeq: 0 })).map((e) => e.item);
 
-function rule(mode: 'order' | 'off'): Promise<unknown> {
-  const accounts = ACCOUNTS.map((a) => h.account(a.name).id);
+function rule(mode: 'order' | 'off', names = ACCOUNTS.map((a) => a.name)): Promise<unknown> {
+  const accounts = names.map((n) => h.account(n).id);
   const rules: RuleSet = {
     scope: { level: 'app' }, allowedAccounts: null, allowedProviders: null, defaults: { accountId: null, model: null, effort: null },
     mayPublish: null, maxChatAgeMinutes: null, handover: { mode, accounts }, text: '',
@@ -307,6 +309,24 @@ it('while it waits: opened in a terminal, it is at no limit any more, and room s
   await Promise.all([read('Work'), read('Personal')]);
   await wait();
   expect(prompts('A')).toHaveLength(1);
+});
+
+it('Keep separate: a cut turn passes over such an account, and does not leave one, also not for another one of its group', async () => {
+  await h.close();
+  const more = ['Third', 'Fourth'].map((name) => ({ ...ACCOUNTS[1]!, name, configDir: `~/.claude-${name}` }));
+  await start({ accounts: [...ACCOUNTS, ...more] });
+  await h.setup({ A: 'Work', B: 'Personal' });
+  const consent = { decidedAt: FAR, choices: {}, separate: true, group: 'separate:both' };
+  const accounts = Object.fromEntries(['Personal', 'Third'].map((n) => [normalizedAccountKey(h.account(n), h.dataDir), { ...consent, accountId: h.account(n).id }]));
+  (h.engine as unknown as { sharingConsent: unknown }).sharingConsent = parseSharingConsent(JSON.stringify({ accounts }));
+  await rule('order', ['Personal', 'Third', 'Fourth']);
+  looked.open();
+  full = { Work: FAR, Personal: FAR };
+  for (const name of ['A', 'B']) limited(name);
+  await Promise.all([send('A', 'the job'), send('B', 'the job')]);
+  await h.waitFor(() => h.chat('B').state === 'account_limit' && ['finished_unread', 'account_limit'].includes(h.chat('A').state), 'both ends');
+  await wait();
+  expect([at('A'), done('A'), at('B'), prompts('B').length]).toEqual(['Fourth', 1, 'Personal', 1]);
 });
 
 it('with the rule off, a chat on an account that reads as full still gets a message: only the account itself says no', async () => {

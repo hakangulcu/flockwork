@@ -34,15 +34,19 @@
 //   the account goes   At a limit the next one is tried; the user hears that their move failed.
 //
 // waits: it stands at its limit. Work may wait in it: a turn that was cut, or messages.
-//   the user writes    The brake is off. The rules let the chat move: choosing. Else it goes in, as a try, after what waited.
+//   the user writes    The brake is off. The rules let the chat move: choosing. Else it goes in, as a try, after the messages
+//                      that waited. Of a cut turn it says nothing.
 //   a chat writes      The rules let the chat move: choosing, and a cut turn goes on before it. Else it is refused.
-//   stop               What waits starts nothing any more: the next message has it go in front.
+//   stop               What waits starts nothing any more: messages go in front of the next one, a cut turn is not named.
 //   room               That is: a reset time passes, a reading shows it, an account is signed in. With the rules, and work that
-//                      waits, the chat goes on by itself, here or where there is room, as the brake allows. Without them the
-//                      user hears what waits once its reset has passed; with no reset time, work is tried each limitRetryMs.
+//                      waits, the chat goes on by itself, here or where there is room, as the brake allows. Without them:
+//                      - its reset time passes: the user hears what waits;
+//                      - a reading shows room before that: it is at no limit, and what waits stays there with no word of it;
+//                      - it has no reset time: messages are tried each limitRetryMs, a cut turn never, with no word of it.
 //   restart            With a reset time it waits on; one that passed meanwhile starts nothing, and the user hears what waits.
-//                      Without one it is at no limit, and what waited goes in front of its next turn.
-//   the account goes   It waits on, and may go on elsewhere; here only once the account is signed in again.
+//                      Without one it is at no limit, and what waited is as after a stop.
+//   the account goes   Signed out in the app while the chat's CLI lives: it is stopped. Else it waits on, and may go on
+//                      elsewhere; here only once the account is signed in again.
 //
 // Not a state of its own:
 // - The limit that a turn hit counts from the turn's end on (Hit). Until then a message goes into the turn, and in front of
