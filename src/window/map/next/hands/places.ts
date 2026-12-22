@@ -6,7 +6,7 @@ import type { Arrange } from '../../../../shared/arranged';
 import { REM, groupUnder, type Spot } from '../../arrange';
 import type { Rect } from '../../layout';
 import { half, reach, winged } from '../wings/paths';
-import { level, type Chat, type Model } from '../wings/model';
+import { level, one, wide, type Chat, type Model } from '../wings/model';
 import { talkRoom } from '../wings/world';
 import { ROOM, down, lay, letGo, type Box, type Laid, type Plan, type Unit } from './column';
 
@@ -47,13 +47,12 @@ export function ground(m: Model, c: Chat): Box[] {
   return [[-H, -c.card.up, H, c.card.dn], ...(winged(m, c, 'L') ? [[-c.ext.L, -up, -H, dn] as const] : []), ...(winged(m, c, 'R') ? [[H, -up, c.ext.R, dn] as const] : [])];
 }
 function planOf(m: Model): Plan {
-  const unit = (c: Chat): Unit => ({
-    id: c.id, kids: c.kids.map(unit), boxes: ground(m, c), left: c.ext.L, reach: reach(m, c), h: c.h!,
-    // What he said to it stands on the line to it, and what it says to those it leads behind it. Neither reaches into a column.
-    words: [...(c.parent ? [] : [[-c.ext.L - 240, -90, -c.ext.L - ROOM - 1, 4] as const]), ...(c.led.length ? [[c.ext.R + ROOM + 1, -90, Math.max(c.ext.R + ROOM + 1, reach(m, c) - ROOM - 1), 80] as const] : [])],
-  });
+  const unit = (c: Chat): Unit => ({ id: c.id, kids: c.kids.map(unit), boxes: ground(m, c), left: c.ext.L, reach: reach(m, c), h: c.h! });
+  // Beside a wing there is room for what he said; before a bare card it needs some.
+  const n = m.roots.length;
+  const you = { left: n > 1 ? one(m, 'him-r') + (n > 3 ? 66 : wide(m, 'fork')) + 12 : wide(m, 'him-wing'), card: wide(m, n > 1 ? 'him-many' : 'him-bare'), r: one(m, 'him-r') };
   return {
-    roots: m.roots.map(unit), mid: m.mid, half: half(m), places: m.places, head: m.head, gap: level(m, 'gap'),
+    roots: m.roots.map(unit), mid: m.mid, half: half(m), places: m.places, head: m.head, gap: level(m, 'gap'), you,
     groups: m.bunches.map((g) => ({ id: g.id, chats: g.chats.map((c) => c.id) })),
     talks: new Map([...m.talks].filter(([, t]) => t.a.parent !== t.b && t.b.parent !== t.a).map(([key, t]) => [key, talkRoom(m, t)])),
   };
@@ -67,8 +66,8 @@ function laidOut(plan: Plan, was: Laid | null): Laid {
     return lay({ ...plan, places: new Map(), groups: [], mid: null }, null);
   }
 }
-// Called once each frame. It is laid out again only when something is another one. Returns where what is nearest to him begins;
-// null: nobody is there.
+// Called once each frame. It is laid out again only when something is another one. Returns where he stands; null:
+// nobody is there.
 export function stand(m: Model): Laid['him'] | null {
   if (!m.roots.length) return (m.laid = null);
   const plan = planOf(m);
@@ -77,9 +76,9 @@ export function stand(m: Model): Laid['him'] | null {
   if (m.laid?.key !== key) {
     // The same places and groups again, as after an Undo: then who stood above whom holds again too.
     const arranged = JSON.stringify([[...m.places].sort(([a], [b]) => (a < b ? -1 : 1)), plan.groups.map((g) => [g.id, [...g.chats].sort()])]);
-    const { from, his, sides } = m.laid?.arranged === arranged ? m.laid : (m.stood.get(arranged) ?? m.laid ?? {});
-    m.laid = { key, arranged, ...laidOut(plan, m.laid && { ...m.laid, from: from ?? null, his: his ?? [], sides: sides ?? new Map() }) };
-    m.stood.set(arranged, { from: m.laid.from, his: m.laid.his, sides: m.laid.sides });
+    const known = m.laid?.arranged === arranged ? m.laid : (m.stood.get(arranged) ?? m.laid);
+    m.laid = { key, arranged, ...laidOut(plan, m.laid && { ...m.laid, ...known }) };
+    m.stood.set(arranged, { his: m.laid.his, sides: m.laid.sides, past: m.laid.past, holds: m.laid.holds, took: m.laid.took, blocks: m.laid.blocks });
   }
   for (const c of m.chats) ({ x: c.X, y: c.Y } = m.laid.at.get(c.id) ?? { x: c.X, y: c.Y });
   return m.laid.him;

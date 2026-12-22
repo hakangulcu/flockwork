@@ -302,7 +302,7 @@ export interface Model {
   opened: number | null; // when its chats were first known
   mid: { id: Id; y: number; instead?: { id: Id; y: number } } | null; // the one in the middle of them, and how high it stands; instead of whom
   laid: (Laid & { key: string; arranged: string }) | null; // where all stand now, and what that came from
-  stood: Map<string, Pick<Laid, 'from' | 'his' | 'sides'>>; // who stood above whom, for each way in which he arranged them while it is open
+  stood: Map<string, Pick<Laid, 'his' | 'sides' | 'past' | 'holds' | 'took' | 'blocks'>>; // who stood above whom and which rooms were given up, for each way in which he arranged them while it is open
   places: ReadonlyMap<Id, { x: number; y: number }>; // where he put chats (hands/places.ts)
   bunches: Bunch[]; // his groups
   joins: ReadonlySet<Id>; // chats that can be in one

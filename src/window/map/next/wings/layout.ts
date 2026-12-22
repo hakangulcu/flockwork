@@ -173,11 +173,7 @@ function hold(m: Model): void {
 }
 function place(m: Model): void {
   const him = stand(m);
-  if (!him) return;
-  // Beside a wing there is room for what he said; before a bare card it needs some.
-  const n = m.roots.length;
-  m.him.X = Math.min(him.left - (n > 1 ? one(m, 'him-r') + (n > 3 ? 66 : wide(m, 'fork')) + 12 : wide(m, 'him-wing')), him.card - wide(m, n > 1 ? 'him-many' : 'him-bare'));
-  m.him.Y = him.y;
+  if (him) [m.him.X, m.him.Y] = [him.x, him.y];
 }
 
 /* ---------- the wings of one chat ---------- */

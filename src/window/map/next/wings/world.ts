@@ -6,7 +6,7 @@ import type { Chat as Protocol, Id, Message, TranscriptEvent } from '../../../..
 import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Saying, type Squad, type Talk, type Trip, type Wing, isSilent, level, one, wide } from './model';
 import { clockOf } from '../../../calm/parts';
 import { FAILED, SILENT, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, silentFor, usedUp } from '../../../../shared/says';
-import { rowsOf } from '../hands/column';
+import { hisOf, rowsOf } from '../hands/column';
 import { type Arranged, BUNCH } from '../hands/places';
 import { beyondOf, farKey } from './beyond';
 import { clean, wrap } from './text';
@@ -231,8 +231,10 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
     for (const c of own) c.bunch = id;
     return own.length ? [{ id, name, all: ids, chats: own, frame: old.get(id) ?? { x: 0, y: 0, w: 0, h: 0 } }] : [];
   });
-  const rows = rowsOf(m.roots, m.mid?.id ?? null, m.places, m.bunches.map((g) => ({ id: g.id, chats: g.chats.map((c) => c.id) })));
-  const column = (id: Id | '') => (rows.get(id) ?? []).map((e) => m.byId.get(e.id) as Chat);
+  const groups = m.bunches.map((g) => ({ id: g.id, chats: g.chats.map((c) => c.id) }));
+  const his = hisOf(m.places, groups);
+  const rows = rowsOf(m.roots, m.mid?.id ?? null, his, groups.filter((g) => !his.has(g.chats[0]!)));
+  const column = (id: Id | '') => (rows.get(id) ?? []).filter((e) => !his.has(e.id)).map((e) => m.byId.get(e.id) as Chat);
   for (const c of chats) [c.led, c.away] = [column(c.id), !column(c.parent?.id ?? '').includes(c)];
   // One chat shows who its agents are: the one he pressed, else the first of those that have some.
   const open = m.unfolded ? m.byId.get(m.unfolded) : undefined;

@@ -512,7 +512,13 @@ it.each(['four', 'led', 'many', 'three'] as const)('%s: a chat that he moved bri
     const places = kept(dropped(m, m.held));
     m.held = null;
     put(m, day, places);
-    expect([which, x, y, corner(m, c)]).toEqual([which, x, y, to]);
+    // Let go on him it goes directly above or below him, else it stands where he let it go.
+    const stands = (n: Model, q: Chat) => {
+      const [off, high] = [Math.min(...ground(n, q).map((b) => q.y + b[1])) - n.him.y, Math.max(...ground(n, q).map((b) => q.y + b[3])) - n.him.y];
+      if (which === 'many' && x === -700) expect([corner(n, q).x, Math.round(Math.min(Math.abs(off), Math.abs(high)))]).toEqual([to.x, n.v['him-r'][0]! + 34]);
+      else expect([which, x, y, corner(n, q)]).toEqual([which, x, y, to]);
+    };
+    stands(m, c);
     c.kids.forEach((q, i) => expect(Math.hypot(q.x - c.x - apart[i]![0]!, q.y - c.y - apart[i]![1]!)).toBeLessThan(1));
     expect([which, x, y, covers(m), strays(m)]).toEqual([which, x, y, [], []]);
     settle(m);
@@ -520,7 +526,7 @@ it.each(['four', 'led', 'many', 'three'] as const)('%s: a chat that he moved bri
     // Tomorrow, in another window.
     const later = open(day, 1440, 900);
     put(later, day, places);
-    expect(corner(later, later.byId.get(c.id) as Chat)).toEqual(to);
+    stands(later, later.byId.get(c.id) as Chat);
   }
 });
 
@@ -595,7 +601,7 @@ it('a line never comes out of a card that it does not belong to, however the car
   const cases: Places[] = [
     ...[0, 40, -60].map((y): Places => ({ [a.id]: { x: 0, y: 900 }, [b.id]: { x: w + 40, y: 900 + y } })),
     { [a.id]: { x: 0, y: 900 }, [b.id]: { x: w + 40, y: 900 }, [c.id]: { x: 2 * w + 80, y: 900 } }, // three in a row
-    { [a.id]: { x: -w - 40, y: corner(m, lead).y + 240 } }, // before one that he did not move, and beside him
+    { [a.id]: { x: -w - 200, y: corner(m, lead).y } }, // before one that he did not move
     { [a.id]: { x: 0, y: 900 }, [kid.id]: { x: w + 40, y: 900 } }, // one that somebody leads, beside another one
     { [kid.id]: { x: corner(m, kid).x + w + 60, y: corner(m, kid).y } },
   ];
@@ -606,6 +612,31 @@ it('a line never comes out of a card that it does not belong to, however the car
       settle(m);
       read(m);
     }
+});
+
+it.each(['led', 'stress'] as const)('%s: words on a line move no card: they are not drawn while a card that he placed lies on them or nearer than 8, and come back', (which) => {
+  const day = dayOf(which, NOW);
+  const m = open(day, 2324, 1300);
+  rest(m);
+  byHand(m);
+  const c = m.roots.findLast((r) => !r.kids.length && !r.agents.length) ?? m.chats.findLast((r) => !r.kids.length)!;
+  const on = (w: Word, q: Chat, more: number) => {
+    const [x0, x1, y0, y1] = [w.x0, w.x1, w.y0, w.y1].map((v, i) => (v - (i < 2 ? m.tx : m.ty)) / m.k) as [number, number, number, number];
+    return x0 < q.x + half(m) + more && x1 > q.x - half(m) - more && y0 < q.y + q.h! / 2 + more && y1 > q.y - q.h! / 2 - more;
+  };
+  const loose = () => drawn(m).words.filter((w) => !m.chats.some((q) => on(w, q, 1)) && w.s !== 'You');
+  const before = loose();
+  const lines = before.filter((w) => /^(You, |to |from )/.test(w.s));
+  expect(lines.length).toBeGreaterThan(1);
+  const [k, tx, ty] = [m.k, m.tx, m.ty];
+  for (const w of lines) {
+    put(m, day, { [c.id]: { x: (w.x0 - tx) / k + 30, y: (w.y1 - ty) / k + 5 } }); // directly below them
+    [m.k, m.tx, m.ty] = [k, tx, ty];
+    expect([w.s, loose().filter((q) => on(q, c, 7)).map((q) => q.s)]).toEqual([w.s, []]);
+  }
+  put(m, day, {});
+  [m.k, m.tx, m.ty] = [k, tx, ty];
+  expect(loose().map((w) => w.s)).toEqual(before.map((w) => w.s));
 });
 
 it('a third chat let go on the lower half of the second card of a group: those two, he and the window stand still, and it comes directly below', () => {
@@ -659,7 +690,7 @@ it.each(['swarm', 'many', 'stress'] as const)('%s: after many drops anywhere no 
   let places: Places = {};
   for (let i = 0; i < 12; i++) {
     const c = m.chats[Math.floor(any(m.chats.length))]!;
-    places = kept(drag(m, c.id, any(3000) - 200 - c.x, any(3000) - 1500 - c.y).act, places);
+    places = kept(drag(m, c.id, any(3000) - 1000 - c.x, any(3000) - c.y).act, places);
     put(m, day, places);
     expect([i, c.name, covers(m), strays(m)]).toEqual([i, c.name, [], []]);
   }
