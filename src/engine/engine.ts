@@ -380,6 +380,7 @@ export interface EngineOptions {
   quietMs?: number; // a chat in a turn without a sign for this long counts as quiet
   quietCheckMs?: number; // how often that is checked
   interruptMs?: number; // how long an interrupted turn may take to end before its CLI is killed
+  goesOnMs?: number; // how long a CLI may take to go on with what its last agent brought back
   limitRetryMs?: number; // how often a chat at a limit without a reset time may try again
   loopMessages?: number; // after how many messages between two chats the user is asked
   stopTimeoutMs?: number; // how long shutdown waits for each chat's stop()
@@ -453,6 +454,7 @@ export class Engine {
   private readonly quietMs: number;
   private readonly quietCheckMs: number;
   private readonly interruptMs: number;
+  private readonly goesOnMs: number;
   private readonly quietTimer: NodeJS.Timeout;
   private quietChecked: number;
   private closing = false;
@@ -637,6 +639,7 @@ export class Engine {
     this.quietMs = options.quietMs ?? QUIET_MS;
     this.quietCheckMs = options.quietCheckMs ?? QUIET_CHECK_MS;
     this.interruptMs = options.interruptMs ?? INTERRUPT_MS;
+    this.goesOnMs = options.goesOnMs ?? GOES_ON_MS;
     this.started = new StartedChats({
       store: this.store,
       chat: (id) => this.chats.get(id),
@@ -3298,7 +3301,7 @@ export class Engine {
 
   private settleSoon(chat: Chat, r: Runtime): void {
     clearTimeout(r.over!.timer ?? undefined);
-    r.over!.timer = setTimeout(() => this.store.atomic(() => this.settle(chat, r)), GOES_ON_MS);
+    r.over!.timer = setTimeout(() => this.store.atomic(() => this.settle(chat, r)), this.goesOnMs);
     r.over!.timer.unref();
   }
 
