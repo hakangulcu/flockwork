@@ -24,9 +24,12 @@ export function countOf(model: Model, chats: readonly Chat[] = model.chats): Cou
   };
 }
 
+// Not "nobody waits for you": a chat at its limit does, in a way.
+export const NOBODY_WAITS = 'No question is open';
+
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
-// "8 chats and 23 agents at work", or nobody.
+// "8 chats and 23 agents at work"; nothing where nobody is.
 export function atWorkWords({ chats, agents }: Pick<Counts, 'chats' | 'agents'>): string {
   const who = [chats && many(chats, 'chat'), agents && many(agents, 'agent')].filter(Boolean).join(' and ');
-  return who ? `${who} at work` : 'Nobody is at work';
+  return who && `${who} at work`;
 }

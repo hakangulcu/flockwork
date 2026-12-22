@@ -467,9 +467,10 @@ export interface Top {
   silent: string | null;
 }
 export const doneIn = (c: Chat): number => c.done.length + c.past.filter((a) => a.state === 'done').length;
-export function topOf(m: Model): Top {
-  const work = m.chats.filter((c) => c.works).length;
-  const agents = countOf(m, m.agents).work;
+// at: who is at work, as all pages count it (counts.ts).
+export function topOf(m: Model, at?: { chats: number; agents: number }): Top {
+  const work = at?.chats ?? m.chats.filter((c) => c.works).length;
+  const agents = at?.agents ?? countOf(m, m.agents).work;
   const asks = m.chats.filter((c) => c.asks !== null);
   const silent = silentOnes(m);
   const who = work < m.chats.length ? `${work} of ${plural(m.chats.length, 'chat')}` : plural(work, 'chat');

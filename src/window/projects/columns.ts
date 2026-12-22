@@ -2,7 +2,7 @@
 // or ask, each under the one that started it; on its ground those that rest. No look, no sizes. Pure. ProjectsPage.tsx draws it.
 import { atWork, asksHim, steady, talks, teams, works, type MapAgent, type MapState, type Talk } from '../../shared/map-data';
 import type { Chat, Id, IsoTime, Provider } from '../../shared/protocol';
-import { chatSays, isNew, nameOf } from '../../shared/says';
+import { chatSays, isNew, nameIn } from '../../shared/says';
 import { lasted } from '../calm/parts';
 import { countOf } from '../counts';
 import type { Model } from '../model';
@@ -164,10 +164,12 @@ function join(model: Model, project: Id, all: readonly Piece[], spoken: Around['
       const other = model.named(id);
       if (!other || t.ageMs >= HOUR || (x.beyond && x.beyond.at >= t.lastAt)) continue;
       const where = other.projectId === project ? '' : `, in ${model.project(other.projectId)?.name ?? 'another project'}`;
-      x.beyond = { ...row, who: `${row.down ? 'from' : 'to'} ${nameOf(other).replace(/[.,…]+$/, '')}${where}` };
+      x.beyond = { ...row, who: `${row.down ? 'from' : 'to'} ${nameOf(model, other).replace(/[.,…]+$/, '')}${where}` };
     }
   });
 }
+
+const nameOf = (model: Model, c: Chat): string => nameIn(c, model.task(c.taskId)); // several tasks stand here, each with its own "Coder"
 
 function atWorkIn(model: Model, project: Id): { chats: number; agents: number } {
   const { chats, agents } = countOf(model, model.chats.filter((c) => c.projectId === project));
@@ -200,7 +202,7 @@ function pieceOf(model: Model, c: Chat, is: Is): Piece {
   const waitsFor = is === 'waits' ? model.named(c.waitingFor) : undefined;
   return {
     id: c.id,
-    name: nameOf(c),
+    name: nameOf(model, c),
     vendor: account.provider,
     account: account.name,
     is,
@@ -208,7 +210,7 @@ function pieceOf(model: Model, c: Chat, is: Is): Piece {
     at: says?.at ?? null,
     since: is === 'quiet' ? c.quietSince : null,
     until: is === 'limit' ? model.limitReset(c) : null,
-    waitsFor: waitsFor ? nameOf(waitsFor) : '',
+    waitsFor: waitsFor ? nameOf(model, waitsFor) : '',
     agents: {
       working,
       dots: (c.agents ?? []).map(({ id }) => ({ id, is: agents.get(id)!.state !== 'working' ? agents.get(id)!.state : model.offline ? 'stopped' : late.has(id) ? 'late' : 'working' })),
@@ -234,7 +236,7 @@ function restOf(model: Model, c: Chat, ready: ReadonlyMap<Id, string>): Rest {
   const says = saysOf(model, c);
   return {
     id: c.id,
-    name: nameOf(c),
+    name: nameOf(model, c),
     vendor: model.accountOf(c).provider,
     text: says?.kind === 'said' && !says.goesOn && !says.old ? says.text : '', // from the middle of its work, or before his last order: no result
     fresh: isNew([c], { now: model.now, merged: !!model.task(c.taskId)?.merged }),
@@ -247,7 +249,7 @@ function lastOf(model: Model, project: Id): Column['last'] {
   let last: Column['last'] = null;
   for (const c of model.chats) {
     const said = c.projectId === project ? c.words?.said : undefined;
-    if (said && !said.weak && said.at > (last?.at ?? '')) last = { chatId: c.id, name: nameOf(c), text: said.text, at: said.at };
+    if (said && !said.weak && said.at > (last?.at ?? '')) last = { chatId: c.id, name: nameOf(model, c), text: said.text, at: said.at };
   }
   return last;
 }
