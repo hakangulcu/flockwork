@@ -124,7 +124,7 @@ Every Claude or Gemini chat that you have open in a terminal, and every Claude C
 - **When you close it**, it stays on the map for 30 minutes. `/clear` or `/resume` in its terminal takes it off at once. Open it again and it is the same chat. The app deletes its own copy 14 days after you closed the chat, never the CLI's file. It keeps a chat that wrote with one of your chats in the app. While the switch below is off, nothing is deleted.
 - **Not shown**: runs without a terminal (`claude -p`, `agy -p`, programs) that no chat on the map started, chats in temporary folders, and a chat you have not written to yet, as its CLI has saved nothing of it.
 - **Remove** a chat or such a folder and it does not show by itself again. **Undo** shows for a few seconds. Switching off **Settings > Chats > Chats that are open in your terminals show here** turns all of this off.
-- **Continue here**, in the menu of its card and at the foot of its panel, makes it a chat of the app, on its real screen and with its whole conversation. If it is still open, there are two ways. **Once it is closed there** waits, while that panel is open, until you close it in its terminal, and then goes on by itself, once. **In a copy, now** (Claude only) goes on at once in a new session and leaves the open one as it is; that one no longer shows on the map. No turn starts until you write.
+- **Continue here**, in the menu of its card and at the foot of its panel, makes it a chat of the app, on its real screen and with its whole conversation. If it is still open, there are two ways. **Once it is closed there** waits, while that panel is open, until you close it in its terminal, and then goes on by itself, once. **In a copy, now** (Claude only) goes on at once in a new session and leaves the open one as it is; that one no longer shows on the map. No turn starts until you write. It then runs in **Auto**, whatever its mode was in the terminal: it does not ask you before each command.
 - A chat that goes on here is a normal chat: other chats can ask it, and the 14 days no longer count. Outside a task it reads only, as every chat there. Its project becomes yours too. In a folder without git, chats work but tasks do not.
 
 ## History
@@ -133,14 +133,14 @@ Every Claude or Gemini chat that you have open in a terminal, and every Claude C
 
 ## Importing outside chats
 
-**Import** lists your outside Claude and Gemini chats across all accounts, starting with those from the current project's repository and worktrees. Sessions created by Orchestrator (including removed chats) and subagent files are left out of the outside list.
+**Import** lists your outside Claude and Gemini chats across all accounts, starting with those from the current project's repository and worktrees. Sessions created by Orchestrator and subagent files are left out of the list; **Show removed app chats** adds the chats that you removed, those on a local model too. A chat that is new here runs in **Auto**, so it does not ask you before each command; one on a local model starts in **Ask first**, and a removed one keeps its mode.
 
 - Pick one or several chats and place them in **Shared** or an open task: each joins the map with its recent messages and a card built from its title, branch and recent prompts.
 - A chat placed in **Shared** keeps its own folder. A chat placed into a task works in the task's worktree: Claude copies and forks the session there, while Gemini starts fresh with a summary of what was said.
 - For a Claude chat still open in a terminal, you can **copy** it so you can write right away, or **link** it read-only until you close it in the terminal.
 - A chat that is open in a terminal, or that a script runs with `agy -p`, is **live and read only** here: the Terminal view shows each step as the CLI writes it, and what it does now in the last line. Text that is still being typed or streamed is not in its files, so it is not shown.
 - This works each time the chat is opened outside again, also after it went on in the app: the app ends its own idle CLI then, and sends what waits once the chat is closed there. When it is opened outside in the middle of a turn of the app, that turn ends first.
-- When an outside chat calls a Claude or Gemini chat by its session id, that one [shows under it by itself](chats-and-tasks.md#chats-that-a-chat-starts-with-a-command). While **Show the chats that are open on this Mac** is off, and for a chat it wrote to with Claude Code's own messaging, its panel offers to **Add** it.
+- When an outside chat calls a Claude or Gemini chat by its session id, that one [shows under it by itself](chats-and-tasks.md#chats-that-a-chat-starts-with-a-command). While **Chats that are open in your terminals show here** is off, and for a chat it wrote to with Claude Code's own messaging, its panel offers to **Add** it.
 - What two Claude chats outside the app wrote to each other in the last 24 hours shows on the map too, once both are in the app.
 - Original outside session files are never modified or deleted.
 
