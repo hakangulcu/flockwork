@@ -1087,8 +1087,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   };
   const viewTasks = shown !== 'all' ? model.openTasks(shown) : [];
   const ready = new Map(merges.size ? readyTasks(model, merges).map((t) => [t.taskId, `Ready to ${t.push ? 'push' : 'merge'}`]) : []);
-  const hasFolded = viewTasks.some((t) => folded.has(t.id));
-  const hasUnfolded = viewTasks.some((t) => !folded.has(t.id));
+  const hasFolded = !NEXT && viewTasks.some((t) => folded.has(t.id));
+  const hasUnfolded = !NEXT && viewTasks.some((t) => !folded.has(t.id));
   // All projects, before there is one.
   const nothing = (
     <main className="map" aria-label="Live map">
