@@ -18,6 +18,8 @@ import { SidePanel, type Panel } from './components/SidePanel';
 import { TrailView } from './components/Trail';
 import { OpenTrail } from './components/TrailButton';
 import { Settings, placeName, type Section, type SettingsAt } from './components/Settings';
+import { FirstSteps } from './calm/settings/FirstSteps';
+import { isNew } from './calm/settings/first';
 import { MapView } from './map/MapView';
 import type { ChatActs } from './map/chatItems';
 import { ChatWants } from './map/next/ChatWants';
@@ -1104,8 +1106,15 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const ready = new Map(merges.size ? readyTasks(model, merges).map((t) => [t.taskId, `Ready to ${t.push ? 'push' : 'merge'}`]) : []);
   const hasFolded = !NEXT && viewTasks.some((t) => folded.has(t.id));
   const hasUnfolded = !NEXT && viewTasks.some((t) => !folded.has(t.id));
+  // Home and All projects, before there is anything to show on them.
+  const firstSteps = NEXT && isNew(model) && (
+    <FirstSteps model={model} run={run} onAccount={(id) => openSettings('a:' + id)} onSettings={openSetup} onFolder={() => setDialog('first')}>
+      {offbar}
+      {toastBox}
+    </FirstSteps>
+  );
   // All projects, before there is one.
-  const nothing = (
+  const nothing = firstSteps || (
     <main className="map" aria-label="Live map">
       {offbar}
       <div className="over">
@@ -1312,7 +1321,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             />
           )}
           <div className="mid" hidden={!!fullChat}>
-            {page === 'home' && NEXT && (
+            {page === 'home' && firstSteps}
+            {page === 'home' && NEXT && !firstSteps && (
               <Suspense>
                 <NextHome
                   model={model}

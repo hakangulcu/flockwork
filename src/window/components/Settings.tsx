@@ -2,8 +2,10 @@
 // own behind their line. It lies over Home or the map, which stay as they are below it.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { LOOP_MESSAGES, type Id, type Provider, type RuleScope } from '../../shared/protocol';
+import { AccountCards, Use } from '../calm/settings/AccountCards';
 import { Model, shortPath } from '../model';
 import { useRuleDraft, type RuleDraft, type Unsaved } from '../ruleDraft';
+import { NEXT } from '../state/pages';
 import { useSession } from '../state/session';
 import { AccountLines, AccountLook, AccountNotes, AccountSignInRow, AccountStatus, AddAccountDialog, LocalModel, RemoveAccountDialog, SignOutDialog, useAccountDraft, type Add } from './accounts';
 import type { Run } from './chat';
@@ -20,6 +22,7 @@ import { AccountSharingEditor, AddAccountButton, SetupGuide } from './SetupGuide
 import { PolicyLines } from './PolicyLines';
 import { AccountIcon, Area, Button, IconButton, MessageBar } from './parts';
 import './settings.css';
+import '../calm/settings/settings.css';
 
 export type Section = 'accounts' | 'limits' | 'permissions' | 'chats' | 'projects' | 'look';
 // place: '' for the page itself, 'a:', 'p:' or 't:' with the id of an account, a project or a task, or 'share' (Set up accounts).
@@ -97,6 +100,7 @@ interface CardOf {
   id: string;
   name: string;
   end?: ReactNode;
+  parts?: readonly string[]; // what stands in this card in the new look and was one of its own: the way to it leads there
   body: ReactNode;
   bare?: boolean; // it draws its own card
 }
@@ -144,7 +148,7 @@ function Page({ model, at, from, guard, onBack, onGo, place, lead, sub, cards, d
     jumping.current = true;
     setTimeout(() => (jumping.current = false), 600);
     setSeen(id);
-    scroll.current?.querySelector(`[data-card="${id}"]`)?.scrollIntoView({ block: 'start', behavior: how });
+    scroll.current?.querySelector(`[data-card="${id}"],[data-part="${id}"]`)?.scrollIntoView({ block: 'start', behavior: how });
   };
   // Where the user came back to is where they left; else the card that was asked for.
   useLayoutEffect(() => {
@@ -220,7 +224,7 @@ function Page({ model, at, from, guard, onBack, onGo, place, lead, sub, cards, d
         {sub && <p className="note">{sub}</p>}
         <nav ref={nav} aria-label="Settings" hidden={cards.length < 2}>
           {cards.map((c) => (
-            <button key={c.id} type="button" data-to={c.id} aria-current={seen === c.id ? 'true' : undefined} onClick={() => jump(c.id, 'smooth')}>
+            <button key={c.id} type="button" data-to={c.id} aria-current={seen === c.id || c.parts?.includes(seen) ? 'true' : undefined} onClick={() => jump(c.id, 'smooth')}>
               {c.name}
             </button>
           ))}
@@ -305,7 +309,7 @@ function Main(props: SettingsProps) {
   const accounts = (
     <>
       {model.accounts.length === 0 && <NoAccounts />}
-      <AccountLines model={model} run={run} onGo={onGo} />
+      {NEXT ? <AccountCards model={model} run={run} onGo={onGo} /> : <AccountLines model={model} run={run} onGo={onGo} />}
       {app.apiKeySet && (
         <MessageBar tone="needs">
           <code>ANTHROPIC_API_KEY</code> is set where this app was started, so Claude chats may bill that key and not your plan. To use the plan, quit the app and start it without the key.
@@ -398,9 +402,18 @@ function Main(props: SettingsProps) {
           end: (
             <AddAccountButton model={model} onAdd={setAdding} />
           ),
-          body: accounts,
+          parts: NEXT ? ['limits'] : [],
+          body: NEXT ? (
+            <>
+              {accounts}
+              <h3 data-part="limits">{NAMES.limits}</h3>
+              <LimitLines {...p} />
+            </>
+          ) : (
+            accounts
+          ),
         },
-        { id: 'limits', name: NAMES.limits, body: <LimitLines {...p} /> },
+        ...(NEXT ? [] : [{ id: 'limits', name: NAMES.limits, body: <LimitLines {...p} /> }]),
         { id: 'permissions', name: NAMES.permissions, body: permissions },
         { id: 'chats', name: NAMES.chats, body: chats },
         {
@@ -510,6 +523,7 @@ function AccountPlace(props: SettingsProps & { id: Id }) {
           name: local ? 'Now' : 'Sign-in',
           body: (
             <>
+              {NEXT && <Use a={a} model={model} />}
               <AccountSignInRow a={a} model={model} run={run} onSignOut={() => setAsks('out')} />
               <AccountNotes a={a} model={model} run={run} />
               {(more || local) && <AccountStatus a={a} model={model} />}
@@ -526,7 +540,7 @@ function AccountPlace(props: SettingsProps & { id: Id }) {
         },
         ...(local && a.local ? [{ id: 'local', name: 'How it runs', body: <LocalModel a={a} draft={draft} /> }] : []),
         { id: 'sharing', name: 'What it shares', body: <AccountSharingEditor a={a} model={model} run={run} /> },
-        { id: 'name', name: 'Name and look', body: <AccountLook draft={draft} /> },
+        { id: 'name', name: NEXT ? 'Name' : 'Name and look', body: <AccountLook draft={draft} /> },
       ]}
       foot={
         <div className="set-files">
