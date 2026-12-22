@@ -270,7 +270,7 @@ function insideOf(model: Model, c: Chat, name: string, project: string, opened: 
     }
     const thing: Thing = { kind: 'team', chatId: c.id, name: t.name, agentIds: t.agents.map((a) => a.id) };
     const key = `${c.id}:${t.key}:${t.failed}:${t.working ? 'on' : 'over'}`;
-    if (t.failed) add(key, { is: 'failed', text: teamText(t), name: '', at: t.lastAt, thing });
+    if (agents.some((a) => a.state === 'failed')) add(key, { is: 'failed', text: teamText(t), name: '', at: t.lastAt, thing });
     else if (!t.working && t.done && goesOn) add(key, { is: 'came', text: teamText(t), name: '', at: t.lastAt, thing });
   }
   const came = out.filter((x) => x.is === 'came').sort(newest);

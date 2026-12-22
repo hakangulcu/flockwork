@@ -8,6 +8,7 @@ import { ClaudeOutsideAgents, type End } from './adapters/claude-outside-agents.
 import { GeminiAgents } from './adapters/gemini-agents.js';
 import { logOf } from './adapters/gemini-log.js';
 import { AgentTree } from './agents.js';
+import { presentAgents } from '../shared/says.js';
 
 const call = (callId: string, name: string, input: object, subagentOf: string | null = null): TranscriptItem => ({ type: 'tool_call', callId, name, input, subagentOf });
 const started = (callId: string, agentId: string): TranscriptItem => ({ type: 'subagent', callId, status: 'started', description: '', agentId });
@@ -19,7 +20,7 @@ function tree(...items: TranscriptItem[]) {
 }
 const states = (t: AgentTree) => (t.shown ?? []).map((a) => `${a.parentId ?? '-'} > ${a.id} (${a.name}): ${a.state}`);
 
-it('keeps the agents that ended, with what came out, past the next message as long as one of them works, and then lets all go', () => {
+it('keeps the agents that ended past the next message, and says which are of an earlier order: none, as long as one of them works', () => {
   const t = tree(
     started('c1', 'a'), // the CLI can tell of an agent before its call
     call('c1', 'Agent', { description: 'top', subagent_type: 'Plan' }),
@@ -32,9 +33,32 @@ it('keeps the agents that ended, with what came out, past the next message as lo
   );
   t.nextMessage();
   expect(states(t)).toEqual(['- > a (top): done', 'a > b (under): working', '- > c (other): done']);
+  const chat = {} as Chat;
+  t.on(chat);
+  expect(chat.agentsFrom).toBeUndefined();
   t.follow({ type: 'subagent', callId: 'c2', status: 'done', description: '' });
   t.nextMessage();
-  expect(t.shown).toBeUndefined();
+  t.on(chat);
+  expect(states(t)).toEqual(['- > a (top): done', 'a > b (under): done', '- > c (other): done']);
+  expect(presentAgents(chat)).toEqual([]);
+});
+
+it('keeps those that ended for a day, the newest three hundred, and counts the others', () => {
+  let now = Date.parse('2026-12-19T00:00:00Z');
+  const t = new AgentTree(() => new Date(now).toISOString());
+  const chat = {} as Chat;
+  for (let i = 0; i < 310; i++) {
+    now += 60_000;
+    t.follow(started(`c${i}`, `a${i}`));
+    t.follow({ type: 'subagent', callId: `c${i}`, status: 'done', description: '' });
+  }
+  t.nextMessage();
+  t.on(chat);
+  expect([chat.agents!.length, chat.agents![0]!.id, chat.agentsMore]).toEqual([300, 'a10', 10]);
+  now += 24 * 3_600_000 - 100 * 60_000; // of the last hundred minutes
+  t.nextMessage();
+  t.on(chat);
+  expect([chat.agents!.length, chat.agents![0]!.id, chat.agentsMore]).toEqual([101, 'a209', undefined]);
 });
 
 it('an agent whose call failed has failed, and one that is written to again works again', () => {

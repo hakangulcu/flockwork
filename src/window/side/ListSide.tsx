@@ -2,7 +2,7 @@
 import type { ReactNode } from 'react';
 import { wordsOf } from '../../shared/map-data';
 import type { Chat, ChatAgent, Message } from '../../shared/protocol';
-import { nameOf } from '../../shared/says';
+import { isPresent, nameOf } from '../../shared/says';
 import { Row, Sign, lasted } from '../calm/parts';
 import type { Model } from '../model';
 import { isSilent, lastSign } from './around';
@@ -22,7 +22,8 @@ export function TeamSide({ s, thing, c }: { s: SideProps; thing: ListOf<'team'>;
   const of = (state: ChatAgent['state']) => all.filter((x) => x.a.state === state);
   const quiet = of('working').filter((x) => isSilent(x.a, model.now, c.agents));
   const work = of('working').filter((x) => !quiet.includes(x));
-  const said = [!/^\d/.test(thing.name) && count(all.length, 'agent', MANY), of('working').length && `${of('working').length} at work`, of('done').length && `${of('done').length} finished`, of('failed').length && `${of('failed').length} failed`, of('stopped').length && `${of('stopped').length} stopped`];
+  const more = all.length === c.agents?.length ? (c.agentsMore ?? 0) : 0; // of the whole chat: those the list has no room for
+  const said = [!/^\d/.test(thing.name) && `${count(all.length, 'agent', MANY)}${more ? ` and ${more} more` : ''}`, of('working').length && `${of('working').length} at work`, of('done').length && `${of('done').length} finished`, of('failed').length && `${of('failed').length} failed`, of('stopped').length && `${of('stopped').length} stopped`];
   const one = new Set(all.map((x) => x.a.state)).size === 1; // the line above says already which ones
   return (
     <Frame s={s} thing={thing} name={thing.name} who={<Of model={model} c={c} onGo={s.onGo} />} about={<p className="s-words">{said.filter(Boolean).join(' · ')}</p>}>
@@ -32,6 +33,7 @@ export function TeamSide({ s, thing, c }: { s: SideProps; thing: ListOf<'team'>;
         <Some title={one ? '' : 'Finished'} of={newest(of('done'))} s={s} />
         <Some title={one ? '' : 'At work'} of={work} s={s} />
         <Some title={one ? '' : 'Stopped'} of={newest(of('stopped'))} s={s} />
+        {more > 0 && <p className="s-none">{more} more ended in the last 24 hours. What they brought is in the chat.</p>}
         {!all.length && <p className="s-none">These agents are no longer listed. What they brought is in the chat.</p>}
       </Body>
       <Foot to={<Go onClick={() => s.onGo({ kind: 'chat', id: c.id })}>{goTo(c)}</Go>}>Only {nameOf(c)} can write to them.</Foot>
@@ -42,7 +44,7 @@ export function TeamSide({ s, thing, c }: { s: SideProps; thing: ListOf<'team'>;
 export function AgentsSide({ s, thing }: { s: SideProps; thing: ListOf<'silent' | 'failed'> }) {
   const { model } = s;
   const chats = thing.chatId ? [model.chat(thing.chatId)!] : model.chats.filter((c) => s.project === 'all' || c.projectId === s.project);
-  const all = chats.flatMap((c) => (c.agents ?? []).filter((a) => (thing.kind === 'failed' ? a.state === 'failed' : isSilent(a, model.now, c.agents))).map((a) => ({ c, a })));
+  const all = chats.flatMap((c) => (c.agents ?? []).filter((a) => (thing.kind === 'failed' ? a.state === 'failed' && (!!thing.chatId || isPresent(c, a)) : isSilent(a, model.now, c.agents))).map((a) => ({ c, a })));
   const crashed = thing.kind === 'failed' && !thing.chatId ? chats.filter((c) => c.state === 'crashed') : []; // of itself, its own side says it
   const name = thing.kind === 'failed' ? (crashed.length ? `${all.length + crashed.length} failed` : `${count(all.length, 'agent', MANY)} failed`) : `${count(all.length, 'agent', MANY)} silent for more than 6 min`;
   return (

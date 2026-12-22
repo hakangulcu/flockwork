@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 57;
+export const PROTOCOL_VERSION = 59;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -472,9 +472,11 @@ export interface Chat {
   // Its CLI sent nothing since this time, for longer than the app waits (5 minutes); null = it gives signs, has no turn,
   // or waits for a chat, the user or its account.
   quietSince: IsoTime | null;
-  // The agents its CLI runs, and the ones they started, in the order they started. Missing: none. Those that ended stay
-  // until the chat gets its next message. Not kept on disk: they end with their CLI.
+  // The agents its CLI runs, and the ones they started, in the order they started. Missing: none. Those that ended stay for
+  // 24 hours, also over a restart of the app, but at most the newest 300. An agent whose parent has left stands alone.
   agents?: ChatAgent[];
+  agentsFrom?: IsoTime; // those that ended up to here did so for an earlier order: no news, and not of the present work (presentAgents)
+  agentsMore?: number; // so many more ended in the last 24 hours, and are not in the list
   // Its last turn is over, and this is the last command of it: it failed, and nothing in that turn ran it again with success.
   // Until the chat gets its next message. Null or missing: none, or the app does not know, as of what ran outside.
   failedCommand?: string | null;
@@ -1036,7 +1038,8 @@ export type EngineEvent =
   | { type: 'limits'; limits: AccountLimits }
   | { type: 'project'; project: Project }
   | { type: 'task'; task: Task }
-  | { type: 'chat'; chat: ChatNews } // with removedAt or leftAt set: it left the app
+  // With removedAt or leftAt set: it left the app. sameAgents: its agents are left out here, and are as the window has them.
+  | { type: 'chat'; chat: ChatNews; sameAgents?: true }
   | { type: 'commands'; chatId: Id; commands: SlashCommand[] } // when they change: with every step they would be most of what is sent
   // Agents of a chat that are new or changed, each as a whole; the others are as they were. When some leave, the chat is sent.
   | { type: 'agents'; chatId: Id; agents: ChatAgent[] }

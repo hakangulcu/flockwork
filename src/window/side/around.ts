@@ -1,5 +1,5 @@
 // The words under the name of what is open: who is around it, and since when. Each that names somebody is a way to go there. Pure.
-import { nameOf } from '../../shared/says';
+import { isPresent, nameOf } from '../../shared/says';
 import type { Chat, ChatAgent, Id, IsoTime } from '../../shared/protocol';
 import { clockOf, lasted } from '../calm/parts';
 import { foundPlace, type Model } from '../model';
@@ -55,9 +55,10 @@ export function aroundOf(model: Model, c: Chat): Word[] {
     ...some(kids.map((k): Word => ({ key: k.id, text: nameOf(k), to: { kind: 'chat', id: k.id } })), 'Leads '),
     ...team('work', work, `${many(work.length, 'agent')} at work`),
     ...(silent.length ? [{ key: 'silent', text: `${silent.length} silent`, to: { kind: 'silent' as const, chatId: c.id } }] : []),
-    ...(failed.length ? [{ key: 'failed', text: `${failed.length} failed`, is: 'failed' as const, to: { kind: 'failed' as const, chatId: c.id } }] : []),
+    ...(failed.length ? [{ key: 'failed', text: `${failed.length} failed`, ...(failed.some((a) => isPresent(c, a)) ? { is: 'failed' as const } : {}), to: { kind: 'failed' as const, chatId: c.id } }] : []),
     ...team('done', done, `${done.length} finished`),
     ...team('stopped', stopped, `${stopped.length} stopped`),
+    ...(c.agentsMore ? team('ended', agents, `${c.agentsMore} more ended today`) : []),
     ...some(
       [...talks].sort((a, b) => Number(near.has(b.id)) - Number(near.has(a.id)) || b.lastAt.localeCompare(a.lastAt)).map(({ id, n }): Word => ({ key: `talk ${id}`, text: `${many(n, 'message')} with ${nameOf(model.named(id)!)}`, to: { kind: 'talk', a: c.id, b: id } })),
     ),

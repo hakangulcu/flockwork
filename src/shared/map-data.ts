@@ -10,6 +10,7 @@
 import { WAITS_FOR_USER } from './describe.js';
 import type { AppState, Chat, ChatAgent, Id, IsoTime, Message, PairCount, TranscriptEvent } from './protocol.js';
 import { resultLine } from './result.js';
+import { isPresent } from './says.js';
 
 /* ---------- what it reads ---------- */
 
@@ -331,8 +332,8 @@ export function teams(chat: MapChat, now: number, was: readonly Team[] = []): Te
   }
 
   const signs = signsOf(all, parentOf);
-  const out = [...groups].map(([key, g]) => teamOf(key, g.name, false, g.agents.sort((a, b) => place.get(a.id)! - place.get(b.id)!), signs, parentOf, now));
-  for (const a of left) out.push(teamOf(a.id, a.name, true, [a], signs, parentOf, now));
+  const out = [...groups].map(([key, g]) => teamOf(key, g.name, false, g.agents.sort((a, b) => place.get(a.id)! - place.get(b.id)!), signs, parentOf, now, chat));
+  for (const a of left) out.push(teamOf(a.id, a.name, true, [a], signs, parentOf, now, chat));
   return steady(out.sort((x, y) => place.get(x.agents[0]!.id)! - place.get(y.agents[0]!.id)!), was);
 }
 
@@ -351,7 +352,7 @@ function signsOf(all: readonly MapAgent[], parentOf: (a: MapAgent) => MapAgent |
   return signs;
 }
 
-function teamOf(key: string, name: string, single: boolean, agents: MapAgent[], signs: ReadonlyMap<Id, number>, parentOf: (a: MapAgent) => MapAgent | undefined, now: number): Team {
+function teamOf(key: string, name: string, single: boolean, agents: MapAgent[], signs: ReadonlyMap<Id, number>, parentOf: (a: MapAgent) => MapAgent | undefined, now: number, chat: MapChat): Team {
   const n = { working: 0, done: 0, failed: 0, stopped: 0 };
   const by = parentOf(agents[0]!);
   let [startedAt, lastAt, one] = [agents[0]!.startedAt, '', true];
@@ -365,7 +366,7 @@ function teamOf(key: string, name: string, single: boolean, agents: MapAgent[], 
   const silent = agents.flatMap((a) => (a.state === 'working' ? [{ a, ms: Math.max(0, now - signs.get(a.id)!) }] : [])).sort((x, y) => y.ms - x.ms);
   const normal = silent.length >= BODY ? silent[Math.floor(silent.length / 2)]!.ms * MORE : 0;
   const late = silent.filter(({ ms }) => ms >= Math.min(LATEST_MS, Math.max(LATE_MS, normal)));
-  const failed = agents.filter((a) => a.state === 'failed').sort((x, y) => inOrder(y.endedAt ?? '', x.endedAt ?? ''));
+  const failed = agents.filter((a) => a.state === 'failed' && isPresent(chat, a)).sort((x, y) => inOrder(y.endedAt ?? '', x.endedAt ?? ''));
   return { key, name, single, by: (one && by?.id) || null, agents, odd: [...failed, ...late.map(({ a }) => a)], ...n, late: late.length, startedAt, lastAt };
 }
 

@@ -106,6 +106,10 @@ export class ClaudeOutsideAgents {
     this.dir = path.join(file.replace(/\.jsonl$/, ''), 'subagents');
   }
 
+  get lastOrder(): string | undefined {
+    return this.order ? iso(this.order) : undefined;
+  }
+
   // New lines of the chat's file, which its transcript has now.
   heard(lines: readonly string[], entries: readonly ImportedTranscriptEntry[]): void {
     for (const line of lines) if (line.includes('<task-notification>') && line.includes('"type":"queue-operation"')) this.notified(line);
@@ -196,7 +200,7 @@ export class ClaudeOutsideAgents {
       if (end && end !== 'soon' && end.at <= this.order) a.endedAt = end.at;
       else show(a);
     }
-    // While one works, those that ended since it began are part of the same work: see AgentTree.nextMessage.
+    // While one works, those that ended since it began are part of the same work. Of the others the app knows those of the day.
     const began = Math.floor(Math.min(...[...this.agents.values()].filter((a) => !over.has(a)).map((a) => a.startMs))); // the times of files have parts of a millisecond
     const past = new Set([...over].filter(([a, end]) => !shown.has(a) && end.at >= began).sort(([, x], [, y]) => y.at - x.at).slice(0, KEPT).map(([a]) => a));
     past.forEach(show);
@@ -470,9 +474,8 @@ export class ClaudeOutsideAgents {
     if (!this.leave) return;
     this.leave = false;
     if (!this.tree.shown) return;
-    this.tree.nextMessage();
+    const stay = this.tree.nextMessage(iso(this.order));
     this.news.changed = true;
-    const stay = new Set(this.tree.shown?.map((x) => x.id));
     for (const a of this.agents.values()) {
       if (!a.shown || stay.has(a.id)) continue;
       a.shown = false;

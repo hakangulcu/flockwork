@@ -263,6 +263,8 @@ export interface OutsideDeps {
   saveChat(chat: Chat): void;
   emitChat(chat: Chat): void;
   emit(event: EngineEvent): void;
+  tellAgents(chat: Chat, tree: AgentTree): void;
+  endedAgents(tree: AgentTree, chatId: Id, since?: IsoTime): void; // those the app knows of the last day, into this tree
   appendTranscriptAt(chatId: Id, at: IsoTime, item: TranscriptItem): void;
   markCompacted(chatId: Id): void;
   wrote(chat: Chat, entries: readonly ImportedTranscriptEntry[], model: string | null, leftOut: boolean): void; // new lines of an outside run, the model they name, and whether there were more in front of them
@@ -398,7 +400,7 @@ export class OutsideFollower {
     entry.agy?.agents.close();
     const tree = (entry.agy ?? entry.claude)?.tree;
     const chat = this.deps.getChat(chatId);
-    if (tree?.stop() && chat) this.showAgents(chat, tree);
+    if (tree?.stop() && chat) this.deps.tellAgents(chat, tree);
   }
 
   // A turn of the app begins: what the session file gets from here on is the app's. The session may have no id yet: a new
@@ -951,8 +953,8 @@ export class OutsideFollower {
     if (!agy) return void entry.agyLater.push(...fresh);
     for (const { item } of fresh) {
       if (item.type === 'user_text' && agy.tree.shown) {
-        agy.tree.nextMessage(); // what ended leaves
-        this.showAgents(chat, agy.tree);
+        agy.tree.nextMessage();
+        this.deps.tellAgents(chat, agy.tree);
       }
       this.agyItem(chat, agy, item);
     }
@@ -960,7 +962,7 @@ export class OutsideFollower {
 
   private agyItem(chat: Chat, agy: AgyAgents, item: TranscriptItem): void {
     if (item.type === 'tool_call' && item.name === 'invoke_subagent') agy.calls.set(item.callId, { callId: item.callId, name: item.name, args: (item.input ?? {}) as Call['args'] });
-    if (agy.tree.follow(item) && !agy.past) this.showAgents(chat, agy.tree);
+    if (agy.tree.follow(item) && !agy.past) this.deps.tellAgents(chat, agy.tree);
     const call = item.type === 'tool_result' ? agy.calls.get(item.callId) : undefined;
     if (!call || item.type !== 'tool_result') return;
     agy.calls.delete(item.callId);
@@ -990,7 +992,7 @@ export class OutsideFollower {
       const changed = tree.follow(item);
       if (agy.past) return void agy.past.push({ at: agents.when ?? at, item });
       this.deps.appendTranscriptAt(now.id, new Date(this.deps.now()).toISOString(), item);
-      if (changed) this.showAgents(now, tree);
+      if (changed) this.deps.tellAgents(now, tree);
     }, (line) => follows() && !agy.past && this.deps.unreadable(chat, [line]), (when) => this.agentsWrote(entry, when), (by) => follows() && this.deps.used(chat, by));
     agents.since = since ?? Date.now() - SILENT_MS;
     const agy: AgyAgents = { agents, tree, calls: new Map(), past: [] };
@@ -1014,9 +1016,10 @@ export class OutsideFollower {
     agy.past = null;
     // One that was done before the app ever saw it is history. What the app knew stays while the others work, and what was stopped.
     const told = this.deps.store.agentLines(chat.id);
-    tree.nextMessage((a) => a.state !== 'done' || told.states.has(a.callId));
+    tree.nextMessage(undefined, (a) => a.state !== 'done' || told.states.has(a.callId));
     if (past!.length) this.agyPast(chat, past!, told);
-    if (tree.shown) this.showAgents(chat, tree);
+    this.deps.endedAgents(tree, chat.id);
+    if (tree.shown) this.deps.tellAgents(chat, tree);
     this.agyStarts(chat, entry, entry.agyLater.splice(0));
   }
 
@@ -1035,9 +1038,9 @@ export class OutsideFollower {
     });
   }
 
-  private showAgents(chat: Chat, tree: AgentTree): void {
-    chat.agents = tree.shown;
-    this.deps.emit(tree.news(chat));
+  treeOf(chatId: Id): AgentTree | undefined {
+    const entry = this.watched.get(chatId);
+    return (entry?.agy ?? entry?.claude)?.tree;
   }
 
   // Claude keeps files of its own about each subagent, beside the session file; in Codex each has a session file.
@@ -1048,8 +1051,9 @@ export class OutsideFollower {
     const adapter = this.deps.getAdapter(codex ? 'codex' : 'claude');
     const since = adapter?.openSince ? adapter.openSince(chat.sessionId!) : 0;
     if (since === null && Date.now() - entry.followedAt < UNSURE_MS) return;
-    if (entry.claude?.file !== cursor.file) entry.claude = codex ? new CodexOutsideAgents(cursor.file) : new ClaudeOutsideAgents(cursor.file, () => this.toldAgents(chat.id));
-    const { claude } = entry;
+    const first = entry.claude?.file !== cursor.file;
+    if (first) entry.claude = codex ? new CodexOutsideAgents(cursor.file) : new ClaudeOutsideAgents(cursor.file, () => this.toldAgents(chat.id));
+    const claude = entry.claude!;
     const { entries, unreadable, offsets, changed } = await claude.look(since ?? 0, cursor.agents, cursor.floor ?? null);
     if (this.deps.closing() || this.watched.get(chat.id) !== entry) return;
     const known = cursor.agents;
@@ -1062,7 +1066,8 @@ export class OutsideFollower {
       entry.cursor = { ...cursor, agents: offsets };
     }
     this.agentsWrote(entry, claude.wroteMs);
-    if (changed) this.showAgents(chat, claude.tree);
+    if (first) this.deps.endedAgents(claude.tree, chat.id, claude.lastOrder);
+    if (changed) this.deps.tellAgents(chat, claude.tree);
   }
 
   private agentsWrote(entry: WatchEntry, at: number): void {

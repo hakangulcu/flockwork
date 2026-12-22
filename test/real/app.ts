@@ -118,7 +118,7 @@ export class Seen {
       for (const l of e.state.limits) this.limits.set(l.accountId, l);
       for (const c of e.state.chats) this.chat(c);
     } else if (e.type === 'chat') {
-      const chat = e.chat as Chat; // with its commands, for this connection names no protocol
+      const chat = { ...e.chat, ...(e.sameAgents ? { agents: this.chats.get(e.chat.id)?.agents } : {}) } as Chat; // with its commands, for this connection names no protocol
       this.chats.set(chat.id, chat);
       this.chat(chat);
     } else if (e.type === 'agents') {

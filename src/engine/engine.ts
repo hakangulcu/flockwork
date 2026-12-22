@@ -71,6 +71,7 @@ import {
   type Effort,
 } from '../shared/protocol.js';
 import { AgentTree } from './agents.js';
+import { EndedAgents } from './ended-agents.js';
 import { LastCommand } from './last-command.js';
 import { Stricter } from './stricter.js';
 import { agentsAtWork, describeTool, span } from '../shared/describe.js';
@@ -740,6 +741,7 @@ export class Engine {
       },
       { authTimeoutMs: options.authTimeoutMs },
     );
+    this.endedAgents = new EndedAgents(this.store, () => this.now());
     this.ownScreen = { claude: this.store.setting('claudeScreen') !== 'off', gemini: this.store.setting('geminiScreen') !== 'off', local: false, grok: false, codex: false };
     this.loopBrake = this.store.setting('loopBrake') !== 'off';
     this.opener = options.programs ? new Opener(options.programs, this.store) : null;
@@ -871,6 +873,8 @@ export class Engine {
     });
     this.outside = new OutsideFollower(
       {
+        tellAgents: (chat, tree) => this.tellAgents(chat, tree),
+        endedAgents: (tree, chatId, since) => this.endedAgents.into(tree, chatId, since),
         now: () => this.now(),
         closing: () => this.closing,
         store: this.store,
@@ -1155,7 +1159,7 @@ export class Engine {
         chat.limitModel = null;
       }
       chat.step = null;
-      delete chat.agents;
+      this.endedAgents.show(chat);
       chat.quietSince = null;
       chat.stopping = false;
       chat.runs = chat.screenWaits = null;
@@ -1299,6 +1303,13 @@ export class Engine {
 
   // An event as the windows get it. A line of a transcript can be a megabyte long, and was made into JSON to be stored.
   textOf(event: EngineEvent): string {
+    if (event.type === 'agents') this.toldAgents.set(event.chatId, this.chats.get(event.chatId)?.agents);
+    if (event.type === 'chat') {
+      // A chat is told at each step, and its agents can be three hundred: only when they are not the ones told last.
+      const { agents, ...chat } = event.chat;
+      if (agents && this.toldAgents.get(chat.id) === agents) return JSON.stringify({ type: 'chat', chat, sameAgents: true });
+      this.toldAgents.set(chat.id, agents);
+    }
     if (event.type !== 'transcript') return JSON.stringify(event);
     const { chatId, seq, at, item } = event.event;
     return `{"type":"transcript","event":{"chatId":${JSON.stringify(chatId)},"seq":${seq},"at":${JSON.stringify(at)},"item":${this.store.itemText(item)}}}`;
@@ -1315,6 +1326,9 @@ export class Engine {
     const chat = this.chats.get(id) ?? this.removed.get(id);
     return chat ? { type: 'chat', chat } : event;
   }
+
+  private readonly endedAgents: EndedAgents;
+  private readonly toldAgents = new Map<Id, Chat['agents']>(); // the list of each chat as the windows have it
 
   private emit(event: EngineEvent): void {
     if (event.type === 'snapshot') return [event, ...this.liveNow()].forEach((e) => this.emitNow(e)); // it begins the window anew
@@ -2517,7 +2531,7 @@ export class Engine {
         turnEnded: null,
         killed: Promise.resolve(),
         calls: new Map(),
-        agents: new AgentTree(() => this.iso()),
+        agents: this.treeOf(chatId),
         lastCommand: new LastCommand(),
         over: null,
         aside: false,
@@ -3924,9 +3938,42 @@ export class Engine {
   }
 
   private showAgents(chat: Chat, r: Runtime): void {
-    chat.agents = r.agents.shown;
-    this.emit(r.agents.news(chat));
+    this.tellAgents(chat, r.agents);
     if (!r.inTurn) this.betweenTurns(chat, r);
+  }
+
+  private treeOf(chatId: Id): AgentTree {
+    const tree = new AgentTree(() => this.iso());
+    this.endedAgents.into(tree, chatId);
+    return tree;
+  }
+
+  private tellAgents(chat: Chat, tree: AgentTree): void {
+    const { agentsFrom } = chat;
+    tree.on(chat);
+    const news = tree.news(chat);
+    this.endedAgents.keep(chat.id, news.type === 'agents' ? news.agents : (chat.agents ?? []), tree.gone);
+    this.emit(news);
+    if (news.type === 'agents' && chat.agentsFrom !== agentsFrom) this.emit({ type: 'chat', chat: { ...chat } });
+  }
+
+  // Those that ended more than a day ago leave, also in a chat that gets no message.
+  private agentsDayOver(): void {
+    try {
+      this.store.atomic(() => {
+        for (const id of this.endedAgents.dayOver()) {
+          const chat = this.chats.get(id);
+          if (!chat) continue;
+          const tree = this.outside.treeOf(id) ?? this.runtimes.get(id)?.agents;
+          tree?.tidy(this.iso());
+          if (tree?.shown) tree.on(chat);
+          else this.endedAgents.show(chat);
+          this.emit({ type: 'chat', chat: { ...chat } });
+        }
+      });
+    } catch (err) {
+      this.log(`could not let old agents go: ${appError(err)}`);
+    }
   }
 
   private atWork(r: Runtime): boolean {
@@ -4015,6 +4062,7 @@ export class Engine {
     const now = this.now();
     const slept = now - this.quietChecked - this.quietCheckMs;
     this.quietChecked = now;
+    this.agentsDayOver();
     for (const [id, r] of this.runtimes) {
       const chat = this.chats.get(id);
       if (!chat) continue;
@@ -5046,11 +5094,13 @@ export class Engine {
     r.lastSign = this.now();
     r.calls.clear();
     // A turn the CLI starts by itself goes on with what an agent of its brought back: the list stays.
+    this.endedAgents.into(r.agents, chat.id); // it may have been open elsewhere since
     if (!typed || d.text) {
       r.agents.nextMessage();
       r.lastCommand.nextMessage();
     }
-    chat.agents = r.agents.shown;
+    r.agents.on(chat);
+    this.endedAgents.keep(chat.id, [], r.agents.gone);
     chat.failedCommand = null;
     chat.step = this.stepNow(chat, r);
     // The CLI gets all of it as one prompt; the transcript keeps each with its own sender.
@@ -7937,7 +7987,7 @@ export class Engine {
       this.chats.delete(chat.id);
       this.removed.set(chat.id, chat);
       Object.assign(chat, { state: 'idle', step: null, quietSince: null, openElsewhere: false, closedAt: chat.closedAt ?? at, leftAt: at });
-      delete chat.agents;
+      for (const key of ['agents', 'agentsFrom', 'agentsMore'] as const) delete chat[key];
       this.saveChat(chat);
     }
     this.tidyFound();
@@ -8109,8 +8159,7 @@ export class Engine {
   // any continued chat, unless the place names its parent, and not as a task's coder.
   private bringBack(chat: Chat, place: Pick<Chat, 'projectId' | 'taskId' | 'cwd' | 'openElsewhere' | 'name'> & Partial<Pick<Chat, 'parentId'>>, from?: IsoTime): Chat {
     this.outside.stopWatching(chat.id);
-    // Nor what it did where it was open.
-    delete chat.agents;
+    this.endedAgents.show(chat);
     this.intoTask(chat, place, from);
     Object.assign(chat, { parentId: null, ...place, isCoder: false, openReason: null, state: 'idle', step: null, quietSince: null, removedAt: null, found: null, runsOn: undefined, closedAt: null, leftAt: null });
     this.removed.delete(chat.id);

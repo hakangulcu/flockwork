@@ -152,8 +152,14 @@ const STATES = [
   ['stopped', 'stopped'],
 ] as const;
 
+// Those of the present work: at work, or ended since the chat's last message. The others stay in the list for the day.
+export const isPresent = ({ agentsFrom = '' }: { agentsFrom?: IsoTime }, a: { endedAt: IsoTime | null }): boolean => !a.endedAt || a.endedAt > agentsFrom;
+export const presentAgents = <A extends { endedAt: IsoTime | null }>(c: { agents?: readonly A[]; agentsFrom?: IsoTime }): A[] => (c.agents ?? []).filter((a) => isPresent(c, a));
+
 // "41 agents: 1 failed, 38 at work, 2 done". '' for none, and when all of them ended before the chat's newest order.
-export function agentsSay({ agents = [], words }: { agents?: readonly { state: string; endedAt: IsoTime | null }[]; words?: Pick<ChatWords, 'orderAt'> }): string {
+export function agentsSay(c: { agents?: readonly { state: string; endedAt: IsoTime | null }[]; agentsFrom?: IsoTime; words?: Pick<ChatWords, 'orderAt'> }): string {
+  const { words } = c;
+  const agents = presentAgents(c);
   const n = agents.length;
   if (!n || agents.every((a) => a.endedAt && a.endedAt < (words?.orderAt ?? ''))) return '';
   const parts = STATES.flatMap(([state, word]) => {
