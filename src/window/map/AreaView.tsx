@@ -1,13 +1,12 @@
 // The areas of the map: a task or the chats outside tasks with their cards, a folded one as a slim line, a suggested task;
 // and what an area is from far, one card without its chats.
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
-import { AllowButton } from '../components/AllowButton';
 import { AccountIcon, Button, Chip, IconButton, Sign } from '../components/parts';
-import { ToolInput } from '../components/writePreview';
-import { Model, alternateModel, freeMoveAccount, inputText, modelLimitLabel, shortPath, wantsTo, writePreview, type Pending, type Shape } from '../model';
+import { Model, alternateModel, freeMoveAccount, modelLimitLabel, shortPath, type Shape } from '../model';
 import { chatsTitle } from '../taskFold';
 import { AgentFoot, AgentTree } from './AgentTray';
+import { Asks } from './Asks';
 import { ChatCard } from './ChatCard';
 import type { MapActs } from './MapView';
 import type { AreaBox, Rect } from './layout';
@@ -145,13 +144,7 @@ function Wants({ model, c, act }: { model: Model; c: Chat; act: MapActs }) {
       const info = model.infoOf(c);
       const p = info.open[0];
       if (!p) return look();
-      return (
-        <>
-          <AllowButton requestKey={`${c.id}:${p.requestId}`} onAllow={() => act.answer(c, p.requestId, true)} />
-          <Button onClick={() => act.answer(c, p.requestId, false)}>Deny</Button>
-          <Request key={p.requestId} p={p} of={info.open.length} />
-        </>
-      );
+      return <Asks key={p.requestId} id={c.id} p={p} of={info.open.length} onAnswer={(allow) => act.answer(c, p.requestId, allow)} />;
     }
     case 'question':
       return look(c.found ? 'Look' : 'Answer');
@@ -201,50 +194,6 @@ function Wants({ model, c, act }: { model: Model; c: Chat; act: MapActs }) {
     default:
       return look();
   }
-}
-
-// What a chat asks to do, in the room there is: of a path its end, where the file's name is. All of it opens over the map
-// when the user points at it, and stays after a click.
-function Request({ p, of }: { p: Pending; of: number }) {
-  const [pinned, setPinned] = useState(false);
-  const [over, setOver] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!pinned) return;
-    const off = (e: MouseEvent) => box.current?.contains(e.target as Node) || setPinned(false);
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.stopPropagation();
-      setPinned(false);
-    };
-    document.addEventListener('mousedown', off);
-    document.addEventListener('keydown', key, true);
-    return () => {
-      document.removeEventListener('mousedown', off);
-      document.removeEventListener('keydown', key, true);
-    };
-  }, [pinned]);
-  const text = inputText(p.input);
-  const path = writePreview(p.tool, p.input)?.path ?? (/^\S*\/\S*$/.test(text) ? text : null);
-  return (
-    <div className="request" ref={box} onMouseEnter={() => setOver(true)} onMouseLeave={() => setOver(false)}>
-      <button type="button" aria-expanded={pinned || over} title="Click to keep it open" onClick={() => setPinned(!pinned)}>
-        {of > 1 && <span>1 of {of}</span>}
-        <code className={path ? 'path' : ''}>
-          <bdi>{path ? shortPath(path) : text}</bdi>
-        </code>
-      </button>
-      {(pinned || over) && (
-        <div className="ask-pop" role="region" aria-label="Full request">
-          <p>
-            Wants to {wantsTo(p.tool)}
-            {of > 1 ? ` (1 of ${of})` : ''}
-          </p>
-          <ToolInput tool={p.tool} input={p.input} />
-        </div>
-      )}
-    </div>
-  );
 }
 
 /* ---------- a suggested task ---------- */

@@ -305,7 +305,7 @@ export function MapView(props: MapProps) {
     const map = mapRef.current!;
     let drag: { x: number; y: number; tx: number; ty: number; on: boolean } | null = null;
     const down = (e: PointerEvent) => {
-      if (e.button || (e.target as Element).closest('button,.toast,.ui-bar,.request,.over')) return;
+      if (e.button || (e.target as Element).closest('button,.toast,.ui-bar,.asks,.over')) return;
       drag = { x: e.clientX, y: e.clientY, tx: t.current.tx, ty: t.current.ty, on: false };
     };
     const moveP = (e: PointerEvent) => {
@@ -395,7 +395,7 @@ export function MapView(props: MapProps) {
   };
   const rectOfStop = (at: string): Rect | undefined => (project ? (t.current.far ? undefined : near_.cards[at]) ?? board.areas.find((a) => a.key === at) : farBoard.cards[at]);
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || (e.target as Element).closest('input,textarea,.ui-dots')) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || (e.target as Element).closest('input,textarea,.ui-dots,.ask-pop')) return;
     if (e.key === '+' || e.key === '=') zoom(1.25);
     else if (e.key === '-') zoom(1 / 1.25);
     else if (e.key === '0') fitAll();

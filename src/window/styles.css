@@ -132,6 +132,8 @@ pre.out{margin:var(--s4) 0;padding:var(--s8) var(--s12);border-radius:var(--r-ca
 
 /* what asks for the user's word */
 .permit{display:flex;flex-direction:column;gap:var(--s12);margin:0 0 var(--s20);padding:var(--s16);border-radius:var(--r-area);background:var(--needs-tint)}.side>.permit,.cv>.permit{margin:0 var(--s12) var(--s12);max-height:50%;overflow-y:auto}.permit>*{flex:none}
+/* a command as it is: its lines, all its spaces, and its signs in the order in which they run */
+.literal{direction:ltr;unicode-bidi:bidi-override;white-space:break-spaces;overflow-wrap:anywhere}
 .permit>p{font-weight:600;color:var(--needs)}.permit code{overflow-wrap:anywhere}
 .permit pre{max-height:240px;margin:0;padding:var(--s8) var(--s12);border-radius:var(--r-card);background:var(--area);line-height:20px;white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere}.permit details pre{margin-top:var(--s8)}
 .q{display:flex;flex-direction:column;gap:var(--s12)}.q p{font-weight:600}.opts{display:flex;flex-direction:column;gap:var(--s8)}

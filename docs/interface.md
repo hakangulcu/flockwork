@@ -111,7 +111,7 @@ Every Claude or Gemini chat that you have open in a terminal, and every Claude C
 
 - **Counts and badges.** Project tabs, the **need you** button and the Dock icon count every chat waiting for your answer, as well as chats that crashed, were cut off by a quit or gave no sign, until you open them.
 - **`need_user`.** A chat that cannot continue without you calls `need_user` — also during a turn started by another chat — showing what it waits for on its card and triggering a notification. Writing to the chat (not a `/command`), stopping it or pressing **Done** in its view clears the need.
-- **`need you` queue and card previews.** Pressing **need you** opens a queue with each waiting chat's full command or question, explicit **Allow** and **Deny** buttons, and a **Filter list** toggle for the sidebar. On the map, pointing at the command in the last line of an area, or clicking it, shows all of it without opening the chat.
+- **`need you` queue and card previews.** Pressing **need you** opens a queue with each waiting chat's full command or question, explicit **Allow** and **Deny** buttons, and a **Filter list** toggle for the sidebar. On the map, a command that fits on the last line of its area can be allowed there. Any other request has **See what**, which opens all of it over the map, each line and with signs that cannot be seen written out, with **Allow** and **Deny** at its end. Pointing at the command shows it too.
 
 ## Keyboard shortcuts
 

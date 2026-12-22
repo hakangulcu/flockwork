@@ -1,8 +1,11 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { AppState, Chat, ChatAgent, Message, Task } from '../../shared/protocol';
 import { makeDemo } from '../demo/data';
 import { Model } from '../model';
 import { initialState, reduce } from '../state/reducer';
+import { Asks } from './Asks';
 import { areaText, areasOf, mapAreas, quietAreas, saysOf, stateOf, talksOf } from './scene';
 import { feetOf, linesOf } from './tray';
 
@@ -57,6 +60,13 @@ describe('the words on a card', () => {
     expect(model.chats.slice(0, 3).map((c) => saysOf(model, c))).toEqual(['Waits for b', 'Nothing new for 14 min', '2 agents at work']);
     expect(saysOf(model, model.chat('c')!, true)).not.toContain('agents');
   });
+});
+
+it('a request has no Allow until it is known that all of it can be read, and shows signs that cannot be seen', () => {
+  const html = renderToStaticMarkup(createElement(Asks, { id: 'a', p: { requestId: 'r', tool: 'Bash', input: { command: 'ls \u202e~' } }, of: 1, onAnswer() {} }));
+  expect(html).toContain('>See what<');
+  expect(html).not.toContain('>Allow<');
+  expect(html).toContain('ls ⟨U+202E⟩~');
 });
 
 describe('who talks to whom', () => {

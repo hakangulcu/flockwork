@@ -1,8 +1,8 @@
-// Shared Allow button used everywhere a permission request can be approved.
-// Prevents double-clicks, held Enter/Space, or newly-appeared/shifted requests from approving by accident.
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+// The buttons that answer a request of a chat: Allow, Deny, and those of a question. A double click, a held key, or a click
+// that was meant for what stood there before must not answer the next request.
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ALLOW_HOLD_MS, getLastAllowAt, markAllowAt, mayAllow } from '../allowGuard';
-import { Button } from './parts';
+import { Button, type ButtonKind } from './parts';
 
 export interface AllowButtonProps {
   requestKey: string; // unique per (chat, request) so "1 of 2" -> "2 of 2" resets the hold
@@ -11,7 +11,23 @@ export interface AllowButtonProps {
   onAllow(): void;
 }
 
-export function AllowButton({ requestKey, place, small, onAllow }: AllowButtonProps) {
+export const AllowButton = ({ onAllow, ...rest }: AllowButtonProps) => (
+  <RequestButton kind="filled" wait="Wait a moment before allowing" onPress={onAllow} {...rest}>
+    Allow
+  </RequestButton>
+);
+
+export function RequestButton({ requestKey, place, small, kind, title, wait, disabled, onPress, children }: {
+  requestKey: string;
+  place?: string | number;
+  small?: boolean;
+  kind?: ButtonKind;
+  title?: string;
+  wait?: string; // its title while it does not take a press yet
+  disabled?: boolean;
+  onPress(): void;
+  children: ReactNode;
+}) {
   const ref = useRef<HTMLButtonElement>(null);
   const shownAt = useRef(Date.now());
   const prevPos = useRef<{ left: number; top: number } | null>(null);
@@ -56,11 +72,12 @@ export function AllowButton({ requestKey, place, small, onAllow }: AllowButtonPr
     <Button
       ref={ref}
       type="button"
-      kind="filled"
+      kind={kind}
       small={small}
+      disabled={disabled}
       className={armed ? undefined : 'cooling'}
       aria-disabled={!armed || undefined}
-      title={armed ? undefined : 'Wait a moment before allowing'}
+      title={armed ? title : (wait ?? title)}
       onKeyDown={(e) => {
         if (e.key !== 'Enter' && e.key !== ' ') return;
         if (e.repeat || !check(0, e.repeat)) {
@@ -74,10 +91,10 @@ export function AllowButton({ requestKey, place, small, onAllow }: AllowButtonPr
           return;
         }
         markAllowAt(Date.now());
-        onAllow();
+        onPress();
       }}
     >
-      Allow
+      {children}
     </Button>
   );
 }
