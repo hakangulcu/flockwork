@@ -234,21 +234,23 @@ function follow(m: Model): void {
   const o = m.byId.get(id.replace(/^done:/, ''));
   const t = m.talks.get(id);
   if (o?.is === 'agent') reveal(m, o.x, o.y, 170, covered);
-  else if (o) reveal(m, o.X, o.Y, half(m), covered);
+  else if (o) reveal(m, o.X, o.Y, half(m), covered, (o.h ?? 0) / 2);
   else if (t) reveal(m, Math.max(t.a.X, t.b.X), (t.a.Y + t.b.Y) / 2, half(m), covered);
   const far = m.beyond.find((f) => farKey(f) === id);
   if (far) reveal(m, far.here.X, farY(far), half(m), covered);
 }
 const roomOf = (m: Model) => `${m.VW} ${m.VH}`;
-// wide: half of its width on the map.
-function reveal(m: Model, x: number, y: number, wide: number, covered: number): void {
+// wide, high: half of its width and height on the map.
+function reveal(m: Model, x: number, y: number, wide: number, covered: number, high = 0): void {
   const room = m.VW - covered;
   if (room < 100) return; // the side has the whole window
   const [k, tx, ty] = m.auto ? wanted(m) : (m.aim ?? [m.k, m.tx, m.ty]);
   const [sx, sy, w] = [x * k + tx, y * k + ty, wide * k];
   // One that is wider than the room shows its left end, where its name begins.
   const dx = sx - w < 24 || 2 * w > room - 48 ? 24 + w - sx : sx + w > room - 24 ? room - 24 - w - sx : 0;
-  const dy = sy < 80 ? 80 - sy : sy > m.VH - 90 ? m.VH - 90 - sy : 0;
+  // Its upper edge stands clear of the sentence at the top left, its lower one of the tools; of a very high one the upper edge counts.
+  const least = high * k + (sx + dx - w < m.top.right + 14 ? m.top.bottom + 14 : 20);
+  const dy = sy < Math.max(80, least) ? Math.max(80, least) - sy : Math.min(0, Math.max(least, m.VH - Math.max(90, high * k + 72)) - sy);
   if (Math.abs(dx) + Math.abs(dy) < 0.5) return;
   m.back ??= { auto: m.auto, look: [k, tx, ty], room: roomOf(m) };
   m.auto = false;
