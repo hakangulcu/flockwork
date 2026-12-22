@@ -27,6 +27,7 @@ export function Tree(props: {
   onNeedsOnly(on: boolean): void;
   history: boolean; // shows in the side panel
   onHistory(): void;
+  onClose(): void;
 }) {
   const { model, view, sel, only, needsOnly, folded } = props;
   const navRef = useRef<HTMLElement>(null);
@@ -274,7 +275,10 @@ export function Tree(props: {
         </>
       ) : view === 'all' ? (
         <>
-          <h3>Projects</h3>
+          <h3>
+            Projects
+            <button onClick={props.onClose}>Close</button>
+          </h3>
           {model.projects.map((p) => {
             const l = live.filter((c) => c.projectId === p.id);
             const projOpen = openProjs.includes(p.id);

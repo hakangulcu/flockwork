@@ -960,25 +960,25 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       {offbar}
       <div className="over">
         <Empty>
-        <p>{model.app.showOpenChats ? 'No chat is open on this Mac: start one here, or in a terminal, and it shows here by itself.' : 'No chats yet: start one here.'}</p>
-        {noAccount && <p>{noAccount}</p>}
-        <Actions>
-          {noAccount && (
-            <Button kind="filled" onClick={openSetup}>
-              Open Settings
+          <p>{model.app.showOpenChats ? 'No chat is open on this Mac: start one here, or in a terminal, and it shows here by itself.' : 'No chats yet: start one here.'}</p>
+          {noAccount && <p>{noAccount}</p>}
+          <Actions>
+            {noAccount && (
+              <Button kind="filled" onClick={openSetup}>
+                Open Settings
+              </Button>
+            )}
+            <Button kind={noAccount ? 'text' : 'filled'} title="First you choose the folder it works in" onClick={openNewChat}>
+              New chat
             </Button>
-          )}
-          <Button kind={noAccount ? 'text' : 'filled'} title="First you choose the folder it works in" onClick={openNewChat}>
-            New chat
-          </Button>
-        </Actions>
+          </Actions>
         </Empty>
       </div>
       {toastBox}
     </main>
   );
-  // Once seen, the map keeps its place and its zoom behind the other pages and a full-size chat. It is not drawn again there: it stays the
-  // same element.
+  // Once seen, the map keeps its place and its zoom behind the other pages and a full-size chat. It is not drawn again there: it
+  // stays the same element.
   if (shown !== 'all' && !fullChat)
     mid.current = (
       <>
@@ -1101,6 +1101,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           onNeedsOnly={setNeedsOnly}
           history={panel === 'history'}
           onHistory={() => (panel === 'history' ? shutAll() : openHistory())}
+          onClose={() => setTreeOpen(false)}
         />}
         {fullChat && (
           <ChatView
