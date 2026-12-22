@@ -30,7 +30,7 @@ export function whyNoScreen(model: Model, c: Chat): string | null {
 
 export function NoScreen({ model, c }: { model: Model; c: Chat }) {
   const why = whyNoScreen(model, c);
-  return why && <MessageBar>{why}</MessageBar>;
+  return why && <p className="cp-foot">{why}</p>;
 }
 
 const HINT_MS = 400;
@@ -98,7 +98,6 @@ export function Screen(props: {
           onAnswer={(allow) => void run({ type: 'answer_permission', chatId: c.id, requestId: o.requestId, allow }).then(() => props.onAnswered(c.id, o.requestId))}
         />
       ))}
-      {c.screenWaits && <MessageBar tone="needs">{c.screenWaits}</MessageBar>}
       {c.runs === 'screen' ? (
         <Live c={c} run={run} draft={props.draft} onDrafted={props.onDrafted} />
       ) : starts || c.state === 'starting' ? (

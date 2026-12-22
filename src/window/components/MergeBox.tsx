@@ -10,7 +10,8 @@ type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
 
 const ASK: Record<CoderJob, string> = { commit: 'Ask the coder to commit', merge: 'Let the coder resolve it', pull: 'Let the coder merge them' };
 
-export function MergeBox({ t, coder, run }: { t: Task; coder: Chat | undefined; run: Run }) {
+// onFinish: the task can be closed from here, the main thing to do once its work is in.
+export function MergeBox({ t, coder, run, onFinish }: { t: Task; coder: Chat | undefined; run: Run; onFinish?(): void }) {
   const [m, setM] = useState<MergeState | null>(null);
   const [error, setError] = useState('');
   const [doing, setDoing] = useState<'merge' | 'push' | 'look' | 'ask' | null>(null);
@@ -106,7 +107,15 @@ export function MergeBox({ t, coder, run }: { t: Task; coder: Chat | undefined; 
         </Box>
       );
     case 'landed':
-      return <Box title={`${m.branch} is in ${m.base}`} text="Finish task, below, closes it when you are done with it." />;
+      return (
+        <Box title={`${m.branch} is in ${m.base}`} text="Finish closes the task when you are done with it.">
+          {onFinish && (
+            <Button kind="filled" onClick={onFinish}>
+              Finish task
+            </Button>
+          )}
+        </Box>
+      );
     case 'ready':
     case 'pushed': {
       const push = m.way === 'push';

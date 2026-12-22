@@ -3,6 +3,7 @@
 :root{color-scheme:light dark;
   /* surfaces: one step from the one below. --float: what lies over the others (menus, dialogs, tips) */
   --back:light-dark(#e9ecf1,#16181d);--area:light-dark(#ffffff,#1f2229);--card:light-dark(#f1f3f7,#2a2e37);--float:light-dark(#ffffff,#2a2e37);--screen:light-dark(#ffffff,#111318);
+  --code:light-dark(#f1f3f7,#111318); /* code and changes in a conversation, as on a screen */
   --well:var(--card); /* a field, or a block of code: a card on an area, an area on a card */
   /* text and lines */
   --text:light-dark(#1a1d24,#f1f2f5);--second:light-dark(#545b69,#a8adba);--faint:light-dark(#5e6573,#949aaa);--line:light-dark(#c5cbd6,#454b59);

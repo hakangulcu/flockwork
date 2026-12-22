@@ -37,10 +37,6 @@ summary{cursor:pointer;font-size:var(--small);color:var(--second)}
 .toast{display:flex;align-items:center;flex:none;gap:var(--s16);max-width:100%;min-height:40px;padding:var(--s8) var(--s16);border-radius:var(--r-area);background:var(--float);box-shadow:var(--shadow);overflow-wrap:anywhere;pointer-events:auto}
 .offbar{position:absolute;left:50%;top:var(--s16);transform:translateX(-50%);z-index:6;width:max-content;max-width:90%;box-shadow:var(--shadow)}.ui-bar.offbar.needs{background:color-mix(in srgb,var(--needs) 14%,var(--float))}
 
-/* a chat's account and model, and how full its context is */
-.acc{display:flex;align-items:center;gap:var(--s8);color:var(--second);white-space:nowrap}.acc>svg.ic{color:var(--c)}.acc :is(.m,.moved){overflow:hidden;text-overflow:ellipsis}.acc .m{margin-left:auto}
-.ctx{display:flex;align-items:center;gap:var(--s8);font-size:var(--small);color:var(--second);white-space:nowrap}.ctx .tok{flex:1}.ctx u{flex:1;height:4px;border-radius:var(--r-round);background:var(--line)}.ctx u i{display:block;height:100%;border-radius:var(--r-round);background:var(--faint)}.ctx.full u i{background:var(--needs)}
-.heat{flex:none}.heat.warm{color:var(--needs)}
 
 /* ---------- Messages, under the map ---------- */
 .log{display:flex;flex-direction:column;flex:none;position:relative;border-width:var(--s8) 0 var(--s8) var(--s8);border-radius:var(--s20)}.tree~.mid .log{border-left-width:0}.mid:has(+.side[hidden]) .log{border-right-width:var(--s8)}
@@ -62,73 +58,10 @@ summary{cursor:pointer;font-size:var(--small);color:var(--second)}
 .split.top{left:0;right:0;top:-8px;height:8px;cursor:row-resize}.split.top::after{left:0;right:0;top:3px;height:2px}
 .split.left{top:0;bottom:0;left:-8px;width:8px;cursor:col-resize}.split.left::after{top:var(--s12);bottom:var(--s12);left:3px;width:2px}
 .split:hover::after,.split:active::after,.split:focus-visible::after{opacity:1}
-.side>.acc{padding:var(--s16) var(--s20) 0;font-size:var(--small)}
 .side>header{display:flex;align-items:flex-start;gap:var(--s4);padding:var(--s16) var(--s12) var(--s12) var(--s20)}.side>header>div:first-child{flex:1;padding-top:var(--s4)}.side header h2{overflow-wrap:anywhere}.side header p{color:var(--second);font-size:var(--small)}
-/* a chat's head: its name and buttons, then what it does on a line of its own */
-.side>header.ch{flex-wrap:wrap;align-items:center;gap:var(--s4) var(--s8);padding-top:var(--s8)}.ch h2{flex:1}.ch>div{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s4);flex:1 0 100%}.side .ch>div{padding:0}.ch .ui-segments button{padding:0 10px}.ch p{flex:1 0 100%}
-.side>.ui-bar,.cv>.ui-bar{margin:0 var(--s12) var(--s12)}
 .side>.filter{width:auto;margin:0 var(--s20) var(--s8)}
 .scroll{flex:1;padding:var(--s8) var(--s20) var(--s24);overflow-y:auto}
-/* the settings give way before the transcript does */
-.about{flex:0 1 auto;min-height:0;overflow-y:auto}.about~.scroll{flex:1 0 180px;border-top:1px solid var(--line)}.about>*{flex:none}
-.fold{display:flex;gap:var(--s8);align-items:center;flex:none;width:100%;min-height:36px;padding:0 var(--s20);font-size:var(--small);color:var(--second);white-space:nowrap}.fold:hover{background:var(--hover)}.fold span:not(.lnk){flex:1;overflow:hidden;text-overflow:ellipsis}
-:is(.fold,.tl,.acct-toggle,.fold-line)>svg.ic-chevron{width:12px;height:12px;color:var(--second);transition:transform var(--fast)}:is(.fold,.tl,.acct-toggle,.fold-line)[aria-expanded=true]>svg.ic-chevron{transform:rotate(90deg)}
-.set{display:grid;grid-template-columns:1fr 1fr;gap:var(--s16);padding:var(--s8) var(--s20) var(--s16)}
-.set .hintw{grid-column:1/-1;margin-top:calc(-1*var(--s8));font-size:var(--small);color:var(--second)}
-.row2{display:flex;gap:var(--s8);align-items:flex-end}.row2 .ui-field{flex:1}
-.mem{display:flex;flex-direction:column;gap:var(--s8);padding:0 var(--s20) var(--s16);font-size:var(--small)}.mem p{color:var(--second)}.mem p b{color:var(--text)}.tags{display:flex;gap:var(--s8);flex-wrap:wrap}.tags .ui-chip{overflow:hidden;max-width:100%}
-
-/* ---------- a chat's transcript ---------- */
-.row{margin-bottom:var(--s20);overflow-wrap:anywhere}.row .who,.said-by .who{display:flex;gap:var(--s8);align-items:center;margin-bottom:var(--s4);font-size:var(--small);color:var(--second)}.row .who b{color:var(--text)}
-/* who speaks: the user in a filled box, another chat in a box with its account's icon, the chat itself plain */
-.row.you,.row.in,.said-by{padding:var(--s12) var(--s16);border-radius:var(--r-area);background:var(--card);--well:var(--area)}.row.you{background:var(--pick)}
-.who .own{font-size:0}.who .link{font-weight:600;color:var(--text)}.who .link:hover{color:var(--link);text-decoration:underline}
-.sum{margin:var(--s4) 0 var(--s8);font-weight:600;overflow-wrap:anywhere}
-.row.tool{margin-bottom:var(--s8);color:var(--second);font:var(--small)/20px var(--mono)}.row.err{color:var(--stuck)}.row.think{color:var(--second)}.row.tool,.row.err,.txt{white-space:pre-wrap}
-.tool-row{margin-bottom:var(--s4)}
-.tl{display:flex;align-items:center;gap:var(--s8);width:calc(100% + var(--s16));min-height:28px;margin:0 calc(-1*var(--s8));padding:var(--s4) var(--s8);border-radius:var(--r-card);color:var(--second);font:var(--small)/20px var(--mono);white-space:nowrap}
-.tl:hover{background:var(--hover)}.tl b{flex:none;color:var(--text);font-weight:500}.tl .arg{flex:1;overflow:hidden;text-overflow:ellipsis}.tl :is(.n,.dur){flex:none}
-.detail{margin:var(--s4) 0 var(--s12) var(--s20)}.detail .lbl{margin-top:var(--s8);font-size:var(--small);font-weight:500;color:var(--second)}
-pre.out{margin:var(--s4) 0;padding:var(--s8) var(--s12);border-radius:var(--r-card);background:var(--well);line-height:20px;white-space:pre-wrap;overflow-wrap:anywhere}pre.out.bad{color:var(--stuck)}
-.kids{margin:var(--s4) 0 var(--s4) var(--s20)}
-.ui-button.more{margin:var(--s4) 0 0 calc(-1*var(--s8))}
-.diff{margin:var(--s4) 0 var(--s12) var(--s20);border-radius:var(--r-card);background:var(--well);font:var(--small)/20px var(--mono);overflow:hidden}
-.dh{display:flex;align-items:center;gap:var(--s12);padding:var(--s8) var(--s12)}.dh code{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dl{padding-bottom:var(--s8);overflow-x:auto}.dl>div>div{display:grid;grid-template-columns:40px 40px 16px max-content;min-width:100%}
-.dl i{padding-right:var(--s8);color:var(--second);font-style:normal;text-align:right;user-select:none}.dl span{color:var(--second);user-select:none}.dl pre{margin:0;white-space:pre;font:inherit}
-.dl .a{background:var(--added)}.dl .d{background:var(--removed)}.dl .a>*,.dl .d>*{color:var(--text)}
-.dl .gap{text-align:center;color:var(--second)}.diff .ui-button.more{margin:0 var(--s4) var(--s4)}.diff .note{padding:0 var(--s12) var(--s8);font-family:var(--font)}
-.imgs{display:flex;flex-wrap:wrap;gap:var(--s8);margin:var(--s4) 0 var(--s8) var(--s20)}.row .imgs{margin-left:0}
-.img{display:inline-block}.img img{display:block;max-width:320px;max-height:240px;border-radius:var(--r-card);background:var(--well)}.img.big img{max-width:100%;max-height:none}.img.wait,.img.gone{color:var(--second);font-size:var(--small)}
-.turn{margin:0 0 var(--s24);color:var(--faint);font-size:var(--rare)}
-.long.cut{overflow:hidden;mask-image:linear-gradient(currentColor calc(100% - 56px),transparent)}
-
-/* what asks for the user's word */
-.permit{display:flex;flex-direction:column;gap:var(--s12);margin:0 0 var(--s20);padding:var(--s16);border-radius:var(--r-area);background:var(--needs-tint)}.side>.permit,.cv>.permit{margin:0 var(--s12) var(--s12);max-height:50%;overflow-y:auto}.permit>*{flex:none}
-/* a command as it is: its lines, all its spaces, and its signs in the order in which they run */
-.literal{direction:ltr;unicode-bidi:bidi-override;white-space:break-spaces;overflow-wrap:anywhere}
-.permit>p{font-weight:600;color:var(--needs)}.permit code{overflow-wrap:anywhere}
-.permit pre{max-height:240px;margin:0;padding:var(--s8) var(--s12);border-radius:var(--r-card);background:var(--area);line-height:20px;white-space:pre-wrap;overflow:auto;overflow-wrap:anywhere}.permit details pre{margin-top:var(--s8)}
-.q{display:flex;flex-direction:column;gap:var(--s12)}.q p{font-weight:600}.opts{display:flex;flex-direction:column;gap:var(--s8)}
-.opt{padding:var(--s8) var(--s12);border-radius:var(--r-card);background:var(--area)}.opt:hover{box-shadow:0 0 0 1px var(--line)}.opt[aria-pressed=true]{box-shadow:0 0 0 2px var(--fill)}.opt small{display:block;color:var(--second)}.permit .ui-input{background:var(--area)}
-
-/* where the user writes */
-.say{position:relative;flex:none;padding:var(--s8) var(--s12) var(--s12)}.say>.in{display:flex;align-items:flex-end;gap:var(--s4);padding:var(--s4);border:1px solid var(--line);border-radius:var(--r-area);background:var(--card)}.say>.in:focus-within{border-color:var(--link)}
-.say .in textarea{flex:1;height:auto;min-height:32px;max-height:160px;padding:6px var(--s8);border:0;background:none;outline:0;resize:none;field-sizing:content}
-.say>p{margin-top:var(--s8);padding:0 var(--s8);font-size:var(--small);color:var(--second)}.say>p.warn{color:var(--stuck)}.say.shell>.in{border-color:var(--shell)}.say.shell p.where{color:var(--shell)}.say>b{padding:0 var(--s8)}
-.cmds{position:absolute;left:var(--s12);right:var(--s12);bottom:100%;z-index:7;max-height:320px;padding:var(--s4);border-radius:var(--r-area);background:var(--float);box-shadow:var(--shadow);overflow-y:auto}
-.cmds button{display:block;width:100%;padding:6px var(--s12);border-radius:var(--r-card)}.cmds button:hover{background:var(--hover)}.cmds button[aria-selected=true]{background:var(--pick)}
-.cmds b{font:500 var(--small)/20px var(--mono)}.cmds .hint2{margin-left:var(--s8);color:var(--second);font:var(--small) var(--mono)}.cmds small{display:block;color:var(--second);font-family:var(--font);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cmds .note{padding:var(--s8) var(--s12)}
-.pasted{display:flex;gap:var(--s12);flex-wrap:wrap;margin-bottom:var(--s12)}.pasted span{position:relative}.pasted img{display:block;width:56px;height:56px;object-fit:cover;border-radius:var(--r-card)}.pasted button{position:absolute;top:-8px;right:-8px;border-radius:var(--r-round);background:var(--float);box-shadow:var(--shadow)}
-
-/* ---------- a chat, full size ---------- */
-.cv{flex:1;display:flex;flex-direction:column;position:relative;border-width:0 var(--s8) var(--s8) 0;border-radius:0 var(--s20) var(--s20) 0;border-radius:var(--s20)}.cv>:last-child:not(.toasts){border-radius:0 0 var(--r-area) var(--r-area)}
-.cv>.acc{padding:var(--s16) var(--s24) 0;font-size:var(--small)}
-.cvh{display:flex;align-items:center;gap:var(--s8);padding:var(--s8) var(--s20) var(--s16)}.cvh>div:not(.ui-segments){flex:1;margin-left:var(--s4)}.cvh>.ui-button:first-child{margin-left:calc(-1*var(--s4))}
-.cvh p{color:var(--second);font-size:var(--small);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.cv .set{grid-template-columns:repeat(4,minmax(120px,192px)) 1fr;padding:0 var(--s24) var(--s16);align-items:end}.cv .set .hintw{grid-column:1/-1;order:9}.cv .set .row2{order:10;max-width:760px}.cv .mem{padding:0 var(--s24) var(--s16)}
-.cvs{padding:0}.cvw{max-width:calc(880px + 2*var(--s24));margin:0 auto;padding:var(--s16) var(--s24) var(--s8)}.cvw>div[data-key]{display:flow-root} /* a row's height includes its children's margins */
-.say.big{padding:var(--s8) var(--s24) var(--s20)}.say.big>*{max-width:880px;margin-left:auto;margin-right:auto}.say.big .cmds{left:max(var(--s24),calc(50% - 440px));right:max(var(--s24),calc(50% - 440px))}.say.big .in textarea{max-height:240px}
+:is(.acct-toggle,.fold-line)>svg.ic-chevron{width:12px;height:12px;color:var(--second);transition:transform var(--fast)}:is(.acct-toggle,.fold-line)[aria-expanded=true]>svg.ic-chevron{transform:rotate(90deg)}
 
 /* what chats write: Markdown, one size for reading in the side panel, the full-size view and an opened exchange */
 .md,.txt{line-height:1.6;overflow-wrap:anywhere}.md>*{margin:0 0 var(--s12)}.md>:last-child{margin-bottom:0}
@@ -143,7 +76,6 @@ pre.out{margin:var(--s4) 0;padding:var(--s8) var(--s12);border-radius:var(--r-ca
 .md blockquote{margin-left:0;margin-right:0;padding-left:var(--s16);box-shadow:inset 2px 0 var(--line);color:var(--second)}.md blockquote>*+*{margin-top:var(--s8)}.md hr{margin:var(--s24) 0;border:0;border-top:1px solid var(--line)}
 .ref{display:inline;position:relative;color:var(--link);font:inherit;overflow-wrap:anywhere}.ref:hover{text-decoration:underline}.ref code{color:var(--link)}
 .ref .said{position:absolute;left:0;bottom:calc(100% + var(--s4));z-index:3;padding:var(--s4) var(--s12);border-radius:var(--r-card);background:var(--float);box-shadow:var(--shadow);color:var(--text);font:var(--small)/20px var(--font);white-space:nowrap}
-.cv .md>:is(p,ul,ol,blockquote,.h),.cv .txt,.cv .sum{max-width:76ch}
 /* an opened exchange */
 .xh h2{flex-wrap:wrap}.said-by{margin-bottom:var(--s16)}.said-by.me{background:var(--pick)}.said-by time{margin-left:auto}
 .xn,.xw{margin-bottom:var(--s16)}.xn .ui-sign{margin-right:var(--s4)}.xw b::after{content:":"}
@@ -151,13 +83,11 @@ pre.out{margin:var(--s4) 0;padding:var(--s8) var(--s12);border-radius:var(--r-ca
 /* ---------- a chat as its terminal ---------- */
 /* Its real screen keeps the CLI's own colours (state/look.ts); the padding is what Screen.tsx takes off for the columns. */
 .screen-box{flex:1;min-height:0;display:flex;flex-direction:column;position:relative;overflow:hidden}.screen-hint{position:absolute;left:var(--s12);right:var(--s12);bottom:var(--s12);pointer-events:none}.ui-bar.screen-hint{background:var(--float);box-shadow:var(--shadow)}
-:is(.side,.cv)>:is(.term,.screen-box){border-radius:0 0 var(--r-area) var(--r-area)}
 .screen{flex:1;min-height:0;padding:var(--s12) var(--s4) var(--s12) var(--s12);overflow:hidden}
 /* and as the app draws it, line by line */
 .term{flex:1;display:flex;flex-direction:column;min-height:0;background:var(--screen);font:var(--small)/20px var(--mono);--well:var(--card)}
 .term .cvw{max-width:none;padding:var(--s16) var(--s20) var(--s4)}.term .cvw>div[data-key]{padding-bottom:var(--s12)}
 .term :is(.md,.txt,.sum,.permit p,.note,.say,.say p,pre){font-size:var(--small);line-height:20px}.term .md>*{margin-bottom:var(--s8)}.term .md>:last-child{margin-bottom:0}.term .md .h{margin:var(--s12) 0 var(--s4);font-size:var(--small)}
-.cv .term .md>:is(p,ul,ol,blockquote,.h){max-width:none}
 .ln1{display:flex;gap:var(--s8);overflow-wrap:anywhere}.ln1>div{flex:1}.ln1>.sign{flex:none;color:var(--second)}.ln1.mine>div{white-space:pre-wrap}.ln1.mine>.sign{color:var(--link)}
 .ln1.from>.sign{max-width:40%;color:var(--c,var(--text))}.ln1.from>.sign button:hover{text-decoration:underline}
 .ln1.job{padding:var(--s8) var(--s12);border-radius:var(--r-card);background:var(--pick)}
@@ -170,11 +100,6 @@ pre.out{margin:var(--s4) 0;padding:var(--s8) var(--s12);border-radius:var(--r-ca
 .term .ui-button.more{margin:0 0 0 calc(-1*var(--s8))}.term .diff{margin:var(--s4) 0}.term .imgs{margin-left:0}.term .permit{max-width:880px;font-family:var(--font)}
 .row.sh{font:var(--small)/20px var(--mono)}.row.sh .cmd{color:var(--shell);white-space:pre-wrap}.row.sh pre{margin:0;font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}.row.sh .bad{color:var(--stuck)}.term .row{margin-bottom:0}
 .say.term{flex:none;display:block;padding:var(--s12) var(--s20) var(--s16)}.say.term>.in{align-items:flex-start;gap:var(--s8);padding:0;border:0;background:none}.say.term .in textarea{min-height:20px;max-height:200px;padding:0;font:inherit;line-height:20px}.say.term .sign{color:var(--link)}.say.term.shell :is(.sign,textarea){color:var(--shell)}.say.term>p{margin-top:var(--s4);padding:0;font-size:var(--rare)}
-/* the agents of a chat, one under the other, and one of them */
-.agents{display:flex;flex-direction:column;padding:0 var(--s12) var(--s12)}
-.ag{display:grid;grid-template-columns:auto minmax(0,auto) fit-content(40%) minmax(max-content,1fr);gap:0 var(--s8);align-items:center;flex:none;width:100%;padding:var(--s8) var(--s8) var(--s8) calc(var(--s8) + var(--d)*var(--s20));border-radius:var(--r-card)}.ag:hover{background:var(--hover)}
-.ag :is(b,small,.ui-chip){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ag time{grid-column:4;text-align:right;font-size:var(--small);color:var(--second)}.ag small{grid-column:2/-1;color:var(--second)}
-.agh{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s4) var(--s8);flex:none;padding:0 var(--s20) var(--s16) var(--s12)}.agh b{flex:0 1 auto;overflow-wrap:anywhere}.agh p{flex:1 0 100%;padding-left:var(--s8);font-size:var(--small);color:var(--second)}
 
 /* ---------- a task, a project, History ---------- */
 .side .scroll>.ui-actions{margin-top:var(--s16)}.side .scroll>p+p{margin-top:var(--s12)}
@@ -183,12 +108,6 @@ pre.out{margin:var(--s4) 0;padding:var(--s8) var(--s12);border-radius:var(--r-ca
 .offer{margin-top:var(--s12)}.offer ul{max-height:224px;margin:var(--s8) 0;padding-left:var(--s16);font-size:var(--small);overflow-y:auto}.copied{user-select:text}
 .brings{margin-top:var(--s16);font-size:var(--small)}.brings ul{list-style:none;margin:var(--s4) 0 var(--s12);padding:0}.brings .cs li{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--second)}.brings .diff{margin:var(--s4) 0 var(--s12)}
 .mf{display:flex;align-items:center;gap:var(--s8);width:calc(100% + var(--s16));min-height:28px;margin:0 calc(-1*var(--s8));padding:0 var(--s8);border-radius:var(--r-card);font:var(--small)/20px var(--mono);white-space:nowrap}.mf:hover{background:var(--hover)}.mf .p{flex:1;display:flex}.mf .p span{flex:0 1000 auto;overflow:hidden;text-overflow:ellipsis;direction:rtl;color:var(--second)}.mf .p b{overflow:hidden;text-overflow:ellipsis;font-weight:400}.mf em{font-style:normal;color:var(--second)}
-.tchats-h{margin:var(--s24) 0 var(--s12);font-size:var(--small);color:var(--second)}.tchats-h b{color:var(--text);font-size:var(--normal)}
-.tchats{display:flex;flex-direction:column;gap:var(--s8)}
-.tchat{display:flex;flex-direction:column;gap:var(--s4);width:100%;padding:var(--s12) var(--s16);border-radius:var(--r-card);background:var(--card)}
-.tchat:hover{box-shadow:0 0 0 1px var(--line)}.tchat.waiting{box-shadow:0 0 0 1.5px var(--needs)}.tchat.bad{box-shadow:0 0 0 1.5px var(--stuck)}
-.tchat .top{display:flex;align-items:center;gap:var(--s8);width:100%;white-space:nowrap}.tchat .top strong{flex:1;overflow:hidden;text-overflow:ellipsis}.tchat .pct{flex:none;color:var(--second);font-size:var(--small)}
-.tchat .doing{padding-left:var(--s20);color:var(--second);font-size:var(--small);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sub-h{margin:var(--s40) 0 var(--s12)}
 .tlog{display:flex;flex-direction:column;gap:var(--s8);list-style:none;margin:0;padding:0;font-size:var(--small)}.tlog li{display:grid;grid-template-columns:56px 1fr;gap:var(--s8)}.tlog time{white-space:nowrap;color:var(--second)}.tlog span{white-space:pre-wrap;overflow-wrap:anywhere}.tlog li.warning span{color:var(--needs)}
 .hist section{margin-bottom:var(--s32)}.hist h3{margin-bottom:var(--s4);font-size:var(--small);color:var(--second)}.hist summary{padding:var(--s8) 0}.hist details .hrow{padding-left:var(--s16)}

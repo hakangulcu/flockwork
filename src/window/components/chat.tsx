@@ -1,13 +1,11 @@
-// Parts of a chat that the side panel and the full-size view share: its settings, the composer (with the "/" menu
-// and images), permission and question cards, who sent a message, images and diffs.
+// Parts of a chat that its views share: the composer (with the "/" menu and images), permission and question cards, who sent
+// a message, images and diffs.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ImageCache } from '../state/images';
-import { LOCAL_CONTEXT_BLOCK_PCT, LOCAL_CONTEXT_WARN_PCT, permissionLabel } from '../../shared/local';
-import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type Effort, type FileDiff, type Id, type ImageRef, type ImportChatsResult, type PermissionMode, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
-import { onlyAnswers } from '../../shared/ranks';
+import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type FileDiff, type Id, type ImageRef, type ImportChatsResult, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
 import { appWords, readIncoming, senderOf } from '../exchanges';
 import { preview } from '../markdown';
-import { Model, accountBlocked, alternateModel, asksThere, clock, effectiveRules, foundPlace, freeMoveAccount, inputText, isWorking, knowsParts, modelLimitLabel, resetTime, shortPath, wantsTo } from '../model';
+import { Model, asksThere, inputText, shortPath, wantsTo, writePreview } from '../model';
 import { diffStats, fold, type Row, type ToolCall } from '../rows';
 import { appCommand, commandsOf, type Answer, type Choice } from '../slash';
 import { useBeside } from '../state/live';
@@ -17,150 +15,17 @@ import { ALLOW_HOLD_MS } from '../allowGuard';
 import { AllowButton, RequestButton } from './AllowButton';
 import { Markdown } from './Markdown';
 import { ToolInput } from './writePreview';
-import { Meter } from './Meter';
-import { useShort } from '../state/sizes';
-import { Actions, Button, Chip, Field, IconButton, Input, MessageBar, Select, Textarea } from './parts';
+import { useCut } from './useCut';
+import { Actions, Button, Chip, IconButton, Input, MessageBar, Textarea } from './parts';
+import './chat.css';
 
 // done: what to say when it worked; false: the caller says it, also when it failed.
 export type Run = (body: WindowCommandBody, done?: string | false) => Promise<unknown>;
 
-// agy 1.6.0 has no mode that asks before every shell command: its strictest ("default") asks before edits, and runs the
-// commands the user's own agy permission settings allow (git add and commit ran unasked for tester E).
-export const GEMINI_ASK_FIRST = 'Gemini asks before file edits; shell commands your agy settings allow run without asking.';
-export const ACCEPT_EDITS_NOTE = 'Accept edits lets Claude Code edit files and run simple file commands inside the folder without asking; other shell commands still ask.';
+export { ACCEPT_EDITS_NOTE, GEMINI_ASK_FIRST } from '../chatSettings';
 
-/* ---------- settings ---------- */
+/* ---------- what the user must know ---------- */
 
-function ChatSettings({ model, c, run, children }: { model: Model; c: Chat; run: Run; children?: React.ReactNode }) {
-  const a = model.account(c.accountId);
-  const rules = effectiveRules(model.app.rules, c.projectId, c.taskId);
-  const offered = model.usableAccounts.filter((x) => !accountBlocked(rules, x));
-  const manages = model.managed(c.id).length > 0;
-  const allowed = offered.filter((x) => !manages || !onlyAnswers(x));
-  const accounts = allowed.some((x) => x.id === a.id) ? allowed : [a, ...allowed];
-  const busy = isWorking(c) || c.state === 'asked_you';
-  const others = accounts.filter((x) => x.id !== a.id);
-  const accountTitle = c.openElsewhere
-    ? 'Read only while it is open elsewhere.'
-    : busy
-      ? 'Wait for its turn to end, or stop it first.'
-      : !others.length
-        ? 'No other allowed account is available.'
-        : undefined;
-  const isLocal = a.provider === 'local';
-  const hasSame = !isLocal && others.some((x) => x.provider === a.provider);
-  const hasOther = isLocal ? others.length > 0 : others.some((x) => x.provider !== a.provider);
-  const accountHint = !others.length
-    ? null
-    : hasSame && hasOther
-      ? `Another ${a.provider === 'claude' ? 'Claude' : 'Gemini'} account copies the session, with the whole conversation and the files read in it; switching providers starts fresh with a summary.`
-      : hasSame
-        ? 'Copies the session to the new account, with the whole conversation and the files read in it.'
-        : 'Starts fresh on the new account with a summary of this chat.';
-  // A model read from disk ("claude-opus-5-5") shows by its label, with the efforts of the listed model it matches.
-  const models = a.models.some((m) => m.id === c.model)
-    ? a.models
-    : [{ ...(model.modelInfo(c) ?? { efforts: [], contextWindow: null }), id: c.model, label: model.modelLabel(c) }, ...a.models];
-  const efforts = model.modelInfo(c)?.efforts ?? [];
-  return (
-    <div className="set">
-      <Field>
-        Account
-        <Select
-          value={c.accountId}
-          disabled={c.openElsewhere || busy || accounts.length <= 1}
-          title={accountTitle}
-          onChange={(e) => {
-            const to = model.account(e.target.value);
-            void run({ type: 'move_chat_account', chatId: c.id, accountId: to.id }, `Moved ${c.name} to ${to.name}`);
-          }}
-        >
-          {accounts.map((x) => (
-            <option key={x.id} value={x.id}>
-              {x.name}
-            </option>
-          ))}
-        </Select>
-      </Field>
-      {accountHint && <p className="hintw">{accountHint}</p>}
-      {allowed.length < offered.length && <p className="hintw">It manages chats, so it cannot move to a local model: hand over its master role first.</p>}
-      <Field>
-        Model
-        <Select value={c.model} disabled={c.openElsewhere} onChange={(e) => void run({ type: 'set_model', chatId: c.id, model: e.target.value })}>
-          {models.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.label}
-            </option>
-          ))}
-        </Select>
-      </Field>
-      <p className="hintw">A new model re-reads the whole chat.</p>
-      <Field>
-        Effort
-        <Select
-          value={c.effort ?? ''}
-          disabled={c.openElsewhere || !efforts.length}
-          onChange={(e) => void run({ type: 'set_effort', chatId: c.id, effort: e.target.value as Effort })}
-        >
-          {!efforts.length && <option value="">Not offered</option>}
-          {!!efforts.length && !c.effort && <option value="">Default</option>}
-          {c.effort && !efforts.includes(c.effort) && <option value={c.effort}>{c.effort}</option>}
-          {efforts.map((x) => (
-            <option key={x} value={x}>
-              {x}
-            </option>
-          ))}
-        </Select>
-      </Field>
-      <Field>
-        Permissions
-        <Select
-          value={c.permissionMode}
-          disabled={c.openElsewhere}
-          onChange={(e) => void run({ type: 'set_permission_mode', chatId: c.id, mode: e.target.value as PermissionMode })}
-        >
-          {!isLocal && <option value="auto">Auto</option>}
-          {a.provider !== 'gemini' && <option value="accept_edits">Accept edits</option>}
-          <option value="manual">Ask first</option>
-        </Select>
-      </Field>
-      {c.permissionMode === 'accept_edits' && <p className="hintw">{ACCEPT_EDITS_NOTE}</p>}
-      {a.provider === 'gemini' && c.permissionMode === 'manual' && <p className="hintw">{GEMINI_ASK_FIRST}</p>}
-      {children}
-    </div>
-  );
-}
-
-// The settings and the memory of a chat, above its transcript. In a low window they fold into one line, so the transcript
-// keeps the room.
-export function ChatAbout({ model, c, run, onMerge }: { model: Model; c: Chat; run: Run; onMerge(fromId: Id, toId: Id): void }) {
-  const short = useShort();
-  const [open, setOpen] = useSession('about', false);
-  if (c.found) return null; // nothing of it can be set here
-  return (
-    <>
-      {short && (
-        <button className="fold" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <Icon name="chevron" />
-          <span>
-            {[model.modelLabel(c), c.effort, permissionLabel(c.permissionMode), model.ctxText(c)].filter(Boolean).join(' · ')}
-          </span>
-          <span className="lnk">Settings</span>
-        </button>
-      )}
-      {(!short || open) && (
-        <div className="about">
-          <ChatSettings model={model} c={c} run={run}>
-            <HandOver model={model} c={c} run={run} />
-          </ChatSettings>
-          <ChatMemory model={model} c={c} run={run} onMerge={onMerge} />
-        </div>
-      )}
-    </>
-  );
-}
-
-// Instead of an empty transcript: what the chat was given while its CLI still starts.
 // What the chat said it waits for. A message to it closes these too; Done closes one without a word to the chat.
 export function Needs({ c, run }: { c: Chat; run: Run }) {
   return c.needs?.map((n) => (
@@ -212,43 +77,7 @@ export function Called({ model, c, run }: { model: Model; c: Chat; run: Run }) {
   ));
 }
 
-// Shown under the chat header when a single model (not the whole account) hit its limit.
-export function LimitBanner({ model, c, run }: { model: Model; c: Chat; run: Run }) {
-  if (c.state !== 'account_limit' || !c.limitModel) return null;
-  const acc = model.account(c.accountId);
-  const at = model.limitReset(c);
-  const alt = alternateModel(model, c);
-  const next = freeMoveAccount(model, c);
-  return (
-    <MessageBar
-      tone="stuck"
-      actions={
-        <>
-          {alt && (
-            <Button
-              small
-              onClick={() => void run({ type: 'set_model', chatId: c.id, model: alt.id, resume: true }, `Switched ${c.name} to ${alt.label}`)}
-            >
-              Use {alt.label}
-            </Button>
-          )}
-          {next && (
-            <Button
-              small
-              onClick={() => void run({ type: 'move_chat_account', chatId: c.id, accountId: next.id }, `Moved ${c.name} to ${next.name}`)}
-            >
-              Move to {next.name}
-            </Button>
-          )}
-        </>
-      }
-    >
-      {modelLimitLabel(c.limitModel)} limit on {acc.name}
-      {at ? `, resets ${resetTime(at, model.now)}` : ''}.
-    </MessageBar>
-  );
-}
-
+// Instead of an empty transcript: what the chat was given while its CLI still starts.
 export function FirstMessage({ model, c, loading }: { model: Model; c: Chat; loading?: boolean }) {
   if (c.lastTurnAt) return <p className="note">{loading ? 'Loading the chat…' : 'No messages yet.'}</p>;
   const given = model.messages.filter((m) => m.to === c.id && (m.kind === 'user' || m.kind === 'ask' || m.kind === 'tell'));
@@ -257,9 +86,11 @@ export function FirstMessage({ model, c, loading }: { model: Model; c: Chat; loa
     <>
       {given.map((m) => (
         <div key={m.id} className={senderOf(m) === 'user' ? 'row you' : 'row in'}>
-          <div className="who">
-            <b>{senderOf(m) === 'user' ? 'You' : m.byApp ? 'App' : (model.named(m.from)?.name ?? 'A closed chat')}</b>
-          </div>
+          {senderOf(m) !== 'user' && (
+            <div className="who">
+              <b>{m.byApp ? 'App' : (model.named(m.from)?.name ?? 'A closed chat')}</b>
+            </div>
+          )}
           <div className="txt">{m.text}</div>
         </div>
       ))}
@@ -271,7 +102,7 @@ export function FirstMessage({ model, c, loading }: { model: Model; c: Chat; loa
 // What to type into, by the chat's state.
 export function writeTo(c: Chat, asks: number, more = ''): string {
   if (c.openElsewhere) return 'Followed live; read only until closed there';
-  if (asks) return 'Your answer to its question, in your own words';
+  if (asks) return 'Or write your own answer';
   return c.state === 'stopped' ? 'Stopped. Write to start it again.' : `Message ${c.name}${more}`;
 }
 
@@ -307,15 +138,13 @@ async function readImage(file: File): Promise<Pasted> {
   return { mimeType: type, data: url.slice(url.indexOf(',') + 1), url, name: file.name || 'pasted image' };
 }
 
-// In place of the text box of a chat that the app only shows.
+// In place of the text box of a chat that the app only shows: where it runs, and what can be done.
 function OnlyShown({ model, c }: { model: Model; c: Chat }) {
+  const there = c.closedAt ? 'Continue here to write to it.' : c.found === 'command' ? 'This follows it live.' : asksThere(c) ? 'It asks you something: answer it there.' : 'Write to it there; this follows it live.';
   return (
-    <div className="say">
-      <b>{model.whereFound(c)}</b>
-      <p>
-        {[c.found === 'command' ? (c.closedAt ? 'Continue here to write to it.' : 'This follows it live.') : c.closedAt ? 'Continue here, or open it there again.' : asksThere(c) ? 'It asks you something: answer it there.' : 'Write to it there; this follows it live.', model.modelLabel(c), model.ctxText(c)].filter(Boolean).join(' · ')}
-      </p>
-    </div>
+    <p className="say only">
+      <b>{model.whereFound(c)}.</b> {there}
+    </p>
   );
 }
 
@@ -331,7 +160,6 @@ interface ComposerProps {
   drafted?: string; // text to put in the input once
   onDrafted?(): void;
   footer?: React.ReactNode;
-  big?: boolean;
   term?: boolean; // the prompt of the terminal
   onApp(what: 'new' | 'resume', c: Chat): void; // "/new" and "/resume": the app's dialogs
   onSay?(command: string, text: string): void; // the terminal's lines; without it what a command did shows below the input
@@ -488,7 +316,7 @@ function TextBox(props: ComposerProps) {
 
   return (
     <form
-      className={'say' + (props.big ? ' big' : '') + (term ? ' term' : '') + (shell ? ' shell' : '')}
+      className={'say' + (term ? ' term' : '') + (shell ? ' shell' : '')}
       onSubmit={(e) => {
         e.preventDefault();
         send();
@@ -555,7 +383,7 @@ function TextBox(props: ComposerProps) {
         )}
         <Textarea
           ref={box}
-          rows={props.big ? 2 : 1}
+          rows={1}
           value={draft}
           disabled={c.openElsewhere}
           aria-label={`Message ${c.name}`}
@@ -602,7 +430,7 @@ function TextBox(props: ComposerProps) {
           }}
         />
         {!term && (
-          <Button kind="filled" disabled={c.openElsewhere}>
+          <Button disabled={c.openElsewhere}>
             {shell ? 'Run' : 'Send'}
           </Button>
         )}
@@ -650,17 +478,59 @@ export function ShellRow({ c, row }: { c: Chat; row: Extract<Row, { kind: 'shell
 
 /* ---------- cards ---------- */
 
-export function PermissionCard({ requestId, tool, input, onAnswer }: { requestId?: string; tool: string; input: unknown; onAnswer(allow: boolean): void }) {
-  const key = requestId ?? `${tool}:${inputText(input)}`;
+interface PermissionProps {
+  requestId: string; // of the chat and its request
+  tool: string;
+  input: unknown;
+  of?: number; // so many wait, this one first
+  onAnswer(allow: boolean): void;
+}
+// A card for each request: one that was opened must not leave the next one open.
+export const PermissionCard = (props: PermissionProps) => <Permission key={props.requestId} {...props} />;
+
+// Allow only for what can be read: it stands there when all of the request does, else at the end of all of it, which "See
+// what" opens.
+function Permission({ requestId, tool, input, of = 1, onAnswer }: PermissionProps) {
+  const [all, setAll] = useState(false);
+  const [box, cut] = useCut<HTMLDivElement>(`${tool} ${inputText(input)}`);
+  const whole = !cut && !writePreview(tool, input)?.rest.length;
+  const card = useRef<HTMLDivElement>(null);
+  const open = (on: boolean) => {
+    card.current?.focus({ preventScroll: true }); // the button that was pressed goes
+    setAll(on);
+  };
+  useEffect(() => {
+    if (!all) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      e.stopPropagation(); // back to the short card only
+      setAll(false);
+    };
+    document.addEventListener('keydown', key);
+    return () => document.removeEventListener('keydown', key);
+  }, [all]);
   return (
-    <div className="permit">
-      <p>Wants to {wantsTo(tool)}</p>
-      <ToolInput tool={tool} input={input} />
+    <div className="permit" ref={card} tabIndex={-1} role="group" aria-label={`Asks you: wants to ${wantsTo(tool)}`}>
+      <div className="ask-top">
+        <Chip is="waiting">Asks you</Chip>
+        {of > 1 && <small>1 of {of}</small>}
+      </div>
+      <h3>Wants to {wantsTo(tool)}</h3>
+      <div className={all ? 'req' : cut ? 'req short cut' : 'req short'} ref={box}>
+        <ToolInput tool={tool} input={input} all={all} />
+      </div>
       <Actions>
-        <AllowButton requestKey={key} onAllow={() => onAnswer(true)} />
-        <RequestButton requestKey={key} onPress={() => onAnswer(false)}>
+        {all || whole ? (
+          <AllowButton requestKey={requestId} onAllow={() => onAnswer(true)} />
+        ) : (
+          <Button kind="filled" aria-expanded={false} title="All that it asks for, and Allow or Deny" onClick={() => open(true)}>
+            See what
+          </Button>
+        )}
+        <RequestButton requestKey={requestId} onPress={() => onAnswer(false)}>
           Deny
         </RequestButton>
+        {all && <Button onClick={() => open(false)}>Less</Button>}
       </Actions>
     </div>
   );
@@ -675,13 +545,14 @@ interface QuestionProps {
   id: string; // of the chat and its request
   questions: UserQuestion[];
   raw: string | null;
+  field?: boolean; // the text field below takes an own answer to a question that comes alone
   onAnswer(answers: Record<string, string> | null): void;
 }
 // A card for each request, wherever it stands: what was picked for one must never be there for the next.
 export const QuestionCard = (props: QuestionProps) => <Question key={props.id} {...props} />;
 
 function Question(props: QuestionProps) {
-  const { id, questions, raw, onAnswer } = props;
+  const { id, questions, raw, field, onAnswer } = props;
   const [picked, setPickedState] = useState<Record<number, string[]>>(() => drafts.get(id)?.picked ?? {});
   const [own, setOwnState] = useState<Record<number, string>>(() => drafts.get(id)?.own ?? {});
   const setPicked = (f: (p: Record<number, string[]>) => Record<number, string[]>) =>
@@ -699,6 +570,8 @@ function Question(props: QuestionProps) {
   const answerOf = (i: number) => own[i]?.trim() || (picked[i] ?? []).join(', ');
   const ready = questions.length > 0 && questions.every((_, i) => answerOf(i));
   const [shownAt] = useState(Date.now);
+  const one = questions.length === 1;
+  const [below] = useState(() => !!field && one && !drafts.get(id)?.own[0]); // what was typed into its own field stays there
   const pick = (i: number, q: UserQuestion, label: string) => {
     if (Date.now() - shownAt < ALLOW_HOLD_MS) return; // a click for what stood here before
     setPicked((p) => {
@@ -709,12 +582,14 @@ function Question(props: QuestionProps) {
   };
   return (
     <div className="permit" role="group" aria-label="Question for you">
+      <div className="ask-top">
+        <Chip is="waiting">Asks you</Chip>
+        {one && <small>{questions[0]!.header}</small>}
+      </div>
       {questions.map((q, i) => (
         <div key={i} className="q">
-          <p>
-            {q.header ? `${q.header}: ` : ''}
-            {q.question}
-          </p>
+          {!one && q.header && <small>{q.header}</small>}
+          <h3>{q.question}</h3>
           <div className="opts">
             {q.options.map((o) => (
               <button key={o.label} type="button" className="opt" aria-pressed={(picked[i] ?? []).includes(o.label)} onClick={() => pick(i, q, o.label)}>
@@ -722,13 +597,15 @@ function Question(props: QuestionProps) {
                 {o.description && <small>{o.description}</small>}
               </button>
             ))}
-            <Input aria-label="Your own answer" placeholder="Or write your own answer" value={own[i] ?? ''} onChange={(e) => setOwn((x) => ({ ...x, [i]: e.target.value }))} />
           </div>
+          {!below && (
+            <Input aria-label="Your own answer" placeholder="Or write your own answer" value={own[i] ?? ''} onChange={(e) => setOwn((x) => ({ ...x, [i]: e.target.value }))} />
+          )}
         </div>
       ))}
       {!questions.length && (
         <div className="q">
-          <p>It asked a question the app could not read:</p>
+          <h3>It asked a question the app could not read:</h3>
           <pre>{raw ?? 'no details'}</pre>
         </div>
       )}
@@ -774,124 +651,11 @@ export function FromChat({ model, c, from, text, id, onOpen }: { model: Model; c
       </div>
       {m.notes && <p className="note">{m.notes}</p>}
       {m.summary && <p className="sum">{preview(m.summary)}</p>}
-      <Long id={id} height={m.summary ? 200 : 340}>
+      <Long id={id} height={m.summary ? 80 : 200}>
         <Markdown text={m.text} />
       </Long>
     </div>
   );
-}
-
-// The chat that should take over work a master gave to a new chat: another chat under the same master,
-// preferably on another account (the prototype's rule).
-export function mergeTarget(model: Model, c: Chat): Chat | undefined {
-  if (!c.parentId) return undefined;
-  const sibs = model.kids(c.parentId).filter((k) => k.id !== c.id && k.state !== 'stopped' && model.live(k));
-  return sibs.find((k) => k.accountId !== c.accountId) ?? sibs[0];
-}
-
-// Hand its managed chats to another chat in the same place (only for a chat that manages some): in the same task, or
-// another shared chat for a shared master. The engine refuses any other.
-function HandOver({ model, c, run }: { model: Model; c: Chat; run: Run }) {
-  const [heir, setHeir] = useState('');
-  const k = model.kids(c.id).filter((x) => model.live(x));
-  if (!k.length) return null;
-  const heirs = model.chats.filter(
-    (x) => x.projectId === c.projectId && x.taskId === c.taskId && x.id !== c.id && model.live(x) && x.state !== 'stopped' && x.state !== 'crashed' && !onlyAnswers(model.account(x.accountId)),
-  );
-  return (
-    <div className="row2 w">
-      <Field>
-        Hand over master to
-        <Select value={heir} onChange={(e) => setHeir(e.target.value)}>
-          <option value="">Choose a chat</option>
-          {heirs.map((x) => (
-            <option key={x.id} value={x.id}>
-              {x.name} ({model.account(x.accountId).name})
-            </option>
-          ))}
-        </Select>
-      </Field>
-      <Button
-        disabled={!heir}
-        title="Its chats and open questions move too"
-        onClick={() => {
-          const to = model.chat(heir);
-          if (!to) return;
-          setHeir('');
-          void run({ type: 'hand_over_master', fromChatId: c.id, toChatId: to.id }, `${to.name} now manages the chats of ${c.name}`);
-        }}
-      >
-        Hand over
-      </Button>
-    </div>
-  );
-}
-
-// Why a master opened it (with "Use an open chat instead"), what it already knows, what it asks first, its context.
-function ChatMemory({ model, c, run, onMerge }: { model: Model; c: Chat; run: Run; onMerge(fromId: Id, toId: Id): void }) {
-  const up = model.chat(c.parentId);
-  const target = c.openReason ? mergeTarget(model, c) : undefined;
-  const knows = knowsParts(c.card.knows);
-  return (
-    <div className="mem">
-      {c.openReason && up && (
-        <p>
-          <b>New chat, opened by {up.name}.</b> {c.openReason}{' '}
-          {target && (
-            <button className="lnk" onClick={() => onMerge(c.id, target.id)}>
-              Use an open chat instead
-            </button>
-          )}
-        </p>
-      )}
-      {knows.length > 0 && (
-        <>
-          <p>Already knows</p>
-          <div className="tags">
-            {knows.map((x) => (
-              <Chip small key={x}>
-                {x}
-              </Chip>
-            ))}
-          </div>
-        </>
-      )}
-      {c.card.asksUserFirst && <p>Asks you first: {c.card.asksUserFirst}</p>}
-      <Meter model={model} c={c} jobs={model.infoOf(c).jobs} />
-      {(() => {
-        const isLocal = model.account(c.accountId).provider === 'local';
-        const pct = model.ctxPct(c);
-        if (!isLocal || pct == null || pct < LOCAL_CONTEXT_WARN_PCT) return null;
-        const busy = isWorking(c) || c.state === 'asked_you';
-        const msg =
-          pct >= LOCAL_CONTEXT_BLOCK_PCT
-            ? `Context is at ${pct}%: other chats will not send new work here. You can keep writing, or start fresh with a summary.`
-            : `Context is at ${pct}%: consider starting fresh with a summary soon.`;
-        return (
-          <MessageBar
-            tone="needs"
-            actions={
-              <Button
-                type="button"
-                disabled={busy || c.openElsewhere}
-                onClick={() => void run({ type: 'start_fresh_chat', chatId: c.id }, `Started ${c.name} fresh with a summary`)}
-              >
-                Start fresh with a summary
-              </Button>
-            }
-          >
-            {msg}
-          </MessageBar>
-        );
-      })()}
-    </div>
-  );
-}
-
-// Under the composer of a managed chat: its master hears about what the user writes here.
-export function ComposerFooter({ model, c }: { model: Model; c: Chat }) {
-  const up = model.chat(c.parentId);
-  return up && !up.found ? <p>{up.name} is told when you change the direction here.</p> : null;
 }
 
 /* ---------- images and diffs ---------- */

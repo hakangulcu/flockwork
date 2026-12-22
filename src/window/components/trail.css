@@ -38,8 +38,7 @@
 @media (max-width:860px){.trail-h{flex-wrap:wrap}.trail-h p{flex-basis:100%;order:1}.trail-b{grid-template-columns:none;grid-template-rows:minmax(0,45%) minmax(0,1fr)}}
 
 /* the ways to it */
-.who .trail-go{margin-left:auto}.turn .trail-go,.dim.end .trail-go{margin-left:var(--s8);font-family:var(--font)}
+.dim.end .trail-go{margin-left:var(--s8);font-family:var(--font)}
 .ln1.mine{position:relative}.ln1.mine .trail-go{position:absolute;right:0;top:-2px;background:var(--screen);font-family:var(--font);opacity:0}.ln1.mine:is(:hover,:focus-within) .trail-go{opacity:1}
-.ch p .trail-go{height:20px;margin:0 calc(-1*var(--s8))}
 .cv [data-key].here>*{animation:trail-here 2s ease-out}@keyframes trail-here{from{background:var(--pick)}}
 @media (prefers-reduced-motion:reduce){.cv [data-key].here>*{background:var(--pick)}}

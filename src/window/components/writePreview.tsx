@@ -17,7 +17,8 @@ function Rows({ rows, edit }: { rows: DiffRow[]; edit: boolean }) {
   );
 }
 
-export function ToolInput({ tool, input }: { tool: string; input: unknown }) {
+// all: with every line open.
+export function ToolInput({ tool, input, all }: { tool: string; input: unknown; all?: boolean }) {
   const p = writePreview(tool, input);
   if (!p) return <code className="literal">{literal(inputText(input))}</code>;
   return (
@@ -27,7 +28,7 @@ export function ToolInput({ tool, input }: { tool: string; input: unknown }) {
         {p.head.length ? <Rows rows={p.head} edit={p.edit} /> : '(empty)'}
       </pre>
       {p.rest.length > 0 && (
-        <details className="writes">
+        <details className="writes" open={all}>
           <summary>
             {p.rest.length} more {p.rest.length === 1 ? 'line' : 'lines'}, {p.total} in all
           </summary>

@@ -1,0 +1,267 @@
+// "Claude Work, Opus 5.6" in a chat's head: one menu with all that is seldom used. How it works, its memory, and what else can
+// be done with it. A line with an arrow opens its choices in the same place; Escape goes back, then shuts it.
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import type { Chat, Id } from '../../shared/protocol';
+import { canStop, nowOf } from '../chatNow';
+import { heirsOf, memoryOf, mergeTarget, settingsOf, type Setting } from '../chatSettings';
+import { Model, isWorking, knowsParts } from '../model';
+import type { Run } from './chat';
+import { Icon, accColor } from './icons';
+import { useOpenTrail } from './TrailButton';
+
+type Page = Setting['name'] | 'fresh' | 'heir';
+
+export function ChatMenu(props: {
+  model: Model;
+  c: Chat;
+  run: Run;
+  full: boolean;
+  onFull(full: boolean): void;
+  onMerge(chatId: Id, toId: Id): void;
+  onRemove(chatId: Id): void;
+  onUnfoldTask?(): void; // its task is folded on the map
+}) {
+  const { model, c, run } = props;
+  const a = model.account(c.accountId);
+  const [open, setOpen] = useState(false);
+  const [page, setPage] = useState<Page | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const from = useRef<Page | null>(null); // the line that opened the page: back on it afterwards
+  const shut = (back: boolean) => {
+    setOpen(false);
+    setPage(null);
+    from.current = null;
+    if (back) box.current?.querySelector('button')?.focus();
+  };
+  const go = (to: Page | null) => {
+    if (to) from.current = to;
+    setPage(to);
+  };
+  const items = () => [...(list.current?.querySelectorAll<HTMLElement>('button:enabled') ?? [])];
+  useLayoutEffect(() => {
+    if (!open) return;
+    const all = items();
+    const at = page ? all.findIndex((x) => x.ariaChecked === 'true') : all.findIndex((x) => x.dataset.page === from.current);
+    (all[at] ?? all[page && all.length > 1 ? 1 : 0])?.focus();
+  }, [open, page]);
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: MouseEvent) => box.current?.contains(e.target as Node) || shut(false);
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Tab') return shut(true);
+      if (e.key !== 'Escape' && !(e.key === 'ArrowLeft' && page)) return;
+      e.preventDefault();
+      e.stopPropagation(); // this only, not the chat
+      if (page) setPage(null);
+      else shut(true);
+    };
+    document.addEventListener('mousedown', down);
+    document.addEventListener('keydown', key, true);
+    return () => {
+      document.removeEventListener('mousedown', down);
+      document.removeEventListener('keydown', key, true);
+    };
+  }, [open, page]);
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const all = items();
+    const at = all.indexOf(document.activeElement as HTMLElement);
+    const to = { ArrowDown: (at + 1) % all.length, ArrowUp: (at - 1 + all.length) % all.length, Home: 0, End: all.length - 1 }[e.key];
+    if (to !== undefined) all[to]?.focus();
+    else if (e.key === 'ArrowRight' && all[at]?.dataset.page) go(all[at].dataset.page as Page);
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  const now = `${a.name}, ${model.modelLabel(c)}`;
+  return (
+    <div className="ui-drop cp-drop" ref={box}>
+      <button type="button" className="cp-cfg" aria-haspopup="menu" aria-expanded={open} aria-label={`${now}: settings of ${c.name}, and more`} title={now} onClick={() => (open ? shut(false) : setOpen(true))}>
+        <span className="ui-account" style={{ '--c': accColor(a) } as React.CSSProperties}>
+          <Icon name={a.look.icon} />
+        </span>
+        <span className="cp-now">{now}</span>
+        <Icon name={open ? 'up' : 'down'} />
+      </button>
+      {open && (
+        <div className="ui-menu cp-menu" role="menu" aria-label={`More of ${c.name}`} ref={list} onKeyDown={onKeyDown}>
+          {page ? <Choices {...props} page={page} onBack={() => setPage(null)} onShut={() => shut(true)} /> : <All {...props} onPage={go} onShut={() => shut(false)} />}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  const id = useId();
+  return (
+    <div role="group" aria-labelledby={id}>
+      <h3 id={id}>{title}</h3>
+      {children}
+    </div>
+  );
+}
+
+function Item({ page, value, title, disabled, onPick, children }: { page?: Page; value?: string; title?: string; disabled?: boolean; onPick(): void; children: ReactNode }) {
+  return (
+    <button type="button" role="menuitem" aria-haspopup={page ? 'menu' : undefined} data-page={page} title={title} disabled={disabled} onClick={onPick}>
+      <span>{children}</span>
+      {value !== undefined && <span className="v">{value}</span>}
+    </button>
+  );
+}
+
+type MenuProps = Parameters<typeof ChatMenu>[0];
+
+function All({ model, c, run, full, onFull, onMerge, onRemove, onUnfoldTask, onPage, onShut }: MenuProps & { onPage(page: Page): void; onShut(): void }) {
+  const openTrail = useOpenTrail();
+  const memory = memoryOf(model, c);
+  const knows = knowsParts(c.card?.knows ?? '');
+  const up = model.chat(c.parentId);
+  const kids = model.managed(c.id).length;
+  const target = mergeTarget(model, c);
+  const does = (f: () => void) => () => {
+    onShut();
+    f();
+  };
+  const role = [
+    up && `${c.found || up.found ? 'Started' : 'Managed'} by ${up.name}.`,
+    kids > 0 && `Manages ${kids} ${kids === 1 ? 'chat' : 'chats'}.`,
+    c.found ? null : c.isCoder ? 'Answers for the code.' : 'Reads only.',
+  ].filter(Boolean).join(' ');
+  return (
+    <>
+      <Group title="How it works">
+        {settingsOf(model, c).map((s) =>
+          c.found ? (
+            <p key={s.name} className="row-like">
+              <span>{s.name}</span>
+              <span className="v">{s.value}</span>
+            </p>
+          ) : (
+            <Item key={s.name} page={s.name} value={s.value} onPick={() => onPage(s.name)}>
+              {s.name}
+            </Item>
+          ),
+        )}
+      </Group>
+      <Group title="Its memory">
+        <p className="row-like" title={memory.more}>
+          <span>{memory.text}</span>
+          {memory.pct !== null && (
+            <u className={memory.pct > 80 ? 'full' : undefined}>
+              <i style={{ width: `${memory.pct}%` }} />
+            </u>
+          )}
+        </p>
+        <p className="say-small">
+          {memory.more}
+          {knows.length > 0 && ` It knows: ${knows.join(', ')}.`}
+          {c.card?.asksUserFirst && ` It asks you first: ${c.card.asksUserFirst}`}
+        </p>
+        {!c.found && (
+          <Item page="fresh" onPick={() => onPage('fresh')}>
+            Start fresh with a summary
+          </Item>
+        )}
+      </Group>
+      <Group title="This chat">
+        {(role || c.openReason) && (
+          <p className="say-small">
+            {role}
+            {c.openReason && ` New chat${up ? `, opened by ${up.name}` : ''}: ${c.openReason}`}
+          </p>
+        )}
+        <Item title="What happened between its last order and the result" onPick={does(() => openTrail({ chatId: c.id }))}>
+          What happened
+        </Item>
+        <Item title={full ? 'Beside the map (Esc)' : 'Or a double click on its card'} onPick={does(() => onFull(!full))}>
+          {full ? 'Show beside the map' : 'Full size'}
+        </Item>
+        {onUnfoldTask && <Item onPick={does(onUnfoldTask)}>Unfold its task on the map</Item>}
+        {canStop(c) && nowOf(model, c)?.do !== 'stop' && (
+          <Item title="End its turn and stop it. It can be continued later." onPick={does(() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`))}>
+            Stop
+          </Item>
+        )}
+        {target && (
+          <Item title={`${target.name} takes over its work, and it stops`} onPick={does(() => onMerge(c.id, target.id))}>
+            Use {target.name} instead
+          </Item>
+        )}
+        {!c.found && heirsOf(model, c) && (
+          <Item page="heir" onPick={() => onPage('heir')}>
+            Hand over its chats
+          </Item>
+        )}
+        <Item title={`Take it off the map and out of the lists.${c.found ? ' It does not come back by itself.' : ''} Its session stays on this Mac: Import can bring it back.`} onPick={does(() => onRemove(c.id))}>
+          Remove from the map
+        </Item>
+      </Group>
+    </>
+  );
+}
+
+interface Pick {
+  key: string;
+  label: string;
+  note?: string;
+  now?: boolean; // one of a few: how it is set
+  onPick(): void;
+}
+
+// The choices of one line. A setting stays open for the next one; what is done once shuts the menu.
+function Choices({ model, c, run, page, onBack, onShut }: MenuProps & { page: Page; onBack(): void; onShut(): void }) {
+  const send = (...a: Parameters<Run>) => void run(...a).catch(() => {}); // said by run
+  let [title, note, off, none]: [string, string | null, string | null, string] = [page, null, null, ''];
+  let picks: Pick[] = [];
+  if (page === 'fresh') {
+    title = 'Start fresh with a summary';
+    note = 'Its CLI starts anew with an empty memory and a summary of this chat. What was said stays here to read.';
+    off = c.openElsewhere ? 'Read only while it is open elsewhere.' : isWorking(c) || c.state === 'asked_you' || c.state === 'needs_permission' ? 'Wait for its turn to end, or stop it first.' : null;
+    picks = [{ key: 'fresh', label: 'Start fresh', onPick: () => (onShut(), send({ type: 'start_fresh_chat', chatId: c.id }, `Started ${c.name} fresh with a summary`)) }];
+  } else if (page === 'heir') {
+    title = 'Hand over its chats';
+    note = 'Another chat manages them from then on. Its open questions move too.';
+    none = 'No other chat in the same place can take them.';
+    picks = (heirsOf(model, c) ?? []).map((x) => ({
+      key: x.id,
+      label: x.name,
+      note: model.account(x.accountId).name,
+      onPick: () => (onShut(), send({ type: 'hand_over_master', fromChatId: c.id, toChatId: x.id }, `${x.name} now manages the chats of ${c.name}`)),
+    }));
+  } else {
+    const s = settingsOf(model, c).find((x) => x.name === page)!;
+    ({ note, off } = s);
+    picks = s.choices.map((x) => ({
+      key: x.value,
+      label: x.label,
+      note: x.note,
+      now: x.now,
+      onPick: () => {
+        if (!x.now) send(x.body, x.done);
+        onBack();
+      },
+    }));
+  }
+  return (
+    <div role="group" aria-label={title}>
+      <button type="button" role="menuitem" className="back" aria-label={`Back from ${title}`} onClick={onBack}>
+        <Icon name="back" />
+        <b>{title}</b>
+      </button>
+      {off && <p className="say-small why">{off}</p>}
+      {picks.map((x) => (
+        <button key={x.key} type="button" role={x.now === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={x.now} disabled={!!off} className="pick" onClick={x.onPick}>
+          <span>
+            {x.label}
+            {x.note && <small>{x.note}</small>}
+          </span>
+          {x.now && <i className="ui-sign done" />}
+        </button>
+      ))}
+      {!picks.length && <p className="say-small">{none}</p>}
+      {note && <p className="say-small">{note}</p>}
+    </div>
+  );
+}

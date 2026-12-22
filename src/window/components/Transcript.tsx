@@ -1,6 +1,6 @@
-// The scrolling list of rows that the full-size chat and the terminal share.
+// The scrolling list of rows that a chat's messages and the drawn terminal share.
 import { useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
-import { windowRange, type Row } from '../rows';
+import { windowRange } from '../rows';
 
 const ROW_GUESS = 34; // height of a row not measured yet
 const OVERSCAN = 900;
@@ -10,7 +10,7 @@ const OVERSCAN = 900;
 // above it changes height. At the bottom, new rows keep the view there; but when the user opens or unfolds
 // something, the line they clicked stays where it was.
 // place: the line of the chat to show first, when the user came for it.
-export function Transcript({ rows, draw, empty, after: tail, place }: { rows: Row[]; draw(row: Row): React.ReactNode; empty: React.ReactNode; after?: React.ReactNode; place?: number }) {
+export function Transcript<R extends { key: string }>({ rows, draw, empty, after: tail, place }: { rows: readonly R[]; draw(row: R): React.ReactNode; empty: React.ReactNode; after?: React.ReactNode; place?: number }) {
   const box = useRef<HTMLDivElement>(null);
   const heights = useRef(new Map<string, number>());
   const [view, setView] = useState({ top: 0, height: 800 });

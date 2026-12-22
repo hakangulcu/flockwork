@@ -4,7 +4,7 @@ import { useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
 import { Model, ago, clock, foundPlace, shortPath } from '../model';
 import { chatsText } from '../taskFold';
-import { AccountIcon, Button, Input, MessageBar } from './parts';
+import { AccountIcon, Button, Input, MenuButton, MessageBar } from './parts';
 
 export interface GoOn {
   waits: boolean; // the open chat goes on here once it is closed where it is open
@@ -13,64 +13,42 @@ export interface GoOn {
   onContinue(chatId: Id, copy?: boolean): void;
 }
 
-// Above a found chat, in its panel and full size.
+// In the head of a found chat: go on with it here. One that is still open has two ways.
 export function ContinueHere({ model, c, goOn }: { model: Model; c: Chat; goOn: GoOn }) {
   const copies = model.account(c.accountId).provider === 'claude';
-  const runs = c.found === 'command'; // no window to close: it ends by itself
-  const reads = ' Here it reads only: code is written by the coder of a task.';
+  const reads = 'With all that was said, on its real screen. Here it reads only: code is written by the coder of a task.';
   if (c.closedAt) {
     return (
-      <MessageBar
-        className="goon"
-        actions={
-          <Button kind="filled" disabled={goOn.busy} onClick={() => goOn.onContinue(c.id)}>
-            {goOn.busy ? 'Opening…' : 'Continue here'}
-          </Button>
-        }
-      >
-        <b>{model.whereFound(c)}.</b> Go on with it here, on its real screen and with all that was said.{reads}
-      </MessageBar>
+      <Button kind="filled" disabled={goOn.busy} title={reads} onClick={() => goOn.onContinue(c.id)}>
+        {goOn.busy ? 'Opening…' : 'Continue here'}
+      </Button>
     );
   }
-  const copy = copies && (
-    <Button disabled={goOn.busy} title="The one that is open stays as it is, and the two know nothing of each other" onClick={() => goOn.onContinue(c.id, true)}>
-      Continue in a copy
-    </Button>
-  );
-  return goOn.waits ? (
+  const once = c.found === 'command' ? 'Once its run ends' : 'Once it is closed there';
+  const copy = { label: 'In a copy, now', title: `The one that is open stays as it is, and the two know nothing of each other. ${reads}`, disabled: goOn.busy, onPick: () => goOn.onContinue(c.id, true) };
+  if (goOn.waits) return copies ? <Button disabled={goOn.busy} title={copy.title} onClick={copy.onPick}>Continue in a copy</Button> : null;
+  if (!copies)
+    return (
+      <Button kind="filled" disabled={goOn.busy} title={`${once}. ${reads}`} onClick={() => goOn.onWait(true)}>
+        Continue here
+      </Button>
+    );
+  return <MenuButton kind="filled" label="Continue here" title={reads} items={[{ label: once, title: reads, onPick: () => goOn.onWait(true) }, copy]} />;
+}
+
+// While it waits to go on here.
+export function Waiting({ model, c, goOn }: { model: Model; c: Chat; goOn: GoOn }) {
+  if (!goOn.waits || c.closedAt) return null;
+  const runs = c.found === 'command'; // no window to close: it ends by itself
+  return (
     <MessageBar
-      className="goon"
       actions={
-        <>
-          <Button onClick={() => goOn.onWait(false)}>Do not wait</Button>
-          {copy}
-        </>
+        <Button small onClick={() => goOn.onWait(false)}>
+          Do not wait
+        </Button>
       }
     >
       <b>{runs ? `${model.whereFound(c)}.` : `Close it in ${foundPlace(c, 'its')} now.`}</b> It goes on here by itself a few seconds {runs ? 'after that ends' : 'later'}, while this stays open.
-    </MessageBar>
-  ) : (
-    <MessageBar
-      className="goon"
-      actions={
-        <>
-          <Button kind="filled" disabled={goOn.busy} onClick={() => goOn.onWait(true)}>
-            Continue here once {runs ? 'it ends' : 'closed'}
-          </Button>
-          {copy}
-        </>
-      }
-    >
-      {runs ? (
-        <>
-          <b>{model.whereFound(c)}.</b> To go on here, wait until that run ends
-        </>
-      ) : (
-        <>
-          <b>Still open in {foundPlace(c)}</b>, with its real screen. To go on here, close it there first
-        </>
-      )}
-      {copies ? ', or go on in a copy' : ''}.{reads}
     </MessageBar>
   );
 }
