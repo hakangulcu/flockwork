@@ -4561,8 +4561,9 @@ export class Engine {
     rec.call = { resolve };
     rec.turn = this.runtime(rec.from).turn;
     rec.timer = setTimeout(() => this.ticket(rec), this.callWaitMs(this.chats.get(rec.from)) - (Date.now() - since));
-    // A call the chat gave up on (its CLI ended the request) becomes a ticket.
-    signal?.addEventListener('abort', () => this.ticket(rec), { once: true });
+    // A call the chat gave up on (its CLI ended the request) becomes a ticket, also when that was before the ask went out.
+    if (signal?.aborted) this.ticket(rec);
+    else signal?.addEventListener('abort', () => this.ticket(rec), { once: true });
     this.updateWaiting(rec.from);
     return result;
   }

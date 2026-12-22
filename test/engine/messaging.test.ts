@@ -369,9 +369,16 @@ describe('asks between chats', () => {
 
   // The CLI gives up on a call (it sends a cancel and keeps the connection), or the connection closes: either way the
   // engine marks the call gone while the asker's turn goes on, and the answer wakes the asker as a message, once.
-  it.each(['cancel', 'closed connection'])('an ask whose call is gone (%s) answers the asker as a message, once', async (how) => {
+  it.each(['cancel', 'closed connection', 'cancel before it went out'])('an ask whose call is gone (%s) answers the asker as a message, once', async (how) => {
     h = await startHarness();
     await h.setup({ Asker: 'Claude Work', Slow: 'Claude Personal' });
+    const early = how === 'cancel before it went out';
+    if (early) {
+      // The check of the target takes long, as while it moves to another account.
+      const { atLimit } = h.engine as unknown as { atLimit: { whyNot(...a: unknown[]): Promise<unknown> } };
+      const whyNot = atLimit.whyNot.bind(atLimit);
+      atLimit.whyNot = (...a) => new Promise((r) => setTimeout(r, 400)).then(() => whyNot(...a));
+    }
     const hold = gate();
     h.scripts.set('Slow', async () => {
       await hold.promise;
@@ -379,7 +386,7 @@ describe('asks between chats', () => {
     });
     h.scripts.set('Asker', async (p, ctx) => {
       if (p !== 'go') return 'read it';
-      if (how === 'cancel') {
+      if (how.startsWith('cancel')) {
         const gone = await ctx.call('ask', { chat: 'Slow', message: 'take your time' }, { idleMs: 100 }).catch((e: unknown) => String(e));
         expect(gone).toMatch(/timed out/);
       } else {
@@ -391,6 +398,7 @@ describe('asks between chats', () => {
         await h.waitFor(() => h.chat('Asker').waitingFor, 'Asker waiting');
         req.destroy();
       }
+      if (early) await h.waitFor(() => h.turns.some((t) => t.chat === 'Slow'), 'the ask is out');
       await h.waitFor(() => h.chat('Asker').waitingFor === null, 'the call is gone, in the turn');
       return 'went on without it';
     });
