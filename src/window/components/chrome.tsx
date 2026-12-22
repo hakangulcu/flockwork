@@ -561,4 +561,5 @@ function Left({ a, model, onSetup }: { a: Account; model: Model; onSetup(): void
   );
 }
 
-export const runningCount = (chats: Chat[]) => chats.filter(isRunning).length;
+// The chats in which a quit stops something: their own work, or a command that the user runs there.
+export const runningCount = (chats: Chat[]) => chats.filter((c) => isRunning(c) || !!c.shell).length;
