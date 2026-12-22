@@ -71,7 +71,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [treeOpen, setTreeOpen] = useShown('tree:open');
   const [foldEvent, setFoldEvent] = useState({ key: '', seq: 0, all: 0 }); // the last area folded or opened by hand; all: how often all were
   const [merges, setMerges] = useState<Merges>(() => new Map()); // what git said while Home showed
-  const [zoomCmd, setZoomCmd] = useState<{ dir: 'in' | 'out' | 'fit'; seq: number } | null>(null);
+  const [zoomCmd, setZoomCmd] = useState<{ dir: 'in' | 'out' | 'fit' | 'undo'; seq: number } | null>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const [finds, setFinds] = useState(0); // Cmd+F: once the tree shows, its filter takes the keys
   useEffect(() => {
@@ -586,10 +586,11 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           if (settings?.at.place !== '') openSettings();
           return;
         }
-        case 'zoom': {
+        case 'zoom':
+        case 'undo': {
           if (page === 'home' || settings || fullChat || !model.projects.length) return;
           e.preventDefault();
-          setZoomCmd((z) => ({ dir: hit.dir, seq: (z?.seq ?? 0) + 1 }));
+          setZoomCmd((z) => ({ dir: hit.kind === 'undo' ? 'undo' : hit.dir, seq: (z?.seq ?? 0) + 1 }));
           return;
         }
         case 'fold_all': {
@@ -633,6 +634,14 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     const decides = (scope: RuleScope) => !!model?.app.rules.some((r) => r.handover && sameScope(r.scope, scope));
     if (c?.taskId && decides({ level: 'task', taskId: c.taskId })) openSettings('t:' + c.taskId, 'limits');
     else openSettings(c && decides({ level: 'project', projectId: c.projectId }) ? 'p:' + c.projectId : '', 'limits');
+  };
+
+  // Something is done already, and Undo takes it back.
+  const sayUndoable = (text: string, undo: () => void) => {
+    const id = ++toastId.current;
+    const close = () => setUndos((all) => all.filter((t) => t.id !== id));
+    setTimeout(close, TOAST_MS);
+    setUndos((all) => [{ id, text, undo: () => (close(), undo()) }, ...all]);
   };
 
   // Hides a chat or a project at once and sends its command when the undo time is over, so Undo has nothing to restore.
@@ -1005,6 +1014,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             fitKey={fitKey}
             showKey={showKey}
             liveMessageId={client.liveMessageId}
+            run={run}
+            onUndoable={sayUndoable}
             onOpenChat={open}
             onFullChat={openFull}
             onOpenAgent={openAgent}
@@ -1089,7 +1100,6 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
               overlay={overlay}
               onTree={() => setTreeOpen(!treeOpen)}
               onLog={() => setLogOpen(!logOpen)}
-              onZoom={(dir) => setZoomCmd((z) => ({ dir, seq: (z?.seq ?? 0) + 1 }))}
             />
           )}
       </>

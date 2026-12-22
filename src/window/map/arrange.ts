@@ -1,140 +1,168 @@
-// The arithmetic of a map that the user arranges: the frames of groups, making room, and how far the map can be moved. Pure,
-// in px of the map at full size. `rem` is the size of the text: the space between things grows with it.
+// The arithmetic of a map that the user arranges: what one act of theirs moves, how it is taken back, and how far the map can
+// be moved. Pure, in px of the map at full size; the engine keeps places in rem.
 //
-// Nothing ever lies over something else. What the user put down stays there, and what is in its way steps aside, by the
-// shortest way and no further than it must; a group does so as a whole.
-import type { Rect, Room, View } from './layout';
+// What the user puts down stays there, and what is in its way steps aside, by the shortest way and no further than it must;
+// a group does so as a whole. With the first act all of the map becomes the user's: everything stays where they saw it.
+import type { Place, Project, Task, WindowCommandBody } from '../../shared/protocol';
+import { CLOSE, GAP, GROUP, LANE, PAD, bounds, frameOf, type Arranged, type Board, type Rect } from './layout';
+import type { Room, View } from './view';
 
 export interface Spot {
   x: number;
   y: number;
 }
-export interface Area extends Rect {
-  id: string;
-  group: string | null;
-}
-export interface Group {
-  id: string;
-  at: Spot | null; // while it is empty
-}
+export type Arrange = Omit<Extract<WindowCommandBody, { type: 'arrange_map' }>, 'type' | 'projectId'>;
 
-const GAP = 1.6; // between areas, and between them and the frame of a group. This and the next ones in rem
-const SIDE = 1.1; // from the frame of a group to its tasks
-const HEAD = 2.8; // the same above them, where its name is
-const EMPTY = { w: 24, h: 12 };
-const TITLE = 2; // how far down the middle of a task's title is, at the most
-const SIGHT = 8; // so much of the work stays in sight
-const NEAR = 0.5; // px: so much nearer than the gap is no fault
+const REM = 14; // px: the map is laid out for text of this size
+const SIGHT = 112; // px on the screen: so much of the work stays in sight
+const NEAR = 0.5; // px: so much nearer is no fault
+
+const px = ({ x, y }: Place): Spot => ({ x: x * REM, y: y * REM });
+const rem = (of: Record<string, Spot | null>): Record<string, Place | null> => Object.fromEntries(Object.entries(of).map(([k, p]) => [k, p && { x: p.x / REM, y: p.y / REM }]));
+
+// As layout.ts takes it. `tasks`: those that the map shows.
+export function arrangedOf(project: Project, tasks: readonly Task[]): Required<Arranged> {
+  const groups = project.groups ?? [];
+  const places = [...Object.entries(project.places ?? {}), ...groups.flatMap((g): [string, Place][] => (g.at ? [[g.id, g.at]] : []))];
+  return { groups: groups.map((g) => ({ id: g.id, name: g.name, tasks: tasks.filter((t) => t.groupId === g.id).map((t) => t.id) })), placed: Object.fromEntries(places.map(([k, p]) => [k, px(p)])) };
+}
 
 /* ---------- groups ---------- */
 
-export function frameOf(group: Group, areas: readonly Area[], rem: number): Rect {
-  const own = areas.filter((a) => a.group === group.id);
-  if (!own.length) return { ...(group.at ?? { x: 0, y: 0 }), w: EMPTY.w * rem, h: EMPTY.h * rem };
-  const b = around(own);
-  return { x: b.x - SIDE * rem, y: b.y - HEAD * rem, w: b.w + 2 * SIDE * rem, h: b.h + (HEAD + SIDE) * rem };
+const inGroup = (b: Board, key: string) => b.groups.find((g) => g.tasks.includes(key));
+const areasIn = (b: Board, keys: readonly string[]) => b.areas.filter((a) => keys.includes(a.key));
+
+// The frames while a task is held: its own one stands around the others, or stays as it was when there is none.
+export const framesWithout = (b: Board, key: string): Map<string, Rect> =>
+  new Map(
+    b.groups.map((g) => {
+      const others = areasIn(b, g.tasks.filter((k) => k !== key));
+      return [g.id, others.length < g.tasks.length && others.length ? frameOf(others) : { x: g.x, y: g.y, w: g.w, h: g.h }];
+    }),
+  );
+
+// The group that a held task comes into: the pointer is in its frame, or the middle of the task's title.
+export function groupUnder(task: Rect, pointer: Spot, frames: ReadonlyMap<string, Rect>): string | null {
+  const title = { x: task.x + task.w / 2, y: task.y + Math.min(PAD + 12, task.h / 2) };
+  for (const p of [pointer, title]) for (const [id, f] of frames) if (p.x > f.x && p.x < f.x + f.w && p.y > f.y && p.y < f.y + f.h) return id;
+  return null;
 }
 
-// The group that a task held by the pointer would come into: the middle of its title is in the frame. The frames are those
-// without that task, so that it can leave its own.
-export function groupUnder(task: Rect, frames: ReadonlyMap<string, Rect>, rem: number): string | null {
-  const [x, y] = [task.x + task.w / 2, task.y + Math.min(TITLE * rem, task.h / 2)];
-  return [...frames].find(([, f]) => x > f.x && x < f.x + f.w && y > f.y && y < f.y + f.h)?.[0] ?? null;
+// Where a task goes that comes into a group, or leaves it, without being dragged: beside or below the ones in it, and to the
+// nearest free place outside.
+export function wayInto(b: Board, id: string, key: string): Spot {
+  const g = b.groups.find((x) => x.id === id)!;
+  const own = areasIn(b, g.tasks.filter((k) => k !== key));
+  if (!own.length) return { x: g.x + GROUP.pad, y: g.y + GROUP.head };
+  const task = b.areas.find((a) => a.key === key)!;
+  const { x, y, w, h } = bounds(own);
+  return w + GAP + task.w > 2 * (h + LANE + task.h) ? { x, y: y + h + LANE } : { x: x + w + GAP, y };
+}
+export function wayOut(b: Board, key: string): Spot {
+  const grouped = new Set(b.groups.flatMap((g) => g.tasks));
+  return freeSpot(b.areas.find((a) => a.key === key)!, [...framesWithout(b, key).values(), ...b.areas.filter((a) => a.key !== key && !grouped.has(a.key))]);
+}
+
+/* ---------- one act of the user ---------- */
+
+// Puts an area down at a place, in a group or in none, or a group with all that is in it. `b`: the map as it shows, `placed`:
+// what the user placed before. Returns what the engine has to know, or null when that is not on the map any more.
+export function putDown(b: Board, placed: Readonly<Record<string, Spot>>, id: string, to: Spot, group: string | null = null): Arrange | null {
+  const whole = b.groups.find((g) => g.id === id);
+  const area = b.areas.find((a) => a.key === id);
+  if (!whole && !area) return null;
+  const was = area && inGroup(b, id);
+  const groupOf = new Map(b.groups.flatMap((g) => g.tasks.map((k) => [k, g.id] as const)));
+  if (group) groupOf.set(id, group);
+  else if (area) groupOf.delete(id);
+
+  // The folded areas that the user never placed stay the app's: it finds them another place.
+  const now = new Map(b.areas.filter((a) => a.key === id || !a.slim || placed[a.key] || groupOf.has(a.key)).map((a) => [a.key, { id: a.key, x: a.x, y: a.y, w: a.w, h: a.h }]));
+  const corner = new Map(b.groups.map((g): [string, Spot] => [g.id, { x: g.x, y: g.y }])); // of the frames of empty ones
+  const move = (key: string, dx: number, dy: number) => {
+    if (corner.has(key)) corner.set(key, { x: corner.get(key)!.x + dx, y: corner.get(key)!.y + dy });
+    for (const [k, a] of now) if (k === key || groupOf.get(k) === key) now.set(k, { ...a, x: a.x + dx, y: a.y + dy });
+  };
+  const start = whole ?? area!;
+  move(id, to.x - start.x, to.y - start.y);
+
+  const inside = (g: string) => [...now.values()].filter((a) => groupOf.get(a.id) === g);
+  for (const g of b.groups) for (const [k, dx, dy] of apart(inside(g.id), id)) move(k, dx, dy);
+  const frames = b.groups.map((g) => ({ id: g.id, ...(inside(g.id).length ? frameOf(inside(g.id)) : { ...corner.get(g.id)!, w: GROUP.w, h: GROUP.h }) }));
+  for (const [k, dx, dy] of apart([...frames, ...[...now.values()].filter((a) => !groupOf.has(a.id))], group ?? id)) move(k, dx, dy);
+
+  // One that the user placed and that something else pushed for a while goes back there later, unless that is taken now.
+  const shown = new Map(b.areas.map((a) => [a.key, a]));
+  const moved = [...now.values()].filter((a) => a.x !== shown.get(a.id)!.x || a.y !== shown.get(a.id)!.y);
+  const keeps = (a: Rect & { id: string }) => !!placed[a.id] && !moved.includes(a) && !moved.some((m) => tooNear(m, { ...a, ...placed[a.id]! }));
+  const empty = b.groups.filter((g) => !inside(g.id).length);
+  return {
+    places: rem(Object.fromEntries([...now.values()].filter((a) => a.id === id || !keeps(a)).map((a) => [a.id, { x: a.x, y: a.y }]))),
+    groups: rem(Object.fromEntries(empty.map((g) => [g.id, corner.get(g.id)!]))),
+    tasks: area && (was?.id ?? null) !== group ? { [id]: group } : {},
+  };
+}
+
+// What takes an act back. What came or went since is left out.
+export function undoOf(project: Project, tasks: readonly Task[], act: Arrange): Arrange {
+  const of = <T>(keys: object | undefined, was: (k: string) => T) => Object.fromEntries(Object.keys(keys ?? {}).map((k) => [k, was(k)]));
+  return {
+    places: of(act.places, (k) => project.places?.[k] ?? null),
+    groups: Object.fromEntries((project.groups ?? []).map((g) => [g.id, g.at])),
+    tasks: of(act.tasks, (k) => tasks.find((t) => t.id === k)?.groupId ?? null),
+  };
+}
+export function stillThere(project: Project, tasks: readonly Task[], act: Arrange): Arrange {
+  const task = new Set(tasks.map((t) => t.id));
+  const group = new Set(project.groups?.map((g) => g.id));
+  const only = <T>(all: Record<string, T> | undefined, ok: (k: string, v: T) => boolean) => Object.fromEntries(Object.entries(all ?? {}).filter(([k, v]) => ok(k, v)));
+  return {
+    places: only(act.places, (k) => k.endsWith(`:${project.id}`) || task.has(k)),
+    groups: only(act.groups, (k) => group.has(k)),
+    tasks: only(act.tasks, (k, g) => task.has(k) && (g === null || group.has(g))),
+  };
 }
 
 /* ---------- making room ---------- */
 
-export interface Moved {
-  areas: Record<string, Spot>;
-  groups: Record<string, Spot>; // empty ones
-}
+const tooNear = (a: Rect, b: Rect) => a.x + a.w + CLOSE - NEAR > b.x && b.x + b.w + CLOSE - NEAR > a.x && a.y + a.h + CLOSE - NEAR > b.y && b.y + b.h + CLOSE - NEAR > a.y;
 
-// Where all that has to step aside goes. `first`: the area or group that was put down, which stays; without one, after a
-// card grew, what is higher up stays. First the tasks of each group make room for each other, then the groups and the areas
-// outside them.
-export function makeRoom(areas: readonly Area[], groups: readonly Group[], rem: number, first: string | null = null): Moved {
-  const moved: Moved = { areas: {}, groups: {} };
-  const now = new Map(areas.map((a) => [a.id, { ...a, group: groups.some((g) => g.id === a.group) ? a.group : null }]));
-  const inside = (id: string | null) => [...now.values()].filter((a) => a.group === id);
-  const move = (id: string, { x, y }: Spot) => {
-    now.set(id, { ...now.get(id)!, x, y });
-    moved.areas[id] = { x, y };
-  };
-
-  for (const g of groups) for (const [id, to] of apart(inside(g.id), GAP * rem, first)) move(id, to);
-  const units = [...groups.map((g) => ({ id: g.id, ...frameOf(g, [...now.values()], rem) })), ...inside(null)];
-  const holder = (first && now.get(first)?.group) ?? first;
-  for (const [id, to] of apart(units, GAP * rem, holder)) {
-    const from = units.find((u) => u.id === id)!;
-    if (now.has(id)) move(id, to);
-    else if (!inside(id).length) moved.groups[id] = to;
-    else for (const a of inside(id)) move(a.id, { x: a.x + to.x - from.x, y: a.y + to.y - from.y });
-  }
-  return moved;
-}
-
-// The boxes that have to move, and where to. Each is placed once, so this ends: what lies over a placed one goes to the
-// nearest free place, and may there push away one that is not placed yet.
-function apart(boxes: readonly (Rect & { id: string })[], gap: number, first: string | null): Map<string, Spot> {
+// The boxes that have to move, and how far. `first` stays, then what is higher up. Each is placed once, so this ends: what is
+// too near to a placed one goes to the nearest free place, and may there push away one that is not placed yet.
+function apart(boxes: readonly (Rect & { id: string })[], first: string): [string, number, number][] {
   const left = [...boxes].sort((a, b) => Number(b.id === first) - Number(a.id === first) || a.y - b.y || a.x - b.x);
   const placed: Rect[] = [];
-  const out = new Map<string, Spot>();
+  const out: [string, number, number][] = [];
   while (left.length) {
-    const hit = left.findIndex((l) => placed.some((p) => over(l, p, gap)));
+    const hit = left.findIndex((l) => placed.some((p) => tooNear(l, p)));
     const box = left.splice(Math.max(0, hit), 1)[0]!;
-    const to = hit < 0 ? box : freeSpot(box, placed, gap);
-    if (to !== box) out.set(box.id, to);
+    const to = hit < 0 ? box : freeSpot(box, placed);
+    if (to !== box) out.push([box.id, to.x - box.x, to.y - box.y]);
     placed.push({ ...box, x: to.x, y: to.y });
   }
   return out;
 }
 
-// The free place nearest to a box that lies over something: there it is just the gap away from one or two others.
-function freeSpot(box: Rect, taken: readonly Rect[], gap: number): Spot {
-  const xs = [box.x, ...taken.flatMap((t) => [t.x + t.w + gap, t.x - gap - box.w])];
-  const ys = [box.y, ...taken.flatMap((t) => [t.y + t.h + gap, t.y - gap - box.h])];
+// The free place nearest to a box that lies over something, as far from its neighbours as the app itself puts them.
+function freeSpot(box: Rect, taken: readonly Rect[]): Spot {
+  const xs = [box.x, ...taken.flatMap((t) => [t.x + t.w + GAP, t.x - GAP - box.w])];
+  const ys = [box.y, ...taken.flatMap((t) => [t.y + t.h + LANE, t.y - LANE - box.h])];
   let best: Spot | null = null;
   let least = Infinity;
   for (const y of ys) {
     for (const x of xs) {
       const far = Math.abs(x - box.x) + Math.abs(y - box.y);
-      if (far < least && !taken.some((t) => over({ ...box, x, y }, t, gap))) [best, least] = [{ x, y }, far];
+      if (far < least && !taken.some((t) => tooNear({ ...box, x, y }, t))) [best, least] = [{ x, y }, far];
     }
   }
   return best!; // beside all of them there is always room
 }
 
-const over = (a: Rect, b: Rect, gap: number) => a.x + a.w + gap - NEAR > b.x && b.x + b.w + gap - NEAR > a.x && a.y + a.h + gap - NEAR > b.y && b.y + b.h + gap - NEAR > a.y;
-
-/* ---------- what is new ---------- */
-
-// A place for a task or a group that has none, where it covers nothing: of all places beside or below something, the one
-// with which all of the map shows the largest in this window (no larger than full size), the highest of these and then the
-// one furthest left.
-export function newSpot(size: { w: number; h: number }, taken: readonly Rect[], room: Room, rem: number): Spot {
-  if (!taken.length) return { x: 0, y: 0 };
-  const gap = GAP * rem;
-  const map = around(taken);
-  const xs = [...new Set(taken.flatMap((t) => [t.x, t.x + t.w + gap]))].sort((a, b) => a - b);
-  const ys = [...new Set(taken.flatMap((t) => [t.y, t.y + t.h + gap]))].sort((a, b) => a - b);
-  let best: Spot | null = null;
-  let most = 0;
-  for (const y of ys) {
-    for (const x of xs) {
-      const box = { x, y, ...size };
-      const all = around([map, box]);
-      const scale = Math.min(1, room.width / all.w, room.height / all.h);
-      if ((!best || scale > most + 1e-6) && !taken.some((t) => over(box, t, gap))) [best, most] = [{ x, y }, scale];
-    }
-  }
-  return best!; // below the lowest one there is always room
-}
-
 /* ---------- moving the map ---------- */
 
 // Any way the user likes, as long as a corner of the work stays in sight: of an area, not of the empty space between.
-export function keepInSight(v: View, things: readonly Rect[], room: Room, rem: number): View {
-  const [ex, ey] = [Math.min(SIGHT * rem, room.width / 2), Math.min(SIGHT * rem, room.height / 2)];
+export function keepInSight(v: View, things: readonly Rect[], room: Room): View {
+  const [ex, ey] = [Math.min(SIGHT, room.width / 2), Math.min(SIGHT, room.height / 2)];
   let best = v;
   let least = Infinity;
   for (const t of things) {
@@ -144,9 +172,4 @@ export function keepInSight(v: View, things: readonly Rect[], room: Room, rem: n
     if (far < least) [best, least] = [{ ...v, tx, ty }, far];
   }
   return best;
-}
-
-function around(rects: readonly Rect[]): Rect {
-  const [x, y] = [Math.min(...rects.map((r) => r.x)), Math.min(...rects.map((r) => r.y))];
-  return { x, y, w: Math.max(...rects.map((r) => r.x + r.w)) - x, h: Math.max(...rects.map((r) => r.y + r.h)) - y };
 }

@@ -9,6 +9,7 @@ export type Shortcut =
   | { kind: 'new_chat' } // Cmd+N
   | { kind: 'settings' } // Cmd+,
   | { kind: 'zoom'; dir: 'in' | 'out' | 'fit' } // Cmd+= / Cmd++ / Cmd+- / Cmd+0
+  | { kind: 'undo' } // Cmd+Z: what was moved last on the map
   | { kind: 'fold_all'; fold: boolean }; // Cmd+Option+[ / Cmd+Option+]
 
 export interface KeyLike {
@@ -63,5 +64,6 @@ export function matchShortcut(e: KeyLike, dialogOpen: boolean): Shortcut | null 
   if (k === 'f') return { kind: 'find' };
   if (k === 'n') return { kind: 'new_chat' };
   if (k === ',') return { kind: 'settings' };
+  if (k === 'z') return { kind: 'undo' };
   return null;
 }
