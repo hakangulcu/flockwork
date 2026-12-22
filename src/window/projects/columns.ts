@@ -3,6 +3,7 @@
 import { atWork, asksHim, steady, talks, teams, works, type MapAgent, type MapState, type Talk } from '../../shared/map-data';
 import type { Chat, Id, IsoTime, Provider } from '../../shared/protocol';
 import { chatSays, isNew, nameOf } from '../../shared/says';
+import { lasted } from '../calm/parts';
 import type { Model } from '../model';
 import type { Dot } from './wing';
 
@@ -34,7 +35,7 @@ export interface Piece {
 export interface TeamLine {
   key: string;
   name: string;
-  says: string; // "5 at work, 19 done"
+  says: string; // "5 at work, 19 finished"
   odd: string; // '' or who to look at, and why
   agentIds: Id[];
 }
@@ -206,10 +207,10 @@ function pieceOf(model: Model, c: Chat, is: Is): Piece {
   };
 }
 
-const countsOf = (t: { working: number; done: number; failed: number; stopped: number }) => ([[t.working, 'at work'], [t.done, 'done'], [t.failed, 'failed'], [t.stopped, 'stopped']] as const).flatMap(([n, word]) => (n ? [`${n} ${word}`] : [])).join(', ');
+const countsOf = (t: { working: number; done: number; failed: number; stopped: number }) => ([[t.working, 'at work'], [t.done, 'finished'], [t.failed, 'failed'], [t.stopped, 'stopped']] as const).flatMap(([n, word]) => (n ? [`${n} ${word}`] : [])).join(', ');
 function oddOf([first, ...more]: readonly MapAgent[], now: number): string {
   if (!first) return '';
-  const why = first.state === 'failed' ? 'failed' : `no sign for ${Math.round((now - Date.parse(first.lastAt ?? first.startedAt)) / 60_000)} min`;
+  const why = first.state === 'failed' ? 'failed' : `silent for ${lasted(now - Date.parse(first.lastAt ?? first.startedAt))}`;
   return `${first.name}: ${why}${more.length ? `, and ${more.length} more` : ''}`;
 }
 
