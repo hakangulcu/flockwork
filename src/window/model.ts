@@ -28,6 +28,7 @@ export { modelLimitLabel };
 import { GIVE_WORK, GO_ON, OWN_REQUESTS, accountProblem, usedAccount } from '../shared/protocol';
 import { exchanges, type Exchange } from './exchanges';
 import { preview } from './markdown';
+import { FAILED, failedFor } from '../shared/says';
 import { asSettings } from './settingsName';
 import { askedOf, present, type Past } from './state/transcript';
 
@@ -61,7 +62,7 @@ export const SIGNS: Record<Sign, { dot: Shape; word: string; label: string }> = 
   problem: { dot: 'problem', word: 'Problem', label: 'Done, with a problem' },
   new: { dot: 'new', word: 'New', label: 'New: no message yet' },
   limit: { dot: 'limit', word: 'Limit', label: 'Account limit reached' },
-  crashed: { dot: 'crashed', word: 'Crashed', label: 'Crashed' },
+  crashed: { dot: 'crashed', word: FAILED, label: FAILED },
   stopping: { dot: 'paused', word: 'Stopping', label: 'Stopping' },
   stopped: { dot: 'paused', word: 'Stopped', label: 'Stopped' },
 };
@@ -939,7 +940,7 @@ export class Model {
       }
       case 'crashed': {
         const err = [...items].reverse().find((i) => i.type === 'error');
-        return err?.type === 'error' ? `Crashed: ${asSettings(err.text)}` : 'Crashed: open it to see what happened';
+        return err?.type === 'error' ? failedFor(asSettings(err.text)) : failedFor('open it to see what happened');
       }
       case 'stopped':
         return c.stopping ? 'Stopping' : 'Stopped: write to it to go on';

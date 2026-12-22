@@ -50,7 +50,7 @@ export function AgentsSide({ s, thing }: { s: SideProps; thing: ListOf<'silent' 
       <Body thing={thing}>
         {crashed.map((c) => (
           <Row key={c.id} at={c.lastTurnAt ?? c.createdAt} by={<Named model={model} c={c} />} more="Open it to start it again." onOpen={() => s.onGo({ kind: 'chat', id: c.id })}>
-            This chat crashed
+            This chat failed
           </Row>
         ))}
         <Some title="" of={thing.kind === 'failed' ? newest(all) : [...all].sort((x, y) => lastSign(x.a, x.c.agents).localeCompare(lastSign(y.a, y.c.agents)))} s={s} whose={!thing.chatId} />
