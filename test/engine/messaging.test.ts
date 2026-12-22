@@ -1785,7 +1785,7 @@ describe('permission requests', () => {
       tellsAll: false,
     };
     expect(about('rm -rf out note.txt README.md && git push')).toEqual(first);
-    expect(await later()).toEqual({ ...first, facts: ['Deletes files that git does not know: note.txt and out', `Pushes to origin (${h.origin})`], tellsAll: true });
+    expect(await later()).toEqual({ ...first, facts: ['Deletes files that git does not know: out and note.txt', `Pushes to origin (${h.origin})`], tellsAll: true });
     fs.writeFileSync(path.join(cwd, 'README.md'), 'changed');
     about('git reset --hard');
     expect(await later()).toMatchObject({ facts: ['Discards changes that are not committed: README.md'], tellsAll: true });
