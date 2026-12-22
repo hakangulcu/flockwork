@@ -29,7 +29,7 @@ it('Allow and Deny reach the chat whose card they stand on, for the request that
 it('a card gives up to two short answers, a press on one is the answer; what is longer or cut opens the side and never allows', () => {
   const day = stateDay('asks', NOW);
   const { did, over } = actsOf(day);
-  const [{ question, options }] = over('q').ask!.questions as [{ question: string; options: { label: string }[] }];
+  const { question, options } = over('q').ask!.questions[0]!;
   expect(over('q').presses.map((p) => p.label)).toEqual(options.map((o) => o.label));
   press(over('q'), options[1]!.label);
   for (const more of [{ multiSelect: true }, { options: [...options, { label: 'Weder noch', description: '' }] }, { options: [{ label: 'Nur in der Kopie, die der Kunde bekommt', description: '' }] }]) {
