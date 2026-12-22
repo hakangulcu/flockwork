@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol } from 'electron';
+import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, systemPreferences } from 'electron';
 import { appError, windowError } from '../shared/clean.js';
 import { CHANNELS, type ConnectionInfo, type EngineState, type NewBuild, type NotesOff } from './bridge.js';
 import { fingerprint, readyBuild } from './build.js';
@@ -14,6 +14,7 @@ import { startRun } from './last-run.js';
 import { openLog } from './log.js';
 import { installOrch, lookAtOrch, removeOrch } from './orch-command.js';
 import { addLines, lookAtLines, removeLines } from './shell-lines.js';
+import { timesOf } from './times.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url)); // dist/main
 const dist = path.resolve(here, '..');
@@ -103,6 +104,8 @@ function commit(): string {
     return 'unknown';
   }
 }
+
+const macSwitch = (key: string) => systemPreferences.getUserDefault(key, 'boolean');
 
 function main() {
   log(`app started from ${folder}, commit ${commit()}, Electron ${process.versions.electron}, macOS ${process.getSystemVersion()} (${process.arch})`);
@@ -337,13 +340,14 @@ function main() {
       show: false,
       title: 'Orchestrator',
       titleBarStyle: 'hiddenInset',
-      trafficLightPosition: { x: 20, y: 17 },
+      trafficLightPosition: { x: 24, y: 22 },
       backgroundColor: nativeTheme.shouldUseDarkColors ? '#16181d' : '#e9ecf1',
       webPreferences: {
         preload: path.join(here, 'preload.cjs'),
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        additionalArguments: [`--times=${timesOf(app.getSystemLocale(), macSwitch('AppleICUForce24HourTime'), macSwitch('AppleICUForce12HourTime'))}`],
       },
     });
     win.once('ready-to-show', () => win?.show());

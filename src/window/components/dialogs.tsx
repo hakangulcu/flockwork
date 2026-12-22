@@ -130,7 +130,7 @@ export function NewChatDialog({ model, projectId, run, onClose, onOpened, onSetu
   const summaryParts = [mi?.label ?? (acc ? 'loading models…' : null), eff, modeLabel, roleLabel].filter(Boolean).join(' · ');
 
   return (
-    <Dialog ref={ref} title="New chat" onClose={onClose}>
+    <Dialog ref={ref} title={`New chat in ${model.project(projectId)?.name}`} onClose={onClose}>
       <form
         className="form"
         onSubmit={(e) => {

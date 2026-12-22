@@ -3,6 +3,8 @@ import type { ConnectionInfo, OrchestratorBridge } from '../main/bridge';
 import { App, EngineDown } from './App';
 import { NewBuildBar, NotesOffBar } from './components/chrome';
 import { Empty } from './components/parts';
+import type { Day } from './demo/days';
+import { tellTimesAs } from './model';
 import { DemoEngine } from './demo/engine';
 import { EngineClient, type Connection } from './state/client';
 import './look.css';
@@ -19,6 +21,7 @@ declare global {
 async function start() {
   const bridge = window.orchestrator;
   if (bridge) document.documentElement.classList.add('electron');
+  tellTimesAs(bridge?.times);
   let info: ConnectionInfo;
   try {
     info = bridge ? await bridge.connection() : { mode: 'demo', reason: 'Opened outside the app.' };
@@ -57,8 +60,9 @@ async function start() {
           params.has('swarm') ? 1200 : 3600,
           params.has('empty') || params.has('setup'),
           params.has('day') ? Number(params.get('day')) : params.has('swarm') ? 'swarm' : params.has('crowd') && (params.get('crowd') === 'task' ? 'task' : 'shared'),
+          (params.get('swarm') || undefined) as Day | undefined,
         );
-  render(<App conn={conn} demo={info.mode === 'demo' ? info.reason : null} bridge={bridge} />);
+  render(<App conn={conn} demo={info.mode === 'demo' ? info.reason : null} bridge={bridge} lookedAt={conn instanceof DemoEngine ? conn.lookedAt : undefined} />);
 }
 
 function Waiting({ text }: { text: string }) {

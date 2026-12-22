@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { GIVE_WORK, GO_ON, type AppState, type Chat, type ChatAgent, type ChatState, type Message, type Project, type RuleSet, type TranscriptItem } from '../shared/protocol';
 import { agentTree } from './agents';
 import { makeDemo } from './demo/data';
-import { Model, accountBlocked, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, goesOnNow, handoverForMode, isRunning, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, seenNow, taskRun, writePreview, withoutProject } from './model';
+import { Model, accountBlocked, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, goesOnNow, handoverForMode, isRunning, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, tellTimesAs, seenNow, taskRun, writePreview, withoutProject } from './model';
+import { span } from '../shared/describe';
 import { needsDetail } from './triage';
 import { WAITS_FOR_USER } from '../shared/describe';
 import { shortName } from './components/icons';
@@ -541,6 +542,10 @@ describe('the window', () => {
     expect(freeMoveAccount(bothFull, chat)).toBeNull();
   });
 
+  it('says a long time in days', () => {
+    expect([14 * 60_000, 40 * 3_600_000, 87 * 3_600_000].map(span)).toEqual(['14 min', '40 h', '3 days']);
+  });
+
   it('formats resetTime with time only today, weekday within 6 days, and date beyond 6 days', () => {
     // Sunday Dec 20, 2026 12:00 Brussels (UTC+1 -> 11:00Z).
     const base = Date.parse('2026-12-20T11:00:00Z');
@@ -556,6 +561,13 @@ describe('the window', () => {
     // In eight days (Mon Dec 28, 16:00 Brussels = 15:00Z): includes month and day.
     const in8 = resetTime('2026-12-28T15:00:00Z', base, tz);
     expect(in8).toMatch(/Dec.*28|28.*Dec/);
+    // As the Mac writes times: 24 hours, or 12 without a zero before them.
+    const early = '2026-12-20T00:04:00Z';
+    tellTimesAs('en-BE-u-hc-h23');
+    expect([resetTime(early, base, tz), resetTime('2026-12-23T00:04:00Z', base, tz)]).toEqual(['at 01:04', 'Wed 01:04']);
+    tellTimesAs('en-US-u-hc-h12');
+    expect(resetTime(early, base, tz)).toMatch(/^at 1:04\sAM$/);
+    tellTimesAs();
   });
 
   it('shortens account names unambiguously and skips duplicate-email Gemini siblings in freeMoveAccount', () => {

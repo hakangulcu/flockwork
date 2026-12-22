@@ -11,6 +11,18 @@ Reference for the map, CLI screens inside the app, drawn terminals, live subagen
 - **From far**, and in **All projects**, a task is one card with its state and a sign for each of its chats. A click goes there.
 - **Under the map** are **Chats** (the sidebar with the list of all chats, also `Cmd+F`), the last message (a click opens **Messages**), and the zoom.
 
+## Home, the map and the top bar
+
+The window opens on **Home**. It shows, from top to bottom:
+
+- **What needs you**, as cards: a chat that is stuck, asks you something, wants a permission, crashed or is at its limit with no way on. What holds up most comes first, and a card says how many chats wait for it. Answer, allow, deny or stop right there. A command that the card cannot show whole opens with **See what** before you can allow it: line by line, with signs that cannot be seen or that turn the reading direction written out, such as `⟨U+202E⟩`. If a chat has several things for you, the oldest shows and the card says how many more there are. The cards keep their places while the pointer is on them or you write in one.
+- **Tasks at work** and **In your terminals**: what each does now, or how many agents it has at work.
+- **Since you last looked**: what finished, failed, was merged or went on in another account while the window was not in front for more than five minutes. It opens by itself when nothing needs you. It is read from how things stand now, so something that already went on again is not in it.
+- Which tasks are **ready to merge**, or to push when the project has a remote. The app asks git about a task once its coder rests.
+- **What you can still use**: what is left of each account's limits, and when they reset.
+
+A click opens the chat or task on the **Map**; `Esc` closes what you opened last, and then brings you back. Home and the map each keep their place. **What happened**, on a line you point at, shows everything between its order and its result. At the top right you choose the project that shows (or **All projects**), start a new project and open **Project settings**. **New chat** is beside it, and **⋯** has everything else: search, **New task**, **Import chats**, **History**, **Rules** and **Setup**.
+
 ## Own CLI screens and drawn terminals
 
 - **A Claude chat on its own screen.** Clicking a Claude chat opens Claude Code itself, as in your terminal: type directly there or write from the map. Permissions and questions can be answered in either place. The app sends a message only while the input line is free — not while a menu or question is open or while you type — and tells you what it is waiting for. In a folder Claude Code does not know yet, the card says "Needs you" until you answer its trust prompt on the screen. Changing model, effort or permission mode from the map restarts the CLI in the same session once idle. `/branch` or `/fork` on a Claude screen keeps the chat going on the new session while still knowing everything above. `/exit` stops the chat. **Setup > Claude chats > No screen** runs chats started from then on without a screen.
@@ -62,7 +74,7 @@ A Claude chat that runs in a terminal outside the app shows its subagents too, w
 
 ## What happened: the trail of an order
 
-**What happened** shows everything between an order and its result. It is at each order and turn in a chat, in a chat's header, in the menu of its card (for its last order) and in the panel of a message. It works for removed chats too, from their messages. `Esc` goes back to where you were.
+**What happened** shows everything between an order and its result. It is at each order and turn in a chat, in a chat's header, on Home at each line of work (point at the line to see the button), in the menu of its card on the map (for its last order) and in the panel of a message. It works for removed chats too, from their messages. `Esc` goes back to where you were.
 
 - **Left, a tree**: who worked on the order, what each was asked, its state and how long it took. Agents, chats that were asked, and chats that a command started are branches. What was only read is counted ("12 files read"). More than six commands in a row are one line ("Ran 23 commands, 2 failed") that opens; failed ones, those still running, your own and commits stay in sight below it. Filters show only decisions, changes or problems. The arrow keys move and fold.
 - **Right, the chosen step in full**: the order, the files changed, the commands, what was read, and the answer, with its tokens if known. A command is one line, of a script its first; a click shows all of it and its output. Of a long list the failed and the last ones show, and a line says how many more there are. Long texts are cut; **Show all** gives that step whole, up to 4 MB. **Open the chat here** shows it at that place, and `Esc` returns to the trail. A chat that is off the map because it was closed is in History, and the button leads there.
@@ -81,12 +93,12 @@ Typing `!command` runs a command in the chat's folder with your login shell, as 
 
 Every Claude or Gemini chat that you have open in a terminal, and every Claude Code chat open in the Claude app, shows on the map by itself, read only and live: with its account, model, last messages, what it does now and its subagents. You import nothing for this.
 
-- **Where it shows**: in the project of its repository (a worktree counts to its main repository, and the worktree of a task to that task). A folder that is no project of yours gets a tab of its own, in italics after your projects, which leaves with its last chat. It has no tasks until you press **Add project** in its settings.
+- **Where it shows**: in the project of its repository (a worktree counts to its main repository, and the worktree of a task to that task). A folder that is no project of yours gets an entry of its own in the project menu, below your projects, which leaves with its last chat. While you have no project, Home lists these folders with **Make it a project**. It has no tasks until you press **Add project** in its settings.
 - **How full its context is**: Claude Code's files say how much a chat holds, not how much fits. The text of the card when you point at it shows the percentage once a chat in the app has run on the same model, and until then only the amount (`306k`).
-- **Only a view**: you write to the chat where it is open. A chat that waits for you there counts in **need you**. It sends no notification and has no unread mark, and other chats do not see it and cannot give it work, whatever your rules say.
+- **Only a view**: you write to the chat where it is open. A chat that waits for you there counts in what needs you. It sends no notification and has no unread mark, and other chats do not see it and cannot give it work, whatever your rules say.
 - **When you close it**, it stays on the map for 30 minutes. `/clear` or `/resume` in its terminal takes it off at once. Open it again and it is the same chat. The app deletes its own copy 14 days after you closed the chat, never the CLI's file. It keeps a chat that wrote with one of your chats in the app. While the switch below is off, nothing is deleted.
 - **Not shown**: runs without a terminal (`claude -p`, `agy -p`, programs) that no chat on the map started, chats in temporary folders, and a chat you have not written to yet, as its CLI has saved nothing of it.
-- **Remove** a chat or such a tab and it does not show by itself again. **Undo** shows for a few seconds. **Setup > Show the chats that are open on this Mac > Off** turns all of this off.
+- **Remove** a chat or such a folder and it does not show by itself again. **Undo** shows for a few seconds. **Setup > Show the chats that are open on this Mac > Off** turns all of this off.
 - **Continue here**, in the menu of its card and in its panel, makes it a chat of the app, on its real screen and with its whole conversation. If it is still open, the panel offers two ways. **Continue here once closed** waits, while that panel is open, until you close it in its terminal, and then goes on by itself, once. **Continue in a copy** (Claude only) goes on at once in a new session and leaves the open one as it is; that one no longer shows on the map. No turn starts until you write.
 - A chat that goes on here is a normal chat: other chats can ask it, and the 14 days no longer count. Outside a task it reads only, as every chat there. Its project becomes yours too. In a folder without git, chats work but tasks do not.
 
@@ -109,9 +121,9 @@ Every Claude or Gemini chat that you have open in a terminal, and every Claude C
 
 ## Triage and chats that need you
 
-- **Counts and badges.** Project tabs, the **need you** button and the Dock icon count every chat waiting for your answer, as well as chats that crashed, were cut off by a quit or gave no sign, until you open them.
+- **Counts and badges.** Home, the number at the top of the map, the project menu and the Dock icon count the same chats: every one waiting for your answer, as well as chats that crashed, were cut off by a quit or gave no sign, until you open them.
 - **`need_user`.** A chat that cannot continue without you calls `need_user` — also during a turn started by another chat — showing what it waits for on its card and triggering a notification. Writing to the chat (not a `/command`), stopping it or pressing **Done** in its view clears the need.
-- **`need you` queue and card previews.** Pressing **need you** opens a queue with each waiting chat's full command or question, explicit **Allow** and **Deny** buttons, and a **Filter list** toggle for the sidebar. On the map, a command that fits on the last line of its area can be allowed there. Any other request has **See what**, which opens all of it over the map, each line and with signs that cannot be seen written out, with **Allow** and **Deny** at its end. Pointing at the command shows it too.
+- **In the sidebar and on the map.** **Needs you** above the sidebar's list shows only these chats. On the map, a command that fits on the last line of its area can be allowed there. Any other request has **See what**, which opens all of it over the map, as on Home, with **Allow** and **Deny** at its end. Pointing at the command shows it too.
 
 ## Keyboard shortcuts
 
@@ -120,15 +132,16 @@ They are never captured inside text fields, dialogs or a CLI's own screen.
 | Shortcut | Action |
 |:--|:--|
 | `Cmd+K` | Open command palette across all projects, tasks, chats and actions |
-| `Cmd+1`–`9` | Switch project tabs |
+| `Cmd+1` / `Cmd+2` | Home / the map |
+| `Cmd+3`–`9` | Show one project, in the order of the project menu |
 | `Cmd+J` | Jump to the next chat needing you |
 | `Cmd+F` | Find a chat in the sidebar |
 | `Cmd+N` | Open **New chat** |
 | `Cmd+0` / `Cmd++` / `Cmd+-` | Fit or zoom the map |
 | `Cmd+Option+[` / `Cmd+Option+]` | Fold or unfold every open task in the project |
-| Arrow keys, `Enter` | On the map: go from card to card along the tree, open the chat; in the sidebar: move and fold rows |
+| Arrow keys, `Enter` | On Home: go through the cards and lines, and open one. On the map: go from card to card along the tree, open the chat. In the sidebar: move and fold rows |
 | `+` / `-` / `0` | On the map: zoom, fit |
-| `Esc` | Close full-size view or panel; in a drawn terminal, stop the chat or `!command` |
+| `Esc` | Close what was opened last (a message, Rules, Setup, full size, a panel), then go back to Home if you came from there; in a drawn terminal, stop the chat or `!command` |
 
 ## Stop, remove and quit
 

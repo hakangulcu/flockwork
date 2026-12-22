@@ -6,7 +6,7 @@ import { buildPaletteItems, filterPalette, resolvePaletteSelection, stepPaletteS
 import { handoverRulesForNewAccount, handoverRulesMissing, rulesEqual, withAccountInHandover } from '../rulesHelper';
 import { matchShortcut } from '../shortcuts';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
-import { needsDetail, stableOrder } from '../triage';
+import { needsDetail } from '../triage';
 import { initialState, reduce } from './reducer';
 import { foldByHand, prune, slimAreas } from './folds';
 import { LOG_HEIGHT, SIDE_WIDTH, clampSize, logLimits, sideLimits } from './sizes';
@@ -164,14 +164,7 @@ describe('panel sizes', () => {
     expect(updated.handover?.accounts).toEqual(['acc-work', 'acc-personal']);
   });
 
-  it('triage queue keeps existing row order stable under the mouse as chats arrive and leave, and exposes full command text', () => {
-    // Existing items stay in place; newly arrived items append to the end; resolved items drop cleanly.
-    const o1 = stableOrder(['c1', 'c2', 'c3'], ['c3', 'c1', 'c4', 'c2']);
-    expect(o1).toEqual(['c1', 'c2', 'c3', 'c4']);
-    const o2 = stableOrder(o1, ['c4', 'c1', 'c5']);
-    expect(o2).toEqual(['c1', 'c4', 'c5']);
-    expect(stableOrder(o2, ['c1', 'c4', 'c5'])).toBe(o2);
-
+  it('what a chat needs has the request itself', () => {
     // Full command is exposed without truncation for permission requests.
     const now = Date.parse('2026-12-17T12:00:00Z');
     const state = makeDemo(now).events.reduce(reduce, initialState);

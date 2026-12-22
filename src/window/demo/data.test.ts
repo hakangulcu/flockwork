@@ -6,6 +6,7 @@ import { Model } from '../model';
 import { initialState, reduce } from '../state/reducer';
 import { withCrowd } from './crowd';
 import { makeDemo } from './data';
+import { withDay } from './days';
 import { DemoEngine } from './engine';
 import { withMapDay } from './map-day';
 import { withSwarm } from './swarm';
@@ -18,8 +19,10 @@ describe.each([
   ['demo data', makeDemo(T)],
   ['demo data with the busy project', withCrowd(makeDemo(T), T)],
   ['demo data with the busy project in a task', withCrowd(makeDemo(T), T, true)],
-  ['the demo at full work', withSwarm(makeDemo(T), T)],
-  ['a whole day', withMapDay(makeDemo(T), T)],
+  ['the demo at full work', withDay(withSwarm(makeDemo(T), T), 'heavy', T)],
+  ['its calm day', withDay(withSwarm(makeDemo(T), T), 'calm', T)],
+  ['its first start', withDay(withSwarm(makeDemo(T), T), 'first', T)],
+  ['a day for the map', withMapDay(makeDemo(T), T)],
   ['a day with 200 chats', withMapDay(makeDemo(T), T, 200)],
 ])('%s', (_, demo) => {
   const state = demo.events.reduce(reduce, initialState);

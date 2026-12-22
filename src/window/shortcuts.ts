@@ -2,7 +2,7 @@
 // real CLI screens (xterm), or open dialogs.
 
 export type Shortcut =
-  | { kind: 'tab'; index: number } // Cmd+1..9 (0-based)
+  | { kind: 'tab'; index: number } // Cmd+1..9 (0-based): home, the map, then the projects
   | { kind: 'palette' } // Cmd+K
   | { kind: 'needs' } // Cmd+J
   | { kind: 'find' } // Cmd+F

@@ -1,6 +1,6 @@
 // Captures all README pictures in parallel from three hidden offscreen Electron windows:
 //   1. docs/many-at-once.png, docs/what-it-does.png, docs/chat-or-subagent.png from scripts/readme-pictures.html (2x, transparent corners)
-//   2. docs/triage-queue.png from dist/window/index.html (2x, cropped to .pop.triage with transparent rounded corners)
+//   2. docs/home.png from dist/window/index.html (2x, Home on a heavy day, without the line of the demo)
 //   3. /tmp/orchestrator-readme-frames/frame-*.png + args.txt for docs/map-live.webp (AI agent, dark, sidebar hidden, Messages shut)
 //
 // Run from the repository root:
@@ -8,7 +8,8 @@
 //   img2webp /tmp/orchestrator-readme-frames/args.txt
 //
 // Uses 2x-sized offscreen windows with setZoomFactor(2) so captures are 2x sharp even when offscreen
-// ignores deviceScaleFactor. Writes nothing until all three windows succeed; stops after 60 s.
+// ignores deviceScaleFactor. A window that fails is named with its picture and the
+// reason, its old picture stays, and the others are written; stops after 60 s.
 
 const { app, BrowserWindow, nativeImage } = require('electron');
 const fs = require('node:fs');
@@ -28,10 +29,10 @@ const SCALE = 2;
 // Busy AI agent project: fits both tasks + both shared chats (Trace guide & Code guide) in two compact rows
 // with sidebar hidden and Messages shut (~0.84x scale, 1660 px wide output frames).
 const HERO_W = 1380;
-const HERO_H = 740;
+const HERO_H = 760;
 const HERO_OUT_W = 1660;
-const TRIAGE_W = 1100;
-const TRIAGE_H = 800;
+const HOME_W = 1280;
+const HOME_H = 800;
 const STILLS_W = 1600;
 const STILLS_H = 1400;
 
@@ -46,7 +47,13 @@ const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'orchestrator-readme-u
 app.setPath('userData', userDataDir);
 app.dock?.hide();
 
-const cleanup = () => fs.rmSync(userDataDir, { recursive: true, force: true });
+const cleanup = () => {
+  try {
+    fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 3 });
+  } catch {
+    // Chromium still writes there: the system clears its temporary folder.
+  }
+};
 
 function clampRect(r, maxW, maxH) {
   const x = Math.max(0, Math.floor(r.x));
@@ -107,8 +114,8 @@ function makeWindow(cssW, cssH, extraOpts, partition) {
       check();
     })`);
 
-  const loadAt2x = async (file, expectedCssW) => {
-    await w.loadFile(file);
+  const loadAt2x = async (file, expectedCssW, search = '') => {
+    await w.loadFile(file, { search });
     w.webContents.setZoomFactor(SCALE);
     await waitFor('2x zoom applied', `Math.abs(window.innerWidth - ${expectedCssW}) <= 2`, 5_000);
     await nextPaint();
@@ -288,42 +295,21 @@ async function captureDesignStills() {
 }
 
 // ---------------------------------------------------------------------------
-// Window 2: triage queue popover (2x, cropped to .pop.triage with transparent rounded corners)
+// Window 2: Home on a heavy day (2x, the window with rounded corners)
 // ---------------------------------------------------------------------------
-async function captureTriage() {
-  const win = makeWindow(TRIAGE_W, TRIAGE_H, { backgroundColor: '#1f1f1f' }, 'triage');
+async function captureHome() {
+  const win = makeWindow(HOME_W, HOME_H, { backgroundColor: '#16181d' }, 'home');
   try {
-    await win.loadAt2x(INDEX, TRIAGE_W);
-    await win.waitFor('triage demo ready', `!!document.querySelector('.map .chat') && !!document.querySelector('.proto button')`);
+    await win.loadAt2x(INDEX, HOME_W, 'swarm');
+    await win.waitFor('Home with cards', `!!document.querySelector('.hm-card') && !!document.querySelector('.proto button')`);
     await win.clickButton('Dark', { scope: "document.querySelector('.proto')", exact: true });
-    await win.waitFor('triage dark theme', `document.documentElement.dataset.theme === 'dark'`);
-
-    await win.clickButton('', { scope: "document.querySelector('.bar .acts')", regex: '^\\d+\\s+needs?\\s+you' });
-    await win.waitFor(
-      'triage popover with Allow/Deny',
-      `(() => {
-        const pop = document.querySelector('.pop.triage');
-        if (!pop || !pop.querySelector('.tri-row')) return false;
-        const txts = [...pop.querySelectorAll('button')].map((b) => b.textContent.trim());
-        return txts.includes('Allow') && txts.includes('Deny');
-      })()`,
-    );
+    await win.waitFor('Home dark theme', `document.documentElement.dataset.theme === 'dark'`);
+    await win.w.webContents.insertCSS('.proto{display:none!important}');
     await win.js(`document.fonts.ready`);
     await win.nextPaint();
-
-    const rect = await win.js(`(() => {
-      const pop = document.querySelector('.pop.triage')?.getBoundingClientRect();
-      if (!pop || pop.width < 200 || pop.height < 200) return null;
-      return { x: pop.left, y: pop.top, width: pop.width, height: pop.height };
-    })()`);
-    if (!rect) throw new Error('Could not measure .pop.triage bounds.');
-    // .pop.triage has border-radius: 8px (16px at 2x); round corners transparent so no map pixels peek behind them.
-    const shot = await win.captureCssRect(rect, { roundRadius: 8 * SCALE });
-    if (shot.width < Math.round(rect.width) * SCALE - 4) {
-      throw new Error(`Expected 2x triage width >= ${Math.round(rect.width) * SCALE}, got ${shot.width}`);
-    }
-    win.assertNoErrors('triage');
-    return { out: path.join(DOCS, 'triage-queue.png'), ...shot };
+    const shot = await win.captureCssRect({ x: 0, y: 0, width: HOME_W, height: HOME_H }, { roundRadius: 12 * SCALE });
+    win.assertNoErrors('home');
+    return { out: path.join(DOCS, 'home.png'), ...shot };
   } finally {
     if (!win.w.isDestroyed()) win.w.destroy();
   }
@@ -338,6 +324,8 @@ async function captureLiveMapFrames() {
     const prepare = async () => {
       await win.loadAt2x(INDEX, HERO_W);
       await win.w.webContents.insertCSS('.tree{display:none!important}');
+      await win.waitFor('top bar', `!!document.querySelector('.tb')`);
+      await win.clickButton('Map', { scope: "document.querySelector('.tb')", exact: true });
       await win.waitFor('demo ready', `!!document.querySelector('.map') && !!document.querySelector('.proto button')`);
       if (await win.js(`document.hidden`)) {
         throw new Error('Offscreen map window reports document.hidden === true; demo loop would pause.');
@@ -346,10 +334,12 @@ async function captureLiveMapFrames() {
       await win.waitFor('map dark theme', `document.documentElement.dataset.theme === 'dark'`);
 
       // Switch to the busy AI agent project (two parallel tasks, nested subagents, two shared chats, pending permission).
-      await win.clickButton('AI agent', { scope: "document.querySelector('.tabs')" });
+      await win.clickButton('All projects', { scope: "document.querySelector('.tb-end')" });
+      await win.waitFor('project menu', `!!document.querySelector('.ui-menu button')`);
+      await win.clickButton('AI agent', { scope: "document.querySelector('.ui-menu')" });
       await win.waitFor(
         'AI agent active with both shared chats',
-        `document.querySelector('button.tab[aria-selected="true"]')?.textContent?.trim().startsWith('AI agent') &&
+        `document.querySelector('.tb-end button')?.textContent?.trim().startsWith('AI agent') &&
          [...document.querySelectorAll('.chat strong')].some((el) => el.textContent.trim() === 'Trace guide')`,
       );
       // The quiet shared chat shows only when asked for.
@@ -511,41 +501,42 @@ app.whenReady().then(async () => {
   }, TIMEOUT_MS);
 
   try {
-    // Capture everything into memory first; write nothing on disk until all three windows succeed.
-    const [stills, triage, liveMap] = await Promise.all([
-      captureDesignStills(),
-      captureTriage(),
-      captureLiveMapFrames(),
-    ]);
+    const pictures = ['docs/many-at-once.png, docs/what-it-does.png, docs/chat-or-subagent.png', 'docs/home.png', WEBP_REL];
+    const got = await Promise.allSettled([captureDesignStills(), captureHome(), captureLiveMapFrames()]);
+    const [stills, home, liveMap] = got.map((x) => (x.status === 'fulfilled' ? x.value : null));
+    const failed = got.flatMap((x, i) => (x.status === 'rejected' ? [`CANNOT MAKE ${pictures[i]}: ${x.reason?.message ?? x.reason}`] : []));
 
     fs.mkdirSync(DOCS, { recursive: true });
-    for (const s of [...stills, triage]) {
+    for (const s of [...(stills ?? []), ...(home ? [home] : [])]) {
       writeAtomic(s.out, s.buf);
       logShot(s.out, s.width, s.height, s.buf.length);
     }
 
-    fs.rmSync(FRAMES_DIR, { recursive: true, force: true });
-    fs.mkdirSync(FRAMES_DIR, { recursive: true });
-    const argsLines = ['-min_size', '-mixed', '-q', '80', '-loop', '0'];
-    for (const f of liveMap.frames) {
-      const file = path.join(FRAMES_DIR, f.name);
-      fs.writeFileSync(file, f.buf);
-      argsLines.push('-d', String(f.durationMs), file);
+    if (liveMap) {
+      fs.rmSync(FRAMES_DIR, { recursive: true, force: true });
+      fs.mkdirSync(FRAMES_DIR, { recursive: true });
+      const argsLines = ['-min_size', '-mixed', '-q', '80', '-loop', '0'];
+      for (const f of liveMap.frames) {
+        const file = path.join(FRAMES_DIR, f.name);
+        fs.writeFileSync(file, f.buf);
+        argsLines.push('-d', String(f.durationMs), file);
+      }
+      argsLines.push('-o', WEBP_REL);
+      const argsPath = path.join(FRAMES_DIR, 'args.txt');
+      fs.writeFileSync(argsPath, argsLines.join('\n') + '\n');
+      const f0 = liveMap.frames[0];
+      const totalSec = (liveMap.frames.reduce((s, f) => s + f.durationMs, 0) / 1000).toFixed(1);
+      console.log(`Captured ${liveMap.frames.length} motion frames (${f0.width}x${f0.height}px, ${totalSec}s) in ${FRAMES_DIR}`);
+      console.log('Next run:\n  img2webp ' + argsPath);
     }
-    argsLines.push('-o', WEBP_REL);
-    const argsPath = path.join(FRAMES_DIR, 'args.txt');
-    fs.writeFileSync(argsPath, argsLines.join('\n') + '\n');
-    const f0 = liveMap.frames[0];
-    const totalSec = (liveMap.frames.reduce((s, f) => s + f.durationMs, 0) / 1000).toFixed(1);
-    console.log(`Captured ${liveMap.frames.length} motion frames (${f0.width}x${f0.height}px, ${totalSec}s) in ${FRAMES_DIR}`);
 
     clearTimeout(watchdog);
     cleanup();
-    console.log('\nDone. Next run:\n  img2webp ' + argsPath);
-    app.exit(0);
+    for (const line of failed) console.error(line);
+    app.exit(failed.length ? 1 : 0);
   } catch (err) {
     clearTimeout(watchdog);
-    console.error('FAILED (no files written):', err instanceof Error ? err.stack || err.message : String(err));
+    console.error('FAILED:', err instanceof Error ? err.stack || err.message : String(err));
     cleanup();
     app.exit(1);
   }

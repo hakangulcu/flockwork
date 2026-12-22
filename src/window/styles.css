@@ -10,32 +10,6 @@ html{scrollbar-color:var(--line) transparent}
 /* an account by its name: the icon in its colour, the words in the text's */
 .own{display:inline-flex;align-items:center;gap:var(--s8);flex:none;font-size:var(--small);font-weight:500;white-space:nowrap}.own svg.ic{color:var(--c)}
 
-/* ---------- the top bar ---------- */
-/* Every empty spot of it moves the window. .tabs is only as wide as its tabs, and .acts keeps a gap before its first
-   button, so there is always one. The tabs take no region of their own: one scrolled out of sight would block it. */
-.bar{display:flex;align-items:center;height:48px;flex:none;-webkit-app-region:drag}.bar .tabs,.bar .acts :is(button,.ui-menu,.ui-pop){-webkit-app-region:no-drag}
-.lights{display:flex;gap:var(--s8);align-items:center;padding:0 var(--s16) 0 var(--s20);flex:none}.lights i{width:12px;height:12px;border-radius:var(--r-round);background:var(--line)}
-html.electron .lights{width:92px}html.electron .lights i{visibility:hidden}
-.tabs{display:flex;gap:var(--s4);flex:0 1 auto;padding:0 2px;overflow-x:auto;scrollbar-width:none}
-.tab{display:flex;align-items:center;gap:var(--s8);flex:none;height:32px;padding:0 var(--s12);border-radius:var(--r-card);color:var(--second);font-weight:500;white-space:nowrap;transition:background var(--fast)}
-.tab:hover{background:var(--hover)}.tab[aria-selected=true]{background:var(--area);color:var(--text)}.tab.found{font-style:italic}
-.acts{display:flex;gap:var(--s8);align-items:center;flex:none;margin-left:auto;padding:0 var(--s16) 0 var(--s32)}
-.needs{display:flex;align-items:center;gap:var(--s8)}
-.acts button.needs{height:32px;padding:0 var(--s12);border-radius:var(--r-card);background:var(--needs-tint);color:var(--needs);font-weight:500;white-space:nowrap}.acts button.needs svg.ic{width:12px;height:12px}
-
-/* the list of chats that need the user */
-.pop.triage{display:flex;flex-direction:column;width:min(480px,calc(100vw - var(--s24)));max-height:min(76vh,640px);overflow:hidden}
-.tri-h{display:flex;align-items:center;justify-content:space-between;gap:var(--s16);flex:none;padding:var(--s16) var(--s12) var(--s8) var(--s20)}
-.tri-list{display:flex;flex-direction:column;gap:var(--s12);padding:var(--s8) var(--s12) var(--s12);overflow-y:auto}
-.tri-row{display:flex;flex-direction:column;flex:none;gap:var(--s12);padding:var(--s16);border-radius:var(--r-card);background:var(--back)}
-.tri-open{display:flex;flex-direction:column;gap:var(--s4);width:100%}.tri-open:hover strong{color:var(--link)}
-.tri-top{display:flex;align-items:center;gap:var(--s8);white-space:nowrap}.tri-top strong{overflow:hidden;text-overflow:ellipsis}
-.tri-where{flex:1;overflow:hidden;text-overflow:ellipsis;font-size:var(--small);color:var(--second)}
-.tri-head{font-size:var(--small);font-weight:500;color:var(--needs)}.tri-txt,.tri-q p{white-space:pre-wrap;overflow-wrap:anywhere}
-.tri-qs{display:flex;flex-direction:column;gap:var(--s12)}.tri-q small{display:block;color:var(--second)}
-.tri-cmd{max-height:240px;padding:var(--s8) var(--s12);border-radius:var(--r-card);background:var(--float);overflow:auto}
-.tri-cmd :is(code,pre){display:block;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.tri-cmd :is(code+pre,details){margin-top:var(--s8)}
-.tri-acts{display:flex;gap:var(--s8);align-items:center}
 summary{cursor:pointer;font-size:var(--small);color:var(--second)}
 
 /* ---------- around the map ---------- */
@@ -62,7 +36,6 @@ summary{cursor:pointer;font-size:var(--small);color:var(--second)}
 .undos{display:flex;flex-direction:column-reverse;align-items:center;gap:var(--s8);min-height:0;overflow-y:auto}
 .toast{display:flex;align-items:center;flex:none;gap:var(--s16);max-width:100%;min-height:40px;padding:var(--s8) var(--s16);border-radius:var(--r-area);background:var(--float);box-shadow:var(--shadow);overflow-wrap:anywhere;pointer-events:auto}
 .offbar{position:absolute;left:50%;top:var(--s16);transform:translateX(-50%);z-index:6;width:max-content;max-width:90%;box-shadow:var(--shadow)}.ui-bar.offbar.needs{background:color-mix(in srgb,var(--needs) 14%,var(--float))}
-.found-line{margin:0 var(--s8) var(--s8) 0;background:var(--area)}
 
 /* a chat's account and model, and how full its context is */
 .acc{display:flex;align-items:center;gap:var(--s8);color:var(--second);white-space:nowrap}.acc>svg.ic{color:var(--c)}.acc :is(.m,.moved){overflow:hidden;text-overflow:ellipsis}.acc .m{margin-left:auto}
@@ -291,7 +264,7 @@ dialog.pal{width:min(600px,calc(100vw - var(--s32)));max-height:min(70vh,560px);
 @media (max-width:1280px){.status.many .jobs{display:none}}
 @media (max-width:1240px){.status .jobs{display:none}}
 @media (max-width:1160px){.status{gap:0 var(--s16)}.status .lim-long{display:none}.status .lim-short{display:inline}}
-@media (max-width:1080px){.status .asof{display:none}.acts{padding-left:var(--s16)}
+@media (max-width:1080px){.status .asof{display:none}
   .side{position:absolute;right:0;top:0;bottom:0;z-index:8;max-width:100%;border-color:var(--back);box-shadow:-8px 0 0 var(--back)}}
 @media (max-width:960px){.status.many :is(.lim-extra,.lim-sep){display:none}}
-@media (max-width:860px){.tree,.lights{display:none}html.electron .lights{display:flex}.mid,.cv{margin-left:var(--s8)}}
+@media (max-width:860px){.tree{display:none}.mid,.cv{margin-left:var(--s8)}}

@@ -4,9 +4,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { AllowButton, RequestButton } from '../components/AllowButton';
 import { Actions, Button } from '../components/parts';
-import { textIsAll, useCut } from '../components/readWhole';
+import { useCut } from '../components/useCut';
 import { ToolInput } from '../components/writePreview';
-import { literal } from '../literal';
+import { literal, textIsAll } from '../literal';
 import { inputText, shortPath, wantsTo, writePreview, type Pending } from '../model';
 
 const HIGH = 400; // the box, if there is room
