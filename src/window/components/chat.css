@@ -31,6 +31,7 @@
 .cp-menu .say-small{padding:0 var(--s12) var(--s8);color:var(--second);font-size:var(--small);overflow-wrap:anywhere}.cp-menu .why{color:var(--needs)}
 .cp-menu u{flex:none;width:120px;height:4px;border-radius:var(--r-round);background:var(--line);overflow:hidden}.cp-menu u i{display:block;height:4px;border-radius:var(--r-round);background:var(--second)}.cp-menu u.full i{background:var(--needs)}
 .cp-menu .back{justify-content:flex-start;gap:var(--s8)}.cp-menu .back b{font-weight:600}.cp-menu .pick small{display:block;color:var(--second)}.cp-menu .pick:disabled{opacity:1;color:var(--faint)}
+.cp-menu .pick[aria-checked=true]{background:var(--pick)}
 .cp-menu .pick+.say-small{padding-top:var(--s8)}
 
 /* ---------- its messages ---------- */

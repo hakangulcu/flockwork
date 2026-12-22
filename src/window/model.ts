@@ -27,6 +27,7 @@ export { modelLimitLabel };
 import { GIVE_WORK, GO_ON, OWN_REQUESTS, accountProblem } from '../shared/protocol';
 import { exchanges, type Exchange } from './exchanges';
 import { preview } from './markdown';
+import { asSettings } from './settingsName';
 
 const MIN = 60_000;
 
@@ -310,7 +311,7 @@ export function freeMoveAccount(model: Model, c: Chat): Account | null {
   return free.find((a) => a.provider === current.provider) ?? free[0]!;
 }
 
-const WHERE: Record<Level, string> = { app: 'by the app rules', project: 'in this project', task: 'in this task' };
+const WHERE: Record<Level, string> = { app: 'by your settings', project: 'in this project', task: 'in this task' };
 
 // Why the rules keep an account out of a new chat here, in words for the New chat dialog; null when allowed.
 export function accountBlocked(rules: Effective, account: Pick<Account, 'id' | 'name' | 'provider'>): string | null {
@@ -807,7 +808,7 @@ export class Model {
 
   private doing(c: Chat, items: TranscriptItem[], pending: Pending | null, ask: OpenQuestion | null): string {
     if (this.offline) return 'Not known: not connected to the engine';
-    if (c.screenWaits) return `Needs you: ${c.screenWaits}`;
+    if (c.screenWaits) return `Needs you: ${asSettings(c.screenWaits)}`;
     if (pending) return `Needs you: wants to ${wantsTo(pending.tool)}`;
     if (asksThere(c)) return `Needs you: answer it in ${foundPlace(c, 'its')}`;
     const long = this.longStep(c);
@@ -836,7 +837,7 @@ export class Model {
       }
       case 'crashed': {
         const err = [...items].reverse().find((i) => i.type === 'error');
-        return err?.type === 'error' ? `Crashed: ${err.text}` : 'Crashed: open it to see what happened';
+        return err?.type === 'error' ? `Crashed: ${asSettings(err.text)}` : 'Crashed: open it to see what happened';
       }
       case 'stopped':
         return c.stopping ? 'Stopping' : 'Stopped: write to it to go on';

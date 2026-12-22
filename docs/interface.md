@@ -148,7 +148,7 @@ They are never captured inside text fields, dialogs or a CLI's own screen.
 | `Cmd+Option+[` / `Cmd+Option+]` | Fold or unfold every open task in the project |
 | Arrow keys, `Enter` | On Home: go through the cards and lines, and open one. On the map: go from card to card along the tree, open the chat. In the sidebar: move and fold rows |
 | `+` / `-` / `0` | On the map: zoom, fit |
-| `Esc` | Close what was opened last (a menu, Settings, all the agents of a chat, a message, full size, a panel), then go back to Home if you came from there; in a drawn terminal, stop the chat or `!command` |
+| `Esc` | Close what was opened last (a menu, a request you opened in full, Settings, all the agents of a chat, a message, full size, a panel), then go back to Home if you came from there; in a drawn terminal, stop the chat or `!command` |
 
 ## Stop, remove and quit
 

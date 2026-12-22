@@ -6,6 +6,7 @@ import { AllowButton, RequestButton } from '../components/AllowButton';
 import { Actions, Button } from '../components/parts';
 import { useCut } from '../components/useCut';
 import { ToolInput } from '../components/writePreview';
+import { useEscape } from '../escape';
 import { literal, textIsAll } from '../literal';
 import { inputText, shortPath, wantsTo, writePreview, type Pending } from '../model';
 import { Acts } from './LastLine';
@@ -19,18 +20,10 @@ export function Asks({ id, p, of, name, onMore, onAnswer }: { id: string; p: Pen
   useEffect(() => {
     if (!open) return;
     const off = (e: MouseEvent) => all.current?.contains(e.target as Node) || setOpen(false);
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.stopPropagation();
-      setOpen(false);
-    };
     document.addEventListener('mousedown', off);
-    document.addEventListener('keydown', key, true);
-    return () => {
-      document.removeEventListener('mousedown', off);
-      document.removeEventListener('keydown', key, true);
-    };
+    return () => document.removeEventListener('mousedown', off);
   }, [open]);
+  useEscape(open, all, () => setOpen(false));
   const said = inputText(p.input);
   const path = textIsAll(p.tool) ? null : (writePreview(p.tool, p.input)?.path ?? (/^\S*\/\S*$/.test(said) ? said : null));
   const text = literal(path ? shortPath(path) : said);

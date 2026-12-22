@@ -283,7 +283,7 @@ describe('rules for a new chat', () => {
   it('merge as the engine does: the lower level wins, and the dialog says why an account is left out', () => {
     const rules = [set({ level: 'app' }, { allowedProviders: ['claude'] }), set({ level: 'project', projectId: 'p-web' }, { allowedProviders: ['claude', 'gemini'] })];
     expect(accountBlocked(effectiveRules(rules, 'p-web', null), gemini)).toBeNull();
-    expect(accountBlocked(effectiveRules(rules, 'p-docs', null), gemini)).toBe('Gemini is not allowed by the app rules');
+    expect(accountBlocked(effectiveRules(rules, 'p-docs', null), gemini)).toBe('Gemini is not allowed by your settings');
     const project = [set({ level: 'project', projectId: 'p-web' }, { allowedProviders: ['claude'] })];
     expect(accountBlocked(effectiveRules(project, 'p-web', null), gemini)).toBe('Gemini is not allowed in this project');
   });

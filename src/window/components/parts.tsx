@@ -3,6 +3,7 @@
 // Beside the main button of a group stand text buttons: one `filled` per group.
 import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type ReactNode, type Ref } from 'react';
 import type { Account } from '../../shared/protocol';
+import { useEscape } from '../escape';
 import type { Shape } from '../model';
 import { Icon, accColor, type IconName } from './icons';
 
@@ -89,19 +90,13 @@ export function useDrop<E extends HTMLElement = HTMLDivElement>() {
   useEffect(() => {
     if (!open) return;
     const down = (e: MouseEvent) => ref.current?.contains(e.target as Node) || setOpen(false);
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.stopPropagation(); // shuts this only
-      setOpen(false);
-      ref.current?.querySelector('button')?.focus();
-    };
     document.addEventListener('mousedown', down);
-    document.addEventListener('keydown', key, true);
-    return () => {
-      document.removeEventListener('mousedown', down);
-      document.removeEventListener('keydown', key, true);
-    };
+    return () => document.removeEventListener('mousedown', down);
   }, [open]);
+  useEscape(open, ref, () => {
+    setOpen(false);
+    ref.current?.querySelector('button')?.focus();
+  });
   return { ref, open, setOpen };
 }
 
@@ -179,7 +174,7 @@ export function Menu({ label, items, at, onClose }: { label: string; items: read
     el.querySelector<HTMLElement>('button:enabled')?.focus();
     const down = (e: Event) => el.contains(e.target as Node) || close.current(false);
     const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' && e.key !== 'Tab') return;
+      if (e.key !== 'Tab') return;
       e.preventDefault();
       e.stopPropagation(); // shuts this only
       close.current(true);
@@ -193,6 +188,7 @@ export function Menu({ label, items, at, onClose }: { label: string; items: read
       document.removeEventListener('keydown', key, true);
     };
   }, [at]);
+  useEscape(true, list, () => close.current(true));
   return <MenuList label={label} items={items} ref={list} style={{ position: 'fixed', right: 'auto' }} onPicked={() => onClose(false)} onKeyDown={(e) => step(list.current)(e)} onClick={(e) => e.stopPropagation()} />;
 }
 

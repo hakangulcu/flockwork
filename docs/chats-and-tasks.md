@@ -1,6 +1,6 @@
 # How chats, subagents, tasks and Git work
 
-Reference for read/write boundaries, delegation between chats and subagents, rules, messaging guarantees, permissions and Git merge/push behaviour.
+Reference for read/write boundaries, delegation between chats and subagents, settings, messaging guarantees, permissions and Git merge/push behaviour.
 
 ## Shared chats read; tasks write
 
@@ -20,15 +20,15 @@ Chats are instructed to take the cheapest way that works (`src/engine/instructio
 
 How the app supports this:
 
-- **`list_chats`** shows each chat's card, its context size, cache state (warm/cold) and the last three things it was asked to do (one short line each), across projects as your rules allow. A chat that shows only because it is, or was, open on this Mac is not in it and takes no work until you press **Continue here**.
+- **`list_chats`** shows each chat's card, its context size, cache state (warm/cold) and the last three things it was asked to do (one short line each), across projects as your settings allow. A chat that shows only because it is, or was, open on this Mac is not in it and takes no work until you press **Continue here**.
 - **Subagent nudge (Claude on a screen)**: when a Claude chat on its own screen starts a subagent that an existing chat may spare it, the app refuses the call once and names up to four open chats it could ask (matching its job, or else the latest ones), noting what a cold one would have to re-read. Repeating the same call then goes through. This fires at most once per turn, only when there is something new to name, and never names a chat that you stopped, that is at its limit, open elsewhere or waiting for you.
 - **Waiting for subagents**: a chat that was asked something may spread work across its own subagents; its turn, and therefore its answer, waits for them. On a Claude screen the app runs them in the foreground for this, so Claude's agent type `"fork"` is not available in those chats. A Claude chat without a screen is instructed to wait for its subagents.
 
-## Rules
+## Settings that chats follow
 
-Rules are the lines under **Limits**, **Permissions** and **Chats** in **Settings**. They can be set for the **whole app**, a **project** or a **task** (a lower level adds to a higher one and wins on a clash).
+The lines under **Limits**, **Permissions** and **Chats** in **Settings** can be set for the **whole app**, a **project** or a **task** (a lower level adds to a higher one and wins on a clash).
 
-- **Immediate reach**: saved rules go into every new chat's instructions and appear in front of each open chat's next turn as a `[Note from the app]`, once and as they stand then — no extra turn of its own, and nothing for you to write. A chat that may remember older rules (Claude compacted or cleared it, or its CLI restarted) hears them once more; Antigravity does not report compaction.
+- **Immediate reach**: what you save goes into every new chat's instructions and appears in front of each open chat's next turn as a `[Note from the app]`, once and as it stands then — no extra turn of its own, and nothing for you to write. A chat that may remember older settings (Claude compacted or cleared it, or its CLI restarted) hears it once more; Antigravity does not report compaction.
 - **Default effort cap**: the effort in **A new chat starts on** is also the maximum effort a chat may give a chat it opens. Lowering it lowers open chats that were opened by another chat, unless you set their effort yourself. Your own choices are never limited.
 - **Chats that push**: turning on **Chats may push their branch and open its pull request** (app, project or task; off by default) tells each task's coder, as your word, that it may push its task branch and open a pull request when finished and asked to by its job or rules — even where its card or a `CLAUDE.md` says not to. Only that branch, never with force, and merging stays yours. Other chats hear that the coder needs no permission from them. This is told, not enforced: off is not a lock because a chat's shell can still run git commands.
 

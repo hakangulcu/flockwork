@@ -16,7 +16,7 @@ import { OpenTrail } from './components/TrailButton';
 import { Settings, placeName, type Section, type SettingsAt } from './components/Settings';
 import { MapBar } from './map/MapBar';
 import { MapView } from './map/MapView';
-import { asSettings } from './accountWords';
+import { asSettings } from './settingsName';
 import { needYou, readyTasks, type Merges } from './home';
 import { beneath, whatShuts, type Spot } from './state/back';
 import { useLookedAt } from './state/look-back';

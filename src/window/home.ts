@@ -6,6 +6,7 @@ import { agentsAtWork } from '../shared/describe';
 import { workingAgents } from './agents';
 import { Model, accountIsFull, asksThere, clock, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, modelIsFull, modelLimitLabel, resetTime, span, stepText, type Shape } from './model';
 import { literal, textIsAll } from './literal';
+import { asSettings } from './settingsName';
 import { needsDetail } from './triage';
 
 const MIN = 60_000;
@@ -132,7 +133,7 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
     }
     case 'permission': {
       const p = info.open[0];
-      if (!p) return { ...card, text: c.screenWaits ?? 'It waits for your permission.', open: c.screenWaits ? 'Show' : 'Open' };
+      if (!p) return { ...card, text: c.screenWaits ? asSettings(c.screenWaits) : 'It waits for your permission.', open: c.screenWaits ? 'Show' : 'Open' };
       const own = OWN_REQUESTS.includes(p.tool);
       const said = literal(inputText(p.input));
       const shell = p.tool === 'Bash' || p.tool === 'run_command';

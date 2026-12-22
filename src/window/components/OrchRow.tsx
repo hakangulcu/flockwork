@@ -1,7 +1,7 @@
 // The `orch` command in Settings: what it does, where it is, Install and Remove.
 import { useEffect, useState } from 'react';
 import type { OrchAction, OrchCommand } from '../../main/bridge';
-import { asSettings } from '../accountWords';
+import { asSettings } from '../settingsName';
 import { ShellLine, bridgeError } from './ShellRow';
 import { Line } from './line';
 import { Button } from './parts';

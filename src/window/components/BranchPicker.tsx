@@ -1,6 +1,7 @@
 // The base branch, picked from the repository's own branches instead of typed.
 import { useEffect, useId, useRef, useState } from 'react';
 import type { BranchList, Id, WindowCommandBody } from '../../shared/protocol';
+import { useEscape } from '../escape';
 import { FilterList } from './FilterList';
 import { Icon } from './icons';
 import { Field, Input } from './parts';
@@ -56,6 +57,7 @@ export function BranchPicker({ run, from, value, onChange, start }: {
     pop.current?.hidePopover();
     button.current?.focus();
   };
+  useEscape(open, pop, close);
 
   if (list && !list.branches.length)
     return (

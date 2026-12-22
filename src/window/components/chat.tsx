@@ -6,6 +6,7 @@ import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type FileDiff, type
 import { appWords, readIncoming, senderOf } from '../exchanges';
 import { preview } from '../markdown';
 import { answerTo } from '../chatNow';
+import { useEscape } from '../escape';
 import { Model, asksThere, inputText, shortPath, wantsTo, writePreview, type ChatInfo } from '../model';
 import { diffStats, fold, type Row, type ToolCall } from '../rows';
 import { appCommand, commandsOf, type Answer, type Choice } from '../slash';
@@ -23,7 +24,6 @@ import './chat.css';
 // done: what to say when it worked; false: the caller says it, also when it failed.
 export type Run = (body: WindowCommandBody, done?: string | false) => Promise<unknown>;
 
-export { ACCEPT_EDITS_NOTE, GEMINI_ASK_FIRST } from '../chatSettings';
 
 /* ---------- what the user must know ---------- */
 
@@ -543,16 +543,7 @@ function Permission({ requestId, tool, input, of = 1, onAnswer }: PermissionProp
     ro.observe(text.current!);
     return () => ro.disconnect();
   }, [all]);
-  useEffect(() => {
-    if (!all) return;
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented) return;
-      e.stopPropagation(); // back to the short card only
-      setAll(false);
-    };
-    document.addEventListener('keydown', key);
-    return () => document.removeEventListener('keydown', key);
-  }, [all]);
+  useEscape(all, card, () => setAll(false)); // back to the short card only
   return (
     <div className="permit" ref={card} tabIndex={-1} role="group" aria-label={`Asks you: wants to ${wantsTo(tool)}`}>
       <div className="ask-top">

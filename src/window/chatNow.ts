@@ -3,6 +3,7 @@
 import { span } from '../shared/describe';
 import type { Account, Chat, ModelInfo } from '../shared/protocol';
 import { Model, alternateModel, awaitsAnswer, freeMoveAccount, isQuiet, modelLimitLabel, resetTime, stepText, type ChatInfo } from './model';
+import { asSettings } from './settingsName';
 
 export type Now =
   | { do: 'restart' | 'go_on' }
@@ -56,7 +57,7 @@ export function alertsOf(model: Model, c: Chat): Alert[] {
   if (c.found) return out; // the rest it says where it is open
   if (c.state === 'crashed') {
     const why = model.transcripts[c.id]?.findLast((e) => e.item.type === 'error')?.item;
-    out.push({ key: 'crashed', tone: 'stuck', text: `${why?.type === 'error' ? ended(`Crashed: ${why.text}`) : 'It crashed.'} After a restart it still knows what it knew.` });
+    out.push({ key: 'crashed', tone: 'stuck', text: `${why?.type === 'error' ? ended(`Crashed: ${asSettings(why.text)}`) : 'It crashed.'} After a restart it still knows what it knew.` });
   }
   if (c.state === 'account_limit') {
     const at = model.limitReset(c);
@@ -70,7 +71,7 @@ export function alertsOf(model: Model, c: Chat): Alert[] {
       ...(other && now?.do === 'move' ? { model: other } : {}),
     });
   }
-  if (c.screenWaits) out.push({ key: 'screen', tone: 'needs', text: c.screenWaits });
+  if (c.screenWaits) out.push({ key: 'screen', tone: 'needs', text: asSettings(c.screenWaits) });
   const cut = /Cut off when the app quit[^·]*/.exec(model.infoOf(c).doing);
   if (cut) out.push({ key: 'cut', tone: 'needs', text: ended(cut[0]) });
   return out;

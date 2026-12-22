@@ -2,9 +2,7 @@
 import { accountProblem, type Account } from '../shared/protocol';
 import { fullUntil } from './home';
 import { Model, resetTime, until } from './model';
-
-// The engine and the shell still call the Settings page by its old name.
-export const asSettings = (text: string): string => text.replace(/\b(in|open|Open) Setup\b/g, '$1 Settings');
+import { asSettings } from './settingsName';
 
 export function problemOf(a: Parameters<typeof accountProblem>[0]): { what: string; fix: string } | null {
   const p = accountProblem(a);

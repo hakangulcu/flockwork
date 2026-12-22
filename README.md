@@ -4,7 +4,7 @@ A Mac app that runs your Claude Code and Gemini (Antigravity) chats side by side
 
 ![Four tasks running in parallel with their own teams on separate branches, a band of shared chats in the middle that all tasks ask, and teams asking each other](docs/many-at-once.png)
 
-Several tasks run at the same time, each with its own team, branch and worktree. Shared chats read the codebase or traces once and answer every task, across projects too as your rules allow.
+Several tasks run at the same time, each with its own team, branch and worktree. Shared chats read the codebase or traces once and answer every task, across projects too as your settings allow.
 
 Teams ask each other directly when their work overlaps, instead of passing context through you. You answer when a chat needs you, and merging stays yours (pushing too, unless allowed in Settings).
 
@@ -33,7 +33,7 @@ A subagent fits a quick lookup where only the answer matters, like finding every
 - **One home screen**: permission requests, questions, crashes and quiet chats of all projects come first, as cards you answer right there. Below them is what is at work, and what happened since you last looked.
 - **Real CLI screens**: type directly inside Claude Code or Antigravity in the app, or switch to the drawn terminal view.
 - **From your own terminal**: `orch claude` or `orch agy` opens a chat in that terminal window and on the map at once, and you type in either (install it in Settings). If you switch it on there, plain `claude` and `agy` do the same.
-- **Live rules**: set allowed accounts, defaults, effort caps and instructions per app, project or task; open chats pick up changes on their next turn.
+- **Live settings**: set allowed accounts, defaults, effort caps and instructions per app, project or task; open chats pick up changes on their next turn.
 - **Chats you have open elsewhere**: Claude and Gemini chats in your terminals show on the map by themselves, live and read only. **Continue here** goes on with one in the app, on its real screen.
 - **Local only**: your own CLIs run as you, the engine listens on `127.0.0.1` only, and there is no telemetry.
 

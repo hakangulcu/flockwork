@@ -3,15 +3,16 @@
 import { useEffect, useRef, useState } from 'react';
 import type { OrchestratorBridge } from '../../main/bridge';
 import type { Effort, ExistingChat, Id, ImportChatFailure, ImportChatItem, ImportChatsResult, PermissionMode, Project, RepoEntry, WindowCommandBody } from '../../shared/protocol';
+import { permissionLabel } from '../../shared/local';
 import { onlyAnswers } from '../../shared/ranks';
 import { slug } from '../../shared/slug';
 import { accountWords, problemOf } from '../accountWords';
+import { ACCEPT_EDITS_NOTE, GEMINI_ASK_FIRST } from '../chatSettings';
 import { Model, accountBlocked, accountIsFull, ago, effectiveRules, isRunning, modelLabelOf, shortPath } from '../model';
 import { BranchPicker } from './BranchPicker';
 import { Choose, type Option } from './choose';
 import { FilterList } from './FilterList';
 import { Own } from './icons';
-import { ACCEPT_EDITS_NOTE, GEMINI_ASK_FIRST } from './chat';
 import { forget, useSession } from '../state/session';
 import { idOf, nameFrom, noAccountHere, openNewChat, taskOfPlace } from './newChat';
 import { AccountIcon, Actions, Button, Check, Chip, Dialog, Field, Input, MessageBar, Segments, Select, Textarea } from './parts';
@@ -254,9 +255,9 @@ export function NewChatDialog({ model, projectId: first, run, onClose, onOpened,
             <Field>
               Permissions
               <Select value={effectiveMode} onChange={(e) => setMode(e.target.value as PermissionMode)}>
-                {!isLocal && <option value="auto">Auto</option>}
-                {!isGemini && <option value="accept_edits">Accept edits</option>}
-                <option value="manual">Ask first</option>
+                {!isLocal && <option value="auto">{permissionLabel('auto')}</option>}
+                {!isGemini && <option value="accept_edits">{permissionLabel('accept_edits')}</option>}
+                <option value="manual">{permissionLabel('manual')}</option>
               </Select>
             </Field>
             {effectiveMode === 'accept_edits' && <p className="note w">{ACCEPT_EDITS_NOTE}</p>}

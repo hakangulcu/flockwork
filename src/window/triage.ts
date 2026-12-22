@@ -1,6 +1,7 @@
 // What a chat needs from the user, in full.
 import type { Chat } from '../shared/protocol';
 import { Model, asksThere, foundPlace, wantsTo } from './model';
+import { asSettings } from './settingsName';
 
 // Full-text details for a chat that needs the user, never ellipsized.
 export function needsDetail(model: Model, c: Chat): {
@@ -36,7 +37,7 @@ export function needsDetail(model: Model, c: Chat): {
     return { headline: 'Asked you', body: ask.raw ?? 'Open the chat to answer.', pending: null, questions: [] };
   }
   if (asksThere(c)) return { headline: 'Asks you something', body: `Answer it in ${foundPlace(c, 'its')}.`, pending: null, questions: [] };
-  if (c.screenWaits) return { headline: 'Waiting on its screen', body: c.screenWaits, pending: null, questions: [] };
+  if (c.screenWaits) return { headline: 'Waiting on its screen', body: asSettings(c.screenWaits), pending: null, questions: [] };
   if (c.needs?.length) {
     return {
       headline: 'Needs you',
@@ -50,7 +51,7 @@ export function needsDetail(model: Model, c: Chat): {
     const err = [...items].reverse().find((e) => e.item.type === 'error')?.item;
     return {
       headline: 'Crashed',
-      body: err?.type === 'error' ? err.text : 'Open the chat to see what happened.',
+      body: err?.type === 'error' ? asSettings(err.text) : 'Open the chat to see what happened.',
       pending: null,
       questions: [],
     };

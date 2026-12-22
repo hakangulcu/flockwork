@@ -1,26 +1,9 @@
 // What a sentence ends in: a choice of a few, a switch, or something that opens under its words. They open over everything,
 // also over the edge of a dialog. In a Line (Settings) the sentence is their name; elsewhere `label` is.
 import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEscape } from '../escape';
 import { FilterList } from './FilterList';
 import { Icon } from './icons';
-
-// Escape shuts what is open, and only that: not the page or the dialog it is in. Also after a click on an empty spot of it,
-// which leaves the focus nowhere.
-export function useEscape(open: boolean, shut: () => void) {
-  const now = useRef(shut);
-  now.current = shut;
-  useEffect(() => {
-    if (!open) return;
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.preventDefault();
-      e.stopPropagation();
-      now.current();
-    };
-    document.addEventListener('keydown', key, true);
-    return () => document.removeEventListener('keydown', key, true);
-  }, [open]);
-}
 
 export const LineName = createContext(''); // the id of the sentence it belongs to
 
@@ -44,7 +27,7 @@ export function Drop({ shown, label, title, start, quiet, disabled, arrows, chil
     pop.current?.hidePopover();
     button.current?.focus();
   };
-  useEscape(open, close);
+  useEscape(open, pop, close);
   return (
     <span className="pick-at">
       <button
@@ -145,6 +128,7 @@ function Options<T>({ label, chosen, options, row, onPick, onLeave }: { label: s
       {options.map((o) => (
         <button key={String(o.value)} type="button" role="menuitemradio" aria-checked={o.value === chosen} className={o.line ? 'after-line' : undefined} onClick={() => onPick(o)}>
           {row(o)}
+          {o.value === chosen && <i className="ui-sign done" />}
         </button>
       ))}
     </div>

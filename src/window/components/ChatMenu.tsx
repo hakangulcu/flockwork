@@ -3,6 +3,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
 import { heirsOf, keptLines, memoryOf, mergeTarget, settingsOf, type Setting } from '../chatSettings';
+import { useEscape } from '../escape';
 import { Model, isWorking, knowsParts } from '../model';
 import type { Run } from './chat';
 import { Icon, accColor } from './icons';
@@ -49,11 +50,10 @@ export function ChatMenu(props: {
     const down = (e: MouseEvent) => box.current?.contains(e.target as Node) || shut(false);
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Tab') return shut(true);
-      if (e.key !== 'Escape' && !(e.key === 'ArrowLeft' && page)) return;
+      if (e.key !== 'ArrowLeft' || !page) return;
       e.preventDefault();
-      e.stopPropagation(); // this only, not the chat
-      if (page) setPage(null);
-      else shut(true);
+      e.stopPropagation();
+      setPage(null);
     };
     document.addEventListener('mousedown', down);
     document.addEventListener('keydown', key, true);
@@ -62,6 +62,7 @@ export function ChatMenu(props: {
       document.removeEventListener('keydown', key, true);
     };
   }, [open, page]);
+  useEscape(open, box, () => (page ? setPage(null) : shut(true)));
   const onKeyDown = (e: React.KeyboardEvent) => {
     const all = items();
     const at = all.indexOf(document.activeElement as HTMLElement);

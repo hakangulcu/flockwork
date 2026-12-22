@@ -1,7 +1,7 @@
 // "Typing claude or agy opens the chat here too" in Settings: the exact lines, the file they go into, and a click that writes them.
 import { useEffect, useState } from 'react';
 import type { ShellLines, ShellLinesAction } from '../../main/bridge';
-import { asSettings } from '../accountWords';
+import { asSettings } from '../settingsName';
 import { shortPath } from '../model';
 import { useCopy } from './Markdown';
 import { Line } from './line';
