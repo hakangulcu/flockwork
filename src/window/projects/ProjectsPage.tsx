@@ -225,7 +225,7 @@ export function ProjectsPage(props: ProjectsPageProps) {
   return (
     <div className="pj-box">
       <main className="pj c-page" ref={page} aria-label="All projects" data-held={held ?? undefined} onKeyDown={onKeyDown} onPointerDown={carry}>
-        <header className="pj-top" style={{ '--covered': `${sideWidth}px` } as React.CSSProperties}>
+        <header className="pj-top" data-covered={sideWidth > 0 || undefined} style={{ '--covered': `${sideWidth}px` } as React.CSSProperties}>
           {!model.offline && (
             <h1>
               {count.reads ? STILL_READING : atWorkWords(count) || 'Nobody is at work'}
