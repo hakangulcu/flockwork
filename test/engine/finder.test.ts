@@ -145,6 +145,19 @@ it('says that it still reads the open chats until its first look is over, and no
   }
 });
 
+it('shows the chats that wrote last first when it starts, and says when it has read them all', async () => {
+  const dir = repo('app');
+  for (const [i, name] of ['Old', 'Newest', 'Older', 'New'].entries()) {
+    session(`s-${i}`, dir, name);
+    const wrote = new Date(Date.now() - { Newest: 1, New: 2, Old: 3, Older: 4 }[name]! * MINUTE);
+    fs.utimesSync(fileOf(`s-${i}`, dir), wrote, wrote);
+    await open(`s-${i}`, dir);
+  }
+  await start();
+  await h.waitFor(() => !h.engine.snapshot().readsOpenChats, 'the first look');
+  expect(chats().map((c) => c.name)).toEqual(['Newest', 'New', 'Old', 'Older']);
+});
+
 it('shows what is open in terminals by itself, on its account and in the place of its folder, and follows it', async () => {
   const mine = repo('code/mine');
   const other = repo('code/other');
@@ -536,6 +549,43 @@ it('shows the agents of a chat in a terminal, those that ran before it was found
   await until(async () => (await steps(name)).includes('c-b calls b-4'), 'its steps');
   await looks();
   expect(await steps(name)).toEqual([...all, 'b-3 gave', 'c-b calls b-4']);
+
+  // None works any more, and the user goes on: what they brought back stays, also when the app is opened again.
+  b.does(gave('b-4', 'ok'));
+  b.is({ finished: true });
+  chat(over('b', 'completed', 'The docs are built'));
+  await h.waitFor(() => agents(name).includes('a > b: done'), 'the end of b');
+  chat(said(dir, 'u7', 'And the next thing'), answered('u8', 'Fine.'));
+  await looks();
+  const ended = ['- > a: done', '- > bad: failed', '- > k: stopped', '- > slow: stopped', '- > w: done', 'a > b: done'];
+  expect(agents(name).sort()).toEqual(ended);
+  await h.close(true);
+  await start();
+  await looks();
+  expect(agents(name).sort()).toEqual(ended);
+  expect(h.chat(name).agents!.find((x) => x.id === 'b')).toMatchObject({ result: 'The docs are built' });
+});
+
+it('takes no agent of a terminal for failed because the app was closed while it worked', async () => {
+  const dir = repo('code/app');
+  const name = 'Fix the login';
+  const chat = (...l: Record<string, unknown>[]) => write(fileOf('s-1', dir), ...l);
+  chat(said(dir, 'u1', name), calls('c-a', 'Agent', { description: 'x' }), launched('c-a'));
+  const a = agentOf('s-1', dir, 'a', { toolUseId: 'c-a' });
+  a.does(runs('a-1', 'npm run lint'));
+  await openLong('s-1', dir);
+  await start();
+  await h.waitFor(() => h.chat(name), 'the chat');
+  await saw(name, ['- > a: working, Running npm run lint']);
+  await h.close(true);
+  a.does(gave('a-1', 'ok'));
+  a.is({ finished: true });
+  chat(over('a', 'completed', 'Lint is clean'), answered('u2', 'All fine.'));
+  const later = new Date(Date.now() + 3_000).toISOString(); // the next order comes after that end
+  chat({ ...said(dir, 'u3', 'Now the docs'), timestamp: later }, { ...answered('u4', 'Done.'), timestamp: later });
+  await start();
+  await looks();
+  expect(agents(name)).not.toContain('- > a: failed');
 });
 
 it('gives an agent to the order that caused it, however late it begins: of a workflow, or called again, also before the app found the chat', async () => {
@@ -977,6 +1027,56 @@ it('finds the closed chat at the other end of a message by its id in that file, 
   expect(of('Are you there?')).toMatchObject({ id: message, from: id });
   expect(of('Are you there?')!.statusReason).toBeUndefined();
   expect(h.engine.snapshot().messages).toHaveLength(2);
+});
+
+it('reads what a chat wrote with others also when a command that names it brought it in, in the running app', async () => {
+  const dir = repo('code/app');
+  const worker = '11111111-2222-4333-8444-555555555555';
+  session('s-lead', dir, 'Lead');
+  session('s-other', dir, 'Looks at processes');
+  write(fileOf('s-lead', dir), ...sends('1', 'worker', 'Build it'), gets('2', 'Built'));
+  write(fileOf('s-other', dir), commands('k1', 'ps -o command | grep claude'), result('k1', `claude --resume ${worker}`));
+  await open('s-lead', dir);
+  await open('s-other', dir);
+  session(worker, dir, 'Worker');
+  write(fileOf(worker, dir), gets('1', 'Build it'), ...sends('2', 'uds:/tmp/x.sock', 'Built'));
+  await start();
+  const written = () => h.engine.snapshot().messages.filter((m) => m.kind === 'tell').map((m) => [m.text, m.from, m.to]).sort();
+  await h.waitFor(() => h.chat('Worker')?.parentId && h.chat('Lead'), 'the chat that the command names');
+  const [lead, w] = [h.chat('Lead').id, h.chat('Worker').id];
+  await h.waitFor(() => written().filter(([, , to]) => !to!.startsWith('not-found')).length === 2, 'both messages');
+  expect(written()).toEqual([['Build it', lead, w], ['Built', w, lead]]);
+});
+
+it('brings in a chat that still counted as open when a message named it, and finds the starter of a closed chat that turns up later', async () => {
+  const dir = repo('code/app');
+  const before = { timestamp: new Date(Date.now() - 120 * MINUTE).toISOString() };
+  for (const [id, name] of [['a', 'Lead'], ['cut', 'Cut off'], ['kid', 'Kid']]) {
+    session(`s-${id}`, dir, name!);
+    appRecord(id!, `s-${id}`, id === 'kid' ? { spawnedFrom: { sessionId: 'local_boss', title: 'Boss' } } : {});
+  }
+  appRecord('boss', 's-boss');
+  write(fileOf('s-a', dir), ...toApp('1', 'cut', 'Go on'), ...toApp('2', 'kid', 'And you', before));
+  write(fileOf('s-cut', dir), fromApp('1', 'a', 'Go on'));
+  fs.writeFileSync(fileOf('s-kid', dir), JSON.stringify({ ...said(dir, 'k1', 'Kid'), ...before }) + '\n' + JSON.stringify(fromApp('2', 'a', 'And you', before)) + '\n');
+  fs.utimesSync(fileOf('s-kid', dir), new Date(before.timestamp), new Date(before.timestamp));
+  // Its process ended, and its record does not say so yet.
+  const cut = await open('s-cut', dir, '', { entrypoint: 'claude-desktop' });
+  processes = processes.filter((p) => p.pid !== cut.pid);
+  await open('s-a', dir, '', { entrypoint: 'claude-desktop' });
+  await start();
+  const kid = () => h.engine.snapshot().removedChats.find((c) => c.name === 'Kid');
+  await h.waitFor(() => kid()?.startedBy, 'the closed one');
+  await looks();
+  expect(h.chat('Cut off')).toBeUndefined();
+  expect(kid()!.startedBy).toEqual({ chatId: null, name: 'Boss' });
+
+  cut.close();
+  session('s-boss', dir, 'Boss');
+  await open('s-boss', dir, '', { entrypoint: 'claude-desktop' });
+  clock += 61_000;
+  await h.waitFor(() => h.engine.snapshot().messages.some((m) => m.text === 'Go on' && m.to === h.chat('Cut off')?.id), 'the message to the one that was cut off');
+  await h.waitFor(() => kid()!.startedBy!.chatId && kid()!.startedBy!.chatId === h.chat('Boss')?.id, 'who started the closed one');
 });
 
 const sends = (n: string, to: string, message: string) => [calls(n, 'SendMessage', { to, summary: `S${n}`, message }), gives(n, 'sent', { success: true, message: 'sent', msg_id: `m-${n}` })];

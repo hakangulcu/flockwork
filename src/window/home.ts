@@ -3,10 +3,11 @@
 import type { Account, Chat, Id, MergeState, Project, Task, UserQuestion } from '../shared/protocol';
 import { accountProblem, usedAccount } from '../shared/protocol';
 import { agentsAtWork } from '../shared/describe';
+import { presentAgents } from '../shared/says';
 import { workingAgents } from './agents';
 import { accountIsFull, asksThere, clock, failedAgents, fileOf, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, LOW_LEFT, Model, modelIsFull, modelLimitLabel, type Pending, resetTime, saysMore, type Shape, span, stepText, STILL_READING, wantsTo } from './model';
 import { literal, textIsAll } from './literal';
-import { paceWords } from './accountWords';
+import { limitWords, modelUsedUp, paceWords, usedUpNow, usedUpUntil } from './accountWords';
 import { asSettings } from './settingsName';
 import { agentsText } from './taskFold';
 import { needsDetail } from './triage';
@@ -155,9 +156,8 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
       return { ...card, word: 'Crashed', shape: 'crashed', text: needsDetail(model, c).body ?? '', can: ours ? 'restart' : null, open: 'Look' };
     case 'limit': {
       const to = freeMoveAccount(model, c);
-      const what = c.limitModel ? `${modelLimitLabel(c.limitModel)} on ${name}` : name;
-      const until = model.limitReset(c);
-      return { ...card, word: `At its limit${until ? ` until ${resetTime(until, model.now).replace(/^at /, '')}` : ''}`, shape: 'limit', text: `${what} is full${until ? '' : ', and nobody has said until when'}.`, move: to && { id: to.id, name: to.name } };
+      const { says, next } = limitWords(model, c);
+      return { ...card, word: 'At its limit', shape: 'limit', text: `${says} ${next}`, move: to && { id: to.id, name: to.name } };
     }
     case 'cut':
       return { ...card, word: 'Cut off', text: 'The app quit in the middle of its turn. Your last message may not have been handled.' };
@@ -356,9 +356,10 @@ export function sinceLook(model: Model, chats: readonly Chat[], since: string, r
       if (problem) told.add(c.id);
       row('ended', problem ? 'problem' : 'done', c, problem ? `Done, ${problem}` : 'Finished', c.lastTurnAt, problem ? 'Look' : 'Open');
     }
-    if (c.moved?.why === 'limit' && news(c.moved.at)) row('moved', 'moved', c, `${model.account(c.moved.fromAccountId).name} was full, it went on in ${model.account(c.accountId).name}`, c.moved.at, null);
-    const failed = (c.agents ?? []).filter((a) => a.state === 'failed' && news(a.endedAt));
-    if (failed.length && !told.has(c.id)) row('agents', 'failed', c, `${failed.length} of ${c.agents!.length} agents failed${isWorking(c) ? ', the chat went on' : ''}`, failed.map((a) => a.endedAt!).sort().at(-1)!, 'Look');
+    if (c.moved?.why === 'limit' && news(c.moved.at)) row('moved', 'moved', c, `${model.account(c.moved.fromAccountId).name} was used up, it went on in ${model.account(c.accountId).name}`, c.moved.at, null);
+    const present = presentAgents(c);
+    const failed = present.filter((a) => a.state === 'failed' && news(a.endedAt));
+    if (failed.length && !told.has(c.id)) row('agents', 'failed', c, `${failed.length} of ${present.length} agents failed${isWorking(c) ? ', the chat went on' : ''}`, failed.map((a) => a.endedAt!).sort().at(-1)!, 'Look');
     const broke = c.state === 'crashed' ? (model.linesOf(c.id).findLast((e) => e.item.type === 'error')?.at ?? c.lastTurnAt) : null;
     if (news(broke)) row('crashed', 'failed', c, 'Crashed', broke, 'Look');
   }
@@ -371,7 +372,7 @@ export interface Left {
   id: Id;
   account: Pick<Account, 'name' | 'look'>;
   windows: { left: number; what: string; resets: string; low: boolean }[]; // the week first
-  pace: string[]; // which of them will be full before it resets
+  pace: string[]; // which of them will be used up before it resets
   note: string; // why there is no number, or since when it is old
 }
 
@@ -390,8 +391,8 @@ export function whatIsLeft(model: Model): Left[] {
     const text = limitsText(a, l, model.now);
     const windows = text.parts.map((x) => ({ left: x.left, what: x.label === 'week' ? 'left this week' : 'left of its 5 hours', resets: x.resetsAt ? `resets ${weekday(x.resetsAt, model.now)}` : '', low: x.left < LOW_LEFT })).reverse();
     // Its CLI refused a turn, whatever the last numbers say.
-    const blocked = l?.blockedUntil && Date.parse(l.blockedUntil) > model.now && windows.every((w) => w.left > 0) ? `Full until ${resetTime(l.blockedUntil, model.now).replace(/^at /, '')}.` : '';
-    const models = Object.keys(l?.models ?? {}).filter((k) => modelIsFull(l, k, model.now)).map((k) => `${modelLimitLabel(k)} is full.`);
+    const blocked = l?.blockedUntil && Date.parse(l.blockedUntil) > model.now && windows.every((w) => w.left > 0) ? `U${usedUpUntil(l.blockedUntil, model.now).slice(1)}.` : '';
+    const models = Object.keys(l?.models ?? {}).filter((k) => modelIsFull(l, k, model.now)).map((k) => modelUsedUp(model, a, k).says);
     const none = text.none?.startsWith('limit not known') ? 'Not known yet: it says so with its next turn.' : text.none ? 'It does not say how much is left.' : '';
     return { ...of, windows, pace: paceWords(model, a).map((p) => p.says), note: [none, blocked, ...models, text.asOf ? `As of ${clock(text.asOf, model.now)}.` : ''].filter(Boolean).join(' ') };
   });
@@ -435,7 +436,7 @@ export function sentence(model: Model, chats: readonly Chat[], needs: number, si
   return [goesOn, fullOrMoved(model, chats, since), ...low].filter(Boolean).join(' ');
 }
 
-// An account is full, or a chat went on in another one because of that.
+// An account is used up, or a chat went on in another one because of that.
 function fullOrMoved(model: Model, chats: readonly Chat[], since: string): string {
   const moved = chats.filter((c) => c.moved?.why === 'limit' && model.live(c));
   const went = (list: Chat[]) => {
@@ -443,19 +444,19 @@ function fullOrMoved(model: Model, chats: readonly Chat[], since: string): strin
     return `${lower(counted(list.length, 'chat'))} went on in ${joined(to)}`;
   };
   const full = model.accounts.flatMap((a) => {
-    const until = fullUntil(model, a);
-    return until === null ? [] : [{ a, until }];
+    const says = usedUpNow(model, a);
+    return says ? [{ a, says }] : [];
   });
   if (full.length === 1) {
-    const { a, until } = full[0]!;
+    const { a, says } = full[0]!;
     const from = moved.filter((c) => c.moved!.fromAccountId === a.id && model.now - Date.parse(c.moved!.at) < 24 * 60 * MIN);
-    return `${a.name} is full${until ? ` until ${resetTime(until, model.now).replace(/^at /, '')}` : ''}${from.length ? `, so ${went(from)}` : ''}.`;
+    return `${a.name} is ${says}${from.length ? `, so ${went(from)}` : ''}.`;
   }
-  if (full.length) return `${joined(full.map((x) => x.a.name))} are full.`;
+  if (full.length) return `${joined(full.map((x) => x.a.name))} are used up.`;
   const lately = moved.filter((c) => Date.parse(c.moved!.at) > Date.parse(since));
   if (lately.length) {
     const said = went(lately);
-    return `${said[0]!.toUpperCase()}${said.slice(1)}, because ${joined([...new Set(lately.map((c) => model.account(c.moved!.fromAccountId).name))])} was full.`;
+    return `${said[0]!.toUpperCase()}${said.slice(1)}, because ${joined([...new Set(lately.map((c) => model.account(c.moved!.fromAccountId).name))])} was used up.`;
   }
   return '';
 }

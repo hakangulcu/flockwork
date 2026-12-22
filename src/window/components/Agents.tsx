@@ -29,7 +29,7 @@ export function Agents(props: { model: Model; c: Chat; run: Run; agentId: Id | n
     return () => clearInterval(t);
   }, [works]);
   const took = (a: ChatAgent) => duration(a.startedAt, a.endedAt ?? new Date(Math.max(now, Date.parse(a.startedAt))).toISOString()).replace(/\.\d/, '');
-  const found = useAnswers(model, c, agents.flatMap((a) => (a.state === 'done' ? [a.callId] : [])));
+  const found = useAnswers(model, c, agents.flatMap((a) => (a.state === 'done' && !a.result ? [a.callId] : [])));
   const one = agents.find((a) => a.id === props.agentId);
   if (one) return <OneAgent key={one.id} {...props} a={one} took={took(one)} />;
   const counts = ([['working', 'at work'], ['failed', 'failed'], ['done', 'done']] as const)
@@ -43,7 +43,7 @@ export function Agents(props: { model: Model; c: Chat; run: Run; agentId: Id | n
       <b>{a.name}</b>
       <small>
         {/* Outside the tree nothing else says whose it is. */}
-        <span>{[depth === undefined && `Started by ${startedBy(c, a).name}`, a.step ?? ((a.state === 'done' && firstSentence(found.get(a.callId) ?? '')) || agentState(a))].filter(Boolean).join(', ').replace(/^./, (s) => s.toUpperCase())}</span>
+        <span>{[depth === undefined && `Started by ${startedBy(c, a).name}`, a.step ?? ((a.state === 'done' && (a.result ?? firstSentence(found.get(a.callId) ?? ''))) || agentState(a))].filter(Boolean).join(', ').replace(/^./, (s) => s.toUpperCase())}</span>
         <time>· {took(a)}</time>
       </small>
     </button>
@@ -60,7 +60,7 @@ export function Agents(props: { model: Model; c: Chat; run: Run; agentId: Id | n
             ))}
           </div>
         ) : (
-          <p className="ag-sum">{works ? `${agents.length} at work` : countsText(agents).replace(/^a/, 'A')}</p>
+          <p className="ag-sum">{works ? `${workingAgents(c).length} at work` : countsText(agents).replace(/^a/, 'A')}</p>
         ))}
       {picked ? (
         picked.of.map((a) => line(a))

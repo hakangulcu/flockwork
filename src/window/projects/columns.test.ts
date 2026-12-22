@@ -21,6 +21,15 @@ const change = (name: string, x: Partial<Chat>) => (state = { ...state, chats: s
 const col = (id: string, was?: Column[]) => columns(was).find((c) => c.id === id)!;
 const names = (c: Column) => flat(c.pieces).map((x) => x.name);
 
+it('does not show as a result of a task that it is ready', () => {
+  const said = { text: 'It is ready for you.', at: ago(1) };
+  const before = col('harbor');
+  change('Tidy the release script', { taskId: makeTask.id, words: { seq: 9, said, answeredAt: said.at } });
+  const rest = col('harbor').rests.find((r) => r.id === before.rests[0]!.id)!;
+  expect(rest.text).toBe('');
+  expect(col('harbor').last?.text).not.toBe(said.text);
+});
+
 it('hangs what goes on under the one that started it, and lays what rests on the ground', () => {
   const harbor = col('harbor');
   expect(harbor.pieces.map((x) => [x.name, x.kids.map((k) => k.name)])).toEqual([['Offline sync', ['Sign-in flow']], ['Crash on resume', []]]);
@@ -68,16 +77,16 @@ it('joins two that talk where they stand one below the other, and names the othe
 
 it('tells a chat without a sign from one that broke', () => {
   const shop = flat(col('little-shop').pieces);
-  expect(shop.find((x) => x.name === 'Push alerts')).toMatchObject({ is: 'quiet', text: 'Alerts arrive once, not twice.' });
+  expect(shop.find((x) => x.name === 'Push alerts')).toMatchObject({ is: 'quiet', text: 'Alerts arrive once, not twice.', does: 'Running npm test' });
   expect(shop.find((x) => x.name === 'Price rounding')).toMatchObject({ is: 'failed', text: 'Stopped by an error: the CLI ended with code 1.' });
 });
 
 it('says of a chat at its limit until when, and never that it waits for him', () => {
   change('Nightly import', { state: 'account_limit', step: null, agents: undefined, limitResetsAt: ago(-95) });
-  expect(flat(col('atlas').pieces)[0]).toMatchObject({ is: 'limit', until: ago(-95) });
+  expect(flat(col('atlas').pieces)[0]).toMatchObject({ is: 'limit', text: expect.stringMatching(/ is used up until .+\.$/) });
   change('Nightly import', { limitResetsAt: null });
   state = { ...state, limits: [], rules: [] };
-  expect(flat(col('atlas').pieces)[0]).toMatchObject({ is: 'limit', until: null });
+  expect(flat(col('atlas').pieces)[0]).toMatchObject({ is: 'limit', text: expect.stringMatching(/ is used up\.$/) });
   expect(col('atlas').asks.map((a) => a.name)).toEqual(['Search filters']);
 });
 

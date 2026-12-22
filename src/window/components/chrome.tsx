@@ -8,7 +8,7 @@ import type { ConnectionStatus } from '../state/client';
 import { useSession } from '../state/session';
 import { clock, isRunning, isWorking, limitsText, Model, resetTime, SIGNS, STILL_READING, type Shape } from '../model';
 import { fullUntil } from '../home';
-import { fullWords, howMuch, paceWords } from '../accountWords';
+import { howMuch, paceWords, usedUpUntil } from '../accountWords';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { Icon, Own, accColor } from './icons';
 import { AccountIcon, Button, Chip, IconButton, Input, MessageBar, Sign, Word } from './parts';
@@ -469,7 +469,7 @@ export function StatusBar({ model, needs, status, engineNote, hidden, onNeeds, o
       )}
       {needs > 0 && (
         <button type="button" className="need" title="Goes to the next one (⌘J)" onClick={onNeeds}>
-          {needs} {needs === 1 ? 'waits' : 'wait'} for you
+          {needs} {needs === 1 ? 'needs' : 'need'} you
         </button>
       )}
       {children}
@@ -510,7 +510,7 @@ function localLeft(a: Account): { says: string; bad: boolean; works: boolean; ti
   return { says, bad: a.installed === false || (st != null && !st.reachable), works: active > 0, title: title.join('\n') };
 }
 
-// One account: the limit of which the least is left, and the one that will be full first at this pace. The others are in its title.
+// One account: the limit of which the least is left, and the one that will be used up first at this pace. The others are in its title.
 function Left({ a, model, onSetup }: { a: Account; model: Model; onSetup(): void }) {
   if (a.provider === 'local') {
     const l = localLeft(a);
@@ -538,13 +538,13 @@ function Left({ a, model, onSetup }: { a: Account; model: Model; onSetup(): void
   const all = l.parts.map((x) => `${x.label} ${x.left}% left${x.resetsAt ? ` (resets ${resetTime(x.resetsAt, model.now)})` : ''}`).join(' · ');
   const full = problem ? null : fullUntil(model, a);
   const pace = problem ? [] : paceWords(model, a);
-  const title = `${a.name}: ${full === null ? '' : `${fullWords(full, model.now)} · `}${l.none ?? (all || 'limit left')}${l.asOf ? `, as of ${clock(l.asOf)}` : ''}${pace.map((p) => `\n${p.says}`).join('')}${a.securityWarning ? `\n${a.securityWarning}` : ''}`;
+  const title = `${a.name}: ${full === null ? '' : `${usedUpUntil(full, model.now)} · `}${l.none ?? (all || 'limit left')}${l.asOf ? `, as of ${clock(l.asOf)}` : ''}${pace.map((p) => `\n${p.says}`).join('')}${a.securityWarning ? `\n${a.securityWarning}` : ''}`;
   return (
     <button type="button" className="lim" title={title} onClick={onSetup}>
       <Own account={a} all={model.accounts} />
       {/* Its CLI refuses turns, whatever the last numbers say. */}
       {least?.left !== 0 && full !== null ? (
-        <span className="out">full</span>
+        <span className="out">used up</span>
       ) : least && (
         <span className={howMuch(least.left).tone}>
           <i>{least.label} </i>

@@ -994,13 +994,15 @@ it('a reading chat starts subagents that only read, after one refusal that names
   await answered('done: AGENT two');
   expect(refusals()).toEqual([expect.stringContaining('- "B": lately asked: "The staging relay listens on port 7"')]);
   // The same call went through, and the subagent belongs to it; the start of a subagent's own was never refused.
-  const [refused, through, nested] = calls().slice(2);
+  const [first, inFirst, refused, through, nested] = calls();
   expect([refused.refused, through.refused, nested.refused]).toEqual([expect.any(String), null, null]);
   expect([refused.by, through.by, nested.by]).toEqual([null, null, `outer-${through.id}`]);
   const started = (await items()).flatMap(({ item }) => (item.type === 'subagent' && item.status === 'started' ? [item.callId] : []));
   expect(started).toContain(through.id);
   expect(started).not.toContain(refused.id);
   expect(h.chat('A').agents).toMatchObject([
+    { callId: first.id, state: 'done' }, // those of the turn before stay for the day
+    { callId: inFirst.id, state: 'done' },
     { callId: through.id, parentId: null, name: 'look', state: 'done' },
     { callId: nested.id, parentId: `outer-${through.id}`, state: 'done' },
   ]); // the refused start is none
@@ -1095,7 +1097,7 @@ it('a subagent of an asked chat can ask back, and the answer to the ask still ha
 const agents = () => Object.fromEntries((h.chat('A').agents ?? []).map((a) => [a.id, a]));
 const inTree = () => h.waitFor(() => agents().deep?.step === 'Running npm test' && agents().left?.step === 'Reading auth.ts', 'the agents');
 
-it('shows the agents under a chat, also two of one type that start at once, until its next message', async () => {
+it('shows the agents under a chat, also two of one type that start at once, and past its next message', async () => {
   await begin();
   await send('AGENTS now');
   await inTree();
@@ -1111,7 +1113,7 @@ it('shows the agents under a chat, also two of one type that start at once, unti
   expect((await items()).map((e) => e.item).filter((i) => i.type === 'subagent' && i.status === 'done')).toContainEqual({ type: 'subagent', callId: 'call-deep', status: 'done', description: '', text: 'deep is done' });
   await send('next');
   await answered('done: next');
-  expect(h.chat('A').agents).toBeUndefined();
+  expect(Object.values(agents()).map((a) => a.state)).toEqual(['done', 'done', 'done', 'done']);
 });
 
 it('what a subagent read stands in the chat as its text, and of an image only a note', async () => {
@@ -1147,7 +1149,7 @@ it('an agent that ended and is woken in the same turn goes on after it, and its 
   expect((await items()).findLast(({ item }) => item.type === 'subagent')?.item).toMatchObject({ status: 'done', text: 'second answer' });
 });
 
-it('Esc, a crash and a stop leave no agent working, and a restart of the engine none at all', async () => {
+it('Esc, a crash and a stop leave no agent working, nor does a restart of the engine', async () => {
   await begin();
   const over = (as: 'failed' | 'stopped') => Object.values(agents()).length === 4 && Object.values(agents()).every((a) => a.state === as && a.endedAt && !a.step);
   await send('AGENTS now');
@@ -1165,7 +1167,7 @@ it('Esc, a crash and a stop leave no agent working, and a restart of the engine 
   const { dataDir } = h;
   await h.close(true);
   own.h = await startHarness({ dataDir });
-  expect(h.chat('A').agents).toBeUndefined();
+  expect(over('stopped')).toBe(true);
 });
 
 it("a model that the company's rules forbid is chosen on its screen, and no turn runs on it", async () => {

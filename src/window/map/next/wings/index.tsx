@@ -29,7 +29,7 @@ export interface WingsProps {
   app: MapState;
   transcripts: Readonly<Record<Id, readonly TranscriptEvent[]>>;
   project: Id;
-  counts?: { waits: readonly { id: string }[]; chats: number; agents: number; reads: boolean }; // who waits and who is at work, as all pages count it; else the map counts
+  counts?: { asks: readonly { id: string }[]; chats: number; agents: number; reads: boolean }; // who asks him and who is at work, as all pages count it; else the map counts
   offline?: boolean; // the state is old
   opened: Thing | null; // it stays lit with all it is joined to, the rest steps back
   sideWidth?: number; // px at the right that the side covers
@@ -435,7 +435,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
                 {say.failed} failed
               </button>
             )}
-            {say.limits > 0 && <span>{say.limits === 1 ? '1 chat at its limit' : `${say.limits} chats at their limit`}</span>}
+            {say.limits && <span>{say.limits}</span>}
             {say.silent && (
               <button className="c-link" onClick={many(silentOnes(m), 'silent')}>
                 {say.silent}
