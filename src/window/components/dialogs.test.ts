@@ -60,8 +60,8 @@ it('New chat says beside its account how much is left, the tighter limit first',
     return renderToStaticMarkup(createElement(NewChatDialog, { model, projectId: app.projects[0]!.id, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onSetup() {} }));
   };
   expect(html(38, 92)).toMatch(/title="week 8% left, 5h 62%"[^]*<small data-is="low">8% of the week left, until [^<]+<\/small>/);
-  expect(html(100, 40)).toMatch(/title="Full until [^"]+, week 60%"[^]*<small data-is="full">Full until [^<]+<\/small>/);
-  expect(html(10, 20, { blockedUntil: at(30) })).toMatch(/<small data-is="full">Full until [^<]+<\/small>/); // refused, whatever the numbers say
+  expect(html(100, 40)).toMatch(/title="Used up until [^"]+, week 60%"[^]*<small data-is="full">Used up until [^<]+<\/small>/);
+  expect(html(10, 20, { blockedUntil: at(30) })).toMatch(/<small data-is="full">Used up until [^<]+<\/small>/); // refused, whatever the numbers say
 });
 
 it('Import shows project toggle and account pills, and DemoEngine imports multiple chats isolating failures', async () => {
@@ -152,7 +152,7 @@ it('New chat says what holds: an account whose models are not known, and a task 
   expect(html).not.toContain('start it as a new task');
 });
 
-it('Handing over a chat of a full account offers the one with room, and says what goes with it', () => {
+it('Handing over a chat of an account that is used up offers the one with room, and says what goes with it', () => {
   const now = Date.parse('2026-12-17T12:00:00Z');
   const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
   const used: Record<string, number> = { 'acc-work': 100, 'acc-personal': 30, 'acc-gemini': 50 };

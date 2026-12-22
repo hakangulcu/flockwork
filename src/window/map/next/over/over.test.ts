@@ -26,12 +26,14 @@ it('Allow and Deny reach the chat whose card they stand on, for the request that
   expect(did.mock.calls).toEqual([['onAnswer', 'u', 'r1', true], ['onAnswer', 's', 'other', false]]);
 });
 
-it('a chat at its limit says that it goes on by itself only where the rules let it', () => {
+it('a chat at its limit says what is used up until when, and that it goes on by itself only where the rules let it', () => {
   const day = stateDay('limit', NOW);
-  expect(actsOf(day).over('q')).toMatchObject({ tone: 'limit', text: expect.stringContaining('it does not start by itself'), notes: ['One message waits for it.'] });
+  expect(actsOf(day).over('q')).toMatchObject({ tone: 'limit', text: expect.stringMatching(/^Gemini is used up until .+\. Write to it then: it does not start by itself\.$/), notes: ['One message waits for it.'] });
   day.app.rules = day.app.rules.map((r) => ({ ...r, handover: { mode: 'order', accounts: ['acc-work'] } }));
   const { did, over } = actsOf(day);
-  expect(over('q').text).toContain('It goes on by itself');
+  expect(over('q').text).toMatch(/^Gemini is used up until .+\. It goes on by itself then, or sooner/);
+  day.app.chats = day.app.chats.map((c) => (c.id === 's' ? { ...c, limitModel: 'fable' } : c));
+  expect(actsOf(day).over('s').text).toMatch(/^Fable on Claude Work is used up until /);
   press(over('q'), 'Move to Claude Work');
   expect(did).toHaveBeenCalledWith('onMove', 'q', 'acc-work');
 });
