@@ -877,10 +877,11 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const P = c.dots!;
     const shows = near * smooth(0.6, 1, c.open);
     // Words that never grow into giant letters.
+    const sized = (size: number) => Math.max(least, Math.min(grown(m, size) * k, size * 1.12));
     const note = (s: string, x: number, y: number, size: number, weight: number, colour: string, align: Align, alpha: number) => {
       if (alpha <= 0.01 || !s) return;
       g.globalAlpha = Math.min(1, alpha);
-      g.font = font(Math.max(least, Math.min(grown(m, size) * k, size * 1.12)), weight);
+      g.font = font(sized(size), weight);
       g.fillStyle = colour;
       g.textAlign = align;
       if (behind(X(x) - (align === 'left' ? 0 : m.measure(s, g.font)), Y(y) - size - 18, Y(y))) return; // a title goes with its count
@@ -899,7 +900,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const [top, low] = [a.ny! - w.h / 2 - (w.still ? 2 * q : 0), a.ny! + w.h / 2];
       const x = c.x + sg * (c.bow.L - bend(m, c, a.spot?.half === 'up' ? Math.min(0, low) : Math.max(0, top)) + 26);
       const y = c.y + top + 14 * q;
-      if (behind(X(x) - (sg > 0 ? 0 : 200 * k), Y(c.y + top) - 22, Y(c.y + low))) continue;
+      const long = sg > 0 ? 0 : Math.max(...w.lines.map((t) => widthAt(m, t, sized(w.still ? 13 : words), w.weight)), ...w.under.map((t) => widthAt(m, t, sized(small))));
+      if (behind(X(x) - long, Y(c.y + top) - 22, Y(c.y + low))) continue;
       // Its line runs on to its words.
       const [x0, x1, ym] = [a.gx + sg * 6.5, x - sg * 5, y - 4.6 * q];
       if (Math.abs(ym - a.gy) > 2.5 && alpha > 0.02) {

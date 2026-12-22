@@ -120,10 +120,11 @@ export function calmWings(m: Model, c: Chat): void {
     const under = two ? (two.at(-1)!.endsWith('…') ? brief(m, why(a), 13, width, 2) : two) : news.under ? brief(m, news.under, 13, width, 1).map((s) => s.replace(/^(Silent for [^.]*)\.$/, '$1')) : [];
     return { ...news, lines, under, h: (lines.length * (news.still ? 15 : 19) + under.length * 17) * Z * q };
   };
-  // Twelve or fewer: each has its name beside its own dot, and as much height as its words need.
+  // No column with more than twelve, and room for their words: each has its name beside its own dot, and as much height as those need.
+  // Once it was too much, a few less must do, so that the names do not come and go.
   const own = new Map<Agent, { note: Note; h: number }>();
   const gap = level(m, 'apart') * Z * q;
-  let slim = few && c.agents.filter((a) => !a.listed).length <= 12;
+  let slim = few && most <= (c.slim === false ? 9 : 12);
   if (slim)
     for (const h of HALVES)
       for (const sd of WINGS) {
@@ -135,8 +136,9 @@ export function calmWings(m: Model, c: Chat): void {
             own.set(a, { note, h: note.h + gap });
             f += note.h + gap;
           }
-        if (f > room[h] * 1.2) slim = false;
+        if (f > room[h] * (c.slim === false ? 1 : 1.2)) slim = false;
       }
+  c.slim = few ? slim : undefined;
   if (!m.alive) c.low = { L: 0, R: 0 };
   for (const h of HALVES)
     for (const sd of WINGS) {

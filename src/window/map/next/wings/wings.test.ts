@@ -191,8 +191,9 @@ it.each([
   [81, { work: 3 }, '81 agents finished'],
   [140, { work: 12 }, '140 agents finished'],
   [7, { work: 15 }, '7 agents finished'],
-])('%i finished and %o: they stand in the list and not as dots, twelve or fewer others each have their name, and every word can be read', (done, more, head) => {
-  for (const [w, h] of SIZES) {
+  [7, { work: 24 }, '7 agents finished'],
+])('%i finished and %o: they stand in the list and not as dots, each of the others has its name, and every word can be read', (done, more, head) => {
+  for (const [w, h] of [...SIZES, [1728, 1117]] as const) {
     const m = open(crew(done, more), w, h);
     read(m);
     const c = m.byId.get('a') as Chat;
@@ -201,7 +202,7 @@ it.each([
     if (done > c.listN) expect(words).toContain(`${done - c.listN} more`);
     const there = c.agents.filter((a) => a.app > 0.5);
     expect(there.every((a) => a.st === 'work' || a.st === 'failed')).toBe(true);
-    if (there.length <= 12) for (const a of there) expect(words).toContain(a.name);
+    for (const a of there) expect(words).toContain(a.name);
     if (!there.length) expect(c.ext).toEqual({ L: half(m), R: half(m) });
     if ('failed' in more) expect(words.join(' ')).toMatch(/The page did not open, \d/);
     expect(words.filter((s) => s === 'Research')).toEqual([]); // one team alone has no title
@@ -222,6 +223,23 @@ it('nothing jumps when one of 25 at work ends and another one comes; from 18 on 
   };
   expect([25, 24, 25, 19, 18, 24, 25].map(at)).toEqual([[false, 30], [false, 30], [false, 30], [false, 30], [true, 18], [true, 24], [false, 30]]);
   expect((open(crew(5, { work: 24 }), 1720, 980).byId.get('a') as Chat).few).toBe(true);
+});
+
+it('the names of a column with twelve go with the thirteenth, and come back when it has nine, not each time one ends', () => {
+  // Three teams: the second one has a column of its own.
+  const kinds = (work: number): Day => {
+    const day = crew(20, { work });
+    return { ...day, app: { ...day.app, chats: day.app.chats.map((c) => ({ ...c, agents: c.agents?.map((a) => (a.state === 'done' ? a : { ...a, kind: a.id === 'working0' ? 'reviewer' : 'implementer' })) })) } };
+  };
+  const m = open(kinds(13), 2560, 1300);
+  const names = (column: number) => {
+    sync(m, { app: kinds(column + 1).app, transcripts: {}, project: 'shop' }, NOW);
+    rest(m);
+    const c = m.byId.get('a') as Chat;
+    expect(Math.max(...c.parts.map((p) => p.n))).toBe(column);
+    return c.slim;
+  };
+  expect([12, 13, 12, 10, 9, 12].map(names)).toEqual([true, false, false, false, true, true]);
 });
 
 it('the agents of a workflow keep their dots until its last one ended; then they are one row that counts all of them, also those that are not drawn', () => {

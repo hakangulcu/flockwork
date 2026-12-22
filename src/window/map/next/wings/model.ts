@@ -148,6 +148,7 @@ export interface Chat {
   dots?: number; // px between two of them
   dotStep: number;
   few?: boolean; // few are at work: they stand in a straight column, without those that finished. Missing: nobody asked yet
+  slim?: boolean; // and each has its name beside its dot. Missing: nobody asked yet
   flat?: number; // 1: that column, 0: the bow
   titles?: number; // 1: what each team is for stands over it. One team alone needs no title: the card says how many work
   low: Record<Wing, number>; // how far down words stood in that column
