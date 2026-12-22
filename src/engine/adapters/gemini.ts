@@ -947,10 +947,11 @@ class GeminiChat implements ChatProcess {
 
   private onPermission(params: acp.RequestPermissionRequest): Promise<acp.RequestPermissionResponse> | acp.RequestPermissionResponse {
     // The app's own tools never ask (as --allowedTools does for Claude); auto mode allows everything.
-    // A title never counts for that: it can be the text of a command. The request may leave out what the call said before.
+    // Only agy's own tool for MCP servers can be one, called for the app's server: a title can be the text of a command, and the
+    // joined name can be that of another server ("orchestrator__x"). The request may leave out what the call said before.
     const { toolCallId } = params.toolCall;
     const tool = { ...params.toolCall, name: params.toolCall.name ?? this.names.get(toolCallId) };
-    const appTool = !!tool.name && toolName(tool).startsWith(`mcp__${this.options.mcp.name}__`);
+    const appTool = tool.name === 'call_mcp_tool' && (tool.rawInput as Json | undefined)?.ServerName === this.options.mcp.name;
     const kind = tool.kind ?? this.kinds.get(toolCallId);
     if (this.options.readOnly && !appTool && !(READER_KINDS as readonly unknown[]).includes(kind)) {
       const text =

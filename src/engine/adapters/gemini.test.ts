@@ -353,6 +353,7 @@ describe('gemini adapter', () => {
           call('r2', 'run_command', { CommandLine: line }),
           { permission: { toolCallId: 'r2', title: line, rawInput: { CommandLine: line } } },
           { permission: { toolCallId: 'r3', title: line, rawInput: { CommandLine: line } } }, // named nowhere
+          { permission: { toolCallId: 'r4', title: 'MCP Tool x', name: 'call_mcp_tool', rawInput: { ...MCP_CALL, ServerName: 'orch__x' } } },
           call('c1', 'call_mcp_tool', MCP_CALL),
           { permission: { toolCallId: 'c1', title: 'MCP Tool list_chats', rawInput: MCP_CALL } },
         ],
@@ -366,8 +367,8 @@ describe('gemini adapter', () => {
     });
     chat.prompt('go');
     await waitFor((e) => e.type === 'turn_end');
-    expect(answers()).toEqual(['deny', 'deny', 'deny', 'allow']);
-    expect(events.flatMap((e) => (e.type === 'item' && e.item.type === 'permission_request' ? [e.item.tool] : []))).toEqual(['run_command', 'run_command', line]);
+    expect(answers()).toEqual(['deny', 'deny', 'deny', 'deny', 'allow']);
+    expect(events.flatMap((e) => (e.type === 'item' && e.item.type === 'permission_request' ? [e.item.tool] : []))).toEqual(['run_command', 'run_command', line, 'mcp__orch__x__list_chats']);
   });
 
   it('keeps what a reading chat wrote before and after a refused tool, as the app\'s sentence makes it go on', async () => {
