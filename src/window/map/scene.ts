@@ -1,6 +1,7 @@
 // What the map shows, worked out from the model alone: its areas and what stands in each, the words on a card, what a chat
 // wants from the user, and which chats talk. layout.ts places it, MapView.tsx draws it.
 import type { Chat, Id, Message, Project, Task } from '../../shared/protocol';
+import { FAILED } from '../../shared/says';
 import { gist } from '../exchanges';
 import { preview } from '../markdown';
 import { Model, asksThere, fileOf, foundPlace, inputText, isQuiet, isWorking, span, wantsTo, type Shape } from '../model';
@@ -21,7 +22,7 @@ const WANTS = {
   stuck: { is: 'crashed', word: 'Stuck' },
   question: { is: 'waiting', word: 'Asks you' },
   permission: { is: 'waiting', word: 'Asks you' },
-  crashed: { is: 'crashed', word: 'Crashed' },
+  crashed: { is: 'crashed', word: FAILED },
   limit: { is: 'limit', word: 'At its limit' },
   needs: { is: 'waiting', word: 'Needs you' },
 } as const satisfies Record<string, { is: Shape; word: string }>;

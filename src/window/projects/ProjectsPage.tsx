@@ -11,7 +11,7 @@ import { sameThing, type Thing } from '../side/thing';
 import { kept as same } from '../state/same';
 import { useSession } from '../state/session';
 import { moved } from '../state/tabs';
-import { columnsOf, dayOf, firstOf, fitted, flat, type Column, type Piece, type Rest, type TalkRow } from './columns';
+import { columnsOf, dayOf, firstOf, fitted, flat, headOf, notesOf, TONES, type Column, type Piece, type Rest, type TalkRow } from './columns';
 import { openOf, type Act, type Kept } from './kept';
 import { wingOf, type Dot } from './wing';
 import './projects.css';
@@ -46,23 +46,6 @@ export interface ProjectsPageProps {
 }
 
 const glide = (): ScrollBehavior => (matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth');
-
-// Under the title: who needs him, in this order.
-const TONES = ['asks', 'failed', 'quiet'] as const;
-interface Note {
-  id: Id; // of the chat
-  tone: (typeof TONES)[number];
-  says: string;
-  text: string; // of a hidden project, where its question itself is said
-}
-
-// One of each tone; it opens the first of them.
-const summed = (notes: readonly Note[]): Note[] =>
-  TONES.flatMap((tone) => {
-    const [first, ...more] = notes.filter((x) => x.tone === tone);
-    const n = more.length + 1;
-    return first ? [{ ...first, says: tone === 'asks' ? `${n} chats wait for you` : tone === 'failed' ? `${n} failed` : `${n} silent` }] : [];
-  });
 
 let left: { id: Id; y: number } | null = null; // the project he went to from here: back on it when he returns
 
@@ -202,21 +185,13 @@ export function ProjectsPage(props: ProjectsPageProps) {
 
   /* ---------- the page ---------- */
 
-  const notesOf = (c: Column): Note[] => [
-    ...c.asks.map((a) => ({ id: a.chatId, tone: 'asks' as const, says: `${a.name} waits for you`, text: a.text || `${a.name} waits for you` })),
-    ...flat(c.pieces).flatMap((x) => {
-      if (!need.has(x.id) || (x.is !== 'failed' && x.is !== 'quiet')) return [];
-      const says = x.is === 'failed' ? `${x.name} failed` : `${x.name} silent for ${lasted(model.now - Date.parse(x.since!))}`;
-      return [{ id: x.id, tone: x.is, says, text: says }];
-    }),
-  ];
-  // From three on who ask, how many they are says more than their names.
-  const asking = shown.reduce((n, c) => n + c.asks.length, 0);
-  const notes = shown.flatMap(notesOf).sort((a, b) => TONES.indexOf(a.tone) - TONES.indexOf(b.tone));
+  const notesHere = (c: Column) => notesOf(c, model.now).filter((x) => x.tone === 'asks' || need.has(x.id)); // of the others only what he has not looked at
+  const notes = shown.flatMap(notesHere).sort((a, b) => TONES.indexOf(a.tone) - TONES.indexOf(b.tone));
   const through = hidden.flatMap((c) => {
-    const [first, ...more] = notesOf(c);
+    const [first, ...more] = notesHere(c);
     return first ? [{ c, first, more: more.length }] : [];
   });
+  const head = headOf(notes);
   const calm = !need.size && !notes.length && !through.length;
   const atWork = all.filter((c) => c.chats + c.agents > 0);
   const lastOne = shown.reduce<Column | null>((a, c) => (c.last && c.last.at > (a?.last?.at ?? '') ? c : a), null);
@@ -244,12 +219,12 @@ export function ProjectsPage(props: ProjectsPageProps) {
           )}
           {notes.length > 0 && (
             <p>
-              {(asking < 3 ? notes.slice(0, 3) : summed(notes)).map((x) => (
+              {head.said.map((x) => (
                 <button key={x.id} className="c-link" data-is={x.tone} onClick={() => act.open({ kind: 'chat', id: x.id })}>
                   {x.says}
                 </button>
               ))}
-              {asking < 3 && notes.length > 3 && <span>and {notes.length - 3} more</span>}
+              {head.more > 0 && <span>and {head.more} more</span>}
             </p>
           )}
           {calm && !model.offline && !count.reads && (
@@ -349,9 +324,10 @@ const sinceOf = (at: string, now: number) => dayOf(at, now, clock).replace('Yest
 
 function Head({ c, now, folded, offline, act }: { c: Column; now: number; folded?: boolean; offline: boolean; act: Doing }) {
   const all = flat(c.pieces);
+  const { said, more } = headOf(notesOf(c, now));
   const limits = all.filter((x) => x.is === 'limit').length;
   const words = atWorkWords(c);
-  const says = offline ? 'Not known' : (c.asks.length || c.failed ? words.replace(' and ', ', ').replace(' at work', '') : words) || (limits && !c.asks.length ? `${limits === 1 ? '1 chat' : `${limits} chats`} at ${limits === 1 ? 'its' : 'their'} limit` : '');
+  const says = offline ? 'Not known' : (said.length ? words.replace(' and ', ', ').replace(' at work', '') : words) || (limits && !c.asks.length ? `${limits === 1 ? '1 chat' : `${limits} chats`} at ${limits === 1 ? 'its' : 'their'} limit` : '');
   return (
     <header
       className="pj-head"
@@ -385,9 +361,9 @@ function Head({ c, now, folded, offline, act }: { c: Column; now: number; folded
       </div>
       {!folded && (
         <p>
-          {c.asks.length > 0 && <b>{c.asks.length > 1 ? `${c.asks.length} chats wait for you` : `${c.asks[0]!.name} waits for you`}</b>}
-          {c.failed > 0 && <b data-is="failed">{c.failed === 1 ? `${all.find((x) => x.is === 'failed')!.name} failed` : `${c.failed} failed`}</b>}
-          <span title={!says && c.found && !c.rests[0] ? 'The app found it because a chat was open in its folder' : undefined}>{says || (c.asks.length || c.failed || offline ? '' : c.rests[0] ? `Quiet since ${sinceOf(c.rests[0].at, now)}` : c.found ? 'Found on this Mac' : 'Quiet')}</span>
+          {said.map((x) => (x.tone === 'quiet' ? <span key={x.id}>{x.says}</span> : <b key={x.id} data-is={x.tone}>{x.says}</b>))}
+          {more > 0 && <span>and {more} more</span>}
+          <span title={!says && c.found && !c.rests[0] ? 'The app found it because a chat was open in its folder' : undefined}>{says || (said.length || offline ? '' : c.rests[0] ? `Quiet since ${sinceOf(c.rests[0].at, now)}` : c.found ? 'Found on this Mac' : 'Quiet')}</span>
         </p>
       )}
     </header>

@@ -2,7 +2,7 @@
 // or ask, each under the one that started it; on its ground those that rest. No look, no sizes. Pure. ProjectsPage.tsx draws it.
 import { atWork, asksHim, steady, talks, teams, works, type MapAgent, type MapState, type Talk } from '../../shared/map-data';
 import type { Chat, Id, IsoTime, Provider } from '../../shared/protocol';
-import { chatSays, isNew, nameIn, nameParts } from '../../shared/says';
+import { chatSays, failedFor, isNew, nameIn, nameParts } from '../../shared/says';
 import { limitWords } from '../accountWords';
 import { lasted } from '../calm/parts';
 import { countOf } from '../counts';
@@ -167,7 +167,7 @@ function columnOf(model: Model, app: MapState, p: Model['projects'][number], { r
 export function firstOf(c: Column): { is: 'asks' | 'failed'; chatId: Id; name: string; text: string } | null {
   if (c.asks[0]) return { is: 'asks', ...c.asks[0] };
   const x = flat(c.pieces).find((x) => x.is === 'failed');
-  return x ? { is: 'failed', chatId: x.id, name: x.name, text: x.text || 'Stopped by an error.' } : null;
+  return x ? { is: 'failed', chatId: x.id, name: x.name, text: x.text || failedFor(null) } : null;
 }
 
 export const flat = (pieces: readonly Piece[]): Piece[] => pieces.flatMap((x) => [x, ...flat(x.kids)]);
@@ -280,6 +280,38 @@ function lastOf(model: Model, project: Id): Column['last'] {
     if (said && !said.weak && said.at > (last?.at ?? '')) last = { chatId: c.id, name: nameOf(model, c), text: said.text, at: said.at };
   }
   return last;
+}
+
+/* ---------- who needs him, for a head ---------- */
+
+export const TONES = ['asks', 'failed', 'quiet'] as const; // in this order
+export interface Note {
+  id: Id; // of the chat
+  tone: (typeof TONES)[number];
+  says: string;
+  text: string; // of a hidden project, where its question itself is said
+}
+
+export const notesOf = (c: Column, now: number): Note[] => [
+  ...c.asks.map((a) => ({ id: a.chatId, tone: 'asks' as const, says: `${a.name} waits for you`, text: a.text || `${a.name} waits for you` })),
+  ...TONES.slice(1).flatMap((tone) =>
+    flat(c.pieces).flatMap((x) => {
+      if (x.is !== tone) return [];
+      const says = x.is === 'failed' ? `${x.name} failed` : `${x.name} silent for ${lasted(now - Date.parse(x.since!))}`;
+      return [{ id: x.id, tone, says, text: says }];
+    }),
+  ),
+];
+
+// It names them. From three on who ask, how many there are of each tells more than their names; each opens the first of them.
+export function headOf(notes: readonly Note[]): { said: readonly Note[]; more: number } {
+  if (notes.filter((x) => x.tone === 'asks').length < 3) return { said: notes.slice(0, 3), more: Math.max(0, notes.length - 3) };
+  const said = TONES.flatMap((tone) => {
+    const [first, ...more] = notes.filter((x) => x.tone === tone);
+    const n = more.length + 1;
+    return first ? [{ ...first, says: tone === 'asks' ? `${n} chats wait for you` : tone === 'failed' ? `${n} failed` : `${n} silent` }] : [];
+  });
+  return { said, more: 0 };
 }
 
 /* ---------- too many for the room ---------- */

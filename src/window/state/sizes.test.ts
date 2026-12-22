@@ -12,7 +12,7 @@ import { growth, zoomFor } from './grow';
 import { foldByHand, prune, quietNow, slimAreas } from './folds';
 import { LOG_HEIGHT, clampSize, dragBegins, dragEnds, heldByDrag, logLimits, sideLimits, sideWidthOf } from './sizes';
 import { tabOf } from './tab';
-import { inOrder, moved } from './tabs';
+import { inOrder, moved, projectForNew } from './tabs';
 
 describe('panel sizes', () => {
   it('a chosen size shows as far as the window has room, and a broken one as the usual size', () => {
@@ -293,4 +293,14 @@ describe('panel sizes', () => {
     expect(chatsTitle(m.chats.filter((c) => c.taskId === 't-tokens'), 'in this task')).toBe('4 chats in this task, 1 working');
     expect(chatsTitle([], 'in this project')).toBe('0 chats in this project');
   });
+});
+
+it('a new chat goes to the project that shows, and from Home to the one in which he wrote last', () => {
+  const projects = [{ id: 'shop' }, { id: 'atlas' }];
+  const wrote = (projectId: string, userAt?: string) => ({ projectId, words: { seq: 1, userAt } });
+  const chats = [wrote('atlas', '2026-12-22T14:00:00Z'), wrote('shop', '2026-12-22T12:00:00Z'), wrote('found', '2026-12-22T15:00:00Z'), wrote('shop')];
+  expect(projectForNew(projects, chats, 'all', 'shop')).toBe('atlas'); // one that is not his own is not offered
+  expect(projectForNew(projects, chats, 'shop', 'atlas')).toBe('shop');
+  expect(projectForNew(projects, [], 'all', 'shop')).toBe('shop'); // the one that he opened last
+  expect(projectForNew(projects, [], 'all', 'gone')).toBe('');
 });

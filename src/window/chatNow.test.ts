@@ -46,7 +46,7 @@ describe('what the user must know stands under the head of every view', () => {
   it('says what is wrong, since when, and until when', () => {
     expect(alerts('c-guide', { state: 'working', quietSince: at(-14), step: { text: 'Running npm test', since: at(-20) } })).toEqual(['quiet: Nothing new for 14 minutes. Last step: Running npm test']);
     expect(alerts('c-guide', { state: 'account_limit', limitResetsAt: at(60) })[0]).toMatch(/^limit: Claude Work is used up until .+ by itself/);
-    expect(alerts('c-dedit', {})[0]).toMatch(/^crashed: Crashed: .+\. After a restart/);
+    expect(alerts('c-dedit', {})[0]).toMatch(/^crashed: Failed: .+\. After a restart/);
     expect(alerts('c-guide', { state: 'idle', screenWaits: 'Do you trust this folder?' })).toEqual(['screen: Do you trust this folder?']);
     // The engine still says Setup; the page is called Settings.
     expect(alerts('c-guide', { state: 'idle', screenWaits: 'Choose "No screen" for Gemini chats in Setup.' })).toEqual(['screen: Choose "No screen" for Gemini chats in Settings.']);
