@@ -1142,7 +1142,7 @@ export class AtLimit {
           if (still?.blocked && !told()) {
             why = wasStopped
               ? this.noRoomText(chat, this.nextReset(chat, still.model) ?? still.resetsAt, still.model)
-              : this.stopAtNoLimit(chat, r, false, still.resetsAt, still.model);
+              : this.stopAtNoLimit(chat, r, !!this.wait(chat.id)?.cut, still.resetsAt, still.model);
           }
         } else if (by && block.model && !told()) {
           if (wasStopped) why = this.atLimitText(chat, block);
@@ -1222,7 +1222,7 @@ export class AtLimit {
     if (host.atWork(r) || r.interrupting || r.userQuestions.size > 0 || r.permissionRequests.size > r.pairs.size) return false;
     const block = this.chatLimitBlock(chat);
     if (!block.blocked) return false;
-    const { tried } = this.of(chat.id).brake;
+    const { turn, brake: { tried } } = this.of(chat.id);
     const canRun = (id: Id) => host.accounts.has(id) && !host.cannotRun(host.accounts.get(id)!);
     tried.add(chat.accountId);
     for (;;) {
@@ -1236,6 +1236,7 @@ export class AtLimit {
         if (chat.accountId === from) continue; // it only began a new session, or that move failed
       }
       if (!target || chat.accountId !== from) return false; // or it has moved meanwhile
+      if (this.of(chat.id).turn !== turn && this.wait(chat.id)) return false; // what this was for went in, and hit the limit: that waits now
       if (host.closing() || host.chats.get(chat.id) !== chat || isStopped() || host.doneText(chat) || host.heldByMerge(chat)) return false;
       try {
         await host.move(chat, target, { limitModel: block.model, quiet });
@@ -1300,7 +1301,7 @@ export class AtLimit {
     }
     const blocked = this.chatLimitBlock(chat);
     if (blocked.blocked) {
-      host.failPending(chat.id, this.stopAtNoLimit(chat, r, cut, blocked.resetsAt, blocked.model));
+      host.failPending(chat.id, this.stopAtNoLimit(chat, r, cut || !!this.wait(chat.id)?.cut, blocked.resetsAt, blocked.model));
     } else {
       this.runQueue(chat, r);
     }

@@ -217,10 +217,10 @@ class Cli implements ChatProcess {
     if (this.life.over) return;
     if (this.used) {
       const { world, engine } = this.life;
-      const { r, cut, hit } = atLimit(engine, chatNamed(world, this.name)?.id ?? null);
+      const { r, cut, look, hit } = atLimit(engine, chatNamed(world, this.name)?.id ?? null);
       if (e.type === 'account_limit') world.promises.limit(this.name, !r?.given);
       const switched = r?.given && this.prompted.includes('so the user switched you to');
-      if (((e.type === 'turn_end' || e.type === 'exit') && cut && hit) || (e.type === 'account_limit' && (r?.interrupting || switched))) world.differs();
+      if (((e.type === 'turn_end' || e.type === 'exit') && (cut || look) && hit) || (e.type === 'account_limit' && (r?.interrupting || switched))) world.differs();
     }
     if (e.type === 'exit') {
       this.ended = true;
@@ -461,7 +461,7 @@ class World {
   }
 
   // Older checkouts went wrong here: the user moved a chat (or gave it a new session) while the app looked for an account for
-  // it, or typed during a look and that turn was cut too; a turn was interrupted around its limit; what was stopped or
+  // it; a turn began during a look (the user typed, say) and was cut; a turn was interrupted around its limit; what was stopped or
   // interrupted was in a chat when it hit a limit; a cut turn that the user had go on with another model was refused; or the
   // reset time that a limit named had passed already.
   differs(line = this.seen.length): void {

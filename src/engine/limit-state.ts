@@ -24,6 +24,8 @@
 //                      at its limit before; else it is refused.
 //   a chat writes      It shares this look. No room: refused, with the time of the reset.
 //   the user moves it  The message goes in there. What waited starts nothing, as below.
+//   a turn begins      A reading showed room here after all, or the user types. Does it hit the limit, the look is over and the
+//                      chat waits (below).
 //   stop               What was to go in is refused, and nothing moves.
 //   room               Nothing besides: the look goes on.
 //   restart            What was to go in is refused. What waited waits on (below).

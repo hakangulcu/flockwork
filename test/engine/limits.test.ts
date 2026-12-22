@@ -618,6 +618,39 @@ it('while it waits, and the app looks where there is room again: the user moves 
   expect(told().slice(n)).toEqual(['A did not go on by itself | Work waits in A (cut off in its turn). Write to it to go on.']);
 });
 
+it('while it goes on by itself, and looks for an account once more: does its turn begin and end at the limit meanwhile, it waits there, and does not move without going on', async () => {
+  await h.close();
+  let now = 0;
+  await start({ now: () => Date.now() + now });
+  looked.open();
+  await h.setup({ A: 'Work', B: 'Work', Other: 'Personal' });
+  await rule('order');
+  h.claude.silent = true;
+  used = { Work: 100, Personal: 100 };
+  h.scripts.set('A', (_p, ctx) => {
+    if (prompts('A').length === 1) ctx.emit({ type: 'works' });
+    ctx.emit({ type: 'account_limit', resetsAt: FAR });
+    return '';
+  });
+  await read('Personal');
+  await send('A', 'the job');
+  await h.waitFor(() => h.chat('A').state === 'account_limit', 'it waits');
+  now = 6 * 60_000; // the readings are old by now
+  looked = gate();
+  used = { Personal: 5 };
+  await read('Work');
+  h.proc('B').emit({ type: 'account_limit', resetsAt: FAR }); // just before A's turn
+  await wait();
+  expect(prompts('A')).toHaveLength(1);
+  await read('Work');
+  await tell('Other', 'A', 'some news');
+  await h.waitFor(() => h.turns.filter((t) => t.chat === 'A' && t.result === '').length === 2, 'its turn');
+  await wait();
+  looked.open();
+  await wait(100);
+  expect([at('A'), h.chat('A').state, prompts('A').length]).toEqual(['Work', 'account_limit', 2]);
+});
+
 it('while it waits: opened in a terminal, it is at no limit any more, and room starts nothing', async () => {
   full = { Work: FAR, Personal: FAR };
   used = { Personal: 100 };
