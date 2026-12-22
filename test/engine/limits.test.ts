@@ -801,12 +801,16 @@ it.each(['order', 'off'] as const)('a second message to a chat at its limit give
   used = { Personal: 100 };
   looked.open();
   await read('Personal');
-  limited('A');
+  const refuses = () => {
+    h.claude.silent = true; // no work before the limit
+    h.scripts.set('A', (_p, ctx) => (at('A') in full ? (ctx.emit({ type: 'account_limit', resetsAt: FAR }), '') : 'done'));
+  };
+  refuses();
   const hits = () => told().filter((t) => t.startsWith('A hit')).length;
   for (const text of ['one', 'two', 'three', 'four']) {
     if (text === 'four') {
       await again();
-      limited('A');
+      refuses();
     }
     await send('A', text);
     await wait();
@@ -825,6 +829,19 @@ it.each(['order', 'off'] as const)('a second message to a chat at its limit give
   await h.waitFor(() => h.chat('A').state === 'account_limit', 'full again');
   await wait();
   expect(hits()).toBe(1);
+});
+
+it('a turn that did some work and is cut by the same limit as before is told', async () => {
+  await rule('off');
+  limited('A');
+  await send('A', 'one');
+  await h.waitFor(() => h.chat('A').state === 'account_limit', 'the limit');
+  await wait();
+  const n = told().length;
+  await send('A', 'go on');
+  await h.waitFor(() => prompts('A').length === 2 && h.chat('A').state === 'account_limit', 'the limit again');
+  await wait();
+  expect(told().slice(n)).toEqual([expect.stringMatching(/^A hit the account limit/)]);
 });
 
 it('no text names a reset time that has passed', async () => {
@@ -887,17 +904,19 @@ async function fullChat(resetsAt: string | null, mode: 'order' | 'off' = 'order'
 const heard = () => [...prompts('Lead'), ...h.proc('Lead').sentNow].join('\n');
 const row = (text: string) => h.engine.snapshot().messages.find((m) => m.text === text)!;
 
-it.each(['a reading shows room', 'the reset passes', 'the user moves it', 'the user gives it another model', 'another chat asks it later'])('a tell to a chat at its limit waits, goes in once, and its reply comes back: %s', async (how) => {
+it.each(['a reading shows room', 'the same after the user started it fresh', 'the reset passes', 'the user moves it', 'the user gives it another model', 'another chat asks it later'])('a tell to a chat at its limit waits, goes in once, and its reply comes back: %s', async (how) => {
   const now = { ms: Date.now() }; // a clock that only this test moves; the timers run on
   const reset = new Date(now.ms + 400).toISOString();
   await fullChat(reset, 'order', { now: () => now.ms }, how === 'the user gives it another model' ? 'sonnet' : undefined);
   const [n, hits] = [h.turns.length, told().length];
   expect(await tell('Lead', 'A', 'the job')).toMatch(new RegExp(`is at its limit until ${reset}\\. Your message waits there and goes in by itself as soon as an account has room\\.`));
   await wait();
-  expect([row('the job').status, h.turns.length, told().length]).toEqual(['queued', n, hits]);
+  if (how.includes('fresh')) await h.cmd({ type: 'start_fresh_chat', chatId: id('A') });
+  await wait();
+  expect([h.chat('A').state, row('the job').status, h.turns.length, told().length]).toEqual(['account_limit', 'queued', n, hits]);
   full = {};
   now.ms += how === 'the reset passes' || how === 'another chat asks it later' ? 1_500 : 10; // a reading counts when it began after the rejection
-  if (how === 'a reading shows room') await read('Work');
+  if (how === 'a reading shows room' || how.includes('fresh')) await read('Work');
   else if (how === 'the user moves it') await h.cmd({ type: 'move_chat_account', chatId: id('A'), accountId: h.account('Third').id });
   else if (how === 'the user gives it another model') await h.cmd({ type: 'set_model', chatId: id('A'), model: 'haiku' });
   else if (how === 'another chat asks it later') await h.engine.toolAsk(id('P'), { chat: 'A', message: 'a question', reason: 'test' });
@@ -955,9 +974,34 @@ it.each(['with the app open', 'while it is closed'])('a tell that waits at a lim
   expect([prompts('A').length, prompts('Lead')]).toEqual([1, [expect.stringMatching(/^\[Reply to your message\]/)]]);
 });
 
+it.each(['has room by then', 'is still full'])('a tell that waited over a restart goes in when the user starts the chat, whose account %s', async (which) => {
+  await fullChat(FAR, 'off');
+  await tell('Lead', 'A', 'the job');
+  const { dataDir } = h;
+  await h.close(true);
+  await start({ dataDir, accounts: [...ACCOUNTS, { ...ACCOUNTS[1]!, name: 'Third', configDir: '~/.claude-third' }] });
+  if (which === 'has room by then') full = {};
+  h.claude.silent = true;
+  h.scripts.set('A', (_p, ctx) => (at('A') in full ? (ctx.emit({ type: 'account_limit', resetsAt: FAR }), '') : 'done'));
+  await h.cmd({ type: 'restart_chat', chatId: id('A') });
+  await h.waitFor(() => prompts('A').length === 1, 'its turn');
+  if (which === 'is still full') {
+    await h.waitFor(() => h.chat('A').state === 'account_limit', 'the limit');
+    expect(row('the job').status).toBe('queued');
+    full = {};
+    await wait(5); // a reading counts when it began after the rejection
+    await read('Work');
+    await h.waitFor(() => told().includes('Work can work again | Work waits in A (1 message). Write to it to go on.'), 'the word');
+    expect(prompts('A')).toHaveLength(1);
+    await send('A', 'go on');
+  }
+  await h.waitFor(() => row('the job').status === 'answered', 'the reply');
+});
+
 it.each([
   ['the chat is removed', /not delivered: The user removed "A" from the app\. It said: the job/, 'failed'],
   ['its project closes', /not delivered: .*project.* It said: the job/, 'failed'],
+  ['its task is finished', /not delivered: The user stopped "W" to finish the task "Pay"\. It said: the job/, 'failed'],
   ['a wall goes up between the accounts', /not delivered: .*separate.* It said: the job/i, 'failed'],
   ['the user stops the chat', /\[No reply to your message to "A"\] The user stopped "A"\. It had not begun with your message, which waits for its next turn/, 'queued'],
 ])('a tell that waits at a limit does not go in, and who sent it hears why, when %s', async (what, note, status) => {
@@ -969,10 +1013,18 @@ it.each([
     await h.cmd({ type: 'open_chat', projectId: other.id, taskId: null, parentId: null, name: 'Boss', accountId: h.account('Third').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
     h.scripts.set('Boss', () => 'read');
   }
-  const from = what === 'its project closes' ? 'Boss' : 'Lead';
-  expect(await tell(from, id('A'), 'the job')).toContain('Your message waits there');
+  const task = what === 'its task is finished' ? await h.cmd<{ id: string }>({ type: 'create_task', projectId: h.chat('A').projectId, name: 'Pay' }) : null;
+  if (task) {
+    await h.cmd({ type: 'open_chat', projectId: h.chat('P').projectId, taskId: task.id, parentId: null, name: 'W', accountId: h.account('Work').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
+    limited('W');
+    await h.waitFor(() => h.chat('W').state === 'idle', 'its CLI');
+    h.proc('W').emit({ type: 'account_limit', resetsAt: FAR });
+  }
+  const [from, to] = [what === 'its project closes' ? 'Boss' : 'Lead', task ? 'W' : 'A'];
+  expect(await tell(from, id(to), 'the job')).toContain('Your message waits there');
   if (what === 'the chat is removed') await h.cmd({ type: 'remove_chat', chatId: id('A') });
   else if (what === 'its project closes') await h.cmd({ type: 'remove_project', projectId: h.chat('A').projectId });
+  else if (task) await h.cmd({ type: 'finish_task', taskId: task.id, anyway: true });
   else if (what === 'the user stops the chat') await h.cmd({ type: 'stop_chat', chatId: id('A') });
   else {
     // Seen only when the message is about to go in: nothing looks through the queues here, as the app does when Setup saves this.
@@ -987,7 +1039,7 @@ it.each([
   await send(from, 'go on');
   await h.waitFor(() => prompts(from).at(-1)?.endsWith('go on'), 'its next turn');
   expect(prompts(from).join('\n')).toMatch(note);
-  expect(h.turns.filter((t) => t.chat === 'A').map((t) => t.prompt).join()).not.toContain('the job');
+  expect(prompts(to).join()).not.toContain('the job');
 });
 
 it.each(['with the rules', 'without the rules', 'without the rules, and nobody says when'])('two chats at their limit that tell each other start nothing again and again: %s', async (which) => {
