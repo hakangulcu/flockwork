@@ -29,7 +29,7 @@ export { modelLimitLabel };
 import { GIVE_WORK, GO_ON, OWN_REQUESTS, accountProblem, usedAccount } from '../shared/protocol';
 import { exchanges, type Exchange } from './exchanges';
 import { preview } from './markdown';
-import { FAILED, failedFor } from '../shared/says';
+import { FAILED, SILENT, failedFor, silentFor } from '../shared/says';
 import { asSettings } from './settingsName';
 import { askedOf, present, type Past } from './state/transcript';
 
@@ -56,7 +56,7 @@ export const SIGNS: Record<Sign, { dot: Shape; word: string; label: string }> = 
   starting: { dot: 'starting', word: 'Starting', label: 'Starting' },
   working: { dot: 'working', word: 'Working', label: 'Working' },
   you: { dot: 'waiting', word: 'Needs you', label: 'Needs you' },
-  quiet: { dot: 'waiting', word: 'No sign', label: 'No sign' },
+  quiet: { dot: 'waiting', word: SILENT, label: SILENT },
   chat: { dot: 'blocked', word: 'Waits', label: 'Waits for another chat' },
   unread: { dot: 'unread', word: 'Not read', label: 'Done, not read yet' },
   done: { dot: 'done', word: 'Done', label: 'Done' },
@@ -796,7 +796,7 @@ export class Model {
     const ms = c.step ? this.now - Date.parse(c.step.since) : 0;
     // Cut here, so that a long command never pushes the time off the card.
     const text = c.step && (c.step.text.length > 32 ? `${c.step.text.slice(0, 31).trimEnd()}…` : c.step.text);
-    if (c.quietSince) return `No sign for ${span(this.now - Date.parse(c.quietSince))}${text ? `: ${text}` : ''}`;
+    if (c.quietSince) return `${silentFor(span(this.now - Date.parse(c.quietSince)))}${text ? `: ${text}` : ''}`;
     if (!isWorking(c) || !text) return null;
     return ms >= MIN ? `${text} · ${span(ms)}` : text === agentsAtWork(workingAgents(c).length) ? text : null;
   }

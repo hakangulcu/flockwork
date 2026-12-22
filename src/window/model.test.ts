@@ -112,7 +112,7 @@ describe('what a working chat does', () => {
     expect(working({ step: { text: 'Running node --test', since: at } }, call)).toBe('Running node --test');
     expect(working({ step: { text: 'Running node --test', since: min(3) } }, call)).toBe('Running node --test · 3 min');
     expect(working({ step: { text: 'Running node --test test/engine/messaging.test.ts', since: min(3) } }, call)).toBe('Running node --test test/engine… · 3 min');
-    expect(working({ step: { text: 'Running node --test', since: min(9) }, quietSince: min(6) }, call)).toBe('No sign for 6 min: Running node --test');
+    expect(working({ step: { text: 'Running node --test', since: min(9) }, quietSince: min(6) }, call)).toBe('Silent for 6 min: Running node --test');
   });
 
   it('thinks after a tool result, and no longer uses that tool', () => {

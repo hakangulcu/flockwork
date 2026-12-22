@@ -1,7 +1,7 @@
 // What the map shows, worked out from the model alone: its areas and what stands in each, the words on a card, what a chat
 // wants from the user, and which chats talk. layout.ts places it, MapView.tsx draws it.
 import type { Chat, Id, Message, Project, Task } from '../../shared/protocol';
-import { FAILED } from '../../shared/says';
+import { FAILED, SILENT, silentFor } from '../../shared/says';
 import { gist } from '../exchanges';
 import { preview } from '../markdown';
 import { Model, asksThere, fileOf, foundPlace, inputText, isQuiet, isWorking, span, wantsTo, type Shape } from '../model';
@@ -19,7 +19,7 @@ const MOST_TALKS = 6;
 
 // What a chat wants from the user, the most pressing first.
 const WANTS = {
-  stuck: { is: 'crashed', word: 'Stuck' },
+  stuck: { is: 'crashed', word: SILENT },
   question: { is: 'waiting', word: 'Asks you' },
   permission: { is: 'waiting', word: 'Asks you' },
   crashed: { is: 'crashed', word: FAILED },
@@ -44,7 +44,7 @@ export const signOf = (model: Model, c: Chat): Shape => (wantOf(model, c) === 's
 // The one line on its card: what it does now, waits for or wants. drawn: its agents show under the card.
 export function saysOf(model: Model, c: Chat, drawn = false): string {
   if (model.offline) return 'Not known';
-  if (isQuiet(c)) return `Nothing new for ${span(model.now - Date.parse(c.quietSince!))}`;
+  if (isQuiet(c)) return silentFor(span(model.now - Date.parse(c.quietSince!)));
   const p = model.infoOf(c).open[0];
   if (p) {
     const path = fileOf(p.tool, p.input);
