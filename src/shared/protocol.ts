@@ -11,7 +11,7 @@ export const NOT_FOUND = 'not-found:';
 
 export type Id = string; // random and stable, made by the engine
 export type IsoTime = string; // new Date().toISOString()
-export type Provider = 'claude' | 'gemini' | 'local' | 'grok';
+export type Provider = 'claude' | 'gemini' | 'local' | 'grok' | 'codex';
 export type PermissionMode = 'auto' | 'accept_edits' | 'manual';
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
@@ -110,7 +110,8 @@ export function accountProblem(
   }
   const claude = a.provider === 'claude';
   if (a.installed === false) {
-    if (a.provider === 'grok') return { what: 'the Grok CLI (grok) is not installed', fix: `Install Grok Build as xAI's official page says, sign in, ${rescan}.` };
+    if (a.provider === 'grok') return { what: 'Grok is switched off in this app, or its CLI (grok) is not installed', fix: `Switch it on in grok.json in the app's data folder. Install Grok Build as xAI's official page says, sign in, ${rescan}.` };
+    if (a.provider === 'codex') return { what: 'Codex is switched off in this app, or its CLI (codex) is not installed', fix: `docs/codex.md says how to switch it on. Install Codex as OpenAI's official page says, sign in, ${rescan}.` };
     return claude
       ? { what: 'Claude Code (claude) is not installed', fix: `Install Claude Code as its official "Set up Claude Code" page says, sign in, ${rescan}.` }
       : { what: 'the Antigravity CLI (agy) is not installed', fix: `Install the Antigravity CLI from Google's official Antigravity page, sign in with agy, ${rescan}.` };
@@ -1006,6 +1007,7 @@ export interface AppState {
   accountsFile: string | null; // where the engine keeps accounts.json; null when it has none (tests, demo)
   ownScreen: Record<Provider, boolean>; // this provider's chats that start from now on get a screen of their own
   grokOn: boolean; // the user switched Grok on in the app's data: accounts of it can be added
+  codexOn: boolean; // the user switched Codex on in the app's data: accounts of it can be added
   loopBrake: boolean; // two chats that write to each other LOOP_MESSAGES times without a word from the user wait for it
   showOpenChats: boolean; // the chats that are open on this Mac show by themselves (Chat.found)
   openWith?: OpenWith; // missing: nothing can be opened from here

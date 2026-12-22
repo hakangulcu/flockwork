@@ -78,6 +78,7 @@ async function main(): Promise<void> {
     accountsFile: path.join(dataDir, 'accounts.json'),
     programs: process.platform === 'darwin' ? macPrograms(home) : undefined,
     grokFile: path.join(dataDir, 'grok.json'),
+    codexFile: path.join(dataDir, 'codex.json'),
   });
   const token = randomBytes(32).toString('hex');
   const server = await startServer({

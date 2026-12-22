@@ -79,6 +79,16 @@ export function chatEnv(): NodeJS.ProcessEnv {
   return dropClaudeCodeVars({ ...process.env });
 }
 
+// The CLI's own calls to the app (hooks, MCP) never go through the user's proxy, which would get the chat's secret. Programs read
+// one name or the other. Only when there is one: with no_proxy set, Python no longer looks at the proxy in the settings of macOS.
+export function pastProxy(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if (Object.keys(env).some((name) => /^(https?|all)_proxy$/i.test(name) && env[name])) {
+    const direct = (own: string | undefined) => (own?.trim() === '*' ? own : [own, '127.0.0.1', 'localhost'].filter(Boolean).join(','));
+    [env.no_proxy, env.NO_PROXY] = [direct(env.no_proxy || env.NO_PROXY), direct(env.NO_PROXY || env.no_proxy)];
+  }
+  return env;
+}
+
 // Where a CLI is: its path as given (when it holds a slash), else on PATH, else where its own installer puts it
 // (~/.local/bin, for claude and agy). Null when it is not there or cannot be run.
 export function findCli(command: string, home: string = os.homedir(), pathEnv: string = process.env.PATH ?? ''): string | null {
