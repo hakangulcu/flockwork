@@ -182,8 +182,10 @@ function waitingOf(model: Model, c: Chat, card: NeedCard, inTask: boolean): Omit
   const { said, orderAt = '' } = c.words ?? {};
   const there = asksThere(c) || ((!!c.found || c.openElsewhere) && !card.pending && !card.ask && card.kind === 'question');
   const asked = says?.kind === 'asks' ? says.text : '';
+  // 137 and 143: something else on this Mac ended it.
+  const plain = (x: string) => x.replace(/(?:the )?(?:CLI|process) ended with code (137|143)\b/i, 'The program was ended from outside, code $1');
   const why = card.text.startsWith('Open the chat') && says?.kind === 'failed' ? says.text : ''; // the window has not read its lines yet
-  const question = card.ask?.questions.length ? card.ask.questions.map((q) => q.question).join(' ') : card.pending || !asked ? why || card.text : asked;
+  const question = card.ask?.questions.length ? card.ask.questions.map((q) => q.question).join(' ') : card.pending || !asked ? plain(why || card.text) : asked;
   return {
     key: `${c.id}:${card.pending?.requestId ?? card.ask?.requestId ?? c.words?.asks?.id ?? card.kind}`,
     card,
