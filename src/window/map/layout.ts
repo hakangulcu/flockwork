@@ -472,7 +472,8 @@ export function placeMap(areas: readonly MapArea[], room: Room, { groups = [], p
   const was = hold ? kept : undefined;
   const byKey = new Map(areas.map((a) => [a.key, a]));
   const known = new Set(kept?.order);
-  const order = [...(kept?.order ?? []), ...areas.filter((a) => !known.has(a.key)).map((a) => a.key)].slice(-500);
+  const gone = new Set((kept?.order ?? []).filter((k) => !byKey.has(k)).slice(0, -500)); // only of those that are not on the map any more
+  const order = [...(kept?.order ?? []).filter((k) => !gone.has(k)), ...areas.filter((a) => !known.has(a.key)).map((a) => a.key)];
   const all = order.flatMap((k) => byKey.get(k) ?? []);
   const list = [...all.filter((a) => !a.slim), ...all.filter((a) => a.slim)];
   const got: Record<string, number> = { ...was?.rooms };

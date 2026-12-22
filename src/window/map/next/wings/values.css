@@ -25,8 +25,8 @@
   --m-steps:31 27 24 21.5 20;--m-wing:84 118;--m-wing-many:112 190;--m-bend:76 122;--m-name-w:300;--m-name-w-many:320;
   /* A third number: when it is closer. From him to the first chats: they have a wing at his side, a bare one, several bare ones; from a chat to those it leads */
   --m-him-wing:48 70 48;--m-him-bare:330 430 260;--m-him-many:430 570 280;--m-kids-wing:100 120 90;--m-kids-bare:300 430 270;--m-fork:84 150 76;
-  /* minutes: silent from here on; a talk is fresh; names of what is done and of what was stopped stay */
-  --m-silent:6;--m-fresh:5;--m-stay:3 5}
+  /* minutes: silent from here on; a talk is fresh; its newest word is the large one; names of what is done and of what was stopped stay */
+  --m-silent:6;--m-fresh:5;--m-large:20;--m-stay:3 5}
 
 .wings{position:absolute;inset:0;overflow:hidden;background:var(--c-ground);color:var(--c-ink);font:var(--c-words)}
 .wings canvas{position:absolute;inset:0;outline:none;touch-action:none}

@@ -12,7 +12,8 @@ import type { Id, TranscriptEvent } from '../../../../shared/protocol';
 import type { Thing } from '../../../side/thing';
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
-import { fit, goTo, look, outside, pan, reveal, settle, slideTo, unreveal, zoomAt, zoomTo } from './camera';
+import { farKey, farY } from './beyond';
+import { fit, goTo, look, outside, pan, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
 import { layout, sized } from './layout';
 import { COLOURS, newModel, one, valuesOf, type Chat, type Model } from './model';
 import { paint, type Palette } from './paint';
@@ -34,6 +35,8 @@ export interface WingsProps {
   sideWidth?: number; // px at the right that the side covers
   onOpen(what: Thing): void;
   onBlank(): void; // the empty ground was pressed
+  onBeyond?(chat: Id): void; // a chat of another project was pressed
+  onMessages?(): void; // all talks
   onMenu?(what: Thing, at: { x: number; y: number }, from: HTMLElement | null): void; // a right click, or the menu key: from is what had the focus
   keeps?: ReadonlySet<Id>; // chats that stand on the map however old they are
   wants?(chat: Id): ReactNode; // the buttons for what a chat waits for; nothing: it waits for nothing
@@ -72,6 +75,8 @@ function thingOf(m: Model, id: string): Thing | null {
   const t = m.talks.get(id);
   if (o) return o.is === 'chat' ? { kind: 'chat', id } : { kind: 'agent', chatId: o.chat.id, agentId: id };
   if (t) return { kind: 'talk', a: t.a.id, b: t.b.id };
+  const far = m.far.find((f) => farKey(f) === id);
+  if (far) return { kind: 'talk', a: far.here.id, b: far.id };
   if (id === 'you' || id === 'silent' || id === 'failed') return { kind: id };
   if (id === 'older') return { kind: 'older', chatIds: m.older.map((c) => c.id) };
   const c = m.byId.get(id.replace(/^done:/, ''));
@@ -85,7 +90,7 @@ function coloursOf(el: HTMLElement): Palette {
   return { ...all, dark: r + g + b < 384 };
 }
 
-function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, onOpen, onBlank, onMenu, keeps, wants, children }: WingsProps) {
+function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideWidth = 0, onOpen, onBlank, onBeyond, onMessages, onMenu, keeps, wants, children }: WingsProps) {
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -98,6 +103,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const [free, setFree] = useState(false);
   const [edges, setEdges] = useState<ReturnType<typeof outside>>([]);
   const askers = useRef(new Map<Id, HTMLElement>());
+  const covered = useRef(0);
+  covered.current = sideWidth;
 
   /* ---------- the picture ---------- */
 
@@ -173,6 +180,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       sized(m, el.clientWidth, el.clientHeight);
       run.current.shown = true;
       settle(m);
+      if (m.sel && covered.current) show(m, m.sel, covered.current);
       wake();
     });
     eye.observe(root.current!);
@@ -201,6 +209,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     sync(m, { app, transcripts, project, offline, keeps }, now);
     if (were > m.chats.length) m.seen = null;
     m.joined = joinedTo(m, m.sel);
+    if (!were && m.chats.length && !m.auto) m.auto = true; // he moved an empty map
     // In its first moments it opens again with what came later, without a movement.
     if (m.VW && (!were !== !m.chats.length || (m.auto && m.clock < OPENS))) settle(m);
     drawAgain();
@@ -242,9 +251,11 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     },
     [wake],
   );
-  const call = useRef({ onOpen, onBlank, onMenu });
-  call.current = { onOpen, onBlank, onMenu };
+  const call = useRef({ onOpen, onBlank, onBeyond, onMenu });
+  call.current = { onOpen, onBlank, onBeyond, onMenu };
   const open = useCallback((id: string) => {
+    const far = model.current!.far.find((f) => id === `beyond:${farKey(f)}`);
+    if (far) return call.current.onBeyond?.(far.id);
     const t = thingOf(model.current!, id);
     if (t) call.current.onOpen(t);
   }, []);
@@ -280,12 +291,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     }
     m.joined = joinedTo(m, sel);
     if (!sel) unreveal(m);
-    else if (sideWidth) {
-      const o = m.byId.get(sel);
-      const t = m.talks.get(sel);
-      if (o) reveal(m, o.x, o.y, o.is === 'agent' ? 170 : half(m), sideWidth);
-      else if (t) reveal(m, Math.max(t.a.x, t.b.x), (t.a.y + t.b.y) / 2, half(m), sideWidth);
-    }
+    else if (sideWidth) show(m, sel, sideWidth);
     wake();
   }, [sel, sideWidth, wake]);
 
@@ -339,7 +345,11 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       if (id) open(id);
       else blank();
     });
-    on('pointercancel', () => (drag = null));
+    on('pointercancel', () => {
+      drag = null;
+      run.current.dragged = false;
+      el.style.cursor = '';
+    });
     on('pointerleave', () => point(null));
     on('dblclick', (e) => {
       const o = m.byId.get(pick(e) ?? '');
@@ -367,7 +377,9 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       zoom: (by: number) => act((m) => zoomTo(m, by)),
       slide: (id: Id) => act((m) => {
         const o = m.byId.get(id);
+        const far = m.far.find((f) => id === `beyond:${farKey(f)}`);
         if (o) slideTo(m, o.x, o.y);
+        else if (far) slideTo(m, far.here.x, farY(far));
       }),
       names: () => {
         const m = model.current!;
@@ -379,7 +391,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       },
       show: (id: Id) => act((m) => {
         const o = m.byId.get(id);
-        if (o) reveal(m, o.x, o.y, o.is === 'agent' ? 170 : half(m), 0);
+        if (o) show(m, id, covered.current);
       }),
     };
   }, [wake]);
@@ -424,6 +436,11 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
               </button>
             )}
             <LastOut m={m} onOpen={open} />
+            {m.farMore > 0 && onMessages && (
+              <button className="c-link" onClick={onMessages}>
+                {m.farMore === 1 ? '1 more talk' : `${m.farMore} more talks`} with other projects
+              </button>
+            )}
           </p>
         )}
       </div>
