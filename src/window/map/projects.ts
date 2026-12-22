@@ -1,7 +1,14 @@
 // The map of all projects: a card for every task or chat, a band for each project. Pure.
-import { EDGE, G, GAP, HEAD_H, PAD, headOf, innerOf, type Rect } from './layout';
+import type { Rect } from './layout';
 import type { Scene } from './lines';
 
+const EDGE = 40;
+const GAP = 24;
+const PAD = 20;
+const HEAD_H = 24;
+const G = 16;
+const innerOf = (w: number) => w - 2 * PAD;
+const headOf = (a: Rect): Rect => ({ x: a.x + PAD, y: a.y, w: a.w - 2 * PAD, h: PAD + HEAD_H });
 const FAR_W = 290;
 const FAR_H = 68;
 
@@ -63,8 +70,7 @@ export function placeFar(bands: readonly FarBand[], width: number, was?: FarShow
 }
 
 export function farScene(b: FarBoard): Scene {
-  const cards = Object.fromEntries(Object.entries(b.cards).map(([k, r]) => [k, { ...r, foot: 0, fx: r.x, fw: r.w }]));
   // Between the title of a project with its counts and the button at the end there is room for a line.
   const heads = b.bands.map(headOf).flatMap((r) => [{ ...r, w: r.w / 2 }, { ...r, x: r.x + r.w - 88, w: 88 }]);
-  return { cards, solids: [...Object.values(cards), ...heads], lines: [], borders: [], world: { x: 0, y: 0, w: b.w, h: b.h } };
+  return { cards: b.cards, solids: [...Object.values(b.cards), ...heads], lines: [], borders: [], world: { x: 0, y: 0, w: b.w, h: b.h } };
 }

@@ -1,16 +1,10 @@
-// The agents of a chat, as the map draws them. Under its card: up to six are a line each, more are a cluster of dots with
-// their count and the failed ones by name. Unfolded they are the whole tree, below all cards of the area. Pure.
-import type { Chat, ChatAgent, Id } from '../../shared/protocol';
-import { workingAgents } from '../agents';
+// The agents of a chat, as lines of a tree: on its card, or all of them below the cards of the area once the user unfolds
+// them. Pure.
+import type { ChatAgent, Id } from '../../shared/protocol';
 import { countsOf } from '../taskFold';
-import { LINE } from './layout';
 
-const CLUSTER = 7; // so many are a cluster
+const MANY = 7; // so many under one agent are a line that says how many
 const LEVELS = 3; // of a tree; what is deeper is counted
-export const DOT = 12;
-const DOT_COLS = 11; // what the narrowest card has room for
-const TOP = 8; // between the card and its agents
-const NAMED = 2; // failed ones by name
 
 export interface AgentLine {
   key: Id;
@@ -34,7 +28,7 @@ export function linesOf(agents: readonly ChatAgent[], open: readonly Id[] = []):
       const kids = under.get(a.id) ?? [];
       out.push({ key: a.id, depth, a, group: depth === LEVELS - 1 ? all(a.id) : [] });
       if (depth === LEVELS - 1 || !kids.length) continue;
-      if (kids.length >= CLUSTER && !open.includes(a.id)) out.push({ key: `${a.id}/`, depth: depth + 1, a: null, group: all(a.id) });
+      if (kids.length >= MANY && !open.includes(a.id)) out.push({ key: `${a.id}/`, depth: depth + 1, a: null, group: all(a.id) });
       else add(a.id, depth + 1);
     }
   };
@@ -42,30 +36,15 @@ export function linesOf(agents: readonly ChatAgent[], open: readonly Id[] = []):
   return out;
 }
 
-export interface Foot {
-  h: number; // with the gap above it
-  as: 'lines' | 'cluster' | 'count';
-  failed: ChatAgent[]; // by name in a cluster
-}
-
-const IN_TURN: Chat['state'][] = ['starting', 'working', 'needs_permission', 'asked_you', 'waiting_for_chat'];
-
-// The ways its agents can show under its card, the fullest first: the layout takes the first that has room. After the turn
-// only their count is left.
-export function feetOf(c: Chat): Foot[] {
-  const n = c.agents?.length ?? 0;
-  if (!n) return [];
-  const count: Foot = { h: TOP + LINE, as: 'count', failed: [] };
-  if (!IN_TURN.includes(c.state) && !workingAgents(c).length) return [count];
-  if (n < CLUSTER) return [{ h: TOP + n * LINE, as: 'lines', failed: [] }, ...(n > 1 ? [count] : [])];
-  const dots: Foot = { h: TOP + 2 * 12 + 20 + 8 + Math.ceil(n / DOT_COLS) * DOT, as: 'cluster', failed: [] };
-  const failed = c.agents!.filter((a) => a.state === 'failed').slice(0, NAMED);
-  return [...(failed.length ? [{ ...dots, h: dots.h + 4 + failed.length * LINE, failed }] : []), dots, count];
-}
-export const footIn = (c: Chat, room: number): Foot | undefined => feetOf(c).find((f) => f.h <= room);
-
 export function countsText(agents: readonly ChatAgent[]): string {
   const { done, failed } = countsOf(agents);
   if (done === agents.length) return done > 1 ? 'all done' : 'done';
   return [failed && `${failed} failed`, done && `${done} done`].filter(Boolean).join(', ');
+}
+
+// The same with who works, as a card says it: the two that say the most.
+export function tallyText(agents: readonly ChatAgent[]): string {
+  const { working, done, failed } = countsOf(agents);
+  if (!working && !failed) return done > 1 ? 'all done' : 'done';
+  return [failed && `${failed} failed`, working && `${working} work`, done && `${done} done`].filter(Boolean).slice(0, 2).join(', ');
 }

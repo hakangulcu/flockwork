@@ -1,8 +1,8 @@
 // The lines of the map: each in the gaps between everything, with few bends. Pure.
-import type { Card, Pt, Rect } from './layout';
+import type { Pt, Rect } from './layout';
 
 const M = 5; // lines keep this far from what they do not connect
-const STUB = 8;
+const STUB = 6; // straight on from an edge: less than half of the gap between two cards
 const BEND = 40;
 const CROSS = 60; // what it costs a line to cross another one, or to run on it
 
@@ -332,7 +332,7 @@ export function simplify(pts: Pt[]): Pt[] {
 }
 
 export interface Scene {
-  cards: Record<string, Card>;
+  cards: Record<string, Rect>; // what a line joins: chats, or whole areas
   solids: Rect[]; // the cards and all text: no line goes through
   lines: Pt[][]; // what is drawn already
   borders: Rect[]; // of the areas: a line crosses as few as it can, so it runs between them
@@ -340,19 +340,36 @@ export interface Scene {
 }
 
 // Where a line can leave a card: the middle of its sides first, then beside that; above and below clear of the line to
-// its master and of its agents.
-function ports(c: Card, used: Set<string>): Port[] {
+// its master.
+function ports(c: Rect, used: Set<string>): Port[] {
   const y = c.y + c.h / 2;
   const all: [string, Pt, Pt][] = [];
   for (const [i, d] of [0, 16, -16].entries()) all.push([`l${i}`, [c.x, y + d], [-1, 0]], [`r${i}`, [c.x + c.w, y + d], [1, 0]]);
-  for (const f of [0.25, 0.75]) all.push([`t${f}`, [c.x + c.w * f, c.y], [0, -1]], ...(c.foot ? [] : [[`b${f}`, [c.x + c.w * f, c.y + c.h], [0, 1]] as [string, Pt, Pt]]));
-  const free = all.filter(([, p]) => !used.has(`${r2(p[0])},${r2(p[1])}`));
+  for (const f of [0.25, 0.75]) all.push([`t${f}`, [c.x + c.w * f, c.y], [0, -1]], [`b${f}`, [c.x + c.w * f, c.y + c.h], [0, 1]]);
+  const free = all.filter(([, p]) => !used.has(at(p)));
   // One middle at a time: a second line of this card starts beside the first.
   return free.filter(([k]) => !/[12]$/.test(k) || !free.some(([m]) => m === k[0] + '0')).map(([, p, d]) => ({ p, d }));
 }
 
+// And an area: above or below the chat at `x`, a second line beside the first.
+function edges(c: Rect, x: number, used: Set<string>): Port[] {
+  const mid = Math.max(c.x + 24, Math.min(c.x + c.w - 24, x));
+  const steps = [0, 16, -16, 32, -32, 48, -48].map((d) => mid + d).filter((v) => v > c.x + 8 && v < c.x + c.w - 8);
+  const out: Port[] = [];
+  for (const [y, d] of [[c.y, -1], [c.y + c.h, 1]] as const) {
+    const free = steps.find((v) => !used.has(at([v, y])));
+    if (free !== undefined) out.push({ p: [free, y], d: [0, d] });
+  }
+  return out;
+}
+
+const at = (p: Pt) => `${r2(p[0])},${r2(p[1])}`;
+
+// x: where the two chats stand, for a line between their areas.
+export type Pair = readonly [from: string, to: string, x?: readonly [number, number]];
+
 // A line between the two cards of every pair, in the gaps between everything. Null where there is no way.
-export function route(s: Scene, pairs: readonly (readonly [string, string])[]): (Pt[] | null)[] {
+export function route(s: Scene, pairs: readonly Pair[]): (Pt[] | null)[] {
   const g = new Grid();
   for (const r of s.solids) g.add(r);
   const lines = new Grid();
@@ -360,15 +377,68 @@ export function route(s: Scene, pairs: readonly (readonly [string, string])[]): 
   s.lines.forEach(draw);
   for (const { x, y, w, h } of s.borders) for (const r of [{ x, y, w, h: 0 }, { x, y: y + h, w, h: 0 }, { x, y, w: 0, h }, { x: x + w, y, w: 0, h }]) lines.add(r);
   const used = new Set<string>();
-  return pairs.map(([a, b]) => {
+  return pairs.map(([a, b, x]) => {
     const from = s.cards[a];
     const to = s.cards[b];
-    const pts = from && to && from !== to ? orth(ports(from, used), ports(to, used), g, lines, s.world) : null;
+    if (!from || !to || from === to) return null;
+    const way = (out: Port[], into: Port[]) => orth(out, into, g, lines, s.world);
+    // Where two areas stand too close for a line below them, it goes from side to side.
+    const pts = (x && way(edges(from, x[0], used), edges(to, x[1], used))) ?? way(ports(from, used), ports(to, used));
     if (pts) {
       draw(pts);
-      for (const p of [pts[0]!, pts.at(-1)!]) used.add(`${r2(p[0])},${r2(p[1])}`);
+      for (const p of [pts[0]!, pts.at(-1)!]) used.add(at(p));
     }
     return pts;
+  });
+}
+
+/* ---------- the texts on them ---------- */
+
+export interface Label {
+  pts: readonly Pt[]; // the line it belongs to
+  w: number;
+  h: number;
+  solids: readonly Rect[]; // what it may not cover
+}
+const AIR = 4; // around a text
+const STEP = 8;
+
+// A place on its line for every text, as near to the middle as it goes, else hanging from it: over nothing solid and over no
+// other text. Where a text has no room it is cut to a shorter one; null: there is no room at all.
+export function labels(all: readonly (Label | null)[], lines: readonly (readonly Pt[])[]): (Rect | null)[] {
+  const done: Rect[] = [];
+  const segments = (pts: readonly Pt[]) => pts.slice(1).map((q, i) => segRect(pts[i]!, q));
+  const others = lines.map((pts) => [pts, segments(pts)] as const);
+  return all.map((l) => {
+    if (!l) return null;
+    const length = segments(l.pts).reduce((sum, r) => sum + r.w + r.h, 0);
+    const crossed = others.flatMap(([pts, rs]) => (pts === l.pts ? [] : rs));
+    for (const w of [l.w, l.w * 0.75, l.w * 0.5].filter((v, i) => !i || v >= 120)) {
+      let best: Rect | null = null;
+      let least = Infinity;
+      let gone = 0;
+      for (const [i, q] of l.pts.slice(1).entries()) {
+        const p = l.pts[i]!;
+        const long = Math.abs(q[0] - p[0]) + Math.abs(q[1] - p[1]);
+        const flat = Math.abs(q[0] - p[0]) > Math.abs(q[1] - p[1]);
+        for (let d = 0; d <= long; d += STEP) {
+          const [x, y] = [p[0] + ((q[0] - p[0]) * d) / (long || 1), p[1] + ((q[1] - p[1]) * d) / (long || 1)];
+          for (const side of [0, 1, -1]) {
+            const r = { x: x - w / 2 + (flat ? 0 : (side * w) / 2), y: y - l.h / 2 + (flat ? (side * l.h) / 2 : 0), w, h: l.h };
+            const cost = Math.abs(gone + d - length / 2) + (side ? 80 : 0);
+            if (cost >= least || done.some((o) => hits(grow(r, 2 * AIR), o)) || l.solids.some((o) => hits(grow(r, AIR), o))) continue;
+            const all = cost + CROSS * crossed.filter((o) => hits(r, grow(o, 0.5))).length;
+            if (all < least) [best, least] = [r, all];
+          }
+        }
+        gone += long;
+      }
+      if (best) {
+        done.push(best);
+        return best;
+      }
+    }
+    return null;
   });
 }
 

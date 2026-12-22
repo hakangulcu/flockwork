@@ -1,5 +1,8 @@
 // Where the user looks at the map from: the zoom, what comes into sight, and the next card in a direction. Pure.
-import { EDGE, type Pt, type Rect } from './layout';
+import type { Pt, Rect } from './layout';
+
+export const EDGE = 24; // between the map and the sides of the window
+export const MARGIN = { top: 16, foot: 56 }; // the legend and the zoom stand at the foot
 
 export interface View {
   scale: number;
@@ -11,16 +14,26 @@ export interface Room {
   height: number;
 }
 
-const LEAST_ZOOM = 0.3; // smaller, not even the names of the tasks fit
-const TOP = 16;
+const { top: TOP, foot: FOOT } = MARGIN;
 
 // How the map shows at first: full size, from its top.
 export const START: View = { scale: 1, tx: EDGE, ty: TOP };
 
-// All of the map at once, or of a very long one as much as can still be read.
-export function fit(map: { w: number; h: number }, room: Room): View {
-  const scale = Math.max(LEAST_ZOOM, Math.min(1, (room.width - 2 * EDGE) / map.w, (room.height - 2 * TOP) / map.h));
-  return { scale, tx: Math.max(TOP, (room.width - map.w * scale) / 2), ty: TOP };
+// The size at which all of it shows.
+export const scaleOf = (map: { w: number; h: number }, room: Room) => Math.min((room.width - 2 * EDGE) / map.w, (room.height - TOP - FOOT) / map.h);
+
+// All of the map at once, never larger than life, in the middle from side to side.
+export function fit(map: { x?: number; y?: number; w: number; h: number }, room: Room): View {
+  const scale = Math.max(0.05, Math.min(1, map.w && map.h ? scaleOf(map, room) : 1));
+  return { scale, tx: (room.width - map.w * scale) / 2 - (map.x ?? 0) * scale, ty: TOP - (map.y ?? 0) * scale };
+}
+
+// On the way from one view to another, `q` of it: the zoom goes evenly, about the point that stays where it is.
+export function step(a: View, b: View, q: number): View {
+  if (q >= 1) return b;
+  const scale = a.scale * (b.scale / a.scale) ** q;
+  const u = Math.abs(b.scale - a.scale) < 1e-6 ? q : (scale - a.scale) / (b.scale - a.scale);
+  return { scale, tx: a.tx + (b.tx - a.tx) * u, ty: a.ty + (b.ty - a.ty) * u };
 }
 
 // Pans only as far as needed to show a box, and not at all when it is in sight already.
@@ -30,10 +43,10 @@ export function reveal(v: View, b: Rect, room: Room): View {
 }
 
 // As a page scrolls: no further than the end of the map, and what fits stays where it is, in the middle from side to side.
-export function within(v: View, map: { w: number; h: number }, room: Room): View {
-  const [w, h] = [map.w * v.scale, map.h * v.scale];
-  const by = (t: number, size: number, all: number, edge: number) => Math.min(edge, Math.max(all - size - edge, t));
-  return { ...v, tx: w + 2 * EDGE <= room.width ? (room.width - w) / 2 : by(v.tx, w, room.width, EDGE), ty: h + 2 * TOP <= room.height ? TOP : by(v.ty, h, room.height, TOP) };
+export function within(v: View, map: { x?: number; y?: number; w: number; h: number }, room: Room): View {
+  const [x, y, w, h] = [(map.x ?? 0) * v.scale, (map.y ?? 0) * v.scale, map.w * v.scale, map.h * v.scale];
+  const by = (t: number, size: number, all: number, from: number, to: number) => Math.min(from, Math.max(all - size - to, t));
+  return { ...v, tx: w + 2 * EDGE <= room.width ? (room.width - w) / 2 - x : by(v.tx + x, w, room.width, EDGE, EDGE) - x, ty: h + TOP + FOOT <= room.height ? TOP - y : by(v.ty + y, h, room.height, TOP, FOOT) - y };
 }
 
 export type Dir = 'left' | 'right' | 'up' | 'down';
