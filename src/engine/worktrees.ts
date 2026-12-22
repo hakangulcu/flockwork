@@ -257,6 +257,18 @@ export async function remoteOf(repo: string, base?: string): Promise<string | nu
   return remotes.includes('origin') ? 'origin' : remotes[0]!;
 }
 
+// The remote that git pushes this branch to: the one set for it or for all branches (remote.pushDefault, as with a fork),
+// else the one it follows, else its base's. Null without remotes, and when `set` is no remote here: git takes an address
+// there too, and some put a word there so that nothing is pushed.
+export async function pushRemoteOf(repo: string, branch: string, base: string): Promise<{ remote: string | null; set: string }> {
+  const remotes = (await git(repo, ['remote'])).out.split('\n');
+  const config = async (key: string) => (await git(repo, ['config', '--get', key])).out;
+  const set = (await config(`branch.${branch}.pushRemote`)) || (await config('remote.pushDefault'));
+  if (set) return { remote: remotes.includes(set) ? set : null, set: withoutLogins(set) };
+  const follows = await config(`branch.${branch}.remote`);
+  return { remote: follows && remotes.includes(follows) ? follows : await remoteOf(repo, base), set };
+}
+
 export const hasRef = async (repo: string, ref: string) => (await git(repo, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`])).ok;
 
 export interface WorktreeSpec {
@@ -341,13 +353,15 @@ async function makeNext(spec: WorktreeSpec): Promise<MadeWorktree> {
   mkdirSync(dir, { recursive: true });
   const name = slug(spec.taskName);
   // Git keeps no branch "task" beside "task/…" ones.
-  const blocked = (await hasRef(repo, 'refs/heads/task')) || (!!remote && (await hasRef(repo, `refs/remotes/${remote}/task`)));
+  const pushedTo = remote && (await pushRemoteOf(repo, '', base)).remote;
+  const places = ['refs/heads', ...[...new Set([remote, pushedTo])].flatMap((r) => (r ? [`refs/remotes/${r}`] : []))];
+  const blocked = (await Promise.all(places.map((p) => hasRef(repo, `${p}/task`)))).some(Boolean);
   const prefix = blocked ? 'task-' : 'task/';
   if (blocked) notes.push({ level: 'info', text: 'This repository has a branch called "task", so git allows no task/… branch beside it: this one starts with task- instead.' });
   // Also taken: a branch below it (task/x/y) and, for a later push, one of that name on the remote.
   const taken = async (branch: string) =>
     (await hasRef(repo, `refs/heads/${branch}`)) ||
-    !!(await git(repo, ['for-each-ref', '--count=1', `refs/heads/${branch}`, ...(remote ? [`refs/remotes/${remote}/${branch}`] : [])])).out;
+    !!(await git(repo, ['for-each-ref', '--count=1', ...places.map((p) => `${p}/${branch}`)])).out;
   // A worktree whose folder was moved or is on a disk that is not there still has its entry here.
   const known = (await listWorktrees(repo)).map((w) => w.path);
   if (!known.length) throw new Error(`git could not list the worktrees of ${repo}, so no new one was made.`);
@@ -972,19 +986,21 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
   if (code && !toCheck.includes(code)) toCheck.push(code);
 
   const remote = await remoteOf(repo, spec.baseBranch);
-  if (remote && !spec.fetched) {
-    const fetch = (...refs: string[]) => git(repo, ['fetch', '--quiet', '--no-tags', remote, ...refs], { limitMs: limits.fetch, signal });
+  const pushedTo = remote && ((await pushRemoteOf(repo, spec.branch ?? own.branch ?? '', spec.baseBranch)).remote ?? remote);
+  const remotes = remote && pushedTo ? [...new Set([remote, pushedTo])] : [];
+  for (const from of spec.fetched ? [] : remotes) {
+    const fetch = (...refs: string[]) => git(repo, ['fetch', '--quiet', '--no-tags', from, ...refs], { limitMs: limits.fetch, signal });
     const f = await fetch();
-    if (!f.ok) warnings.push(`Could not fetch ${remote} (${f.err.split('\n').at(-1)}); checked against what was last fetched.`);
-    else if (!(await git(repo, ['config', '--get-all', `remote.${remote}.fetch`])).out.includes('refs/heads/*')) {
+    if (!f.ok) warnings.push(`Could not fetch ${from} (${f.err.split('\n').at(-1)}); checked against what was last fetched.`);
+    else if (!(await git(repo, ['config', '--get-all', `remote.${from}.fetch`])).out.includes('refs/heads/*')) {
       // A clone of one branch fetches only that one: ask for the base and the task's branches by name.
-      for (const b of new Set([spec.baseBranch, ...(spec.branch ? [spec.branch] : []), ...toCheck.flatMap((w) => w.branch ?? [])])) await fetch(`+refs/heads/${b}:refs/remotes/${remote}/${b}`);
+      for (const b of new Set([spec.baseBranch, ...(spec.branch ? [spec.branch] : []), ...toCheck.flatMap((w) => w.branch ?? [])])) await fetch(`+refs/heads/${b}:refs/remotes/${from}/${b}`);
     }
   }
   const base = remote ? `${remote}/${spec.baseBranch}` : spec.baseBranch;
   const baseRef = remote ? `refs/remotes/${base}` : `refs/heads/${base}`;
   const isSafe = async (commit: string) =>
-    (!!remote && (await git(repo, ['branch', '-r', '--contains', commit])).out.split('\n').some((l) => l.trim().startsWith(`${remote}/`))) ||
+    (remotes.length > 0 && !!(await git(repo, ['for-each-ref', '--count=1', '--contains', commit, ...remotes.map((r) => `refs/remotes/${r}`)])).out) ||
     (await landed(repo, commit, baseRef, limits.write));
   const describe = async (...range: string[]) => some((await git(repo, ['log', '--format=%h %s', ...range])).out.split('\n').filter(Boolean));
 
@@ -996,8 +1012,8 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
   // Says that a branch or commit is neither pushed nor merged, with its commits.
   const notSafe = async (label: string, tip: string, fix: string) =>
     blockers.push({
-      text: remote ? `${label} is not pushed to ${remote} or merged into ${base}` : `${label} is not merged into ${base}`,
-      items: await describe(tip, '--not', ...(remote ? [`--remotes=${remote}`] : [baseRef])),
+      text: remote ? `${label} is not pushed to ${pushedTo} or merged into ${base}` : `${label} is not merged into ${base}`,
+      items: await describe(tip, '--not', ...(remote ? remotes.map((r) => `--remotes=${r}`) : [baseRef])),
       fix,
     });
   const landIt = (branch: string) => (remote ? `Push ${branch}, or merge it into ${base}.` : `Merge ${branch} into ${base}.`);

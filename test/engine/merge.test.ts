@@ -472,6 +472,28 @@ describe('with a remote', () => {
     expect(at('task/x', origin)).toBe(at('HEAD', other));
   });
 
+  it("pushes where the user's git pushes: to the fork, when it is set so", async () => {
+    await start('x', true);
+    const fork = path.join(root, 'fork.git');
+    git(root, 'init', '-q', '--bare', fork);
+    git(repo, 'remote', 'add', 'fork', fork);
+    git(repo, 'config', 'remote.pushDefault', 'fork');
+    commit(t.worktreePath, 'a.txt');
+    expect(await mergeState(t)).toMatchObject({ step: 'ready', base: 'origin/main', commits: 1 });
+    await push();
+    expect([git(origin, 'branch', '--list', 'task/x'), at('task/x', fork)]).toEqual(['', at('task/x')]);
+    expect((await mergeState(t)).step).toBe('pushed');
+    git(repo, 'config', `branch.${t.branch}.pushRemote`, 'no_push');
+    expect((await mergeState(t)).blocker).toMatchObject({ text: 'git is set to push task/x to no_push, which is no remote here' });
+  });
+
+  it('says what to do when the base is gone on the remote, as after its merge', async () => {
+    await start('x', true);
+    commit(t.worktreePath, 'a.txt');
+    git(repo, 'update-ref', '-d', 'refs/remotes/origin/main');
+    expect((await mergeState(t)).blocker).toMatchObject({ text: 'there is no branch origin/main', fix: expect.stringContaining('`git push origin task/x`') });
+  });
+
   it('gives the reason of a refused, slow or cancelled push, without the login in the address', async () => {
     await start('x', true);
     commit(t.worktreePath, 'a.txt');
@@ -496,6 +518,9 @@ describe('with a remote', () => {
     for (const url of ['https://github.com/o/r.x.git', 'https://me:s3cret@github.com/o/r.x', 'git@github.com:o/r.x.git', 'ssh://git@ssh.github.com:443/o/r.x.git', 'https://github.com/o/r.x.git?token=s3cret']) {
       expect(compareLink(url, 'main', 'task/x'), url).toBe(want);
     }
+    expect(compareLink('https://github.com/o/r.x.git', 'main', 'task/x', 'git@github.com:me/r.x.git')).toBe('https://github.com/o/r.x/compare/main...me:task/x?expand=1');
+    expect(compareLink('https://github.com/o/r.x.git', 'main', 'task/x', 'git@github.com:me/mine.git')).toBe('https://github.com/o/r.x/compare/main...me:mine:task/x?expand=1');
+    expect(compareLink('https://github.com/o/r.x.git', 'main', 'task/x', '/srv/fork.git')).toBeNull();
     for (const url of ['https://gitlab.com/o/r.git', 'https://github.com.evil.test/o/r', '/tmp/github.com/o/r', 'git@example.com:github.com/o/r']) expect(compareLink(url, 'main', 'task/x'), url).toBeNull();
   });
 });

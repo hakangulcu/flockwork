@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { CoderJob, FileDiff, MergeChanges, MergeCommits, MergeFile, MergeState } from '../shared/protocol.js';
 import { fromStructuredPatch, lineDiff } from './adapters/diff.js';
-import { blobHash, GIT_LIMITS, git, gitUnanswered, hashes, inProgress, inside, landed, listWorktrees, onDisk, ownGitDir, quietSsh, readCopies, real, remoteOf, some, unsavedFiles, withoutLogins, type GitLimits } from './worktrees.js';
+import { blobHash, GIT_LIMITS, git, gitUnanswered, hashes, inProgress, inside, landed, listWorktrees, onDisk, ownGitDir, pushRemoteOf, quietSsh, readCopies, real, remoteOf, some, unsavedFiles, withoutLogins, type GitLimits } from './worktrees.js';
 import { hasSubmoduleCommit, onlyCopy } from './submodules.js';
 
 export interface TaskBranch {
@@ -130,11 +130,18 @@ async function compare(dir: string, base: string, list: Change[], limitMs: numbe
 }
 
 // The page that compares the branch with its base on GitHub, where a pull request starts; null for any other host.
-export function compareLink(remoteUrl: string, base: string, branch: string): string | null {
-  const m = /^(?:(?:https?|ssh|git):\/\/(?:[^\s/]*@)?|(?:[^\s/@]+@)?)(?:www\.|ssh\.)?github\.com(?::\d+\/|[:/])\/?([^/\s]+)\/([^/\s?#]+?)(?:\.git)?\/?(?:[?#].*)?$/i.exec(remoteUrl);
-  if (!m) return null;
+// `pushUrl`: where the branch is, when that is another repository (a fork).
+export function compareLink(remoteUrl: string, base: string, branch: string, pushUrl = remoteUrl): string | null {
+  const [to, from] = [remoteUrl, pushUrl].map(onGitHub);
+  if (!to || !from) return null;
   const enc = (s: string) => s.split('/').map(encodeURIComponent).join('/');
-  return `https://github.com/${enc(m[1]!)}/${enc(m[2]!)}/compare/${enc(base)}...${enc(branch)}?expand=1`;
+  const fork = to.owner === from.owner && to.name === from.name ? '' : `${enc(from.owner)}:${to.name === from.name ? '' : `${enc(from.name)}:`}`;
+  return `https://github.com/${enc(to.owner)}/${enc(to.name)}/compare/${enc(base)}...${fork}${enc(branch)}?expand=1`;
+}
+
+function onGitHub(url: string): { owner: string; name: string } | null {
+  const m = /^(?:(?:https?|ssh|git):\/\/(?:[^\s/]*@)?|(?:[^\s/@]+@)?)(?:www\.|ssh\.)?github\.com(?::\d+\/|[:/])\/?([^/\s]+)\/([^/\s?#]+?)(?:\.git)?\/?(?:[?#].*)?$/i.exec(url);
+  return m && { owner: m[1]!, name: m[2]! };
 }
 
 // Kept per pair of commits: after a busy time on the base it takes many git commands, and the panel asks often.
@@ -276,7 +283,8 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
   const own = all.find((w) => w.path === real(t.worktreePath));
   if (!own || !existsSync(own.path)) return blocked(`git does not know the worktree at ${t.worktreePath}`, [], `If the repository was moved, run \`git worktree repair ${t.worktreePath}\` in it.`);
   const at = (state.at = { head: own.head, base: await commitOf(repo, baseRef) });
-  if (!at.base) return blocked(`there is no branch ${base}`, [], remote ? `Push ${t.baseBranch} to ${remote} first.` : 'Bring it back first.');
+  const to = await pushRemoteOf(repo, t.branch, t.baseBranch);
+  if (!at.base) return blocked(`there is no branch ${base}`, [], remote ? `If it was merged and deleted there, push this branch yourself: \`git push ${to.remote ?? remote} ${t.branch}\` in ${own.path}. If it was never there, push ${t.baseBranch} to ${remote} first.` : 'Bring it back first.');
   const { head } = at;
   const checkout = remote ? undefined : all.find((w) => w.branch === t.baseBranch);
   if (checkout && !existsSync(checkout.path)) return blocked(`${base} is checked out in a folder that is gone: ${checkout.path}`, [], `Bring the folder back, or run \`git worktree prune\` in ${repo}.`);
@@ -286,11 +294,13 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
     if (existsSync(lock)) return blocked(`git is at work in ${w.path}`, [], `Check again in a moment. If no git runs there, one was cut short: delete ${lock}.`);
   }
 
-  const tracking = `refs/remotes/${remote}/${t.branch}`;
-  const there = remote ? await commitOf(repo, tracking) : '';
-  if (there) state.link = compareLink((await git(repo, ['remote', 'get-url', '--push', remote!])).out.split('\n')[0]!, t.baseBranch, t.branch);
+  const there = remote && to.remote ? await commitOf(repo, `refs/remotes/${to.remote}/${t.branch}`) : '';
+  if (there) {
+    const url = async (name: string) => (await git(repo, ['remote', 'get-url', '--push', name])).out.split('\n')[0]!;
+    state.link = compareLink(await url(remote!), t.baseBranch, t.branch, await url(to.remote!));
+  }
   state.behind = !(await holds(repo, head, at.base));
-  state.commits = Number((await git(repo, ['rev-list', '--count', head, '--not', ...(remote ? [`--remotes=${remote}`] : [at.base])])).out) || 0;
+  state.commits = Number((await git(repo, ['rev-list', '--count', head, '--not', ...(remote ? [...new Set([remote, to.remote ?? remote])].map((r) => `--remotes=${r}`) : [at.base])])).out) || 0;
 
   const doing = inProgress(own.path);
   if (doing === 'merge') {
@@ -325,13 +335,14 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
   }
 
   if (await hasLanded(repo, at)) return { ...state, step: (await mergedWork(t)).merged ? 'landed' : 'empty' };
+  if (remote && !to.remote) return blocked(`git is set to push ${t.branch} to ${to.set}, which is no remote here`, [], `Add it with \`git remote add\` in ${repo}, or choose another one: \`git config branch.${t.branch}.pushRemote ${remote}\`.`);
   const merged = state.behind ? await foresee(repo, at.base, head, GIT_LIMITS.write) : null;
   state.conflicts = some(merged?.conflicts ?? []);
 
   if (remote) {
     if (!there || (there !== head && (await holds(repo, head, there)))) return state;
     if (there === head) return { ...state, step: 'pushed' };
-    return blocked(`${t.branch} on ${remote} has commits that are not here`, [], 'They have to be merged into the task first.', 'pull');
+    return blocked(`${t.branch} on ${to.remote} has commits that are not here`, [], 'They have to be merged into the task first.', 'pull');
   }
   if (state.conflicts.length) return { ...state, step: 'conflict' };
   if (merged?.error) return blocked(`git could not merge it with ${base}: ${tail(merged.error)}`, [], `That needs git 2.38 or newer. The coder can merge ${base} into the task instead.`, 'merge');
@@ -548,7 +559,7 @@ export async function abortMerge(worktree: string): Promise<void> {
 export async function pushTask(t: TaskBranch, head: string, { limits, signal }: MergeOptions = {}): Promise<void> {
   const repo = t.repoPath;
   const { write, fetch } = { ...GIT_LIMITS, ...limits };
-  const remote = await remoteOf(repo, t.baseBranch);
+  const { remote } = await pushRemoteOf(repo, t.branch, t.baseBranch);
   if (!remote) throw new Error('This project has no remote to push to.');
   const ref = `refs/heads/${t.branch}`;
   const tracking = `refs/remotes/${remote}/${t.branch}`;

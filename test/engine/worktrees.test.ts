@@ -258,6 +258,17 @@ describe('what Finish also finds', () => {
     git(lib, 'stash');
     expect(await fix()).toMatch(/^lib: .*WIP on main.* (?!.*--force)/);
   });
+
+  it('a branch on the remote that git pushes to, such as a fork', async () => {
+    git(root, 'init', '-q', '--bare', 'fork.git');
+    git(repo, 'remote', 'add', 'fork', path.join(root, 'fork.git'));
+    git(repo, 'config', 'remote.pushDefault', 'fork');
+    const t = await make('x');
+    commit(t.path, 'a.txt');
+    expect((await finish(t.path)).blockers.map((b) => b.text)).toEqual(['task/x is not pushed to fork or merged into origin/main']);
+    git(t.path, 'push', '-q', 'fork', 'task/x');
+    expect((await finish(t.path)).removed).toBe(true);
+  });
 });
 
 describe('a removal that git does not complete', () => {
