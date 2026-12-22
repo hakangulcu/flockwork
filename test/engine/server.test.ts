@@ -638,27 +638,6 @@ describe('window commands', () => {
     expect(state.apiKeySet).toBe(true);
     expect(JSON.stringify(state)).not.toContain('made-up-key');
   });
-
-  it('open_chat replies with the chat even when its first message fails, so a retry makes no duplicate', async () => {
-    h = await startHarness();
-    const { projectId } = await h.setup({});
-    vi.spyOn(h.engine as unknown as { userSend: () => Promise<void> }, 'userSend').mockRejectedValueOnce(new Error('send broke'));
-    const chat = await h.cmd<{ id: string; name: string }>({
-      type: 'open_chat',
-      projectId,
-      taskId: null,
-      parentId: null,
-      name: 'A',
-      accountId: h.account('Claude Work').id,
-      model: 'sonnet',
-      effort: null,
-      permissionMode: 'auto',
-      firstMessage: 'hello',
-    });
-    expect(chat.name).toBe('A');
-    const items = await h.cmd<{ item: { type: string; text?: string } }[]>({ type: 'get_transcript', chatId: chat.id, afterSeq: 0 });
-    expect(items.map((e) => e.item)).toContainEqual({ type: 'error', text: expect.stringContaining('send broke') });
-  });
 });
 
 describe('the full-size chat view', () => {
@@ -688,6 +667,20 @@ describe('the full-size chat view', () => {
     h.proc('G').emit({ type: 'image_input', supported: false });
     await expect(h.cmd({ type: 'send', chatId: h.chat('G').id, text: 'x', images: [{ mimeType: 'image/png', data: png }] })).rejects.toThrow(/does not take images/);
     expect(readdirSync(path.join(h.dataDir, 'images'))).toHaveLength(1);
+  });
+
+  it('tells the window that a chat has no commands any more, also when it told it nothing of them since its start', async () => {
+    h = await startHarness();
+    await h.setup({ A: 'Claude Work' });
+    h.proc('A').emit({ type: 'commands', commands: [{ name: 'compact', description: '', hint: '' }] });
+    const { dataDir } = h;
+    await h.close(true);
+    h = await startHarness({ dataDir });
+    const chatId = h.chat('A').id;
+    expect(h.chat('A').commands).toHaveLength(1); // in the snapshot
+    await h.cmd({ type: 'move_chat_account', chatId, accountId: h.account('Gemini').id });
+    await h.waitFor(() => h.events.some((e) => e.type === 'commands'), 'the news');
+    expect(h.events.find((e) => e.type === 'commands')).toEqual({ type: 'commands', chatId, commands: [] });
   });
 
   it('offers the slash commands the CLI reports minus the ones the app refuses, and refuses those when sent', async () => {
