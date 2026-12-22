@@ -250,6 +250,7 @@ export interface PeerLine {
   fromName?: string;
   app?: string;
   apart?: true;
+  waits?: true; // sent: the Claude app said that it holds the message until that chat is free
   summary: string | null;
   text: string;
 }

@@ -710,6 +710,8 @@ it('shows what chats of the Claude app wrote each other, each message once, and 
   expect(tells().map((m) => m.text).sort()).toEqual(all);
   const [lead, designer] = [h.chat('Lead').id, h.chat('Designer').id];
   expect(tells().find((m) => m.text === 'Draw the page')).toMatchObject({ from: lead, to: designer, summary: 'S1', status: 'delivered' });
+  // The Claude app said that it queued each: only what the other side has not got yet waits.
+  expect(tells().filter((m) => m.statusReason).map((m) => m.text)).toEqual(['Not read yet']);
   expect(tells().find((m) => m.text === 'It is drawn')).toMatchObject({ from: designer, to: lead, summary: 'S8' });
 
   // New ones, the side that got it first.
@@ -786,6 +788,55 @@ it('brings in the closed chats that an open one wrote with, or that started it, 
   expect(state().messages.map((m) => [m.from, m.to])).toEqual([[boss.id, h.chat('Open one').id], [boss.id, h.chat('Far one').id]]);
   expect(chats().map((c) => c.name).sort()).toEqual(['Far one', 'Open one']); // the first was closed just now
   expect(h.claude.started).toEqual([]);
+});
+
+it('puts a message between the two that wrote it when a fork holds copies of its lines, once', async () => {
+  const dir = repo('code/app');
+  const started = 'Started session "x" (session_id: local_kid, name: kid-1). It runs on its own.';
+  const copied = [...toApp('1', 'b', 'Draw the page'), calls('s1', 'mcp__ccd_session__start_session', { title: 'x', prompt: 'p' }), gives('s1', started, [{ type: 'text', text: started }])];
+  for (const [id, name] of [['a', 'Lead'], ['b', 'Designer'], ['c', 'Fork in the Claude app'], ['kid', 'Kid']]) {
+    session(`s-${id}`, dir, name!);
+    appRecord(id!, `s-${id}`);
+  }
+  session('s-t', dir, 'Fork in a terminal');
+  for (const id of ['t', 'a', 'c']) write(fileOf(`s-${id}`, dir), ...copied);
+  write(fileOf('s-b', dir), fromApp('1', 'a', 'Draw the page'));
+  // The forks are read first.
+  await open('s-t', dir);
+  await start();
+  await h.waitFor(() => h.engine.snapshot().messages.length, 'the message');
+  await open('s-c', dir, '', { entrypoint: 'claude-desktop' });
+  await open('s-a', dir, '', { entrypoint: 'claude-desktop' });
+  await h.waitFor(() => h.chat('Kid')?.startedBy?.chatId === h.chat('Lead')?.id, 'who started the kid');
+  await looks(600);
+  const [lead, designer] = [h.chat('Lead').id, h.chat('Designer').id];
+  expect(h.engine.snapshot().messages.map((m) => [m.from, m.to, m.summary])).toEqual([[lead, designer, 'S1']]);
+  expect(h.engine.snapshot().pairs.filter((p) => p.sent || p.got)).toMatchObject([{ a: [lead, designer].sort()[0], b: [lead, designer].sort()[1] }]);
+});
+
+it('keeps a chat that one on the map names, however long it is closed, and what the two wrote', async () => {
+  const dir = repo('code/app');
+  const old = { timestamp: new Date(Date.now() - 15 * DAY).toISOString() };
+  write(fileOf('s-boss', dir), { ...said(dir, 'b1', 'Boss'), ...old }, { ...answered('b2', 'Done.'), ...old });
+  fs.utimesSync(fileOf('s-boss', dir), new Date(old.timestamp), new Date(old.timestamp));
+  session('s-open', dir, 'Open one');
+  session('s-peer', dir, 'Peer');
+  appRecord('boss', 's-boss');
+  appRecord('peer', 's-peer');
+  appRecord('open', 's-open', { spawnedFrom: { sessionId: 'local_boss', title: 'Boss' } });
+  write(fileOf('s-open', dir), ...toApp('1', 'peer', 'Still here'));
+  await open('s-open', dir, '', { entrypoint: 'claude-desktop' });
+  await start();
+  await h.waitFor(() => h.chat('Open one')?.startedBy?.chatId && h.engine.snapshot().messages.length, 'both');
+  const { chatId } = h.chat('Open one').startedBy!;
+  for (let day = 0; day < 16; day += 5) {
+    clock += 5 * DAY;
+    await looks(150);
+  }
+  expect(h.chat('Open one').startedBy).toEqual({ chatId, name: 'Boss' });
+  expect(h.engine.snapshot().removedChats.map((c) => c.name).sort()).toEqual(['Boss', 'Peer']);
+  expect(h.engine.snapshot().messages).toHaveLength(1);
+  expect(h.events.filter((e) => e.type === 'snapshot')).toEqual([]); // no project came for them, and none left
 });
 
 it('makes a found chat one of the app when the user imports it, with nothing twice', async () => {

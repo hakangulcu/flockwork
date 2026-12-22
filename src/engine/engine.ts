@@ -757,7 +757,7 @@ export class Engine {
     });
     const bring = async (sessionId: string) => {
       const chat = await closed.bring(sessionId);
-      if (chat && this.now() - Date.parse(chat.closedAt!) >= CLOSED_STAYS_MS) this.leaveMap([chat]);
+      if (chat?.leftAt) this.leaveMap([chat]);
       if (chat) void this.pastMessages(chat);
     };
     this.links = new Links(
@@ -768,7 +768,7 @@ export class Engine {
         chats: () => [...this.chats.values()].filter((c) => this.accounts.get(c.accountId)?.provider === 'claude'),
         left: () => this.leftChats(),
         bring,
-        known: (id) => this.chats.has(id) || this.removed.has(id),
+        chat: (id) => this.chats.get(id) ?? this.removed.get(id),
         chatWith: (sessionId) => [...this.chats.values()].find((c) => c.sessionId === sessionId) ?? leftChat(sessionId),
         saveChat: (chat) => this.saveChat(chat),
         changed: (pair) => this.emit({ type: 'pair', pair }),
@@ -919,8 +919,9 @@ export class Engine {
           this.saveChat(chat);
         },
         drop: (chat) => {
-          // A message to or from anything but another found chat is in no file of a CLI.
-          if (this.policy.keepRecord || this.store.wroteWith(chat.id).some((id) => !(this.chats.get(id) ?? this.removed.get(id))?.found)) return false;
+          // A message to or from anything but another found chat is in no file of a CLI. And what a chat on the map has with it stays.
+          if (this.policy.keepRecord || this.store.wroteWith(chat.id).some((id) => this.chats.has(id) || !this.removed.get(id)?.found)) return false;
+          if (this.chats.has(chat.startedBy?.chatId ?? '') || [...this.chats.values()].some((c) => c.startedBy?.chatId === chat.id)) return false;
           this.removed.delete(chat.id);
           this.store.deleteChat(chat.id);
           this.links.dropped(chat.id);
@@ -2192,9 +2193,10 @@ export class Engine {
   }
 
   private saveMessage(message: Message): Message {
-    const first = !this.store.hasMessage(message.id);
+    const was = this.store.getMessage(message.id);
     this.store.putMessage(message);
-    if (first) this.links.wrote(message);
+    if (!was) this.links.wrote(message);
+    else if (was.from !== message.from || was.to !== message.to) this.links.moved(was, message);
     if (message.kind !== 'shell') this.emit({ type: 'message', message: { ...message } });
     if (message.status === 'failed') this.logFailed(message);
     return message;
@@ -7253,14 +7255,16 @@ export class Engine {
     const [by, folder] = typeof place === 'string' ? [null, place] : [place, ''];
     const e = await this.placed(listed);
     const transcript = (await this.adapters[account.provider]?.readTranscript?.(account, s.sessionId, listed.cwd).catch(() => null)) ?? null;
-    const branch = by || e.projectId ? null : await defaultBranch(folder);
+    // Closed for so long that it does not show: no project comes for it, as after one that left.
+    const gone = !!closedAt && this.now() - Date.parse(closedAt) >= CLOSED_STAYS_MS;
+    const branch = by || e.projectId || gone ? null : await defaultBranch(folder);
     const id = this.foundChat(account.id, s.sessionId) ? undefined : await this.store.linesAhead(pastLines(transcript));
     // Again after the waits.
     if (this.closing || !this.showOpenChats || this.accounts.get(account.id) !== account) return null;
     if (by ? this.chats.get(by.id) !== by || this.chatWith(account.id, s.sessionId) : this.removedProjectAt(folder)) return null;
     if (this.sessionTaken(s.sessionId)) return null;
 
-    const project = this.projects.get((by ?? e).projectId ?? '') ?? [...this.projects.values()].find((p) => !p.found && real(p.repoPath) === real(folder)) ?? this.foundProject(folder, branch);
+    const project = this.projects.get((by ?? e).projectId ?? '') ?? [...this.projects.values()].find((p) => !p.found && real(p.repoPath) === real(folder)) ?? (gone ? { id: foundId(folder) } : this.foundProject(folder, branch));
     const inTask = by ? by.taskId : e.matchingTaskId;
     const taskId = this.tasks.get(inTask ?? '')?.status === 'open' ? inTask! : null;
     const before = this.foundChat(account.id, s.sessionId);
@@ -7279,7 +7283,7 @@ export class Engine {
     }
     return this.store.atomic(() => {
       const card = defaultImportedCard(e, transcript);
-      const chat = this.createChat({ ...there, id, accountId: account.id, isCoder: false, model: '', effort: null, permissionMode: 'auto', sessionId: s.sessionId, card, openReason: null });
+      const chat = this.createChat({ ...there, id, accountId: account.id, isCoder: false, model: '', effort: null, permissionMode: 'auto', sessionId: s.sessionId, card, openReason: null, ...(closedAt ? { closedAt } : {}), ...(gone ? { leftAt: this.iso() } : {}) });
       this.keepLines(chat, s.sessionId, transcript, id);
       if (listed.untitled || listed.byWords) this.store.putSetting(`untitled:${chat.id}`, name);
       if (listed.titled) this.store.putSetting(TITLED + chat.id, name);
@@ -7287,7 +7291,6 @@ export class Engine {
       chat.contextTokens = transcript?.contextTokens ?? null;
       this.windowFromOthers(chat);
       chat.lastTurnAt = transcript?.entries.at(-1)?.at ?? null;
-      if (closedAt) chat.closedAt = closedAt;
       this.saveChat(chat);
       this.outside.watch(chat, { cursor: transcript?.cursor ?? null }); // only one that is open
       this.called.added(chat, transcript?.entries ?? []);

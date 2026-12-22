@@ -11,6 +11,8 @@
 // - A message that went through the Claude app has no id that both sides know: each side names the other chat by the id it
 //   has in that app (claude-app.ts). The two meet by the text and the two chats: the first time that one side has a text is the
 //   first time that the other has it, and so on, so the same words said twice are two messages.
+// - The file of a chat that was forked holds copies of the lines of the one it came from. So whose file a line is in says less
+//   than what the other side names: that corrects a message which the app read from a copy first.
 // - Two chats whose records say nothing (names that repeat, a sender that ended) still meet by the message id once both
 //   are in the app.
 import { createHash, randomUUID } from 'node:crypto';
@@ -26,6 +28,8 @@ import type { Store } from './store.js';
 
 const START_SLACK_MS = 1_000; // the record's start time is given to the second
 const SENT_SLACK_MS = 60_000; // the result that says a message went out can be written after the other side has it
+// Its status stays 'delivered': 'queued' is what the app itself still has to give to a chat.
+const NOT_READ = 'It waits in the Claude app until that chat is free, as far as this app knows.';
 const SAME_CHARS = 8_000; // of a text say that it is the same: a long one may be cut on one side
 
 export interface PeerDeps {
@@ -58,11 +62,12 @@ interface SessionRecord {
   startedMs: number | null;
 }
 
-// A message through the Claude app, as far as its sides are read.
+// A message through the Claude app, as far as its sides are read. Of each pair the sender is the first.
 interface Apart {
-  ids: (string | null)[]; // of the two chats in the Claude app, the sender first. null: not known
-  chats: (Id | null)[]; // whose files had it
-  sent: { msgId: string; at: IsoTime; summary: string | null } | null;
+  named: (string | null)[]; // the two chats' ids in the Claude app, as the other side names each
+  own: (string | null)[]; // and those of the chats in whose files the lines are. null: not known
+  chats: (Id | null)[]; // these chats
+  sent: { msgId: string; at: IsoTime; summary: string | null; waits: boolean } | null;
   received: { msgId: string; at: IsoTime } | null;
   message: Id | null; // null: one of the two chats is not in the app yet
 }
@@ -114,17 +119,22 @@ export class PeerMessages {
     const key = keyOf(peer.msgId);
     const kept = parseKept(this.deps.store.setting(key));
     if (kept && 'done' in kept) {
-      if (kept.done && peer.side === 'sent' && peer.summary) {
-        const saved = this.deps.store.getMessage(kept.done);
-        if (saved && saved.from === chat.id && !saved.summary) {
-          this.deps.saveMessage({ ...saved, summary: peer.summary });
-        }
+      const saved = kept.done ? this.deps.store.getMessage(kept.done) : undefined;
+      if (saved && peer.side === 'sent' && peer.summary && saved.from === chat.id && !saved.summary) {
+        this.deps.saveMessage({ ...saved, summary: peer.summary });
+      }
+      if (saved && peer.side === 'received' && peer.app) {
+        const from = await this.other(await this.deps.app.cliOf(peer.app));
+        if (from && from.id !== saved.from && from.id !== saved.to && !this.deps.closing()) this.deps.saveMessage({ ...saved, from: from.id });
       }
       return;
     }
     const mine: Half = { chatId: chat.id, side: peer.side, summary: peer.summary, text: peer.text, at };
     if (kept && kept.chatId !== chat.id && kept.side !== peer.side) {
-      const other = inApp.find((c) => c.id === kept.chatId);
+      const named = peer.side === 'received' && peer.app ? await this.other(await this.deps.app.cliOf(peer.app)) : undefined;
+      if (this.deps.closing()) return;
+      if (named && named.id !== chat.id) kept.chatId = named.id;
+      const other = this.known().find((c) => c.id === kept.chatId);
       if (other) return this.make(peer.msgId, peer.side === 'sent' ? [mine, kept] : [kept, mine]);
     }
     if (kept?.chatId === chat.id) return; // read again
@@ -145,39 +155,52 @@ export class PeerMessages {
   // One side of a message that went through the Claude app.
   private async throughApp(chat: Chat, at: IsoTime, peer: PeerLine): Promise<void> {
     if (!chat.sessionId || !peer.app) return;
-    const me = peer.side === 'sent' ? 0 : 1;
+    const [me, you] = peer.side === 'sent' ? [0, 1] : [1, 0];
     const own = await this.deps.app.idOf(chat.sessionId);
     const cli = await this.deps.app.cliOf(peer.app);
     const there = await this.other(cli);
-    const known = this.known();
-    if (this.deps.closing() || !known.some((c) => c.id === chat.id)) return;
 
     const key = textKey(peer.text);
     const all = JSON.parse(this.deps.store.setting(key) ?? '[]') as Apart[];
-    const ids = me ? [peer.app, own] : [own, peer.app];
     let m = all.find((x) => x[peer.side]?.msgId === peer.msgId);
-    if (m?.message) return; // read again
-    const inOrder = (x: Apart) => Date.parse(x.sent?.at ?? at) <= Date.parse(x.received?.at ?? at) + SENT_SLACK_MS;
-    m ??= all.find((x) => !x[peer.side] && x.ids.every((id, i) => !id || !ids[i] || id === ids[i]) && inOrder(x));
-    if (!m) all.push((m = { ids: [null, null], chats: [null, null], sent: null, received: null, message: null }));
-    m.ids = m.ids.map((id, i) => id ?? ids[i]!);
-    m.chats[me] = chat.id;
-    if (peer.side === 'sent') m.sent = { msgId: peer.msgId, at, summary: peer.summary };
+    if (m && m.chats[me] === chat.id && m.message) return; // read again
+    if (!m) {
+      const open = all.filter((x) => !x[peer.side] && Date.parse(x.sent?.at ?? at) <= Date.parse(x.received?.at ?? at) + SENT_SLACK_MS);
+      const fits = (id: string | null | undefined, other: string | null | undefined) => !id || !other || id === other;
+      const byMe = (x: Apart) => fits(x.named[me], own);
+      const byYou = (x: Apart) => fits(x.own[you], peer.app);
+      m = open.find((x) => byMe(x) && byYou(x)) ?? open.find((x) => byMe(x) || byYou(x)); // one of the two may be read from a copy
+    }
+    if (!m) all.push((m = { named: [null, null], own: [null, null], chats: [null, null], sent: null, received: null, message: null }));
+    m.named[you] = peer.app;
+    // Of two chats with the same line: the one that the other side names, else one of the Claude app, else the first.
+    if (!m.chats[me] || (own && own !== m.own[me] && (m.named[me] ? own === m.named[me] : !m.own[me]))) {
+      m.own[me] = own;
+      m.chats[me] = chat.id;
+    }
+    if (peer.side === 'sent') m.sent = { msgId: peer.msgId, at, summary: peer.summary, waits: !!peer.waits };
     else m.received = { msgId: peer.msgId, at };
 
+    const { named, chats } = m;
+    const mine = named[me] && named[me] !== m.own[me] ? await this.other(await this.deps.app.cliOf(named[me])) : undefined;
+    const known = this.known();
+    if (this.deps.closing() || !known.some((c) => c.id === chat.id)) return;
+    // The chat with the line in its own file is surer than the session that a chat of the Claude app is in now.
+    const end = (i: number, holder: Chat | undefined) => (named[i] && named[i] !== m.own[i] && holder) || known.find((c) => c.id === chats[i]) || holder;
+    const [from, to] = me === 0 ? [end(0, mine), end(1, there)] : [end(0, there), end(1, mine)];
     const saved = m.message ? this.deps.store.getMessage(m.message) : undefined;
-    const other = known.find((c) => c.id === m.chats[1 - me]) ?? there;
-    const message: Message | null = saved
-      ? { ...saved, summary: m.sent?.summary ?? saved.summary, at: m.sent?.at ?? saved.at }
-      : other && other.id !== chat.id && !m.message
-        ? told(me ? other.id : chat.id, me ? chat.id : other.id, peer.text, m.sent?.summary ?? null, m.sent?.at ?? at)
-        : null;
-    if (message) m.message = message.id;
+    const waits = !!m.sent?.waits && !m.received;
+    let message: Message | null = null;
+    if (from && to && from.id !== to.id && (saved || !m.message)) {
+      const { statusReason: _, ...was } = saved ?? told(from.id, to.id, peer.text, null, at);
+      message = { ...was, from: from.id, to: to.id, summary: m.sent?.summary ?? was.summary, at: m.sent?.at ?? was.at, ...(waits ? { statusReason: NOT_READ } : {}) };
+      m.message = message.id;
+    }
     this.deps.store.atomic(() => {
-      if (message && !(saved && peer.side === 'received')) this.deps.saveMessage(message);
+      if (message && JSON.stringify(message) !== JSON.stringify(saved)) this.deps.saveMessage(message);
       this.deps.store.putSetting(key, JSON.stringify(all));
     });
-    if (!m.message && cli && !other) this.deps.offer(chat, cli);
+    if (!m.message && cli && !there) this.deps.offer(chat, cli);
   }
 
   private make(msgId: string, [sent, received]: [Half, Half]): void {

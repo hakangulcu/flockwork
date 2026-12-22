@@ -11,6 +11,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { setImmediate as breath } from 'node:timers/promises';
 import { describeTool } from '../../shared/describe.js';
 import type { Account, ExistingChat } from '../../shared/protocol.js';
 import { parseClaudePast, readPast, withPastAgents } from './claude-past.js';
@@ -39,7 +40,7 @@ const SEND_MESSAGE = 'SendMessage'; // Claude Code's own tool that writes to ano
 const SENDS = /^(?:SendMessage|mcp__.+__send_message)$/;
 const STARTS = /^mcp__.+__start_session$/;
 // What their results say. `session` names the other one by its id in the Claude app.
-const SENT_IN_APP = /\bsession (local_[\w-]+)[^]*\(delivery: \w+; message_id: ([\w-]+)\)/;
+const SENT_IN_APP = /\bsession (local_[\w-]+)[^]*\(delivery: (\w+); message_id: ([\w-]+)\)/;
 const STARTED_IN_APP = /\(session_id: (local_[\w-]+)/;
 // What the CLI writes under a message for the model that gets it: no words of the sender.
 const UNDER_MESSAGE = /\s*<artifact-content-authored-by-others\/>[^]*$/;
@@ -828,6 +829,8 @@ export const BLANK: ClaudeParseState = { lastAt: new Date(0).toISOString(), inTu
 const PEER_LINE = ['"SendMessage"', '__send_message"', '__start_session"', '"msg_id"', 'message_id: ', 'session_id: local_', '"from":"local_'].map((s) => Buffer.from(s));
 const IS_LINE = /"type":"(?:user|assistant|attachment)"/; // the CLI also keeps copies of what it asked the model
 
+const LINES_AT_ONCE = 20; // each can hold a whole file
+
 // The lines with one of these words. Most of a file is none of them, so they are looked for before anything becomes text.
 function linesWith(words: readonly Buffer[], buf: Buffer): string[] {
   const at = new Map<number, number>(); // where such a line begins and ends
@@ -856,8 +859,16 @@ export async function readClaudePeers(account: Account, home: string, sessionId:
       const first = here.indexOf('"timestamp":"');
       if (first >= 0 && Date.parse(here.toString('latin1', first + 13, first + 37)) < sinceMs) break;
     }
-    const { entries } = parseClaudeLines(lines, { lastAt: new Date(mtimeMs).toISOString(), inTurn: false, step: null, calls: [], seenKeys: [] }, 'replace');
-    return entries.filter((e) => (e.peer || e.starts) && Date.parse(e.at) >= sinceMs);
+    // Some at a time: the engine serves its chats in between.
+    const found: ImportedTranscriptEntry[] = [];
+    let state: ClaudeParseState = { ...BLANK, lastAt: new Date(mtimeMs).toISOString() };
+    for (let i = 0; i < lines.length; i += LINES_AT_ONCE) {
+      const parsed = parseClaudeLines(lines.slice(i, i + LINES_AT_ONCE), state, 'append');
+      state = parsed.state;
+      found.push(...parsed.entries.filter((e) => (e.peer || e.starts) && Date.parse(e.at) >= sinceMs));
+      await breath();
+    }
+    return found;
   } finally {
     await handle.close();
   }
@@ -925,8 +936,8 @@ function sentPeer(tool: string, input: Json | undefined, result: unknown, words:
   const text = typeof input.message === 'string' ? input.message : typeof input.content === 'string' ? input.content : '';
   const summary = typeof input.summary === 'string' && input.summary.trim() ? input.summary.trim() : null;
   if (tool !== SEND_MESSAGE || typeof r.msg_id !== 'string' || !r.msg_id) {
-    const [, app, msgId] = SENT_IN_APP.exec(typeof r.message === 'string' ? r.message : words) ?? [];
-    return app && msgId && text.trim() ? { msgId, side: 'sent', app, apart: true, summary, text: text.trim() } : null;
+    const [, app, delivery, msgId] = SENT_IN_APP.exec(typeof r.message === 'string' ? r.message : words) ?? [];
+    return app && msgId && text.trim() ? { msgId, side: 'sent', app, apart: true, ...(delivery === 'delivered' ? {} : { waits: true as const }), summary, text: text.trim() } : null;
   }
   const to = typeof input.recipient === 'string' && input.recipient.trim() ? input.recipient : typeof input.to === 'string' ? input.to : '';
   const name = to.replace(/\s*\[[^\]]*\]\s*$/, '').trim();
