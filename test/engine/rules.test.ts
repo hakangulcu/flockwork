@@ -1859,6 +1859,7 @@ describe('account models', () => {
       ],
       worktreesDir: path.join(dataDir, 'worktrees'),
       home: dataDir,
+      processes: async () => [], // no chats of other terminals here
       imagesDir: path.join(dataDir, 'images'),
     });
     server = await startServer({ engine, token: randomUUID(), allowedOrigins: [] });
