@@ -28,7 +28,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const vendor = (c: Pick<Chat, 'vendor'>) => (C as unknown as Record<string, string>)[c.vendor ?? ''] ?? C.ink2;
   let onTop = false; // what he holds is painted: above all others, and nothing of it is dimmed
   const lit = (...ids: string[]) => (!onTop && m.joined && !ids.some((i) => m.joined!.has(i) || calls(m.byId.get(i))) ? one(m, 'dim') : 1);
-  const both = (a: string, b: string) => Math.min(lit(a), lit(b));
+  const inHand = (a: string, b: string) => m.hand.has(a) && m.hand.has(b);
+  const both = (a: string, b: string) => (inHand(a, b) ? 1 : Math.min(lit(a), lit(b)));
   const isOn = (id: string) => id === m.hov || id === m.sel;
   const speed = (rate: number) => (m.alive ? 1 - Math.exp(-m.dt * rate) : 1);
   const near = smooth(11.2, 11.9, grown(m, words) * k); // 0: so far away that only names can be read
@@ -211,7 +212,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   function talkLine(t: Talk): void {
     const last = latest(t);
     const { now } = t;
-    const alpha = lit(t.key) * Math.min(t.a.vis, t.b.vis);
+    const alpha = (inHand(t.a.id, t.b.id) ? 1 : lit(t.key)) * Math.min(t.a.vis, t.b.vis);
     const hot = isOn(t.key);
     const lead = leadOf(t);
     // While the last word is on its way the line still shows the one before.
@@ -938,7 +939,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const of = <T,>(all: readonly T[], ids: (o: T) => (string | undefined)[]): readonly T[] => (m.hand.size ? all.filter((o) => ids(o).every((id) => id !== undefined && m.hand.has(id)) === hand) : all);
     const chats = of(m.chats, (c) => [c.id]);
     const talks = of([...m.talks.values()], (t) => [t.a.id, t.b.id]);
-    if (!hand) leads(); // a line between two never runs over a card, also not one between two that he holds
+    if (!hand) leads(); // a line never runs over a card, also not one between two that he holds
     for (const a of of(m.agents, (a) => [a.chat.id])) agentLine(a);
     if (!hand) for (const t of [...m.talks.values()].sort((a, b) => a.last - b.last)) talkLine(t);
     for (const t of talks) talk(t);
