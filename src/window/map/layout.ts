@@ -256,15 +256,12 @@ function inside(a: MapArea, chats: readonly MapChat[], w: number, room: (id: str
   const boss: Boss[] = [];
   if (a.kind === 'offer') return { cards, boss, trees, h: OFFER_H };
   const roots = forest(chats);
-  // The agents leave room for the line down to the chats it manages: at its left on a rail, at its right in a tree.
-  const put = (n: Node, x: number, y: number, cw: number, left = 0) => {
-    const kids = n.kids.length > 0;
-    return (cards[n.c.id] = { x, y, w: cw, h: CARD_H, foot: room(n.c.id), fx: x + (kids ? left : 0), fw: cw - (kids ? left || 2 * G : 0) });
-  };
+  // `left`, `fw`: where its agents stand, which leave room for the line down to the chats it manages.
+  const put = (n: Node, x: number, y: number, cw: number, left = 0, fw = cw - left) => (cards[n.c.id] = { x, y, w: cw, h: CARD_H, foot: room(n.c.id), fx: x + left, fw });
 
   // Under each other: a chat that manages one has it straight below, more stand a step to the right on a rail.
   const down = (n: Node, x: number, y: number, cw: number): number => {
-    const c = put(n, x, y, cw, INDENT);
+    const c = put(n, x, y, cw, n.kids.length ? INDENT : 0);
     let end = y + CARD_H + c.foot;
     if (n.kids.length === 1 && !c.foot) {
       const k = n.kids[0]!;
@@ -303,13 +300,15 @@ function inside(a: MapArea, chats: readonly MapChat[], w: number, room: (id: str
         const covers: [number, number][] = [];
         let low = top;
         row.forEach((k, i) => {
-          const c = put(k, X(left + at[i]!), top, cw);
           const { w: kw } = rows.hang(k);
+          // The line goes down from its middle, and its agents hang at the right of that, over the half column that is free
+          // there. Over one chat only there is none: then the line goes down at the right of them.
+          const c = kw >= 2 ? put(k, X(left + at[i]!), top, cw, cw / 2 + G, cw - G / 2) : put(k, X(left + at[i]!), top, cw, 0, kw ? cw - 2 * G : cw);
           const end = top + CARD_H + c.foot;
           covers.push([c.x, c.x + cw]);
           low = Math.max(low, end);
           if (kw) {
-            const from: Pt = [c.foot ? c.x + cw - G : c.x + cw / 2, top + CARD_H]; // beside its agents
+            const from: Pt = [c.foot && kw < 2 ? c.x + cw - G : c.x + cw / 2, top + CARD_H];
             low = Math.max(low, hangUnder(k.kids, left + under[i]!, kw, end + GY, { id: k.c.id, from }));
             covers.push([X(left + under[i]!), X(left + under[i]! + kw) - G]);
           }
@@ -636,8 +635,8 @@ const BEND = 40;
 const CROSS = 60; // what it costs a line to cross another one, or to run on it
 
 const grow = (r: Rect, m: number): Rect => ({ x: r.x - m, y: r.y - m, w: r.w + 2 * m, h: r.h + 2 * m });
-// A card and what hangs under it.
-const solid = (c: Card): Rect => ({ x: c.x, y: c.y, w: c.w, h: c.h + c.foot });
+// A card, and its agents.
+const solid = (c: Card): Rect[] => [c, ...(c.foot ? [{ x: c.fx, y: c.y + c.h, w: c.fw, h: c.foot }] : [])];
 const hits = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
 
 // A straight segment that passes through the inside of a rectangle.
@@ -976,7 +975,7 @@ export const bandOf = (a: Rect): Rect => ({ x: a.x + PAD, y: a.y + a.h - 16 - BA
 export function sceneOf(b: Board): Scene {
   const cards = Object.assign({}, ...b.areas.map((a) => a.cards)) as Scene['cards'];
   const texts = b.areas.flatMap((a) => (a.slim || a.kind === 'offer' ? [a] : [headOf(a), bandOf(a)]));
-  return { cards, solids: [...Object.values(cards).map(solid), ...b.areas.flatMap((a) => Object.values(a.trees)), ...texts], lines: [...b.areas.flatMap((a) => a.boss), ...b.links].map((l) => l.pts), borders: b.areas.filter((a) => !a.slim), world: { x: 0, y: 0, w: b.w, h: b.h } };
+  return { cards, solids: [...Object.values(cards).flatMap(solid), ...b.areas.flatMap((a) => Object.values(a.trees)), ...texts], lines: [...b.areas.flatMap((a) => a.boss), ...b.links].map((l) => l.pts), borders: b.areas.filter((a) => !a.slim), world: { x: 0, y: 0, w: b.w, h: b.h } };
 }
 
 export function farScene(b: FarBoard): Scene {
