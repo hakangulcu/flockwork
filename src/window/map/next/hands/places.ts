@@ -58,14 +58,23 @@ function planOf(m: Model): Plan {
     talks: new Map([...m.talks].filter(([, t]) => t.a.parent !== t.b && t.b.parent !== t.a).map(([key, t]) => [key, talkRoom(m, t)])),
   };
 }
+// What he arranged is kept, so a fault in it would come back each time the map opens. Then it stands in the order of the app.
+function laidOut(plan: Plan, was: Laid | null): Laid {
+  try {
+    return lay(plan, was);
+  } catch (e) {
+    console.error('The map could not be laid out as it is arranged', e);
+    return lay({ ...plan, places: new Map(), groups: [], mid: null }, null);
+  }
+}
 // Called once each frame. It is laid out again only when something is another one. Returns where what is nearest to him begins;
 // null: nobody is there.
 export function stand(m: Model): Laid['him'] | null {
   if (!m.roots.length) return (m.laid = null);
   const plan = planOf(m);
   const key = JSON.stringify([plan, [...m.places], [...plan.talks]]);
-  if (m.laid?.key !== key) m.laid = { key, ...lay(plan, m.laid) };
-  for (const c of m.chats) ({ x: c.X, y: c.Y } = m.laid.at.get(c.id)!);
+  if (m.laid?.key !== key) m.laid = { key, ...laidOut(plan, m.laid) };
+  for (const c of m.chats) ({ x: c.X, y: c.Y } = m.laid.at.get(c.id) ?? { x: c.X, y: c.Y });
   return m.laid.him;
 }
 

@@ -62,7 +62,12 @@ export function rowsOf(roots: readonly Kin[], mid: Id | null, places: { has(id: 
   const nearer = (a: Id, b: Id): number => rank.get(a)!.map((v, i) => v - rank.get(b)![i]!).find((d) => d) ?? 0;
   const his = new Set(groups.filter((g) => g.chats.some((id) => places.has(id))).flatMap((g) => g.chats));
   const loose = groups.filter((g) => g.chats.length && !his.has(g.chats[0]!)).map((g) => ({ id: g.id, at: [...g.chats].sort(nearer)[0]!, chats: [...g.chats].sort((a, b) => rank.get(a)![3]! - rank.get(b)![3]!) }));
-  const block = (g: (typeof loose)[number]): Entry[] => g.chats.map((id, i) => ({ id, group: g.id, first: !i }));
+  const there = new Set<Id>(); // groups that stand somewhere: none stands twice
+  const block = (g: (typeof loose)[number]): Entry[] => {
+    if (there.has(g.id)) return [];
+    there.add(g.id);
+    return g.chats.map((id, i) => ({ id, group: g.id, first: !i }));
+  };
   const rows = new Map<Id | '', Entry[]>();
   const visit = (lead: Id | ''): void => {
     if (rows.has(lead)) return;
@@ -78,7 +83,7 @@ export function rowsOf(roots: readonly Kin[], mid: Id | null, places: { has(id: 
   for (const id of rank.keys()) if (places.has(id) || his.has(id)) visit(id);
   // Two groups can each wait for a chat in the other one: then one stands below his own.
   for (const g of loose) {
-    if (rows.has(g.at)) continue;
+    if (there.has(g.id)) continue;
     rows.get('')!.push(...block(g));
     for (const id of g.chats) visit(id);
   }
@@ -101,6 +106,7 @@ interface Frame {
   p: Plan;
   rows: Rows;
   units: ReadonlyMap<Id, Unit>;
+  packed: Set<Id>; // who has a place already: whatever the rows say, this comes to an end
 }
 // Two that talk have the room of their talk between them, when nobody stands there and they stand exactly below each other.
 const talk = (p: Plan, a: Id, b: Id): number => p.talks.get(a < b ? `${a}|${b}` : `${b}|${a}`) ?? 0;
@@ -109,7 +115,8 @@ const between = (p: Plan, a: Node | Thing, b: Node | Thing): number => (Math.abs
 // All of one column, from above, each with whom it leads. at: who holds his place, and where; none: they stand around 0.
 function pack(f: Frame, lead: Id | '', x: number, at?: { id: Id; y: number }): Node[] {
   const { p } = f;
-  const entries = f.rows.get(lead) ?? [];
+  const entries = (f.rows.get(lead) ?? []).filter((e) => !f.packed.has(e.id));
+  for (const e of entries) f.packed.add(e.id);
   const row = entries.map((e) => {
     const u = f.units.get(e.id)!;
     const name = (): Box => {
@@ -313,7 +320,7 @@ const unitsOf = (p: Plan): ReadonlyMap<Id, Unit> => {
 // was: how it stood until now, as he sees it. None: the map opens, and the places that the app gives say who stands above whom.
 export function lay(p: Plan, was: Laid | null): Laid {
   const units = unitsOf(p);
-  const frame = (places: Plan['places'], groups: Plan['groups']): Frame => ({ p, units, rows: rowsOf(p.roots, p.mid?.id ?? null, places, groups) });
+  const frame = (places: Plan['places'], groups: Plan['groups']): Frame => ({ p, units, rows: rowsOf(p.roots, p.mid?.id ?? null, places, groups), packed: new Set() });
   const f = frame(p.places, p.groups);
   const own = pack(frame(new Map(), []), '', 0, p.mid ?? undefined); // as if he had moved nothing: so nothing that he does moves him
   const tops = own.filter((q) => !q.lead);

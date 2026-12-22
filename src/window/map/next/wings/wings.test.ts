@@ -934,6 +934,23 @@ it('after a drop the map moves only when the card is not whole in the window, an
   expect(moved(450, 1000)).toEqual([1, -Math.round(half(m) + 24), 0]); // beside what lies open at the right
 });
 
+it('a map that could not be laid out as he arranged it stands in the order of the app, and is his again when that is over', () => {
+  const day = dayOf('stress', NOW);
+  const m = open(day, 1440, 900);
+  rest(m);
+  byHand(m);
+  const [a] = m.roots as [Chat];
+  put(m, day, { [a.id]: { x: 2500, y: 3000 } });
+  const [said, mid] = [vi.spyOn(console, 'error').mockImplementation(() => {}), m.mid];
+  m.mid = { id: 'nobody', y: 0 };
+  rest(m);
+  expect([said.mock.calls.length, a.x < 1000, covers(m)]).toEqual([1, true, []]);
+  said.mockRestore();
+  m.mid = mid;
+  rest(m);
+  expect(corner(m, a)).toEqual({ x: 2500, y: 3000 });
+});
+
 it('a new group leaves a chat beside the one that leads it, and takes along who would go along in his hand', () => {
   const day = dayOf('stress', NOW);
   const m = open(day, 2324, 1300);

@@ -1,7 +1,7 @@
 // Who moves for whom: each line of the table in the design notes of the map, and three sentences that hold for every map.
 import { expect, it } from 'vitest';
 import type { Id } from '../../../../shared/protocol';
-import { lay, letGo, type Bunched, type Laid, type Plan, type Unit } from './column';
+import { lay, letGo, rowsOf, type Bunched, type Laid, type Plan, type Unit } from './column';
 
 const HALF = 160;
 const card = (id: Id, h = 100, kids: Unit[] = []): Unit => ({ id, h, kids, boxes: [[-HALF, -h / 2, HALF, h / 2]], words: kids.length ? [[HALF, -90, 460, 80]] : [], left: HALF, reach: 460 });
@@ -121,6 +121,32 @@ it('a group in which he placed nothing stands in the column where its chat neare
   // Each waits for a chat in the other one: both stand somewhere.
   const ring = mapOf([card('r', 100, [card('b', 100, [card('a')])]), card('s', 100, [card('d', 100, [card('e')])])], { groups: [{ id: 'g', chats: ['a', 'd'] }, { id: 'h', chats: ['b', 'e'] }] });
   expect(ring.laid.at.size).toBe(6);
+});
+
+it('each chat stands in exactly one column, however the groups cross each other, also below who leads them', () => {
+  // Each group stands with a chat of the other one: a and d in g, b and e in h.
+  const ring = mapOf([card('r', 100, [card('b', 100, [card('a')]), card('d', 100, [card('e')])])], { groups: [{ id: 'g', chats: ['a', 'd'] }, { id: 'h', chats: ['b', 'e'] }] });
+  expect([ring.laid.at.size, lie(ring)]).toEqual([5, []]);
+  for (let map = 1; map <= 1500; map++) {
+    let seed = map * 7919;
+    const any = (n: number) => Math.floor(((seed = (seed * 16807) % 2147483647) / 2147483647) * n);
+    let n = 0;
+    const tree = (deep: number): Unit => card(`c${n++}`, 100, Array.from({ length: deep ? any(4) : 0 }, () => tree(deep - 1)));
+    const roots = Array.from({ length: 1 + any(3) }, () => tree(3));
+    const ids = roots.flatMap(all).map((u) => u.id);
+    const parent = new Map(roots.flatMap(all).flatMap((u) => u.kids.map((k) => [k.id, u.id])));
+    const groups: Bunched[] = Array.from({ length: 2 + any(3) }, (_, i) => ({ id: `g${i}`, chats: [] }));
+    for (const id of ids) {
+      const chats = groups[any(groups.length + 1)]?.chats as Id[] | undefined;
+      let by: Id | undefined = id; // in a group is nobody whom one in it leads
+      while ((by = parent.get(by)) && !chats?.includes(by));
+      if (chats && !by) chats.push(id);
+    }
+    const its = groups.filter((g) => g.chats.length);
+    const m = mapOf(roots, { groups: its });
+    const rows = [...rowsOf(roots, m.plan.mid!.id, new Map(), its).values()].flatMap((row) => row.map((e) => e.id));
+    expect([map, rows.sort(), lie(m)]).toEqual([map, [...ids].sort(), []]);
+  }
 });
 
 /* ---------- any map ---------- */
