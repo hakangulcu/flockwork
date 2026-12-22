@@ -54,6 +54,12 @@ export function Conversation({ model, c, run, place: from, mem, onGo }: { model:
   }, [order]); // eslint-disable-line react-hooks/exhaustive-deps
   const all = useMemo<StoryRow[]>(() => (writing ? [...rows, { kind: 'said', key: `${c.id}/live:text`, text: writing }] : rows), [rows, writing, c.id]);
 
+  const unfold = (row: Steps, on: boolean) => {
+    if (on) setUnfolded(namesOf(row)[0]!, true);
+    else for (const key of namesOf(row)) setUnfolded(key, false);
+    if (on && alone(row)) setUnfolded(row.steps[0]!.key, true); // a step alone opens straight to what it did
+    folded();
+  };
   const draw = (row: StoryRow): ReactNode => {
     switch (row.kind) {
       case 'said':
@@ -75,7 +81,7 @@ export function Conversation({ model, c, run, place: from, mem, onGo }: { model:
           </button>
         );
       case 'steps':
-        return <StepsLine row={row} run={run} onOpen={(on) => (on ? setUnfolded(namesOf(row)[0]!, true) : namesOf(row).forEach((key) => setUnfolded(key, false)), folded())} />;
+        return <StepsLine row={row} run={run} onOpen={(on) => unfold(row, on)} />;
       case 'step':
         return (
           <div className={row.last ? 'k-in last' : 'k-in'}>

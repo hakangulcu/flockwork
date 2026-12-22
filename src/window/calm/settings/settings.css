@@ -91,4 +91,13 @@
 .cs-vendor{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 16px;margin-top:14px;padding-top:14px;border-top:1px solid var(--c-line)}
 .cs-vendor>p{flex:1 0 100%;color:var(--c-ink1);font:var(--c-small)}.cs-vendor .c-who{font:var(--c-words);font-weight:500}
 .cs-acts{display:flex;align-items:center;gap:8px;margin-top:20px}.cs-acts>.ui-button.text:first-child{margin-left:-8px}
+.cs-way{flex-wrap:nowrap}.cs-vendor.cs-way>p{flex:1 1 0;font:var(--c-words);color:var(--c-ink2)}.cs-way b{display:block;font-weight:500;color:var(--c-ink)}
+.cs-over{background:none}.cs-over .cs-steps{padding-top:90px}
+
+/* the engine starts again, or does not run. It asks nothing of him, so it is not yellow */
+[data-pages=new]{
+  .ui-bar.offbar{border:1px solid var(--c-edge);background:var(--float);color:var(--c-ink1);font:var(--c-words)}
+  .ui-bar.offbar.stuck{border-color:var(--c-failed);background:var(--float)}
+  .body>.ui-empty{max-width:520px}.body>.ui-empty h2{font:var(--c-top);letter-spacing:-.01em}.body>.ui-empty p{overflow-wrap:anywhere}
+}
 @media (max-width:900px){.cs-now>i,.cs-now::before{display:none}.cs-steps>p{margin-left:0}}

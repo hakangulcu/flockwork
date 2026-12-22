@@ -29,7 +29,8 @@ function settingsOfTheTypes(): string[] {
     ...fields('RuleSet', ['scope']),
     ...whole,
     ...command('update_project', ['projectId']),
-    ...command('rename_account', ['accountId', 'local', 'shareSettings']),
+    // Its colour and sign can be chosen in the earlier look only: in the new one an account has those of its vendor.
+    ...command('rename_account', ['accountId', 'local', 'shareSettings', 'look']),
     ...fields('LocalAccountConfig', ['kind', 'auth']), // what it is, and a sign-in that no server needs yet
     ...fields('AccountSharingChoices', []),
   ];
