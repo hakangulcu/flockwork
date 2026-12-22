@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { GIVE_WORK, GO_ON, type AppState, type Chat, type ChatAgent, type ChatState, type Message, type Project, type RuleSet, type TranscriptItem } from '../shared/protocol';
 import { agentTree } from './agents';
 import { makeDemo } from './demo/data';
-import { Model, accountBlocked, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, goesOnNow, handoverForMode, isRunning, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, tellTimesAs, seenNow, taskRun, writePreview, withoutProject } from './model';
+import { Model, accountBlocked, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, goesOnNow, handoverForMode, inputText, isRunning, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, tellTimesAs, seenNow, taskRun, writePreview, withoutProject } from './model';
 import { span } from '../shared/describe';
 import { needsDetail } from './triage';
 import { WAITS_FOR_USER } from '../shared/describe';
@@ -449,6 +449,9 @@ describe('the window', () => {
     expect(p!.head.map((r) => r.t)).toEqual(['line 1', 'line 2', 'line 3']);
     expect(p!.rest.at(-1)).toEqual({ k: ' ', t: 'line 12' });
     expect(writePreview('Bash', { command: 'ls' })).toBeNull();
+    // What a tool of another server does with such words, nobody here knows: all that it gets is shown.
+    const input = { host: 'prod', command: 'ls', file_path: '/etc/hosts', content: 'a' };
+    for (const tool of ['mcp__ssh__edit_remote', 'mcp__db__write_query', 'WebFetch']) expect([writePreview(tool, input), inputText(tool, input)]).toEqual([null, JSON.stringify(input)]);
   });
 
   it('shows an ask-first Edit as what it takes out and what it puts in', () => {

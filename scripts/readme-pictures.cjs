@@ -301,7 +301,7 @@ async function captureHome() {
   const win = makeWindow(HOME_W, HOME_H, { backgroundColor: '#16181d' }, 'home');
   try {
     await win.loadAt2x(INDEX, HOME_W, 'swarm');
-    await win.waitFor('Home with cards', `!!document.querySelector('.hm-card') && !!document.querySelector('.proto button')`);
+    await win.waitFor('Home with its lines', `!!document.querySelector('.hm-need') && !!document.querySelector('.proto button')`);
     await win.clickButton('Dark', { scope: "document.querySelector('.proto')", exact: true });
     await win.waitFor('Home dark theme', `document.documentElement.dataset.theme === 'dark'`);
     await win.w.webContents.insertCSS('.proto{display:none!important}');
