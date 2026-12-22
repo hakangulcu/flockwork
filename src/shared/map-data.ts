@@ -30,6 +30,7 @@ export type MapState = Partial<Pick<AppState, 'accounts' | 'limits' | 'projects'
 
 /* ---------- identity and order ---------- */
 
+const inOrder = (x: string, y: string): number => (x < y ? -1 : x > y ? 1 : 0);
 export const pairKey = (a: Id, b: Id): string => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
 // Those that were there in their old order, then the new ones.
@@ -107,7 +108,7 @@ const lastOf = (c: MapChat): IsoTime => {
 export function works(s: MapState, project: Id): Work[] {
   const known = liveChats(s);
   const gone = byId(s.removedChats);
-  const own = [...known.values()].filter((c) => c.projectId === project).sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1));
+  const own = [...known.values()].filter((c) => c.projectId === project).sort((a, b) => inOrder(a.createdAt, b.createdAt) || inOrder(a.id, b.id));
   const starters = new Map(own.map((c) => [c.id, starterOf(c, known, gone)]));
   const under = new Map<Id, MapChat[]>();
   const leads: MapChat[] = [];
@@ -226,10 +227,10 @@ export function talks(s: MapState, project: Id | null, now: number): Talk[] {
       if (!talk.lastAt) continue;
       talk.last = last && saidOf(last);
       talk.ageMs = age(talk.lastAt);
-      if (talk.owed.length > 1) talk.owed.sort((x, y) => (x.at < y.at ? -1 : 1));
+      if (talk.owed.length > 1) talk.owed.sort((x, y) => inOrder(x.at, y.at));
       out.push(talk);
     }
-  return out.sort((x, y) => (x.firstAt < y.firstAt ? -1 : x.firstAt > y.firstAt ? 1 : x.key < y.key ? -1 : 1));
+  return out.sort((x, y) => inOrder(x.firstAt, y.firstAt) || inOrder(x.key, y.key));
 }
 
 /* ---------- 3. the agents of a chat ---------- */
@@ -363,7 +364,7 @@ function teamOf(key: string, name: string, single: boolean, agents: MapAgent[], 
   const silent = agents.flatMap((a) => (a.state === 'working' ? [{ a, ms: Math.max(0, now - signs.get(a.id)!) }] : [])).sort((x, y) => y.ms - x.ms);
   const normal = silent.length >= BODY ? silent[Math.floor(silent.length / 2)]!.ms * MORE : 0;
   const late = silent.filter(({ ms }) => ms >= Math.min(LATEST_MS, Math.max(LATE_MS, normal)));
-  const failed = agents.filter((a) => a.state === 'failed').sort((x, y) => ((x.endedAt ?? '') < (y.endedAt ?? '') ? 1 : -1));
+  const failed = agents.filter((a) => a.state === 'failed').sort((x, y) => inOrder(y.endedAt ?? '', x.endedAt ?? ''));
   return { key, name, single, by: (one && by?.id) || null, agents, odd: [...failed, ...late.map(({ a }) => a)], ...n, late: late.length, startedAt, lastAt };
 }
 
@@ -442,7 +443,7 @@ export function events(before: MapState | null, after: MapState, now = Date.now(
   }
   // Nothing can be said of what has not come yet: those first, a chat before its agents.
   const first = (e: MapEvent) => (e.is !== 'came' ? 2 : Number(e.agent));
-  return out.sort((x, y) => first(x) - first(y) || (x.at < y.at ? -1 : x.at > y.at ? 1 : RANK[x.is] - RANK[y.is]));
+  return out.sort((x, y) => first(x) - first(y) || inOrder(x.at, y.at) || RANK[x.is] - RANK[y.is]);
 }
 
 function lastWords(lines: readonly TranscriptEvent[] = []): string {
