@@ -15,8 +15,17 @@ export interface Word {
 export const SILENT_MS = 6 * 60_000;
 const NAMED = 2; // of those that it leads or writes with; the rest is a number
 
-export const lastSign = (a: ChatAgent): IsoTime => a.lastAt ?? a.wokenAt ?? a.startedAt;
-export const isSilent = (a: ChatAgent, now: number): boolean => a.state === 'working' && now - Date.parse(lastSign(a)) >= SILENT_MS;
+// all: the agents of its chat. One that waits for its own agents is as silent as they are.
+export function lastSign(a: ChatAgent, all: readonly ChatAgent[] = []): IsoTime {
+  let at = a.lastAt ?? a.wokenAt ?? a.startedAt;
+  const below = new Set([a.id]);
+  for (let n = 0; n < below.size; ) {
+    n = below.size;
+    for (const x of all) if (x.state === 'working' && x.parentId && below.has(x.parentId) && !below.has(x.id)) (below.add(x.id), (at = [at, x.lastAt ?? x.startedAt].sort()[1]!));
+  }
+  return at;
+}
+export const isSilent = (a: ChatAgent, now: number, all?: readonly ChatAgent[]): boolean => a.state === 'working' && now - Date.parse(lastSign(a, all)) >= SILENT_MS;
 const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 
 // Its project, its task, and where it runs: beside the account.
@@ -28,28 +37,29 @@ export function placeOf(model: Model, c: Chat): string {
 function originOf(model: Model, c: Chat): Word[] {
   const up = model.chat(c.parentId) ?? model.named(c.startedBy?.chatId);
   const name = up ? nameOf(up) : c.startedBy?.name;
-  return name ? [{ key: 'up', text: `For ${name}`, ...(up && model.chat(up.id) ? { to: { kind: 'chat' as const, id: up.id } } : {}) }] : [];
+  return name ? [{ key: 'up', text: `Works for ${name}`, ...(up && model.chat(up.id) ? { to: { kind: 'chat' as const, id: up.id } } : {}) }] : [];
 }
 
 // For whom it works, whom it leads, its agents by how it stands with them, and with whom it writes.
 export function aroundOf(model: Model, c: Chat): Word[] {
   const kids = model.chats.filter((k) => k.id !== c.id && (k.parentId === c.id || (!k.parentId && k.startedBy?.chatId === c.id)));
   const agents = c.agents ?? [];
-  const team = (key: string, name: string, of: ChatAgent[], text: string): Word[] => (of.length ? [{ key, text, to: { kind: 'team', chatId: c.id, name, agentIds: of.map((a) => a.id) } }] : []);
+  // Its name stays true when they go on: how it stands with them says the line below it.
+  const team = (key: string, of: ChatAgent[], text: string): Word[] => (of.length ? [{ key, text, to: { kind: 'team', chatId: c.id, name: many(of.length, 'agent'), agentIds: of.map((a) => a.id) } }] : []);
   const [work, done, stopped, failed] = (['working', 'done', 'stopped', 'failed'] as const).map((s) => agents.filter((a) => a.state === s)) as [ChatAgent[], ChatAgent[], ChatAgent[], ChatAgent[]];
-  const silent = work.filter((a) => isSilent(a, model.now));
+  const silent = work.filter((a) => isSilent(a, model.now, agents));
   const near = new Set([c.id, ...kids.map((k) => k.id), c.parentId, c.startedBy?.chatId]);
   const talks = lettersWith(model, c.id);
   return [
     ...originOf(model, c),
     ...some(kids.map((k): Word => ({ key: k.id, text: nameOf(k), to: { kind: 'chat', id: k.id } })), 'Leads '),
-    ...team('work', `${many(work.length, 'agent')} at work`, work, `${many(work.length, 'agent')} at work`),
+    ...team('work', work, `${many(work.length, 'agent')} at work`),
     ...(silent.length ? [{ key: 'silent', text: `${silent.length} silent`, to: { kind: 'silent' as const, chatId: c.id } }] : []),
     ...(failed.length ? [{ key: 'failed', text: `${failed.length} failed`, is: 'failed' as const, to: { kind: 'failed' as const, chatId: c.id } }] : []),
-    ...team('done', `${done.length} finished`, done, `${done.length} finished`),
-    ...team('stopped', `${stopped.length} stopped`, stopped, `${stopped.length} stopped`),
+    ...team('done', done, `${done.length} finished`),
+    ...team('stopped', stopped, `${stopped.length} stopped`),
     ...some(
-      [...talks].sort((a, b) => Number(near.has(b.id)) - Number(near.has(a.id)) || b.lastAt.localeCompare(a.lastAt)).map(({ id, n }): Word => ({ key: `talk ${id}`, text: `${many(n, 'letter')} with ${nameOf(model.named(id)!)}`, to: { kind: 'talk', a: c.id, b: id } })),
+      [...talks].sort((a, b) => Number(near.has(b.id)) - Number(near.has(a.id)) || b.lastAt.localeCompare(a.lastAt)).map(({ id, n }): Word => ({ key: `talk ${id}`, text: `${many(n, 'message')} with ${nameOf(model.named(id)!)}`, to: { kind: 'talk', a: c.id, b: id } })),
     ),
   ];
 }
@@ -68,10 +78,17 @@ export const lettersWith = (model: Model, id: Id): { id: Id; n: number; lastAt: 
     return other && n && model.named(other) ? [{ id: other, n, lastAt: p.lastAt ?? '' }] : [];
   });
 
-// "At work for 37 min, last sign 13:28", "Finished at 13:40, after 12 min".
-export function standsOf(a: ChatAgent, now: number): string {
+// '' for today, else "yesterday" or "12 Dec".
+export function dayOf(at: IsoTime, now: number): string {
+  const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86_400_000);
+  return days <= 0 ? '' : days === 1 ? 'yesterday' : new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+}
+export const whenAt = (at: IsoTime, now: number): string => `${dayOf(at, now)} ${clockOf(at)}`.trim();
+
+// "At work for 37 min, silent since 13:28", "Finished yesterday at 13:40, after 12 min".
+export function standsOf(a: ChatAgent, now: number, all?: readonly ChatAgent[]): string {
   const from = Date.parse(a.wokenAt ?? a.startedAt);
-  if (a.state === 'working') return `At work for ${lasted(now - from)}${isSilent(a, now) ? `, no sign since ${clockOf(lastSign(a))}` : ''}`;
+  if (a.state === 'working') return `At work for ${lasted(now - from)}${isSilent(a, now, all) ? `, silent since ${whenAt(lastSign(a, all), now)}` : ''}`;
   const how = { done: 'Finished', failed: 'Failed', stopped: 'Stopped' }[a.state];
-  return a.endedAt ? `${how} at ${clockOf(a.endedAt)}, after ${lasted(Date.parse(a.endedAt) - from)}` : how;
+  return a.endedAt ? `${[how, dayOf(a.endedAt, now), 'at', clockOf(a.endedAt)].filter(Boolean).join(' ')}, after ${lasted(Date.parse(a.endedAt) - from)}` : how;
 }

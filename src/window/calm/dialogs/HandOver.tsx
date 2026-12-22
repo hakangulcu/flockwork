@@ -26,7 +26,7 @@ export function HandOver({ model, c, what, run, onClose }: { model: Model; c: Ch
   const [first] = useState(() => (what === 'account' ? (freeMoveAccount(model, c) ?? accounts.find((a) => a.provider !== 'local') ?? accounts[0])?.id : heirs[0]?.id) ?? '');
   const all: { id: Id; name: string }[] = what === 'account' ? accounts : heirs;
   const to = all.find((x) => x.id === picked) ?? all.find((x) => x.id === first) ?? all[0];
-  const off = what === 'account' ? account.off : all.length ? null : 'No other chat in the same place can take them.';
+  const off = what === 'account' ? account.off : all.length ? null : 'No other chat of this project or task can take them.';
   const next = what === 'account' ? accounts.find((a) => a.id === to?.id) : undefined;
   const warning = next && warningOf(model, next);
   const copies = !!next && next.provider === from.provider && (from.provider === 'claude' || from.provider === 'gemini');
@@ -39,7 +39,7 @@ export function HandOver({ model, c, what, run, onClose }: { model: Model; c: Ch
     setError('');
     try {
       if (what === 'account') await run({ type: 'move_chat_account', chatId: c.id, accountId: to.id }, `Moved ${c.name} to ${to.name}`);
-      else await run({ type: 'hand_over_master', fromChatId: c.id, toChatId: to.id }, `${to.name} now manages the chats of ${c.name}`);
+      else await run({ type: 'hand_over_master', fromChatId: c.id, toChatId: to.id }, `${to.name} now leads the chats of ${c.name}`);
       ref.current?.close();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -48,7 +48,7 @@ export function HandOver({ model, c, what, run, onClose }: { model: Model; c: Ch
   };
 
   return (
-    <Dialog ref={ref} className="q-hand" title={what === 'account' ? `Go on with ${c.name} in another account` : `Hand over the chats of ${c.name}`} onClose={onClose} onClick={alone} onMouseDown={alone} onPointerDown={alone} onDoubleClick={alone} onKeyDown={alone}>
+    <Dialog ref={ref} className="q-hand" title={what === 'account' ? `Move ${c.name} to another account` : `Hand over the chats of ${c.name}`} onClose={onClose} onClick={alone} onMouseDown={alone} onPointerDown={alone} onDoubleClick={alone} onKeyDown={alone}>
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -56,7 +56,7 @@ export function HandOver({ model, c, what, run, onClose }: { model: Model; c: Ch
         }}
       >
         {all.length > 0 && (
-          <Asked word={what === 'account' ? 'Goes to' : 'To'}>
+          <Asked word="To">
             {what === 'account' ? (
               <Accounts model={model} accounts={accounts} value={to?.id} onChoose={setPicked} disabled={busy || !!off} />
             ) : (
@@ -84,7 +84,7 @@ export function HandOver({ model, c, what, run, onClose }: { model: Model; c: Ch
             {!off && (
               <p className="q-note">
                 {what === 'chats'
-                  ? 'It manages them from then on. The open questions move too.'
+                  ? 'It leads them from then on. Their open questions go to it too.'
                   : copies
                     ? 'The whole conversation goes with it, and the files read in it.'
                     : 'It starts fresh there, with a summary of this chat. What was said stays here to read.'}
@@ -93,7 +93,7 @@ export function HandOver({ model, c, what, run, onClose }: { model: Model; c: Ch
           </Asked>
         )}
         {what === 'account' ? (
-          <Asked word="Now in">
+          <Asked word="From">
             <div className="q-now">
               <Who vendor={from.provider}>{from.name}</Who>
               <small data-is={leftOf(model, from).is}>{leftOf(model, from).text}</small>
@@ -121,7 +121,7 @@ export function HandOver({ model, c, what, run, onClose }: { model: Model; c: Ch
             Cancel
           </Button>
           <Button kind="filled" disabled={busy || !!off || !to}>
-            {busy ? 'Moving…' : to && !off ? (what === 'account' ? `Move to ${to.name}` : `Hand over to ${to.name}`) : 'Move'}
+            {what === 'account' ? (busy ? 'Moving…' : to && !off ? `Move to ${to.name}` : 'Move') : busy ? 'Handing over…' : to ? `Hand over to ${to.name}` : 'Hand over'}
           </Button>
         </Actions>
       </form>

@@ -600,6 +600,7 @@ export class Policy {
       problem: this.problem,
       weak: this.weak,
       note: rules?.note ?? null,
+      ...((rules?.layers ?? []).some((l) => l.modes && !l.modes.includes('auto')) ? { noAuto: true as const } : {}),
       lines: [
         ...lines,
         ...no(rules?.acrossAccounts, 'Chats may write to chats on another account'),

@@ -84,7 +84,7 @@ export function leftWords(model: Model, a: Account): { text: string; tone?: 'low
       .map((x) => ({ text: `${x.label} ${howMuch(x.left).says}`, tone: howMuch(x.left).tone })),
     ...paceWords(model, a).map((p) => ({ text: `${p.limit.model ? `${p.label} ` : ''}${p.short} at this pace`, tone: 'low' as const })),
     ...(none && full === null ? [{ text: none }] : []),
-    ...(asOf ? [{ text: `as of ${clock(asOf)}` }] : []),
+    ...(asOf ? [{ text: `as of ${clock(asOf, model.now)}` }] : []),
   ];
 }
 

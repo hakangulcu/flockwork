@@ -17,7 +17,7 @@ import { COLOURS, newModel, one, valuesOf, type Chat, type Model } from './model
 import { paint, type Palette } from './paint';
 import { half } from './paths';
 import { forget } from './text';
-import { failedOnes, joinedTo, OPENS, plural, readerOf, send, silentOnes, sync, topOf } from './world';
+import { doneIn, failedOnes, joinedTo, OPENS, plural, readerOf, send, silentOnes, sync, topOf } from './world';
 import '../../../calm/values.css';
 import '../../../calm/parts.css';
 import './values.css';
@@ -65,7 +65,7 @@ function thingOf(m: Model, id: string): Thing | null {
   if (id === 'you' || id === 'silent' || id === 'failed') return { kind: id };
   if (id === 'older') return { kind: 'older', chatIds: m.older.map((c) => c.id) };
   const c = m.byId.get(id.replace(/^done:/, ''));
-  return c?.is === 'chat' ? { kind: 'team', chatId: c.id, name: `${c.done.length} finished`, agentIds: c.done.map((a) => a.id) } : null;
+  return c?.is === 'chat' ? { kind: 'team', chatId: c.id, name: `${doneIn(c)} finished`, agentIds: [...c.done, ...c.past.filter((a) => a.state === 'done')].map((a) => a.id) } : null;
 }
 
 function coloursOf(el: HTMLElement): Palette {
@@ -191,7 +191,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
     const m = model.current!;
     const now = Date.now();
     const were = m.chats.length;
-    sync(m, { app, transcripts, project }, now);
+    sync(m, { app, transcripts, project, offline }, now);
     if (were > m.chats.length) m.seen = null;
     m.joined = joinedTo(m, m.sel);
     if (!were && m.chats.length && !m.auto) m.auto = true; // he moved an empty map
@@ -199,7 +199,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
     if (m.VW && (!were !== !m.chats.length || (m.auto && m.clock < OPENS))) settle(m);
     drawAgain();
     wake();
-  }, [app, transcripts, project, wake]);
+  }, [app, transcripts, project, offline, wake]);
   useLayoutEffect(take, [take]);
   useEffect(() => {
     const timer = setInterval(() => {
@@ -391,7 +391,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
                 {say.asks.text}
               </button>
             ) : (
-              !say.failed && !say.limits && <span>Nobody waits for you</span>
+              !offline && !say.failed && !say.limits && <span>Nobody waits for you</span>
             )}
             {say.failed > 0 && (
               <button className="c-link" data-is="failed" onClick={many([...failedOnes(m), ...m.chats.filter((c) => c.now.state === 'crashed')], 'failed')}>

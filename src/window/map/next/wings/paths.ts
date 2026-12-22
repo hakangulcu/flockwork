@@ -1,5 +1,5 @@
 // The curves of the map: from a chat to its agents, from him to the leads and on to those they lead, between two that talk.
-import { clamp, lerp, talkOf, wide, type Agent, type Chat, type Model, type Trip } from './model';
+import { calm, clamp, lerp, talkOf, wide, type Agent, type Chat, type Model, type Trip } from './model';
 
 export type Curve = [number, number, number, number, number, number, number, number]; // of Bézier: from, two hands, to
 export const at = (p: Curve, u: number): [number, number] => {
@@ -20,7 +20,7 @@ export const half = (m: Model): number => wide(m, 'card-w') / 2;
 export const winged = (m: Model, c: Chat, side: 'L' | 'R'): boolean => c.ext[side] > half(m) + 5;
 
 export function agentCurve(m: Model, a: Agent): Curve {
-  if (a.up && a.chat.open > 0.5) return [a.up.x, a.up.y, a.up.x + 2 * a.sg, lerp(a.up.y, a.y, 0.8), lerp(a.up.x, a.x, 0.2), a.y, a.x, a.y];
+  if (a.up && a.chat.open > 0.5 && !calm(m, a.chat)) return [a.up.x, a.up.y, a.up.x + 2 * a.sg, lerp(a.up.y, a.y, 0.8), lerp(a.up.x, a.x, 0.2), a.y, a.x, a.y];
   const c = a.chat;
   const h = c.h ?? 0;
   const [x0, y0] = [c.x + lerp(half(m), a.sg * half(m), c.open), c.y + clamp((a.y - c.y) * 0.12, -h * 0.36, h * 0.36)];
@@ -77,7 +77,7 @@ export function talkCurves(m: Model, a: Chat, b: Chat): Curve[] {
 
 // The way of what is on its way.
 export function tripCurves(m: Model, p: Trip['path']): Curve[] {
-  if ('result' in p) return [back(agentCurve(m, p.result)), ...(p.result.up ? [back(agentCurve(m, p.result.up))] : [])];
+  if ('result' in p) return [back(agentCurve(m, p.result)), ...(p.result.up && !calm(m, p.result.chat) ? [back(agentCurve(m, p.result.up))] : [])];
   if ('order' in p) return leadCurves(m, p.order);
   if ('back' in p) return reversed(leadCurves(m, p.back));
   const t = talkOf(m, p.from, p.to);

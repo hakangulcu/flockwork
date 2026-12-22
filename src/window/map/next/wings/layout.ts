@@ -4,14 +4,14 @@ import { brief, calmWings } from './calm';
 import { HALVES, MIN, WINGS, calm, clamp, countOf, ease, isLive, level, mix, lerp, one, talkOf, wide, type Agent, type Came, type Card, type Chat, type Half, type Model } from './model';
 import { agentCurve, at, half, winged } from './paths';
 import { width, wrap } from './text';
-import { when, lastOf, newest, parts, plural, stateOf } from './world';
+import { when, doneIn, lastOf, newest, parts, plural, stateOf } from './world';
 
 /* ---------- a card and its words ---------- */
 
 function cardOf(m: Model, c: Chat): Card {
   const Z = m.Z;
   const st = stateOf(m, c);
-  const n = countOf(c.agents);
+  const n = countOf(m, c.agents, c.past);
   const [size, small] = [one(m, 'type-words'), one(m, 'type-small')];
   const room = 2 * half(m) - 2 * one(m, 'card-pad');
   const most = level(m, 'say');
@@ -36,7 +36,7 @@ function cardOf(m: Model, c: Chat): Card {
     const leads = c.kids.length;
     if (leads) foot.push({ text: `Leads ${plural(leads, 'chat')}${n.work ? ` and ${plural(n.work, 'agent')}` : ''}`, is: 'work' });
     else if (n.work) foot.push({ text: `${plural(n.work, 'agent')} at work`, is: 'work' });
-    if (!c.listOn && c.done.length) foot.push({ text: `${c.done.length} finished`, is: 'over' });
+    if (!c.listOn && c.done.length) foot.push({ text: `${n.done} finished`, is: 'over' });
     if (n.failed) foot.push({ text: `${n.failed} failed`, is: 'failed' });
     if (!c.listOn && n.stopped) foot.push({ text: `${n.stopped} stopped`, is: 'over' });
     const wide = foot.reduce((x, f) => x + width(m, f.text, small, f.is === 'work' ? 600 : 400) + 16, -16);
@@ -44,7 +44,7 @@ function cardOf(m: Model, c: Chat): Card {
   }
   if (close) {
     const line = foot.length ? [] : lines(last).slice(0, 1);
-    return { h: 40 + nm.length * 24 * Z + (foot.length || line.length ? 26 * Z : 0) + 14, st, n, name: nm, about: [], say: line, foot };
+    return { h: 40 + nm.length * 24 * Z + (foot.length || line.length ? 26 * Z : 0) + 20, st, n, name: nm, about: [], say: line, foot };
   }
   const h = 44 + nm.length * 24 * Z + ab.length * 20 * Z + (rows ? 8 + rows * 21 * Z : 0) + (c.askH ? c.askH + 12 : 0) + (foot.length ? 14 + 18 : 0) + 18;
   return { h, st, n, name: nm, about: ab, say, foot };
@@ -114,7 +114,7 @@ export function layout(m: Model): void {
     c.lone = m.chats.length === 1 && !c.big;
     c.listOn = c.done.length > 0 && c.big && m.unfolded === c.id && !(next && talkOf(m, c, next));
     const high = c.listOn ? cameOf(m, c) : 0;
-    ease(m, c, 'listH', c.listOn ? 30 + (1 + (c.done.length > c.listN ? 1 : 0)) * 27 * m.Z + high : 0, 5);
+    ease(m, c, 'listH', c.listOn ? 30 + (1 + (doneIn(c) > c.listN ? 1 : 0)) * 27 * m.Z + high : 0, 5);
     c.t = cardOf(m, c);
     ease(m, c, 'h', c.t.h, 7);
     wings(m, c);
@@ -303,7 +303,7 @@ function fold(m: Model, c: Chat): void {
   for (const a of c.agents) if (!isLive(a)) [a.fx, a.fy] = [H, 0];
   c.foldW = live.length ? 44 + Math.floor((live.length - 1) / (2 * rows)) * DOT : 0;
   c.foldH = live.length ? free + (Math.min(rows, Math.ceil(live.length / 2)) - 1) * DOT : 0;
-  const words = Math.max(0, ...foldedWords(c).map((s) => width(m, s, one(m, 'type-small'))));
+  const words = Math.max(0, ...foldedWords(m, c).map((s) => width(m, s, one(m, 'type-small'))));
   const right = H + (words ? (c.foldW || 0) + (c.kids.length ? 0 : 16 + words) : 0);
   c.ext.L = lerp(H, c.ext.L, c.open);
   c.ext.R = lerp(right, c.ext.R, c.open);
@@ -311,8 +311,8 @@ function fold(m: Model, c: Chat): void {
   c.U = lerp(c.h! / 2, c.U, c.open);
   c.D = lerp(c.h! / 2, c.D, c.open);
 }
-export function foldedWords(c: Chat): string[] {
-  const n = countOf(c.agents);
+export function foldedWords(m: Model, c: Chat): string[] {
+  const n = countOf(m, c.agents);
   return [n.work ? `${n.work} at work` : '', n.failed ? `${n.failed} failed` : ''].filter(Boolean);
 }
 

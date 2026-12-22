@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -84,6 +85,11 @@ it('keeps what was written around the lines, and renews old ones in their place'
   place.orch = path.join(home, 'orch');
   expect((await lookAtLines(place)).state).toBe('outdated');
   expect((await add()).state).toBe('added');
+  // From when the Settings page was called Setup: only that word is another, and nothing asks to renew them.
+  const text = readFileSync(file, 'utf8').replace('# Settings in', '# Setup in');
+  const sum = createHash('sha256').update(text.slice(text.indexOf('# >>>'), text.indexOf('\n# <<<'))).digest('hex').slice(0, 12);
+  writeFileSync(file, text.replace(/(# <<< Orchestrator )\w+/, `$1${sum}`));
+  expect((await lookAtLines(place)).state).toBe('added');
   expect(readFileSync(file, 'utf8')).toMatch(/^a=1\n# >>> [\s\S]* <<<\nb=2\n$/);
   await removeLines(place);
   expect(readFileSync(file, 'utf8')).toBe('a=1\nb=2\n');
