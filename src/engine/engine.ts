@@ -4826,13 +4826,22 @@ export class Engine {
   }
 
   // Who a chat means by a name. After a hand-over it still knows the old lead's: what belongs to an ask that the heir holds
-  // now goes to the heir. A ticket says which ask it is; else its asker's name does.
+  // now goes to the heir. A ticket says which ask it is; else its asker's name does. A name is looked up in the chat's own
+  // project first (findChat): when who gave it this work is a namesake elsewhere, the chat has to say which of them it means.
   private meant(caller: Chat, ref: string, ticket?: string): string {
     const r = this.runtime(caller.id);
     const open = [...r.during.map((x) => x.rec), ...r.turnWaiters, ...r.questions, ...r.jobs.flatMap((j) => j.askers)].filter((a) => !a.done);
     const asked = ticket && open.find((a) => short(a.id) === short(ticket.trim()));
     if (asked) return asked.from;
     const named = (id: Id) => id === ref || nameKey((this.chats.get(id) ?? this.removed.get(id))?.name ?? '') === nameKey(ref);
+    const tellers = [...r.toldBy].flatMap(([id, state]) => (state === 'owed' ? (this.store.getMessage(id)?.from ?? []) : []));
+    const gaveWork = this.chats.has(ref) ? [] : [...new Set([...open.map((a) => a.from), ...tellers])].filter(named).flatMap((id) => this.chats.get(id) ?? []);
+    const other = gaveWork.length ? this.findChat(caller, ref) : null;
+    const namesakes = gaveWork.filter((c) => c !== other && this.canChatsTalk(caller.accountId, c.accountId));
+    if (other && namesakes.length) {
+      const where = (c: Chat) => `project ${plainName(this.projects.get(c.projectId)?.name ?? '')}: ${c.id}`;
+      throw new ToolError(`Not sent: more than one chat is named "${ref}". Who gave you work you have not finished is in ${namesakes.map(where).join(', and in ')}. The one in your own project is in ${where(other)}. Call again with the id of the one you mean.`);
+    }
     return open.some((a) => named(a.from)) ? ref : (open.find((a) => a.was?.some(named))?.from ?? ref);
   }
 
@@ -5294,7 +5303,7 @@ export class Engine {
           tr,
           waiting,
           `${need}:\n${args.summary ? `${USER_LINE}${args.summary}\n` : ''}${args.message}\n\n` +
-            `Answer with ask(chat: "${caller.name}", message: ...): that call then returns the answer to your ask to "${waitedOn}"${several ? ' and to the others that wait' : ''}.`,
+            `Answer with ask(chat: "${this.refFor(target, caller)}", message: ...): that call then returns the answer to your ask to "${waitedOn}"${several ? ' and to the others that wait' : ''}.`,
         );
         this.endIfAsked(self, asked, rec);
         return result;

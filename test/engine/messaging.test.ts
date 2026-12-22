@@ -11,7 +11,7 @@ import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { Store } from '../../src/engine/store.js';
 import { GIVE_WORK, GO_ON, type TranscriptItem } from '../../src/shared/protocol.js';
-import { gate, startHarness, WITH_OLLAMA, type Harness, type ToolReply, type TurnContext } from './harness.js';
+import { gate, git, startHarness, WITH_OLLAMA, type Harness, type ToolReply, type TurnContext } from './harness.js';
 
 let h: Harness;
 afterEach(async () => {
@@ -92,6 +92,44 @@ describe('asks between chats', () => {
       'channel became optional on 3 March',
       '37 rows; channel became optional on 3 March',
     ]);
+  });
+
+  it.each(['answers its question back', 'asks it back by its name', 'tells it news by its name'])('a chat that %s reaches the chat that asked, never its namesake in its own project', async (what) => {
+    h = await startHarness({ askWaitMs: 1500 });
+    const asker = (await h.setup({ Lead: 'Claude Work' })) && h.chat('Lead');
+    const repoPath = path.join(h.dataDir, 'other');
+    fs.mkdirSync(repoPath);
+    git(repoPath, 'init', '-q', '-b', 'main');
+    git(repoPath, 'commit', '-q', '--allow-empty', '-m', 'x');
+    const other = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Other', repoPath, baseBranch: 'main' });
+    for (const name of ['Lead', 'Worker']) {
+      await h.cmd({ type: 'open_chat', projectId: other.id, taskId: null, parentId: null, name, accountId: h.account('Claude Personal').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
+    }
+    await h.waitFor(() => h.chats().length === 3 && h.chats().every((c) => c.state === 'idle'), 'all open');
+    const namesake = h.chats().find((c) => c.name === 'Lead' && c.id !== asker.id)!;
+    const worker = h.chat('Worker').id;
+    let read: ToolReply | undefined;
+    if (what.startsWith('answers')) {
+      h.scripts.set('Worker', async (_p, ctx) => {
+        const question = (await ctx.call('ask', { chat: asker.id, message: 'how many?' })).text;
+        read = await ctx.call('ask', { chat: /Answer with ask\(chat: "([^"]+)"/.exec(question)![1]!, message: 'ANSWER 42' });
+        return 'w';
+      });
+      h.scripts.set('Lead', async (p, ctx) => (p.includes('how many?') ? `asker heard: ${(await ctx.call('ask', { chat: worker, message: 'which table?' })).text}` : 'I am the namesake'));
+      await h.cmd({ type: 'send', chatId: worker, text: 'go' });
+      expect((await h.waitFor(() => read, 'Worker has its answer')).text).toBe('asker heard: ANSWER 42');
+    } else {
+      const tool = what.startsWith('asks') ? 'ask' : 'tell';
+      h.scripts.set('Worker', async (_p, ctx) => {
+        read = await ctx.call(tool, { chat: 'Lead', message: 'which table?' });
+        return 'w';
+      });
+      h.scripts.set('Lead', async (p, ctx) => (p === 'go' ? (await ctx.call(tool === 'ask' ? 'ask' : 'tell', { chat: 'Worker', message: 'drop the table' })).text : 'read'));
+      await h.cmd({ type: 'send', chatId: asker.id, text: 'go' });
+      expect(await h.waitFor(() => read, 'Worker hears')).toMatchObject({ isError: true, text: expect.stringMatching(new RegExp(`${asker.id}[^]*${namesake.id}`)) });
+      await h.waitFor(() => h.turns.find((t) => t.chat === 'Worker')?.result, 'Worker is done');
+    }
+    expect(h.engine.snapshot().messages.filter((m) => m.to === namesake.id)).toEqual([]);
   });
 
   it('a circle is found when the asked chat has two asks open at once', async () => {
