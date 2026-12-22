@@ -10,7 +10,7 @@ import { STALE_LIMIT_MS, buildHandoverBrief, isAccountFull, mapModelAndEffort, p
 import { emptyRuleSet, mergeRules } from './rules.js';
 import { Store } from './store.js';
 
-const acc = (id: string, name: string, provider: 'claude' | 'gemini', models: Account['models']): Account => ({
+const acc = (id: string, name: string, provider: 'claude' | 'gemini' | 'grok', models: Account['models']): Account => ({
   id,
   name,
   provider,
@@ -361,6 +361,17 @@ describe('pickHandoverAccount', () => {
     expect(
       pickHandoverAccount({ rules: claudeRules, currentAccountId: 'cl1', currentProvider: 'claude', accounts: all, limits: new Map(), triedAccounts: new Set(), cannotRun: () => null, now })?.id,
     ).toBe('cl2');
+  });
+
+  it('never goes from one Grok account to another, but does go to and from the other CLIs', () => {
+    const gr1 = acc('gr1', 'Grok', 'grok', []);
+    const gr2 = acc('gr2', 'Grok 2', 'grok', []);
+    const all = new Map([work, gr1, gr2].map((a) => [a.id, a]));
+    const pick = (from: Account, accounts: string[]) =>
+      pickHandoverAccount({ rules: mergeRules([{ ...emptyRuleSet({ level: 'app' }), handover: { mode: 'order', accounts } }]), currentAccountId: from.id, currentProvider: from.provider, accounts: all, limits: new Map(), triedAccounts: new Set(), cannotRun: () => null, now })?.id ?? null;
+    expect(pick(gr1, ['gr2'])).toBeNull();
+    expect(pick(gr1, ['gr2', 'work'])).toBe('work');
+    expect(pick(work, ['gr2'])).toBe('gr2');
   });
 });
 
