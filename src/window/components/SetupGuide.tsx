@@ -95,7 +95,9 @@ function SharingLines({ of: { provider, isSecondary, sharing, isQueued }, choice
         about={
           provider === 'local'
             ? 'No messages to or from chats on other accounts, no chats moved here, and no small jobs for it.'
-            : 'Its files, chats and messages stay apart, and no chat of another account goes on here.'
+            : isSecondary
+              ? 'Its files, chats and messages stay apart, and no chat of another account goes on here.'
+              : `Its chats and messages stay apart, and no chat of another account goes on here. Accounts that use the settings or tools of ${main} go on using these files until you turn that off there.`
         }
       >
         <Switch disabled={disabled} on={c.separate} onSwitch={(separate) => onChange({ separate })} />
