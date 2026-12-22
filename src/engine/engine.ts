@@ -2340,6 +2340,8 @@ export class Engine {
   // Text from outside came into the work of this chat (provenance.ts).
   private tookIn(chat: Chat | undefined, text: OutsideText | null): void {
     if (!chat || !text) return;
+    const r = this.runtimes.get(chat.id);
+    if (r) r.userSpokeLast = false; // a task that starts now could be the wish of that text
     if (chat.readOutside) return;
     chat.readOutside = text;
     this.saveChat(chat);
@@ -4989,7 +4991,7 @@ export class Engine {
     const orders = all.filter((q) => (q.from === 'user' ? !q.byApp && !q.shell && !slashName(q.text) : this.isOrder(chat, q.messageId)) && !again(q));
     if (orders.length) this.newOrder(chat, r, orders.some((q) => q.from === 'user'), all.some(again));
     r.turnFor = all.some((q) => q !== d && q.from === 'user' && !q.shell) ? 'user' : turnFor(d);
-    r.userSpokeLast = d.from === 'user' && !d.byApp;
+    r.userSpokeLast = d.from === 'user' && !d.byApp && !(chat.readOutside && all.some(again)); // not where it goes on with what a cut turn read outside
     r.commandTurn = command;
     r.lastStep = null;
     r.toolNames.clear();
@@ -6636,8 +6638,7 @@ export class Engine {
     const r = this.runtime(caller.id);
     let why = '';
     if (args.startNow) {
-      // While the mark of text from outside stands, the task could be the wish of that text, whoever spoke last.
-      if (caller.readOutside || !(r.inTurn && r.userSpokeLast)) {
+      if (!(r.inTurn && r.userSpokeLast)) {
         why = caller.readOutside
           ? ` It is not started: you have read text from outside (${caller.readOutside.what}), and the app cannot tell whose wish the task is.`
           : " It is not started: startNow counts only when the last message you got is the user's own, not one of another chat or the app.";
