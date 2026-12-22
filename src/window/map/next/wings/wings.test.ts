@@ -872,12 +872,34 @@ it('the map goes along with what he holds near the edge of its window, faster th
   expect(way(0, 0)).toEqual([false, 0, 0]);
 });
 
-it('the order of his chats and who stands above whom are settled when the map opens, also when it rested long and drew no frame', () => {
+// His chats by name, each a minute younger than the one before, and who leads whom.
+function with1(names: readonly string[], leads: Record<string, string> = {}): Day {
   const plain = dayOf('alone', NOW);
-  const with1 = (names: string[], leads: Record<string, string> = {}): Day => {
-    const [like] = plain.app.chats as [MapChat];
-    return { ...plain, app: { ...plain.app, messages: [], chats: names.map((id, i) => ({ ...like, id, name: id, parentId: leads[id] ?? null, createdAt: new Date(NOW - (90 - i) * 60_000).toISOString() })) } };
-  };
+  const [like] = plain.app.chats as [MapChat];
+  return { ...plain, app: { ...plain.app, messages: [], chats: names.map((id) => ({ ...like, id, name: id, parentId: leads[id] ?? null, createdAt: new Date(NOW - 9_000_000 + parseInt(id, 36) * 60_000).toISOString() })) } };
+}
+
+it('the one in the middle goes: the next that stands in his column holds its place, not one that he put elsewhere; it comes back to where it was', () => {
+  const all = ['a', 'b', 'c', 'd', 'e'];
+  const m = open(with1(all), 1440, 900);
+  rest(m);
+  byHand(m);
+  const names = (d: Day, places: Places) => (put(m, d, places), Object.fromEntries([['you', m.him], ...m.chats.map((c) => [c.id, c] as const)].map(([k, o]) => [k, Math.round((o as Chat).y)])));
+  const gone = with1(all.filter((k) => k !== 'c'));
+  const far = { b: { x: 1500, y: 2500 } };
+  const was = names(with1(all), far);
+  expect([m.mid!.id, m.roots.map((c) => c.id)]).toEqual(['c', all]);
+  const now = names(gone, far);
+  expect([now.a, now.b, m.mid!.id]).toEqual([was.a, was.b, 'a']);
+  expect(Math.abs(now.you! - was.you!)).toBeLessThan(160); // half of the room that one takes
+  expect([names(with1(all), far), m.roots.map((c) => c.id)]).toEqual([was, all]);
+  // All of them are elsewhere: the column stays as high as it was.
+  const none = Object.fromEntries(all.map((k, i) => [k, { x: 1500, y: 2500 + 200 * i }]));
+  names(with1(all), none);
+  expect(Math.abs(names(gone, none).you! - was.you!)).toBeLessThan(160);
+});
+
+it('the order of his chats and who stands above whom are settled when the map opens, also when it rested long and drew no frame', () => {
   const day = with1(['w', 'r', 'p', 's', 'q', 'r1'], { r1: 'r' });
   const m = open(day, 1440, 900);
   for (let i = 0; i < 11; i++) (layout(m), look(m), (m.clock += 17)); // then it rests

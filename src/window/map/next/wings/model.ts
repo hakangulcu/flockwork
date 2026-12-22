@@ -300,7 +300,7 @@ export interface Model {
   older: { id: Id; name: string }[];
   order: Id[]; // of his chats, from above
   opened: number | null; // when its chats were first known
-  mid: { id: Id; y: number } | null; // the one in the middle of them, and how high it stands
+  mid: { id: Id; y: number; instead?: { id: Id; y: number } } | null; // the one in the middle of them, and how high it stands; instead of whom
   laid: (Laid & { key: string }) | null; // where all stand now, and what that came from
   places: ReadonlyMap<Id, { x: number; y: number }>; // where he put chats (hands/places.ts)
   bunches: Bunch[]; // his groups

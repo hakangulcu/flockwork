@@ -272,20 +272,23 @@ function inOrder(m: Model): void {
       m.mid = { id: most.id, y: 0 };
     }
   } else {
-    // Did the one in the middle go, then the one above it is the middle now, where it stands.
+    // Did the one in the middle go, then the next one above it in the column holds its place, else one below, until it comes back.
+    if (m.mid.instead && all.has(m.mid.instead.id)) m.mid = m.mid.instead;
     if (!all.has(m.mid.id)) {
       const i = m.order.indexOf(m.mid.id);
-      const id = m.order.slice(0, i).findLast((x) => all.has(x)) ?? m.order.slice(i).find((x) => all.has(x));
-      m.mid = id === undefined ? null : { id, y: m.laid?.at.get(id)?.y ?? 0 };
+      const near = [...m.order.slice(0, i).reverse(), ...m.order.slice(i)].filter((x) => all.has(x));
+      const id = near.find((x) => !all.get(x)!.away) ?? near[0];
+      if (id !== undefined) m.mid = { id, y: m.laid?.own.get(id) ?? 0, instead: m.mid.instead ?? m.mid };
     }
     m.roots = m.order.flatMap((id) => all.get(id) ?? []);
     for (const c of born) {
       if (m.roots.includes(c)) continue;
-      const above = m.roots.findIndex((x) => x.id === m.mid?.id);
-      if (above >= 0 && above < m.roots.length - 1 - above) m.roots.unshift(c);
-      else m.roots.push(c);
+      const above = m.roots.findIndex((x) => x.id === m.mid!.id);
+      if (above >= 0 && above < m.roots.length - 1 - above) (m.roots.unshift(c), m.order.unshift(c.id));
+      else (m.roots.push(c), m.order.push(c.id));
     }
-    m.mid ??= m.roots[0] ? { id: m.roots[0].id, y: 0 } : null;
+    if (!all.has(m.mid.id)) m.mid = m.roots[0] ? { ...m.mid, id: m.roots[0].id } : null; // all others went
+    return;
   }
   m.order = m.roots.map((c) => c.id);
 }

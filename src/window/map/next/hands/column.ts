@@ -181,6 +181,7 @@ export interface Laid {
   at: ReadonlyMap<Id, Spot>; // the middle of each card
   free: ReadonlySet<Id>; // whom the app placed
   from: Plan['mid']; // who holds his place in the column
+  own: ReadonlyMap<Id, number>; // how high each of his column stands before it gives way to what he placed
   him: { y: number; left: number; card: number }; // how high he stands, and where what is nearest to him begins: all of it, and the cards
   sides: Sides;
   his: readonly { key: string; group: Id | null; spots: readonly string[]; y: number }[]; // what he placed, from above
@@ -325,6 +326,7 @@ export function lay(p: Plan, was: Laid | null): Laid {
   const own = pack(frame(new Map(), []), '', 0, p.mid ?? undefined); // as if he had moved nothing: so nothing that he does moves him
   const tops = own.filter((q) => !q.lead);
   const him = { y: tops.length ? (tops[0]!.y + tops.at(-1)!.y) / 2 : 0, left: Math.min(...tops.map((q) => q.x - q.u.left)), card: Math.min(...tops.map((q) => q.x - p.half)) };
+  const mine = new Map(tops.map((q) => [q.id, q.y]));
   const at = new Map<Id, Spot>();
   const sides: Sides = new Map();
 
@@ -377,11 +379,12 @@ export function lay(p: Plan, was: Laid | null): Laid {
       first = next ? { id: next.id, y: next.y } : { id: row[0]!.id, y: 0 };
     }
     const nodes = things.length || p.groups.length ? pack(f, '', 0, first) : own;
+    for (const q of nodes) if (!q.lead) mine.set(q.id, q.y);
     yieldTo(p, nodes, things, Math.max(0, nodes.findIndex((q) => q.id === first?.id)), sides, was);
     for (const q of nodes) at.set(q.id, { x: q.x, y: q.y }), free.add(q.id);
   }
   for (const t of things) if (!sides.has(t.key)) sides.set(t.key, was?.sides.get(t.key) ?? new Map());
-  return { at, free, from: first ?? null, him, sides, his: his.map((h) => ({ key: h.key, group: h.group, spots: h.spots, y: middle(things.find((t) => t.key === h.key)!.cards) })) };
+  return { at, free, from: first ?? null, own: mine, him, sides, his: his.map((h) => ({ key: h.key, group: h.group, spots: h.spots, y: middle(things.find((t) => t.key === h.key)!.cards) })) };
 }
 
 interface Stack {
