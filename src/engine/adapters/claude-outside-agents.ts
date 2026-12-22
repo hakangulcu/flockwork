@@ -67,6 +67,7 @@ export interface AgentNews {
 
 export class ClaudeOutsideAgents {
   readonly tree = new AgentTree(() => iso(this.at));
+  wroteMs = 0; // when one of them last wrote anything, by the time of its file
   private readonly dir: string;
   private readonly agents = new Map<string, Agent>();
   private readonly folders = new Map<string, { ms: number; journal: number }>();
@@ -231,7 +232,9 @@ export class ClaudeOutsideAgents {
 
   private async stat(a: Agent): Promise<void> {
     const st = await fs.stat(path.join(this.dir, a.name)).catch(() => null);
-    if (st) Object.assign(a, { wroteMs: Math.max(st.mtimeMs, a.finished ? 0 : a.metaMs), size: st.size, startMs: Math.min(a.startMs, st.birthtimeMs || st.mtimeMs) });
+    if (!st) return;
+    this.wroteMs = Math.max(this.wroteMs, st.mtimeMs);
+    Object.assign(a, { wroteMs: Math.max(st.mtimeMs, a.finished ? 0 : a.metaMs), size: st.size, startMs: Math.min(a.startMs, st.birthtimeMs || st.mtimeMs) });
   }
 
   // The steps in a part of an agent's own transcript.
