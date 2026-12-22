@@ -1,5 +1,5 @@
 // Unified diffs of the files a chat changes, for the full-size chat view.
-// Claude sends its own patch (tool_use_result.structuredPatch); agy sends old and new text, diffed here.
+// Claude sends its own patch (tool_use_result.structuredPatch), Codex a unified diff; agy sends old and new text, diffed here.
 
 import type { FileDiff } from '../../shared/protocol.js';
 
@@ -39,6 +39,17 @@ export function fromStructuredPatch(path: string, patch: unknown, created: boole
     }));
   if (!hunks.length) return null;
   return capped({ path, created, truncated: false, hunks });
+}
+
+// Codex's text of a changed file: hunks that begin "@@ -<old start>,<n> +<new start>,<n> @@".
+export function fromUnified(path: string, text: string): FileDiff {
+  const hunks: FileDiff['hunks'] = [];
+  for (const line of text.split('\n')) {
+    const head = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+    if (head) hunks.push({ oldStart: Number(head[1]), newStart: Number(head[2]), lines: [] });
+    else if (hunks.length && /^[ +-]/.test(line)) hunks.at(-1)!.lines.push(line);
+  }
+  return capped({ path, created: false, truncated: false, hunks });
 }
 
 function capped(diff: FileDiff): FileDiff {

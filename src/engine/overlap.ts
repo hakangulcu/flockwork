@@ -244,8 +244,7 @@ export class SameWorkWatch {
     private readonly againMs = AGAIN_MS,
   ) {
     this.kept = deps.store.setting(KEPT) ?? '';
-    const kept = saved(deps.store, KEPT);
-    if (!isMap(kept)) return;
+    const kept = mapOf(saved(deps.store, KEPT), (v): v is unknown => true);
     for (const [file, by, since] of listOf(kept.wrote, isWrote)) this.wrote.set(file, { by, since, seen: 0 });
     Object.assign(this.told, mapOf(kept.told, isTexts));
     Object.assign(this.open, mapOf(kept.open, isOpen));

@@ -1,4 +1,4 @@
-// The contract between the engine core and the provider adapters (Claude, Gemini).
+// The contract between the engine core and the provider adapters (Claude, Gemini, Codex).
 // The core only talks to chats through these types; the adapters only talk to the CLIs.
 
 import type { Process } from './common.js';
@@ -92,6 +92,8 @@ export interface StartOptions {
   readOnly: boolean;
   // What the company's rules forbid, for the CLI to refuse by itself: git push, or Auto chosen on its own screen.
   forbids?: { push?: true; auto?: true };
+  // Codex: folders that this chat may not read, as its sandbox lets it read the whole disk otherwise (codex-gate.ts).
+  closed?: string[];
   resumeSessionId: string | null; // continue this session; null = a new chat
   // Claude: pass --fork-session with --resume so the CLI forks under a new session id.
   forkSession?: boolean;
@@ -284,9 +286,11 @@ export interface FollowCursor {
   step: { text: string; since: IsoTime } | null;
   claudeCalls?: { callId: string; name: string; stepText: string; since: IsoTime; edit?: boolean; input?: Record<string, unknown> }[];
   geminiCalls?: { callId: string; name: string; stepText: string; since: IsoTime; args: Record<string, unknown> }[];
+  // Codex. shown: the transcript has the call. behind: it runs on, and the model got its first result.
+  codexCalls?: { callId: string; name: string; stepText: string; since: IsoTime; shown?: true; behind?: true }[];
   lastActivityMs?: number;
   tasks?: { id: string; text: string; since: IsoTime }[]; // Gemini: what runs on behind its turn: commands and subagents
-  agents?: Record<string, number>; // Claude: the offset in the file of each subagent
+  agents?: Record<string, number>; // Claude and Codex: the offset in the file of each subagent
   // The app's own turns are in the same file. own: one runs, or the app ended in it. floor: up to this time the lines are in
   // the transcript already; with `gate` they are up to the next prompt.
   own?: boolean;

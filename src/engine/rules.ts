@@ -20,7 +20,7 @@ export interface MergedRules {
   maxChatAgeMinutes: Ruled<number> | null;
   handover: LimitHandoverRule | null;
   text: string;
-  closed?: Partial<Record<Provider, string>>; // no rule of the user's in the window: why this provider may not work here (grok-gate.ts)
+  closed?: Partial<Record<Provider, string>>; // no rule of the user's in the window: why this provider may not work here (grok-gate.ts, codex-gate.ts)
   policy?: PlacedPolicy | null; // the company's rules for this place: they lie over all of these, and only make tighter
 }
 

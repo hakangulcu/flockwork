@@ -113,6 +113,8 @@ describe('a card', () => {
     expect(least).toContain('2 agents at work');
     expect(least).not.toContain('14 agents<');
     expect(formIn(many.forms, 0)).toBe(many.forms.at(-1));
+    const cut = modelOf([chat('a', { state: 'working', agents: [agent('g0', 'stopped')] })]);
+    expect(html(cut, cut.chat('a')!, formsOf(cut, cut.chat('a')!, false)[0]!.h)).toContain('title="g0: Stopped');
   });
 
   it('keeps what the user has to do for it, however little room there is', () => {
@@ -198,9 +200,11 @@ describe('the agents of a chat', () => {
     expect(short(['big'])).toHaveLength(4 + 8);
   });
 
-  it('names agents that were stopped, and does not call them done', () => {
-    const agents = (['stopped', 'done'] as const).map((state) => ({ state }) as ChatAgent);
-    expect([countsText(agents), tallyText(agents), tallyText(agents.slice(0, 1))]).toEqual(['1 stopped, 1 done', '1 stopped, 1 done', '1 stopped']);
+  it('that were stopped are named so, neither done nor failed', () => {
+    const of = (...states: ChatAgent['state'][]) => states.map((s, i) => agent(`g${i}`, s));
+    expect([countsText, tallyText].map((text) => text(of('stopped', 'stopped')))).toEqual(['2 stopped', '2 stopped']);
+    expect([countsText, tallyText].map((text) => text(of('done', 'stopped')))).toEqual(['1 done, 1 stopped', '1 done, 1 stopped']);
+    expect(tallyText(of('done', 'done'))).toBe('all done');
   });
 
   it('stand once: unfolded as a tree, with the whole name of the chat, they are not on the card too', () => {
