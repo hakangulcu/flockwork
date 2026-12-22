@@ -1,8 +1,8 @@
 // accounts.json in the data folder names the accounts the app uses.
 // On every start (and on a rescan from Setup) the engine looks for the CLIs and config folders on this Mac and adds
 // the ones accounts.json does not list yet; it never removes or renames what the file holds.
-// It only reads folder names here: nothing is ever written into ~/.claude*, ~/.gemini. Grok is not looked for: the user
-// switches it on first (grok-gate.ts), and adds each account.
+// It only reads folder names here: nothing is ever written into ~/.claude*, ~/.gemini. Grok and Codex are not looked for: the
+// user switches them on first (grok-gate.ts, codex-gate.ts), and adds each account.
 
 import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -23,7 +23,7 @@ export const CLAUDE_SHARED_ITEMS = [...CLAUDE_SETTINGS_ITEMS, ...CLAUDE_TOOLS_IT
 
 export const LOCAL_ACCOUNT_MARKER = '.orchestrator-local';
 
-const PROVIDERS: readonly unknown[] = ['claude', 'gemini', 'local', 'grok'] satisfies Provider[];
+const PROVIDERS: readonly unknown[] = ['claude', 'gemini', 'local', 'grok', 'codex'] satisfies Provider[];
 const isProvider = (p: unknown): p is Provider => PROVIDERS.includes(p);
 
 export interface AccountEntry {
@@ -69,6 +69,9 @@ const isDir = (p: string): boolean => {
 const holdsClaudeConfig = (dir: string): boolean =>
   ['.claude.json', 'settings.json', '.credentials.json', 'projects'].some((f) => existsSync(path.join(dir, f)));
 
+// Claude Code itself was here. A settings.json alone may be of another program: ~/.claude-mem has one.
+const usedByClaude = (dir: string): boolean => ['.claude.json', '.credentials.json', 'projects'].some((f) => existsSync(path.join(dir, f)));
+
 // A folder holds a Gemini (agy) config when it is an agy HOME containing .gemini/antigravity-cli or .gemini/config.
 const holdsGeminiConfig = (dir: string): boolean =>
   ['antigravity-cli', 'config'].some((f) => isDir(path.join(dir, '.gemini', f)));
@@ -103,6 +106,7 @@ export function defaultLook(provider: Provider, configDir: string | null): Accou
     return { color: others[hash % others.length]!, icon: 'diamond' };
   }
   if (provider === 'grok') return { color: 'teal', icon: 'diamond' };
+  if (provider === 'codex') return { color: 'green', icon: 'circle' };
   if (!configDir) return { color: 'blue', icon: 'briefcase' };
   const base = path.basename(configDir).toLowerCase();
   if (base === '.claude-personal') return { color: 'orange', icon: 'person' };
@@ -143,7 +147,7 @@ export function detectAccounts(home: string, pathEnv: string): AccountEntry[] {
   for (const name of names) {
     const m = /^\.claude-(.+)$/.exec(name);
     const dir = path.join(home, name);
-    if (!m || !isDir(dir) || existsSync(path.join(dir, LOCAL_ACCOUNT_MARKER)) || !holdsClaudeConfig(dir)) continue;
+    if (!m || !isDir(dir) || existsSync(path.join(dir, LOCAL_ACCOUNT_MARKER)) || !usedByClaude(dir)) continue;
     const label = m[1]!.charAt(0).toUpperCase() + m[1]!.slice(1);
     found.push({ name: `Claude ${label}`, provider: 'claude', configDir: dir });
   }
@@ -191,13 +195,21 @@ export function unusableAccountFolders(home: string, known: ReadonlySet<string>)
     } catch (err) {
       return [{ provider, folder, reason: `${folder} looks like an account but cannot be read (${(err as NodeJS.ErrnoException).code ?? 'unknown error'}).` }];
     }
-    if (!applyUnfinished(provider, dir)) return [];
+    if (!applyUnfinished(provider, dir)) {
+      if (provider !== 'claude' || !holdsClaudeConfig(dir) || usedByClaude(dir)) return [];
+      return [{ provider, folder, reason: `${folder} has a settings.json, but Claude Code was never used in it, so it is not taken as an account. If it is one, add an account named "${m[2]}".` }];
+    }
     return [{ provider, folder, reason: `${folder} was not set up completely, so it is not an account yet. Add an account named "${m[2]}" to finish it.` }];
   });
 }
 
 export function accountKey(entry: Pick<AccountEntry, 'provider' | 'configDir'>): string {
   return `${entry.provider}:${entry.configDir ?? ''}`;
+}
+
+export function accountOfKey(key: string): Pick<AccountEntry, 'provider' | 'configDir'> {
+  const at = key.indexOf(':');
+  return { provider: key.slice(0, at) as Provider, configDir: key.slice(at + 1) || null };
 }
 
 // Canonical key for matching an account regardless of "~", trailing slashes, symlinks, or macOS letter case.
@@ -210,12 +222,12 @@ export function normalizedAccountKey(entry: Pick<AccountEntry, 'provider' | 'con
     const norm = full === realPath(path.resolve(home)) ? null : full;
     return `gemini:${norm ?? ''}`;
   }
-  const norm = full === realPath(path.join(home, `.${entry.provider}`)) ? null : full; // ~/.claude or ~/.grok
+  const norm = full === realPath(path.join(home, `.${entry.provider}`)) ? null : full; // ~/.claude, ~/.grok or ~/.codex
   return `${entry.provider}:${norm ?? ''}`;
 }
 
 // The same account whatever way accounts.json spells its folder: "~/.claude-personal" / "~/.gemini-personal",
-// the full path, or the CLI's default home (~/.claude for Claude, ~ for Gemini, ~/.grok for Grok).
+// the full path, or the CLI's default home (~/.claude for Claude, ~ for Gemini, ~/.grok for Grok, ~/.codex for Codex).
 export function sameAccount(a: Pick<AccountEntry, 'provider' | 'configDir'>, b: Pick<AccountEntry, 'provider' | 'configDir'>, home: string): boolean {
   if (a.provider !== b.provider) return false;
   return normalizedAccountKey(a, home) === normalizedAccountKey(b, home);
@@ -253,6 +265,17 @@ export function parseRemovedAccounts(raw: string | undefined): RemovedAccount[] 
   }
 }
 
+// Throws when a folder that is there cannot be the one of an account to add: another program's, or a local model's.
+export function assertAccountFolder(provider: 'claude' | 'gemini', full: string, home: string): void {
+  const label = full.startsWith(home + path.sep) ? `~/${full.slice(home.length + 1)}` : full;
+  if (!isDir(full)) throw new Error(`${label} already exists and is not a folder.`);
+  if (existsSync(path.join(full, LOCAL_ACCOUNT_MARKER))) throw new Error(`${label} belongs to a local model. Choose another name.`);
+  if (applyUnfinished(provider, full)) return; // the app's own, not finished yet
+  if (!(provider === 'gemini' ? holdsGeminiConfig : holdsClaudeConfig)(full)) {
+    throw new Error(`${label} already exists and is not a ${provider === 'gemini' ? 'Gemini' : 'Claude'} config folder.`);
+  }
+}
+
 // Creates a new Claude account folder at `dir` (0700), never overwriting anything that already exists.
 // If `dir` already exists, it is used only when it already holds a Claude config, nothing in it is changed,
 // and its real on-disk path (exact case/symlinks resolved via realpathSync.native) is returned as `configDir`.
@@ -266,7 +289,6 @@ export function createClaudeAccountFolder(
   const mkdir = ops.mkdir ?? mkdirSync;
   const symlink = ops.symlink ?? symlinkSync;
   const full = path.resolve(expandHome(dir, home));
-  const label = full.startsWith(home + path.sep) ? `~/${full.slice(home.length + 1)}` : full;
   let exists = false;
   try {
     lstatSync(full);
@@ -275,8 +297,7 @@ export function createClaudeAccountFolder(
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
   }
   if (exists) {
-    if (!isDir(full)) throw new Error(`${label} already exists and is not a folder.`);
-    if (!holdsClaudeConfig(full)) throw new Error(`${label} already exists and is not a Claude config folder.`);
+    assertAccountFolder('claude', full, home);
     return { created: false, configDir: realPath(full) };
   }
   const choices =
@@ -334,7 +355,6 @@ export function createGeminiAccountFolder(
   const mkdir = ops.mkdir ?? mkdirSync;
   const symlink = ops.symlink ?? symlinkSync;
   const full = path.resolve(expandHome(dir, home));
-  const label = full.startsWith(home + path.sep) ? `~/${full.slice(home.length + 1)}` : full;
   if (realPath(full) === realPath(path.join(home, '.gemini'))) {
     throw new Error('Cannot use ~/.gemini as a Gemini account folder: configDir is agy\'s HOME (use ~/.gemini-<name> instead).');
   }
@@ -352,8 +372,7 @@ export function createGeminiAccountFolder(
   const shareTools = typeof shareSettings === 'boolean' ? shareSettings : shareSettings.tools === true;
   const anyShare = shareRules || shareTools;
   if (exists) {
-    if (!isDir(full)) throw new Error(`${label} already exists and is not a folder.`);
-    if (!holdsGeminiConfig(full)) throw new Error(`${label} already exists and is not a Gemini config folder.`);
+    assertAccountFolder('gemini', full, home);
     const realDir = realPath(full);
     const existingManifest = readManagedManifestState(realDir);
     if (existingManifest.status === 'missing') {
@@ -465,6 +484,21 @@ export function createGrokAccountFolder(dir: string, home: string): { created: b
   return { created: true, configDir: full };
 }
 
+// A folder of its own for a further Codex account, with its sign-in in it: Codex may keep that in the Mac's keychain otherwise,
+// where the accounts could not be told apart by their folders.
+export function createCodexAccountFolder(dir: string, home: string): { created: boolean; configDir: string } {
+  const full = path.resolve(expandHome(dir, home));
+  const label = `~/${path.basename(full)}`;
+  if (existsSync(full)) {
+    if (!isDir(full)) throw new Error(`${label} already exists and is not a folder.`);
+    if (!['config.toml', 'auth.json', 'sessions'].some((f) => existsSync(path.join(full, f)))) throw new Error(`${label} already exists and is not a Codex folder.`);
+    return { created: false, configDir: realPath(full) };
+  }
+  mkdirSync(full, { mode: 0o700 });
+  writeFileSync(path.join(full, 'config.toml'), 'cli_auth_credentials_store = "file"\n', { mode: 0o600 });
+  return { created: true, configDir: full };
+}
+
 // Reads accounts.json and adds the accounts found on this Mac that it does not list yet (and writes it back if it
 // added any, or if there was none). Entries and fields the user wrote stay as they are; hiddenKeys keeps removed
 // accounts from being re-added by detection.
@@ -476,7 +510,7 @@ export function loadAccountEntries(dataDir: string, home: string, pathEnv: strin
   const defaultGeminiDot = realPath(path.join(home, '.gemini'));
   const entries = raw.map((a: Partial<AccountEntry> | null, i): AccountEntry => {
     if (typeof a?.name !== 'string' || !isProvider(a.provider)) {
-      throw new Error(`${file}: entry ${i} needs a name and a provider ("claude", "gemini", "local" or "grok")`);
+      throw new Error(`${file}: entry ${i} needs a name and a provider ("claude", "gemini", "local", "grok" or "codex")`);
     }
     const configDir = typeof a.configDir === 'string' ? a.configDir : null;
     if (a.provider === 'gemini' && configDir && realPath(path.resolve(expandHome(configDir, home))) === defaultGeminiDot) {
@@ -493,14 +527,17 @@ export function loadAccountEntries(dataDir: string, home: string, pathEnv: strin
   const added = detectAccounts(home, pathEnv).filter(
     (d) => !entries.some((e) => sameAccount(e, d, home)) && !hiddenKeys.has(normalizedAccountKey(d, home)) && !(d.configDir && applyUnfinished(d.provider, d.configDir)),
   );
-  // A found account whose name is taken gets a number: names stay unique.
+  // A found account whose name is taken gets a number: names stay unique. A folder that a link gives a second name is
+  // one account, the default one where it is that (it is found first).
+  const listed = raw.length;
   for (const entry of added) {
+    if (entries.some((e) => sameAccount(e, entry, home))) continue;
     let name = entry.name;
     for (let n = 2; entries.some((e) => nameKey(e.name) === nameKey(name)); n++) name = `${entry.name} ${n}`;
     entries.push({ ...entry, name });
     raw.push({ ...entry, name });
   }
-  if (!had || added.length) writeJson(file, raw);
+  if (!had || raw.length > listed) writeJson(file, raw);
   return entries;
 }
 
@@ -568,15 +605,17 @@ export function addAccountEntry(dataDir: string, entry: AccountEntry, home: stri
   }
 }
 
-// Unlists an account from accounts.json. Never deletes its folder or signs out.
-export function removeAccountEntry(dataDir: string, entry: Pick<AccountEntry, 'provider' | 'configDir'>, home: string): void {
+// Unlists an account from accounts.json. Never deletes its folder or signs out. Another line can name the same folder
+// (one is a link to the other): that account stays. A line the user spelled anew meanwhile goes by its name.
+export function removeAccountEntry(dataDir: string, entry: Pick<AccountEntry, 'provider' | 'configDir' | 'name'>, home: string): void {
   const file = path.join(dataDir, 'accounts.json');
   if (!existsSync(file)) return;
   const raw = readJson(file);
   if (!Array.isArray(raw)) throw new Error(`${file} must hold an array of accounts`);
   const list = raw as Partial<AccountEntry>[];
-  const kept = list.filter(
-    (a) => !(a.provider === entry.provider && sameAccount({ provider: a.provider, configDir: typeof a.configDir === 'string' ? a.configDir : null }, entry, home)),
-  );
+  const same = list.filter((a) => a.provider === entry.provider && sameAccount({ provider: a.provider, configDir: typeof a.configDir === 'string' ? a.configDir : null }, entry, home));
+  const exact = same.filter((a) => (typeof a.configDir === 'string' ? a.configDir : null) === entry.configDir);
+  const gone = exact.length ? exact : same.filter((a) => a.name === entry.name);
+  const kept = list.filter((a) => !gone.includes(a));
   if (kept.length !== list.length) writeJson(file, kept);
 }

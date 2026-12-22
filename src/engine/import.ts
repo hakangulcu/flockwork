@@ -227,10 +227,16 @@ export function resolveImportedModel(account: Account, rawModel: string | null):
   if (account.provider === 'claude') {
     const lower = candidate.toLowerCase();
     const byLabel = account.models.find((m) => m.label.toLowerCase() === lower);
+    const key = modelKey(account, candidate);
+    const sameVersion = key ? account.models.find((m) => modelKey(account, m.id) === key) : undefined;
     const fam = claudeFamily(candidate);
     const byFamily = fam ? account.models.find((m) => m.id.toLowerCase().includes(fam) || m.label.toLowerCase().includes(fam)) : undefined;
-    const matched = byLabel ?? byFamily;
-    if (matched) return { model: matched.id, effort: null, note: null };
+    const matched = byLabel ?? sameVersion ?? byFamily;
+    if (matched) {
+      const has = modelKey(account, matched.id);
+      const other = matched !== byLabel && key && has && has !== key;
+      return { model: matched.id, effort: null, note: other ? `${account.name} does not offer model ${trimmed}, so it continues on ${matched.label}.` : null };
+    }
   }
   return {
     model: fallback,

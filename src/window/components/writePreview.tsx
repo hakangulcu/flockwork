@@ -1,7 +1,7 @@
 // The tool input on an ask-first card: for a Write, the file and the first lines it would write;
 // for an Edit, the lines it takes out and puts in.
 import { literal } from '../literal';
-import { allOf, fileOf, inputText, writePreview, type DiffRow } from '../model';
+import { allOf, asksToo, fileOf, inputText, writePreview, type DiffRow } from '../model';
 
 function Rows({ rows, edit }: { rows: DiffRow[]; edit: boolean }) {
   if (!edit) return <>{literal(rows.map((r) => r.t).join('\n'))}</>;
@@ -20,9 +20,22 @@ function Rows({ rows, edit }: { rows: DiffRow[]; edit: boolean }) {
 // all: every line is there, and nothing folds: Allow counts once the end of it was seen.
 export function ToolInput({ tool, input, all }: { tool: string; input: unknown; all?: boolean }) {
   const p = writePreview(tool, input);
-  if (!p) return <code className="literal">{literal(fileOf(tool, input) ? allOf(input) : inputText(tool, input))}</code>;
+  const too = asksToo(tool, input).map((t) => (
+    <p key={t} className="literal">
+      {literal(t)}
+    </p>
+  ));
+  if (!p) {
+    return (
+      <>
+        {too}
+        <code className="literal">{literal(fileOf(tool, input) ? allOf(input) : inputText(tool, input))}</code>
+      </>
+    );
+  }
   return (
     <>
+      {too}
       {p.path && <code className="literal">{literal(p.path)}</code>}
       <pre className="writes literal" aria-label={p.edit ? 'What it will change' : 'What it will write'}>
         {p.head.length ? <Rows rows={all ? [...p.head, ...p.rest] : p.head} edit={p.edit} /> : '(empty)'}

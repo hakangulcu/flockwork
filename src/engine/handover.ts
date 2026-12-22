@@ -162,23 +162,20 @@ export function pickHandoverAccount(input: PickHandoverInput): Account | null {
     ) {
       continue;
     }
-    // From one Grok account to another only the user moves a chat, whatever the rules list.
-    if (currentAccount?.provider === 'grok' && account.provider === 'grok') continue;
+    // From one Grok or Codex account to another only the user moves a chat, whatever the rules list.
+    if ((account.provider === 'grok' || account.provider === 'codex') && currentAccount?.provider === account.provider) continue;
     if (accountRefusal(input.rules, account)) continue;
     if (input.currentAccountId && input.isWalled?.(input.currentAccountId, id)) continue;
     if (input.cannotRun(account)) continue;
     const lim = input.limits.get(id);
     if (isAccountFull(lim, input.now).full) continue;
-    if (input.requiredModel) {
-      if (isModelFull(lim, input.requiredModel, input.now).full) continue;
-      if (currentAccount && input.currentModel) {
-        const mapped = mapModelAndEffort(currentAccount, account, input.currentModel, input.currentEffort ?? null, input.rules);
-        if (!sameModelFamily(currentAccount, input.currentModel, account, mapped.model)) continue;
-        const mappedKey = claudeModelKey(mapped.model, account.models);
-        if (mappedKey && isModelFull(lim, mappedKey, input.now).full) continue;
-      } else if (input.currentProvider !== null && account.provider !== input.currentProvider) {
-        continue;
-      }
+    if (isModelFull(lim, input.requiredModel, input.now).full) continue;
+    if (currentAccount && input.currentModel) {
+      const mapped = mapModelAndEffort(currentAccount, account, input.currentModel, input.currentEffort ?? null, input.rules);
+      if (input.requiredModel && !sameModelFamily(currentAccount, input.currentModel, account, mapped.model)) continue;
+      if (isModelFull(lim, claudeModelKey(mapped.model, account.models), input.now).full) continue; // the model it would have there
+    } else if (input.requiredModel && input.currentProvider !== null && account.provider !== input.currentProvider) {
+      continue;
     }
     eligible.push({
       account,

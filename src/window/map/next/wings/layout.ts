@@ -32,7 +32,7 @@ function cardOf(m: Model, c: Chat): Card {
   }
   c.room = Math.max(c.room, c.asks === null && !c.askH ? say.length : 0);
   let rows = c.asks === null && !c.askH ? c.room : say.length; // buttons over the canvas bring their own words
-  const foot: Card['foot'] = [];
+  let foot: Card['foot'] = [];
   if (close || level(m, 'foot') || c.kids.length || c.big) {
     const leads = c.kids.length;
     if (leads) foot.push({ text: `Leads ${plural(leads, 'chat')}${n.work ? ` and ${plural(n.work, 'agent')}` : ''}`, is: 'work' });
@@ -53,6 +53,7 @@ function cardOf(m: Model, c: Chat): Card {
   const high = () => 44 + nm.length * 24 * Z + ab.length * 20 * Z + (rows ? 8 + rows * 21 * Z : 0) + (c.askH ? c.askH + 12 : 0) + (foot.length ? 14 + 18 : 0) + 18 + (end ? 24 * Z : 0);
   // What can also be read in the side goes first; what he must answer never does.
   const less = [
+    () => c.askH && (foot = foot.filter((f) => f.is !== 'over')),
     () => (ab = ab.length ? wrap(m, about, size, 400, room, 1) : ab),
     () => (end = ''),
     () => (ab = []),
@@ -65,7 +66,7 @@ function cardOf(m: Model, c: Chat): Card {
 }
 
 // Among many chats, one that needs nothing from him and is not looked at is shown in few lines.
-const brisk = (m: Model, c: Chat): boolean => m.chats.length > one(m, 'many') && c.asks === null && !c.askH && c.now.state !== 'crashed' && ![m.first, m.unfolded, m.sel].includes(c.id);
+const brisk = (m: Model, c: Chat): boolean => m.chats.length > one(m, 'many') && !c.kept && c.asks === null && !c.askH && c.now.state !== 'crashed' && ![m.first, m.unfolded, m.sel].includes(c.id);
 
 // Whole sentences only: as many as stand in the lines there are. One long sentence may take two more.
 function whole(m: Model, s: string, room: number): string[] {
@@ -134,6 +135,7 @@ export function layout(m: Model): void {
     const high = c.listOn ? cameOf(m, c) : 0;
     ease(m, c, 'listH', c.listOn ? 30 + (1 + (doneIn(c) > c.listN ? 1 : 0)) * 27 * m.Z + high : 0, 5);
     c.t = cardOf(m, c);
+    if (c.asks !== null || c.askH) c.kept = Math.max(c.kept, c.t.h);
     ease(m, c, 'h', c.t.h, 7);
     wings(m, c);
     fold(m, c);
@@ -220,8 +222,9 @@ function wings(m: Model, c: Chat): void {
   const bottom = 34; // under the spine there are no words
   ease(m, c, 'lane', kids && c.agents.length ? 1 : 0, 5);
   c.ext = { L: H, R: H };
-  c.U = c.h! / 2;
-  c.D = c.h! / 2 + (c.listOn ? c.listH! : 0);
+  const high = Math.max(c.h!, c.kept);
+  c.U = high / 2;
+  c.D = high / 2 + (c.listOn ? c.listH! : 0);
   if (!c.agents.length) return;
   if (!m.alive) c.lev = { L: 0, R: 0 };
   if (calm(m, c)) return calmWings(m, c);
@@ -335,8 +338,9 @@ function fold(m: Model, c: Chat): void {
   c.ext.L = lerp(H, c.ext.L, c.open);
   c.ext.R = lerp(right, c.ext.R, c.open);
   c.bow.R = lerp(right, c.bow.R || right, c.open);
-  c.U = lerp(c.h! / 2, c.U, c.open);
-  c.D = lerp(c.h! / 2, c.D, c.open);
+  const high = Math.max(c.h!, c.kept);
+  c.U = lerp(high / 2, c.U, c.open);
+  c.D = lerp(high / 2, c.D, c.open);
 }
 export function foldedWords(m: Model, c: Chat): string[] {
   const n = countOf(m, c.agents);

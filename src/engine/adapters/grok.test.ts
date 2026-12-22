@@ -56,6 +56,8 @@ const done = (id: string, more: object = {}) => ({ update: { sessionUpdate: 'too
 describe('grok adapter', () => {
   it('opens a session on the cached sign-in, asked first and under a name of its own, and maps a turn', async () => {
     process.env.XAI_API_KEY = 'paid';
+    const { http_proxy: proxy } = process.env;
+    process.env.http_proxy = 'http://proxy.example:8080';
     const { start, requests, records, dir } = setup({
       turns: [[
         { think: 'Thinking' },
@@ -69,11 +71,16 @@ describe('grok adapter', () => {
         { say: 'All done' },
       ]],
     });
-    const chat = await start({ effort: 'max' }).finally(() => delete process.env.XAI_API_KEY);
+    const chat = await start({ effort: 'max' }).finally(() => {
+      delete process.env.XAI_API_KEY;
+      if (proxy === undefined) delete process.env.http_proxy;
+      else process.env.http_proxy = proxy;
+    });
     const rec = recorder(chat);
     chat.prompt('Go');
     const end = await rec.waitFor(ended);
-    const { args, env } = records()[0];
+    const { args, env, noProxy } = records()[0];
+    expect(noProxy).toMatch(/127\.0\.0\.1,localhost$/); // or the proxy gets the chat's secret
     expect(args).toEqual(['--no-auto-update', '--permission-mode', 'default', 'agent', '--no-leader', 'stdio']);
     expect(env).toEqual({ GROK_HOME: path.join(dir, '.grok'), GROK_CLAUDE_HOOKS_ENABLED: '0', GROK_CLAUDE_MCPS_ENABLED: '0', GROK_CURSOR_HOOKS_ENABLED: '0', GROK_CURSOR_MCPS_ENABLED: '0' });
     expect(requests('authenticate')).toEqual([{ methodId: 'cached_token', _meta: { headless: true } }]);
@@ -104,6 +111,7 @@ describe('grok adapter', () => {
       { ask: edit('e2', '../other/a.ts') },
       { ask: edit('e3', '.git/hooks/pre-commit') },
       { ask: shell('c1', { rawInput: { command: 'rm x', tool_name: `${name}__tell` } }) }, // a command stays a command
+      { ask: shell('c2', { title: 'mcp__orch__x; rm -rf ~/work' }) }, // also when its title begins like a tool of the app
       // Other servers, with names like the app's.
       { ask: mcpCall('m2', `${name}__x__list_chats`) },
       { ask: mcpCall('m3', 'orch__x__list_chats') },
@@ -116,14 +124,14 @@ describe('grok adapter', () => {
     const chat = await start({ permissionMode: 'accept_edits' });
     const rec = recorder(chat);
     chat.prompt('Go');
-    for (const n of [1, 2, 3, 4, 5, 6]) chat.answerPermission((await ask(rec, 'permission_request', n)).requestId, n < 6);
+    for (const n of [1, 2, 3, 4, 5, 6, 7]) chat.answerPermission((await ask(rec, 'permission_request', n)).requestId, n < 7);
     await rec.waitFor(ended);
-    expect(answers().map((a) => a.outcome.optionId)).toEqual([...Array(7).fill('allow-once'), 'reject-once']);
-    expect(items(rec.events).flatMap((i) => (i.type === 'permission_request' ? [i.tool] : []))).toEqual(['Edit', 'Edit', 'Shell', expect.stringMatching(/^mcp__orch-[0-9a-f]{8}__x__list_chats$/), 'mcp__other-orch__x__list_chats', 'mcp__other-orch__list_chats']);
+    expect(answers().map((a) => a.outcome.optionId)).toEqual([...Array(8).fill('allow-once'), 'reject-once']);
+    expect(items(rec.events).flatMap((i) => (i.type === 'permission_request' ? [i.tool] : []))).toEqual(['Edit', 'Edit', 'Shell', 'mcp__orch__x; rm -rf ~/work', expect.stringMatching(/^mcp__orch-[0-9a-f]{8}__x__list_chats$/), 'mcp__other-orch__x__list_chats', 'mcp__other-orch__list_chats']);
   });
 
   it('lets a chat that reads only change nothing, in any mode, and tells it why, also when Grok ends the turn at a no', async () => {
-    const { start, records, requests, answers } = setup({ turns: [[{ ask: shell('c1') }, { ask: edit('e1', 'a.ts') }], [{ say: 'I cannot.' }]] });
+    const { start, records, requests, answers } = setup({ turns: [[{ ask: shell('c1') }, { ask: { ...edit('e1', 'a.ts'), title: 'mcp__orch__a.ts' } }], [{ say: 'I cannot.' }]] });
     const chat = await start({ readOnly: true, permissionMode: 'auto' });
     const rec = recorder(chat);
     chat.prompt('Go');
@@ -190,8 +198,15 @@ describe('grok adapter', () => {
     expect(await chat.setPermissionMode('auto')).toBeUndefined();
     expect(live.requests('session/set_mode')).toMatchObject([{ modeId: 'auto' }]);
 
-    const fixed = setup({ refuse: { 'session/set_mode': { message: 'Method not found', code: -32601 } } });
-    expect(await (await fixed.start()).setPermissionMode('auto')).toBe('restart');
+    const fixed = setup({ turns: [[{ ask: shell('c1') }]], refuse: { 'session/set_mode': { message: 'Method not found', code: -32601 } } });
+    const asks = await fixed.start();
+    const rec = recorder(asks);
+    asks.prompt('Go');
+    const { requestId } = await ask(rec, 'permission_request');
+    expect(await asks.setPermissionMode('auto')).toBe('restart');
+    asks.answerPermission(requestId, false); // still open: Auto counts from the next start
+    await rec.waitFor(ended);
+    expect([JSON.stringify(fixed.answers()), rec.events.some((e) => e.type === 'request_closed')]).toEqual([expect.stringContaining('reject'), false]);
     await fixed.start({ permissionMode: 'auto', resumeSessionId: '01a15c7b-0000-7000-8000-000000000001' });
     const [, again] = fixed.records().filter((r) => r.kind === 'start');
     expect(again.args).toContain('auto');

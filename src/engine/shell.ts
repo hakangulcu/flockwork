@@ -3,7 +3,9 @@
 
 import { spawn } from 'node:child_process';
 import { stripVTControlCharacters } from 'node:util';
+import { ask } from '../main/shell-lines.js';
 import { chatEnv, killTree } from './adapters/common.js';
+import { ENGINE_MARK, signalGroup, watchGroup } from './adapters/own-group.js';
 import { quoteMarkers } from './letters.js';
 
 const KILL_GRACE_MS = 3_000;
@@ -36,21 +38,22 @@ export function userEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
+// Adds the folders that the user's shell has on its PATH now and `env` has not: Homebrew or a Node version can be newer than
+// the terminal the app was started from. As in a new terminal window: login and interactive, since nvm stands in .zshrc.
+export async function addShellPath(env: NodeJS.ProcessEnv): Promise<void> {
+  const said = await ask(env.SHELL || '/bin/zsh', ['-ilc', 'echo; echo its-path; /usr/bin/printenv PATH'], userEnv());
+  const now = /^its-path\n(\/.*)$/m.exec(said ?? '')?.[1]?.split(':') ?? [];
+  const has = (env.PATH ?? '').split(':').filter(Boolean);
+  env.PATH = [...has, ...now.filter((dir) => dir.startsWith('/') && !has.includes(dir))].join(':');
+}
+
 export function runShell(command: string, cwd: string, onOutput: (text: string) => void): ShellRun {
-  const child = spawn(process.env.SHELL || '/bin/sh', ['-lc', command], { cwd, env: userEnv(), stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  const child = spawn(process.env.SHELL || '/bin/sh', ['-lc', command], { cwd, env: { ...userEnv(), [ENGINE_MARK]: process.env[ENGINE_MARK] }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   const group = child.pid;
   let ended: string | null = null;
-  let over = false; // the group's number may belong to others then
   for (const stream of [child.stdout, child.stderr]) stream.setEncoding('utf8').on('data', onOutput);
-  const signal = (sig: NodeJS.Signals | 0): boolean => {
-    try {
-      if (!group || over) return false;
-      process.kill(-group, sig);
-      return true;
-    } catch {
-      return false; // no process of the group is left
-    }
-  };
+  const signal = (sig: NodeJS.Signals | 0): boolean => signalGroup(child, sig);
+  const empty = watchGroup(child);
   const until = async (ms: number) => {
     const limit = Date.now() + ms;
     while (signal(0) && Date.now() < limit) await new Promise((r) => setTimeout(r, 50));
@@ -62,10 +65,10 @@ export function runShell(command: string, cwd: string, onOutput: (text: string) 
   });
   // Children can outlive the shell (one that ignores SIGTERM waits for the SIGKILL): the group is watched until it is gone.
   const gone = done.then(async ({ error }) => {
-    while (signal(0)) await new Promise((r) => setTimeout(r, 200).unref());
-    over = true;
+    if (error) return;
+    await empty;
     // A process in another group can hold the pipes open for good.
-    if (!error) await Promise.race([closed, new Promise((r) => setTimeout(r, OUTPUT_GRACE_MS))]);
+    await Promise.race([closed, new Promise((r) => setTimeout(r, OUTPUT_GRACE_MS))]);
   });
   const stop = (why: string) => {
     if (ended !== null || !signal('SIGTERM')) return;
@@ -81,7 +84,7 @@ export function runShell(command: string, cwd: string, onOutput: (text: string) 
       if (ended === null && group && child.exitCode === null && child.signalCode === null) {
         // Looks first, then sends SIGTERM: once the shell is gone nobody can tell what it started in other groups.
         ended = why;
-        await killTree({ pid: group }, KILL_GRACE_MS);
+        await killTree(child, KILL_GRACE_MS);
       } else {
         stop(why);
         await until(KILL_GRACE_MS);

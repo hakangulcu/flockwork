@@ -6,7 +6,7 @@ import { Said, Sign, Time, Who, lasted } from '../calm/parts';
 import { RequestButton } from '../components/AllowButton';
 import { QuestionCard } from '../components/chat';
 import type { HomeAct } from '../components/Home';
-import { AllowRead, WholeRequest, useRead } from '../components/WholeRequest';
+import { AllowRead, WholeRequest, fits, useRead } from '../components/WholeRequest';
 import { mergeAsks, share, type Merges } from '../home';
 import type { Model } from '../model';
 import { sameThing, type Thing } from '../side/thing';
@@ -506,12 +506,12 @@ function Ask({ p, w, does }: { p: Piece; w: Waiting; does: Does }) {
   if (ask)
     return (
       <div className="hn-ask">
-        <QuestionCard id={`${card.id}:${ask.requestId}`} questions={ask.questions} raw={ask.raw} onAnswer={(answers) => does.answer(p, answers ? Object.values(answers).join(', ') : 'Go on without an answer', { do: 'answer', chatId: card.id, requestId: ask.requestId, answers })} />
+        <QuestionCard atOnce id={`${card.id}:${ask.requestId}`} questions={ask.questions} raw={ask.raw} onAnswer={(answers) => does.answer(p, answers ? Object.values(answers).join(', ') : 'Go on without an answer', { do: 'answer', chatId: card.id, requestId: ask.requestId, answers })} />
       </div>
     );
   if (pending) {
     const key = `${card.id}:${pending.requestId}`;
-    const all = !!reading.read?.end;
+    const all = fits(reading);
     return (
       <div className="hn-ask">
         <WholeRequest first className="hn-whole" reading={reading} tool={pending.tool} input={pending.input} about={about} />

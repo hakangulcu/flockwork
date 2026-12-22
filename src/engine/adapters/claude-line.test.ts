@@ -32,13 +32,23 @@ test('follows what is half typed on the screen, and says when it cannot', () => 
 
 test('a line it cannot prove empty is unknown, until Ctrl+C or a sign that the CLI took it', () => {
   // A suggestion taken, an image, an undo, what was cut pasted back, and keys nobody has looked at.
-  for (const keys of [['\t'], ['\x1b[C'], ['\x16'], ['\x1b[200~\x1b[201~'], ['\x1f'], ['short', '\x15', '\x19'], ['\x1b[99;5u'], ['\x1bp']]) expect([keys, after(...keys)]).toEqual([keys, 'unknown']);
+  for (const keys of [['\t'], ['\x1b[C'], ['\x16'], ['\x1b[200~\x1b[201~'], ['\x1f'], ['short', '\x15', '\x19'], ['\x1b[97;9u'], ['\x1bp']]) expect([keys, after(...keys)]).toEqual([keys, 'unknown']);
   // Deleted from the middle, or more or less at once than was followed; an Enter that only picks a file or a command.
   for (const keys of [['ab', '\x1b[D', '\x7f', '\x7f'], ['foo-bar', '\x17'], ['\x1b[200~a\tb\x1b[201~', '\x7f', '\x7f', '\x7f'], ['one\ntwo', '\x15'], ['see @sr', '\r'], ['/mod', '\r']]) expect([keys, after(...keys)]).toEqual([keys, 'unknown']);
   expect(after('\t', '\x03')).toBe('empty');
   // Moving in an empty line, scrolling, the mode and Esc leave it as it is.
   expect(after('\x1b[D', '\x01', '\x1b[5~', '\x1b[6~', '\x1b[Z', '\x1b')).toBe('empty');
   expect(after('words', '\x1b[D', '\x1b[5~')).toBe('text');
+});
+
+test('knows the keys as newer terminals send them, also with Caps Lock or a key let go', () => {
+  expect(after('\x1b[27u', '\x1b[27;1:3u')).toBe('empty');
+  for (const ctrlC of ['\x1b[99;5u', '\x1b[99;69u', '\x1b[99;5:1u', '\x1b[1089::99;5u', '\x1b[27;5;99~']) expect([ctrlC, after('words', '\x1b[A', ctrlC)]).toEqual([ctrlC, 'empty']);
+  expect(after('one', '\x1b[13;2u', 'two')).toBe('text');
+  expect(after('ab', '\x1b[127u', '\x1b[127;1:2u', '\x1b[127;1:3u')).toBe('empty');
+  expect(after('sent', '\x1b[13u')).toBe('empty');
+  expect(after('short', '\x1b[117;5u')).toBe('empty');
+  expect(after('words', '\x1b[1;1:3A')).toBe('text'); // let go: it did nothing
 });
 
 test('knows what a Ctrl+C, a menu and an Enter did', () => {

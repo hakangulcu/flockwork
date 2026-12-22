@@ -73,6 +73,8 @@ export function when(m: Model, at: number): string {
   return Math.abs(m.now - at) < 6 * 24 * 60 * MIN ? clock(at) : new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 }
 // What stands at the top right of its card.
+// Who needs him steps back for nothing.
+export const calls = (o: Chat | Agent | undefined): boolean => o?.is === 'chat' && (o.asks !== null || o.now.state === 'crashed');
 export function stateOf(m: Model, c: Chat): ChatState {
   if (m.offline) return { k: 'rests', text: 'Not known' };
   if (c.asks !== null) return { k: 'asks', text: 'Asks you' };
@@ -157,7 +159,10 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
       const order = orders.get(c.id);
       const typed = now1.words?.asked; // also what he wrote to it outside the app
       c.order = typed && !typed.byChat && (!order || typed.at > order.at) ? { at: Date.parse(typed.at), text: bare(typed.text) } : order ? { at: Date.parse(order.at), text: bare(wordsOf(order)) } : null;
+      const asked = c.asks !== null;
       c.asks = !offline && asksHim(now1) ? (now1.openRequests?.[0]?.question ?? now1.needs?.[0]?.what ?? now1.screenWaits ?? now1.step?.text ?? '') : null;
+      // Nothing moves away under him when one was answered: the map stands, and the card keeps its room (layout.ts).
+      if (asked && c.asks === null && !m.all) stand(m);
       c.works = !offline && atWork(now1);
       c.last = Math.max(now1.found && now1.lastTurnAt ? 0 : c.born, c.says.at(-1)?.at ?? 0, time(now1.lastTurnAt) ?? 0, c.works ? (time(now1.step?.since) ?? 0) : 0);
       m.byId.set(c.id, c);
@@ -186,6 +191,14 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
   return changed;
 }
 
+// He answered: what he looks at stays where it is until he moves the map, or fits it.
+function stand(m: Model): void {
+  if (m.back) m.back.auto = false;
+  if (!m.auto || !m.alive) return;
+  m.auto = false;
+  m.aim = null;
+}
+
 export const OPENS = 1500; // ms of its own clock in which it still finds its order
 const tree = (c: Chat): Chat[] => [c, ...c.kids.flatMap(tree)];
 const stands = (m: Model, id: string) => m.byId.has(id) || m.talks.has(id) || m.far.some((f) => farKey(f) === id.replace(/^beyond:/, '')) || id === 'you' || id === 'older' || id.startsWith('done:');
@@ -196,7 +209,7 @@ function newChat(now: MapChat, vis: number): Chat {
     is: 'chat', id: now.id, now, name: now.name, role: now.name, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, ends: [], says: [], order: null, asks: null, works: false, last: born, agents: [], done: [], past: [], teams: [], groups: [],
     up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, brief: { L: false, R: false },
     t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], end: '', foot: [] },
-    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, askH: 0, askY: 0, U: 0, D: 0, sU: 0, sD: 0, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
+    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, kept: 0, askH: 0, askY: 0, U: 0, D: 0, sU: 0, sD: 0, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
   };
 }
 

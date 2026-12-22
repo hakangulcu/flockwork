@@ -154,6 +154,7 @@ export interface Chat {
   Y: number;
   vis: number;
   h?: number;
+  kept: number; // the room its card had while it asked
   askH: number; // px of the map that the buttons of its question take
   askY: number; // where they stand, from the middle of the card
   U: number;

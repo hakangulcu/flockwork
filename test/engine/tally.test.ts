@@ -2,8 +2,8 @@
 import { appendFileSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import type { AppState, Chat, EngineEvent, Task } from '../../src/shared/protocol.js';
-import type { ImportedTranscriptEntry } from '../../src/engine/adapters/types.js';
+import type { AppState, Chat, EngineEvent, Provider, Task } from '../../src/shared/protocol.js';
+import type { ImportedTranscriptEntry, TurnUsage } from '../../src/engine/adapters/types.js';
 import { Store } from '../../src/engine/store.js';
 import { Tally, lastChange } from '../../src/engine/tally.js';
 import { gate, git, startHarness, type Harness } from './harness.js';
@@ -61,6 +61,18 @@ it('takes a session file that is read again, or copied, only once', async () => 
     ['one', { tokens: { input: 10, output: 34, cached: 100 }, workMs: 0 }],
     ['fork', { tokens: { input: 5, output: 6, cached: 50 }, workMs: 0 }],
   ]);
+  tally.shutdown();
+  store.close();
+});
+
+it('a turn cut at a limit without a reply used nothing on Claude; of the others nobody knows', async () => {
+  h = await startHarness();
+  await h.setup({});
+  const store = new Store(path.join(h.dataDir, 'own'));
+  const chat = (id: string) => ({ id, name: id, taskId: 't', accountId: id, sessionId: `s-${id}` }) as Chat;
+  const tally = new Tally({ store, now: Date.now, chat, chats: () => [], tasks: new Map(), provider: (id) => id as Provider, sessionFile: () => null, emit: () => {} });
+  for (const p of ['claude', 'gemini', 'grok']) tally.turn(chat(p), { inputTokens: null, outputTokens: null } as TurnUsage, 'limit');
+  expect(tally.state().use!.chats.map((c) => [c.chatId, c.today.gaps])).toEqual([['gemini', true], ['grok', true]]);
   tally.shutdown();
   store.close();
 });
@@ -174,17 +186,6 @@ it('says "at least" of a turn that was cut, by a stop or a crash, unless the CLI
   expect(today('Quit')).not.toHaveProperty('gaps');
   expect(used(h.engine.snapshot(), task)).toMatchObject({ input: 10 });
 }, 30_000);
-
-it('a turn that a limit cut without a word of its tokens is a gap for Grok, and nothing for Claude, which was refused at once', async () => {
-  h = await startHarness();
-  const store = new Store(path.join(h.dataDir, 'own'));
-  const chat = (id: string) => ({ id, name: id, taskId: null, accountId: id, sessionId: `s-${id}`, createdAt: new Date().toISOString() }) as Chat;
-  const tally = new Tally({ store, now: Date.now, chat: () => undefined, chats: () => [], tasks: new Map(), provider: (id) => id as 'grok', sessionFile: () => null, emit: () => {} });
-  for (const id of ['claude', 'grok']) tally.cut(chat(id), true);
-  expect(tally.state().use!.chats.map((c) => [c.chatId, c.today.gaps])).toEqual([['grok', true]]);
-  tally.shutdown();
-  store.close();
-});
 
 it('counts for a task what a chat used in it: not what it did before it was imported, and also after the task is finished', async () => {
   h = await startHarness();
@@ -315,4 +316,31 @@ it('asks git before it says that a task is stalled: a command can change a file 
   git(repo, 'commit', '--quiet', '-m', 'Add it');
   expect(await lastChange(repo)).toMatchObject({ kind: 'commit', text: 'Add it' });
   await expect(lastChange(h.dataDir)).rejects.toThrow();
+});
+
+it('a disk that was full for a moment stops nothing for good: a long past is there after the next start, and the next one at once', async () => {
+  h = await startHarness();
+  await h.setup({});
+  const folder = path.join(h.dataDir, 'own');
+  const at = new Date().toISOString();
+  const chat = (id: string) => ({ id, name: id, taskId: 't', accountId: 'a', sessionId: `s-${id}` }) as Chat;
+  const past = (id: string) => Array.from({ length: 501 }, (_, i): ImportedTranscriptEntry => ({ at, item: { type: 'assistant_text', text: 'x' }, use: { id: `${id}${i}`, at, input: 1, output: 1, cached: null } }));
+  let store = new Store(folder);
+  const said: string[] = [];
+  const open = () => new Tally({ store, now: Date.now, chat, chats: () => [], tasks: new Map(), provider: () => 'claude', sessionFile: () => null, emit: () => {}, log: (l) => said.push(l) });
+  const output = (t: Tally, id: string) => t.state().use!.chats.find((c) => c.chatId === id)?.today.tokens?.output;
+  let tally = open();
+  store.db.exec("CREATE TEMP TRIGGER full BEFORE INSERT ON main.used BEGIN SELECT RAISE(ABORT, 'full'); END");
+  tally.read(chat('one'), past('one'));
+  await h.waitFor(() => said.length, 'it could not be kept');
+  store.db.exec('DROP TRIGGER full');
+  tally.read(chat('two'), past('two'));
+  await h.waitFor(() => output(tally, 'two') === 501, 'the next one is counted');
+  tally.shutdown();
+  store.close();
+  store = new Store(folder);
+  tally = open();
+  await h.waitFor(() => tally.state().use && output(tally, 'one') === 501 && output(tally, 'two') === 501, 'both are there');
+  tally.shutdown();
+  store.close();
 });

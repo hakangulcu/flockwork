@@ -27,7 +27,7 @@ export function Asks({ id, p, of, onMore, onAnswer }: { id: string; p: Pending; 
   useEscape(open, all, () => setOpen(false));
   const { path, text } = requestOf(p);
   const [box, cut] = useCut<HTMLElement>(text);
-  const whole = textIsAll(p.tool) && !cut;
+  const whole = textIsAll(p.tool, p.input) && !cut;
   const key = `${id}:${p.requestId}`;
   const allow = <AllowButton small key="allow" requestKey={key} onAllow={() => onAnswer(true)} />;
   const deny = (

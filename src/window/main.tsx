@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client';
 import type { ConnectionInfo, OrchestratorBridge } from '../main/bridge';
+import { PROTOCOL_VERSION } from '../shared/protocol';
 import { App, EngineDown } from './App';
 import { NewBuildBar, NotesOffBar } from './components/chrome';
 import { Empty } from './components/parts';
@@ -78,7 +79,7 @@ async function start() {
   if (info.mode === 'demo' && params.has('task')) openTaskDay(params.get('task')!);
   const conn: Connection =
     info.mode === 'engine'
-      ? new EngineClient(`ws://127.0.0.1:${info.port}/?token=${encodeURIComponent(info.token)}`)
+      ? new EngineClient(`ws://127.0.0.1:${info.port}/?token=${encodeURIComponent(info.token)}&protocol=${PROTOCOL_VERSION}`)
       : new DemoEngine(
           params.has('swarm') ? 1200 : 3600,
           params.has('empty') || params.has('setup'),

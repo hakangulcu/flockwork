@@ -9,7 +9,7 @@ import { RequestButton } from '../../../components/AllowButton';
 import { IconButton, Menu, type MenuItem } from '../../../components/parts';
 import { useOpenTrail } from '../../../components/TrailButton';
 import { useCut } from '../../../components/useCut';
-import { AllowRead, WholeRequest, useRead } from '../../../components/WholeRequest';
+import { AllowRead, WholeRequest, fits, useRead } from '../../../components/WholeRequest';
 import { chatItems } from '../../chatItems';
 import { nameIn } from '../../../../shared/says';
 import { overOf, stillTold, type Over, type OverActs, type Press, type Told as Answered } from './state';
@@ -46,7 +46,7 @@ function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
   const about = { place, facts };
   const reading = useRead(pending && { ...pending, about });
   const [question, unread] = useCut<HTMLParagraphElement>(text);
-  const all = pending ? !!reading.read?.end : !ask || !unread; // whether all that he answers can be read here
+  const all = pending ? fits(reading) : !ask || !unread; // whether all that he answers can be read here
   const [answer, setAnswer] = useState<string | null>(null);
   useEffect(() => {
     if (answer === null) return;

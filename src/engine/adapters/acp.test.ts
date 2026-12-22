@@ -13,7 +13,7 @@ it("runs another vendor's program: a tool call, a permission, messages by its ow
     mode: (mode, readOnly) => (mode === 'auto' && !readOnly ? 'yolo' : 'careful'),
     steer: (sessionId, prompt) => ({ method: '_quill/steer', params: { sessionId, text: (prompt[0] as { text: string }).text } }),
     isLimit: () => false,
-    mcpTool: (_name, input) => (input.call ? { server: input.from, tool: input.call } : null),
+    mcpTool: (name, input) => (name === 'mcp' && input.call ? { server: input.from, tool: input.call } : null),
     permissionOption: (options, allow) => options.find((o) => o.name === (allow ? 'Yes' : 'No'))?.optionId,
     meta: { rules: 'Be kind.' },
     aside: () => ({ methods: { '_quill/who': () => ({ app: 'orch' }), '_quill/heard': (p) => heard.push(p) }, opened() {}, called() {}, answered() {}, exited() {} }),
@@ -40,11 +40,13 @@ it("runs another vendor's program: a tool call, a permission, messages by its ow
     await waitFor(() => asked().length === 3); // the turn was over when it came, so it went as a prompt
     expect(await chat.interrupt()).toEqual([]);
     await ends(2);
+    await waitFor(() => heard.length === 2);
 
     const said = { type: 'tool_result', ok: true, text: 'now' };
     const shell = (text: string) => [{ type: 'tool_call', name: 'Shell', input: { text, mode: 'careful', rules: 'Be kind.' } }, { type: 'permission_request' }];
-    expect(items()).toMatchObject([{ type: 'tool_call', name: 'mcp__orch__list_chats' }, said, ...shell('first'), said, ...shell('into the turn'), said, ...shell('too late')]);
-    expect(heard).toEqual([{ app: 'orch' }]);
+    expect(items()).toMatchObject([{ type: 'tool_call', name: 'mcp__orch__list_chats' }, said, ...shell('first'), said, ...shell('into the turn'), said, ...shell('too late'), { type: 'tool_result', ok: false, text: 'canceled' }]);
+    expect(events.filter((e) => e.type === 'unreadable')).toEqual([]);
+    expect(heard).toEqual([{ app: 'orch' }, { late: 'cancelled' }]);
   } finally {
     await chat.stop();
   }

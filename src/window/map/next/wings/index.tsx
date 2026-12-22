@@ -19,7 +19,7 @@ import { COLOURS, newModel, one, valuesOf, type Chat, type Model } from './model
 import { paint, type Palette } from './paint';
 import { half } from './paths';
 import { forget } from './text';
-import { doneIn, failedOnes, joinedTo, OPENS, plural, readerOf, send, silentOnes, sync, topOf } from './world';
+import { calls, doneIn, failedOnes, joinedTo, OPENS, plural, readerOf, send, silentOnes, sync, topOf } from './world';
 import '../../../calm/values.css';
 import '../../../calm/parts.css';
 import './values.css';
@@ -129,7 +129,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const s = m.Z * m.k;
       box.style.width = `${(2 * half(m) - 2 * one(m, 'card-pad')) / m.Z}px`;
       box.style.transform = `translate(${(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx}px,${(c.y + c.askY) * m.k + m.ty}px) scale(${s})`;
-      const seen = (m.joined && !m.joined.has(id) ? 0.25 : c.vis) * m.near;
+      const seen = (m.joined && !m.joined.has(id) && !calls(c) ? one(m, 'dim') : c.vis) * m.near;
       box.style.opacity = String(seen);
       box.style.visibility = seen < 0.02 ? 'hidden' : '';
       const need = box.offsetHeight * m.Z;

@@ -82,7 +82,7 @@ export async function claudeOpenSessions(accounts: readonly Account[], home: str
     open.push({
       pid: r.pid,
       sessionId: r.sessionId,
-      accountId: ownerOf(accounts, home, r.sessionId, cwd, p),
+      accountId: ownerOf(accounts, home, r.sessionId, cwd, p, path.dirname(r.file)),
       cwd,
       name: typeof r.name === 'string' && r.name.trim() ? r.name.trim() : null,
       where: p.tty || entry === 'cli' ? 'terminal' : entry === 'claude-desktop' ? 'claude_app' : 'other_app',
@@ -100,16 +100,18 @@ export async function claudeOpenSigns(accounts: readonly Account[], home: string
 
 // Several accounts can have a file of the session: a chat that moves takes a copy with the same id along, which is the newer
 // file. The process writes to its own, so the last line says it, once it has written one.
-function ownerOf(accounts: readonly Account[], home: string, sessionId: string, cwd: string, p: Process): string | null {
+function ownerOf(accounts: readonly Account[], home: string, sessionId: string, cwd: string, p: Process, records: string): string | null {
   const key = `${p.pid} ${p.startedAt} ${sessionId}`;
   const known = owners.get(key);
   if (known && accounts.some((a) => a.id === known.accountId) && fs.existsSync(known.file)) return known.accountId;
   const everywhere = !(Date.now() - (searched.get(sessionId) ?? 0) < SEARCH_MS);
-  const files = new Map<string, { accountId: string; file: string }>(); // accounts may share the folder too
+  // Accounts may share the folder of files too. Then the folder of its record says whose it is, unless they share that as well.
+  const recorded = accounts.filter((a) => realPath(path.join(claudeConfigRoot(a, home), 'sessions')) === realPath(records));
+  const files = new Map<string, { accountId: string; file: string }>();
   for (const a of accounts) {
     const root = claudeConfigRoot(a, home);
     const file = everywhere ? findTranscript(root, sessionId, cwd)?.file : path.join(root, 'projects', encodeClaudeFolder(cwd), `${sessionId}.jsonl`);
-    if (file && fs.existsSync(file) && !files.has(realPath(file))) files.set(realPath(file), { accountId: a.id, file });
+    if (file && fs.existsSync(file) && (!files.has(realPath(file)) || (recorded.length === 1 && recorded[0] === a))) files.set(realPath(file), { accountId: a.id, file });
   }
   let [owner] = files.values();
   if (files.size > 1) {
@@ -140,9 +142,9 @@ export async function describeClaudeSession(account: Account, home: string, s: {
   const file = findTranscript(claudeConfigRoot(account, home), s.sessionId, s.cwd)?.file;
   const read = file && (await readChat(file, s.cwd, s.headless).catch(() => null));
   if (!read) return null;
-  const { own, first, ...chat } = read;
+  const { own, first, placed, ...chat } = read;
   const untitled = !own && !first;
-  return { accountId: account.id, ...chat, title: untitled && s.name ? s.name : chat.title, openElsewhere: true, ...(untitled ? { untitled } : {}), ...(!own && first ? { byWords: true } : {}), ...(own ? { titled: true } : {}), ...(first ? { first } : {}) };
+  return { accountId: account.id, ...chat, title: untitled && s.name ? s.name : chat.title, openElsewhere: true, ...(untitled ? { untitled } : {}), ...(!own && first ? { byWords: true } : {}), ...(own ? { titled: true } : {}), ...(first ? { first } : {}), ...(placed ? {} : { unplaced: true }) };
 }
 
 const recordOf = new Map<string, { file: string; since: number }>(); // session -> the record of the process that has it open, and when that began
@@ -186,7 +188,7 @@ export async function listClaudeChats(account: Account, home: string, ownPids: R
       const file = files[next++]!;
       const read = await readChat(file).catch(() => null);
       if (!read) continue;
-      const { own: _own, first: _first, ...chat } = read;
+      const { own: _own, first: _first, placed: _placed, ...chat } = read;
       const entry: ExistingChat = { accountId: account.id, ...chat, openElsewhere: running.has(chat.sessionId) };
       const prev = byId.get(chat.sessionId);
       if (!prev) {
@@ -332,7 +334,7 @@ function squash(text: string): string {
 }
 
 // folder: where it runs, for a file that does not say it. asked: for this one, not in a list.
-async function readChat(file: string, folder?: string, asked = false): Promise<(Omit<ExistingChat, 'accountId' | 'openElsewhere'> & { own: boolean; first: string | null }) | null> {
+async function readChat(file: string, folder?: string, asked = false): Promise<(Omit<ExistingChat, 'accountId' | 'openElsewhere'> & { own: boolean; first: string | null; placed: boolean }) | null> {
   const handle = await fs.promises.open(file, 'r');
   try {
     const { size, mtime } = await handle.stat();
@@ -347,12 +349,16 @@ async function readChat(file: string, folder?: string, asked = false): Promise<(
     }
 
     let cwd: string | null = null;
+    // A session can go on in another folder (/cd, a worktree). Its file goes there too, and its first lines name the old one.
+    const isPlace = (c: unknown): c is string => typeof c === 'string' && encodeClaudeFolder(c) === path.basename(path.dirname(file));
+    let place: string | null = null;
     let entrypoint: string | null = null;
     let firstMessage: string | null = null;
     for (const line of headLines) {
       const m = parse(line);
       if (!m || m.isSidechain) continue;
       if (!cwd && typeof m.cwd === 'string') cwd = m.cwd;
+      if (isPlace(m.cwd)) place = m.cwd;
       if (!entrypoint && typeof m.entrypoint === 'string') entrypoint = m.entrypoint;
       if (!firstMessage) firstMessage = userText(m);
       if (cwd && entrypoint && firstMessage) break;
@@ -363,9 +369,10 @@ async function readChat(file: string, folder?: string, asked = false): Promise<(
     let model: string | null = null;
     for (const line of tailLines) {
       // Most lines are tool output; parse only the few kinds this needs.
-      if (!line.includes('"type":"custom-title"') && !line.includes('"type":"ai-title"') && !line.includes('"model"') && cwd) continue;
+      if (!line.includes('"type":"custom-title"') && !line.includes('"type":"ai-title"') && !line.includes('"model"') && !line.includes('"type":"relocated"') && cwd) continue;
       const m = parse(line);
       if (!m || m.isSidechain) continue;
+      for (const c of [m.cwd, m.relocatedCwd]) if (isPlace(c)) place = c;
       if (!cwd && typeof m.cwd === 'string') cwd = m.cwd;
       if (m.type === 'custom-title' && m.customTitle) customTitle = String(m.customTitle);
       else if (m.type === 'ai-title' && m.aiTitle) aiTitle = String(m.aiTitle);
@@ -373,7 +380,7 @@ async function readChat(file: string, folder?: string, asked = false): Promise<(
         model = m.message.model;
       }
     }
-    cwd ??= folder ?? null;
+    cwd = place ?? cwd ?? folder ?? null;
     if (!cwd) return null;
     if (!asked && entrypoint === 'sdk-cli' && TEMP_FOLDER.test(cwd)) return null;
 
@@ -387,6 +394,7 @@ async function readChat(file: string, folder?: string, asked = false): Promise<(
       title: own ?? (firstMessage ? shorten(wordsOf(firstMessage)) : UNTITLED),
       own: !!own,
       first: firstMessage && firstMessage.slice(0, FIRST_CHARS),
+      placed: !!place,
       model,
       lastUsedAt: mtime.toISOString(),
     };

@@ -79,7 +79,7 @@ export function Called({ model, c, run }: { model: Model; c: Chat; run: Run }) {
         </>
       }
     >
-      {{ claude: 'Claude', gemini: 'Gemini', local: 'Local', grok: 'Grok' }[model.account(x.accountId).provider]} chat “{x.title}” was called from here. {failed}
+      {{ claude: 'Claude', gemini: 'Gemini', local: 'Local', grok: 'Grok', codex: 'Codex' }[model.account(x.accountId).provider]} chat “{x.title}” was called from here. {failed}
     </MessageBar>
   ));
 }
@@ -626,13 +626,14 @@ interface QuestionProps {
   raw: string | null;
   of?: number; // so many wait, this one first
   field?: boolean; // the text field below takes an own answer to a question that comes alone
+  atOnce?: boolean; // a press on a choice of a single question is the answer; Answer is there for several and for own words
   onAnswer(answers: Record<string, string> | null): void | Promise<boolean>; // whether the engine took it
 }
 // A card for each request, wherever it stands: what was picked for one must never be there for the next.
 export const QuestionCard = (props: QuestionProps) => <Question key={props.id} {...props} />;
 
 function Question(props: QuestionProps) {
-  const { id, questions, raw, of = 1, field, onAnswer } = props;
+  const { id, questions, raw, of = 1, field, atOnce, onAnswer } = props;
   const [picked, setPickedState] = useState<Record<number, string[]>>(() => drafts.get(id)?.picked ?? {});
   const [own, setOwnState] = useState<Record<number, string>>(() => drafts.get(id)?.own ?? {});
   const setPicked = (f: (p: Record<number, string[]>) => Record<number, string[]>) =>
@@ -653,6 +654,7 @@ function Question(props: QuestionProps) {
   // What he wrote goes only when it arrived.
   const send = (answers: Record<string, string> | null) => void Promise.resolve(onAnswer(answers)).then((ok) => ok && drafts.delete(id));
   const one = questions.length === 1;
+  const press = !!atOnce && one && !questions[0]!.multiSelect;
   const [below] = useState(() => !!field && one && !drafts.get(id)?.own[0]); // what was typed into its own field stays there
   const pick = (i: number, q: UserQuestion, label: string) => {
     if (Date.now() - shownAt < ALLOW_HOLD_MS) return; // a click for what stood here before
@@ -675,12 +677,23 @@ function Question(props: QuestionProps) {
             {!one && q.header && <small>{q.header}</small>}
             <h3>{q.question}</h3>
             <div className="opts">
-              {q.options.map((o) => (
-                <button key={o.label} type="button" className="opt" aria-pressed={(picked[i] ?? []).includes(o.label)} onClick={() => pick(i, q, o.label)}>
-                  {o.label}
-                  {o.description && <small>{o.description}</small>}
-                </button>
-              ))}
+              {q.options.map((o) => {
+                const words = (
+                  <>
+                    {o.label}
+                    {o.description && <small>{o.description}</small>}
+                  </>
+                );
+                return press ? (
+                  <RequestButton key={o.label} className="opt" requestKey={`${id}:${o.label}`} onPress={() => send({ [q.question]: o.label })}>
+                    {words}
+                  </RequestButton>
+                ) : (
+                  <button key={o.label} type="button" className="opt" aria-pressed={(picked[i] ?? []).includes(o.label)} onClick={() => pick(i, q, o.label)}>
+                    {words}
+                  </button>
+                );
+              })}
             </div>
             {!below && (
               <Input aria-label="Your own answer" placeholder="Or write your own answer" value={own[i] ?? ''} onChange={(e) => setOwn((x) => ({ ...x, [i]: e.target.value }))} />
@@ -695,8 +708,8 @@ function Question(props: QuestionProps) {
         )}
       </div>
       <Actions>
-        {questions.length > 0 && (
-          <RequestButton requestKey={id} kind="filled" disabled={!ready} onPress={() => send(Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)])))}>
+        {questions.length > 0 && (!press || ready) && (
+          <RequestButton requestKey={`${id}:own`} kind="filled" disabled={!ready} onPress={() => send(Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)])))}>
             Answer
           </RequestButton>
         )}

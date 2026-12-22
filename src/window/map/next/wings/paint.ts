@@ -8,7 +8,7 @@ import { HALVES, MIN, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, one, 
 import { agentCurve, at, half, leadCurves, part, talkCurves, tripCurves, winged, type Curve } from './paths';
 import { clean, font, grown, width, widthAt, wrap, wrapAt } from './text';
 import { foldedWords } from './layout';
-import { around, cap, doing, lastOf, lasted, latest, leadOf, plural, short, since, when, why } from './world';
+import { around, calls, cap, doing, lastOf, lasted, latest, leadOf, plural, short, since, when, why } from './world';
 
 export type Palette = Record<Colour, string> & { dark: boolean };
 type Align = 'left' | 'right' | 'center';
@@ -25,7 +25,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const Z = m.Z;
   const H = half(m);
   const vendor = (c: Pick<Chat, 'vendor'>) => (C as unknown as Record<string, string>)[c.vendor ?? ''] ?? C.ink2;
-  const lit = (...ids: string[]) => (m.joined && !ids.some((i) => m.joined!.has(i)) ? one(m, 'dim') : 1);
+  const lit = (...ids: string[]) => (m.joined && !ids.some((i) => m.joined!.has(i) || calls(m.byId.get(i))) ? one(m, 'dim') : 1);
   const both = (a: string, b: string) => Math.min(lit(a), lit(b));
   const isOn = (id: string) => id === m.hov || id === m.sel;
   const speed = (rate: number) => (m.alive ? 1 - Math.exp(-m.dt * rate) : 1);

@@ -98,7 +98,8 @@ export class InputLine {
   }
 
   push(data: string): void {
-    for (const { key, paste, typed } of keysOf(data)) {
+    for (const { usual: key, paste, typed } of keysOf(data)) {
+      if (!key) continue;
       if (!typed) {
         if (CLICK.test(key)) this.exact &&= !this.text; // it can move the cursor
         continue;

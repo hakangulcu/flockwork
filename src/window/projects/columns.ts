@@ -160,6 +160,13 @@ function columnOf(model: Model, app: MapState, p: Model['projects'][number], { r
   return out;
 }
 
+// What a folded project must say before all else: who asks him, else who failed.
+export function firstOf(c: Column): { is: 'asks' | 'failed'; chatId: Id; name: string; text: string } | null {
+  if (c.asks[0]) return { is: 'asks', ...c.asks[0] };
+  const x = flat(c.pieces).find((x) => x.is === 'failed');
+  return x ? { is: 'failed', chatId: x.id, name: x.name, text: x.text || 'Stopped by an error.' } : null;
+}
+
 export const flat = (pieces: readonly Piece[]): Piece[] => pieces.flatMap((x) => [x, ...flat(x.kids)]);
 
 // Who talks with whom: between two that stand one below the other it is a line, with all others a sentence under the lower one.

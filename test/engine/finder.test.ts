@@ -60,7 +60,7 @@ const write = (file: string, ...lines: Record<string, unknown>[]) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.appendFileSync(file, lines.map((l) => JSON.stringify({ timestamp: new Date().toISOString(), ...l }) + '\n').join(''));
 };
-const said = (cwd: string, uuid: string, content: string) => ({ type: 'user', uuid, cwd, message: { role: 'user', content } });
+const said = (cwd: string, uuid: string, content: unknown) => ({ type: 'user', uuid, cwd, message: { role: 'user', content } });
 const answered = (uuid: string, text: string) => ({ type: 'assistant', uuid, message: { model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text }] } });
 const session = (sid: string, cwd: string, title: string, root?: string) => write(fileOf(sid, cwd, root), said(cwd, `${sid}-1`, title), answered(`${sid}-2`, 'Done.'), { type: 'system', uuid: `${sid}-3`, subtype: 'turn_duration', durationMs: 5 });
 
@@ -205,18 +205,36 @@ it('counts a chat in the worktree of a task to that task, not as its coder, and 
   await start();
   const { projectId, taskId } = await h.setup({}, { task: true });
   const tree = h.engine.snapshot().tasks[0]!.worktreePath!;
-  session('s-task', tree, 'Look around');
-  const cli = await open('s-task', tree);
+  const sub = path.join(tree, 'sub');
+  fs.mkdirSync(sub);
+  session('s-task', sub, 'Look around');
+  const cli = await open('s-task', sub);
   await h.waitFor(() => h.chat('Look around'), 'the chat');
   expect(h.chat('Look around')).toMatchObject({ taskId, isCoder: false });
   expect(h.engine.snapshot().tasks[0]!.coderChatId).toBeNull();
   await until(async () => (await lines('Look around')).length > 0, 'its lines');
+  // Not under its hands: while it works there, the worktree stays.
+  write(fileOf('s-task', sub), said(sub, 'n1', 'Write it down'), { type: 'assistant', uuid: 'n2', message: { model: 'claude-haiku-5-5', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'Write', input: { file_path: `${tree}/a.md`, content: 'x' } }] } });
+  await h.waitFor(() => h.chat('Look around').state === 'working', 'it works');
+  expect(await h.cmd({ type: 'finish_task', taskId: taskId! })).toMatchObject({ removed: false, blockers: [{ text: '"Look around" works in it in a terminal window' }] });
+  expect([fs.existsSync(tree), h.engine.snapshot().tasks[0]!.status, h.chat('Look around').taskId]).toEqual([true, 'open', taskId]);
+  write(fileOf('s-task', sub), { type: 'user', uuid: 'n3', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } }, answered('n4', 'Done.'), { type: 'system', uuid: 'n5', subtype: 'turn_duration', durationMs: 5 });
+  await h.waitFor(() => h.chat('Look around').state === 'idle', 'it rests');
+  clock = Date.now();
+  // Nor when the task was closed with its worktree kept, and the chat is in no task any more.
+  await h.cmd({ type: 'finish_task', taskId: taskId!, anyway: true });
+  write(fileOf('s-task', sub), said(sub, 'n6', 'Go on'), { type: 'assistant', uuid: 'n7', message: { model: 'claude-haiku-5-5', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't2', name: 'Write', input: { file_path: `${tree}/a.md`, content: 'x' } }] } });
+  await h.waitFor(() => h.chat('Look around').state === 'working', 'it works again');
+  expect(await h.cmd({ type: 'finish_task', taskId: taskId! })).toMatchObject({ removed: false, blockers: [{ text: '"Look around" works in it in a terminal window' }] });
+  write(fileOf('s-task', sub), { type: 'user', uuid: 'n8', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't2', content: 'ok' }] } }, answered('n9', 'Done.'), { type: 'system', uuid: 'n10', subtype: 'turn_duration', durationMs: 5 });
+  await h.waitFor(() => h.chat('Look around').state === 'idle', 'it rests again');
   clock = Date.now();
   await h.cmd({ type: 'finish_task', taskId: taskId! });
   expect(h.chat('Look around')).toMatchObject({ taskId: null, state: 'idle', openElsewhere: true });
   // What it did for the task stays part of that.
   const trail = await h.cmd<Trail>({ type: 'get_trail', of: { taskId: taskId! } });
-  expect([trail.steps.map((s) => s.text), trail.notes]).toEqual([['Look around'], []]);
+  expect(trail.steps.flatMap((s) => (s.kind === 'order' ? [s.text] : []))).toEqual(['Look around', 'Write it down']);
+  expect(trail.notes).toEqual(['What "Look around" did outside this task, before or after it, is not here.']);
   // Its folder is gone, and the terminal goes on in it with /clear.
   expect(fs.existsSync(tree)).toBe(false);
   session('s-task-2', tree, 'And again');
@@ -257,6 +275,27 @@ it('counts for a task only what a session did since it came into it, and leaves 
   expect(await trail(first)).toEqual({ orders: ['Pay them'], checks: 0, notes: outside });
   expect(await trail(second)).toEqual({ orders: [], checks: 0, notes: outside });
   expect(h.engine.snapshot().tasks.find((t) => t.id === first)!.log.at(-1)!.text).toContain(`went on without this task: "${name}"`);
+});
+
+it('keeps the worktree of a closed task while a chat in no task, continued in the app, works in it', async () => {
+  await start();
+  const { taskId } = await h.setup({}, { task: true });
+  const tree = h.engine.snapshot().tasks[0]!.worktreePath!;
+  session('s-task', tree, 'Look around');
+  const cli = await open('s-task', tree);
+  await h.waitFor(() => h.chat('Look around'), 'the chat');
+  await h.cmd({ type: 'finish_task', taskId: taskId!, anyway: true });
+  cli.close();
+  await h.waitFor(() => !h.chat('Look around').openElsewhere, 'closed there');
+  let done: (() => void) | null = null;
+  h.scripts.set('Look around', () => new Promise<string>((r) => (done = () => r('done'))));
+  const chatId = h.chat('Look around').id;
+  await h.cmd({ type: 'take_over_chat', chatId });
+  await h.cmd({ type: 'send', chatId, text: 'go on' });
+  await h.waitFor(() => !!done && h.chat('Look around').state === 'working', 'it works in the app');
+  expect(await h.cmd({ type: 'finish_task', taskId: taskId! })).toMatchObject({ removed: false, blockers: [{ text: '"Look around" works in it in this app' }] });
+  expect(fs.existsSync(tree)).toBe(true);
+  done!();
 });
 
 it('keeps a closed chat for 30 minutes, brings the same one back when it is opened again, and drops its copy after 14 days', async () => {
@@ -984,6 +1023,71 @@ it('keeps one message when a fork of its sender is read before the other chat tu
   expect(all()).toMatchObject([{ id, from, to: h.chat('Ghost').id }]);
 });
 
+it('gives a message to the chat that wrote it, not to the one that its terminal went on with since', async () => {
+  const dir = repo('code/app');
+  session('s-plan', dir, 'Planner');
+  session('s-build', dir, 'Builder');
+  const planner = await open('s-plan', dir);
+  await open('s-build', dir);
+  const text = 'Drop the table';
+  write(
+    fileOf('s-plan', dir),
+    { type: 'assistant', uuid: 't1', message: { model: 'sonnet', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'SendMessage', input: { to: 'builder', message: text } }] } },
+    { type: 'user', uuid: 'r1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'Message sent' }] }, toolUseResult: { success: true, msg_id: 'm-1' } },
+  );
+  write(fileOf('s-build', dir), { type: 'user', uuid: 'g1', isMeta: true, origin: { kind: 'peer', from: `uds:/tmp/${planner.pid}.sock`, verifiedPeerPid: planner.pid, msg_id: 'm-1', name: 'planner', body: text }, message: { role: 'user', content: text } });
+  // /clear in the planner's terminal, and the app starts a minute later.
+  session('s-card', dir, 'Holiday card');
+  planner.goTo('s-card');
+  clock += MINUTE;
+  await start();
+  const tells = () => h.engine.snapshot().messages.filter((m) => m.kind === 'tell').map((m) => [m.from, m.to]);
+  await h.waitFor(() => chats().length === 2, 'the two that are open');
+  await looks();
+  expect(tells().flat()).not.toContain(h.chat('Holiday card').id); // until its own chat is known, a name in words
+  planner.goTo('s-plan'); // /resume
+  await h.waitFor(() => h.chat('Planner') && tells()[0]?.[0] === h.chat('Planner').id, 'the message');
+  expect(tells()).toEqual([[h.chat('Planner').id, h.chat('Builder').id]]);
+});
+
+it('goes with a chat whose session went on in another folder: its lines, its project, and the folder it goes on in here', async () => {
+  const [a, b] = [repo('code/a'), repo('code/b')];
+  session('s-1', a, 'Fix the login');
+  const cli = await open('s-1', a);
+  await start();
+  await h.waitFor(() => h.chat('Fix the login'), 'the chat');
+  const { id } = h.chat('Fix the login');
+  await looks();
+  // /cd: the CLI moves the file, and then says so in it.
+  fs.mkdirSync(path.dirname(fileOf('s-1', b)), { recursive: true });
+  fs.renameSync(fileOf('s-1', a), fileOf('s-1', b));
+  await looks();
+  write(fileOf('s-1', b), { type: 'relocated', sessionId: 's-1', relocatedCwd: b }, said(b, 'n1', 'And the logout'), answered('n2', 'Did the logout.'));
+  await until(async () => (await lines('Fix the login')).includes('Did the logout.'), 'its new lines');
+  expect(await lines('Fix the login')).toEqual(['Fix the login', 'Done.', 'And the logout', 'Did the logout.']);
+  await h.waitFor(() => projectOf('Fix the login')!.name === 'b', 'its project');
+  expect(h.engine.snapshot().projects.map((p) => p.name)).toEqual(['b']);
+  cli.close();
+  await h.waitFor(() => h.chat('Fix the login').closedAt, 'closed');
+  await h.cmd({ type: 'take_over_chat', chatId: id });
+  await h.cmd({ type: 'restart_chat', chatId: id });
+  await h.waitFor(() => h.claude.started.length, 'its CLI');
+  expect(h.claude.started[0]!.options.cwd).toBe(b);
+});
+
+it('keeps the words of a prompt whose pictures are larger than what is read at once', async () => {
+  const dir = repo('code/app');
+  const prompt = (uuid: string, text: string, megabytes: number) => said(dir, uuid, [{ type: 'text', text }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'A'.repeat(megabytes * 1024 * 1024) } }]);
+  session('s-1', dir, 'Fix the login');
+  write(fileOf('s-1', dir), prompt('u1', 'Make it look like this', 3));
+  await open('s-1', dir);
+  await start();
+  await h.waitFor(() => h.chat('Fix the login'), 'the chat');
+  expect((await lines('Fix the login')).at(-1)).toBe('Make it look like this');
+  write(fileOf('s-1', dir), answered('a1', 'It does.'), prompt('u2', 'And like this', 5));
+  await until(async () => (await lines('Fix the login')).at(-1) === 'And like this', 'the second prompt');
+});
+
 it('makes a found chat one of the app when the user imports it, with nothing twice', async () => {
   const dir = repo('code/app');
   session('s-1', dir, 'Fix the login');
@@ -1250,6 +1354,20 @@ it('takes a session that two accounts have a file of for the account whose file 
   expect(chats()).toMatchObject([{ accountId: h.account('Claude Work').id }]);
 });
 
+it('takes a session for the account whose record says that it runs, when two accounts share the folder of files', async () => {
+  fs.rmSync(path.join(home, '.claude-personal/sessions'));
+  fs.mkdirSync(path.join(home, '.claude-personal/sessions'));
+  fs.mkdirSync(path.join(home, '.claude/projects'));
+  fs.symlinkSync(path.join(home, '.claude/projects'), path.join(home, '.claude-personal/projects'));
+  const dir = repo('code/app');
+  session('s-1', dir, 'Fix the login');
+  const { pid } = await open('s-1', dir);
+  fs.renameSync(path.join(home, `.claude/sessions/${pid}.json`), path.join(home, `.claude-personal/sessions/${pid}.json`));
+  await start();
+  await h.waitFor(() => h.chat('Fix the login'), 'the chat');
+  expect(h.chat('Fix the login').accountId).toBe(h.account('Claude Personal').id);
+});
+
 it('never drops what the app did in a found chat while it ran as an older version, nor messages with a chat of the user', async () => {
   const [mine, other] = [repo('code/mine'), repo('code/other')];
   for (const [sid, dir, title] of [['s-1', mine, 'Worked in'], ['s-2', other, 'Worked in too'], ['s-3', mine, 'Told'], ['s-4', mine, 'Only seen']] as const) session(sid, dir, title);
@@ -1406,6 +1524,25 @@ const agy = (callerPid: number, where: Partial<OpenSession> = {}) => {
   };
 };
 
+it('keeps a chat that one of another project calls again in the project of the first', async () => {
+  const [a, b] = [repo('code/a'), repo('code/b')];
+  session('s-a', a, 'First');
+  session('s-b', b, 'Second');
+  const [first, second] = [await open('s-a', a), await open('s-b', b)];
+  await start();
+  await h.waitFor(() => chats().length === 2, 'the callers');
+  session('s-h', a, 'Helper');
+  const run = await startedBy(first.pid, 'python3 ask.py', 's-h', a);
+  await h.waitFor(() => h.chat('Helper'), 'the helper');
+  run.close();
+  await h.waitFor(() => h.chat('Helper').closedAt, 'its end');
+  clock += 31 * MINUTE;
+  await h.waitFor(() => !h.chat('Helper'), 'off the map');
+  await startedBy(second.pid, 'python3 ask.py', 's-h', a);
+  await h.waitFor(() => h.chat('Helper'), 'the second run');
+  expect(h.chat('Helper')).toMatchObject({ parentId: h.chat('First').id, projectId: h.chat('First').projectId });
+});
+
 it('keeps a Gemini chat under the first chat that called it, also one of the app, and gives each its own messages', async () => {
   const dir = repo('code/app');
   session('s-c', dir, 'Caller');
@@ -1526,8 +1663,16 @@ it('adds a chat that only a command names under its caller, and says so when it 
   await h.waitFor(() => h.chat('Caller'), 'the caller');
   h.gemini.existing = [{ accountId: h.account('Gemini').id, sessionId: GEMINI, cwd: dir, title: 'Helper', model: null, lastUsedAt: new Date().toISOString(), openElsewhere: false }];
   const file = fileOf('s-c', dir);
+  // A look at the folders of sessions is no call of the one that writes there meanwhile.
+  const stranger = GEMINI.replaceAll('a', 'c');
+  write(file, commands('k0', 'ls -t ~/.claude/projects/-Users-me-shop--claude-worktrees | head'));
+  await looks();
+  session(stranger, dir, 'Nightly report');
+  write(file, result('k0', `${stranger}.jsonl`));
+  await looks();
+  expect(chats().map((c) => c.name)).toEqual(['Caller']);
   // A script says the id. Then a command has it.
-  write(file, commands('k1', 'python3 ~/agy/ask.py'));
+  write(file, commands('k1', 'python3 ~/agy-gemini/ask.py'));
   await looks();
   agyLog({ type: 'USER_INPUT', content: 'Look at the plan' }, { type: 'PLANNER_RESPONSE', content: 'Good' });
   write(file, result('k1', `chat ${GEMINI}: Good`));
