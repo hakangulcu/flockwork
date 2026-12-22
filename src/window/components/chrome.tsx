@@ -4,7 +4,7 @@ import type { NewBuild, NotesOff, OrchestratorBridge } from '../../main/bridge';
 import type { Account, Chat, Id } from '../../shared/protocol';
 import type { ConnectionStatus } from '../state/client';
 import { useSession } from '../state/session';
-import { Model, clock, isRunning, limitsText, resetTime, isWorking } from '../model';
+import { LOW_LEFT, Model, clock, isRunning, limitsText, resetTime, isWorking } from '../model';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { Icon, Own, accColor } from './icons';
 import { AccountIcon, Button, Chip, IconButton, Input, MessageBar, Sign, Word } from './parts';
@@ -424,8 +424,6 @@ export function NotesOffBar({ bridge }: { bridge: OrchestratorBridge }) {
   );
 }
 
-const LOW = 15; // percent of a limit: less than this is said in words
-
 // The line at the bottom, on every page: how many chats work and how many need the user where the user looks (one project, or
 // all of them), which messages wait, and how much each account has left.
 export function StatusBar({ model, view, needs, status, engineNote, hidden, onNeeds, onSetup, children }: {
@@ -527,9 +525,9 @@ function Left({ a, model, onSetup }: { a: Account; model: Model; onSetup(): void
     <button type="button" className="lim" title={title} onClick={onSetup}>
       <Own account={a} all={model.accounts} />
       {least && (
-        <span className={least.left === 0 ? 'out' : least.left < LOW ? 'low' : undefined}>
+        <span className={least.left === 0 ? 'out' : least.left < LOW_LEFT ? 'low' : undefined}>
           <i>{least.label} </i>
-          {least.left === 0 ? 'full' : `${least.left}%${least.left < LOW ? ' left' : ''}`}
+          {least.left === 0 ? 'full' : `${least.left}%${least.left < LOW_LEFT ? ' left' : ''}`}
         </span>
       )}
       {l.asOf && <span className="asof">as of {clock(l.asOf)}</span>}

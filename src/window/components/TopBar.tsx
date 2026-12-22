@@ -73,19 +73,22 @@ export function TopBar(props: {
     const from = e.clientX;
     const was = projects.map((p) => p.id);
     let on = false;
-    const middle = (of: Id | undefined) => {
-      const b = of !== undefined && list.current?.querySelector(`[data-tab="${CSS.escape(of)}"]`)?.getBoundingClientRect();
-      return b ? b.left + b.width / 2 : null;
-    };
     const move = (ev: PointerEvent) => {
       if (!on && Math.abs(ev.clientX - from) < 5) return;
       if (!on) setHeld(id);
       on = true;
+      // Behind each one whose middle the pointer passed, however far one step of it goes.
       const all = now.current.projects;
       const i = all.findIndex((p) => p.id === id);
-      const [left, right] = [middle(all[i - 1]?.id), middle(all[i + 1]?.id)];
-      if (left !== null && ev.clientX < left) shift(id, -1);
-      else if (right !== null && ev.clientX > right) shift(id, 1);
+      const kin = all.flatMap((p, n) => (!p.found === !all[i]?.found ? [n] : []));
+      const middles = all.map((p) => {
+        const b = list.current!.querySelector(`[data-tab="${CSS.escape(p.id)}"]`)?.getBoundingClientRect();
+        return b ? b.left + b.width / 2 : 0;
+      });
+      let to = i;
+      while (to < kin.at(-1)! && ev.clientX > middles[to + 1]!) to++;
+      while (to > kin[0]! && ev.clientX < middles[to - 1]!) to--;
+      if (to !== i) now.current.onOrder(moved(all.map((p) => p.id), id, to));
     };
     const end = () => {
       stop.current?.();
