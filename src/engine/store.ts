@@ -3,7 +3,7 @@
 
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { setImmediate as breath } from 'node:timers/promises';
 import { packed, unpacked } from './packed.js';
@@ -22,7 +22,7 @@ import type {
   TranscriptEvent,
   TranscriptItem,
 } from '../shared/protocol.js';
-import { copyBefore, copyName, dropOldCopies, newerData } from './store-copy.js';
+import { copyBefore, copyThere, dropOldCopies, newerData } from './store-copy.js';
 import type { AsideItem, GeminiSessionFingerprint } from './adapters/gemini-common.js';
 import type { CodeFacts } from './handover-facts.js';
 
@@ -31,6 +31,8 @@ export const SEARCH_TEXT = `
   CREATE VIRTUAL TABLE IF NOT EXISTS search_text USING fts5 (text, tokenize = 'trigram case_sensitive 1', content = '', contentless_delete = 1, detail = none);
   INSERT INTO search_text (search_text, rank) VALUES ('automerge', 0), ('crisismerge', 1000);
 `;
+
+const SENTENCE = '<newerData>'; // stands for it in a migration
 
 // Each entry moves the schema one version up. Append only; never edit a shipped migration.
 const MIGRATIONS: string[] = [
@@ -132,7 +134,7 @@ const MIGRATIONS: string[] = [
   // before all else, with an INSERT also for one that is there: this stops them there. putAccount does not do that.
   `
   CREATE TRIGGER IF NOT EXISTS accounts_older_version BEFORE INSERT ON accounts WHEN EXISTS (SELECT 1 FROM accounts WHERE id = NEW.id)
-    BEGIN SELECT RAISE(ABORT, '${newerData(copyName(9))}'); END;
+    BEGIN SELECT RAISE(ABORT, '${SENTENCE}'); END;
   `,
 ];
 
@@ -232,10 +234,7 @@ export class Store {
     this.db = new DatabaseSync(file);
     try {
       this.db.exec('PRAGMA busy_timeout = 2000');
-      if (this.schemaVersion > MIGRATIONS.length) {
-        const copy = copyName(MIGRATIONS.length);
-        throw new Error(newerData(existsSync(path.join(dataDir, copy)) ? copy : null));
-      }
+      if (this.schemaVersion > MIGRATIONS.length) throw new Error(newerData(copyThere(dataDir, MIGRATIONS.length)));
       this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
       this.db.exec(`PRAGMA journal_size_limit = ${WAL_BYTES};`);
       this.migrate(file);
@@ -267,7 +266,8 @@ export class Store {
           this.updated += `; no copy of it as it was: ${(err as Error).message}`; // the update needs none
         }
       }
-      for (let v = from; v < MIGRATIONS.length; v++) this.db.exec(`${MIGRATIONS[v]!}; PRAGMA user_version = ${v + 1}`);
+      const sentence = newerData(from ? copyThere(path.dirname(file), from) : null);
+      for (let v = from; v < MIGRATIONS.length; v++) this.db.exec(`${MIGRATIONS[v]!.replace(SENTENCE, sentence)}; PRAGMA user_version = ${v + 1}`);
       this.db.exec('COMMIT');
     } catch (err) {
       if (this.db.isTransaction) this.db.exec('ROLLBACK'); // SQLite may have done it, as on a full disk

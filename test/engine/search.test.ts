@@ -107,7 +107,7 @@ describe('the index', () => {
     store.db.exec('DROP TABLE search_text; DROP TABLE search_pieces; DROP TABLE used; DROP TABLE agent_files; DROP TABLE worked; DROP TABLE limit_marks; DROP TABLE task_progress; PRAGMA user_version = 9');
     store.close();
     store = new Store(dir);
-    expect(store.schemaVersion).toBe(11);
+    expect(store.schemaVersion).toBe(12);
     expect(rows()).toEqual(before);
     open();
     expect(drawn('alpha3x')).toEqual(['a/4 [alpha3x]']);
