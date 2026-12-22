@@ -4,6 +4,7 @@
 import type { Account, AccountLimits, EngineEvent, Id, IsoTime, LimitWindow, ModelLimit } from '../shared/protocol.js';
 import type { Adapter, LimitsRead } from './adapters/types.js';
 import { isAccountFull, isModelFull } from './handover.js';
+import { Paces } from './pace.js';
 import type { Store } from './store.js';
 
 // How often a CLI with standalone limit checks (agy usage --json) is asked: every 5 min (well inside the window's
@@ -11,7 +12,7 @@ import type { Store } from './store.js';
 export const LIMITS_POLL = { intervalMs: 5 * 60_000, afterTurnMs: 5_000, timeoutMs: 15_000 };
 
 export interface ReadingsHost {
-  store: Pick<Store, 'putLimits' | 'deleteLimits'>;
+  store: Pick<Store, 'putLimits' | 'deleteLimits' | 'setting' | 'putSetting'>;
   limitRetryMs: number; // how long an account counts as full when nothing says when it resets
   quitting: AbortSignal;
   now(): number;
@@ -26,6 +27,7 @@ export interface ReadingsHost {
 
 export class LimitReadings {
   readonly poll: typeof LIMITS_POLL;
+  readonly paces: Paces;
   private readonly reads = new Map<Id, { run: Promise<void>; stop: AbortController; gen: number }>(); // one standalone readLimits in flight per account
   private readonly gens = new Map<Id, number>(); // bumped on sign-out/remove so stale readings never write back
   private readonly timers = new Map<Id, { timer: NodeJS.Timeout; kind: 'poll' | 'turn' }>();
@@ -41,6 +43,7 @@ export class LimitReadings {
   ) {
     this.atStart = new Set(accounts);
     this.poll = { ...LIMITS_POLL, ...poll };
+    this.paces = new Paces(host.store);
   }
 
   accountFull(accountId: Id): { full: boolean; resetsAt: string | null } {
@@ -67,7 +70,7 @@ export class LimitReadings {
 
   // Turn readings are the main source for Claude: they push back the standalone poll timer.
   turnRead(account: Account, fiveHour: LimitWindow | null, weekly: LimitWindow | null): void {
-    this.recordLimits(account.id, fiveHour, weekly, this.host.now());
+    this.recordLimits(account.id, fiveHour, weekly, this.host.now(), false);
     if (this.host.adapterOf(account)?.readLimits && !this.unsupported.has(account.id)) this.armLimitsTimer(account.id, 'poll', this.poll.intervalMs);
   }
 
@@ -83,6 +86,7 @@ export class LimitReadings {
     this.rerun.delete(accountId);
     this.unsupported.delete(accountId);
     this.limits.delete(accountId);
+    this.paces.forget(accountId);
     this.host.store.deleteLimits(accountId);
   }
 
@@ -99,8 +103,8 @@ export class LimitReadings {
     this.rerun.clear();
   }
 
-  // readAt: when the reading began.
-  private recordLimits(accountId: Id, fiveHour: LimitWindow | null, weekly: LimitWindow | null, readAt: number, incomingModels?: Record<string, LimitWindow>, atStart = false): void {
+  // readAt: when the reading began. asked: the CLI was asked for it, it did not come with a turn.
+  private recordLimits(accountId: Id, fiveHour: LimitWindow | null, weekly: LimitWindow | null, readAt: number, asked: boolean, incomingModels?: Record<string, LimitWindow>, atStart = false): void {
     this.unsupported.delete(accountId);
     const prev = this.limits.get(accountId);
     const now = this.host.now();
@@ -165,6 +169,8 @@ export class LimitReadings {
       limits.blockedUntil = reset;
       limits.blockedAt ??= this.iso();
     }
+    const pace = this.paces.read(limits, incomingModels ?? {}, now, asked).filter((p) => !limits.blockedUntil && !(p.model && limits.models?.[p.model]?.blockedUntil));
+    if (pace.length) limits.pace = pace;
     this.host.store.putLimits(limits);
     this.host.emit({ type: 'limits', limits });
     this.host.read(accountId, clearsBlock, clearedModels, atStart);
@@ -179,7 +185,7 @@ export class LimitReadings {
     const blockedUntil = existing && Date.parse(existing) > Date.parse(until) ? existing : until;
     const blockedAt = this.iso();
     const limits: AccountLimits = prev
-      ? { ...prev, blockedUntil, blockedAt }
+      ? { ...prev, blockedUntil, blockedAt, pace: undefined }
       : { accountId, fiveHour: null, weekly: null, updatedAt: blockedAt, blockedUntil, blockedAt };
     this.limits.set(accountId, limits);
     this.host.store.putLimits(limits);
@@ -203,7 +209,7 @@ export class LimitReadings {
     };
     const models = { ...(prev?.models ?? {}), [modelKey]: entry };
     const limits: AccountLimits = prev
-      ? { ...prev, models }
+      ? { ...prev, models, pace: prev.pace?.filter((p) => p.model !== modelKey) }
       : { accountId, fiveHour: null, weekly: null, updatedAt: blockedAt, models };
     this.limits.set(accountId, limits);
     this.host.store.putLimits(limits);
@@ -302,7 +308,7 @@ export class LimitReadings {
         return;
       }
       if (!result || (!result.fiveHour && !result.weekly)) return;
-      this.recordLimits(account.id, result.fiveHour, result.weekly, startedAt, result.models, atStart);
+      this.recordLimits(account.id, result.fiveHour, result.weekly, startedAt, true, result.models, atStart);
     })().finally(() => {
       this.host.quitting.removeEventListener('abort', onQuit);
       if (this.reads.get(account.id)?.gen === gen) this.reads.delete(account.id);

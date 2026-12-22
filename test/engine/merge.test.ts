@@ -2,12 +2,11 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { abortMerge, compareLink, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, pushTask, type MergeOptions, type TaskBranch } from '../../src/engine/merge.js';
 import { makeWorktree } from '../../src/engine/worktrees.js';
 import { git, makeRepo, pushFromElsewhere } from './harness.js';
 
-vi.setConfig({ testTimeout: 60_000 }); // each test runs many git commands, slow ones on a busy machine
 
 let root: string;
 let repo: string;
