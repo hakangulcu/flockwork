@@ -15,6 +15,8 @@ export interface Command {
   words: Word[]; // its name first; none: only redirects, or names that are set
   sets: string[]; // the names that are set in front of it
   writes: Word[]; // the files that its output goes to
+  input: Word | null; // the file that it reads as its input
+  piped: boolean; // it reads what the command before it writes
   cwd: string | null;
 }
 
@@ -137,9 +139,9 @@ class Reader {
     }
   }
 
-  // A command runs here that is not read.
+  // Something stands here that only the shell knows, or a command that is not read.
   private hidden(): void {
-    this.out.push({ words: [{ text: null, known: '', glob: false, raw: '' }], sets: [], writes: [], cwd: this.cwd });
+    this.out.push({ words: [{ text: null, known: '', glob: false, raw: '' }], sets: [], writes: [], input: null, piped: false, cwd: this.cwd });
   }
 
   private skipBodies(): void {
@@ -150,7 +152,7 @@ class Reader {
         const line = this.src.slice(this.i, to < 0 ? undefined : to);
         this.i = to < 0 ? this.src.length : to + 1;
         if ((tabs ? line.replace(/^\t+/, '') : line) === end) break;
-        if (!plain && /\$\(|`/.test(line)) this.hidden();
+        if (!plain && /[$`]/.test(line)) this.hidden();
       }
     }
   }
@@ -179,7 +181,7 @@ class Reader {
       this.i++;
       this.sub();
       const writes = this.words().writes;
-      if (writes.length) this.out.push({ words: [], sets: [], writes, cwd: this.cwd });
+      if (writes.length) this.out.push({ words: [], sets: [], writes, input: null, piped: false, cwd: this.cwd });
       return;
     }
     const first = /^(?:[a-z]+|[{}!])(?=[ \t\n;&|()<>]|$)/.exec(this.src.slice(this.i, this.i + 12))?.[0] ?? '';
@@ -189,7 +191,9 @@ class Reader {
       this.inside += OPENS.has(first) ? 1 : CLOSES.has(first) ? -1 : 0;
       if (this.inside < 0) throw new Unsure();
       if (first === 'for') {
-        const name = this.words().words[0]?.text;
+        const { words } = this.words();
+        const name = words[0]?.text;
+        if (words.some((w) => w.text === null || w.glob)) this.hidden();
         if (!name || CHANGES_READING.test(name)) throw new Unsure();
         this.names.set(name, null);
       }
@@ -199,7 +203,7 @@ class Reader {
       const end = /[ \t\n]\]\](?=[ \t\n;&|)]|$)/g;
       end.lastIndex = this.i;
       if (!end.exec(this.src)) throw new Unsure();
-      if (/\$\(|`/.test(this.src.slice(this.i, end.lastIndex))) this.hidden();
+      if (/[$`]/.test(this.src.slice(this.i, end.lastIndex))) this.hidden();
       this.i = end.lastIndex;
       return;
     }
@@ -207,9 +211,10 @@ class Reader {
   }
 
   // The words up to the end of the command, and where its output goes.
-  private words(): { words: Word[]; writes: Word[] } {
+  private words(): { words: Word[]; writes: Word[]; input: Word | null } {
     const words: Word[] = [];
     const writes: Word[] = [];
+    let input: Word | null = null;
     for (;;) {
       this.blanks();
       const redirect = REDIRECT.exec(this.src.slice(this.i, this.i + 12))?.[0];
@@ -220,11 +225,14 @@ class Reader {
         if (!to.raw) throw new Unsure();
         const op = redirect.replace(/^[\d&]+/, '');
         if (op === '<<' || op === '<<-') this.bodies.push({ end: to.raw.replace(/['"\\]/g, ''), tabs: op === '<<-', plain: /['"\\]/.test(to.raw) });
-        else if (op.startsWith('>') && !(op === '>&' && /^(?:\d+|-)$/.test(to.raw))) writes.push(op === '>>' ? { ...to, adds: true } : to);
+        else if (op === '<') input = to;
+        else if (op === '<<<') {
+          if (to.text === null) this.hidden();
+        } else if (op.startsWith('>') && !(op === '>&' && /^(?:\d+|-)$/.test(to.raw))) writes.push(op === '>>' ? { ...to, adds: true } : to);
         continue;
       }
       const c = this.src[this.i];
-      if (c === undefined || /[;&|)\n]/.test(c) || c === '#') return { words, writes };
+      if (c === undefined || /[;&|)\n]/.test(c) || c === '#') return { words, writes, input };
       if (c === '(') throw new Unsure(); // a function, or a list of values
       const at = this.i;
       words.push(this.word());
@@ -232,16 +240,17 @@ class Reader {
     }
   }
 
-  private run({ words, writes }: { words: Word[]; writes: Word[] }): void {
+  private run({ words, writes, input }: { words: Word[]; writes: Word[]; input: Word | null }): void {
     const here = this.cwd;
     const sets: [string, string | null][] = [];
     while (words[0] && /^[A-Za-z_]\w*\+?=/.test(words[0].raw)) {
       const word = words.shift()!;
       const name = /^\w+/.exec(word.raw)![0];
       if (CHANGES_READING.test(name)) throw new Unsure();
+      if (word.text === null) this.hidden();
       sets.push([name, word.text === null || word.glob || /^(?:\+|=~)/.test(word.raw.slice(name.length)) ? null : word.text.slice(name.length + 1)]);
     }
-    if (words.length || writes.length || sets.length) this.out.push({ words, sets: sets.map(([n]) => n), writes, cwd: here });
+    if (words.length || writes.length || sets.length) this.out.push({ words, sets: sets.map(([n]) => n), writes, input, piped: this.piped, cwd: here });
     if (!words.length) return this.change(sets);
     const name = words[0]!.text;
     if (name !== null && RENAMES.has(name)) throw new Unsure();
@@ -374,6 +383,12 @@ class Reader {
     if (rest.startsWith('$((')) {
       this.arithmetic(3);
       return null;
+    }
+    // A text as it stands: how a long message is given most often.
+    const text = /^\$\(cat <<(['"])(\w+)\1\n([^]*?)\n\2\n[ \t]*\)/.exec(rest.startsWith('$(cat <<') && !this.bodies.length ? this.src.slice(this.i) : '');
+    if (text && !text[3]!.split('\n').includes(text[2]!)) {
+      this.i += text[0].length;
+      return text[3]!.replace(/\n+$/, '');
     }
     if (rest.startsWith('$(')) {
       this.i += 2;
