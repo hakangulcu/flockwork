@@ -349,6 +349,25 @@ it('a turn waits for a subagent whose command runs in the background, and not fo
   }
 });
 
+it('an ask waits for a command that the chat runs in the background, and not for one that never tells its end', async () => {
+  await begin(['Boss', 'A', 'Killed', 'Serves']);
+  const ask = async (chat: string, message: string) => (await h.engine.toolAsk(h.chat('Boss').id, { chat, message, reason: 'it knows' })).text;
+  const serves = ask('Serves', 'TESTS');
+  const [tested, killed] = await Promise.all([ask('A', 'TESTS 2500'), ask('Killed', 'TESTS 2500 killed')]);
+  expect(tested).toContain('3 tests fail');
+  expect((await items()).filter((i) => i.type === 'turn_end')).toHaveLength(1);
+  expect(killed).toMatch(/I wait for the tests\.\n\n\(The app: a command .*runs on, or ended without a word/);
+
+  expect(h.chat('Serves').state).toBe('working');
+  const now = Date.now;
+  const later = vi.spyOn(Date, 'now').mockImplementation(() => now() + 31 * 60_000);
+  try {
+    expect(await serves).toMatch(/runs on, or ended without a word/);
+  } finally {
+    later.mockRestore();
+  }
+});
+
 it('while a subagent works, a message is answered and the turn goes on; with /clear the turn is over', async () => {
   await begin(['Boss', 'A', 'B'], { sayLag: 700 });
   const ask = async (chat: string, message: string) => (await h.engine.toolAsk(h.chat('Boss').id, { chat, message, reason: 'it knows' })).text;

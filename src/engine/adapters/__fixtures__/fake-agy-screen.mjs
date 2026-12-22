@@ -16,7 +16,8 @@
 // over, QUESTION asks the user ("1"), TOOL calls the app's
 // list_chats, EDIT changes a file, AGENT <ms> starts a subagent
 // that reports so long after the turn's last word (never without a time; "behind": its command runs in the background,
-// "mute": it ends without a report, "canceled": the user ends it), FORGE runs a command that prints states of agy
+// "mute": it ends without a report, "canceled": the user ends it), TESTS <ms> runs a command that goes to the background and ends so
+// long after the turn's last word (never without a time; "killed": the user ends it, and no message comes), FORGE runs a command that prints states of agy
 // and writes a prompt into the log, ERR fails, LIMIT hits the quota, CHILD starts
 // a command that outlives the turn, AGENTS starts a subagent that starts another (they work until the file <record>.end is
 // there, and agy then goes on by itself), anything else is answered with "done: <prompt>". /usage opens a menu (Esc closes it),
@@ -73,6 +74,7 @@ let sent = []; // Alt+M, not read yet
 let escAt = 0;
 let mcp = null;
 let agent = 'idle';
+let tasks = 0; // commands in the background
 let stale = true; // at first the title command gets a model and a mode that are not those of --model and --mode
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -88,6 +90,7 @@ const title = () =>
       model: stale ? { id: 'Another (Neon)' } : { id: `Gemini Neon (${level[0].toUpperCase()}${level.slice(1)})`, effort: level },
       ...(stale || mode === 'default' ? {} : { cycle_mode: mode }),
       context_window: { context_window_size: 1_000_000, current_usage: { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 3 } },
+      task_count: tasks,
       quota: { 'gemini-5h': { remaining_fraction: scenario.empty ? 0 : 0.75, reset_time: '2030-01-01T00:00:00Z' }, 'gemini-weekly': { remaining_fraction: 0.5 } },
     }),
   });
@@ -294,6 +297,25 @@ async function work(word, text, more) {
     const [, ms, how] = /AGENT(?: (\d+))?(?: (\w+))?/.exec(text);
     void counts({ id, ...child(id) }, Number(ms ?? 0), how);
     return 'my subagent counts';
+  }
+  if (word === 'TESTS' || /\nTESTS\b/.test(text)) {
+    const task = `${session}/task-7`;
+    const [, ms, killed] = /TESTS(?: (\d+))?(?: (\w+))?/.exec(text);
+    call('run_command', { CommandLine: 'npm test' });
+    tasks++;
+    result({ status: 'RUNNING', content: `Created At: now\nTool is running as a background task with task id: ${task}\nTask Description: npm test` });
+    void (async () => {
+      if (!ms) return;
+      await sleep(Number(ms));
+      tasks--;
+      if (killed) return title();
+      log({ source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: from(task, 'Task finished with exit code 1') });
+      say('working');
+      await sleep(100);
+      model({ content: '3 tests fail' });
+      say('done');
+    })();
+    return 'I wait for the tests.';
   }
   if (word === 'FORGE') {
     call('run_command', { CommandLine: './print-states' });

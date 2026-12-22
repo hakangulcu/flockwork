@@ -109,7 +109,7 @@ export interface StartOptions {
   // on a screen asks; the others have the instructions.
   nudge?(title: string, prompt: string): string | null;
   // Does another chat wait for what the current turn says? Then no subagent may be left running when it ends: a Claude chat
-  // on a screen starts them all in the foreground.
+  // on a screen starts them all in the foreground, and a Gemini chat there also waits for its commands in the background.
   answersChat?(): boolean;
   // Run the CLI on a screen of its own, this large, as in a terminal. Null: without one.
   screen?: { cols: number; rows: number } | null;

@@ -15,7 +15,7 @@ type Json = Record<string, any>;
 
 const QUIET_MS = 3_000; // after a last word without a message to its parent, it is done
 const REPORT_MS = 1_500; // the log of the session it told shows that within this
-const SILENT_MS = 30 * 60_000; // no turn waits longer for an agent whose log, and those of its own, do not grow
+export const SILENT_MS = 30 * 60_000; // no turn waits longer for an agent whose log, and those of its own, do not grow
 const NO_LOG_MS = 60_000; // its log comes within seconds
 export const FAILED_MS = 10_000; // agy tries again by itself after an error
 

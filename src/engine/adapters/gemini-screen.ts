@@ -25,7 +25,7 @@ import type { IPty } from 'node-pty';
 import type { Effort, LimitWindow, PermissionMode } from '../../shared/protocol.js';
 import { ASKS_FIRST, CliScreen, INTERRUPTED, TRUST, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
 import { parseLine, slashName } from './common.js';
-import { GeminiAgents } from './gemini-agents.js';
+import { GeminiAgents, SILENT_MS } from './gemini-agents.js';
 import { AgyChoice } from './gemini-choice.js';
 import { AgyLine } from './gemini-line.js';
 import { callsIn, logOf, resultOf, type Call } from './gemini-log.js';
@@ -56,6 +56,7 @@ const MENU_OPEN = 'A message waits: a menu may be open on its screen. Close it t
 const NOT_TAKEN = 'The app typed a message on its screen, and agy did not take it. Look there: press Enter if it still stands in the line, or press End and hold Ctrl+U to delete it, and the app types it again.';
 const LEFT_IN_LINE = 'A message of the app stands in the line on its screen, next to words of yours: the chat has not read it. Send it or delete it there.';
 const NO_REPORT = '(The app: a subagent that this chat waited for ended without a report.)';
+const NO_RESULT = '(The app: a command that this chat started runs on, or ended without a word.)';
 const ACCEPTS_EDITS = 'On its screen it edits files without asking now (accept-edits). The map has no name for that and says "Ask first"; the chat starts with that the next time.';
 
 const num = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
@@ -70,6 +71,7 @@ export interface GeminiScreenOptions {
   effort: Effort | null; // the level it starts with; null: the model's own
   permissionMode: PermissionMode;
   stopGraceMs: number;
+  answersChat?: () => boolean; // see StartOptions
   onExit: () => void;
 }
 
@@ -103,6 +105,11 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   // While agents of its own work, agy is idle, and goes on by itself with what each reports: the turn is not over before the
   // last, as without a screen.
   private readonly agents: GeminiAgents;
+  // Its commands that went to the background, by the task id in their result. agy goes on by itself with a message of that task
+  // when one ends. A turn that another chat waits for is not over before that: "I wait for the tests" is no answer.
+  private readonly tasks = new Set<string>();
+  private taskSeen = 0; // when agy last counted a task of its own, since the newest of them began
+  private lineAt = 0; // when its log last grew
   private ran = false; // agy or one of its subagents was at work at the last look
   // As in gemini.ts: the last texts with no tool call between them, and those from before a message that came during the turn.
   private lastTexts: string[] = [];
@@ -361,7 +368,21 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   }
 
   private agentsWork(): boolean {
-    return this.final && this.signal.state !== 'working' && this.agents.hold(this.sessionId);
+    return this.final && this.signal.state !== 'working' && this.runsOn();
+  }
+
+  // Does the turn wait for what works behind its last word?
+  private runsOn(): boolean {
+    return this.agents.hold(this.sessionId) || this.tasksHold();
+  }
+
+  private tasksHold(): boolean {
+    if (!this.tasks.size || !this.options.answersChat?.()) return false;
+    const now = Date.now();
+    if (this.known.task_count > 0) this.taskSeen = now;
+    // One that the user ended on the screen may send no message.
+    const gone = this.taskSeen > 0 && now - this.taskSeen > LOST_MS;
+    return !gone && now - this.lineAt < SILENT_MS;
   }
 
   private works(): boolean {
@@ -528,6 +549,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     this.tail = new Tail(logOf(this.options.brain, id), from, () => this.readLog(), (line) => this.unreadable(line));
     this.since = first ? 0 : Date.now() - 5_000;
     this.sessionId = id;
+    this.tasks.clear();
     if (!first) this.line.ran();
     this.emit({ type: 'session', sessionId: id });
   }
@@ -585,6 +607,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
 
   private onLine(l: Json): void {
     this.turnLines.got(l);
+    this.lineAt = Date.now();
     switch (l.type) {
       case 'USER_INPUT': {
         // agy puts the time, changed settings and the like behind the words.
@@ -596,14 +619,18 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
         return this.onModel(l);
       case 'GENERIC':
         return this.onResult(l);
-      case 'SYSTEM_MESSAGE':
-        if (!this.agents.told(this.sessionId, String(l.content ?? ''))) return;
+      case 'SYSTEM_MESSAGE': {
+        const text = String(l.content ?? '');
+        const task = [...this.tasks].find((id) => text.includes(id));
+        if (task) this.tasks.delete(task);
+        if (!this.agents.told(this.sessionId, text) && !(task && this.busy)) return;
         if (!this.busy) {
           this.began(null);
           this.begins();
         }
         this.final = false; // the model reads the report now
         this.workAt = Date.now();
+      }
     }
   }
 
@@ -647,6 +674,11 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     const result = resultOf(call, l);
     this.item(result);
     this.agents.started(this.sessionId, call, result.text);
+    const task = l.status === 'RUNNING' && /task id: ([\w/-]+)/.exec(result.text)?.[1];
+    if (task) {
+      this.tasks.add(task);
+      this.taskSeen = 0;
+    }
   }
 
   /* ---------- the turn ---------- */
@@ -665,7 +697,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     if (!this.busy || this.interrupting || ['working', 'blocked'].includes(this.signal.state)) return;
     const now = Date.now();
     if (this.signal.at < this.workAt && now - this.workAt < LAG_MS) return; // it said this before the prompt
-    if (this.final && !this.agents.hold(this.sessionId)) return this.cliDone();
+    if (this.final && !this.runsOn()) return this.cliDone();
     if (this.escaped && this.signal.state === 'idle') return this.cliDone(INTERRUPTED);
     if (this.final) return;
     if (this.known.agent_state !== 'idle' || now - Math.max(this.signal.at, this.workAt) < (this.failed ? LAG_MS : LOST_MS)) return;
@@ -696,6 +728,8 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   private endTurn(error?: string): void {
     this.outbox.length = 0;
     const gone = this.agents.release(this.sessionId);
+    const runs = this.tasks.size > 0 && !!this.options.answersChat?.();
+    this.tasks.clear();
     this.command = null;
     this.confirmed();
     this.setWaits(null);
@@ -716,7 +750,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     const current = context.current_usage as Json | null;
     this.emit({
       type: 'turn_end',
-      resultText: [texts.at(-1), gone && !error ? NO_REPORT : ''].filter(Boolean).join('\n\n'),
+      resultText: [texts.at(-1), gone && !error ? NO_REPORT : '', runs && !error ? NO_RESULT : ''].filter(Boolean).join('\n\n'),
       ...(earlier ? { earlierText: earlier } : {}),
       ...(error ? { error } : {}),
       usage: {

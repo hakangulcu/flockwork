@@ -146,6 +146,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
         effort: model ? ((model.slice(o.model.length + 1) || null) as Effort | null) : null,
         permissionMode: o.permissionMode,
         stopGraceMs,
+        answersChat: o.answersChat,
         onExit,
       });
     } catch (err) {
