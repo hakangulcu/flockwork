@@ -1164,7 +1164,7 @@ export type WindowCommandBody =
   | { type: 'start_fresh_chat'; chatId: Id }
   | { type: 'hand_over_master'; fromChatId: Id; toChatId: Id } // its chats and open questions move too
   | { type: 'mark_read'; chatId: Id }
-  | { type: 'close_need'; chatId: Id; needId: Id } // a UserNeed, or words.ends: the user is done with it, or will not do it; the chat is not told
+  | { type: 'close_need'; chatId: Id; needId: Id } // a UserNeed (words.ends goes with it), or words.ends: the user is done with it, or will not do it; the chat is not told
   // A new name, look and (for secondary Gemini accounts) sharing choice or (for local accounts) local settings, kept in accounts.json / manifest. Reply data: Account.
   | { type: 'rename_account'; accountId: Id; name: string; look: Account['look']; shareSettings?: boolean; local?: LocalAccountConfig }
   // Adds a new account folder (Claude, Gemini, or local) and entry in accounts.json; optionally starts sign-in. Reply data: Account.

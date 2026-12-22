@@ -144,6 +144,17 @@ it('keeps the question that a message to the user ended with, not one that a cha
 
   await h.cmd({ type: 'close_need', chatId: h.chat('Alpha').id, needId: h.chat('Alpha').words!.ends!.id });
   expect(endedAsking(h.chat('Alpha'))).toBeNull();
+
+  // One that also says what it needs: seen once is seen.
+  h.scripts.set('Gamma', async (prompt, ctx) => {
+    await ctx.call('need_user', { what: 'Allow the deploy' });
+    return says(asks)(prompt, ctx);
+  });
+  const { id } = h.chat('Gamma');
+  await h.cmd({ type: 'send', chatId: id, text: 'Deploy it.' });
+  const need = await h.waitFor(() => h.chat('Gamma').state === 'finished_unread' && h.chat('Gamma').words?.ends && h.chat('Gamma').needs?.[0], 'its need');
+  await h.cmd({ type: 'close_need', chatId: id, needId: need.id });
+  expect([h.chat('Gamma').needs, endedAsking(h.chat('Gamma'))]).toEqual([[], null]);
 });
 
 it('finds them in a store from before, where the last order stands behind a thousand lines of work', () => {

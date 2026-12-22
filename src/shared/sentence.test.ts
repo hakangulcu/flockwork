@@ -126,6 +126,14 @@ const ASKED: [string, string, string | null][] = [
   ['a question over a list of files', 'Shall I commit these?\n\n- `src/menu.ts`\n- [the list](docs/list.md)\n- docs/a.md: new', 'Shall I commit these?'],
   ['a question over a quote', 'Is this the line you mean?\n\n> The menu is short.', 'Is this the line you mean?'],
   ['a question far down a long answer', `${'The list is sorted.\n\n'.repeat(2000)}Shall I merge it?`, 'Shall I merge it?'],
+  ['a question over a list to choose from', 'Both ways work. Which one do you want?\n\n1. Keep the old names.\n   They stay for a year.\n2. Drop them.', 'Which one do you want?'],
+  ['a question over a table', 'Which one do you want?\n\n| Way | Cost |\n|---|---|\n| Keep | 2 |', 'Which one do you want?'],
+  ['a question in a quote over a list', 'The customer writes:\n\n> Which pages are slow?\n\n- The cart: 3 s.\n- The search: 2 s.', null],
+  ['a question that he quotes over a list', 'You asked "Which pages are slow?"\n\n- The cart: 3 s.\n- The search: 2 s.', null],
+  ['a title over a list', '## What changed?\n\n- The cart.\n- The search.', null],
+  ['a title over a table', '**What changed?**\n\n| Page | Time |\n|---|---|\n| Cart | 3 s |', null],
+  ['a question over a list with words behind it', 'Which one do you want?\n\n- Keep them.\n- Drop them.\n\nI would keep them.', null],
+  ['a question in code that began long before', `The new text:\n\n\`\`\`\n${'one line of it\n'.repeat(3000)}Go on?`, null],
   ['it waits for his yes', 'The branch is ready. I am waiting for your yes before I push it.', 'I am waiting for your yes before I push it.'],
   ['the same in Turkish', 'Dal hazır. Göndermek için onayını bekliyorum.', 'Göndermek için onayını bekliyorum.'],
   ['another one', 'Plan bu. Söylersen başlarım.', 'Söylersen başlarım.'],
@@ -142,3 +150,9 @@ const ASKED: [string, string, string | null][] = [
 ];
 
 it.each(ASKED)('the end of an answer: %s', (_what, text, asks) => expect(askedAtEnd(text)).toBe(asks));
+
+it('reads the end of a very long text without a blank line in no time', () => {
+  const from = performance.now();
+  expect(askedAtEnd(`${'A line of the text.\n'.repeat(50_000)}Shall I merge it?`)).toBe('Shall I merge it?');
+  expect(performance.now() - from).toBeLessThan(1000);
+});

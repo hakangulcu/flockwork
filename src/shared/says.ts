@@ -73,8 +73,9 @@ function failedNow(c: Chat, { now = Date.now(), account, until }: Around): Omit<
 // The question that its last message to the user ended with, while it rests. It keeps nothing standing still, so it is no
 // 'asks'. Not once its terminal is closed: nobody can answer there. The Claude app keeps a chat whose CLI it has ended.
 export function endedAsking(c: Chat): NonNullable<ChatWords['ends']> | null {
-  const { ends, failed } = c.words ?? {};
-  return ends && !failed && rests(c) && !works(c) && (!c.closedAt || c.found === 'claude_app') && !c.quietSince && c.found !== 'command' && !asksNow(c) ? ends : null;
+  const { ends, failed, answeredAt, orderAt = '' } = c.words ?? {};
+  // A version that does not know of it keeps it while the chat goes on.
+  return ends && ends.at === answeredAt && ends.at >= orderAt && !failed && rests(c) && !works(c) && (!c.closedAt || c.found === 'claude_app') && !c.quietSince && c.found !== 'command' && !asksNow(c) ? ends : null;
 }
 
 // Null: nobody has said anything yet, not even an order.

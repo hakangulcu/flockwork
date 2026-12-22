@@ -161,6 +161,14 @@ describe('a question at the end of its last message', () => {
     ['was closed in its terminal', { found: 'terminal', closedAt: ago(1) }],
   ])('does not count of a chat that %s', (_what, more) => expect(asked(more)).toBeNull());
 
+  it('is over also when a version that did not know of it kept the words meanwhile', () => {
+    const { ends } = wordsOf([30, ORDER], [20, ASKS])!;
+    const kept = (...lines: [number, TranscriptItem][]) => endedAsking(chat({ words: { ...wordsOf([30, ORDER], [20, ASKS], ...lines)!, ends: ends! } }));
+    expect(kept()).toEqual(ends);
+    expect(kept([10, order('Yes.')])).toBeNull();
+    expect(kept([10, order('Yes.')], [5, DONE])).toBeNull();
+  });
+
   it('does not count when another chat asked, or while the message goes on', () => {
     expect(endedAsking(chat({}, [30, order('Sort it.', 'lead')], [20, ASKS]))).toBeNull();
     expect(asked({}, [10, { type: 'assistant_text', text: 'Shall I look at the menu too?', goesOn: true }])).toBeNull();
