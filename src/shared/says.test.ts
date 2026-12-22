@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { OTHER_SESSION } from './cuts.js';
 import type { Chat, ChatWords, Message, TranscriptItem } from './protocol.js';
-import { agentsSay, chatSays, heard, isNew, lineOf, nameOf, taskSays } from './says.js';
+import { agentsSay, chatSays, heard, isNew, lineOf, nameIn, nameOf, taskSays } from './says.js';
 
 const NOW = Date.parse('2026-12-17T12:00:00Z');
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -127,4 +127,13 @@ it('shows the whole first sentence in place of a cut-off name, until the chat ge
   const words = { seq: 1, name: { of: 'Sort the price list by…', text: 'Sort the price list by name.' } };
   expect(nameOf({ name: 'Sort the price list by…', words })).toBe('Sort the price list by name.');
   expect(nameOf({ name: 'Prices', words })).toBe('Prices');
+});
+
+it.each([
+  ['Coder', 'Search filters', 'Search filters · Coder'],
+  ['Search filters', 'Search filters', 'Search filters'],
+  ['Search filters 2', 'Search filters', 'Search filters 2'],
+  ['Coder', null, 'Coder'],
+])('a chat %s of the task %s is called %s', (name, task, is) => {
+  expect(nameIn({ name }, task === null ? undefined : { name: task })).toBe(is);
 });

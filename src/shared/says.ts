@@ -120,6 +120,12 @@ export function taskSays(chats: readonly Chat[], messages: readonly Message[] = 
 // first sentence. A name that the user or the CLI gave stays.
 export const nameOf = (c: Pick<Chat, 'name' | 'words'>): string => (c.words?.name?.of === c.name ? c.words.name.text : c.name);
 
+// Where several projects or tasks stand on one page: a chat of a task is only "Coder" or "Lead", so its task comes first.
+export function nameIn(c: Pick<Chat, 'name' | 'words'>, task: { name: string } | null | undefined): string {
+  const own = nameOf(c);
+  return !task || own.startsWith(task.name) ? own : `${task.name} · ${own}`;
+}
+
 /* ---------- new for the user, or earlier ---------- */
 
 const NEWS_FOR = 3 * 24 * 60 * 60_000;
