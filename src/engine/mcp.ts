@@ -108,7 +108,7 @@ const TOOLS = {
       startNow: z
         .boolean()
         .optional()
-        .describe("Start it at once instead of suggesting it; honoured only when the last message you got is the user's own"),
+        .describe("Start it at once instead of suggesting it; honoured only when the last message you got is the user's own, and you have read no text from outside since"),
     }),
   },
   need_user: {

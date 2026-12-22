@@ -322,14 +322,16 @@ function summarizeToolInput(input: unknown): string {
 }
 
 // The other lines of what somebody wrote are quoted, so that none reads like a line of the user or the app.
-const asQuote = (text: string): string => text.replace(/(?:\r\n|[\n\r\v\f\x85\u2028\u2029])(?=.)/g, '\n> ');
+// Those of the user are set in: a chat takes what stands behind "> " for words of another chat, which bind it to nothing.
+const furtherLines = (text: string, mark: string): string => text.replace(/(?:\r\n|[\n\r\v\f\x85\u2028\u2029])(?=.)/g, `\n${mark}`);
+const asQuote = (text: string): string => furtherLines(text, '> ');
 
 function formatTranscriptItem(item: TranscriptItem, nameOf: (id: string) => string): string | null {
   switch (item.type) {
     case 'user_text': {
       const who = item.from === 'user' ? 'User' : item.from === 'app' ? 'App' : `Chat ${nameOf(item.from)}`;
       const body = closeMaterial(trim(withoutKeys(item.text), 1_500));
-      return body ? `[${who}] ${asQuote(body)}` : null;
+      return body ? `[${who}] ${item.from === 'user' ? furtherLines(body, '  ') : asQuote(body)}` : null;
     }
     case 'assistant_text': {
       const body = trim(withoutKeys(item.text), 1_500);
