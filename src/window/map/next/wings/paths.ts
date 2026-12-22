@@ -16,8 +16,14 @@ export function part(s: Curve, u: number): Curve {
   return [s[0], s[1], ax, ay, dx, dy, lerp(dx, ex, u), lerp(dy, ey, u)];
 }
 
-export const half = (m: Model): number => wide(m, 'card-w') / 2;
+// A card grows with its letters.
+export const half = (m: Model): number => (wide(m, 'card-w') / 2) * m.Z;
 export const winged = (m: Model, c: Chat, side: 'L' | 'R'): boolean => c.ext[side] > half(m) + 5;
+// How far behind the middle of a chat the ground of those it leads begins. To one alone the line does not bend, so it stands closer.
+export function reach(m: Model, q: Chat): number {
+  const bare = half(m) + wide(m, 'kids-bare') * Math.max(1, m.Z / 1.25);
+  return Math.max(q.ext.R + wide(m, 'kids-wing') * (q.kids.length > 1 ? 1 : 0.45), q.big && !winged(m, q, 'R') ? bare : lerp(bare, 0, q.open));
+}
 
 export function agentCurve(m: Model, a: Agent): Curve {
   if (a.up && a.chat.open > 0.5 && !calm(m, a.chat)) return [a.up.x, a.up.y, a.up.x + 2 * a.sg, lerp(a.up.y, a.y, 0.8), lerp(a.up.x, a.x, 0.2), a.y, a.x, a.y];

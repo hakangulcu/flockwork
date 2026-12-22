@@ -5,7 +5,7 @@ import type { Id } from '../../../../shared/protocol';
 import type { Arrange } from '../../../../shared/arranged';
 import { REM, groupUnder, putDown, wayInto, wayOut, type Spot } from '../../arrange';
 import { CLOSE, frameOf, type Board, type Rect } from '../../layout';
-import { half } from '../wings/paths';
+import { half, reach } from '../wings/paths';
 import type { Chat, Model } from '../wings/model';
 
 export interface Arranged {
@@ -212,8 +212,9 @@ function boardOf(m: Model, from: ReadonlyMap<Id, Spot>, its: Id | null) {
 // Beside the name of a group: how many he put in it, not whom they lead, and what is the matter with one of them.
 export function howMany(m: Model, g: Bunch): string {
   const its = g.all.flatMap((id) => (m.byId.get(id)?.is === 'chat' ? [m.byId.get(id) as Chat] : []));
+  if (its.length < 2) return ''; // the card below says all of it
   const [asks, failed] = (['asks', 'failed'] as const).map((k) => its.filter((c) => c.t.st.k === k).length);
-  return `${its.length} ${its.length === 1 ? 'chat' : 'chats'}${asks ? `, ${asks} ${asks === 1 ? 'asks' : 'ask'} you` : failed ? `, ${failed} failed` : ''}`;
+  return `${its.length} chats${asks ? `, ${asks} ${asks === 1 ? 'asks' : 'ask'} you` : failed ? `, ${failed} failed` : ''}`;
 }
 export const groupOf = (m: Model, id: Id): Id | null => m.bunches.find((g) => g.all.includes(id))?.id ?? null;
 // What he holds is what he moves: with a chat those come into a group, or leave it, that go along in his hand and are in the same one.
@@ -256,15 +257,17 @@ export function dropped(m: Model, held: Held): Arrange | null {
   const others = (a: Arrange | null) => JSON.stringify(Object.entries(a?.places ?? {}).map(([k, p]) => [k, p && Math.round(p.y * REM), k === held.id || Math.round((p?.x ?? 0) * REM)]).sort());
   return others(line) === others(act) ? line : act;
 }
-// How far it is sideways from the column that it is let go in: that of the group it comes into, else the one it stood in. By hand nobody
-// hits the edge. 0: there is none so near.
+// How far it is sideways from the column that it is let go in: that of the group it comes into, the one it stood in, or the one in which
+// the app would put it. By hand nobody hits the edge. 0: there is none so near.
 function beside(m: Model, held: Held): number {
   const c = m.byId.get(held.id);
   if (c?.is !== 'chat') return 0;
   const [, was] = held.all.find(([q]) => q === c)!;
   const there = m.chats.filter((q) => !held.all.some(([h]) => h === q));
   const group = m.bunches.find((g) => g.id === held.into)?.chats.filter((q) => there.includes(q)).map((q) => q.X) ?? [];
-  const lines = [...(group.length ? [Math.min(...group)] : []), ...there.map((q) => q.X).filter((x) => Math.abs(x - was) < 1).slice(0, 1)];
+  const root = m.roots.find((q) => !q.away && there.includes(q));
+  const app = c.parent ? c.parent.X + reach(m, c.parent) + c.ext.L : (root?.X ?? c.ext.L);
+  const lines = [...(group.length ? [Math.min(...group)] : []), ...there.map((q) => q.X).filter((x) => Math.abs(x - was) < 1).slice(0, 1), app];
   const dx = lines.map((x) => x - was - held.by.x).find((d) => Math.abs(d) <= LINE + 0.01);
   return dx ?? 0;
 }

@@ -119,6 +119,7 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
         const m = map.current?.model();
         if (!m) return;
         m.naming = el && { id: naming, el };
+        m.hov = null; // when it is written nothing marks the name, until he points at it again
         map.current!.draw();
       }}
       onDone={(to, free) => {

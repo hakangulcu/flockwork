@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
 import { CHAT, arrange, type Arrange } from '../../../../shared/arranged';
+import type { MapAgent, MapChat } from '../../../../shared/map-data';
 import type { Message, Project } from '../../../../shared/protocol';
 import { standOf, takeBack } from '../../arrange';
 import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-day';
@@ -15,7 +16,7 @@ import { paint, type Palette } from './paint';
 import { farKey, farY } from './beyond';
 import { at, half, leadCurves, talkCurves } from './paths';
 import { width, wrap } from './text';
-import { clock, joinedTo, short, sync } from './world';
+import { AGAIN, clock, joinedTo, short, stateOf, sync, topOf } from './world';
 
 vi.stubGlobal('Path2D', class {});
 const NOW = Date.now();
@@ -90,14 +91,14 @@ const beyond = (day: Day, ...talks: [string, string, number][]): Day => {
 // The same with one more chat of his own, so that his lines bend beside the names.
 const two = (which: Case): Day => newChat(dayOf(which, NOW), null);
 const SIZES = [[1720, 980], [2560, 1300], [1440, 900]] as const;
+const twice = (words: Word[]) => words.flatMap((a, i) => words.slice(i + 1).filter((b) => a.x0 < b.x1 - 1 && b.x0 < a.x1 - 1 && a.y0 < b.y1 && b.y0 < a.y1).map((b) => `${a.s} / ${b.s}`));
 const read = (m: Model, which = '') => {
   const { words, lines, covered } = drawn(m);
   expect(covered).toEqual([]);
   if (which.startsWith('swarm')) expect(words.filter((x) => x.x0 < m.top.right && x.y0 < m.top.bottom).map((x) => x.s)).toEqual([]);
   expect(words.length).toBeGreaterThan(3);
   expect(words.filter((x) => x.size < 12).map((x) => x.s)).toEqual([]);
-  const twice = words.flatMap((a, i) => words.slice(i + 1).filter((b) => a.x0 < b.x1 - 1 && b.x0 < a.x1 - 1 && a.y0 < b.y1 && b.y0 < a.y1).map((b) => `${a.s} / ${b.s}`));
-  expect(twice).toEqual([]);
+  expect(twice(words)).toEqual([]);
   const crossed = lines.flatMap((l) => words.filter((a) => l.points.some(([x, y]) => x > a.x0 && x < a.x1 && y > a.y0 + 1 && y < a.y1 - 1)).map((a) => `${a.s} (${l.colour})`));
   expect([...new Set(crossed)]).toEqual([]);
 };
@@ -162,12 +163,147 @@ it('counts also those that are not drawn, and says nothing is known while the en
   const done = agents.filter((a) => a.state === 'done').length;
   const m = open({ ...day, app }, 1720, 980);
   const said = () => drawn(m).words.map((w) => w.s);
-  expect(said().some((s) => s.startsWith(`${done} finished`))).toBe(true);
+  expect(said().some((s) => s.startsWith(`${done} agents finished`))).toBe(true);
   sync(m, { app, transcripts: day.transcripts, project: 'shop', offline: true }, NOW + 1000);
   sync(m, { app, transcripts: day.transcripts, project: 'shop', offline: true }, NOW + 30 * 60_000);
   m.alive = false;
   expect(said().filter((s) => /at work|silent|asks you/i.test(s))).toEqual([]);
   expect(said()).toContain('Not known');
+});
+
+/* ---------- many that ended ---------- */
+
+// Three chats of his; the first has so many agents in each state. x: more of a finished one.
+const crew = (done: number, more: { work?: number; failed?: number; stopped?: number } = {}, x: Partial<MapAgent> = {}): Day => {
+  const day = dayOf('three', NOW);
+  const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
+  const some = (n = 0, state: MapAgent['state'], y: Partial<MapAgent> = {}) =>
+    Array.from({ length: n }, (_, i): MapAgent => ({ id: `${state}${i}`, parentId: null, callId: '', name: `Screen ${i} of ${state}`, kind: 'researcher', state, step: null, startedAt: at(60), endedAt: state === 'working' ? null : at(10 + i / 10), lastAt: at(1), ...y }));
+  const agents = [...some(done, 'done', { result: 'One text is cut.', ...x }), ...some(more.work, 'working'), ...some(more.failed, 'failed', { result: 'The page did not open.' }), ...some(more.stopped, 'stopped')];
+  return { ...day, app: { ...day.app, chats: day.app.chats.map((c) => (c.id === 'a' ? { ...c, agents, ...(more.work && { state: 'working' as const }) } : { ...c, agents: [] })) } };
+};
+const said = (m: Model) => drawn(m).words.map((w) => w.s);
+
+it.each([
+  [84, {}, '84 agents finished'],
+  [83, { failed: 1 }, '83 agents finished'],
+  [83, { stopped: 1 }, '83 agents finished, 1 stopped'],
+  [81, { work: 3 }, '81 agents finished'],
+  [140, { work: 12 }, '140 agents finished'],
+  [7, { work: 15 }, '7 agents finished'],
+])('%i finished and %o: they stand in the list and not as dots, twelve or fewer others each have their name, and every word can be read', (done, more, head) => {
+  for (const [w, h] of SIZES) {
+    const m = open(crew(done, more), w, h);
+    read(m);
+    const c = m.byId.get('a') as Chat;
+    const words = said(m);
+    expect(words).toContain(head);
+    if (done > c.listN) expect(words).toContain(`${done - c.listN} more`);
+    const there = c.agents.filter((a) => a.app > 0.5);
+    expect(there.every((a) => a.st === 'work' || a.st === 'failed')).toBe(true);
+    if (there.length <= 12) for (const a of there) expect(words).toContain(a.name);
+    if (!there.length) expect(c.ext).toEqual({ L: half(m), R: half(m) });
+    if ('failed' in more) expect(words.join(' ')).toMatch(/The page did not open, \d/);
+    expect(words.filter((s) => s === 'Research')).toEqual([]); // one team alone has no title
+    if ('work' in more) continue;
+    m.unfolded = 'b'; // folded, its card counts them
+    layout(m);
+    expect(said(m)).toContain(`${done} finished`);
+  }
+});
+
+it('nothing jumps when one of 25 at work ends and another one comes; from 18 on they close up, and so do the dots of a map that opens', () => {
+  const m = open(crew(5, { work: 25 }), 1720, 980);
+  const at = (work: number) => {
+    sync(m, { app: crew(30 - work, { work }).app, transcripts: {}, project: 'shop' }, NOW);
+    rest(m);
+    const c = m.byId.get('a') as Chat;
+    return [c.few, c.agents.filter((a) => a.app > 0.5).length];
+  };
+  expect([25, 24, 25, 19, 18, 24, 25].map(at)).toEqual([[false, 30], [false, 30], [false, 30], [false, 30], [true, 18], [true, 24], [false, 30]]);
+  expect((open(crew(5, { work: 24 }), 1720, 980).byId.get('a') as Chat).few).toBe(true);
+});
+
+it('the agents of a workflow keep their dots until its last one ended; then they are one row that counts all of them, also those that are not drawn', () => {
+  const run = { id: 'w', name: 'Fault hunt', phase: 'Find' };
+  const day = crew(149, { work: 1 }, { run });
+  const inRun = (state: MapAgent['state'], min: number): Day => ({ ...day, app: { ...day.app, chats: day.app.chats.map((c) => (c.id === 'a' ? { ...c, agents: c.agents!.map((a) => (a.id === 'working0' ? { ...a, run, state, endedAt: state === 'done' ? new Date(NOW - min * 60_000).toISOString() : null } : a)) } : c)) } });
+  const dots = (m: Model) => m.agents.filter((a) => a.chat.id === 'a' && a.app > 0.5).length;
+  expect(dots(open(inRun('working', 0), 1720, 980))).toBe(91);
+  expect(dots(open(inRun('done', 0), 1720, 980))).toBe(90); // the next step may begin
+  const m = open(inRun('done', 1), 1720, 980);
+  expect(dots(m)).toBe(0);
+  expect(said(m)).toEqual(expect.arrayContaining(['150 agents finished', '150 finished']));
+  expect(said(m).filter((s) => /^\d+ more$/.test(s))).toEqual([]);
+});
+
+it('counts those that the list of the chat itself has no room for, as ended', () => {
+  const day = crew(300);
+  const app = { ...day.app, chats: day.app.chats.map((c) => (c.id === 'a' ? { ...c, agentsMore: 12 } : c)) };
+  const m = open({ ...day, app }, 2560, 1300);
+  expect(said(m)).toEqual(expect.arrayContaining(['300 agents finished, 12 more ended', `${312 - (m.byId.get('a') as Chat).listN} more`]));
+});
+
+it('says on the card how a chat stands, in words that are true, and at the top whom nobody heard of', () => {
+  const at = (min: number) => new Date(NOW - min * 60_000).toISOString();
+  const of = (x: Partial<MapChat>) => {
+    const day = dayOf('three', NOW);
+    const m = open({ ...day, app: { ...day.app, chats: day.app.chats.map((c) => (c.id === 'a' ? { ...c, ...x } : c)) } }, 1720, 980);
+    return { m, text: stateOf(m, m.byId.get('a') as Chat).text, words: said(m), top: topOf(m) };
+  };
+  const silent = of({ state: 'working', quietSince: at(7), step: { text: 'Running npm test', since: at(9) } });
+  expect(silent.text).toBe('Silent for 7 min');
+  expect(silent.words).toEqual(expect.arrayContaining(['Silent for 7 min', 'Running npm test']));
+  expect(silent.top.hush).toEqual({ id: 'a', text: 'Text for the winter sale silent for 7 min' });
+  // A long step is no silence: the engine hears of it.
+  expect(of({ state: 'working', lastTurnAt: at(30), step: { text: 'Running npm test', since: at(20) } }).text).toBe('At work');
+  expect(of({ state: 'stopped', stoppedAt: at(5) }).text).toBe(`Stopped by you ${clock(NOW - 5 * 60_000)}`);
+  expect(of({ state: 'stopped' }).text).toMatch(/^Stopped \d/);
+  const failed = of({ state: 'crashed', lastTurnAt: at(5) });
+  expect([failed.text, failed.top.rest, silent.top.rest]).toEqual([`Failed ${clock(NOW - 5 * 60_000)}`, false, true]);
+  // He starts it again: nobody tells when, but the window sees it.
+  const again = (state: MapChat['state'], x: Partial<MapChat> = {}) => {
+    const { m } = failed;
+    const { app } = dayOf('three', NOW);
+    sync(m, { app: { ...app, chats: app.chats.map((c) => (c.id === 'a' ? { ...c, state, lastTurnAt: at(5), ...x } : c)) }, transcripts: {}, project: 'shop' }, NOW + 1000);
+    m.alive = false;
+    return [stateOf(m, m.byId.get('a') as Chat).text, said(m).join(' ').includes(AGAIN)];
+  };
+  again('starting');
+  expect(again('idle')).toEqual([`Restarted ${clock(NOW + 1000)}`, true]);
+  expect(again('idle', { lastTurnAt: new Date(NOW + 2000).toISOString() })).toEqual([`Finished ${clock(NOW + 2000)}`, false]);
+});
+
+it('does not say that nothing waits while a card says that an agent failed, also one of an earlier order', () => {
+  const day = crew(20, { failed: 1 });
+  const app = { ...day.app, chats: day.app.chats.map((c) => (c.id === 'a' ? { ...c, agentsFrom: new Date(NOW).toISOString() } : c)) };
+  const m = open({ ...day, app }, 1720, 980);
+  expect(said(m)).toContain('1 failed');
+  expect([topOf(m).failed, topOf(m).rest]).toEqual([0, false]);
+});
+
+it.each([['led', 5], ['four', 5], ['stress', 9]] as const)('%s: no word lies on another one after Fit and %i times +, also where a chat waits for one with a long name', (which, times) => {
+  const day = dayOf(which, NOW);
+  const chats = day.app.chats.map((c, i, all) => (i % 3 === 2 && !c.agents?.length ? { ...c, state: 'waiting_for_chat' as const, step: null, waitingFor: all[i - 1]!.id } : c));
+  for (const [w, h] of [[1440, 900], [2324, 1189]] as const) {
+    const m = open({ ...day, app: { ...day.app, chats } }, w, h);
+    m.auto = m.all = true;
+    settle(m);
+    for (let i = 0; i < times; i++) {
+      zoomTo(m, 1.25);
+      rest(m);
+      expect([w, i, twice(drawn(m).words)]).toEqual([w, i, []]);
+    }
+  }
+});
+
+it('the line to a chat that failed is red up to its card, but not the part that others share', () => {
+  const day = dayOf('led', NOW);
+  const m = open({ ...day, app: { ...day.app, messages: [], chats: day.app.chats.map((c) => (c.id === 's' ? { ...c, state: 'crashed' as const } : c)) } }, 2560, 1300);
+  const [c, lead] = [m.byId.get('s') as Chat, m.byId.get('l') as Chat];
+  const red = drawn(m).lines.filter((l) => l.colour === 'failed').map((l) => l.points.map(([x, y]) => [(x - m.tx) / m.k, (y - m.ty) / m.k] as const));
+  const to = red.find((p) => Math.hypot(p.at(-1)![0] - (c.x - half(m)), p.at(-1)![1] - c.y) < 1)!;
+  expect(to[0]![0]).toBeGreaterThan(lead.x + half(m) + 20);
 });
 
 it('names on the card who a chat wrote with that has no place on this map', () => {
@@ -648,6 +784,28 @@ it('let go at most 40 px beside its column, or beside the cards of the group it 
   }
 });
 
+it('brought back beside the column in which the app would put it, a card that stood alone stands in line again, also one that another chat leads', () => {
+  const day = dayOf('stress', NOW);
+  const m = open(day, 2324, 1300);
+  rest(m);
+  byHand(m);
+  put(m, day, {});
+  const root = m.roots.find((r) => !r.kids.length) ?? m.roots.at(-1)!;
+  const kid = m.roots[0]!.kids.at(-1)!;
+  for (const c of [root, kid]) {
+    const { x, y } = corner(m, c);
+    const before = { [c.id]: { x: x + 160, y } };
+    put(m, day, before);
+    const to = (dx: number) => {
+      const { act } = drag(m, c.id, dx, 0);
+      rest(m);
+      return Math.round(kept(act, before)[c.id]!.x);
+    };
+    expect([to(-140), to(-119), to(300)]).toEqual([x, x + 41, x + 460]);
+    put(m, day, {});
+  }
+});
+
 it('the map goes along with what he holds near the edge of its window, faster the nearer, and only then', () => {
   const day = dayOf('stress', NOW);
   const m = open(day, 1440, 900);
@@ -663,9 +821,16 @@ it('the map goes along with what he holds near the edge of its window, faster th
   m.held = lift(m, m.roots[0]!.id)!;
   expect(way(700, 450)).toEqual([false, 0, 0]);
   expect(way(1391, 450)).toEqual([false, 0, 0]);
+  // Near, so that cards lie outside on all sides.
+  const mid = m.roots[2]!;
+  [m.k, m.tx, m.ty] = [2.4, 720 - mid.x * 2.4, 450 - mid.y * 2.4];
   expect(way(1440 - 24, 450)).toEqual([true, -45, 0]);
-  expect(way(0, 900)).toEqual([true, 90, -90]);
-  expect(way(1440 + 49, 450)).toEqual([false, 0, 0]); // the pointer has left it
+  expect(way(700, 900)).toEqual([true, 0, -90]);
+  expect(way(3000, 450)).toEqual([true, -90, 0]); // outside the window it goes on as fast as at the edge
+  // Until the outermost of the others stands 48 px inside.
+  for (let i = 0; i < 400 && way(3000, 450)[0]; i++);
+  const right = Math.max(...m.chats.filter((c) => !m.held!.all.some(([h]) => h === c)).map((c) => (c.x + half(m)) * m.k + m.tx));
+  expect([Math.round(right), way(3000, 450)]).toEqual([1440 - 48, [false, 0, 0]]);
   m.held = null;
   expect(way(0, 0)).toEqual([false, 0, 0]);
 });

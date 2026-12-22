@@ -3,21 +3,25 @@
 import type { Spot } from '../../arrange';
 import { byHand, pan } from '../wings/camera';
 import type { Chat, Model } from '../wings/model';
+import { half } from '../wings/paths';
 
 const NEAR = 48; // px from the edge of the window
-const FASTEST = 900; // px a second, at the edge itself
+const FASTEST = 900; // px a second, at the edge itself and outside it
 
-// at: the pointer, in px of the window; wide: as much of it as nothing covers. Says true while the map goes along.
+// at: the pointer, in px of the window; wide: as much of it as nothing covers. Says true while the map goes along. It ends when the
+// outermost of the other cards stands NEAR inside that edge: farther out there is nothing to carry it to.
 export function along(m: Model, at: Spot, wide: number): boolean {
   if (!m.held) return false;
-  const speed = (v: number, size: number) => {
-    if (v < -NEAR || v > size + NEAR) return NaN; // it has left the window
+  const others = m.chats.filter((c) => !m.held!.all.some(([h]) => h === c));
+  const go = (v: number, size: number, way: number, lo: number, hi: number) => {
     const into = (d: number) => Math.min(1, Math.max(0, 1 - d / NEAR));
-    return FASTEST * (into(v) - into(size - v));
+    const by = FASTEST * (into(v) - into(size - v)) * m.dt;
+    return by > 0 ? Math.min(by, Math.max(0, NEAR - lo * m.k - way)) : Math.max(by, Math.min(0, size - NEAR - hi * m.k - way));
   };
-  const [x, y] = [speed(at.x, wide), speed(at.y, m.VH)];
-  if (!x && !y || Number.isNaN(x + y)) return false;
-  pan(m, x * m.dt, y * m.dt);
+  const [H, xs, ys] = [half(m), others.map((c) => c.x), (d: number) => others.map((c) => c.y + (d * c.h!) / 2)];
+  const [x, y] = [go(at.x, wide, m.tx, Math.min(...xs) - H, Math.max(...xs) + H), go(at.y, m.VH, m.ty, Math.min(...ys(-1)), Math.max(...ys(1)))];
+  if (!x && !y) return false;
+  pan(m, x, y);
   return true;
 }
 

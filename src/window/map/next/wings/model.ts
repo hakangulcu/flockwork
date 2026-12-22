@@ -60,6 +60,7 @@ export interface Agent {
   /* where it stands among the dots of its team */
   spot: Part | null;
   slot: number;
+  pos?: number; // how far from the beginning of its part
   note: Note | null; // what is new about it
   ny?: number; // where that stands
   na?: number; // 1: it shows
@@ -81,6 +82,7 @@ export interface Part {
   len?: number;
   head: number; // where its name stands
   n: number;
+  there?: number; // 1: somebody stands in it
 }
 export interface Note {
   rank: number;
@@ -88,7 +90,7 @@ export interface Note {
   text: string;
   weight: number;
   colour: Colour;
-  under: string;
+  under: string[];
   underColour: Colour;
   still: boolean; // nothing is new: only its name, where there is room
   lines: string[];
@@ -97,8 +99,9 @@ export interface Note {
 
 export type Count = Record<Agent['st'], number>;
 export interface ChatState {
-  k: 'asks' | 'failed' | 'limit' | 'works' | 'rests';
+  k: 'asks' | 'failed' | 'limit' | 'silent' | 'works' | 'rests';
   text: string;
+  short?: string; // where the text has no room
 }
 export interface Card {
   h: number;
@@ -129,6 +132,7 @@ export interface Chat {
   order: Say | null; // what he told it last
   asks: string | null; // what it asks him
   works: boolean;
+  restarted: number | null; // when he started it again after it failed, until something goes on in it
   last: number;
   agents: Agent[];
   done: Agent[]; // the newest first
@@ -143,6 +147,10 @@ export interface Chat {
   parts: Part[];
   dots?: number; // px between two of them
   dotStep: number;
+  few?: boolean; // few are at work: they stand in a straight column, without those that finished. Missing: nobody asked yet
+  flat?: number; // 1: that column, 0: the bow
+  titles?: number; // 1: what each team is for stands over it. One team alone needs no title: the card says how many work
+  low: Record<Wing, number>; // how far down words stood in that column
   brief: Record<Wing, boolean>; // its names are short, so there is room for what they do
   /* where it stands */
   away: boolean; // he moved it, or it is in a group: it stands on its own, not with the one that leads it
@@ -261,7 +269,7 @@ export type Colour = (typeof COLOURS)[number];
 export const NUMBERS = [
   'window', 'type-name', 'type-words', 'type-small', 'type-least', 'card-w', 'card-h', 'card-pad', 'card-r', 'him-r', 'line-lead', 'line-talk', 'line-agent', 'gap-many', 'many', 'ink-lead', 'ink-agent', 'ink-lead-light', 'ink-agent-light', 'dim',
   'say', 'foot', 'gap', 'talk-open', 'talk-shut', 'type-newest', 'row', 'order', 'lane', 'list', 'mark', 'steps', 'wing', 'wing-many', 'bend', 'name-w', 'name-w-many',
-  'dots', 'head', 'note-w', 'notes', 'new', 'type-team', 'him-wing', 'him-bare', 'him-many', 'kids-wing', 'kids-bare', 'fork', 'silent', 'fresh', 'large', 'stay',
+  'dots', 'column', 'apart', 'head', 'note-w', 'notes', 'new', 'type-team', 'him-wing', 'him-bare', 'him-many', 'kids-wing', 'kids-bare', 'fork', 'silent', 'fresh', 'large', 'stay',
 ] as const;
 export type Values = Record<(typeof NUMBERS)[number], number[]>;
 export function valuesOf(get: (name: string) => string): Values {
@@ -334,6 +342,7 @@ export interface Model {
   dt: number;
   trips: Trip[];
   hov: string | null;
+  keyed: boolean; // the keyboard brought him there, not the mouse
   sel: string | null;
   names: boolean; // all names, also of those without news
   newest: Map<string, Msg>; // the newest word around each lead
@@ -347,7 +356,7 @@ export function newModel(v: Values, measure: Model['measure'], now: number): Mod
   return {
     shows: null,
     v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, all: false, over: false, near: 1, aim: null, back: null,
-    seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, head: 34, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), joined: null, hits: [],
+    seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, head: 34, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, keyed: false, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), joined: null, hits: [],
   };
 }
 
