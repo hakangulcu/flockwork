@@ -2,7 +2,8 @@
 // outside tasks, and how much of it fits so that what needs the user is in sight. AllProjects.tsx draws it.
 import type { Account, Chat, Id, Project } from '../shared/protocol';
 import { QUIET_AFTER, areaText, areasOf, saysOf, signOf, stateOf, type AreaData } from './map/scene';
-import { isWorking, type Model, type Shape } from './model';
+import { failedAgents, isWorking, type Model, type Shape } from './model';
+import { agentsText } from './taskFold';
 
 export interface MiniCard {
   key: Id; // the task's, or the chat's
@@ -20,6 +21,7 @@ export interface ProjectBox {
   needs: number; // chats, as in the two below
   works: number;
   quiet: number; // chats outside tasks in which nothing goes on: only counted
+  problems: number; // of those, the ones in which something failed
   cards: MiniCard[]; // what needs the user first, then what works
 }
 
@@ -34,6 +36,10 @@ function taskCard(model: Model, a: AreaData, ready: string | undefined): MiniCar
   const needs = a.chats.filter((c) => model.needsYou(c)).length;
   const works = a.chats.filter(isWorking).length;
   const [only] = a.chats;
+  // At rest, and not all of it went well. What was merged is settled.
+  const problem = !needs && !works && ['done', 'unread'].includes(state.is) && !a.task?.merged ? model.problem(a.chats) : '';
+  const failed = failedAgents(a.chats);
+  // On a small card the end of its line is cut: what failed stands first.
   const says =
     a.kind === 'offer'
       ? 'Suggested'
@@ -42,9 +48,13 @@ function taskCard(model: Model, a: AreaData, ready: string | undefined): MiniCar
         : needs
           ? `${needs} ${needs === 1 ? 'needs' : 'need'} you`
           : works && !model.offline
-            ? `${works} of ${a.chats.length} at work`
-            : areaText(model, a, state, ready);
-  return { key: a.key, taskId: a.task!.id, name: a.name, is: state.is, says, needs: needs > 0, who: whoOf(model, a.chats) };
+            ? `${failed ? `${agentsText(failed)} failed, ` : ''}${works} of ${a.chats.length} at work`
+            : problem
+              ? ready
+                ? `${problem}, ${ready.replace(/^R/, 'r')}`
+                : `Done, ${problem}`
+              : areaText(model, a, state, ready);
+  return { key: a.key, taskId: a.task!.id, name: a.name, is: problem ? 'problem' : state.is, says, needs: needs > 0, who: whoOf(model, a.chats) };
 }
 
 export function boxOf(model: Model, project: Project, ready: ReadonlyMap<Id, string>): ProjectBox {
@@ -54,7 +64,7 @@ export function boxOf(model: Model, project: Project, ready: ReadonlyMap<Id, str
   const rests = (c: Chat) => !model.offline && !model.needsYou(c) && !isWorking(c) && model.now - (stateOf(model, { chats: [c], task: null }).since ?? Infinity) >= QUIET_AFTER;
   const cards = [
     ...areas.flatMap((a) => (a.task ? [taskCard(model, a, ready.get(a.key))] : [])),
-    ...loose.filter((c) => !rests(c)).map((c): MiniCard => ({ key: c.id, taskId: null, name: c.name, is: signOf(model, c), says: saysOf(model, c), needs: model.needsYou(c), who: whoOf(model, [c]) })),
+    ...loose.filter((c) => !rests(c)).map((c): MiniCard => ({ key: c.id, taskId: null, name: c.name, ...(model.problem([c]) ? { is: 'problem', says: model.outcome(c).label } : { is: signOf(model, c), says: saysOf(model, c) }), needs: model.needsYou(c), who: whoOf(model, [c]) })),
   ];
   const rank = (c: MiniCard) => (c.needs ? 0 : c.is === 'working' ? 1 : 2);
   return {
@@ -64,6 +74,7 @@ export function boxOf(model: Model, project: Project, ready: ReadonlyMap<Id, str
     needs: chats.filter((c) => model.needsYou(c)).length,
     works: chats.filter((c) => isWorking(c) && !model.needsYou(c)).length,
     quiet: loose.filter(rests).length,
+    problems: loose.filter((c) => rests(c) && model.problem([c])).length,
     cards: cards.sort((a, b) => rank(a) - rank(b)),
   };
 }

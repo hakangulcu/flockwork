@@ -46,18 +46,20 @@ textarea.ui-input{height:auto;min-height:72px;padding:var(--s4) var(--s12);resiz
 .ui-menu hr{width:calc(100% - var(--s24));margin:var(--s4) auto;border:0;border-top:1px solid var(--line)}.ui-menu kbd{color:var(--faint)}
 
 /* A state's sign: each has a colour and a shape of its own (SIGNS in model.ts). Working: a full circle. Needs you: a triangle.
-   Waits for a chat: two bars. Done: a tick. New: an empty circle. Crashed: an octagon with a cross. At its limit: an empty square. */
+   Waits for a chat: two bars. Done: a tick. Done with a problem: a diamond with a mark in it. New: an empty circle. Crashed: an octagon with a cross. At its limit: an empty square. */
 .ui-sign{display:inline-block;width:12px;height:12px;flex:none;position:relative;color:var(--faint)}
 .ui-sign::before{content:"";position:absolute;inset:0;background:currentColor}
 .ui-sign:is(.working,.starting,.offline,.new)::before{inset:2px;border-radius:var(--r-round)}
-.ui-sign:is(.working,.starting){color:var(--working)}.ui-sign.waiting{color:var(--needs)}.ui-sign:is(.crashed,.limit){color:var(--stuck)}.ui-sign.unread{color:var(--link)}
+.ui-sign:is(.working,.starting){color:var(--working)}.ui-sign.waiting{color:var(--needs)}.ui-sign:is(.crashed,.limit,.problem){color:var(--stuck)}.ui-sign.unread{color:var(--link)}
 .ui-sign:is(.starting,.offline,.new,.limit,.paused)::before{background:none;border:1.5px solid currentColor}.ui-sign.offline::before{border-style:dashed}.ui-sign:is(.limit,.paused)::before{inset:2px}
 .ui-sign.waiting::before{clip-path:polygon(50% 6%,56% 9%,99% 88%,96% 94%,4% 94%,1% 88%,44% 9%)}
 .ui-sign.blocked::before{clip-path:polygon(20% 16%,40% 16%,40% 84%,20% 84%,20% 16%,60% 16%,80% 16%,80% 84%,60% 84%,60% 16%,20% 16%)}
 .ui-sign:is(.done,.unread)::before{clip-path:polygon(12% 55%,22% 44%,40% 62%,79% 21%,90% 32%,40% 84%)}
 .ui-sign.crashed::before{clip-path:polygon(evenodd,30% 4%,70% 4%,96% 30%,96% 70%,70% 96%,30% 96%,4% 70%,4% 30%,30% 4%,34% 27%,27% 34%,43% 50%,27% 66%,34% 73%,50% 57%,66% 73%,73% 66%,57% 50%,73% 34%,66% 27%,50% 43%,34% 27%,30% 4%)}
+/* the stroke and the dot of the mark are holes */
+.ui-sign.problem::before{inset:-1px;clip-path:polygon(evenodd,50% 0,100% 50%,50% 100%,0 50%,50% 0,43% 26%,43% 56%,57% 56%,57% 26%,43% 26%,50% 0,43% 65%,43% 77%,57% 77%,57% 65%,43% 65%,50% 0)}
 /* and the word for it */
-.ui-word{flex:none;font-weight:500;color:var(--second)}.ui-word:is(.working,.starting){color:var(--working-text)}.ui-word.waiting{color:var(--needs)}.ui-word.unread{color:var(--link)}.ui-word:is(.crashed,.limit){color:var(--stuck)}
+.ui-word{flex:none;font-weight:500;color:var(--second)}.ui-word:is(.working,.starting){color:var(--working-text)}.ui-word.waiting{color:var(--needs)}.ui-word.unread{color:var(--link)}.ui-word:is(.crashed,.limit,.problem){color:var(--stuck)}
 
 /* chips: a state, a number, or a plain fact */
 .ui-chip{display:inline-flex;align-items:center;gap:var(--s8);flex:none;height:24px;padding:0 var(--s12);border-radius:var(--r-round);background:var(--well);color:var(--second);font-size:var(--small);font-weight:500;white-space:nowrap}

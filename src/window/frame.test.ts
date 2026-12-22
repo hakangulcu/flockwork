@@ -38,6 +38,19 @@ describe('the tabs', () => {
     expect([signs(false), signs(true)]).toEqual([new Set(['working']), new Set(['offline'])]);
   });
 
+  it('show the calm tick only where all went well and nothing needs the user', () => {
+    const s = day();
+    const rest: Chat = { ...s.app!.chats[0]!, state: 'idle', step: null, quietSince: null, waitingFor: null, agents: undefined, found: null, openElsewhere: false };
+    const is = (x: Partial<Chat>) => {
+      const model = modelOf({ ...s.app!, chats: [rest, { ...rest, id: 'other', ...x }] });
+      return tabsOf(model, [model.project(rest.projectId)!])[0]!.is;
+    };
+    expect(is({})).toBe('done');
+    expect(is({ state: 'asked_you' })).toBe('waiting');
+    expect(is({ failedCommand: 'npm test' })).toBe('problem');
+    expect(is({ state: 'asked_you', failedCommand: 'npm test' })).toBe('waiting');
+  });
+
   it('mark none on a page of its own, and stay in reach of the keyboard', () => {
     expect(tabs(null).map(([, on, stop]) => [on, stop])).toEqual([['false', '0'], ['false', '-1'], ['false', '-1'], ['false', '-1']]);
   });
@@ -57,6 +70,21 @@ describe('all projects', () => {
     const shop = boxOf(model, model.projects.find((p) => p.name === 'Shop')!, new Map());
     expect(shop.quiet).toBeGreaterThan(0);
     expect(shop.cards.some((c) => !c.taskId && c.needs)).toBe(true); // the chat that asks in its terminal
+  });
+
+  it('says of a task what went wrong in it, at rest and at work', () => {
+    const s = day();
+    const task = s.app!.tasks.find((t) => t.name === 'Price rounding')!;
+    const card = (all: Partial<Chat>, one: Partial<Chat>) => {
+      const chats = s.app!.chats.map((c) => (c.taskId !== task.id ? c : { ...c, state: 'idle' as const, step: null, waitingFor: null, ...all, ...(c.id === task.coderChatId ? one : {}) }));
+      const model = modelOf({ ...s.app!, chats });
+      const { is, says } = boxOf(model, model.project(task.projectId)!, new Map([[task.id, 'Ready to merge']])).cards.find((c) => c.taskId === task.id)!;
+      return [is, says];
+    };
+    const agents: Chat['agents'] = [{ id: 'a', parentId: null, callId: 'a', name: 'Read', kind: '', state: 'failed', step: null, startedAt: '', endedAt: '' }];
+    expect(card({}, {})).toEqual(['done', 'Ready to merge']);
+    expect(card({}, { failedCommand: 'npm test' })).toEqual(['problem', 'npm test failed, ready to merge']);
+    expect(card({ state: 'working' }, { state: 'idle', agents })).toEqual(['working', '1 agent failed, 2 of 3 at work']);
   });
 
   it('folds what is calm only as far as what needs the user would be out of sight', () => {

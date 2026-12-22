@@ -45,9 +45,9 @@ export const COLOR_WORDS: Record<Account['look']['color'], string> = { blue: 'Vi
 
 // How a chat shows, everywhere: its dot (a colour and a shape of its own, see .ui-sign in parts.css), one word on cards and in
 // lists, and the words of its tooltip. Four groups (working, needs you, waits for another chat, done), and what went wrong
-// or was stopped.
-export type Sign = 'offline' | 'starting' | 'working' | 'you' | 'quiet' | 'chat' | 'unread' | 'done' | 'new' | 'limit' | 'crashed' | 'stopping' | 'stopped';
-export type Shape = 'offline' | 'starting' | 'working' | 'waiting' | 'blocked' | 'unread' | 'done' | 'new' | 'limit' | 'crashed' | 'paused';
+// or was stopped. problem: it ended, but not all of it went well (Model.outcome).
+export type Sign = 'offline' | 'starting' | 'working' | 'you' | 'quiet' | 'chat' | 'unread' | 'done' | 'problem' | 'new' | 'limit' | 'crashed' | 'stopping' | 'stopped';
+export type Shape = 'offline' | 'starting' | 'working' | 'waiting' | 'blocked' | 'unread' | 'done' | 'problem' | 'new' | 'limit' | 'crashed' | 'paused';
 export const SIGNS: Record<Sign, { dot: Shape; word: string; label: string }> = {
   offline: { dot: 'offline', word: 'Not known', label: 'State not known while disconnected' },
   starting: { dot: 'starting', word: 'Starting', label: 'Starting' },
@@ -57,6 +57,7 @@ export const SIGNS: Record<Sign, { dot: Shape; word: string; label: string }> = 
   chat: { dot: 'blocked', word: 'Waits', label: 'Waits for another chat' },
   unread: { dot: 'unread', word: 'Not read', label: 'Done, not read yet' },
   done: { dot: 'done', word: 'Done', label: 'Done' },
+  problem: { dot: 'problem', word: 'Problem', label: 'Done, with a problem' },
   new: { dot: 'new', word: 'New', label: 'New: no message yet' },
   limit: { dot: 'limit', word: 'Limit', label: 'Account limit reached' },
   crashed: { dot: 'crashed', word: 'Crashed', label: 'Crashed' },
@@ -99,6 +100,7 @@ export const troubleOf = (c: Chat): string | null => (c.state === 'crashed' ? `$
 
 // The same for the agents of a chat that failed: another one makes it news again.
 const agentsFailed = (c: Chat) => (c.agents ?? []).filter((a) => a.state === 'failed');
+export const failedAgents = (chats: readonly Chat[]): number => chats.reduce((n, c) => n + agentsFailed(c).length, 0);
 const failedOf = (c: Chat): string | null => (agentsFailed(c).length ? `${c.id} ${agentsFailed(c).map((a) => a.id).join()}` : null);
 
 // The troubles the user has seen: those still there, and those of the chat they look at. The same list when nothing changed.
@@ -642,6 +644,22 @@ export class Model {
     if (sign === 'chat') return this.waitsFor(c);
     if (sign === 'limit' && c.limitModel) return `${modelLimitLabel(c.limitModel)} limit`;
     return SIGNS[sign].label;
+  }
+  // What went wrong in the turns of these chats that are over, as far as the app knows it for sure: agents that failed, and a
+  // last command that did. '' when nothing did; what a chat writes about its work is never read. It stays until the chat
+  // gets its next message, also once the user has seen it.
+  problem(chats: readonly Chat[]): string {
+    const over = chats.filter((c) => ['done', 'unread'].includes(this.sign(c)));
+    const agents = failedAgents(over);
+    const commands = [...new Set(over.flatMap((c) => c.failedCommand ?? []))];
+    const [first] = commands;
+    const ran = commands.length > 1 ? `${commands.length} commands` : first && (first.length > 32 ? `${first.slice(0, 31).trimEnd()}…` : first).replace(/\s+/g, ' ');
+    return agents || ran ? `${[agents && `${agents} ${agents === 1 ? 'agent' : 'agents'}`, ran].filter(Boolean).join(' and ')} failed` : '';
+  }
+  // How it shows with that told apart from work that ended well: the sign, its word and its words in full.
+  outcome(c: Chat): { is: Shape; word: string; label: string } {
+    const problem = this.problem([c]);
+    return problem ? { is: SIGNS.problem.dot, word: SIGNS.problem.word, label: `Done, ${problem}` } : { is: this.dot(c), word: this.word(c), label: this.label(c) };
   }
   // What it does, for a place that shows the word already.
   does(c: Chat): string {

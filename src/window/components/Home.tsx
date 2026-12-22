@@ -2,16 +2,16 @@
 // the limits. home.ts works out what there is; here it is drawn. Each part is drawn again only when its own data changed, and
 // nothing that arrives moves what the user points at.
 import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import type { Id, Project } from '../../shared/protocol';
+import { OWN_REQUESTS, type Id, type Project } from '../../shared/protocol';
 import type { Connection } from '../state/client';
 import { useMerges } from '../state/merges';
 import { useSession } from '../state/session';
-import { counted, holdRows, homeOf, inWords, mergeAsks, placeCards, readyText, roomFor, share, type FoundFolder, type HomeState, type Left, type Merges, type NeedCard, type ReadyTask, type SinceRow, type Slots, type WorkRow } from '../home';
+import { MOST_NEEDS, counted, foldedText, holdRows, homeOf, inWords, mergeAsks, placeCards, readyText, share, type FoundFolder, type HomeState, type Left, type Merges, type NeedCard, type ReadyTask, type SinceRow, type Slots, type WorkRow } from '../home';
 import { Model, clock, shortPath } from '../model';
 import { AllowButton, RequestButton } from './AllowButton';
 import { QuestionCard } from './chat';
 import { Icon } from './icons';
-import { AccountIcon, Actions, Area, Button, Card, Chip, Empty, Row, Sign } from './parts';
+import { AccountIcon, Actions, Area, Button, Card, Empty, Sign, Word } from './parts';
 import { TrailButton } from './TrailButton';
 import { useCut } from './useCut';
 import { ToolInput } from './writePreview';
@@ -55,13 +55,10 @@ export function Home({ model, conn, since, noAccount, onAct, onMerges, children 
     latest.current(a);
   }, []);
 
-  const [size, setSize] = useState({ narrow: innerWidth < NARROW, room: roomFor(innerHeight - 56) });
+  const [narrow, setNarrow] = useState(innerWidth < NARROW);
   const box = useCallback((el: HTMLElement | null) => {
     if (!el) return;
-    const ro = new ResizeObserver(() => {
-      const next = { narrow: el.clientWidth < NARROW, room: roomFor(el.clientHeight) };
-      setSize((s) => share(s, next));
-    });
+    const ro = new ResizeObserver(() => setNarrow(el.clientWidth < NARROW));
     ro.observe(el);
     const item = lastItem && el.querySelector<HTMLElement>(`[data-item="${CSS.escape(lastItem)}"]`);
     lastItem = '';
@@ -72,11 +69,11 @@ export function Home({ model, conn, since, noAccount, onAct, onMerges, children 
   return (
     <div className="hm-box">
       <main className="hm" aria-label="Home" ref={box} onKeyDown={arrows} onClickCapture={(e) => (e.target as Element).closest('.trail-go') && leaveFrom(e.target as Element)}>
-        <div className={size.narrow ? 'hm-in narrow' : 'hm-in'}>
+        <div className={narrow ? 'hm-in narrow' : 'hm-in'}>
           {h.folders && !model.offline ? (
             <FirstStart folders={h.folders} model={model} noAccount={noAccount} act={act} />
           ) : (
-            <Work h={h} size={size} since={since} offline={model.offline} noAccount={noAccount} act={act} />
+            <Work h={h} narrow={narrow} since={since} offline={model.offline} noAccount={noAccount} act={act} />
           )}
         </div>
       </main>
@@ -128,13 +125,13 @@ function useWas<T>(now: (was: T | null) => T): T {
   return next;
 }
 
-function Work({ h, size, since, offline, noAccount, act }: { h: HomeState; size: { narrow: boolean; room: number }; since: string; offline: boolean; noAccount: string | null; act: Act }) {
+function Work({ h, narrow, since, offline, noAccount, act }: { h: HomeState; narrow: boolean; since: string; offline: boolean; noAccount: string | null; act: Act }) {
   const main = useHold();
   const side = useHold();
-  const held = main.held || (size.narrow && side.held); // one under the other, the first column moves the second
+  const held = main.held || (narrow && side.held); // one under the other, the first column moves the second
   const [all, setAll] = useSession('home:all', false);
   const ids = h.needs.map((c) => c.id);
-  const place = useWas<Slots>((was) => placeCards(was ?? NO_SLOTS, ids, size.room, all, held && !!was));
+  const place = useWas<Slots>((was) => placeCards(was ?? NO_SLOTS, ids, MOST_NEEDS, all, held && !!was));
   useEffect(() => {
     if (!h.needs.length) setAll(false);
   }, [h.needs.length, setAll]);
@@ -161,7 +158,7 @@ function Work({ h, size, since, offline, noAccount, act }: { h: HomeState; size:
         {h.line && <p>{h.line}</p>}
       </header>
       <div className="hm-col" {...main.on}>
-        <Needs cards={h.needs} place={place} room={size.room} all={all} onAll={setAll} box={main.on.ref} look={main.look} act={act} />
+        <Needs cards={h.needs} place={place} all={all} onAll={setAll} box={main.on.ref} look={main.look} act={act} />
         {nothing && !offline ? (
           <Empty
             title="Nothing is open here"
@@ -181,7 +178,7 @@ function Work({ h, size, since, offline, noAccount, act }: { h: HomeState; size:
             {noAccount ?? 'Start a chat here, or in a terminal: it shows here by itself.'}
           </Empty>
         ) : (
-          <AtWork rows={h.work} quiet={h.quiet} needs={h.needs} offline={offline} held={held} act={act} />
+          <AtWork rows={h.work} quiet={h.quiet} needs={h.needs} since={h.since} offline={offline} held={held} act={act} />
         )}
       </div>
       <div className="hm-col" {...side.on}>
@@ -196,9 +193,9 @@ const NO_SLOTS: Slots = { slots: [], rest: [], folded: false, all: false };
 
 /* ---------- needs you ---------- */
 
-const Needs = memo(function Needs({ cards, place, room, all, onAll, box, look, act }: { cards: NeedCard[]; place: Slots; room: number; all: boolean; onAll(all: boolean): void; box: RefObject<HTMLElement | null>; look(): void; act: Act }) {
-  const [wide, setWide] = useState<Id | null>(null); // the card that shows a whole question or command
-  // The card with the focus is gone: go on at the next one, not at the top of the window.
+const Needs = memo(function Needs({ cards, place, all, onAll, box, look, act }: { cards: NeedCard[]; place: Slots; all: boolean; onAll(all: boolean): void; box: RefObject<HTMLElement | null>; look(): void; act: Act }) {
+  const [wide, setWide] = useState<Id | null>(null); // the line that shows a whole question or command
+  // The line with the focus is gone: go on at the next one, not at the top of the window.
   const focused = useRef(-1);
   useLayoutEffect(() => {
     look();
@@ -213,7 +210,7 @@ const Needs = memo(function Needs({ cards, place, room, all, onAll, box, look, a
   const rest = place.rest.flatMap((id) => (id && byId.get(id)) || []);
   return (
     <section
-      className="hm-needs"
+      className="ui-area hm-needs"
       aria-label="Needs you"
       onFocus={(e) => {
         focused.current = [...e.currentTarget.querySelectorAll('article')].findIndex((x) => x.contains(e.target));
@@ -224,36 +221,17 @@ const Needs = memo(function Needs({ cards, place, room, all, onAll, box, look, a
     >
       {place.slots.map((id, i) => {
         const card = id && byId.get(id);
-        return card ? <Need key={card.id} card={card} place={i} wide={wide === card.id} onWide={setWide} act={act} /> : <div key={`gone-${i}`} className="hm-gone" aria-hidden="true" />;
+        return card ? <Need key={card.id} card={card} place={i} wide={wide === card.id} onWide={setWide} act={act} /> : <div key={`gone-${i}`} className="hm-need" aria-hidden="true" />;
       })}
-      {place.folded && (
-        <article className="hm-card hm-rest" tabIndex={-1} aria-label={counted(rest.length, 'more', 'more')}>
-          {rest.length > 0 && (
-            <>
-              <header>
-                <h2>{inWords(rest.length)} more</h2>
-                <Button onClick={() => onAll(true)}>Show all {inWords(cards.length).toLowerCase()}</Button>
-              </header>
-              {place.rest.slice(0, 3).map((id, i) => {
-                const c = id && byId.get(id);
-                return c ? (
-                  <button key={c.id} type="button" className="hm-more" data-item={`more:${c.id}`} title={`${c.word}: ${c.text}`} onClick={() => act({ do: 'chat', chatId: c.id })}>
-                    <Sign is={c.shape} title={c.word} />
-                    <span>{c.name}</span>
-                    <small>{c.where}</small>
-                  </button>
-                ) : (
-                  <span key={`gone-${i}`} className="hm-more" />
-                );
-              })}
-            </>
+      {(place.folded || (all && cards.length > MOST_NEEDS + 1)) && (
+        <div className="hm-quiet">
+          <span title={rest.map((c) => `${c.name}: ${c.word}`).join('\n')}>{place.folded && rest.length > 0 && foldedText(rest)}</span>
+          {(all || rest.length > 0) && (
+            <Button aria-expanded={all} onClick={() => onAll(!all)}>
+              {all ? 'Show fewer' : 'Show all'}
+            </Button>
           )}
-        </article>
-      )}
-      {all && cards.length > room && (
-        <Actions className="hm-fewer">
-          <Button onClick={() => onAll(false)}>Show fewer</Button>
-        </Actions>
+        </div>
       )}
     </section>
   );
@@ -261,91 +239,92 @@ const Needs = memo(function Needs({ cards, place, room, all, onAll, box, look, a
 
 const Need = memo(function Need({ card: c, place, wide, onWide, act }: { card: NeedCard; place: number; wide: boolean; onWide(id: Id | null): void; act: Act }) {
   const open = () => act({ do: 'chat', chatId: c.id });
-  const card = useRef<HTMLElement>(null);
+  const line = useRef<HTMLElement>(null);
   const widen = (on: boolean) => {
-    card.current?.focus({ preventScroll: true }); // the button that was pressed goes: Escape still finds the card
+    line.current?.focus({ preventScroll: true }); // the button that was pressed goes: Escape still finds the line
     onWide(on ? c.id : null);
   };
   const p = c.pending;
-  // Allow only for what can be read: all of it stands on this card, or the user opened it.
-  const [text, cut] = useCut<HTMLElement>(`${c.text} ${c.code}`);
+  // Allow only for what can be read: all of it stands on this line, or the user opened it.
+  const [text, cut] = useCut<HTMLElement>(c.text);
   const answers = p && ((p.short && !cut) || wide);
   const key = p && `${c.id}:${p.requestId}`;
+  const buttons = (
+    <Actions>
+      {answers && (
+        <>
+          <AllowButton requestKey={key!} place={place} onAllow={() => act({ do: 'allow', chatId: c.id, requestId: p.requestId })} />
+          <RequestButton requestKey={key!} place={place} onPress={() => act({ do: 'deny', chatId: c.id, requestId: p.requestId })}>
+            Deny
+          </RequestButton>
+        </>
+      )}
+      {(c.ask || p) && !answers && !wide && (
+        <Button aria-expanded={false} title={p ? 'All that it asks for, and Allow or Deny' : undefined} onClick={() => widen(true)}>
+          {p ? 'See what' : 'Answer'}
+        </Button>
+      )}
+      {c.can === 'restart' && (
+        <Button kind="filled" title="Starts its CLI again. The chat keeps what it knew." onClick={() => act({ do: 'restart', chatId: c.id, name: c.name })}>
+          Restart
+        </Button>
+      )}
+      {c.move && (
+        <Button kind="filled" onClick={() => act({ do: 'move', chatId: c.id, accountId: c.move!.id, to: c.move!.name, name: c.name })}>
+          Move to {c.move.name}
+        </Button>
+      )}
+      {wide && <Button onClick={() => widen(false)}>Less</Button>}
+      {(wide || !(c.ask || p)) && <Button onClick={open}>{c.open}</Button>}
+      {c.can === 'stop' && (
+        <Button title="Ends its turn and stops it. It goes on when you write to it." onClick={() => act({ do: 'stop', chatId: c.id, name: c.name })}>
+          Stop
+        </Button>
+      )}
+    </Actions>
+  );
   return (
     <article
-      ref={card}
-      className={['hm-card', c.shape !== 'waiting' && 'bad', wide && 'hm-wide'].filter(Boolean).join(' ')}
+      ref={line}
+      className={wide ? 'hm-need hm-wide' : 'hm-need'}
       tabIndex={0}
       data-item={c.id}
       aria-label={`${c.name}: ${c.word}`}
       onKeyDown={(e) => {
         if (e.key === 'Enter' && e.target === e.currentTarget) open();
         if (e.key === 'Escape' && wide) {
-          e.stopPropagation(); // back to the short card only
+          e.stopPropagation(); // back to the short line only
           onWide(null);
         }
       }}
     >
-      <div className="hm-top">
-        <AccountIcon account={c.account} tile />
-        <div>
-          <h2 title={c.name}>{c.name}</h2>
-          <small>{c.where}</small>
+      <Sign is={c.shape} title={c.word} />
+      <AccountIcon account={c.account} tile />
+      <div>
+        <button type="button" className="hm-name" tabIndex={-1} title={`${c.name}\n${c.word}: ${c.text}`} onClick={open}>
+          <b>{c.name}</b>
+          <small>{[c.where, c.waits].filter(Boolean).join('. ')}</small>
+        </button>
+        <div className="hm-why">
+          <Word is={c.shape}>{c.word}</Word>
+          {!wide && (
+            <div className={p ? (OWN_REQUESTS.includes(p.tool) ? 'literal' : 'literal hm-code') : undefined} ref={text as (el: HTMLDivElement | null) => void}>
+              {c.text}
+            </div>
+          )}
         </div>
-        <Chip is={c.shape}>{c.word}</Chip>
       </div>
-      {wide && c.ask ? (
-        <QuestionCard id={`${c.id}:${c.ask.requestId}`} questions={c.ask.questions} raw={c.ask.raw} onAnswer={(a) => act({ do: 'answer', chatId: c.id, requestId: c.ask!.requestId, answers: a })} />
-      ) : wide && p ? (
-        <>
-          <p>{c.text}</p>
-          <div className="hm-input">
-            <ToolInput tool={p.tool} input={p.input} />
-          </div>
-        </>
-      ) : (
-        <div className={c.code && p?.short ? 'hm-text hm-code literal' : p?.short ? 'hm-text literal' : 'hm-text'} title={c.code && p?.short ? c.text : undefined} ref={text as (el: HTMLDivElement | null) => void}>
-          {(p?.short && c.code) || c.text}
+      {!wide && buttons}
+      {wide && (
+        <div className="hm-all">
+          {c.ask ? (
+            <QuestionCard id={`${c.id}:${c.ask.requestId}`} questions={c.ask.questions} raw={c.ask.raw} onAnswer={(a) => act({ do: 'answer', chatId: c.id, requestId: c.ask!.requestId, answers: a })} />
+          ) : (
+            p && <ToolInput tool={p.tool} input={p.input} all />
+          )}
+          {buttons}
         </div>
       )}
-      <Actions>
-        {c.ask && !wide && (
-          <Button aria-expanded={false} onClick={() => widen(true)}>
-            Answer
-          </Button>
-        )}
-        {answers && (
-          <>
-            <AllowButton requestKey={key!} place={place} onAllow={() => act({ do: 'allow', chatId: c.id, requestId: p.requestId })} />
-            <RequestButton requestKey={key!} place={place} onPress={() => act({ do: 'deny', chatId: c.id, requestId: p.requestId })}>
-              Deny
-            </RequestButton>
-          </>
-        )}
-        {p && !answers && (
-          <Button aria-expanded={false} title="All that it asks for, and Allow or Deny" onClick={() => widen(true)}>
-            See what
-          </Button>
-        )}
-        {c.can === 'stop' && (
-          <Button kind="filled" title="Ends its turn and stops it. It goes on when you write to it." onClick={() => act({ do: 'stop', chatId: c.id, name: c.name })}>
-            Stop
-          </Button>
-        )}
-        {c.can === 'restart' && (
-          <Button kind="filled" title="Starts its CLI again. The chat keeps what it knew." onClick={() => act({ do: 'restart', chatId: c.id, name: c.name })}>
-            Restart
-          </Button>
-        )}
-        {c.move && (
-          <Button kind="filled" onClick={() => act({ do: 'move', chatId: c.id, accountId: c.move!.id, to: c.move!.name, name: c.name })}>
-            Move to {c.move.name}
-          </Button>
-        )}
-        {wide && <Button onClick={() => widen(false)}>Less</Button>}
-        <Button onClick={open}>{c.open}</Button>
-        {c.waits && <small>{c.waits}</small>}
-      </Actions>
     </article>
   );
 });
@@ -354,12 +333,17 @@ const Need = memo(function Need({ card: c, place, wide, onWide, act }: { card: N
 
 const goTo = (r: { chatId: Id | null; taskId: Id | null; projectId: Id }): HomeAct => (r.taskId ? { do: 'task', taskId: r.taskId, projectId: r.projectId } : { do: 'chat', chatId: r.chatId! });
 const MOST = 12; // lines of a list before the rest is folded
+const NEWS = 5; // and of what happened since the last look
 const news = (n: number, one: string, many = one) => (n > 0 ? `${n} ${n === 1 ? one : many}` : null);
 
-const AtWork = memo(function AtWork({ rows, quiet, needs, offline, held, act }: { rows: WorkRow[]; quiet: HomeState['quiet']; needs: NeedCard[]; offline: boolean; held: boolean; act: Act }) {
+const AtWork = memo(function AtWork({ rows, quiet, needs, since, offline, held, act }: { rows: WorkRow[]; quiet: HomeState['quiet']; needs: NeedCard[]; since: SinceRow[]; offline: boolean; held: boolean; act: Act }) {
   const [all, setAll] = useSession('home:work', false);
   const [open, setOpen] = useSession('home:quiet', false);
-  const over = (r: WorkRow): WorkRow => (needs.some((c) => c.id === r.chatId) ? { ...r, state: 'waiting', does: 'Needs you now', time: '' } : { ...r, state: 'done', does: 'Not at work any more', time: '' });
+  const over = (r: WorkRow): WorkRow => {
+    if (needs.some((c) => c.id === r.chatId)) return { ...r, state: 'waiting', does: 'Needs you now', time: '' };
+    const problem = since.find((x) => x.sign === 'problem' && (r.taskId ? x.taskId === r.taskId : x.chatId === r.chatId));
+    return { ...r, state: problem ? 'problem' : 'done', does: problem?.text ?? 'Not at work any more', time: '' };
+  };
   const work = useWas<{ rows: WorkRow[]; more: number }>((was) => holdRows(was && was.rows, rows, held, over));
   const rest = useWas<{ rows: WorkRow[]; more: number }>((was) => holdRows(was && was.rows, quiet.rows, held, (r) => ({ ...r, does: 'Not quiet any more', time: '' })));
   const quietLine = useWas<boolean>((was) => (held && was !== null ? was : quiet.rows.length > 0));
@@ -418,14 +402,14 @@ const Since = memo(function Since({ rows, since, held, act }: { rows: SinceRow[]
   const [all, setAll] = useState(false);
   const shown = useWas<{ rows: SinceRow[]; more: number }>((was) => holdRows(was && was.rows, rows, held));
   const first = shown.rows.find((r) => r.act === 'Review');
-  const folded = shown.rows.length - 5;
+  const folded = shown.rows.length - NEWS;
   const day = new Date(since).toDateString() === new Date().toDateString() ? '' : `${new Date(since).toLocaleDateString('en', { weekday: 'long' })} `;
   return (
     <Area className="hm-since" title="Since you last looked" end={<small>{news(shown.more, 'new line', 'new lines') ?? `${day}${clock(since)}`}</small>}>
-      {(all ? shown.rows : shown.rows.slice(0, 5)).map((r) => (
+      {(all ? shown.rows : shown.rows.slice(0, NEWS)).map((r) => (
         <div key={r.key} className="ui-row act" data-item={r.key}>
           <button type="button" className="ui-row-main" title={`${r.name}: ${r.text}`} onClick={() => act(goTo(r))}>
-            <span className="hm-sign">{r.sign === 'moved' ? <Icon name="back" /> : <Sign is={r.sign === 'done' ? 'done' : 'crashed'} />}</span>
+            <span className="hm-sign">{r.sign === 'moved' ? <Icon name="back" /> : <Sign is={r.sign === 'failed' ? 'crashed' : r.sign} />}</span>
             <span className="hm-name">
               <b>{r.name}</b>
               <small>
@@ -450,14 +434,14 @@ const Since = memo(function Since({ rows, since, held, act }: { rows: SinceRow[]
   );
 });
 
-// Tasks that are ready, unless "Since you last looked" says so.
+// All tasks that are ready, unless each of them has its own line in "Since you last looked".
 const Ready = memo(function Ready({ ready, since, act }: { ready: ReadyTask[]; since: SinceRow[]; act: Act }) {
-  const rest = ready.filter((r) => !since.some((x) => x.taskId === r.taskId && x.act === 'Review'));
-  if (!rest.length) return null;
+  const next = ready.find((r) => !since.slice(0, NEWS).some((x) => x.taskId === r.taskId && x.act === 'Review'));
+  if (!next) return null;
   return (
     <Area className="hm-ready">
-      <span>{readyText(rest)}</span>
-      <Button title={rest.map((r) => r.name).join(', ')} onClick={() => act({ do: 'task', taskId: rest[0]!.taskId, projectId: rest[0]!.projectId })}>
+      <span title={ready.map((r) => r.name).join('\n')}>{readyText(ready)}</span>
+      <Button title={next.name} onClick={() => act({ do: 'task', taskId: next.taskId, projectId: next.projectId })}>
         Review
       </Button>
     </Area>
