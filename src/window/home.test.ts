@@ -243,7 +243,7 @@ describe('the line under the title', () => {
     expect(both(silent, [troubleOf(silent)!])).toEqual(['One chat is', '1']);
   });
 
-  it('says in the bottom line that an account is full while it is, and only then', () => {
+  it('says in the bottom line that an account is used up while it is, and only then', () => {
     const { app } = quietDay().state;
     const a = app!.accounts.find((x) => x.id === 'acc-work')!;
     const line = (limits: Partial<AccountLimits>) => {
@@ -251,11 +251,11 @@ describe('the line under the title', () => {
       const m = new Model({ ...app!, accounts: [a], limits: [l], chats: [] }, {}, new Set(), NOW);
       return renderToStaticMarkup(createElement(StatusBar, { model: m, needs: 0, status: 'open', engineNote: '', onNeeds() {}, onSetup() {}, children: null })).replace(/<[^>]*>/g, ' ');
     };
-    expect(line({ fiveHour: { usedPct: 100, resetsAt: ago(-50) } })).toMatch(/5h\s+full/);
+    expect(line({ fiveHour: { usedPct: 100, resetsAt: ago(-50) } })).toMatch(/5h\s+used up/);
     expect(line({ fiveHour: { usedPct: 100, resetsAt: ago(1) } })).toMatch(/week\s+90%/); // it has reset since
     expect(line({ fiveHour: { usedPct: 10, resetsAt: ago(1) }, weekly: { usedPct: 40, resetsAt: ago(1) } })).toMatch(/not known now(?!.*%)/s);
-    expect(line({ fiveHour: null, weekly: { usedPct: 40, resetsAt: ago(1) }, blockedUntil: ago(-50), blockedAt: ago(1) })).toMatch(/full(?!.*%)/s);
-    expect(line({ fiveHour: { usedPct: 40, resetsAt: ago(-50) }, blockedUntil: ago(-50), blockedAt: ago(1) })).toMatch(/full(?!.*60%)/s);
+    expect(line({ fiveHour: null, weekly: { usedPct: 40, resetsAt: ago(1) }, blockedUntil: ago(-50), blockedAt: ago(1) })).toMatch(/used up(?!.*%)/s);
+    expect(line({ fiveHour: { usedPct: 40, resetsAt: ago(-50) }, blockedUntil: ago(-50), blockedAt: ago(1) })).toMatch(/used up(?!.*60%)/s);
   });
 
   it('says that every account has room only when each one is known to have some', () => {
