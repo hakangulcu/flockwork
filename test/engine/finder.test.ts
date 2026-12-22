@@ -503,9 +503,9 @@ it('takes no message or work for a found chat, from the user or from another cha
   expect(h.engine.snapshot().messages.filter((m) => m.to === h.chat('Beta').id)).toEqual([]);
 });
 
-it('shows what two chats wrote each other in the last day, each message once', async () => {
+it('shows what two chats wrote each other in the last days, each message once', async () => {
   const dir = repo('code/app');
-  const old = new Date(Date.now() - 2 * DAY).toISOString();
+  const old = new Date(Date.now() - 4 * DAY).toISOString();
   const send = (n: string, text: string, more = {}) => [
     { type: 'assistant', uuid: `s${n}`, message: { model: 'sonnet', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: `t${n}`, name: 'SendMessage', input: { to: 'builder', summary: `S${n}`, message: text } }] }, ...more },
     { type: 'user', uuid: `r${n}`, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${n}`, content: 'Message sent' }] }, toolUseResult: { success: true, msg_id: `m-${n}` }, ...more },
@@ -516,17 +516,127 @@ it('shows what two chats wrote each other in the last day, each message once', a
   write(fileOf('s-a', dir), ...send('0', 'Long ago', { timestamp: old }), ...send('1', 'The plan is ready'));
   write(fileOf('s-b', dir), get('0', 'Long ago', { timestamp: old }), get('1', 'The plan is ready'));
   // Far above what a chat keeps of its transcript when it comes into the app.
-  for (const sid of ['s-a', 's-b']) fs.appendFileSync(fileOf(sid, dir), (JSON.stringify({ type: 'progress', timestamp: new Date().toISOString(), pad: 'p'.repeat(1_000) }) + '\n').repeat(6_000));
+  const much = () => ['s-a', 's-b'].forEach((sid) => fs.appendFileSync(fileOf(sid, dir), (JSON.stringify({ type: 'progress', timestamp: new Date().toISOString(), pad: 'p'.repeat(1_000) }) + '\n').repeat(6_000)));
+  much();
   await open('s-a', dir);
   await open('s-b', dir);
   await start();
   const tells = () => h.engine.snapshot().messages.filter((m) => m.kind === 'tell');
   await h.waitFor(() => tells().length, 'the message');
   await h.close(true);
+  write(fileOf('s-a', dir), ...send('2', 'While the app was closed'));
+  write(fileOf('s-b', dir), get('2', 'While the app was closed'));
+  much();
+  await start();
+  await h.waitFor(() => tells().length > 1, 'the message from before what the app reads of so much');
+  await looks();
+  expect(tells().map((m) => m.text)).toEqual(['The plan is ready', 'While the app was closed']);
+  expect(tells()[0]).toMatchObject({ from: h.chat('Planner').id, to: h.chat('Builder').id, text: 'The plan is ready', summary: 'S1' });
+});
+
+// What the Claude app keeps of one of its sessions, far more than the app reads.
+const APP_SESSIONS = 'Library/Application Support/Claude/claude-code-sessions';
+const appRecord = (id: string, cliSessionId: string, more: Record<string, unknown> = {}) => {
+  const dir = path.join(home, APP_SESSIONS, 'acc', 'org');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `local_${id}.json`), JSON.stringify({ sessionId: `local_${id}`, cliSessionId, cwd: home, title: `Title of ${id}`, toolSurfaceSnapshot: 'x'.repeat(20_000), ...more }));
+};
+const gives = (id: string, text: string, toolUseResult: unknown, more = {}) => ({ type: 'user', uuid: `r-${id}`, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'text', text }] }] }, toolUseResult, ...more });
+// A message through the Claude app, as each side's file has it: no id is in both.
+const toApp = (n: string, to: string, text: string, more = {}) => {
+  const said = `Forwarded to Claude Desktop's session messaging: Message queued for session local_${to} ("Some title"): that session is holding it. (delivery: queued; message_id: id-${n})`;
+  return [{ ...calls(n, 'SendMessage', { to: `local_${to}`, summary: `S${n}`, message: text }), ...more }, gives(n, JSON.stringify({ success: true, message: said }), { success: true, message: said, display: said }, more)];
+};
+const fromApp = (n: string, from: string, body: string | string[], more = {}) => ({
+  type: 'user', uuid: `g-${n}`, isMeta: true, message: { role: 'user', content: 'Another Claude session sent a message: …' },
+  origin: { kind: 'peer', from: `local_${from}`, name: 'Its title', hostInjected: true, ...(typeof body === 'string' ? { body } : { members: body.map((b) => ({ body: b })) }) }, ...more,
+});
+const inTurn = (n: string, from: string, body: string) => ({ type: 'attachment', uuid: `q-${n}`, attachment: { type: 'queued_command', commandMode: 'prompt', prompt: 'x', origin: fromApp(n, from, body).origin } });
+
+it('shows what chats of the Claude app wrote each other, each message once, and how much went each way', async () => {
+  const dir = repo('code/app');
+  session('s-a', dir, 'Lead');
+  session('s-b', dir, 'Designer');
+  appRecord('a', 's-a');
+  appRecord('b', 's-b');
+  const no = 'Session local_b does not take messages.';
+  write(
+    fileOf('s-a', dir),
+    ...toApp('1', 'b', 'Draw the page'), ...toApp('2', 'b', 'In the middle\nof a turn'), ...toApp('3', 'b', 'Go on'), ...toApp('4', 'b', 'Go on'), ...toApp('5', 'b', 'Not read yet'),
+    calls('6', 'SendMessage', { to: 'local_b', summary: 'S6', message: 'Refused' }), gives('6', JSON.stringify({ success: false, message: no }), { success: false, message: no }),
+    calls('7', 'mcp__ccd_session_mgmt__send_message', { session_id: 'local_b', message: 'By the other tool' }), gives('7', 'Message delivered to session local_b ("Designer"); its turn has started on it. (delivery: delivered; message_id: id-7)', [{ type: 'text', text: 'x' }]),
+  );
+  write(
+    fileOf('s-b', dir),
+    fromApp('1', 'a', 'Draw the page'), inTurn('2', 'a', 'In the middle\nof a turn'), fromApp('3', 'a', ['Go on', 'Go on', 'By the other tool']),
+    ...toApp('8', 'a', 'It is drawn'),
+    // By the name of the chat, over the local socket: an id on both sides.
+    calls('9', 'SendMessage', { to: 'Lead', summary: 'S9', message: 'Over the socket' }), gives('9', 'sent', { success: true, message: 'sent', msg_id: 'm-9' }),
+  );
+  write(fileOf('s-a', dir), fromApp('8', 'b', 'It is drawn'), { ...fromApp('9', 'b', 'Over the socket'), origin: { kind: 'peer', from: 'uds:/tmp/cc-socks/9.sock', fromSession: 'local_b', verifiedPeerPid: 999991, msg_id: 'm-9', name: 'Designer', body: 'Over the socket' } });
+  await open('s-a', dir, '', { entrypoint: 'claude-desktop' });
+  await open('s-b', dir, '', { entrypoint: 'claude-desktop' });
+  await start();
+  const tells = () => h.engine.snapshot().messages.filter((m) => m.kind === 'tell');
+  const all = ['By the other tool', 'Draw the page', 'Go on', 'Go on', 'In the middle\nof a turn', 'It is drawn', 'Not read yet', 'Over the socket'];
+  await h.waitFor(() => tells().length >= all.length, 'the messages');
+  await h.close(true);
   await start();
   await looks();
-  expect(tells()).toHaveLength(1);
-  expect(tells()[0]).toMatchObject({ from: h.chat('Planner').id, to: h.chat('Builder').id, text: 'The plan is ready', summary: 'S1' });
+  expect(tells().map((m) => m.text).sort()).toEqual(all);
+  const [lead, designer] = [h.chat('Lead').id, h.chat('Designer').id];
+  expect(tells().find((m) => m.text === 'Draw the page')).toMatchObject({ from: lead, to: designer, summary: 'S1', status: 'delivered' });
+  expect(tells().find((m) => m.text === 'It is drawn')).toMatchObject({ from: designer, to: lead, summary: 'S8' });
+
+  // New ones, the side that got it first.
+  write(fileOf('s-b', dir), fromApp('10', 'a', 'One more'));
+  await h.waitFor(() => tells().length === all.length + 1, 'the new one');
+  write(fileOf('s-a', dir), ...toApp('10', 'b', 'One more', { timestamp: new Date(Date.now() - MINUTE).toISOString() }));
+  await h.waitFor(() => tells().at(-1)!.summary === 'S10', 'its summary');
+  expect(tells()).toHaveLength(all.length + 1);
+
+  // The designer's session was cleared: the same one in the Claude app, another one of the CLI.
+  session('s-b2', dir, 'Designer again');
+  appRecord('b', 's-b2');
+  await open('s-b2', dir, '', { entrypoint: 'claude-desktop' });
+  await h.waitFor(() => h.chat('Designer again'), 'the cleared chat');
+  write(fileOf('s-a', dir), ...toApp('11', 'b', 'After the clear'));
+  await h.waitFor(() => tells().find((m) => m.text === 'After the clear')?.to === h.chat('Designer again').id, 'it goes to the session that is there now');
+
+  const [a, b] = [lead, designer].sort();
+  const [sent, got] = [tells().filter((m) => m.from === a && m.to === b).length, tells().filter((m) => m.from === b && m.to === a).length];
+  const pair = h.engine.snapshot().pairs.find((p) => p.a === a && p.b === b)!;
+  expect([sent + got, pair.sent, pair.got]).toEqual([all.length + 1, sent, got]);
+  expect(pair.firstAt! <= pair.lastAt!).toBe(true);
+  expect(h.events.findLast((e) => e.type === 'pair' && e.pair.a === a && e.pair.b === b)).toEqual({ type: 'pair', pair });
+});
+
+it('knows which chat of the Claude app started which, also from another project and when that one is closed', async () => {
+  const [one, two] = [repo('code/one'), repo('code/two')];
+  session('s-lead', one, 'Lead');
+  session('s-said', two, 'Started in its words');
+  session('s-later', one, 'Proposed, started later');
+  session('s-own', one, 'By the user');
+  const started = 'Started session "x" (session_id: local_said, name: said-1). It runs on its own.';
+  write(fileOf('s-lead', one), calls('1', 'mcp__ccd_session__start_session', { initiation: 'user_asked', title: 'x', prompt: 'p' }), gives('1', started, [{ type: 'text', text: started }]));
+  appRecord('lead', 's-lead');
+  appRecord('said', 's-said');
+  appRecord('later', 's-later', { spawnedFrom: { sessionId: 'local_lead', taskId: 't', title: 'The lead', sideSession: true } });
+  appRecord('orphan', 's-own', { spawnedFrom: 'odd' });
+  fs.writeFileSync(path.join(home, APP_SESSIONS, 'acc/org/local_broken.json'), '{"sessionId":"local_broken","cliSess');
+  const lead = await open('s-lead', one, '', { entrypoint: 'claude-desktop' });
+  await open('s-said', two, '', { entrypoint: 'claude-desktop' });
+  await open('s-own', one, '', { entrypoint: 'claude-desktop' });
+  await start();
+  await h.waitFor(() => h.chat('Started in its words')?.startedBy, 'who started it');
+  const { id } = h.chat('Lead');
+  expect(h.chat('Started in its words').startedBy).toMatchObject({ chatId: id });
+  lead.close();
+  await h.waitFor(() => h.chat('Lead').closedAt, 'the lead is closed');
+  await open('s-later', one, '', { entrypoint: 'claude-desktop' });
+  await h.waitFor(() => h.chat('Proposed, started later')?.startedBy, 'who started the proposal');
+  expect(h.chat('Proposed, started later')).toMatchObject({ startedBy: { chatId: id, name: 'The lead' }, parentId: null });
+  expect(h.chat('By the user').startedBy ?? null).toBeNull();
 });
 
 it('makes a found chat one of the app when the user imports it, with nothing twice', async () => {

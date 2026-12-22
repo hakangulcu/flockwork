@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 38;
+export const PROTOCOL_VERSION = 58;
 
 /* ---------- basics ---------- */
 
@@ -343,6 +343,10 @@ export interface Chat {
   projectId: Id;
   taskId: Id | null; // null = a shared chat, outside any task
   parentId: Id | null; // the master that opened it; null = top level
+  // The chat of the Claude app that started this one there, for another job: the two are no team, so it is no parentId, and
+  // it can be in another project. chatId null: that one is not in the app. name: what the Claude app called it then, if known.
+  // Missing or null: none did, or the app does not know.
+  startedBy?: { chatId: Id | null; name: string | null } | null;
   isCoder: boolean;
   model: string;
   effort: Effort | null;
@@ -482,10 +486,18 @@ export const LOOP_MESSAGES = 20;
 // A message's summary as the chat that gets it reads it: the line after "[From chat …]".
 export const USER_LINE = 'For the user: ';
 
+// What two chats have between them, for as long as the app has both, however old. Which of them started the other stands with
+// the chats: Chat.startedBy and Chat.parentId.
 export interface PairCount {
   a: Id; // a < b
   b: Id;
-  roundTrips: number;
+  roundTrips: number; // asks with their answers, between chats of the app
+  // All messages from a to b, and from b to a, also what two chats outside the app wrote each other. Missing: the engine is
+  // older than 58.
+  sent?: number;
+  got?: number;
+  firstAt?: IsoTime; // the first and the last of them. Missing: there is none
+  lastAt?: IsoTime;
 }
 
 /* ---------- transcript: side panel and full-size chat view ---------- */

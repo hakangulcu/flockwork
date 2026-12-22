@@ -136,7 +136,7 @@ import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager } from
 import { APP_QUIT, ENDED_HERE, INTERRUPTED_HERE, interruptedBy, type TurnCut } from '../shared/cuts.js';
 import { onlyAnswers } from '../shared/ranks.js';
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../shared/arranged.js';
-import { scopeKey, type BriefSource, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
+import { pastKey, scopeKey, type BriefSource, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
 import { defaultBranch, findRepos, gitPlace, inTempFolder, listBranches } from './repos.js';
 import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatName, defaultImportedCard, fromFirstWords, modelKey, prepareImportTarget, resolveImportedModel } from './import.js';
@@ -144,6 +144,8 @@ import { CalledChats } from './called.js';
 import { isRunAsk, probably, StartedChats } from './started.js';
 import { readTrail } from './trail.js';
 import { ChatFinder } from './finder.js';
+import { ClaudeApp } from './claude-app.js';
+import { Links } from './links.js';
 import { PeerMessages } from './peers.js';
 import { OutsideFollower, ranOutside, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
@@ -190,7 +192,7 @@ const withId = (messageId: Id | null) => (messageId ? { messageId } : {});
 const cutAs = (cut: TurnCut | null) => (cut ? { cut } : {});
 const jobWords = (text: string) => words(text.replace(/(?<![\p{L}\p{N}])[\p{L}\p{N}]{2,3}(?![\p{L}\p{N}])/gu, (w) => (/\p{Lu}/u.test(w) && w === w.toUpperCase() ? w : ' ')));
 const GOES_ON_MS = 2_000; // Claude goes on with what an agent brought back within a tenth of a second
-const PAST_MESSAGES_MS = 24 * 60 * 60_000; // how far back the messages between two chats outside the app are read
+const PAST_MESSAGES_MS = 3 * 24 * 60 * 60_000; // how far back the messages between two chats outside the app are read
 // What the window may still do with a chat that the app only shows (Chat.found).
 const FOUND_MAY = new Set<WindowCommand['type']>(['open_screen', 'close_screen', 'resize_screen', 'remove_chat', 'take_over_chat', 'mark_read', 'close_need', 'get_transcript', 'ignore_called', 'stop_shell']);
 const foundId = (folder: string): Id => `found-${createHash('sha256').update(folder).digest('hex').slice(0, 16)}`; // one per folder
@@ -516,6 +518,7 @@ export class Engine {
   private readonly called: CalledChats;
   private readonly started: StartedChats;
   private readonly peers: PeerMessages;
+  private readonly links: Links;
   private readonly finder: ChatFinder;
   private readonly stoppedOutside = new Set<Id>(); // chats the user had stopped here before they were opened outside
   private readonly ending = new Map<Id, number>(); // how many CLIs of a chat are on their way out
@@ -662,13 +665,31 @@ export class Engine {
       },
       options.openElsewhereCheckMs,
     );
+    const claudeApp = new ClaudeApp(this.home, this.store);
+    const leftChat = (sessionId: string) => this.leftChats().find((c) => c.sessionId === sessionId);
+    this.links = new Links(
+      {
+        store: this.store,
+        app: claudeApp,
+        closing: () => this.closing,
+        chats: () => [...this.chats.values()].filter((c) => this.accounts.get(c.accountId)?.provider === 'claude'),
+        known: (id) => this.chats.has(id) || this.removed.has(id),
+        chatWith: (sessionId) => [...this.chats.values()].find((c) => c.sessionId === sessionId) ?? leftChat(sessionId),
+        saveChat: (chat) => this.saveChat(chat),
+        changed: (pair) => this.emit({ type: 'pair', pair }),
+        log: (line) => this.log(line),
+      },
+      options.openElsewhereCheckMs,
+    );
     this.peers = new PeerMessages({
+      app: claudeApp,
+      left: leftChat,
       home: this.home,
       closing: () => this.closing,
       store: this.store,
       chats: () => [...this.chats.values()],
       accounts: () => [...this.accounts.values()],
-      saveMessage: (m) => this.saveMessage(m),
+      saveMessage: (m) => void this.saveMessage(m),
       offer: (chat, sessionId) => this.called.offer(chat, sessionId),
       log: (line) => this.log(line),
     });
@@ -711,6 +732,7 @@ export class Engine {
           this.unreadable.ended(chat);
           this.freed(chat);
         },
+        skipped: (chat, since) => void this.pastMessages(chat, since),
         unreadable: (chat, lines) => this.unreadable.got(chat, lines, 'outside'),
         wrote: (chat, entries, model) => {
           const other = !!chat.found && !!model && this.setFoundModel(chat, model);
@@ -774,6 +796,7 @@ export class Engine {
           if (this.store.wroteWith(chat.id).some((id) => !(this.chats.get(id) ?? this.removed.get(id))?.found)) return false;
           this.removed.delete(chat.id);
           this.store.deleteChat(chat.id);
+          this.links.dropped(chat.id);
           return true;
         },
         pastMessages: (chat) => this.pastMessages(chat),
@@ -1001,6 +1024,7 @@ export class Engine {
     this.outside.start();
     this.called.start();
     void seen.then(() => this.called.cut());
+    this.links.start();
     void this.pastOfEarlierImports();
     void this.betterNames().catch((err: unknown) => this.log(`naming the chats from outside failed: ${appError(err)}`));
   }
@@ -1747,7 +1771,7 @@ export class Engine {
       removedChats: [...this.removed.values()].map((c) => (c.found && this.removedProjects.has(c.projectId) ? { ...c, found: null } : c)),
       messages: this.store.messagesBefore(null, SNAPSHOT_MESSAGES),
       messagesHidden: Math.max(0, this.store.countMessages() - SNAPSHOT_MESSAGES),
-      pairs: this.store.listPairs(),
+      pairs: this.links.list(),
       rules: [...this.rules.values()],
       accountsFile: this.accountsFile,
       ownScreen: this.ownScreen,
@@ -1773,6 +1797,7 @@ export class Engine {
     this.outside.shutdown();
     this.called.shutdown();
     this.finder.shutdown();
+    this.links.shutdown();
     clearInterval(this.quietTimer);
     for (const t of this.mergeTimers) clearInterval(t);
     this.readings.shutdown();
@@ -1919,7 +1944,9 @@ export class Engine {
   }
 
   private saveMessage(message: Message): Message {
+    const first = !this.store.hasMessage(message.id);
     this.store.putMessage(message);
+    if (first) this.links.wrote(message);
     if (message.kind !== 'shell') this.emit({ type: 'message', message: { ...message } });
     if (message.status === 'failed') this.logFailed(message);
     return message;
@@ -4588,7 +4615,7 @@ export class Engine {
       rec.answer = m.id;
       const asker = this.chats.get(rec.from);
       if (read && asker) this.handed(asker, m.id, rec.turn);
-      this.emit({ type: 'pair', pair: this.store.addRoundTrip(by.id, rec.from) });
+      this.links.roundTrip(by.id, rec.from);
     } else if (!read) {
       rec.answer = this.newMessage({ from: by.id, to: rec.from, kind: 'note', text: letter, status: 'queued' }).id;
     }
@@ -5237,7 +5264,7 @@ export class Engine {
         this.setMessageStatus(question.messageId, 'answered');
         return m;
       });
-      this.emit({ type: 'pair', pair: this.store.addRoundTrip(caller.id, target.id) });
+      this.links.roundTrip(caller.id, target.id);
       self.questions = self.questions.filter((q) => q !== question);
       // The caller's own asks that the question turned into tickets wait in this call again, also those to other chats:
       // the caller gets their answers, and each gets exactly one.
@@ -7028,25 +7055,26 @@ export class Engine {
     this.store.deleteProject(project.id);
   }
 
-  // What the chat and other Claude chats wrote to each other in the last day.
-  private async pastMessages(chat: Chat): Promise<void> {
+  // What the chat and other Claude chats wrote to each other in the last days, or since then if that is later.
+  private async pastMessages(chat: Chat, since: IsoTime | null = null): Promise<void> {
     const account = this.accounts.get(chat.accountId);
     if (!account || !chat.sessionId || account.provider === 'local') return;
     try {
-      this.peers.seen(chat, (await this.adapters[account.provider]?.peerLines?.(account, chat.sessionId, this.now() - PAST_MESSAGES_MS)) ?? []);
+      if (since) this.store.putSetting(pastKey(chat.id), ''); // it may close before all is read
+      this.peers.seen(chat, (await this.adapters[account.provider]?.peerLines?.(account, chat.sessionId, Math.max(this.now() - PAST_MESSAGES_MS, Date.parse(since ?? '') || 0))) ?? []);
+      await this.peers.settled();
+      if (!this.closing) this.store.putSetting(pastKey(chat.id), 'read');
     } catch (err) {
       this.log(`reading the past messages of ${this.who(chat.id, chat)} failed: ${appError(err)}`);
     }
   }
 
-  // Once, for the chats that were in the app before it read them.
+  // For the chats that were in the app before it read them all, and those for which it closed in the middle of that.
   private async pastOfEarlierImports(): Promise<void> {
-    if (this.store.setting('pastMessages')) return;
     for (const chat of [...this.chats.values()]) {
       if (this.closing) return;
-      await this.pastMessages(chat);
+      if (!this.store.setting(pastKey(chat.id))) await this.pastMessages(chat);
     }
-    if (!this.closing) this.store.putSetting('pastMessages', 'read');
   }
 
   // Names stay unique in a project, as open_chat keeps them: a second "Fix login" is "Fix login (2)".
@@ -8348,6 +8376,7 @@ export class Engine {
         if (chat.openElsewhere) this.outside.watch(chat, { cursor });
         this.called.added(chat, transcript?.entries ?? []);
         this.peers.seen(chat, transcript?.entries ?? []);
+        if (chat.sessionId) void this.pastMessages(chat);
         this.tidyFound();
         return chat;
       }

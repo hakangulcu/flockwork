@@ -34,6 +34,12 @@ const PARALLEL_FILES = 16;
 const TEMP_FOLDER = /^\/(private\/)?(tmp|var\/folders)\//;
 const CLI_TAG = /^<(?:command-|local-command-|bash-|task-notification|system-reminder)/; // what the CLI itself writes as the user
 const SEND_MESSAGE = 'SendMessage'; // Claude Code's own tool that writes to another Claude chat
+// The tools of the Claude app: an older one that writes too, and the one that starts another session.
+const SENDS = /^(?:SendMessage|mcp__.+__send_message)$/;
+const STARTS = /^mcp__.+__start_session$/;
+// What their results say. `session` names the other one by its id in the Claude app.
+const SENT_IN_APP = /\bsession (local_[\w-]+)[^]*\(delivery: \w+; message_id: ([\w-]+)\)/;
+const STARTED_IN_APP = /\(session_id: (local_[\w-]+)/;
 
 type Json = Record<string, any>;
 
@@ -500,19 +506,19 @@ export function parseClaudeLines(
       // A message from another Claude chat: a meta user line, or first a queued command when this chat was busy.
       const received =
         m.type === 'user' && m.isMeta
-          ? receivedPeer(m.origin, m.message?.content)
+          ? receivedPeers(m.origin, m.message?.content, key)
           : m.type === 'attachment' && m.attachment?.type === 'queued_command'
-            ? receivedPeer(m.attachment.origin, m.attachment.prompt)
-            : null;
-      if (received) {
-        const peerKey = `p:${received.msgId}`;
+            ? receivedPeers(m.attachment.origin, m.attachment.prompt, key)
+            : [];
+      for (const peer of received) {
+        const peerKey = `p:${peer.msgId}`;
         if (seenSet.has(peerKey)) continue;
         seenSet.add(peerKey);
         addedKeys.push(peerKey);
-        const from = received.fromName ? `"${received.fromName}"` : 'another Claude chat';
-        if (emit) entries.push({ at, key, item: { type: 'note', text: capText(`Message from ${from}: ${received.text}`, TEXT_MAX) }, peer: received });
-        continue;
+        const from = peer.fromName ? `"${peer.fromName}"` : 'another Claude chat';
+        if (emit) entries.push({ at, key, item: { type: 'note', text: capText(`Message from ${from}: ${peer.text}`, TEXT_MAX) }, peer });
       }
+      if (received.length) continue;
       if (m.isMeta || m.isCompactSummary) continue;
 
       if (m.type === 'assistant') {
@@ -566,7 +572,7 @@ export function parseClaudeLines(
                 stepText,
                 since: at,
                 ...(isEdit ? { edit: true, input: sanitizeValue(rawInput, TEXT_MAX) as Record<string, unknown> } : {}),
-                ...(name === SEND_MESSAGE ? { input: sanitizeValue(rawInput, TEXT_MAX) as Record<string, unknown> } : {}),
+                ...(SENDS.test(name) ? { input: sanitizeValue(rawInput, TEXT_MAX) as Record<string, unknown> } : {}),
               });
             }
             step = { text: stepText, since: at };
@@ -612,8 +618,10 @@ export function parseClaudeLines(
             if (emit) {
               const stripped = stripBase64Images(block);
               const res = toolResult(stripped, edit, results.length === 1 ? m.toolUseResult : undefined, () => null);
-              const peer = call?.name === SEND_MESSAGE && results.length === 1 ? sentPeer(call.input, m.toolUseResult) : null;
-              entries.push({ at, key, item: { ...res, text: capText(res.text, TOOL_TEXT_MAX), ...(m.toolUseResult === 'User rejected tool use' ? { refused: true as const } : {}) }, ...(peer ? { peer } : {}) });
+              const done = call && results.length === 1 && !block.is_error;
+              const peer = done && SENDS.test(call.name) ? sentPeer(call.name, call.input, m.toolUseResult, res.text) : null;
+              const starts = done && STARTS.test(call.name) ? STARTED_IN_APP.exec(res.text)?.[1] : null;
+              entries.push({ at, key, item: { ...res, text: capText(res.text, TOOL_TEXT_MAX), ...(m.toolUseResult === 'User rejected tool use' ? { refused: true as const } : {}) }, ...(peer ? { peer } : {}), ...(starts ? { starts } : {}) });
             }
           }
           inTurn = true;
@@ -721,8 +729,8 @@ export async function readClaudeTranscript(account: Account, home: string, sessi
 
 const CHUNK = 4 * 1024 * 1024;
 
-// The lines of a file from its end back, a chunk at a time.
-async function* linesFromEnd(handle: fs.promises.FileHandle, size: number): AsyncGenerator<string[]> {
+// The whole lines of a file from its end back, a chunk at a time.
+async function* chunksFromEnd(handle: fs.promises.FileHandle, size: number): AsyncGenerator<Buffer> {
   let tail: Buffer = Buffer.alloc(0); // the end of a line that begins in an earlier chunk
   for (let end = size; end > 0; ) {
     const start = Math.max(0, end - CHUNK);
@@ -736,7 +744,7 @@ async function* linesFromEnd(handle: fs.promises.FileHandle, size: number): Asyn
       continue;
     }
     tail = buf.subarray(0, cut);
-    yield buf.subarray(cut).toString('utf8').split('\n');
+    yield buf.subarray(cut);
   }
 }
 
@@ -755,8 +763,8 @@ export async function claudeSinceOrder(file: string): Promise<string[]> {
     const lines: string[] = [];
     const { size } = await handle.stat();
     let read = 0;
-    for await (const here of linesFromEnd(handle, size)) {
-      for (const line of here.reverse()) {
+    for await (const here of chunksFromEnd(handle, size)) {
+      for (const line of here.toString('utf8').split('\n').reverse()) {
         read += line.length;
         if (!SAYS_HOW_IT_ENDED.test(line)) continue;
         lines.push(line);
@@ -772,10 +780,25 @@ export async function claudeSinceOrder(file: string): Promise<string[]> {
 
 export const BLANK: ClaudeParseState = { lastAt: new Date(0).toISOString(), inTurn: false, step: null, calls: [], seenKeys: [] };
 
-const PEER_LINE = /"SendMessage"|"msg_id"/;
+// What stands in the lines of a message to or from another chat, and of the start of one: the call, its result, and what came.
+const PEER_LINE = ['"SendMessage"', '__send_message"', '__start_session"', '"msg_id"', 'message_id: ', 'session_id: local_', '"from":"local_'].map((s) => Buffer.from(s));
+const IS_LINE = /"type":"(?:user|assistant|attachment)"/; // the CLI also keeps copies of what it asked the model
 
-// The messages between this session and other Claude chats since a time, from the end of its file back, a chunk at a time:
-// a day of a long chat can be hundreds of MB, and only these lines of it are parsed. Read only.
+// The lines with one of these words. Most of a file is none of them, so they are looked for before anything becomes text.
+function linesWith(words: readonly Buffer[], buf: Buffer): string[] {
+  const at = new Map<number, number>(); // where such a line begins and ends
+  for (const word of words) {
+    for (let i = buf.indexOf(word); i >= 0; ) {
+      const end = buf.indexOf(0x0a, i);
+      at.set(buf.lastIndexOf(0x0a, i) + 1, end < 0 ? buf.length : end);
+      i = end < 0 ? -1 : buf.indexOf(word, end);
+    }
+  }
+  return [...at].sort(([a], [b]) => a - b).map(([from, to]) => buf.toString('utf8', from, to));
+}
+
+// The messages between this session and other Claude chats since a time, and the chats that it started, from the end of its
+// file back, a chunk at a time: a day of a long chat can be hundreds of MB, and only these lines of it are parsed. Read only.
 export async function readClaudePeers(account: Account, home: string, sessionId: string, sinceMs: number): Promise<ImportedTranscriptEntry[]> {
   const file = findTranscript(claudeConfigRoot(account, home), sessionId)?.file;
   if (!file) return [];
@@ -784,13 +807,13 @@ export async function readClaudePeers(account: Account, home: string, sessionId:
     const { size, mtimeMs } = await handle.stat();
     if (mtimeMs < sinceMs) return [];
     let lines: string[] = [];
-    for await (const here of linesFromEnd(handle, size)) {
-      lines = [...here.filter((l) => PEER_LINE.test(l)), ...lines];
-      const first = here.map((l) => /"timestamp":"([^"]+)"/.exec(l)?.[1]).find(Boolean);
-      if (first && Date.parse(first) < sinceMs) break;
+    for await (const here of chunksFromEnd(handle, size)) {
+      lines = [...linesWith(PEER_LINE, here).filter((l) => IS_LINE.test(l)), ...lines];
+      const first = here.indexOf('"timestamp":"');
+      if (first >= 0 && Date.parse(here.toString('latin1', first + 13, first + 37)) < sinceMs) break;
     }
     const { entries } = parseClaudeLines(lines, { lastAt: new Date(mtimeMs).toISOString(), inTurn: false, step: null, calls: [], seenKeys: [] }, 'replace');
-    return entries.filter((e) => e.peer && Date.parse(e.at) >= sinceMs);
+    return entries.filter((e) => (e.peer || e.starts) && Date.parse(e.at) >= sinceMs);
   } finally {
     await handle.close();
   }
@@ -850,34 +873,41 @@ async function findSessionFile(projectsDir: string, sessionId: string): Promise<
   return null;
 }
 
-// What a SendMessage call sent, once its result says it went out.
-function sentPeer(input: Json | undefined, result: unknown): PeerLine | null {
+// What a call that writes to another chat sent, once its result says it went out: over a local socket (the result has an id
+// that the other side has too), or through the Claude app (only its words say so).
+function sentPeer(tool: string, input: Json | undefined, result: unknown, words: string): PeerLine | null {
   const r = result && typeof result === 'object' ? (result as Json) : null;
-  if (!input || !r || r.success === false || typeof r.msg_id !== 'string' || !r.msg_id) return null;
+  if (!input || !r || r.success === false) return null;
   const text = typeof input.message === 'string' ? input.message : typeof input.content === 'string' ? input.content : '';
+  const summary = typeof input.summary === 'string' && input.summary.trim() ? input.summary.trim() : null;
+  if (tool !== SEND_MESSAGE || typeof r.msg_id !== 'string' || !r.msg_id) {
+    const [, app, msgId] = SENT_IN_APP.exec(typeof r.message === 'string' ? r.message : words) ?? [];
+    return app && msgId && text.trim() ? { msgId, side: 'sent', app, apart: true, summary, text: text.trim() } : null;
+  }
   const to = typeof input.recipient === 'string' && input.recipient.trim() ? input.recipient : typeof input.to === 'string' ? input.to : '';
   const name = to.replace(/\s*\[[^\]]*\]\s*$/, '').trim();
   if (!name || !text.trim()) return null;
-  return { msgId: r.msg_id, side: 'sent', to: name, summary: typeof input.summary === 'string' && input.summary.trim() ? input.summary.trim() : null, text: text.trim() };
+  return { msgId: r.msg_id, side: 'sent', to: name, summary, text: text.trim() };
 }
 
-// A message from another Claude chat on this Mac: it came over a local socket and names the process that sent it. A
-// subagent's handback has the same kind but no socket and no message id: it is not one.
-function receivedPeer(origin: unknown, content: unknown): PeerLine | null {
+// The messages from another Claude chat on this Mac that a line brought: the Claude app gives several that waited in one.
+function receivedPeers(origin: unknown, content: unknown, line: string): PeerLine[] {
   const o = origin && typeof origin === 'object' ? (origin as Json) : null;
-  if (!o || o.kind !== 'peer' || o.handback || typeof o.from !== 'string' || !o.from.startsWith('uds:')) return null;
-  if (typeof o.msg_id !== 'string' || !o.msg_id || typeof o.verifiedPeerPid !== 'number') return null;
-  const body = typeof o.body === 'string' && o.body.trim() ? o.body : unwrapPeer(fullUserText(content));
-  if (!body.trim()) return null;
-  return {
-    msgId: o.msg_id,
-    side: 'received',
-    fromPid: o.verifiedPeerPid,
-    fromSocket: o.from.slice('uds:'.length),
-    ...(typeof o.name === 'string' && o.name.trim() ? { fromName: o.name.trim() } : {}),
-    summary: null,
-    text: body.trim(),
-  };
+  if (!o || o.kind !== 'peer' || o.handback || typeof o.from !== 'string') return [];
+  const each = (Array.isArray(o.members) ? o.members : [null]) as (Json | null)[];
+  return each.flatMap((m, i) => receivedPeer(m ? { ...o, ...m } : o, m ? '' : content, `${line}#${i}`) ?? []);
+}
+
+// It came over a local socket and names the process that sent it, or through the Claude app and names the chat there. A
+// subagent's handback has the same kind but neither: it is not one.
+function receivedPeer(o: Json, content: unknown, line: string): PeerLine | null {
+  const text = (typeof o.body === 'string' && o.body.trim() ? o.body : unwrapPeer(fullUserText(content))).trim();
+  if (!text) return null;
+  const app = [o.from, o.fromSession].find((id): id is string => typeof id === 'string' && id.startsWith('local_'));
+  const said = { side: 'received' as const, ...(app ? { app } : {}), ...(typeof o.name === 'string' && o.name.trim() ? { fromName: o.name.trim() } : {}), summary: null, text };
+  if (o.from === app) return { ...said, msgId: line, apart: true };
+  if (!o.from.startsWith('uds:') || typeof o.msg_id !== 'string' || !o.msg_id || typeof o.verifiedPeerPid !== 'number') return null;
+  return { ...said, msgId: o.msg_id, fromPid: o.verifiedPeerPid, fromSocket: o.from.slice('uds:'.length) };
 }
 
 function unwrapPeer(text: string): string {

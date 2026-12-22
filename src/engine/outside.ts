@@ -225,6 +225,7 @@ export interface OutsideDeps {
   appendTranscriptAt(chatId: Id, at: IsoTime, item: TranscriptItem): void;
   markCompacted(chatId: Id): void;
   wrote(chat: Chat, entries: readonly ImportedTranscriptEntry[], model: string | null): void; // new lines of an outside run, and the model they name
+  skipped(chat: Chat, since: IsoTime | null): void; // so much was new that only the end of it was read. since: what was read before ends here
   unreadable(chat: Chat, lines: readonly UnreadableLine[]): void; // of what an outside CLI wrote
   log(line: string): void;
 }
@@ -844,6 +845,7 @@ export class OutsideFollower {
       this.deps.saveChat(chat);
     }
     if (fresh.length) this.deps.wrote(chat, fresh, parsed.model);
+    if (read.truncated && !prev?.own) this.deps.skipped(chat, prev?.file ? prev.lastAt : null);
     if (followed) entry.claude?.heard(read.lines, parsed.entries);
     if (followed && provider === 'gemini') {
       if (fresh.length) this.agyStarts(chat, entry, fresh);

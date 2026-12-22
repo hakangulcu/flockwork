@@ -9,6 +9,7 @@ import type {
   AccountLimits,
   Chat,
   Id,
+  IsoTime,
   Message,
   PairCount,
   Project,
@@ -159,6 +160,8 @@ export interface ChatPid {
 type Row = Record<string, unknown>;
 // The ids of what a command of one chat asked another begin so (started.ts).
 export const RUN_ID = 'run-';
+export const pastKey = (chatId: Id): string => `past-messages:${chatId}`; // setting: what a chat wrote before the app had it is read
+const FROM = "json_extract(data, '$.from')";
 
 const parse = <T>(row: Row | undefined): T | undefined => (row ? (JSON.parse(String(row.data)) as T) : undefined);
 
@@ -283,7 +286,7 @@ export class Store {
     this.atomic(() => {
       this.db.prepare('DELETE FROM transcript WHERE chat_id = ?').run(id);
       this.db.prepare("DELETE FROM messages WHERE to_id = ? OR json_extract(data, '$.from') = ?").run(id, id);
-      this.db.prepare('DELETE FROM settings WHERE key IN (?, ?, ?)').run(`follow:${id}`, `untitled:${id}`, `held:${id}`);
+      this.db.prepare('DELETE FROM settings WHERE key IN (?, ?, ?, ?)').run(`follow:${id}`, `untitled:${id}`, `held:${id}`, pastKey(id));
       this.db.prepare('DELETE FROM chats WHERE id = ?').run(id);
     });
   }
@@ -335,6 +338,10 @@ export class Store {
       )
       .run(message.id, message.to, message.kind, message.status, JSON.stringify(message));
     if (message.status === 'queued') this.keep(); // its sender hears that it goes to the chat
+  }
+
+  hasMessage(id: Id): boolean {
+    return !!this.db.prepare('SELECT 1 FROM messages WHERE id = ?').get(id);
   }
 
   getMessage(id: Id): Message | undefined {
@@ -440,6 +447,18 @@ export class Store {
       .run(a, b);
     const row = this.db.prepare('SELECT round_trips FROM pairs WHERE a = ? AND b = ?').get(a, b) as Row;
     return { a, b, roundTrips: Number(row.round_trips) };
+  }
+
+  // How much each chat wrote to each other one, and when first and last (links.ts).
+  wrote(): { from: Id; to: Id; n: number; first: IsoTime; last: IsoTime }[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT ${FROM} AS a, to_id AS b, COUNT(*) AS n, MIN(json_extract(data, '$.at')) AS first, MAX(json_extract(data, '$.at')) AS last FROM messages
+           WHERE kind NOT IN ('note', 'shell') AND ${FROM} NOT IN ('user', 'app', to_id) AND to_id NOT IN ('user', 'app') GROUP BY a, b`,
+        )
+        .all() as Row[]
+    ).map((r) => ({ from: String(r.a), to: String(r.b), n: Number(r.n), first: String(r.first), last: String(r.last) }));
   }
 
   /* account limits */

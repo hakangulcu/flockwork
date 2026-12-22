@@ -8,9 +8,12 @@
 // - The other chat of one side is found in the CLI's session records (<config>/sessions/<pid>.json): the sender by its
 //   process, the recipient by its name when exactly one running chat has that name. Records are only trusted for a
 //   process that started before the message. A chat found that way and not in the app is offered with one click.
+// - A message that went through the Claude app has no id that both sides know: each side names the other chat by the id it
+//   has in that app (claude-app.ts). The two meet by the text and the two chats: the first time that one side has a text is the
+//   first time that the other has it, and so on, so the same words said twice are two messages.
 // - Two chats whose records say nothing (names that repeat, a sender that ended) still meet by the message id once both
 //   are in the app.
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { appError } from '../shared/clean.js';
@@ -18,15 +21,20 @@ import type { Account, Chat, Id, IsoTime, Message } from '../shared/protocol.js'
 import { claudeConfigRoot } from './adapters/claude-common.js';
 import { isPidAlive } from './adapters/common.js';
 import type { ImportedTranscriptEntry, PeerLine } from './adapters/types.js';
+import type { ClaudeApp } from './claude-app.js';
 import type { Store } from './store.js';
 
 const START_SLACK_MS = 1_000; // the record's start time is given to the second
+const SENT_SLACK_MS = 60_000; // the result that says a message went out can be written after the other side has it
+const SAME_CHARS = 8_000; // of a text say that it is the same: a long one may be cut on one side
 
 export interface PeerDeps {
   home: string;
   closing(): boolean;
   store: Store;
+  app: ClaudeApp;
   chats(): Chat[]; // in the app now
+  left(sessionId: string): Chat | undefined; // a found chat that is not on the map any more
   accounts(): Account[];
   saveMessage(message: Message): void;
   offer(chat: Chat, sessionId: string): void; // a chat outside the app that this one talked to
@@ -49,7 +57,17 @@ interface SessionRecord {
   startedMs: number | null;
 }
 
+// A message through the Claude app, as far as its sides are read.
+interface Apart {
+  ids: (string | null)[]; // of the two chats in the Claude app, the sender first. null: not known
+  chats: (Id | null)[]; // whose files had it
+  sent: { msgId: string; at: IsoTime; summary: string | null } | null;
+  received: { msgId: string; at: IsoTime } | null;
+  message: Id | null; // null: one of the two chats is not in the app yet
+}
+
 const keyOf = (msgId: string) => `peer:${msgId}`;
+const textKey = (text: string) => `peer-app:${createHash('sha256').update(text.replace(/\s+/g, ' ').trim().slice(0, SAME_CHARS)).digest('hex').slice(0, 32)}`;
 
 export class PeerMessages {
   private queue: Promise<void> = Promise.resolve();
@@ -58,12 +76,13 @@ export class PeerMessages {
 
   // Lines of a chat that holds its own outside session, new or read at import.
   seen(chat: Chat, entries: readonly ImportedTranscriptEntry[]): void {
+    for (const e of entries) if (e.starts) this.deps.app.startedBy(e.starts, chat.id);
     const peers = entries.flatMap((e) => (e.peer ? [{ at: e.at, peer: e.peer }] : []));
     if (!peers.length) return;
     this.queue = this.queue.then(async () => {
       for (const { at, peer } of peers) {
         if (this.deps.closing()) return;
-        await this.one(chat, at, peer).catch((err) => this.deps.log(`reading a message between outside chats failed: ${appError(err)}`));
+        await (peer.apart ? this.throughApp(chat, at, peer) : this.one(chat, at, peer)).catch((err) => this.deps.log(`reading a message between outside chats failed: ${appError(err)}`));
       }
     });
   }
@@ -107,19 +126,45 @@ export class PeerMessages {
     this.deps.store.putSetting(key, JSON.stringify(mine));
   }
 
+  // One side of a message that went through the Claude app.
+  private async throughApp(chat: Chat, at: IsoTime, peer: PeerLine): Promise<void> {
+    if (!chat.sessionId || !peer.app) return;
+    const me = peer.side === 'sent' ? 0 : 1;
+    const own = await this.deps.app.idOf(chat.sessionId);
+    const cli = await this.deps.app.cliOf(peer.app);
+    if (this.deps.closing() || !this.deps.chats().some((c) => c.id === chat.id)) return;
+
+    const key = textKey(peer.text);
+    const all = JSON.parse(this.deps.store.setting(key) ?? '[]') as Apart[];
+    const ids = me ? [peer.app, own] : [own, peer.app];
+    let m = all.find((x) => x[peer.side]?.msgId === peer.msgId);
+    if (m?.message) return; // read again
+    const inOrder = (x: Apart) => Date.parse(x.sent?.at ?? at) <= Date.parse(x.received?.at ?? at) + SENT_SLACK_MS;
+    m ??= all.find((x) => !x[peer.side] && x.ids.every((id, i) => !id || !ids[i] || id === ids[i]) && inOrder(x));
+    if (!m) all.push((m = { ids: [null, null], chats: [null, null], sent: null, received: null, message: null }));
+    m.ids = m.ids.map((id, i) => id ?? ids[i]!);
+    m.chats[me] = chat.id;
+    if (peer.side === 'sent') m.sent = { msgId: peer.msgId, at, summary: peer.summary };
+    else m.received = { msgId: peer.msgId, at };
+
+    const saved = m.message ? this.deps.store.getMessage(m.message) : undefined;
+    const known = this.deps.chats();
+    const other = known.find((c) => c.id === m.chats[1 - me]) ?? (cli ? (known.find((c) => c.sessionId === cli) ?? this.deps.left(cli)) : undefined);
+    const message: Message | null = saved
+      ? { ...saved, summary: m.sent?.summary ?? saved.summary, at: m.sent?.at ?? saved.at }
+      : other && other.id !== chat.id && !m.message
+        ? told(me ? other.id : chat.id, me ? chat.id : other.id, peer.text, m.sent?.summary ?? null, m.sent?.at ?? at)
+        : null;
+    if (message) m.message = message.id;
+    this.deps.store.atomic(() => {
+      if (message && !(saved && peer.side === 'received')) this.deps.saveMessage(message);
+      this.deps.store.putSetting(key, JSON.stringify(all));
+    });
+    if (!m.message && cli && !other) this.deps.offer(chat, cli);
+  }
+
   private make(msgId: string, [sent, received]: [Half, Half]): void {
-    const message: Message = {
-      id: randomUUID(),
-      from: sent.chatId,
-      to: received.chatId,
-      kind: 'tell',
-      text: sent.text || received.text,
-      summary: sent.summary,
-      replyTo: null,
-      reason: null,
-      status: 'delivered',
-      at: sent.text ? sent.at : received.at,
-    };
+    const message = told(sent.chatId, received.chatId, sent.text || received.text, sent.summary, sent.text ? sent.at : received.at);
     this.deps.store.atomic(() => {
       this.deps.saveMessage(message);
       this.deps.store.putSetting(keyOf(msgId), JSON.stringify({ done: message.id }));
@@ -128,6 +173,8 @@ export class PeerMessages {
 
   // The session of the other chat, when the records name exactly one.
   private async otherSession(own: string, atMs: number, peer: PeerLine): Promise<string | null> {
+    const cli = peer.app && (await this.deps.app.cliOf(peer.app));
+    if (cli && cli !== own) return cli;
     const startedBefore = (r: SessionRecord) => r.startedMs === null || !Number.isFinite(atMs) || r.startedMs <= atMs + START_SLACK_MS;
     const records = (await this.records()).filter((r) => r.sessionId !== own && startedBefore(r));
     const found =
@@ -166,6 +213,9 @@ export class PeerMessages {
     return out;
   }
 }
+
+// Neither side says whether it is a question: that it waits for an answer would be a guess.
+const told = (from: Id, to: Id, text: string, summary: string | null, at: IsoTime): Message => ({ id: randomUUID(), from, to, kind: 'tell', text, summary, replyTo: null, reason: null, status: 'delivered', at });
 
 function parseKept(raw: string | undefined): Half | { done: Id | null } | null {
   if (!raw) return null;
