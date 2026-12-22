@@ -438,6 +438,7 @@ export async function startHarness(
     geminiLimits?: Adapter['readLimits'];
     loopMessages?: number;
     mergeLook?: EngineOptions['mergeLook'];
+    programs?: EngineOptions['programs']; // without it nothing can be opened
     log?: (line: string) => void;
     now?: () => number;
     allowedOrigins?: string[];
@@ -490,6 +491,7 @@ export async function startHarness(
     limitsPoll: opts.limitsPoll,
     loopMessages: opts.loopMessages,
     mergeLook: opts.mergeLook,
+    programs: opts.programs,
     log: opts.log,
     now: opts.now,
     processes: async () => opts.processes?.() ?? [],

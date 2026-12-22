@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 45;
+export const PROTOCOL_VERSION = 46;
 
 /* ---------- basics ---------- */
 
@@ -328,6 +328,15 @@ export interface MergeChanges {
   fileCount: number;
   added: number; // lines, in all files
   removed: number;
+}
+
+// Where the user can open the folder of a task or a chat, or a task's changed file: what the engine found on this Mac.
+export type OpenIn = 'editor' | 'finder' | 'terminal' | 'github'; // github: the page of the pushed branch
+export interface OpenWith {
+  editors: { id: string; name: string }[];
+  terminals: { id: string; name: string }[];
+  editor: string | null; // the id of the one it opens in: the user's choice, else the first one; null: none is there
+  terminal: string | null;
 }
 
 export interface MergeFile {
@@ -886,6 +895,7 @@ export interface AppState {
   ownScreen: Record<Provider, boolean>; // this provider's chats that start from now on get a screen of their own
   loopBrake: boolean; // two chats that write to each other LOOP_MESSAGES times without a word from the user wait for it
   showOpenChats: boolean; // the chats that are open on this Mac show by themselves (Chat.found)
+  openWith?: OpenWith; // missing: nothing can be opened from here
   apiKeySet: boolean; // ANTHROPIC_API_KEY is in the engine's environment, so in every chat's too; never the key
   setup?: SetupState; // guided setup completion, cross-account chat switch, and live per-account sharing state
   use?: UseState;
@@ -915,6 +925,7 @@ export type EngineEvent =
   | { type: 'own_screen'; provider: Provider; on: boolean }
   | { type: 'loop_brake'; on: boolean }
   | { type: 'show_open_chats'; on: boolean }
+  | { type: 'open_with'; openWith: OpenWith }
   | { type: 'setup'; setup: SetupState }
   | { type: 'use'; use: UseState; progress: TaskProgress[] } // only those that changed, every few seconds at most
   // What a chat's CLI draws, only to a window that opened its screen. With `start` it is the whole picture so far, for a
@@ -965,6 +976,10 @@ export type WindowCommandBody =
   // the base is not at these commits any more: get_merge again. Reply data: MergeChanges, FileDiff.
   | { type: 'get_merge_changes'; taskId: Id; at: MergeCommits }
   | { type: 'get_merge_diff'; taskId: Id; at: MergeCommits; path: string }
+  // Opens the folder of a task or a chat in the user's own program, or its branch's page. The window names no path, program or
+  // address. file: one that the task changed, by its place in the MergeChanges.files of these commits; only for a task.
+  | { type: 'open_in'; of: { taskId: Id } | { chatId: Id }; what: OpenIn; file?: { at: MergeCommits; no: number } }
+  | { type: 'get_link'; taskId: Id } // the page of its pushed branch, as MergeState.link, also of a done task. Reply data: string or null
   | { type: 'merge_task'; taskId: Id; at: MergeCommits } // moves the base by fast-forward; does nothing unless the step is 'ready' and `at` is still right
   | { type: 'push_task'; taskId: Id; at: MergeCommits } // pushes the task branch, never by force; does nothing unless the same holds
   | { type: 'cancel_merge'; taskId: Id } // ends the push or merge that runs, or drops the merge that waits in the task worktree
@@ -997,6 +1012,7 @@ export type WindowCommandBody =
   | { type: 'resize_screen'; chatId: Id; cols: number; rows: number; focus?: boolean }
   | { type: 'set_own_screen'; provider: Provider; on: boolean } // for its chats that start from now on
   | { type: 'set_loop_brake'; on: boolean } // off also lets go what waits for the user's word now
+  | { type: 'set_open_with'; kind: 'editor' | 'terminal'; program: string } // the id of one in OpenWith
   | { type: 'set_show_open_chats'; on: boolean } // off: the found chats leave, and none is looked for
   // Runs a command in the chat's folder with the user's login shell, whatever the chat does. One at a time per chat. It
   // starts no turn: the chat reads the command and its output in front of its next one. Only the window can send it.

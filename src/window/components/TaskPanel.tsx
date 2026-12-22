@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { FinishResult, Id, Task } from '../../shared/protocol';
 import { accountText } from '../accountWords';
 import { Model, clock, shortPath, tok } from '../model';
+import { editorOf, openLines, useLink } from '../openIn';
 import { saysOf, signOf } from '../map/scene';
 import { chatUrgency, chatsText } from '../taskFold';
 import { progressText, useText } from '../taskUse';
@@ -33,6 +34,7 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
   const running = cs.some((c) => c.state !== 'stopped' && c.state !== 'idle' && c.state !== 'finished_unread' && c.state !== 'crashed');
   const by = model.named(t.suggestedBy);
   const coder = model.chat(t.coderChatId);
+  const link = useLink(run, t, coder?.state);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [recording, setRecording] = useState(false);
@@ -97,8 +99,11 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
   const progress = isOpen ? progressText(model, t.id) : null;
   const started = isOpen || t.status === 'done';
   const record: MenuItem = { label: 'Write a record…', title: 'Who gave which work to whom, and what came of it, as two files', onPick: () => setRecording(true) };
+  const opens: MenuItem[] = openLines(model.app.openWith, run, { taskId: t.id }, t.worktreePath, link);
   const items: MenuItem[] = isOpen
     ? [
+        ...opens,
+        ...(opens.length ? (['line'] as const) : []),
         { label: 'Stop everyone', title: 'Stops every chat in this task', disabled: !running, onPick: () => void run({ type: 'stop_task', taskId: t.id }, `Stopped everyone in ${t.name}`) },
         { label: 'Finish task', title: 'Asks first, and checks that nothing would be lost', disabled: asking || !!kept, onPick: () => setAsking(true) },
         'line',
@@ -106,9 +111,7 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
         'line',
         record,
       ]
-    : started
-      ? [record]
-      : [];
+    : [...opens, ...(started ? [...(opens.length ? (['line'] as const) : []), record] : [])];
   return (
     <section className="cp" aria-label={`Task ${t.name}`}>
       <PanelHead name={t.name} where={`${{ open: 'Task', done: 'Done task', suggested: 'Suggested task', dismissed: 'Dismissed task' }[t.status]} in ${model.project(t.projectId)?.name ?? 'a removed project'}`}>
@@ -216,7 +219,7 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
         ) : null}
         {isOpen && t.worktreePath && t.branch && (
           <div hidden={asking && !kept}>
-            <MergeBox t={t} coder={coder} run={run} onFinish={kept ? undefined : () => setAsking(true)} />
+            <MergeBox t={t} coder={coder} run={run} editor={editorOf(model.app.openWith)} onFinish={kept ? undefined : () => setAsking(true)} />
           </div>
         )}
         {started && (
