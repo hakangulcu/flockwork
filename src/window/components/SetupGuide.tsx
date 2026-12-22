@@ -130,6 +130,7 @@ function SharingLines({ of: { provider, isSecondary, sharing, isQueued }, choice
             <Line
               setting="sessions"
               words="Its chats in terminals and those of the main account see each other"
+              hint="They can write to each other then, and share local sockets and keys."
               about="Links sessions to ~/.claude/sessions, so that Claude Code chats outside the app can write to each other across accounts. They then share local sockets and keys."
             >
               {already(sharing?.sessions)}
@@ -173,6 +174,7 @@ function OtherChatsLine({ state, isSecondary, settingsOn, checked, onChange }: {
     <Line
       setting="otherChats"
       words="Claude chats in your terminals work for each other"
+      hint={blocked ? undefined : `Adds a marked rule to ${file}: they do read-only work for each other without asking you.`}
       about={
         blocked ? undefined : (
           <>

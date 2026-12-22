@@ -285,7 +285,7 @@ function Live({ c, run, draft, onDrafted }: { c: Chat; run: Run; draft: string; 
     onDrafted();
   }, [draft, onDrafted]);
   return (
-    <div className="screen-box">
+    <div className="screen-box" style={{ background: THEMES[theme].background }}>
       <div className="screen" style={{ background: THEMES[theme].background }} ref={box} />
       {other && (
         <MessageBar className="screen-hint">Shown at the size of your terminal window. Click the screen to use it at this size.</MessageBar>

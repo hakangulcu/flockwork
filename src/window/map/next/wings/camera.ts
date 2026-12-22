@@ -1,11 +1,32 @@
 // How one looks at the map: at all of it, as near as it fits, until the hand takes over. A small map is shown in a closer way
 // before its words get small. The sentence at the top left stays free.
+import { bend } from './calm';
 import { bounds, layout } from './layout';
-import { clamp, mix, type Look, type Model } from './model';
+import { calm, clamp, level, mix, wide, type Look, type Model } from './model';
 import { half, winged } from './paths';
-import { grown, width } from './text';
+import { grown, width, wrap } from './text';
 
 const [LEAST, MOST] = [0.12, 2.6];
+
+const [FULL, SMALL] = [1, 0.9]; // it opens as large as it was drawn, and never smaller than this by itself
+
+// What the map wants to show by itself: all of it if that can be read, else the part where most goes on, at full size.
+function wanted(m: Model): Look {
+  const f = fitted(m);
+  if (m.all || f[0] >= SMALL) return f;
+  const [x0, y0, x1, y1] = m.seen!;
+  const pad = mix(m, 22, 44);
+  const k = FULL;
+  const top = m.top.bottom + 26;
+  const [w, h] = [m.VW - 2 * pad, m.VH - top - 60];
+  // Where one looks first is in the window, with him beside it if there is room for both.
+  const o = m.byId.get(m.first ?? '');
+  const mid = (o?.y ?? m.him.y) * k;
+  const right = o ? (o.x + half(m)) * k + pad : 0;
+  const tx = (x1 - x0) * k <= w ? pad + (w - (x0 + x1) * k) / 2 : Math.min(pad - x0 * k, m.VW - right);
+  const ty = (y1 - y0) * k <= h ? top + (h - (y0 + y1) * k) / 2 : clamp(m.VH * 0.52 - mid, m.VH - 60 - y1 * k, top - y0 * k);
+  return [k, tx, ty];
+}
 
 function fitted(m: Model): Look {
   const b = bounds(m);
@@ -31,8 +52,18 @@ function fitted(m: Model): Look {
   };
   for (const c of m.chats) {
     if (c.vis < 0.3) continue;
+    // His line to it, with his words on it.
+    if (c.his) {
+      const said = c.order ? wrap(m, c.order.text, 14, 400, mix(m, 228, 290), level(m, 'order')).length * 20 * m.Z + 34 : 0;
+      see(m.him.x + (Math.abs(m.him.y - c.y) < 1 ? 0 : 60), c.y - said - 8);
+    }
     if (!winged(m, c, 'L')) {
       see(c.x - half(m), c.y - c.U);
+      continue;
+    }
+    if (calm(m, c)) {
+      for (const p of c.parts) if (p.side === 'L' && p.half === 'up' && !p.goesOn) see(c.x - (c.bow.L - bend(m, p.head) + 16 + 220), c.y - p.head - 52 * m.Z);
+      for (const a of c.agents) if (a.sg < 0 && (a.na ?? 0) > 0.5) see(c.x - c.bow.L - 300, c.y + a.ny! - a.note!.h / 2);
       continue;
     }
     const named = c.up.L.filter((q) => q.app > 0.5 && (q.w ?? 0) > 0.5);
@@ -73,7 +104,14 @@ export function settle(m: Model, soft = false): void {
   const [was, alive]: [Look, boolean] = [[m.k, m.tx, m.ty], m.alive];
   m.alive = false;
   setScale(m, 1);
-  for (let l = 0; l < 3; l++) {
+  if (!m.all) {
+    for (const l of [0, 1]) {
+      setLevel(m, l);
+      layout(m);
+      anew(m);
+      if (fitted(m)[0] >= SMALL) break;
+    }
+  } else for (let l = 0; l < 3; l++) {
     setLevel(m, l);
     layout(m);
     anew(m);
@@ -91,7 +129,7 @@ export function settle(m: Model, soft = false): void {
   layout(m);
   m.aim = null;
   m.still = soft ? 0 : 9;
-  [m.k, m.tx, m.ty] = soft ? was : fitted(m);
+  [m.k, m.tx, m.ty] = soft ? was : wanted(m);
   m.swift = soft ? 0.9 : 0;
   m.alive = soft && alive;
 }
@@ -99,9 +137,10 @@ export function settle(m: Model, soft = false): void {
 // One step. Says true while it moves.
 export function look(m: Model): boolean {
   m.swift = Math.max(0, m.swift - m.dt);
-  const to = m.auto ? fitted(m) : m.aim;
+  const to = m.auto ? wanted(m) : m.aim;
   if (m.auto && to) {
-    m.low = to[0] < 0.86 ? m.low + m.dt : 0;
+    const closer = m.all ? to[0] < 0.86 && (m.level < 2 || steps(to[0]) < m.KF) : m.level === 0 && fitted(m)[0] < SMALL;
+    m.low = closer ? m.low + m.dt : 0;
     if (m.low > 0.6) {
       m.low = 0;
       if (m.level < 2) setLevel(m, m.level + 1);
@@ -118,7 +157,7 @@ export function look(m: Model): boolean {
     [m.k, m.tx, m.ty] = to;
     if (!m.auto) m.aim = null;
     m.still++;
-    return m.low > 0 && (m.level < 2 || steps(to[0]) !== m.KF);
+    return m.low > 0;
   }
   const e = 1 - Math.exp(-m.dt * (m.auto && !m.swift ? 2.6 : 7));
   m.k *= (to[0] / m.k) ** e;
@@ -139,8 +178,15 @@ export function pan(m: Model, dx: number, dy: number): void {
   m.tx += dx;
   m.ty += dy;
 }
+// Farther ends where all of it is in the window.
+const whole = (m: Model, n: number, by: number): boolean => {
+  if (by >= 1 || n > fitted(m)[0] * 1.002) return false;
+  [m.auto, m.all, m.back, m.swift] = [true, true, null, 0.9];
+  return true;
+};
 export function zoomAt(m: Model, x: number, y: number, by: number): void {
   const n = clamp(m.k * by, LEAST, MOST);
+  if (whole(m, n, by)) return;
   m.tx = x - ((x - m.tx) * n) / m.k;
   m.ty = y - ((y - m.ty) * n) / m.k;
   m.k = n;
@@ -149,6 +195,7 @@ export function zoomAt(m: Model, x: number, y: number, by: number): void {
 export function zoomTo(m: Model, by: number): void {
   const [k, tx, ty] = m.aim ?? [m.k, m.tx, m.ty];
   const n = clamp(k * by, LEAST, MOST);
+  if (whole(m, n, by)) return;
   const [x, y] = [m.VW / 2, m.VH / 2];
   byHand(m);
   m.aim = [n, x - ((x - tx) * n) / k, y - ((y - ty) * n) / k];
@@ -159,7 +206,7 @@ export function goTo(m: Model, x: number, y: number): void {
   m.aim = [k, m.VW / 2 - x * k, m.VH / 2 - y * k];
 }
 export function fit(m: Model): void {
-  m.auto = true;
+  m.auto = m.all = true;
   m.back = null;
   settle(m, true);
 }
@@ -181,4 +228,25 @@ export function unreveal(m: Model): void {
   m.auto = m.back.auto;
   if (!m.auto) m.aim = m.back.look;
   m.back = null;
+}
+
+// The chats that lie outside the window, and where to look for them.
+export type Edge = 'above' | 'below' | 'left' | 'right';
+export function outside(m: Model): { edge: Edge; n: number; id: string }[] {
+  const out = new Map<Edge, { n: number; id: string; far: number }>();
+  for (const c of m.chats) {
+    const [x, y, w, h] = [c.x * m.k + m.tx, c.y * m.k + m.ty, half(m) * m.k, ((c.h ?? 0) / 2) * m.k];
+    const far: [Edge, number][] = [['above', -(y + h - 40)], ['below', y - h - m.VH + 40], ['left', -(x + w - 40)], ['right', x - w - m.VW + 40]];
+    const [edge, by] = far.reduce((a, b) => (b[1] > a[1] ? b : a));
+    if (by <= 0) continue;
+    const had = out.get(edge);
+    if (!had) out.set(edge, { n: 1, id: c.id, far: by });
+    else out.set(edge, { n: had.n + 1, ...(by < had.far ? { id: c.id, far: by } : { id: had.id, far: had.far }) });
+  }
+  return [...out].map(([edge, { n, id }]) => ({ edge, n, id }));
+}
+// Slides to one that lies outside, at the size one looks at now.
+export function slideTo(m: Model, x: number, y: number): void {
+  byHand(m);
+  m.aim = [m.k, m.VW / 2 - x * m.k, m.VH / 2 - y * m.k];
 }

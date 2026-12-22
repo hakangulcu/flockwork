@@ -540,7 +540,7 @@ function Left({ a, model, onSetup }: { a: Account; model: Model; onSetup(): void
       {least && (
         <span className={howMuch(least.left).tone}>
           <i>{least.label} </i>
-          {howMuch(least.left).says}
+          {howMuch(least.left).says.replace(/%$/, '% left')}
         </span>
       )}
       {pace[0] && (
