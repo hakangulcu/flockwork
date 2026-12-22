@@ -920,6 +920,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     if (goesOn || this.outbox[0]?.typed || (this.outbox.length && !limit && error !== INTERRUPTED)) {
       if (error) this.item({ type: error === INTERRUPTED ? 'note' : 'error', text: error });
       if (text || (error && error !== INTERRUPTED)) this.earlier.push(text || error!);
+      if (!error && !this.interrupting) this.emit({ type: 'answered', waits: [...this.unread, ...this.outbox.map((o) => o.text)] });
       this.atWork = this.unread.join('\n');
       this.unread = [];
       if (goesOn) this.works();

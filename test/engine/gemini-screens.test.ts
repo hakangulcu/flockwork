@@ -1,9 +1,11 @@
 // Gemini chats on a screen of their own, with the engine and a fake agy.
-import { chmodSync, mkdirSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { isPidAlive } from '../../src/engine/adapters/common.js';
-import { h, records, begin, beginPlain, keys, send, prompts, times, answers, typedAndSent, starts, items, said, usersWords, until, answered, holds, letAgentsEnd, waitsFor, status, tell, beMaster, escs } from './agy-screen.js';
+import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
+import { logOf } from '../../src/engine/adapters/gemini-log.js';
+import { h, records, begin, beginPlain, keys, send, prompts, times, answers, typedAndSent, starts, items, said, usersWords, until, answered, holds, letAgentsEnd, home, waitsFor, status, tell, beMaster, escs } from './agy-screen.js';
 
 it('types a message as it was written, shows the turn, and has the app\'s tools and its instructions from the first turn on', async () => {
   await begin();
@@ -366,7 +368,8 @@ it('while a subagent works, a message is answered and the turn goes on; with /cl
 });
 
 it('shows a subagent and the one it started, with what they do and answer', async () => {
-  await begin();
+  let clock = Date.now();
+  await begin(['A'], {}, {}, { quietMs: 20_000, quietCheckMs: 10, now: () => clock });
   await send('AGENTS now');
   const agents = () => h.chat('A').agents ?? [];
   await h.waitFor(() => agents()[1]?.step === 'Running npm test' && h.chat('A').state === 'working', 'the agents');
@@ -375,6 +378,12 @@ it('shows a subagent and the one it started, with what they do and answer', asyn
     { parentId: agents()[0]!.id, name: 'Deep job', kind: 'self', state: 'working' },
   ]);
   await until('its word', async () => (await said()).includes('done: AGENTS now')); // else their report is of that turn
+  // What one of them writes is a sign of the chat, also what is no step.
+  await new Promise((r) => setTimeout(r, 1_500)); // its screen rests
+  clock += 25_000;
+  await h.waitFor(() => h.chat('A').quietSince, 'nobody writes');
+  appendFileSync(logOf(geminiBrainDir({ configDir: null }, home), agents()[1]!.id), `${JSON.stringify({ type: 'SYSTEM_MESSAGE', status: 'DONE', content: 'a word to it' })}\n`);
+  await h.waitFor(() => !h.chat('A').quietSince, 'a sign of the subagent');
   letAgentsEnd();
   await answered('all done');
   expect(agents().every((a) => a.state === 'done')).toBe(true);

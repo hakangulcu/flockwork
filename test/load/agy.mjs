@@ -8,6 +8,7 @@ import { callTool, Gone, sleep } from './clis.mjs';
 import { cutOff } from './work.mjs';
 
 const MODELS = [['gemini-4-neon-high', 'Gemini 4 Neon (High)'], ['gemini-4-neon-low', 'Gemini 4 Neon (Low)']];
+const CROSSES = 1_000; // ms: a busy engine reads an answer so late
 
 class AgyVoice {
   turn = new AbortController();
@@ -99,6 +100,7 @@ function acp(cli, world) {
   let v = null;
   let chat = null;
   let open = null; // the id of the prompt that waits for its answer
+  let endedAt = 0;
   const start = (session, servers) => {
     const [s] = servers ?? [];
     v = new AgyVoice(cli, session, {
@@ -109,10 +111,12 @@ function acp(cli, world) {
     if (chat) chat.cli = cli;
   };
   async function run(prompt) {
+    // The app sent this one before it read the answer to the last: for the app they are one turn.
+    const crossed = Date.now() - endedAt < CROSSES;
     for (let next = prompt; next !== null; ) {
       v.begins();
       try {
-        const reply = await chat.take(v, next, world, next !== prompt);
+        const reply = await chat.take(v, next, world, crossed || next !== prompt);
         v.update({ sessionUpdate: 'agent_message_chunk', messageId: randomUUID(), content: { type: 'text', text: reply } });
         next = chat.waiting.splice(0).join('\n') || null;
       } catch (err) {
@@ -125,6 +129,7 @@ function acp(cli, world) {
     }
     send({ id: open, result: { stopReason: 'end_turn' } });
     open = null;
+    endedAt = Date.now();
   }
   function got({ id, method, params }) {
     const answer = (result) => send({ id, result });

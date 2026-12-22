@@ -32,8 +32,9 @@ export const sizeOf = (file: string): number => statSync(file, { throwIfNoEntry:
 
 // The new lines of a file that is only ever added to.
 export class Tail {
-  private rest = Buffer.alloc(0);
+  private half = Buffer.alloc(0); // of a line
   private watcher: FSWatcher | null = null;
+  private began = false;
   private midLine = false; // reading began inside a line, whose rest says nothing
 
   constructor(
@@ -44,6 +45,7 @@ export class Tail {
   ) {}
 
   read(): Json[] {
+    if (this.began && sizeOf(this.file) <= this.offset) return []; // most often: many files are asked at every look
     let fd: number;
     try {
       fd = openSync(this.file, 'r');
@@ -51,18 +53,19 @@ export class Tail {
       return []; // not made yet
     }
     try {
-      if (!this.watcher && this.offset) {
+      if (!this.began && this.offset) {
         const before = Buffer.alloc(1);
         this.midLine = readSync(fd, before, 0, 1, this.offset - 1) === 1 && before[0] !== 10;
       }
+      this.began = true;
       this.watcher ??= watch(this.file, () => this.onChange()).on('error', () => {});
       const chunk = Buffer.alloc(Math.max(0, fstatSync(fd).size - this.offset));
       if (!chunk.length) return [];
       const n = readSync(fd, chunk, 0, chunk.length, this.offset);
       this.offset += n;
-      const all = Buffer.concat([this.rest, chunk.subarray(0, n)]);
+      const all = Buffer.concat([this.half, chunk.subarray(0, n)]);
       const end = all.lastIndexOf(10) + 1;
-      this.rest = Buffer.from(all.subarray(end));
+      this.half = Buffer.from(all.subarray(end));
       if (!end) return [];
       return all.subarray(0, end).toString('utf8').split('\n').flatMap((l) => {
         const line = parseLine(l);
@@ -73,6 +76,12 @@ export class Tail {
     } finally {
       closeSync(fd);
     }
+  }
+
+  // Nothing more is expected: it holds no file open. What comes all the same is seen by the next read().
+  rest(): void {
+    this.watcher?.close();
+    this.watcher = null;
   }
 
   close(): void {

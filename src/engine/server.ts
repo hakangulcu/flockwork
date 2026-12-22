@@ -96,7 +96,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
   httpServer.requestTimeout = 0;
   httpServer.headersTimeout = 30_000;
 
-  const wss = new WebSocketServer({ noServer: true });
+  // One message per round of the event loop: a window that opens asks for the transcripts of many chats at once.
+  const wss = new WebSocketServer({ noServer: true, allowSynchronousEvents: false });
   const windows = new Set<WebSocket>();
   const send = (ws: WebSocket, event: EngineEvent): void => {
     if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(event));

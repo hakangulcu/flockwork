@@ -148,7 +148,7 @@ describe('an agent is at work only while its CLI says so', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const dir = tempDir();
     const t = new AgentTree(() => new Date().toISOString());
-    const g = new GeminiAgents(dir, 'orchestrator', (item) => void t.follow(item), () => {});
+    const g = new GeminiAgents(dir, 'orchestrator', (item) => void t.follow(item), () => {}, () => {});
     g.started('me', { callId: 'c1', name: 'invoke_subagent', args: { Role: 'Kid' } }, '{"conversationId": "kid"}');
     const after = (ms: number) => {
       vi.setSystemTime(Date.now() + ms);
