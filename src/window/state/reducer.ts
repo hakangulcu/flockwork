@@ -103,15 +103,18 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
       return { ...state, app: { ...app, tasks: upsert(app.tasks, action.task, (a, b) => a.id === b.id) } };
     case 'chat': {
       // A chat that starts goes starting, idle, working: the idle in between is not shown.
-      const was = app.chats.find((c) => c.id === action.chat.id)?.state;
+      const same = (c: Chat) => c.id === action.chat.id;
+      const shown = app.chats.find(same);
+      const was = shown?.state;
+      const news: Chat = { ...action.chat, commands: action.chat.commands ?? (shown ?? app.removedChats.find(same))?.commands ?? [] };
       const others = (list: Chat[]) => list.filter((c) => c.id !== action.chat.id);
       if (action.chat.removedAt || action.chat.leftAt) {
         const held = { ...state.held };
         delete held[action.chat.id];
-        return { ...state, app: { ...app, chats: others(app.chats), removedChats: [...others(app.removedChats), action.chat] }, held };
+        return { ...state, app: { ...app, chats: others(app.chats), removedChats: [...others(app.removedChats), news] }, held };
       }
       const hold = action.chat.state === 'idle' && was === 'starting';
-      const chat = hold ? { ...action.chat, state: 'starting' as const } : action.chat;
+      const chat = hold ? { ...news, state: 'starting' as const } : news;
       let held = state.held;
       if (hold !== !!held[chat.id]) {
         held = { ...held };
@@ -120,6 +123,8 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
       }
       return { ...state, app: { ...app, chats: upsert(app.chats, chat, (a, b) => a.id === b.id), removedChats: others(app.removedChats) }, held };
     }
+    case 'commands':
+      return { ...state, app: { ...app, chats: app.chats.map((c) => (c.id === action.chatId ? { ...c, commands: action.commands } : c)) } };
     case 'agents': {
       const more = (c: Chat): Chat => {
         const next = new Map(action.agents.map((a) => [a.id, a]));

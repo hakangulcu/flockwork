@@ -52,6 +52,16 @@ describe('reduce', () => {
     expect(b.rules).toHaveLength(a.rules.length + 1);
   });
 
+  it('keeps the commands of a chat until others come, also through its removal', () => {
+    const { commands, ...chat } = app(start()).chats.find((c) => c.commands.length)!;
+    const of = (s: ClientState) => [...app(s).chats, ...app(s).removedChats].find((c) => c.id === chat.id)!.commands;
+    const s = apply(start(), { type: 'chat', chat: { ...chat, state: 'working' } }, { type: 'chat', chat: { ...chat, removedAt: '2026-12-22T12:00:00Z' } }, { type: 'chat', chat });
+    expect(of(s)).toEqual(commands);
+    const other = [{ name: 'other', description: '', hint: '' }];
+    expect(of(apply(s, { type: 'commands', chatId: chat.id, commands: other }, { type: 'chat', chat }))).toEqual(other);
+    expect(app(apply(start(), { type: 'chat', chat: { ...chat, id: 'c-new' } })).chats.at(-1)!.commands).toEqual([]);
+  });
+
   it('takes over the agents that changed, each in its place, and leaves the others and the chat as they are', () => {
     const agent = (id: string, step: string): ChatAgent => ({ id, parentId: null, callId: id, name: id, kind: '', state: 'working', step, startedAt: '2026-12-17T12:00:00Z', endedAt: null });
     const s0 = start();

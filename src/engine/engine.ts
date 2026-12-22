@@ -54,6 +54,7 @@ import {
   type RemovedAccount,
   type RuleSet,
   type SetupState,
+  type SlashCommand,
   type SharingPlan,
   type SharingPlanTarget,
   type Task,
@@ -491,6 +492,7 @@ export class Engine {
   private readonly now: () => number;
   private readonly log: (line: string) => void;
   private readonly listeners = new Set<(event: EngineEvent) => void>();
+  private readonly toldCommands = new Map<Id, SlashCommand[]>(); // as the windows have them since the engine began; a list is never changed
   private mcpBase = '';
 
   private readonly accounts = new Map<Id, Account>();
@@ -1193,7 +1195,24 @@ export class Engine {
     return `{"type":"transcript","event":{"chatId":${JSON.stringify(chatId)},"seq":${seq},"at":${JSON.stringify(at)},"item":${this.store.itemText(item)}}}`;
   }
 
+  // The same for a window from before protocol 62, which knows no news in parts.
+  forOldWindow(event: EngineEvent): EngineEvent {
+    if (event.type !== 'chat' && event.type !== 'commands') return event;
+    const id = event.type === 'chat' ? event.chat.id : event.chatId;
+    const chat = this.chats.get(id) ?? this.removed.get(id);
+    return chat ? { type: 'chat', chat } : event;
+  }
+
   private emit(event: EngineEvent): void {
+    if (event.type !== 'chat') return this.emitNow(event);
+    const { commands, ...chat } = event.chat;
+    this.emitNow({ type: 'chat', chat });
+    if (!commands || commands === this.toldCommands.get(chat.id) || (!commands.length && !this.toldCommands.has(chat.id))) return;
+    this.toldCommands.set(chat.id, commands);
+    this.emitNow({ type: 'commands', chatId: chat.id, commands });
+  }
+
+  private emitNow(event: EngineEvent): void {
     for (const l of this.listeners) {
       try {
         l(event);

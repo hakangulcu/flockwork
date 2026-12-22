@@ -694,6 +694,23 @@ describe('the full-size chat view', () => {
     const command = (name: string) => ({ name, description: `${name} it`, hint: '' });
     h.proc('A').emit({ type: 'commands', commands: ['compact', 'logout', 'clear', 'review', '__internal'].map(command) });
     expect(h.chat('A').commands).toEqual([command('compact'), command('review')]);
+    // They go to the window once, not with every step; a window from before protocol 62 gets them with the chat.
+    const heard = (protocol: string) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${h.server.port}/?token=${h.token}${protocol}`);
+      const events: EngineEvent[] = [];
+      ws.on('message', (data) => events.push(JSON.parse(String(data)) as EngineEvent));
+      return { ws, events, chats: () => events.flatMap((e) => (e.type === 'chat' && e.chat.id === h.chat('A').id ? [e.chat] : [])) };
+    };
+    const [now, old] = [heard('&protocol=62'), heard('')];
+    await h.waitFor(() => now.events.length && old.events.length, 'both snapshots');
+    h.proc('A').emit({ type: 'commands', commands: [command('compact')] });
+    h.proc('A').emit({ type: 'image_input', supported: false });
+    await h.waitFor(() => now.chats().length >= 2 && old.chats().length >= 2, 'the news');
+    expect(now.chats().every((c) => !('commands' in c))).toBe(true);
+    expect(now.events.filter((e) => e.type === 'commands')).toEqual([{ type: 'commands', chatId: h.chat('A').id, commands: [command('compact')] }]);
+    expect(old.chats().map((c) => c.commands)).toEqual(old.chats().map(() => [command('compact')]));
+    now.ws.close();
+    old.ws.close();
 
     await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text: '/logout' })).rejects.toThrow('/logout does not run in the app. The app never handles logins');
     await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text: '/clear' })).rejects.toThrow(/open a new chat instead/);

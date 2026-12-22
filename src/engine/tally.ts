@@ -5,7 +5,7 @@ import { stat } from 'node:fs/promises';
 import path from 'node:path';
 import { setImmediate as breath } from 'node:timers/promises';
 import type { StatementSync } from 'node:sqlite';
-import { usedAccount, type Chat, type EngineEvent, type Id, type Provider, type Task, type TaskProgress, type UseState } from '../shared/protocol.js';
+import { usedAccount, type Chat, type ChatNews, type EngineEvent, type Id, type Provider, type Task, type TaskProgress, type UseState } from '../shared/protocol.js';
 import type { ImportedTranscriptEntry, TurnUsage, Used } from './adapters/types.js';
 import { agentNews } from './agent-files.js';
 import { Progress, progressOf, type Kept, type Stall } from './progress.js';
@@ -33,7 +33,7 @@ export interface TallyDeps {
 
 // A session whose agents may still write. A chat that moved has two for a while: what they use is of the account it ran on.
 interface Source {
-  chat: Chat;
+  chat: ChatNews;
   accountId: Id;
   sessionId: string;
   cwd: string;
@@ -130,7 +130,7 @@ export class Tally {
   /* ---------- what the CLIs report ---------- */
 
   // The end of a turn that the app ran. spoke: a model worked in it, so a CLI that reports what it uses would say so.
-  turn(chat: Chat, u: TurnUsage, spoke: boolean): void {
+  turn(chat: ChatNews, u: TurnUsage, spoke: boolean): void {
     const none = u.inputTokens === null && u.outputTokens === null;
     if (none && !spoke) return;
     const at = this.deps.now();
@@ -143,12 +143,12 @@ export class Tally {
   }
 
   // By the agents of a Gemini chat, in the app or outside.
-  used(chat: Chat, by: readonly Used[]): void {
+  used(chat: ChatNews, by: readonly Used[]): void {
     this.add(chat, usedAccount(chat), by.map((u) => ({ ...u, at: Date.parse(u.at), cost: null, fixed: false })));
   }
 
   // Read from the file of such a chat. accountId: whose limits it used; null: nobody knows.
-  read(chat: Chat, entries: readonly ImportedTranscriptEntry[], accountId: Id | null = usedAccount(chat)): void {
+  read(chat: ChatNews, entries: readonly ImportedTranscriptEntry[], accountId: Id | null = usedAccount(chat)): void {
     const rows = new Map<string, Line>();
     for (const [i, { at: when, item, key, use }] of entries.entries()) {
       const at = Date.parse(when);
@@ -161,7 +161,7 @@ export class Tally {
     this.add(chat, accountId, [...rows.values()]);
   }
 
-  private add(chat: Chat, accountId: Id | null, rows: readonly Line[]): void {
+  private add(chat: ChatNews, accountId: Id | null, rows: readonly Line[]): void {
     if (!rows.length) return;
     const now = this.deps.now();
     let news = false;
@@ -173,7 +173,7 @@ export class Tally {
 
   /* ---------- the agents of Claude chats ---------- */
 
-  private watch(chat: Chat, until: number): void {
+  private watch(chat: ChatNews, until: number): void {
     const { id, accountId, sessionId, cwd } = chat;
     if (!sessionId || this.deps.provider(accountId) === 'gemini') return;
     const key = `${id} ${accountId} ${sessionId}`;
@@ -200,7 +200,7 @@ export class Tally {
     this.looking = false;
   }
 
-  private async readAgents(s: Source, chat: Chat, file: string): Promise<void> {
+  private async readAgents(s: Source, chat: ChatNews, file: string): Promise<void> {
     const outside = !!chat.found || chat.openElsewhere;
     const from = outside || chat.outside?.length ? 0 : this.began;
     for await (const news of agentNews(file, (f) => Number(this.readTo.get(f)?.read_to ?? 0), Math.max(from, this.deps.now() - KEPT_MS))) {
