@@ -11,7 +11,7 @@ export const NOT_FOUND = 'not-found:';
 
 export type Id = string; // random and stable, made by the engine
 export type IsoTime = string; // new Date().toISOString()
-export type Provider = 'claude' | 'gemini' | 'local' | 'grok';
+export type Provider = 'claude' | 'gemini' | 'local' | 'grok' | 'codex';
 export type PermissionMode = 'auto' | 'accept_edits' | 'manual';
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 
@@ -110,7 +110,8 @@ export function accountProblem(
   }
   const claude = a.provider === 'claude';
   if (a.installed === false) {
-    if (a.provider === 'grok') return { what: 'the Grok CLI (grok) is not installed', fix: `Install Grok Build as xAI's official page says, sign in, ${rescan}.` };
+    if (a.provider === 'grok') return { what: 'Grok is switched off in this app, or its CLI (grok) is not installed', fix: `Switch it on in grok.json in the app's data folder. Install Grok Build as xAI's official page says, sign in, ${rescan}.` };
+    if (a.provider === 'codex') return { what: 'Codex is switched off in this app, or its CLI (codex) is not installed', fix: `docs/codex.md says how to switch it on. Install Codex as OpenAI's official page says, sign in, ${rescan}.` };
     return claude
       ? { what: 'Claude Code (claude) is not installed', fix: `Install Claude Code as its official "Set up Claude Code" page says, sign in, ${rescan}.` }
       : { what: 'the Antigravity CLI (agy) is not installed', fix: `Install the Antigravity CLI from Google's official Antigravity page, sign in with agy, ${rescan}.` };
@@ -734,12 +735,16 @@ export interface TranscriptPart {
   through?: number; // agent: the chat's last line that was looked at
 }
 
-// Text that is still being written: all of it so far, or the last part of a shell command's output. Never stored; the
-// transcript item of the same kind (shell_end for 'shell') takes its place, and an empty text takes it back.
+// Text that is still being written, or the last part of a shell command's output. Only what was added is sent: `from` is the
+// length at which it starts, 0 for all of it so far, as when a window connects or the text does not go on from the last one
+// (then it is another text, with a higher `nr`). Never stored; the transcript item of the same kind (shell_end for 'shell')
+// takes its place, and an empty text takes it back. Without `nr`, for a window of another protocol, it is all of it.
 export interface LiveText {
   chatId: Id;
   kind: 'assistant_text' | 'thinking' | 'shell';
   text: string;
+  nr?: number;
+  from?: number;
 }
 
 /* ---------- the search in all chats ---------- */
@@ -996,13 +1001,14 @@ export interface AppState {
   tasks: Task[];
   chats: Chat[];
   removedChats: Chat[]; // taken out of the app by the user, alone or with their project, or found chats that left the map: only so that old messages can still name them
-  messages: Message[]; // oldest first; the newest ones only
+  messages: Message[]; // oldest first; the newest ones, and before them those that still wait (messages.ts)
   messagesHidden: number; // how many older messages were left out
   pairs: PairCount[];
   rules: RuleSet[];
   accountsFile: string | null; // where the engine keeps accounts.json; null when it has none (tests, demo)
   ownScreen: Record<Provider, boolean>; // this provider's chats that start from now on get a screen of their own
   grokOn: boolean; // the user switched Grok on in the app's data: accounts of it can be added
+  codexOn: boolean; // the user switched Codex on in the app's data: accounts of it can be added
   loopBrake: boolean; // two chats that write to each other LOOP_MESSAGES times without a word from the user wait for it
   showOpenChats: boolean; // the chats that are open on this Mac show by themselves (Chat.found)
   openWith?: OpenWith; // missing: nothing can be opened from here
@@ -1013,6 +1019,9 @@ export interface AppState {
   sameWork?: SameWork[]; // missing: none
   policy?: PolicyState | null; // the company's rules; null or missing: there are none
 }
+
+// A chat as its events tell it: the commands come by themselves, and stay as they were until then.
+export type ChatNews = Omit<Chat, 'commands'> & { commands?: SlashCommand[] };
 
 export type EngineEvent =
   | { type: 'snapshot'; state: AppState } // sent first after connecting, whenever the window asks with 'hello', and when a project leaves or returns
@@ -1026,7 +1035,8 @@ export type EngineEvent =
   | { type: 'limits'; limits: AccountLimits }
   | { type: 'project'; project: Project }
   | { type: 'task'; task: Task }
-  | { type: 'chat'; chat: Chat } // with removedAt or leftAt set: it left the app
+  | { type: 'chat'; chat: ChatNews } // with removedAt or leftAt set: it left the app
+  | { type: 'commands'; chatId: Id; commands: SlashCommand[] } // when they change: with every step they would be most of what is sent
   // Agents of a chat that are new or changed, each as a whole; the others are as they were. When some leave, the chat is sent.
   | { type: 'agents'; chatId: Id; agents: ChatAgent[] }
   | { type: 'message'; message: Message }
@@ -1121,6 +1131,7 @@ export type WindowCommandBody =
   | { type: 'open_screen'; chatId: Id }
   | { type: 'close_screen'; chatId: Id }
   | { type: 'type_screen'; chatId: Id; data: string }
+  | { type: 'get_live'; chatId: Id } // a piece of what it writes is missing here: 'live' events with all of it come before the reply
   // What this window has room for. The CLI takes it only while this window leads: see `size` of the 'screen' event.
   // focus: the user turned to this screen, so it leads now.
   | { type: 'resize_screen'; chatId: Id; cols: number; rows: number; focus?: boolean }
@@ -1218,7 +1229,8 @@ export interface EngineReady {
   protocolVersion: number;
 }
 
-// The window connects to ws://127.0.0.1:<port>/?token=<token>.
+// The window connects to ws://127.0.0.1:<port>/?token=<token>&protocol=<PROTOCOL_VERSION>. Without this number there, a
+// chat's events have its commands in them.
 // The engine listens on 127.0.0.1 only, refuses a wrong or missing token,
 // and refuses any Origin header not listed in ORCHESTRATOR_ALLOWED_ORIGINS (comma separated).
 // ORCHESTRATOR_DATA_DIR sets where the engine keeps its state;

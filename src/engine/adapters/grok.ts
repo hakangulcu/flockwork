@@ -40,7 +40,7 @@ import type { Account, ModelInfo, UserQuestion } from '../../shared/protocol.js'
 import { acpStream, initializeParams } from './acp-chat.js';
 import { startAcpChat, startAcpProcess, type AcpAside, type AcpProgram, type AcpSink } from './acp.js';
 import { runAuthCommand, startAuthPty } from './auth-pty.js';
-import { chatEnv, expandHome, findCli, parseVersion, runCommand, stopProcess, withEmptyDir, withTimeout } from './common.js';
+import { chatEnv, expandHome, findCli, parseVersion, pastProxy, runCommand, stopProcess, withEmptyDir, withTimeout } from './common.js';
 import type { AccountProbe, Adapter, StartOptions } from './types.js';
 
 type Json = Record<string, any>;
@@ -104,7 +104,7 @@ export function createGrokAdapter(options: GrokAdapterOptions = {}): Adapter {
   // Grok makes its folder when it starts: a removed account would come back empty.
   const gone = (account: Account): boolean => !!account.configDir && !fs.existsSync(grokHome(account, home));
   const envFor = (account: Account): NodeJS.ProcessEnv => {
-    const env = chatEnv();
+    const env = pastProxy(chatEnv());
     for (const key of NOT_OURS) delete env[key];
     return { ...env, ...ONLY_ITS_OWN, GROK_HOME: grokHome(account, home) };
   };

@@ -10,7 +10,7 @@ import { createClaudeAccountFolder, createGeminiAccountFolder, loadAccountEntrie
 import { claudeConfigRoot, encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { isPidAlive, processStart } from '../../src/engine/adapters/common.js';
 import { Store } from '../../src/engine/store.js';
-import { CHAT_TOOLS } from '../../src/shared/protocol.js';
+import { CHAT_TOOLS, PROTOCOL_VERSION } from '../../src/shared/protocol.js';
 import { fakeAuthProcess, gate, git, startHarness, type Harness } from './harness.js';
 
 let h: Harness;
@@ -690,12 +690,43 @@ describe('the full-size chat view', () => {
     expect(readdirSync(path.join(h.dataDir, 'images'))).toHaveLength(1);
   });
 
+  it('tells the window that a chat has no commands any more, also when it told it nothing of them since its start', async () => {
+    h = await startHarness();
+    await h.setup({ A: 'Claude Work' });
+    h.proc('A').emit({ type: 'commands', commands: [{ name: 'compact', description: '', hint: '' }] });
+    const { dataDir } = h;
+    await h.close(true);
+    h = await startHarness({ dataDir });
+    const chatId = h.chat('A').id;
+    expect(h.chat('A').commands).toHaveLength(1); // in the snapshot
+    await h.cmd({ type: 'move_chat_account', chatId, accountId: h.account('Gemini').id });
+    await h.waitFor(() => h.events.some((e) => e.type === 'commands'), 'the news');
+    expect(h.events.find((e) => e.type === 'commands')).toEqual({ type: 'commands', chatId, commands: [] });
+  });
+
   it('offers the slash commands the CLI reports minus the ones the app refuses, and refuses those when sent', async () => {
     h = await startHarness();
     await h.setup({ A: 'Claude Work', G: 'Gemini' });
     const command = (name: string) => ({ name, description: `${name} it`, hint: '' });
     h.proc('A').emit({ type: 'commands', commands: ['compact', 'logout', 'clear', 'review', '__internal'].map(command) });
     expect(h.chat('A').commands).toEqual([command('compact'), command('review')]);
+    // They go to the window once, not with every step; a window of another protocol gets them with the chat.
+    const heard = (protocol: string) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${h.server.port}/?token=${h.token}${protocol}`);
+      const events: EngineEvent[] = [];
+      ws.on('message', (data) => events.push(JSON.parse(String(data)) as EngineEvent));
+      return { ws, events, chats: () => events.flatMap((e) => (e.type === 'chat' && e.chat.id === h.chat('A').id ? [e.chat] : [])) };
+    };
+    const [now, old] = [heard(`&protocol=${PROTOCOL_VERSION}`), heard('')];
+    await h.waitFor(() => now.events.length && old.events.length, 'both snapshots');
+    h.proc('A').emit({ type: 'commands', commands: [command('compact')] });
+    h.proc('A').emit({ type: 'image_input', supported: false });
+    await h.waitFor(() => now.chats().length >= 2 && old.chats().length >= 2, 'the news');
+    expect(now.chats().every((c) => !('commands' in c))).toBe(true);
+    expect(now.events.filter((e) => e.type === 'commands')).toEqual([{ type: 'commands', chatId: h.chat('A').id, commands: [command('compact')] }]);
+    expect(old.chats().map((c) => c.commands)).toEqual(old.chats().map(() => [command('compact')]));
+    now.ws.close();
+    old.ws.close();
 
     await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text: '/logout' })).rejects.toThrow('/logout does not run in the app. The app never handles logins');
     await expect(h.cmd({ type: 'send', chatId: h.chat('A').id, text: '/clear' })).rejects.toThrow(/open a new chat instead/);

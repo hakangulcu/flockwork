@@ -24,6 +24,7 @@ import {
   type TranscriptItem,
 } from '../shared/protocol.js';
 import { copyBefore, copyThere, dropOldCopies, newerData } from './store-copy.js';
+import { NEWEST_MESSAGES, stillWaits } from '../shared/messages.js';
 import type { AsideItem, GeminiSessionFingerprint } from './adapters/gemini-common.js';
 import type { CodeFacts } from './handover-facts.js';
 
@@ -219,6 +220,7 @@ const parse = <T>(row: Row | undefined): T | undefined => (row ? (JSON.parse(Str
 
 export class Store {
   readonly db: DatabaseSync;
+  onLost: (err: unknown) => void = () => {}; // a transaction was not kept: the disk is full, for example
   readonly written = new Set<Id>(); // chats with new lines, until the search has read them
   private readonly file: string;
   updated: string | null = null; // what was done with the data of an older version, for the log
@@ -228,7 +230,7 @@ export class Store {
   private lastItem: { item: TranscriptItem; text: string } | null = null; // the line that was written last
   private packedMs = 0; // spent on packing in this transaction
   private readonly toPack: { chatId: Id; seq: number; item: TranscriptItem }[] = []; // stored as they are, for want of time
-  private readonly seqs = new Map<Id, number>(); // the last line of each transcript: only this process writes them
+  private readonly seqs = new Map<Id, number>(); // the last line of each transcript, also one that was not kept: the window has it
 
   // NORMAL: a write does not wait for the disk, so the engine does not stand still while the disk is busy. An end of the
   // app, also a kill, loses nothing. A power cut or a crash of macOS can take the last writes, always the newest ones and
@@ -314,13 +316,34 @@ export class Store {
     this.every('BEGIN').run();
     this.packedMs = 0;
     this.inAtomic = true;
+    let result: T;
     try {
-      return write();
-    } finally {
-      this.inAtomic = false;
-      this.every('COMMIT').run();
-      if (this.keepNow) this.keep();
+      result = write();
+    } catch (err) {
+      try {
+        this.commit(err);
+      } catch {
+        // the first error says what went wrong
+      }
+      throw err;
     }
+    this.commit();
+    return result;
+  }
+
+  // On a full disk the commit is what fails. SQLite may have taken the whole transaction back before it, for `first`.
+  private commit(first?: unknown): void {
+    this.inAtomic = false;
+    try {
+      if (!this.db.isTransaction) throw first ?? new Error('SQLite took the transaction back.');
+      this.every('COMMIT').run();
+    } catch (err) {
+      this.keepNow = false;
+      if (this.db.isTransaction) this.db.exec('ROLLBACK'); // else no other could begin
+      this.onLost(err);
+      throw err;
+    }
+    if (this.keepNow) this.keep();
   }
 
   /* accounts: the key (provider + config folder) keeps an account's id stable when the user renames it */
@@ -458,6 +481,16 @@ export class Store {
         : this.db.prepare("SELECT data FROM messages WHERE kind <> 'shell' ORDER BY seq DESC LIMIT ?").all(limit)
     ) as Row[];
     return rows.map((r) => parse<Message>(r)!).reverse();
+  }
+
+  // The newest ones, and before them the older ones that still wait, oldest first.
+  newestMessages(): Message[] {
+    const newest = this.messagesBefore(null, NEWEST_MESSAGES);
+    if (newest.length < NEWEST_MESSAGES) return newest;
+    const before = this.db
+      .prepare("SELECT data FROM messages WHERE seq < (SELECT seq FROM messages WHERE id = ?) AND (status = 'queued' OR (status = 'delivered' AND kind = 'ask')) ORDER BY seq")
+      .all(newest[0]!.id) as Row[];
+    return [...before.map((r) => parse<Message>(r)!).filter(stillWaits), ...newest];
   }
 
   countMessages(): number {

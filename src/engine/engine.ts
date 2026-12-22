@@ -57,6 +57,7 @@ import {
   type RemovedAccount,
   type RuleSet,
   type SetupState,
+  type SlashCommand,
   type SharingPlan,
   type SharingPlanTarget,
   type Task,
@@ -117,7 +118,7 @@ import { AtLimit, type Refusal } from './limits.js';
 import { LimitReadings, type LIMITS_POLL } from './limit-readings.js';
 import { paceLine, paceNews } from './pace.js';
 import { Tally } from './tally.js';
-import { isNumber, mapOf, saved } from './saved.js';
+import { isNumber, isText, listOf, mapOf, saved } from './saved.js';
 import { ImageStore, inspectImage } from './images.js';
 import { Screens, type Viewer } from './screens.js';
 import { Sleep } from './sleep.js';
@@ -145,6 +146,8 @@ import {
 } from './sharing.js';
 import { accountsBehind, type Side } from './walls.js';
 import { GROK_OFF, GrokGate } from './grok-gate.js';
+import { codexFile, codexHome } from './adapters/codex-log.js';
+import { CODEX_OFF, CodexGate } from './codex-gate.js';
 import { accountRefusal, emptyRuleSet, mergeRules, type MergedRules } from './rules.js';
 import { POLICY_FILE, Policy, allowedMode, allowedModel, policyModel } from './policy.js';
 import { inOrder, nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
@@ -203,7 +206,6 @@ import {
 } from './worktrees.js';
 
 export const MCP_SERVER_NAME = 'orchestrator';
-const SNAPSHOT_MESSAGES = 500;
 const JOBS = 3; // how many of a chat's last jobs other chats see
 const JOB_CHARS = 100;
 const cut = (line: string) => (line.length > JOB_CHARS ? `${cutTo(line, JOB_CHARS - 1).trimEnd()}…` : line);
@@ -223,7 +225,7 @@ const jobWords = (text: string) => words(text.replace(/(?<![\p{L}\p{N}])[\p{L}\p
 const GOES_ON_MS = 2_000; // Claude goes on with what an agent brought back within a tenth of a second
 const PAST_MESSAGES_MS = 3 * 24 * 60 * 60_000; // how far back the messages between two chats outside the app are read
 // What the window may still do with a chat that the app only shows (Chat.found).
-const FOUND_MAY = new Set<WindowCommand['type']>(['open_screen', 'close_screen', 'resize_screen', 'remove_chat', 'take_over_chat', 'mark_read', 'close_need', 'get_transcript', 'get_transcript_part', 'ignore_called', 'stop_shell']);
+const FOUND_MAY = new Set<WindowCommand['type']>(['open_screen', 'close_screen', 'resize_screen', 'remove_chat', 'take_over_chat', 'mark_read', 'get_live', 'close_need', 'get_transcript', 'get_transcript_part', 'ignore_called', 'stop_shell']);
 const LEFT_TASK = 'A chat went on without this task';
 const foundId = (folder: string): Id => `found-${createHash('sha256').update(folder).digest('hex').slice(0, 16)}`; // one per folder
 // The folder of a found project that is gone: one of these, or one above.
@@ -388,7 +390,7 @@ export interface Runtime {
   sentNow: Delivery[]; // what was given to the CLI during this turn
   // The tells its turns got, until their tellers have a reply, also over a restart (keepTold). 'waits': a turn that got it did
   // nothing with it, and the teller knows. 'limit': it waits for the end of a limit, and the teller knows that.
-  toldBy: Map<Id, 'owed' | 'waits' | 'limit'>;
+  toldBy: Map<Id, Owed>;
   toldJobs: Map<Id, ToldJob>; // not kept over a restart
   given: Id[] | null; // what this turn's prompt and the results of its calls carried; null once the model went on with it
   failed: Set<Id | null>; // messages put back by a turn that ended in an error: they start no other turn before the user writes
@@ -415,7 +417,7 @@ export interface Runtime {
   refusalStopped: boolean; // current turn was stopped after hitting the refusal cap
   contextWarned75: boolean; // 75% local context warning already posted for the current session
   nudged: { turn: number; knew: Map<Id, string> }; // its last nudge: in which turn, and what it has been told of which chat
-  live: Map<LiveText['kind'], { text: string | (() => string); sent: string; timer: NodeJS.Timeout | null }>; // being written now
+  live: Map<LiveText['kind'], { text: string | (() => string); sent: string; nr: number; timer: NodeJS.Timeout | null }>; // being written now
 }
 
 export interface EngineOptions {
@@ -446,6 +448,7 @@ export interface EngineOptions {
   authTimeoutMs?: number; // how long a CLI sign-in waits before cancelling (default 5 min)
   accountsFile?: string | null; // shown in Setup
   grokFile?: string | null; // where the user switches Grok on (grok-gate.ts); without it Grok is off
+  codexFile?: string | null; // where the user switches Codex on (codex-gate.ts); without it Codex is off
   // How often chats open elsewhere are checked again, so one opened or closed outside the app is noticed (default 2 s).
   openElsewhereCheckMs?: number;
   processes?: ProcessTable; // every process on this Mac: where chats that are open outside are looked for
@@ -468,6 +471,8 @@ const GEMINI_RESULT_BYTES = 9_000;
 
 export const STOPPED_YOU = 'The user stopped you: nothing you call is carried out any more.';
 
+type Owed = 'owed' | 'waits' | 'limit';
+const isOwed = (v: unknown): v is [Id, Owed] => Array.isArray(v) && isText(v[0]) && ['owed', 'waits', 'limit'].includes(v[1]);
 const newToken = (): string => randomBytes(24).toString('hex');
 const sameToken = (mine: string, given: string): boolean => {
   const [a, b] = [Buffer.from(mine), Buffer.from(given)];
@@ -501,6 +506,7 @@ const LOOK_ICONS: Account['look']['icon'][] = ['briefcase', 'person', 'star', 'd
 export class Engine {
   private readonly store: Store;
   private readonly grok: GrokGate;
+  private readonly codex: CodexGate;
   private readonly adapters: Partial<Adapters>;
   private readonly askWaitMs: number;
   private readonly geminiAskWaitMs: number;
@@ -517,6 +523,8 @@ export class Engine {
   private readonly now: () => number;
   private readonly log: (line: string) => void;
   private readonly listeners = new Set<(event: EngineEvent) => void>();
+  private liveTexts = 0; // texts that were being written since the engine began
+  private readonly toldCommands = new Map<Id, SlashCommand[]>(); // as the windows have them since the engine began; a list is never changed
   private mcpBase = '';
 
   private readonly accounts = new Map<Id, Account>();
@@ -527,6 +535,7 @@ export class Engine {
   private readonly atLimit: AtLimit;
   private readonly sleep: Sleep;
   private toldKept = ''; // what the store has of toldBy
+  private lostAt = -Infinity; // when the disk last did not take what was written
   private readonly projects = new Map<Id, Project>();
   private readonly tasks = new Map<Id, Task>();
   private readonly chats = new Map<Id, Chat>(); // the chats in the app; a removed one is only in `removed`
@@ -608,13 +617,15 @@ export class Engine {
   constructor(options: EngineOptions) {
     this.store = options.store;
     this.grok = new GrokGate(options.grokFile ?? null, options.home ?? os.homedir());
-    this.adapters = this.grok.guard(options.adapters);
+    this.codex = new CodexGate(options.codexFile ?? null, options.home ?? os.homedir());
+    this.adapters = this.grok.guard(this.codex.guard(options.adapters)); // in this order: Codex's copies the adapters once
     this.askWaitMs = options.askWaitMs ?? ASK_WAIT_MS;
     this.geminiAskWaitMs = Math.min(this.askWaitMs, options.geminiAskWaitMs ?? GEMINI_ASK_WAIT_MS);
     this.askProgressMs = options.askProgressMs ?? ASK_PROGRESS_MS;
     this.stopTimeoutMs = options.stopTimeoutMs ?? 5_000;
     this.now = options.now ?? Date.now;
     this.log = options.log ?? (() => {});
+    this.store.onLost = (err) => this.notKept(err);
     this.worktreesDir = options.worktreesDir ?? worktreesRoot();
     this.home = options.home ?? os.homedir();
     this.images = options.imagesDir ? new ImageStore(options.imagesDir) : null;
@@ -720,7 +731,7 @@ export class Engine {
       },
       { authTimeoutMs: options.authTimeoutMs },
     );
-    this.ownScreen = { claude: this.store.setting('claudeScreen') !== 'off', gemini: this.store.setting('geminiScreen') !== 'off', local: false, grok: false };
+    this.ownScreen = { claude: this.store.setting('claudeScreen') !== 'off', gemini: this.store.setting('geminiScreen') !== 'off', local: false, grok: false, codex: false };
     this.loopBrake = this.store.setting('loopBrake') !== 'off';
     this.opener = options.programs ? new Opener(options.programs, this.store) : null;
     this.showOpenChats = this.store.setting('showOpenChats') !== 'off';
@@ -1223,11 +1234,12 @@ export class Engine {
         return (account && this.adapters[account.provider]?.sessionFile?.(account, sessionId, cwd)) ?? null;
       },
       emit: (event) => this.emit(event),
+      log: (line) => this.log(line),
     });
     this.tally.cutByEnd(cutByEnd);
     this.onEvent((e) => this.tally.hears(e));
     // A tell that still waits, or that a turn read which a limit cut, gets its reply later. Nothing comes of any other one.
-    for (const [id, state] of JSON.parse(this.store.setting('owedTells') ?? '[]') as [Id, 'owed' | 'waits' | 'limit'][]) {
+    for (const [id, state] of listOf(saved(this.store, 'owedTells'), isOwed)) {
       const m = this.store.getMessage(id);
       const chat = m && this.chats.get(m.to);
       if (!chat || !['queued', 'delivered'].includes(m.status)) continue;
@@ -1270,7 +1282,7 @@ export class Engine {
       this.log(`ending the CLI or shell command of ${this.who(chatId)} (pid ${pid}), left by an engine that died`);
       await killTree({ pid });
     }
-    if (!this.closing) this.store.dropProcess(pid);
+    if (!this.closing) this.forgetPid(pid);
   }
 
   setMcpBase(base: string): void {
@@ -1289,7 +1301,29 @@ export class Engine {
     return `{"type":"transcript","event":{"chatId":${JSON.stringify(chatId)},"seq":${seq},"at":${JSON.stringify(at)},"item":${this.store.itemText(item)}}}`;
   }
 
+  // The same for a window of another protocol, which may know no news in parts.
+  forOldWindow(event: EngineEvent): EngineEvent {
+    if (event.type === 'live') {
+      const { chatId, kind } = event.live;
+      return { type: 'live', live: { chatId, kind, text: this.runtimes.get(chatId)?.live.get(kind)?.sent ?? '' } };
+    }
+    if (event.type !== 'chat' && event.type !== 'commands') return event;
+    const id = event.type === 'chat' ? event.chat.id : event.chatId;
+    const chat = this.chats.get(id) ?? this.removed.get(id);
+    return chat ? { type: 'chat', chat } : event;
+  }
+
   private emit(event: EngineEvent): void {
+    if (event.type === 'snapshot') return [event, ...this.liveNow()].forEach((e) => this.emitNow(e)); // it begins the window anew
+    if (event.type !== 'chat') return this.emitNow(event);
+    const { commands, ...chat } = event.chat;
+    this.emitNow({ type: 'chat', chat });
+    if (!commands || commands === this.toldCommands.get(chat.id)) return;
+    this.toldCommands.set(chat.id, commands);
+    this.emitNow({ type: 'commands', chatId: chat.id, commands });
+  }
+
+  private emitNow(event: EngineEvent): void {
     for (const l of this.listeners) {
       try {
         l(event);
@@ -1351,6 +1385,7 @@ export class Engine {
       return null;
     }
     if (entry.provider === 'grok' && !id && !this.grok.on) return null; // written into accounts.json by hand
+    if (entry.provider === 'codex' && !id && !this.codex.on) return null; // written into accounts.json by hand
     const isSecGem = entry.provider === 'gemini' && isSecondaryGemini(entry, this.home);
     const gemAudit = isSecGem ? inspectSecondaryGemini(entry, this.home) : null;
     const account: Account = {
@@ -1504,7 +1539,7 @@ export class Engine {
     const id = pair.find((x) => this.isAccountSeparate(x))!;
     const apart = this.accountConfig(id)?.name;
     const back = this.accounts.has(id) ? '' : `add ${apart} back to the app and `;
-    throw new Error(`${where}, and ${apart} is kept separate. Go on with it in the Claude app, or ${back}turn off "Keep it separate from the other accounts" for ${apart} in Setup.`);
+    throw new Error(`${where}, and ${apart} is kept separate. Go on with it in the Claude app, or ${back}turn off "Keep it separate from the other accounts" for ${apart} in Settings.`);
   }
 
   // The same for a chat of the app, which may have gone on in the Claude app since it last ran here.
@@ -1661,7 +1696,7 @@ export class Engine {
       };
     }
     if (!target.newAccount) throw new Error('Sharing plan target needs accountId or newAccount.');
-    if (target.newAccount.provider === 'local' || target.newAccount.provider === 'grok') throw new Error('An account that shares nothing is added directly, not queued for sharing.');
+    if (target.newAccount.provider === 'local' || target.newAccount.provider === 'grok' || target.newAccount.provider === 'codex') throw new Error('An account that shares nothing is added directly, not queued for sharing.');
     const name = target.newAccount.name.trim();
     if (!name || name.length > 60) throw new Error('An account needs a name of 1 to 60 characters.');
     const bad = nameProblem(name);
@@ -1881,6 +1916,7 @@ export class Engine {
   async probeAccount(account: Account, opts?: { force?: boolean; signal?: AbortSignal }): Promise<void> {
     if (!opts?.force && this.auth.stateOf(account.id) === 'signing_out') return;
     const adapter = this.adapters[account.provider];
+    if (!adapter && (account.provider === 'codex' || account.provider === 'grok')) this.emit({ type: 'account', account: Object.assign(account, { installed: false }) }); // switched off: accountProblem says so
     if (!adapter) return;
     // Count probes per account so an older probe finishing after sign-out or a newer probe cannot overwrite newer state.
     const gen = (this.probeGen.get(account.id) ?? 0) + 1;
@@ -2057,6 +2093,7 @@ export class Engine {
   }
 
   snapshot(): AppState {
+    const messages = this.store.newestMessages();
     return {
       protocolVersion: PROTOCOL_VERSION,
       accounts: [...this.accounts.values()],
@@ -2067,13 +2104,14 @@ export class Engine {
       chats: [...this.chats.values()],
       // A found one whose project the user removed only names old messages: the window lists the others as closed.
       removedChats: [...this.removed.values()].map((c) => (c.found && this.removedProjects.has(c.projectId) ? { ...c, found: null } : c)),
-      messages: this.store.messagesBefore(null, SNAPSHOT_MESSAGES),
-      messagesHidden: Math.max(0, this.store.countMessages() - SNAPSHOT_MESSAGES),
+      messages,
+      messagesHidden: Math.max(0, this.store.countMessages() - messages.length),
       pairs: this.links.list(),
       rules: [...this.rules.values()],
       accountsFile: this.accountsFile,
       ownScreen: this.ownScreen,
       grokOn: this.grok.on,
+      codexOn: this.codex.on,
       loopBrake: this.loopBrake,
       showOpenChats: this.showOpenChats,
       openWith: this.opener?.offered(),
@@ -2150,10 +2188,24 @@ export class Engine {
   }
 
   // Ends a process the engine no longer uses, with everything it started: killed when its stop fails or takes too long.
+  // Never rejects: the chat's next start and the quit wait for it.
   private async end(chatId: Id, proc: ChatProcess): Promise<void> {
     await this.whileEnding(chatId, this.endNow(chatId, proc));
     const chat = this.chats.get(chatId);
-    if (chat) this.outside.ownTurnOver(chat);
+    try {
+      if (chat) this.outside.ownTurnOver(chat);
+    } catch (err) {
+      this.log(`keeping where the turn of ${this.who(chatId)} ended failed: ${appError(err)}`);
+    }
+  }
+
+  // Its process has ended. One that stays in the list does no harm: the next engine looks whether it is the same process.
+  private forgetPid(pid: number | null | undefined): void {
+    try {
+      if (pid) this.store.dropProcess(pid);
+    } catch (err) {
+      this.log(`forgetting the ended process ${pid} failed: ${appError(err)}`);
+    }
   }
 
   private async whileEnding(chatId: Id, ends: Promise<void>): Promise<void> {
@@ -2183,7 +2235,7 @@ export class Engine {
       this.log(`${this.who(chatId)} did not stop within ${this.stopTimeoutMs} ms; ending it and every process below it`);
       await proc.kill().catch((err: unknown) => this.log(`killing ${this.who(chatId)} failed: ${appError(err)}`));
     }
-    if (proc.pid) this.store.dropProcess(proc.pid);
+    this.forgetPid(proc.pid);
   }
 
   // Kept on disk, so the next engine can end this CLI or shell command if this one dies.
@@ -2514,7 +2566,7 @@ export class Engine {
       this.rules.get(`project:${projectId}`),
       taskId ? this.rules.get(`task:${taskId}`) : undefined,
     ]);
-    const rules = { ...merged, closed: { grok: this.grok.refusal(projectId, this.projects) } };
+    const rules = { ...merged, closed: { grok: this.grok.refusal(projectId, this.projects), codex: this.codex.refusal(projectId, this.projects) } };
     const policy = this.policy.at(projectId, taskId, ...cwds);
     return policy ? { ...rules, policy, mayPublish: rules.mayPublish && this.policy.mayPush(policy) } : rules;
   }
@@ -2526,7 +2578,7 @@ export class Engine {
   // The folders that a chat was in before it was taken into another one: what it knows from there stays under their rules.
   // Kept for the chat, and for each of its sessions, which can come into the app again as another chat.
   private cameFrom(chat: Pick<Chat, 'id' | 'sessionId'>): string[] {
-    return [chat.id, chat.sessionId].flatMap((id) => (id ? (JSON.parse(this.store.setting(`from:${id}`) ?? '[]') as string[]) : []));
+    return [chat.id, chat.sessionId].flatMap((id) => (id ? listOf(saved(this.store, `from:${id}`), isText) : []));
   }
 
   private keepFrom(chat: Chat, folders: string[]): void {
@@ -2572,6 +2624,7 @@ export class Engine {
   // Why chats on this account cannot run now, or null: no adapter for its provider, its CLI is missing, signed out, or signing out.
   private cannotRun(account: Account): string | null {
     if (account.provider === 'grok' && !this.grok.on) return `${GROK_OFF}, so chats on ${account.name} cannot run.`;
+    if (account.provider === 'codex' && !this.codex.on) return `${CODEX_OFF}, so chats on ${account.name} cannot run.`;
     if (!this.adapters[account.provider]) return `No ${account.provider} adapter is available in this app, so chats on ${account.name} cannot run.`;
     if (account.auth?.kind === 'signing_out') return `Chats on ${account.name} cannot run while it is signing out.`;
     const problem = accountProblem(account);
@@ -2612,6 +2665,22 @@ export class Engine {
     for (const n of paceNews(limits, account, this.chats.values(), this.now(), (c, model) => !moves(c, model), elsewhere)) {
       if (this.readings.paces.tell(accountId, n.p)) this.notify(n.chat, n.title, n.body);
     }
+  }
+
+  // The chats go on, and only the engine's memory has what they do. Told once, not with every line that is lost.
+  private notKept(err: unknown): void {
+    const told = this.now() - this.lostAt < 60_000;
+    this.lostAt = this.now();
+    if (told || this.closing) return;
+    this.log(`what the chats do is not kept: ${appError(err)}`);
+    const why = (err as { errstr?: string } | null)?.errstr;
+    const full = why === 'database or disk is full';
+    this.emit({
+      type: 'notify',
+      chatId: '', // about no chat
+      title: full ? 'The disk is full' : 'The app cannot save',
+      body: `What your chats write now is not kept in the app${full ? '. Free some space on this Mac' : why ? `: ${why}` : ''}.`,
+    });
   }
 
   /* ---------- chat processes ---------- */
@@ -2754,6 +2823,7 @@ export class Engine {
         ...runs,
         readOnly: !chat.isCoder,
         ...(this.policy.on ? { forbids } : {}),
+        ...(account.provider === 'codex' ? { closed: this.codex.closed({ projects: this.projects.values(), tasks: this.tasks.values(), accounts: this.accounts.values() }) } : {}),
         resumeSessionId: fork ? fork.sourceSessionId : chat.sessionId,
         ...(fork ? { forkSession: true, movedHere: fork.sourceAccountId !== account.id } : {}),
         sessionCostUsd: this.sessionCostFor(account, chat, fork),
@@ -3115,7 +3185,19 @@ export class Engine {
         this.clearPermissions(r, 'You crashed');
         this.clearStep(chat, r);
         r.turnEnded?.();
-        if (r.stopping) return;
+        if (r.stopping) {
+          // Only when the stop broke off, as the disk was full: else it has let go of the CLI. It is finished here.
+          this.atLimit.stopped(chatId);
+          chat.state = 'stopped';
+          chat.stoppedAt = this.iso();
+          chat.needs = [];
+          chat.waitingFor = null;
+          this.leaveAsks(chat, r, 'stopped');
+          this.failPending(chatId, `The user stopped "${chat.name}".`);
+          if (wasInTurn) this.endsCut(chatId, 'stopped');
+          this.saveChat(chat);
+          return;
+        }
         this.leaveAsks(chat, r, 'crashed');
         chat.state = 'crashed';
         chat.waitingFor = null;
@@ -4007,7 +4089,7 @@ export class Engine {
       // It may not have read what was sent during the turn: rather twice than never.
       again(r.sentNow.splice(0));
       r.killed = proc.kill().then(
-        () => void (proc.pid && this.store.dropProcess(proc.pid)),
+        () => this.forgetPid(proc.pid),
         (err: unknown) => this.log(`killing ${this.who(target.id)} failed: ${appError(err)}`),
       );
       if (r.queue.some((d) => !d.restored)) this.ensureProcess(target);
@@ -4036,6 +4118,7 @@ export class Engine {
     const moveWall = this.moveWallReason(chat.accountId, toAccount.id);
     if (moveWall) throw new Error(moveWall);
     if (opts.why === 'limit' && toAccount.provider === 'grok' && this.accountOf(chat).provider === 'grok') throw new Error('Only the user moves a chat between two Grok accounts.');
+    if (opts.why === 'limit' && toAccount.provider === 'codex' && this.accountOf(chat).provider === 'codex') throw new Error('Only the user moves a chat between two Codex accounts.');
     if (this.atLimit.isMoving(chat.id)) throw new Error(`"${chat.name}" is already moving to another account.`);
     const done = this.doneText(chat);
     if (done) throw new Error(done);
@@ -4401,9 +4484,9 @@ export class Engine {
         at: m.at,
         byLocal: m.byLocal,
         ...(m.from === chat.id ? { to: nameOf(m.to) } : {}),
-        ...(m.from !== chat.id ? {} : m.status === 'queued' ? { state: 'not read yet' } : m.status === 'failed' ? { state: 'not delivered' } : m.kind === 'tell' && !hasReply(this.store, m.id) ? { state: 'delivered, no reply so far' } : {}),
+        ...(m.status === 'answered' ? { state: 'answered' } : m.from !== chat.id ? {} : m.status === 'queued' ? { state: 'not read yet' } : m.status === 'failed' ? { state: 'not delivered' } : m.kind === 'tell' && !hasReply(this.store, m.id) ? { state: 'delivered, no reply so far' } : {}),
       }));
-    const rules = this.rulesFor(chat.projectId, chat.taskId);
+    const rules = this.rulesOf(chat);
     const brief = buildHandoverBrief(
       {
         chat,
@@ -4456,6 +4539,7 @@ export class Engine {
   private historyFileOf(account: Pick<Account, 'provider' | 'configDir'>, sessionId: string | null, cwd: string): string | null {
     if (!sessionId || account.provider === 'local' || account.provider === 'grok') return null; // where Grok 2 keeps it stands nowhere
     if (account.provider === 'claude') return findTranscript(claudeConfigRoot(account, this.home), sessionId, cwd)?.file ?? null;
+    if (account.provider === 'codex') return codexFile(codexHome(account, this.home), sessionId);
     const p = logOf(geminiBrainDir(account, this.home), sessionId);
     return existsSync(p) ? p : null;
   }
@@ -6321,7 +6405,7 @@ export class Engine {
       if (defaultWall) throw new ToolError(`Refused: cannot open a chat on the default account because ${defaultWall}.`);
       // When the default account (or its default model) is full and handover is on, open the new chat on an eligible takeover account instead.
       const defaultModel = (rules.defaults.model && account.models.some((m) => m.id === rules.defaults.model) ? rules.defaults.model : account.models[0]?.id) ?? 'default';
-      account = this.atLimit.accountToOpen(account, rules, defaultModel, (id) => this.canChatsTalk(caller.accountId, id));
+      account = this.atLimit.accountToOpen(account, rules, args.model?.trim() || defaultModel, (id) => this.canChatsTalk(caller.accountId, id));
     }
     const refusal = accountRefusal(rules, account);
     if (refusal) throw new ToolError(`Refused: ${refusal}.`);
@@ -6529,15 +6613,17 @@ export class Engine {
   // Shows the window what is being written, at most every LIVE_MS.
   private showLive(chatId: Id, kind: LiveText['kind'], text: string | (() => string)): void {
     const { live } = this.runtime(chatId);
-    const l = live.get(kind) ?? { text: '', sent: '', timer: null };
+    const l = live.get(kind) ?? { text: '', sent: '', nr: 0, timer: null };
     live.set(kind, l);
     l.text = text;
     const send = () => {
       l.timer = null;
       const now = typeof l.text === 'string' ? l.text : l.text();
       if (now === l.sent) return;
+      const from = now.startsWith(l.sent) ? l.sent.length : 0;
+      if (!from) l.nr = ++this.liveTexts;
       l.sent = now;
-      this.emit({ type: 'live', live: { chatId, kind, text: now } });
+      this.emit({ type: 'live', live: { chatId, kind, text: now.slice(from), nr: l.nr, from } });
       l.timer = setTimeout(send, LIVE_MS);
       l.timer.unref();
     };
@@ -6552,8 +6638,15 @@ export class Engine {
       if (!l) continue;
       clearTimeout(l.timer ?? undefined);
       live!.delete(kind);
-      if (kind !== by && l.sent) this.emit({ type: 'live', live: { chatId, kind, text: '' } });
+      if (kind !== by && l.sent) this.emit({ type: 'live', live: { chatId, kind, text: '', nr: ++this.liveTexts, from: 0 } });
     }
+  }
+
+  // All that is being written now, whole, as far as the windows have it.
+  liveNow(only?: Id): EngineEvent[] {
+    return [...this.runtimes].flatMap(([chatId, { live }]) =>
+      only && only !== chatId ? [] : [...live].flatMap(([kind, { sent, nr }]): EngineEvent[] => (sent ? [{ type: 'live', live: { chatId, kind, text: sent, nr, from: 0 } }] : [])),
+    );
   }
 
   /* ---------- tasks and their worktrees ---------- */
@@ -7814,6 +7907,11 @@ export class Engine {
   private async stopChat(chat: Chat, why = `The user stopped "${chat.name}".`): Promise<void> {
     const r = this.runtime(chat.id);
     r.stopping = true;
+    const proc = r.proc;
+    const start = r.startPromise;
+    // Before anything is written: on a full disk that fails, and then nothing else would end the CLI. The next start waits
+    // for this, also for one that is still starting.
+    if (proc || start) r.killed = Promise.all([r.killed, (proc ? Promise.resolve(proc) : start!).then((p) => p && this.end(chat.id, p))]);
     this.atLimit.stopped(chat.id);
     this.releaseLocalSlot(chat.id, chat.accountId);
     // Before anything is told to others: from here on nothing it calls counts, and nothing wakes it.
@@ -7824,8 +7922,6 @@ export class Engine {
       this.leaveAsks(chat, r, 'stopped');
       this.failPending(chat.id, why);
     });
-    const proc = r.proc;
-    const start = r.startPromise;
     r.proc = null;
     if (r.inTurn) this.endsCut(chat.id, 'stopped');
     r.inTurn = false;
@@ -7841,9 +7937,6 @@ export class Engine {
     if (proc || start) {
       r.oldToken = r.token;
       r.token = newToken();
-      // The next start waits for this, also for one that is still starting.
-      const started = proc ? Promise.resolve(proc) : start!;
-      r.killed = Promise.all([r.killed, started.then((p) => p && this.end(chat.id, p))]);
       chat.stopping = true;
     }
     chat.waitingFor = null;
@@ -8299,6 +8392,9 @@ export class Engine {
         if (!from) throw new Error('Only a window can open a screen.');
         this.screens.open(this.chat(cmd.chatId).id, from);
         return null;
+      case 'get_live':
+        for (const e of this.liveNow(this.chat(cmd.chatId).id)) from?.send(e);
+        return null;
       case 'close_screen':
         if (from) this.screens.close(cmd.chatId, from);
         return null;
@@ -8309,7 +8405,7 @@ export class Engine {
         this.screens.resize(this.chat(cmd.chatId).id, cmd.cols, cmd.rows, from, cmd.focus === true);
         return null;
       case 'set_own_screen':
-        if (cmd.provider === 'local' || cmd.provider === 'grok') return null;
+        if (cmd.provider === 'local' || cmd.provider === 'grok' || cmd.provider === 'codex') return null;
         this.ownScreen = { ...this.ownScreen, [cmd.provider]: cmd.on };
         this.store.putSetting(`${cmd.provider}Screen`, cmd.on ? 'on' : 'off');
         this.emit({ type: 'own_screen', provider: cmd.provider, on: cmd.on });
@@ -8629,6 +8725,7 @@ export class Engine {
         return adapter.probeUrl(cmd.kind, cmd.baseUrl);
       }
       case 'add_account': {
+        this.codex.assertOn(cmd.provider);
         this.grok.assertOn(cmd.provider);
         this.policy.accountName(cmd.name, null, cmd.provider);
         const added = await this.auth.addAccount(cmd);
@@ -8648,6 +8745,7 @@ export class Engine {
         return null;
       case 'restore_account': {
         this.grok.assertOn(this.removedAccounts.get(cmd.accountId)?.provider);
+        this.codex.assertOn(this.removedAccounts.get(cmd.accountId)?.provider);
         const restored = await this.auth.restoreAccount(cmd.accountId);
         this.emitSetup();
         return restored;

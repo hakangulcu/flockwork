@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Account, FileDiff, ImageRef, PermissionMode, TranscriptItem, UserQuestion } from '../../shared/protocol.js';
-import { chatEnv, expandHome, imageNote } from './common.js';
+import { chatEnv, expandHome, imageNote, pastProxy } from './common.js';
 import { fromStructuredPatch, lineDiff } from './diff.js';
 import { TOOL_TIMEOUT_MS, type StartOptions, type Used } from './types.js';
 
@@ -225,13 +225,7 @@ export function claudeEnv(account: Account, home: string): NodeJS.ProcessEnv {
   if (account.configDir) env.CLAUDE_CONFIG_DIR = expandHome(account.configDir, home);
   else delete env.CLAUDE_CONFIG_DIR; // the account that runs on ~/.claude
   if (!(Number(env.MCP_TOOL_TIMEOUT) >= TOOL_TIMEOUT_MS)) env.MCP_TOOL_TIMEOUT = String(TOOL_TIMEOUT_MS);
-  // The CLI's own calls to the app (hooks, MCP) never go through the user's proxy. Programs read one name or the other. Only when
-  // there is one: with no_proxy set, Python no longer looks at the proxy in the settings of macOS.
-  if (Object.keys(env).some((name) => /^(https?|all)_proxy$/i.test(name) && env[name])) {
-    const direct = (own: string | undefined) => (own?.trim() === '*' ? own : [own, '127.0.0.1', 'localhost'].filter(Boolean).join(','));
-    [env.no_proxy, env.NO_PROXY] = [direct(env.no_proxy || env.NO_PROXY), direct(env.NO_PROXY || env.no_proxy)];
-  }
-  return env;
+  return pastProxy(env);
 }
 
 export function toQuestions(input: unknown): UserQuestion[] {

@@ -37,17 +37,17 @@ export function linesOf(agents: readonly ChatAgent[], open: readonly Id[] = []):
 }
 
 export function countsText(agents: readonly ChatAgent[]): string {
-  const { done, failed } = countsOf(agents);
+  const { done, failed, stopped } = countsOf(agents);
   if (done === agents.length) return done > 1 ? 'all done' : 'done';
-  return [failed && `${failed} failed`, done && `${done} done`].filter(Boolean).join(', ');
+  return [failed && `${failed} failed`, done && `${done} done`, stopped && `${stopped} stopped`].filter(Boolean).join(', ');
 }
 
 // The same with who works, as a card says it. Few agents have it beside their number, with the two that say the most, and
 // the others on a line of its own: a count is never cut.
 export const MANY_AGENTS = 10;
 export function tallyText(agents: readonly ChatAgent[]): string {
-  const { working, done, failed } = countsOf(agents);
-  if (!working && !failed) return 'all done';
-  const parts = [failed && `${failed} failed`, working && `${working} work`, done && `${done} done`].filter(Boolean);
+  const { working, done, failed, stopped } = countsOf(agents);
+  if (done === agents.length) return 'all done';
+  const parts = [failed && `${failed} failed`, working && `${working} work`, done && `${done} done`, stopped && `${stopped} stopped`].filter(Boolean);
   return parts.slice(0, agents.length < MANY_AGENTS || agents.length > 999 ? 2 : 3).join(', ');
 }
