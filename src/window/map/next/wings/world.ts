@@ -70,9 +70,7 @@ export const why = (a: Agent): string => doing(a) || (a.now.result ? clean(a.now
 
 // A time of today by the clock, one of these days with its day, an older one by its date.
 export function when(m: Model, at: number): string {
-  const d = new Date(at);
-  if (d.toDateString() === new Date(m.now).toDateString()) return clock(at);
-  return Math.abs(m.now - at) < 6 * 24 * 60 * MIN ? `${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${clock(at)}` : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  return Math.abs(m.now - at) < 6 * 24 * 60 * MIN ? clock(at) : new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 }
 // What stands at the top right of its card.
 export function stateOf(m: Model, c: Chat): ChatState {
@@ -472,7 +470,7 @@ export function joinedTo(m: Model, id: string | null): Set<string> | null {
     for (const x of [...o.agents, ...o.kids]) on.add(x.id);
     for (const x of m.talks.values()) if (x.a === o || x.b === o) on.add(x.a.id).add(x.b.id).add(x.key);
     for (const f of m.beyond) if (f.here === o) on.add(farKey(f));
-  }
+  } else if (id !== 'older') return null; // it is not on this map: nothing steps back for it
   return on;
 }
 

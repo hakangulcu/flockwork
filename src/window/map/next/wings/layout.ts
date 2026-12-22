@@ -157,15 +157,22 @@ export function layout(m: Model): void {
   });
   // His chats stand in one line, close below each other. Those they lead stand at the right, each group below the one before.
   const x = Math.max(...m.roots.map((r) => r.ext.L), 0);
+  // Among many chats the leads do not wait for the group beside the one above: more of them are in sight.
   let [below, right] = [-Infinity, -Infinity];
+  const many = m.chats.length > one(m, 'many');
   m.roots.forEach((q, i) => {
     const s = q.kids.reduce((sum, o, j) => sum + (j ? o.gp! : 0) + o.sU + o.sD, 0);
+    const wing = winged(m, q, 'R');
+    const gp = i ? q.gp! : 0;
     q.X = x;
-    q.Y = i ? Math.max(below + q.gp! + q.U, q.kids.length ? right + q.gp! + s / 2 : -Infinity) : 0;
+    q.Y = i ? Math.max(below + gp + q.U, wing || (q.kids.length && !many) ? right + gp + Math.max(wing ? q.U : 0, many ? 0 : s / 2) : -Infinity) : 0;
     below = q.Y + q.D;
-    if (!q.kids.length) return;
-    stack(q.kids, q.X + reach(q), q.Y);
-    right = q.Y + s / 2;
+    if (q.kids.length) {
+      const y = Math.max(q.Y, right + gp + s / 2);
+      stack(q.kids, q.X + reach(q), y);
+      right = y + s / 2;
+    }
+    if (wing) right = Math.max(right, q.Y + q.D);
   });
   if (m.roots.length) {
     // Beside a wing there is room for what he said; before a bare card it needs some.

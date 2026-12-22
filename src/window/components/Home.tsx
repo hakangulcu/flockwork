@@ -180,7 +180,7 @@ function Work({ h, narrow, since, offline, reads, noAccount, act }: { h: HomeSta
       </header>
       <div className="hm-col" {...main.on}>
         <Needs cards={h.needs} place={place} all={all} onAll={setAll} box={main.on.ref} look={main.look} act={act} />
-        {nothing && !offline ? (
+        {nothing && !offline && !reads ? (
           <Empty
             title="Nothing is open here"
             actions={

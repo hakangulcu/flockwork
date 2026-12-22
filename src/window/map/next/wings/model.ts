@@ -255,7 +255,7 @@ export type Colour = (typeof COLOURS)[number];
 export const NUMBERS = [
   'window', 'type-name', 'type-words', 'type-small', 'type-least', 'card-w', 'card-pad', 'card-r', 'him-r', 'line-lead', 'line-talk', 'line-agent', 'gap-many', 'many', 'ink-lead', 'ink-agent', 'ink-lead-light', 'ink-agent-light', 'dim',
   'say', 'foot', 'gap', 'talk-open', 'talk-shut', 'type-newest', 'row', 'order', 'lane', 'list', 'mark', 'steps', 'wing', 'wing-many', 'bend', 'name-w', 'name-w-many',
-  'dots', 'head', 'note-w', 'notes', 'new', 'type-team', 'him-wing', 'him-bare', 'him-many', 'kids-wing', 'kids-bare', 'fork', 'silent', 'fresh', 'stay',
+  'dots', 'head', 'note-w', 'notes', 'new', 'type-team', 'him-wing', 'him-bare', 'him-many', 'kids-wing', 'kids-bare', 'fork', 'silent', 'fresh', 'large', 'stay',
 ] as const;
 export type Values = Record<(typeof NUMBERS)[number], number[]>;
 export function valuesOf(get: (name: string) => string): Values {
@@ -301,7 +301,8 @@ export interface Model {
   over: boolean; // it is larger than the window
   near: number; // 0: from so far that only names can be read
   aim: Look | null;
-  back: { auto: boolean; look: Look } | null;
+  back: { auto: boolean; look: Look; room: string } | null; // room: the window it was seen in
+  shows: { id: string; covered: number } | null; // what was opened, until it stands clear of the side
   seen: [number, number, number, number] | null; // what was ever in sight since it was fitted: the map does not breathe
   step: { right: number; below: boolean }; // how it makes room for the words at the top left
   top: { right: number; bottom: number };
@@ -329,6 +330,7 @@ export interface Model {
 
 export function newModel(v: Values, measure: Model['measure'], now: number): Model {
   return {
+    shows: null,
     v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, all: false, over: false, near: 1, aim: null, back: null,
     seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), joined: null, hits: [],
   };
