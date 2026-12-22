@@ -70,7 +70,8 @@ function folderNow({ chat, tool, input, call, events, home }: Asked, disk: Looks
   events.forEach(({ item }, n) => {
     if (item.type !== 'tool_call' || item.subagentOf) return;
     const command = commandOf(item.name, item.input);
-    if (!command || !/\b(?:cd|pushd|popd|source|eval)\b|^\s*\. /m.test(command) || (n === last && command === commandOf(tool, input))) return;
+    if (!command || !/\b(?:cd|pushd|popd|source|eval)\b|^[ \t]*\. /m.test(command) || (n === last && command === commandOf(tool, input))) return;
+    if (disk.late()) return void (at = null);
     // Where it goes on after a command that went elsewhere depends on how that ended.
     const after = folderAfter(command, at, home, disk);
     at = after && own && disk.real(after) === own && (at !== null || ran.has(item.callId)) ? chat.cwd : null;
@@ -188,7 +189,7 @@ class Looks implements Disk {
     return this.closed.some((f) => inside(p.toLowerCase(), f));
   }
 
-  private late(): boolean {
+  late(): boolean {
     return performance.now() > this.until;
   }
 
