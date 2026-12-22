@@ -63,5 +63,6 @@ npm run app -- --demo    # try with demo data (nothing runs, nothing spent)
 - [Screens, subagents, chats open elsewhere, shell and shortcuts](docs/interface.md)
 - [The real test, for people who change the code](docs/real-test.md)
 - [The load test, for people who change the code](docs/load-test.md)
+- [Does the engine still do the same? For people who change the code](docs/same.md)
 
 MIT licence, see [LICENSE](LICENSE).
