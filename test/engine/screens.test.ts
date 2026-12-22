@@ -277,11 +277,11 @@ it('a master interrupts: the turn ends on the screen too, and what it had not re
   h.chat('A').parentId = h.chat('Boss').id;
   await send('HOLD on');
   await until('a word', async () => (await said()).includes('working'));
-  await send('and this');
+  await send('MUTE this'); // the CLI runs it as soon as the turn before has ended, and is stopped in it before the first word
   await h.waitFor(() => prompts().length === 2, 'taken');
   await h.engine.toolInterrupt(h.chat('Boss').id, { chat: 'A', reason: 'enough' });
-  await answered('done: and this');
-  expect(prompts()).toEqual(['HOLD on', 'and this']);
+  await h.waitFor(() => prompts().length === 3, 'sent again');
+  expect(prompts()).toEqual(['HOLD on', 'MUTE this', 'MUTE this']);
 });
 
 it('words of the app are never taken for the user\'s, whatever ends the turn meanwhile, and go out once', async () => {
@@ -314,6 +314,21 @@ it('words of the app are never taken for the user\'s, whatever ends the turn mea
   await h.waitFor(() => h.chat('A').state !== 'working', 'the end');
   expect((await items()).flatMap(({ item }) => (item.type === 'user_text' && item.from === 'user' ? [item.text] : []))).toEqual(['ERR', 'HOLD on', 'next', 'HOLD it']);
   expect(Date.parse(h.chat('A').userSpokeAt!) - Date.parse(spoke!)).toBeGreaterThan(0); // by 'next'
+});
+
+it('a message that the app has back, as the CLI was slow to say that it took it, is not read there after all: it goes out once', async () => {
+  await begin(['Boss', 'A'], { slowHook: 1_500 }); // an interrupt waits a second for it
+  h.chat('A').parentId = h.chat('Boss').id;
+  const boss = h.chat('Boss').id;
+  await send('HOLD on');
+  await until('a word', async () => (await said()).includes('working'));
+  await h.engine.toolTell(boss, { chat: 'A', message: 'pear', reason: 'news' });
+  await h.waitFor(() => prompts().length === 2, 'typed');
+  await h.engine.toolInterrupt(boss, { chat: 'A', reason: 'enough' });
+  await send('next');
+  await until('next', async () => (await said()).some((t) => t.includes('next')));
+  const blocked = records().flatMap((r) => (r.kind === 'blocked' ? [r.prompt] : []));
+  expect(prompts().filter((p) => p.includes('pear') && !p.includes('[Reply to your message]') && !blocked.includes(p))).toEqual([expect.stringContaining('next')]);
 });
 
 it('a command in a chat that calls the hooks itself does not speak for the user', async () => {

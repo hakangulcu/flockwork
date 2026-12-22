@@ -5,7 +5,7 @@
 // <config>/sessions, never from what it draws. How the CLI behaves (2.1.352, checked live):
 // - UserPromptSubmit comes for every message it took, also during a turn: the model then reads it at the next tool
 //   boundary (the transcript gets a "queued_command"), or the CLI runs it right after the turn, with no second
-//   UserPromptSubmit.
+//   UserPromptSubmit. An answer of decision "block" keeps the prompt from the model (from the CLI's docs, not tried live).
 // - Stop or StopFailure ends a turn. Esc fires no hook: the transcript gets "[Request interrupted by user…]"; before the
 //   model's first word it gets nothing, and the prompt goes back into the line. Messages that wait then run at once, as
 //   they do after an API error or the account's limit.
@@ -56,6 +56,7 @@ const PIECE = /[\s\S]{1,600}(?<!\s)(?!\s)|[\s\S]{1,600}/gu; // of one line: no c
 const NO_HOOKS = 'Claude runs, but its hooks do not reach the app: your Claude settings may turn them off. Turn them on, or choose "No screen" for Claude chats in Setup.';
 const HALF_TYPED = 'A message waits: something may be half typed on its screen. Send it, or clear the line with Ctrl+C.';
 const MENU_OPEN = 'A message waits: a menu is open on its screen. Close it there.';
+const GIVEN_BACK = 'The turn was stopped before Claude took this message. The app sends it again if it still has to be read.'; // on its screen
 const NOT_TAKEN = 'The app typed a message on its screen, and Claude did not take it. Look there: press Enter if it still stands in the line, or clear the line with Ctrl+C, and the app types it again.';
 // The keys that put a text into the line as it is, and send it.
 export function typed(text: string): string {
@@ -354,18 +355,33 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.confirm(out, CONFIRM_MS, NOT_TAKEN);
   }
 
-  // The CLI took a message: one the app typed, the user's, or one of its own.
-  private took(prompt: string): void {
+  // Whose a prompt is that the CLI took. own: news of the CLI's own. isOut: the message the app types now.
+  private whose(prompt: string): { own: boolean; isOut: boolean } {
     const text = squash(prompt);
     const report = /^\s*<(?:agent-message|task-notification)\b/.test(prompt); // of a subagent or a background task
-    const own = report || /^\s*<[a-z-]+>/.test(prompt); // the CLI's own news
     const out = this.outbox[0];
-    // A report can have the words that the app is typing: only the same text as a whole is the app's then.
-    const isOut = !!out?.typed && (report ? text === squash(out.text) : !!this.command || text.includes(squash(out.text)));
+    return {
+      own: report || /^\s*<[a-z-]+>/.test(prompt),
+      // A report can have the words that the app is typing: only the same text as a whole is the app's then.
+      isOut: !!out?.typed && (report ? text === squash(out.text) : !!this.command || text.includes(squash(out.text))),
+    };
+  }
+
+  // The CLI only now says that it took a message which the engine has back since an interrupt: the model must not read it
+  // here too.
+  private gaveBack(prompt: string): boolean {
+    const { own, isOut } = this.whose(prompt);
+    return !own && !isOut && this.isLate(prompt);
+  }
+
+  // The CLI took a message: one the app typed, the user's, or one of its own.
+  private took(prompt: string): void {
+    const { own, isOut } = this.whose(prompt);
+    const out = this.outbox[0];
     // Only an Enter in the window makes it the user's word: a command that runs in the chat could call the hook too.
-    if (!own && !isOut && this.tookLate(prompt)) return; // the CLI was told to stop it
-    const byUser = !own && (!isOut || out.stuck) && this.line.entered(prompt) && !isOut;
-    if (isOut || (out?.typed && !byUser && !own)) {
+    if (!own && !isOut && this.tookLate(prompt)) return; // blocked (onHook)
+    const byUser = !own && (!isOut || out?.stuck) && this.line.entered(prompt) && !isOut;
+    if (out && (isOut || (out.typed && !byUser && !own))) {
       this.outbox.shift();
       this.command = null;
       this.confirmed();
@@ -423,7 +439,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       this.tools.set(call, answer ? { hookSpecificOutput: { hookEventName: event, ...answer } } : undefined);
       if (this.held === null) this.letGo(call);
       else this.after(HOLD_MS, () => this.letGo(call));
-    } else if (event !== 'PermissionRequest') call.reply();
+    } else if (event !== 'PermissionRequest') call.reply(event === 'UserPromptSubmit' && this.gaveBack(String(body.prompt ?? '')) ? { decision: 'block', reason: GIVEN_BACK } : undefined);
     if (this.exited) return;
     this.alive();
     if (event === 'StatusLine') return this.onStatus(body);

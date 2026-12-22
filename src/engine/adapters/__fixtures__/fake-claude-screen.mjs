@@ -1,7 +1,7 @@
 // A fake interactive `claude` for tests: runs in a pseudo-terminal, fires the hooks of --settings, and writes a transcript
 // and its entry in <config>/sessions, in the order the real one does (2.1.352).
 // Usage: node fake-claude-screen.mjs <scenario.json> <claude args...>
-// Scenario: { record, trust?: true (asks first; "y" or Enter is yes, "2" is no, arrows move), fails?: true (it ends before it has started), noHooks?: true, slowHook?: ms before a prompt's hook,
+// Scenario: { record, trust?: true (asks first; "y" or Enter is yes, "2" is no, arrows move), fails?: true (it ends before it has started), noHooks?: true, slowHook?: ms before a prompt's hook (its answer can block the prompt),
 // losesEnter?: true (the first one after a paste), slowKeys?: ms until it looks at a key, asksAfter?: ms from a PreToolUse's
 // answer to the question on the screen; the app hears of it as much later, asksAccount?: { option?: other words for
 // "continue", reads?: other words for "read," in the second question, again?: true } (a fork asks whether to copy the session
@@ -110,7 +110,8 @@ async function screen() {
   async function take(prompt) {
     record({ kind: 'prompt', prompt });
     if (scenario.slowHook) await new Promise((resolve) => setTimeout(resolve, scenario.slowHook));
-    await hook('UserPromptSubmit', { prompt });
+    const answer = await hook('UserPromptSubmit', { prompt });
+    if (answer && JSON.parse(answer).decision === 'block') return record({ kind: 'blocked', prompt });
     if (turn) return void waiting.push(prompt);
     await run(prompt);
   }
