@@ -62,18 +62,18 @@ function down(own: readonly Box[], there: readonly Box[]): { y: number; first: B
   return { y, first };
 }
 
-// Those of the column flow around what stands there. alone: his chats as the app puts them, from above; Y is set. What is above
-// something he put into the column goes up for it, if that is the shorter way.
+// His chats in the app's own column flow around what stands there. Those above something that he put into the column go up for
+// it, if that is the shorter way.
 function flow(line: readonly Chat[], there: readonly Box[]): void {
   const said = (c: Chat): Box => [c.X - c.ext.L - 240, c.Y - 90, c.X - c.ext.L, c.Y + 4]; // what he said to it stands there
   const at = line.map((c) => ({ c, y: c.Y, own: [...ground(c), said(c)].map((b) => by(b, 0, -c.Y)) }));
   const run = (start: number) => {
     let [low, up] = [0, 0]; // how much lower than the app wants it the last one stands
     let far = Math.abs(start) * 0.001;
-    const ys = at.map(({ y, own }, i) => {
+    const ys = at.map(({ y, own }) => {
       const want = y + start + low;
       const { y: more, first } = down(own.map((b) => by(b, 0, want)), there);
-      if (first && !up && i >= 0 && want < (first[1] + first[3]) / 2) up = Math.max(...own.filter((o) => o[2] > first[0] && o[0] < first[2]).map((o) => o[3] + want + ROOM - first[1]), 0);
+      if (first && !up && want < (first[1] + first[3]) / 2) up = Math.max(...own.filter((o) => o[2] > first[0] && o[0] < first[2]).map((o) => o[3] + want + ROOM - first[1]), 0);
       low += more;
       far += Math.abs(start + low);
       return want + more;

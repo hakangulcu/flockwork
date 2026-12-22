@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import type { Message } from '../../../../shared/protocol';
 import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-day';
 import { spread } from './calm';
+import { carry, dropped, frames, lift, newGroup, withLed, type Arranged } from '../hands/places';
 import { look, outside, settle, show, unreveal, zoomTo } from './camera';
 import { layout, sized } from './layout';
 import { COLOURS, newModel, valuesOf, type Chat, type Model } from './model';
@@ -276,4 +277,96 @@ it('leaves the map lit when a chat is open that is not on it', () => {
   const m = open(dayOf('led', NOW), 1440, 900);
   expect(joinedTo(m, 'gone')).toBeNull();
   expect(joinedTo(m, 'p')).toContain('l');
+});
+
+/* ---------- what he moved and grouped ---------- */
+
+type Places = Record<string, { x: number; y: number }>;
+const REM = 14;
+const arrangedWith = (day: Day, places: Places, groups: Arranged['groups'] = []): Arranged => ({ places: new Map(Object.entries(places)), groups, joins: new Set(day.app.chats.map((c) => c.id)) });
+function put(m: Model, day: Day, places: Places, groups?: Arranged['groups']): void {
+  sync(m, { app: day.app, transcripts: day.transcripts, project: 'shop', arranged: arrangedWith(day, places, groups) }, NOW);
+  rest(m);
+}
+const corner = (m: Model, c: Chat) => ({ x: Math.round(c.x - half(m)), y: Math.round(c.y - c.h! / 2) });
+const covers = (m: Model) => {
+  const box = (c: Chat) => [c.x - c.ext.L, c.y - c.U, c.x + c.ext.R, c.y + c.D] as const;
+  return m.chats.flatMap((a, i) => m.chats.slice(i + 1).filter((b) => {
+    const [p, q] = [box(a), box(b)];
+    return p[0] < q[2] - 1 && q[0] < p[2] - 1 && p[1] < q[3] - 1 && q[1] < p[3] - 1;
+  }).map((b) => `${a.name} / ${b.name}`));
+};
+const kept = (act: ReturnType<typeof dropped>, before: Places = {}): Places => ({ ...before, ...Object.fromEntries(Object.entries(act!.places!).map(([k, p]) => [k, { x: p!.x * REM, y: p!.y * REM }])) });
+function drag(m: Model, id: string, x: number, y: number) {
+  m.held = lift(m, id)!;
+  const c = m.byId.get(id) as Chat;
+  carry(m, m.held, { x, y }, { x: c.x + x, y: c.y + y });
+  rest(m);
+  const act = dropped(m, m.held);
+  const { into } = m.held;
+  m.held = null;
+  return { act, into };
+}
+
+it.each(['four', 'led', 'many', 'three'] as const)('%s: a chat that he moved brings whom it leads and stays where he put it; the others make room, and every word can be read', (which) => {
+  const day = dayOf(which, NOW);
+  for (const [x, y] of [[0, 150], [60, 420], [500, 60], [900, -300], [-700, 100]] as const) {
+    const m = open(day, 1440, 900);
+    rest(m);
+    const c = m.roots.find((r) => r.kids.length) ?? m.roots.at(-1)!;
+    const others = m.chats.filter((q) => !withLed(c).includes(q)).map((q) => [q, q.x, q.y] as const);
+    const apart = c.kids.map((q) => [q.x - c.x, q.y - c.y].map(Math.round));
+    m.held = lift(m, c.id)!;
+    carry(m, m.held, { x, y }, { x: 0, y: 0 });
+    rest(m);
+    for (const [q, qx, qy] of others) expect([q.x, q.y]).toEqual([qx, qy]); // nobody moves while he holds it
+    const to = corner(m, c);
+    const places = kept(dropped(m, m.held));
+    m.held = null;
+    put(m, day, places);
+    expect([which, x, y, corner(m, c)]).toEqual([which, x, y, to]);
+    expect(c.kids.map((q) => [q.x - c.x, q.y - c.y].map(Math.round))).toEqual(apart);
+    expect([which, x, y, covers(m)]).toEqual([which, x, y, []]);
+    settle(m);
+    read(m);
+    // Tomorrow, in another window.
+    const later = open(day, 1440, 900);
+    put(later, day, places);
+    expect(corner(later, later.byId.get(c.id) as Chat)).toEqual(to);
+  }
+});
+
+it('one that he puts on another one stays, and that one steps aside', () => {
+  const day = dayOf('led', NOW);
+  const m = open(day, 1720, 980);
+  rest(m);
+  const [a, b] = m.roots as [Chat, Chat];
+  let places = kept(drag(m, a.id, -600, 700).act);
+  put(m, day, places);
+  const [from, on] = [corner(m, b), corner(m, a)];
+  places = kept(drag(m, b.id, on.x - from.x + 20, on.y - from.y + 20).act, places);
+  put(m, day, places);
+  expect(corner(m, b)).toEqual({ x: on.x + 20, y: on.y + 20 });
+  expect(corner(m, a)).not.toEqual(on);
+  expect(covers(m)).toEqual([]);
+});
+
+it('chats that he put together stand below each other under their name, and one that he drops there comes in', () => {
+  const day = dayOf('four', NOW);
+  const m = open(day, 1720, 980);
+  rest(m);
+  put(m, day, {});
+  const [a, b, c] = m.roots as [Chat, Chat, Chat];
+  const act = newGroup(m, [b.id, a.id], 'g', 'Before the release');
+  expect([act.names, act.tasks]).toEqual([{ g: 'Before the release' }, { [a.id]: 'g', [b.id]: 'g' }]);
+  const places = kept(act);
+  put(m, day, places, [{ id: 'g', name: 'Before the release', chats: [a.id, b.id] }]);
+  settle(m);
+  expect(covers(m)).toEqual([]);
+  read(m);
+  expect(drawn(m).words.filter((w) => w.s === 'Before the release')).toHaveLength(1);
+  frames(m);
+  const { frame } = m.bunches[0]!;
+  const { into, act: came } = drag(m, c.id, frame.x + frame.w / 2 - c.x, frame.y + frame.h / 2 - c.y);
+  expect([into, came!.tasks]).toEqual(['g', { [c.id]: 'g' }]);
 });
