@@ -5,8 +5,10 @@ import { describe, expect, it } from 'vitest';
 
 type Rgba = [number, number, number, number];
 const names = new Map<string, string>();
-const css = readFileSync(new URL('./values.css', import.meta.url), 'utf8').replace(/\/\*.*?\*\//gs, '').replace(/@property[^}]*\}/g, '');
-for (const [, name, value] of css.matchAll(/(--[\w-]+):([^;}]+)/g)) names.set(name!, value!.trim());
+for (const file of ['./values.css', '../map/next/wings/values.css']) {
+  const css = readFileSync(new URL(file, import.meta.url), 'utf8').replace(/\/\*.*?\*\//gs, '').replace(/@property[^}]*\}/g, '');
+  for (const [, name, value] of css.matchAll(/(--[\w-]+):([^;}]+)/g)) names.set(name!, value!.trim());
+}
 
 // #rrggbb, rgb(r g b/a), light-dark(a,b): all that values.css uses.
 function colour(name: string, dark: boolean): Rgba {
@@ -53,7 +55,15 @@ describe.each([
   });
 
   it('lines and signs that say something can be seen', () => {
+    const ground = of('--c-ground');
+    const drawn = (name: string, strength: string): Rgba => {
+      const [r, g, b] = of(name);
+      return over([r, g, b, parseFloat(names.get(dark ? strength : `${strength}-light`)!)], ground);
+    };
     const pairs = ['--c-ground', '--c-card'].flatMap((s) => [...WHO, '--c-failed', '--c-waits-edge', '--c-ink3'].map((w): [string, Rgba, string, Rgba] => [w, of(w), s, of(s)]));
+    // As the map draws them: who leads whom, and who works for whom.
+    pairs.push(['the line of a lead', drawn('--c-ink', '--m-ink-lead'), '--c-ground', ground]);
+    for (const w of WHO) pairs.push([`the line of an agent in ${w}`, drawn(w, '--m-ink-agent'), '--c-ground', ground]);
     expect(faint(3, pairs)).toEqual([]);
   });
 
