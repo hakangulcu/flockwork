@@ -185,6 +185,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     const t = setInterval(() => setTick((n) => n + 1), 30_000);
     const r = () => setWidth(innerWidth);
     addEventListener('resize', r);
+    r(); // it may have changed since the first draw
     return () => {
       clearInterval(t);
       removeEventListener('resize', r);

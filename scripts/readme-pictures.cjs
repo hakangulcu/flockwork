@@ -382,6 +382,8 @@ async function captureLiveMapFrames() {
       await prepare();
     }
 
+    await win.waitFor('buttons that take a press', `!document.querySelector('.acts .cooling')`);
+
     // Verify all tasks, cards, shared chats and status-bar limits fit unclipped with minimal wasted space.
     const heroCheck = await win.js(`(() => {
       const map = document.querySelector('.map')?.getBoundingClientRect();
