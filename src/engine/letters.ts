@@ -43,7 +43,7 @@ export function onlyBegins(title: string, message: string): boolean {
 // Two names that look the same have the same key.
 export const nameKey = (name: string): string => name.normalize('NFKC').replace(HIDDEN, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
-const MARKER = /^(?:from ?chat|note ?from ?the ?app|from ?the ?app|answer ?to ?your ?ask|your ?ask,? ?ticket|output ?of ?the ?local ?model|end ?of ?output|reply ?to ?your ?message|no ?(?:further ?)?reply ?(?:yet ?)?to ?your ?message|before ?it ?had ?every ?answer|then,? ?its ?final ?reply)(?![\p{L}\p{N}])/u;
+const MARKER = /^(?:from ?chat|note ?from ?the ?app|from ?the ?app|answer ?to ?your ?ask|your ?ask,? ?ticket|output ?of ?the ?local ?model|end ?of ?output|reply ?to ?your ?message|no ?reply ?(?:yet ?)?to ?your ?message|before ?it ?had ?every ?answer|then,? ?its ?final ?reply)(?![\p{L}\p{N}])/u;
 
 // Does a line open like one of the app's markers: the marker's words first in a square bracket, with no word before it?
 // Compared in a plain form, as a chat reads over odd spaces, marks and characters that do not show.
@@ -58,6 +58,10 @@ function looksLikeMarker(line: string): boolean {
   const styled = words.replace(/[*_~`\\]+/g, '');
   return [words.replace(/[^\p{L}\p{N}\s"',]+/gu, ''), styled.replace(/[^\p{L}\p{N}\s"',]+/gu, ' ')].some((w) => MARKER.test(w.replace(/\s+/g, ' ')));
 }
+
+// A reply, behind what the same chat replied before it had every answer.
+export const inOrder = (said: ReadonlySet<string>, reply: string): string =>
+  said.size ? `[Before it had every answer it waited for]\n${[...said].join('\n\n')}\n\n[Then, its final reply]\n${reply}` : reply;
 
 // A chat's own text as another chat gets it: such a line becomes a quote, the rest stays as it is.
 export const quoteMarkers = (text: string): string => text.replace(/[^\n\r\v\f\x85\u2028\u2029]+/g, (line) => (looksLikeMarker(line) ? `> ${line}` : line));
