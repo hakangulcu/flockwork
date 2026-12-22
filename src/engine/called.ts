@@ -228,7 +228,7 @@ export class CalledChats {
       const sessionId = id.toLowerCase();
       const doubt = doubted(id);
       const inApp = this.deps.chats().find((c) => c.sessionId === sessionId);
-      if (inApp && (!doubt || inApp.parentId === chat.id)) this.deps.started.called(chat, inApp, call, doubt);
+      if (inApp && (!doubt || (inApp.found && inApp.parentId === chat.id))) this.deps.started.called(chat, inApp, call, doubt);
       if (this.known(chat, sessionId)) continue;
       const key = `${chat.id} ${sessionId}`;
       const p = this.pending.get(key) ?? { chat, sessionId, calls: this.passed.get(key) ?? [] };
@@ -272,7 +272,7 @@ export class CalledChats {
         if ((!p.calls.length && !offered) || this.known(chat, sessionId) || chat.removedAt) {
           this.pending.delete(key);
           // Shown under it meanwhile: these are runs of it too.
-          const here = this.deps.chats().find((c) => c.sessionId === sessionId && c.parentId === chat.id);
+          const here = this.deps.chats().find((c) => c.found && c.sessionId === sessionId && c.parentId === chat.id);
           if (here) for (const { call, doubt } of p.calls) this.deps.started.called(chat, here, call, doubt);
           continue;
         }

@@ -1921,6 +1921,17 @@ it('keeps every run of a chat that a script started and asks again, in whichever
   runs('Later', 3);
   await start();
   for (const name of Object.keys(ids)) await has(name);
+
+  // A chat of the app now: what the user writes to it is no ask of a command that only lists it.
+  const { id } = h.chat('Later');
+  await h.cmd({ type: 'take_over_chat', chatId: id });
+  await h.cmd({ type: 'restart_chat', chatId: id });
+  await h.cmd({ type: 'send', chatId: id, text: 'My own words' });
+  await h.waitFor(async () => (await lines('Later')).includes('My own words'), 'the words of the user');
+  runs('Later', 0, 'list');
+  await h.waitFor(async () => (await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId: h.chat('Caller').id, afterSeq: 0 })).some((e) => e.item.type === 'tool_result' && e.item.callId === 'Later0'), 'the command that lists it');
+  await looks();
+  expect(both('Later')).toEqual(want('Later'));
 });
 
 it('goes on here with a chat that a command started: under its caller, never as a project of its temporary folder, and read only while the caller runs it again', async () => {
