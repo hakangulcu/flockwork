@@ -883,13 +883,13 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const shows = near * smooth(0.6, 1, c.open);
     // Words that never grow into giant letters.
     const sized = (size: number) => Math.max(least, Math.min(grown(m, size) * k, size * 1.12));
-    const note = (s: string, x: number, y: number, size: number, weight: number, colour: string, align: Align, alpha: number) => {
+    const note = (s: string, x: number, y: number, size: number, weight: number, colour: string, align: Align, alpha: number, over = 18) => {
       if (alpha <= 0.01 || !s) return;
       g.globalAlpha = Math.min(1, alpha);
       g.font = font(sized(size), weight);
       g.fillStyle = colour;
       g.textAlign = align;
-      if (behind(X(x) - (align === 'left' ? 0 : m.measure(s, g.font)), Y(y) - size - 18, Y(y))) return; // a title goes with its count
+      if (behind(X(x) - (align === 'left' ? 0 : m.measure(s, g.font)), Y(y) - size - over, Y(y))) return; // a title goes with its count
       g.fillText(s, px(X(x)), px(Y(y)));
     };
     for (const a of c.agents) {
@@ -906,7 +906,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const x = c.x + sg * (c.bow.L - bend(m, c, a.spot?.half === 'up' ? Math.min(0, low) : Math.max(0, top)) + 26);
       const y = c.y + top + 14 * q;
       const long = sg > 0 ? 0 : Math.max(...w.lines.map((t) => widthAt(m, t, sized(w.still ? 13 : words), w.weight)), ...w.under.map((t) => widthAt(m, t, sized(small))));
-      if (behind(X(x) - long, Y(c.y + top) - 22, Y(c.y + low))) continue;
+      if (behind(X(x) - long, Y(c.y + top), Y(c.y + low))) continue;
       // Its line runs on to its words.
       const [x0, x1, ym] = [a.gx + sg * 6.5, x - sg * 5, y - 4.6 * q];
       if (Math.abs(ym - a.gy) > 2.5 && alpha > 0.02) {
@@ -915,8 +915,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
         g.lineWidth = Math.min(k, 1.12);
         stroke([[x0, a.gy, lerp(x0, x1, 0.6), a.gy, lerp(x0, x1, 0.4), ym, x1, ym]]);
       }
-      w.lines.forEach((t, i) => note(t, x, y + i * 19 * q, w.still ? 13 : words, w.weight, C[w.colour], align, alpha));
-      w.under.forEach((t, i) => note(t, x, y + ((w.lines.length - 1) * 19 + 17 * (i + 1)) * q, small, 400, C[w.underColour], align, alpha));
+      w.lines.forEach((t, i) => note(t, x, y + i * 19 * q, w.still ? 13 : words, w.weight, C[w.colour], align, alpha, 0));
+      w.under.forEach((t, i) => note(t, x, y + ((w.lines.length - 1) * 19 + 17 * (i + 1)) * q, small, 400, C[w.underColour], align, alpha, 0));
       if (shows > 0.5) hit(a.id, sg > 0 ? x - 10 : x - 330 * q, c.y + top - 3, 340 * q, w.h + 6);
     }
     for (const p of c.parts) {

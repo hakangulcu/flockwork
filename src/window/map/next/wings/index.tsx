@@ -20,6 +20,7 @@ import { layout, sized } from './layout';
 import { COLOURS, newModel, one, valuesOf, type Chat, type Model } from './model';
 import { paint, type Palette } from './paint';
 import { half } from './paths';
+import { recountRows } from './rows';
 import { forget } from './text';
 import { calls, failedOnes, joinedTo, OPENS, overIds, overWords, plural, readerOf, sameHere, send, silentOnes, sync, topOf } from './world';
 import '../../../calm/values.css';
@@ -152,7 +153,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const need = box.offsetHeight * m.Z;
       if (Math.abs(need - c.askH) > 1) {
         c.askH = need;
-        m.moving = true;
+        m.moving = m.recount = true;
       }
     }
     const named = m.naming && m.bunches.find((b) => b.id === m.naming!.id);
@@ -268,6 +269,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     if (m.top.right === right && m.top.bottom === bottom) return;
     m.top = { right, bottom };
     m.step = { right: 0, below: false };
+    m.recount = true;
     if (!m.alive) settle(m);
     wake();
   });
@@ -328,6 +330,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     if (chat?.is === 'chat' && chat.agents.length && m.unfolded !== chat.id) {
       m.unfolded = chat.id;
       m.seen = null;
+      if (m.alive) recountRows(m); // before it unfolds: who stands in its list never shows beside it
     }
     m.joined = joinedTo(m, sel);
     if (!sel) unreveal(m);

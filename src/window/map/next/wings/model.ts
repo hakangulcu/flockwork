@@ -329,6 +329,13 @@ export interface Model {
   seen: [number, number, number, number] | null; // what was ever in sight since it was fitted: the map does not breathe
   step: { right: number; below: boolean }; // how it makes room for the words at the top left
   top: { right: number; bottom: number };
+  /* the list of the chat that is unfolded (rows.ts) */
+  rows: number; // so many it may have
+  rowsOf: Id | null; // that chat, when they were counted
+  recount: boolean; // something changed since
+  lost: number; // when a row had no room any more
+  free: number | null; // since when one more has room
+  loose: number; // s in which what was in sight before does not count
   still: number;
   low: number;
   swift: number;
@@ -357,7 +364,7 @@ export function newModel(v: Values, measure: Model['measure'], now: number): Mod
   return {
     shows: null,
     v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, all: false, over: false, near: 1, aim: null, back: null,
-    seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, head: 34, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, keyed: false, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), joined: null, hits: [],
+    seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, rows: 0, rowsOf: null, recount: false, lost: -Infinity, free: null, loose: 0, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, head: 34, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, keyed: false, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), joined: null, hits: [],
   };
 }
 
