@@ -24,7 +24,7 @@
 //   run_in_background: false holds again (2.1.353). Each agent's report is a UserPromptSubmit too, in the same turn.
 
 import { randomUUID } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { createReadStream, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import type { IPty } from 'node-pty';
@@ -151,15 +151,15 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private readonly lookTimer: NodeJS.Timeout;
   private mountTimer: NodeJS.Timeout | undefined;
   private readonly account: AccountQuestion | null = null;
+  private learns: Promise<void> | null = null; // while the lines of the session it goes on from are read
 
   constructor(private readonly options: ScreenChatOptions) {
     super(options.pty, options.stopGraceMs);
     this.sessionId = options.sessionId;
     this.startedAt = options.startedAt ?? Date.now();
     const forkSource = options.forkSession ? (findTranscript(options.configRoot, options.sessionId, options.cwd)?.file ?? null) : null;
-    this.forkFilter = options.forkSession
-      ? { uuids: readLineUuids(forkSource), beforeMs: this.startedAt, inPrefix: true }
-      : null;
+    this.forkFilter = options.forkSession ? { uuids: new Set(), beforeMs: this.startedAt, inPrefix: true } : null;
+    if (forkSource) this.learns = addLineUuids(forkSource, this.forkFilter!.uuids).then(() => void (this.learns = null));
     this.costSoFar = options.costSoFar;
     this.shown = { model: null, effort: null, mode: options.permissionMode };
     this.chosen = options.permissionMode;
@@ -483,6 +483,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   // Most are answered only once what they say counts: the CLI goes on at once, and what it writes then can come in first.
   onHook(call: HookCall): void {
+    if (this.learns) return void this.learns.then(() => this.onHook(call)); // the CLI waits, so all stays in order
     const { event, body } = call;
     const back = event === 'UserPromptSubmit' && this.gaveBack(String(body.prompt ?? ''));
     try {
@@ -1051,6 +1052,23 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 }
 
 const isStop = (m: Json): boolean => m.type === 'user' && !m.isSidechain && (!!m.interruptedMessageId || /^\s*\[Request interrupted by user/.test(textOf(m.message?.content)));
+
+// The same in pieces, for a session at whose size the engine would stand still (they get hundreds of MB). A quote inside a
+// text of the file is escaped, so only a key matches.
+const UUID = /"uuid":"([^"\\]+)"/g;
+const UUID_MAX = 200; // letters that a match cut in two can have
+async function addLineUuids(file: string, ids: Set<string>): Promise<void> {
+  let rest = '';
+  try {
+    for await (const piece of createReadStream(file, { encoding: 'latin1', highWaterMark: 1 << 20 }) as AsyncIterable<string>) {
+      const text = rest + piece;
+      for (const m of text.matchAll(UUID)) ids.add(m[1]!);
+      rest = text.slice(-UUID_MAX);
+    }
+  } catch {
+    // As in readLineUuids.
+  }
+}
 
 function readLineUuids(file: string | null): Set<string> {
   const ids = new Set<string>();
