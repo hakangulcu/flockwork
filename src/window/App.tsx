@@ -58,6 +58,7 @@ interface Toast {
 const TYPED = ['newchat:msg']; // outlives a closed New chat dialog; a started chat forgets it
 // The new map, while it has no look: only in a build with VITE_MAP_NEXT=1. In any other it is not even there.
 const NextMap = import.meta.env.VITE_MAP_NEXT ? lazy(() => import('./map/next').then((m) => ({ default: m.MapNext }))) : null;
+const NextHome = import.meta.env.VITE_MAP_NEXT ? lazy(() => import('./home-new/HomeNew').then((m) => ({ default: m.HomeNew }))) : null;
 const TOAST_MS = 6000; // also how long Undo works
 
 // lookedAt: when the demo's user last looked.
@@ -346,13 +347,15 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     setPage('map');
   }, [page, view, setPage, setCameFrom]);
 
+  // On the new Home a press opens a thing beside the page, which stays.
+  const stays = !!NextHome && page === 'home';
   const open = useCallback(
     (id: Id) => {
       const c = app?.chats.find((x) => x.id === id);
       if (!c) return;
       leaveSettings(() => {
-        if (!(page === 'map' && panel === 'chat' && sel === id)) toMap(); // the same one full size: the way back stays
-        if (c.projectId !== view) {
+        if (!stays && !(page === 'map' && panel === 'chat' && sel === id)) toMap(); // the same one full size: the way back stays
+        if (!stays && c.projectId !== view) {
           setView(c.projectId);
           setFitKey((k) => k + 1);
         }
@@ -365,7 +368,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         if (c.unread) void conn.send({ type: 'mark_read', chatId: id }).catch(() => {});
       }, `open ${c.name}`);
     },
-    [app, view, page, panel, sel, conn, loadTranscript, leaveSettings, toMap],
+    [app, view, page, panel, sel, conn, loadTranscript, leaveSettings, toMap, stays],
   );
 
   const openRef = useRef(open);
@@ -431,12 +434,24 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   };
   const goTask = (projectId: Id, taskId: Id) => {
     leaveSettings(() => {
-      toMap();
-      setView(projectId);
+      if (!stays) {
+        toMap();
+        setView(projectId);
+        setFitKey((k) => k + 1);
+      }
       setSel('t:' + taskId);
       setPanel('task');
-      setFitKey((k) => k + 1);
     }, 'open the task');
+  };
+  // From Home to a project's map: Escape comes back.
+  const goMap = (projectId: Id) => {
+    leaveSettings(() => {
+      toMap();
+      setView(projectId);
+      setSel(null);
+      setPanel('');
+      setFitKey((k) => k + 1);
+    }, 'switch views');
   };
   const openTask = (taskId: Id) => {
     leaveSettings(() => {
@@ -1225,7 +1240,27 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             />
           )}
           <div className="mid" hidden={!!fullChat}>
-            {page === 'home' && (
+            {page === 'home' && NextHome && (
+              <Suspense>
+                <NextHome
+                  model={model}
+                  conn={conn}
+                  since={since}
+                  noAccount={noAccount}
+                  opened={panel === 'chat' && sel ? (agentShows && agentOf!.agentId ? { kind: 'agent', chatId: sel, agentId: agentOf!.agentId } : { kind: 'chat', id: sel }) : null}
+                  covered={overlay}
+                  onOpen={(x) => (x.kind === 'agent' ? openAgent(x.chatId, x.agentId) : x.kind === 'team' ? openAgent(x.chatId, null) : open(x.kind === 'chat' ? x.id : x.a))}
+                  onMap={goMap}
+                  onAll={() => go('all')}
+                  onAct={onHome}
+                  onMerges={setMerges}
+                >
+                  {offbar}
+                  {toastBox}
+                </NextHome>
+              </Suspense>
+            )}
+            {page === 'home' && !NextHome && (
               <Home model={model} conn={conn} since={since} noAccount={noAccount} onAct={onHome} onMerges={setMerges}>
                 {offbar}
                 {toastBox}
