@@ -1211,7 +1211,7 @@ describe('Keep separate isolation wall', () => {
       await w.end(kid);
       await w.engine.handleCommand({ id: 'f', type: 'start_fresh_chat', chatId: kid.id });
       // Its reply went back when the turn ended: this is no open work any more.
-      expect(w.store.handoff(kid.id)!.brief).toMatch(/Chat "Lead" \(told, not asked\) \(answered already\), newest, .*\n +LEAD_WORDS/);
+      expect(w.store.handoff(kid.id)!.brief).toMatch(/Chat "Lead" \(told, not asked\) \(answered already\), newest, .*\n +> LEAD_WORDS/);
       const before = w.prompts(kid).length;
       await w.tighten();
       await w.say(kid, 'go on');
