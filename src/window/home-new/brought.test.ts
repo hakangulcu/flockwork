@@ -43,7 +43,7 @@ describe('his chats', () => {
     expect([returns!.since, returns!.question]).toEqual(['I found them. All 214 came in through the old return form, which did not ask for a country.', 'What shall I do with the 214 returns that have no country?']);
     expect([pdf!.who, pdf!.question, pdf!.folder]).toEqual(['Invoice coder', 'npx playwright test tests/invoice-pdf.spec.ts --project=chromium --headed', '/Users/demo/.orchestrator/worktrees/invoices-as-pdf'.replace(/^\/Users\/[^/]+/, '~')]);
     expect([units!.question, units!.where, units!.choices[0]!.options.map((o) => o.label)]).toEqual(['Which one is the default for a new user?', 'your terminal', ['Metric', 'What the phone is set to']]);
-    expect([slow!.failed, slow!.question, slow!.card.can]).toEqual([true, 'The CLI ended with code 137.', 'restart']);
+    expect([slow!.failed, slow!.question, slow!.card.can]).toEqual([true, 'The program was ended from outside, code 137.', 'restart']);
   });
 });
 
@@ -121,7 +121,7 @@ describe('where each stands', () => {
     const cards = fitting(turn, turn.map(() => 100), 20, 460).map((p) => p.key); // 100 + 3 x 120 = 460
     expect(cards).toEqual(['t:t-pdf', 'h-units', 'h-returns', 'h-slow']);
     expect(right(list, cards).work.map((p) => p.key).sort()).toEqual(['h-lead', 'h-photos', 'h-rules']);
-    expect(right(list, fitting(turn, turn.map(() => 100), 20, 250).map((p) => p.key)).also.map((x) => x.w.question)).toEqual(['What shall I do with the 214 returns that have no country?', 'The CLI ended with code 137.']);
+    expect(right(list, fitting(turn, turn.map(() => 100), 20, 250).map((p) => p.key)).also.map((x) => x.w.question)).toEqual(['What shall I do with the 214 returns that have no country?', 'The program was ended from outside, code 137.']);
     expect(fitting(turn, turn.map(() => 900), 20, 250)).toHaveLength(1);
   });
 
@@ -196,7 +196,8 @@ it('names who ended with a question below who waits, not among what came out, un
     ['h-ends', 'Shall I also rename them in the export, which two customers read by the old names?'],
     ['h-ends-tr', 'Eskisini silmek için onayını bekliyorum.'],
   ]);
-  expect(besides(home(s).pieces, [], null, NOW).out.some((x) => x.thing.kind === 'chat' && x.thing.id.startsWith('h-ends'))).toBe(false);
+  // Alone, and as the second chat of a task.
+  for (const x of [s, change(s, 'h-ends', { taskId: 't-pdf' })]) expect(besides(home(x).pieces, [], null, NOW).out.some((o) => o.thing.kind === 'chat' && o.thing.id.startsWith('h-ends'))).toBe(false);
   const seen = change(s, 'h-ends', {}, { ends: undefined });
   expect(home(seen).ended.map((x) => x.chatId)).toEqual(['h-ends-tr']);
   expect(besides(home(seen).pieces, [], null, NOW).out.some((x) => x.thing.kind === 'chat' && x.thing.id === 'h-ends')).toBe(true);

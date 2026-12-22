@@ -186,8 +186,10 @@ function waitingOf(model: Model, c: Chat, card: NeedCard, inTask: boolean): Omit
   const { said, orderAt = '' } = c.words ?? {};
   const there = asksThere(c) || ((!!c.found || c.openElsewhere) && !card.pending && !card.ask && card.kind === 'question');
   const asked = says?.kind === 'asks' ? says.text : '';
+  // 137 and 143: something else on this Mac ended it.
+  const plain = (x: string) => x.replace(/(?:the )?(?:CLI|process) ended with code (137|143)\b/i, 'The program was ended from outside, code $1');
   const why = card.text.startsWith('Open the chat') && says?.kind === 'failed' ? says.text : ''; // the window has not read its lines yet
-  const question = card.ask?.questions.length ? card.ask.questions.map((q) => q.question).join(' ') : card.pending || !asked ? why || card.text : asked;
+  const question = card.ask?.questions.length ? card.ask.questions.map((q) => q.question).join(' ') : card.pending || !asked ? plain(why || card.text) : asked;
   return {
     key: `${c.id}:${card.pending?.requestId ?? card.ask?.requestId ?? c.words?.asks?.id ?? card.kind}`,
     card,
@@ -336,7 +338,7 @@ export function besides(pieces: readonly Piece[], cards: readonly string[], open
   const also = pieces.flatMap((p) => p.waits.filter((w) => !carded.has(p.key) || w !== shownOf(p, open)).map((w) => ({ p, w }))).sort((a, b) => a.w.turn - b.w.turn);
   const ends = alone.flatMap((p) => (p.out && !p.out.asks ? [p.out] : []));
   const seen = ends.filter((x) => !x.isNew && now - Date.parse(x.at) < SEEN_FOR).sort(newest).slice(0, SEEN);
-  const told = [...pieces.flatMap((p) => p.inside), ...ends.filter((x) => x.isNew)];
+  const told = [...pieces.flatMap((p) => p.inside.filter((x) => !x.asks)), ...ends.filter((x) => x.isNew)];
   const news = (is: Out['is']) => told.filter((x) => x.is === is && x.isNew).sort(newest);
   const out = [...news('failed'), ...news('came'), ...[...told.filter((x) => x.is === 'stopped' || !x.isNew), ...seen].sort(newest)];
   const shown = new Set(out);
