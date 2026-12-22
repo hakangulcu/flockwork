@@ -25,7 +25,6 @@ export type HomeAct =
   | { do: 'stop' | 'restart'; chatId: Id; name: string }
   | { do: 'move'; chatId: Id; accountId: Id; to: string; name: string }
   | { do: 'project'; project: Project } // make it one of the user's own
-  | { do: 'view'; view: string }
   | { do: 'new_chat' | 'guide' | 'guide_off' | 'setup' };
 type Act = (a: HomeAct) => void;
 
@@ -36,9 +35,8 @@ const leaveFrom = (el: Element | null) => {
 
 const NARROW = 900; // below this the second column stands under the first
 
-export function Home({ model, view, conn, since, noAccount, onAct, onMerges, children }: {
+export function Home({ model, conn, since, noAccount, onAct, onMerges, children }: {
   model: Model;
-  view: string;
   conn: Connection;
   since: string; // when the user last looked
   noAccount: string | null; // why no account can run a chat
@@ -49,7 +47,7 @@ export function Home({ model, view, conn, since, noAccount, onAct, onMerges, chi
   const merges = useMerges(conn, useMemo(() => mergeAsks(model), [model]), !model.offline, since);
   useEffect(() => void (merges.size && onMerges(merges)), [merges, onMerges]);
   const last = useRef<HomeState | null>(null);
-  const h = useMemo(() => (last.current = share(last.current as HomeState, homeOf(model, view, merges, since))), [model, view, merges, since]);
+  const h = useMemo(() => (last.current = share(last.current as HomeState, homeOf(model, merges, since))), [model, merges, since]);
   const latest = useRef(onAct);
   latest.current = onAct;
   const act = useCallback<Act>((a) => {
@@ -61,8 +59,7 @@ export function Home({ model, view, conn, since, noAccount, onAct, onMerges, chi
   const box = useCallback((el: HTMLElement | null) => {
     if (!el) return;
     const ro = new ResizeObserver(() => {
-      const scale = parseFloat(getComputedStyle(el).getPropertyValue('--normal')) / 14 || 1;
-      const next = { narrow: el.clientWidth / scale < NARROW, room: roomFor(el.clientHeight, scale) };
+      const next = { narrow: el.clientWidth < NARROW, room: roomFor(el.clientHeight) };
       setSize((s) => share(s, next));
     });
     ro.observe(el);
@@ -79,7 +76,7 @@ export function Home({ model, view, conn, since, noAccount, onAct, onMerges, chi
           {h.folders && !model.offline ? (
             <FirstStart folders={h.folders} model={model} noAccount={noAccount} act={act} />
           ) : (
-            <Work h={h} size={size} since={since} offline={model.offline} view={view} noAccount={noAccount} act={act} />
+            <Work h={h} size={size} since={since} offline={model.offline} noAccount={noAccount} act={act} />
           )}
         </div>
       </main>
@@ -131,7 +128,7 @@ function useWas<T>(now: (was: T | null) => T): T {
   return next;
 }
 
-function Work({ h, size, since, offline, view, noAccount, act }: { h: HomeState; size: { narrow: boolean; room: number }; since: string; offline: boolean; view: string; noAccount: string | null; act: Act }) {
+function Work({ h, size, since, offline, noAccount, act }: { h: HomeState; size: { narrow: boolean; room: number }; since: string; offline: boolean; noAccount: string | null; act: Act }) {
   const main = useHold();
   const side = useHold();
   const held = main.held || (size.narrow && side.held); // one under the other, the first column moves the second
@@ -162,11 +159,6 @@ function Work({ h, size, since, offline, view, noAccount, act }: { h: HomeState;
           )}
         </h1>
         {h.line && <p>{h.line}</p>}
-        {h.elsewhere > 0 && (
-          <p>
-            {counted(h.elsewhere, 'more chat')} {h.elsewhere === 1 ? 'needs' : 'need'} you in other projects. <Button onClick={() => act({ do: 'view', view: 'all' })}>Show all</Button>
-          </p>
-        )}
       </header>
       <div className="hm-col" {...main.on}>
         <Needs cards={h.needs} place={place} room={size.room} all={all} onAll={setAll} box={main.on.ref} look={main.look} act={act} />
@@ -186,7 +178,7 @@ function Work({ h, size, since, offline, view, noAccount, act }: { h: HomeState;
               </>
             }
           >
-            {noAccount ?? `Start a chat here, or in a terminal: it shows here by itself.${view === 'all' ? '' : ' To change code, start a task.'}`}
+            {noAccount ?? 'Start a chat here, or in a terminal: it shows here by itself.'}
           </Empty>
         ) : (
           <AtWork rows={h.work} quiet={h.quiet} needs={h.needs} offline={offline} held={held} act={act} />

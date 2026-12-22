@@ -309,14 +309,14 @@ const atRest = (c: Chat) => (c.state === 'idle' || c.state === 'finished_unread'
 
 // The facts are in the state itself: when a turn, an agent or a merge ended, and when a chat changed its account. What a
 // later turn overtook is not news any more.
-export function sinceLook(model: Model, chats: readonly Chat[], since: string, ready: readonly ReadyTask[], inView: (projectId: Id) => boolean): SinceRow[] {
+export function sinceLook(model: Model, chats: readonly Chat[], since: string, ready: readonly ReadyTask[]): SinceRow[] {
   const from = Date.parse(since);
   const news = (at: string | null | undefined): at is string => !!at && Date.parse(at) > from;
   const rows: SinceRow[] = [];
   const row = (key: string, sign: SinceRow['sign'], c: Chat, text: string, at: string, act: SinceRow['act']) => rows.push({ key: `${key}:${c.id}`, sign, name: model.task(c.taskId)?.name ?? c.name, project: model.project(c.projectId)?.name ?? '', text, at, act, chatId: c.id, taskId: null, projectId: c.projectId, trail: sign === 'moved' ? null : c.id });
 
   for (const t of model.tasks) {
-    if (!inView(t.projectId) || (t.status !== 'open' && t.status !== 'done')) continue;
+    if (t.status !== 'open' && t.status !== 'done') continue;
     const of = { name: t.name, project: model.project(t.projectId)?.name ?? '', chatId: null, taskId: t.id, projectId: t.projectId, trail: null };
     if (news(t.merged?.at)) rows.push({ key: `merged:${t.id}`, sign: 'done', ...of, text: `Merged into ${t.baseBranch}`, at: t.merged.at, act: null });
     if (t.status !== 'open' || t.merged) continue;
@@ -457,7 +457,6 @@ export function foundFolders(model: Model): FoundFolder[] {
 export interface HomeState {
   title: string;
   line: string;
-  elsewhere: number; // chats that need the user in the other projects
   needs: NeedCard[];
   work: WorkRow[];
   quiet: { rows: WorkRow[]; text: string };
@@ -468,30 +467,27 @@ export interface HomeState {
   folders: FoundFolder[] | null; // the user has no project yet
 }
 
-export function homeOf(model: Model, view: string, merges: Merges, since: string): HomeState {
-  const inView = (projectId: Id) => view === 'all' || projectId === view;
-  const all = needYou(model);
-  const needs = needCards(model, all.filter((c) => inView(c.projectId)));
-  const chats = model.chats.filter((c) => inView(c.projectId) && model.live(c));
-  const ready = readyTasks(model, merges).filter((r) => inView(r.projectId));
-  const place = view === 'all' ? '' : ` in ${model.project(view)?.name ?? 'this project'}`;
+// Always about all projects: one alone has its tab.
+export function homeOf(model: Model, merges: Merges, since: string): HomeState {
+  const needs = needCards(model, needYou(model));
+  const chats = model.chats.filter((c) => model.live(c));
+  const ready = readyTasks(model, merges);
   return {
-    title: model.offline ? 'Not connected' : `${needs.length ? `${counted(needs.length, 'chat')} ${needs.length === 1 ? 'needs' : 'need'} you` : 'Nothing needs you'}${place}`,
+    title: model.offline ? 'Not connected' : needs.length ? `${counted(needs.length, 'chat')} ${needs.length === 1 ? 'needs' : 'need'} you` : 'Nothing needs you',
     line: sentence(model, chats, needs.length, since),
-    elsewhere: all.length - needs.length,
     needs,
     work: atWork(model, chats),
     quiet: quietChats(model, chats),
-    open: chats.length > 0 || model.tasks.some((t) => inView(t.projectId) && (t.status === 'open' || t.status === 'suggested')),
+    open: chats.length > 0 || model.tasks.some((t) => t.status === 'open' || t.status === 'suggested'),
     ready,
-    since: sinceLook(model, chats, since, ready, inView),
+    since: sinceLook(model, chats, since, ready),
     left: whatIsLeft(model),
     folders: model.ownProjects.length ? null : foundFolders(model),
   };
 }
 
-// How many cards fit above the list with at least a few of its lines in sight. scale: of the text, against that of a small window.
-export const roomFor = (height: number, scale = 1): number => Math.max(2, Math.min(4, Math.floor((height / scale - 380) / 152)));
+// How many cards fit above the list with at least a few of its lines in sight.
+export const roomFor = (height: number): number => Math.max(2, Math.min(4, Math.floor((height - 380) / 152)));
 
 // The new value with every part of the old one that is the same, so that a part of the screen whose data did not change is
 // not drawn again.

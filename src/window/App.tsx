@@ -952,8 +952,6 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         return void run({ type: 'move_chat_account', chatId: a.chatId, accountId: a.accountId }, `Moved ${a.name} to ${a.to}`).catch(() => {});
       case 'project':
         return void run({ type: 'create_project', name: a.project.name, repoPath: a.project.repoPath, baseBranch: a.project.baseBranch }, `Added ${a.project.name}`).catch(() => {});
-      case 'view':
-        return go(a.view);
       case 'new_chat':
         return openNewChat();
       case 'guide':
@@ -1149,7 +1147,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         )}
         <div className="mid" hidden={!!fullChat}>
           {page === 'home' && (
-            <Home model={model} view="all" conn={conn} since={since} noAccount={noAccount} onAct={onHome} onMerges={setMerges}>
+            <Home model={model} conn={conn} since={since} noAccount={noAccount} onAct={onHome} onMerges={setMerges}>
               {offbar}
               {toastBox}
             </Home>

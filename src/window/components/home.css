@@ -1,9 +1,8 @@
 /* The home screen. Values from look.css, parts from parts.css. */
 
-/* Heights are in steps of --s8 and its like, so that they grow with the text. */
 .hm-box{position:relative;flex:1;display:flex}
 .hm{flex:1;overflow-y:auto;padding:var(--s24) var(--s40)}
-.hm-in{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);align-content:start;align-items:start;gap:var(--s20) var(--s16);max-width:calc(var(--normal)*114);min-height:100%;margin:0 auto}
+.hm-in{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(0,1fr);align-content:start;align-items:start;gap:var(--s20) var(--s16);max-width:1600px;min-height:100%;margin:0 auto}
 .hm-in.narrow{grid-template-columns:minmax(0,1fr)}
 .hm-in>:not(.hm-col){grid-column:1/-1}.hm-in>.ui-empty{align-self:center}
 .hm-col{display:flex;flex-direction:column;gap:var(--s16)}

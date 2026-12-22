@@ -81,7 +81,7 @@ describe('needs you', () => {
   it('sends the user to where a chat outside the app asks, found there or one the app had already, and says for how long it waits', () => {
     const quiet = quietDay();
     const model = modelOf(quiet.state);
-    const h = homeOf(model, 'all', none, quiet.since);
+    const h = homeOf(model, none, quiet.since);
     expect([h.title, model.dot(model.chat('q-returns')!)]).toEqual(['One chat needs you', 'waiting']);
     expect(h.needs).toMatchObject([{ id: 'q-returns', word: 'Asks you', text: 'It has waited for your answer in its terminal window for 6 min.', ask: null, pending: null, can: null }]);
     expect(needCards(modelOf(day('first').state))[0]).toMatchObject({ id: 'f-1', text: 'It has waited for your answer in its terminal window for 4 min.' });
@@ -126,7 +126,7 @@ it('the lines of a list hold still under the pointer: one that is over keeps its
 });
 
 describe('the line under the title', () => {
-  const line = (s: ClientState, view = 'all') => homeOf(modelOf(s), view, none, ago(0)).line;
+  const line = (s: ClientState) => homeOf(modelOf(s), none, ago(0)).line;
   const account = (s: ClientState, id: string, x: Partial<AccountLimits>, a: Partial<Account> = {}): ClientState => ({
     ...s,
     app: { ...s.app!, accounts: s.app!.accounts.map((y) => (y.id === id ? { ...y, ...a } : y)), limits: s.app!.limits.map((l) => (l.accountId === id ? { ...l, ...x } : l)) },
@@ -158,7 +158,7 @@ describe('the line under the title', () => {
 it('a chat stands in the same group here and on the map, whoever opened it there', () => {
   for (const data of [withQuietDay(makeDemo(NOW), NOW), withDay(withSwarm(makeDemo(NOW), NOW), 'heavy', NOW), withMapDay(makeDemo(NOW), NOW)]) {
     const model = modelOf(data.events.reduce(reduce, initialState));
-    const h = homeOf(model, 'all', none, ago(0));
+    const h = homeOf(model, none, ago(0));
     const areas = model.projects.flatMap((p) => areasOf(model, p));
     const at = (id: string) => areas.find((a) => a.chats.some((c) => c.id === id))!;
     const rows = [...h.work, ...h.quiet.rows];
@@ -175,7 +175,7 @@ describe('since you last looked', () => {
     const asks = mergeAsks(model);
     const cost = state.app!.tasks.find((t) => t.name === 'Cost report')!.id;
     const merges: Merges = new Map([[asks.find((a) => a.taskId === cost)!.key, { step: 'ready', way: 'merge' }]]);
-    const h = homeOf(model, 'all', merges, since);
+    const h = homeOf(model, merges, since);
     expect(h.title).toBe('Nothing needs you');
     expect(h.since.map((r) => [r.name, r.text, r.act, !!r.trail])).toEqual([
       ['Rate limits', 'Merged into main', null, false],
@@ -184,9 +184,9 @@ describe('since you last looked', () => {
       ['Offline mode', 'Claude Personal was full, it went on in Claude Work', null, false],
       ['Move orders to Postgres', '2 of 50 agents failed, the chat went on', 'Look', true],
     ]);
-    expect(homeOf(model, 'all', merges, ago(0)).since).toEqual([]);
+    expect(homeOf(model, merges, ago(0)).since).toEqual([]);
     // A chat that works again is no news.
-    expect(homeOf(modelOf(change(state, `${cost}-code`, { state: 'working' })), 'all', none, since).since.map((r) => r.name)).not.toContain('Cost report');
+    expect(homeOf(modelOf(change(state, `${cost}-code`, { state: 'working' })), none, since).since.map((r) => r.name)).not.toContain('Cost report');
   });
 
   it('counts from when the window went to the back, but a short look elsewhere is the same look', () => {
@@ -255,41 +255,32 @@ describe('home', () => {
 
   it('keeps every part that did not change, so that it is not drawn again', () => {
     const { state, since } = day('heavy');
-    const was = homeOf(modelOf(state), 'all', none, since);
-    const next = share(was, homeOf(modelOf(change(state, 'found-8', { step: { text: 'Reading other.log', since: ago(0) } })), 'all', none, since));
+    const was = homeOf(modelOf(state), none, since);
+    const next = share(was, homeOf(modelOf(change(state, 'found-8', { step: { text: 'Reading other.log', since: ago(0) } })), none, since));
     expect(next.needs).toBe(was.needs);
     expect(next.work.filter((r, i) => r !== was.work[i]).map((r) => r.does)).toEqual(['Reading other.log']);
-    expect(share(was, homeOf(modelOf(state), 'all', none, since))).toBe(was);
+    expect(share(was, homeOf(modelOf(state), none, since))).toBe(was);
   });
 
   it('says that nothing is open only when nothing is', () => {
     const { state, since } = day('calm');
     const only = (x: Partial<Chat>[]) => ({ ...state, app: { ...state.app!, tasks: [], chats: x.map((c, i) => ({ ...state.app!.chats[0]!, taskId: null, parentId: null, step: null, agents: undefined, id: `c${i}`, ...c })) } });
-    const open = (s: ClientState) => homeOf(modelOf(s), 'all', none, since).open;
+    const open = (s: ClientState) => homeOf(modelOf(s), none, since).open;
     expect(open(only([]))).toBe(false);
     for (const st of ['idle', 'starting', 'waiting_for_chat'] as ChatState[]) expect(open(only([{ state: st }])), st).toBe(true);
   });
 
-  it('shows one project alone, and says what waits in the others', () => {
-    const { state, since } = day('heavy');
-    const all = homeOf(modelOf(state), 'all', none, since);
-    const shop = homeOf(modelOf(state), 'p-shop', none, since);
-    expect(shop.title).toBe('Three chats need you in Shop');
-    expect(shop.elsewhere + shop.needs.length).toBe(all.needs.length);
-    expect(shop.work.every((r) => r.projectId === 'p-shop')).toBe(true);
-  });
-
   it('has a line for all that works, and one folded line for the chats at rest', () => {
     const { state, since } = quietDay();
-    const h = homeOf(modelOf(state), 'all', none, since);
+    const h = homeOf(modelOf(state), none, since);
     expect(h.work).toMatchObject([{ where: 'web-shop, in your terminal', does: '1 agent at work', time: '3 min', state: 'working' }]);
     expect([h.quiet.text, h.quiet.rows.length, h.quiet.rows[0]!.time]).toEqual(['Eight quiet chats, the last one 13 h ago', 8, '13 h']);
     const busy = day('calm');
-    const work = homeOf(modelOf(busy.state), 'all', none, busy.since).work;
+    const work = homeOf(modelOf(busy.state), none, busy.since).work;
     expect(work[0]).toMatchObject({ name: 'Move orders to Postgres', where: 'Shop', taskId: 't-sw0' });
   });
 
-  it('fits fewer cards into a small window, and as few when its text is larger', () => {
-    expect([roomFor(712), roomFor(844), roomFor(1274), roomFor(1274, 19 / 14)]).toEqual([2, 3, 4, 3]);
+  it('fits fewer cards into a small window', () => {
+    expect([roomFor(712), roomFor(844), roomFor(1274)]).toEqual([2, 3, 4]);
   });
 });
