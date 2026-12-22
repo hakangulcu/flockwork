@@ -1181,13 +1181,14 @@ it('a try that worked counts for that limit only: at the next one the user first
   expect(done('A')).toBe(2);
 });
 
-it.each(['written in the app', 'typed on its screen'])("a user's try that works at the limit of a model starts nothing that waits in another chat, and is no word of room (%s)", async (how) => {
+it.each(['written in the app', 'typed on its screen', 'typed, and only a refusal says that it is full'])("a user's try that works at the limit of a model starts nothing that waits in another chat, and is no word of room (%s)", async (how) => {
   looked.open();
   const until = soon(50 * HOUR);
-  reads({ Work: { sonnetUntil: until }, Personal: { sonnetUntil: until } });
+  const refusal = how.includes('refusal');
+  reads({ Work: refusal ? {} : { sonnetUntil: until }, Personal: { sonnetUntil: until } });
   await Promise.all(['Work', 'Personal'].map(read));
   h.scripts.set('A', (_p, ctx) => (prompts('A').length > 1 ? 'done' : (ctx.emit({ type: 'works' }), ctx.emit({ type: 'account_limit', resetsAt: until, model: 'sonnet' }), '')));
-  await failure(send('A', 'one'));
+  if (!refusal) await failure(send('A', 'one'));
   await send('A', 'the job');
   await h.waitFor(() => prompts('A').length === 1 && h.chat('A').state === 'account_limit', 'its cut turn waits');
   if (how.startsWith('typed')) {

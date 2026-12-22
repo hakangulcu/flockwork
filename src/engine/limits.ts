@@ -580,7 +580,9 @@ export class AtLimit {
   }
 
   // Clears a single model's block on this account (e.g. after a turn with that model succeeded early) and frees chats waiting on it.
+  // Not while work waits for that model that would go on by itself: only the reset or a reading says that it has room for that.
   private clearModelBlocked(accountId: Id, model: string): void {
+    if ([...this.host.chats.values()].some((c) => this.wait(c.id)?.model === model && this.goesOnAlone(c, this.host.runtime(c.id)))) return;
     if (!this.host.readings.clearModel(accountId, model)) return;
     const waits: WaitsOn[] = [];
     for (const chat of this.host.chats.values()) {
