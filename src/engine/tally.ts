@@ -8,6 +8,7 @@ import { setImmediate as breath } from 'node:timers/promises';
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import { usedAccount, type Chat, type EngineEvent, type Id, type Provider, type Task, type TaskProgress, type UseState } from '../shared/protocol.js';
 import type { ImportedTranscriptEntry, TurnUsage, Used } from './adapters/types.js';
+import { appError } from '../shared/clean.js';
 import { agentNews } from './agent-files.js';
 import { Progress, progressOf, type Kept, type Stall } from './progress.js';
 import type { Store } from './store.js';
@@ -35,6 +36,7 @@ export interface TallyDeps {
   provider(accountId: Id): Provider | undefined;
   sessionFile(accountId: Id, sessionId: string, cwd: string): string | null; // of a chat, where its CLI keeps it
   emit(event: EngineEvent): void;
+  log?(line: string): void;
 }
 
 // A session whose agents may still write. A chat that moved has two for a while: what they use is of the account it ran on.
@@ -221,11 +223,24 @@ export class Tally {
       await breath();
       if (this.closed) return;
       const { key, rows } = this.late[0]!;
-      for (const since = performance.now(); n < rows.length && performance.now() - since < WORK_MS; n += 50) this.write(rows.slice(n, n + 50));
-      if (n < rows.length) continue;
-      this.deps.store.db.prepare('DELETE FROM settings WHERE key = ?').run(key);
-      this.late.shift();
+      const kept = this.tryTo(() => {
+        for (const since = performance.now(); n < rows.length && performance.now() - since < WORK_MS; n += 50) this.write(rows.slice(n, n + 50));
+        if (n >= rows.length) this.deps.store.db.prepare('DELETE FROM settings WHERE key = ?').run(key);
+      });
+      if (kept && n < rows.length) continue;
+      this.late.shift(); // not kept: its setting is still there, and the next start of the app writes it
       n = 0;
+    }
+  }
+
+  // What a timer or the end of the app writes. On a full disk that fails, and nothing may end with it.
+  private tryTo(write: () => void): boolean {
+    try {
+      write();
+      return true;
+    } catch (err) {
+      this.deps.log?.(`keeping what the chats used failed: ${appError(err)}`);
+      return false;
     }
   }
 
@@ -267,10 +282,16 @@ export class Tally {
 
   // Once a day, what is too old.
   private async prune(): Promise<void> {
+    if (!this.loaded || this.pruning || this.deps.now() - Number(this.deps.store.setting('usePruned') ?? 0) < PRUNE_MS) return;
+    this.pruning = true;
+    await this.dropOld()
+      .catch((err: unknown) => this.deps.log?.(`dropping what is too old failed: ${appError(err)}`)) // again at the next tick
+      .finally(() => (this.pruning = false));
+  }
+
+  private async dropOld(): Promise<void> {
     const { store } = this.deps;
     const now = this.deps.now();
-    if (!this.loaded || this.pruning || now - Number(store.setting('usePruned') ?? 0) < PRUNE_MS) return;
-    this.pruning = true;
     const [some, files, worked] = [
       store.db.prepare('DELETE FROM used WHERE id = ?'),
       store.db.prepare('DELETE FROM agent_files WHERE at < ?'),
@@ -290,7 +311,6 @@ export class Tally {
       await breath();
     }
     if (!this.closed) store.putSetting('usePruned', String(now));
-    this.pruning = false;
   }
 
   /* ---------- the task that it was for ---------- */
@@ -384,7 +404,7 @@ export class Tally {
 
   private tick(): void {
     const now = this.deps.now();
-    this.deps.store.atomic(() => this.use.tick(now));
+    this.tryTo(() => this.deps.store.atomic(() => this.use.tick(now)));
     void this.prune();
     const working = new Map<Id, Chat[]>();
     for (const c of this.deps.chats()) if (c.taskId && c.state === 'working') working.set(c.taskId, [...(working.get(c.taskId) ?? []), c]);
@@ -468,18 +488,19 @@ export class Tally {
   }
 
   private keep(moved: readonly TaskProgress[]): void {
-    this.deps.store.atomic(() => {
+    const write = () => {
       for (const { taskId } of moved) {
         const last = this.progress.last(taskId);
         if (last) this.keepLast.run(taskId, JSON.stringify(last));
       }
-    });
+    };
+    this.tryTo(() => this.deps.store.atomic(write));
   }
 
   shutdown(): void {
     if (this.closed) return;
     const { store } = this.deps;
-    store.atomic(() => {
+    const write = () => {
       this.use.tick(this.deps.now());
       const cut: Id[] = [];
       for (const [id, told] of this.live) {
@@ -489,7 +510,8 @@ export class Tally {
         if (told.whole) cut.push(id);
       }
       store.putSetting(CUT, JSON.stringify(cut));
-    });
+    };
+    this.tryTo(() => store.atomic(write));
     this.keep(this.state().progress);
     this.closed = true;
     clearInterval(this.ticker);

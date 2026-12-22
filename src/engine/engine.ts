@@ -1205,6 +1205,7 @@ export class Engine {
         return (account && this.adapters[account.provider]?.sessionFile?.(account, sessionId, cwd)) ?? null;
       },
       emit: (event) => this.emit(event),
+      log: (line) => this.log(line),
     });
     this.tally.cutByEnd(cutByEnd);
     this.onEvent((e) => this.tally.hears(e));

@@ -88,6 +88,7 @@ describe('the disk is full', () => {
     const room = commitsFail(h);
     answer.open();
     await h.waitFor(() => h.chat('A').state === 'finished_unread', 'the turn ended');
+    await (h.engine as unknown as { outside: { look(): Promise<void> } }).outside.look(); // from a timer: nobody would catch it
     room();
     await h.cmd({ type: 'send', chatId: id, text: 'still there?' });
     await h.waitFor(() => h.turns.length === 2 && h.chat('A').state === 'finished_unread', 'the next turn');
