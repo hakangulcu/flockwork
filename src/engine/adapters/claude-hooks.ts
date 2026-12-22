@@ -14,6 +14,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { READER_SUBAGENT_HOOK, type Json } from './claude-common.js';
+import { wholeJson } from '../../shared/text.js';
 
 export interface HookCall {
   event: string; // the hook's name; 'StatusLine' for the status line's data
@@ -65,7 +66,7 @@ export class HookServer {
         event: req.url === '/status' ? 'StatusLine' : String(body.hook_event_name),
         body,
         // Empty when there is nothing to say: the CLI shows the text of some answers to the user.
-        reply: (answer) => void (res.writableEnded || res.writeHead(200, { 'content-type': 'application/json' }).end(answer && JSON.stringify(answer))),
+        reply: (answer) => void (res.writableEnded || res.writeHead(200, { 'content-type': 'application/json' }).end(answer && wholeJson(answer))),
         onDropped: (then) => void res.on('close', () => res.writableFinished || then()),
       });
     });

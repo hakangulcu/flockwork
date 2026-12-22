@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { ChatProcessEvent } from './types.js';
 import { IMAGE_MAX_BYTES, megabytes, type Effort } from '../../shared/protocol.js';
+import { cutTo } from '../../shared/text.js';
 
 // Delivers chat events to listeners. Events raised before anyone listens are kept and handed
 // to the first listener, so the core never misses the 'session' event that comes right after start().
@@ -468,12 +469,12 @@ export function imageNote(base64: string): string {
 
 // Caps long imported text or tool output so one giant block does not bloat SQLite or the window.
 export function capText(text: string, max: number): string {
-  return text.length <= max ? text : `${text.slice(0, max)}\n… (truncated)`;
+  return text.length <= max ? text : `${cutTo(text, max)}\n… (truncated)`;
 }
 
 // Truncates oversized string fields inside imported tool_call inputs (bounded depth and array length).
 export function sanitizeValue(value: unknown, maxString = 4_000, depth = 0): unknown {
-  if (typeof value === 'string') return value.length <= maxString ? value : `${value.slice(0, maxString)}…`;
+  if (typeof value === 'string') return value.length <= maxString ? value : `${cutTo(value, maxString)}…`;
   if (depth >= 4 || value === null || typeof value !== 'object') return value;
   if (Array.isArray(value)) return value.slice(0, 50).map((v) => sanitizeValue(v, maxString, depth + 1));
   const out: Record<string, unknown> = {};

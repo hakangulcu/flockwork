@@ -5,6 +5,7 @@ import { onlyAnswers } from '../shared/ranks.js';
 import { closeMaterial } from './ranks.js';
 import type { Account, AccountLimits, Chat, Effort, Id, LimitWindow, ModelInfo, Project, Provider, Task, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
 import { claudeFamily, claudeModelKey, modelLimitLabel } from '../shared/models.js';
+import { cutTo } from '../shared/text.js';
 import { EFFORTS, nearest } from './adapters/common.js';
 import { accountRefusal, type MergedRules } from './rules.js';
 
@@ -287,7 +288,7 @@ export interface HandoverBriefInput {
 const oneLine = (text: string): string => text.replace(/[\s\x85]+/g, ' ').trim();
 const trim = (text: string, max: number): string => {
   const s = text.trim();
-  return s.length <= max ? s : `${s.slice(0, max - 1).trimEnd()}…`;
+  return s.length <= max ? s : `${cutTo(s, max - 1).trimEnd()}…`;
 };
 const byteLen = (text: string): number => Buffer.byteLength(text, 'utf8');
 
@@ -360,7 +361,7 @@ function cutBytes(text: string, limit: number): string {
     if (byteLen(text.slice(0, mid)) <= budget) lo = mid;
     else hi = mid - 1;
   }
-  return text.slice(0, lo) + suffix;
+  return cutTo(text, lo) + suffix;
 }
 
 // Builds a bounded, factual summary from Orchestrator's own records for a chat starting a fresh session
