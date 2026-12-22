@@ -999,9 +999,9 @@ it('gives a message to the chat that wrote it, not to the one that its terminal 
   const tells = () => h.engine.snapshot().messages.filter((m) => m.kind === 'tell').map((m) => [m.from, m.to]);
   await h.waitFor(() => chats().length === 2, 'the two that are open');
   await looks();
-  expect(tells()).toEqual([]);
+  expect(tells().flat()).not.toContain(h.chat('Holiday card').id); // its file may have been found already, closed as it is
   planner.goTo('s-plan'); // /resume
-  await h.waitFor(() => tells().length, 'the message');
+  await h.waitFor(() => h.chat('Planner') && tells().length, 'the message');
   expect(tells()).toEqual([[h.chat('Planner').id, h.chat('Builder').id]]);
 });
 
