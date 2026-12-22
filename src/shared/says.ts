@@ -123,7 +123,8 @@ export function taskSays(chats: readonly Chat[], messages: readonly Message[] = 
   if (!best) return null;
   if (best.kind === 'said' && best.at && !goesOn && onlyReady(best.text)) {
     const coders = new Set(chats.filter((c) => c.isCoder).map((c) => c.id));
-    const did = said.filter((s) => s.chatId !== best.chatId && !s.goesOn && !s.old && !onlyReady(s.text));
+    const later = new Set(chats.filter((c) => (c.words?.orderAt ?? '') > best.at!).map((c) => c.id)); // a newer order: "ready" was about the answer before it
+    const did = said.flatMap(({ old, ...s }) => (s.chatId !== best.chatId && !s.goesOn && (!old || later.has(s.chatId)) && !onlyReady(s.text) ? [s] : []));
     const his = newest(did.filter((s) => coders.has(s.chatId))) ?? newest(did);
     if (his) return { ...his, over: { chatId: best.chatId, at: best.at } };
   }

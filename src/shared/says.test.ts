@@ -107,6 +107,11 @@ describe('the line of a task', () => {
     // What tells something stays, and so does the lead's word when nobody has a better one.
     for (const text of ['It is ready, but two tests fail.', 'The list is sorted.', 'No.']) expect(says(text)).toMatchObject({ chatId: 'lead' });
     expect(says('It is ready for you.', { ...ended, state: 'working' })).toMatchObject({ chatId: 'lead' });
+    // A new order after that word changes nothing of what the word was about; one before it does.
+    const again = (min: number) => says('It is ready for you.', { ...ended, words: heard({ ...ended.words! }, order('Now run all tests.'), ago(min), 9) });
+    expect(again(1)).toMatchObject({ chatId: 'coder', text: 'A refund now goes back over all cards of an order.' });
+    expect(again(1)!.old).toBeUndefined();
+    expect(again(3)).toMatchObject({ chatId: 'lead' });
   });
 });
 
