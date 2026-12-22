@@ -1,0 +1,18 @@
+// The way he went at the right: a press on the page begins it anew, a press inside goes one further, Esc goes back one, and
+// from the first one out. Pure.
+import { keyOf, sameThing, type Thing } from './thing';
+
+export type Path = readonly Thing[]; // the last one shows
+const LONGEST = 30;
+
+export const shownOf = (path: Path): Thing | null => path.at(-1) ?? null;
+// The one that shows, pressed again: it stays, with the way back, and goes to the line that was asked for.
+export const begin = (path: Path, t: Thing): Path => (sameThing(shownOf(path), t) ? [...path.slice(0, -1), t] : [t]);
+// One that he came by already is not opened twice: from there on the way is another.
+export function further(path: Path, t: Thing): Path {
+  if (sameThing(shownOf(path), t)) return begin(path, t);
+  return [...path.filter((x) => keyOf(x) !== keyOf(t)), t].slice(-LONGEST);
+}
+export const back = (path: Path): Path => path.slice(0, -1);
+// Without what is gone, so that Esc never leads to an empty place.
+export const still = (path: Path, there: (t: Thing) => boolean): Path => (path.every(there) ? path : path.filter(there));

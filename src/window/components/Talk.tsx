@@ -1,12 +1,14 @@
 // A chat as messages: what the user wrote in a bubble at the right, what the chat says as plain text, and its steps folded to
 // one line that opens (steps.ts). Only the rows in view are drawn. What it asks, and the text field, stand below (ChatFoot.tsx).
-import { useMemo, useReducer, useState } from 'react';
+import { useMemo, useReducer, useRef, useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
 import { workingAgents } from '../agents';
 import { Model, askedTo, awaitsAnswer, clock, isRunning, shortPath } from '../model';
 import { buildRows, duration, groupLabel, mainArg, toolName, type ToolCall, type ToolItem } from '../rows';
 import { alone, sayOf, seqOf, talkRows, type Step, type Steps, type TalkRow } from '../steps';
 import { DiffView, FirstMessage, Folded, FromChat, Img, ShellRow, inputOf, isUnfolded, setUnfolded, useUnfolded, type Run } from './chat';
+import { useBeside } from '../state/live';
+import type { Mem } from '../side/places';
 import { Gap, useLines } from './Gap';
 import { Icon } from './icons';
 import { Markdown } from './Markdown';
@@ -14,9 +16,14 @@ import { Sign } from './parts';
 import { TrailButton } from './TrailButton';
 import { Transcript } from './Transcript';
 
-// place: the line to show first.
-export function Talk({ model, c, run, place: from, onOpenChat }: { model: Model; c: Chat; run: Run; place?: number; onOpenChat(id: Id): void }) {
-  const { events, lead, place, end, begin, fill, times } = useLines(model, c, from);
+// place: the line to show first. mem: where he left it, when there is no such line, and where he is now. writes: what is being
+// written shows behind the rest.
+export function Talk({ model, c, run, place: from, mem, writes, onOpenChat }: { model: Model; c: Chat; run: Run; place?: number; mem?: Mem; writes?: boolean; onOpenChat(id: Id): void }) {
+  const [left] = useState(() => (from === undefined ? mem?.current : null) ?? null);
+  const { events, lead, place, end, begin, fill, times } = useLines(model, c, from ?? left?.seq);
+  const there = useRef(!left);
+  if (place !== undefined) there.current = true; // until its lines are here, the place that he left is still the one to keep
+  const writing = useBeside(c.id).live.assistant_text;
   // A chat between turns, stopped or crashed runs no tool: a call left without a result shows as stopped.
   const live = isRunning(c) || awaitsAnswer(c) || (c.openElsewhere && c.state === 'working');
   const agents = workingAgents(c).map((x) => x.callId).join('\n');
@@ -24,13 +31,15 @@ export function Talk({ model, c, run, place: from, onOpenChat }: { model: Model;
   const info = model.infoOf(c);
   const waiting = [...info.open, ...info.asks].map((x) => x.requestId).join('\n');
   const [folds, folded] = useReducer((n: number) => n + 1, 0);
-  const [came, setCame] = useState(true); // the steps that the user came for show, until they fold them
+  const [came, setCame] = useState(!left); // the steps that the user came for show, until they fold them
   const { rows, goal } = useMemo(() => {
     const wait = new Set(waiting.split('\n'));
     const goal = place !== undefined && came ? talkRows(built, wait).findLast((r) => seqOf(r.key) <= place)?.key : undefined;
     return { goal, rows: talkRows(built, wait, (r) => r.key === goal || opened(r)) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [built, waiting, folds, place, came]);
+
+  const all = useMemo<TalkRow[]>(() => (writes && writing ? [...rows, { kind: 'text', key: `${c.id}/live:text`, text: writing }] : rows), [rows, writes, writing, c.id]);
 
   const unfold = (row: Steps, on: boolean) => {
     if (!on) setCame(false);
@@ -106,19 +115,19 @@ export function Talk({ model, c, run, place: from, onOpenChat }: { model: Model;
         );
     }
   };
-  return <Transcript rows={rows} draw={draw} place={place} times={times} end={end} empty={<FirstMessage model={model} c={c} loading={!events} />} />;
+  return <Transcript rows={all} draw={draw} place={place} off={times ? undefined : left?.off} mem={there.current ? mem : undefined} times={times} end={end} empty={<FirstMessage model={model} c={c} loading={!events} />} />;
 }
 
 /* ---------- its steps ---------- */
 
 // Steps are named after the first one, and older lines can put more in front of it.
-const namesOf = (row: Steps) => row.steps.map((s) => `st:${s.kind === 'tool' ? s.tool.key : s.key}`);
-const opened = (row: Steps) => namesOf(row).some(isUnfolded);
+export const namesOf = (row: Steps) => row.steps.map((s) => `st:${s.kind === 'tool' ? s.tool.key : s.key}`);
+export const opened = (row: Steps) => namesOf(row).some(isUnfolded);
 
 const SIGN = { running: ['working', 'Running'], ok: ['done', 'Done'], failed: ['crashed', 'Failed'], stopped: ['new', 'Stopped before it finished'] } as const;
 const Status = ({ status }: { status: ToolCall['status'] }) => <Sign is={SIGN[status][0]} title={SIGN[status][1]} />;
 
-function StepsRow({ row, run, open, onOpen }: { row: Steps; run: Run; open: boolean; onOpen(open: boolean): void }) {
+export function StepsRow({ row, run, open, onOpen }: { row: Steps; run: Run; open: boolean; onOpen(open: boolean): void }) {
   const { text, state, failed } = sayOf(row.steps);
   const one = alone(row);
   return (
@@ -138,7 +147,7 @@ function StepsRow({ row, run, open, onOpen }: { row: Steps; run: Run; open: bool
   );
 }
 
-function StepRow({ step, run }: { step: Step; run: Run }) {
+export function StepRow({ step, run }: { step: Step; run: Run }) {
   const [open, setOpen] = useUnfolded(step.key);
   if (step.kind === 'tool') return <ToolRow item={step} run={run} />;
   if (step.kind === 'permission') return <p className="told">{askedTo(step.tool, step.input)}</p>;
