@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ALLOW_HOLD_MS, mayAllow } from '../allowGuard';
+import { ALLOW_HOLD_MS, mayAllow, standing, type Place, type Stood } from '../allowGuard';
 import { makeDemo } from '../demo/data';
 import { Model } from '../model';
 import { buildPaletteItems, filterPalette, resolvePaletteSelection, stepPaletteSelection } from '../palette';
@@ -196,6 +196,27 @@ describe('panel sizes', () => {
     const approvedAt = t0 + 2_000;
     expect(mayAllow({ shownAt: t0, lastAllowAt: approvedAt }, { detail: 1 }, approvedAt + ALLOW_HOLD_MS - 1)).toBe(false);
     expect(mayAllow({ shownAt: t0, lastAllowAt: approvedAt }, { detail: 1 }, approvedAt + ALLOW_HOLD_MS)).toBe(true);
+  });
+
+  it('takes a press only where the button stood for the short moment, whoever moved it, and also when it was not to be seen meanwhile', () => {
+    const at = (y: number): Place => [300, y, 360, y + 24];
+    // It is looked at again and again, here every 100 ms, and at the press, 60 ms after the last of these.
+    const press = (places: readonly (Place | null)[], key = 'allow') => {
+      let stood: Stood | null = null;
+      places.slice(0, -1).forEach((p, i) => (stood = standing(stood, 'allow', p, 100 * i)));
+      const now = 100 * (places.length - 2) + 60;
+      stood = standing(stood, key, places.at(-1)!, now);
+      return !!stood && mayAllow({ shownAt: stood.since, lastAllowAt: 0 }, { detail: 1 }, now);
+    };
+    const still = Array<Place>(15).fill(at(500));
+    expect(press([...still, at(500)])).toBe(true);
+    expect(press([...still, at(501)])).toBe(true); // half a pixel here and there is no move
+    expect(press([...still, at(688)])).toBe(false); // since the last look
+    expect(press([...still, at(688), at(688), at(688)])).toBe(false);
+    expect(press([...still, ...Array<Place>(9).fill(at(688))])).toBe(true);
+    expect(press([...still, ...still.map((_, i) => at(500 + i)), at(515)])).toBe(false); // slowly, a pixel at a time
+    expect(press([...still, null, at(500), at(500)])).toBe(false); // the map was seen from far
+    expect(press([...still, at(500)], 'the next request')).toBe(false);
   });
 
   it('counts a press only when it began on the same action, after the short moment', () => {
