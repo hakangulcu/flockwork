@@ -206,7 +206,7 @@ function accept(root: string, cli: Cli, version: string): string {
     return changed !== text;
   };
   if (!change(cli.list.file, new RegExp(`(${cli.list.name} = \\[[^\\]]*)\\]`), `$1, '${version}']`)) throw new Error(`${cli.list.name} is not in ${cli.list.file} any more: add ${version} by hand.`);
-  const readme = change('README.md', new RegExp(`(\`${cli.command}\`[^\`]* to )\\d+(?:\\.\\d+)*`), `$1${version}`);
+  const readme = change('README.md', new RegExp(`(\`${cli.command}\` \\([^)]*–)\`[\\d.]+\``), `$1\`${version}\``);
   return `Added ${version} to ${cli.list.name} in ${cli.list.file}${readme ? ' and to README.md' : '. README.md names the tested versions too: change it by hand'}.`;
 }
 
