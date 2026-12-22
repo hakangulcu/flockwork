@@ -3674,10 +3674,15 @@ describe('moving a chat to another account', () => {
       ...fs.readdirSync(path.join(dir, '.gemini', 'antigravity-cli', 'brain')).filter((f) => f.includes('.orchestrator-aside-')),
     ];
 
+    // The state alone does not say it: a chat that nobody read is still finished from the turn before.
+    const turn = async (name: string, text: string) => {
+      await h.cmd({ type: 'send', chatId: h.chat(name).id, text });
+      await h.waitFor(() => h.turns.some((t) => t.chat === name && t.prompt.includes(text) && t.result) && h.chat(name).state === 'finished_unread', `the end of "${text}"`);
+    };
+
     // 1. Work on A: creates session sid and writes "said-on-a".
     h.scripts.set('Gem', (p) => `ok: ${p}`);
-    await h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'hello on A' });
-    await h.waitFor(() => h.chat('Gem').state === 'finished_unread', 'turn on A');
+    await turn('Gem', 'hello on A');
     const sid = h.chat('Gem').sessionId!;
     {
       const db = new DatabaseSync(dbPathOf(home, sid));
@@ -3689,8 +3694,7 @@ describe('moving a chat to another account', () => {
 
     // Move A -> B, work on B so B's copy advances with "said-on-b".
     await h.cmd({ type: 'move_chat_account', chatId: h.chat('Gem').id, accountId: bId });
-    await h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'work on B' });
-    await h.waitFor(() => h.chat('Gem').state === 'finished_unread', 'turn on B');
+    await turn('Gem', 'work on B');
     {
       const db = new DatabaseSync(dbPathOf(bDir, sid));
       db.exec("PRAGMA journal_mode = WAL; INSERT INTO notes VALUES ('said-on-b');");
@@ -3707,15 +3711,13 @@ describe('moving a chat to another account', () => {
     expect(fs.readFileSync(brainLogOf(home, sid), 'utf8')).toContain('said-on-b');
 
     // Once the chat takes up work back on A, the set-aside files are deleted and A knows what was said on B.
-    await h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'back on A' });
-    await h.waitFor(() => h.chat('Gem').state === 'finished_unread', 'turn back on A');
+    await turn('Gem', 'back on A');
     expect(asideFilesIn(home)).toEqual([]);
     expect(readNotes(dbPathOf(home, sid))).toEqual(['said-on-a', 'said-on-b']);
 
     // 2. Move A -> B -> A again, where agy on A rejects session/load (SessionLoadError) -> old copy on A is put back intact, falls back to summary.
     await h.cmd({ type: 'move_chat_account', chatId: h.chat('Gem').id, accountId: bId });
-    await h.cmd({ type: 'send', chatId: h.chat('Gem').id, text: 'more on B' });
-    await h.waitFor(() => h.chat('Gem').state === 'finished_unread', 'second turn on B');
+    await turn('Gem', 'more on B');
     {
       const db = new DatabaseSync(dbPathOf(bDir, sid));
       db.exec("INSERT INTO notes VALUES ('said-on-b-round-2');");
@@ -3746,8 +3748,7 @@ describe('moving a chat to another account', () => {
     // 3. Exit inside the first turn on a copied session before sessionOpened (Fault #1 & #2):
     // First test a killed process (SIGKILL) keeps the copy; then a non-zero exit before opening clears r.given, falls back, and delivers the user's message with the summary!
     h.scripts.set('ExitFirst', (p) => `ok: ${p}`);
-    await h.cmd({ type: 'send', chatId: h.chat('ExitFirst').id, text: 'seed exit test' });
-    await h.waitFor(() => h.chat('ExitFirst').state === 'finished_unread', 'seed turn');
+    await turn('ExitFirst', 'seed exit test');
     const sidExit = h.chat('ExitFirst').sessionId!;
     {
       const db = new DatabaseSync(dbPathOf(home, sidExit));
@@ -3789,8 +3790,7 @@ describe('moving a chat to another account', () => {
     //    AND manual edit on A while chat is on B leaves A untouched and uses summary;
     //    AND an unfinished write-ahead geminiPlan in SQLite is undone on engine restart.
     h.scripts.set('Manual', (p) => `ok: ${p}`);
-    await h.cmd({ type: 'send', chatId: h.chat('Manual').id, text: 'start manual' });
-    await h.waitFor(() => h.chat('Manual').state === 'finished_unread', 'manual on A');
+    await turn('Manual', 'start manual');
     const sid2 = h.chat('Manual').sessionId!;
     {
       const db = new DatabaseSync(dbPathOf(home, sid2));
@@ -3803,8 +3803,7 @@ describe('moving a chat to another account', () => {
     await h.cmd({ type: 'move_chat_account', chatId: h.chat('Manual').id, accountId: cId });
     expect(fs.existsSync(dbPathOf(cDir, sid2))).toBe(true);
     expect(fs.existsSync(dbPathOf(bDir, sid2))).toBe(false);
-    await h.cmd({ type: 'send', chatId: h.chat('Manual').id, text: 'work on C' });
-    await h.waitFor(() => h.chat('Manual').state === 'finished_unread', 'manual on C');
+    await turn('Manual', 'work on C');
     {
       const db = new DatabaseSync(dbPathOf(cDir, sid2));
       db.exec("INSERT INTO notes VALUES ('from-c');");
@@ -3861,8 +3860,7 @@ describe('moving a chat to another account', () => {
       firstMessage: null,
     });
     h.scripts.set('Edited', (p) => `ok: ${p}`);
-    await h.cmd({ type: 'send', chatId: editedChat.id, text: 'start edited' });
-    await h.waitFor(() => h.chat('Edited').state === 'finished_unread', 'edited on A');
+    await turn('Edited', 'start edited');
     const sid3 = h.chat('Edited').sessionId!;
     {
       const db = new DatabaseSync(dbPathOf(home, sid3));
@@ -3870,8 +3868,7 @@ describe('moving a chat to another account', () => {
       db.close();
     }
     await h.cmd({ type: 'move_chat_account', chatId: editedChat.id, accountId: bId });
-    await h.cmd({ type: 'send', chatId: editedChat.id, text: 'work on B' });
-    await h.waitFor(() => h.chat('Edited').state === 'finished_unread', 'edited on B');
+    await turn('Edited', 'work on B');
     {
       const db = new DatabaseSync(dbPathOf(home, sid3));
       db.exec("INSERT INTO notes VALUES ('owner-manual-edit');");
