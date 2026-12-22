@@ -73,7 +73,7 @@ if (!app.requestSingleInstanceLock({ folder })) {
   try {
     mkdirSync(path.dirname(folderFile), { recursive: true });
     if (devUrl) rmSync(folderFile, { force: true });
-    else writeFileSync(folderFile, folder);
+    else writeFileSync(folderFile, forceDemo ? `${folder}\n--demo` : folder);
   } catch (e) {
     log(`could not write ${folderFile}: ${appError(e)}`);
   }
@@ -82,17 +82,20 @@ if (!app.requestSingleInstanceLock({ folder })) {
 
 function alreadyOpen(): string {
   let openFolder: string | null = null;
+  let demo: string | undefined;
   try {
-    openFolder = readFileSync(folderFile, 'utf8');
+    [openFolder, demo] = readFileSync(folderFile, 'utf8').split('\n') as [string, string?];
   } catch {
     // an older app, or one from `npm run dev`
   }
   const [from, next] =
-    openFolder === folder
-      ? ['', 'If you just built a newer version, press Restart in its window.']
-      : openFolder
-        ? [`, from ${openFolder}`, `To use the one in ${folder}, quit the open app (Cmd+Q) and start again.`]
-        : ['', 'To use a version you just built, quit the open app (Cmd+Q) and start again.'];
+    openFolder === folder && !!demo !== forceDemo
+      ? ['', demo ? 'It shows demo data. For your own chats, quit it (Cmd+Q) and start again.' : 'It shows your own chats. For the demo, quit it (Cmd+Q) and start again.']
+      : openFolder === folder
+        ? ['', 'If you just built a newer version, press Restart in its window.']
+        : openFolder
+          ? [`, from ${openFolder}`, `To use the one in ${folder}, quit the open app (Cmd+Q) and start again.`]
+          : ['', 'To use a version you just built, quit the open app (Cmd+Q) and start again.'];
   return `Orchestrator is already open${from}. Its window is in front now. ${next}\nTo run another beside it, give it its own ORCHESTRATOR_DATA_DIR.`;
 }
 
@@ -263,12 +266,18 @@ function main() {
     return r.canceled ? null : (r.filePaths[0] ?? null);
   });
   const orchPlace = () => ({ home: app.getPath('home'), pathEnv: process.env.PATH ?? '', binary: process.execPath, folder, dataDir: app.getPath('userData') });
+  // The demo looks at this Mac, but never writes to it.
+  const onlyLooks = (action: unknown) => {
+    if (forceDemo && !['look', 'preview'].includes(String(action))) throw new Error('This is the demo: it changes nothing on this Mac. Start the app without --demo for this.');
+  };
   ipcMain.handle(CHANNELS.orchCommand, (e, action: unknown) => {
     if (!fromWindow(e)) throw new Error('Unknown sender');
+    onlyLooks(action);
     return (action === 'install' ? installOrch : action === 'remove' ? removeOrch : lookAtOrch)(orchPlace());
   });
   ipcMain.handle(CHANNELS.shellLines, (e, action: unknown, stamp: unknown) => {
     if (!fromWindow(e)) throw new Error('Unknown sender');
+    onlyLooks(action);
     const home = app.getPath('home');
     const orch = lookAtOrch(orchPlace()).file ?? path.join(home, '.local', 'bin', 'orch');
     const place = { home, shell: os.userInfo().shell || process.env.SHELL || '', env: process.env, orch };
