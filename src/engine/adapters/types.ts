@@ -251,6 +251,7 @@ export interface FollowCursor {
   gate?: boolean;
   ownTo?: number; // with `gate`: the size of the file when the app's own CLI ended, so all behind it is of an outside one
   lines?: TurnState; // of the turn that runs
+  failed?: { at: IsoTime; text: string } | null; // Gemini: the last step of the turn ended with this, and nothing came after it yet
 }
 
 // What a CLI that runs outside the app says of itself, apart from its session file.
