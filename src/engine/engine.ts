@@ -6340,9 +6340,10 @@ export class Engine {
   }
 
   // May anything more go into its running turn, whoever it is from? Not when its CLI still runs in a looser mode than the
-  // user has chosen since, or the company's rules allow: that is for the next turn, after the restart.
+  // user has chosen since, or the company's rules allow: that is for the next turn, after the restart. Nor when the turn is over
+  // and its end waits for the database: the queue goes on once that is handled.
   private takesMore(chatId: Id, r: Runtime): boolean {
-    return !!r.proc && r.inTurn && !r.interrupting && !this.stricter.looser(this.chat(chatId)) && !(this.policy.on && this.policy.stale(this.chat(chatId)));
+    return !!r.proc && r.inTurn && !r.interrupting && !this.held.waits(chatId) && !this.stricter.looser(this.chat(chatId)) && !(this.policy.on && this.policy.stale(this.chat(chatId)));
   }
 
   // Ends every waiting call of a chat, `first` with this text: its CLI reads nothing before the last one returns. The asks

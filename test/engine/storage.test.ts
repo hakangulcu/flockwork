@@ -193,6 +193,24 @@ describe('the end of a turn that cannot be written', () => {
     expect(h.turns.filter((t) => t.chat === 'A')).toHaveLength(2);
   });
 
+  it('what comes when the database is free again and the end still waits goes into no turn that is over: it gets the next one', async () => {
+    const asks = gate();
+    let got = '';
+    const { id, answer } = await working(['A', 'B'], { B: async (_p, ctx) => (await asks.promise, (got = (await ctx.call('ask', { chat: 'A', message: '1+1?' })).text)) });
+    const free = locked(h);
+    answer.open();
+    await h.waitFor(() => (h.engine as unknown as { held: { waits(id: string): boolean } }).held.waits(id), 'the end waits');
+    free();
+    asks.open();
+    await h.cmd({ type: 'send', chatId: id, text: 'and then?' });
+    await h.waitFor(() => got && h.chat('A').state === 'finished_unread', 'both have their answer');
+    expect(got).toContain('SECOND');
+    expect(h.proc('A').sentNow).toEqual([]);
+    const turns = h.turns.filter((t) => t.chat === 'A');
+    expect(turns.filter((t) => t.prompt.includes('and then?'))).toHaveLength(1);
+    expect(turnEnds()).toBe(turns.length);
+  });
+
   it('a CLI that ends meanwhile has crashed, after the end of its turn', async () => {
     const { answer } = await working(['A']);
     const free = locked(h);
