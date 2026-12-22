@@ -32,6 +32,7 @@ import {
   type ExistingChat,
   type TakenOver,
   type CoderJob,
+  type FinishBlocker,
   type FinishResult,
   type ImportChatFailure,
   type ImportChatItem,
@@ -147,7 +148,7 @@ import { ChatFinder } from './finder.js';
 import { PeerMessages } from './peers.js';
 import { OutsideFollower, ranOutside, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
-import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, pushTask, type TaskBranch, type Work } from './merge.js';
+import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, pushTask, unsureSubmodules, type TaskBranch, type Work } from './merge.js';
 import { Unreadable } from './unreadable.js';
 import {
   baseBranchProblem,
@@ -157,6 +158,7 @@ import {
   copyProblem,
   findCode,
   finishWorktree,
+  inside,
   makeWorktree,
   nestedWorktrees,
   real,
@@ -6133,10 +6135,6 @@ export class Engine {
     try {
       const check = opts.anyway && task.worktreePath ? null : await this.finishStep(task, { deleteIgnored: opts.deleteIgnored, checkOnly: true });
       if (check?.blockers.length) return this.keptOpen(task, check, 'Its chats go on.');
-      // The app cannot stop what is open elsewhere, and its folder would go under its hands.
-      const elsewhere = check && task.worktreePath ? [...this.chats.values()].filter((c) => c.taskId === task.id && c.openElsewhere) : [];
-      const busy = this.busyElsewhere(task, elsewhere);
-      if (busy) return this.keptOpen(task, busy, 'Its chats go on.');
       this.finishing.add(task.id); // from here on nothing starts in it
       const setup = this.setups.get(task.id);
       if (setup) {
@@ -6145,21 +6143,23 @@ export class Engine {
         await setup.done;
       }
       await this.endShells((id) => this.chats.get(id)?.taskId === task.id, 'The task was finished');
-      for (const c of this.chats.values()) {
-        if (!c.found || c.taskId !== task.id) continue;
-        c.taskId = null; // it goes on where the user has it open
-        this.saveChat(c);
-      }
-      await Promise.all([...this.chats.values()].filter((c) => c.taskId === task.id).map((c) => this.stopChat(c)));
+      // One that went on elsewhere meanwhile is not stopped, so that the second look sees it work.
+      const goesOn = (c: Chat) => !!check && c.openElsewhere && c.state === 'working';
+      await Promise.all([...this.chats.values()].filter((c) => c.taskId === task.id && !c.found && !goesOn(c)).map((c) => this.stopChat(c)));
       if (this.closing) throw new Error('The app is closing.');
-      // Checked again: a chat may have written something until it stopped, and one elsewhere may have gone on.
-      const out = this.busyElsewhere(task, elsewhere) ?? (check && (await this.finishStep(task, { deleteIgnored: opts.deleteIgnored, fetched: true })));
+      // Checked again: a chat may have written something until it stopped.
+      const out = check && (await this.finishStep(task, { deleteIgnored: opts.deleteIgnored, fetched: true }));
       if (out?.blockers.length) return this.keptOpen(task, out, 'Its chats were stopped; write to one to go on.');
       await this.noteMerge(task); // Finish has fetched: who waits for the merge goes on, if it is there
       const text = out?.text ?? `Finished anyway. The worktree at ${task.worktreePath} and its branch ${task.branch} stay; nothing was deleted.`;
       if (out?.removed) {
         task.worktreePath = null;
         task.codeWorktreePath = null;
+      }
+      for (const c of this.chats.values()) {
+        if (!c.found || c.taskId !== task.id) continue;
+        c.taskId = null; // it goes on where the user has it open
+        this.saveChat(c);
       }
       this.store.atomic(() => {
         task.status = 'done';
@@ -6177,14 +6177,20 @@ export class Engine {
     }
   }
 
-  // What keeps the worktree while chats that are open outside the app work in it; null when none does.
-  private busyElsewhere(task: Task, chats: Chat[]): FinishOutcome | null {
-    const blockers = chats
-      .filter((c) => c.openElsewhere && c.state === 'working')
-      .map((c) => ({ text: `"${c.name}" works in it in ${this.foundIn(c)}`, items: [], fix: 'Wait until it is done, or stop it there.' }));
-    if (!blockers.length) return null;
-    const text = `Kept the worktree at ${task.worktreePath}: ${blockers.map((b) => b.text).join('; ')}. Nothing was deleted.`;
-    return { removed: false, text, warnings: [], blockers, ignored: [], checkedAt: this.iso() };
+  // The chats open outside the app that work in the task's worktree: the app cannot stop them, and the folder would go under
+  // their hands. Found by their folder too, as one that was in the task may be in none now.
+  private async workingIn(task: Task): Promise<FinishBlocker[]> {
+    const dir = real(task.worktreePath!);
+    const found: FinishBlocker[] = [];
+    for (const c of [...this.chats.values()]) {
+      if (c.taskId !== task.id && !inside(real(c.cwd), dir)) continue;
+      const works = c.openElsewhere && c.state === 'working';
+      // The app follows no chat of a done task, so it cannot see whether this one works.
+      const unseen = !works && task.status === 'done' && c.taskId === task.id && !!c.sessionId && (await this.outside.isOpen(c).catch(() => false));
+      if (works) found.push({ text: `"${c.name}" works in it in ${this.foundIn(c)}`, items: [], fix: 'Wait until it is done, or stop it there.' });
+      if (unseen) found.push({ text: `"${c.name}" is open in it in ${this.foundIn(c)}`, items: [], fix: 'Close it there first.' });
+    }
+    return found;
   }
 
   // One look at the task's worktree, or its removal.
@@ -6200,6 +6206,7 @@ export class Engine {
       codeWorktreePath: task.codeWorktreePath,
       branch: task.branch,
       signal: this.quitting.signal,
+      inUse: () => this.workingIn(task),
       ...opts,
     });
     if (this.closing) throw new Error('The app is closing.');
@@ -6460,6 +6467,7 @@ export class Engine {
       if (state.way !== 'merge' || state.step !== 'ready') return null;
       const changed = this.changedSince(at, state);
       if (changed) return changed;
+      await this.warnOfSubmodules(task, branch, state.at);
       signal.throwIfAborted();
       await mergeTask(branch, state.at, { signal });
       // Said here, as git alone could not tell it of work that only came in from another branch.
@@ -6468,12 +6476,18 @@ export class Engine {
     });
   }
 
+  private async warnOfSubmodules(task: Task, branch: TaskBranch, at: MergeCommits): Promise<void> {
+    const said = await unsureSubmodules(branch, at);
+    if (said) this.taskLog(task, 'warning', said);
+  }
+
   private pushBranch(task: Task, at: MergeCommits): Promise<MergeState> {
     return this.land(task, 'push', async (branch, signal) => {
       const state = await this.lookAtMerge(task);
       if (state.way !== 'push' || state.step !== 'ready') return null;
       const changed = this.changedSince(at, state);
       if (changed) return changed;
+      await this.warnOfSubmodules(task, branch, state.at);
       signal.throwIfAborted();
       await pushTask(branch, state.at.head, { signal });
       const { step } = await mergeState(branch);

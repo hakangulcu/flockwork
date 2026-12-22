@@ -1,6 +1,6 @@
 // Worktrees on real git repositories, without an engine: what counts as landed, time limits, copies and names.
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -239,24 +239,36 @@ describe('what Finish also finds', () => {
     expect(await finish(t.path)).toMatchObject({ removed: true, blockers: [] });
   });
 
-  it('what only its submodules hold: it is named, and no command is given that would delete it', async () => {
+  it('what only its submodules hold is named, and no command is given that would delete it', async () => {
+    const allow = ['-c', 'protocol.file.allow=always'];
+    git(repo, ...allow, 'submodule', '--quiet', 'add', origin, 'lib');
+    git(repo, 'commit', '-q', '-m', 'sub');
+    git(repo, 'push', '-q');
     const t = await make('x');
-    git(t.path, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', origin, 'lib');
-    git(t.path, 'commit', '-q', '-m', 'sub');
-    git(t.path, 'push', '-q', 'origin', 'task/x');
-    const fix = async () => (await finish(t.path)).blockers.map((b) => `${b.items.join()} ${b.fix}`).join();
     const lib = path.join(t.path, 'lib');
-    expect(await fix()).toContain('git worktree remove --force');
-    git(lib, 'checkout', '-q', '--detach');
+    const found = async () => {
+      const { blockers } = await finish(t.path);
+      expect(JSON.stringify(blockers)).not.toContain('--force');
+      return blockers.flatMap((b) => b.items);
+    };
+    mkdirSync(lib, { recursive: true });
+    writeFileSync(path.join(lib, 'new.c'), 'work\n'); // not set up here: git says nothing of it
+    expect(await found()).toEqual(['lib/new.c']);
+    rmSync(path.join(lib, 'new.c'));
+    git(t.path, ...allow, 'submodule', '--quiet', 'update', '--init');
+    expect(await found()).toEqual([]);
+
+    git(lib, 'checkout', '-q', '-B', 'main', 'origin/main');
     commit(lib, 'fix.txt');
     const made = git(lib, 'rev-parse', 'HEAD');
-    git(lib, 'checkout', '-q', 'main'); // as `git submodule update` does: only the log names the commit now
-    expect(await fix()).toMatch(/^lib: \w+ add fix\.txt (?!.*--force)/);
+    git(lib, 'tag', 'only-here');
+    git(lib, 'reset', '-q', '--hard', 'origin/main'); // only its log and a tag name the commit now
+    expect(await found()).toEqual([expect.stringMatching(/^lib: \w+ add fix\.txt$/)]);
     git(lib, 'push', '-q', 'origin', `${made}:refs/heads/fix`);
-    expect(await fix()).toContain('git worktree remove --force');
+    expect(await found()).toEqual([]);
     writeFileSync(path.join(lib, 'README.md'), 'half of the work\n');
     git(lib, 'stash');
-    expect(await fix()).toMatch(/^lib: .*WIP on main.* (?!.*--force)/);
+    expect((await found()).join()).toContain('WIP on main');
   });
 
   it('a stash of the branch, which stays in the repository', async () => {
@@ -287,52 +299,38 @@ describe('what Finish also finds', () => {
 });
 
 describe('a removal that git does not complete', () => {
-  // What git cannot delete: a folder that nobody may write in.
-  const stuck = (dir: string) => {
-    mkdirSync(path.join(dir, 'node_modules/ro'), { recursive: true });
-    writeFileSync(path.join(dir, 'node_modules/ro/f'), 'x');
-    chmodSync(path.join(dir, 'node_modules/ro'), 0o555);
-    return () => existsSync(path.join(dir, 'node_modules/ro')) && chmodSync(path.join(dir, 'node_modules/ro'), 0o755);
-  };
-  beforeEach(() => {
-    commit(repo, '.gitignore', 'node_modules/\n');
-    git(repo, 'push', '-q');
-  });
-
-  it('counts as removed once git has let go of the worktree, and names what is left', async () => {
-    writeFileSync(path.join(repo, 'local.txt'), 'S=1\n');
-    const t = await make('x');
-    await copyIntoWorktree(repo, t.path, ['local.txt']);
-    const free = stuck(t.path);
-    try {
-      expect(await finish(t.path)).toMatchObject({ removed: true, blockers: [], text: expect.stringContaining(`still in ${t.path}`) });
-      expect((await listWorktrees(repo)).map((w) => w.path)).toEqual([repo]);
-    } finally {
-      free();
-    }
-  });
-
-  it('deletes what is left when it is only caches and committed files, but no file written since', async () => {
-    const t = await make('x');
-    const own = readFileSync(path.join(t.path, '.git'), 'utf8').trim().slice('gitdir: '.length);
-    // A git that ends as it does when a program goes on writing its cache: the entry is gone, that cache and the files after it are not.
+  // A git that ends as it does when a program goes on writing in `dir`: it lets go of the worktree, and files are left.
+  const halfWay = (dir: string) => {
+    const own = readFileSync(path.join(dir, '.git'), 'utf8').trim().slice('gitdir: '.length);
     const bin = path.join(root, 'bin');
     const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
     mkdirSync(bin);
-    writeFileSync(path.join(bin, 'git'), `#!/bin/sh\n[ "$1 $2" = "worktree remove" ] || exec '${real}' "$@"\nrm -rf "$3"/.git* '${own}'; mkdir -p "$3/node_modules/.vite"; echo x > "$3/node_modules/.vite/a"; echo "Directory not empty" >&2; exit 255\n`, { mode: 0o755 });
+    writeFileSync(path.join(bin, 'git'), `#!/bin/sh\n[ "$1 $2 $3" = "worktree remove ${dir}" ] || exec '${real}' "$@"\nrm -rf "$3"/.git '${own}'; echo mine > "$3/new.txt"; echo "Directory not empty" >&2; exit 255\n`, { mode: 0o755 });
     vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
-    try {
-      expect(await finish(t.path)).toMatchObject({ removed: true, text: expect.not.stringContaining('still in') });
-      expect(existsSync(t.path)).toBe(false);
+  };
+  afterEach(() => void vi.unstubAllEnvs());
 
-      const u = await make('y');
-      const git2 = readFileSync(path.join(bin, 'git'), 'utf8').replace(own, readFileSync(path.join(u.path, '.git'), 'utf8').trim().slice('gitdir: '.length));
-      writeFileSync(path.join(bin, 'git'), git2.replace('echo "Directory', 'echo mine > "$3/new.txt"; echo "Directory'));
-      expect(await finish(u.path)).toMatchObject({ removed: true, text: expect.stringContaining(`still in ${u.path}`) });
-      expect(readFileSync(path.join(u.path, 'new.txt'), 'utf8')).toBe('mine\n');
-    } finally {
-      vi.unstubAllEnvs();
-    }
+  it('counts as removed, names the folder and deletes nothing that is left', async () => {
+    writeFileSync(path.join(repo, 'local.txt'), 'S=1\n');
+    const t = await make('x');
+    await copyIntoWorktree(repo, t.path, ['local.txt']);
+    halfWay(t.path);
+    expect(await finish(t.path)).toMatchObject({ removed: true, blockers: [], text: expect.stringContaining(`still in ${t.path}`) });
+    expect(readdirSync(t.path).sort()).toEqual(['README.md', 'new.txt']);
+    expect((await listWorktrees(repo)).map((w) => w.path)).toEqual([repo]);
+  });
+
+  it('of a worktree in it keeps the one around it, though git ignores what is left', async () => {
+    commit(repo, '.gitignore', '.claude/worktrees/\n');
+    git(repo, 'push', '-q');
+    const t = await make('x');
+    const inner = path.join(t.path, '.claude/worktrees/s');
+    git(t.path, 'worktree', 'add', '-q', '-b', 'sub', inner);
+    halfWay(inner);
+    const r = await finish(t.path);
+    expect(r).toMatchObject({ removed: false, blockers: [{ text: `git removed the worktree at ${inner}, but files are still there` }] });
+    expect(r.text).not.toContain('Nothing was deleted');
+    expect(readFileSync(path.join(inner, 'new.txt'), 'utf8')).toBe('mine\n');
   });
 });
 

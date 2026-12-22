@@ -266,7 +266,7 @@ async function baseOf(t: Pick<TaskBranch, 'repoPath' | 'baseBranch'>): Promise<{
   return { remote, base, baseRef: remote ? `refs/remotes/${base}` : `refs/heads/${base}` };
 }
 
-// Where the branch stands. Reads only, and asks no remote.
+// Where the branch stands. Reads only, and asks no remote but that of a submodule whose commit nothing here says is pushed.
 export async function mergeState(t: TaskBranch): Promise<MergeState> {
   const repo = t.repoPath;
   const { remote, base, baseRef } = await baseOf(t);
@@ -315,7 +315,7 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
     const open = [...newest.changed, ...newest.hidden];
     if (open.length) return blocked(`the worktree at ${code.path} has uncommitted changes`, open, `They have to be committed on ${t.branch} first.`, 'commit');
   }
-  const stuck = files.submodules ? await stuckSubmodules(repo, [own.path, ...nested], at, remote ? null : all[0]!.path) : [];
+  const stuck = files.submodules ? (await stuckSubmodules(repo, [own.path, ...nested], at, remote ? null : all[0]!.path)).filter((s) => s.sure) : [];
   if (stuck.length) {
     return blocked(
       'the task points at submodule commits that only its worktree has',
@@ -343,19 +343,37 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
   return state;
 }
 
-// The submodule commits that the branch brings and that are nowhere but in the task's worktrees. `users`: the user's own
-// folder, whose copy of the submodule is enough when nothing is pushed.
-async function stuckSubmodules(repo: string, worktrees: string[], at: MergeCommits, users: string | null): Promise<{ file: string; commit: string; dir: string }[]> {
+interface StuckSubmodule {
+  file: string;
+  commit: string;
+  dir: string;
+  sure: boolean; // its remote answered, and does not have it
+}
+
+// The submodule commits that the branch brings and that seem to be nowhere but in the task's worktrees. `users`: the user's
+// own folder, whose copy of the submodule is enough when nothing is pushed.
+async function stuckSubmodules(repo: string, worktrees: string[], at: MergeCommits, users: string | null): Promise<StuckSubmodule[]> {
   const fork = (await git(repo, ['merge-base', at.base, at.head])).out;
   if (!fork) return [];
-  const stuck: { file: string; commit: string; dir: string }[] = [];
+  const stuck: StuckSubmodule[] = [];
   for (const { file, to } of await changes(repo, ['diff-tree', '-r', '--ignore-submodules=none', fork, at.head], GIT_LIMITS.write)) {
     if (!to?.startsWith('160000 ')) continue;
     const commit = to.slice(7);
-    const dir = await onlyCopy(worktrees, file, commit);
-    if (dir && !(users && (await hasSubmoduleCommit(users, file, commit)))) stuck.push({ file, commit, dir });
+    if (users && (await hasSubmoduleCommit(users, file, commit))) continue;
+    const only = await onlyCopy(worktrees, file, commit);
+    if (only) stuck.push({ file, commit, ...only });
   }
   return stuck;
+}
+
+// The ones that keep nothing back, as the app could not find out: said when the work goes on its way.
+export async function unsureSubmodules(t: TaskBranch, at: MergeCommits): Promise<string | null> {
+  const all = await listWorktrees(t.repoPath);
+  const own = real(t.worktreePath);
+  const { remote } = await baseOf(t);
+  const unsure = (await stuckSubmodules(t.repoPath, [own, ...all.map((w) => w.path).filter((p) => p !== own && inside(p, own))], at, remote ? null : all[0]!.path)).filter((s) => !s.sure);
+  if (!unsure.length) return null;
+  return `The app could not find out whether these submodule commits are on their remote: ${unsure.map((s) => `${s.file} at ${s.commit.slice(0, 7)} (${s.dir})`).join(', ')}. If not, push them from there: nobody else can check this work out without them.`;
 }
 
 const SHOWN_COMMITS = 5;

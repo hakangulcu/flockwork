@@ -163,6 +163,13 @@ it('counts a chat in the worktree of a task to that task, not as its coder, and 
   expect([fs.existsSync(tree), h.engine.snapshot().tasks[0]!.status, h.chat('Look around').taskId]).toEqual([true, 'open', taskId]);
   write(fileOf('s-task', tree), { type: 'user', uuid: 'n3', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } }, answered('n4', 'Done.'), { type: 'system', uuid: 'n5', subtype: 'turn_duration', durationMs: 5 });
   await h.waitFor(() => h.chat('Look around').state === 'idle', 'it rests');
+  // Nor when the task was closed with its worktree kept, and the chat is in no task any more.
+  await h.cmd({ type: 'finish_task', taskId: taskId!, anyway: true });
+  write(fileOf('s-task', tree), said(tree, 'n6', 'Go on'), { type: 'assistant', uuid: 'n7', message: { model: 'claude-haiku-5-5', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't2', name: 'Write', input: { file_path: `${tree}/a.md`, content: 'x' } }] } });
+  await h.waitFor(() => h.chat('Look around').state === 'working', 'it works again');
+  expect(await h.cmd({ type: 'finish_task', taskId: taskId! })).toMatchObject({ removed: false, blockers: [{ text: '"Look around" works in it in a terminal window' }] });
+  write(fileOf('s-task', tree), { type: 'user', uuid: 'n8', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't2', content: 'ok' }] } }, answered('n9', 'Done.'), { type: 'system', uuid: 'n10', subtype: 'turn_duration', durationMs: 5 });
+  await h.waitFor(() => h.chat('Look around').state === 'idle', 'it rests again');
   await h.cmd({ type: 'finish_task', taskId: taskId! });
   expect(h.chat('Look around')).toMatchObject({ taskId: null, state: 'idle', openElsewhere: true });
   // Its folder is gone, and the terminal goes on in it with /clear.

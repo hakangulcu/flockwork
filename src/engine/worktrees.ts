@@ -801,10 +801,10 @@ export function inProgress(worktree: string): string | null {
 }
 
 // Commits that no branch, remote or tag reaches, and no branch's own log names: only this worktree's log of HEAD still
-// does, and it goes with the worktree. Throws when git cannot tell. `env`: for the git folder of a submodule.
-export async function looseCommits(repo: string, w: Pick<WorktreeInfo, 'path' | 'head'>, limitMs: number, env?: NodeJS.ProcessEnv): Promise<string[]> {
+// does, and it goes with the worktree. Throws when git cannot tell.
+async function looseCommits(repo: string, w: WorktreeInfo, limitMs: number): Promise<string[]> {
   const ask = async (cwd: string, args: string[], input?: string) => {
-    const r = await git(cwd, args, { limitMs, input, env });
+    const r = await git(cwd, args, { limitMs, input });
     if (!r.ok) throw new Error(r.err);
     return r.out.split('\n').filter(Boolean);
   };
@@ -902,29 +902,14 @@ async function stashesOf(repo: string, branches: (string | null)[]): Promise<str
   });
 }
 
-// Deletes what git left of a worktree that it removed, if all of it is caches, unchanged copies, or as in the commit that was
-// checked out. False when something stays: it may have been written since the check, or cannot be deleted.
-async function clearLeft(repo: string, w: WorktreeInfo, copies: Record<string, string>, limitMs: number): Promise<boolean> {
+// Whether nothing is left of a folder; an empty one goes.
+function emptied(dir: string): boolean {
   try {
-    const files: string[] = [];
-    walk(w.path, [], (file) => {
-      const rel = path.relative(w.path, file);
-      if (rel !== '.git' && !regenerable(rel, false) && !isCopy(w.path, copies, file)) files.push(file);
-      return true;
-    });
-    if (files.length) {
-      const tree = (await git(repo, ['ls-tree', '-r', '-z', w.head], { limitMs })).raw;
-      const committed = new Map([...tree.matchAll(/\d+ blob (\w+)\t([^\0]+)/g)].map((m) => [path.join(w.path, m[2]!), m[1]!]));
-      const [links, plain] = [true, false].map((link) => files.filter((f) => lstatSync(f).isSymbolicLink() === link)) as [string[], string[]];
-      const now = await hashes(repo, plain, limitMs);
-      if (plain.some((f, i) => !now[i] || now[i] !== committed.get(f))) return false;
-      if (links.some((f) => blobHash(readlinkSync(f, 'buffer'), w.head.length) !== committed.get(f))) return false;
-    }
-    await rm(w.path, { recursive: true, force: true, maxRetries: 3 });
+    rmdirSync(dir);
   } catch {
-    // unreadable, or still being written
+    // files are in it, or it is gone
   }
-  return !existsSync(w.path);
+  return !existsSync(dir);
 }
 
 export interface FinishSpec {
@@ -937,6 +922,7 @@ export interface FinishSpec {
   deleteIgnored?: { entries: string[]; listedAt: string };
   checkOnly?: boolean; // removes nothing: no blockers in the outcome means it could be removed
   fetched?: boolean; // the remote was asked a moment ago
+  inUse?: () => Promise<FinishBlocker[]>; // who works in it now, asked last, after the slow checks
   limits?: Partial<GitLimits>;
   signal?: AbortSignal;
 }
@@ -1047,11 +1033,11 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
       }
       if (files.submodules || existsSync(path.join(ownGitDir(w.path) ?? w.path, 'modules'))) {
         const work = await submoduleWork(w.path, limits.write);
-        blockers.push(
-          work.length
-            ? { text: `${shown} has submodules with work that is nowhere else, and git removes no worktree with submodules`, items: some(work), fix: `In the submodules in ${w.path}, commit and push what you need, then press Finish again. Removing the worktree deletes the rest for good.` }
-            : { text: `${shown} has submodules, and git removes no worktree with submodules`, items: [], fix: `Choose Finish anyway. Then, once its submodules hold nothing unsaved, run \`git worktree remove --force ${w.path}\` in ${repo}.` },
-        );
+        blockers.push({
+          text: `${shown} has submodules, and git removes no worktree with submodules${work.length ? '. Not committed, or on no remote branch, in them' : ''}`,
+          items: some(work),
+          fix: `${work.length ? `Commit and push what you need of that, in ${w.path}. ` : ''}Finish anyway closes the task and leaves the worktree to you.`,
+        });
       }
       if (w.locked) blockers.push({ text: `${shown} is locked in git`, items: [], fix: `Run \`git worktree unlock ${w.path}\` in ${repo}.` });
       const doing = inProgress(w.path);
@@ -1087,6 +1073,7 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
     const ref = `refs/heads/${spec.branch}`;
     if ((await hasRef(repo, ref)) && !(await isSafe(ref))) await notSafe(spec.branch, ref, landIt(spec.branch));
   }
+  blockers.push(...((await spec.inUse?.()) ?? []));
   signal?.throwIfAborted();
   if (blockers.some((b) => !b.ignoredOnly)) return kept();
   if (blockers.length) {
@@ -1118,25 +1105,28 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
     moved.push([f, to]);
   }
   const gone: string[] = [];
-  const left: string[] = [];
+  let left = '';
   for (const w of [...nested].sort((a, b) => b.path.length - a.path.length).concat(own)) {
     const r = await git(repo, ['worktree', 'remove', w.path], { limitMs: limits.write });
-    // Git lets go of a worktree also when it could not delete all of its files: there is no way back then.
+    // Git lets go of a worktree also when it could not delete all of its files. What is left there was written since the
+    // check, or cannot be deleted: it stays, with every folder around it.
     const known = r.ok ? [] : await listWorktrees(repo);
-    if (r.ok || (known.length && !known.some((x) => x.path === w.path))) {
+    const letGo = r.ok || (known.length > 0 && !known.some((x) => x.path === w.path));
+    if (letGo) {
       gone.push(w.path);
-      if (!r.ok && !(await clearLeft(repo, w, w === own ? copies : {}, limits.write))) left.push(w.path);
-      continue;
+      if (!emptied(w.path)) left = w.path;
+      if (!left) continue;
+      if (w === own) break;
     }
     if (existsSync(aside)) for (const [f, to] of moved) move(to, f);
     rmSync(aside, { recursive: true, force: true });
-    blockers.push({ text: `git did not remove ${w === own ? 'it' : w.path} (${r.err})`, items: [], fix: 'Nothing in it was unsaved. Try again, or choose Finish anyway and remove it by hand.' });
-    if (gone.length) deleted += ` Removed before that, with nothing unsaved in it: ${gone.join(', ')}.`;
+    if (letGo) blockers.push({ text: `git removed the worktree at ${left}, but files are still there`, items: [], fix: 'A program may still write there. When it has ended, look at them and delete that folder, then press Finish again.' });
+    else blockers.push({ text: `git did not remove ${w === own ? 'it' : w.path} (${r.err})`, items: [], fix: 'Nothing in it was unsaved. Try again, or choose Finish anyway and remove it by hand.' });
+    if (gone.length) deleted += ` Removed, with nothing unsaved in it: ${gone.join(', ')}.`;
     if (r.timedOut) deleted += ' git was ended while it worked, so some files may be deleted; what was committed is on the branch.';
     return kept([], deleted);
   }
   rmSync(aside, { recursive: true, force: true });
-  const stillThere = left.filter((p) => existsSync(p));
   const stashes = await stashesOf(repo, [...removing.map((w) => w.branch), spec.branch]);
   const branches = [...new Set(toCheck.map(branchLabel))].join(', ');
   const also = [...caches].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, n]) => (n > 1 ? `${name} (${n})` : name));
@@ -1147,7 +1137,7 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
       (stashes.length ? ` Work put aside with git stash on it stays too: ${stashes.join(', ')}.` : '') +
       deleted +
       (also.length ? ` Also removed: ${also.join(', ')}.` : '') +
-      (stillThere.length ? ` Some files could not be deleted and are still in ${stillThere.join(', ')}: look at them, then delete the folder by hand.` : ''),
+      (left ? ` But files are still in ${left}: a program may have been writing there. When it has ended, look at them and delete the folder.` : ''),
     warnings,
     blockers: [],
     ignored: [],

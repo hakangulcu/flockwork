@@ -3,15 +3,18 @@
 
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-import { git, hasRef, looseCommits, ownGitDir, real, unsavedFiles } from './worktrees.js';
+import { git, hasRef, ownGitDir, quietSsh, real, remoteOf, unsavedFiles } from './worktrees.js';
 
-const SHOWN_COMMITS = 20; // of each submodule
+const SHOWN = 20; // files or commits, of each submodule
+const ASK_MS = 5_000; // the remote of a submodule
+const ASKED_MS = 10_000; // how long its answer counts: the panel looks often
 
 // Each submodule by its name, with its git folder and, when it is checked out, its files. Also those in submodules, and those
-// that a branch had which is not checked out now: git keeps them in the worktree's folder `modules`.
+// that a branch had which is not checked out now: git keeps them in the worktree's folder `modules`. Without a git folder it
+// was never set up here, and git says nothing of the files in it.
 interface Submodule {
   name: string;
-  gitDir: string;
+  gitDir: string | null;
   files: string | null;
 }
 
@@ -23,6 +26,7 @@ async function submodulesOf(wt: string, limitMs: number, prefix = ''): Promise<S
     const files = path.join(wt, file!);
     const gitDir = ownGitDir(files);
     if (gitDir && existsSync(gitDir)) found.push({ name: prefix + file, gitDir: real(gitDir), files }, ...(await submodulesOf(files, limitMs, `${prefix}${file}/`)));
+    else if (existsSync(files)) found.push({ name: prefix + file, gitDir: null, files });
   }
   const kept = (dir: string, name: string) => {
     if (!existsSync(dir)) return;
@@ -40,9 +44,18 @@ async function submodulesOf(wt: string, limitMs: number, prefix = ''): Promise<S
   return found;
 }
 
-// What removing the worktree would lose in its submodules, a line for each: files that are not committed, and commits that no
-// remote has, also stashed ones and those that only a log names. A commit with a tag counts as known elsewhere: releases
-// often are on no branch.
+// The first files in a folder, at any depth.
+function filesIn(dir: string, found: string[] = []): string[] {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (found.length >= SHOWN) break;
+    if (entry.isDirectory()) filesIn(path.join(dir, entry.name), found);
+    else found.push(path.join(dir, entry.name));
+  }
+  return found;
+}
+
+// What only the submodules of a worktree may hold, a line for each: files that are not committed, and commits that are on no
+// remote branch, also stashed ones and those that only a log names. For the user to look at, not a proof that there is no more.
 export async function submoduleWork(wt: string, limitMs: number): Promise<string[]> {
   const lines: string[] = [];
   let all: Submodule[];
@@ -53,18 +66,28 @@ export async function submoduleWork(wt: string, limitMs: number): Promise<string
   }
   for (const { name, gitDir, files } of all) {
     try {
+      if (!gitDir) {
+        lines.push(...filesIn(files!).map((f) => `${name}/${path.relative(files!, f)}`));
+        continue;
+      }
       if (files) {
         const unsaved = await unsavedFiles(files, [], {}, limitMs);
         if (typeof unsaved === 'string') throw new Error(unsaved);
         lines.push(...[...unsaved.changed, ...unsaved.hidden, ...unsaved.ignored].map((f) => `${name}/${f}`));
       }
       // Its folder of files may be gone, and git then does nothing with the git folder alone.
-      const env = { GIT_DIR: gitDir, GIT_WORK_TREE: gitDir };
-      const head = (await git(gitDir, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { env })).out;
-      const loose = head ? await looseCommits(gitDir, { path: gitDir, head }, limitMs, env) : [];
-      const r = await git(gitDir, ['log', '--no-show-signature', `-n${SHOWN_COMMITS}`, '--format=%h %s', '--all', ...loose.slice(0, SHOWN_COMMITS), '--not', '--remotes', '--tags'], { limitMs, env });
-      if (!r.ok) throw new Error(r.err);
-      lines.push(...r.out.split('\n').filter(Boolean).map((c) => `${name}: ${c}`));
+      const ask = async (args: string[], input?: string) => {
+        const r = await git(gitDir, args, { limitMs, input, env: { GIT_DIR: gitDir, GIT_WORK_TREE: gitDir } });
+        if (!r.ok) throw new Error(r.err);
+        return r.out.split('\n').filter(Boolean);
+      };
+      // The logs of its branches go with it too, unlike those of the repository.
+      const refs = ['HEAD', ...(await ask(['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/stash']))];
+      const been: string[] = [];
+      for (const ref of refs) been.push(...(await ask(['rev-list', '-g', ref]).catch(() => [])), ...(await ask(['rev-parse', '--verify', '--quiet', ref]).catch(() => [])));
+      if (!been.length) continue;
+      const only = await ask(['rev-list', '--stdin', '--not', '--remotes'], `${[...new Set(been)].join('\n')}\n`);
+      if (only.length) lines.push(...(await ask(['log', '--no-show-signature', '--no-walk=unsorted', '--format=%h %s', ...only.slice(0, SHOWN)])).map((c) => `${name}: ${c}`));
     } catch (err) {
       lines.push(`${name}: git could not read it (${err instanceof Error ? err.message : String(err)})`);
     }
@@ -73,16 +96,42 @@ export async function submoduleWork(wt: string, limitMs: number): Promise<string
 }
 
 // The copy of a submodule, in one of these worktrees, that has this commit while no remote is known to have it. Null when a
-// remote has it, or none of them does.
-export async function onlyCopy(worktrees: string[], file: string, commit: string): Promise<string | null> {
+// remote has it, or none of them does. `sure`: its remote answered, and nothing it has leads to the commit.
+export async function onlyCopy(worktrees: string[], file: string, commit: string): Promise<{ dir: string; sure: boolean } | null> {
   let only: string | null = null;
   for (const wt of worktrees) {
     const dir = path.join(wt, file);
     if (!(await hasSubmoduleCommit(wt, file, commit))) continue;
-    if ((await git(dir, ['for-each-ref', '--count=1', '--contains', commit, 'refs/remotes', 'refs/tags'])).out) return null;
+    if ((await git(dir, ['for-each-ref', '--count=1', '--contains', commit, 'refs/remotes'])).out) return null;
     only ??= dir;
   }
-  return only;
+  const answer = only && (await askRemote(only, commit));
+  return only && answer !== 'there' ? { dir: only, sure: answer === 'not there' } : null;
+}
+
+// A clone of one branch, or a commit fetched by its id, has no ref that says where the commit is. Its remote is asked once;
+// "not there" counts only when all of its branches and tags are known here, as one that is not may hold the commit.
+type Answer = 'there' | 'not there' | 'unknown';
+const asked = new Map<string, { at: number; answer: Promise<Answer> }>();
+function askRemote(dir: string, commit: string): Promise<Answer> {
+  const key = `${dir} ${commit}`;
+  const before = asked.get(key);
+  if (before && Date.now() - before.at < ASKED_MS) return before.answer;
+  const answer = (async (): Promise<Answer> => {
+    const remote = await remoteOf(dir);
+    if (!remote) return 'unknown';
+    const r = await git(dir, ['ls-remote', '--end-of-options', remote], { limitMs: ASK_MS, env: await quietSsh(dir) });
+    if (!r.ok) return 'unknown';
+    const refs = r.out.split('\n').map((l) => l.split('\t'));
+    if (refs.some(([tip]) => tip === commit)) return 'there';
+    const tips = [...new Set(refs.filter(([, ref]) => /^refs\/(heads|tags)\//.test(ref ?? '')).map(([tip]) => tip!))];
+    const here = await git(dir, ['cat-file', '--batch-check'], { input: `${tips.join('\n')}\n` });
+    if (!here.ok || / missing$/m.test(here.out)) return 'unknown';
+    const beyond = await git(dir, ['rev-list', '-n1', '--stdin'], { input: `${[commit, ...tips.map((tip) => `^${tip}`)].join('\n')}\n` });
+    return !beyond.ok ? 'unknown' : beyond.out ? 'not there' : 'there';
+  })();
+  asked.set(key, { at: Date.now(), answer });
+  return answer;
 }
 
 export const hasSubmoduleCommit = async (wt: string, file: string, commit: string): Promise<boolean> => !!ownGitDir(path.join(wt, file)) && (await hasRef(path.join(wt, file), commit));

@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { abortMerge, compareLink, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, pushTask, type MergeOptions, type TaskBranch } from '../../src/engine/merge.js';
+import { abortMerge, compareLink, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, pushTask, unsureSubmodules, type MergeOptions, type TaskBranch } from '../../src/engine/merge.js';
 import { makeWorktree } from '../../src/engine/worktrees.js';
 import { git, makeRepo, pushFromElsewhere } from './harness.js';
 
@@ -277,6 +277,33 @@ describe('without a remote', () => {
     expect((await mergeState(t)).step).toBe('blocked');
     git(inTask, 'push', '-q', 'origin', 'HEAD:refs/heads/fix');
     expect((await mergeState(t)).step).toBe('ready');
+  });
+
+  it('asks the remote of a submodule when no branch here has the commit, and keeps nothing back when that settles nothing', async () => {
+    const lib = path.join(root, 'lib.git');
+    git(root, 'clone', '-q', '--bare', origin, lib);
+    const allow = ['-c', 'protocol.file.allow=always'];
+    git(repo, ...allow, 'submodule', '--quiet', 'add', lib, 'lib');
+    git(repo, 'commit', '-q', '-m', 'sub');
+    await start('x');
+    git(t.worktreePath, ...allow, 'submodule', '--quiet', 'update', '--init');
+    const inTask = path.join(t.worktreePath, 'lib');
+    const bump = (file: string) => {
+      commit(inTask, file);
+      git(t.worktreePath, 'commit', '-q', '-am', `lib with ${file}`);
+    };
+    // As a clone of one branch (shallow = true): a push of another one leaves no ref here.
+    git(inTask, 'config', 'remote.origin.fetch', '+refs/heads/main:refs/remotes/origin/main');
+    bump('one.txt');
+    git(inTask, 'push', '-q', 'origin', 'HEAD:refs/heads/fix');
+    expect([(await mergeState(t)).step, await unsureSubmodules(t, (await mergeState(t)).at)]).toEqual(['ready', null]);
+    bump('two.txt');
+    expect((await mergeState(t)).step).toBe('blocked');
+    bump('three.txt');
+    git(inTask, 'remote', 'set-url', 'origin', path.join(root, 'not-there'));
+    const { step, at: shown } = await mergeState(t);
+    expect(step).toBe('ready');
+    expect(await unsureSubmodules(t, shown)).toContain(`lib at ${at('HEAD', inTask).slice(0, 7)}`);
   });
 
   it('a merge commit that fails, is slow or is cancelled leaves everything as it was', async () => {
