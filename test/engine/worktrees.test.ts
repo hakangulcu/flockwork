@@ -260,6 +260,56 @@ describe('what Finish also finds', () => {
   });
 });
 
+describe('a removal that git does not complete', () => {
+  // What git cannot delete: a folder that nobody may write in.
+  const stuck = (dir: string) => {
+    mkdirSync(path.join(dir, 'node_modules/ro'), { recursive: true });
+    writeFileSync(path.join(dir, 'node_modules/ro/f'), 'x');
+    chmodSync(path.join(dir, 'node_modules/ro'), 0o555);
+    return () => existsSync(path.join(dir, 'node_modules/ro')) && chmodSync(path.join(dir, 'node_modules/ro'), 0o755);
+  };
+  beforeEach(() => {
+    commit(repo, '.gitignore', 'node_modules/\n');
+    git(repo, 'push', '-q');
+  });
+
+  it('counts as removed once git has let go of the worktree, and names what is left', async () => {
+    writeFileSync(path.join(repo, 'local.txt'), 'S=1\n');
+    const t = await make('x');
+    await copyIntoWorktree(repo, t.path, ['local.txt']);
+    const free = stuck(t.path);
+    try {
+      expect(await finish(t.path)).toMatchObject({ removed: true, blockers: [], text: expect.stringContaining(`still in ${t.path}`) });
+      expect((await listWorktrees(repo)).map((w) => w.path)).toEqual([repo]);
+    } finally {
+      free();
+    }
+  });
+
+  it('deletes what is left when it is only caches and committed files, but no file written since', async () => {
+    const t = await make('x');
+    const own = readFileSync(path.join(t.path, '.git'), 'utf8').trim().slice('gitdir: '.length);
+    // A git that ends as it does when a program goes on writing its cache: the entry is gone, that cache and the files after it are not.
+    const bin = path.join(root, 'bin');
+    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    mkdirSync(bin);
+    writeFileSync(path.join(bin, 'git'), `#!/bin/sh\n[ "$1 $2" = "worktree remove" ] || exec '${real}' "$@"\nrm -rf "$3"/.git* '${own}'; mkdir -p "$3/node_modules/.vite"; echo x > "$3/node_modules/.vite/a"; echo "Directory not empty" >&2; exit 255\n`, { mode: 0o755 });
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    try {
+      expect(await finish(t.path)).toMatchObject({ removed: true, text: expect.not.stringContaining('still in') });
+      expect(existsSync(t.path)).toBe(false);
+
+      const u = await make('y');
+      const git2 = readFileSync(path.join(bin, 'git'), 'utf8').replace(own, readFileSync(path.join(u.path, '.git'), 'utf8').trim().slice('gitdir: '.length));
+      writeFileSync(path.join(bin, 'git'), git2.replace('echo "Directory', 'echo mine > "$3/new.txt"; echo "Directory'));
+      expect(await finish(u.path)).toMatchObject({ removed: true, text: expect.stringContaining(`still in ${u.path}`) });
+      expect(readFileSync(path.join(u.path, 'new.txt'), 'utf8')).toBe('mine\n');
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
 describe('time limits', () => {
   const alive = (pidFile: string) => {
     try {

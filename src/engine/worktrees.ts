@@ -883,6 +883,31 @@ function move(from: string, to: string): void {
   }
 }
 
+// Deletes what git left of a worktree that it removed, if all of it is caches, unchanged copies, or as in the commit that was
+// checked out. False when something stays: it may have been written since the check, or cannot be deleted.
+async function clearLeft(repo: string, w: WorktreeInfo, copies: Record<string, string>, limitMs: number): Promise<boolean> {
+  try {
+    const files: string[] = [];
+    walk(w.path, [], (file) => {
+      const rel = path.relative(w.path, file);
+      if (rel !== '.git' && !regenerable(rel, false) && !isCopy(w.path, copies, file)) files.push(file);
+      return true;
+    });
+    if (files.length) {
+      const tree = (await git(repo, ['ls-tree', '-r', '-z', w.head], { limitMs })).raw;
+      const committed = new Map([...tree.matchAll(/\d+ blob (\w+)\t([^\0]+)/g)].map((m) => [path.join(w.path, m[2]!), m[1]!]));
+      const [links, plain] = [true, false].map((link) => files.filter((f) => lstatSync(f).isSymbolicLink() === link)) as [string[], string[]];
+      const now = await hashes(repo, plain, limitMs);
+      if (plain.some((f, i) => !now[i] || now[i] !== committed.get(f))) return false;
+      if (links.some((f) => blobHash(readlinkSync(f, 'buffer'), w.head.length) !== committed.get(f))) return false;
+    }
+    await rm(w.path, { recursive: true, force: true, maxRetries: 3 });
+  } catch {
+    // unreadable, or still being written
+  }
+  return !existsSync(w.path);
+}
+
 export interface FinishSpec {
   repoPath: string;
   worktreePath: string;
@@ -1069,15 +1094,26 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
     move(f, to);
     moved.push([f, to]);
   }
+  const gone: string[] = [];
+  const left: string[] = [];
   for (const w of [...nested].sort((a, b) => b.path.length - a.path.length).concat(own)) {
     const r = await git(repo, ['worktree', 'remove', w.path], { limitMs: limits.write });
-    if (r.ok) continue;
-    for (const [f, to] of moved) move(to, f);
+    // Git lets go of a worktree also when it could not delete all of its files: there is no way back then.
+    const known = r.ok ? [] : await listWorktrees(repo);
+    if (r.ok || (known.length && !known.some((x) => x.path === w.path))) {
+      gone.push(w.path);
+      if (!r.ok && !(await clearLeft(repo, w, w === own ? copies : {}, limits.write))) left.push(w.path);
+      continue;
+    }
+    if (existsSync(aside)) for (const [f, to] of moved) move(to, f);
     rmSync(aside, { recursive: true, force: true });
     blockers.push({ text: `git did not remove ${w === own ? 'it' : w.path} (${r.err})`, items: [], fix: 'Nothing in it was unsaved. Try again, or choose Finish anyway and remove it by hand.' });
+    if (gone.length) deleted += ` Removed before that, with nothing unsaved in it: ${gone.join(', ')}.`;
+    if (r.timedOut) deleted += ' git was ended while it worked, so some files may be deleted; what was committed is on the branch.';
     return kept([], deleted);
   }
   rmSync(aside, { recursive: true, force: true });
+  const stillThere = left.filter((p) => existsSync(p));
   const branches = [...new Set(toCheck.map(branchLabel))].join(', ');
   const also = [...caches].sort(([a], [b]) => (a < b ? -1 : 1)).map(([name, n]) => (n > 1 ? `${name} (${n})` : name));
   return {
@@ -1085,7 +1121,8 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
     text:
       `Removed the worktree at ${where}; nothing in it was unsaved. The branch${toCheck.length > 1 ? 'es' : ''} ${branches} stay${toCheck.length > 1 ? '' : 's'}.` +
       deleted +
-      (also.length ? ` Also removed: ${also.join(', ')}.` : ''),
+      (also.length ? ` Also removed: ${also.join(', ')}.` : '') +
+      (stillThere.length ? ` Some files could not be deleted and are still in ${stillThere.join(', ')}: look at them, then delete the folder by hand.` : ''),
     warnings,
     blockers: [],
     ignored: [],
