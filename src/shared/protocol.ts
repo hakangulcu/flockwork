@@ -107,7 +107,7 @@ export function accountProblem(
   }
   const claude = a.provider === 'claude';
   if (a.installed === false) {
-    if (a.provider === 'grok') return { what: 'the Grok CLI (grok) is not installed', fix: `Install Grok Build as xAI's official page says, sign in, ${rescan}.` };
+    if (a.provider === 'grok') return { what: 'Grok is switched off in this app, or its CLI (grok) is not installed', fix: `Switch it on in grok.json in the app's data folder. Install Grok Build as xAI's official page says, sign in, ${rescan}.` };
     if (a.provider === 'codex') return { what: 'Codex is switched off in this app, or its CLI (codex) is not installed', fix: `docs/codex.md says how to switch it on. Install Codex as OpenAI's official page says, sign in, ${rescan}.` };
     return claude
       ? { what: 'Claude Code (claude) is not installed', fix: `Install Claude Code as its official "Set up Claude Code" page says, sign in, ${rescan}.` }
