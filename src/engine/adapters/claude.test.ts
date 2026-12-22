@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CLAUDE_SHARED_ITEMS, createClaudeAccountFolder } from '../accounts.js';
 import { claudeArgs, claudeEnv, encodeClaudeFolder, prepareFork, removeStagedFork } from './claude-common.js';
+import { writeSettings } from './claude-hooks.js';
 import { listClaudeChats, readClaudeSessionCost, readClaudeTranscript } from './claude-history.js';
 import { parseClaudeReset, parseClaudeUsageJson } from './claude-usage.js';
 import { ScreenChat } from './claude-screen.js';
@@ -1058,6 +1059,15 @@ describe('claude adapter', () => {
     };
     expect(claudeArgs(baseOpts, SID, '/tmp/mcp.json')).toEqual(expect.arrayContaining(['--resume', SID, '--fork-session']));
     expect(claudeArgs({ ...baseOpts, resumeSessionId: null }, SID, '/tmp/mcp.json')).not.toContain('--fork-session');
+  });
+
+  it("refuses by itself what the company's rules forbid: a push, also of a coder, and Auto chosen on its screen", () => {
+    const dir = tempDir();
+    const o: StartOptions = { account: account('claude'), cwd: dir, model: 'sonnet', effort: null, permissionMode: 'manual', readOnly: false, resumeSessionId: null, instructions: '', mcp: MCP, saveImage: () => null };
+    const args = claudeArgs({ ...o, forbids: { push: true } }, SID, null);
+    expect(args[args.indexOf('--disallowedTools') + 1]).toBe('Bash(git push:*),Bash(gh pr create:*)');
+    const settings = JSON.parse(fs.readFileSync(writeSettings(dir, 'http://127.0.0.1:1', 'secret', null, false, true), 'utf8'));
+    expect(settings).toMatchObject({ disableAutoMode: 'disable', permissions: { disableBypassPermissionsMode: 'disable' } });
   });
 
   it('costs a forked session from the source session total instead of double-charging it', async () => {

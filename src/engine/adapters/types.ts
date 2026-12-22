@@ -90,6 +90,8 @@ export interface StartOptions {
   // Every chat but a task's coder reads only: its edit tools are off (plan rule 1), in its subagents too. Shell commands
   // stay allowed.
   readOnly: boolean;
+  // What the company's rules forbid, for the CLI to refuse by itself: git push, or Auto chosen on its own screen.
+  forbids?: { push?: true; auto?: true };
   resumeSessionId: string | null; // continue this session; null = a new chat
   // Claude: pass --fork-session with --resume so the CLI forks under a new session id.
   forkSession?: boolean;

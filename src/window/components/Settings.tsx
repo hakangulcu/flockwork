@@ -15,6 +15,7 @@ import { OrchLines } from './OrchRow';
 import { FoundLines, ProjectLines, useProjectDraft } from './ProjectLines';
 import { AllowedAccounts, AllowedProviders, Instructions, LimitLines, MayPublish, StartsOn, UsedAgain, type RuleProps } from './RuleLines';
 import { AccountSharingEditor, AddAccountButton, SetupGuide } from './SetupGuide';
+import { PolicyLines } from './PolicyLines';
 import { AccountIcon, Area, Button, IconButton, MessageBar } from './parts';
 import './settings.css';
 
@@ -322,6 +323,7 @@ function Main(props: SettingsProps) {
   );
   const permissions = (
     <>
+      <PolicyLines policy={app.policy} />
       <AllowedAccounts {...p} />
       <MayPublish {...p} />
       <Line setting="set_chats_cross_account" words="Chats may write to chats on another account" about={cross ? 'What a work chat writes can reach a personal account.' : 'Chats only see and message chats on the same account.'}>

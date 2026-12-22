@@ -1,5 +1,5 @@
 // Gemini chats on a screen of their own, with the engine and a fake agy.
-import { appendFileSync, chmodSync, mkdirSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { isPidAlive } from '../../src/engine/adapters/common.js';
@@ -30,7 +30,7 @@ it('types a message as it was written, shows the turn, and has the app\'s tools 
 
 it('a reader cannot change files, and "Ask first" and "Auto" are agy\'s own modes; the user\'s rules stay', async () => {
   const theirs = { allow: ['command(git status)', 'mcp(*)'], deny: ['read_file(/secret)'], ask: ['command(rm)'] };
-  await begin(['A'], {}, { permissions: theirs, title: { type: 'command', command: 'cat > /dev/null' } });
+  await begin(['A'], {}, { permissions: theirs, title: { type: 'command', command: 'cat > /dev/null' } }, { policyCheckMs: 100 });
   await send('EDIT it');
   await answered('refused');
   const { permissions, agentMode } = starts()[0]!.settings;
@@ -50,6 +50,11 @@ it('a reader cannot change files, and "Ask first" and "Auto" are agy\'s own mode
   expect(starts()[1]!.args.join(' ')).toContain(`--conversation ${h.chat('A').sessionId}`);
   expect(agentMode).toBe(''); // asks first: agy would start in auto
   expect(starts()[1]!.settings.permissions.deny).toContain('write_file(*)');
+
+  // Under company's rules that forbid it, agy itself refuses a push.
+  writeFileSync(path.join(h.dataDir, 'policy.json'), '{ "version": 1, "push": false }');
+  await h.waitFor(() => starts().length === 3, 'started again');
+  expect(starts()[2]!.settings.permissions.deny).toEqual([...theirs.deny, 'write_file(*)', 'mcp(theirs/*)', 'command(git push)', 'command(gh pr create)']);
 });
 
 it('types only into an empty line, says what the message waits for, and then types it once', async () => {

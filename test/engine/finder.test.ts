@@ -207,6 +207,15 @@ it('keeps a closed chat for 30 minutes, brings the same one back when it is open
   await looks();
   expect(h.engine.snapshot().removedChats).toHaveLength(1);
   clock += 2 * DAY;
+  // Not where the company's rules keep the record: only once they are gone, at a later start.
+  fs.writeFileSync(path.join(h.dataDir, 'policy.json'), '{ "version": 1, "keepRecord": true }');
+  await h.close(true);
+  await start();
+  await looks();
+  expect(h.engine.snapshot().removedChats).toHaveLength(1);
+  fs.rmSync(path.join(h.dataDir, 'policy.json'));
+  await h.close(true);
+  await start();
   await h.waitFor(() => !h.engine.snapshot().removedChats.length, 'the copy dropped');
   expect(fs.existsSync(fileOf('s-1', dir))).toBe(true);
 });

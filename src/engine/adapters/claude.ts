@@ -111,7 +111,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
       removeDir(dir);
     };
     try {
-      const settings = writeSettings(dir, url, secret, statusLineOf(o.cwd, configRoot), o.readOnly);
+      const settings = writeSettings(dir, url, secret, statusLineOf(o.cwd, configRoot), o.readOnly, o.forbids?.auto);
       const args = [...commandArgs, ...claudeArgs(o, sessionId, writeMcpConfig(o, dir)), '--settings', settings];
       const startedAt = Date.now();
       const pty = spawnPty(command, args, { name: 'xterm-256color', cwd: o.cwd, env, ...size });
