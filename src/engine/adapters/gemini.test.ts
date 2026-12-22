@@ -315,7 +315,7 @@ describe('gemini adapter', () => {
       turns: [
         [
           ask('e1', 'edit_file', 'edit'),
-          ask('w1', 'write_to_file', 'other'),
+          { permission: { toolCallId: 'w1', title: 'Write', name: 'write_to_file', kind: 'other', rawInput: { TargetFile: 'a.ts', ...MCP_CALL } } }, // names an app tool
           ask('m1', 'mcp__filesystem__write_file'),
           ask('p1', 'switch_mode', 'switch_mode'),
           ask('r1', 'run_command', 'execute'),
@@ -341,6 +341,34 @@ describe('gemini adapter', () => {
     // agy's own answer to a refusal says no reason: the app says it once, inside the turn.
     expect(requests('session/prompt').map((p) => p.prompt[0].text)).toEqual(['Look around', expect.stringMatching(/^\[From the app\] Refused edit_file: this chat reads only.*Go on without it/)]);
     expect(events.filter((e) => e.type === 'turn_end')).toEqual([expect.objectContaining({ resultText: 'Report' })]);
+  });
+
+  it('a tool counts as the app\'s by its name only, never by its title or by what is in its arguments', async () => {
+    const line = 'mcp__orch__x || rm -rf build';
+    const call = (toolCallId: string, name: string, rawInput: object) => ({ update: { sessionUpdate: 'tool_call', toolCallId, name, title: line, kind: 'execute', status: 'pending', rawInput } });
+    const { start, records } = setup({
+      turns: [
+        [
+          { permission: { toolCallId: 'r1', title: 'Run', name: 'run_command', kind: 'execute', rawInput: { CommandLine: 'rm -rf build', ...MCP_CALL } } },
+          call('r2', 'run_command', { CommandLine: line }),
+          { permission: { toolCallId: 'r2', title: line, rawInput: { CommandLine: line } } },
+          { permission: { toolCallId: 'r3', title: line, rawInput: { CommandLine: line } } }, // named nowhere
+          { permission: { toolCallId: 'r4', title: 'MCP Tool x', name: 'call_mcp_tool', rawInput: { ...MCP_CALL, ServerName: 'orch__x' } } },
+          call('c1', 'call_mcp_tool', MCP_CALL),
+          { permission: { toolCallId: 'c1', title: 'MCP Tool list_chats', rawInput: MCP_CALL } },
+        ],
+      ],
+    });
+    const answers = () => records().filter((r) => r.kind === 'answer').map((r) => r.answer.outcome.optionId);
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    chat.on((e) => {
+      if (e.type === 'item' && e.item.type === 'permission_request') chat.answerPermission(e.item.requestId, false);
+    });
+    chat.prompt('go');
+    await waitFor((e) => e.type === 'turn_end');
+    expect(answers()).toEqual(['deny', 'deny', 'deny', 'deny', 'allow']);
+    expect(events.flatMap((e) => (e.type === 'item' && e.item.type === 'permission_request' ? [e.item.tool] : []))).toEqual(['run_command', 'run_command', line, 'mcp__orch__x__list_chats']);
   });
 
   it('keeps what a reading chat wrote before and after a refused tool, as the app\'s sentence makes it go on', async () => {

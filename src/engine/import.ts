@@ -4,6 +4,7 @@
 import { existsSync, promises as fs, realpathSync } from 'node:fs';
 import path from 'node:path';
 import type { Account, Chat, ChatCard, Effort, ExistingChat, Id, Project, Provider, Task, TranscriptEvent } from '../shared/protocol.js';
+import { cutTo } from '../shared/text.js';
 import { claudeConfigRoot, prepareFork } from './adapters/claude-common.js';
 import { nearest } from './adapters/common.js';
 import type { ImportedTranscript } from './adapters/types.js';
@@ -22,7 +23,7 @@ const NAME_MAX = 60;
 const BRIEF_CHARS = 48; // a longer title is the start of a brief, not a name
 
 // Cut at a word, with a sign that it is cut.
-const cut = (title: string, max = BRIEF_CHARS): string => (title.length > max ? `${title.slice(0, max).replace(/\s+\S*$/, '')}…` : title);
+const cut = (title: string, max = BRIEF_CHARS): string => (title.length > max ? `${cutTo(title, max).replace(/\s+\S*$/, '')}…` : title);
 
 // What the app calls a chat when the user types no name. Antigravity names a chat after its first message, which is often a
 // long brief: the branch or the folder it works in says more then. The name of a temporary folder says nothing: there it is
@@ -148,10 +149,10 @@ export function defaultImportedCard(existing: ExistingChat, transcript: Imported
     const key = clean.toLowerCase();
     if (key === titleKey || titleKey.startsWith(key.slice(0, 40)) || seen.has(key)) continue;
     seen.add(key);
-    topics.unshift(clean.length <= CARD_TOPIC_CHARS ? clean : `${clean.slice(0, CARD_TOPIC_CHARS - 1).trimEnd()}…`);
+    topics.unshift(clean.length <= CARD_TOPIC_CHARS ? clean : `${cutTo(clean, CARD_TOPIC_CHARS - 1).trimEnd()}…`);
   }
   const full = topics.length ? `${head}. Recent: ${topics.join('; ')}` : head;
-  const knows = full.length <= CARD_KNOWS_MAX ? full : `${full.slice(0, CARD_KNOWS_MAX - 1).trimEnd()}…`;
+  const knows = full.length <= CARD_KNOWS_MAX ? full : `${cutTo(full, CARD_KNOWS_MAX - 1).trimEnd()}…`;
   return { knows, sendMe: '', asksUserFirst: '' };
 }
 

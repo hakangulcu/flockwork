@@ -38,8 +38,7 @@ const KINDS: Record<ProgressKind, string> = { commit: 'a commit', file: 'a chang
 // The last thing that moved it, or why it is busy without progress. Null: nothing is known.
 export function progressText(model: Model, taskId: Id): { text: string; more: string; stalled: boolean } | null {
   const p = progressOf(model, taskId);
-  if (!model.offline && p?.stalled) return { text: `Busy without progress since ${clock(p.stalled.since)}: ${p.stalled.why}`, more: p.last ? `Last progress: ${KINDS[p.last.kind]}, ${p.last.text}` : '', stalled: true };
+  if (!model.offline && p?.stalled) return { text: `Busy without progress since ${clock(p.stalled.since, model.now)}: ${p.stalled.why}`, more: p.last ? `Last progress: ${KINDS[p.last.kind]}, ${p.last.text}` : '', stalled: true };
   if (!p?.last) return null;
-  const today = new Date(p.last.at).toDateString() === new Date(model.now).toDateString();
-  return { text: `Last progress ${today ? '' : `${new Date(p.last.at).toLocaleDateString('en', { weekday: 'short', day: 'numeric', month: 'short' })}, `}${clock(p.last.at)}: ${KINDS[p.last.kind]}`, more: p.last.text, stalled: false };
+  return { text: `Last progress ${clock(p.last.at, model.now)}: ${KINDS[p.last.kind]}`, more: p.last.text, stalled: false };
 }

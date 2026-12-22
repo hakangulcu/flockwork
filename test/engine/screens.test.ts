@@ -46,6 +46,7 @@ const prompts = () => records().flatMap((r) => (r.kind === 'prompt' ? [r.prompt]
 const starts = () => records().filter((r) => r.kind === 'start' && r.settings); // not the one asked for its commands
 const items = (chat = 'A') => h.engine.handleCommand({ id: 'x', type: 'get_transcript', chatId: h.chat(chat).id, afterSeq: 0 }) as Promise<{ item: TranscriptItem }[]>;
 const said = async (chat = 'A') => (await items(chat)).flatMap(({ item }) => (item.type === 'assistant_text' ? [item.text.trim()] : []));
+const orders = async (chat = 'A') => (await items(chat)).flatMap(({ item }) => (item.type === 'user_text' ? [item.text] : []));
 const until = async (what: string, test: () => Promise<boolean>) => {
   const end = Date.now() + 45_000;
   while (!(await test())) {
@@ -73,8 +74,11 @@ it('types a message exactly as it was written, brings back what was half typed, 
   await keys('ped\r');
   await answered('done: half typed');
   expect(prompts().slice(2)).toEqual(['from the map', 'half typed']);
-  expect((await items()).flatMap(({ item }) => (item.type === 'user_text' ? [item.text] : [])).at(-1)).toBe('half typed');
+  expect(await orders()).toEqual([odd, '!ls', 'from the map', 'half typed']);
   expect(status('half typed')).toBe('delivered');
+  await keys('<div> is not centred\r'); // the CLI writes some of its own news in tags
+  await answered('done: <div> is not centred');
+  expect((await orders()).at(-1)).toBe('<div> is not centred');
 });
 
 it('types nothing while a menu or a half-typed command is open, says why, and then types it once', async () => {
@@ -314,6 +318,80 @@ it('a permission request and a question can be answered on the map and on the sc
   expect((await items()).flatMap(({ item }) => (item.type === 'question_answered' ? [item.text] : []))).toEqual(['No', 'Yes']);
 });
 
+it('after a yes on the screen the chat works on while its command runs: what the user types then is the user\'s, and goes into no message of another chat', async () => {
+  await begin(['Boss', 'A'], { toolMs: 5_000 });
+  await send('ASK npm test');
+  await h.waitFor(() => h.chat('A').state === 'needs_permission', 'the question');
+  await keys('y');
+  await h.waitFor(() => h.chat('A').state === 'working', 'at work');
+  await keys('and run the linter\r');
+  await until('the word of the user', async () => (await orders()).includes('and run the linter'));
+  await keys('do not delete the ');
+  await h.engine.toolTell(h.chat('Boss').id, { chat: 'A', message: 'pear', reason: 'news' });
+  await h.waitFor(() => prompts().length === 3, 'the message');
+  expect(prompts()[2]).not.toContain('do not delete');
+  expect((await said()).some((t) => t.startsWith('allowed'))).toBe(false); // the command still runs
+});
+
+it('with a command running on behind the turns, the end of one that no hook tells is seen all the same', async () => {
+  await begin(['Boss', 'A'], { shell: true });
+  h.chat('A').parentId = h.chat('Boss').id;
+  for (const chat of ['Boss', 'A']) await send('hello', chat);
+  for (const chat of ['Boss', 'A']) await answered('done: hello', chat);
+  await send('/quiet', 'Boss');
+  await send('MUTE this');
+  await h.waitFor(() => prompts().length === 3, 'taken');
+  await keys('\x1b');
+  await h.waitFor(() => h.chat('A').state === 'finished_unread' && !h.chat('A').step, 'the end after Esc');
+  await keys('\x03');
+  await send('MUTE that');
+  await h.waitFor(() => prompts().length === 4, 'taken');
+  await h.waitFor(() => h.chat('Boss').state === 'finished_unread', 'the end of the command');
+  expect((await h.engine.toolInterrupt(h.chat('Boss').id, { chat: 'A', reason: 'enough' })).text).not.toContain('did not react');
+});
+
+it('a Stop hook of the user\'s own that sends Claude back to work does not end the turn: who asked gets the last answer, and new settings wait', async () => {
+  await begin(['Boss', 'A']);
+  h.scripts.set('Boss', () => 'ok');
+  const answer = h.engine.toolAsk(h.chat('Boss').id, { chat: 'A', message: 'BLOCKED fix the tests', reason: 'x' });
+  await h.waitFor(() => prompts().length === 1, 'the turn');
+  await h.cmd({ type: 'set_effort', chatId: h.chat('A').id, effort: 'high' });
+  await until('the first end', async () => (await said()).some((t) => t.startsWith('done: ')));
+  expect((await answer).text).toContain('now they pass: 42');
+  await h.waitFor(() => starts().length === 3, 'started again');
+  expect([await turnEnds(), (await said()).filter((t) => t.startsWith('done: ')).length]).toEqual([1, 1]);
+});
+
+it('what the user sends while that hook runs waits its turn, and does not end the one before', async () => {
+  await begin();
+  await send('BLOCKED fix the tests');
+  await until('the first end', async () => (await said()).some((t) => t.startsWith('done: ')));
+  await keys('and the docs\r');
+  await answered('done: and the docs');
+  expect([await turnEnds(), await said(), await orders()]).toEqual([1, ['done: BLOCKED fix the tests', 'now they pass: 42', 'done: and the docs'], ['BLOCKED fix the tests', 'and the docs']]);
+});
+
+it('a sign of work that comes in after the Stop of its turn takes nothing from the answer', async () => {
+  await begin();
+  for (const text of ['LATE one', 'LATE BARE two']) {
+    await send(text);
+    await until('the end', async () => (await said()).includes(`done: ${text}`) && h.chat('A').state === 'finished_unread');
+  }
+  await new Promise((r) => setTimeout(r, 1_000));
+  expect([await turnEnds(), (await said()).length, (await items()).filter(({ item }) => item.type === 'note').length]).toEqual([2, 2, 0]);
+});
+
+it('a master interrupts while that hook runs: Claude does not go back to work', async () => {
+  await begin(['Boss', 'A']);
+  h.chat('A').parentId = h.chat('Boss').id;
+  await send('BLOCKED fix the tests');
+  await until('the first end', async () => (await said()).some((t) => t.startsWith('done: ')));
+  expect((await h.engine.toolInterrupt(h.chat('Boss').id, { chat: 'A', reason: 'enough' })).text).not.toContain('did not react');
+  await send('next');
+  await answered('done: next');
+  expect(await said()).toEqual(['done: BLOCKED fix the tests', 'done: next']);
+});
+
 it('Esc on the screen ends the turn, also before the first word: then the prompt is the user\'s draft again', async () => {
   await begin();
   await send('HOLD on');
@@ -543,6 +621,7 @@ it('a chat hears the rules that changed while its CLI ran again after /compact a
   expect([await turn('two'), await turn('three')]).toEqual([told, 'three']);
   await keys('/compact\r');
   await h.waitFor(() => records().some((r) => r.kind === 'compacted'), 'compacted');
+  await h.waitFor(() => h.chat('A').contextTokens === 7, 'the context after it');
   expect([await turn('four'), await turn('five')]).toEqual([told, 'five']);
   const first = h.chat('A').sessionId;
   await keys('/clear\r');
@@ -977,6 +1056,14 @@ it('shows the agents under a chat, also two of one type that start at once, unti
   await send('next');
   await answered('done: next');
   expect(h.chat('A').agents).toBeUndefined();
+});
+
+it('what a subagent read stands in the chat as its text, and of an image only a note', async () => {
+  await begin();
+  await send('READS look');
+  await answered('done: READS look');
+  const texts = (await items()).flatMap(({ item }) => (item.type === 'tool_result' && item.callId.startsWith('read-') ? [item.text] : []));
+  expect(texts).toEqual(['let a = 1', expect.stringMatching(/^\[image/)]);
 });
 
 it('an agent in the background outlives the turn, ends on its own, and stays while the CLI goes on with its answer', async () => {

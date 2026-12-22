@@ -7,6 +7,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { CHAT_TOOLS, type ChatTool } from '../shared/protocol.js';
+import { cutTo, whole } from '../shared/text.js';
 import { nameProblem, quoteMarkers } from './letters.js';
 import { MCP_SERVER_NAME, STOPPED_YOU, ToolError, type Engine, type ToolResult } from './engine.js';
 
@@ -129,7 +130,7 @@ function lenient(schema: z.ZodObject): z.ZodObject {
   const { asks } = schema.shape;
   if (asks instanceof z.ZodArray) return schema.extend({ asks: z.array(lenient(asks.element as z.ZodObject)).min(1) });
   const { name, message, reason, summary } = schema.shape;
-  const line = z.unknown().transform((v) => (typeof v === 'string' && v.replace(/\s+/g, ' ').trim().slice(0, SUMMARY_MAX)) || null);
+  const line = z.unknown().transform((v) => (typeof v === 'string' && cutTo(v.replace(/\s+/g, ' ').trim(), SUMMARY_MAX)) || null);
   const quoted = z.string().min(1).transform(quoteMarkers);
   return schema.extend({
     ...(name ? { name: z.string().min(1).superRefine((v, ctx) => void (nameProblem(v.trim()) && ctx.addIssue(nameProblem(v.trim())!))) } : {}),
@@ -210,7 +211,7 @@ function buildServer(engine: Engine, chatId: string, token: string, signal: Abor
         : null;
     try {
       const result = await runTool(engine, chatId, token, request.params.name, request.params.arguments, signal);
-      return { content: [{ type: 'text' as const, text: result.text }], isError: result.isError ?? false };
+      return { content: [{ type: 'text' as const, text: whole(result.text) }], isError: result.isError ?? false };
     } finally {
       if (progress) clearInterval(progress);
     }

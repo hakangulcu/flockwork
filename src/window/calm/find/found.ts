@@ -100,12 +100,12 @@ export function allOf(ctx: PaletteContext): Found[] {
     for (const g of c.agents ?? []) agent(c, g, name, project, vendor);
   };
   const agent = (c: Chat, g: ChatAgent, chatName: string, project: string, vendor: Vendor) => {
-    const silent = isSilent(g, model.now);
+    const silent = isSilent(g, model.now, c.agents);
     const is = g.state === 'failed' ? 'failed' : silent ? 'silent' : g.state === 'working' ? 'works' : 'over';
     all.push({
-      id: `agent ${c.id} ${g.id}`, kind: 'agent', name: g.name, where: project, vendor, is, at: g.endedAt ?? lastSign(g),
-      weight: (is === 'failed' ? 1 : is === 'over' ? 3 : 2) + (c.projectId === ctx.view ? 0 : 0.5) + age(g.endedAt ?? lastSign(g), model.now) / 2,
-      says: () => `Agent of ${chatName}. ${(g.state === 'done' && g.result) || (g.state === 'working' && !silent && g.step) || standsOf(g, model.now)}`,
+      id: `agent ${c.id} ${g.id}`, kind: 'agent', name: g.name, where: project, vendor, is, at: g.endedAt ?? lastSign(g, c.agents),
+      weight: (is === 'failed' ? 1 : is === 'over' ? 3 : 2) + (c.projectId === ctx.view ? 0 : 0.5) + age(g.endedAt ?? lastSign(g, c.agents), model.now) / 2,
+      says: () => `Agent of ${chatName}. ${(g.state === 'done' && g.result) || (g.state === 'working' && !silent && g.step) || standsOf(g, model.now, c.agents)}`,
       thing: { kind: 'agent', chatId: c.id, agentId: g.id },
       own: fold(g.name),
       rest: fold(`${g.run?.name ?? ''} ${g.kind ?? ''} ${chatName} ${project} agent ${is === 'failed' ? 'failed' : is === 'over' ? 'finished' : silent ? 'silent at work' : 'at work working'}`),
