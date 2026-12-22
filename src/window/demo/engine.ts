@@ -9,6 +9,7 @@ import { initialState, reduce, type ClientState } from '../state/reducer';
 import { isRunning, withoutProject } from '../model';
 import { withCrowd } from './crowd';
 import { makeDemo, type DemoData } from './data';
+import { withMapDay } from './map-day';
 import { demoChanges, demoDiff } from './merge';
 import { withSwarm } from './swarm';
 import { demoTrail } from './trail';
@@ -29,13 +30,13 @@ export class DemoEngine implements Connection {
 
   // `empty`: start with the accounts only, as on a first run, to try adding a project.
   // `crowd`: add busy projects, to try the map with many chats ('task': fifteen of them in a task); 'swarm': about 50 chats at
-  // full work instead, with their agents.
+  // full work instead, with their agents; a number: a day for the map with at least that many chats (map-day.ts).
   constructor(
     private readonly stepMs = 3600,
     private readonly empty = false,
-    crowd: false | 'shared' | 'task' | 'swarm' = false,
+    crowd: false | 'shared' | 'task' | 'swarm' | number = false,
   ) {
-    this.data = crowd === 'swarm' ? withSwarm(makeDemo()) : crowd ? withCrowd(makeDemo(), Date.now(), crowd === 'task') : makeDemo();
+    this.data = typeof crowd === 'number' ? withMapDay(makeDemo(), Date.now(), crowd) : crowd === 'swarm' ? withSwarm(makeDemo()) : crowd ? withCrowd(makeDemo(), Date.now(), crowd === 'task') : makeDemo();
     for (const event of this.data.events) this.state = reduce(this.state, event);
     if (empty) {
       const app = this.state.app!;
