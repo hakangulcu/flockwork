@@ -156,6 +156,24 @@ export function unansweredCapabilities(
   return capabilities.filter((cap) => !answered.has(cap));
 }
 
+// What the user decided for an account. Its folder can move behind a link, which gives it another key, and its ID can
+// change: "Keep separate" holds by either one, until the user turns it off.
+export function consentOf(store: SharingConsentStore, accountId: Id, key: string | null): AccountConsentRecord | undefined {
+  const byKey = key === null ? undefined : store.accounts[key];
+  if (byKey?.separate) return byKey;
+  const own = Object.values(store.accounts).filter((r) => r.accountId === accountId);
+  return own.find((r) => r.separate) ?? byKey ?? own.at(-1);
+}
+
+// A wall whose account's folder has another key now is kept by the account's ID: the key may come to be another login's.
+// `keyOf`: the key an account has now, or null for one that the app does not know.
+export function wallsByAccount(store: SharingConsentStore, keyOf: (accountId: Id) => string | null): SharingConsentStore {
+  const moved = ([key, r]: [string, AccountConsentRecord]) => r.separate && ![key, null].includes(keyOf(r.accountId));
+  const all = Object.entries(store.accounts);
+  if (!all.some((x) => !x[0].startsWith('id:') && moved(x))) return store;
+  return { version: 1, accounts: Object.fromEntries(all.map((x) => [moved(x) ? `id:${x[1].accountId}` : x[0], x[1]])) };
+}
+
 export function recordAccountConsent(
   store: SharingConsentStore,
   account: Pick<Account, 'id' | 'provider' | 'configDir'>,
@@ -167,7 +185,7 @@ export function recordAccountConsent(
   capabilities: readonly SharingCapability[] = applicableCapabilities(account, home),
 ): SharingConsentStore {
   const key = normalizedAccountKey(account, home);
-  const prev = store.accounts[key];
+  const prev = consentOf(store, account.id, key);
   const decidedItems = [...new Set([...(prev?.decidedItems ?? []), ...capabilities])];
   const separate = choices.separate === true;
   const isLocal = account.provider === 'local';
@@ -187,7 +205,10 @@ export function recordAccountConsent(
     group: separate ? `separate:${account.id}` : 'default',
     decidedItems,
   };
-  return { version: 1, accounts: { ...store.accounts, [key]: record } };
+  // It takes the place of all that was decided for this account, under whatever key. A wall of another account that had
+  // this key stays, by that account's ID.
+  const others = Object.entries(store.accounts).filter(([, r]) => r.accountId !== account.id);
+  return { version: 1, accounts: { ...Object.fromEntries(others.map(([k, r]) => [k === key && r.separate ? `id:${r.accountId}` : k, r])), [key]: record } };
 }
 
 export function accountGroupOf(accountId: Id, consent: AccountConsentRecord | undefined): string {
@@ -854,6 +875,29 @@ export interface PlanSharingOptions {
     handover?: boolean;
     chatsCrossAccount?: boolean;
   };
+  acrossWall?: string | null; // filesAcrossWall()
+}
+
+export interface AccountFiles {
+  account: PlanSharingAccount;
+  choices: Pick<AccountSharingChoices, 'settings' | 'tools' | 'sessions' | 'separate'>; // as they are once the plans are applied
+}
+
+// What the review says of files that go across "Keep separate": the accounts that use those of a separate main account,
+// or null. The app does not cut their links by itself: they belong to other accounts, and the user may have made them.
+export function filesAcrossWall(account: PlanSharingAccount, all: readonly AccountFiles[], home: string): string | null {
+  const main = all.find((x) => x.account.provider === account.provider && x.account.provider !== 'local' && !isSecondaryAccount(x.account, home));
+  if (!main?.choices.separate) return null;
+  const list = (words: string[]) => words.join(', ').replace(/, ([^,]*)$/, ' and $1');
+  const uses = ({ choices: c }: AccountFiles) =>
+    [c.settings && 'its settings and rules', c.tools && 'its skills, plugins and tools', c.sessions && 'its open sessions'].filter((x) => x !== false).join(' and ');
+  const users = all.filter((x) => x.account.provider === account.provider && x !== main && uses(x));
+  if (isSecondaryAccount(account, home)) {
+    const own = users.find((x) => x.account.id === account.id && x.account.name === account.name);
+    return own ? `${main.account.name} is kept separate, but this account uses ${uses(own)}.` : null;
+  }
+  if (!users.length) return null;
+  return `Its files are not walled off: ${list(users.map((x) => `${x.account.name} uses ${uses(x)}`))}. To end that, turn it off at ${users.length > 1 ? 'these accounts' : 'that account'}.`;
 }
 
 interface InternalPlanResult {
@@ -874,10 +918,11 @@ function buildRuleNotes(provider: Provider, choices: AccountSharingChoices, opts
       choices.separate
         ? provider === 'local'
           ? 'Keep separate: messages, opening chats, moving chats and the small-jobs rule are walled off from other accounts.'
-          : 'Keep separate: files, messages, opening chats and handover are walled off from other accounts.'
+          : `Keep separate: ${opts.acrossWall ? '' : 'files, '}messages, opening chats and handover are walled off from other accounts.`
         : 'Keep separate: off (account can talk to other non-separate accounts).',
     );
   }
+  if (opts.acrossWall) notes.push(opts.acrossWall);
   if (opts.chatsCrossAccount !== undefined && opts.chatsCrossAccount !== prevCross) {
     notes.push(
       opts.chatsCrossAccount

@@ -119,7 +119,7 @@ import { isNumber, mapOf, saved } from './saved.js';
 import { ImageStore, inspectImage } from './images.js';
 import { Screens, type Viewer } from './screens.js';
 import { Sleep } from './sleep.js';
-import { accountKey, normalizeLocalConfig, normalizedAccountKey, parseHiddenAccounts, parseRemovedAccounts, pickNewAccountLook, sameAccount, unusableAccountFolders, type AccountEntry } from './accounts.js';
+import { accountKey, accountOfKey, assertAccountFolder, normalizeLocalConfig, normalizedAccountKey, parseHiddenAccounts, parseRemovedAccounts, pickNewAccountLook, sameAccount, unusableAccountFolders, type AccountEntry } from './accounts.js';
 import { AccountAuth } from './account-auth.js';
 import { claudeAccountSlug, geminiAccountSlug, slug } from '../shared/slug.js';
 import { cutTo, fold } from '../shared/text.js';
@@ -131,13 +131,17 @@ import {
   applySharing,
   emptyConsentStore,
   inspectAccountSharing,
+  consentOf,
+  filesAcrossWall,
   parseSharingConsent,
   planSharing,
   recordAccountConsent,
   recoverPendingSharing,
   serializeSharingConsent,
   sharingBlocked,
+  wallsByAccount,
   type AccountConsentRecord,
+  type AccountFiles,
   type PlanSharingAccount,
   type SharingConsentStore,
 } from './sharing.js';
@@ -428,7 +432,7 @@ export interface EngineOptions {
   imagesDir?: string; // where transcript images are kept as files; without it no image is kept or sent
   saveAccount?: (entry: AccountEntry) => void; // keeps a renamed account (accounts.json)
   addAccountEntry?: (entry: AccountEntry) => void; // writes a newly added account to accounts.json
-  removeAccountEntry?: (entry: Pick<AccountEntry, 'provider' | 'configDir'>) => void; // removes an account from accounts.json
+  removeAccountEntry?: (entry: Pick<AccountEntry, 'provider' | 'configDir' | 'name'>) => void; // removes an account from accounts.json
   // Looks for accounts again (Setup's Rescan): accounts.json with the CLIs and folders found since added.
   rescanAccounts?: (hiddenKeys: ReadonlySet<string>) => AccountEntry[];
   authTimeoutMs?: number; // how long a CLI sign-in waits before cancelling (default 5 min)
@@ -554,7 +558,7 @@ export class Engine {
   private readonly knownNested = new Map<Id, string[]>(); // worktrees under a task's worktree at its last check
   private readonly saveAccount: (entry: AccountEntry) => void;
   private readonly addAccountFile: (entry: AccountEntry) => void;
-  private readonly removeAccountFile: (entry: Pick<AccountEntry, 'provider' | 'configDir'>) => void;
+  private readonly removeAccountFile: (entry: Pick<AccountEntry, 'provider' | 'configDir' | 'name'>) => void;
   private readonly rescan: ((hiddenKeys: ReadonlySet<string>) => AccountEntry[]) | null;
   private readonly hiddenAccounts: Set<string>;
   private readonly removedAccounts = new Map<Id, RemovedAccount>();
@@ -681,6 +685,7 @@ export class Engine {
           this.addAccountFile(entry);
           const account = this.addAccount(entry, removed.id) ?? this.accounts.get(removed.id)!;
           this.emit({ type: 'account', account });
+          this.chatsComeBack([...this.chats.values(), ...this.removed.values()]);
           return account;
         },
         removeManagedAccount: (account) => {
@@ -689,7 +694,7 @@ export class Engine {
           this.localActive.delete(account.id);
           this.localQueue.delete(account.id);
           this.accounts.delete(account.id);
-          this.removeAccountFile({ provider: account.provider, configDir: account.configDir });
+          this.removeAccountFile({ provider: account.provider, configDir: account.configDir, name: account.name });
           const removed: RemovedAccount = {
             id: account.id,
             name: account.name,
@@ -967,15 +972,7 @@ export class Engine {
     this.mergeTimers = [setTimeout(() => this.lookForMerges(), this.mergeLook.firstMs), setInterval(() => this.lookForMerges(), this.mergeLook.waitingMs)];
     for (const t of this.mergeTimers) t.unref();
 
-    for (const entry of options.accounts) {
-      const wasRemoved = [...this.removedAccounts.values()].find((r) => sameAccount(r, entry, this.home));
-      if (wasRemoved) {
-        this.removedAccounts.delete(wasRemoved.id);
-        this.hiddenAccounts.delete(normalizedAccountKey(wasRemoved, this.home));
-        this.saveRemovedAccounts();
-      }
-      this.addAccount(entry, wasRemoved?.id);
-    }
+    this.takeAccounts(options.accounts);
     const limitRetryMs = options.limitRetryMs ?? 5 * 60_000;
     this.readings = new LimitReadings(
       this.limits,
@@ -1074,6 +1071,7 @@ export class Engine {
     for (const l of this.store.listLimits()) if (this.accounts.has(l.accountId) && l.reported !== false) this.limits.set(l.accountId, l);
     // After a restart no chat process runs: every chat is loaded as it was left, and nothing is started.
     const stored = this.store.listChats();
+    this.chatsComeBack(stored);
     const used = stored.some((c) => c.found) ? this.store.usedChats() : null;
     const cutByEnd: Chat[] = [];
     for (const chat of stored) {
@@ -1344,14 +1342,72 @@ export class Engine {
     if (changed) this.saveRemovedAccounts();
   }
 
-  // An account of accounts.json, as the engine keeps it; an account it has already keeps its id, name and look
-  // from the entry. Returns it when it is new.
-  private addAccount(entry: AccountEntry, preferredId?: Id): Account | null {
+  // The accounts that accounts.json lists. Returns those that are new.
+  private takeAccounts(entries: AccountEntry[]): Account[] {
+    const listed = new Set(entries.map(accountKey));
+    const added = entries.flatMap((entry) => {
+      const id = this.idFor(entry, listed);
+      const account = this.addAccount(entry, id);
+      if (account) this.unhideAccount(normalizedAccountKey(entry, this.home));
+      return account ?? [];
+    });
+    const walls = wallsByAccount(this.sharingConsent, (id) => {
+      const account = this.accountConfig(id);
+      return account ? normalizedAccountKey(account, this.home) : null;
+    });
+    if (walls !== this.sharingConsent) this.store.putSetting('sharingConsent', serializeSharingConsent((this.sharingConsent = walls)));
+    return added;
+  }
+
+  // The ID an account had before: under the same key, else the one of its folder, when accounts.json spelled that another
+  // way then. Not an ID that another line of the file has.
+  private idFor(entry: Pick<AccountEntry, 'provider' | 'configDir'>, listed: ReadonlySet<string>): Id | undefined {
+    const exact = this.store.accountIdForKey(accountKey(entry));
+    if (exact) return exact;
+    const same = this.store.accountKeys().filter((r) => !listed.has(r.key) && sameAccount(accountOfKey(r.key), entry, this.home));
+    return (same.find((r) => this.accounts.has(r.id)) ?? same.find((r) => this.removedAccounts.has(r.id)) ?? same.at(-1))?.id;
+  }
+
+  // Chats whose account the app has no longer, although another account has its folder now: they go on there. Not one
+  // that is there already: two accounts with one folder both show its chats. "Keep separate" goes with them.
+  private chatsComeBack(chats: Chat[]): void {
+    const lost = new Set(chats.flatMap((c) => [c.accountId, c.runsOn ?? c.accountId]).filter((id) => !this.accounts.has(id)));
+    if (!lost.size) return;
+    const here = new Set(chats.map((c) => `${c.accountId} ${c.sessionId}`));
+    for (const { id, key } of this.store.accountKeys()) {
+      const account = lost.has(id) && [...this.accounts.values()].find((a) => sameAccount(a, accountOfKey(key), this.home));
+      if (!account) continue;
+      const goes = (c: Chat) => {
+        const there = `${account.id} ${c.sessionId}`;
+        if (c.accountId !== id || (c.sessionId && here.has(there))) return false;
+        here.add(there);
+        return true;
+      };
+      const [back, ran] = [new Set(chats.filter(goes)), chats.filter((c) => c.runsOn === id)];
+      if (!back.size && !ran.length) continue;
+      const wall = this.consentFor(id);
+      if (wall?.separate && !this.isAccountSeparate(account.id)) {
+        this.sharingConsent = { version: 1, accounts: { ...this.sharingConsent.accounts, [`id:${account.id}`]: { ...wall, accountId: account.id } } };
+        this.store.putSetting('sharingConsent', serializeSharingConsent(this.sharingConsent));
+      }
+      for (const chat of new Set([...back, ...ran])) {
+        if (back.has(chat)) chat.accountId = account.id;
+        if (chat.runsOn === id) chat.runsOn = account.id;
+        this.saveChat(chat);
+      }
+      this.log(`${account.name}: ${back.size} chat(s) of an account with the same folder go on here`);
+    }
+  }
+
+  // An account of accounts.json, as the engine keeps it; an account it has already keeps its id, and takes name, look and
+  // the spelling of its folder from the entry. Returns it when it is new.
+  private addAccount(entry: AccountEntry, id?: Id): Account | null {
     const key = accountKey(entry);
-    const id = preferredId ?? this.store.accountIdForKey(key);
     const known = id ? this.accounts.get(id) : undefined;
     if (known) {
-      Object.assign(known, { name: entry.name, look: entry.look, ...(entry.local ? { local: entry.local } : {}) });
+      const respelled = known.configDir !== entry.configDir;
+      Object.assign(known, { name: entry.name, configDir: entry.configDir, look: entry.look, ...(entry.local ? { local: entry.local } : {}) });
+      if (respelled) this.store.putAccount(key, { ...known, auth: null });
       return null;
     }
     if (entry.provider === 'grok' && !id && !this.grok.on) return null; // written into accounts.json by hand
@@ -1385,10 +1441,9 @@ export class Engine {
   // Setup's Rescan: accounts found since the start join, and every account is checked again.
   async rescanAccounts(): Promise<Account[]> {
     if (this.rescan) {
-      for (const entry of this.rescan(this.hiddenAccountKeys())) {
-        const added = this.addAccount(entry);
-        if (added) this.log(`found a new account: ${added.name}`);
-      }
+      const added = this.takeAccounts(this.rescan(this.hiddenAccountKeys()));
+      for (const a of added) this.log(`found a new account: ${a.name}`);
+      if (added.length) this.chatsComeBack([...this.chats.values(), ...this.removed.values()]);
       for (const a of this.accounts.values()) this.emit({ type: 'account', account: a });
     }
     await this.probeAccounts();
@@ -1398,25 +1453,25 @@ export class Engine {
 
   /* ---------- guided setup, account sharing and cross-account isolation ---------- */
 
-  private consentFor(account: Pick<Account, 'provider' | 'configDir'>): AccountConsentRecord | undefined {
+  // Also of an account that is gone from accounts.json: its chats are still there.
+  private consentFor(accountId: Id): AccountConsentRecord | undefined {
+    const account = this.accounts.get(accountId) ?? this.removedAccounts.get(accountId);
+    if (!account) return consentOf(this.sharingConsent, accountId, null);
     const name = `${account.provider} ${account.configDir}`;
     let key = this.accountKeys.get(name);
     if (key === undefined) {
       if (!this.accountKeys.size) setImmediate(() => this.accountKeys.clear());
       this.accountKeys.set(name, (key = normalizedAccountKey(account, this.home)));
     }
-    return this.sharingConsent.accounts[key];
+    return consentOf(this.sharingConsent, accountId, key);
   }
 
   private accountGroup(accountId: Id): string {
-    const account = this.accounts.get(accountId) ?? this.removedAccounts.get(accountId);
-    if (!account) return 'default';
-    return accountGroupOf(accountId, this.consentFor(account));
+    return accountGroupOf(accountId, this.consentFor(accountId));
   }
 
   private isAccountSeparate(accountId: Id): boolean {
-    const account = this.accounts.get(accountId) ?? this.removedAccounts.get(accountId);
-    return !!account && this.consentFor(account)?.separate === true;
+    return this.consentFor(accountId)?.separate === true;
   }
 
   private canChatsTalk(aId: Id, bId: Id): boolean {
@@ -1528,7 +1583,7 @@ export class Engine {
   setupState(): SetupState {
     const accounts: SetupState['accounts'] = {};
     for (const acc of this.accounts.values()) {
-      accounts[acc.id] = inspectAccountSharing(acc, this.home, this.consentFor(acc), this.setupCompletedAt);
+      accounts[acc.id] = inspectAccountSharing(acc, this.home, this.consentFor(acc.id), this.setupCompletedAt);
     }
     return {
       completedAt: this.setupCompletedAt,
@@ -1646,11 +1701,12 @@ export class Engine {
   }
 
   private registerManagedAccount(entry: AccountEntry): Account {
-    const normKey = normalizedAccountKey(entry, this.home);
-    this.unhideAccount(normKey);
+    const id = this.idFor(entry, new Set([...this.accounts.values()].map(accountKey)));
+    this.unhideAccount(normalizedAccountKey(entry, this.home));
     this.addAccountFile(entry);
-    const account = this.addAccount(entry) ?? this.accounts.get(this.store.accountIdForKey(accountKey(entry))!)!;
+    const account = this.addAccount(entry, id) ?? this.accounts.get(this.store.accountIdForKey(accountKey(entry))!)!;
     this.emit({ type: 'account', account });
+    this.chatsComeBack([...this.chats.values(), ...this.removed.values()]);
     return account;
   }
 
@@ -1673,6 +1729,10 @@ export class Engine {
     const isGemini = target.newAccount.provider === 'gemini';
     const slugName = isGemini ? geminiAccountSlug(name) : claudeAccountSlug(name);
     const dir = path.join(this.home, `${isGemini ? '.gemini-' : '.claude-'}${slugName}`);
+    // Made by an Apply that then stopped at another account: trying again goes on with it.
+    const made = [...this.accounts.values()].find((a) => nameKey(a.name) === nameKey(name) && sameAccount(a, { provider: target.newAccount!.provider, configDir: dir }, this.home));
+    if (made) return this.resolvePlanTarget({ ...target, accountId: made.id });
+    if (existsSync(dir)) assertAccountFolder(isGemini ? 'gemini' : 'claude', dir, this.home);
     return {
       account: { id: null, name, provider: target.newAccount.provider, configDir: dir },
       existing: null,
@@ -1685,8 +1745,25 @@ export class Engine {
     return !!h && h.mode !== 'off' && h.accounts.includes(accountId);
   }
 
-  private planSharingTargets(targets: SharingPlanTarget[], chatsCrossAccount?: boolean): SharingPlan[] {
+  // A new account can get the folder of one that the app had, or has from an Apply that then stopped. "Keep separate" of
+  // that one stays: the user turns it off at the account, not by adding it. One that the user chose for by itself, in the
+  // same review, is no new account.
+  private newAsKept(targets: SharingPlanTarget[]): SharingPlanTarget[] {
+    const chosen = new Set(targets.map((t) => t.accountId));
+    const present = new Set([...this.accounts.values()].map(accountKey));
+    return targets.map((t) => {
+      if (t.accountId) return t;
+      const { account, existing } = this.resolvePlanTarget(t);
+      if (existing && chosen.has(existing.id)) throw new Error(`Another account is already called "${existing.name}".`);
+      const id = existing?.id ?? this.idFor(account, present);
+      return consentOf(this.sharingConsent, id ?? '', normalizedAccountKey(account, this.home))?.separate ? { ...t, choices: { ...t.choices, separate: true } } : t;
+    });
+  }
+
+  private planSharingTargets(asked: SharingPlanTarget[], chatsCrossAccount?: boolean): SharingPlan[] {
+    const targets = this.newAsKept(asked);
     const cross = chatsCrossAccount ?? this.chatsCrossAccount;
+    const files = this.filesAfter(targets);
     return targets.map((t) => {
       const { account, existing, isNew } = this.resolvePlanTarget(t);
       const current = {
@@ -1694,8 +1771,24 @@ export class Engine {
         handover: existing ? this.appHandoverIncludes(existing.id) : false,
         chatsCrossAccount: this.chatsCrossAccount,
       };
-      return planSharing(account, t.choices, this.home, { chatsCrossAccount: cross, isNew, current });
+      return planSharing(account, t.choices, this.home, { chatsCrossAccount: cross, isNew, current, acrossWall: filesAcrossWall(account, files, this.home) });
     });
+  }
+
+  // Which account uses files of the main one once these targets are applied: as chosen, and of the others as it is on disk.
+  private filesAfter(targets: SharingPlanTarget[]): AccountFiles[] {
+    const chosen = targets.map((t): AccountFiles => {
+      const { separate, ...choices } = t.choices;
+      return { account: this.resolvePlanTarget(t).account, choices: separate ? { settings: false, tools: false, sessions: false, separate } : { ...choices, separate } };
+    });
+    const others = [...this.accounts.values()].filter((a) => a.provider !== 'local' && !chosen.some((c) => c.account.id === a.id));
+    return [
+      ...others.map((account): AccountFiles => {
+        const s = inspectAccountSharing(account, this.home, this.consentFor(account.id), this.setupCompletedAt);
+        return { account, choices: { settings: s.settings.on, tools: s.tools.on, sessions: s.sessions.on, separate: s.separate } };
+      }),
+      ...chosen,
+    ];
   }
 
   private applyHandoverChoice(accountId: Id, include: boolean, separate: boolean): void {
@@ -1730,13 +1823,16 @@ export class Engine {
   }
 
   private async applySharingTargets(
-    requests: { target: SharingPlanTarget; fingerprint: string }[],
+    asked: { target: SharingPlanTarget; fingerprint: string }[],
     chatsCrossAccount?: boolean,
     completeSetup?: boolean,
   ): Promise<ApplySharingResult> {
+    const kept = this.newAsKept(asked.map((r) => r.target));
+    const requests = asked.map((r, i) => ({ ...r, target: kept[i]! }));
     if (!this.policy.acrossAccounts) chatsCrossAccount = undefined; // the window sends what holds; the user's own choice stays
     for (const { target } of requests) if (target.newAccount) this.policy.accountName(target.newAccount.name, null, target.newAccount.provider);
     const cross = chatsCrossAccount ?? this.chatsCrossAccount;
+    const files = this.filesAfter(requests.map((r) => r.target));
     const resolved = requests.map((req) => {
       const info = this.resolvePlanTarget(req.target);
       const current = {
@@ -1744,7 +1840,7 @@ export class Engine {
         handover: info.existing ? this.appHandoverIncludes(info.existing.id) : false,
         chatsCrossAccount: this.chatsCrossAccount,
       };
-      const fresh = planSharing(info.account, req.target.choices, this.home, { chatsCrossAccount: cross, isNew: info.isNew, current });
+      const fresh = planSharing(info.account, req.target.choices, this.home, { chatsCrossAccount: cross, isNew: info.isNew, current, acrossWall: filesAcrossWall(info.account, files, this.home) });
       return { req, info, fresh };
     });
 

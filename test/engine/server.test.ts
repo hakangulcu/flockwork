@@ -785,7 +785,7 @@ describe('accounts', () => {
     const home = mkdtempSync(path.join(os.tmpdir(), 'orchestrator-home-'));
     mkdirSync(path.join(home, '.claude'));
     mkdirSync(path.join(home, '.claude-personal'));
-    writeFileSync(path.join(home, '.claude-personal', 'settings.json'), '{}');
+    writeFileSync(path.join(home, '.claude-personal', '.claude.json'), '{}');
     mkdirSync(path.join(home, '.local', 'bin'), { recursive: true });
     writeFileSync(path.join(home, '.local', 'bin', 'agy'), '#!/bin/sh\n');
     chmodSync(path.join(home, '.local', 'bin', 'agy'), 0o755);

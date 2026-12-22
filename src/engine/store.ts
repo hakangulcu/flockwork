@@ -331,6 +331,11 @@ export class Store {
     return row ? String(row.id) : undefined;
   }
 
+  // Every account the app ever had, by its ID and key: also those that accounts.json does not list any more.
+  accountKeys(): { id: Id; key: string }[] {
+    return (this.db.prepare('SELECT id, key FROM accounts').all() as Row[]).map((r) => ({ id: String(r.id), key: String(r.key) }));
+  }
+
   // Not one INSERT with ON CONFLICT: that is how the database knows an older version.
   putAccount(key: string, account: Account): void {
     const data = JSON.stringify(account);

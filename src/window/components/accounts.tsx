@@ -1014,6 +1014,8 @@ export function AddAccountForm({
         ? `~/.claude-${claudeAccountSlug(trimmed)}`
         : '~/.claude-<name>';
   const handoverRules = handoverRulesForNewAccount(model, provider);
+  // The engine takes the folder of a removed Claude account back without changing anything in it.
+  const usedAgain = provider === 'claude' && !onQueue && !!trimmed && (model.app.removedAccounts ?? []).some((r) => r.provider === 'claude' && r.configDir && shortPath(r.configDir) === folder);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1058,12 +1060,15 @@ export function AddAccountForm({
         />
       </Field>
       <p className="note w">
-        It gets a folder of its own, <code>{folder}</code>
+        {usedAgain ? 'It gets the folder of the account you removed, ' : 'It gets a folder of its own, '}
+        <code>{folder}</code>
         {isGrok
           ? `${trimmed.toLowerCase() === 'grok' ? ', the one that Grok uses in your terminal' : ', and shares nothing with other accounts'}.${signIn ? ' Then your browser opens to sign in.' : ''} Grok works only in the projects that you opened for it.`
-          : onQueue
-            ? ', once you apply the changes at the end.'
-            : `, which uses ${shareRules && shareTools ? 'the settings, rules, skills and tools' : shareRules ? 'the settings and rules' : shareTools ? 'the skills, plugins and tools' : 'nothing'} of ${isGemini ? '~/.gemini' : '~/.claude'}.${signIn ? ' Then your browser opens to sign in.' : ''}`}
+          : usedAgain
+            ? `, as it is: what it shares stays as it was, whatever is ticked here. You can change that afterwards.${signIn ? ' If it is signed out, your browser opens to sign in.' : ''}`
+            : onQueue
+              ? ', once you apply the changes at the end.'
+              : `, which uses ${shareRules && shareTools ? 'the settings, rules, skills and tools' : shareRules ? 'the settings and rules' : shareTools ? 'the skills, plugins and tools' : 'nothing'} of ${isGemini ? '~/.gemini' : '~/.claude'}.${signIn ? ' Then your browser opens to sign in.' : ''}`}
       </p>
       {!onQueue && more && (
         <>
