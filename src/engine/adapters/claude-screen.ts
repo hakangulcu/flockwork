@@ -9,9 +9,12 @@
 // - Stop or StopFailure ends a turn. Esc fires no hook: the transcript gets "[Request interrupted by user…]"; before the
 //   model's first word it gets nothing, and the prompt goes back into the line. Messages that wait then run at once, as
 //   they do after an API error or the account's limit.
+// - A Stop hook of the user's own runs beside the app's, and can send Claude back to work (from the CLI's docs). Until every
+//   one has answered the CLI is busy, and the transcript lacks the turn's "turn_duration".
 // - A question before its start (trust this folder? use this MCP server?) comes before any hook. The two about a session
 //   of another account (claude-account.ts) come after SessionStart, and the CLI says "waiting" (2.1.353).
-// - <config>/sessions/<pid>.json says idle, busy or waiting (a question or a menu is open).
+// - <config>/sessions/<pid>.json says idle, busy or waiting (a question or a menu is open), or shell in place of idle while a
+//   command of it runs on behind the turn.
 // - A paste of four lines or more, or of some 800 signs, reaches the model in a <pasted_content> tag; line by line it
 //   does not. A line that ends in "\" makes Enter a new line. Control signs, zero-width signs and the like are dropped.
 // - Ctrl+S puts a draft away, and the CLI brings it back after the next message; not one that starts with "/" or "!".
@@ -33,11 +36,12 @@ import type { Effort, ImageRef, LimitWindow, PermissionMode, SlashCommand } from
 import { AccountQuestion } from './claude-account.js';
 import { ClaudeAgents } from './claude-agents.js';
 import { EDIT_TOOLS, QUESTION_TOOL, epochToIso, findTranscript, num, ownPids, toQuestions, toolResult, type Json } from './claude-common.js';
+import { CLI_TAG } from './claude-history.js';
 import type { HookCall } from './claude-hooks.js';
 import { InputLine } from './claude-line.js';
 import { parseClaudeLimit } from './claude-usage.js';
 import { ASKS_FIRST, CliScreen, INTERRUPTED, TRUST, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
-import { parseLine, slashName } from './common.js';
+import { capText, parseLine, slashName } from './common.js';
 import { TOOL_TIMEOUT_MS, type ChatProcess, type PromptImage } from './types.js';
 import { CLAUDE_FILE_LINES, TurnLines, failedOn } from './unreadable.js';
 
@@ -47,10 +51,12 @@ const CONFIRM_MS = 5_000; // the CLI takes a message the app typed within this
 const START_MS = 8_000; // a CLI that has not started by then asks something first
 const MOUNT_MS = 3_000; // after its first hook, its interface is there by then
 const SETTLE_MS = 800; // after a turn: for its last lines in the transcript and its cost
+const STOP_HOOKS_MS = 10 * 60_000; // no Stop hook of the user's own holds the end of a turn longer than this
 const CHOICE_MS = 2_000; // a key that changes the mode is reported within this
 const ASK_MS = 300; // a tool that has been let go asks for its permission within this, unless a hook of the user's is slow
 const HOLD_MS = 3_000; // no tool waits longer than this for the app's typing
 const MENU_MS = 1_000; // a menu that has just opened takes no key yet
+const ODD_RESULT_MAX = 4_000; // signs of a subagent's result in a shape that the app does not know
 // Claude can ask whether to go on with a long conversation after a break, or with a summary of it, before it starts: at about
 // 100,000 tokens, as its users report. On a screen only the user could answer that.
 const LONG_TOKENS = 80_000;
@@ -110,9 +116,11 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private earlier: string[] = []; // results of this turn from before a message that the CLI ran after them
   private readonly spent = new Map<string, { input: number; cached: number; output: number }>(); // by reply: each of its blocks repeats it
   private lastWords = ''; // the last text of this prompt in the transcript
+  private lastText = ''; // the same, as it was written
+  private dropped: string | null = null; // what a Stop ended with, after which the CLI seemed to go on
   private said = ''; // a last text that went out before the transcript had it
   private partial = { id: '', text: '' };
-  private ending: { now(): void; written: boolean; cost: boolean; limit: boolean; limitKnown: boolean } | null = null; // a turn that waits for its last lines
+  private ending: { text: string; now(): void; drop(): void; failed: boolean; written: boolean; cost: boolean; limit: boolean; limitKnown: boolean } | null = null; // a turn that waits for its last lines
   private endedAt = 0;
   private idleSeen = 0;
   private escaped = false; // the user pressed Esc or Ctrl+C in this prompt
@@ -124,7 +132,9 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private next: string[] = []; // after that: what had waited in the CLI, and runs now
   private atWork = ''; // the prompt that runs
   private limitMenu: number | null = null; // the CLI's own question at the account's limit: when to close it
-  private readonly requests = new Map<string, { call: HookCall; tool: string; input: Json; at: number }>();
+  // shown: the CLI has said since that it waits.
+  private readonly requests = new Map<string, { call: HookCall; tool: string; input: Json; at: number; shown: boolean }>();
+  private freeSeen = 0; // how often in a row no question stood on its screen while requests were open
   // PreToolUse calls held while the app types, so that no permission can open; with the answer to each.
   private readonly tools = new Map<HookCall, Json | undefined>();
   private toolAt = 0; // when the last one was let go
@@ -165,7 +175,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.chosen = options.permissionMode;
     // Until it has started, what it asks first (trust this folder? use this MCP server?) takes the keys, and the line is empty.
     this.line = new InputLine(
-      () => (!this.ready || this.requests.size || this.status() === 'waiting' ? 'menu' : this.busy ? 'busy' : null),
+      () => (!this.ready || this.menuOpen() ? 'menu' : this.busy ? 'busy' : null),
       () => this.screen.size.cols,
     );
     ownPids.add(this.pty.pid);
@@ -251,7 +261,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     // of, such as the help or vim's INSERT mode. So more are pressed while nothing waits, or for a menu or a draft. Else a CLI
     // that is slow looks the same: the turn stays open then, and the engine ends the CLI.
     this.readTranscript();
-    this.ending?.now();
+    if (!this.stopHookRuns()) this.ending?.now(); // else Esc ends that too
     const from = Date.now();
     let pressed = -Infinity;
     const over = () => !this.busy || this.next.length > 0 || this.exited;
@@ -264,7 +274,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       }
       await new Promise((r) => setTimeout(r, 50));
       this.readTranscript();
-      if (!over() && Date.now() - pressed > 700 && this.status() === 'idle') this.putBack(); // no word of it in the transcript
+      if (!over() && Date.now() - pressed > 700 && rests(this.status())) this.ending ? this.ending.now() : this.putBack(); // no word of it in the transcript
     }
     // The first one did it after all, only late: what the second one ends goes out again.
     const late = pressed > from + 1_000 ? pressed + (Date.now() - from) + 500 : 0;
@@ -312,7 +322,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   protected onKeys(keys: string): void {
     if (this.line.lastKey) this.account?.end(); // not for what the terminal sends by itself
-    if (!this.asks()) this.touched = true;
+    if (!this.menuOpen()) this.touched = true;
     this.limitMenu = null; // the user answers it, or has
     if (this.busy && (keys === '\x1b' || keys === '\x03')) this.escaped = true;
     if (keys.includes('\x1b[Z')) this.mayPlan = true; // Shift+Tab: the next hook tells the mode
@@ -334,6 +344,22 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   protected asks(): boolean {
     return this.requests.size > 0 || this.status() === 'waiting';
+  }
+
+  // Does a question or a menu take the user's keys now? A request that is open says so only until the CLI has shown it: after a
+  // yes on the screen its hook stays open while the command runs, and the keys go into the line again.
+  private menuOpen(status = this.status()): boolean {
+    if (status === 'waiting') for (const r of this.requests.values()) r.shown = true;
+    return status === 'waiting' || [...this.requests.values()].some((r) => !r.shown);
+  }
+
+  // Closes what the user answered on the screen before the tool that asked is done. Seen twice: between two questions the CLI
+  // can look free for a moment. A question of AskUserQuestion has no tool behind it, and its answer comes with the hook.
+  private closeAnswered(): void {
+    const open = [...this.requests].filter(([, r]) => r.tool !== QUESTION_TOOL && this.line.lastKey >= r.at);
+    const status = open.length ? this.status() : null;
+    if (status === null || this.menuOpen(status)) this.freeSeen = 0;
+    else if (++this.freeSeen >= 2) for (const [id] of open) this.closeRequest(id);
   }
 
   // With the user's keys: the next tool, which could ask for a permission.
@@ -410,7 +436,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     const report = /^\s*<(?:agent-message|task-notification)\b/.test(prompt); // of a subagent or a background task
     const out = this.outbox[0];
     return {
-      own: report || /^\s*<[a-z-]+>/.test(prompt),
+      own: report || CLI_TAG.test(prompt.trimStart()),
       // A report can have the words that the app is typing: only the same text as a whole is the app's then.
       isOut: !!out?.typed && (report ? text === squash(out.text) : !!this.command || text.includes(squash(out.text))),
     };
@@ -444,7 +470,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       this.ending?.now(); // the turn goes on with it
     } else {
       if (!byUser && this.tookLate(prompt, true)) return;
-      this.ending?.now();
+      if (!this.stopHookRuns()) this.ending?.now(); // else it waits, as in any turn
       if (byUser) {
         this.line.sent();
         this.lastPrompt = prompt.trim();
@@ -475,7 +501,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.planned = 'cut';
     this.escaped = false;
     this.idleSeen = 0;
-    this.lastWords = '';
+    this.lastWords = this.lastText = '';
+    this.dropped = null;
     this.setState('working');
   }
 
@@ -694,12 +721,33 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   // The main model wrote or called a tool. Without a prompt before it, the CLI goes on by itself: it answers what a
   // "!command" of the user printed, for example.
   private modelWorks(): void {
-    this.ending?.now();
+    this.goesOn();
     if (!this.busy) {
       this.began(null);
       this.works();
     }
     this.tookUp();
+  }
+
+  // The CLI works after its Stop. If that turn was not over yet, a Stop hook of the user's own sent it back.
+  private goesOn(): void {
+    const { ending } = this;
+    if (ending?.failed || ending?.written) return ending.now();
+    if (!ending) return;
+    this.dropped = ending.text;
+    ending.drop();
+  }
+
+  // It did not: that was a late sign of the work before, and no other Stop comes.
+  private endsAfterAll(): boolean {
+    if (this.ending || this.dropped === null) return false;
+    this.ends(this.lastText || this.dropped);
+    return true;
+  }
+
+  // Can a Stop hook of the user's own still send Claude back to work?
+  private stopHookRuns(): boolean {
+    return !!this.ending && !this.ending.failed && !this.ending.written && this.status() === 'busy';
   }
 
   private tookUp(): void {
@@ -721,7 +769,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     const requestId = randomUUID();
     const tool = String(call.body.tool_name);
     const input = (call.body.tool_input ?? {}) as Json;
-    this.requests.set(requestId, { call, tool, input, at: Date.now() });
+    this.requests.set(requestId, { call, tool, input, at: Date.now(), shown: false });
     this.releaseKeys(); // the next ones answer it
     call.onDropped(() => this.closeRequest(requestId));
     if (tool === QUESTION_TOOL) {
@@ -818,8 +866,13 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     if (m.type === 'permission-mode') return this.settings({ mode: m.permissionMode });
     if (m.type === 'attachment' && m.attachment?.type === 'queued_command') return this.read(textOf(m.attachment.prompt));
     if (m.type === 'system' && m.subtype === 'turn_duration') {
+      this.endsAfterAll();
       if (this.ending) this.ending.written = true;
       return this.settled();
+    }
+    if (m.type === 'system' && m.subtype === 'compact_boundary') {
+      this.contextTokens = num(m.compactMetadata?.postTokens);
+      return this.emit({ type: 'compacted', contextTokens: this.contextTokens });
     }
     // What a command of the user's left: it ran, so the line is empty again.
     if (m.type !== 'assistant' && /^\s*<command-name>|^Unknown command/.test(textOf(m.content ?? m.message?.content))) this.line.ran();
@@ -875,6 +928,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       } else if (block?.type === 'text' && block.text) {
         this.turnLines.said();
         this.lastWords = squash(block.text);
+        this.lastText = block.text;
         if (this.lastWords === this.said) this.said = '';
         else this.item({ type: 'assistant_text', text: block.text });
       } else if (block?.type === 'thinking' && block.thinking) {
@@ -895,14 +949,22 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   // The CLI says that it is done. Its last lines, and what it cost, come a moment later.
   private ends(text: string, error?: string, limit = false): void {
-    this.ending?.now();
+    this.goesOn();
     if (!this.busy) this.modelWorks();
     this.endedAt = Date.now();
     const parsedLimit = limit ? parseClaudeLimit(null, error) : null;
-    const timer = this.after(SETTLE_MS, () => this.ending?.now());
-    const now = () => {
+    const until = Date.now() + STOP_HOOKS_MS;
+    const due = () => {
+      if (Date.now() < until && this.stopHookRuns()) timer = this.after(SETTLE_MS, due);
+      else this.ending?.now();
+    };
+    let timer = this.after(SETTLE_MS, due);
+    const drop = () => {
       this.ending = null;
       clearTimeout(timer);
+    };
+    const now = () => {
+      drop();
       this.readTranscript();
       if (text && !(this.lastWords && squash(text).endsWith(this.lastWords))) {
         this.said = squash(text);
@@ -910,7 +972,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       }
       this.cliDone(text, error, limit, parsedLimit);
     };
-    this.ending = { now, written: false, cost: false, limit, limitKnown: !!parsedLimit && (!!parsedLimit.model || !!parsedLimit.resetsAt) };
+    this.dropped = null;
+    this.ending = { text, now, drop, failed: error !== undefined, written: false, cost: false, limit, limitKnown: !!parsedLimit && (!!parsedLimit.model || !!parsedLimit.resetsAt) };
     this.readTranscript();
   }
 
@@ -928,6 +991,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   private cliDone(text: string, error?: string, limit = false, parsedLimit: { model: string | null; resetsAt: string | null } | null = null): void {
     this.busy = false;
+    this.dropped = null;
     this.closeRequests();
     if (limit) this.limitMenu = Date.now() + MENU_MS;
     const goesOn = this.unread.length > 0;
@@ -999,8 +1063,9 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.cliDone(text);
   }
 
-  // Twice a second while a turn is open: what no hook tells.
+  // Twice a second: what no hook tells.
   private look(): void {
+    this.closeAnswered();
     this.giveBack();
     if (!this.turnOpen || this.interrupting) return;
     this.readTranscript();
@@ -1008,10 +1073,10 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     if (this.command) {
       const waited = Date.now() - this.command.at;
       if (status === 'waiting' && waited > 1_000) this.commandDone('It opened a menu on its screen.');
-      else if (status === 'idle' && waited > CONFIRM_MS) this.commandDone('');
+      else if (rests(status) && waited > CONFIRM_MS) this.commandDone('');
       return;
     }
-    if (!this.busy || this.ending || status !== 'idle') {
+    if (!this.busy || this.ending || !rests(status)) {
       this.idleSeen = 0;
       return;
     }
@@ -1020,7 +1085,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       // Esc before the model's first word: the prompt stands in the line again, so it is the user's now and not sent again.
       this.line.set(this.lastPrompt);
       this.tookUp();
-    }
+    } else if (this.endsAfterAll()) return;
     this.stopped();
   }
 
@@ -1049,6 +1114,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.options.onExit();
   }
 }
+
+const rests = (status: string | null): boolean => status === 'idle' || status === 'shell'; // no turn runs
 
 const isStop = (m: Json): boolean => m.type === 'user' && !m.isSidechain && (!!m.interruptedMessageId || /^\s*\[Request interrupted by user/.test(textOf(m.message?.content)));
 
@@ -1090,5 +1157,9 @@ function textOf(content: unknown): string {
 function responseText(response: unknown): string {
   if (typeof response === 'string') return response;
   const r = (response ?? {}) as Json;
-  return typeof r.stdout === 'string' ? [r.stdout, r.stderr].filter(Boolean).join('\n') : textOf(r.content) || JSON.stringify(r);
+  if (typeof r.stdout === 'string') return [r.stdout, r.stderr].filter(Boolean).join('\n');
+  if (typeof r.file?.content === 'string') return r.file.content;
+  const blocks = Array.isArray(r) ? r : r.content;
+  const image = r.type === 'image' || (Array.isArray(blocks) && blocks.some((b) => b?.type === 'image'));
+  return textOf(blocks) || (image ? '[image omitted]' : capText(JSON.stringify(r), ODD_RESULT_MAX));
 }

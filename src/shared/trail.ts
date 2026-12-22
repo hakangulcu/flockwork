@@ -174,6 +174,9 @@ function ownLine({ item }: TranscriptEvent, inner: Set<string>): boolean {
 // Behind the end of a turn, a note or an error is no part of it: it tells of that end, or of the chat at rest.
 const behindEnd = (last: TranscriptEvent | undefined, { item }: TranscriptEvent): boolean => last?.item.type === 'turn_end' && (item.type === 'note' || item.type === 'error');
 
+// Did the user type it into a turn that ran outside the app? No turn begins with it, and none was over before it.
+const isWithin = ({ item }: TranscriptEvent): boolean => item.type === 'user_text' && !!item.within;
+
 // Does the chat itself work here? Its agents say nothing by themselves, and only their results do not say whose they are.
 const works = ({ item }: TranscriptEvent): boolean => item.type === 'assistant_text' || item.type === 'thinking' || (item.type === 'tool_call' && !item.subagentOf);
 
@@ -351,6 +354,7 @@ class Builder {
   // Was the turn over behind these lines, before the next one? The app writes the end of each turn it runs. Outside, the last
   // word tells, unless the CLI says that it went on; and a turn that was cut there ends where the chat goes on in the app.
   private over(rows: readonly TranscriptEvent[], next?: TranscriptEvent): boolean {
+    if (next && isWithin(next)) return false;
     const last = this.lastOwn(rows);
     if (!last) return false;
     const { item } = last;
@@ -923,6 +927,7 @@ class Builder {
   // Does the turn that begins here go on with this order: with an answer to what it sent, the order once more, or a word of
   // the app? A new word of the user that came in together with it makes it another one.
   private goesOn(row: TranscriptEvent, mine: (m: Message) => boolean, order: Message | null, app = true): boolean {
+    if (isWithin(row)) return true;
     const words = this.opening(row);
     if (words.some(({ item }) => item.type === 'user_text' && item.from === 'user')) return false;
     if (words.every((e) => this.onlyApp(e))) return app;
@@ -1134,7 +1139,7 @@ class Builder {
     this.seen.push({ chatId: step.chatId, ranges: w.ranges });
     const own = w.rows.findLast(works);
     if (own) this.facts.did(step.chatId, ms(own.at));
-    for (const e of w.rows) if (e.item.type === 'user_text' || e.item.type === 'turn_end') this.facts.turn(step.chatId, e.seq);
+    for (const e of w.rows) if ((e.item.type === 'user_text' && !e.item.within) || e.item.type === 'turn_end') this.facts.turn(step.chatId, e.seq);
     const again = yield* this.again(w, start, !!answer);
     const { rows, reached } = again ?? w.tail ?? w; // that tell how it ended
     const last = this.lastOwn(rows);

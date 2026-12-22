@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { workOf } from '../../src/engine/handover-facts.js';
 import { Store } from '../../src/engine/store.js';
 import { readTrail } from '../../src/engine/trail.js';
 import type { Chat, Message, Task, Trail, TrailDetail, TrailOf, TrailRows, TrailSummary, TranscriptItem } from '../../src/shared/protocol.js';
@@ -211,6 +212,22 @@ it('keeps a word that came in the middle of a turn in its order, whoever sent it
   expect(drawn(await read({ chatId: 'Lead' }))).toEqual(['order Lead: Fix the login [working]', '  said Lead: Keep the old name [done decision]', '  file Lead: /r/a.ts [done change]', '  tell Beta: The name is x [done]']);
   expect(drawn(await read({ chatId: 'Beta' }))).toEqual(['order Beta: Fix the login [done]', '  said Beta: The name is x [done]', '  file Beta: /r/a.ts [done change]']);
   expect(drawn(await read({ chatId: 'Out', seq: 1 }))).toEqual(['order Out: Fix the login [done]', '  said Out: Keep the old name [done decision]', '  file Out: /r/a.ts [done change]']);
+});
+
+it('begins no turn with what the user typed into one outside the app: not in the trail, and not in the summary at a move', async () => {
+  chat('Out', { found: 'terminal' });
+  const write = [call('1', 'Write', { file_path: '/r/a.ts' }), back('1', '', true, '/r/a.ts')];
+  const typed = { ...user('Keep the old name'), within: true } as TranscriptItem;
+  const first = lines('Out', user('Fix the login'), says('Fixed'), user('Now the logout'), call('0', 'Read', { file_path: '/r/a.ts' }), back('0'), says('I write the file now.'), { type: 'note', text: 'Message from "Beta": The name is x' }, typed, ...write);
+  const trail = await read({ chatId: 'Out', seq: first + 2 });
+  expect(trail.steps[0]!.text).toBe('Now the logout');
+  expect(trail.steps.map((s) => s.text).filter((t) => t === 'Keep the old name')).toHaveLength(1);
+  expect(trail.steps.map((s) => s.text)).toContain('/r/a.ts');
+  // Asked from the typed line, it is the same trail.
+  expect((await read({ chatId: 'Out', seq: first + 7 })).steps.map((s) => s.text)).toEqual(trail.steps.map((s) => s.text));
+  const { last } = workOf(store.transcriptAfter('Out', 0));
+  expect(last!.orders.map(({ item }) => item.type === 'user_text' && item.text)).toEqual(['Now the logout', 'Keep the old name']);
+  expect(last!.steps).toHaveLength(2);
 });
 
 it('shows what another chat told or asked in the middle of an order at its place, by whom, and leads to the trail of that', async () => {

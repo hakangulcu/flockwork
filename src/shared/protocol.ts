@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 52;
+export const PROTOCOL_VERSION = 53;
 
 /* ---------- basics ---------- */
 
@@ -622,7 +622,8 @@ export interface PairCount {
 
 export type TranscriptItem =
   // messageId: the message it brought. Missing: it brought none, or it was typed on a screen, outside, or before 35.
-  | { type: 'user_text'; text: string; from: Id | 'user' | 'app'; images?: ImageRef[]; messageId?: Id }
+  // within: typed in the terminal of a followed chat while it worked: the turn goes on, and none begins with it.
+  | { type: 'user_text'; text: string; from: Id | 'user' | 'app'; images?: ImageRef[]; messageId?: Id; within?: true }
   // goesOn: the CLI's session file says that the turn does not end with it. Only for what ran outside.
   | { type: 'assistant_text'; text: string; goesOn?: true }
   | { type: 'thinking'; text: string }

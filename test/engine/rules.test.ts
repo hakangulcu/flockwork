@@ -1056,7 +1056,7 @@ describe('existing chats', () => {
       line({ type: 'assistant', uuid: 'a1', timestamp: '2026-12-20T11:59:05Z', message: { model: 'sonnet', stop_reason: 'end_turn', usage: { input_tokens: 90, output_tokens: 10 }, content: [{ type: 'text', text: 'Ready to help.' }] } }) +
       line({ type: 'system', uuid: 's1', subtype: 'turn_duration', timestamp: '2026-12-20T11:59:05Z', durationMs: 5000 });
     // Leave a half-written user line at EOF during import: must not be lost or duplicated.
-    const halfLine = JSON.stringify({ type: 'user', uuid: 'u2', cwd: h.repo, timestamp: '2026-12-20T12:00:01Z', message: { role: 'user', content: 'run the suite' } });
+    const halfLine = JSON.stringify({ type: 'user', uuid: 'u2', cwd: h.repo, timestamp: '2026-12-20T12:00:01Z', message: { role: 'user', content: '<pasted_content id="1a2b">\n<div> is not centred\n</pasted_content id="1a2b">\nfix it' } });
     const cut = Math.floor(halfLine.length / 2);
     fs.writeFileSync(file, firstTurn + halfLine.slice(0, cut));
 
@@ -1109,6 +1109,9 @@ describe('existing chats', () => {
         timestamp: '2026-12-20T12:00:08Z',
         message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'c1', content: 'ok' }] },
       }) +
+        // Read during the turn: the user's words, and an agent's report.
+        line({ type: 'attachment', uuid: 'q1', timestamp: '2026-12-20T12:00:08Z', attachment: { type: 'queued_command', prompt: 'also use tabs', commandMode: 'prompt', origin: { kind: 'human' } } }) +
+        line({ type: 'attachment', uuid: 'q2', timestamp: '2026-12-20T12:00:08Z', attachment: { type: 'queued_command', prompt: '<agent-message from="a1">done</agent-message>', commandMode: 'prompt', isMeta: true, origin: { kind: 'peer', from: 'a1', handback: true } } }) +
         line({
           type: 'assistant',
           uuid: 'a3',
@@ -1122,7 +1125,8 @@ describe('existing chats', () => {
     expect(h.chat('Live Claude')).toMatchObject({ step: null, quietSince: null, unread: false });
     expect(h.events.filter((e) => e.type === 'notify')).toEqual([]);
     const afterTurn2 = await itemsOf();
-    expect(afterTurn2.map((i) => i.type)).toEqual(['user_text', 'assistant_text', 'user_text', 'tool_call', 'tool_result', 'assistant_text']);
+    expect(afterTurn2.map((i) => i.type)).toEqual(['user_text', 'assistant_text', 'user_text', 'tool_call', 'tool_result', 'user_text', 'assistant_text']);
+    expect(afterTurn2.flatMap((i) => (i.type === 'user_text' ? [i.text] : []))).toEqual(['start work', '<div> is not centred\nfix it', 'also use tabs']);
     expect(afterTurn2[4]!.diffs?.[0]?.path).toBe('src/app.ts');
 
     // Compact + atomic file replacement (shrunk new inode keeping last line + 1 new line) must not duplicate anything.
