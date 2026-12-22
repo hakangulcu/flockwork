@@ -660,6 +660,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           e.preventDefault();
           side.onBack();
         }
+        else if (NEXT && treeOpen) setTreeOpen(false); // it lies over the page
         else if (shuts === 'tree') tree!.shut();
         else if (shuts === 'over') shutOver();
         else if (shuts === 'full') {
