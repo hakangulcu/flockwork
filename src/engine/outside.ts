@@ -12,7 +12,7 @@ import path from 'node:path';
 import { appError } from '../shared/clean.js';
 import { agentsAtWork, WAITS_FOR_USER } from '../shared/describe.js';
 import type { Account, Chat, EngineEvent, Id, IsoTime, Provider, TranscriptItem } from '../shared/protocol.js';
-import { parseClaudeLines, TRANSCRIPT_MAX_BYTES } from './adapters/claude-history.js';
+import { isOrder, parseClaudeLines, TRANSCRIPT_MAX_BYTES } from './adapters/claude-history.js';
 import { ClaudeOutsideAgents, type ToldAgents } from './adapters/claude-outside-agents.js';
 import { GeminiAgents } from './adapters/gemini-agents.js';
 import { parseGeminiLines, type Call } from './adapters/gemini-log.js';
@@ -909,6 +909,7 @@ export class OutsideFollower {
     if (!follows()) return;
     const blank = { lastAt: at, inTurn: false, step: null, calls: [], tasks: [], seenKeys: [] };
     for (const e of parseGeminiLines(lines, chat.sessionId!, blank, 'replace').entries) {
+      if (isOrder(e)) tree.nextMessage();
       if (e.item.type !== 'tool_call' && e.item.type !== 'tool_result') continue;
       ({ at } = e);
       this.agyItem(chat, agy, e.item);
@@ -920,14 +921,15 @@ export class OutsideFollower {
     agents.past();
     const { past } = agy;
     agy.past = null;
-    tree.nextMessage(); // what ended leaves
-    if (past!.length) this.agyPast(chat, past!);
+    // One that was done before the app ever saw it is history. What the app knew stays while the others work, and what was stopped.
+    const told = this.deps.store.agentLines(chat.id);
+    tree.nextMessage((a) => a.state !== 'done' || told.states.has(a.callId));
+    if (past!.length) this.agyPast(chat, past!, told);
     if (tree.shown) this.showAgents(chat, tree);
     this.agyStarts(chat, entry, entry.agyLater.splice(0));
   }
 
-  private agyPast(chat: Chat, past: readonly ImportedTranscriptEntry[]): void {
-    const { steps, states } = this.deps.store.agentLines(chat.id);
+  private agyPast(chat: Chat, past: readonly ImportedTranscriptEntry[], { steps, states }: ReturnType<Store['agentLines']>): void {
     const ends = new Map(past.flatMap((e) => (e.item.type === 'subagent' ? [[e.item.callId, e] as const] : [])));
     const by = new Map(past.flatMap(({ item }) => (item.type === 'tool_call' ? [[item.callId, item.subagentOf!] as const] : [])));
     this.deps.store.atomic(() => {

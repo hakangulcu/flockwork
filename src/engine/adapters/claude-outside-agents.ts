@@ -11,7 +11,8 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type { AgentRun, TranscriptItem } from '../../shared/protocol.js';
 import { AgentTree, KEPT } from '../agents.js';
-import { INTERRUPTED_THERE } from '../../shared/cuts.js';
+import { cutByUser, INTERRUPTED_THERE } from '../../shared/cuts.js';
+import { agentsAtWork } from '../../shared/describe.js';
 import { modelOf, runOf } from './claude-agent-files.js';
 import { BLANK, claudeSinceOrder, isOrder, parseClaudeLines, TRANSCRIPT_MAX_BYTES, type ClaudeParseState } from './claude-history.js';
 import { capText } from './common.js';
@@ -26,14 +27,17 @@ const FIRST_STEPS = 100; // so many of an agent that ran before the app found th
 const TAIL_BYTES = 256 * 1024; // what an agent did last is in here, also behind a copy of its requests
 const HEAD_BYTES = 64 * 1024; // the job of an agent stands in its first lines
 const TEXT_MAX = 16_000;
+const WAITS = 'Waiting for its own command';
 const STARTS = ['Agent', 'Task'];
 const HANDS_OVER = 'SubagentHandback';
+const NAMES_IT = `"name":"${HANDS_OVER}"`; // in the list of an agent's tools, or in a call. In a text that it read the quotes are escaped
+const ONE_CUT_MS = 10_000; // Esc: the agent and the call that waited for it both say so within this
 
 export interface End {
   at: number;
   status: 'done' | 'failed' | 'stopped';
   text: string;
-  atMost?: true; // it ended before this time, when it last wrote
+  final?: true; // of a workflow: `at` is the latest it can be, it ended when it last wrote, and does not go on
 }
 
 interface Agent {
@@ -124,8 +128,19 @@ export class ClaudeOutsideAgents {
       this.ended(a, end);
     }
     this.nextMessage();
-    for (const a of this.agents.values()) if (a.works && this.tree.waits(a.id, !a.parse.inTurn && waitsForOwn(a))) this.news.changed = true;
+    this.waits();
     return this.news;
+  }
+
+  // What those wait for whose turn is over.
+  private waits(): void {
+    const under = new Map<string | null, number>();
+    for (const a of this.agents.values()) if (a.works) under.set(a.parent, (under.get(a.parent) ?? 0) + 1);
+    for (const a of this.agents.values()) {
+      if (!a.works) continue;
+      const kids = under.get(a.id);
+      if (this.tree.waits(a.id, a.parse.inTurn ? null : waitsForOwn(a) ? WAITS : kids ? agentsAtWork(kids) : null)) this.news.changed = true;
+    }
   }
 
   private async goOn(changed: ReadonlySet<Agent>, since: number): Promise<[Agent, End][]> {
@@ -168,7 +183,7 @@ export class ClaudeOutsideAgents {
       else show(a);
     }
     // While one works, those that ended since it began are part of the same work: see AgentTree.nextMessage.
-    const began = Math.min(...[...this.agents.values()].filter((a) => !over.has(a)).map((a) => a.startMs));
+    const began = Math.floor(Math.min(...[...this.agents.values()].filter((a) => !over.has(a)).map((a) => a.startMs))); // the times of files have parts of a millisecond
     const past = new Set([...over].filter(([a, end]) => !shown.has(a) && end.at >= began).sort(([, x], [, y]) => y.at - x.at).slice(0, KEPT).map(([a]) => a));
     past.forEach(show);
     for (const a of [...this.agents.values()].sort(byDepth)) {
@@ -270,7 +285,7 @@ export class ClaudeOutsideAgents {
   // It gave its report, and started nothing in the background after that: `finished` is true then.
   private async handedOver(a: Agent): Promise<boolean> {
     const { lines } = await linesIn(path.join(this.dir, a.name), Math.max(0, a.size - TAIL_BYTES), a.size);
-    const at = lines.findLastIndex((l) => l.includes(`"name":"${HANDS_OVER}"`));
+    const at = lines.findLastIndex((l) => l.includes(NAMES_IT) && l.includes('"type":"assistant"'));
     return at >= 0 && !lines.slice(at).some((l) => /\bbackground\b.{0,10}\bID: /.test(l)); // else it was woken since
   }
 
@@ -289,7 +304,7 @@ export class ClaudeOutsideAgents {
     this.news.unreadable.push(...unreadable.map((u) => u.line));
     this.results(entries);
     for (const line of lines) {
-      a.hands ||= line.includes(HANDS_OVER);
+      a.hands ||= line.includes(NAMES_IT);
       if (line.includes('<task-notification>') && line.includes('<status>')) for (const [, id] of line.matchAll(/<task-id>([\w-]+)</g)) a.over.add(id!);
     }
     const steps: Entry[] = [];
@@ -321,7 +336,7 @@ export class ClaudeOutsideAgents {
     for (const line of lines) {
       const l = json(line);
       if (l?.type !== 'result') continue;
-      this.ends.set(String(l.agentId), { at: st.mtimeMs, atMost: true, status: 'done', text: capText(typeof l.result === 'string' ? l.result : JSON.stringify(l.result ?? ''), TEXT_MAX) });
+      this.ends.set(String(l.agentId), { at: st.mtimeMs, final: true, status: 'done', text: capText(typeof l.result === 'string' ? l.result : JSON.stringify(l.result ?? ''), TEXT_MAX) });
     }
   }
 
@@ -335,7 +350,7 @@ export class ClaudeOutsideAgents {
     if (!about) return; // half written: at the next look
     folder.over = st.mtimeMs;
     const status = /^(killed|stopped)$/.test(String(about.status)) ? 'stopped' : 'failed';
-    for (const a of this.agents.values()) if (a.run?.id === run && (this.ends.get(a.id)?.at ?? -Infinity) < a.last - AGREE_MS) this.ends.set(a.id, { at: st.mtimeMs, status, text: '' });
+    for (const a of this.agents.values()) if (a.run?.id === run && !this.ends.get(a.id)?.final && (this.ends.get(a.id)?.at ?? -Infinity) < a.last - AGREE_MS) this.ends.set(a.id, { at: st.mtimeMs, status, text: '' });
   }
 
   // The job it was given, for a chat whose transcript does not go back to the call.
@@ -361,7 +376,8 @@ export class ClaudeOutsideAgents {
     for (const { at, item } of entries) {
       if (item.type === 'tool_call' && STARTS.includes(item.name)) this.calls.add(item.callId);
       if (item.type !== 'tool_result' || !this.calls.has(item.callId) || item.text.startsWith('Async agent launched')) continue;
-      this.ends.set(item.callId, { at: Date.parse(at), status: item.ok ? 'done' : 'failed', text: item.text });
+      const cut = !item.ok && cutByUser(item.text);
+      this.ends.set(item.callId, { at: Date.parse(at), status: item.ok ? 'done' : cut ? 'stopped' : 'failed', text: cut ? '' : item.text });
     }
   }
 
@@ -370,16 +386,15 @@ export class ClaudeOutsideAgents {
     const end = this.saidOf(a);
     if (a.wroteMs < since) return end ?? { at: a.wroteMs, status: 'failed', text: '' };
     // The CLI says done whenever a turn of it ends, also when it only waits for a command and goes on after that.
-    return end && end !== 'soon' && end.status === 'done' && waitsForOwn(a) ? null : end;
+    return end && end !== 'soon' && end.status === 'done' && !end.final && waitsForOwn(a) ? null : end;
   }
 
   private saidOf(a: Agent): End | 'soon' | null {
     const [x, y] = [this.ends.get(a.id), this.ends.get(a.callId)];
-    const said = x && y ? (x.at > y.at ? x : y) : (x ?? y);
-    if (said?.atMost && said.at >= a.last - AGREE_MS) {
-      said.at = Math.min(said.at, a.last || a.wroteMs);
-      delete said.atMost;
-    }
+    if (x?.final) return Object.assign(x, { at: Math.min(x.at, a.last || a.wroteMs) });
+    const [old, late] = x && y && x.at > y.at ? [y, x] : [x, y];
+    // The call fails because somebody stopped the agent: that is what happened.
+    const said = old?.status === 'stopped' && late && late.status !== 'done' && late.at - old.at < ONE_CUT_MS ? old : (late ?? old);
     if (a.finished) {
       if (said && said.at >= a.last - AGREE_MS) return said;
       if (a.metaMs > this.order && Date.now() - a.metaMs < AGREE_MS) return 'soon';
