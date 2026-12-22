@@ -302,12 +302,46 @@ describe('what Finish also finds', () => {
     expect(await finish(t.path)).toMatchObject({ removed: true, blockers: [] });
   });
 
+  it('a copied file that the project has no more, or has otherwise: it may be the last one', async () => {
+    commit(repo, '.gitignore', '.env\n');
+    git(repo, 'push', '-q');
+    writeFileSync(path.join(repo, '.env'), 'KEY=1\n');
+    const t = await make('x');
+    await copyIntoWorktree(repo, t.path, ['.env']);
+    writeFileSync(path.join(repo, '.env'), 'KEY=2\n');
+    expect(await finish(t.path)).toMatchObject({ removed: false, ignored: ['.env'] });
+    rmSync(path.join(repo, '.env'));
+    expect(await finish(t.path)).toMatchObject({ removed: false, ignored: ['.env'] });
+    writeFileSync(path.join(repo, '.env'), 'KEY=1\n'); // the usual case asks nothing
+    expect(await finish(t.path)).toMatchObject({ removed: true, blockers: [] });
+  });
+
+  it('a link to the main folder in the place of the worktree, and touches nothing there', async () => {
+    commit(repo, '.gitignore', '.env\n.claude/\n');
+    git(repo, 'push', '-q');
+    writeFileSync(path.join(repo, '.env'), 'KEY=1\n');
+    const other = path.join(repo, '.claude/worktrees/other');
+    git(repo, 'worktree', 'add', '-q', '-b', 'other', other);
+    const link = path.join(root, 'link');
+    symlinkSync(repo, link);
+    const r = await finish(link, { deleteIgnored: { entries: ['.env', '.claude/'], listedAt: new Date(Date.now() + 1_000).toISOString() } });
+    expect(r).toMatchObject({ removed: false, blockers: [{ text: 'its folder leads to another one now' }] });
+    expect([existsSync(path.join(repo, '.env')), existsSync(other)]).toEqual([true, true]);
+  });
+
   it('a worktree in it whose folder was deleted by hand, with a command that helps', async () => {
     const t = await make('x');
     git(t.path, 'worktree', 'add', '-q', '-b', 'sub', path.join(t.path, '.claude/worktrees/s'));
     rmSync(path.join(t.path, '.claude'), { recursive: true });
     const [blocker] = (await finish(t.path)).blockers;
     expect(blocker!.fix).toContain('git worktree prune');
+    git(repo, 'worktree', 'prune');
+    const alone = path.join(t.path, '.claude/worktrees/alone');
+    git(t.path, 'worktree', 'add', '-q', '--detach', alone);
+    commit(alone, 'only-here.txt');
+    const made = git(alone, 'rev-parse', 'HEAD').slice(0, 7);
+    rmSync(path.join(t.path, '.claude'), { recursive: true });
+    expect((await finish(t.path)).blockers[0]!.fix).toContain(`keep its commit first with \`git branch <name> ${made}`);
     git(repo, 'worktree', 'prune');
     expect((await finish(t.path)).removed).toBe(true);
   });
@@ -346,6 +380,37 @@ describe('a removal that git does not complete', () => {
     expect(r).toMatchObject({ removed: false, blockers: [{ text: `git removed the worktree at ${inner}, but files are still there` }] });
     expect(r.text).not.toContain('Nothing was deleted');
     expect(readFileSync(path.join(inner, 'new.txt'), 'utf8')).toBe('mine\n');
+  });
+
+  it('looks once more right before: what git would delete without a word keeps the worktree', async () => {
+    commit(repo, '.gitignore', '.env\n');
+    git(repo, 'push', '-q');
+    const late: [task: string, write: (dir: string) => void][] = [
+      ['ignored', (dir) => writeFileSync(path.join(dir, '.env'), 'SECRET=1\n')],
+      ['hidden', (dir) => writeFileSync(path.join(dir, 'README.md'), 'mine\n')],
+      ['detached', (dir) => commit(dir, 'late.txt')],
+    ];
+    for (const [name, write] of late) {
+      const t = await make(name);
+      git(t.path, 'checkout', '-q', '--detach');
+      git(t.path, 'update-index', '--skip-worktree', 'README.md');
+      const r = await finish(t.path, { inUse: async () => (write(t.path), []) });
+      expect(r, name).toMatchObject({ removed: false, blockers: [{ text: 'the worktree was written to while the app checked it' }] });
+      expect(existsSync(t.path), name).toBe(true);
+    }
+  });
+
+  it('puts no old copy over a file that was written meanwhile', async () => {
+    writeFileSync(path.join(repo, 'local.txt'), 'old\n');
+    const t = await make('x');
+    await copyIntoWorktree(repo, t.path, ['local.txt']);
+    const bin = path.join(root, 'bin');
+    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    mkdirSync(bin);
+    writeFileSync(path.join(bin, 'git'), `#!/bin/sh\n[ "$1 $2" = "worktree remove" ] && echo new > '${t.path}/local.txt'\nexec '${real}' "$@"\n`, { mode: 0o755 });
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+    expect((await finish(t.path)).removed).toBe(false);
+    expect(readFileSync(path.join(t.path, 'local.txt'), 'utf8')).toBe('new\n');
   });
 });
 
@@ -398,6 +463,15 @@ it('a task starts from the base branch, also beside a tag or a branch with the s
   git(repo, 'tag', 'main');
   commit(repo, 'later.txt');
   expect(git((await make('b')).path, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'refs/heads/main'));
+});
+
+it('a branch whose name differs only in its letters is taken: on a Mac both are one file', async () => {
+  git(repo, 'checkout', '-q', '-b', 'task/ABC-1');
+  commit(repo, 'mine.txt');
+  const mine = git(repo, 'rev-parse', 'HEAD');
+  git(repo, 'pack-refs', '--all');
+  expect((await make('ABC-1')).branch).toBe('task/abc-1-2');
+  expect(git(repo, 'rev-parse', 'HEAD')).toBe(mine);
 });
 
 it("a repository of another user is told apart from no repository, with git's own command for it", async () => {

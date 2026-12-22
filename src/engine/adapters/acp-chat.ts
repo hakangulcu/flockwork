@@ -389,7 +389,7 @@ export class AcpChat implements ChatProcess {
     if (!this.program.startsInMode) await this.setMode(mode);
     else if (own !== this.ownMode) done = await this.setMode(mode).catch(() => 'restart' as const);
     if (!done) this.ownMode = own;
-    if (this.chosenMode !== mode) return done;
+    if (done || this.chosenMode !== mode) return done; // 'restart': an Auto counts from the next start
     this.permissionMode = mode;
     if (mode === 'auto') {
       for (const id of [...this.permissions.keys()]) {

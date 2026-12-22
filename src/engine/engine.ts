@@ -6930,17 +6930,19 @@ export class Engine {
     }
   }
 
-  // The chats open outside the app that work in the task's worktree: the app cannot stop them, and the folder would go under
-  // their hands. Found by their folder too, as one that was in the task may be in none now.
+  // The chats that work in the task's worktree and that Finish does not stop: the folder would go under their hands. Found by
+  // their folder too, as one that was in the task may be in none now.
   private async workingIn(task: Task): Promise<FinishBlocker[]> {
     const dir = real(task.worktreePath!);
     const found: FinishBlocker[] = [];
     for (const c of [...this.chats.values()]) {
       if (c.taskId !== task.id && !inside(real(c.cwd), dir)) continue;
-      const works = c.openElsewhere && c.state === 'working';
+      // Finish stops the task's own chats. One that the app runs in this folder without the task goes on.
+      const r = this.runtime(c.id);
+      const works = c.openElsewhere ? c.state === 'working' : c.taskId !== task.id && (this.atWork(r) || r.starting || c.state === 'waiting_for_chat');
       // The app follows no chat of a done task, so it cannot see whether this one works.
       const unseen = !works && task.status === 'done' && c.taskId === task.id && !!c.sessionId && (await this.outside.isOpen(c).catch(() => false));
-      if (works) found.push({ text: `"${c.name}" works in it in ${this.foundIn(c)}`, items: [], fix: 'Wait until it is done, or stop it there.' });
+      if (works) found.push({ text: `"${c.name}" works in it in ${c.openElsewhere ? this.foundIn(c) : 'this app'}`, items: [], fix: `Wait until it is done, or stop it${c.openElsewhere ? ' there' : ''}.` });
       if (unseen) found.push({ text: `"${c.name}" is open in it in ${this.foundIn(c)}`, items: [], fix: 'Close it there first.' });
     }
     return found;
