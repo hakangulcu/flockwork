@@ -636,7 +636,7 @@ it('two chats at the same work: each side reads what the other one did', () => {
     type: 'same_work',
     list: [
       { ...x, id: '1', kind: 'tasks', sides: [{ chatId: null, taskId: a.id }, { chatId: coder.id, taskId: b.id }] },
-      { ...x, id: '2', kind: 'main', files: ['src/a.ts'], fileCount: 1, sides: [{ chatId: lone.id, taskId: null }, { chatId: null, taskId: a.id }] },
+      { ...x, id: '2', kind: 'main', files: ['src/a.ts'], fileCount: 1, since: '2026-12-15T12:00:00Z', sides: [{ chatId: lone.id, taskId: null }, { chatId: null, taskId: a.id }] },
     ],
   });
   const model = new Model(s.app!, s.transcripts, new Set(), NOW);
@@ -644,4 +644,6 @@ it('two chats at the same work: each side reads what the other one did', () => {
   expect(says(a)).toEqual([`Task ${b.name} (“${coder.name}”) changed the same 4 files and is not merged yet: a.ts, b.ts, c.ts and 1 more`, `“${lone.name}” changed the same file in the project's main folder: a.ts`]);
   expect(says(b)).toEqual([`Task ${a.name} changed the same 4 files and is not merged yet: a.ts, b.ts, c.ts and 1 more`]);
   expect(says(lone)).toEqual([`Task ${a.name} changed the same file and is not merged yet: a.ts`]);
+  // With the day, when that is not today.
+  expect(sameWorkOf(model, a).map((l) => /since (.*?)\d+:/.exec(l.text)?.[1])).toEqual(['', 'Tue, Dec 15, ']);
 });
