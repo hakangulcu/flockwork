@@ -132,6 +132,6 @@ export function withSideDay(data: DemoData, long = false, now = Date.now()): Dem
   const pair = (a: Id, b: Id, sent: number, got: number, min: number) => ({ a, b, roundTrips: 0, sent, got, firstAt: ago(66), lastAt: ago(min) });
   const pairs = [pair('s-design', 's-front', 13, 11, 1), pair('s-front', 's-lead', 1, 0, 20), pair('s-design', 's-lead', 0, 1, 63)];
   const events = Object.entries(lines).flatMap(([chatId, of]) => of.map(([min, item], i): EngineEvent => ({ type: 'transcript', event: { chatId, seq: i + 1, at: ago(min), item } })));
-  const state = { ...snap.state, projects: [project, other], tasks: [], chats, messages, messagesHidden: 0, pairs, removedChats: [], rules: snap.state.rules.filter((r) => r.scope.level === 'app') };
+  const state = { ...snap.state, ownScreen: { claude: true, gemini: true, local: false, grok: false } as typeof snap.state.ownScreen, projects: [project, other], tasks: [], chats, messages, messagesHidden: 0, pairs, removedChats: [], rules: snap.state.rules.filter((r) => r.scope.level === 'app') };
   return { ...data, events: [{ type: 'snapshot', state }, ...events], live: [[]], older: [], tick: undefined, lookedAt: ago(60), ready: [] };
 }
