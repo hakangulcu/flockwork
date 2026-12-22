@@ -78,6 +78,42 @@ it('Keep separate holds when the account\'s folder is moved behind a link, until
   expect([await ask(), state()]).toEqual([expect.stringContaining('the client secret'), false]);
 });
 
+it('Keep separate is not ended by a new account of the same name, nor by Remove and adding it again', async () => {
+  const [home, data] = [temp(), temp()];
+  await walled(home, data);
+  write(path.join(home, '.claude', 'CLAUDE.md'), 'main');
+  const linked = () => fs.existsSync(path.join(home, '.claude-work', 'CLAUDE.md'));
+  // As the guide sends it: every account as it is, then the queued one with its defaults.
+  const queued = [target('Claude'), target('Claude Work', { separate: true }), target({ provider: 'claude', name: 'Claude Work' }, { settings: true })];
+  await expect(plan(...queued)).rejects.toThrow('Another account is already called "Claude Work"');
+  await expect(h.cmd({ type: 'apply_sharing', plans: queued.map((t) => ({ target: t, fingerprint: '' })) })).rejects.toThrow('Another account is already called "Claude Work"');
+  expect([await ask(), linked()]).toEqual([expect.not.stringContaining('the client secret'), false]);
+
+  await h.cmd({ type: 'remove_chat', chatId: h.chat('Worker').id });
+  await h.cmd({ type: 'remove_account', accountId: h.account('Claude Work').id });
+  const again = target({ provider: 'claude', name: 'Work' }, { settings: true });
+  expect((await plan(again))[0]!.ruleNotes.join()).toContain('Keep separate: files,');
+  expect(await apply(again)).toMatchObject({ ok: true });
+  expect([h.engine.setupState().accounts[h.account('Work').id]!.separate, linked()]).toEqual([true, false]);
+});
+
+it('another login in a new folder of the old name does not come behind the wall of the one that moved', async () => {
+  const [home, data] = [temp(), temp()];
+  await walled(home, data);
+  const [old, moved] = [path.join(home, '.claude-work'), path.join(home, 'dotfiles', 'claude-work')];
+  fs.mkdirSync(path.join(home, 'dotfiles'));
+  fs.renameSync(old, moved);
+  const file = path.join(data, 'accounts.json');
+  fs.symlinkSync(moved, old);
+  fs.writeFileSync(file, read(file)!.replace(old, moved));
+  await restart(home, data);
+  fs.unlinkSync(old);
+  write(path.join(old, '.claude.json'), '{}');
+  await h.cmd({ type: 'rescan_accounts' });
+  const separate = Object.fromEntries(h.engine.snapshot().accounts.map((a) => [a.name, h.engine.setupState().accounts[a.id]!.separate]));
+  expect(separate).toEqual({ Claude: false, 'Claude Work': true, 'Claude Work 2': false });
+});
+
 it('Keep separate on the main account says which accounts go on reading its files, and does not call these walled off', async () => {
   const [home, data] = [temp(), temp()];
   for (const f of ['settings.json', 'CLAUDE.md', '.claude.json']) write(path.join(home, '.claude', f), '{}');
@@ -133,6 +169,9 @@ it('an account that an older version lost with its double comes back with its ch
   fs.writeFileSync(file, '[]'); // what that version left
   const store = new Store(data); // it was kept separate while its folder was elsewhere
   store.putSetting('sharingConsent', JSON.stringify({ accounts: { 'claude:/elsewhere': { accountId: id, decidedAt: '2026-12-21T10:00:00Z', separate: true } } }));
+  // Two lost chats with one session, one of them known to run with the lost login.
+  const chat = store.listChats().find((c) => c.id === boss)!;
+  for (const c of [{ id: 'first', sessionId: 's1', runsOn: id }, { id: 'second', sessionId: 's1' }]) store.putChat({ ...chat, name: c.id, ...c });
   store.close();
 
   await start(home, data);
@@ -140,6 +179,8 @@ it('an account that an older version lost with its double comes back with its ch
   await h.cmd({ type: 'restore_account', accountId: h.engine.snapshot().removedAccounts[0]!.id });
   expect([names(), await say(boss)]).toEqual([['Claude Main'], 'taken']);
   expect(h.engine.setupState().accounts[h.account('Claude Main').id]!.separate).toBe(true); // its chats keep their wall
+  const back = h.account('Claude Main').id;
+  expect(['first', 'second'].map((n) => [h.chat(n).accountId, h.chat(n).runsOn])).toEqual([[back, back], [id, undefined]]);
 
   await h.close(true);
   fs.writeFileSync(file, JSON.stringify([main]));

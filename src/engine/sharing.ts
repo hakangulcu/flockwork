@@ -165,6 +165,15 @@ export function consentOf(store: SharingConsentStore, accountId: Id, key: string
   return own.find((r) => r.separate) ?? byKey ?? own.at(-1);
 }
 
+// A wall whose account's folder has another key now is kept by the account's ID: the key may come to be another login's.
+// `keyOf`: the key an account has now, or null for one that the app does not know.
+export function wallsByAccount(store: SharingConsentStore, keyOf: (accountId: Id) => string | null): SharingConsentStore {
+  const moved = ([key, r]: [string, AccountConsentRecord]) => r.separate && ![key, null].includes(keyOf(r.accountId));
+  const all = Object.entries(store.accounts);
+  if (!all.some((x) => !x[0].startsWith('id:') && moved(x))) return store;
+  return { version: 1, accounts: Object.fromEntries(all.map((x) => [moved(x) ? `id:${x[1].accountId}` : x[0], x[1]])) };
+}
+
 export function recordAccountConsent(
   store: SharingConsentStore,
   account: Pick<Account, 'id' | 'provider' | 'configDir'>,
