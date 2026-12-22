@@ -184,7 +184,7 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
         : coderOf
           ? `It only reads. ${coderOf.name} writes the code of this task.`
           : canCode
-            ? `It only reads. Nobody writes the code of ${placeTask!.name} now: tick Answers for the code under More choices if it should.`
+            ? `It only reads. Nobody writes the code of ${placeTask!.name} now: tick ${NEXT ? 'Writes the code' : 'Answers for the code'} under More choices if it should.`
             : 'It only reads and answers. To change code, start it as a new task.') + (name.trim() ? ` It is called ${name.trim()}.` : '');
   const places: Option<string>[] = [
     { value: '', label: 'On its own', note: 'Only reads' },
