@@ -63,11 +63,12 @@ export function Find({ first, conn, onDo, onOpen, onMap, onPlace, onClose, ...ct
   const few = said ? [] : places.flatMap(({ c, places: of }) => of.map((p, i) => ({ c, p, i }))).sort((a, b) => a.i - b.i).slice(0, SAID);
   const count = places.reduce((n, x) => n + x.places.length, 0);
 
+  const nowhere = !groups.length && got.typed === typed && !!got.found && !got.found.unread && !places.length;
   const lines: Line[] = [];
   const add = (line: Line) => (lines.push(line), line.id);
   const lineOf = (x: Found): Line => ({
     id: x.id,
-    does: x.kind === 'do' ? 'Do it' : 'Open',
+    does: x.kind === 'do' ? 'Run' : 'Open',
     onMap: x.thing && (() => onMap(x.thing!)),
     run: () => (x.thing ? onOpen(x.thing) : x.left ? onPlace(x.left, undefined, typed) : x.action?.type === 'search_chats' ? turn() : x.action && onDo(x.action)),
   });
@@ -114,7 +115,8 @@ export function Find({ first, conn, onDo, onOpen, onMap, onPlace, onClose, ...ct
           {g.more > 0 && row({ id: `more ${g.is}`, does: 'Show them', stays: true, run: () => (setWhole(new Set([...whole, g.is])), setPicked(g.rows.at(-1)!.id)) }, <span className="cf-more">{g.more} more</span>, 'more')}
         </section>
       ))}
-      {!said && words.length > 0 && (
+      {!said && words.length > 0 && !groups.length && <p className="cf-none">Nothing is called “{typed.trim()}”{nowhere ? ', and no chat said it' : ''}.</p>}
+      {!said && words.length > 0 && !nowhere && (
         <section role="group" aria-label="Said in the chats">
           <h3>Said in the chats</h3>
           {few.map(({ c, p }) => row(placeOf(c.id, p), <Place model={model} c={c} p={p} named />, 'said'))}
@@ -199,7 +201,7 @@ export function Find({ first, conn, onDo, onOpen, onMap, onPlace, onClose, ...ct
         {at && (
           <>
             <span><kbd>↩</kbd> {at.does}</span>
-            {at.onMap && <span><kbd>⌘↩</kbd> On its map</span>}
+            {at.onMap && <span><kbd>⌘↩</kbd> Show on its map</span>}
           </>
         )}
         <span role="status">{status(typed, got, said ? count : 0)}</span>
@@ -268,7 +270,9 @@ function Named({ x, words, now }: { x: Found; words: readonly string[]; now: num
 
 function Place({ model, c, p, named }: { model: Model; c: { id: Id; name: string }; p: FoundPlace; named?: boolean }) {
   const by = p.from === 'user' ? 'You' : p.from === 'app' ? 'The app' : p.from === c.id ? nameOf(c) : model.named(p.from) ? nameOf(model.named(p.from)!) : 'Another chat';
-  const did = p.tool === 'shell' ? `${by} ran a command` : p.tool ? `${by}, ${toolName(p.tool)}` : by;
+  const own = p.from === c.id;
+  // Under the name of its chat that name is not said again.
+  const did = p.tool === 'shell' ? `${by} ran a command` : own && !named ? (p.tool ? toolName(p.tool) : '') : p.tool ? `${by}, ${toolName(p.tool)}` : by;
   return (
     <>
       <span className="cf-lead">{named && <Sign vendor={vendorOf(model, c.id)} size={15} />}</span>
@@ -276,7 +280,7 @@ function Place({ model, c, p, named }: { model: Model; c: { id: Id; name: string
         <span className="cf-text">
           <Marked text={p.text} marks={p.marks} />
         </span>
-        <span className="cf-says">{named && p.from !== c.id ? `${did} in ${nameOf(c)}` : did}</span>
+        {did && <span className="cf-says">{named && !own ? `${did} in ${nameOf(c)}` : did}</span>}
       </span>
       <span className="cf-end">
         <time dateTime={p.at}>{when(p.at, model.now)}</time>
@@ -326,11 +330,12 @@ function sayNone(typed: string, got: Got): string {
   if (!typed.trim()) return 'An order, an answer, a command or the name of a file. Closed chats are searched too.';
   if (got.error) return got.error;
   if (got.typed !== typed || !got.found) return 'Searching…';
-  return LONG.test(typed) ? `No chat has “${typed.trim()}” in one message.` : 'Type at least three letters of a word.';
+  if (!LONG.test(typed)) return 'Type at least three letters of a word.';
+  return got.found.unread ? 'Not found so far.' : `Nothing found for “${typed.trim()}”.`; // the foot says how many are still being read
 }
 
 function status(typed: string, got: Got, count: number): string {
   if (!typed.trim() || !got.found) return '';
   const unread = got.found.unread;
-  return [count ? (got.found.more ? 'The best and newest. One more word finds the others.' : `${count} ${count === 1 ? 'place' : 'places'}`) : '', unread ? `${unread} ${unread === 1 ? 'chat is' : 'chats are'} still being read` : ''].filter(Boolean).join('. ');
+  return [count ? (got.found.more ? 'Only the best matches show. Type more to narrow them' : `${count} ${count === 1 ? 'place' : 'places'}`) : '', unread ? `${unread} ${unread === 1 ? 'chat is' : 'chats are'} still being read` : ''].filter(Boolean).join('. ');
 }

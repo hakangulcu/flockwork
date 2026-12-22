@@ -135,6 +135,8 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
   const turn = inTurn(home.pieces, open).slice(0, MOST);
   const of = `${since} ${size.w} ${size.h}`;
   const byKey = new Map(home.pieces.map((p) => [p.key, p]));
+  const room = roomOf(size.w, covered);
+  const placed = room.narrow ? (keys: string[]) => keys : around<string>;
   // At its start the app still reads which chats there are: until he does something here, the places follow.
   const settles = !came && !touched.current && performance.now() < SETTLED;
   const all = turn.map((p) => p.key).join(' ');
@@ -142,11 +144,10 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
   const first = came && !places ? came.open : (turn[0]?.waits.find((w) => w.key === open) ?? turn[0]?.waits[0])?.key ?? null;
   const wanted = made ? open : first; // open while they are measured
   const dense = made ? made.dense : tight === of || turn.filter((p) => p.is === 'waits').length > 4 || (size.h < 860 && turn.length > 3);
-  const cards = (made ? made.keys : around(turn.map((p) => p.key))).flatMap((key) => byKey.get(key) ?? []);
+  const cards = (made ? made.keys : placed(turn.map((p) => p.key))).flatMap((key) => byKey.get(key) ?? []);
   const main = made?.main ?? turn[0]?.key ?? '';
   const wide = made?.wide ?? (turn[0]?.is === 'waits' || turn.length < 3);
   const isWide = (p: Piece) => (p.key === main && wide) || p.waits.some((w) => w.key === wanted);
-  const room = roomOf(size.w, covered);
   const gap = dense ? 14 : room.width >= 1900 ? 26 : 18;
   useLayoutEffect(() => {
     if (made || !box.current) return;
@@ -156,7 +157,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
     const least = (head ? head.offsetTop + head.offsetHeight : 0) + 28;
     const fit = room.narrow ? turn : fitting(turn, heights, gap, size.h - least - FOOT);
     if (!dense && fit.length < turn.length && turn[fit.length]!.is === 'waits') return setTight(of);
-    const keys = around(fit.map((p) => p.key));
+    const keys = placed(fit.map((p) => p.key));
     const tall = (key: string) => heights[turn.findIndex((p) => p.key === key)]! + gap;
     const sum = keys.reduce((n, key) => n + tall(key), -gap);
     const above = keys.slice(0, Math.max(0, keys.indexOf(fit[0]?.key ?? ''))).reduce((sum, key) => sum + tall(key), 0);
@@ -173,6 +174,19 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
     const least = (head ? head.offsetTop + head.offsetHeight : 0) + 28;
     const at = card ? card.offsetTop + 12 : Math.round(size.h * 0.49) - 46; // on one line with the first words of the card
     setPlaces({ ...places, right: Math.max(least, Math.min(at, size.h - tall - FOOT)) });
+  });
+
+  // The card that he pressed stays under his hand, also when one above it gets smaller.
+  const held = useRef<{ key: string; y: number } | null>(null);
+  useLayoutEffect(() => {
+    const was = held.current;
+    held.current = null;
+    if (!was || !places || !box.current) return;
+    const head = box.current.querySelector<HTMLElement>('.hn-head');
+    const least = (head ? head.offsetTop + head.offsetHeight : 0) + 28;
+    const y = box.current.querySelector<HTMLElement>(`[data-item="${CSS.escape(was.key)}"]`)?.offsetTop ?? was.y;
+    const top = Math.max(least, places.top + was.y - y);
+    if (top !== places.top) setPlaces({ ...places, top });
   });
 
   const { load } = useContext(LoadLines);
@@ -222,7 +236,10 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
     // Where it stands, if it has a card; else the places are made anew around it.
     wide: (p, w) => {
       setOpen(w.key);
-      if (!made?.keys.includes(p.key)) setPlaces(null);
+      if (!made?.keys.includes(p.key)) return setPlaces(null);
+      const card = box.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(p.key)}"]`);
+      if (card) held.current = { key: p.key, y: card.offsetTop };
+      setPlaces({ ...made, main: p.key });
     },
   };
 
@@ -230,7 +247,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
   const beside = besides(home.pieces, cards.map((p) => p.key), wanted, model.now);
   const any = cards.length > 0 || empty;
   const column = !cards.length || cards.some(isWide) ? room.main : room.card;
-  const total = any ? DISC + room.line + column + room.gap + room.side : DISC + room.line + room.side;
+  const total = empty ? DISC + room.line + column : any ? DISC + room.line + column + room.gap + room.side : DISC + room.line + room.side;
   const x = Math.max(room.width >= 1900 ? 60 : 36, Math.round((room.width - total) * 0.47));
   const mainCard = cards.find((p) => p.key === main);
   const drawn = useLines(box, x + DISC, cards.map((p) => `${p.key} ${p.waits.some((w) => w.key === wanted)}`).join(' '), Math.round(size.h * 0.49));

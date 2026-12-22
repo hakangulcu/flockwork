@@ -74,8 +74,7 @@ export function Transcript<R extends { key: string }>({ rows, draw, empty, after
     const { rows, sizes } = now.current;
     for (let i = 0, y = 0; i < rows.length && at.length < 20; y += sizes[i++]!) if (y + sizes[i]! > b.scrollTop && stays(rows[i]!.key)) at.push({ key: rows[i]!.key, y });
     setView({ top: b.scrollTop, height: b.clientHeight, at });
-    const first = at.find((x) => seqOf(x.key));
-    if (mem && b.clientHeight) mem.current = stick.current || !first ? null : { seq: seqOf(first.key), off: first.y - b.scrollTop };
+    if (mem && b.clientHeight) mem.current = stick.current ? null : lineAt(b);
   };
   // The rows from the one under the pointer on, else from the first in view: the first of them that is still there after the
   // change stays where it was.
@@ -198,6 +197,16 @@ export function Transcript<R extends { key: string }>({ rows, draw, empty, after
       </div>
     </div>
   );
+}
+
+// The line at the top of the view, as it stands on the page: the heights of rows that have just come in are still guesses.
+function lineAt(b: HTMLElement): Mem['current'] {
+  const { top } = b.getBoundingClientRect();
+  for (const el of b.querySelectorAll<HTMLElement>('[data-key]')) {
+    const r = el.getBoundingClientRect();
+    if (r.bottom > top && stays(el.dataset.key!) && seqOf(el.dataset.key!)) return { seq: seqOf(el.dataset.key!), off: r.top - top };
+  }
+  return null;
 }
 
 // The place of missing lines (Gap.tsx) moves with them.

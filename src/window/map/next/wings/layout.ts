@@ -4,14 +4,14 @@ import { brief, calmWings } from './calm';
 import { HALVES, MIN, WINGS, calm, clamp, countOf, ease, isLive, level, mix, lerp, one, talkOf, wide, type Agent, type Came, type Card, type Chat, type Half, type Model } from './model';
 import { agentCurve, at, half, winged } from './paths';
 import { width, wrap } from './text';
-import { clock, lastOf, newest, parts, plural, stateOf } from './world';
+import { when, doneIn, lastOf, newest, parts, plural, stateOf } from './world';
 
 /* ---------- a card and its words ---------- */
 
 function cardOf(m: Model, c: Chat): Card {
   const Z = m.Z;
   const st = stateOf(m, c);
-  const n = countOf(c.agents);
+  const n = countOf(m, c.agents, c.past);
   const [size, small] = [one(m, 'type-words'), one(m, 'type-small')];
   const room = 2 * half(m) - 2 * one(m, 'card-pad');
   const most = level(m, 'say');
@@ -20,6 +20,7 @@ function cardOf(m: Model, c: Chat): Card {
   const nm = wrap(m, name, one(m, 'type-name'), 600, room, 4);
   const ab = about ? wrap(m, about, size, 400, room, m.level < 2 ? 2 : 1) : [];
   const last = c.says.length - 1;
+  const close = brisk(m, c);
   const say = c.askH ? [] : c.asks !== null ? wrap(m, c.asks, size, 500, room, 5) : lines(last);
 
   // The card keeps the room of its longest sentence, so that nothing below it moves with every word.
@@ -31,19 +32,26 @@ function cardOf(m: Model, c: Chat): Card {
   c.room = Math.max(c.room, c.asks === null && !c.askH ? say.length : 0);
   const rows = c.asks === null && !c.askH ? c.room : say.length; // buttons over the canvas bring their own words
   const foot: Card['foot'] = [];
-  if (level(m, 'foot') || c.kids.length || c.big) {
+  if (close || level(m, 'foot') || c.kids.length || c.big) {
     const leads = c.kids.length;
     if (leads) foot.push({ text: `Leads ${plural(leads, 'chat')}${n.work ? ` and ${plural(n.work, 'agent')}` : ''}`, is: 'work' });
     else if (n.work) foot.push({ text: `${plural(n.work, 'agent')} at work`, is: 'work' });
-    if (!c.listOn && c.done.length) foot.push({ text: `${c.done.length} finished`, is: 'over' });
+    if (!c.listOn && c.done.length) foot.push({ text: `${n.done} finished`, is: 'over' });
     if (n.failed) foot.push({ text: `${n.failed} failed`, is: 'failed' });
     if (!c.listOn && n.stopped) foot.push({ text: `${n.stopped} stopped`, is: 'over' });
     const wide = foot.reduce((x, f) => x + width(m, f.text, small, f.is === 'work' ? 600 : 400) + 16, -16);
     if (wide > room && n.work) foot[0] = { text: leads ? `${plural(leads, 'chat')}, ${plural(n.work, 'agent')}` : `${n.work} at work`, is: 'work' };
   }
+  if (close) {
+    const line = foot.length ? [] : lines(last).slice(0, 1);
+    return { h: 40 + nm.length * 24 * Z + (foot.length || line.length ? 26 * Z : 0) + 20, st, n, name: nm, about: [], say: line, foot };
+  }
   const h = 44 + nm.length * 24 * Z + ab.length * 20 * Z + (rows ? 8 + rows * 21 * Z : 0) + (c.askH ? c.askH + 12 : 0) + (foot.length ? 14 + 18 : 0) + 18;
   return { h, st, n, name: nm, about: ab, say, foot };
 }
+
+// Among many chats, one that needs nothing from him and is not looked at is shown in few lines.
+const brisk = (m: Model, c: Chat): boolean => m.chats.length > one(m, 'many') && c.asks === null && !c.askH && c.now.state !== 'crashed' && ![m.first, m.unfolded, m.sel].includes(c.id);
 
 // Whole sentences only: as many as stand in the lines there are. One long sentence may take two more.
 function whole(m: Model, s: string, room: number): string[] {
@@ -58,7 +66,7 @@ function whole(m: Model, s: string, room: number): string[] {
 // How far apart two stand: far while they talk, so that the last words of both stand between them.
 function gap(m: Model, a: Chat, b: Chat): number {
   const t = talkOf(m, a, b);
-  if (!t) return level(m, 'gap');
+  if (!t) return brisk(m, a) && brisk(m, b) ? one(m, 'gap-many') : level(m, 'gap');
   const last = t.list.at(-1);
   if (!last || !t.now) return level(m, 'talk-shut') * m.Z;
   return level(m, 'talk-open') * m.Z * (lastOf(t, last.to) ? 1 : 0.6);
@@ -78,7 +86,7 @@ function cameOf(m: Model, c: Chat): number {
   let [h, n] = [0, 0];
   for (const l of all.values()) {
     const a = l[0]!;
-    const time = a.end === null ? '' : clock(a.end);
+    const time = a.end === null ? '' : when(m, a.end);
     const run = l.length > 1 ? a.now.run : undefined;
     const lines = brief(m, run ? `${l.length} finished` : a.now.result || a.name, one(m, 'type-words'), w, 2);
     const under = run ? `${run.name}, ${time}` : a.now.result ? wrap(m, `${a.name}, ${time}`, one(m, 'type-small'), 400, w, 1)[0]! : `Finished ${time}`;
@@ -106,7 +114,7 @@ export function layout(m: Model): void {
     c.lone = m.chats.length === 1 && !c.big;
     c.listOn = c.done.length > 0 && c.big && m.unfolded === c.id && !(next && talkOf(m, c, next));
     const high = c.listOn ? cameOf(m, c) : 0;
-    ease(m, c, 'listH', c.listOn ? 30 + (1 + (c.done.length > c.listN ? 1 : 0)) * 27 * m.Z + high : 0, 5);
+    ease(m, c, 'listH', c.listOn ? 30 + (1 + (doneIn(c) > c.listN ? 1 : 0)) * 27 * m.Z + high : 0, 5);
     c.t = cardOf(m, c);
     ease(m, c, 'h', c.t.h, 7);
     wings(m, c);
@@ -123,15 +131,16 @@ export function layout(m: Model): void {
     c.sU = Math.max(c.U, s / 2);
     c.sD = Math.max(c.D, s / 2);
   };
+  const reach = (q: Chat) => Math.max(q.ext.R + wide(m, 'kids-wing'), lerp(half(m) + wide(m, 'kids-bare'), 0, q.open));
   const stack = (row: Chat[], x: number, y: number): void => {
     const all = row.reduce((sum, q, i) => sum + (i ? q.gp! : 0) + q.sU + q.sD, 0);
     let down = y - all / 2;
     row.forEach((q, i) => {
       if (i) down += q.gp!;
       down += q.sU;
-      q.X = x + (row === m.roots ? Math.max(...row.map((o) => o.ext.L)) : q.ext.L); // his chats stand in one line
+      q.X = x + q.ext.L;
       q.Y = down;
-      if (q.kids.length) stack(q.kids, q.X + Math.max(q.ext.R + wide(m, 'kids-wing'), lerp(half(m) + wide(m, 'kids-bare'), 0, q.open)), down);
+      if (q.kids.length) stack(q.kids, q.X + reach(q), down);
       down += q.sD;
     });
   };
@@ -139,7 +148,18 @@ export function layout(m: Model): void {
     size(q);
     if (i) ease(m, q, 'gp', gap(m, m.roots[i - 1]!, q), 5);
   });
-  stack(m.roots, 0, 0);
+  // His chats stand in one line, close below each other. Those they lead stand at the right, each group below the one before.
+  const x = Math.max(...m.roots.map((r) => r.ext.L), 0);
+  let [below, right] = [-Infinity, -Infinity];
+  m.roots.forEach((q, i) => {
+    const s = q.kids.reduce((sum, o, j) => sum + (j ? o.gp! : 0) + o.sU + o.sD, 0);
+    q.X = x;
+    q.Y = i ? Math.max(below + q.gp! + q.U, q.kids.length ? right + q.gp! + s / 2 : -Infinity) : 0;
+    below = q.Y + q.D;
+    if (!q.kids.length) return;
+    stack(q.kids, q.X + reach(q), q.Y);
+    right = q.Y + s / 2;
+  });
   if (m.roots.length) {
     // Beside a wing there is room for what he said; before a bare card it needs some.
     const card = Math.min(...m.roots.map((r) => r.X)) - half(m);
@@ -283,7 +303,7 @@ function fold(m: Model, c: Chat): void {
   for (const a of c.agents) if (!isLive(a)) [a.fx, a.fy] = [H, 0];
   c.foldW = live.length ? 44 + Math.floor((live.length - 1) / (2 * rows)) * DOT : 0;
   c.foldH = live.length ? free + (Math.min(rows, Math.ceil(live.length / 2)) - 1) * DOT : 0;
-  const words = Math.max(0, ...foldedWords(c).map((s) => width(m, s, one(m, 'type-small'))));
+  const words = Math.max(0, ...foldedWords(m, c).map((s) => width(m, s, one(m, 'type-small'))));
   const right = H + (words ? (c.foldW || 0) + (c.kids.length ? 0 : 16 + words) : 0);
   c.ext.L = lerp(H, c.ext.L, c.open);
   c.ext.R = lerp(right, c.ext.R, c.open);
@@ -291,9 +311,8 @@ function fold(m: Model, c: Chat): void {
   c.U = lerp(c.h! / 2, c.U, c.open);
   c.D = lerp(c.h! / 2, c.D, c.open);
 }
-export function foldedWords(c: Chat): string[] {
-  const n = countOf(c.agents);
-  if (!n.work && !n.failed) return c.done.length ? [`${c.done.length} finished`] : [];
+export function foldedWords(m: Model, c: Chat): string[] {
+  const n = countOf(m, c.agents);
   return [n.work ? `${n.work} at work` : '', n.failed ? `${n.failed} failed` : ''].filter(Boolean);
 }
 

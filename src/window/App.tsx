@@ -241,6 +241,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     () => client.app && client.app.projects.filter((p) => hidden.has(p.id)).reduce((a, p) => withoutProject(a, p.id), client.app),
     [client.app, hidden],
   );
+  // The map paints from the state itself: a removed chat goes at once, as everywhere.
+  const mapApp = useMemo(() => (app && hidden.size ? { ...app, chats: app.chats.filter((c) => !hidden.has(c.id)) } : app), [app, hidden]);
   // Not connected: the last state stays on screen, but no chat is shown as working or waiting.
   const offline = demo === null && status !== 'open';
   const seen = useSeen(client.app && !offline ? client.app.chats : null, looking);
@@ -257,6 +259,11 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const everyProject = useMemo(() => inOrder(model?.projects ?? [], order), [model, order]);
   const [keptProjects, keepProject] = useKept();
   const projects = useMemo(() => (NEXT ? everyProject.filter((p) => !keptProjects.hidden.includes(p.id)) : everyProject), [everyProject, keptProjects]);
+  // The tabs do not know the projects that he hid on All projects: those keep their places.
+  const orderTabs = (ids: Id[]) => {
+    const next = [...ids];
+    setOrder(everyProject.map((p) => (ids.includes(p.id) ? next.shift()! : p.id)));
+  };
   const { folded, fold, over } = useFolds(model, client.app, sel);
   const mapShows = shown !== 'all' && !settings && !(full && panel === 'chat');
   useEffect(() => {
@@ -446,6 +453,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     setStartingTasks((x) => new Set([...x, id]));
     void run({ type: 'start_suggested_task', taskId: id }, `${model?.task(id)?.name ?? 'The task'} started`)
       .then(() => {
+        if (NEXT) return openThing({ kind: 'task', id });
         leaveSettings(() => {
           toMap();
           setSel('t:' + id);
@@ -473,12 +481,11 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     );
   };
   const goTask = (projectId: Id, taskId: Id) => {
+    if (NEXT) return openThing({ kind: 'task', id: taskId });
     leaveSettings(() => {
-      if (!NEXT) {
-        toMap();
-        setView(projectId);
-        setFitKey((k) => k + 1);
-      }
+      toMap();
+      setView(projectId);
+      setFitKey((k) => k + 1);
       setSel('t:' + taskId);
       setPanel('task');
     }, 'open the task');
@@ -494,8 +501,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     }, 'switch views');
   };
   // Lit on the map of its project, and open beside it.
+  const projectOf = (t: Thing) => (t.kind === 'task' ? model?.task(t.id) : model && chatsOf(model, t)[0])?.projectId;
   const toItsMap = (t: Thing) => {
-    const to = model && chatsOf(model, t)[0]?.projectId;
+    const to = projectOf(t);
     if (!to) return openThing(t);
     leaveSettings(() => {
       setTrail(null);
@@ -507,6 +515,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     }, 'show that on the map');
   };
   const openTask = (taskId: Id) => {
+    if (NEXT) return openThing({ kind: 'task', id: taskId });
     leaveSettings(() => {
       toMap();
       const projectId = model?.task(taskId)?.projectId;
@@ -907,7 +916,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   };
 
   const answer = (chatId: Id, requestId: string, allow: boolean) =>
-    void run({ type: 'answer_permission', chatId, requestId, allow }).then(() => dispatch({ type: 'permission_answered', chatId, requestId }));
+    run({ type: 'answer_permission', chatId, requestId, allow }).then(() => dispatch({ type: 'permission_answered', chatId, requestId }));
 
   const older = async () => {
     if (!app || olderBusy) return;
@@ -999,7 +1008,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const logHeight = clampSize(logSize, LOG_HEIGHT, logRoom);
   const sideRoom = sideLimits(width, treeOpen);
   const sideWidth = clampSize(sideSize, sideWidthOf(width), sideRoom);
-  const onMap = NEXT && side.shown && chatsOf(model, side.shown)[0]?.projectId;
+  const onMap = NEXT && side.shown && projectOf(side.shown);
   const overlay = NEXT && side.shown ? side.covers : panelOpen && width <= NARROW ? sideWidth : 0;
 
   // Nothing of a project is on the map (its chats may be in done tasks): the map says what to do next.
@@ -1081,9 +1090,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       case 'deny':
         return answer(a.chatId, a.requestId, a.do === 'allow');
       case 'answer':
-        return void run({ type: 'answer_question', chatId: a.chatId, requestId: a.requestId, answers: a.answers })
-          .then(() => dispatch({ type: 'permission_answered', chatId: a.chatId, requestId: a.requestId }))
-          .catch(() => {});
+        return run({ type: 'answer_question', chatId: a.chatId, requestId: a.requestId, answers: a.answers }).then(() => dispatch({ type: 'permission_answered', chatId: a.chatId, requestId: a.requestId }));
       case 'stop':
         return void run({ type: 'stop_chat', chatId: a.chatId }, `Stopped ${a.name}`).catch(() => {});
       case 'restart':
@@ -1142,7 +1149,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     onOpenChat: open,
     onFullChat: openFull,
     onOpenAgent: openAgent,
-    onAnswer: answer,
+    onAnswer: (chatId, requestId, allow) => void answer(chatId, requestId, allow).catch(() => {}), // run said why
     onReply: (chatId, requestId, answers) => onHome({ do: 'answer', chatId, requestId, answers }),
     onStop: (id) => void run({ type: 'stop_chat', chatId: id }, `Stopped ${model.chat(id)?.name ?? 'the chat'}`),
     onRestart: (id) => void run({ type: 'restart_chat', chatId: id }, `Restarting ${model.chat(id)?.name ?? 'the chat'}`),
@@ -1198,7 +1205,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         <Suspense>
           <NextMap
             ref={nextMap}
-            app={app!}
+            app={mapApp!}
             transcripts={client.transcripts}
             project={shown}
             offline={offline}
@@ -1256,12 +1263,14 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         at={settings || trailOf ? null : page === 'home' ? 'home' : view}
         projects={tabsOf(model, projects)}
         onGo={go}
-        onOrder={setOrder}
+        onOrder={orderTabs}
         onNew={openNewChat}
         onNewTask={openNewTask}
         onNewProject={() => setDialog('project')}
         onProjectSettings={(id) => openSettings('p:' + id)}
         onRecord={setRecordOf}
+        onNewChatIn={(id) => openNew({ project: id })}
+        onRemoveProject={askRemoveProject}
         onList={NEXT ? () => setTreeOpen(!treeOpen) : undefined}
         list={treeOpen}
         onImport={() => setDialog('existing')}
@@ -1433,6 +1442,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
               {...side}
               thing={side.shown}
               model={model}
+              conn={conn}
+              tasks={{ starting: startingTasks, onStart: startSuggested, onNewChat: newChatIn }}
               run={run}
               goOn={goOn}
               project={shown}

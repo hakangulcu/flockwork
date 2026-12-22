@@ -62,6 +62,7 @@ interface CompanyRules {
 // The rules for one place. problem: the file cannot be used, so no new work starts.
 export interface PlacedPolicy {
   problem: string | null;
+  note: string | null; // the administrator's words, such as whom to ask
   layers: Layer[];
 }
 
@@ -177,6 +178,7 @@ function holdsAt(folder: string, places: readonly string[]): boolean {
 /* ---------- what may be ---------- */
 
 const RULES = "the company's rules";
+const noted = (why: string | null, note: string | null | undefined): string | null => (why && note ? `${why} (${note.replace(/\.$/, '')})` : why);
 const inFolder = (l: Layer): string => (l.folder ? ` for ${l.folder}` : '');
 const signInFields = (m: AccountMatch): boolean => !!(m.emailDomain || m.organisation || m.plan);
 const planKey = (plan: string): string => plan.toLowerCase().replace(/^claude\s+/, '');
@@ -237,18 +239,18 @@ function modelIn(l: Layer, a: Known, model: string): boolean {
 // Each of these says why not, as part of a sentence, or null.
 export function policyAccount(p: PlacedPolicy | null | undefined, account: Known): string | null {
   if (!p) return null;
-  return p.problem ?? p.layers.map((l) => accountIn(l, account)).find(Boolean) ?? null;
+  return noted(p.problem ?? p.layers.map((l) => accountIn(l, account)).find(Boolean) ?? null, p.note);
 }
 
 export function policyModel(p: PlacedPolicy | null | undefined, account: Known, model: string): string | null {
   if (!p) return null;
   const l = p.layers.find((x) => !modelIn(x, account, model));
-  return p.problem ?? (l ? `${RULES}${inFolder(l)} allow only the models ${l.models!.join(', ') || '(none)'}, not "${model}"` : null);
+  return noted(p.problem ?? (l ? `${RULES}${inFolder(l)} allow only the models ${l.models!.join(', ') || '(none)'}, not "${model}"` : null), p.note);
 }
 
 function policyMode(p: PlacedPolicy | null | undefined, mode: PermissionMode): string | null {
   const l = mode === 'manual' ? undefined : p?.layers.find((x) => x.modes && !x.modes.includes(mode));
-  return l ? `${RULES}${inFolder(l)} do not allow the permission mode ${permissionLabel(mode)}` : null;
+  return noted(l ? `${RULES}${inFolder(l)} do not allow the permission mode ${permissionLabel(mode)}` : null, p?.note);
 }
 
 // The model to use where nobody named one, or the one that was named is not allowed: as it is, or the first that may be.
@@ -289,7 +291,7 @@ export class Policy {
   private readonly home = os.userInfo().homedir; // not from the environment, which the user sets
   private readonly told = new Map<Id, string>();
   private readonly real = new Map<Id, { model: string; mode: PermissionMode; without: string }>(); // what each chat's CLI runs on, which may be behind what the chat is set to
-  private readonly checked = new Map<Id, number>(); // when it was last asked who is signed in, by account
+  private readonly checked = new Map<Id, { at: number; run: Promise<void> }>(); // when it was last asked who is signed in, by account
 
   constructor(
     private readonly file: string,
@@ -317,6 +319,10 @@ export class Policy {
   // Are there any? Without them no check costs anything.
   get on(): boolean {
     return !!this.rules || !!this.problem;
+  }
+
+  private get note(): string | null {
+    return this.rules?.note ?? null;
   }
 
   get broken(): string | null {
@@ -368,10 +374,10 @@ export class Policy {
   at(projectId: Id, taskId: Id | null, ...cwds: (string | undefined)[]): PlacedPolicy | null {
     if (!this.on) return null;
     const layers = this.rules?.layers ?? [];
-    if (!layers.some((l) => l.folder)) return { problem: this.problem, layers };
+    if (!layers.some((l) => l.folder)) return { problem: this.problem, note: this.note, layers };
     const folders = [...cwds, ...this.host.folders(projectId, taskId)].flatMap((f) => (f ? [f] : []));
     const places = [...new Set(folders.flatMap((f) => [f, repositoryOf(f) ?? f]).map(placeKey))];
-    return { problem: this.problem, layers: layers.filter((l) => !l.folder || holdsAt(l.folder, places)) };
+    return { problem: this.problem, note: this.note, layers: layers.filter((l) => !l.folder || holdsAt(l.folder, places)) };
   }
 
   private of(chat: Chat): PlacedPolicy | null {
@@ -410,11 +416,29 @@ export class Policy {
   // Before a chat's CLI starts. Someone may have signed in as another user since the app last looked.
   async mayStart(chat: Chat, account: Account): Promise<string | null> {
     const asks = this.of(chat)?.layers.some((l) => l.accounts?.some(signInFields));
-    if (asks && account.provider !== 'local' && Date.now() - (this.checked.get(account.id) ?? 0) > SIGN_IN_MS) {
-      await this.host.probe(account);
-      this.checked.set(account.id, Date.now());
+    if (asks && account.provider !== 'local') {
+      await this.ask(account);
+      // The CLI gave no answer: who it was before says nothing about now.
+      const no = account.signedIn === null ? policyAccount(this.of(chat), { ...account, email: null, orgName: null, plan: null }) : null;
+      if (no) return no;
     }
     return this.refusal(chat, true);
+  }
+
+  // Who is signed in there, asked at most once a minute.
+  private ask(account: Account): Promise<void> {
+    const last = this.checked.get(account.id);
+    if (last && Date.now() - last.at <= SIGN_IN_MS) return last.run;
+    const run = this.host.probe(account);
+    this.checked.set(account.id, { at: Date.now(), run });
+    return run;
+  }
+
+  // Before a refusal that rests on who was signed in: they may have signed in with the right account since.
+  async askAgain(account: Account): Promise<void> {
+    const layers = this.rules?.layers ?? [];
+    if (account.provider === 'local' || !layers.some((l) => l.accounts?.some(signInFields))) return;
+    if (layers.some((l) => l.accounts && accountIn({ ...l, vendors: null, models: null }, account))) await this.ask(account);
   }
 
   // Its CLI starts, with what the chat is set to. Returns what the CLI itself is told to refuse.
@@ -497,15 +521,19 @@ export class Policy {
 
   // Why chats may not write between these accounts, whatever the user has set; null: they may.
   crossing(a: Id, b: Id): string | null {
-    return a === b || this.acrossAccounts ? null : `${RULES} do not let chats write to chats on another account`;
+    return a === b ? null : this.noCrossing;
+  }
+
+  get noCrossing(): string | null {
+    return this.acrossAccounts ? null : noted(`${RULES} do not let chats write to chats on another account`, this.note);
   }
 
   moving(a: Id, b: Id): string | null {
     if (a === b) return null;
-    if (!this.whole('moveToOtherAccount')) return `${RULES} do not let work move to another account`;
+    if (!this.whole('moveToOtherAccount')) return noted(`${RULES} do not let work move to another account`, this.note);
     const [from, to] = [a, b].map((id) => this.host.account(id)?.provider);
     const other = from && to && from !== to;
-    return other && !this.whole('moveToOtherVendor') ? `${RULES} do not let work move to another vendor` : null;
+    return other && !this.whole('moveToOtherVendor') ? noted(`${RULES} do not let work move to another vendor`, this.note) : null;
   }
 
   // What the user chooses for a chat. A mode that asks more is always theirs to take.
@@ -531,8 +559,8 @@ export class Policy {
     const moves = next.handover && next.handover.mode !== 'off' && (was?.handover?.mode ?? 'off') === 'off' && !this.whole('moveToOtherAccount');
     const why =
       p.problem ??
-      (next.mayPublish && !was?.mayPublish && !this.mayPush(p) ? `${RULES} do not let chats push` : null) ??
-      (moves ? `${RULES} do not let work move to another account` : null) ??
+      (next.mayPublish && !was?.mayPublish && !this.mayPush(p) ? noted(`${RULES} do not let chats push`, p.note) : null) ??
+      (moves ? noted(`${RULES} do not let work move to another account`, p.note) : null) ??
       (account && accountId !== was?.defaults.accountId ? policyAccount(p, account) : null) ??
       (account && model && model !== was?.defaults.model ? policyModel(p, account, model) : null);
     if (why) throw new Error(`Refused: ${why}.`);
@@ -549,7 +577,7 @@ export class Policy {
       (all.some((m) => m.name && nameKey(m.name) === nameKey(name))
         ? `${RULES} allow an account by the name "${name.trim()}", so the app gives that name to no other one`
         : null);
-    if (why) throw new Error(`Refused: ${why}.`);
+    if (why) throw new Error(`Refused: ${noted(why, this.note)}.`);
   }
 
   // For Settings: what is fixed, in plain lines.
@@ -572,6 +600,7 @@ export class Policy {
       problem: this.problem,
       weak: this.weak,
       note: rules?.note ?? null,
+      ...((rules?.layers ?? []).some((l) => l.modes && !l.modes.includes('auto')) ? { noAuto: true as const } : {}),
       lines: [
         ...lines,
         ...no(rules?.acrossAccounts, 'Chats may write to chats on another account'),

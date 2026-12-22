@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Id } from '../shared/protocol.js';
+import { isText, listOf, mapOf, saved } from './saved.js';
 import type { Store } from './store.js';
 
 const FOLDER = 'Library/Application Support/Claude/claude-code-sessions';
@@ -51,7 +52,7 @@ export class ClaudeApp {
     private readonly store: Store,
   ) {
     this.root = path.join(home, FOLDER);
-    this.idByCli = new Map(Object.entries(JSON.parse(store.setting(EARLIER) ?? '{}') as Record<string, string>));
+    this.idByCli = new Map(Object.entries(mapOf(saved(store, EARLIER), isText)));
   }
 
   // Brings what is known of these sessions of the CLI up to date.
@@ -96,7 +97,7 @@ export class ClaudeApp {
   }
 
   saidToStart(id: string): Id[] {
-    return JSON.parse(this.store.setting(startKey(id)) ?? '[]') as Id[];
+    return listOf(saved(this.store, startKey(id)), isText);
   }
 
   // The records that came or went.
@@ -137,7 +138,7 @@ export class ClaudeApp {
   }
 
   private keepEarlier(cli: string, id: string): void {
-    const kept = Object.entries({ ...(JSON.parse(this.store.setting(EARLIER) ?? '{}') as Record<string, string>), [cli]: id });
+    const kept = Object.entries({ ...mapOf(saved(this.store, EARLIER), isText), [cli]: id });
     this.store.putSetting(EARLIER, JSON.stringify(Object.fromEntries(kept.slice(-EARLIER_KEPT))));
   }
 
