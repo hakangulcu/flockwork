@@ -10,6 +10,7 @@ import { createClaudeAccountFolder, createGeminiAccountFolder, createLocalAccoun
 import { geminiHome, readManagedManifestState, writeManagedManifest } from './adapters/gemini-common.js';
 import type { Adapter, AuthProcess, ChatScreen, SignInMethod } from './adapters/types.js';
 import { nameKey, nameProblem } from './letters.js';
+import { applySharing, planSharing } from './sharing.js';
 import type { Viewer } from './screens.js';
 
 const AUTH_TIMEOUT_MS = 5 * 60_000;
@@ -234,9 +235,15 @@ export class AccountAuth {
     if (removedSame) {
       if (isGemini && removedSame.configDir) {
         const realDir = geminiHome(removedSame, this.host.home);
-        const existingManifest = readManagedManifestState(realDir);
         const shareRules = cmd.sharing ? cmd.sharing.settings === true : cmd.shareSettings;
         const shareTools = cmd.sharing ? cmd.sharing.tools === true : cmd.shareSettings;
+        // What is not shared any more leaves room for the account's own files, which sharing had set aside. Nobody has
+        // reviewed this, so nothing else is moved or cut: then the files wait for a review, as they did.
+        const undo = planSharing(removedSame, { settings: shareRules, tools: shareTools, sessions: false, separate: false }, this.host.home);
+        if (undo.ops.some((op) => op.kind === 'restore') && !undo.ops.some((op) => op.kind === 'set_aside' || (op.kind === 'unlink' && op.unclaimed))) {
+          applySharing(undo, this.host.home);
+        }
+        const existingManifest = readManagedManifestState(realDir);
         const shareSettings = shareRules || shareTools;
         if (existingManifest.status === 'missing') {
           writeManagedManifest(realDir, { shareSettings, shareRules, shareTools, hashes: {} });
@@ -299,6 +306,8 @@ export class AccountAuth {
       const problem = accountProblem(account);
       throw new Error(problem ? `${problem.what}. ${problem.fix}` : `${account.name}'s CLI is not installed.`);
     }
+
+    const before = { signedIn: account.signedIn, email: account.email, loginExpiresAt: account.loginExpiresAt };
 
     // Register the job synchronously BEFORE awaiting adapter.signIn so two commands in the same tick cannot both start.
     let proc: AuthProcess | null = null;
@@ -423,13 +432,19 @@ export class AccountAuth {
           }
           if (this.host.closing()) return;
 
-          // Status decides, never the CLI exit code alone.
+          // Status decides, never the CLI exit code alone. A login that was there before says nothing about this sign-in:
+          // then it counts if the CLI ended well or the login is another one now.
+          const isNew = before.signedIn !== true || code === 0 || account.email !== before.email || account.loginExpiresAt !== before.loginExpiresAt;
+          const expired = !!account.loginExpiresAt && Date.parse(account.loginExpiresAt) <= Date.parse(this.host.iso());
           if (job.cancelled) {
             ok = false;
             message = 'Sign-in cancelled.';
           } else if (job.timedOut) {
             ok = false;
             message = 'Sign-in timed out after 5 minutes.';
+          } else if (account.signedIn === true && (!isNew || expired)) {
+            ok = false;
+            message = `Sign-in did not finish for ${account.name}. ${expired ? 'Its login has expired.' : 'The login from before is still there.'}`;
           } else if (account.signedIn === true) {
             ok = true;
             const dupes = account.email
@@ -440,12 +455,14 @@ export class AccountAuth {
                       o.id !== account.id &&
                       o.provider === account.provider &&
                       o.signedIn === true &&
-                      o.email?.toLowerCase() === account.email!.toLowerCase(),
+                      o.email?.toLowerCase() === account.email!.toLowerCase() &&
+                      (account.provider === 'gemini' || o.orgName === account.orgName), // one Claude login can be in several organisations
                   )
               : [];
             if (dupes.length > 0) {
-              const kind = account.provider === 'gemini' ? 'Google account' : 'account';
-              message = `${account.name} is signed in as ${account.email}, the same ${kind} as ${dupes.map((d) => d.name).join(', ')}. Use Sign in with another account in Setup.`;
+              const gemini = account.provider === 'gemini';
+              const next = gemini ? 'Use Sign in with another account in Setup.' : 'To use another one, sign out here, then sign in with it.';
+              message = `${account.name} is signed in as ${account.email}, the same ${gemini ? 'Google account' : 'account'} as ${dupes.map((d) => d.name).join(', ')}. ${next}`;
             } else {
               message = account.email ? `Signed in to ${account.name} as ${account.email}.` : `Signed in to ${account.name}.`;
             }
