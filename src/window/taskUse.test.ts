@@ -27,6 +27,8 @@ it('says what a task used: a share is an estimate, and what a CLI does not repor
 it('says when it last moved, and why it only looks busy; not while disconnected', () => {
   const last = { at: at(-58), kind: 'file' as const, text: 'auth.ts' };
   const app = { progress: [{ taskId: 't-dark', last, stalled: { since: at(-58), why: 'Coder ran the same command 14 times' } }] };
-  expect(progressText(model(app), 't-dark')).toEqual({ text: `Busy without progress since ${clock(at(-58))}: Coder ran the same command 14 times`, more: 'Last progress: a changed file, auth.ts', stalled: true });
-  expect(progressText(model(app, true), 't-dark')).toEqual({ text: `Last progress ${clock(at(-58))}: a changed file`, more: 'auth.ts', stalled: false });
+  expect(progressText(model(app), 't-dark')).toEqual({ text: `Busy without progress since ${clock(at(-58), NOW)}: Coder ran the same command 14 times`, more: 'Last progress: a changed file, auth.ts', stalled: true });
+  expect(progressText(model(app, true), 't-dark')).toEqual({ text: `Last progress ${clock(at(-58), NOW)}: a changed file`, more: 'auth.ts', stalled: false });
+  const before = { progress: [{ taskId: 't-dark', last: { ...last, at: at(-2 * 24 * 60) }, stalled: null }] };
+  expect(progressText(model(before), 't-dark')!.text).toMatch(/^Last progress Tue \d\d?:00[^,]*: a changed file$/); // the day once
 });

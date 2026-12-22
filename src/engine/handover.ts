@@ -8,7 +8,8 @@ import { claudeFamily, claudeModelKey, modelLimitLabel } from '../shared/models.
 import type { TurnCut } from '../shared/cuts.js';
 import { toolArgs } from '../shared/describe.js';
 import { EFFORTS, nearest, slashName } from './adapters/common.js';
-import { clean, fileState, givesWork, withoutKeys, workOf, type CodeFacts, type CommandFact, type LastTurn, type Orders, type WorkFacts } from './handover-facts.js';
+import { clean, type CodeFacts, type CommandFact, fileState, givesWork, type LastTurn, type Orders, withoutKeys, type WorkFacts, workOf } from './handover-facts.js';
+import { cutTo } from '../shared/text.js';
 import { accountRefusal, type MergedRules } from './rules.js';
 
 export { claudeFamily, claudeModelKey, modelLimitLabel };
@@ -298,7 +299,7 @@ export interface HandoverBriefInput {
 const oneLine = (text: string): string => text.replace(/[\s\x85]+/g, ' ').trim();
 const trim = (text: string, max: number): string => {
   const s = text.trim();
-  return s.length <= max ? s : `${s.slice(0, max - 1).trimEnd()}…`;
+  return s.length <= max ? s : `${cutTo(s, max - 1).trimEnd()}…`;
 };
 // Long words of the user or a chat keep their beginning and their end: what counts often stands last.
 const clip = (text: string, max: number): string => {
@@ -381,7 +382,7 @@ function cutBytes(text: string, limit: number): string {
     if (byteLen(text.slice(0, mid)) <= budget) lo = mid;
     else hi = mid - 1;
   }
-  return text.slice(0, lo) + suffix;
+  return cutTo(text, lo) + suffix;
 }
 
 interface Line {

@@ -23,9 +23,7 @@ export function sameWorkOf(model: Model, of: Task | Chat): SameWorkLine[] {
 function words(model: Model, of: Task | Chat, s: SameWork): string {
   const names = s.files.slice(0, NAMES).map((f) => f.slice(f.lastIndexOf('/') + 1));
   const rest = s.fileCount - names.length;
-  const today = new Date(s.since).toDateString() === new Date(model.now).toDateString();
-  const day = today ? '' : `${new Date(s.since).toLocaleDateString('en', { weekday: 'short', day: 'numeric', month: 'short' })}, `;
-  const which = `${names.join(', ')}${rest > 0 ? ` and ${rest} more` : ''}, since ${day}${clock(s.since)}.`;
+  const which = `${names.join(', ')}${rest > 0 ? ` and ${rest} more` : ''}, since ${clock(s.since, model.now)}.`;
   const same = s.fileCount === 1 ? 'the same file' : `the same ${s.fileCount} files`;
   const chat = (x: SameWork['sides'][number]) => (x.chatId ? `“${model.named(x.chatId)?.name ?? 'A chat'}”` : 'A chat');
   if (s.kind === 'folder') return `${chat(s.sides[0])} and ${chat(s.sides[1])} write in the same folder at the same time: ${which}`;

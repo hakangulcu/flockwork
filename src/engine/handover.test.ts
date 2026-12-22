@@ -177,6 +177,15 @@ describe('buildHandoverBrief', () => {
     removedAt: null,
   };
 
+  it('holds no half emoji where a text is cut', () => {
+    const said = (text: string): TranscriptEvent => ({ chatId: 'c1', seq: 1, at: '2026-12-20T10:01:00Z', item: { type: 'assistant_text', text } });
+    const brief = (text: string, maxBytes?: number) =>
+      buildHandoverBrief({ chat, fromAccount: work, toAccount: gem, project, task, children: [], openAsks: [], recentMessages: [], transcript: [said(text)], historyPath: null, why: 'user', maxBytes });
+    const long = brief(`${'a'.repeat(1_498)}🚀 and more`);
+    expect(long).toContain('aaa…');
+    expect([long, ...[0, 1, 2, 3].map((n) => brief('🚀'.repeat(700), 1_500 + n))].filter((b) => /\p{Surrogate}/u.test(b))).toEqual([]);
+  });
+
   it('marks itself as made by the app, includes card, task, needs, transcript and optional history path, and stays within maxBytes', () => {
     const transcript: TranscriptEvent[] = Array.from({ length: 40 }, (_, i) => ({
       chatId: 'c1',
