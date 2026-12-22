@@ -49,7 +49,7 @@ const SEND = '\x1bm'; // Alt+M
 const SIGNAL = /\x1b\]7501;([^\x07\x1b]*)(?:\x07|\x1b\\)/g;
 
 const SIGN_IN = 'agy asks you to sign in: do it on its screen.';
-const NO_SIGNAL = 'agy runs, but does not tell the app what it does. Choose "No screen" for Gemini chats in Setup.';
+const NO_SIGNAL = 'agy runs, but does not tell the app what it does. Choose "No screen" for Gemini chats in Settings.';
 const NO_TOOLS = 'The app\'s tools did not start in this chat, so it cannot reach other chats. Stop it and start it again; on its screen, /mcp shows why.';
 const HALF_TYPED = 'A message waits: something may be half typed on its screen. Send it, or delete it: press End, then hold Ctrl+U.';
 const MENU_OPEN = 'A message waits: a menu may be open on its screen. Close it there with Esc.';

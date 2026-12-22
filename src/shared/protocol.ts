@@ -85,7 +85,7 @@ export interface RemovedAccount {
 export function accountProblem(
   a: Pick<Account, 'name' | 'provider' | 'configDir' | 'installed' | 'signedIn' | 'local' | 'localStatus' | 'models'>,
 ): { what: string; fix: string } | null {
-  const rescan = 'then press Rescan in Setup';
+  const rescan = 'then press Rescan in Settings';
   if (a.provider === 'local') {
     if (a.installed === false) {
       return {
@@ -101,7 +101,7 @@ export function accountProblem(
     if (a.localStatus?.reachable && a.models.length === 0 && !a.local?.defaultModel) {
       return a.local?.kind === 'ollama'
         ? { what: `${a.name} has no models installed`, fix: `Install a model with \`ollama pull qwen3.5:4b\`, ${rescan}.` }
-        : { what: `${a.name} reports no models`, fix: `Check the server or set a model name in Setup, ${rescan}.` };
+        : { what: `${a.name} reports no models`, fix: `Check the server or set a model name in Settings, ${rescan}.` };
     }
     return null;
   }
@@ -114,7 +114,7 @@ export function accountProblem(
   if (a.signedIn === false) {
     return {
       what: `${a.name} is not signed in`,
-      fix: 'Press Sign in in Setup, or sign in from a terminal and press Rescan.',
+      fix: 'Press Sign in in Settings, or sign in from a terminal and press Rescan.',
     };
   }
   return null;
