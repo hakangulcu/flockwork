@@ -97,7 +97,9 @@ export class AcpChat implements ChatProcess {
   private permissionCounter = 0;
   // ACP numbers nothing for us; ids start over in every process, so each process gets its own prefix.
   private readonly permissionPrefix = `perm-${randomBytes(4).toString('hex')}`;
-  private arrived: string[] = []; // the updates that came, by type, until the SDK hands them on
+  private arrived: string[] = []; // the updates that came, by type, until the SDK hands them on; ANSWER: a prompt was answered here
+  private lost: string[] = []; // those of this turn that it never handed on
+  private stopReason = ''; // of the last prompt that was answered
   private readonly turnLines = new TurnLines(ACP_UPDATES);
   private stopping = false;
   private exited = false;
@@ -167,6 +169,8 @@ export class AcpChat implements ChatProcess {
   private onLine(line: string): void {
     const m = parseLine(line);
     if (!m) return line.trim() ? this.unreadable(NOT_JSON) : undefined;
+    // What comes right behind the answer that ends the turn is handed on after it.
+    if (!m.method && (m.result?.stopReason || (m.error && this.openPrompts))) this.arrived.push(ANSWER);
     if (m.method !== 'session/update' || this.replaying || m.params?.sessionId !== this.sessionId) return;
     const type = m.params?.update?.sessionUpdate;
     if (ACP_UPDATES.has(type)) this.arrived.push(type);
@@ -262,6 +266,7 @@ export class AcpChat implements ChatProcess {
     this.inTurn = true;
     this.canceled = false;
     this.turnLines.begins();
+    this.arrived = this.arrived.filter((type) => type !== ANSWER);
     this.lastTexts = [];
     this.textOpen = false;
     this.kept = [];
@@ -270,6 +275,7 @@ export class AcpChat implements ChatProcess {
     this.sum = { input: null, output: null, cacheRead: null };
     this.limitHit = false;
     this.error = null;
+    this.stopReason = '';
     this.unseen = [];
     this.setState('working');
     void this.send({ text, images });
@@ -285,7 +291,7 @@ export class AcpChat implements ChatProcess {
   // and so does what came after it; nothing goes in while a permission request waits for the user.
   private sendQueued(): void {
     const { steer } = this.program;
-    if (steer === 'wait' || !this.queued.length || this.permissions.size > 0 || slashName(this.queued[0]!.text) || this.commandRuns) return;
+    if (steer === 'wait' || !this.inTurn || !this.queued.length || this.permissions.size > 0 || slashName(this.queued[0]!.text) || this.commandRuns) return;
     if (steer === 'prompt') void this.send(this.nextQueued()!);
     else void this.steer(steer);
   }
@@ -300,6 +306,7 @@ export class AcpChat implements ChatProcess {
       const { method, params } = call(this.sessionId, this.content(text, images));
       await this.connection.agent.request(method, params);
     } catch {
+      this.takeLost();
       if (!this.canceled && !this.error) {
         this.unseen = this.unseen.filter((t) => !taken.some((q) => q.text === t));
         this.queued.unshift(...taken);
@@ -318,7 +325,7 @@ export class AcpChat implements ChatProcess {
     this.permissions.delete(requestId);
     pending.resolve(this.choose(pending.options, allow));
     if (this.permissions.size === 0 && this.state === 'needs_permission') this.setState('working');
-    this.sendQueued();
+    setTimeout(() => this.sendQueued(), 0); // after the answer itself, which the program waits for
   }
 
   async setModel(model: string): Promise<void> {
@@ -346,8 +353,7 @@ export class AcpChat implements ChatProcess {
     const unread = [...this.unseen, ...this.queued.filter((q) => !q.byApp).map((q) => q.text)];
     this.queued = [];
     // ACP: after session/cancel the client answers open permission requests with "cancelled".
-    for (const pending of this.permissions.values()) pending.resolve({ outcome: { outcome: 'cancelled' } });
-    this.permissions.clear();
+    this.dropPermissions();
     await this.connection.agent.notify('session/cancel', { sessionId: this.sessionId });
     return unread;
   }
@@ -382,6 +388,8 @@ export class AcpChat implements ChatProcess {
         sessionId: this.sessionId,
         prompt,
       })) as acp.PromptResponse & { usage?: Json };
+      this.takeLost();
+      this.stopReason = response.stopReason;
       if (this.program.limits && slashName(next.text) === this.program.limits.command) {
         this.flushText();
         const limits = this.program.limits.read(this.lastTexts.at(-1) ?? '');
@@ -392,6 +400,7 @@ export class AcpChat implements ChatProcess {
       this.sum.output = add(this.sum.output, response.usage?.outputTokens);
       this.sum.cacheRead = add(this.sum.cacheRead, response.usage?.cachedReadTokens);
     } catch (error) {
+      this.takeLost();
       if (withInstructions) this.instructionsPending = true; // the program has not taken them
       this.flushText();
       const message = error instanceof Error ? error.message : String(error);
@@ -417,18 +426,35 @@ export class AcpChat implements ChatProcess {
     if (--this.openPrompts > 0) return; // the turn goes on under the newest prompt
     this.flushText();
     this.commandRuns = false;
+    // A cut or refused answer must not look like a whole one, also when a message goes on after it.
+    const why = this.canceled || this.error || this.stopping || this.exited ? undefined : CUT[this.stopReason];
+    const cut = why && `${this.program.name} ${why}`;
+    if (cut) this.item({ type: 'error', text: cut });
     const more = this.stopping || this.exited ? null : this.nextQueued();
     if (more) {
       void this.send(more);
       return;
     }
+    if (cut) this.error = cut;
     this.endTurn();
+  }
+
+  // Up to the answer of a prompt the SDK has handed on all that it knows.
+  private takeLost(): void {
+    this.lost.push(...this.arrived.splice(0, this.arrived.indexOf(ANSWER) + 1).filter((type) => type !== ANSWER));
+  }
+
+  // Nobody answers these any more: the turn that asked is over.
+  private dropPermissions(): void {
+    for (const pending of this.permissions.values()) pending.resolve({ outcome: { outcome: 'cancelled' } });
+    this.permissions.clear();
   }
 
   private endTurn(): void {
     this.inTurn = false;
     const odd = this.turnLines.ends();
-    const lost = this.arrived.splice(0); // what came in the turn, and never got to onUpdate
+    const lost = this.lost.splice(0);
+    this.dropPermissions();
     if (this.exited) return;
     this.unreadable(...lost.map((type) => ({ type, why: 'an unknown form' })));
     if (!this.error && !this.canceled) this.unreadable(...odd);
@@ -488,6 +514,7 @@ export class AcpChat implements ChatProcess {
   }
 
   private onPermission(params: acp.RequestPermissionRequest): Promise<acp.RequestPermissionResponse> | acp.RequestPermissionResponse {
+    if (this.canceled) return { outcome: { outcome: 'cancelled' } }; // it crossed the cancel
     // The app's own tools never ask (as --allowedTools does for Claude); auto mode allows everything.
     // A title never counts for that: it can be the text of a command.
     const appTool = this.nameOf(params.toolCall) !== null && this.toolName(params.toolCall).startsWith(`mcp__${this.options.mcp.name}__`);
@@ -691,13 +718,21 @@ export class AcpChat implements ChatProcess {
     this.exited = true;
     this.exitSignal = signal;
     this.aside?.exited();
-    for (const pending of this.permissions.values()) pending.resolve({ outcome: { outcome: 'cancelled' } });
-    this.permissions.clear();
+    this.dropPermissions();
     this.connection.close();
     const error = this.stopping ? null : this.stderr.value || `${this.program.name} exited unexpectedly (${signal ?? `code ${code}`})`;
     this.hub.emit({ type: 'exit', code, ...(signal ? { signal } : {}), error });
   }
 }
+
+const ANSWER = '(answer)'; // no type of an update
+
+// The reasons ACP has for a turn that ended before its work was done.
+const CUT: Record<string, string> = {
+  max_tokens: 'stopped at the longest answer it may give: this one is cut.',
+  max_turn_requests: 'stopped at the number of steps it may take in one turn: the work is not done.',
+  refusal: 'refused to go on with this.',
+};
 
 // The kinds of tool a reading chat may use. The others ACP knows are edit, delete, move, switch_mode and other: "other",
 // or no kind at all, can be anything, so it is refused too.

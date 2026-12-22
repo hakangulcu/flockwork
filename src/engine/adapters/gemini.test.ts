@@ -588,6 +588,25 @@ describe('gemini adapter', () => {
     expect(states.slice(0, 4)).toEqual(['working', 'needs_permission', 'working', 'idle']);
   });
 
+  it('says why agy ended a turn before its work was done, and keeps what it wrote', async () => {
+    const { start } = setup({
+      turns: [
+        [{ update: { sessionUpdate: 'agent_message_chunk', messageId: 'm', content: { type: 'text', text: 'The first of three faults is' } } }, { respond: { stopReason: 'max_tokens' } }],
+        [{ respond: { stopReason: 'refusal' } }],
+        [{ respond: { stopReason: 'a new reason' } }],
+      ],
+    });
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    const ends = () => events.flatMap((e) => (e.type === 'turn_end' ? [[e.resultText, e.error]] : []));
+    for (const n of [1, 2, 3]) {
+      chat.prompt('go');
+      await waitFor(() => ends().length === n);
+    }
+    expect(ends()).toEqual([['The first of three faults is', expect.stringContaining('is cut')], ['', expect.stringContaining('agy refused')], ['', undefined]]);
+    expect(events.flatMap((e) => (e.type === 'item' && e.item.type === 'error' ? [e.item.text] : []))).toEqual(ends().slice(0, 2).map(([, why]) => why));
+  });
+
   it('reports an account limit before the turn ends', async () => {
     const done = { update: { sessionUpdate: 'tool_call_update', toolCallId: 't1', status: 'completed', rawOutput: 'the answer' } };
     const { start } = setup({ turns: [[done, { fail: 'Resource exhausted: quota for Gemini models reached' }]] });
