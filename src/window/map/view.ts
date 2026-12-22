@@ -28,6 +28,12 @@ export function fit(map: { x?: number; y?: number; w: number; h: number }, room:
   return { scale, tx: (room.width - map.w * scale) / 2 - (map.x ?? 0) * scale, ty: TOP - (map.y ?? 0) * scale };
 }
 
+// What fits stands in the middle again from side to side.
+export const centred = (v: View, map: { x?: number; w: number }, room: Room): View => (map.w * v.scale + 2 * EDGE > room.width ? v : { ...v, tx: (room.width - map.w * v.scale) / 2 - (map.x ?? 0) * v.scale });
+
+// Whether any of these is in sight.
+export const sees = (v: View, all: readonly Rect[], room: Room): boolean => all.some((r) => r.x * v.scale + v.tx < room.width - EDGE && (r.x + r.w) * v.scale + v.tx > EDGE && r.y * v.scale + v.ty < room.height - FOOT && (r.y + r.h) * v.scale + v.ty > TOP);
+
 // On the way from one view to another, `q` of it: the zoom goes evenly, about the point that stays where it is.
 export function step(a: View, b: View, q: number): View {
   if (q >= 1) return b;
@@ -42,11 +48,21 @@ export function reveal(v: View, b: Rect, room: Room): View {
   return { ...v, tx: v.tx + by(b.x * v.scale + v.tx, b.w * v.scale, room.width), ty: v.ty + by(b.y * v.scale + v.ty, b.h * v.scale, room.height) };
 }
 
-// As a page scrolls: no further than the end of the map, and what fits stays where it is, in the middle from side to side.
-export function within(v: View, map: { x?: number; y?: number; w: number; h: number }, room: Room): View {
-  const [x, y, w, h] = [(map.x ?? 0) * v.scale, (map.y ?? 0) * v.scale, map.w * v.scale, map.h * v.scale];
-  const by = (t: number, size: number, all: number, from: number, to: number) => Math.min(from, Math.max(all - size - to, t));
-  return { ...v, tx: w + 2 * EDGE <= room.width ? (room.width - w) / 2 - x : by(v.tx + x, w, room.width, EDGE, EDGE) - x, ty: h + TOP + FOOT <= room.height ? TOP - y : by(v.ty + y, h, room.height, TOP, FOOT) - y };
+// As a page scrolls: no further than the end of the map, and what fits stays in the window. `out`: it may stand so far outside
+// of that.
+export function within(v: View, map: { x?: number; y?: number; w: number; h: number }, room: Room, [right, down]: Pt = [0, 0]): View {
+  const by = (t: number, size: number, all: number, from: number, to: number, out: number) => {
+    const end = all - size - to;
+    return Math.min(Math.max(from, end) + Math.max(0, out), Math.max(Math.min(from, end) + Math.min(0, out), t));
+  };
+  const [x, y] = [(map.x ?? 0) * v.scale, (map.y ?? 0) * v.scale];
+  return { ...v, tx: by(v.tx + x, map.w * v.scale, room.width, EDGE, EDGE, right) - x, ty: by(v.ty + y, map.h * v.scale, room.height, TOP, FOOT, down) - y };
+}
+
+// How far it stands outside: the map moves for no event, so what comes or goes at its side can leave it there.
+export function outside(v: View, map: { x?: number; y?: number; w: number; h: number }, room: Room): Pt {
+  const to = within(v, map, room);
+  return [v.tx - to.tx, v.ty - to.ty];
 }
 
 export type Dir = 'left' | 'right' | 'up' | 'down';

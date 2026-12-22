@@ -13,13 +13,13 @@ import { betweenOf, middles, placeMap, sceneOf, type Arranged, type Board, type 
 import { round, route, type Scene } from './lines';
 import { isFresh, keepOrder, keepPlace, orderOf, placeOf, readUnfolded, toggled } from './places';
 import { areasOf, linksOf, mapAreas, pairOf, signOf, stateOf, talksOf, wantOf, type AreaData, type Link, type Talk } from './scene';
-import { MARGIN, START, fit, near, reveal, step, within, type Dir, type Room, type View } from './view';
+import { MARGIN, START, centred, fit, near, outside, reveal, sees, step, within, type Dir, type Room, type View } from './view';
 import './map.css';
 
 export interface MapProps {
   model: Model;
   view: string; // the project
-  room: number; // the width the map is laid out for: the window without the tree, whatever else is open
+  room: number; // the width of the window without the tree: the map is put in order again when it changes, and for nothing that opens beside the map
   arranged?: Arranged; // by the user: groups of tasks, and what stands where they put it
   sel: string | null;
   only: Id | null;
@@ -107,7 +107,8 @@ export function MapView(props: MapProps) {
   const t = useRef<View & { hold: boolean; back: View | null; far: boolean }>({ ...START, hold: false, back: null, far: false });
   const drawn = useRef<View & { raf: number }>({ ...START, raf: 0 }); // what the screen shows, on its way there
   const skip = useRef(false); // the click that ends a pan is none
-  const [box, setBox] = useState<Room>({ width: 0, height: 0 });
+  const win = `${Math.round(room / 100)} ${Math.round(innerHeight / 100)}`;
+  const [box, setBox] = useState<Room & { win: string }>({ width: 0, height: 0, win }); // of the map, and in which window it had it
   const [unfolded, setUnfolded] = useState(readUnfolded);
   const [showAll, setShowAll] = useState<ReadonlySet<string>>(new Set());
   const [turn, setTurn] = useState(0); // counts how often the map is to be put in order
@@ -119,17 +120,17 @@ export function MapView(props: MapProps) {
   useLayoutEffect(() => {
     const el = mapRef.current!;
     const look = () => {
-      const b = { width: el.clientWidth, height: el.clientHeight };
+      const b = { width: el.clientWidth, height: el.clientHeight, win };
       const on = !!b.width && !!b.height; // else it is hidden under a full-size chat or behind Home
       if (on !== shows.current) looked.current(on);
       shows.current = on;
-      if (on) setBox((o) => (o.width === b.width && o.height === b.height ? o : b));
+      if (on) setBox((o) => (o.width === b.width && o.height === b.height && o.win === win ? o : b));
     };
     look(); // before the first picture
     const ro = new ResizeObserver(look);
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
+  }, [win]);
   // The part of the map that no panel covers.
   const area = useMemo<Room>(() => ({ width: box.width - overlay > 280 ? box.width - overlay : box.width, height: box.height }), [box, overlay]);
 
@@ -141,19 +142,19 @@ export function MapView(props: MapProps) {
   const input = useMemo(() => mapAreas(model, areas, folded, showAll, unfolded, chosen), [model, areas, folded, showAll, unfolded, chosen]);
   const inputKey = JSON.stringify(input);
   const last = useRef<{ view: string; seq: string; board?: Board }>({ view: '', seq: '' });
-  // The map is put in order for this window; a list that opens under it changes nothing.
-  const seq = `${turn} ${props.foldEvent.all} ${Math.round(room / 100)} ${Math.round(innerHeight / 100)}`;
+  // The map is put in order for the part of it that one sees then; a list or a panel that opens changes nothing.
+  const seq = `${turn} ${props.foldEvent.all} ${box.win}`;
   const holds = last.current.view === view ? last.current.seq === seq : isFresh(view);
   const { arranged } = props;
   const arrangedKey = JSON.stringify(arranged ?? {});
   const measured = box.height > 0;
   const board = useMemo(() => {
-    const b = keepSame(last.current.view === view ? last.current.board : undefined, placeMap(input, { width: room, height: box.height || innerHeight }, arranged, placeOf(view).kept ?? { ...EMPTY, order: orderOf(view) }, holds));
+    const b = keepSame(last.current.view === view ? last.current.board : undefined, placeMap(input, { width: area.width || room, height: box.height || innerHeight }, arranged, placeOf(view).kept ?? { ...EMPTY, order: orderOf(view) }, holds));
     if (!measured) return b; // nobody sees this one: how high the map is comes right after it
     last.current = { view, seq, board: b };
     keepPlace(view, { kept: b.kept });
     return b;
-  }, [inputKey, room, view, seq, arrangedKey, measured]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [inputKey, view, seq, arrangedKey, measured]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (project) keepOrder(view, board.kept.order);
   }, [board.kept.order.join()]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -213,12 +214,31 @@ export function MapView(props: MapProps) {
     Object.assign(drawn.current, { scale: v.scale, tx: v.tx, ty: v.ty });
     // Between near and far there is a step: one look does not come and go while the fingers rest on it.
     const far = v.scale < (t.current.far ? FAR + 0.03 : FAR - 0.001);
+    const goesOn = far !== t.current.far && w.contains(document.activeElement) && focusIn(far);
     t.current.far = far;
     w.toggleAttribute('data-far', far);
     w.toggleAttribute('data-small', v.scale < SMALL);
     if (far) farRef.current?.style.setProperty('--k', String(1 / v.scale));
     if (far) farZoom.current?.to(v.scale);
     w.style.transform = `translate(${v.tx}px,${v.ty}px) scale(${v.scale})`;
+    if (goesOn) goesOn();
+  };
+  // The keyboard goes on across that step: from a card to its area, and back to the same card, or to the first one there.
+  const lastAt = useRef<string | null>(null); // the chat that had the focus
+  const steps = useRef(false);
+  const focusIn = (far: boolean) => {
+    const el = document.activeElement!;
+    const key = el.closest<HTMLElement>('[data-area]')?.dataset.area ?? el.closest<HTMLElement>('[data-at]')?.dataset.at;
+    if (!key) return;
+    if (far) lastAt.current = el.closest('.chat')?.querySelector<HTMLElement>('[data-at]')?.dataset.at ?? null;
+    return () => {
+      const area = worldRef.current!.querySelector(far ? `.far [data-at="${CSS.escape(key)}"]` : `.near [data-area="${CSS.escape(key)}"]`);
+      const all = [...(area?.querySelectorAll<HTMLElement>('[data-at]') ?? [])];
+      const to = far ? (area as HTMLElement | null) : (all.find((x) => x.dataset.at === lastAt.current) ?? all[0] ?? area?.querySelector('button'));
+      steps.current = true; // the map is on its way: it goes where that leads
+      to?.focus({ preventScroll: true });
+      steps.current = false;
+    };
   };
   const move = (ease: boolean) => {
     cancelAnimationFrame(drawn.current.raf);
@@ -241,12 +261,12 @@ export function MapView(props: MapProps) {
     if (!a || a.key === id) return a;
     return a.h * t.current.scale <= area.height - 32 && a.w * t.current.scale <= area.width - 32 ? a : a.cards[id];
   };
-  const before = useRef<{ view: string; fitKey: number; sel: string | null; showKey: number; foldSeq: number }>(undefined);
+  const before = useRef<{ view: string; sel: string | null; showKey: number; foldSeq: number; area: Room; seq: string; win: string }>(undefined);
   useLayoutEffect(() => {
     if (!area.width) return;
     const was = before.current;
     const v = t.current;
-    before.current = { view, fitKey: props.fitKey, sel, showKey: props.showKey, foldSeq: props.foldEvent.seq };
+    before.current = { view, sel, showKey: props.showKey, foldSeq: props.foldEvent.seq, area, seq, win: box.win };
     const anew = !was || was.view !== view;
     let to: View = { scale: v.scale, tx: v.tx, ty: v.ty };
     if (anew) {
@@ -275,15 +295,21 @@ export function MapView(props: MapProps) {
     if (tree) to = reveal(to, tree, area);
     const at = shown(sel) && v.hold ? rectOf(sel!) : undefined;
     if (at) to = reveal(to, at, area);
-    to = within(to, board, area);
-    if (!anew && to.scale === v.scale && to.tx === v.tx && to.ty === v.ty) return;
+    // An event moves nothing sideways or down, also when what it adds or takes away leaves the map off the middle.
+    if (!anew && was.win !== box.win) to = centred(to, board, area);
+    const stays = !anew && !all && was.seq === seq && sees(v, board.areas, area);
+    to = within(to, board, area, stays ? outside(v, board, was.area) : undefined);
+    if (!anew && [to.scale - v.scale, to.tx - v.tx, to.ty - v.ty].every((d) => Math.abs(d) < 1e-6)) return;
     Object.assign(v, to);
     move(!anew);
   }, [board, area, view, sel, props.fitKey, props.showKey, props.foldEvent.seq]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The user moves it: it stays where they put it.
   const put = (to: View, ease: boolean) => {
-    Object.assign(t.current, within(to, latest.current.board, latest.current.area), { hold: false, back: null });
+    const { board, area } = latest.current;
+    const [right, down] = outside(t.current, board, area);
+    const by = to.scale / t.current.scale;
+    Object.assign(t.current, within(to, board, area, [right * by, down * by]), { hold: false, back: null });
     move(ease);
   };
   const latest = useRef({ board, area });
@@ -395,7 +421,7 @@ export function MapView(props: MapProps) {
     if (!el) return;
     for (const x of worldRef.current!.querySelectorAll<HTMLElement>('[data-at][tabindex="0"]')) x.tabIndex = -1;
     el.tabIndex = 0;
-    const at = el.matches(':focus-visible') && rectOfStop(el.dataset.at!);
+    const at = !steps.current && el.matches(':focus-visible') && rectOfStop(el.dataset.at!);
     if (!at) return;
     Object.assign(t.current, reveal(t.current, at, area));
     move(true);
@@ -403,14 +429,18 @@ export function MapView(props: MapProps) {
   const rectOfStop = (at: string): Rect | undefined => (t.current.far ? undefined : cards[at]) ?? board.areas.find((a) => a.key === at);
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || (e.target as Element).closest('input,textarea,.ui-dots,.ask-pop')) return;
-    if (e.key === '+' || e.key === '=') zoom(1.25);
-    else if (e.key === '-') zoom(1 / 1.25);
-    else if (e.key === '0') fitAll();
+    const from = (e.target as Element).closest<HTMLElement>('[data-at]')?.dataset.at;
+    if (['+', '=', '-'].includes(e.key)) {
+      // About what has the focus, so that it stays in sight.
+      const at = from && rectOfStop(from);
+      const v = t.current;
+      const [x, y] = at ? [(at.x + at.w / 2) * v.scale + v.tx, (at.y + at.h / 2) * v.scale + v.ty] : [];
+      zoom(e.key === '-' ? 1 / 1.25 : 1.25, x, y);
+    } else if (e.key === '0') fitAll();
     else {
       const dir = ({ ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down' } as Record<string, Dir>)[e.key];
       const all = dir ? stops() : [];
       if (!all.length) return;
-      const from = (e.target as Element).closest<HTMLElement>('[data-at]')?.dataset.at;
       const c = model.chat(from);
       const kin = dir === 'up' ? c?.parentId : dir === 'down' ? model.kids(from ?? '').find((k) => cards[k.id])?.id : null;
       const rects = Object.fromEntries(all.flatMap((x) => (rectOfStop(x.dataset.at!) ? [[x.dataset.at!, rectOfStop(x.dataset.at!)!]] : [])));
@@ -426,7 +456,8 @@ export function MapView(props: MapProps) {
     const was = lastSel.current;
     lastSel.current = sel;
     if (sel || !was || (document.activeElement && document.activeElement !== document.body)) return;
-    stops().find((e) => e.dataset.at === was)?.focus({ preventScroll: true });
+    const at = t.current.far ? areaOf.get(was) : was;
+    stops().find((e) => e.dataset.at === at)?.focus({ preventScroll: true });
   }, [sel]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------- what one can do ---------- */
@@ -526,6 +557,7 @@ export function MapView(props: MapProps) {
       onFocus={onFocus}
       onKeyDown={onKeyDown}
     >
+      {areas.length > 0 && <Legend signs={new Set(areas.flatMap((a) => [stateOf(model, a).is, ...a.chats.map((c) => signOf(model, c))]))} />}
       <div className="world" ref={worldRef}>
         <div className="near" onClick={(e) => (e.target as Element).closest('button,footer') && e.stopPropagation()}>
           {board.groups.map((g) => (
@@ -573,7 +605,6 @@ export function MapView(props: MapProps) {
           </svg>
         </div>
       </div>
-      {areas.length > 0 && <Legend signs={new Set(areas.flatMap((a) => [stateOf(model, a).is, ...a.chats.map((c) => signOf(model, c))]))} />}
       {props.toast}
       {menu && (
         <Menu

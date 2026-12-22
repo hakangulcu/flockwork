@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { fitsIn } from './card';
 import { CARD_W, GAP, betweenOf, columnsIn, frameOf, middles, placeMap, sceneOf, type AreaBox, type Arranged, type Board, type MapArea, type MapChat, type MapGroup, type Pt, type Rect } from './layout';
 import { crosses, labels, route, type Scene } from './lines';
-import { START, fit, reveal } from './view';
+import { START, fit, outside, reveal, within as inside } from './view';
 
 const WIDE = 1440;
 const ROOM = { width: 1440, height: 780 };
@@ -38,6 +38,7 @@ function expectClean(b: Board, areas: readonly MapArea[], groups: readonly MapGr
     const box = b.areas.find((x) => x.key === a.key)!;
     expect(new Set([...Object.keys(box.cards), ...box.hidden])).toEqual(new Set(a.chats.map((c) => c.id)));
     if (a.kind === 'task' && !a.slim) expect(box.hidden).toEqual([]);
+    if (!a.slim) expect(box.hidden.filter((id) => a.chats.find((c) => c.id === id)!.needs), `need the user, in ${a.key}`).toEqual([]);
     for (const c of a.chats) {
       if (box.cards[c.id]) expect(box.cards[c.id]!.h, `${c.id} is as high as its least`).toBeGreaterThanOrEqual(c.heights.at(-1)!);
       if (c.parent && c.parent !== c.id && box.cards[c.id] && box.cards[c.parent] && !looped(a.chats, c)) expect(box.boss.some((l) => l.from === c.parent && l.to === c.id), `${c.parent} manages ${c.id}`).toBe(true);
@@ -105,13 +106,14 @@ function randomAreas(r: R): MapArea[] {
     for (let i = kind === 'offer' ? 0 : int(r, r() < 0.1 ? 30 : 7); i > 0; i--) {
       const own = chats.map((c) => c.id);
       const parent = r() < 0.75 && own.length ? own[r() < 0.6 ? 0 : int(r, own.length)]! : r() < 0.05 && all.length ? all[int(r, all.length)]! : null;
-      chats.push(chat(`c${k}.${i}`, parent, heights(r), r() < 0.4));
+      chats.push(needing(chat(`c${k}.${i}`, parent, heights(r), r() < 0.4), r() < 0.1));
     }
     if (chats.length > 1 && r() < 0.05) chats[0] = { ...chats[0]!, parent: chats.at(-1)!.id }; // a loop
     all.push(...chats.map((c) => c.id));
     return area(`a${k}`, chats, { kind, slim: kind !== 'offer' && r() < 0.25, all: r() < 0.3, ...(chats.length && r() < 0.1 ? { trees: [{ id: chats[0]!.id, name: 'A chat with agents', depths: Array.from({ length: 8 + int(r, 60) }, (_, i) => (i ? int(r, 3) : 0)) }] } : {}) });
   });
 }
+const needing = (c: MapChat, needs: boolean): MapChat => ({ ...c, needs, quiet: c.quiet && !needs });
 const pairsOf = (areas: MapArea[], r: R): [string, string][] => {
   const ids = areas.flatMap((a) => a.chats.map((c) => c.id));
   return ids.length < 2 ? [] : Array.from({ length: int(r, 7) }, (): [string, string] => [ids[int(r, ids.length)]!, ids[int(r, ids.length)]!]).filter(([a, b]) => a !== b);
@@ -228,28 +230,29 @@ describe('the map', () => {
 });
 
 describe('a map laid out before', () => {
-  // One event: a chat gets agents or loses them, goes quiet or wakes up; an area folds or opens.
-  const event = (areas: MapArea[], r: R): [MapArea[], string] => {
+  // One event: a chat gets agents or loses them, goes quiet or wakes up, or needs the user (`calls`); an area folds or opens.
+  const event = (areas: MapArea[], r: R, calls: boolean): [MapArea[], string] => {
     const i = int(r, areas.length);
     const a = areas[i]!;
     const n = int(r, Math.max(1, a.chats.length));
     // Its least stays: a card that asks the user something may need more room than there is.
-    const next = r() < 0.25 && a.kind !== 'offer' ? { ...a, slim: !a.slim } : { ...a, chats: a.chats.map((c, k) => (k === n ? { ...c, heights: r() < 0.7 ? [...heights(r).slice(0, -1).filter((h) => h > c.heights.at(-1)!), c.heights.at(-1)!] : c.heights, quiet: r() < 0.5 } : c)) };
+    const next = r() < 0.25 && a.kind !== 'offer' ? { ...a, slim: !a.slim } : { ...a, chats: a.chats.map((c, k) => (k === n ? needing({ ...c, heights: r() < 0.7 ? [...heights(r).slice(0, -1).filter((h) => h > c.heights.at(-1)!), c.heights.at(-1)!] : c.heights, quiet: r() < 0.5 }, calls) : c)) };
     return [areas.map((x, k) => (k === i ? next : x)), a.key];
   };
 
-  it('moves no other area with an event, and stays as clean', () => {
+  it('moves no other area with an event, but for a chat that needs the user, and stays as clean', () => {
     for (let seed = 1; seed <= 60; seed++) {
       const r = rng(seed);
       let areas = randomAreas(r);
       const arranged = seed % 2 ? {} : randomArranged(areas, r);
       let b = placeMap(areas, ROOM, arranged);
       for (let n = 0; n < 8; n++) {
-        const [next, key] = event(areas, r);
+        const calls = r() < 0.2;
+        const [next, key] = event(areas, r, calls);
         const after = placeMap(next, ROOM, arranged, b.kept, true);
         tell(seed, () => {
           // One that the user placed stays and opens there, and a group may need another place for its frame.
-          if (!arranged.placed?.[key] && !arranged.groups?.some((g) => g.tasks.includes(key))) expect(wheres(after, key), `${key} changes`).toEqual(wheres(b, key));
+          if (!calls && !arranged.placed?.[key] && !arranged.groups?.some((g) => g.tasks.includes(key))) expect(wheres(after, key), `${key} changes`).toEqual(wheres(b, key));
           expectClean(after, next, arranged.groups);
           expectLines(after, pairsOf(next, r));
         });
@@ -272,7 +275,7 @@ describe('a map laid out before', () => {
     expect(wheres(placeMap(gone, ROOM, {}, after.kept, true))).toEqual(wheres(after, 'a'));
   });
 
-  it('gives a new chat outside tasks a card at once, also when nothing is free there; one that wakes up only when it has room', () => {
+  it('gives a chat outside tasks that is new or needs the user a card at once, also when nothing is free there; one that wakes up only when it has room', () => {
     const lone = (...chats: MapChat[]) => [area('t', [...chats, ...Array.from({ length: 6 }, (_, i) => chat(`busy${i}`))], { kind: 'loose' }), ...['a', 'b', 'c', 'd', 'e', 'f'].map((k) => task(k))];
     const b = placeMap(lone(chat('old', null, LOW, true)), { width: 1000, height: 1000 });
     expect(placeMap(lone(chat('old')), ROOM, {}, b.kept, true).areas[0]!.hidden).toEqual(['old']);
@@ -280,6 +283,10 @@ describe('a map laid out before', () => {
     const after = placeMap(more, ROOM, {}, b.kept, true);
     expect(after.areas[0]!.hidden).toEqual(['old']);
     expectClean(after, more);
+    const asks = lone(needing(chat('old', null, [140]), true));
+    const then = placeMap(asks, ROOM, {}, b.kept, true);
+    expect(then.areas[0]!.cards.old!.h).toBe(140);
+    expectClean(then, asks);
   });
 
   it('opens an area where it stood, and in order puts everything back', () => {
@@ -356,5 +363,15 @@ describe('the view', () => {
     expect(fit({ w: 300, h: 200 }, room).scale).toBe(1);
     const v = fit({ w: 1360, h: 1800 }, room);
     expect(1800 * v.scale + v.ty).toBeLessThanOrEqual(600);
+  });
+  it('leaves what stands on the map where it is when some of it goes or comes, and the next step of the user goes on from there', () => {
+    const map = { w: 500, h: 300 };
+    const v = fit(map, room);
+    for (const now of [{ w: 200, h: 100 }, { w: 1500, h: 900 }]) {
+      expect(inside(v, now, room, outside(v, now, room))).toEqual(v);
+      const moved = { ...v, tx: v.tx - 10 };
+      expect(inside(moved, now, room, outside(v, now, room))).toEqual(moved);
+    }
+    expect(inside({ ...v, tx: 5000 }, map, room).tx).toBe(800 - 500 - 24); // it never leaves the window
   });
 });

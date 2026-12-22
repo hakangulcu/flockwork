@@ -12,7 +12,7 @@ import type { MapActs } from './MapView';
 import { formIn, formsOf, wordsOf } from './card';
 import { placeMap } from './layout';
 import { areaText, areasOf, linksOf, mapAreas, quietAreas, saysOf, stateOf, talksOf } from './scene';
-import { showsIn, sightOf } from './sight';
+import { foldedIn, showsIn, sightOf } from './sight';
 import { linesOf } from './tray';
 
 const NOW = Date.parse('2026-12-17T12:00:00Z');
@@ -142,6 +142,14 @@ describe('an area seen from far', () => {
     expect(at(320, 110)).toMatchObject({ as: 'names', more: 0 });
     expect(at(150, 140)).toMatchObject({ as: 'names', more: 3 });
     expect(at(60, 40)).toMatchObject({ does: [], more: 0 });
+  });
+
+  it('says how far it is also when it is folded: below its name or beside it, and not at all rather than cut', () => {
+    const folded = { ...sight, text: '2 of 4 at work' };
+    expect(foldedIn(folded, 185, 39)).toEqual({ below: true, text: '2 of 4 at work' });
+    expect(foldedIn(folded, 185, 30)).toEqual({ below: false, text: '2 of 4 at work' });
+    expect(foldedIn(folded, 120, 30)).toEqual({ below: false, text: '2 of 4' });
+    expect(foldedIn(folded, 70, 20)).toEqual({ below: false, text: '' });
   });
 });
 

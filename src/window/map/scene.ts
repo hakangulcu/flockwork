@@ -173,6 +173,7 @@ export function mapAreas(model: Model, areas: readonly AreaData[], folded: Reado
           parent: c.parentId,
           heights: formsOf(model, c, isOpen(c, unfolded)).map((f) => f.h),
           quiet: isAtRest(model, c),
+          needs: !!wantOf(model, c),
         }),
       ),
     };
