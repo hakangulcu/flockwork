@@ -317,3 +317,30 @@ it('asks git before it says that a task is stalled: a command can change a file 
   expect(await lastChange(repo)).toMatchObject({ kind: 'commit', text: 'Add it' });
   await expect(lastChange(h.dataDir)).rejects.toThrow();
 });
+
+it('a disk that was full for a moment stops nothing for good: a long past is there after the next start, and the next one at once', async () => {
+  h = await startHarness();
+  await h.setup({});
+  const folder = path.join(h.dataDir, 'own');
+  const at = new Date().toISOString();
+  const chat = (id: string) => ({ id, name: id, taskId: 't', accountId: 'a', sessionId: `s-${id}` }) as Chat;
+  const past = (id: string) => Array.from({ length: 501 }, (_, i): ImportedTranscriptEntry => ({ at, item: { type: 'assistant_text', text: 'x' }, use: { id: `${id}${i}`, at, input: 1, output: 1, cached: null } }));
+  let store = new Store(folder);
+  const said: string[] = [];
+  const open = () => new Tally({ store, now: Date.now, chat, chats: () => [], tasks: new Map(), provider: () => 'claude', sessionFile: () => null, emit: () => {}, log: (l) => said.push(l) });
+  const output = (t: Tally, id: string) => t.state().use!.chats.find((c) => c.chatId === id)?.today.tokens?.output;
+  let tally = open();
+  store.db.exec("CREATE TEMP TRIGGER full BEFORE INSERT ON main.used BEGIN SELECT RAISE(ABORT, 'full'); END");
+  tally.read(chat('one'), past('one'));
+  await h.waitFor(() => said.length, 'it could not be kept');
+  store.db.exec('DROP TRIGGER full');
+  tally.read(chat('two'), past('two'));
+  await h.waitFor(() => output(tally, 'two') === 501, 'the next one is counted');
+  tally.shutdown();
+  store.close();
+  store = new Store(folder);
+  tally = open();
+  await h.waitFor(() => tally.state().use && output(tally, 'one') === 501 && output(tally, 'two') === 501, 'both are there');
+  tally.shutdown();
+  store.close();
+});
