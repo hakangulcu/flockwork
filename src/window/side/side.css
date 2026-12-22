@@ -1,0 +1,75 @@
+/* What is open at the right. Values: calm/values.css. The parts that the side takes from the app as they are (the conversation,
+   the field, the cards, the menus) read the older names: here those names get the new values. */
+.c-side{--back:var(--c-ground);--area:var(--c-card);--card:var(--c-soft);--float:var(--c-float);--well:var(--c-soft);--code:var(--c-soft);--screen:var(--c-screen);--added:var(--c-added);--removed:var(--c-removed);
+  --text:var(--c-ink);--second:var(--c-ink2);--faint:var(--c-ink3);--line:var(--c-edge);--link:var(--c-ink);--off:var(--c-off);
+  --fill:var(--c-ink);--on-fill:var(--c-card);--hover:var(--c-hover);--pick:var(--c-pick);
+  --working:var(--c-ink3);--working-text:var(--c-ink2);--needs:var(--c-waits);--stuck:var(--c-failed);--needs-tint:var(--c-waits-tint);--stuck-tint:color-mix(in srgb,var(--c-failed) 8%,transparent);
+  --r-card:8px;--r-area:10px;--shadow:var(--c-float-lift);--c-side-pad:40px;
+  position:absolute;inset:0 0 0 auto;max-width:100%;z-index:10;display:flex;flex-direction:column;background:var(--c-card);border-left:1px solid var(--c-line);box-shadow:var(--c-side-lift);color:var(--c-ink);font:var(--c-words);animation:c-slide var(--c-slide)}
+.c-side[data-whole]{width:100%;border-left:0;box-shadow:none;animation:none}
+@keyframes c-slide{from{transform:translateX(40px);opacity:0}}
+.s-all{display:contents}
+.c-side .split.left{left:-4px}
+
+/* its head */
+.c-side>header{flex:none;padding:16px var(--c-side-pad) 16px;border-bottom:1px solid var(--c-line)}
+.s-top{display:flex;align-items:center;gap:2px;min-height:32px;margin-right:-10px}.s-top .s-back{margin-left:-10px}
+.s-who{flex:1;display:flex;align-items:center;gap:10px;overflow:hidden;white-space:nowrap;font:var(--c-small);color:var(--c-ink2)}.s-who>*{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}.s-who>.c-who:first-child{flex:none;max-width:100%;padding-left:1px}
+.s-top .ui-icon-button[aria-pressed=true]{color:var(--c-ink);background:var(--pick)}
+.s-map{flex:none;height:32px;padding:0 10px;border-radius:8px;color:var(--c-ink2);font:var(--c-small)}.s-map:hover{background:var(--hover);color:var(--c-ink)}
+.c-side>header h2{margin-top:4px;font:600 22px/28px var(--c-font);letter-spacing:-.01em;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+/* a list is nobody's: its name takes the first line */
+.s-top:has(.s-who:empty):not(:has(.s-back))+h2{margin-top:-30px;padding-right:48px}
+.s-words{margin-top:6px;color:var(--c-ink2)}
+.s-words>span{white-space:nowrap}.s-words>span:not(:last-child)::after{content:"·";margin:0 7px;color:var(--c-ink3)}
+.s-link{color:var(--c-ink1);font:inherit;text-align:left}.s-link:hover{color:var(--c-ink);text-decoration:underline;text-underline-offset:3px}.s-link[data-is=failed]{color:var(--c-failed)}
+.s-words .s-link{max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
+.s-to{color:var(--c-ink1);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.s-to:hover{text-decoration:underline;text-underline-offset:3px}
+.s-faces{display:flex;gap:26px;margin:12px 0 -16px}.s-faces button{position:relative;height:38px;color:var(--c-ink2)}.s-faces button:hover{color:var(--c-ink)}
+.s-faces [aria-pressed=true]{color:var(--c-ink);font-weight:600}.s-faces [aria-pressed=true]::after{content:"";position:absolute;inset:auto 0 -1px;height:2px;background:var(--c-ink)}
+
+/* a page of text, or a list. What came out is the large one */
+.c-side .c-side-body{flex:1;overflow:auto;padding:8px var(--c-side-pad) 36px;overscroll-behavior:contain}.c-side-body:focus{outline:0}
+.c-side h3{margin:26px 0 8px;font:var(--c-small);font-weight:600;color:var(--c-ink2)}
+.c-side-body>section:first-child>h3:first-child,.c-side-body>div:first-child>h3:first-child{margin-top:18px}
+.c-side .c-row{grid-template-columns:58px 1fr;max-width:760px}.c-side .c-row .s-by{font:var(--c-small);color:var(--c-ink2)}
+.s-none{color:var(--c-ink2);padding:14px 0}.s-bad{color:var(--c-failed)}
+.s-more{display:block;margin:14px 0 0 70px;color:var(--c-ink2)}.s-each .s-more{margin-left:0}
+.c-side-body .md{max-width:640px;font:var(--c-words)}
+.s-came{margin-top:24px}.s-came>.s-big{max-width:600px;font:600 20px/28px var(--c-font);letter-spacing:-.005em;overflow-wrap:anywhere}.s-came .md{margin-top:12px;color:var(--c-ink1)}.s-came .ui-button.more{margin-left:0;padding:0;color:var(--c-ink2)}
+.s-now{margin-top:24px}.s-now>p:first-child{font:500 15px/23px var(--c-font)}.s-now .md{margin-top:12px;font:400 15px/23px var(--c-font)}.s-now>time{display:block;margin-top:4px}
+.s-asked{width:fit-content;max-width:min(540px,90%);margin:28px 0 0 auto;padding:12px 18px 13px;border-radius:var(--c-r-card);background:var(--c-soft);--well:var(--c-card)}.s-asked>time{display:block;margin-top:6px}.s-asked .ui-button.more{margin:6px 0 0;padding:0;color:var(--c-ink2)}
+.c-row .steps{margin:0}.c-row .steps-line{min-height:21px}.s-each{margin-top:6px}
+
+.s-day::first-letter{text-transform:uppercase}
+/* the letters of two, each on its own side; the newest on top and the largest */
+.s-lt{max-width:min(560px,92%);margin-top:20px}.s-lt.first{margin-top:24px}.s-lt.b{margin-left:auto}
+.s-lt>header{display:flex;align-items:center;gap:10px}.s-lt.b>header{justify-content:flex-end}
+.s-letter{display:block;width:100%;margin-top:2px;text-align:left}.s-letter b{display:block;font:500 15px/22px var(--c-font);overflow-wrap:anywhere}
+.s-letter:not(:disabled):hover b{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--c-edge)}
+.s-lt.b .s-letter b{text-align:right}.s-lt.b .s-gist{width:fit-content;margin-left:auto}
+.s-gist{margin-top:3px;color:var(--c-ink2);display:-webkit-box;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}.s-letter+.md{margin-top:8px}
+.s-lt.first .s-letter b{font:600 20px/27px var(--c-font)}.s-lt.first .s-gist{color:var(--c-ink1)}
+.s-line{margin-top:4px;font:var(--c-small);color:var(--c-ink3)}.s-line .s-link{color:var(--c-ink2)}.s-lt.b .s-line{text-align:right}
+/* the way into the chat shows at the letter he points at, and always for the newest */
+.s-lt:not(.first,:hover,:focus-within) .s-line.way{opacity:0}
+
+/* the foot: what he can do now */
+.s-foot{flex:none;display:flex;align-items:center;gap:10px;min-height:56px;padding:12px var(--c-side-pad);border-top:1px solid var(--c-line);color:var(--c-ink2);font:var(--c-small)}.s-foot p{flex:1;overflow:hidden;text-overflow:ellipsis}
+.s-go,.c-side .ui-bar .ui-button{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);color:var(--c-ink);font:var(--c-words);font-weight:500;white-space:nowrap}.s-go:hover{background:var(--hover)}
+.s-go svg.ic{width:10px;height:10px;color:var(--c-ink3)}
+.c-side .ui-bar .ui-button.filled{border-color:transparent;color:var(--on-fill)}
+
+/* a chat: its two faces in one place, then what presses, then the foot. Both faces at once in the whole window */
+.s-chat.cp{--in:var(--c-side-pad);--line-w:720px;flex:1;display:grid;grid-template:minmax(0,1fr) auto auto auto/minmax(0,1fr);min-height:0}
+.s-chat[data-both]{grid-template-columns:minmax(0,1fr) var(--term)}
+.s-said,.s-term{grid-row:1;grid-column:1;display:flex;flex-direction:column;min-height:0}
+.s-chat[data-both] .s-term{grid-column:2;grid-row:1/-1;border-left:1px solid var(--c-line)}
+.s-chat .cp-know{grid-row:2;grid-column:1;max-height:34vh;padding:0 var(--in)}.s-chat .cp-know:not(:empty){padding:10px var(--in) 4px}
+.s-asks{grid-row:3;grid-column:1;padding:0 var(--in) 10px}
+.s-write{grid-row:4;grid-column:1;display:flex;flex-direction:column;min-height:0;max-height:62vh}
+.s-said[data-led] [data-key].here>*{animation:s-here 2.4s ease-out}@keyframes s-here{0%,40%{background:var(--pick);box-shadow:0 0 0 6px var(--pick);border-radius:4px}}
+.s-term>.screen-box,.s-term>.screen{margin:0}.s-term>.ui-bar{margin:16px var(--in)}.s-term>.s-none{padding:0 var(--in)}
+.c-side .ui-bar{border-radius:8px}
+
+@media (prefers-reduced-motion:reduce){.c-side{animation:none}}

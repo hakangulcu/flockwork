@@ -1,0 +1,860 @@
+// Draws the map as it stands now (layout.ts), as one looks at it (camera.ts). Sizes are given for the map; no word gets smaller
+// on the screen than --m-type-least. Colour says who it is; yellow only: waits for him; red only: failed.
+import { signOf } from '../../../calm/parts';
+import { farKey } from './beyond';
+import { foundPlace } from '../../../model';
+import { bend, reading } from './calm';
+import { HALVES, MIN, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, one, level, mix, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Saying, type Talk } from './model';
+import { agentCurve, at, half, leadCurves, part, talkCurves, tripCurves, winged, type Curve } from './paths';
+import { clean, font, grown, width, widthAt, wrap, wrapAt } from './text';
+import { foldedWords } from './layout';
+import { around, cap, doing, lastOf, lasted, latest, leadOf, plural, short, since, when, why } from './world';
+
+export type Palette = Record<Colour, string> & { dark: boolean };
+type Align = 'left' | 'right' | 'center';
+
+export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: number, dragged: boolean): void {
+  const { k } = m;
+  const X = (x: number) => x * k + m.tx;
+  const Y = (y: number) => y * k + m.ty;
+  const px = (v: number) => (m.still > 8 ? Math.round(v * sharp) / sharp : v);
+  const least = one(m, 'type-least');
+  const [words, small] = [one(m, 'type-words'), one(m, 'type-small')];
+  const inkLead = one(m, C.dark ? 'ink-lead' : 'ink-lead-light');
+  const ink = m.v[C.dark ? 'ink-agent' : 'ink-agent-light'];
+  const Z = m.Z;
+  const H = half(m);
+  const vendor = (c: Pick<Chat, 'vendor'>) => (C as unknown as Record<string, string>)[c.vendor ?? ''] ?? C.ink2;
+  const lit = (...ids: string[]) => (m.joined && !ids.some((i) => m.joined!.has(i)) ? one(m, 'dim') : 1);
+  const both = (a: string, b: string) => Math.min(lit(a), lit(b));
+  const isOn = (id: string) => id === m.hov || id === m.sel;
+  const speed = (rate: number) => (m.alive ? 1 - Math.exp(-m.dt * rate) : 1);
+  const near = smooth(11.2, 11.9, grown(m, words) * k); // 0: so far away that only names can be read
+  m.near = near;
+  m.hits = [];
+  const hit = (id: string, x: number, y: number, w: number, h: number) => m.hits.push([id, x, y, w, h]);
+
+  /* ---------- tools ---------- */
+
+  // The sentence at the top left has its own ground. Words that would be half behind it are left out; cards go under it.
+  let onCard = false;
+  const behind = (x0: number, y0: number, y1: number) => !onCard && x0 < m.top.right + 12 && y0 < m.top.bottom + 6 && y1 > 0;
+  function text(s: string | undefined, x: number, y: number, size: number, weight: number, colour: string, align: Align, alpha: number): void {
+    if (alpha <= 0.01 || !s) return;
+    let z = grown(m, size) * k;
+    if (z < least && k > 0.5) z = least;
+    g.globalAlpha = Math.min(1, alpha);
+    g.font = font(z, weight);
+    g.fillStyle = colour;
+    g.textAlign = align;
+    const long = align === 'left' ? 0 : widthAt(m, s, z, weight);
+    if (behind(X(x) - (align === 'center' ? long / 2 : long), Y(y) - z, Y(y))) return;
+    g.fillText(s, px(X(x)), px(Y(y)));
+  }
+  function trace(l: readonly Curve[]): void {
+    l.forEach((s, i) => {
+      if (!i) g.moveTo(X(s[0]), Y(s[1]));
+      g.bezierCurveTo(X(s[2]), Y(s[3]), X(s[4]), Y(s[5]), X(s[6]), Y(s[7]));
+    });
+  }
+  function stroke(l: readonly Curve[]): void {
+    g.beginPath();
+    trace(l);
+    g.stroke();
+  }
+  function clear(x: number, y: number, w: number, h: number): void {
+    if (near < 0.5) return;
+    g.globalAlpha = 1;
+    g.fillStyle = C.ground;
+    g.fillRect(X(x - 4), Y(y), (w + 8) * k, h * k);
+  }
+  function box(x: number, y: number, w: number, h: number, r: number): void {
+    g.beginPath();
+    g.roundRect(X(x), Y(y), w * k, h * k, r * k);
+  }
+  function lift(on: boolean, s = k): void {
+    g.shadowColor = on && s > 0.4 ? C.lift : 'transparent';
+    g.shadowBlur = on ? 26 * s * sharp : 0;
+    g.shadowOffsetY = on ? 8 * s * sharp : 0;
+  }
+  function dot(x: number, y: number, r: number, colour: string, alpha: number): void {
+    g.globalAlpha = alpha;
+    g.fillStyle = colour;
+    g.beginPath();
+    g.arc(X(x), Y(y), r, 0, 7);
+    g.fill();
+  }
+  function tick(x: number, y: number, s: number, colour: string, alpha: number): void {
+    g.globalAlpha = alpha;
+    g.strokeStyle = colour;
+    g.lineWidth = 1.65 * k;
+    g.lineJoin = 'round';
+    g.beginPath();
+    g.moveTo(X(x - 3.6 * s), Y(y + 0.2 * s));
+    g.lineTo(X(x - 0.9 * s), Y(y + 3 * s));
+    g.lineTo(X(x + 4.2 * s), Y(y - 3.6 * s));
+    g.stroke();
+  }
+  function sign(c: Pick<Chat, 'vendor'>, x: number, y: number, r: number, alpha: number): void {
+    const { d, line } = signOf(c.vendor);
+    g.save();
+    g.globalAlpha = alpha;
+    g.strokeStyle = g.fillStyle = vendor(c);
+    g.translate(X(x), Y(y));
+    g.scale(r * k, r * k);
+    g.lineWidth = line;
+    const p = new Path2D(d);
+    if (line) g.stroke(p);
+    else g.fill(p);
+    g.restore();
+  }
+
+  /* ---------- 1. who leads whom: calm and lasting ---------- */
+
+  function leads(): void {
+    // One stroke for all that share a trunk, so that it is not darker than its branches.
+    const sets = new Map<string, { alpha: number; ways: Curve[][] }>();
+    for (const c of m.chats) {
+      if ((!c.parent && !c.his) || m.loud.has(c.id)) continue; // a talk now is the line itself
+      const from = c.parent?.id ?? 'you';
+      const alpha = c.vis * both(c.id, from);
+      const key = from + alpha.toFixed(2);
+      if (!sets.has(key)) sets.set(key, { alpha, ways: [] });
+      sets.get(key)!.ways.push(leadCurves(m, c));
+    }
+    g.strokeStyle = C.ink;
+    g.lineWidth = Math.max(1, one(m, 'line-lead') * k);
+    for (const { alpha, ways } of [...sets.values()].sort((a, b) => a.alpha - b.alpha)) {
+      g.globalAlpha = alpha * inkLead;
+      g.beginPath();
+      for (const w of ways) trace(w);
+      g.stroke();
+    }
+  }
+
+  /* ---------- 2. who works for whom: even at work, dotted when silent for long ---------- */
+
+  const hidden = (a: Agent) => a.app < 0.02 || a.hp === undefined || (a.chat.open < 0.02 && !isLive(a)) || (a.chat.open > 0.98 && !calm(m, a.chat) && a.indent && a.hp < 2);
+  function agentLine(a: Agent): void {
+    if (hidden(a)) return;
+    const [hot, quiet, live] = [isOn(a.id), isSilent(m, a), isLive(a)];
+    const dots = calm(m, a.chat);
+    const way = agentCurve(m, a);
+    g.globalAlpha = (hot ? 1 : quiet ? ink[1]! : live ? (dots ? lerp(ink[0]! * 0.8, 0.9, (a.na ?? 0) * a.chat.open) : ink[0]!) : (dots ? 0.4 : ink[2]!) * a.w! * a.chat.open) * lit(a.id);
+    g.strokeStyle = a.st === 'failed' ? C.failed : live ? vendor(a.chat) : C.ink3;
+    g.lineWidth = Math.max(0.8, (hot ? 2.2 : quiet ? one(m, 'line-agent', 1) : live ? one(m, 'line-agent') : one(m, 'line-agent', 2)) * k);
+    if (quiet) g.setLineDash([0.5, 6 * k]);
+    stroke([a.app < 0.995 ? part(way, a.app * (2 - a.app)) : way]);
+    if (quiet) g.setLineDash([]);
+  }
+
+  /* ---------- 3. who talks with whom: the loudest line. Its one head points to who got the last word ---------- */
+
+  // Without a head when nobody knows who spoke last.
+  function arrow(way: readonly Curve[], colour: string, alpha: number, wide: number, head: boolean): void {
+    const w = Math.max(wide, 1.4 / k);
+    if (!head) {
+      g.globalAlpha = alpha;
+      g.strokeStyle = colour;
+      g.lineWidth = w * k;
+      return stroke(way);
+    }
+    const e = way.at(-1)!;
+    const [dx, dy] = [e[6] - e[4], e[7] - e[5]];
+    const d = Math.hypot(dx, dy) || 1;
+    const [ux, uy, q] = [dx / d, dy / d, Math.max(1, 0.8 / k)];
+    const [long, high] = [(9 + w) * q, (3.6 + w * 0.62) * q];
+    const cut = Math.min(long + 1.3, d * 2);
+    const near = Math.min(cut, d * 0.6);
+    g.globalAlpha = alpha;
+    g.strokeStyle = g.fillStyle = colour;
+    g.lineWidth = w * k;
+    g.lineCap = 'butt';
+    stroke([...way.slice(0, -1), [e[0], e[1], e[2], e[3], e[4] - ux * near, e[5] - uy * near, e[6] - ux * cut, e[7] - uy * cut]]);
+    g.lineCap = 'round';
+    const [x, y] = [e[6] - ux * 1.5, e[7] - uy * 1.5];
+    g.beginPath();
+    g.moveTo(X(x), Y(y));
+    g.lineTo(X(x - ux * long - uy * high), Y(y - uy * long + ux * high));
+    g.lineTo(X(x - ux * long + uy * high), Y(y - uy * long - ux * high));
+    g.closePath();
+    g.fill();
+  }
+  // What somebody said: large when it is the newest around that lead, and whole in any case.
+  function saying(msg: Msg, room: number, large: boolean, last: boolean): Omit<Saying, 'a'> {
+    let size = large ? level(m, 'type-newest') : words;
+    let weight = large || last ? 600 : 400;
+    let lines = wrap(m, msg.text, size, weight, room, 3);
+    if (large && lines.at(-1)?.endsWith('…')) [size, weight, lines] = [words, 600, wrap(m, msg.text, words, 600, room, 5)];
+    return { key: `${msg.at}|${size}|${weight}`, msg, lines, size, weight, large, lh: (size > words ? size * 1.3 : 20) * Z };
+  }
+  // The old words go, then the new come.
+  function turn(id: string, next: Omit<Saying, 'a'>): Saying {
+    let o = m.sayings.get(id);
+    if (!o || !m.alive) m.sayings.set(id, (o = { ...next, a: 1 }));
+    else if (o.key !== next.key) {
+      m.moving = true;
+      const a = o.a - m.dt * 8;
+      m.sayings.set(id, (o = a > 0 ? { ...o, a } : { ...next, a: 0 }));
+    } else {
+      if (o.a < 1) m.moving = true;
+      m.sayings.set(id, (o = { ...next, a: Math.min(1, o.a + m.dt * 4.2) }));
+    }
+    return o;
+  }
+  const none = (key: string, line = ''): Omit<Saying, 'a'> => ({ key, msg: null, lines: line ? [line] : [], size: small, weight: 400, large: false, lh: 0 });
+
+  // The room of the chats with all that is around them, and of words between two that stand apart.
+  const full = m.chats.map((c): [number, number, number, number] => [c.x - c.ext.L, c.y - c.U, c.x + c.ext.R, c.y + c.D]);
+  function talkLine(t: Talk): void {
+    const last = latest(t);
+    const { now } = t;
+    const alpha = lit(t.key) * Math.min(t.a.vis, t.b.vis);
+    const hot = isOn(t.key);
+    const lead = leadOf(t);
+    // While the last word is on its way the line still shows the one before.
+    const shown = !t.owed && last?.sent !== undefined && m.clock - last.sent < 950 ? (t.list.at(-2) ?? last) : last;
+    const [a, b] = shown ? [shown.from, shown.to] : [t.a, t.b];
+    const all = talkCurves(m, a, b);
+    // On the part that several talks share only the newest is drawn.
+    const newer = lead && [...m.talks.values()].some((q) => q !== t && q.now && leadOf(q) === lead && q.last > t.last);
+    const way = newer && all.length > 1 ? (a === lead ? all.slice(1) : all.slice(0, -1)) : all;
+    // Among many chats an old talk between two that stand apart shows when one points at it, or at one of the two.
+    const bent = !lead && (way.length > 1 || Math.abs(way[0]![0] - way[0]![2]) > 1);
+    if (bent && !now && !hot && m.chats.length > one(m, 'many') && ![t.a.id, t.b.id].some(isOn)) return;
+    if (now || hot || !lead) arrow(way, now && shown ? vendor(a) : C.ink, alpha * (now || hot ? 1 : inkLead), (now ? one(m, 'line-talk') + Math.min(2.2, t.count * 0.06) : one(m, 'line-talk', 1)) * (hot ? 1.25 : 1), !!shown);
+    if (!lead) {
+      const p = at(way[0]!, 0.5);
+      hit(t.key, p[0] - 12, p[1] - 24, 24, 48);
+    }
+  }
+  // The words stand on the ground: a line that comes by from elsewhere stops at them.
+  function talk(t: Talk): void {
+    const last = latest(t);
+    if (!last) return;
+    const { now } = t;
+    const alpha = lit(t.key) * Math.min(t.a.vis, t.b.vis);
+    const lead = leadOf(t);
+    const large = m.newest.get(around(t)) === last && m.now - last.at < one(m, 'large') * MIN && m.chats.length <= one(m, 'many'); // among many no letter is louder than a name
+    const put = (o: Saying, x: number, y: number) => {
+      if (o.lines.length) clear(x, y - o.size, Math.max(...o.lines.map((l) => width(m, l, o.size, o.weight))), (o.lines.length - 1) * o.lh + o.size * 1.25);
+      o.lines.forEach((l, i) => text(l, x, y + i * o.lh, o.size, o.weight, o.large || (now && o.msg === last) ? C.ink : C.ink2, 'left', alpha * near * o.a));
+    };
+    if (lead) return onSpine(t, lead, last, large, alpha, put);
+
+    const way = talkCurves(m, t.a, t.b);
+    const s = way[0]!;
+    if (way.length > 1 || Math.abs(s[0] - s[6]) > 1 || Math.abs(s[2] - s[0]) > 1) {
+      const p = at(s, 0.5);
+      const right = p[0] >= t.a.x - H;
+      const lines = wrap(m, last.text, words, now ? 500 : 400, 200, 3);
+      if (t.owed) lines.push(cap(since(m, t, t.owed)));
+      const y = p[1] - (lines.length * 20 - 8) / 2 + 8;
+        if (!now && m.chats.length > one(m, 'many') && ![t.a.id, t.b.id, t.key].some(isOn)) return;
+      // Only where nothing else stands.
+      const x0 = p[0] + (right ? 16 : -216);
+      const [y0, y1] = [y - 20, y + lines.length * 20 * Z];
+      if (X(x0) < 8 || X(x0 + 200) > m.VW - 8 || full.some(([a, b, c, d]) => x0 < c && x0 + 200 > a && y0 < d && y1 > b)) return;
+      full.push([x0, y0, x0 + 200, y1]);
+      clear(x0, y0 + 5, 200, y1 - y0 - 10);
+      const word = (i: number) => !t.owed || i < lines.length - 1; // the last line says how long it waits
+      lines.forEach((l, i) => text(l, p[0] + (right ? 16 : -16), y + i * 20 * Z, word(i) ? words : small, now && word(i) ? 500 : 400, !word(i) ? C.ink3 : now ? C.ink : C.ink2, right ? 'left' : 'right', alpha * near));
+      hit(t.key, p[0] - (right ? 10 : 210), p[1] - 22, 220, 48);
+      return;
+    }
+    // Below each other: the last words of each stand on his own side of the open line. After some quiet minutes it is closed.
+    const [x, top, bottom] = [s[0] + 25, Math.min(s[1], s[7]), Math.max(s[1], s[7])];
+    const [upper, lower] = t.a.y < t.b.y ? [t.a, t.b] : [t.b, t.a];
+    const room = 2 * H - 81;
+    const all = plural(t.count, 'message');
+    let [from, to] = [top + 14 * Z, bottom - 14 * Z];
+    for (const [c, id] of [[upper, 'up'], [lower, 'dn']] as const) {
+      const msg = now ? lastOf(t, c) : null;
+      const o = turn(`${t.key}:${id}`, msg ? saying(msg, room, large && msg === last, msg === last) : none(''));
+      if (!o.msg) continue;
+      const n = o.lines.length;
+      const y = c === upper ? top + (20 + o.size) * Z : bottom - 40 * Z - (n - 1) * o.lh;
+      const under = y + (n - 1) * o.lh + 20 * Z;
+      put(o, x, y);
+      text(cap(since(m, t, o.msg)), x, under, small, 400, C.ink3, 'left', alpha * near * o.a);
+      if (c === upper) from = under;
+      else to = y - o.size * Z;
+    }
+    const middle = turn(`${t.key}:all`, now ? (to - from > 40 * Z ? none('open', all) : none('')) : saying(last, room, large, false));
+    if (!middle.msg) middle.lines.forEach((l) => text(l, x, (from + to) / 2 + 6 * Z, small, 400, C.ink3, 'left', alpha * near * middle.a));
+    else {
+      const h = (middle.lines.length - 1) * middle.lh;
+      const y = (top + bottom) / 2 - (h + 20 * Z - middle.size * 0.7) / 2;
+      put(middle, x, y);
+      text(`${all}, the last at ${when(m, last.at)}`, x, y + h + 20 * Z, small, 400, C.ink3, 'left', alpha * near * middle.a);
+    }
+    hit(t.key, s[0] - 14, top + 4, 2 * H - 20, bottom - top - 8);
+  }
+  // With the chat that leads it: the words stand on the spine, outside the wing, those of the last one only. What the lead said
+  // stands above the line, the answer below it where nothing else stands.
+  function onSpine(t: Talk, p: Chat, last: Msg, large: boolean, alpha: number, put: (o: Saying, x: number, y: number) => void): void {
+    const c = p === t.a ? t.b : t.a;
+    for (const q of m.talks.values()) if (q !== t && leadOf(q) === p && q.list.length && (!!q.owed === !!t.owed ? q.last > t.last || (q.last === t.last && q.key > t.key) : !!q.owed)) return;
+    const wing = winged(m, p, 'R');
+    const x = Math.max(p.x + H + 26, p.x + p.bow.R + 14);
+    const end = Math.min(...p.kids.map((q) => q.x - H - (p.kids.length === 1 && Math.abs(q.y - p.y) < 1 ? 0 : wide(m, 'fork')))); // before the first line bends off
+    const w = Math.min(330, end - x - 14);
+    if (w < 130) return;
+    const say = (msg: Msg | null, above: boolean) => {
+      if (!msg?.text) return;
+      const o = turn(`${p.id}:${above ? 'up' : 'dn'}`, saying(msg, w, large && msg === last, t.now && msg === last));
+      const said = o.msg!;
+      const n = o.lines.length;
+      const y = above ? p.y - 16 * Z - (n - 1) * o.lh : p.y + 44 * Z + o.size * 0.2;
+      const who = said.from === p ? `to ${short(said.to, p)}` : `from ${short(said.from, p)}`;
+      const whole = `${who}, ${since(m, t, said)}`;
+      const newer = t.now && said === last;
+      const title = width(m, whole, small, 500) <= w ? whole : wrap(m, who, small, 500, w, 1)[0]!;
+      put(o, x, y);
+      const yt = above ? y - o.lh - (o.size > words ? 1 : 0) : p.y + 22 * Z;
+      clear(x, yt - 13, width(m, title, small, 500), 17);
+      text(title, x, yt, small, newer ? 500 : 400, newer ? vendor(said.from) : C.ink3, 'left', alpha * near * o.a);
+      hit(t.key, x, y - o.lh - 14, w, n * o.lh + 26);
+    };
+    if (wing) return say(last, true);
+    say(lastOf(t, p), true);
+    say(lastOf(t, c), false);
+  }
+
+  // With a chat of another project: the same line with the last word on it, and that chat as a small quiet card at its end.
+  function beyond(f: Far): void {
+    const { here: c, now, lines } = f;
+    const [key, d] = [farKey(f), f.below ? 1 : -1];
+    const alpha = lit(key) * c.vis;
+    const [x, y0] = [c.x - H + 34, c.y + (d * c.h!) / 2];
+    const y1 = y0 + d * f.long;
+    const [from, to] = f.mine === false ? [y1, y0] : [y0, y1];
+    const hot = isOn(key);
+    arrow([[x, from, x, lerp(from, to, 0.33), x, lerp(from, to, 0.67), x, to]], now && f.mine !== null ? vendor(f.mine ? c : f) : C.ink, alpha * (now || hot ? 1 : inkLead), (now ? one(m, 'line-talk') : one(m, 'line-talk', 1)) * (hot ? 1.25 : 1), f.mine !== null);
+    const top = Math.min(y0, y1) + 31 * Z;
+    lines.forEach((l, i) => text(l, x + 25, top + i * 20 * Z, words, now ? 500 : 400, now ? C.ink : C.ink2, 'left', alpha * near));
+    text(f.count > 1 || !lines.length ? `${plural(f.count, 'message')}, the last at ${when(m, f.last)}` : when(m, f.last), x + 25, top + lines.length * 20 * Z, small, 400, C.ink3, 'left', alpha * near);
+    hit(key, x - 14, Math.min(y0, y1) + 4, 2 * H - 20, f.long - 8);
+
+    const [id, w, y] = [`beyond:${key}`, 2 * H - 40, f.below ? y1 : y1 - f.h];
+    box(c.x - H, y, w, f.h, one(m, 'card-r'));
+    g.globalAlpha = alpha;
+    g.fillStyle = C.ground;
+    g.fill();
+    g.strokeStyle = isOn(id) ? vendor(f) : C.edge;
+    g.lineWidth = 1;
+    g.stroke();
+    const L = c.x - H + one(m, 'card-pad');
+    const room = w - 2 * one(m, 'card-pad');
+    sign(f, L + 6.5, y + 22 * Z, 6.5, alpha * near);
+    text(wrap(m, `In ${f.project}`, small, 400, room - 20, 1)[0], L + 20, y + 26.5 * Z, small, 400, C.ink2, 'left', alpha * near);
+    text(wrap(m, f.name, words, 500, room, 1)[0], L, y + 47 * Z, words, 500, C.ink1, 'left', alpha * near);
+    hit(id, c.x - H, y, w, f.h);
+  }
+
+  /* ---------- 4. on its way: an order, words, a result ---------- */
+
+  function trips(): void {
+    m.trips = m.trips.filter((q) => m.clock - q.t0 < q.ms);
+    for (const q of m.trips) {
+      m.moving = true;
+      const u = (m.clock - q.t0) / q.ms;
+      const e = u < 0.5 ? 2 * u * u : 1 - 2 * (1 - u) * (1 - u);
+      const way = tripCurves(m, q.path);
+      const along = (v: number) => {
+        const w = clamp(v) * way.length;
+        const i = Math.min(way.length - 1, Math.floor(w));
+        return at(way[i]!, w - i);
+      };
+      const colour = 'order' in q.path ? C.ink : vendor('result' in q.path ? q.path.result.chat : 'back' in q.path ? q.path.back : q.path.from);
+      const N = 18;
+      g.strokeStyle = colour;
+      g.lineWidth = Math.max(1.8, 3.2 * k);
+      for (let i = 0; i < N; i++) {
+        const [a, b] = [along(e - 0.28 * (1 - i / N)), along(e - 0.28 * (1 - (i + 1) / N))];
+        g.globalAlpha = ((i + 1) / N) ** 1.4;
+        g.beginPath();
+        g.moveTo(X(a[0]), Y(a[1]));
+        g.lineTo(X(b[0]), Y(b[1]));
+        g.stroke();
+      }
+      const head = along(e);
+      dot(head[0], head[1], Math.max(2.4, 3.6 * k), C.dark ? C.ink : colour, 1);
+    }
+  }
+
+  /* ---------- him, and what he asked for ---------- */
+
+  function him(): void {
+    const { x, y } = m.him;
+    const r = one(m, 'him-r');
+    dot(x, y, Math.max(r * k, 17), C.ink, lit('you'));
+    if (isOn('you')) {
+      g.strokeStyle = C.ink;
+      g.lineWidth = 1.4;
+      g.beginPath();
+      g.arc(X(x), Y(y), Math.max(r * k, 17) + 4, 0, 7);
+      g.stroke();
+    }
+    g.globalAlpha = 1;
+    g.fillStyle = C.ground;
+    g.font = font(Math.max(least, 15 * k), 600);
+    g.textAlign = 'center';
+    g.fillText('You', X(x), Y(y) + Math.max(4.2, 5 * k));
+    hit('you', x - r, y - r, 2 * r, 2 * r);
+    if (m.older.length) {
+      text(plural(m.older.length, 'older chat'), x, y + r + 26, small, 400, isOn('older') ? C.ink : C.ink3, 'center', near * lit('older'));
+      hit('older', x - 60, y + r + 10, 120, 24);
+    }
+    for (const c of m.roots) {
+      if (!c.order || !c.his || c.vis < 0.05) continue;
+      const wing = winged(m, c, 'L');
+      const w = Math.min(wing ? mix(m, 228, 290) : mix(m, 240, 330), c.x - (wing ? c.bow.L + 14 : H + 26) - m.him.x - r - (m.roots.length > 3 ? 58 : Math.abs(c.y - m.him.y) < 1 ? 40 : wide(m, 'fork') + 14));
+      if (w < 100) continue;
+      const x0 = (wing ? c.x - c.bow.L - 14 : c.x - H - 26) - w;
+        const lines = wrap(m, c.order.text, words, 400, w, level(m, 'order'));
+      const [alpha, y1, lh] = [c.vis * near * both(c.id, 'you'), c.y - 14, 20 * Z];
+      const long = Math.max(...lines.map((l) => width(m, l, words)));
+      if (alpha > 0.5) clear(x0, y1 - lines.length * lh - 14, long, lines.length * lh + 17);
+      lines.forEach((l, i) => text(l, x0, y1 - (lines.length - 1 - i) * lh, words, 400, C.ink, 'left', alpha));
+      text(`You, ${when(m, c.order.at)}`, x0, y1 - lines.length * lh - 1, small, 400, C.ink3, 'left', alpha);
+      hit('you', x0, y1 - lines.length * lh - 14, w, lines.length * lh + 20);
+    }
+  }
+
+  /* ---------- a chat ---------- */
+
+  function card(c: Chat): void {
+    onCard = true;
+    cardOf(c);
+    onCard = false;
+  }
+  function cardOf(c: Chat): void {
+    const alpha = c.vis * lit(c.id);
+    const { t } = c;
+    const h = c.h!;
+    const [x, y, asks] = [c.x - H, c.y - h / 2, c.asks !== null];
+    const r = one(m, 'card-r');
+    g.globalAlpha = alpha;
+    g.fillStyle = C.card;
+    box(x, y, 2 * H, h, r);
+    lift(true);
+    g.fill();
+    lift(false);
+    if (asks) {
+      g.fillStyle = C['waits-tint'];
+      g.fill();
+    }
+    g.strokeStyle = asks ? C['waits-edge'] : t.st.k === 'failed' ? C.failed : isOn(c.id) ? vendor(c) : C.edge;
+    g.lineWidth = asks ? 1.6 : 1;
+    g.stroke();
+    hit(c.id, x, y, 2 * H, h);
+    if (near < 0.6) far(c, alpha * (1 - near / 0.6));
+    const a = alpha * smooth(0.4, 1, near);
+    if (a < 0.02) return;
+
+    const said = t.say.join(' ');
+    if (c.words !== said) {
+      c.words = said;
+      c.fresh = m.alive ? 0 : 1;
+    }
+    if (c.fresh < 1) {
+      c.fresh = Math.min(1, c.fresh + m.dt * 3);
+      m.moving = true;
+    }
+    const pad = one(m, 'card-pad');
+    const [L, R] = [x + pad, x + 2 * H - pad];
+    let yy = y + 33;
+    g.save();
+    box(x, y, 2 * H, h, r);
+    g.clip();
+    sign(c, L + 6.5, yy - 4.5, 6.5, a);
+    text(c.account, L + 20, yy, small, 500, vendor(c), 'left', a);
+    // Where it runs when that is outside the app, and for whom it works.
+    const by = c.parent ? short(c.parent, c) : c.by;
+    const x1 = L + 28 + width(m, c.account, small, 500);
+    const place = c.now.found || c.now.openElsewhere ? `in ${foundPlace(c.now as Parameters<typeof foundPlace>[0], 'your')}` : '';
+    const beside = [place && by ? `${place}, for ${by}` : '', place, by ? `for ${by}` : ''].find((s) => s && width(m, s, small) <= R - width(m, t.st.text, small, 600) - 16 - x1);
+    text(beside, x1, yy, small, 400, C.ink2, 'left', a);
+    text(t.st.text, R, yy, small, asks || t.st.k === 'failed' || t.st.k === 'limit' ? 600 : 400, asks ? C.waits : t.st.k === 'failed' ? C.failed : t.st.k === 'limit' ? C.ink : C.ink3, 'right', a);
+    yy += 6;
+    for (const s of t.name) text(s, L, (yy += 24 * Z), one(m, 'type-name'), 600, C.ink, 'left', a);
+    for (const s of t.about) text(s, L, (yy += 20 * Z), words, 400, C.ink2, 'left', a);
+    yy += 8;
+    for (const s of t.say) text(s, L, (yy += 21 * Z), words, asks ? 500 : 400, t.st.k === 'rests' ? C.ink2 : C.ink, 'left', a * c.fresh);
+    c.askY = yy + 14 - c.y;
+    text(t.end, L, y + h - 20, small, 400, C.ink3, 'left', a);
+    let fx = L;
+    for (const f of t.foot) {
+      const weight = f.is === 'work' ? 600 : 400;
+      text(f.text, fx, y + h - 20 - (t.end ? 24 * Z : 0), small, weight, f.is === 'work' ? vendor(c) : f.is === 'failed' ? C.failed : C.ink3, 'left', a);
+      fx += width(m, f.text, small, weight) + 16;
+    }
+    g.restore();
+  }
+  // From far away: its name, and how many work for it.
+  const farName = (c: Chat, p: number, n: number) => {
+    const [f, f2, h] = [p / k, 12.5 / k, c.h!];
+    const top = n ? f2 * 1.35 : 0;
+    // In px of the screen, because the letters are as large as they are whatever the map is.
+    const room = Math.floor((2 * H - 24) * k);
+    const name = c.name.split(': ')[0]!;
+    const most = Math.max(1, Math.floor((h - 4 / k - top) / (f * 1.22)));
+    let lines = name.split(' ').every((w) => widthAt(m, w, p, 600) <= room) ? wrapAt(m, name, p, 600, room, most) : [];
+    const whole = lines.length > 0 && !lines.at(-1)!.endsWith('…');
+    if (!whole && (!lines.length || most === 1)) {
+      let i = name.length;
+      while (i > 1 && widthAt(m, `${name.slice(0, i).trimEnd()}…`, p, 600) > room) i--;
+      lines = [`${name.slice(0, i).trimEnd()}…`];
+    }
+    const high = lines.length * f * 1.22 + top;
+    return { f, f2, lines, high, fits: whole && high <= h - (lines.length > 2 ? 3 : 6) / k };
+  };
+  let farSize = 0; // one size for all of them, so that no name is louder than another
+  function far(c: Chat, alpha: number): void {
+    farSize ||= [16, 14.5, 13].find((p) => m.chats.every((q) => q.h === undefined || farName(q, p, 0).fits)) ?? 12;
+    let n = c.t.n.work;
+    if (n && !farName(c, farSize, n).fits) n = 0;
+    const { f, f2, lines, high } = farName(c, farSize, n);
+    if (c.h! * k < 14) return; // no room for a word one can read
+    const [x, y] = [c.x - H + 12, c.y - high / 2];
+    g.textAlign = 'left';
+    g.globalAlpha = alpha;
+    g.fillStyle = C.ink;
+    g.font = font(f * k, 600);
+    lines.forEach((s, i) => g.fillText(s, X(x), Y(y + f * (0.94 + i * 1.22))));
+    if (!n) return;
+    g.fillStyle = vendor(c);
+    g.font = font(f2 * k, 600);
+    g.fillText(`${n} at work`, X(x), Y(y + high - f2 * 0.3));
+  }
+
+  // What came out, under the one it came back to. One chat alone shows what it said before instead.
+  function cameOut(c: Chat): void {
+    const [L, R, alpha] = [c.x - H + 22, c.x + H - 22, c.vis * near * (c.lone ? 1 : c.open)];
+    if (c.lone) {
+      let y = c.y + c.h! / 2 + 34;
+      for (const s of c.says.slice(0, -1).slice(-4).reverse()) {
+        const lines = wrap(m, s.text, words, 400, 2 * H - 100, 3);
+        lines.forEach((l, i) => text(l, L, y + i * 20 * Z, words, 400, C.ink2, 'left', alpha));
+        text(when(m, s.at), R, y, small, 400, C.ink3, 'right', alpha);
+        y += lines.length * 20 * Z + 16;
+      }
+      return;
+    }
+    if (!c.listOn || c.listH! < 20) return;
+    const lh = 27 * Z;
+    const top = c.y + c.h! / 2 + 38;
+    text(`${c.t.n.done} finished${c.t.n.stopped ? `, ${c.t.n.stopped} stopped` : ''}`, L, top, small, 600, C.ink2, 'left', alpha * lit(c.id));
+    const seen = new Set<string>();
+    for (const { id, agent: a, lines, under, result, y: to, h } of c.list) {
+      seen.add(id);
+      let o = c.rows.get(id);
+      if (!o) c.rows.set(id, (o = m.alive ? { y: to - lh, a: 0 } : { y: to, a: 1 }));
+      if (Math.abs(to - o.y) > 0.1 || o.a < 0.99) m.moving = true;
+      o.y += (to - o.y) * speed(9);
+      o.a += (1 - o.a) * speed(6.5);
+      const [y, hot, al] = [top + lh + o.y, isOn(id), alpha * o.a * lit(id, a.id)];
+      tick(L + 5.5, y - 5, 1.25, hot ? C.ink : C.ink2, al);
+      lines.forEach((l, i) => text(l, L + 20, y + i * 20 * Z, words, result ? 500 : 400, result || hot ? C.ink : C.ink1, 'left', al));
+      text(under, L + 20, y + ((lines.length - 1) * 20 + 17) * Z, small, 400, C.ink3, 'left', al);
+      hit(id, c.x - H, y - 19, 2 * H, h);
+    }
+    for (const id of c.rows.keys()) if (!seen.has(id)) c.rows.delete(id);
+    const more = c.t.n.done - c.listN;
+    if (more <= 0) return;
+    const last = c.list.at(-1);
+    const [id, y] = [`done:${c.id}`, top + lh + (last ? last.y + last.h : 0)];
+    text(`${more} more`, L + 20, y, small, 400, isOn(id) ? C.ink : C.ink3, 'left', alpha * lit(id));
+    hit(id, c.x - H, y - 19, 2 * H, lh);
+  }
+
+  /* ---------- its agents ---------- */
+
+  function mark(a: Agent): void {
+    if (hidden(a)) return;
+    const alpha = smooth(0.02, 0.2, a.app) * lit(a.id) * (isLive(a) ? 1 : a.chat.open);
+    if (isLive(a)) {
+      if (a.st === 'failed' && a.chat.open > 0.5) {
+        // A cross: who does not see red sees it too.
+        dot(a.gx, a.gy, 6.5 * k, C.ground, alpha);
+        g.globalAlpha = alpha;
+        g.strokeStyle = C.failed;
+        g.lineWidth = Math.max(1, 2 * k);
+        g.beginPath();
+        for (const d of [1, -1]) {
+          g.moveTo(X(a.gx - 3.8), Y(a.gy - 3.8 * d));
+          g.lineTo(X(a.gx + 3.8), Y(a.gy + 3.8 * d));
+        }
+        g.stroke();
+        return;
+      }
+      const r = lerp(3.4, calm(m, a.chat) ? Math.min(4.2, (a.chat.dots ?? 14) * 0.41) : 4.2, a.chat.open);
+      dot(a.gx, a.gy, (r + lerp(1, 2, a.chat.open)) * k, C.ground, alpha);
+      dot(a.gx, a.gy, Math.max(1.6, r * k), a.st === 'failed' ? C.failed : vendor(a.chat), alpha);
+      if (isSilent(m, a)) dot(a.gx, a.gy, r * 0.55 * k, C.ground, alpha);
+    } else if (a.st === 'done' && a.w! > 0.5) tick(a.gx, a.gy, 1, C.ink2, alpha);
+    else dot(a.gx, a.gy, Math.max(1.3, 2.4 * k), C.ink3, alpha * 0.75);
+  }
+  // Which names stand when there is no room for all: what failed, who is silent, then in order.
+  const rank = (a: Agent) => (a.st === 'failed' ? 0 : isSilent(m, a) ? 1 : isLive(a) ? 2 : 3);
+  const taken = new Map<Agent[], number[]>(); // the heights where names stand, for each part of a wing
+  // Folded: the dots, and how many they are.
+  function folded(c: Chat): void {
+    const alpha = c.vis * near * (1 - c.open);
+    const list = foldedWords(m, c);
+    list.forEach((s, i) => {
+      const colour = s.endsWith('failed') ? C.failed : s.endsWith('finished') ? C.ink3 : C.ink2;
+      const lines = c.kids.length ? c.foldH + 20 : 5 - (list.length - 1) * 9;
+      text(s, c.x + H + (c.kids.length ? 34 : c.foldW + 14), c.y + lines + i * 18 * Z, small, 400, colour, 'left', alpha * lit(c.id));
+    });
+  }
+  function wings(c: Chat): void {
+    if (c.open < 0.98) folded(c);
+    if (c.open < 0.02) return c.agents.forEach(mark);
+    if (calm(m, c)) return dots(c);
+    for (const sd of WINGS) {
+      const pitch = sd === 'L' ? c.pL : c.pR;
+      if (!pitch) continue;
+      const seen = smooth(9.5, 11.5, pitch * k) * near * smooth(0.6, 1, c.open);
+      const tight = pitch * k < 16.6;
+      for (const hf of HALVES) {
+        const on: number[] = [];
+        const live = c[hf][sd].filter((a) => a.w! > 0.5 && a.app > 0.5);
+        taken.set(c[hf][sd], on);
+        if (!tight) on.push(...live.map((a) => a.y));
+        else {
+          for (const a of [...live].sort((a, b) => rank(a) - rank(b) || live.indexOf(a) - live.indexOf(b))) {
+            const ok = on.every((y) => Math.abs(y - a.y) >= 16.6 / k);
+            if (ok) on.push(a.y);
+            a.nm ??= ok ? 1 : 0;
+            if (Math.abs(a.nm - Number(ok)) > 0.01) m.moving = true;
+            a.nm = lerp(a.nm, Number(ok), speed(8));
+          }
+        }
+        for (const a of c[hf][sd]) {
+          mark(a);
+          if (!hidden(a)) wordsOf(c, a, sd, seen * (tight ? (a.nm ?? 1) : 1));
+        }
+      }
+    }
+    if (near > 0.02 && c.open > 0.98) {
+      bundles(c);
+      if (c.groups.length) heads(c);
+    }
+  }
+  function wordsOf(c: Chat, a: Agent, sd: 'L' | 'R', seen: number): void {
+    const { sg } = a;
+    const live = isLive(a);
+    const x = a.x + sg * 14;
+    const align = sg > 0 ? 'left' : 'right';
+    const alpha = smooth(0.7, 1, a.app) * lit(a.id) * smooth(0.45, 0.9, a.w!) * seen;
+    hit(a.id, sg > 0 ? a.x - 8 : a.x - 312, a.y - Math.max(3.5, a.hp! / 2), 320, Math.max(7, a.hp!));
+    if (alpha < 0.02) return;
+    const quiet = isSilent(m, a);
+    let [fact, more, colour] = ['', '', C.ink3];
+    if (quiet) [fact, more, colour] = [`Silent for ${lasted(m.now - a.last!)}`, why(a), C.ink2];
+    else if (a.st === 'work') more = !c.big || c.brief[sd] || k > 1.35 ? doing(a) : '';
+    else if (a.st === 'done') fact = c.big || a.end === null ? '' : when(m, a.end);
+    else [fact, colour] = [`${a.st === 'failed' ? 'Failed' : 'Stopped'}${a.end === null ? '' : ` ${when(m, a.end)}`}`, a.st === 'failed' ? C.failed : C.ink3];
+    const u = live ? a.u! : 0;
+    const weight = quiet ? 600 : 400;
+    const lines = wrap(m, a.name, words, weight, a.nw, a.nl ?? 1);
+    const apart = Math.abs(a.y - c.y);
+    const room = c.ext[sd] - a.rx - 26 + (sg < 0 ? (apart > 80 ? 120 : apart > 40 ? 60 : 0) : 0);
+    const y = a.y - (lines.length - 1) * 8.5 + lerp(5, -3.5, u);
+    lines.forEach((l, i) => text(l, x, y + i * 17 * Z, words, weight, !live ? C.ink3 : quiet || a.st === 'failed' || !c.big || isOn(a.id) ? C.ink : C.ink1, align, alpha));
+    const all = fact && more ? `${fact}${quiet ? '. ' : ' '}${more}` : fact || more;
+    if (!all) return;
+    const y2 = y + (lines.length - 1) * 17 * Z;
+    if (u > 0.4) text(wrap(m, all, small, 400, Math.max(180, room), 1)[0], x, y2 + 17 * Z, small, 400, colour, align, alpha * smooth(0.4, 1, u));
+    if (u >= 0.5) return;
+    const w = width(m, lines.at(-1) ?? '', words, weight);
+    const left = room - w - 12;
+    const wf = fact ? width(m, fact, small) : 0;
+    let s = width(m, all, small) <= left ? all : more && left >= 150 + wf ? (wrap(m, all, small, 400, left, 1)[0] ?? '') : fact && wf <= left + 64 ? fact : '';
+    const x2 = x + sg * (w * (k < 0.97 ? 1.03 : 1) + 12 / Math.min(1, k));
+    const fits = (t: string) => {
+      const e = X(x2 + sg * width(m, t, small));
+      return !m.auto || (e > 14 && e < m.VW - 14);
+    };
+    if (quiet && u < 0.1 && (!s || !fits(s))) s = lasted(m.now - a.last!);
+    if (s && fits(s)) text(s, x2, y2, small, 400, colour, align, alpha * smooth(0.5, 0, u));
+  }
+  // Marks that lie close together: how many, in words.
+  function bundles(c: Chat): void {
+    const id = `done:${c.id}`;
+    for (const sd of WINGS)
+      for (const hf of HALVES) {
+        const names = taken.get(c[hf][sd]) ?? [];
+        let run: Agent[] = [];
+        const end = () => {
+          const [n, first, last] = [run.length, run[0], run.at(-1)];
+          if (n > 2 && first && last) {
+            const d = run.filter((q) => q.st === 'done').length;
+            const s = [d && `${d} finished`, n > d && `${n - d} stopped`].filter(Boolean).join(', ');
+            const { sg } = first;
+            const x = sg > 0 ? Math.max(...run.map((q) => q.x)) : Math.min(...run.map((q) => q.x));
+            const y = (first.y + last.y) / 2 + 4.5;
+            const clear = names.every((n) => Math.abs(n + 5 - y) * k >= 16);
+            if (clear) text(s, x + sg * 13, y, small, 400, isOn(id) ? C.ink : C.ink3, sg > 0 ? 'left' : 'right', near * lit(...run.map((q) => q.id)) * Math.min(...run.map((q) => 1 - q.w!)));
+            hit(id, sg > 0 ? x + 6 : x - 126, y - 14, 120, 20);
+          }
+          run = [];
+        };
+        for (const a of c[hf][sd]) {
+          if (a.app < 0.9 || a.hp! < 2) continue;
+          const gone = !isLive(a) && a.w! < 0.5;
+          if (!gone || a.head || (run[0] && run[0].indent !== a.indent)) end();
+          if (gone) run.push(a);
+        }
+        end();
+      }
+  }
+  // What a team is for, above its first one, and how far it is.
+  function heads(c: Chat): void {
+    // As much as there is room for, what matters first.
+    const counts = (l: readonly Agent[], room: number) => {
+      const n = countOf(m, l);
+      const all = [n.work && `${n.work} at work`, n.failed && `${n.failed} failed`, n.done && `${n.done} finished`, n.stopped && `${n.stopped} stopped`].filter(Boolean);
+      while (all.length > 1 && width(m, all.join(', '), small) > room) all.pop();
+      return all.join(', ');
+    };
+    const own = [...c.up.L, ...c.dn.L];
+    const top = c.up.L.filter((a) => a.app > 0.05 && !a.indent).at(-1);
+    if (top) {
+      const [x, y, s] = [top.x - 14, top.y - top.hp! / 2 - 18, counts(own, 400)];
+      const alpha = near * lit(...own.map((a) => a.id));
+      const w = width(m, s, small);
+      text(s, x, y, small, 400, C.ink3, 'right', alpha);
+      text('Single agents', x - w - (k < 1 ? 16 : 12), y, words, 600, C.ink, 'right', alpha);
+      c.headW = w + 16 + width(m, 'Single agents', words, 600);
+    }
+    for (const q of c.groups) {
+      const l = q.list.filter((a) => a.app > 0.05);
+      const a = q.up ? l.filter((x) => x.half === 'up').at(-1) : l[0];
+      if (!a) continue;
+      const [x, y] = [a.x + 14, a.y - a.hp! / 2 - (q.up ? 18 : 26)];
+      const alpha = near * lit(...l.map((x) => x.id)) * Math.max(...l.map((x) => x.app));
+      text(q.name, x, y, words, 600, C.ink, 'left', alpha);
+      const x1 = x + width(m, q.name, words, 600) + 12;
+      const room = (c.kids.length ? Math.min(...c.kids.map((o) => o.x)) - H - wide(m, 'fork') : c.x + c.ext.R + 60) - x1 - 14;
+      text(counts(l, room), x1, y, small, 400, C.ink3, 'left', alpha);
+    }
+  }
+
+  // With many agents: dots, the words of those with news, and what each team is for.
+  function dots(c: Chat): void {
+    const q = reading(m) * Z;
+    const P = c.dots!;
+    const shows = near * smooth(0.6, 1, c.open);
+    // Words that never grow into giant letters.
+    const note = (s: string, x: number, y: number, size: number, weight: number, colour: string, align: Align, alpha: number) => {
+      if (alpha <= 0.01 || !s) return;
+      g.globalAlpha = Math.min(1, alpha);
+      g.font = font(Math.max(least, Math.min(grown(m, size) * k, size * 1.12)), weight);
+      g.fillStyle = colour;
+      g.textAlign = align;
+      if (behind(X(x) - (align === 'left' ? 0 : m.measure(s, g.font)), Y(y) - size - 18, Y(y))) return; // a title goes with its count
+      g.fillText(s, px(X(x)), px(Y(y)));
+    };
+    for (const a of c.agents) {
+      if (hidden(a)) continue;
+      mark(a);
+      hit(a.id, a.gx - (a.sg > 0 ? 14 : 26), a.gy - P / 2, 40, P);
+    }
+    for (const a of c.agents) {
+      const { note: w, sg } = a;
+      if (!w || (a.na ?? 0) <= 0.02 || hidden(a)) continue;
+      const alpha = a.na! * shows * lit(a.id);
+      const align = sg > 0 ? 'left' : 'right';
+      const [top, low] = [a.ny! - w.h / 2 - (w.still ? 2 * q : 0), a.ny! + w.h / 2];
+      const x = c.x + sg * (c.bow.L - bend(m, a.spot?.half === 'up' ? Math.min(0, low) : Math.max(0, top)) + 26);
+      const y = c.y + top + 14 * q;
+      if (behind(X(x) - (sg > 0 ? 0 : 200 * k), Y(c.y + top) - 22, Y(c.y + low))) continue;
+      // Its line runs on to its words.
+      const [x0, x1, ym] = [a.gx + sg * 6.5, x - sg * 5, y - 4.6 * q];
+      if (Math.abs(ym - a.gy) > 2.5 && alpha > 0.02) {
+        g.globalAlpha = alpha * 0.45;
+        g.strokeStyle = C.ink3;
+        g.lineWidth = Math.min(k, 1.12);
+        stroke([[x0, a.gy, lerp(x0, x1, 0.6), a.gy, lerp(x0, x1, 0.4), ym, x1, ym]]);
+      }
+      w.lines.forEach((t, i) => note(t, x, y + i * 19 * q, w.still ? 13 : words, w.weight, C[w.colour], align, alpha));
+      note(w.under, x, y + ((w.lines.length - 1) * 19 + 17) * q, small, 400, C[w.underColour], align, alpha);
+      if (shows > 0.5) hit(a.id, sg > 0 ? x - 10 : x - 330 * q, c.y + top - 3, 340 * q, w.h + 6);
+    }
+    for (const p of c.parts) {
+      if (!p.n || p.goesOn) continue;
+      const [up, sg] = [p.half === 'up', p.side === 'L' ? -1 : 1];
+      const alpha = smooth(0.24, 0.34, k) * smooth(0.6, 1, c.open) * lit(...p.squad.list.map((a) => a.id));
+      const align = sg > 0 ? 'left' : 'right';
+      const lh = Math.max(20 * q, 16 / k);
+      const y = c.y + (up ? -(p.head + 34 * Z) : p.head + 22 * Z);
+      const x = c.x + sg * (c.bow.L - bend(m, up ? p.head : p.head + 30) + 16);
+      const n = countOf(m, p.squad.list, p.squad.past);
+      // Not "18 of 24": the engine forgets those that ended long ago, so nobody knows how many there were.
+      const how = [n.work && `${n.work} at work`, n.failed && `${n.failed} failed`, n.done && `${n.done} finished`, n.stopped && `${n.stopped} stopped`].filter(Boolean);
+      // Nor over the line that goes down from him.
+      const free = sg < 0 && !c.parent && m.roots.length > 1 ? x - m.him.x - one(m, 'him-r') - (m.roots.length > 3 ? 58 : wide(m, 'fork') + 14) : Infinity;
+      while (how.length > 1 && width(m, how.join(', '), words) > Math.min(free, wide(m, 'note-w') + 10)) how.pop(); // the card has all of them
+      note(p.squad.key, x, y - (up ? lh - 20 * q : 0), one(m, 'type-team'), 600, C.ink, align, alpha);
+      note(how.join(', '), x, y + (up ? 20 * q : lh), words, 400, C.ink2, align, alpha);
+    }
+  }
+
+  /* ---------- what one points at says more, on the spot, and nothing moves for it ---------- */
+
+  function tip(): void {
+    const a = m.hov ? m.byId.get(m.hov) : undefined;
+    if (a?.is !== 'agent' || a.app < 0.5 || dragged || hidden(a)) return;
+    const result = a.now.result ? clean(a.now.result) : '';
+    const over = `${{ done: 'Finished', failed: 'Failed', stopped: 'Stopped', work: '' }[a.st]}${a.end === null ? '' : ` ${when(m, a.end)}`}`;
+    const s = a.st !== 'work' ? `${over}${result ? `. ${result}` : ''}` : isSilent(m, a) ? `Silent for ${lasted(m.now - a.last!)}${why(a) ? `. ${why(a)}` : ''}` : doing(a) || a.now.step || `At work for ${lasted(m.now - a.born)}`;
+    const name = wrapAt(m, a.full, 14, 500, 340, 3);
+    const lines = wrapAt(m, s, 13, 400, 340, 3);
+    const w = Math.max(...name.map((t) => widthAt(m, t, 14, 500)), ...lines.map((t) => widthAt(m, t, 13))) + 28;
+    const h = name.length * 19 + lines.length * 18 + 20;
+    const ox = X(a.gx) + a.sg * 14 * k - a.sg * 14;
+    const [x, y] = [a.sg > 0 ? ox : ox - w, clamp(Y(a.gy) - 24, 8, Math.max(8, m.VH - h - 60))];
+    g.globalAlpha = 1;
+    g.fillStyle = C.card;
+    g.beginPath();
+    g.roundRect(x, y, w, h, 10);
+    lift(true, 1);
+    g.fill();
+    lift(false);
+    g.strokeStyle = C.edge;
+    g.lineWidth = 1;
+    g.stroke();
+    g.textAlign = 'left';
+    let yy = y + 10;
+    g.fillStyle = C.ink;
+    g.font = font(14, 500);
+    for (const t of name) g.fillText(t, Math.round(x + 14), Math.round((yy += 19) - 5));
+    g.fillStyle = isSilent(m, a) ? C.ink : C.ink2;
+    g.font = font(13);
+    for (const t of lines) g.fillText(t, Math.round(x + 14), Math.round((yy += 18) - 3));
+  }
+
+  g.setTransform(sharp, 0, 0, sharp, 0, 0);
+  g.globalAlpha = 1;
+  g.fillStyle = C.ground;
+  g.fillRect(0, 0, m.VW, m.VH);
+  g.textBaseline = 'alphabetic';
+  g.lineCap = 'round';
+  leads();
+  for (const a of m.agents) agentLine(a);
+  for (const t of [...m.talks.values()].sort((a, b) => a.last - b.last)) talkLine(t);
+  for (const t of m.talks.values()) talk(t);
+  for (const f of m.far) beyond(f);
+  trips();
+  for (const c of m.chats) card(c);
+  for (const c of m.chats) {
+    cameOut(c);
+    wings(c);
+  }
+  if (m.chats.length || m.older.length) him();
+  tip();
+  g.globalAlpha = 1;
+}

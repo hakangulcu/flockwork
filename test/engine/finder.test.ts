@@ -4,7 +4,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
 import { claudeRunningSessions } from '../../src/engine/adapters/claude-history.js';
@@ -14,6 +14,7 @@ import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import type { OpenSession } from '../../src/engine/adapters/types.js';
 import type { Account, ChatSearch, RepoEntry, TakenOver, Trail, TranscriptEvent } from '../../src/shared/protocol.js';
+import { ChatFinder, type FinderDeps } from '../../src/engine/finder.js';
 import { Store } from '../../src/engine/store.js';
 import { ACCOUNTS, git, startHarness, type Harness, type ToolReply } from './harness.js';
 
@@ -119,6 +120,29 @@ it('reads the list of all processes again only when a CLI has started, and sees 
   await open('s-2', dir);
   await h.waitFor(() => h.chat('Second'), 'the second');
   expect(h.listings.n).toBe(before + 1);
+});
+
+it('says that it still reads the open chats until its first look is over, and not for ever when that does not end', async () => {
+  const dir = repo('app');
+  session('s-1', dir, 'First');
+  await open('s-1', dir);
+  await start();
+  await h.waitFor(() => !h.engine.snapshot().readsOpenChats, 'the first look');
+  expect(h.chat('First')).toBeDefined();
+
+  const { deps } = (h.engine as unknown as { finder: { deps: FinderDeps } }).finder;
+  vi.useFakeTimers();
+  try {
+    const finder = new ChatFinder({ ...deps, processes: () => new Promise(() => {}) });
+    const over = finder.start();
+    expect(finder.reads).toBe(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await over;
+    expect(finder.reads).toBe(false);
+    finder.shutdown();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('shows what is open in terminals by itself, on its account and in the place of its folder, and follows it', async () => {
@@ -1076,6 +1100,10 @@ it('makes a found chat one of the app when the user imports it, with nothing twi
   await h.waitFor(() => h.chat('Fix the login').closedAt, 'closed');
   const { id: projectId } = await h.cmd<{ id: string }>({ type: 'create_project', name: 'App', repoPath: dir, baseBranch: 'main' });
   expect(projectId).toBe(found);
+  // Until then it manages nothing.
+  await expect(
+    h.cmd({ type: 'open_chat', projectId, taskId: null, parentId: id, name: 'Helper', accountId, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null }),
+  ).rejects.toThrow('no chat goes under it');
   await h.cmd({ type: 'import_chats', projectId, taskId: null, items: [{ accountId, sessionId: 's-1' }] });
   clock += DAY;
   await looks();

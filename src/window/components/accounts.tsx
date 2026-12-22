@@ -1,6 +1,7 @@
 // Accounts in Settings: status (mail, plan, organisation, sign-in, limits, chats), sign in with optional CLI view,
 // confirmed sign out, adding an account, removing one, and its name and look.
 import '@xterm/xterm/css/xterm.css';
+import { NEXT } from '../state/pages';
 import { Terminal as Xterm } from '@xterm/xterm';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -436,13 +437,15 @@ export function useAccountDraft(a: Account | undefined, run: Run) {
   };
 }
 
+// On the new pages the maker's sign and colour stand for it.
+const EARLIER = NEXT ? ', in the earlier look' : '';
 export function AccountLook({ draft: { d, set, error } }: { draft: AccountDraft }) {
   return (
     <>
       <Line setting="name" words="Its name" error={error}>
         <Input required maxLength={40} aria-label="Name" value={d.name} onChange={(e) => set({ name: e.target.value })} />
       </Line>
-      <Line setting="look" words="Its colour">
+      <Line setting="look" words={`Its colour${EARLIER}`}>
         <Choose
           menu="Colour"
           value={d.look.color}
@@ -450,7 +453,7 @@ export function AccountLook({ draft: { d, set, error } }: { draft: AccountDraft 
           onChoose={(color) => set({ look: { ...d.look, color } })}
         />
       </Line>
-      <Line words="Its sign">
+      <Line words={`Its sign${EARLIER}`}>
         <div className="icons" role="group" aria-label="Sign" style={{ '--c': COLORS[d.look.color] } as React.CSSProperties}>
           {ICON_NAMES.map((i) => (
             <IconButton key={i} type="button" icon={i} label={i} aria-pressed={d.look.icon === i} onClick={() => set({ look: { ...d.look, icon: i } })} />

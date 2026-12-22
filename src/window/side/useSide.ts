@@ -1,0 +1,84 @@
+// What is open at the right, in the App: the way there and back, its width, and what had the keys before. Each page keeps its own
+// (Home, All projects, each project's map), also over a reload.
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import type { AppState, Id } from '../../shared/protocol';
+import { useSession } from '../state/session';
+import { clampSize, usePanelSize, type Limits } from '../state/sizes';
+import { back, begin, further, shownOf, still, type Path } from './path';
+import { isThere, type Thing } from './thing';
+
+export const SIDE = 700; // 80 columns of a terminal, or a good line of text
+const PAGE = 320; // beside it, so much of the page stays in sight
+
+export const sideRoom = (window: number): Limits => {
+  const min = Math.min(SIDE, window);
+  return { min, max: Math.max(min, window - PAGE) };
+};
+
+const NONE: Path = [];
+const NOWHERE: Record<string, Path> = {};
+
+export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: string, window: number) {
+  const [paths, setPaths] = useSession('side:paths', NOWHERE);
+  const [size, onWidth] = usePanelSize('side');
+  const [whole, setWhole] = useSession('side:whole', false);
+  const kept = paths[page] ?? NONE;
+  const path = useMemo(() => {
+    if (!app) return kept;
+    const chats = new Map(app.chats.filter((c) => !hidden.has(c.id)).map((c) => [c.id, c]));
+    const gone = new Map([...app.removedChats, ...app.chats].map((c) => [c.id, c]));
+    return still(kept, (t) => isThere({ chat: (id) => chats.get(id!), named: (id) => gone.get(id!), task: (id) => app.tasks.find((x) => x.id === id) }, t));
+  }, [app, hidden, kept]);
+  const shown = shownOf(path);
+  const now = useRef({ path, page });
+  now.current = { path, page };
+  const keys = useRef<Element | null>(null); // what he pressed on the page
+  const then = useRef<(() => void) | null>(null); // what shows again after it
+  useEffect(() => void (then.current = null), [page]);
+
+  const go = useCallback(
+    (next: Path, on = now.current.page) => {
+      if (on === now.current.page) now.current.path = next;
+      setPaths((all) => ({ ...all, [on]: next }));
+    },
+    [setPaths],
+  );
+  const onShut = useCallback(() => {
+    if (!now.current.path.length) return;
+    go(NONE);
+    setWhole(false);
+    const el = keys.current as HTMLElement | null;
+    setTimeout(() => el?.isConnected && document.activeElement === document.body && el.focus({ preventScroll: true }));
+    then.current?.();
+    then.current = null;
+  }, [go, setWhole]);
+  // From the page. after: what shows again once it is shut, as a list of what was found.
+  const open = useCallback(
+    (t: Thing, after?: () => void) => {
+      if (!now.current.path.length) keys.current = document.activeElement;
+      then.current = after ?? null;
+      go(begin(now.current.path, t));
+    },
+    [go],
+  );
+  const onGo = useCallback((t: Thing) => go(further(now.current.path, t)), [go]);
+  // The same thing, on another page.
+  const carry = useCallback(
+    (t: Thing, to: string) => {
+      go([t], to);
+      setWhole(false);
+    },
+    [go, setWhole],
+  );
+  // One step: out of the whole window, then to the one before, then out.
+  const onBack = useCallback(() => {
+    if (whole) setWhole(false);
+    else if (now.current.path.length > 1) go(back(now.current.path));
+    else onShut();
+  }, [whole, setWhole, go, onShut]);
+
+  const room = sideRoom(window);
+  const width = clampSize(size, SIDE, room);
+  const all = whole && !!shown;
+  return { shown, far: path.at(-2) ?? null, whole: all, width, covers: !shown ? 0 : all ? window : width, room, open, carry, onGo, onBack, onShut, onWhole: setWhole, onWidth };
+}

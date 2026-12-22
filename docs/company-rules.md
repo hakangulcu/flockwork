@@ -42,8 +42,8 @@ Only `version` is needed. What is left out has no rule.
 | Word | Meaning |
 |---|---|
 | `version` | `1` |
-| `note` | A text that Settings shows with the rules |
-| `vendors` | Any of `"claude"`, `"gemini"`, `"grok"`, `"local"` (models on this Mac or a server). A chat on Grok is only told not to push: the app does not stop it |
+| `note` | A text that Settings shows with the rules, and that each refusal ends with, such as whom to ask |
+| `vendors` | Any of `"claude"`, `"gemini"`, `"grok"`, `"codex"`, `"local"` (models on this Mac or a server) |
 | `accounts` | An account must fit one entry. In an entry all of these must be true: `vendor`, `emailDomain`, `organisation`, `plan` (as Settings shows it), `server` (the host of a local model's address), `name` |
 | `models` | Model ids or names; `*` stands for any letters |
 | `permissionModes` | Any of `"auto"` (Auto), `"accept_edits"` (Accept edits), `"manual"` (Ask first). Ask first is always allowed |
@@ -65,11 +65,11 @@ Only `version` is needed. What is left out has no rule.
 
 It guards the app, not the Mac. Someone who wants to get around it can.
 
-- **A CLI that is started by hand** in a terminal (`claude`, `agy`) is outside its reach, and so is one that a chat starts with a shell command. For Claude Code, set its own managed settings too. Where the rules refuse a chat, the `claude` of the shell setup starts plain Claude Code.
+- **A CLI that is started by hand** in a terminal (`claude`, `agy`, `grok`, `codex`) is outside its reach, and so is one that a chat starts with a shell command. For Claude Code, set its own managed settings too. Where the rules refuse a chat, the `claude` of the shell setup starts plain Claude Code.
 - **The app runs from source.** Who changes its code can take the check out.
-- **An account's name proves little.** The app gives a name in `accounts` to no other account, but a folder with such a name, or `accounts.json`, can be changed by hand. Use `organisation` or `emailDomain`: the CLI reports them, and the app asks again before a chat's CLI starts, at most once a minute. If you sign in as somebody else while a chat runs, the app sees that only when its CLI starts the next time, or when it next checks the account.
+- **An account's name proves little.** The app gives a name in `accounts` to no other account, but a folder with such a name, or `accounts.json`, can be changed by hand. Use `organisation` or `emailDomain`: the CLI reports them, and the app asks again before a chat's CLI starts and before it refuses one for its sign-in, at most once a minute. Where the CLI gives no answer, no chat starts there. If you sign in as somebody else while a chat runs, the app sees that only when its CLI starts the next time, or when it next checks the account.
 - **Claude Code's own settings files can hold a key or another server** (`env`, `apiKeyHelper`) or put another model behind a name, which it then uses in place of what the app set. The app checks only the environment it was started in. Managed settings of Claude Code can fix these.
-- **A push is hard to stop.** Every chat is told not to push. Claude, and Gemini on its own screen, also refuse `git push` and `gh pr create`. A script that pushes gets through, and so does a Gemini chat without a screen, or a Grok chat, that does not listen. Protect the branches on the server.
+- **A push is hard to stop.** Every chat is told not to push. Claude, and Gemini on its own screen, also refuse `git push` and `gh pr create`. Grok, Codex and a Gemini chat without a screen are only told, and nothing stops one that does not listen. A script that pushes gets through too. Protect the branches on the server.
 - **Chats work beyond their folder.** A rule for a folder counts for chats that start in it, or in a folder that holds it. A shell command elsewhere can still read it, and a second copy of the repository elsewhere has no rule.
 - **Subagents choose their model themselves**, and the app does not stop that.
 - **The record is a file of the user's**, who can delete it.

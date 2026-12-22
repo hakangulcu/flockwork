@@ -15,12 +15,13 @@ import { appCommand, commandsOf, type Answer, type Choice } from '../slash';
 import { useBeside } from '../state/live';
 import { useSession } from '../state/session';
 import { LoadLines, present } from '../state/transcript';
-import { Icon, accColor } from './icons';
+import { Icon, Mark, accColor } from './icons';
 import { ALLOW_HOLD_MS } from '../allowGuard';
 import { AllowButton, RequestButton } from './AllowButton';
 import { Markdown } from './Markdown';
 import { ToolInput } from './writePreview';
 import { useCut } from './useCut';
+import { About, AllowRead, WholeRequest, askedText, useRead, type ReadWith } from './WholeRequest';
 import { Actions, Button, Chip, IconButton, Input, MessageBar, Textarea } from './parts';
 import './chat.css';
 
@@ -181,6 +182,7 @@ interface ComposerProps {
   onDrafted?(): void;
   footer?: React.ReactNode;
   term?: boolean; // the prompt of the terminal
+  files?: boolean; // a button that chooses images too
   onApp(what: 'new' | 'resume', c: Chat): void; // "/new" and "/resume": the app's dialogs
   onSay?(command: string, text: string): void; // the terminal's lines; without it what a command did shows below the input
 }
@@ -439,6 +441,22 @@ export function Composer(props: ComposerProps) {
             &gt;
           </span>
         )}
+        {props.files && (
+          <label className="ui-icon-button add-file" title={imageRefusal(model, c) ?? 'Add images. You can also paste them or drop them here.'}>
+            <Icon name="plus" />
+            <input
+              type="file"
+              multiple
+              accept="image/png,image/jpeg,image/gif,image/webp"
+              aria-label="Add images"
+              disabled={c.openElsewhere}
+              onChange={(e) => {
+                add([...(e.target.files ?? [])]);
+                e.target.value = '';
+              }}
+            />
+          </label>
+        )}
         <Textarea
           ref={box}
           rows={1}
@@ -540,7 +558,9 @@ interface PermissionProps {
   requestId: string; // of the chat and its request
   tool: string;
   input: unknown;
+  about?: ReadWith; // where it runs and what it does: read with it
   of?: number; // so many wait, this one first
+  whole?: boolean; // all of it shows from the start: Allow takes a press once its end was in sight
   onAnswer(allow: boolean): void;
 }
 // A card for each request: one that was opened must not leave the next one open.
@@ -548,34 +568,18 @@ export const PermissionCard = (props: PermissionProps) => <Permission key={props
 
 // Allow only for what can be read: it stands there when all of the request does. Else "See what" opens all of it, and Allow
 // takes a press once the user has seen its end. The buttons stay in view while the text scrolls.
-function Permission({ requestId, tool, input, of = 1, onAnswer }: PermissionProps) {
-  const [all, setAll] = useState(false);
-  const [box, cut] = useCut<HTMLDivElement>(`${tool} ${inputText(tool, input)}`);
+function Permission({ requestId, tool, input, about, of = 1, whole: at1, onAnswer }: PermissionProps) {
+  const [all, setAll] = useState(!!at1);
+  const asked = { tool, input, about };
+  const [box, cut] = useCut<HTMLDivElement>(askedText(asked));
   const whole = !cut && !writePreview(tool, input)?.rest.length;
-  const [seen, setSeen] = useState(false); // all of it, down to its end
-  const text = useRef<HTMLDivElement | null>(null);
-  const both = useCallback((el: HTMLDivElement | null) => {
-    text.current = el;
-    box(el);
-  }, [box]);
-  const look = () => {
-    const el = text.current;
-    if (el?.clientHeight && el.scrollHeight - el.scrollTop - el.clientHeight < 8) setSeen(true);
-  };
+  const reading = useRead(all ? asked : null);
   const card = useRef<HTMLDivElement>(null);
   const open = (on: boolean) => {
     card.current?.focus({ preventScroll: true }); // the button that was pressed goes
     setAll(on);
   };
-  useLayoutEffect(() => {
-    setSeen(false);
-    if (!all) return;
-    look();
-    const ro = new ResizeObserver(look);
-    ro.observe(text.current!);
-    return () => ro.disconnect();
-  }, [all]);
-  useEscape(all, card, () => setAll(false)); // back to the short card only
+  useEscape(all && !at1, card, () => setAll(false)); // back to the short card only
   return (
     <div className="permit" ref={card} tabIndex={-1} role="group" aria-label={`Asks you: wants to ${wantsTo(tool)}`}>
       <div className="ask-top">
@@ -583,17 +587,19 @@ function Permission({ requestId, tool, input, of = 1, onAnswer }: PermissionProp
         {of > 1 && <small>1 of {of}</small>}
       </div>
       <h3>Wants to {wantsTo(tool)}</h3>
-      <div
-        className={all ? 'req all' : cut ? 'req short cut' : 'req short'}
-        ref={both}
-        tabIndex={all ? 0 : undefined}
-        onScroll={all ? look : undefined}
-      >
-        <ToolInput tool={tool} input={input} all={all} />
-      </div>
+      {all ? (
+        <WholeRequest className="req all" reading={reading} {...asked} />
+      ) : (
+        <div className={cut ? 'req short cut' : 'req short'} ref={box}>
+          {about && <About about={about} />}
+          <ToolInput tool={tool} input={input} />
+        </div>
+      )}
       <Actions>
-        {all || whole ? (
-          <AllowButton requestKey={`${requestId}:${all}`} disabled={all && !seen} onAllow={() => onAnswer(true)} />
+        {all ? (
+          <AllowRead reading={reading} requestKey={requestId} onAllow={() => onAnswer(true)} />
+        ) : whole ? (
+          <AllowButton requestKey={`${requestId} ${askedText(asked)}`} onAllow={() => onAnswer(true)} />
         ) : (
           <Button kind="filled" aria-expanded={false} title="All that it asks for, and Allow or Deny" onClick={() => open(true)}>
             See what
@@ -602,7 +608,7 @@ function Permission({ requestId, tool, input, of = 1, onAnswer }: PermissionProp
         <RequestButton requestKey={requestId} onPress={() => onAnswer(false)}>
           Deny
         </RequestButton>
-        {all && <Button onClick={() => open(false)}>Less</Button>}
+        {all && !at1 && <Button onClick={() => open(false)}>Less</Button>}
       </Actions>
     </div>
   );
@@ -619,7 +625,7 @@ interface QuestionProps {
   raw: string | null;
   of?: number; // so many wait, this one first
   field?: boolean; // the text field below takes an own answer to a question that comes alone
-  onAnswer(answers: Record<string, string> | null): void;
+  onAnswer(answers: Record<string, string> | null): void | Promise<boolean>; // whether the engine took it
 }
 // A card for each request, wherever it stands: what was picked for one must never be there for the next.
 export const QuestionCard = (props: QuestionProps) => <Question key={props.id} {...props} />;
@@ -643,6 +649,8 @@ function Question(props: QuestionProps) {
   const answerOf = (i: number) => own[i]?.trim() || (picked[i] ?? []).join(', ');
   const ready = questions.length > 0 && questions.every((_, i) => answerOf(i));
   const [shownAt] = useState(Date.now);
+  // What he wrote goes only when it arrived.
+  const send = (answers: Record<string, string> | null) => void Promise.resolve(onAnswer(answers)).then((ok) => ok && drafts.delete(id));
   const one = questions.length === 1;
   const [below] = useState(() => !!field && one && !drafts.get(id)?.own[0]); // what was typed into its own field stays there
   const pick = (i: number, q: UserQuestion, label: string) => {
@@ -687,11 +695,11 @@ function Question(props: QuestionProps) {
       </div>
       <Actions>
         {questions.length > 0 && (
-          <RequestButton requestKey={id} kind="filled" disabled={!ready} onPress={() => onAnswer(Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)])))}>
+          <RequestButton requestKey={id} kind="filled" disabled={!ready} onPress={() => send(Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)])))}>
             Answer
           </RequestButton>
         )}
-        <RequestButton requestKey={id} title="Tell the chat you will not answer, so it goes on" onPress={() => onAnswer(null)}>
+        <RequestButton requestKey={id} title="Tell the chat you will not answer, so it goes on" onPress={() => send(null)}>
           Skip
         </RequestButton>
       </Actions>
@@ -710,7 +718,7 @@ export function FromChat({ model, c, from, text, id, onOpen }: { model: Model; c
       <div className="who">
         {a && (
           <span className="own" title={a.name}>
-            <Icon name={a.look.icon} />
+            <Mark account={a} />
           </span>
         )}
         {f && model.chat(from) ? (

@@ -174,6 +174,9 @@ const CUT_OFF = 'Cut off when the app quit: your last message may not have been 
 
 export const describeTool = (name: string, input: unknown): string => describe(name, input, preview);
 
+// In place of what is counted, while the first look at the open chats goes on (AppState.readsOpenChats).
+export const STILL_READING = 'Still reading the chats on this Mac';
+
 // What a permission request is for, after "wants to", and one that is no longer open.
 export const wantsTo = (tool: string): string => (tool === 'Bash' ? 'run a command' : tool === GIVE_WORK ? 'give another chat work' : tool === GO_ON ? 'go on writing to another chat' : `use ${tool}`);
 export const askedTo = (tool: string, input: unknown): string =>
@@ -477,22 +480,18 @@ export function modelLabelOf(id: string, models: ModelInfo[]): string {
   return matchModel(id, models)?.label ?? claudeLabel(id) ?? id;
 }
 
-// An account's limits for the status bar: the windows it reports, and when it last did.
-export function limitsText(_account: Account, l: AccountLimits | undefined, now: number): { parts: { label: string; left: number; resetsAt: string | null; over: boolean }[]; asOf: string | null; none: string | null } {
+// An account's limits for the status bar: the windows it reports, and when it last did. One that is over since then says
+// nothing about the next one, so no page names it.
+export function limitsText(_account: Account, l: AccountLimits | undefined, now: number): { parts: { label: string; left: number; resetsAt: string | null }[]; asOf: string | null; none: string | null } {
   const parts = [
     { label: '5h', w: l?.fiveHour },
     { label: 'week', w: l?.weekly },
-  ].flatMap(({ label, w }) => {
-    if (!w) return [];
-    // It has reset since the reading: all of it is left, and nobody has said when the next one ends.
-    const over = !!w.resetsAt && Date.parse(w.resetsAt) <= now;
-    return [{ label, left: over ? 100 : Math.max(0, 100 - Math.round(w.usedPct)), resetsAt: over ? null : w.resetsAt, over }];
-  });
+  ].flatMap(({ label, w }) => (w && !(w.resetsAt && Date.parse(w.resetsAt) <= now) ? [{ label, left: Math.max(0, 100 - Math.round(w.usedPct)), resetsAt: w.resetsAt }] : []));
   // reported false: the account's CLI cannot report limits at all.
   if (l?.reported === false) return { parts: [], asOf: null, none: 'limits not reported' };
   // No reading yet: wait for the first answer. A reading without these windows: not reported.
   if (!l) return { parts, asOf: null, none: 'limit not known yet' };
-  if (!parts.length) return { parts, asOf: null, none: 'limits not reported' };
+  if (!parts.length) return { parts, asOf: null, none: l.fiveHour || l.weekly ? 'limit not known now' : 'limits not reported' };
   // The engine keeps the last reading across restarts, with its time: one not refreshed for a while
   // (often from an earlier run) says when it is from.
   const old = now - Date.parse(l.updatedAt) > 15 * MIN;

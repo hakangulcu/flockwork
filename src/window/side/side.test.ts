@@ -1,0 +1,76 @@
+import { expect, test } from 'vitest';
+import type { AppState, Chat, ChatAgent, Message, PartOf, TranscriptEvent } from '../../shared/protocol';
+import { Model } from '../model';
+import { aroundOf, isSilent, standsOf } from './around';
+import { countOf, lettersOf, lineOf } from './letters';
+import { back, begin, further, shownOf, still } from './path';
+import { projectOf, type Thing } from './thing';
+
+const NOW = Date.parse('2026-12-22T14:00:00Z');
+const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
+const chat = (id: string, x: Partial<Chat> = {}): Chat => ({ id, name: id, projectId: 'p', taskId: null, parentId: null, state: 'idle', agents: undefined, ...x }) as Chat;
+const agent = (id: string, x: Partial<ChatAgent> = {}): ChatAgent => ({ id, parentId: null, callId: id, name: id, kind: '', state: 'working', step: null, startedAt: ago(30), endedAt: null, lastAt: ago(1), ...x });
+const letter = (id: string, from: string, to: string, min: number, x: Partial<Message> = {}): Message => ({ id, from, to, kind: 'tell', text: id, replyTo: null, status: 'delivered', reason: null, at: ago(min), ...x });
+const modelOf = (x: Partial<AppState>) => new Model({ accounts: [], limits: [], projects: [], tasks: [], chats: [], removedChats: [], messages: [], messagesHidden: 0, pairs: [], rules: [], ...x } as unknown as AppState, {}, new Set(), NOW);
+
+const [A, B]: Thing[] = [{ kind: 'chat', id: 'a' }, { kind: 'chat', id: 'b' }] as [Thing, Thing];
+const TALK: Thing = { kind: 'talk', a: 'a', b: 'b' };
+
+test('a press on the page begins the way anew, one inside goes further, and Esc goes back one step at a time', () => {
+  let path = begin([], A);
+  path = further(path, TALK);
+  path = further(path, B);
+  expect(shownOf(back(path))).toEqual(TALK);
+  // The same two in the other order are the same talk, and nothing is opened twice.
+  expect(further(path, { kind: 'talk', a: 'b', b: 'a' }).map((t) => t.kind)).toEqual(['chat', 'chat', 'talk']);
+  expect(begin(path, A)).toEqual([A]);
+  // What shows, pressed again at a line: the way back stays.
+  expect(begin(path, { kind: 'chat', id: 'b', seq: 7 })).toEqual([A, TALK, { kind: 'chat', id: 'b', seq: 7 }]);
+  // What is gone meanwhile is no step of the way.
+  expect(still(path, (t) => t !== TALK)).toEqual([A, B]);
+  expect(back(back(back(path)))).toEqual([]);
+});
+
+test('the words under a name say whom it leads, how its agents stand and with whom it writes, and lead there', () => {
+  const lead = chat('lead', { agents: [agent('x'), agent('y', { lastAt: ago(9) }), agent('z', { state: 'done', endedAt: ago(3) }), agent('f', { state: 'failed', endedAt: ago(2) }), agent('s', { state: 'stopped', endedAt: ago(2) })] });
+  const model = modelOf({ chats: [lead, chat('design', { startedBy: { chatId: 'lead', name: 'lead' } }), chat('other')], pairs: [{ a: 'design', b: 'lead', roundTrips: 0, sent: 2, got: 1, lastAt: ago(4) }, { a: 'lead', b: 'other', roundTrips: 0 }] });
+  const words = aroundOf(model, lead);
+  expect(words.map((w) => w.text)).toEqual(['Leads design', '2 agents at work', '1 silent', '1 failed', '1 finished', '1 stopped', '3 messages with design']);
+  expect(words[1]!.to).toEqual({ kind: 'team', chatId: 'lead', name: '2 agents', agentIds: ['x', 'y'] });
+});
+
+test('an agent that waits for its own agents is as silent as they are, and a time of another day has its day', () => {
+  const up = agent('up', { lastAt: ago(20) });
+  const all = [up, agent('mid', { parentId: 'up', lastAt: ago(15) }), agent('low', { parentId: 'mid', lastAt: ago(1) })];
+  expect(isSilent(up, NOW, all)).toBe(false);
+  expect(isSilent(up, NOW, all.slice(0, 2))).toBe(true);
+  expect(standsOf(agent('old', { state: 'done', startedAt: ago(24 * 60 + 12), endedAt: ago(24 * 60) }), NOW)).toMatch(/^Finished yesterday at .+, after 12 min$/);
+});
+
+test('a talk holds the letters of the two, the newest first, and counts also those that are not loaded', () => {
+  const messages = [letter('1', 'a', 'b', 9), letter('2', 'b', 'a', 8), letter('3', 'a', 'c', 7), letter('4', 'a', 'b', 6, { status: 'dropped' }), letter('5', 'a', 'b', 5, { byApp: true }), letter('6', 'b', 'a', 4, { kind: 'answer' })];
+  const model = modelOf({ chats: [chat('a'), chat('b'), chat('c')], messages, pairs: [{ a: 'a', b: 'b', roundTrips: 0, sent: 30, got: 9 }] });
+  expect(lettersOf(model, 'b', 'a').map((m) => m.id)).toEqual(['6', '2', '1']);
+  expect(countOf(model, 'b', 'a', 3)).toBe(39);
+});
+
+test('a letter leads to its line in a chat of 19,000 lines without reading all of them', async () => {
+  const PAGE = 120;
+  const all = Array.from({ length: 19_000 }, (_, i): TranscriptEvent => ({ chatId: 'b', seq: i + 1, at: ago((19_000 - i) / 60), item: i === 4_211 ? { type: 'user_text', text: 'hi', from: 'a', messageId: 'm' } : i === 9_000 ? { type: 'user_text', text: 'ho', from: 'a' } : { type: 'assistant_text', text: '.' } }));
+  let asked = 0;
+  const read = async (of: PartOf) => {
+    asked++;
+    const end = 'at' in of ? Math.min(all.length, of.at + PAGE / 2) : all.length;
+    return { events: all.slice(Math.max(0, end - PAGE), end) };
+  };
+  expect(await lineOf(letter('m', 'a', 'b', 0, { at: all[4_209]!.at }), [], read)).toBe(4_212);
+  expect(asked).toBeLessThan(12);
+  // One from outside the app has no id: the first line of its sender from then on.
+  expect(await lineOf(letter('n', 'a', 'b', 0, { at: all[8_990]!.at }), [], read)).toBe(9_001);
+  expect(await lineOf(letter('o', 'c', 'b', 0, { at: all[8_990]!.at }), [], read)).toBe(null);
+});
+
+test('everything that is open has a way to the map of its project, a task also before it has a chat', () => {
+  const model = modelOf({ tasks: [{ id: 't', projectId: 'q', status: 'open' }] as AppState['tasks'], chats: [chat('a'), chat('b')] });
+  expect([{ kind: 'task', id: 't' } as Thing, A, TALK, { kind: 'you' } as Thing].map((t) => projectOf(model, t))).toEqual(['q', 'p', 'p', undefined]);
+});

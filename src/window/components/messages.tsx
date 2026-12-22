@@ -7,7 +7,7 @@ import { firstSentence, preview } from '../markdown';
 import { Model, ago, clock, span } from '../model';
 import type { Limits } from '../state/sizes';
 import { Long } from './chat';
-import { Icon, accColor } from './icons';
+import { Icon, Mark, accColor } from './icons';
 import { Markdown } from './Markdown';
 import { Splitter } from './Splitter';
 import { AccountIcon, Actions, Button, IconButton, Sign, Word, useDrop } from './parts';
@@ -38,7 +38,7 @@ export function Who({ model, id, view }: { model: Model; id: Side; view?: string
   const where = view !== undefined && c.projectId !== view ? (model.project(c.projectId)?.name ?? '') : '';
   return (
     <b className="whom" style={{ '--c': accColor(a) } as React.CSSProperties} title={`${c.name}, ${a.name}${where && `, in ${where}`}`}>
-      <Icon name={a.look.icon} />
+      <Mark account={a} />
       <span>
         {where && <i>{where} / </i>}
         {c.name}

@@ -10,6 +10,7 @@ import { WITH_OLLAMA, gate, git, makeRepo, startHarness, type Harness, type Tool
 let h: Harness;
 afterEach(async () => {
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
   await h.close();
 });
 
@@ -30,6 +31,8 @@ const begin = async (chats: Record<string, string> = {}, opts: Parameters<typeof
   h = await startHarness({ policyCheckMs: 10, ...opts });
   return h.setup(chats, { task: opts.task });
 };
+const now = Date.now;
+const later = (minutes: number) => void vi.spyOn(Date, 'now').mockImplementation(() => now() + minutes * 60_000);
 const id = (name: string) => h.chat(name).id;
 const open = (projectId: string, more: object = {}) =>
   h.cmd<Chat>({ type: 'open_chat', projectId, taskId: null, parentId: null, name: 'New', accountId: h.account('Claude Work').id, model: 'sonnet', effort: null, permissionMode: 'manual', firstMessage: null, ...more });
@@ -159,6 +162,7 @@ describe('what the user does', () => {
     await expect(open(projectId)).rejects.toThrow('allow only the models sonnet, and ANTHROPIC_DEFAULT_SONNET_MODEL is set where this app was started');
     vi.stubEnv('ANTHROPIC_DEFAULT_SONNET_MODEL', undefined);
     h.claude.probeAs = { 'Claude Work': { email: 'ann@home.org' } }; // signed in as somebody else, in a terminal
+    later(2);
     await open(projectId, { name: 'Late' });
     await h.waitFor(() => h.chat('Late').state === 'crashed', 'the start to be refused');
     expect(h.claude.started.map((s) => s.name)).not.toContain('Late');
@@ -367,6 +371,67 @@ it('a chat of a folder with rules keeps them in a task of another project, and a
   await say('Bank', 'go on');
   expect(h.turns.at(-1)!.prompt).toContain('Only the user brings a branch into its base branch');
   expect(h.claude.started.at(-1)!.options).toMatchObject({ permissionMode: 'manual', forbids: { push: true, auto: true } });
+});
+
+it('a sign-in that was refused is asked for again, at most once a minute, and one that cannot be found out starts nothing', async () => {
+  const { projectId } = await begin({ Beta: 'Claude Work' });
+  await put({ note: 'Questions: it@acme.com.', accounts: [{ emailDomain: 'example.com' }] });
+  h.claude.probeAs = { 'Claude Work': { email: 'ann@home.org' } };
+  await h.engine.probeAccounts();
+  const send = (text: string) => h.cmd({ type: 'send', chatId: id('Beta'), text });
+  const why = 'and "Claude Work" is not one (Questions: it@acme.com).';
+  await expect(send('one')).rejects.toThrow(why);
+  h.claude.probeAs = {}; // signed in right again, in a terminal
+  await expect(send('two')).rejects.toThrow(why); // asked just now
+  later(2);
+  await say('Beta', 'three');
+  h.claude.probeFails.add('Claude Work');
+  later(4);
+  await open(projectId, { name: 'Late' });
+  await h.waitFor(() => h.chat('Late').state === 'crashed', 'the start to be refused');
+  expect(h.events.some((e) => e.type === 'notify' && e.body.includes('the app does not know who is signed in on "Claude Work"'))).toBe(true);
+});
+
+// A chat of a folder with these rules that codes in a task of another project.
+async function bank(rules: object): Promise<{ root: string; taskId: string }> {
+  const { projectId, taskId } = await begin({ Gem: 'Gemini' }, { task: true });
+  const root = path.join(h.dataDir, 'git', 'Bank');
+  mkdirSync(root);
+  const { repo } = makeRepo(root);
+  await put({ folders: [{ path: root, ...rules }] });
+  h.claude.existing = [{ ...outside('Claude Work', 's-1', repo), title: 'Bank' }];
+  await h.cmd({ type: 'import_chats', projectId, taskId, items: [{ accountId: h.account('Claude Work').id, sessionId: 's-1', coder: true }] });
+  return { root, taskId: taskId! };
+}
+
+it('a chat that knows a folder with rules opens no other one past them, nor does one that it opened', async () => {
+  const { root } = await bank({ vendors: ['claude'] });
+  const no = `the company's rules for ${root} allow only Claude, not Gemini`;
+  expect((await call('Bank', 'open_chat', { name: 'Kid', purpose: 'x', account: 'Gemini', reason: 'r' })).text).toBe(`Refused: ${no}.`);
+  expect((await call('Bank', 'open_chat', { name: 'Kid', purpose: 'x', account: 'Claude Work', reason: 'r' })).isError).toBe(false);
+  expect((await call('Kid', 'open_chat', { name: 'Grandkid', purpose: 'x', account: 'Gemini', reason: 'r' })).text).toBe(`Refused: ${no}.`);
+});
+
+it('what a chat takes along to another account does not say that it may push, where the company forbids it', async () => {
+  const { taskId } = await bank({ push: false });
+  await h.cmd({ type: 'set_rules', rules: { ...emptyRuleSet({ level: 'task', taskId }), mayPublish: true } });
+  await say('Bank', 'hello');
+  await h.cmd({ type: 'move_chat_account', chatId: id('Bank'), accountId: h.account('Gemini').id });
+  await say('Bank', 'go on');
+  const { prompt } = h.turns.filter((t) => t.chat === 'Bank').at(-1)!;
+  expect(prompt).toContain('Only the user brings a branch into its base branch.');
+  expect(prompt).not.toContain('allows it to push');
+});
+
+it('at a limit it says that the company forbids the move, where nothing else does', async () => {
+  await begin({ Alpha: 'Claude Work' });
+  await h.cmd({ type: 'set_rules', rules: { ...emptyRuleSet({ level: 'app' }), handover: { mode: 'order', accounts: [h.account('Claude Personal').id] } } });
+  await put({ moveToOtherAccount: false });
+  h.scripts.set('Alpha', (_p, ctx) => (ctx.emit({ type: 'account_limit', resetsAt: '2099-01-01T00:00:00Z' }), ''));
+  await h.cmd({ type: 'send', chatId: id('Alpha'), text: 'work' });
+  await h.waitFor(() => h.chat('Alpha').state === 'account_limit', 'the limit');
+  await h.waitFor(() => h.events.some((e) => e.type === 'notify' && e.body.includes("The company's rules do not let work move to another account")), 'the reason');
+  expect(await notes('Alpha')).not.toContain('No allowed account');
 });
 
 it('what is changed in the app\'s own data counts for nothing at the next start', async () => {

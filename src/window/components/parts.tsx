@@ -5,7 +5,7 @@ import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, us
 import type { Account } from '../../shared/protocol';
 import { useEscape } from '../escape';
 import type { Shape } from '../model';
-import { Icon, accColor, type IconName } from './icons';
+import { Icon, Mark, accColor, type IconName } from './icons';
 
 const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(' ');
 
@@ -114,9 +114,12 @@ const step = (list: HTMLElement | null) => (e: React.KeyboardEvent) => {
 };
 
 function MenuList({ label, items, onPicked, ...rest }: { label: string; items: readonly MenuItem[]; onPicked(): void } & ComponentPropsWithRef<'div'>) {
+  // While it is open its lines never move: one that is gone stays in its place, greyed, and a new one comes the next time.
+  const [first] = useState(items);
+  const lines = first.map((x) => (x === 'line' ? x : (items.find((y): y is Exclude<MenuItem, 'line'> => y !== 'line' && y.label === x.label) ?? { ...x, disabled: true })));
   return (
     <div className="ui-menu" role="menu" aria-label={label} {...rest}>
-      {items.map((x, i) =>
+      {lines.map((x, i) =>
         x === 'line' ? (
           <hr key={i} />
         ) : (
@@ -218,7 +221,7 @@ export function Chip({ is, tone, small, title, className, children }: { is?: Sha
 export function AccountIcon({ account, tile, state }: { account: Pick<Account, 'name' | 'look'>; tile?: boolean; state?: Shape }) {
   return (
     <span className={cx('ui-account', tile && 'tile')} role="img" aria-label={account.name} title={account.name} style={{ '--c': accColor(account) } as React.CSSProperties}>
-      <Icon name={account.look.icon} />
+      <Mark account={account} />
       {state && <Sign is={state} />}
     </span>
   );

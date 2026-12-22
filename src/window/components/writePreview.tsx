@@ -17,7 +17,7 @@ function Rows({ rows, edit }: { rows: DiffRow[]; edit: boolean }) {
   );
 }
 
-// all: with every line open.
+// all: every line is there, and nothing folds: Allow counts once the end of it was seen.
 export function ToolInput({ tool, input, all }: { tool: string; input: unknown; all?: boolean }) {
   const p = writePreview(tool, input);
   const too = asksToo(tool, input).map((t) => (
@@ -38,10 +38,10 @@ export function ToolInput({ tool, input, all }: { tool: string; input: unknown; 
       {too}
       {p.path && <code className="literal">{literal(p.path)}</code>}
       <pre className="writes literal" aria-label={p.edit ? 'What it will change' : 'What it will write'}>
-        {p.head.length ? <Rows rows={p.head} edit={p.edit} /> : '(empty)'}
+        {p.head.length ? <Rows rows={all ? [...p.head, ...p.rest] : p.head} edit={p.edit} /> : '(empty)'}
       </pre>
-      {p.rest.length > 0 && (
-        <details className="writes" open={all}>
+      {!all && p.rest.length > 0 && (
+        <details className="writes">
           <summary>
             {p.rest.length} more {p.rest.length === 1 ? 'line' : 'lines'}, {p.total} in all
           </summary>

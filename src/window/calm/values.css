@@ -1,0 +1,53 @@
+/* The new language in named values: colours, type, cards. The map, Home and All projects use only these, by these names; a change
+   here goes everywhere. Light first, dark second. Colour says only who it is; yellow only: waits for him; red only: failed.
+   Text on --c-ground and --c-card has a contrast of 4.5:1 or more, in every colour here. No word is smaller than 12px.
+   The colours that the map paints with are registered, so that a canvas reads them as plain rgb. */
+@property --c-ground{syntax:"<color>";inherits:true;initial-value:#111315}
+@property --c-card{syntax:"<color>";inherits:true;initial-value:#1b1e21}
+@property --c-line{syntax:"<color>";inherits:true;initial-value:#333}
+@property --c-edge{syntax:"<color>";inherits:true;initial-value:#444}
+@property --c-ink{syntax:"<color>";inherits:true;initial-value:#edeff1}
+@property --c-ink1{syntax:"<color>";inherits:true;initial-value:#cdd1d6}
+@property --c-ink2{syntax:"<color>";inherits:true;initial-value:#b2b8bf}
+@property --c-ink3{syntax:"<color>";inherits:true;initial-value:#959ca4}
+@property --c-claude{syntax:"<color>";inherits:true;initial-value:#f0895c}
+@property --c-gemini{syntax:"<color>";inherits:true;initial-value:#6aa5ff}
+@property --c-codex{syntax:"<color>";inherits:true;initial-value:#4fc58c}
+@property --c-failed{syntax:"<color>";inherits:true;initial-value:#ff6a6a}
+@property --c-waits{syntax:"<color>";inherits:true;initial-value:#f3c44b}
+@property --c-waits-edge{syntax:"<color>";inherits:true;initial-value:#f3c44b}
+@property --c-waits-tint{syntax:"<color>";inherits:true;initial-value:#f3c44b0d}
+@property --c-lift{syntax:"<color>";inherits:true;initial-value:#0005}
+
+:root{
+  /* Light is paper: the ground is grey enough that a white card lies on it. Dark is not its mirror, each side has its own steps.
+     surfaces: the page, a bar, a card, a quiet block on a card, code and commands
+     (sunk in), what floats over all (menus, dialogs, tips), a terminal */
+  --c-ground:light-dark(#f3f3f1,#111315);--c-bar:light-dark(#f9f9f8,#16181b);--c-card:light-dark(#ffffff,#1b1e21);
+  --c-soft:light-dark(#f5f5f3,#25292d);--c-well:light-dark(#f7f7f5,#121416);--c-float:light-dark(#ffffff,#24282c);--c-screen:light-dark(#ffffff,#0d0f11);
+  /* lines: between rows, around cards and controls */
+  --c-line:light-dark(rgb(25 26 28/.12),rgb(255 255 255/.085));--c-edge:light-dark(rgb(25 26 28/.24),rgb(255 255 255/.16));
+  /* on any surface: under the pointer, chosen */
+  --c-hover:light-dark(rgb(25 26 28/.05),rgb(255 255 255/.06));--c-pick:light-dark(rgb(25 26 28/.09),rgb(255 255 255/.11));
+  /* words: what matters, names, sentences, times and what is over; and what cannot be pressed now */
+  --c-ink:light-dark(#191a1c,#edeff1);--c-ink1:light-dark(#35383c,#cdd1d6);--c-ink2:light-dark(#4b4f54,#b2b8bf);--c-ink3:light-dark(#5f6368,#959ca4);--c-off:light-dark(#8a8d91,#6d747b);
+  /* who it is */
+  --c-claude:light-dark(#b54400,#f0895c);--c-gemini:light-dark(#1f5fd0,#6aa5ff);--c-codex:light-dark(#0f7446,#4fc58c);
+  /* what calls him: broken; a word, an edge and a breath of yellow; the one filled button and the words on it */
+  --c-failed:light-dark(#c4262b,#ff6a6a);
+  --c-waits:light-dark(#7d5800,#f3c44b);--c-waits-edge:light-dark(#b38000,#f3c44b);--c-waits-tint:light-dark(rgb(240 185 40/.05),rgb(243 196 75/.05));
+  --c-waits-fill:light-dark(#efb73b,#f3c44b);--c-on-waits:#1b1602;
+  /* the lines that a change adds and removes */
+  --c-added:light-dark(#e7f1ea,#1a2f25);--c-removed:light-dark(#f8e9e8,#382325);
+
+  /* type. A name of a card, the sentence at the top of a page, the title of a side, words, small words. Weights 400, 500, 600 */
+  --c-font:-apple-system,"SF Pro Text",system-ui,sans-serif;
+  --c-top:600 20px/26px var(--c-font);--c-title:600 19px/25px var(--c-font);--c-name:600 18px/24px var(--c-font);
+  --c-words:400 14px/21px var(--c-font);--c-small:400 13px/20px var(--c-font);
+
+  /* cards and sides */
+  --c-r-card:14px;--c-r-tip:10px;--c-r-control:7px;--c-pad:22px;
+  --c-lift:light-dark(rgb(25 26 28/.08),rgb(0 0 0/.35)); /* under a card: 0 8px 26px */
+  --c-float-lift:0 12px 36px light-dark(rgb(25 26 28/.17),rgb(0 0 0/.48));--c-veil:light-dark(rgb(25 26 28/.26),rgb(0 0 0/.52)); /* under what floats; over the page behind a dialog */
+  --c-side:460px;--c-side-pad:28px;--c-side-lift:0 24px 60px light-dark(rgb(25 26 28/.15),rgb(0 0 0/.45));
+  --c-slide:.32s cubic-bezier(.2,.8,.2,1)}

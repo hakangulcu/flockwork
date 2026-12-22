@@ -1,11 +1,12 @@
 // The parts around the map: the chat tree and the status bar.
+import { countOf } from '../counts';
 import { useEffect, useRef, useState } from 'react';
 import type { NewBuild, NotesOff, OrchestratorBridge } from '../../main/bridge';
 import { usedAccount, type Account, type Chat, type Id } from '../../shared/protocol';
 import { holds } from '../../shared/text';
 import type { ConnectionStatus } from '../state/client';
 import { useSession } from '../state/session';
-import { Model, clock, isRunning, limitsText, resetTime } from '../model';
+import { clock, isRunning, isWorking, limitsText, Model, resetTime, STILL_READING } from '../model';
 import { fullUntil } from '../home';
 import { fullWords, howMuch, paceWords } from '../accountWords';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
@@ -451,7 +452,7 @@ export function StatusBar({ model, needs, status, engineNote, hidden, onNeeds, o
   onSetup(): void;
   children: React.ReactNode; // the messages
 }) {
-  const works = model.chats.filter((c) => model.live(c) && model.atWork(c)).length;
+  const works = countOf(model).chats;
   return (
     <footer className="status" hidden={hidden}>
       {model.offline ? (
@@ -461,13 +462,13 @@ export function StatusBar({ model, needs, status, engineNote, hidden, onNeeds, o
         </span>
       ) : (
         <span>
-          <Sign is={works ? 'working' : 'done'} />
-          {works || 'Nothing'} at work
+          <Sign is={works || model.app.readsOpenChats ? 'working' : 'done'} />
+          {model.app.readsOpenChats ? STILL_READING : `${works ? `${works} ${works === 1 ? 'chat' : 'chats'}` : 'Nobody'} at work`}
         </span>
       )}
       {needs > 0 && (
         <button type="button" className="need" title="Goes to the next one (⌘J)" onClick={onNeeds}>
-          {needs} {needs === 1 ? 'needs' : 'need'} you
+          {needs} {needs === 1 ? 'waits' : 'wait'} for you
         </button>
       )}
       {children}
@@ -541,12 +542,12 @@ function Left({ a, model, onSetup }: { a: Account; model: Model; onSetup(): void
     <button type="button" className="lim" title={title} onClick={onSetup}>
       <Own account={a} all={model.accounts} />
       {/* Its CLI refuses turns, whatever the last numbers say. */}
-      {least?.left && full !== null ? (
+      {least?.left !== 0 && full !== null ? (
         <span className="out">full</span>
       ) : least && (
         <span className={howMuch(least.left).tone}>
           <i>{least.label} </i>
-          {howMuch(least.left).says}
+          {howMuch(least.left).says.replace(/%$/, '% left')}
         </span>
       )}
       {pace[0] && (
@@ -556,7 +557,7 @@ function Left({ a, model, onSetup }: { a: Account; model: Model; onSetup(): void
         </span>
       )}
       {l.asOf && <span className="asof">as of {clock(l.asOf)}</span>}
-      {l.none && <span className="none">{l.none}</span>}
+      {l.none && full === null && <span className="none">{l.none}</span>}
     </button>
   );
 }

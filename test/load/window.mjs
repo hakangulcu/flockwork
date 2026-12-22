@@ -17,6 +17,8 @@ BrowserWindow.prototype.show = () => ((hidden = false), throttle());
 BrowserWindow.prototype.focus = () => {};
 BrowserWindow.prototype.hide = () => ((hidden = true), throttle());
 
+// page.js reads the earlier pages (Settings, Look). The window reads that choice as it loads.
+const EARLIER = `localStorage.getItem('look:earlier') === 'true' || (localStorage.setItem('look:earlier', 'true'), location.reload(), false)`;
 const page = fs.readFileSync(path.join(import.meta.dirname, 'page.js'), 'utf8');
 const control = net.connect(LOAD_CONTROL);
 const tell = (m) => control.write(`${JSON.stringify(m)}\n`);
@@ -27,7 +29,10 @@ app.on('browser-window-created', (_e, w) => {
   w.webContents.setBackgroundThrottling(false);
   w.webContents.on('dom-ready', () => {
     if (!w.webContents.getURL().startsWith('app:')) return;
-    w.webContents.executeJavaScript(page).then(() => tell({ type: 'page' }), () => {});
+    w.webContents
+      .executeJavaScript(EARLIER)
+      .then((is) => is && w.webContents.executeJavaScript(page).then(() => tell({ type: 'page' })))
+      .catch(() => {});
   });
 });
 let rest = '';

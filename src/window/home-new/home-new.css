@@ -1,0 +1,92 @@
+/* The new Home. Colours, type and corners: calm/values.css; the parts that all pages share: calm/parts.css. */
+.hn-box{position:relative;flex:1;display:flex;min-height:0;background:var(--c-ground)}
+.hn{flex:1;overflow:hidden auto;scrollbar-gutter:stable} /* a bar that comes makes no new places */
+.hn p,.hn h1,.hn h2{margin:0}
+.hn .c-said{overflow-wrap:anywhere}
+.hn ul{margin:0;padding:0;list-style:none}
+.hn-in{position:relative;display:flex;align-items:flex-start;min-height:100%;padding-bottom:40px}
+.hn-lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.hn-lines path{fill:none;stroke:var(--c-ink3);stroke-opacity:.75;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.hn-lines [data-is=waits]{stroke:var(--c-waits-edge);stroke-opacity:.65;stroke-width:2}.hn-lines [data-is=waits][data-first]{stroke-opacity:1;stroke-width:2.4}
+.hn-lines [data-is=failed]{stroke:var(--c-failed);stroke-opacity:1}
+
+/* him */
+.hn-head{position:absolute;left:32px;top:26px;max-width:720px}
+.hn-head h1{font:var(--c-top);letter-spacing:-.01em}.hn-head h1[data-asks]{color:var(--c-waits)}
+.hn-head p{margin-top:3px;color:var(--c-ink2);font:var(--c-words)}
+.hn-you{position:absolute;z-index:1;display:grid;place-items:center;width:56px;height:56px;margin-top:-28px;border-radius:50%;background:var(--c-ink);color:var(--c-ground);font:600 15px/1 var(--c-font)}
+.hn-order{position:absolute;transform:translateY(calc(-100% - 9px));text-align:left;color:var(--c-ink)}.hn-order span{display:block;font:var(--c-small);color:var(--c-ink3)}
+.hn-order:hover .c-said{text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}
+
+/* his chats */
+.hn-chats{flex:none;display:flex;flex-direction:column;align-items:flex-start}
+.hn-card{position:relative;scroll-margin:20px;max-width:100%;padding:18px var(--c-pad) 17px;border:1px solid var(--c-edge);border-radius:var(--c-r-card);background:var(--c-card);box-shadow:0 8px 26px var(--c-lift)}
+.hn-top{display:flex;align-items:center;gap:8px;height:20px;margin-bottom:7px;font:var(--c-small);color:var(--c-ink2)}
+.hn-top>*{flex:none}.hn-top>.hn-project{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hn-top>.c-time{margin-left:auto}
+.hn-project{position:relative;z-index:1;color:var(--c-ink2);font:var(--c-small)}.hn-project:hover{color:var(--c-ink);text-decoration:underline;text-underline-offset:3px}
+.hn-open{display:block;width:100%;text-align:left;color:inherit;outline:0}
+.hn-open::after{content:"";position:absolute;inset:0;border-radius:inherit}
+.hn-open:focus-visible::after{outline:2px solid var(--c-ink2);outline-offset:2px}
+.hn-card .c-name{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
+.hn-words{display:flex;gap:10px;margin-top:6px}
+/* what a chat at work says changes often: its card keeps its height, so nothing beside it moves */
+.hn-words[data-works]{height:42px}.hn-card[data-large] .hn-words[data-works]{height:75px}
+.hn-his{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin-top:8px!important;color:var(--c-ink2)}.hn-his b{color:var(--c-ink);font-weight:500}
+.hn-leads{margin-top:12px!important;font:600 13px/18px var(--c-font);color:var(--c-ink2)}
+.hn-leads[data-vendor=claude]{color:var(--c-claude)}.hn-leads[data-vendor=gemini]{color:var(--c-gemini)}.hn-leads[data-vendor=codex]{color:var(--c-codex)}
+.hn-small{margin-top:6px!important;font:var(--c-small);color:var(--c-ink2)}
+.hn-more{position:relative;z-index:1;display:inline-block;margin-top:10px;font:var(--c-small)}
+.hn-card[data-large]{padding:24px 28px 23px}.hn-card[data-large] .c-name{font:600 22px/28px var(--c-font)}.hn-card[data-large] .c-said{font:400 16px/25px var(--c-font);color:var(--c-ink)}
+.hn-card:has(.hn-open:hover){border-color:var(--c-ink3)}.hn-card[data-lit]{border-color:var(--c-ink2)}
+
+/* who waits: the only yellow. What stands still because it broke says so in red, on a card like any other */
+.hn-card[data-line=waits]{border-color:var(--c-waits-edge)}.hn-card[data-line=waits] .c-time{color:var(--c-waits)}
+.hn-card[data-line=waits][data-open]{border-width:1.6px;padding:20px 26px 24px;background:linear-gradient(var(--c-waits-tint) 0 0),var(--c-card)}.hn-card[data-open] .c-time{font-weight:600}
+.hn-what{margin-top:4px!important;color:var(--c-waits);font-weight:500}.hn-what[data-failed]{color:var(--c-failed)}
+.hn-since{margin-top:8px!important;color:var(--c-ink1)}
+.hn-question{margin-top:6px!important;color:var(--c-ink);font:var(--c-words);font-weight:500;overflow-wrap:anywhere}.hn-card[data-line=waits][data-open] .hn-question{margin-top:16px!important;font:600 20px/28px var(--c-font)}
+.hn-command{margin-top:6px!important;font:13px/20px var(--mono);overflow-wrap:anywhere}
+.hn-choices{margin:10px 0 4px;padding-left:22px;color:var(--c-ink1)}.hn-choices li{padding:3px 0 3px 4px}.hn-choices li::marker{color:var(--c-waits);font-weight:600}.hn-choices small{display:block;font:var(--c-small);color:var(--c-ink2)}
+.hn-ask{position:relative;z-index:1;margin-top:14px;--well:transparent;--text:var(--c-ink);--second:var(--c-ink2);--faint:var(--c-ink3);--line:var(--c-edge);--fill:var(--c-waits-fill);--on-fill:var(--c-on-waits);--hover:var(--c-hover);--pick:var(--c-waits-tint);--link:var(--c-ink1)}
+.hn-whole{max-height:min(420px,46vh);overflow:auto;overscroll-behavior:contain;padding:12px 14px;border:1px solid var(--c-line);border-radius:var(--c-r-control)}.hn-whole:focus-visible{outline:2px solid var(--c-ink2);outline-offset:2px}
+.hn-whole :is(code,pre){display:block;margin:0;font:13px/20px var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}.hn-whole .about{margin-bottom:8px;font:var(--c-small);color:var(--c-ink2)}
+.hn-ask .permit{gap:16px;margin:0;padding:0;background:none}.hn-ask .ask-top{display:none}.hn-ask .q h3{font:600 20px/28px var(--c-font)}
+.hn-ask .opt{padding:10px 14px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);background:var(--c-card)}.hn-ask .opt[aria-pressed=true]{box-shadow:none;border-color:var(--c-waits-edge);background:var(--c-waits-tint)}
+.hn-ask .ui-input{border:1px solid var(--c-edge);border-radius:var(--c-r-control);background:none}
+.hn-buttons{position:relative;z-index:1;display:flex;flex-wrap:wrap;align-items:center;gap:12px 16px;margin-top:14px;--text:var(--c-ink);--fill:var(--c-waits-fill);--on-fill:var(--c-on-waits);--hover:var(--c-hover);--link:var(--c-ink1)}
+.hn-buttons:has(>.ui-button:first-child:disabled)::after{content:"Read it to its end, then allow it";color:var(--c-ink2);font:var(--c-small)}
+.hn-card[data-line=failed] .hn-buttons{--fill:var(--c-ink);--on-fill:var(--c-ground)}
+.hn-go{height:34px;padding:0 16px;border-radius:var(--c-r-control);background:var(--c-ink);color:var(--c-ground);font:var(--c-words);font-weight:500}
+
+/* a low window */
+[data-dense] .hn-card{padding-block:12px}[data-dense] .hn-top{margin-bottom:4px}[data-dense] .hn-words,[data-dense] .hn-question,[data-dense] .hn-command{margin-top:3px!important}
+[data-dense] .hn-card[data-line=waits][data-open]{padding-block:16px 20px}[data-dense] .hn-leads{margin-top:8px!important}[data-dense] .hn-card:not([data-first]) .c-name{font-size:16px;line-height:21px}
+
+/* beside them: who else waits, what came out, who works */
+.hn-right{flex:none}
+.hn-right h2{font:600 14px/20px var(--c-font);color:var(--c-ink);margin-bottom:6px}.hn-right h2 small{margin-left:8px;font:var(--c-small);color:var(--c-ink2)}
+.hn-right>*+h2,.hn-right>*+div{margin-top:26px}
+.hn-mark{flex:none;margin-top:5px;fill:none;stroke:var(--c-ink2);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.hn-mark[data-is=failed]{stroke:var(--c-failed)}
+.hn-row{position:relative;scroll-margin:20px;display:grid;grid-template-columns:14px 1fr auto;gap:12px;margin:0 -12px;padding:9px 12px;border-radius:var(--c-r-tip)}
+.hn-row>.hn-mark,.hn-row>.c-sign,.hn-dot{margin-top:6px}.hn-dot{width:9px;height:9px;border-radius:50%;background:var(--c-waits-edge)}.hn-dot[data-is=failed]{background:var(--c-failed)}
+.hn-row:has(.hn-open:hover),.hn-row[data-lit]{background:var(--c-hover)}
+.hn-row .c-said{font:400 15px/22px var(--c-font);color:var(--c-ink1)}.hn-row[data-new] .c-said{font-weight:600;color:var(--c-ink)}.hn-row[data-new]>.hn-mark[data-is=came]{stroke:var(--c-ink)}
+.hn-row[data-failed] .c-said{color:var(--c-failed)}
+.hn-row .hn-small{margin-top:1px!important}.hn-row>.c-time{line-height:22px}
+.hn-row[data-cut]{margin-top:21px}.hn-row[data-cut]::before{content:"";position:absolute;top:-11px;left:12px;right:12px;border-top:1px solid var(--c-line)}
+.hn-older{padding:9px 0 0 26px;color:var(--c-ink2);font:var(--c-words)}.hn-older:hover{color:var(--c-ink)}
+[data-big] .hn-row:first-child .c-said{font:600 20px/28px var(--c-font)}[data-big] .hn-row:first-child>.hn-mark{margin-top:8px}[data-big] .hn-row:first-child>.c-time{line-height:28px}
+
+.hn-make{margin-right:14px}
+
+/* the first start */
+.hn-card[data-item=first]{width:100%}.hn-card textarea{width:100%;border:0;background:none;resize:none;outline:0;color:var(--c-ink);font:400 16px/24px var(--c-font)}
+.hn-chats>.hn-small{margin-top:0!important}
+
+/* little room: what came out stands under the cards */
+[data-under]{flex-direction:column}
+
+/* no room for the lines: one under the other */
+[data-narrow]{padding:26px 32px 40px;gap:24px}
+[data-narrow]>.hn-lines,[data-narrow]>.hn-you,[data-narrow]>.hn-order{display:none}
+[data-narrow]>.hn-head{position:static}[data-narrow]>section{width:100%;padding-top:0!important}[data-narrow] .hn-card{width:100%}

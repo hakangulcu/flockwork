@@ -1,0 +1,52 @@
+// What stands at the right of a page: one thing, near. It lies over the page's right edge, so that nothing of the page moves.
+import type { KeyboardEvent } from 'react';
+import { TaskSide } from '../calm/task/TaskSide';
+import { AgentSide } from './AgentSide';
+import { ChatSide } from './ChatSide';
+import { AgentsSide, OlderSide, TeamSide, YouSide } from './ListSide';
+import { TalkSide } from './TalkSide';
+import type { SideProps } from './parts';
+import { keyOf, type Thing } from './thing';
+import './side.css';
+
+export function OpenSide({ thing, ...s }: SideProps & { thing: Thing | null }) {
+  if (!thing) return null;
+  return (
+    <div className="s-all" onKeyDown={leaveField}>
+      <Shown key={keyOf(thing)} s={s} thing={thing} />
+    </div>
+  );
+}
+
+function Shown({ s, thing }: { s: SideProps; thing: Thing }) {
+  const c = 'chatId' in thing || thing.kind === 'chat' ? s.model.chat(thing.kind === 'chat' ? thing.id : thing.chatId) : undefined;
+  switch (thing.kind) {
+    case 'chat':
+      return c && <ChatSide s={s} thing={thing} c={c} />;
+    case 'task': {
+      const t = s.model.task(thing.id);
+      return t && <TaskSide s={s} thing={thing} t={t} />;
+    }
+    case 'agent':
+      return c && <AgentSide s={s} thing={thing} c={c} />;
+    case 'team':
+      return c && <TeamSide s={s} thing={thing} c={c} />;
+    case 'talk':
+      return <TalkSide s={s} thing={thing} />;
+    case 'you':
+      return <YouSide s={s} thing={thing} />;
+    case 'older':
+      return <OlderSide s={s} thing={thing} />;
+    default:
+      return <AgentsSide s={s} thing={thing} />;
+  }
+}
+
+// Esc in a field that holds words leaves only the field: they stay in it. From an empty one it goes on to App, one step back.
+function leaveField(e: KeyboardEvent) {
+  const el = e.target as HTMLElement;
+  if (e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing || !el.matches('textarea, input') || !(el as HTMLTextAreaElement).value || el.closest('.xterm')) return;
+  e.preventDefault();
+  e.stopPropagation();
+  (el.closest('.c-side')?.querySelector<HTMLElement>('.scroll') ?? el).focus({ preventScroll: true });
+}

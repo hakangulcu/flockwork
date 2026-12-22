@@ -235,10 +235,10 @@ describe('the line under the title', () => {
       const c = { ...chat, ...x };
       const m = new Model({ ...state.app!, chats: [c] }, {}, new Set(), NOW, {}, false, seen);
       const line = renderToStaticMarkup(createElement(StatusBar, { model: m, needs: 0, status: 'open', engineNote: '', onNeeds() {}, onSetup() {}, children: null })).replace(/<[^>]*>/g, ' ');
-      return [homeOf(m, none, ago(0)).line.split(' at work')[0], /(\S+)\s+at work/.exec(line)![1]];
+      return [homeOf(m, none, ago(0)).line.split(' at work')[0], /(\S+)(?:\s+chats?)?\s+at work/.exec(line)![1]];
     };
     expect(both({})).toEqual(['One chat is', '1']);
-    expect(both({ needs: [{ id: 'n1', what: 'Sign in to npm', mergeOf: null, at: ago(3) }] })).toEqual(['Nothing else is', 'Nothing']);
+    expect(both({ needs: [{ id: 'n1', what: 'Sign in to npm', mergeOf: null, at: ago(3) }] })).toEqual(['Nothing else is', 'Nobody']);
     const silent = { ...chat, quietSince: ago(9) };
     expect(both(silent, [troubleOf(silent)!])).toEqual(['One chat is', '1']);
   });
@@ -253,6 +253,8 @@ describe('the line under the title', () => {
     };
     expect(line({ fiveHour: { usedPct: 100, resetsAt: ago(-50) } })).toMatch(/5h\s+full/);
     expect(line({ fiveHour: { usedPct: 100, resetsAt: ago(1) } })).toMatch(/week\s+90%/); // it has reset since
+    expect(line({ fiveHour: { usedPct: 10, resetsAt: ago(1) }, weekly: { usedPct: 40, resetsAt: ago(1) } })).toMatch(/not known now(?!.*%)/s);
+    expect(line({ fiveHour: null, weekly: { usedPct: 40, resetsAt: ago(1) }, blockedUntil: ago(-50), blockedAt: ago(1) })).toMatch(/full(?!.*%)/s);
     expect(line({ fiveHour: { usedPct: 40, resetsAt: ago(-50) }, blockedUntil: ago(-50), blockedAt: ago(1) })).toMatch(/full(?!.*60%)/s);
   });
 
@@ -425,4 +427,14 @@ it('says at an account when it will be full at this pace, and nothing once that 
   expect(leftWords(model, a)).toContainEqual({ text: `full ${at} at this pace`, tone: 'low' });
   const old = new Model({ ...model.app }, {}, new Set(), NOW + 20 * 60_000);
   expect([l(old), paceWords(old, a)]).toEqual([[], []]);
+});
+
+it('says that it still reads the chats on this Mac in place of how many work, until it has read them', () => {
+  const { state, since } = day('calm');
+  const reads: ClientState = { ...state, app: { ...state.app!, readsOpenChats: true } };
+  expect(drawn(reads, since).text).toContain('Still reading the chats on this Mac.');
+  expect(drawn(reads, since).text).not.toMatch(/(is|are) at work/);
+  const read = drawn(reduce(reads, { type: 'open_chats_read' }), since).text;
+  expect(read).toBe(drawn(state, since).text);
+  expect(read).toMatch(/(is|are) at work/);
 });

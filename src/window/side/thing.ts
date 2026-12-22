@@ -1,0 +1,53 @@
+// What can be open at the right: one thing of the map, of Home or of All projects. A page only says which one was pressed
+// (onOpen); the side (OpenSide.tsx) shows it. Pure.
+import type { Chat, Id } from '../../shared/protocol';
+import type { Model } from '../model';
+
+export type Thing =
+  // seq: the line of its transcript to show first, as an answer or his order. A question is its chat: it stands in the foot.
+  | { kind: 'chat'; id: Id; seq?: number }
+  | { kind: 'agent'; chatId: Id; agentId: Id } // a result is the agent that gave it
+  | { kind: 'team'; chatId: Id; name: string; agentIds: readonly Id[] } // agents that a chat called for one purpose
+  | { kind: 'talk'; a: Id; b: Id } // all that two chats wrote each other, in any order
+  | { kind: 'task'; id: Id } // calm/task/TaskSide.tsx
+  | { kind: 'you' } // what he asked for, the newest first
+  | { kind: 'silent' | 'failed'; chatId?: Id } // agents of one chat, or of the project that shows
+  | { kind: 'older'; chatIds: readonly Id[] }; // chats at rest, by name
+
+// The same one, wherever it was pressed: what stays lit there, and under which its place is remembered.
+export function keyOf(t: Thing): string {
+  switch (t.kind) {
+    case 'chat':
+      return `chat ${t.id}`;
+    case 'task':
+      return `task ${t.id}`;
+    case 'agent':
+      return `agent ${t.chatId} ${t.agentId}`;
+    case 'team':
+      return `team ${t.chatId} ${t.name}`;
+    case 'talk':
+      return `talk ${[t.a, t.b].sort().join(' ')}`;
+    case 'silent':
+    case 'failed':
+      return `${t.kind} ${t.chatId ?? ''}`;
+    default:
+      return t.kind;
+  }
+}
+export const sameThing = (a: Thing | null, b: Thing | null): boolean => (a && b ? keyOf(a) === keyOf(b) : a === b);
+
+// The chats it is about: where "On the map" goes.
+export function chatsOf(model: Model, t: Thing): Chat[] {
+  const ids = t.kind === 'chat' ? [t.id] : t.kind === 'talk' ? [t.a, t.b] : 'chatId' in t && t.chatId ? [t.chatId] : [];
+  return ids.flatMap((id) => model.named(id) ?? []);
+}
+// The project whose map shows it. A task has one also without a chat.
+export const projectOf = (model: Model, t: Thing): Id | undefined => (t.kind === 'task' ? model.task(t.id) : chatsOf(model, t)[0])?.projectId;
+
+// Still there to be shown. An agent goes with its chat's next message; what he reads of it stays (AgentSide.tsx).
+export function isThere(model: Pick<Model, 'chat' | 'named' | 'task'>, t: Thing): boolean {
+  if (t.kind === 'chat') return !!model.chat(t.id);
+  if (t.kind === 'task') return !!model.task(t.id);
+  if (t.kind === 'talk') return !!model.named(t.a) && !!model.named(t.b);
+  return !('chatId' in t && t.chatId) || !!model.chat(t.chatId);
+}

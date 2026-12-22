@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
+import { HandOver } from '../calm/dialogs/HandOver';
 import type { Chat } from '../../shared/protocol';
 import { DemoEngine } from '../demo/engine';
 import { Model } from '../model';
@@ -13,8 +14,9 @@ import { spanOf } from './Record';
 afterEach(() => vi.unstubAllGlobals());
 
 it('a request offers no Allow until it is known that all of it can be read', () => {
-  const buttons = (input: unknown) => [...renderToStaticMarkup(createElement(PermissionCard, { requestId: 'c:1', tool: 'Bash', input, onAnswer() {} })).matchAll(/<button[^>]*>([^<]*)</g)].map((m) => m[1]);
-  expect(buttons({ command: 'npm test' })).toEqual(['See what', 'Deny']);
+  const buttons = (whole?: boolean) => [...renderToStaticMarkup(createElement(PermissionCard, { requestId: 'c:1', tool: 'Bash', input: { command: 'npm test' }, whole, onAnswer() {} })).matchAll(/<button([^>]*)>([^<]*)</g)].map((m) => (/ disabled=/.test(m[1]!) ? `(${m[2]})` : m[2]));
+  expect(buttons()).toEqual(['See what', 'Deny']);
+  expect(buttons(true)).toEqual(['(Allow)', 'Deny']); // all of it shows at once: until its end was in sight
 });
 
 it('a request says what its command or its change does not show: that it leaves the sandbox, that it replaces every place, and what the app does not know', () => {
@@ -57,9 +59,9 @@ it('New chat says beside its account how much is left, the tighter limit first',
     const model = new Model({ ...app, limits }, {}, new Set(), now);
     return renderToStaticMarkup(createElement(NewChatDialog, { model, projectId: app.projects[0]!.id, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onSetup() {} }));
   };
-  expect(html(38, 92)).toContain('<small><span class="low">week 8% left</span>, <span>5h 62%</span></small>');
-  expect(html(100, 40)).toMatch(/<small><span class="out">Full until [^<]+<\/span>, <span>week 60%<\/span><\/small>/);
-  expect(html(10, 20, { blockedUntil: at(30) })).toMatch(/<small><span class="out">Full until [^<]+<\/span>, <span>week 80%<\/span>, <span>5h 90%/); // refused, whatever the numbers say
+  expect(html(38, 92)).toMatch(/title="week 8% left, 5h 62%"[^]*<small data-is="low">8% of the week left, until [^<]+<\/small>/);
+  expect(html(100, 40)).toMatch(/title="Full until [^"]+, week 60%"[^]*<small data-is="full">Full until [^<]+<\/small>/);
+  expect(html(10, 20, { blockedUntil: at(30) })).toMatch(/<small data-is="full">Full until [^<]+<\/small>/); // refused, whatever the numbers say
 });
 
 it('Import shows project toggle and account pills, and DemoEngine imports multiple chats isolating failures', async () => {
@@ -112,8 +114,8 @@ it('New chat keeps the project and the place in reach where the rules allow no a
   expect(html).toContain(`aria-label="Project ${first!.name}"`);
   expect(html).toContain('aria-label="Place on its own"');
   expect(html).toContain(`The settings of ${first!.name} allow only Claude Personal`);
-  expect(html).not.toContain('aria-label="Account ');
-  expect(shown(second!.id)).toContain('aria-label="Account ');
+  expect(html).not.toContain('aria-label="Account"');
+  expect(shown(second!.id)).toContain('aria-label="Account"');
 });
 
 it('New chat asks for the project where none shows, and names it where one does', () => {
@@ -136,6 +138,34 @@ it('a record of some days begins with the first one and has all of the last one,
   expect(spanOf('own', '', '2026-12-31')).toEqual({ from: null, to: at(2027, 1, 1) });
   const t = new Date();
   expect(spanOf('7')).toEqual({ from: at(t.getFullYear(), t.getMonth() + 1, t.getDate() - 6), to: null });
+});
+
+it('New chat says what holds: an account whose models are not known, and a task whose code nobody writes', () => {
+  const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
+  const task = app.tasks.find((t) => t.status === 'open' && t.coderChatId)!;
+  task.coderChatId = null; // its coder was removed
+  for (const a of app.accounts) a.models = [];
+  vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k === 'newchat:where' ? JSON.stringify(`t:${task.id}`) : null) });
+  const html = renderToStaticMarkup(createElement(NewChatDialog, { model: new Model(app, {}), projectId: task.projectId, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onSetup() {} }));
+  expect(html).toContain('aria-label="Model its default model"');
+  expect(html).toContain(`Nobody writes the code of ${task.name} now`);
+  expect(html).not.toContain('start it as a new task');
+});
+
+it('Handing over a chat of a full account offers the one with room, and says what goes with it', () => {
+  const now = Date.parse('2026-12-17T12:00:00Z');
+  const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
+  const used: Record<string, number> = { 'acc-work': 100, 'acc-personal': 30, 'acc-gemini': 50 };
+  const at = (min: number) => new Date(now + min * 60_000).toISOString();
+  app.limits = app.accounts.map(({ id: accountId }) => ({ accountId, fiveHour: null, weekly: { usedPct: used[accountId] ?? 0, resetsAt: at(120) }, updatedAt: at(-1) }));
+  const c = app.chats.find((x) => x.accountId === 'acc-work' && !x.parentId)!;
+  Object.assign(c, { state: 'idle', waitingFor: null });
+  const html = () => renderToStaticMarkup(createElement(HandOver, { model: new Model(app, {}, new Set(), now), c, what: 'account', run: () => new Promise(() => {}), onClose() {} })).replace(/<!-- -->/g, '');
+  expect(html()).toContain('Move to Claude Personal</button>');
+  expect(html()).toContain('The whole conversation goes with it');
+  c.state = 'working';
+  expect(html()).toContain('Wait for its turn to end');
+  expect(html()).toMatch(/<button[^>]*disabled=""[^>]*>Move<\/button>/);
 });
 
 it('New chat, Import and Continue here say that the chat will run in Auto, and New chat only while it will', () => {
