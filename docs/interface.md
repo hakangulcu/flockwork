@@ -76,7 +76,7 @@ On a wide window the text and all else is larger: by a seventh from 2,000 points
 - **Chat** shows what was said, with the steps between folded into one line ("Read 4 files, changed 2, ran 2 commands") that opens to each step with its changes and output. What the chat asks stands in one card above the text field, except in the terminal, which asks itself. Point at a message for its time and **What happened**.
 - **A long chat opens with its newest lines.** The older ones come as you scroll up; **Go to the beginning**, at the top, shows the first ones at once.
 - **What happened** as a tab begins with the task in two to four lines: whether the tests passed, what changed, what is still open, what you decided. Below it is the course of the chat's last order, the newest at the bottom: orders, questions and answers, agents, commits and what failed, each with its time. The files it read or changed and the commands that went well are one line between them ("4 files read, 3 commands run"). **Open all of it** shows [the whole trail](#what-happened-the-trail-of-an-order).
-- **A chat's menu.** The band on top of a chat says its account and model, in the account's color. It opens one menu with the rest: account, model, effort, permissions, how full its memory is, **Start fresh with a summary**, handing over its chats, opening its folder in your editor, Finder or terminal, and **Remove from the map**.
+- **A chat's menu.** The **⋯** at the top of a chat opens one menu: account, model, effort, permissions, **Memory** (how full it is, and **Start fresh** with a summary), **Open its folder** (in your editor, Finder or terminal), **Its role and its chats** (whom it works for, handing over its chats, ending its CLI), and **Remove from the map**.
 - **At the foot of a chat** stands what it does now and for how long, with **Stop** beside it while something runs. What went wrong stands below the tabs, with what helps: **Restart**, **Move** or another model.
 
 - **It works like your terminal.** **Settings > Look** has the font, the size (10 to 20) and dark or light, for all screens at once. On a screen, `Cmd +`, `Cmd -` and `Cmd 0` change the size. `Option` or `Cmd` with an arrow moves by a word or to the end of the line, `Shift+Enter` makes a new line, and a file you drop on the screen types its path. The CLI chooses its own colours (in Claude Code with `/theme`); on a light screen the app darkens text that would be too light to read. Links on the screen open nothing, and `Ctrl+Z` does nothing, because no shell is there to bring the CLI back.
@@ -193,7 +193,7 @@ Every Claude or Gemini chat that you have open in a terminal, and every Claude C
 
 ## Search in all chats
 
-`Cmd+K`, type what you remember, and choose the last line: **Search in all chats: “…”**. It finds what was said and done in every chat of the app, also in closed ones: your orders, answers, messages between chats, commands and the names of files. Not what tools returned, what was written into files, or a chat's thoughts.
+`Cmd+K` and type what you remember. Chats, agents, tasks and projects are found by their names, and the best places where it was said stand under them; the last line shows all places. `Enter` opens what you chose at the right, `Cmd+Enter` shows it on its map. The search finds what was said and done in every chat of the app, also in closed ones: your orders, answers, messages between chats, commands and the names of files. Not what tools returned, what was written into files, or a chat's thoughts.
 
 - **Words**: every word has to be in the same message. A part of a word is enough, from three letters on, and Turkish and English letters find each other (`yavas` finds `YAVAŞ`). A phrase goes in quotes. A file is found by any part of its path, such as `engine/store.ts`. Of a very long message, only the first 50,000 characters are found, and only the first 12 words that you type count.
 - **Results** are the sentences with your words, by chat, at most three of each: whole words first, then the newest. `Enter` opens the chat at that line, and **Back** goes on with the search. A closed chat that is off the map opens as the order that the line belongs to.
@@ -207,7 +207,7 @@ They are never captured inside text fields, dialogs or a CLI's own screen.
 
 | Shortcut | Action |
 |:--|:--|
-| `Cmd+K` | Open command palette across all projects, tasks, chats and actions, and search in all chats |
+| `Cmd+K` | Find a chat, an agent, a task, a project, an action, or a word that was said in any chat |
 | `Cmd+1` / `Cmd+2` | Home / All projects |
 | `Cmd+3`–`9` | Show one project, in the order of the tabs |
 | `Cmd+J` | Jump to the next chat needing you |
