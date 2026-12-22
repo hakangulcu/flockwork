@@ -260,7 +260,8 @@ export interface Model {
   all: boolean; // he pressed Fit: all of it in the window, however small
   near: number; // 0: from so far that only names can be read
   aim: Look | null;
-  back: { auto: boolean; look: Look } | null;
+  back: { auto: boolean; look: Look; room: string } | null; // room: the window it was seen in
+  shows: { id: string; covered: number } | null; // what was opened, until it stands clear of the side
   seen: [number, number, number, number] | null; // what was ever in sight since it was fitted: the map does not breathe
   step: { right: number; below: boolean }; // how it makes room for the words at the top left
   top: { right: number; bottom: number };
@@ -285,7 +286,7 @@ export interface Model {
 
 export function newModel(v: Values, measure: Model['measure'], now: number): Model {
   return {
-    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, chats: [], roots: [], agents: [], talks: new Map(), older: [], order: [], unfolded: null, byId: new Map(), VW: 1400, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, all: false, near: 1, aim: null, back: null,
+    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, chats: [], roots: [], agents: [], talks: new Map(), older: [], order: [], unfolded: null, byId: new Map(), VW: 1400, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, all: false, near: 1, aim: null, back: null, shows: null,
     seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, sel: null, names: false, joined: null, hits: [],
   };
 }

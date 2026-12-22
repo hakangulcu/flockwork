@@ -377,7 +377,7 @@ export function joinedTo(m: Model, id: string | null): Set<string> | null {
     on.add(`done:${o.id}`).add(o.parent?.id ?? 'you');
     for (const x of [...o.agents, ...o.kids]) on.add(x.id);
     for (const x of m.talks.values()) if (x.a === o || x.b === o) on.add(x.a.id).add(x.b.id).add(x.key);
-  }
+  } else if (id !== 'older') return null; // it is not on this map: nothing steps back for it
   return on;
 }
 
