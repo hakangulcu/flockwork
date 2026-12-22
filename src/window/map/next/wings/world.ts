@@ -467,16 +467,17 @@ export interface Top {
   silent: string | null;
 }
 export const doneIn = (c: Chat): number => c.done.length + c.past.filter((a) => a.state === 'done').length;
-// at: who is at work, as all pages count it (counts.ts).
-export function topOf(m: Model, at?: { chats: number; agents: number }): Top {
+// at: who waits and who is at work, as all pages count it (counts.ts).
+export function topOf(m: Model, at?: { waits: readonly { id: Id }[]; chats: number; agents: number }): Top {
   const work = at?.chats ?? m.chats.filter((c) => c.works).length;
   const agents = at?.agents ?? countOf(m, m.agents).work;
   const asks = m.chats.filter((c) => c.asks !== null);
+  const waits = at?.waits.length ?? asks.length;
   const silent = silentOnes(m);
   const who = work < m.chats.length ? `${work} of ${plural(m.chats.length, 'chat')}` : plural(work, 'chat');
   return {
     title: m.offline ? 'Who is at work is not known' : work ? `${who}${agents ? ` and ${plural(agents, 'agent')}` : ''} at work` : m.chats.length ? 'Nobody is at work' : 'Nothing has started yet',
-    asks: asks[0] ? { id: asks[0].id, text: asks.length > 1 ? `${asks.length} chats wait for you` : `${short(asks[0])} asks you` } : null,
+    asks: asks[0] ? { id: asks[0].id, text: waits > 1 ? `${waits} chats wait for you` : `${short(asks[0])} asks you` } : null,
     limits: m.chats.filter((c) => c.now.state === 'account_limit').length,
     failed: m.agents.filter((a) => a.st === 'failed').length + m.chats.filter((c) => c.now.state === 'crashed').length,
     silent: silent.length > 1 ? `${silent.length} agents silent for more than ${one(m, 'silent')} min` : silent[0] ? `One agent silent for ${lasted(m.now - silent[0].last!)}` : null,

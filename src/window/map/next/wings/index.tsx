@@ -28,7 +28,7 @@ export interface WingsProps {
   app: MapState;
   transcripts: Readonly<Record<Id, readonly TranscriptEvent[]>>;
   project: Id;
-  counts?: { chats: number; agents: number }; // who is at work, as all pages count it; else the map counts
+  counts?: { waits: readonly { id: string }[]; chats: number; agents: number }; // who waits and who is at work, as all pages count it; else the map counts
   offline?: boolean; // the state is old
   opened: Thing | null; // it stays lit with all it is joined to, the rest steps back
   sideWidth?: number; // px at the right that the side covers

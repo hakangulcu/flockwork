@@ -8,5 +8,6 @@ if (NEXT && globalThis.document) document.documentElement.dataset.pages = 'new';
 
 export function setEarlier(on: boolean): void {
   write(KEY, on || null);
+  for (const k of ['sel', 'panel', 'full']) sessionStorage.removeItem(k); // the chat beside the earlier map: these pages open their own
   location.reload();
 }

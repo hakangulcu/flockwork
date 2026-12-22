@@ -92,7 +92,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [search, setSearch] = useState<string | null>(null); // in all chats, for this at first; null: it does not show
   const [logOpen, setLogOpen] = useShown('log:open');
-  const [treeOpen, setTreeOpen] = useShown('tree:open');
+  const [treeOpen, setTreeOpen] = useShown(NEXT ? 'tree:next' : 'tree:open');
   const [foldEvent, setFoldEvent] = useState({ key: '', seq: 0, all: 0 }); // the last area folded or opened by hand; all: how often all were
   const [merges, setMerges] = useState<Merges>(() => new Map()); // what git said while Home showed
   const [zoomCmd, setZoomCmd] = useState<{ dir: 'in' | 'out' | 'fit' | 'undo'; seq: number } | null>(null);
@@ -265,7 +265,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     const next = [...ids];
     setOrder(everyProject.map((p) => (ids.includes(p.id) ? next.shift()! : p.id)));
   };
-  const { folded, fold, over } = useFolds(model, client.app, sel);
+  const { folded, fold, over } = useFolds(model, demo === null ? client.app : null, sel);
   const mapShows = shown !== 'all' && !settings && !(full && panel === 'chat');
   useEffect(() => {
     if (!mapShows) over(false); // a map that goes away under the pointer does not say that it left
