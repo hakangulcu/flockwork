@@ -23,7 +23,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { IPty } from 'node-pty';
 import type { Effort, LimitWindow, PermissionMode } from '../../shared/protocol.js';
-import { ASKS_FIRST, CliScreen, INTERRUPTED, TRUST, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
+import { ASKS_FIRST, BACKGROUND, CliScreen, INTERRUPTED, TRUST, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
 import { parseLine, slashName } from './common.js';
 import { GeminiAgents } from './gemini-agents.js';
 import { AgyChoice } from './gemini-choice.js';
@@ -163,12 +163,23 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   async setEffort(): Promise<'restart'> {
     return 'restart';
   }
-  async setPermissionMode(): Promise<'restart'> {
+  async setPermissionMode(mode: PermissionMode): Promise<'restart'> {
+    this.choice.chosen(mode);
     return 'restart';
+  }
+
+  get runsIn(): PermissionMode {
+    return this.choice.runsIn;
   }
 
   canRestart(): boolean {
     return this.takesKeys && !this.turnOpen && !this.works() && !this.asks() && !this.known.task_count && (this.menuIsOurs || (this.line.state === 'empty' && this.line.free)) && !this.justTyped();
+  }
+
+  restartNeeds(): string | null {
+    if (!this.takesKeys || this.turnOpen || this.works() || this.asks()) return null;
+    if (this.known.task_count) return BACKGROUND;
+    return this.menuIsOurs || (this.line.state === 'empty' && this.line.free) ? null : 'Something may be half typed on its screen, or a menu is open. Close it with Esc, or press End and hold Ctrl+U.';
   }
 
   canSleep({ permissionMode, scheduled }: ChatAtRest): boolean {

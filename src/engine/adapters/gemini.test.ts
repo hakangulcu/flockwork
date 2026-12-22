@@ -280,6 +280,29 @@ describe('gemini adapter', () => {
     ]);
   });
 
+  it('Auto chosen while it asks allows what is asked, and says that this closes it', async () => {
+    const { start, records } = setup({ turns: [[{ permission: { toolCallId: 'c1', title: 'Run', name: 'run_command', rawInput: {} } }]] });
+    const chat = await start({ permissionMode: 'manual' });
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('go');
+    await waitFor((e) => e.type === 'item' && e.item.type === 'permission_request');
+    await chat.setPermissionMode('auto');
+    await waitFor((e) => e.type === 'turn_end');
+    expect(records().filter((r) => r.kind === 'answer')).toHaveLength(1);
+    expect(events.filter((e) => e.type === 'request_closed')).toEqual([{ type: 'request_closed', requestId: askedId(events), allow: true }]);
+  });
+
+  it('Auto that agy refuses allows nothing', async () => {
+    const configOptions = [{ id: 'mode', name: 'Mode', type: 'select', currentValue: 'default', options: [{ value: 'default', name: 'Default' }] }];
+    const { start, records } = setup({ configOptions, turns: [[{ permission: { toolCallId: 'c1', title: 'Run', name: 'run_command', rawInput: {} } }]] });
+    const chat = await start({ permissionMode: 'manual' });
+    const { waitFor } = recorder(chat);
+    await expect(chat.setPermissionMode('auto')).rejects.toThrow('does not offer');
+    chat.prompt('go');
+    await waitFor((e) => e.type === 'item' && e.item.type === 'permission_request');
+    expect(records().filter((r) => r.kind === 'answer')).toEqual([]);
+  });
+
   it("reads the Gemini quotas from agy's /usage output as the account's limits", async () => {
     // agy 1.6.0's /usage answer, as tester E saw it.
     const usage =

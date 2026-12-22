@@ -155,7 +155,8 @@ export type ChatProcessEvent =
   | { type: 'partial'; kind: 'assistant_text' | 'thinking'; text: string }
   | { type: 'state'; state: 'working' | 'needs_permission' | 'idle' }
   // earlierText: final texts the turn had already when a message sent during it made it go on; resultText is the last.
-  | { type: 'turn_end'; resultText: string; earlierText?: string; error?: string; usage: TurnUsage } // error: the turn broke off with it
+  // error: the turn broke off with it. open: the requests that stay open, of agents that work on.
+  | { type: 'turn_end'; resultText: string; earlierText?: string; error?: string; open?: string[]; usage: TurnUsage }
   | { type: 'used'; by: Used[] } // Claude: a reply of the turn that runs, for when no turn_end comes. Gemini: by the chat's agents, as no turn_end has it; of Claude's their files tell (agent-files.ts)
   | { type: 'works' } // the chat's main model wrote, thought or called a tool: not a subagent, a tool's result, an error or a limit
   // The CLI ended a prompt without an error and goes on in the same turn with what `waits` there: the model has read and
@@ -179,7 +180,8 @@ export type ChatProcessEvent =
   // Not from prompt() or sendNow(). Outside a turn it starts one, which ends with a turn_end like any other. Null: the CLI
   // went on by itself, e.g. because a background task ended.
   | { type: 'typed'; text: string | null }
-  | { type: 'request_closed'; requestId: string; answer?: string } // answered on the screen, or withdrawn: that also without a screen
+  // Answered on the screen, or withdrawn: that also without a screen. allow: by what the user chose in the app.
+  | { type: 'request_closed'; requestId: string; answer?: string; allow?: boolean }
   | { type: 'settings'; model?: { id: string; label: string | null }; effort?: Effort; permissionMode?: PermissionMode } // changed on the screen
   | { type: 'waits'; why: string | null }; // what the user must do on the screen before the CLI starts, or before a message can go in
 
@@ -219,6 +221,8 @@ export interface ChatProcess {
   setEffort(effort: Effort): Promise<void | 'restart'>;
   setPermissionMode(mode: PermissionMode): Promise<void | 'restart'>;
   canRestart?(): boolean; // nothing would be lost: no turn, no background task, nothing half typed
+  readonly runsIn?: PermissionMode; // the mode it is in until then
+  restartNeeds?(): string | null; // what the user can do so that it can; null: nothing, or only wait
   // May the app end it while nobody needs it, and go on later in a new process, as if nothing had happened? So nothing of it
   // may be planned for later either, and the new one must start in the same mode, without a question to the user. In doubt, no.
   // Missing: never. scheduled: did the chat ever order a prompt for later? Asked where the CLI does not say what is left of that.

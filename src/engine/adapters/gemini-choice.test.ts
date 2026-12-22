@@ -23,4 +23,13 @@ test('what agy names before it has settled is no choice, and a wrong value corre
   chat = new AgyChoice({ ...start, mode: 'manual' }, () => now);
   expect(at(1_000, chat, 'Neon', 'auto')).toBeNull();
   expect(at(11_000, chat, 'Neon', 'auto')).toEqual({}); // not without a key
+
+  // The user has chosen to be asked, in the app, and that waits for the restart: agy's own way there and back undoes nothing.
+  now = 0;
+  chat = new AgyChoice(start, () => now);
+  chat.chosen('manual');
+  expect(at(11_000, chat, 'Neon', 'default')).toEqual({});
+  expect(at(12_000, chat, 'Neon', 'auto')).toEqual({});
+  expect(chat.runsIn).toBe('auto');
+  expect(at(20_000, chat, 'Neon', 'default', 19_900)).toEqual({ permissionMode: 'manual' });
 });
