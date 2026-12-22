@@ -3,11 +3,11 @@
 import { signOf } from '../../../calm/parts';
 import { farKey } from './beyond';
 import { foundPlace } from '../../../model';
-import { BUNCH, ground, howMany, type Bunch } from '../hands/places';
+import { BUNCH, OLDER, ground, howMany, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
-import { closed, ends, farOut, isCut, isLoose, isSeated, isSeen, seat, stands } from './edge';
+import { closed, ends, farOut, isCut, isLoose, isSeen, seat, stands } from './edge';
 import { HALVES, MIN, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, one, level, mix, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Saying, type Talk } from './model';
-import { agentCurve, at, elsewhere, half, inLine, leadCurves, part, talkCurves, tripCurves, winged, type Curve } from './paths';
+import { agentCurve, at, elsewhere, half, inLine, leadCurves, lineY, part, talkCurves, tripCurves, winged, type Curve } from './paths';
 import { clean, font, grown, width, widthAt, wrap, wrapAt } from './text';
 import { foldedWords } from './layout';
 import { calls, cap, doing, isLarge, lastOf, lasted, latest, leadOf, overWords, plural, saying, short, since, when, why } from './world';
@@ -47,9 +47,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const loose = isLoose(m);
   const sides = m.auto && isCut(m);
   let whole = true; // words that belong together stand there all, or none of them does. In px of the map
-  const unit = (y0?: number, y1 = 0) => void (whole = y0 === undefined || !loose || stands(m, Y(y0), Y(y1)));
+  const unit = (y0?: number, y1 = 0) => void (whole = y0 === undefined || !loose || stands(m, Y(y0), Y(y1), onCard));
   // y: of the window. x0, x1: at the sides only where the app shows it so; by hand he sees that a word goes on.
-  const shown = (y: number, z: number) => whole && (!loose || stands(m, y - z * 0.75, y));
+  const shown = (y: number, z: number) => whole && (!loose || stands(m, y - z * 0.75, y, onCard));
   const beside = (x0: number, long: number) => sides && (x0 < 4 || x0 + long > m.VW - 4);
 
   /* ---------- tools ---------- */
@@ -139,9 +139,10 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       if ((!c.parent && !c.his) || m.loud.has(c.id)) continue; // a talk now is the line itself
       const from = c.parent?.id ?? 'you';
       const way = leadCurves(m, c);
-      // It goes with his place, and with a card that is not drawn where the line would end in sight.
-      const [ex, ey] = way.at(-1)!.slice(6) as [number, number];
-      const alpha = c.vis * both(c.id, from) * ((!c.parent && you?.on !== null) || isSeen(m, X(ex), Y(ey)) ? c.inside : 1);
+      // It goes with his place, and with a card that is not drawn where the line would begin or end in sight.
+      const [[sx, sy], [ex, ey]] = [way[0]!, way.at(-1)!.slice(6) as [number, number]];
+      const there = (!c.parent && you?.on !== null) || isSeen(m, X(ex), Y(ey)) ? c.inside : 1;
+      const alpha = c.vis * both(c.id, from) * Math.min(there, c.parent && isSeen(m, X(sx), Y(sy)) ? c.parent.inside : 1);
       const key = from + alpha.toFixed(2);
       if (!sets.has(key)) sets.set(key, { alpha, ways: [] });
       const failed = c.t.st.k === 'failed';
@@ -364,14 +365,14 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     // Folded, how many work for a chat stands there first: for this one, and for the next one above it.
     const count = (q: Chat) => (q.open < 0.98 ? foldedWords(m, q).length : 0);
     const under = (q: Chat) => q.y + q.foldH + 20 + count(q) * 18 * Z;
-    const low = Math.max(p.y + 22 * Z, count(p) ? under(p) + 4 : -Infinity);
+    const low = Math.max(lineY(p) + 22 * Z, count(p) ? under(p) + 4 : -Infinity);
     const next = Math.max(...m.chats.filter((q) => q.y < p.y && Math.abs(q.x - p.x) < H && count(q)).map(under));
     const say = (msg: Msg | null, above: boolean) => {
       if (!msg?.text) return;
       const o = turn(`${p.id}:${above ? 'up' : 'dn'}`, saying(m, msg, w, large && msg === last, t.now && msg === last));
       const said = o.msg!;
       const n = o.lines.length;
-      const y = above ? p.y - 16 * Z - (n - 1) * o.lh : low + 22 * Z + o.size * 0.2;
+      const y = above ? lineY(p) - 16 * Z - (n - 1) * o.lh : low + 22 * Z + o.size * 0.2;
       const yt = above ? y - o.lh - (o.size > words ? 1 : 0) : low;
       if (above && yt - 13 * Z < next - 18 * Z) return;
       const who = said.from === p ? `to ${short(said.to, p)}` : `from ${short(said.from, p)}`;
@@ -459,10 +460,11 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   function him(): void {
     const r = one(m, 'him-r');
     const { x, y } = you ?? m.him;
-    const seen = !!you && isSeated(m, you);
+    const seen = !!you;
     gone = !seen;
     hit('you', x - r, y - r, 2 * r, 2 * r);
-    gone = !seen || !!you.on;
+    const slid = !seen || !!you.on || m.hisY !== null;
+    gone = slid;
     if (m.older.length) hit('older', x - 60, y + r + 10, 120, 24);
     gone = false;
     if (!seen) return;
@@ -492,8 +494,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.font = font(Math.max(least, 15 * k), 600);
     g.textAlign = 'center';
     g.fillText('You', X(x), Y(y) + Math.max(4.2, 5 * k));
-    if (m.older.length && !you.on) {
-      text(plural(m.older.length, 'older chat'), x, y + r + 26, small, 400, isOn('older') ? C.ink : C.ink3, 'center', near * lit('older'));
+    if (m.older.length && !slid) {
+      text(plural(m.older.length, 'older chat'), x, y + r + OLDER, small, 400, isOn('older') ? C.ink : C.ink3, 'center', near * lit('older'));
     }
   }
   function orders(chats: readonly Chat[]): void {
@@ -505,7 +507,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       if (w < 100) continue;
       let x0 = (wing ? c.x - c.bow.L - 14 : c.x - H - 26) - w;
         const lines = wrap(m, c.order.text, words, 400, w, level(m, 'order'));
-      const [alpha, y1, lh] = [c.vis * near * both(c.id, 'you'), c.y - 14, 20 * Z];
+      const [alpha, y1, lh] = [c.vis * near * both(c.id, 'you'), lineY(c) - 14, 20 * Z];
       const long = Math.max(...lines.map((l) => width(m, l, words)), you?.on ? width(m, `You, ${when(m, c.order.at)}`, small) : 0);
       const top = y1 - lines.length * lh - 14;
       // Beside him at the edge, not under him. Has it no room there, then it goes.
@@ -655,12 +657,14 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     unit(yy + 10 * Z, yy + t.name.length * 24 * Z);
     for (const s of t.name) text(s, L, (yy += 24 * Z), one(m, 'type-name'), 600, C.ink, 'left', a);
     unit();
-    for (const s of t.about) text(s, L, (yy += 20 * Z), words, 400, C.ink2, 'left', a);
-    yy += 8;
-    unit(yy + 7 * Z, yy + t.say.length * 21 * Z);
-    for (const s of t.say) text(s, L, (yy += 21 * Z), words, asks && !c.folded ? 500 : 400, t.st.k === 'rests' ? C.ink2 : C.ink, 'left', a * c.fresh);
+    for (const s of c.shut?.about ?? t.about) text(s, L, (yy += 20 * Z), words, 400, C.ink2, 'left', a);
+    yy = y + 47 + (t.name.length * 24 + t.about.length * 20) * Z;
+    c.askY = yy + t.say.length * 21 * Z + 14 - c.y;
+    const say = c.shut?.say ?? t.say;
+    unit(yy + 7 * Z, yy + say.length * 21 * Z);
+    for (const s of say) text(s, L, (yy += 21 * Z), words, c.shut?.weight ?? (asks && !c.folded ? 500 : 400), c.shut && t.st.k === 'failed' ? C.failed : t.st.k === 'rests' ? C.ink2 : C.ink, 'left', a * c.fresh);
     unit();
-    c.askY = yy + 14 - c.y;
+    if (c.shut) return g.restore(); // nothing hangs below its last line
     text(t.end, L, y + h - 20, small, 400, C.ink3, 'left', a);
     let fx = L;
     for (const f of t.foot) {
