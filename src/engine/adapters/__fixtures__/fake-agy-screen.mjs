@@ -8,7 +8,7 @@
 // model before the turn ends), losesEnter?: true (the first one after a message), pearLag?: ms (until a prompt with that word
 // is taken), trustTakes?: ms (from the answer until the question is gone), trustLag?: ms (from then until it has started), asksAfter?: ms (from its start until a question opens, in
 // front of the line), asksOn?: 'paste' | 'send' | 'listed' | 'esc' (opens a permission dialog once at that /mcp startup step),
-// staleMs?: ms (how long its title command gets a wrong model and mode) }. It records each start, the
+// claude?: true (it runs Claude Opus 5, whose own limit is used up), staleMs?: ms (how long its title command gets a wrong model and mode) }. It records each start, the
 // keys it got, each prompt it took and each key that went to a question. What a prompt does is its first word: BROKEN writes a line
 // that is not JSON and one of an unknown shape before its answer, RENAMED answers in a line of an unknown type, HOLD runs a
 // command until Esc or until Alt+M sends something, ASK wants permission for a command ("1" or Enter is yes, Esc no), SOON
@@ -34,11 +34,12 @@ if (['models', '--version', 'login', 'usage', 'acp'].includes(args[0]) && JSON.p
   await import('./fake-agy.mjs');
   await new Promise(() => {}); // that one ends the process
 }
+const scenario = JSON.parse(fs.readFileSync(scenarioPath, 'utf8'));
 if (args[0] === 'models') {
   console.log('Fetching available models...\ngemini-4-neon-high\tGemini Neon (High)\ngemini-4-neon-low\tGemini Neon (Low)');
+  if (scenario.claude) console.log('claude-opus-5-high\tClaude Opus 5 (High)');
   process.exit(0);
 }
-const scenario = JSON.parse(fs.readFileSync(scenarioPath, 'utf8'));
 const record = (entry) => fs.appendFileSync(scenario.record, JSON.stringify(entry) + '\n');
 const arg = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 if (scenario.orders) process.title = ['agy', ...args].join(' '); // ps shows it as it shows the real one
@@ -87,11 +88,11 @@ const title = () =>
       conversation_id: session,
       agent_state: agent,
       ...(asking ? { tool_confirmation_pending: true } : {}),
-      model: stale ? { id: 'Another (Neon)' } : { id: `Gemini Neon (${level[0].toUpperCase()}${level.slice(1)})`, effort: level },
+      model: stale ? { id: 'Another (Neon)' } : { id: `${scenario.claude ? 'Claude Opus 5' : 'Gemini Neon'} (${level[0].toUpperCase()}${level.slice(1)})`, effort: level },
       ...(stale || mode === 'default' ? {} : { cycle_mode: mode }),
       context_window: { context_window_size: 1_000_000, current_usage: { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 3 } },
       task_count: tasks,
-      quota: { 'gemini-5h': { remaining_fraction: scenario.empty ? 0 : 0.75, reset_time: '2030-01-01T00:00:00Z' }, 'gemini-weekly': { remaining_fraction: 0.5 } },
+      quota: { 'gemini-5h': { remaining_fraction: scenario.empty ? 0 : 0.75, reset_time: '2030-01-01T00:00:00Z' }, 'gemini-weekly': { remaining_fraction: 0.5 }, ...(scenario.claude ? { '3p-5h': { remaining_fraction: 0, reset_time: '2030-01-02T00:00:00Z' } } : {}) },
     }),
   });
 const say = (state, kind, msg) => {

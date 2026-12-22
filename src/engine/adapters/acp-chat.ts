@@ -459,7 +459,11 @@ export class AcpChat implements ChatProcess {
     this.unreadable(...lost.map((type) => ({ type, why: 'an unknown form' })));
     if (!this.error && !this.canceled) this.unreadable(...odd);
     // account_limit first, so the core knows the chat is at its limit when the turn ends.
-    if (this.limitHit) this.hub.emit({ type: 'account_limit', resetsAt: null });
+    if (this.limitHit) {
+      const now = this.configOptions.find((o) => o.id === this.program.optionIds.model)?.currentValue;
+      const model = this.program.limitModel?.(typeof now === 'string' ? now : this.options.model) ?? null;
+      this.hub.emit({ type: 'account_limit', resetsAt: null, ...(model ? { model } : {}) });
+    }
     const usage: TurnUsage = {
       inputTokens: this.sum.input,
       outputTokens: this.sum.output,

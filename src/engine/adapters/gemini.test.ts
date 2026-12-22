@@ -428,6 +428,7 @@ describe('gemini adapter', () => {
       ['s3', true, undefined],
     ]);
     expect(resultOf({ callId: 's4', name: 'run_command', args: {} }, { content: 'no such file', exit_code: 2 })).toMatchObject({ ok: false, exitCode: 2 }); // on its own screen
+    expect(resultOf({ callId: 's5', name: 'view_file', args: {} }, { status: 'INVALID', content: 'no such tool' })).toMatchObject({ ok: false, text: 'no such tool' });
   });
 
   it('a subagent that rested and is written to again ends again, also when it says no word to its parent', async () => {
@@ -619,6 +620,20 @@ describe('gemini adapter', () => {
     expect(works()).toBe(0); // the model has not read the prompt
   });
 
+  it("a limit of agy's Claude and GPT models is not the account's", async () => {
+    const model = select('model', 'claude-opus-5', ['gemini-4-neon', 'claude-opus-5', 'gpt-oss-120b']);
+    const { start } = setup({ configOptions: [model, ...CONFIG.slice(1)], turns: Array(3).fill([{ fail: 'RESOURCE_EXHAUSTED (code 429)' }]) });
+    const chat = await start({ model: 'claude-opus-5' });
+    const { events, waitFor } = recorder(chat);
+    const full = () => events.flatMap((e) => (e.type === 'account_limit' ? [e.model ?? null] : []));
+    for (const [n, id] of ['claude-opus-5', 'gpt-oss-120b', 'gemini-4-neon'].entries()) {
+      await chat.setModel(id);
+      chat.prompt('Hi');
+      await waitFor(() => events.filter((e) => e.type === 'turn_end').length === n + 1);
+    }
+    expect(full()).toEqual(['opus', 'gpt-oss-120b', null]);
+  });
+
   it('answers "not installed" when agy is missing, and says why agy failed to start', async () => {
     const missing = createGeminiAdapter({ command: '/nonexistent/agy' });
     expect(await missing.probe(account('gemini'))).toMatchObject({ installed: false, signedIn: false, models: [], cliVersion: null });
@@ -647,6 +662,12 @@ describe('gemini adapter', () => {
     expect(await offline.adapter.probe(account('gemini'))).toMatchObject({ installed: true, signedIn: null, models: [], cliVersion: '1.6.0' });
     const signedOut = setup({ modelsFail: 'You are not signed in. Run agy to sign in.' });
     expect(await signedOut.adapter.probe(account('gemini'))).toMatchObject({ installed: true, signedIn: false });
+  });
+
+  it('does not start a chat on a screen whose model agy no longer lists: it would run on another one without a word', async () => {
+    const { start, records } = setup({});
+    await expect(start({ model: 'gemini-3-gone', screen: { cols: 80, rows: 24 } })).rejects.toThrow('agy does not offer model "gemini-3-gone" (it offers: gemini-4-neon,');
+    expect(records().filter((r) => r.kind === 'start').map((r) => r.args)).toEqual([['models']]);
   });
 
   it('probes and lists without creating a session, in an empty folder', async () => {

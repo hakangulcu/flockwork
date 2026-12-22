@@ -42,7 +42,7 @@ import { EFFORTS, chatEnv, findCli, nearest, parseLine, parseVersion, removeDir,
 import { listAcpChats, startAcpChat, startAcpProcess, type AcpAside, type AcpProgram, type AcpSink } from './acp.js';
 import { num } from './acp-chat.js';
 import { runAuthCommand, startAuthPty } from './auth-pty.js';
-import { geminiBrainDir, geminiEnv, geminiHome, inspectSecondaryGemini, isSecondaryGemini, syncSecondaryGeminiConfig } from './gemini-common.js';
+import { geminiBrainDir, geminiEnv, geminiHome, inspectSecondaryGemini, isSecondaryGemini, ownLimitOf, syncSecondaryGeminiConfig } from './gemini-common.js';
 import { GeminiAgents } from './gemini-agents.js';
 import { writeChatFolder } from './gemini-config.js';
 import { firstGeminiPrompt, geminiSubagentIds, logOf, readGeminiTranscript, type Call } from './gemini-log.js';
@@ -110,7 +110,14 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
   async function startOnScreen(agy: string, o: StartOptions, size: { cols: number; rows: number }, share: { settings: boolean; tools: boolean }): Promise<ChatProcess> {
     const { spawn: spawnPty } = loadPty();
     let models = modelsByAccount.get(o.account.id) ?? [];
-    if (o.model && o.model !== 'default' && !models.length) models = await listModels(agy, o.account, home).catch(() => o.account.models);
+    if (o.model && o.model !== 'default' && !models.some((m) => m.id === o.model)) {
+      const listed = await listModels(agy, o.account, home).catch(() => []);
+      // agy would take another model, without a word.
+      if (listed.length && !listed.some((m) => m.id === o.model)) {
+        throw new Error(`agy does not offer model "${o.model}" (it offers: ${listed.map((m) => m.id).join(', ')}).`);
+      }
+      models = listed.length ? listed : models.length ? models : o.account.models;
+    }
     const dir = newChatDir();
     let ptyPid: number | null = null;
     const onExit = () => {
@@ -144,6 +151,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
         effort: model ? ((model.slice(o.model.length + 1) || null) as Effort | null) : null,
         permissionMode: o.permissionMode,
         stopGraceMs,
+        modelId: o.model,
         answersChat: o.answersChat,
         onExit,
       });
@@ -350,6 +358,7 @@ function agyAcp(o: StartOptions, home: string, onTier: (tier: string) => void): 
     mode: (mode, readOnly) => (mode === 'auto' && !readOnly ? 'auto' : 'default'),
     steer: 'prompt', // checked live, see above
     isLimit: (error) => /quota|rate.?limit|resource.?exhausted|429|limit remaining/i.test(error),
+    limitModel: ownLimitOf,
     mcpTool: (name, input) => (name === 'call_mcp_tool' && typeof input.ServerName === 'string' && typeof input.ToolName === 'string' ? { server: input.ServerName, tool: input.ToolName } : null),
     exitCode: exitCodeOf,
     limits: { command: 'usage', read: parseAgyUsage },

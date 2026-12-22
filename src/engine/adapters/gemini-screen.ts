@@ -27,6 +27,7 @@ import { ASKS_FIRST, CliScreen, INTERRUPTED, TRUST, Tail, paste, plain, sizeOf, 
 import { parseLine, slashName } from './common.js';
 import { GeminiAgents, SILENT_MS } from './gemini-agents.js';
 import { AgyChoice } from './gemini-choice.js';
+import { ownLimitOf } from './gemini-common.js';
 import { AgyLine } from './gemini-line.js';
 import { callsIn, logOf, resultOf, type Call } from './gemini-log.js';
 import type { ChatProcess, PromptImage } from './types.js';
@@ -67,6 +68,7 @@ export interface GeminiScreenOptions {
   brain: string; // where agy keeps its sessions
   dir: string; // the chat's own folder, see gemini-config.ts
   server: string; // the name of the app's MCP server
+  modelId: string; // that it was started with
   model: string | null; // its name, as agy shows it; null: not known
   effort: Effort | null; // the level it starts with; null: the model's own
   permissionMode: PermissionMode;
@@ -122,12 +124,14 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
   private menuIsOurs = false; // a command of the app's may have opened one
   private limits = '';
   private readonly choice: AgyChoice;
+  private model: string; // the one that the engine knows of
   private saidEdits = false;
   private keysFrom = Infinity; // since when the user's keys are for the chat, and not for what it asks first
 
   constructor(private readonly options: GeminiScreenOptions) {
     super(options.pty, options.stopGraceMs);
     this.agents = new GeminiAgents(options.brain, options.server, (item) => this.item(item), (line) => this.unreadable(line), () => this.alive());
+    this.model = options.modelId;
     this.choice = new AgyChoice({ model: options.model, effort: options.effort, mode: options.permissionMode });
     this.line = new AgyLine(() => {
       if (!this.ready && this.asking) return this.asking === TRUST ? 'menu' : 'question'; // a sign-in takes a text
@@ -565,6 +569,7 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     const change = this.choice.see({ model, effort, mode: String(mode ?? 'default') }, lastKey > this.keysFrom ? lastKey : 0);
     if (!change) return;
     if (change.model || change.effort) this.line.ran();
+    this.model = change.model?.id ?? this.model;
     if (Object.keys(change).length) this.emit({ type: 'settings', ...change });
     // Shift+Tab also passes it on the way to auto.
     const edits = () => this.known.cycle_mode === 'accept-edits';
@@ -741,8 +746,9 @@ export class GeminiScreen extends CliScreen implements ChatProcess {
     if (error) this.item({ type: error === INTERRUPTED ? 'note' : 'error', text: error });
     // Before turn_end, so the core knows the chat is at its limit when the turn ends.
     if (error && /quota|rate.?limit|resource.?exhausted|429|limit remaining/i.test(error)) {
-      const used = Object.entries((this.known.quota ?? {}) as Record<string, Json>).filter(([name, w]) => name.startsWith('gemini-') && w?.remaining_fraction === 0);
-      this.emit({ type: 'account_limit', resetsAt: used.map(([, w]) => String(w.reset_time ?? '')).sort().at(-1) || null });
+      const model = ownLimitOf(this.model);
+      const used = Object.entries((this.known.quota ?? {}) as Record<string, Json>).filter(([name, w]) => name.startsWith('gemini-') === !model && w?.remaining_fraction === 0);
+      this.emit({ type: 'account_limit', resetsAt: used.map(([, w]) => String(w.reset_time ?? '')).sort().at(-1) || null, ...(model ? { model } : {}) });
     }
     const texts = [...this.kept, ...this.lastTexts];
     const earlier = this.sentDuring ? texts.slice(0, -1).join('\n\n') : '';

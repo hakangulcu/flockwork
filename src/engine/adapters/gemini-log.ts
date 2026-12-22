@@ -42,8 +42,8 @@ function toolName(call: Json, appServer: string): string {
 // The result of a call. The log does not say which call it is of: results come in the order of the calls.
 export function resultOf(call: Call, l: Json): TranscriptItem & { type: 'tool_result' } {
   const text = String(l.content ?? '').replace(/^(?:(?:Created|Completed) At:?[^\n]*\n)+/, '');
-  const ok = l.status !== 'ERROR' && l.status !== 'CANCELED' && !l.exit_code;
-  const said = l.status === 'ERROR' ? String(l.error ?? text) : text;
+  const ok = !['ERROR', 'INVALID', 'CANCELED'].includes(l.status) && !l.exit_code;
+  const said = l.status === 'ERROR' || l.status === 'INVALID' ? String(l.error || text) : text;
   const { Path: file, Edits: edits, Target: target, Replacement: replacement, Content: content } = call.args;
   const changes = Array.isArray(edits) ? edits : typeof target === 'string' ? [{ Target: target, Replacement: replacement }] : [];
   const diffs = !ok || typeof file !== 'string' ? [] : typeof content === 'string' ? (call.args.Overwrite ? [] : [lineDiff(file, null, content)]) : changes.map((c: Json) => lineDiff(file, String(c.Target ?? ''), String(c.Replacement ?? '')));

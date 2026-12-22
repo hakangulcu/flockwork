@@ -273,6 +273,14 @@ it('an error and the account\'s limit end the turn and say so', async () => {
   await until('the limit', async () => h.chat('A').state === 'account_limit');
 });
 
+it("a limit of agy's Claude models is that model's, with its reset, and not the account's", async () => {
+  await begin(['A'], { claude: true });
+  await send('LIMIT');
+  await until('the limit', async () => h.chat('A').state === 'account_limit');
+  expect(h.chat('A')).toMatchObject({ limitModel: 'opus', limitResetsAt: '2030-01-02T00:00:00Z' });
+  expect(h.engine.snapshot().limits.find((l) => l.accountId === h.account('Gemini').id)).not.toHaveProperty('blockedUntil');
+});
+
 it('a stop, and a crash, leave no process behind', async () => {
   await begin();
   await send('CHILD');
