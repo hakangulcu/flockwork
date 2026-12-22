@@ -36,5 +36,7 @@ export function withAccounts(data: DemoData, which: AccountsDay): DemoData {
       limits: [...limits, used('client', 60, 12), used('old', 100, 30)],
     },
   };
-  return { ...data, events: [{ ...first, state: { ...first.state, ...now[which] } }, ...data.events.slice(1)] };
+  // The rules of a company stand above his own.
+  const policy = which === 'many' ? { file: '/Library/Application Support/Orchestrator/policy.json', problem: null, weak: false, note: 'Ask it@acme.example.', lines: [{ words: 'Chats may push their branch', value: 'no' }, { words: 'Chats may use', value: 'accounts of acme.example' }] } : undefined;
+  return { ...data, events: [{ ...first, state: { ...first.state, policy, ...now[which] } }, ...data.events.slice(1)] };
 }
