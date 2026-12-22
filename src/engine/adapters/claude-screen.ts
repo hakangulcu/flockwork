@@ -902,7 +902,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private stopped(): void {
     if (!this.busy) return;
     if (this.ending) return this.ending.now();
-    this.agents.promptEnded(null);
+    this.agents.promptEnded(null, true);
     this.cliDone('', this.interrupting ? undefined : INTERRUPTED);
   }
 

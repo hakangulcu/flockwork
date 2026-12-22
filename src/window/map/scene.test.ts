@@ -11,7 +11,7 @@ import { ChatCard } from './ChatCard';
 import type { MapActs } from './MapView';
 import { formIn, formsOf, wordsOf } from './card';
 import { placeMap } from './layout';
-import { areaText, areasOf, linksOf, mapAreas, quietAreas, saysOf, stateOf, talksOf } from './scene';
+import { areaText, areasOf, linksOf, mapAreas, quietAreas, saysOf, stateOf, talksOf, treesOf } from './scene';
 import { foldedIn, showsIn, sightOf } from './sight';
 import { linesOf } from './tray';
 
@@ -203,7 +203,7 @@ describe('the agents of a chat', () => {
     const [a] = areasOf(model, project);
     const lay = (unfolded: Record<string, string[]>, was?: ReturnType<typeof placeMap>) => placeMap(mapAreas(model, [a!], new Set(), new Set(), unfolded), { width: 1440, height: 780 }, {}, was?.kept, !!was);
     const shows = (board: ReturnType<typeof placeMap>, unfolded: Record<string, string[]>) => {
-      const html = renderToStaticMarkup(createElement(AreaView, { model, a: a!, box: board.areas[0]!, sel: null, only: null, showAll: false, ready: undefined, unfolded, starting: false, act: {} as MapActs }));
+      const html = renderToStaticMarkup(createElement(AreaView, { model, a: a!, box: board.areas[0]!, sel: null, only: null, showAll: false, ready: undefined, trees: treesOf(model, [a!], unfolded), starting: false, act: {} as MapActs }));
       return ['ags', 'agent-tree'].filter((x) => html.includes(`class="${x}"`));
     };
     const folded = lay({});

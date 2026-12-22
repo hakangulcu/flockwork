@@ -120,8 +120,8 @@ const MOST = 4; // cards side by side in one tree; more go in a second row
 export const G = 12; // between cards
 const GY = 28; // from a card down to the ones it manages
 const BUS = 14; // the line to a card comes from this far above it
-export const LINE = 28; // an agent in an unfolded tree
-const TREE_COL = 240;
+export const LINE = 44; // an agent in an unfolded tree: its name, and under it what it does
+const TREE_COL = 340; // most names stand whole
 export const GROUP = { head: 44, pad: 16, w: 336, h: 168 }; // its title, the room around its tasks, and how large it is without any
 
 /* ---------- an area ---------- */
@@ -234,6 +234,11 @@ class Rows {
 }
 
 export const innerOf = (w: number) => w - 2 * PAD;
+// So many columns that a tree has about the shape of the window, and stands side by side in it.
+function treeCols(lines: number, room: Room): number {
+  const most = Math.max(1, Math.floor((room.width - 2 * PAD - 2 * CLOSE - G) / (TREE_COL + G)));
+  return Math.min(most, Math.max(1, Math.round(Math.sqrt((lines * LINE * room.width) / (room.height * (TREE_COL + G))))));
+}
 const cardsWide = (n: number) => n * (CARD_W + G) - G;
 const fitting = (w: number) => Math.max(1, Math.floor((innerOf(w) + G) / (CARD_W + G)));
 
@@ -243,10 +248,10 @@ const headOf = (a: MapArea, w: number) => HEAD_H * Math.min(2, linesIn(a.name, '
 
 // How wide an area is that has room for what is in it. The chats outside tasks stand in as many columns as leave the least
 // room empty, and wider than high.
-function widthOfArea(a: MapArea, chats: readonly MapChat[]): number {
+function widthOfArea(a: MapArea, chats: readonly MapChat[], room: Room): number {
   if (a.kind === 'offer') return OFFER.w;
   const roots = forest(chats);
-  const agents = Math.max(0, ...(a.trees ?? []).map((t) => Math.min(3, Math.ceil(t.depths.length / 12))));
+  const agents = Math.max(0, ...(a.trees ?? []).map((t) => treeCols(t.depths.length, room)));
   const whole = Math.ceil(widthOf(a.name, 'title') * 1.02) + besideTitle(a);
   let title = Math.min(whole, 344);
   while (title < Math.min(whole, 444) && linesIn(a.name, 'title', title - besideTitle(a)) > 2) title += 20;
@@ -487,7 +492,7 @@ export function placeMap(areas: readonly MapArea[], room: Room, { groups = [], p
     const old = stood(a);
     if (a.kind === 'loose' && !a.slim) shown[a.key] = old ? was!.shown[a.key]! : awake(a);
     if (!old) for (const c of a.chats) got[c.id] = c.heights[0]!;
-    const w = old?.w ?? (a.slim ? LEAST : widthOfArea(a, drawn(a)));
+    const w = old?.w ?? (a.slim ? LEAST : widthOfArea(a, drawn(a), room));
     boxOf.set(a.key, { key: a.key, slim: a.slim, own: !!placed[a.key], x: 0, y: 0, w, h: old?.h ?? (a.slim ? SLIM_H : lay(a, w).h) });
   }
 
@@ -560,6 +565,15 @@ export function placeMap(areas: readonly MapArea[], room: Room, { groups = [], p
   }
   for (const b of units.flatMap((u) => u.in ?? u)) boxOf.set(b.key, b);
 
+  // Agents that the user unfolds get columns for their names: as wide as what stands beside them leaves, or gives way.
+  for (const a of list) {
+    const t = boxOf.get(a.key)!;
+    if (!a.trees?.length || !stood(a) || (JSON.parse(was!.saw[a.key]!) as [string])[0] === byHand(a)) continue;
+    const g = units.find((u) => u.in?.includes(t));
+    const free = (list: readonly Box[], b: Box, pad: number) => list.filter((o) => o !== b && o.x >= b.x + b.w && o.y < b.y + b.h + below(b, o) && o.y + o.h + below(b, o) > b.y && (o.y < b.y || (o.own && !b.own))).map((o) => o.x - (b.own || o.own ? CLOSE : GAP) - pad - t.x);
+    t.w = Math.max(t.w, Math.min(widthOfArea(a, drawn(a), room), ...free(g ? g.in! : units, t, 0), ...(g ? free(units, g, GROUP.pad) : [])));
+    if (g) refit(g);
+  }
   // One that the event is about keeps the room it has, and uses what is free below it. What the user opens, what needs the
   // user and a chat that comes in anew get all they need.
   for (const a of list) {

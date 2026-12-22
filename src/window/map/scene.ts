@@ -1,13 +1,14 @@
 // What the map shows, worked out from the model alone: its areas and what stands in each, the words on a card, what a chat
 // wants from the user, and which chats talk. layout.ts places it, MapView.tsx draws it.
 import type { Chat, Id, Message, Project, Task } from '../../shared/protocol';
+import { heldLines } from '../agents';
 import { gist } from '../exchanges';
 import { preview } from '../markdown';
 import { Model, asksThere, foundPlace, inputText, isQuiet, isWorking, span, wantsTo, writePreview, type Shape } from '../model';
 import { agentsText, chatsText, countsOf } from '../taskFold';
 import { formsOf, isOpen } from './card';
 import type { MapArea, MapChat } from './layout';
-import { linesOf } from './tray';
+import { linesOf, type AgentLine } from './tray';
 
 const MIN = 60_000;
 export const QUIET_AFTER = 10 * MIN; // nothing for so long: an area folds, a chat outside tasks is only counted
@@ -142,7 +143,7 @@ export const quietAreas = (model: Model): Set<string> =>
       : model.projects.flatMap((p) => areasOf(model, p).flatMap((a) => (a.kind !== 'offer' && model.now - (stateOf(model, a).since ?? Infinity) >= QUIET_AFTER ? [a.key] : []))),
   );
 
-export type Unfolded = Readonly<Record<Id, readonly Id[]>>; // the agents the user unfolded, per chat: see tray.ts
+export type Unfolded = Readonly<Record<Id, readonly Id[]>>; // the agents the user unfolded, per chat: see places.ts
 
 // The order of the first look: who needs the user, then who works, then the rest; outside tasks last.
 export function ranked(model: Model, areas: readonly AreaData[]): AreaData[] {
@@ -155,10 +156,31 @@ export function ranked(model: Model, areas: readonly AreaData[]): AreaData[] {
   return [...areas].sort((a, b) => rank.get(a)! - rank.get(b)!);
 }
 
+// The lines of each unfolded tree. was: what shows now; `still` is the tree under the pointer, in which nothing moves until
+// the pointer leaves it or the user unfolds something there.
+export interface Shown {
+  agents: Chat['agents'];
+  open: readonly Id[];
+  lines: readonly AgentLine[];
+}
+export type Trees = Readonly<Record<Id, Shown>>;
+export function treesOf(model: Model, areas: readonly AreaData[], unfolded: Unfolded, was: Trees = {}, still: Id | null = null): Trees {
+  const out: Record<Id, Shown> = {};
+  for (const c of areas.flatMap((a) => a.chats)) {
+    if (!isOpen(c, unfolded)) continue;
+    const open = unfolded[c.id]!;
+    const old = was[c.id]?.open.join() === open.join() ? was[c.id] : undefined;
+    const lines = old && still === c.id ? heldLines(old.lines, c.agents!).lines : linesOf(c.agents!, open, model.now);
+    // The same ones as before are the same object: their area is not drawn again.
+    out[c.id] = old && old.agents === c.agents && old.lines.length === lines.length && lines.every((l, i) => l.key === old.lines[i]!.key) ? old : { agents: c.agents, open, lines };
+  }
+  return out;
+}
+
 // For layout.ts.
-export function mapAreas(model: Model, areas: readonly AreaData[], folded: ReadonlySet<string>, showAll: ReadonlySet<string>, unfolded: Unfolded = {}, chosen: Id | null = null): MapArea[] {
+export function mapAreas(model: Model, areas: readonly AreaData[], folded: ReadonlySet<string>, showAll: ReadonlySet<string>, unfolded: Unfolded = {}, chosen: Id | null = null, shown: Trees = treesOf(model, areas, unfolded)): MapArea[] {
   return ranked(model, areas).map((a): MapArea => {
-    const trees = a.chats.filter((c) => isOpen(c, unfolded)).map((c) => ({ id: c.id, name: c.name, depths: linesOf(c.agents!, unfolded[c.id]).map((l) => l.depth) }));
+    const trees = a.chats.filter((c) => shown[c.id]).map((c) => ({ id: c.id, name: c.name, depths: shown[c.id]!.lines.map((l) => l.depth) }));
     return {
       key: a.key,
       name: a.name,

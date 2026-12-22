@@ -109,6 +109,9 @@ pre.out{margin:var(--s4) 0;padding:var(--s8) var(--s12);border-radius:var(--r-ca
 /* ---------- its agents, and the chats of a task: a name, and under it what it does or found ---------- */
 .agents{display:flex;flex-direction:column;padding:0 calc(var(--in) - var(--s12)) var(--s16)}.ag-sum{flex:none;padding:var(--s4) var(--s12) var(--s8);color:var(--second);font-size:var(--small)}.ag-sum>.ui-button:first-child{margin-left:calc(-1*var(--s8))}
 .two-lines{display:grid;grid-template-columns:auto minmax(0,1fr);gap:0 var(--s12);flex:none;width:100%;padding:var(--s8) var(--s12) var(--s8) calc(var(--s12) + var(--d,0)*var(--s20));border-radius:var(--r-card)}.two-lines:hover{background:var(--hover)}
+.two-lines.group>*{grid-column:1/-1}.two-lines.group:not([aria-expanded]):hover{background:none}
+/* with room for it, what it does stands beside its name */
+.agents{container-type:inline-size}@container (min-width:720px){.agents .two-lines:not(.group){grid-template-columns:auto minmax(0,1fr) minmax(0,1fr)}.agents .two-lines:not(.group)>small{grid-column:3;margin-top:2px}}
 .two-lines>.ui-sign{margin-top:4px}.two-lines b{font-weight:500;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .two-lines>small{grid-column:2;display:flex;gap:var(--s4);color:var(--second);white-space:nowrap}.two-lines small>span:not(.own){overflow:hidden;text-overflow:ellipsis}.two-lines small>:is(time,.own){flex:none}.two-lines.failed small>span{color:var(--stuck)}
 .agh{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s4) var(--s8);flex:none;padding:var(--s8) var(--in) var(--s12)}.agh>.ui-button{margin-left:calc(-1*var(--s8))}.agh b{flex:0 1 auto;overflow-wrap:anywhere}.agh p{flex:1 0 100%;font-size:var(--small);color:var(--second)}

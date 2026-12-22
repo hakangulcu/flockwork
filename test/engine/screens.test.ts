@@ -944,19 +944,19 @@ it('an agent that ended and is woken in the same turn goes on after it, and its 
 
 it('Esc, a crash and a stop leave no agent working, and a restart of the engine none at all', async () => {
   await begin();
-  const over = () => Object.values(agents()).length === 4 && Object.values(agents()).every((a) => a.state === 'failed' && a.endedAt && !a.step);
+  const over = (as: 'failed' | 'stopped') => Object.values(agents()).length === 4 && Object.values(agents()).every((a) => a.state === as && a.endedAt && !a.step);
   await send('AGENTS now');
   await inTree();
   await keys('\x1b');
-  await h.waitFor(over, 'ended by Esc');
+  await h.waitFor(() => over('stopped'), 'ended by Esc');
   await send('AGENTS behind');
   await h.waitFor(() => h.chat('A').step?.text === '4 agents at work' && agents().deep?.step === 'Running npm test', 'the agents');
   process.kill(starts().at(-1)!.pid, 'SIGKILL');
-  await h.waitFor(() => h.chat('A').state === 'crashed' && over(), 'the crash');
+  await h.waitFor(() => h.chat('A').state === 'crashed' && over('failed'), 'the crash');
   await send('AGENTS behind');
   await h.waitFor(() => h.chat('A').step?.text === '4 agents at work' && agents().deep?.step === 'Running npm test', 'the agents');
   await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
-  expect(over()).toBe(true);
+  expect(over('stopped')).toBe(true);
   const { dataDir } = h;
   await h.close(true);
   h = await startHarness({ dataDir });

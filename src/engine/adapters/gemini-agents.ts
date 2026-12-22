@@ -113,7 +113,7 @@ export class GeminiAgents {
     if (child?.parent !== session) return false;
     this.read(child); // what it did before
     if (!canceled) child.read = true;
-    else if (child.working) this.ended(child, 'failed');
+    else if (child.working) this.ended(child, 'failed', true);
     return true;
   }
 
@@ -244,17 +244,18 @@ export class GeminiAgents {
     const quiet = Date.now() - child.at;
     const waits = child.tasks.size > 0 || [...this.children.values()].some((c) => c.parent === child.id && c.working);
     if (child.final && !waits && (child.answer !== null || quiet > QUIET_MS)) return this.ended(child, 'done');
-    if ((child.failed && quiet > FAILED_MS) || (!child.seen && quiet > NO_LOG_MS) || this.killed(child)) this.ended(child, 'failed');
+    if (this.killed(child)) this.ended(child, 'failed', true);
+    else if ((child.failed && quiet > FAILED_MS) || (!child.seen && quiet > NO_LOG_MS)) this.ended(child, 'failed');
   }
 
-  private ended(child: Child, status: 'done' | 'failed'): void {
+  private ended(child: Child, status: 'done' | 'failed', stopped = false): void {
     child.working = false;
     child.endedAt = Date.now();
     child.tail.rest();
     child.calls = [];
     child.tasks.clear();
     const text = status === 'done' ? (child.answer ?? child.words) : '';
-    this.item({ type: 'subagent', callId: child.call.callId, status, description: '', ...(text ? { text } : {}) });
+    this.item({ type: 'subagent', callId: child.call.callId, status, description: '', ...(text ? { text } : {}), ...(stopped ? { stopped } : {}) });
     const parent = this.children.get(child.parent);
     if (parent) this.settle(parent); // it may have waited for this one only
   }

@@ -845,7 +845,7 @@ export class ClaudeChat implements ChatProcess {
       task.working = false;
       const done = m.status === undefined || m.status === 'completed';
       const text = typeof m.handback_report?.text === 'string' ? m.handback_report.text : '';
-      this.item({ type: 'subagent', callId: task.callId, status: done ? 'done' : 'failed', description: String(m.description ?? m.summary ?? ''), ...(done && text ? { text } : {}) });
+      this.item({ type: 'subagent', callId: task.callId, status: done ? 'done' : 'failed', description: String(m.description ?? m.summary ?? ''), ...(done && text ? { text } : {}), ...(/^(stopped|killed)$/.test(String(m.status)) ? { stopped: true } : {}) });
     }
   }
 
@@ -874,7 +874,7 @@ export class ClaudeChat implements ChatProcess {
     };
     for (const task of [...this.subagentTasks].flatMap(([id, t]) => (t.working && waitedFor(id) ? [t] : []))) {
       task.working = false;
-      this.item({ type: 'subagent', callId: task.callId, status: 'failed', description: '' });
+      this.item({ type: 'subagent', callId: task.callId, status: 'failed', description: '', ...(this.interrupted ? { stopped: true } : {}) });
     }
     const u = m.usage ?? {};
     const add = (a: number | null, b: unknown) => (num(b) === null ? a : (a ?? 0) + (b as number));

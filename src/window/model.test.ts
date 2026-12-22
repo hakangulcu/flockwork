@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { GIVE_WORK, GO_ON, type AppState, type Chat, type ChatAgent, type ChatState, type Message, type Project, type RuleSet, type TranscriptItem } from '../shared/protocol';
-import { agentTree } from './agents';
 import { makeDemo } from './demo/data';
 import { Model, accountBlocked, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, goesOnNow, handoverForMode, isRunning, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, tellTimesAs, seenNow, taskRun, writePreview, withoutProject } from './model';
 import { span } from '../shared/describe';
@@ -108,12 +107,6 @@ describe('what a working chat does', () => {
     const agents = ['a1', 'a2', 'a3'].map((id): ChatAgent => ({ id, parentId: null, callId: id, name: id, kind: '', state: 'working', step: null, startedAt: at, endedAt: null }));
     expect(working({ agents, step: { text: '3 agents at work', since: at } }, ...after)).toBe('3 agents at work');
   });
-});
-
-it('the list of a chat\'s agents puts each under the one that started it', () => {
-  const agent = (id: string, parentId: string | null): ChatAgent => ({ id, parentId, callId: id, name: id, kind: '', state: 'done', step: null, startedAt: at, endedAt: at });
-  const agents = [agent('a', null), agent('b', null), agent('a1', 'a'), agent('a2', 'a1')];
-  expect(agentTree(agents).map((l) => [l.agent.id, l.depth])).toEqual([['a', 0], ['a1', 1], ['a2', 2], ['b', 0]]);
 });
 
 describe('one-line previews', () => {

@@ -11,7 +11,7 @@ import fs, { type FSWatcher } from 'node:fs';
 import path from 'node:path';
 import { appError } from '../shared/clean.js';
 import { agentsAtWork, WAITS_FOR_USER } from '../shared/describe.js';
-import type { Account, Chat, Id, IsoTime, Provider, TranscriptItem } from '../shared/protocol.js';
+import type { Account, Chat, EngineEvent, Id, IsoTime, Provider, TranscriptItem } from '../shared/protocol.js';
 import { parseClaudeLines, TRANSCRIPT_MAX_BYTES } from './adapters/claude-history.js';
 import { ClaudeOutsideAgents, type ToldAgents } from './adapters/claude-outside-agents.js';
 import { GeminiAgents } from './adapters/gemini-agents.js';
@@ -222,6 +222,7 @@ export interface OutsideDeps {
   freed(chat: Chat): void; // it is not any more: what waited may go
   saveChat(chat: Chat): void;
   emitChat(chat: Chat): void;
+  emit(event: EngineEvent): void;
   appendTranscriptAt(chatId: Id, at: IsoTime, item: TranscriptItem): void;
   markCompacted(chatId: Id): void;
   wrote(chat: Chat, entries: readonly ImportedTranscriptEntry[], model: string | null): void; // new lines of an outside run, and the model they name
@@ -943,7 +944,7 @@ export class OutsideFollower {
 
   private showAgents(chat: Chat, tree: AgentTree): void {
     chat.agents = tree.shown;
-    this.deps.emitChat(chat);
+    this.deps.emit(tree.news(chat));
   }
 
   // Claude keeps files of its own about each subagent, beside the session file.

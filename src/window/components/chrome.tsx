@@ -5,8 +5,9 @@ import type { Account, Chat, Id } from '../../shared/protocol';
 import type { ConnectionStatus } from '../state/client';
 import { useSession } from '../state/session';
 import { Model, clock, isRunning, limitsText, resetTime, isWorking } from '../model';
+import { workingAgents } from '../agents';
 import { howMuch } from '../accountWords';
-import { chatsText, chatsTitle, taskSummary } from '../taskFold';
+import { agentsText, chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { Icon, Own, accColor } from './icons';
 import { AccountIcon, Button, Chip, IconButton, Input, MessageBar, Sign, Word } from './parts';
 
@@ -449,7 +450,9 @@ export function StatusBar({ model, needs, status, engineNote, hidden, onNeeds, o
   onSetup(): void;
   children: React.ReactNode; // the messages
 }) {
-  const works = model.chats.filter((c) => model.live(c) && isWorking(c) && !model.needsYou(c)).length;
+  const live = model.chats.filter((c) => model.live(c));
+  const works = live.filter((c) => isWorking(c) && !model.needsYou(c)).length;
+  const agents = live.reduce((n, c) => n + workingAgents(c).length, 0);
   return (
     <footer className="status" hidden={hidden}>
       {model.offline ? (
@@ -459,8 +462,8 @@ export function StatusBar({ model, needs, status, engineNote, hidden, onNeeds, o
         </span>
       ) : (
         <span>
-          <Sign is={works ? 'working' : 'done'} />
-          {works || 'Nothing'} at work
+          <Sign is={works || agents ? 'working' : 'done'} />
+          {agents ? [works && chatsText(works), agentsText(agents)].filter(Boolean).join(' and ') : works || 'Nothing'} at work
         </span>
       )}
       {needs > 0 && (
