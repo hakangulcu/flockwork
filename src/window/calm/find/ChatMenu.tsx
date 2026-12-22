@@ -171,12 +171,13 @@ function Choices(p: Inside & { page: Page; onBack(): void }) {
     f();
   };
   let [title, note, off, none]: [string, string | null, string | null, string] = [page, null, null, ''];
+  let more = '';
   let picks: Pick[] = [];
   if (page === 'fresh') {
     title = c.found ? 'Memory' : 'Start fresh with a summary';
-    note = knownOf(model, c);
+    more = knownOf(model, c);
     if (!c.found) {
-      note = `Its CLI starts anew with an empty memory and a summary of this chat. What was said stays here to read. ${note}`;
+      note = 'Its CLI starts anew with an empty memory and a summary of this chat. What was said stays here to read.';
       off = c.openElsewhere ? 'Read only while it is open elsewhere.' : isWorking(c) || c.state === 'asked_you' || c.state === 'needs_permission' ? 'Wait for its turn to end, or stop it first.' : null;
       picks = [{ key: 'fresh', label: 'Start fresh', onPick: once(() => send({ type: 'start_fresh_chat', chatId: c.id }, `Started ${c.name} fresh with a summary`)) }];
     }
@@ -187,13 +188,13 @@ function Choices(p: Inside & { page: Page; onBack(): void }) {
     title = 'Its work and its chats';
     note = roleOf(model, c);
     const target = mergeTarget(model, c);
-    const more: Record<string, Partial<Pick>> = {
+    const does: Record<string, Partial<Pick>> = {
       unfold: { onPick: once(() => p.onUnfoldTask?.()) },
       merge: { note: 'That chat takes over its work, and this one stops', onPick: once(() => target && p.onMerge(c.id, target.id)) },
       heir: { note: 'Another chat manages them from then on', onPick: () => p.onPage('heir') },
       end: { note: 'It does nothing now, but its CLI still runs. It starts again when you write to it.', onPick: once(() => send({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)) },
     };
-    picks = workEntries(model, c, !!p.onUnfoldTask).map((e) => ({ onPick: () => {}, ...e, ...more[e.key] }));
+    picks = workEntries(model, c, !!p.onUnfoldTask).map((e) => ({ onPick: () => {}, ...e, ...does[e.key] }));
   } else if (page === 'heir') {
     title = 'Hand over its chats';
     note = 'Another chat manages them from then on. Its open questions move too.';
@@ -238,6 +239,7 @@ function Choices(p: Inside & { page: Page; onBack(): void }) {
       {!first.length && none && <p>{none}</p>}
       {off && <p className="why">{off}</p>}
       {note && <p>{note}</p>}
+      {more && <p>{more}</p>}
     </div>
   );
 }

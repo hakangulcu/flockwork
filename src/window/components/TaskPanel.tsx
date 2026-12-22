@@ -105,12 +105,11 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
     ? [
         ...opens,
         ...(opens.length ? (['line'] as const) : []),
-        { label: 'Stop everyone', title: 'Stops every chat in this task', disabled: !running, onPick: () => void run({ type: 'stop_task', taskId: t.id }, `Stopped everyone in ${t.name}`) },
-        { label: 'Finish task', title: 'Asks first, and checks that nothing would be lost', disabled: asking || !!kept, onPick: () => setAsking(true) },
-        'line',
         { label: folded ? 'Unfold on the map' : 'Fold on the map', title: 'Also in the list of chats', onPick: () => onToggleFold(t.id) },
-        'line',
         record,
+        'line',
+        { label: 'Stop everyone', title: 'Stops every chat in this task', disabled: !running, onPick: () => void run({ type: 'stop_task', taskId: t.id }, `Stopped everyone in ${t.name}`) },
+        { label: 'Finish task', title: 'Removes its copy of the code. Asks first, and checks that nothing would be lost', disabled: asking || !!kept, onPick: () => setAsking(true) },
       ]
     : [...opens, ...(started ? [...(opens.length ? (['line'] as const) : []), record] : [])];
   return (

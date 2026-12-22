@@ -5,6 +5,7 @@ import { isWorking, type Model } from '../model';
 import { moved } from '../state/tabs';
 import { Button, IconButton, Menu, MenuButton, Sign, type MenuItem } from './parts';
 import './topbar.css';
+import { projectItems } from '../calm/find/ThingMenus';
 
 export type Page = 'home' | 'map';
 
@@ -44,6 +45,8 @@ export function TopBar(props: {
   onNewProject(): void;
   onProjectSettings(id: Id): void;
   onRecord(id: Id): void;
+  onNewChatIn?(id: Id): void;
+  onRemoveProject?(id: Id): void;
   onImport(): void;
   onHistory(): void;
   onPalette(): void;
@@ -210,7 +213,7 @@ export function TopBar(props: {
         </Button>
         <MenuButton icon="more" label="More" title="Find, Import chats, History, Settings" items={more} />
       </div>
-      {menu && <Menu label="Project" at={menu} onClose={() => setMenu(null)} items={[{ label: 'Project settings', title: 'What its new tasks start from, and what its chats may do', onPick: () => props.onProjectSettings(menu.id) }, { label: 'Write a record…', title: 'Who gave which work to whom, and what came of it, as two files', onPick: () => props.onRecord(menu.id) }]} />}
+      {menu && <Menu label="Project" at={menu} onClose={() => setMenu(null)} items={projectItems(props, menu.id)} />}
     </header>
   );
 }

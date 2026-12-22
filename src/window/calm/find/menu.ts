@@ -50,5 +50,6 @@ export function roleOf(model: Model, c: Chat): string {
 
 export function knownOf(model: Model, c: Chat): string {
   const knows = knowsParts(c.card?.knows ?? '');
-  return `${memoryOf(model, c).more}${knows.length ? ` It knows: ${knows.join(', ')}.` : ''}${c.card?.asksUserFirst ? ` It asks you first: ${c.card.asksUserFirst}` : ''}`;
+  const { text, pct, more } = memoryOf(model, c);
+  return `${pct === null ? '' : `Its memory is ${text}. `}${more}${knows.length ? ` It knows: ${knows.join(', ')}.` : ''}${c.card?.asksUserFirst ? ` It asks you first: ${c.card.asksUserFirst}` : ''}`;
 }

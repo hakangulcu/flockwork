@@ -2,9 +2,9 @@
    All of it lies on the same ground: a card with a thin edge and a soft shadow. The line that has the keys is grey, never blue. */
 
 /* ---------- the search ---------- */
-dialog.cf{width:min(760px,calc(100vw - 48px));height:min(70vh,640px);margin-top:min(13vh,120px);padding:0;border:1px solid var(--c-edge);border-radius:var(--c-r-card);background:var(--c-card);color:var(--c-ink);font:var(--c-words);box-shadow:var(--c-side-lift);overflow:hidden}
-dialog.cf[open]{display:flex;flex-direction:column}
-dialog.cf::backdrop{background:light-dark(rgb(20 26 34/.18),rgb(0 0 0/.5))}
+dialog.ui-dialog.cf{width:min(760px,calc(100vw - 48px));height:min(70vh,640px);margin-top:min(13vh,120px);padding:0;border:1px solid var(--c-edge);border-radius:var(--c-r-card);background:var(--c-card);color:var(--c-ink);font:var(--c-words);box-shadow:var(--c-side-lift);overflow:hidden}
+dialog.ui-dialog.cf[open]{display:flex;flex-direction:column}
+dialog.ui-dialog.cf::backdrop{background:light-dark(rgb(20 26 34/.18),rgb(0 0 0/.5))}
 .cf-field{flex:none;display:flex;align-items:center;gap:12px;height:60px;padding:0 var(--c-pad);border-bottom:1px solid var(--c-line)}
 .cf-field input{flex:1;height:100%;padding:0;border:0;background:none;outline:0;color:var(--c-ink);font:400 18px/24px var(--c-font)}
 .cf-field input::placeholder{color:var(--c-ink3)}
@@ -15,12 +15,13 @@ dialog.cf::backdrop{background:light-dark(rgb(20 26 34/.18),rgb(0 0 0/.5))}
 .cf-row{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:0 12px;width:100%;padding:7px 12px;border-radius:8px;font:var(--c-words)}
 .cf-row[aria-selected=true]{background:color-mix(in srgb,var(--c-ink) 8%,transparent)}
 .cf-lead{display:flex;justify-content:center;height:21px;align-items:center;color:var(--c-ink3)}
-.cf-main>*{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cf-main{display:contents}.cf-main>*{grid-column:2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cf-main b{font-weight:500;color:var(--c-ink1)}.cf-main mark{background:none;color:var(--c-ink);font-weight:700}
-.cf-says{font:var(--c-small);color:var(--c-ink2)}.cf-row[data-is=waits]:not([data-kind=project]) .cf-says{color:var(--c-waits)}.cf-row[data-is=failed] .cf-says{color:var(--c-failed)}
-.cf-main.one{display:flex;gap:10px;align-items:baseline}.cf-main.one b{flex:none;max-width:70%}.cf-main.one .cf-says{flex:0 1 auto;color:var(--c-ink3)}
+.cf-says{font:var(--c-small);color:var(--c-ink2)}.cf-main:not(.one)>.cf-says{grid-row:2;grid-column:2/-1}
+.cf-row[data-is=waits]:not([data-kind=project]) .cf-says{color:var(--c-waits)}.cf-row[data-is=failed] .cf-says{color:var(--c-failed)}
+.cf-main.one{grid-column:2;display:flex;gap:10px;align-items:baseline}.cf-main.one b{flex:none;max-width:70%}.cf-main.one .cf-says{flex:0 1 auto;color:var(--c-ink3)}
 .cf-text{color:var(--c-ink2)}.cf-main>.cf-text{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}.cf-row[data-kind=said] .cf-says{color:var(--c-ink3)}
-.cf-end{display:flex;gap:14px;font:var(--c-small);line-height:21px;color:var(--c-ink3);white-space:nowrap;font-variant-numeric:tabular-nums}.cf-end time{min-width:34px;text-align:right}
+.cf-end{grid-row:1;grid-column:3;display:flex;gap:14px;font:var(--c-small);line-height:21px;color:var(--c-ink3);white-space:nowrap;font-variant-numeric:tabular-nums}.cf-end time{min-width:34px;text-align:right}
 .cf kbd{font:var(--c-small);color:var(--c-ink3)}
 /* an agent is its dot, as on the map: full at work, hollow without a sign, grey when it is over */
 .cf-dot{width:8px;height:8px;border-radius:50%;background:currentColor}.cf-dot[data-is=silent]{background:none;box-shadow:inset 0 0 0 1.6px currentColor}.cf-dot[data-is=over]{color:var(--c-ink3)}.cf-dot[data-is=failed]{color:var(--c-failed)}
@@ -40,6 +41,7 @@ dialog.cf::backdrop{background:light-dark(rgb(20 26 34/.18),rgb(0 0 0/.5))}
 /* the menu of a chat: its settings with how each is set, then what can be done with it */
 .cf-menu{width:320px;max-height:min(560px,calc(100vh - 120px));overflow-y:auto}
 [data-pages=new] .cf-menu button.pick{height:auto;min-height:32px;padding:6px 10px;white-space:normal}
+.cf-menu button{width:100%}
 .cf-menu .v{color:var(--c-ink2);font:var(--c-small);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cf-menu .v svg.ic{width:9px;height:9px;margin-left:8px;color:var(--c-ink3)}
 .cf-menu button>span:first-child{flex:none}.cf-menu .v{flex:0 1 auto;margin-left:auto}.cf-menu button.pick>span:first-child{flex:1}
 .cf-menu .pick small{display:block;color:var(--c-ink2);font:var(--c-small)}
@@ -61,7 +63,8 @@ dialog.cf::backdrop{background:light-dark(rgb(20 26 34/.18),rgb(0 0 0/.5))}
 [data-pages=new] .log{border:0;border-top:1px solid var(--c-line);border-radius:0;background:var(--c-ground)}
 [data-pages=new] .log header{height:44px;padding:0 20px 0 24px;gap:12px}[data-pages=new] .log header strong{font:var(--c-words);font-weight:600}[data-pages=new] .log header .where{font:var(--c-small);color:var(--c-ink3)}
 [data-pages=new] .log .rows{padding:0 14px 12px}
-[data-pages=new] .lr{padding:7px 10px;border-radius:8px;grid-template-columns:52px minmax(200px,340px) minmax(150px,1fr) 80px;font:var(--c-words)}
+[data-pages=new] .lr{padding:7px 10px;border-radius:8px;grid-template-columns:52px minmax(240px,1fr) minmax(200px,1.4fr) 72px;font:var(--c-words)}
+[data-pages=new] .lr .who{flex-wrap:nowrap;font:var(--c-words)}
 [data-pages=new] .lr:hover{background:color-mix(in srgb,var(--c-ink) 6%,transparent)}
 [data-pages=new] .lr time{color:var(--c-ink3);font:var(--c-small)}[data-pages=new] .lr .verb{color:var(--c-ink3)}[data-pages=new] .lr .gist .ans{color:var(--c-ink2)}[data-pages=new] .lr .state{font:var(--c-small);color:var(--c-ink3);text-align:right}[data-pages=new] .lr .state.failed{color:var(--c-failed)}
 [data-pages=new] .waits{padding:14px 14px 10px}[data-pages=new] .waits>h2{font:var(--c-words);font-weight:600}[data-pages=new] .waits b{font-weight:500}[data-pages=new] .waits small{color:var(--c-ink2)}

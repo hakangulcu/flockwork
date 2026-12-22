@@ -268,7 +268,9 @@ function Named({ x, words, now }: { x: Found; words: readonly string[]; now: num
 
 function Place({ model, c, p, named }: { model: Model; c: { id: Id; name: string }; p: FoundPlace; named?: boolean }) {
   const by = p.from === 'user' ? 'You' : p.from === 'app' ? 'The app' : p.from === c.id ? nameOf(c) : model.named(p.from) ? nameOf(model.named(p.from)!) : 'Another chat';
-  const did = p.tool === 'shell' ? `${by} ran a command` : p.tool ? `${by}, ${toolName(p.tool)}` : by;
+  const own = p.from === c.id;
+  // Under the name of its chat that name is not said again.
+  const did = p.tool === 'shell' ? `${by} ran a command` : own && !named ? (p.tool ? toolName(p.tool) : '') : p.tool ? `${by}, ${toolName(p.tool)}` : by;
   return (
     <>
       <span className="cf-lead">{named && <Sign vendor={vendorOf(model, c.id)} size={15} />}</span>
@@ -276,7 +278,7 @@ function Place({ model, c, p, named }: { model: Model; c: { id: Id; name: string
         <span className="cf-text">
           <Marked text={p.text} marks={p.marks} />
         </span>
-        <span className="cf-says">{named && p.from !== c.id ? `${did} in ${nameOf(c)}` : did}</span>
+        {did && <span className="cf-says">{named && !own ? `${did} in ${nameOf(c)}` : did}</span>}
       </span>
       <span className="cf-end">
         <time dateTime={p.at}>{when(p.at, model.now)}</time>
