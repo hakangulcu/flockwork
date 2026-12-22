@@ -984,6 +984,56 @@ it('finds the closed chat at the other end of a message by its id in that file, 
   expect(h.engine.snapshot().messages).toHaveLength(2);
 });
 
+it('reads what a chat wrote with others also when a command that names it brought it in, in the running app', async () => {
+  const dir = repo('code/app');
+  const worker = '11111111-2222-4333-8444-555555555555';
+  session('s-lead', dir, 'Lead');
+  session('s-other', dir, 'Looks at processes');
+  write(fileOf('s-lead', dir), ...sends('1', 'worker', 'Build it'), gets('2', 'Built'));
+  write(fileOf('s-other', dir), commands('k1', 'ps -o command | grep claude'), result('k1', `claude --resume ${worker}`));
+  await open('s-lead', dir);
+  await open('s-other', dir);
+  session(worker, dir, 'Worker');
+  write(fileOf(worker, dir), gets('1', 'Build it'), ...sends('2', 'uds:/tmp/x.sock', 'Built'));
+  await start();
+  const written = () => h.engine.snapshot().messages.filter((m) => m.kind === 'tell').map((m) => [m.text, m.from, m.to]).sort();
+  await h.waitFor(() => h.chat('Worker')?.parentId, 'the chat that the command names');
+  const [lead, w] = [h.chat('Lead').id, h.chat('Worker').id];
+  await h.waitFor(() => written().filter(([, , to]) => !to!.startsWith('not-found')).length === 2, 'both messages');
+  expect(written()).toEqual([['Build it', lead, w], ['Built', w, lead]]);
+});
+
+it('brings in a chat that still counted as open when a message named it, and finds the starter of a closed chat that turns up later', async () => {
+  const dir = repo('code/app');
+  const before = { timestamp: new Date(Date.now() - 120 * MINUTE).toISOString() };
+  for (const [id, name] of [['a', 'Lead'], ['cut', 'Cut off'], ['kid', 'Kid']]) {
+    session(`s-${id}`, dir, name!);
+    appRecord(id!, `s-${id}`, id === 'kid' ? { spawnedFrom: { sessionId: 'local_boss', title: 'Boss' } } : {});
+  }
+  appRecord('boss', 's-boss');
+  write(fileOf('s-a', dir), ...toApp('1', 'cut', 'Go on'), ...toApp('2', 'kid', 'And you', before));
+  write(fileOf('s-cut', dir), fromApp('1', 'a', 'Go on'));
+  fs.writeFileSync(fileOf('s-kid', dir), JSON.stringify({ ...said(dir, 'k1', 'Kid'), ...before }) + '\n' + JSON.stringify(fromApp('2', 'a', 'And you', before)) + '\n');
+  fs.utimesSync(fileOf('s-kid', dir), new Date(before.timestamp), new Date(before.timestamp));
+  // Its process ended, and its record does not say so yet.
+  const cut = await open('s-cut', dir, '', { entrypoint: 'claude-desktop' });
+  processes = processes.filter((p) => p.pid !== cut.pid);
+  await open('s-a', dir, '', { entrypoint: 'claude-desktop' });
+  await start();
+  const kid = () => h.engine.snapshot().removedChats.find((c) => c.name === 'Kid');
+  await h.waitFor(() => kid()?.startedBy, 'the closed one');
+  await looks();
+  expect(h.chat('Cut off')).toBeUndefined();
+  expect(kid()!.startedBy).toEqual({ chatId: null, name: 'Boss' });
+
+  cut.close();
+  session('s-boss', dir, 'Boss');
+  await open('s-boss', dir, '', { entrypoint: 'claude-desktop' });
+  clock += 61_000;
+  await h.waitFor(() => h.engine.snapshot().messages.some((m) => m.text === 'Go on' && m.to === h.chat('Cut off')?.id), 'the message to the one that was cut off');
+  await h.waitFor(() => kid()!.startedBy!.chatId && kid()!.startedBy!.chatId === h.chat('Boss')?.id, 'who started the closed one');
+});
+
 const sends = (n: string, to: string, message: string) => [calls(n, 'SendMessage', { to, summary: `S${n}`, message }), gives(n, 'sent', { success: true, message: 'sent', msg_id: `m-${n}` })];
 const gets = (n: string, body: string) => ({ type: 'user', uuid: `got-${n}`, isMeta: true, origin: { kind: 'peer', from: 'uds:/tmp/x.sock', verifiedPeerPid: 999991, msg_id: `m-${n}`, name: 'planner', body }, message: { role: 'user', content: body } });
 
