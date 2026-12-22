@@ -2,7 +2,8 @@
 // runs, with Stop. And whose words the text field takes. Pure.
 import { span } from '../shared/describe';
 import type { Account, Chat, ModelInfo } from '../shared/protocol';
-import { Model, ago, alternateModel, awaitsAnswer, freeMoveAccount, isQuiet, isRunning, modelLimitLabel, resetTime, stepText, type ChatInfo } from './model';
+import { Model, ago, alternateModel, awaitsAnswer, freeMoveAccount, isQuiet, isRunning, stepText, type ChatInfo } from './model';
+import { limitWords } from './accountWords';
 import { asSettings } from './settingsName';
 
 export type Now =
@@ -60,14 +61,13 @@ export function alertsOf(model: Model, c: Chat): Alert[] {
     out.push({ key: 'crashed', tone: 'stuck', text: `${why?.type === 'error' ? ended(`Crashed: ${asSettings(why.text)}`) : 'It crashed.'} After a restart it still knows what it knew.` });
   }
   if (c.state === 'account_limit') {
-    const at = model.limitReset(c);
-    const name = model.account(c.accountId).name;
+    const { says, next } = limitWords(model, c);
     const other = alternateModel(model, c);
     const now = nowOf(model, c);
     out.push({
       key: 'limit',
       tone: 'stuck',
-      text: `${c.limitModel ? `${modelLimitLabel(c.limitModel)} on ${name}` : name} is at its limit${at ? `, resets ${resetTime(at, model.now)}` : ', and nobody has said until when'}.`,
+      text: `${says} ${next}`,
       ...(other && now?.do === 'move' ? { model: other } : {}),
     });
   }
