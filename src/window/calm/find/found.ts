@@ -2,7 +2,7 @@
 // from the engine and stands under it (Find.tsx). Nothing here answers a request: a chat that waits is only opened. Pure.
 import type { Chat, ChatAgent, Id, IsoTime } from '../../../shared/protocol';
 import { chatSays, nameOf } from '../../../shared/says';
-import { clock, isWorking, resetTime, type Model } from '../../model';
+import { clock, isQuiet, isWorking, resetTime, type Model } from '../../model';
 import { buildPaletteItems, type PaletteAction, type PaletteContext } from '../../palette';
 import { isSilent, lastSign, standsOf } from '../../side/around';
 import type { Thing } from '../../side/thing';
@@ -81,7 +81,7 @@ export function allOf(ctx: PaletteContext): Found[] {
     const [project, task] = [model.project(c.projectId)?.name ?? '', model.task(c.taskId)?.name ?? ''];
     const live = !left && !c.closedAt && model.live(c);
     const needs = live && model.needsYou(c);
-    const is: Found['is'] = !live ? 'over' : c.state === 'crashed' || c.state === 'account_limit' ? 'failed' : needs ? 'waits' : !model.offline && isWorking(c) ? 'works' : null;
+    const is: Found['is'] = !live ? 'over' : c.state === 'crashed' || c.state === 'account_limit' || isQuiet(c) ? 'failed' : needs ? 'waits' : !model.offline && isWorking(c) ? 'works' : null;
     const at = signAt(c);
     const vendor: Vendor = 'provider' in a ? a.provider : null;
     all.push({
