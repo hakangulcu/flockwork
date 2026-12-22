@@ -61,8 +61,10 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
     let n = 1;
     while (groups.some((g) => g.name === `Group ${n}`)) n++;
     const id = crypto.randomUUID();
-    put(newGroup(m, ids, id, `Group ${n}`), undefined, id);
+    const act = newGroup(m, ids, id, `Group ${n}`);
     m.picked = new Set();
+    if (!act) return;
+    put(act, undefined, id);
     setNaming(id);
   };
 

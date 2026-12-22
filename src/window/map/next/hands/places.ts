@@ -4,7 +4,7 @@
 import type { Id } from '../../../../shared/protocol';
 import type { Arrange } from '../../../../shared/arranged';
 import { REM, groupUnder, putDown, wayInto, wayOut, type Spot } from '../../arrange';
-import { frameOf, type Board, type Rect } from '../../layout';
+import { CLOSE, frameOf, type Board, type Rect } from '../../layout';
 import { half } from '../wings/paths';
 import type { Chat, Model } from '../wings/model';
 
@@ -38,10 +38,10 @@ const rect = ([x, y, x1, y1]: Box): Rect => ({ x, y, w: x1 - x, h: y1 - y });
 export const led = (c: Chat): Chat[] => c.kids.filter((k) => !k.away);
 export const withLed = (c: Chat): Chat[] => [c, ...led(c).flatMap(withLed)];
 // All the ground it needs, also between it and those it leads: words stand there.
-function ground(c: Chat): Box[] {
-  const kids = led(c);
+function ground(c: Chat, without?: Chat): Box[] {
+  const kids = led(c).filter((k) => k !== without);
   const spine: Box[] = kids.length ? [[c.X + c.ext.R, c.Y - 90, Math.min(...kids.map((k) => k.X - k.ext.L)), c.Y + 80]] : [];
-  return [boxOf(c), ...spine, ...kids.flatMap(ground)];
+  return [boxOf(c), ...spine, ...kids.flatMap((k) => ground(k, without))];
 }
 const shift = (c: Chat, x: number, y: number) => {
   for (const q of withLed(c)) {
@@ -130,7 +130,7 @@ export function stand(m: Model, line: readonly Chat[], lay: (c: Chat) => void): 
   for (const u of units.filter((u) => !u.loose).sort((a, b) => a.box[0]![1] - b.box[0]![1])) put(u, 0);
   if (line.length) flow(line, there);
   // Groups that he never moved, or tidied up, follow below the column.
-  let low = line.length ? around(line.flatMap(ground))[3] + ROOM : 0;
+  let low = line.length ? around(line.flatMap((c) => ground(c)))[3] + ROOM : 0;
   const x = line.length ? Math.min(...line.map((c) => c.X)) : H;
   for (const c of line) there.push(...ground(c));
   for (const u of units.filter((q) => q.loose)) {
@@ -176,13 +176,13 @@ function boardOf(m: Model, from: ReadonlyMap<Id, Spot>) {
   const at = (c: Chat) => from.get(c.id) ?? { x: 0, y: 0 };
   const heads = [...m.roots.filter((c) => !c.away), ...m.chats.filter((c) => c.away)];
   const held = m.held && m.byId.get(m.held.id);
-  const gone = new Set(held?.is === 'chat' ? withLed(held) : []);
   if (held?.is === 'chat' && !heads.includes(held)) heads.push(held);
   const corner = new Map<Id, Spot>(); // of its card, from the corner of all it brings
   const areas = heads.map((c) => {
     const { x, y } = at(c);
-    const own = withLed(c).filter((q) => c === held || !gone.has(q));
-    const r = rect(around(own.map((q): Box => [q.X - q.ext.L + x, q.Y - q.U + y, q.X + q.ext.R + x, q.Y + q.D + y])));
+    const [x0, y0, x1, y1] = around(ground(c, held?.is === 'chat' ? held : undefined).map((b) => by(b, x, y)));
+    const more = (ROOM - CLOSE) / 2 + 1; // so that it leaves as much room between two as the map does
+    const r = rect([x0 - more, y0 - more, x1 + more, y1 + more]);
     corner.set(c.id, { x: c.X - half(m) + x - r.x, y: c.Y - c.h! / 2 + y - r.y });
     return { ...r, key: c.id, kind: 'task', slim: !c.away };
   });
@@ -191,8 +191,10 @@ function boardOf(m: Model, from: ReadonlyMap<Id, Spot>) {
 }
 
 // Puts something down, in a group or in none. The keys are ids of chats.
+// Null: it left the map meanwhile.
 function drop(m: Model, id: string, to: (b: Board) => Spot, into: Id | null, from: ReadonlyMap<Id, Spot> = new Map()): Arrange | null {
   const { board, corner } = boardOf(m, from);
+  if (![...board.areas.map((a) => a.key), ...board.groups.map((g) => g.id)].includes(id.replace(BUNCH, ''))) return null;
   const placed = Object.fromEntries([...m.places].flatMap(([k, p]) => (corner.has(k) ? [[k, { x: p.x - corner.get(k)!.x, y: p.y - corner.get(k)!.y }]] : [])));
   const act = putDown(board, placed, id.replace(BUNCH, ''), to(board), into);
   if (!act) return null;
@@ -228,13 +230,14 @@ function hold<T>(m: Model, id: Id, f: () => T): T {
 }
 const cornerOf = (m: Model, c: Chat) => ({ x: (c.X - half(m)) / REM, y: (c.Y - c.h! / 2) / REM });
 // A new group: the first stays where it is, the others come below it.
-export function newGroup(m: Model, ids: readonly Id[], group: Id, name: string): Arrange {
+export function newGroup(m: Model, ids: readonly Id[], group: Id, name: string): Arrange | null {
   const all = ids.filter((id) => m.joins.has(id)).flatMap((id) => (m.byId.get(id)?.is === 'chat' ? [m.byId.get(id) as Chat] : [])).sort((a, b) => a.Y - b.Y || a.X - b.X);
   const [first] = all;
-  let y = first ? cornerOf(m, first).y : 0;
+  if (!first) return null;
+  let { y } = cornerOf(m, first);
   const places: Arrange['places'] = {};
   for (const c of all) {
-    places[c.id] = { x: cornerOf(m, first!).x, y };
+    places[c.id] = { x: cornerOf(m, first).x, y };
     y += (c.h! + ROOM) / REM;
   }
   return { names: { [group]: name }, places, tasks: Object.fromEntries(all.map((c) => [c.id, group])) };

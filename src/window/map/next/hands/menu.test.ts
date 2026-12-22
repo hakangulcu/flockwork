@@ -11,7 +11,7 @@ it('a right click offers a chat all that the earlier map offers, its task too, a
   day.app.tasks = [task];
   day.app.chats = day.app.chats.map((x) => (x === c ? { ...x, taskId: 't', state: 'working' } : x));
   const did = vi.fn();
-  const acts = new Proxy({ model: new Model(day.app, day.transcripts) } as MenuActs, { get: (o, k) => (k === 'model' ? o.model : (...x: unknown[]) => did(k, ...x)) });
+  const acts = new Proxy({ model: new Model(day.app, day.transcripts) } as MenuActs, { get: (o, k) => (k === 'model' ? o.model : k === 'moves' ? undefined : (...x: unknown[]) => did(k, ...x)) });
   let shown: MenuOf | null = null;
   const show = (m: MenuOf | null) => (shown = m);
   const words = () => shown!.items.map((x) => (x === 'line' ? x : x.label));

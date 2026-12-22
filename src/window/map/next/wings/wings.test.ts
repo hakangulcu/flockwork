@@ -5,7 +5,7 @@ import type { Message } from '../../../../shared/protocol';
 import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-day';
 import { spread } from './calm';
 import { carry, dropped, frames, lift, newGroup, withLed, type Arranged } from '../hands/places';
-import { look, outside, settle, show, unreveal, zoomTo } from './camera';
+import { byHand, look, outside, settle, show, unreveal, zoomTo } from './camera';
 import { layout, sized } from './layout';
 import { COLOURS, newModel, valuesOf, type Chat, type Model } from './model';
 import { paint, type Palette } from './paint';
@@ -313,7 +313,7 @@ function put(m: Model, day: Day, places: Places, groups?: Arranged['groups']): v
   sync(m, { app: day.app, transcripts: day.transcripts, project: 'shop', arranged: arrangedWith(day, places, groups) }, NOW);
   rest(m);
 }
-const corner = (m: Model, c: Chat) => ({ x: Math.round(c.x - half(m)), y: Math.round(c.y - c.h! / 2) });
+const corner = (m: Model, c: Chat) => ({ x: Math.round(c.x - half(m)), y: Math.round(c.y - c.h! / 2 + 0.01) }); // a half is a half on both sides
 const covers = (m: Model) => {
   const box = (c: Chat) => [c.x - c.ext.L, c.y - c.U, c.x + c.ext.R, c.y + c.D] as const;
   return m.chats.flatMap((a, i) => m.chats.slice(i + 1).filter((b) => {
@@ -338,9 +338,10 @@ it.each(['four', 'led', 'many', 'three'] as const)('%s: a chat that he moved bri
   for (const [x, y] of [[0, 150], [60, 420], [500, 60], [900, -300], [-700, 100]] as const) {
     const m = open(day, 1440, 900);
     rest(m);
+    byHand(m);
     const c = m.roots.find((r) => r.kids.length) ?? m.roots.at(-1)!;
     const others = m.chats.filter((q) => !withLed(c).includes(q)).map((q) => [q, q.x, q.y] as const);
-    const apart = c.kids.map((q) => [q.x - c.x, q.y - c.y].map(Math.round));
+    const apart = c.kids.map((q) => [q.x - c.x, q.y - c.y]);
     m.held = lift(m, c.id)!;
     carry(m, m.held, { x, y }, { x: 0, y: 0 });
     rest(m);
@@ -350,7 +351,7 @@ it.each(['four', 'led', 'many', 'three'] as const)('%s: a chat that he moved bri
     m.held = null;
     put(m, day, places);
     expect([which, x, y, corner(m, c)]).toEqual([which, x, y, to]);
-    expect(c.kids.map((q) => [q.x - c.x, q.y - c.y].map(Math.round))).toEqual(apart);
+    c.kids.forEach((q, i) => expect(Math.hypot(q.x - c.x - apart[i]![0]!, q.y - c.y - apart[i]![1]!)).toBeLessThan(1));
     expect([which, x, y, covers(m)]).toEqual([which, x, y, []]);
     settle(m);
     read(m);
@@ -362,9 +363,10 @@ it.each(['four', 'led', 'many', 'three'] as const)('%s: a chat that he moved bri
 });
 
 it('one that he puts on another one stays, and that one steps aside', () => {
-  const day = dayOf('led', NOW);
+  const day = dayOf('four', NOW);
   const m = open(day, 1720, 980);
   rest(m);
+  byHand(m);
   const [a, b] = m.roots as [Chat, Chat];
   let places = kept(drag(m, a.id, -600, 700).act);
   put(m, day, places);
@@ -380,10 +382,11 @@ it('chats that he put together stand below each other under their name, and one 
   const day = dayOf('four', NOW);
   const m = open(day, 1720, 980);
   rest(m);
+  byHand(m);
   put(m, day, {});
   const [a, b, c] = m.roots as [Chat, Chat, Chat];
   const act = newGroup(m, [b.id, a.id], 'g', 'Before the release');
-  expect([act.names, act.tasks]).toEqual([{ g: 'Before the release' }, { [a.id]: 'g', [b.id]: 'g' }]);
+  expect([act!.names, act!.tasks]).toEqual([{ g: 'Before the release' }, { [a.id]: 'g', [b.id]: 'g' }]);
   const places = kept(act);
   put(m, day, places, [{ id: 'g', name: 'Before the release', chats: [a.id, b.id] }]);
   settle(m);

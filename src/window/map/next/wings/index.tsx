@@ -137,7 +137,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       const s = m.Z * m.k;
       box.style.width = `${(2 * half(m) - 2 * one(m, 'card-pad')) / m.Z}px`;
       box.style.transform = `translate(${(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx}px,${(c.y + c.askY) * m.k + m.ty}px) scale(${s})`;
-      const seen = (m.joined && !m.joined.has(id) ? 0.25 : c.vis) * m.near;
+      const under = m.held?.all.some(([q]) => q !== c && Math.abs(q.x - c.x) < 2 * half(m) && Math.abs(q.y - c.y) < (q.h! + c.h!) / 2) && !m.held.all.some(([q]) => q === c);
+      const seen = under ? 0 : (m.joined && !m.joined.has(id) ? 0.25 : c.vis) * m.near; // what he holds lies over it
       box.style.opacity = String(seen);
       box.style.visibility = seen < 0.02 ? 'hidden' : '';
       const need = box.offsetHeight * m.Z;

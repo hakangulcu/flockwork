@@ -219,8 +219,8 @@ function place(m: Model): void {
     const card = Math.min(...all.map((r) => r.X)) - half(m);
     const left = Math.min(...all.map((r) => r.X - r.ext.L));
     m.him.X = Math.min(left - (m.roots.length > 1 ? one(m, 'him-r') + (m.roots.length > 3 ? 66 : wide(m, 'fork')) + 12 : wide(m, 'him-wing')), card - wide(m, m.roots.length > 1 ? 'him-many' : 'him-bare'));
-    const his = line.length ? line : all;
-    m.him.Y = m.roots.length > 3 ? his[0]!.Y : (his[0]!.Y + his.at(-1)!.Y) / 2;
+    const his = m.roots.map((r) => r.Y);
+    m.him.Y = m.roots.length > 3 ? Math.min(...his) : (Math.min(...his) + Math.max(...his)) / 2;
   }
 }
 
