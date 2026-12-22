@@ -135,9 +135,9 @@ export async function describeClaudeSession(account: Account, home: string, s: {
   const file = findTranscript(claudeConfigRoot(account, home), s.sessionId, s.cwd)?.file;
   const read = file && (await readChat(file, s.cwd, s.headless).catch(() => null));
   if (!read) return null;
-  const { own, first, ...chat } = read;
+  const { own, first, placed, ...chat } = read;
   const untitled = !own && !first;
-  return { accountId: account.id, ...chat, title: untitled && s.name ? s.name : chat.title, openElsewhere: true, ...(untitled ? { untitled } : {}), ...(!own && first ? { byWords: true } : {}), ...(own ? { titled: true } : {}), ...(first ? { first } : {}) };
+  return { accountId: account.id, ...chat, title: untitled && s.name ? s.name : chat.title, openElsewhere: true, ...(untitled ? { untitled } : {}), ...(!own && first ? { byWords: true } : {}), ...(own ? { titled: true } : {}), ...(first ? { first } : {}), ...(placed ? {} : { unplaced: true }) };
 }
 
 const recordOf = new Map<string, { file: string; since: number }>(); // session -> the record of the process that has it open, and when that began
@@ -181,7 +181,7 @@ export async function listClaudeChats(account: Account, home: string, ownPids: R
       const file = files[next++]!;
       const read = await readChat(file).catch(() => null);
       if (!read) continue;
-      const { own: _own, first: _first, ...chat } = read;
+      const { own: _own, first: _first, placed: _placed, ...chat } = read;
       const entry: ExistingChat = { accountId: account.id, ...chat, openElsewhere: running.has(chat.sessionId) };
       const prev = byId.get(chat.sessionId);
       if (!prev) {
@@ -327,7 +327,7 @@ function squash(text: string): string {
 }
 
 // folder: where it runs, for a file that does not say it. asked: for this one, not in a list.
-async function readChat(file: string, folder?: string, asked = false): Promise<(Omit<ExistingChat, 'accountId' | 'openElsewhere'> & { own: boolean; first: string | null }) | null> {
+async function readChat(file: string, folder?: string, asked = false): Promise<(Omit<ExistingChat, 'accountId' | 'openElsewhere'> & { own: boolean; first: string | null; placed: boolean }) | null> {
   const handle = await fs.promises.open(file, 'r');
   try {
     const { size, mtime } = await handle.stat();
@@ -387,6 +387,7 @@ async function readChat(file: string, folder?: string, asked = false): Promise<(
       title: own ?? (firstMessage ? shorten(wordsOf(firstMessage)) : UNTITLED),
       own: !!own,
       first: firstMessage && firstMessage.slice(0, FIRST_CHARS),
+      placed: !!place,
       model,
       lastUsedAt: mtime.toISOString(),
     };

@@ -823,9 +823,10 @@ it('goes with a chat whose session went on in another folder: its lines, its pro
   await h.waitFor(() => h.chat('Fix the login'), 'the chat');
   const { id } = h.chat('Fix the login');
   await looks();
-  // /cd: the CLI moves the file, and says so in it.
+  // /cd: the CLI moves the file, and then says so in it.
   fs.mkdirSync(path.dirname(fileOf('s-1', b)), { recursive: true });
   fs.renameSync(fileOf('s-1', a), fileOf('s-1', b));
+  await looks();
   write(fileOf('s-1', b), { type: 'relocated', sessionId: 's-1', relocatedCwd: b }, said(b, 'n1', 'And the logout'), answered('n2', 'Did the logout.'));
   await until(async () => (await lines('Fix the login')).includes('Did the logout.'), 'its new lines');
   expect(await lines('Fix the login')).toEqual(['Fix the login', 'Done.', 'And the logout', 'Did the logout.']);
@@ -1430,7 +1431,7 @@ it('adds a chat that only a command names under its caller, and says so when it 
   await looks();
   expect(chats().map((c) => c.name)).toEqual(['Caller']);
   // A script says the id. Then a command has it.
-  write(file, commands('k1', 'python3 ~/agy/ask.py'));
+  write(file, commands('k1', 'python3 ~/agy-gemini/ask.py'));
   await looks();
   agyLog({ type: 'USER_INPUT', content: 'Look at the plan' }, { type: 'PLANNER_RESPONSE', content: 'Good' });
   write(file, result('k1', `chat ${GEMINI}: Good`));
