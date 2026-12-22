@@ -1,0 +1,107 @@
+// A chat as a conversation: what was said stays in sight, and the steps between fold to one line, "Read 4 files, changed 2,
+// ran 2 commands". Pure: made from the rows of rows.ts.
+import { describeTool } from '../shared/describe';
+import { callKind, editedFile, readOf } from '../shared/trail';
+import { askedTo } from './model';
+import { preview } from './markdown';
+import { mainArg, toolName, type Row, type ToolCall } from './rows';
+
+export type Step = Extract<Row, { kind: 'tool' | 'group' | 'thinking' | 'permission' }>;
+export interface Steps {
+  kind: 'steps';
+  key: string;
+  steps: Step[];
+}
+export type TalkRow = Exclude<Row, Step | { kind: 'said' }> | Steps;
+
+// open: the requests that still wait. They stand above the text field, not here.
+export function talkRows(rows: readonly Row[], open: ReadonlySet<string> = new Set()): TalkRow[] {
+  const out: TalkRow[] = [];
+  for (const row of rows) {
+    if ((row.kind === 'permission' || row.kind === 'question') && open.has(row.requestId)) continue;
+    if (row.kind === 'said') continue; // the terminal's own lines
+    if (row.kind !== 'tool' && row.kind !== 'group' && row.kind !== 'thinking' && row.kind !== 'permission') {
+      out.push(row);
+      continue;
+    }
+    const last = out.at(-1);
+    if (last?.kind === 'steps') last.steps.push(row);
+    else out.push({ kind: 'steps', key: `st:${row.key.replace(/^g:/, '')}`, steps: [row] }); // the first step names it: more of them keep it open
+  }
+  return out;
+}
+
+export const callsOf = (steps: readonly Step[]): ToolCall[] => steps.flatMap((s) => (s.kind === 'tool' ? [s.tool] : s.kind === 'group' ? s.tools : []));
+
+const base = (path: string) => path.split('/').at(-1) || path;
+const times = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+export interface StepsSay {
+  text: string;
+  state: 'running' | 'ok' | 'failed' | 'stopped';
+  failed: string; // "2 failed", or nothing
+}
+
+export function sayOf(steps: readonly Step[]): StepsSay {
+  const calls = callsOf(steps);
+  const wrong = calls.filter((t) => t.status === 'failed').length;
+  const state = calls.some((t) => t.status === 'running') ? 'running' : wrong && wrong === calls.length ? 'failed' : calls.length && calls.every((t) => t.status === 'stopped') ? 'stopped' : 'ok';
+  const failed = !wrong ? '' : calls.length === 1 ? 'failed' : `${wrong} failed`;
+  if (!calls.length) {
+    const asked = steps.find((s) => s.kind === 'permission');
+    return { text: asked ? askedTo(asked.tool, asked.input) : 'Thinking', state, failed };
+  }
+  return { text: calls.length === 1 ? oneCall(calls[0]!) : counted(calls), state, failed };
+}
+
+// One step says what it was about.
+function oneCall(t: ToolCall): string {
+  if (t.status === 'running') return t.subagent?.description ? `Agent at work: ${t.subagent.description}` : describeTool(t.name, t.input, preview);
+  if (t.name === 'Bash' || t.name === 'run_command') return `Ran ${mainArg(t.name, t.input)}`;
+  switch (callKind(t.name, t.input)) {
+    case 'file':
+      return `Changed ${base(editedFile(t.input, t.diffs))}`;
+    case 'read':
+      return `Read ${base(readOf(t.name, t.input))}`;
+    case 'search':
+      return `Searched for ${mainArg(t.name, t.input)}`;
+    case 'page':
+      return `Looked up ${mainArg(t.name, t.input)}`;
+    case 'agent':
+      return `Agent: ${t.subagent?.description || mainArg(t.name, t.input)}`;
+    default: {
+      const arg = mainArg(t.name, t.input);
+      return `Used ${toolName(t.name)}${arg ? `: ${arg}` : ''}`;
+    }
+  }
+}
+
+function counted(calls: readonly ToolCall[]): string {
+  const read = new Set<string>();
+  const changed = new Set<string>();
+  const used = new Map<string, number>();
+  let [searches, pages, commands, agents, images] = [0, 0, 0, 0, 0];
+  for (const t of calls) {
+    images += t.images.length;
+    const kind = callKind(t.name, t.input);
+    if (t.name === 'Bash' || t.name === 'run_command') commands++;
+    else if (kind === 'file' || t.diffs.length) changed.add(editedFile(t.input, t.diffs));
+    else if (kind === 'read') read.add(readOf(t.name, t.input));
+    else if (kind === 'search') searches++;
+    else if (kind === 'page') pages++;
+    else if (kind === 'agent') agents++;
+    else used.set(toolName(t.name), (used.get(toolName(t.name)) ?? 0) + 1);
+  }
+  const parts = [
+    read.size && `read ${times(read.size, 'file')}`,
+    changed.size && `changed ${read.size ? changed.size : times(changed.size, 'file')}`,
+    commands && `ran ${times(commands, 'command')}`,
+    searches && `searched ${times(searches, 'time')}`,
+    pages && `looked up ${times(pages, 'page')}`,
+    agents && `started ${times(agents, 'agent')}`,
+    used.size === 1 ? [...used].map(([name, n]) => `used ${name}${n > 1 ? ` ${n} times` : ''}`)[0] : used.size && `used ${used.size} other tools`,
+    images && `got ${times(images, 'image')}`,
+  ].filter((x): x is string => !!x);
+  const text = parts.join(', ');
+  return text[0]!.toUpperCase() + text.slice(1);
+}

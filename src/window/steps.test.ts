@@ -1,0 +1,64 @@
+import { expect, it } from 'vitest';
+import type { TranscriptEvent, TranscriptItem } from '../shared/protocol';
+import { buildRows } from './rows';
+import { sayOf, talkRows, type Steps } from './steps';
+
+const events = (...items: TranscriptItem[]): TranscriptEvent[] => items.map((item, i) => ({ chatId: 'c', seq: i + 1, at: '2026-12-22T01:00:00Z', item }));
+const call = (callId: string, name: string, input: unknown): TranscriptItem => ({ type: 'tool_call', callId, name, input, subagentOf: null });
+const back = (callId: string, ok = true): TranscriptItem => ({ type: 'tool_result', callId, ok, text: 'x' });
+const says = (text: string): TranscriptItem => ({ type: 'assistant_text', text });
+const lines = (list: TranscriptEvent[], live = false) =>
+  talkRows(buildRows(list, live)).map((r) => {
+    if (r.kind !== 'steps') return r.kind;
+    const { text, state, failed } = sayOf(r.steps);
+    return [text, state, failed].filter(Boolean).join(' | ');
+  });
+
+const work = events(
+  { type: 'user_text', text: 'Fix it', from: 'user' },
+  { type: 'thinking', text: 'Hm' },
+  call('1', 'Read', { file_path: '/a/one.ts' }),
+  back('1'),
+  call('2', 'Read', { file_path: '/a/one.ts' }),
+  back('2'),
+  call('3', 'Read', { file_path: '/a/two.ts' }),
+  back('3'),
+  call('4', 'Edit', { file_path: '/a/one.ts' }),
+  back('4'),
+  call('5', 'Bash', { command: 'ls' }),
+  back('5'),
+  call('6', 'Bash', { command: 'npm test' }),
+  back('6', false),
+  says('Fixed.'),
+);
+
+it('folds all steps between two texts to one line that counts each file once, and says what failed', () => {
+  expect(lines(work)).toEqual(['user', 'Read 2 files, changed 1, ran 2 commands | ok | 1 failed', 'text']);
+});
+
+it('says of a step alone what it was, and of one at work what it does', () => {
+  expect(lines(events(call('1', 'Bash', { command: 'npm test' }), back('1', false), says('No.'), call('2', 'mcp__db__get_rows', { table: 'orders' }), back('2'), says('So.')))).toEqual([
+    'Ran npm test | failed | failed',
+    'text',
+    'Used get_rows (db): orders | ok',
+    'text',
+  ]);
+  expect(lines(events(call('1', 'Edit', { file_path: '/a/one.ts' })), true)).toEqual(['Editing one.ts | running']);
+});
+
+it('keeps its key while steps are added, so that an opened line stays open', () => {
+  const keys = (from: number, to: number) => talkRows(buildRows(work.slice(from, to))).flatMap((r) => (r.kind === 'steps' ? [r.key] : []));
+  expect(keys(0, 3)).toEqual(keys(0, 14));
+  expect(keys(2, 4)).toEqual(keys(2, 14)); // one that reads alone becomes one of a group
+});
+
+it('leaves out only the requests that still wait: they stand above the text field', () => {
+  const list = events(
+    { type: 'permission_request', requestId: 'p1', tool: 'Bash', input: { command: 'npm ci' } },
+    says('Installed.'),
+    { type: 'question', requestId: 'q1', questions: [{ question: 'Which?', header: '', options: [], multiSelect: false }] },
+  );
+  const kinds = (open: string[]) => talkRows(buildRows(list), new Set(open)).map((r) => (r.kind === 'steps' ? sayOf((r as Steps).steps).text : r.kind));
+  expect(kinds(['q1'])).toEqual(['Asked to run npm ci', 'text']);
+  expect(kinds(['p1'])).toEqual(['text', 'question']);
+});
