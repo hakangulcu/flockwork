@@ -91,8 +91,8 @@ export class AgyLine {
   }
 
   push(data: string): void {
-    for (const { key, paste, typed } of keysOf(data)) {
-      if (!typed) continue;
+    for (const { usual: key, paste, typed } of keysOf(data)) {
+      if (!typed || !key) continue;
       this.lastKey = this.now();
       if (key !== '\x15') this.clears = 0;
       const mode = this.mode();

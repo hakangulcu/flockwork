@@ -99,6 +99,21 @@ it('types nothing while a menu or a half-typed command is open, says why, and th
   expect(prompts()).toEqual(['one', 'two']);
 });
 
+it('in a terminal with the newer key protocol Ctrl+Z reaches no CLI, and neither Esc nor Ctrl+C holds the messages back', async () => {
+  await begin();
+  await keys('\x1b[122;5u\x1b[122::119;5u\x1b[27;5;122~\x1a');
+  await keys('\x1b[27u');
+  await send('one');
+  await answered('done: one');
+  await keys('/comp');
+  await keys('\x1b[99;5u');
+  await send('two');
+  await answered('done: two');
+  const got = records().flatMap((r) => (r.kind === 'keys' ? [r.data] : [])).join('');
+  expect(got).not.toMatch(/\x1a|122/);
+  expect(got).toContain('\x1b[27u'); // as the terminal sent it
+});
+
 it('a message for a chat that still starts waits until the CLI takes keys', async () => {
   await begin();
   await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });

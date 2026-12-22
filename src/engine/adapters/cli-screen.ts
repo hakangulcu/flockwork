@@ -9,6 +9,7 @@ import type { IPty } from 'node-pty';
 import type { TranscriptItem } from '../../shared/protocol.js';
 import { EventHub, killTree, parseLine, stopProcess } from './common.js';
 import { PtyScreen } from './pty-screen.js';
+import { keysOf } from './screen-keys.js';
 import { StartScreen } from './start-screen.js';
 import type { ChatProcessEvent, PromptImage } from './types.js';
 import { NOT_JSON, type UnreadableLine } from './unreadable.js';
@@ -174,13 +175,15 @@ export abstract class CliScreen {
 
   /* ---------- the line: the user's keys, and the app's messages ---------- */
 
-  protected abstract onKeys(keys: string): void; // of the user, on their way to the CLI
+  protected abstract onKeys(keys: string): void; // of the user, on their way to the CLI, as terminals always sent them
   protected abstract blocked(): string | null; // why nothing can be typed now: '' for a moment, else what the user can do. Null: it can.
   protected abstract type(out: Out): Promise<void>;
   protected abstract asks(): boolean; // a question is open, or a menu: it takes the next key
 
   private userTyped(data: string): void {
-    const keys = data.replaceAll('\x1a', ''); // Ctrl+Z would stop the CLI for good: no shell is there to bring it back
+    // Ctrl+Z would stop the CLI for good: no shell is there to bring it back.
+    const all = [...keysOf(data)].filter((k) => k.usual !== '\x1a');
+    const keys = all.map((k) => k.key).join('').replaceAll('\x1a', '');
     if (!keys || this.exited) return;
     if (this.held !== null) {
       this.held += keys;
@@ -188,7 +191,8 @@ export abstract class CliScreen {
     }
     if (!this.ready) this.start.key();
     this.line.push(keys);
-    this.onKeys(keys);
+    const pressed = all.map((k) => k.usual).join('');
+    if (pressed) this.onKeys(pressed);
     this.pty.write(keys);
   }
 

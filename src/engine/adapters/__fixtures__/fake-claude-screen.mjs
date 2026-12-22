@@ -741,7 +741,7 @@ async function screen() {
     record({ kind: 'keys', data });
     pending += data;
     if (pending.lastIndexOf('\x1b[200~') > pending.lastIndexOf('\x1b[201~')) return; // the rest of the paste follows
-    const all = pending;
+    const all = pending.replaceAll('\x1b[27u', '\x1b').replaceAll('\x1b[99;5u', '\x03'); // Esc and Ctrl+C as newer terminals send them
     pending = '';
     for (const k of all.match(/\x1b\[200~[\s\S]*?\x1b\[201~|[\s\S]/gu) ?? []) void (scenario.slowKeys ? setTimeout(() => key(k), scenario.slowKeys) : key(k));
   });
