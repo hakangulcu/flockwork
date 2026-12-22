@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setImmediate as breath } from 'node:timers/promises';
 import { describeTool } from '../../shared/describe.js';
+import { ownWords } from '../../shared/own-words.js';
 import type { Account, ExistingChat } from '../../shared/protocol.js';
 import { parseClaudePast, readPast, withPastAgents } from './claude-past.js';
 import { EDIT_TOOLS, claudeConfigRoot, encodeClaudeFolder, findTranscript, num, toolResult, usedBy } from './claude-common.js';
@@ -413,7 +414,8 @@ function userText(m: Json): string | null {
   else if (Array.isArray(content)) text = content.find((b) => b?.type === 'text' && typeof b.text === 'string')?.text ?? null;
   if (!text) return null;
   text = text.trim();
-  return text && !text.startsWith('<') ? text : null;
+  const own = ownWords(text);
+  return own && (own !== text || !text.startsWith('<')) ? own : null;
 }
 
 function shorten(text: string): string {
@@ -552,7 +554,7 @@ export function* parsingClaude(
       if (received.length) continue;
       // What the user wrote while the chat worked: it goes on with that.
       if (m.type === 'attachment' && m.attachment?.type === 'queued_command' && m.attachment.origin?.kind === 'human' && !m.attachment.isMeta) {
-        const text = fullUserText(m.attachment.prompt);
+        const text = ownWords(fullUserText(m.attachment.prompt));
         if (!text || !emit) continue;
         userPrompts.push(text);
         entries.push({ at, key, item: { type: 'user_text', text: capText(text, TEXT_MAX), from: 'user' }, within: true });
@@ -640,7 +642,8 @@ export function* parsingClaude(
         }
       } else if (m.type === 'user') {
         const content = m.message?.content;
-        const text = fullUserText(content);
+        const raw = fullUserText(content);
+        const text = ownWords(raw);
         if (m.interruptedMessageId || text.startsWith('[Request interrupted by user')) {
           turn.begins();
           inTurn = false;
@@ -674,7 +677,7 @@ export function* parsingClaude(
           continue;
         }
         // A prompt that a program gives may start with a tag of its own.
-        if (!text || (text.startsWith('<') && (m.entrypoint !== 'sdk-cli' || CLI_TAG.test(text)))) continue;
+        if (!text || (text === raw && text.startsWith('<') && (m.entrypoint !== 'sdk-cli' || CLI_TAG.test(text)))) continue;
         turn.begins();
         inTurn = true;
         calls.length = 0;
