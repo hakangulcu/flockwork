@@ -63,7 +63,8 @@ export class DemoEngine implements Connection {
       listener({ type: 'snapshot', state: this.state.app! });
       for (const list of Object.values(this.state.transcripts)) for (const event of list) listener({ type: 'transcript', event });
     });
-    if (!this.timer && this.stepMs > 0) this.timer = setInterval(() => this.play(), this.stepMs);
+    const { stream } = this.data;
+    if (!this.timer && this.stepMs > 0) this.timer = setInterval(() => (stream ? this.emit(stream.next(this.app, this.step++)) : this.play()), stream?.everyMs ?? this.stepMs);
     return () => {
       this.listeners.delete(listener);
       if (!this.listeners.size && this.timer) {

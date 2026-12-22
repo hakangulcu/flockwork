@@ -51,9 +51,17 @@ export function clampSize(wanted: unknown, fallback: number, { min, max }: Limit
   return Math.round(Math.min(max, Math.max(min, n)));
 }
 
+// All that the window keeps on this Mac goes through read and write. The demo has names of its own for it, so that its invented
+// projects never write over what the user has; only how the window looks begins as he has it. main.tsx reads this as it loads:
+// open.ts says it before.
+let own = '';
+export const keepAsDemo = (): void => void (own = 'demo:');
+const LOOKS = /^(look:(theme|earlier)|screen:look|zoom:own|size:.*)$/;
+
 export const read = (key: string): unknown => {
   try {
-    return JSON.parse(localStorage.getItem(key) ?? 'null');
+    const mine = localStorage.getItem(own + key) ?? (own && LOOKS.test(key) ? localStorage.getItem(key) : null);
+    return JSON.parse(mine ?? 'null');
   } catch {
     return null;
   }
@@ -61,12 +69,22 @@ export const read = (key: string): unknown => {
 
 export const write = (key: string, value: unknown): void => {
   try {
-    if (value === null) localStorage.removeItem(key);
-    else localStorage.setItem(key, JSON.stringify(value));
+    if (value === null && !(own && LOOKS.test(key))) localStorage.removeItem(own + key);
+    else localStorage.setItem(own + key, JSON.stringify(value));
   } catch {
     // storage blocked: it holds until the window closes
   }
 };
+
+// All that is kept under names that begin so.
+export function namesOf(prefix: string): string[] {
+  try {
+    const all = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i) ?? '');
+    return all.filter((k) => k.startsWith(own + prefix)).map((k) => k.slice(own.length));
+  } catch {
+    return [];
+  }
+}
 
 // The size the user chose, or null for the usual one.
 export function usePanelSize(name: string): [unknown, (size: number | null) => void] {

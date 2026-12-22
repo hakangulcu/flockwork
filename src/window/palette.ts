@@ -61,7 +61,9 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
     const t = model.task(c.taskId);
     const a = model.accountOf(c);
     const needs = model.needsYou(c);
-    const where = [p?.name, t ? t.name : 'Shared chats'].filter(Boolean).join(' / ');
+    // The groups of the map: one in a terminal of the user is no shared chat, no other chat can ask it.
+    const at = model.standsIn(c);
+    const where = [p?.name, model.task(at)?.name ?? (at === 'terminals' ? 'In your terminals' : 'Shared chats')].filter(Boolean).join(' / ');
     items.push({
       id: 'chat:' + c.id,
       kind: 'chat',
