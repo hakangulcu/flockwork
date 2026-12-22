@@ -24,6 +24,7 @@ export function whyNoScreen(model: Model, c: Chat): string | null {
   const { provider } = model.account(c.accountId);
   if (provider === 'local') return 'Drawn by the app: a local model has no screen of its own.';
   if (provider === 'grok') return 'Drawn by the app: it does not show the screen of Grok yet.';
+  if (provider === 'codex') return 'Drawn by the app: it does not show the screen of Codex yet.';
   if (!model.app.ownScreen[provider]) return `Drawn by the app: Settings > Chats > ${provider === 'gemini' ? 'Gemini' : 'Claude'} chats is on "No screen".`;
   if (!startsOnScreen(model.app.ownScreen, provider, c, model.project(c.projectId)))
     return "Drawn by the app: agy asks in each new folder whether you trust it, so a Gemini chat has its real screen only in the project's own folder.";

@@ -15,6 +15,7 @@ import type { OutsideStatus, Adapter, AccountProbe, AuthProcess, ChatProcess, Ch
 import { addAccountEntry, removeAccountEntry, updateAccountEntry, type AccountEntry } from '../../src/engine/accounts.js';
 import { claudeConfigRoot, encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
+import { createCodexAdapter } from '../../src/engine/adapters/codex.js';
 import { isPidAlive, type Process } from '../../src/engine/adapters/common.js';
 import { Engine, type EngineOptions } from '../../src/engine/engine.js';
 import { processTable } from '../../src/engine/process-table.js';
@@ -274,7 +275,7 @@ export class FakeAdapter implements Adapter {
   async probe(account: Account): Promise<AccountProbe> {
     if (this.probeGate) await this.probeGate;
     if (this.probeFails.has(account.name)) throw new Error('probe broke');
-    const models = { claude: ['sonnet', 'haiku'], gemini: ['gemini-neon'], local: ['qwen'], grok: ['grok'] }[this.provider];
+    const models = { claude: ['sonnet', 'haiku'], gemini: ['gemini-neon'], local: ['qwen'], grok: ['grok'], codex: ['gpt'] }[this.provider];
     return {
       installed: true,
       signedIn: true,
@@ -410,6 +411,8 @@ export interface Harness {
   local: FakeAdapter;
   grok: FakeAdapter; // off, as in the app, until grokFile says otherwise
   grokFile: string;
+  codex: FakeAdapter; // off, as in the app, until codexFile says otherwise
+  codexFile: string;
   events: EngineEvent[];
   account(name: string): Account;
   cmd<T = unknown>(body: WindowCommandBody): Promise<T>;
@@ -476,17 +479,22 @@ export async function startHarness(
   const local = new FakeAdapter('local', scripts, turns);
   const grok = new FakeAdapter('grok', scripts, turns);
   const grokFile = path.join(dataDir, 'grok.json');
+  const codex = new FakeAdapter('codex', scripts, turns);
+  const codexFile = path.join(dataDir, 'codex.json');
   if (opts.processes) {
     const { openSessions, openSigns, openSince, describeSession, peerLines, openElsewhereIds, readTranscript, sessionFile, listExisting, ranOn } = createClaudeAdapter({ home, command: 'false' });
     Object.assign(claude, { openSessions, openSigns, openSince, describeSession, peerLines, openElsewhereIds, readTranscript, sessionFile, listExisting, ranOn });
+    const real = createCodexAdapter({ home, command: 'false' });
+    Object.assign(codex, { openSessions: real.openSessions, openSigns: real.openSigns, openSince: real.openSince, describeSession: real.describeSession, openElsewhereIds: real.openElsewhereIds, readTranscript: real.readTranscript, sessionFile: real.sessionFile, listExisting: real.listExisting, outsideStatus: undefined });
   }
   if (opts.geminiLimits) gemini.readLimits = opts.geminiLimits;
   const listings = { n: 0, asked: 0 };
   const table = processTable(async () => (listings.n++, opts.processes?.() ?? []), (pid) => isPidAlive(pid) && !!opts.processes?.().some((p) => p.pid === pid));
   const engine = new Engine({
     store,
-    adapters: { claude, gemini, local, grok: opts.grok ?? grok },
+    adapters: { claude, gemini, local, grok: opts.grok ?? grok, codex },
     grokFile,
+    codexFile,
     accounts: opts.accounts ?? ACCOUNTS,
     rescanAccounts: opts.rescanAccounts,
     askWaitMs: opts.askWaitMs,
@@ -543,13 +551,15 @@ export async function startHarness(
     local,
     grok,
     grokFile,
+    codex,
+    codexFile,
     events,
     account: (name) => [...live.accounts.values()].find((a) => a.name === name)!,
     cmd: async <T>(body: WindowCommandBody) => (await engine.handleCommand({ id: randomUUID(), ...body } as never)) as T,
     listings,
     chats: () => [...live.chats.values()],
     chat: (name) => h.chats().find((c) => c.name === name)!,
-    proc: (name) => [...claude.processes, ...gemini.processes, ...local.processes, ...grok.processes].filter((p) => p.name === name).at(-1)!,
+    proc: (name) => [...claude.processes, ...gemini.processes, ...local.processes, ...grok.processes, ...codex.processes].filter((p) => p.name === name).at(-1)!,
     async setup(chats, setupOpts = {}) {
       ensureRepo();
       const project = await h.cmd<{ id: string }>({ type: 'create_project', name: 'Demo', repoPath: repo, baseBranch: 'main' });

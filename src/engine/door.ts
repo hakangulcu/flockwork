@@ -118,7 +118,7 @@ async function addProject(engine: Engine, folder: string): Promise<Project> {
 
 // What names an account in a terminal: Claude's config folder, or the HOME agy runs with.
 const folderOf = (a: Account, home: string): string => (a.provider === 'claude' ? claudeConfigRoot(a, home) : geminiHome(a, home));
-const CLI = { claude: 'claude', gemini: 'agy', local: null, grok: null }; // null: `orch` starts none of these
+const CLI = { claude: 'claude', gemini: 'agy', local: null, grok: null, codex: null }; // null: `orch` starts none of these
 
 // The text of the file at placesPath.
 function placesText(engine: Engine, home: string): string {

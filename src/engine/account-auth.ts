@@ -5,8 +5,8 @@
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { accountProblem, type Account, type Chat, type EngineEvent, type Id, type IsoTime, type LocalAccountConfig, type Provider, type RemovedAccount } from '../shared/protocol.js';
-import { claudeAccountSlug, geminiAccountSlug, grokAccountSlug, localAccountSlug } from '../shared/slug.js';
-import { createClaudeAccountFolder, createGeminiAccountFolder, createGrokAccountFolder, createLocalAccountFolder, normalizeLocalConfig, pickNewAccountLook, sameAccount, type AccountEntry } from './accounts.js';
+import { claudeAccountSlug, codexAccountSlug, geminiAccountSlug, grokAccountSlug, localAccountSlug } from '../shared/slug.js';
+import { createClaudeAccountFolder, createCodexAccountFolder, createGeminiAccountFolder, createGrokAccountFolder, createLocalAccountFolder, normalizeLocalConfig, pickNewAccountLook, sameAccount, type AccountEntry } from './accounts.js';
 import { geminiHome, readManagedManifestState, writeManagedManifest } from './adapters/gemini-common.js';
 import type { Adapter, AuthProcess, ChatScreen, SignInMethod } from './adapters/types.js';
 import { nameKey, nameProblem } from './letters.js';
@@ -224,7 +224,8 @@ export class AccountAuth {
     }
 
     const isGrok = cmd.provider === 'grok';
-    const folderSlug = isGemini ? geminiAccountSlug(name) : isGrok ? grokAccountSlug(name) : claudeAccountSlug(name);
+    const isCodex = cmd.provider === 'codex';
+    const folderSlug = isGemini ? geminiAccountSlug(name) : isGrok ? grokAccountSlug(name) : isCodex ? codexAccountSlug(name) : claudeAccountSlug(name);
     const prefix = `.${cmd.provider}-`;
     const dir = path.join(this.host.home, `${prefix}${folderSlug}`);
     const same = this.host.allAccounts().find((a) => sameAccount(a, { provider: cmd.provider, configDir: dir }, this.host.home));
@@ -258,19 +259,21 @@ export class AccountAuth {
     }
 
     const shareArg = cmd.sharing ?? cmd.shareSettings;
-    // Nothing looks for a Grok account by itself: one that is called just "Grok" is the one of the user's own terminal.
-    const own = isGrok && nameKey(name) === 'grok' && !this.host.allAccounts().some((a) => sameAccount(a, { provider: 'grok', configDir: null }, this.host.home));
+    // Nothing looks for a Grok or a Codex account by itself: one that is called just "Grok" or "Codex" is the one of the user's own terminal.
+    const own = (isGrok || isCodex) && nameKey(name) === cmd.provider && !this.host.allAccounts().some((a) => sameAccount(a, { provider: cmd.provider, configDir: null }, this.host.home));
     const { created, configDir } = own
       ? { created: false, configDir: null }
       : isGemini
         ? createGeminiAccountFolder(dir, this.host.home, shareArg)
         : isGrok
           ? createGrokAccountFolder(dir, this.host.home)
-          : createClaudeAccountFolder(dir, this.host.home, shareArg);
+          : isCodex
+            ? createCodexAccountFolder(dir, this.host.home)
+            : createClaudeAccountFolder(dir, this.host.home, shareArg);
     const look = pickNewAccountLook(cmd.provider, configDir, this.host.allAccounts());
     const entry: AccountEntry = { name, provider: cmd.provider, configDir, look };
     const account = this.host.addManagedAccount(entry);
-    this.host.log(`added account ${account.name} (${created ? 'new folder' : `existing ${isGemini ? 'Gemini' : isGrok ? 'Grok' : 'Claude'} folder`})`);
+    this.host.log(`added account ${account.name} (${created ? 'new folder' : `existing ${isGemini ? 'Gemini' : isGrok ? 'Grok' : isCodex ? 'Codex' : 'Claude'} folder`})`);
 
     await this.host.probeAccount(account);
     if (cmd.signIn && account.installed !== false && account.signedIn !== true && !this.host.closing()) {
