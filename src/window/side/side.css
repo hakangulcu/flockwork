@@ -4,7 +4,7 @@
   --text:var(--c-ink);--second:var(--c-ink2);--faint:var(--c-ink3);--line:var(--c-edge);--link:var(--c-ink);--off:var(--c-off);
   --fill:var(--c-ink);--on-fill:var(--c-card);--hover:var(--c-hover);--pick:var(--c-pick);
   --working:var(--c-ink3);--working-text:var(--c-ink2);--needs:var(--c-waits);--stuck:var(--c-failed);--needs-tint:var(--c-waits-tint);--stuck-tint:color-mix(in srgb,var(--c-failed) 8%,transparent);
-  --r-card:8px;--r-area:10px;--shadow:var(--c-float-lift);--c-side-pad:36px;
+  --r-card:8px;--r-area:10px;--shadow:var(--c-float-lift);--c-side-pad:40px;
   position:absolute;inset:0 0 0 auto;max-width:100%;z-index:10;display:flex;flex-direction:column;background:var(--c-card);border-left:1px solid var(--c-line);box-shadow:var(--c-side-lift);color:var(--c-ink);font:var(--c-words);animation:c-slide var(--c-slide)}
 .c-side[data-whole]{width:100%;border-left:0;box-shadow:none;animation:none}
 @keyframes c-slide{from{transform:translateX(40px);opacity:0}}
