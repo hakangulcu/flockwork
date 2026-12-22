@@ -694,7 +694,7 @@ export function QuestionCard(props: { id: string; questions: UserQuestion[]; raw
       return { ...p, [i]: next };
     });
   return (
-    <div className="permit ask" role="group" aria-label="Question for you">
+    <div className="permit" role="group" aria-label="Question for you">
       {questions.map((q, i) => (
         <div key={i} className="q">
           <p>
