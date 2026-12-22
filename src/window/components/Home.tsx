@@ -431,9 +431,8 @@ const Since = memo(function Since({ rows, since, held, act }: { rows: SinceRow[]
   const shown = useWas<{ rows: SinceRow[]; more: number }>((was) => holdRows(was && was.rows, rows, held));
   const first = shown.rows.find((r) => r.act === 'Review');
   const folded = shown.rows.length - NEWS;
-  const day = new Date(since).toDateString() === new Date().toDateString() ? '' : `${new Date(since).toLocaleDateString('en', { weekday: 'long' })} `;
   return (
-    <Area className="hm-since" title="Since you last looked" end={<small>{news(shown.more, 'new line', 'new lines') ?? `${day}${clock(since)}`}</small>}>
+    <Area className="hm-since" title="Since you last looked" end={<small>{news(shown.more, 'new line', 'new lines') ?? clock(since)}</small>}>
       {(all ? shown.rows : shown.rows.slice(0, NEWS)).map((r) => (
         <div key={r.key} className="ui-row act" data-item={r.key}>
           <button type="button" className="ui-row-main" title={`${r.name}: ${r.text}`} onClick={() => act(goTo(r))}>

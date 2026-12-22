@@ -4,6 +4,7 @@ import { span } from '../shared/describe.js';
 import { claudeModelKey, modelLimitLabel } from '../shared/models.js';
 import type { Account, AccountLimits, Chat, Id, LimitPace, LimitWindow } from '../shared/protocol.js';
 import type { Store } from './store.js';
+import { clock } from './times.js';
 
 const MIN = 60_000;
 
@@ -169,7 +170,7 @@ export function paceNews(l: AccountLimits, account: Account, chats: Iterable<Cha
     );
     if (!cut.length) return [];
     const what = p.model ? `${modelLimitLabel(p.model)} on ${account.name}` : account.name;
-    const at = new Date(p.fullAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const at = clock(Date.parse(p.fullAt), now);
     const who = cut.length > 1 ? `${cut[0]!.name} and ${cut.length - 1} more work` : `${cut[0]!.name} works`;
     const early = span(Date.parse(p.resetsAt) - Date.parse(p.fullAt));
     return [{ p, chat: cut[0]!, title: `${what} will be full at ${at}`, body: `At this pace, ${early} before it resets. ${who} on it.${others ? ' Start new chats on another account, or move one between two turns.' : ''}` }];
