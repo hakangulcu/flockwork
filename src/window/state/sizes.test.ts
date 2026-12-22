@@ -167,6 +167,10 @@ describe('panel sizes', () => {
     expect(found[0]).toMatchObject({ kind: 'chat', label: 'Docs lead' });
     expect(found.some((x) => x.id === 'proj:p-docs')).toBe(true);
 
+    // Turkish names, however the letters are typed or stored.
+    const chats = ['İzmir gezisi', 'IŞIK raporu', 'Çalışma'.normalize('NFD')].map((label) => ({ ...found[0]!, id: label, label, sub: '', keywords: '' }));
+    expect(['izmir', 'ışık', 'çalışma'].map((typed) => filterPalette(chats, typed).map((x) => x.id))).toEqual(chats.map((x) => [x.id]));
+
     // Exact label match beats substring match and actions are findable.
     expect(filterPalette(items, 'settings')[0]).toMatchObject({ kind: 'action', label: 'Settings' });
     expect(filterPalette(items, 'rules')[0]).toMatchObject({ kind: 'action', label: 'Settings' }); // by its old names too
