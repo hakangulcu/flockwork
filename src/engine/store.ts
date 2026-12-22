@@ -378,14 +378,14 @@ export class Store {
     return (this.db.prepare('SELECT key, value FROM settings WHERE key >= ? AND key < ?').all(prefix, `${prefix}\uffff`) as Row[]).map((r) => ({ key: String(r.key), value: String(r.value) }));
   }
 
-  /* projects, tasks, chats */
+  /* projects, tasks, chats: in the order they came into the app, so a write keeps the row (no REPLACE) */
 
   listProjects(): Project[] {
-    return (this.db.prepare('SELECT data FROM projects').all() as Row[]).map((r) => parse<Project>(r)!);
+    return (this.db.prepare('SELECT data FROM projects ORDER BY rowid').all() as Row[]).map((r) => parse<Project>(r)!);
   }
 
   putProject(project: Project): void {
-    this.db.prepare('INSERT OR REPLACE INTO projects (id, data) VALUES (?, ?)').run(project.id, JSON.stringify(project));
+    this.db.prepare('INSERT INTO projects (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data').run(project.id, JSON.stringify(project));
   }
 
   deleteProject(id: Id): void {
@@ -393,22 +393,22 @@ export class Store {
   }
 
   listTasks(): Task[] {
-    return (this.db.prepare('SELECT data FROM tasks').all() as Row[]).map((r) => parse<Task>(r)!);
+    return (this.db.prepare('SELECT data FROM tasks ORDER BY rowid').all() as Row[]).map((r) => parse<Task>(r)!);
   }
 
   putTask(task: Task): void {
     this.db
-      .prepare('INSERT OR REPLACE INTO tasks (id, project_id, data) VALUES (?, ?, ?)')
+      .prepare('INSERT INTO tasks (id, project_id, data) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET project_id = excluded.project_id, data = excluded.data')
       .run(task.id, task.projectId, JSON.stringify(task));
   }
 
   listChats(): Chat[] {
-    return (this.db.prepare('SELECT data FROM chats').all() as Row[]).map((r) => parse<Chat>(r)!);
+    return (this.db.prepare('SELECT data FROM chats ORDER BY rowid').all() as Row[]).map((r) => parse<Chat>(r)!);
   }
 
   putChat(chat: Chat): void {
     const { agents: _, ...kept } = chat; // they end with the engine
-    this.every('INSERT OR REPLACE INTO chats (id, data) VALUES (?, ?)').run(chat.id, JSON.stringify(kept));
+    this.every('INSERT INTO chats (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data').run(chat.id, JSON.stringify(kept));
   }
 
   // The app's copy of a chat, with all that it wrote and got.
