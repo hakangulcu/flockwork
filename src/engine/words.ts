@@ -12,6 +12,7 @@ import type { Store } from './store.js';
 const AT_ONCE = 50; // lines of a chat in one go; of more, as when a long session comes in, only the end is read
 const LOOKED = 'lookedFrom';
 const ENDS = 'endsKept'; // since when the question at the end of a message is kept
+const TAGS = 'tagsRead'; // since when no kept words have the tags of the CLI, only words that name one
 
 export interface WordsDeps {
   store: Store;
@@ -26,6 +27,7 @@ export interface WordsDeps {
 export class Words {
   private readonly behind = new Set<Id>(); // their lines are read from the store at the next chance
   private readonly older = new Set<Id>(); // whose last message was read by a version that did not keep the question at its end
+  private readonly tagged = new Map<Id, ChatWords | null>(); // whose words were kept with the tags of the CLI, and these words; null: by a version that kept no question
   private readonly changed = new Set<Id>();
   private readonly came = new Map<Id, number>(); // lines since the last flush
   private timer: NodeJS.Immediate | null = null;
@@ -40,15 +42,25 @@ export class Words {
     if (!from) store.putSetting(LOOKED, (from = this.deps.iso()));
     const older = !store.setting(ENDS);
     if (older) store.putSetting(ENDS, this.deps.iso());
+    const tags = !store.setting(TAGS);
     for (const c of chats) {
       if (c.createdAt < from) c.lookedAt ??= from; // goes to the disk with whatever is kept of the chat next
-      if (hasTags(`${c.words?.asked?.text} ${c.words?.said?.text}`)) delete c.words;
+      if (tags && c.words && hasTags(`${c.words.asked?.text} ${c.words.said?.text}`)) {
+        this.tagged.set(c.id, older ? null : c.words);
+        delete c.words;
+      }
       if ((c.words?.seq ?? 0) < store.lastSeq(c.id)) this.catchUp(c);
       else if (older && c.words && !c.removedAt && !c.leftAt) {
         this.older.add(c.id);
         this.catchUp(c);
       }
     }
+    if (tags) this.tagsRead();
+  }
+
+  // Kept once none of them waits to be read any more: a start that was cut short is made up for by the next one.
+  private tagsRead(): void {
+    if (![...this.tagged.keys()].some((id) => this.behind.has(id))) this.deps.store.putSetting(TAGS, this.deps.iso());
   }
 
   // The words are read from the store soon.
@@ -82,6 +94,7 @@ export class Words {
     if (this.deps.closing()) return;
     this.came.clear();
     const [id] = this.behind;
+    const tagged = id !== undefined && this.tagged.has(id);
     if (id !== undefined) {
       this.behind.delete(id);
       const chat = this.deps.getChat(id);
@@ -93,6 +106,7 @@ export class Words {
         if (chat) this.deps.save(chat);
         this.changed.delete(id);
       }
+      if (tagged) this.tagsRead();
     } catch (err) {
       this.deps.log(`keeping what a chat said last failed: ${appError(err)}`); // a full disk: with the next line it is tried again
     }
@@ -110,6 +124,10 @@ export class Words {
         const { ends } = this.deps.store.saidSince(chat.id, 0).reduce<ChatWords | undefined>((w, e) => heard(w, e.item, e.at, e.seq, chat.found === 'command'), undefined) ?? {};
         if (ends) chat.words = { ...chat.words!, ends };
       }
+      // Read once more, it has no question that the user has seen, and keeps the one that he has not.
+      const was = this.tagged.get(chat.id);
+      this.tagged.delete(chat.id);
+      if (was && chat.words && was.answeredAt === chat.words.answeredAt) chat.words = { ...chat.words, ends: was.ends };
       if (!last) return false;
       chat.words = { ...chat.words, seq: last };
       this.nameOf(chat);
