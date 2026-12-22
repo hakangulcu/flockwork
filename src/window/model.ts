@@ -21,7 +21,7 @@ import type {
 } from '../shared/protocol';
 import { cutOf } from '../shared/cuts';
 import { WAITS_FOR_USER, agentsAtWork, describeTool as describe, span } from '../shared/describe';
-import { claudeModelKey, modelLimitLabel } from '../shared/models';
+import { claudeModelKey, modelLimitLabel, modelResetsAt } from '../shared/models';
 import { workingAgents } from './agents';
 
 export { modelLimitLabel };
@@ -735,7 +735,7 @@ export class Model {
   // The limit resets at a known time, or the rules let the app move the chat.
   private limitEnds(c: Chat): boolean {
     const { handover } = effectiveRules(this.app.rules, c.projectId, c.taskId);
-    return !!this.limitReset(c) || (!!handover && handover.mode !== 'off');
+    return !!this.limitReset(c) || (!!handover && handover.mode !== 'off' && handover.accounts.length > 0);
   }
   // What the badges count: it waits for the user's answer, or something went wrong that they have not seen yet.
   needsYou(c: Chat): boolean {
@@ -819,10 +819,7 @@ export class Model {
   limitReset(c: Chat): string | null {
     if (c.limitResetsAt) return c.limitResetsAt;
     const l = this.limits(c.accountId);
-    if (c.limitModel) {
-      const m = l?.models?.[c.limitModel];
-      return m?.blockedUntil ?? m?.resetsAt ?? null;
-    }
+    if (c.limitModel) return modelResetsAt(l?.models?.[c.limitModel], this.now);
     const full = [l?.fiveHour, l?.weekly].filter((w) => w && w.usedPct >= 100 && w.resetsAt);
     return full[0]?.resetsAt ?? null;
   }

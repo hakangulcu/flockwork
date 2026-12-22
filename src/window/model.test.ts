@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GIVE_WORK, GO_ON, type AppState, type Chat, type ChatAgent, type ChatState, type Message, type Project, type RuleSet, type TranscriptItem } from '../shared/protocol';
+import { GIVE_WORK, GO_ON, type AppState, type Chat, type ChatAgent, type ChatState, type Message, type ModelLimit, type Project, type RuleSet, type TranscriptItem } from '../shared/protocol';
 import { agentTree } from './agents';
 import { makeDemo } from './demo/data';
 import { Model, accountBlocked, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, goesOnNow, handoverForMode, inputText, isRunning, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, tellTimesAs, seenNow, taskRun, writePreview, withoutProject } from './model';
@@ -203,6 +203,14 @@ describe('the state a chat shows', () => {
     expect(shown({ ...limit, limitResetsAt: at }, none)).toMatchObject({ word: 'Limit', needs: false });
     const rule: RuleSet = { scope: { level: 'app' }, allowedAccounts: null, allowedProviders: null, defaults: { accountId: null, model: null, effort: null }, handover: { mode: 'most_weekly', accounts: ['acc-work'] }, mayPublish: null, maxChatAgeMinutes: null, text: '' };
     expect(shown(limit, { ...none, rules: [rule] }).needs).toBe(false);
+    // Automatic moves are on, but the last account to move to was taken out.
+    expect(shown(limit, { ...none, rules: [{ ...rule, handover: { mode: 'most_weekly', accounts: [] } }] }).needs).toBe(true);
+    // One model is full: the time of the app's next try is no reset time.
+    const of = (sonnet: ModelLimit) => shown({ ...limit, limitModel: 'sonnet' }, { rules: [], limits: [{ accountId: coder.accountId, fiveHour: null, weekly: null, updatedAt: at, models: { sonnet } }] });
+    const [soon, later] = [30, 90].map((min) => new Date(NOW + min * 60_000).toISOString()) as [string, string];
+    expect(of({ resetsAt: null, blockedUntil: soon, blockedAt: at })).toMatchObject({ doing: 'Sonnet limit on Claude Work', needs: true });
+    expect(of({ resetsAt: later, usedPct: 20, blockedUntil: soon, blockedAt: at }).needs).toBe(true); // its week ends then, not what refused the turn
+    for (const known of [{ resetsAt: soon, blockedUntil: soon }, { resetsAt: later, usedPct: 100, blockedUntil: soon }]) expect(of(known)).toMatchObject({ doing: expect.stringMatching(/, resets /), needs: false });
   });
 });
 

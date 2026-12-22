@@ -1,6 +1,7 @@
 // What is known of each account's limits: what its CLI says, at the start, after a turn and on a timer, and what a refused
 // turn showed. Kept over restarts. Which chats a limit holds, and what goes on when there is room, is for limits.ts: it
 // hears of each reading (host.read).
+import { modelResetsAt } from '../shared/models.js';
 import type { Account, AccountLimits, EngineEvent, Id, IsoTime, LimitWindow, ModelLimit } from '../shared/protocol.js';
 import type { Adapter, LimitsRead } from './adapters/types.js';
 import { isAccountFull, isModelFull } from './handover.js';
@@ -222,9 +223,7 @@ export class LimitReadings {
     const l = this.limits.get(accountId);
     if (!l) return null;
     const now = this.host.now();
-    if (model) {
-      return isModelFull(l, model, now).resetsAt;
-    }
+    if (model) return modelResetsAt(l.models?.[model], now);
     const full = [l.fiveHour, l.weekly]
       .filter((w): w is LimitWindow & { resetsAt: string } => !!w && w.usedPct >= 100 && !!w.resetsAt && Date.parse(w.resetsAt) > now)
       .sort((a, b) => Date.parse(a.resetsAt) - Date.parse(b.resetsAt));
