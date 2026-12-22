@@ -229,7 +229,7 @@ export type Colour = (typeof COLOURS)[number];
 
 // The numbers of values.css by their names there.
 export const NUMBERS = [
-  'window', 'type-name', 'type-words', 'type-small', 'type-least', 'card-w', 'card-pad', 'card-r', 'him-r', 'line-lead', 'line-talk', 'line-agent', 'ink-lead', 'ink-agent', 'ink-lead-light', 'ink-agent-light', 'dim',
+  'window', 'type-name', 'type-words', 'type-small', 'type-least', 'card-w', 'card-pad', 'card-r', 'him-r', 'line-lead', 'line-talk', 'line-agent', 'gap-many', 'many', 'ink-lead', 'ink-agent', 'ink-lead-light', 'ink-agent-light', 'dim',
   'say', 'foot', 'gap', 'talk-open', 'talk-shut', 'type-newest', 'row', 'order', 'lane', 'list', 'mark', 'steps', 'wing', 'wing-many', 'bend', 'name-w', 'name-w-many',
   'dots', 'head', 'note-w', 'notes', 'new', 'type-team', 'him-wing', 'him-bare', 'him-many', 'kids-wing', 'kids-bare', 'fork', 'silent', 'fresh', 'stay',
 ] as const;
