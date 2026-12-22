@@ -496,6 +496,8 @@ export class Engine {
   private readonly mergeTimers: NodeJS.Timeout[];
   private readonly looks = new Map<string, { at: number; fails: number }>(); // the last one per project and base branch
   private readonly repoKeys = new Map<string, string>(); // repoKey, by path
+  // normalizedAccountKey, for one round of the event loop: it asks the disk, and one tool call can ask about every chat.
+  private readonly accountKeys = new Map<string, string>();
   private looking: { stop: AbortController; done: Promise<void> } | null = null; // one at a time, in all projects
   private readonly knownNested = new Map<Id, string[]>(); // worktrees under a task's worktree at its last check
   private readonly saveAccount: (entry: AccountEntry) => void;
@@ -1132,7 +1134,13 @@ export class Engine {
   /* ---------- guided setup, account sharing and cross-account isolation ---------- */
 
   private consentFor(account: Pick<Account, 'provider' | 'configDir'>): AccountConsentRecord | undefined {
-    return this.sharingConsent.accounts[normalizedAccountKey(account, this.home)];
+    const name = `${account.provider} ${account.configDir}`;
+    let key = this.accountKeys.get(name);
+    if (key === undefined) {
+      if (!this.accountKeys.size) setImmediate(() => this.accountKeys.clear());
+      this.accountKeys.set(name, (key = normalizedAccountKey(account, this.home)));
+    }
+    return this.sharingConsent.accounts[key];
   }
 
   private accountGroup(accountId: Id): string {
@@ -1286,7 +1294,11 @@ export class Engine {
   // A wall went up, or a chat moved across one: ends the open asks and requests between chats that can no longer talk, tells
   // both sides, and drops what is on its way.
   private closeWalledAsks(why: string): void {
+    // Most often no wall stands anywhere, and when an account is full, many chats move at once.
+    if (this.chatsCrossAccount && [...this.accounts.keys(), ...this.removedAccounts.keys()].every((id) => this.accountGroup(id) === 'default')) return;
     this.called.prune();
+    const asks = new Map<Id, AskRec[]>(); // by who is asked
+    for (const x of this.runtimes.values()) for (const rec of [...x.outgoing, ...x.left]) asks.set(rec.to, [...(asks.get(rec.to) ?? []), rec]);
     for (const target of this.chats.values()) {
       const tr = this.runtimes.get(target.id);
       if (!tr) continue;
@@ -1299,7 +1311,7 @@ export class Engine {
         ...[tr, ...(held ? [held] : [])].flatMap((x) => [...x.turnWaiters, ...x.questions, ...x.during.map((y) => y.rec)]),
         ...[...tr.jobs, ...(held?.activeJobs ?? [])].flatMap((j) => j.askers),
         ...tr.queue.flatMap((d) => d.waiter ?? []),
-        ...[...this.runtimes.values()].flatMap((x) => [...x.outgoing, ...x.left]).filter((rec) => rec.to === target.id),
+        ...(asks.get(target.id) ?? []),
       ]);
       for (const rec of recs) {
         const asker = this.chats.get(rec.from);
