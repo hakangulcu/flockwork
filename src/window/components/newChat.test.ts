@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { WindowCommandBody } from '../../shared/protocol';
 import { nameProblem } from '../../engine/letters';
-import { nameFrom, openNewChat, type NewChatForm } from './newChat';
+import { nameFrom, openNewChat, takeBack, type Made, type NewChatForm } from './newChat';
 
 const form: NewChatForm = {
   projectId: 'p1',
@@ -86,5 +86,27 @@ describe('openNewChat', () => {
       ['t9', null, false],
       [null, null, false],
     ]);
+  });
+
+  it('after Cancel opens nothing more, and takes back the chat that has not begun and the task, or says that the task stays', async () => {
+    // cancelAt: the command that runs while the user presses Cancel; state: of the chat that comes all the same.
+    const cancelled = async (cancelAt: string, state = 'starting', removed = true, used = false) => {
+      let gone = false;
+      const sent: string[] = [];
+      const run = async (body: WindowCommandBody) => {
+        sent.push(body.type);
+        gone ||= body.type === cancelAt;
+        return body.type === 'create_task' ? { id: 't1' } : body.type === 'open_chat' ? { id: 'c1', state } : body.type === 'finish_task' ? { removed } : null;
+      };
+      const memo: Record<string, Made> = {};
+      const id = await openNewChat(run, form, memo, () => gone);
+      return [id, id ? null : await takeBack(run, memo, () => used), sent.join(' '), Object.keys(memo).length];
+    };
+    expect(await cancelled('create_task')).toEqual([null, null, 'create_task finish_task', 0]);
+    expect(await cancelled('open_chat')).toEqual([null, null, 'create_task open_chat remove_chat finish_task', 0]);
+    expect(await cancelled('open_chat', 'working')).toEqual(['c1', null, 'create_task open_chat', 1]); // its turn has begun: it stays
+    const stays = 'Cancelled, but the task “Dark mode” was made already and stays. Finish it if you do not need it.';
+    expect(await cancelled('create_task', '', false)).toEqual([null, stays, 'create_task finish_task', 0]);
+    expect(await cancelled('create_task', '', true, true)).toEqual([null, stays, 'create_task', 0]); // another chat works in it
   });
 });

@@ -114,9 +114,12 @@ const step = (list: HTMLElement | null) => (e: React.KeyboardEvent) => {
 };
 
 function MenuList({ label, items, onPicked, ...rest }: { label: string; items: readonly MenuItem[]; onPicked(): void } & ComponentPropsWithRef<'div'>) {
+  // While it is open its lines never move: one that is gone stays in its place, greyed, and a new one comes the next time.
+  const [first] = useState(items);
+  const lines = first.map((x) => (x === 'line' ? x : (items.find((y): y is Exclude<MenuItem, 'line'> => y !== 'line' && y.label === x.label) ?? { ...x, disabled: true })));
   return (
     <div className="ui-menu" role="menu" aria-label={label} {...rest}>
-      {items.map((x, i) =>
+      {lines.map((x, i) =>
         x === 'line' ? (
           <hr key={i} />
         ) : (

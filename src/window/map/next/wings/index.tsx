@@ -9,14 +9,15 @@ import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, use
 import { events, type MapState } from '../../../../shared/map-data';
 import type { Id, TranscriptEvent } from '../../../../shared/protocol';
 import type { Thing } from '../../../side/thing';
+import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
-import { fit, goTo, look, pan, reveal, settle, unreveal, zoomAt, zoomTo } from './camera';
+import { fit, goTo, look, outside, pan, reveal, settle, slideTo, unreveal, zoomAt, zoomTo } from './camera';
 import { layout, sized } from './layout';
 import { COLOURS, newModel, one, valuesOf, type Chat, type Model } from './model';
 import { paint, type Palette } from './paint';
 import { half } from './paths';
 import { forget } from './text';
-import { failedOnes, joinedTo, plural, readerOf, send, silentOnes, sync, topOf } from './world';
+import { failedOnes, joinedTo, OPENS, plural, readerOf, send, silentOnes, sync, topOf } from './world';
 import '../../../calm/values.css';
 import '../../../calm/parts.css';
 import './values.css';
@@ -85,6 +86,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
   const [, drawAgain] = useReducer((n: number) => n + 1, 0);
   const [bodies, setBodies] = useState<readonly Reached[]>([]);
   const [free, setFree] = useState(false);
+  const [edges, setEdges] = useState<ReturnType<typeof outside>>([]);
   const askers = useRef(new Map<Id, HTMLElement>());
 
   /* ---------- the picture ---------- */
@@ -110,7 +112,9 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
       const s = m.Z * m.k;
       box.style.width = `${(2 * half(m) - 2 * one(m, 'card-pad')) / m.Z}px`;
       box.style.transform = `translate(${(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx}px,${(c.y + c.askY) * m.k + m.ty}px) scale(${s})`;
-      box.style.opacity = String(m.joined && !m.joined.has(id) ? 0.25 : c.vis);
+      const seen = (m.joined && !m.joined.has(id) ? 0.25 : c.vis) * m.near;
+      box.style.opacity = String(seen);
+      box.style.visibility = seen < 0.02 ? 'hidden' : '';
       const need = box.offsetHeight * m.Z;
       if (Math.abs(need - c.askH) > 1) {
         c.askH = need;
@@ -128,6 +132,8 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
       const b = at.get(id);
       return b ? [{ id, name, x: b[0], y: b[1], w: b[2], h: b[3] }] : [];
     });
+    const out = outside(m);
+    setEdges((was) => (JSON.stringify(was) === JSON.stringify(out) ? was : out));
     setBodies((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const wake = useCallback(() => {
@@ -185,7 +191,8 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
     sync(m, { app, transcripts, project }, now);
     if (were > m.chats.length) m.seen = null;
     m.joined = joinedTo(m, m.sel);
-    if (!were !== !m.chats.length && m.VW) settle(m);
+    // In its first moments it opens again with what came later, without a movement.
+    if (m.VW && (!were !== !m.chats.length || (m.auto && m.clock < OPENS))) settle(m);
     drawAgain();
     wake();
   }, [app, transcripts, project, wake]);
@@ -250,6 +257,13 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
   useLayoutEffect(() => {
     const m = model.current!;
     m.sel = sel;
+    // Who was pressed unfolds; the one before folds up.
+    const o1 = sel ? m.byId.get(sel) : undefined;
+    const chat = o1?.is === 'agent' ? o1.chat : o1;
+    if (chat?.is === 'chat' && chat.agents.length && m.unfolded !== chat.id) {
+      m.unfolded = chat.id;
+      m.seen = null;
+    }
     m.joined = joinedTo(m, sel);
     if (!sel) unreveal(m);
     else if (sideWidth) {
@@ -329,9 +343,21 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
     return {
       fit: () => act(fit),
       zoom: (by: number) => act((m) => zoomTo(m, by)),
+      slide: (id: Id) => act((m) => {
+        const o = m.byId.get(id);
+        if (o) slideTo(m, o.x, o.y);
+      }),
+      names: () => {
+        const m = model.current!;
+        m.names = !m.names;
+        m.auto = true;
+        settle(m);
+        drawAgain();
+        wake();
+      },
       show: (id: Id) => act((m) => {
         const o = m.byId.get(id);
-        if (o && !m.auto) reveal(m, o.x, o.y, o.is === 'agent' ? 170 : half(m), 0);
+        if (o) reveal(m, o.x, o.y, o.is === 'agent' ? 170 : half(m), 0);
       }),
     };
   }, [wake]);
@@ -342,14 +368,14 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
   const m = model.current;
   const say = m ? topOf(m) : null;
   const many = (list: readonly { id: string }[], all: string) => () => open(list.length === 1 ? list[0]!.id : all);
-  const asking: [Chat, ReactNode][] = m && wants ? m.chats.flatMap((c): [Chat, ReactNode][] => (['works', 'rests'].includes(c.t.st.k) && c.asks === null ? [] : [[c, wants(c.id)]])).filter(([, x]) => x) : [];
+  const asking: [Chat, ReactNode][] = m && wants ? m.chats.map((c): [Chat, ReactNode] => [c, wants(c.id)]).filter(([, x]) => x) : [];
   if (m) for (const c of m.chats) if (c.askH && !asking.some(([x]) => x === c)) c.askH = 0;
   return (
-    <div ref={root} className="wings" data-free={free || undefined}>
+    <div ref={root} className="wings" data-free={free || edges.length > 0 || undefined}>
       <canvas ref={canvas} style={{ width: '100%', height: '100%' }} aria-hidden="true" />
       <Reach ref={reach} bodies={bodies} opened={sel} onPoint={pointKey} onOpen={open} onBack={blank} />
       {asking.map(([c, x]) => (
-        <Ask key={c.id} id={c.id} all={askers.current} wake={wake}>
+        <Ask key={c.id} id={c.id} all={askers.current} wake={wake} show={tools.show}>
           {x}
         </Ask>
       ))}
@@ -362,23 +388,29 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
                 {say.asks.text}
               </button>
             ) : (
-              <span>Nothing waits for you</span>
+              !say.failed && !say.limits && <span>Nobody waits for you</span>
             )}
             {say.failed > 0 && (
               <button className="c-link" data-is="failed" onClick={many([...failedOnes(m), ...m.chats.filter((c) => c.now.state === 'crashed')], 'failed')}>
                 {say.failed} failed
               </button>
             )}
-            {say.limits > 0 && <span>{plural(say.limits, 'chat')} at the limit</span>}
+            {say.limits > 0 && <span>{say.limits === 1 ? '1 chat at its limit' : `${say.limits} chats at their limit`}</span>}
             {say.silent && (
               <button className="c-link" onClick={many(silentOnes(m), 'silent')}>
                 {say.silent}
               </button>
             )}
+            <LastOut m={m} onOpen={open} />
           </p>
         )}
       </div>
       <div className="wings-tools">
+        {edges.map(({ edge, n, id }) => (
+          <button key={edge} className="wings-edge" data-edge={edge} onClick={() => tools.slide(id)}>
+            {n} more {edge === 'left' || edge === 'right' ? `on the ${edge}` : edge}
+          </button>
+        ))}
         <button onClick={() => tools.zoom(0.8)} aria-label="Zoom out">
           −
         </button>
@@ -386,6 +418,11 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
         <button onClick={() => tools.zoom(1.25)} aria-label="Zoom in">
           +
         </button>
+        {m?.chats.some((c) => c.big) && (
+          <button className="wings-names" onClick={tools.names}>
+            {m.names ? 'Show fewer names' : 'Show all names'}
+          </button>
+        )}
       </div>
       {children}
     </div>
@@ -393,7 +430,7 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
 }
 
 // The buttons of one card. They lie over the canvas; the card on it keeps the room for them.
-function Ask({ id, all, wake, children }: { id: Id; all: Map<Id, HTMLElement>; wake(): void; children: ReactNode }) {
+function Ask({ id, all, wake, show, children }: { id: Id; all: Map<Id, HTMLElement>; wake(): void; show(id: Id): void; children: ReactNode }) {
   const el = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     all.set(id, el.current!);
@@ -406,7 +443,7 @@ function Ask({ id, all, wake, children }: { id: Id; all: Map<Id, HTMLElement>; w
     };
   }, [id, all, wake]);
   return (
-    <div ref={el} className="wings-ask">
+    <div ref={el} className="wings-ask" onFocus={(e) => e.target.matches(':focus-visible') && show(id)}>
       {children}
     </div>
   );

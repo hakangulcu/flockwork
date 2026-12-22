@@ -4,7 +4,9 @@ import { useMemo, useRef, useState } from 'react';
 import type { Chat, ChatAgent, TranscriptEvent } from '../../shared/protocol';
 import { nameOf } from '../../shared/says';
 import { startedBy, workingAgents } from '../agents';
-import { Row, clockOf } from '../calm/parts';
+import { AgentMenu } from '../calm/find/ThingMenus';
+import { resultLine } from '../../shared/result';
+import { Row, Sign, Time, clockOf, lasted } from '../calm/parts';
 import { Long, setUnfolded, type Run } from '../components/chat';
 import { useAgentLines } from '../components/Gap';
 import { Markdown } from '../components/Markdown';
@@ -17,6 +19,7 @@ import type { Thing } from './thing';
 
 const FIRST = 12;
 const MORE = 60;
+const LATE_MS = 3 * 60_000; // an agent does something sooner: then what came before is missing, a long one is read from near its end
 
 export function AgentSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, { kind: 'agent' }>; c: Chat }) {
   const { model } = s;
@@ -26,14 +29,15 @@ export function AgentSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing,
   const a = seen.current;
   const up = a && startedBy(c, a);
   const who = (
-    <span className="c-who" data-vendor={vendorOf(model, c) ?? undefined}>
-      Agent of&nbsp;
+    <span className="c-who">
+      <Sign vendor={vendorOf(model, c)} />
+      Agent of
       <button className="s-to" onClick={() => s.onGo(up && 'callId' in up ? { kind: 'agent', chatId: c.id, agentId: up.id } : { kind: 'chat', id: c.id })}>
         {up && 'callId' in up ? up.name : nameOf(c)}
       </button>
     </span>
   );
-  const foot = <Foot to={<Go onClick={() => s.onGo({ kind: 'chat', id: c.id })}>Open {short(nameOf(c))}</Go>}>Only {nameOf(c)} can write to it.</Foot>;
+  const foot = <Foot to={<Go onClick={() => s.onGo({ kind: 'chat', id: c.id })}>Write to {short(nameOf(c))}</Go>}>Only {nameOf(c)} can write to it.</Foot>;
   if (!a)
     return (
       <Frame s={s} thing={thing} name="An agent that is gone" who={who}>
@@ -44,8 +48,8 @@ export function AgentSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing,
       </Frame>
     );
   return (
-    <Frame s={s} thing={thing} name={a.name} who={who} about={<p className="s-words" data-silent={isSilent(a, model.now) || undefined}>{[standsOf(a, model.now), a.run?.name].filter(Boolean).join(' · ')}</p>}>
-      <Did s={s} thing={thing} c={c} a={a} />
+    <Frame s={s} thing={thing} name={a.name} who={who} ways={<AgentMenu c={c} a={a} onGo={s.onGo} />} about={<p className="s-words" data-silent={isSilent(a, model.now) || undefined}>{[standsOf(a, model.now), a.run?.name].filter(Boolean).join(' · ')}</p>}>
+      <Did s={s} thing={thing} c={c} a={a} by={up && 'callId' in up ? up.name : nameOf(c)} />
       {foot}
     </Frame>
   );
@@ -53,7 +57,10 @@ export function AgentSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing,
 
 export const short = (name: string) => (name.length > 28 ? 'the chat' : name);
 
-function Did({ s, thing, c, a }: { s: SideProps; thing: Thing; c: Chat; a: ChatAgent }) {
+const plain = (text: string) => text.replace(/[*`#\s.]+/g, ' ').trim();
+const same = (answer: string, line?: string) => !!line && plain(answer) === plain(line);
+
+function Did({ s, thing, c, a, by }: { s: SideProps; thing: Thing; c: Chat; a: ChatAgent; by: string }) {
   const { model, run } = s;
   const { events, before, fill } = useAgentLines(model, c, a.callId);
   const working = workingAgents(c).map((x) => x.callId).join('\n');
@@ -63,36 +70,38 @@ function Did({ s, thing, c, a }: { s: SideProps; thing: Thing; c: Chat; a: ChatA
   const at = useMemo(() => timesOf(events ?? []), [events]);
   const said = did.find((r) => r.kind === 'text');
   const works = a.state === 'working';
+  const began = events?.find((e) => 'subagentOf' in e.item && e.item.subagentOf === a.callId)?.at; // its first step that is held
   const list = did.filter((r) => !works || r !== said);
   return (
     <Body thing={thing}>
       {!works && (answer || a.result) && (
-        <section>
-          <h3>What came out</h3>
-          <Long id={`${a.id}/came`} height={420}>
-            <Markdown text={answer || a.result!} />
-          </Long>
+        <section className="s-came" aria-label="What came out">
+          <p className="s-big">{a.result || resultLine(answer)}</p>
+          {answer && !same(answer, a.result) && (
+            <Long id={`${a.id}/came`} height={360}>
+              <Markdown text={answer} />
+            </Long>
+          )}
         </section>
       )}
       {works && (
-        <section>
-          <h3>Now</h3>
-          <p>{a.step ?? 'It works'}</p>
+        <section className="s-now" aria-label="Now">
+          <p>{isSilent(a, model.now) ? `No sign for ${lasted(model.now - Date.parse(lastSign(a)))}${a.step ? `. Last: ${a.step}` : ''}` : (a.step ?? 'It works')}</p>
           {said?.kind === 'text' && (
             <>
-              <h3>What it said last{at(said.key) ? `, ${clockOf(at(said.key)!)}` : ''}</h3>
               <Markdown text={said.text} />
+              {at(said.key) && <Time at={at(said.key)!} />}
             </>
           )}
         </section>
       )}
       {!works && !answer && !a.result && events && <p className="s-none">{a.state === 'done' ? 'It gave nothing back in words.' : `It gave nothing back: it ${a.state === 'failed' ? 'did not finish' : 'was stopped'}.`}</p>}
       {job && (
-        <section>
-          <h3>What it was asked</h3>
-          <Long id={`${a.id}/job`} height={works ? 132 : 88}>
+        <section className="s-asked" aria-label="What it was asked">
+          <Long id={`${a.id}/job`} height={106}>
             <Markdown text={job} />
           </Long>
+          <Time at={a.startedAt}>{by}, {clockOf(a.startedAt)}</Time>
         </section>
       )}
       <section>
@@ -103,6 +112,7 @@ function Did({ s, thing, c, a }: { s: SideProps; thing: Thing; c: Chat; a: ChatA
             <DidRow row={r} run={run} />
           </Row>
         ))}
+        {before === undefined && list.length <= shown && began && Date.parse(began) - Date.parse(a.startedAt) > LATE_MS && <p className="s-none">What it did before {clockOf(began)} was not read.</p>}
         {(list.length > shown || before !== undefined) && (
           <button
             className="s-link s-more"

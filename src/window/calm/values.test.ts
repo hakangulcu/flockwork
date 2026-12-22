@@ -1,12 +1,14 @@
 // Can the colours of the new look be read, in light and in dark? Reads the values themselves and names each pair that is too faint.
 // CONTRAST=1 prints them all.
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 type Rgba = [number, number, number, number];
 const names = new Map<string, string>();
-const css = readFileSync(new URL('./values.css', import.meta.url), 'utf8').replace(/\/\*.*?\*\//gs, '').replace(/@property[^}]*\}/g, '');
-for (const [, name, value] of css.matchAll(/(--[\w-]+):([^;}]+)/g)) names.set(name!, value!.trim());
+for (const file of ['./values.css', '../map/next/wings/values.css']) {
+  const css = readFileSync(new URL(file, import.meta.url), 'utf8').replace(/\/\*.*?\*\//gs, '').replace(/@property[^}]*\}/g, '');
+  for (const [, name, value] of css.matchAll(/(--[\w-]+):([^;}]+)/g)) names.set(name!, value!.trim());
+}
 
 // #rrggbb, rgb(r g b/a), light-dark(a,b): all that values.css uses.
 function colour(name: string, dark: boolean): Rgba {
@@ -20,13 +22,11 @@ function colour(name: string, dark: boolean): Rgba {
   return [+rgb[1]!, +rgb[2]!, +rgb[3]!, +(rgb[4] ?? 1)];
 }
 const over = ([r, g, b, a]: Rgba, on: Rgba): Rgba => [r, g, b].map((v, i) => v * a + on[i]! * (1 - a)).concat(1) as Rgba;
-function light([r, g, b]: Rgba): number {
-  const [x, y, z] = [r, g, b].map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)) as [number, number, number];
-  return 0.2126 * x + 0.7152 * y + 0.0722 * z;
-}
+const linear = (v: number) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4);
+const light = ([r, g, b]: Rgba) => 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
 function contrast(a: Rgba, b: Rgba): number {
-  const [hi, lo] = [light(a), light(b)].sort((x, y) => y - x) as [number, number];
-  return (hi + 0.05) / (lo + 0.05);
+  const [x, y] = [light(a) + 0.05, light(b) + 0.05];
+  return Math.max(x, y) / Math.min(x, y);
 }
 
 const WHO = ['--c-claude', '--c-gemini', '--c-codex'];
@@ -46,7 +46,7 @@ describe.each([
 
   it('words can be read on every surface they stand on', () => {
     const card = of('--c-card');
-    const surfaces: [string, Rgba][] = ['--c-ground', '--c-bar', '--c-card', '--c-soft', '--c-float', '--c-screen'].map((n) => [n, of(n)]);
+    const surfaces: [string, Rgba][] = ['--c-ground', '--c-bar', '--c-card', '--c-soft', '--c-well', '--c-float', '--c-screen'].map((n) => [n, of(n)]);
     surfaces.push(['a card that asks', over(of('--c-waits-tint'), card)], ['a row under the pointer', over(of('--c-hover'), of('--c-ground'))]);
     const pairs = surfaces.flatMap(([s, on]) => WORDS.map((w): [string, Rgba, string, Rgba] => [w, of(w), s, on]));
     pairs.push(['--c-on-waits', of('--c-on-waits'), '--c-waits-fill', of('--c-waits-fill')]);
@@ -55,17 +55,36 @@ describe.each([
   });
 
   it('lines and signs that say something can be seen', () => {
+    const ground = of('--c-ground');
+    const drawn = (name: string, strength: string): Rgba => {
+      const [r, g, b] = of(name);
+      return over([r, g, b, parseFloat(names.get(dark ? strength : `${strength}-light`)!)], ground);
+    };
     const pairs = ['--c-ground', '--c-card'].flatMap((s) => [...WHO, '--c-failed', '--c-waits-edge', '--c-ink3'].map((w): [string, Rgba, string, Rgba] => [w, of(w), s, of(s)]));
+    // As the map draws them: who leads whom, and who works for whom.
+    pairs.push(['the line of a lead', drawn('--c-ink', '--m-ink-lead'), '--c-ground', ground]);
+    for (const w of WHO) pairs.push([`the line of an agent in ${w}`, drawn(w, '--m-ink-agent'), '--c-ground', ground]);
     expect(faint(3, pairs)).toEqual([]);
   });
 
   it('a card lies apart from the ground, its edge from both, and the words step down evenly', () => {
     const [ground, card] = [of('--c-ground'), of('--c-card')];
     expect(contrast(card, ground)).toBeGreaterThan(1.1);
-    const [line, edge] = ['--c-line', '--c-edge'].map((n) => contrast(over(of(n), card), card)) as [number, number];
+    const [line, edge] = [contrast(over(of('--c-line'), card), card), contrast(over(of('--c-edge'), card), card)];
     expect(line).toBeGreaterThan(1.2);
     expect(edge).toBeGreaterThan(line * 1.25);
     const steps = ['--c-ink', '--c-ink1', '--c-ink2', '--c-ink3'].map((n) => contrast(of(n), card));
     for (let i = 1; i < steps.length; i++) expect(steps[i - 1]! / steps[i]!).toBeGreaterThan(1.25);
   });
+});
+
+it('no other file of the new look has a colour of its own', () => {
+  const files = ['.', '../side', '../projects', '../home-new', '../map/next/wings'].flatMap((dir) => {
+    const at = new URL(`${dir}/`, import.meta.url);
+    return readdirSync(at, { recursive: true, encoding: 'utf8' }).map((f) => new URL(f, at));
+  });
+  const own = files // a mask has no colour, only what it lets through
+    .filter((f) => /\.css$|\/paint\.ts$/.test(f.pathname) && !f.pathname.endsWith('/calm/values.css'))
+    .flatMap((f) => (readFileSync(f, 'utf8').replace(/mask-image:[^;}]+/g, '').match(/#[\da-f]{3,8}\b|(?:rgb|hsl)a?\([^)]*\)/gi) ?? []).map((c) => `${f.pathname.split('/window/')[1]}: ${c}`));
+  expect(own).toEqual([]);
 });

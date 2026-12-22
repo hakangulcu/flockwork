@@ -27,7 +27,7 @@ On a wide window the text and all else is larger: by a seventh from 2,000 points
 
 **Settings** (`Cmd+,`) is one page: a card each for accounts, limits, permissions, chats, projects and the look, and a line for each setting. The sign behind a line says what the setting means. **Change** at an account or a project opens its own page, and a line says where a project or a task differs (**On in Web app**) and leads there. Rules, a project's settings and an account's name count once you press **Save**; whoever leaves before that is asked first. Everything else counts at once.
 
-**New chat** (`Cmd+N`) asks what the chat should do and says in one sentence where it works, on which account and with which model; each of these words is a choice. Beside the account, and beside each one in its list, stands what is left of its 5 hours and its week, the tighter one first, in yellow below 15%. `Cmd+Return` starts it. **New task** is the same dialog with **a new task** chosen, and its title says which of the two it makes: the chat writes its code, on a branch and in a copy of its own. **More choices** has its name, the effort, its permissions and, for a new task, the branch it starts from. What you typed is still there when you close the dialog and open it again (a name you gave is not).
+**New chat** (`Cmd+N`) asks what the chat should do, and shows where it works, on which account and with which model. All accounts stand side by side, each with what is left of its tighter limit (the pointer on it shows all of them) or until when it is full; then the dialog names another account that has room. `Return` starts it, as `Cmd+Return` does (`Shift+Return` is a new line). **New task** is the same dialog with **a new task** chosen, and its title says which of the two it makes: the chat writes its code, on a branch and in a copy of its own. **More choices** has its name, the effort, its permissions and, for a new task, the branch it starts from. What you typed is still there when you close the dialog and open it again (a name you gave is not). **Cancel** also ends a start that is on its way: the chat and the task made for it are taken back, or the app says what stays. When the first message is refused, no chat opens and the dialog says why.
 
 ## The map
 
@@ -154,6 +154,7 @@ Every Claude or Gemini chat that you have open in a terminal, and every Claude C
 
 **Import** lists your outside Claude and Gemini chats across all accounts, starting with those from the current project's repository and worktrees. Sessions created by Orchestrator (including removed chats) and subagent files are left out of the outside list.
 
+- Each chat goes to the project of its folder, unless you choose another one; where a folder belongs to no project, you are asked.
 - Pick one or several chats and place them in **Shared** or an open task: each joins the map with its recent messages and a card built from its title, branch and recent prompts.
 - A chat placed in **Shared** keeps its own folder. A chat placed into a task works in the task's worktree: Claude copies and forks the session there, while Gemini starts fresh with a summary of what was said.
 - For a Claude chat still open in a terminal, you can **copy** it so you can write right away, or **link** it read-only until you close it in the terminal.
@@ -190,7 +191,7 @@ They are never captured inside text fields, dialogs or a CLI's own screen.
 | `Cmd+3`–`9` | Show one project, in the order of the tabs |
 | `Cmd+J` | Jump to the next chat needing you |
 | `Cmd+F` | Find a chat in the sidebar |
-| `Cmd+N` | Open **New chat**; `Cmd+Return` in it starts the chat |
+| `Cmd+N` | Open **New chat**; `Return` in it starts the chat |
 | `Cmd+,` | Open **Settings** |
 | `Cmd+0` / `Cmd++` / `Cmd+-` | Fit or zoom the map; elsewhere, the size of everything |
 | `Cmd+Z` | On the map of a project: take back what you moved last |

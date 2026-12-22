@@ -1105,7 +1105,7 @@ it.each(['{"cut', 'null', `{"Work":{"fiveHour":{"resetsAt":${Date.parse(FAR)}}}}
   const { begin, work } = byTheClock();
   const account = h.account('Work').id;
   await begin((kept) => {
-    for (const key of ['limitCuts', 'limitEnded', 'contextWindows', 'startedRuns', 'limitPace']) kept.putSetting(key, damaged.replace('Work', account));
+    for (const key of ['limitCuts', 'limitEnded', 'contextWindows', 'startedRuns', 'limitPace', 'owedTells', 'same-work', 'claudeAppEarlier', 'useCut', 'useLate x']) kept.putSetting(key, damaged.replace('Work', account));
   });
   await work(5);
   expect(h.engine.snapshot().limits.find((l) => l.accountId === account)!.fiveHour!.usedPct).toBe(53);

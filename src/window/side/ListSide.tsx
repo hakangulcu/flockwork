@@ -2,7 +2,7 @@
 import type { ReactNode } from 'react';
 import type { Chat, ChatAgent } from '../../shared/protocol';
 import { nameOf } from '../../shared/says';
-import { Row, lasted } from '../calm/parts';
+import { Row, Sign, lasted } from '../calm/parts';
 import type { Model } from '../model';
 import { isSilent, lastSign } from './around';
 import { Body, Foot, Frame, Go, Named, vendorOf, type SideProps } from './parts';
@@ -33,7 +33,7 @@ export function TeamSide({ s, thing, c }: { s: SideProps; thing: ListOf<'team'>;
         <Some title={one ? '' : 'Stopped'} of={newest(of('stopped'))} s={s} />
         {!all.length && <p className="s-none">These agents left the list when their chat got its next order.</p>}
       </Body>
-      <Foot to={<Go onClick={() => s.onGo({ kind: 'chat', id: c.id })}>Open {short(nameOf(c))}</Go>}>Only {nameOf(c)} can write to them.</Foot>
+      <Foot to={<Go onClick={() => s.onGo({ kind: 'chat', id: c.id })}>Write to {short(nameOf(c))}</Go>}>Only {nameOf(c)} can write to them.</Foot>
     </Frame>
   );
 }
@@ -55,8 +55,9 @@ export function AgentsSide({ s, thing }: { s: SideProps; thing: ListOf<'silent' 
 
 const newest = (of: One[]) => [...of].sort((x, y) => (y.a.endedAt ?? '').localeCompare(x.a.endedAt ?? ''));
 const Of = ({ model, c, onGo }: { model: Model; c: Chat; onGo(t: Thing): void }) => (
-  <span className="c-who" data-vendor={vendorOf(model, c) ?? undefined}>
-    Agents of&nbsp;
+  <span className="c-who">
+    <Sign vendor={vendorOf(model, c)} />
+    Agents of
     <button className="s-to" onClick={() => onGo({ kind: 'chat', id: c.id })}>
       {nameOf(c)}
     </button>
@@ -67,7 +68,7 @@ function Some({ title, of, s, whose }: { title: string; of: One[]; s: SideProps;
   if (!of.length) return null;
   const { now } = s.model;
   const more = ({ a }: One): ReactNode => {
-    if (a.state !== 'working') return a.result;
+    if (a.state !== 'working') return a.result ?? (a.state === 'failed' ? 'It did not finish.' : undefined);
     return isSilent(a, now) ? `No sign for ${lasted(now - Date.parse(lastSign(a)))}${a.step ? `. Last: ${a.step}` : ''}` : a.step;
   };
   return (

@@ -1,6 +1,7 @@
 // The band on top of a chat, with its account and its model: a click opens one menu with all that is seldom used. How it works,
 // its memory, and what else can be done with it. A line with an arrow opens its choices in the same place; Escape goes back, then shuts it.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { usedAccount, type Chat, type Id } from '../../shared/protocol';
 import { stopOf } from '../chatNow';
 import { heirsOf, keptLines, memoryOf, mergeTarget, settingsOf, type Setting } from '../chatSettings';
@@ -8,6 +9,8 @@ import { useEscape } from '../escape';
 import { accountText } from '../accountWords';
 import { Model, isWorking, knowsParts } from '../model';
 import { openLines, useLink } from '../openIn';
+import { HandOver, type Handing } from '../calm/dialogs/HandOver';
+import { NEXT } from '../state/pages';
 import type { Run } from './chat';
 import { Icon, Mark, accColor } from './icons';
 import { IconButton } from './parts';
@@ -28,6 +31,7 @@ export function ChatMenu(props: {
   const link = useLink(run, model.task(c.taskId), c.state);
   const [open, setOpen] = useState(false);
   const [page, setPage] = useState<Page | null>(null);
+  const [handing, setHanding] = useState<Handing | null>(null); // asked in a dialog, in the new look
   const box = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const from = useRef<Page | null>(null); // the line that opened the page: back on it afterwards
@@ -38,6 +42,10 @@ export function ChatMenu(props: {
     if (back) box.current?.querySelector('button')?.focus();
   };
   const go = (to: Page | null) => {
+    if (NEXT && (to === 'Account' || to === 'heir')) {
+      shut(true); // the focus comes back to the button after the dialog
+      return setHanding(to === 'heir' ? 'chats' : 'account');
+    }
     if (to) from.current = to;
     setPage(to);
   };
@@ -101,6 +109,7 @@ export function ChatMenu(props: {
           {page ? <Choices {...props} page={page} onBack={() => setPage(null)} onShut={() => shut(true)} /> : <All {...props} link={link} onPage={go} onShut={() => shut(false)} />}
         </div>
       )}
+      {handing && createPortal(<HandOver model={model} c={c} what={handing} run={run} onClose={() => setHanding(null)} />, document.body)}
     </div>
   );
 }

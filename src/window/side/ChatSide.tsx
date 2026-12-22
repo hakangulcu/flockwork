@@ -3,15 +3,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Chat } from '../../shared/protocol';
 import { nameOf } from '../../shared/says';
-import { ChatFoot } from '../components/ChatFoot';
-import { ChatMenu } from '../components/ChatMenu';
+import { ChatFoot } from '../calm/chat/ChatFoot';
+import { Conversation } from '../calm/chat/Conversation';
+import { ChatMenu } from '../calm/find/ChatMenu';
 import { Know } from '../components/ChatView';
 import { Screen, hasScreen, useFollowed } from '../components/Screen';
-import { Talk } from '../components/Talk';
 import { IconButton } from '../components/parts';
 import { ago } from '../model';
 import { useSession } from '../state/session';
-import { aroundOf, originOf } from './around';
+import { aroundOf, placeOf } from './around';
 import { Frame, OnAccount, Words, type SideProps } from './parts';
 import { lineIn } from './places';
 import type { Thing } from './thing';
@@ -71,24 +71,24 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
       s={s}
       thing={thing}
       name={nameOf(c)}
-      who={<OnAccount model={model} c={c} />}
+      who={
+        <>
+          <OnAccount model={model} c={c} />
+          <span title={c.cwd}>{placeOf(model, c)}</span>
+        </>
+      }
       ways={
         <>
-          <ChatMenu small model={model} c={c} run={run} onMerge={s.onMerge} onRemove={s.onRemove} />
+          <ChatMenu model={model} c={c} run={run} onMerge={s.onMerge} onRemove={s.onRemove} />
           <IconButton icon="full" aria-pressed={s.whole} label={s.whole ? 'Beside the page' : 'Whole window'} title={s.whole ? 'Beside the page (Esc)' : 'Whole window'} onClick={() => s.onWhole(!s.whole)} />
         </>
       }
-      about={
-        <>
-          <Words words={originOf(model, c)} onGo={s.onGo} />
-          <Words words={aroundOf(model, c)} onGo={s.onGo} />
-        </>
-      }
+      about={<Words words={aroundOf(model, c)} onGo={s.onGo} />}
       below={screen && !both && <Faces face={face} onTurn={turn} />}
     >
       <div className="s-chat cp" ref={box} data-both={both || undefined} style={both ? ({ '--term': `${s.width}px` } as React.CSSProperties) : undefined}>
         <div className="s-said" hidden={own} role="log" aria-live="off" aria-label={`What ${nameOf(c)} and you wrote`}>
-          <Talk key={thing.seq ?? ''} model={model} c={c} run={run} place={thing.seq} mem={lineIn({ kind: 'chat', id: c.id })} writes onOpenChat={(id) => s.onGo({ kind: 'chat', id })} />
+          <Conversation key={thing.seq ?? ''} model={model} c={c} run={run} place={thing.seq} mem={lineIn({ kind: 'chat', id: c.id })} onGo={s.onGo} />
         </div>
         {terminal && (
           <div className="s-term" hidden={!own && !both} aria-label={`The terminal of ${nameOf(c)}`}>
@@ -113,6 +113,7 @@ function Faces({ face, onTurn }: { face: Face; onTurn(to: Face): void }) {
       {(['chat', 'terminal'] as const).map((f) => (
         <button key={f} type="button" aria-pressed={f === face} title={f === face ? undefined : `${f === 'chat' ? 'What was said' : 'Its real terminal'} (⌘T)`} onClick={() => onTurn(f)}>
           {f === 'chat' ? 'Chat' : 'Terminal'}
+          {f === 'chat' && face === 'terminal' && <kbd>⌘T</kbd>}
         </button>
       ))}
     </div>
@@ -126,8 +127,13 @@ function AskedThere({ s, c }: { s: SideProps; c: Chat }) {
   const since = ago(asks.at, s.model.now);
   return (
     <section className="s-asks" aria-label="It asks you">
-      <h3>It asks you, {since === 'now' ? 'just now' : `${since} ago`}</h3>
-      <p>{asks.text}</p>
+      <div className="k-ask">
+        <p className="k-top">
+          <b>It asks you</b>
+          <span>{since === 'now' ? 'just now' : `${since} ago`}</span>
+        </p>
+        <h3>{asks.text}</h3>
+      </div>
     </section>
   );
 }
