@@ -7,7 +7,6 @@ import { Model, asksThere, foundPlace, inputText, isQuiet, isWorking, span, want
 import { agentsText, chatsText, countsOf } from '../taskFold';
 import { formsOf, isOpen } from './card';
 import type { MapArea, MapChat } from './layout';
-import type { FarBand, FarItem } from './projects';
 import { linesOf } from './tray';
 
 const MIN = 60_000;
@@ -180,14 +179,6 @@ export function mapAreas(model: Model, areas: readonly AreaData[], folded: Reado
   });
 }
 
-// A project among all of them, for layout.ts. Of its chats those that need the user come first, then who works, then who waits.
-export function farBand(model: Model, project: Id, areas: readonly AreaData[], quiet: ReadonlySet<string>, all: boolean): FarBand {
-  const item = (a: AreaData): FarItem => ({ key: a.key, quiet: quiet.has(a.key) });
-  const rank = (c: Chat) => (wantOf(model, c) ? 0 : signOf(model, c) === 'working' ? 1 : isAtRest(model, c) ? 3 : 2);
-  const chats = areas.flatMap((a) => (a.chats.length ? a.chats.map((c) => ({ ...item(a), key: c.id, rank: rank(c) })) : [{ ...item(a), rank: 2 }]));
-  return { key: project, all, loose: areas.every((a) => a.kind === 'loose'), areas: areas.map(item), chats: chats.sort((a, b) => a.rank - b.rank).map(({ rank: r, ...c }) => ({ ...c, rests: r === 3 })) };
-}
-
 /* ---------- who talks to whom ---------- */
 
 export interface Talk {
@@ -205,8 +196,7 @@ const VERBS: Partial<Record<Message['kind'], string>> = { ask: 'asked', tell: 't
 
 // The newest exchange of each two chats that wrote each other lately, and of all of which one waits for the answer. chosen: also
 // all that this chat had, however old. A chat and the one it manages have their line already: only what is still open is told.
-// project: null for what goes between projects.
-export function talksOf(model: Model, project: Id | null, chosen: Id | null = null): Talk[] {
+export function talksOf(model: Model, project: Id, chosen: Id | null = null): Talk[] {
   const out = new Map<string, Talk>();
   const count = { lately: 0, own: 0 };
   for (const e of model.exchanges) {
@@ -214,7 +204,7 @@ export function talksOf(model: Model, project: Id | null, chosen: Id | null = nu
     const [a, b] = [model.chat(m.from), model.chat(m.to)];
     const verb = VERBS[m.kind];
     if (!a || !b || !verb || m.byApp || a.id === b.id || !model.live(a) || !model.live(b)) continue;
-    if (project ? a.projectId !== project && b.projectId !== project : a.projectId === b.projectId) continue;
+    if (a.projectId !== project && b.projectId !== project) continue;
     const waits = e.state === 'waiting' && a.waitingFor === b.id;
     const own = !!chosen && (a.id === chosen || b.id === chosen);
     if (!own && model.now - Date.parse(e.at) > TALK_FOR && !waits) continue;

@@ -1,32 +1,29 @@
-// The map: the areas of one project, or a card for every task of all of them. It places what scene.ts says is there where
-// layout.ts puts it, draws the lines, and pans, zooms and walks. The cards themselves are in AreaView.tsx and ChatCard.tsx.
+// The map of a project. It places what scene.ts says is there where layout.ts puts it, draws the lines, and pans, zooms and
+// walks. The cards themselves are in AreaView.tsx and ChatCard.tsx, and what shows from far is in FarView.tsx.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
 import { accColor } from '../components/icons';
-import { Button, Chip, Menu, type MenuItem } from '../components/parts';
+import { Menu, type MenuItem } from '../components/parts';
 import { useOpenTrail } from '../components/TrailButton';
 import { Model, alternateModel, freeMoveAccount, taskRun, wantsTo } from '../model';
 import { AreaView } from './AreaView';
-import { FarAreas, FarCard, farChat, farOf, type FarZoom } from './FarView';
+import { FarAreas, type FarZoom } from './FarView';
 import { Chips, Legend, Lines, type Drawn } from './TalkLines';
 import { betweenOf, middles, placeMap, sceneOf, type Arranged, type Board, type GroupBox, type Rect } from './layout';
 import { round, route, type Scene } from './lines';
 import { isFresh, keepOrder, keepPlace, orderOf, placeOf, readUnfolded, toggled } from './places';
-import { farScene, placeFar, type FarBoard } from './projects';
-import { areasOf, farBand, linksOf, mapAreas, pairOf, ranked, signOf, stateOf, talksOf, wantOf, type AreaData, type Link, type Talk } from './scene';
+import { areasOf, linksOf, mapAreas, pairOf, signOf, stateOf, talksOf, wantOf, type AreaData, type Link, type Talk } from './scene';
 import { MARGIN, START, fit, near, reveal, step, within, type Dir, type Room, type View } from './view';
 import './map.css';
 
 export interface MapProps {
   model: Model;
-  view: string;
+  view: string; // the project
   room: number; // the width the map is laid out for: the window without the tree, whatever else is open
   arranged?: Arranged; // by the user: groups of tasks, and what stands where they put it
   sel: string | null;
   only: Id | null;
   folded: ReadonlySet<string>; // the areas that are slim
-  opened: ReadonlySet<string>; // the ones the user opened, which stay so
-  quiet: ReadonlySet<string>; // the ones in which nothing goes on
   ready: ReadonlyMap<Id, string>; // tasks that are ready to merge or to push, in words
   foldEvent: { key: string; seq: number; all: number }; // the last area folded or opened by hand
   zoomCmd: { dir: 'in' | 'out' | 'fit'; seq: number } | null;
@@ -44,8 +41,6 @@ export interface MapProps {
   onPickTask(id: Id): void;
   onToggleFold(key: string, all?: boolean): void;
   onNewChatIn(taskId: Id): void; // from a task
-  onGo(projectId: Id): void;
-  onGoTask(projectId: Id, taskId: Id): void;
   onStopTask(id: Id): void;
   starting: ReadonlySet<Id>; // suggested tasks being started
   onStartSuggested(id: Id): void;
@@ -176,15 +171,6 @@ export function MapView(props: MapProps) {
     };
   }, [view]);
 
-  // All projects: a band each, with a card for every task or chat.
-  const bands = useMemo(() => (project ? [] : model.projects.map((p) => ({ p, areas: ranked(model, areasOf(model, p)) }))), [model, project]);
-  const bandKey = JSON.stringify(bands.map(({ p, areas: l }) => farBand(model, p.id, l, props.quiet, showAll.has(p.id))));
-  const farBoard = useMemo(() => {
-    const b = placeFar(JSON.parse(bandKey), room, placeOf('all').far, holds);
-    if (!project) keepPlace('all', { far: b.shown });
-    return b;
-  }, [bandKey, room, seq]); // eslint-disable-line react-hooks/exhaustive-deps
-  const size = project ? board : farBoard;
 
   const act = useRef<MapActs>(null as unknown as MapActs);
   const unfoldedNow = useRef(unfolded);
@@ -208,16 +194,15 @@ export function MapView(props: MapProps) {
 
   const picked = sel?.startsWith('m#') ? model.exchange(sel.slice(2)) : undefined;
   const isPicked = (x: Talk) => !!picked && [picked.ask?.id, picked.answer?.id].includes(x.message.id);
-  const talks = talksOf(model, project?.id ?? null, chosen);
-  const areaOf = useMemo(() => new Map([...areas, ...bands.flatMap((b) => b.areas)].flatMap((a) => a.chats.map((c) => [c.id, a.key]))), [areas, bands]);
+  const talks = talksOf(model, view, chosen);
+  const areaOf = useMemo(() => new Map(areas.flatMap((a) => a.chats.map((c) => [c.id, a.key]))), [areas]);
   const cards = useMemo<Record<string, Rect>>(() => Object.assign({}, ...board.areas.map((a) => a.cards)), [board]);
   // Between a chat and its manager the line that is there carries it.
   const bosses = useMemo(() => new Map([...board.areas.flatMap((a) => a.boss), ...board.links].map((l) => [pairOf(l.from, l.to), l])), [board]);
-  const links = project ? linksOf(talks, (id) => areaOf.get(id), chosen) : [];
+  const links = linksOf(talks, (id) => areaOf.get(id), chosen);
   const linkKey = JSON.stringify(links.map((l) => [l.key, l.talks[0]!.from, l.talks[0]!.to]));
   const ways = useMemo(() => waysOf(board, links, bosses), [board, bosses, linkKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const lines: Drawn[] = links.flatMap((l, i) => (ways[i] ? [{ link: l, pts: ways[i], color: accColor(model.account(model.chat(l.talks[0]!.from)!.accountId)), icon: model.account(model.chat(l.talks[0]!.from)!.accountId).look.icon, by: model.chat(l.talks[0]!.from)!.name, hot: l.talks.some(isPicked) }] : []));
-  const farLines = useLines(useMemo(() => farScene(farBoard), [farBoard]), project ? [] : talks, (id) => (farBoard.cards[id] ? id : areaOf.get(id)));
 
   /* ---------- moving it ---------- */
 
@@ -231,9 +216,8 @@ export function MapView(props: MapProps) {
     t.current.far = far;
     w.toggleAttribute('data-far', far);
     w.toggleAttribute('data-small', v.scale < SMALL);
-    if (far || !project) farRef.current?.style.setProperty('--k', String(1 / Math.min(1, v.scale)));
+    if (far) farRef.current?.style.setProperty('--k', String(1 / v.scale));
     if (far) farZoom.current?.to(v.scale);
-    if (!project) w.style.setProperty('--least', `${(LEAST_TEXT / Math.min(1, v.scale)).toFixed(1)}px`);
     w.style.transform = `translate(${v.tx}px,${v.ty}px) scale(${v.scale})`;
   };
   const move = (ease: boolean) => {
@@ -253,7 +237,6 @@ export function MapView(props: MapProps) {
 
   const rectOf = (key: string): Rect | undefined => {
     const id = key.startsWith('t:') ? key.slice(2) : key;
-    if (!project) return farBoard.cards[id] ?? farBoard.cards[areaOf.get(id) ?? ''];
     const a = board.areas.find((x) => x.key === (areaOf.get(id) ?? id));
     if (!a || a.key === id) return a;
     return a.h * t.current.scale <= area.height - 32 && a.w * t.current.scale <= area.width - 32 ? a : a.cards[id];
@@ -267,7 +250,7 @@ export function MapView(props: MapProps) {
     const anew = !was || was.view !== view;
     let to: View = { scale: v.scale, tx: v.tx, ty: v.ty };
     if (anew) {
-      to = placeOf(view).view ?? (project ? fit(size, area) : START);
+      to = placeOf(view).view ?? fit(board, area);
       v.back = null;
     }
     const shown = (s: string | null | undefined) => (s && !s.startsWith('m#') ? s : null);
@@ -287,27 +270,27 @@ export function MapView(props: MapProps) {
     }
     const { all, agents } = show.current;
     show.current = {};
-    if (all) to = fit(size, area);
+    if (all) to = fit(board, area);
     const tree = agents && board.areas.find((a) => a.trees[agents])?.trees[agents];
     if (tree) to = reveal(to, tree, area);
     const at = shown(sel) && v.hold ? rectOf(sel!) : undefined;
     if (at) to = reveal(to, at, area);
-    to = within(to, size, area);
+    to = within(to, board, area);
     if (!anew && to.scale === v.scale && to.tx === v.tx && to.ty === v.ty) return;
     Object.assign(v, to);
     move(!anew);
-  }, [board, farBoard, area, view, sel, props.fitKey, props.showKey, props.foldEvent.seq]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [board, area, view, sel, props.fitKey, props.showKey, props.foldEvent.seq]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The user moves it: it stays where they put it.
   const put = (to: View, ease: boolean) => {
-    Object.assign(t.current, within(to, latest.current.size, latest.current.area), { hold: false, back: null });
+    Object.assign(t.current, within(to, latest.current.board, latest.current.area), { hold: false, back: null });
     move(ease);
   };
-  const latest = useRef({ size, area });
-  latest.current = { size, area };
+  const latest = useRef({ board, area });
+  latest.current = { board, area };
   const zoom = (f: number, x = latest.current.area.width / 2, y = latest.current.area.height / 2, ease = true) => {
     const v = t.current;
-    const least = Math.min(0.5, fit(latest.current.size, latest.current.area).scale);
+    const least = Math.min(0.5, fit(latest.current.board, latest.current.area).scale);
     const scale = Math.max(least, Math.min(BIGGEST, v.scale * f));
     put({ scale, tx: x - ((x - v.tx) * scale) / v.scale, ty: y - ((y - v.ty) * scale) / v.scale }, ease);
   };
@@ -401,7 +384,7 @@ export function MapView(props: MapProps) {
   /* ---------- the keyboard ---------- */
 
   // One card at a time takes Tab; the arrows go on from it.
-  const layer = () => worldRef.current!.querySelector(`.${project && !t.current.far ? 'near' : 'far'}`)!;
+  const layer = () => worldRef.current!.querySelector(t.current.far ? '.far' : '.near')!;
   const stops = () => [...layer().querySelectorAll<HTMLElement>('[data-at]')];
   useEffect(() => {
     const all = stops();
@@ -417,7 +400,7 @@ export function MapView(props: MapProps) {
     Object.assign(t.current, reveal(t.current, at, area));
     move(true);
   };
-  const rectOfStop = (at: string): Rect | undefined => (project ? (t.current.far ? undefined : cards[at]) ?? board.areas.find((a) => a.key === at) : farBoard.cards[at]);
+  const rectOfStop = (at: string): Rect | undefined => (t.current.far ? undefined : cards[at]) ?? board.areas.find((a) => a.key === at);
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || (e.target as Element).closest('input,textarea,.ui-dots,.ask-pop')) return;
     if (e.key === '+' || e.key === '=') zoom(1.25);
@@ -428,7 +411,7 @@ export function MapView(props: MapProps) {
       const all = dir ? stops() : [];
       if (!all.length) return;
       const from = (e.target as Element).closest<HTMLElement>('[data-at]')?.dataset.at;
-      const c = project && model.chat(from);
+      const c = model.chat(from);
       const kin = dir === 'up' ? c?.parentId : dir === 'down' ? model.kids(from ?? '').find((k) => cards[k.id])?.id : null;
       const rects = Object.fromEntries(all.flatMap((x) => (rectOfStop(x.dataset.at!) ? [[x.dataset.at!, rectOfStop(x.dataset.at!)!]] : [])));
       const to = !from ? all[0]!.dataset.at : kin && rects[kin] ? kin : near(rects, from, dir!);
@@ -521,13 +504,9 @@ export function MapView(props: MapProps) {
   })();
 
   const boxes = useMemo(() => new Map(board.areas.map((a) => [a.key, a])), [board]);
-  // A task or chat on the map of all projects opens in its own; one seen from far comes near.
+  // An area seen from far comes near.
   const openFar = useCallback((key: string) => {
     if (skip.current) return;
-    const p = now.current;
-    const task = p.model.task(key);
-    if (p.view === 'all' && p.model.chat(key)) return p.onOpenChat(key);
-    if (p.view === 'all') return task ? p.onGoTask(task.projectId, task.id) : p.onGo(key.slice(key.indexOf(':') + 1));
     const at = last.current.board?.areas.find((a) => a.key === key);
     if (!at) return;
     const { scale } = fit(at, latest.current.area);
@@ -547,73 +526,54 @@ export function MapView(props: MapProps) {
       onFocus={onFocus}
       onKeyDown={onKeyDown}
     >
-      <div className={'world' + (project ? '' : ' all')} ref={worldRef}>
-        {project && (
-          <div className="near" onClick={(e) => (e.target as Element).closest('button,footer') && e.stopPropagation()}>
-            {board.groups.map((g) => (
-              <Group key={g.id} g={g} />
-            ))}
-            {areas.map((a) => {
-              const b = boxes.get(a.key);
-              return (
-                b && (
-                  <AreaView
-                    key={a.key}
-                    model={model}
-                    a={a}
-                    box={b}
-                    sel={sel && (areaOf.get(sel) === a.key || sel === `t:${a.key}`) ? sel : null}
-                    only={only}
-                    showAll={showAll.has(a.key)}
-                    ready={props.ready.get(a.key)}
-                    unfolded={unfolded}
-                    starting={props.starting.has(a.key)}
-                    act={act.current}
-                  />
-                )
-              );
-            })}
-            <svg className="lines">
-              {[...board.areas.flatMap((a) => a.boss), ...board.links].map((l) => (
-                <path key={`${l.from} ${l.to}`} className={'boss' + (chosen && (l.from === chosen || l.to === chosen) ? ' kin' : '')} data-p={`${l.from} ${l.to}`} d={round(l.pts)} />
-              ))}
-              <Lines all={lines} onPick={act.current.message} />
-              <g ref={flyRef} />
-            </svg>
-            <Chips all={lines} board={board} now={model.now} onPick={act.current.message} />
-          </div>
-        )}
-        <div className="far" ref={farRef} onClick={(e) => (e.target as Element).closest('button') && e.stopPropagation()}>
-          {project && board.groups.map((g) => <Group key={g.id} g={g} />)}
-          {project ? (
-            <FarAreas model={model} areas={areas} boxes={boxes} ready={props.ready} isPicked={(at) => sel === `t:${at}` || (!!sel && areaOf.get(sel) === at)} zoom={farZoom} from={FAR} onOpen={openFar} />
-          ) : (
-            bands.map(({ p, areas: list }, i) => (
-              <Band key={p.id} model={model} name={p.name} box={farBoard.bands[i]!} areas={list} showAll={showAll.has(p.id)} onGo={() => props.onGo(p.id)} onAll={() => toggleAll(p.id)} />
-            ))
-          )}
-          {!project &&
-            bands
-              .flatMap((b) => b.areas)
-              .flatMap((a) => [
-                farBoard.cards[a.key] && <FarCard key={a.key} at={a.key} far={farOf(model, a)} rect={farBoard.cards[a.key]!} onOpen={openFar} />,
-                ...a.chats.map((c) => farBoard.cards[c.id] && <FarCard key={c.id} at={c.id} far={farChat(model, c, a)} rect={farBoard.cards[c.id]!} onOpen={openFar} />),
-              ])}
+      <div className="world" ref={worldRef}>
+        <div className="near" onClick={(e) => (e.target as Element).closest('button,footer') && e.stopPropagation()}>
+          {board.groups.map((g) => (
+            <Group key={g.id} g={g} />
+          ))}
+          {areas.map((a) => {
+            const b = boxes.get(a.key);
+            return (
+              b && (
+                <AreaView
+                  key={a.key}
+                  model={model}
+                  a={a}
+                  box={b}
+                  sel={sel && (areaOf.get(sel) === a.key || sel === `t:${a.key}`) ? sel : null}
+                  only={only}
+                  showAll={showAll.has(a.key)}
+                  ready={props.ready.get(a.key)}
+                  unfolded={unfolded}
+                  starting={props.starting.has(a.key)}
+                  act={act.current}
+                />
+              )
+            );
+          })}
           <svg className="lines">
-            {project ? (
-              <>
-                {board.links.map((l) => (
-                  <path key={`${l.from} ${l.to}`} className="boss" d={round(l.pts)} />
-                ))}
-                <Lines all={lines.filter((l) => l.link.from !== l.link.to)} onPick={act.current.message} />
-              </>
-            ) : (
-              talks.map((x, i) => farLines[i] && <Lines key={x.key} all={[{ link: { key: x.key, from: x.from, to: x.to, talks: [x], told: false }, pts: farLines[i], color: 'var(--second)', icon: 'circle', by: '', hot: isPicked(x) }]} onPick={act.current.message} />)
-            )}
+            {[...board.areas.flatMap((a) => a.boss), ...board.links].map((l) => (
+              <path key={`${l.from} ${l.to}`} className={'boss' + (chosen && (l.from === chosen || l.to === chosen) ? ' kin' : '')} data-p={`${l.from} ${l.to}`} d={round(l.pts)} />
+            ))}
+            <Lines all={lines} onPick={act.current.message} />
+            <g ref={flyRef} />
+          </svg>
+          <Chips all={lines} board={board} now={model.now} onPick={act.current.message} />
+        </div>
+        <div className="far" ref={farRef} onClick={(e) => (e.target as Element).closest('button') && e.stopPropagation()}>
+          {board.groups.map((g) => (
+            <Group key={g.id} g={g} />
+          ))}
+          <FarAreas model={model} areas={areas} boxes={boxes} ready={props.ready} isPicked={(at) => sel === `t:${at}` || (!!sel && areaOf.get(sel) === at)} zoom={farZoom} from={FAR} onOpen={openFar} />
+          <svg className="lines">
+            {board.links.map((l) => (
+              <path key={`${l.from} ${l.to}`} className="boss" d={round(l.pts)} />
+            ))}
+            <Lines all={lines.filter((l) => l.link.from !== l.link.to)} onPick={act.current.message} />
           </svg>
         </div>
       </div>
-      {project && areas.length > 0 && <Legend signs={new Set(areas.flatMap((a) => [stateOf(model, a).is, ...a.chats.map((c) => signOf(model, c))]))} />}
+      {areas.length > 0 && <Legend signs={new Set(areas.flatMap((a) => [stateOf(model, a).is, ...a.chats.map((c) => signOf(model, c))]))} />}
       {props.toast}
       {menu && (
         <Menu
@@ -665,41 +625,4 @@ function waysOf(board: Board, links: readonly Link[], bosses: ReadonlyMap<string
     if (inside.length && !a.slim) put(sceneOf(a), inside, (l) => [l.talks[0]!.from, l.talks[0]!.to]);
   }
   return out;
-}
-
-// The lines between who talks, on the map of all projects. `at`: the card a chat has there, if any.
-function useLines(scene: Scene, talks: readonly Talk[], at: (id: Id) => string | undefined) {
-  const pairs = talks.map((x): [string, string] => [at(x.from) ?? '', at(x.to) ?? '']);
-  const key = JSON.stringify(pairs);
-  return useMemo(() => route(scene, pairs), [scene, key]); // eslint-disable-line react-hooks/exhaustive-deps
-}
-
-// A project among all of them.
-function Band({ model, name, box, areas, showAll, onGo, onAll }: { model: Model; name: string; box: FarBoard['bands'][number]; areas: readonly AreaData[]; showAll: boolean; onGo(): void; onAll(): void }) {
-  const wants = areas.flatMap((a) => stateOf(model, a).wants.map((c) => wantOf(model, c)));
-  const stuck = wants.filter((w) => w === 'stuck' || w === 'crashed' || w === 'limit').length;
-  const ask = wants.length - stuck;
-  const hidden = new Set(box.hidden);
-  const names = areas.flatMap((a) => [a, ...a.chats.map((c) => ({ key: c.id, name: c.name }))]).flatMap((x) => (hidden.has(x.key) ? [x.name] : []));
-  return (
-    <section className="band" style={{ transform: `translate(${box.x}px,${box.y}px)`, width: box.w, height: box.h }} aria-label={name}>
-      <header>
-        <button className="name" title="Open this project" onClick={onGo}>
-          {name}
-        </button>
-        {stuck > 0 && <Chip is="crashed">{stuck} stuck</Chip>}
-        {ask > 0 && (
-          <Chip is="waiting">
-            {ask} {ask === 1 ? 'asks' : 'ask'} you
-          </Chip>
-        )}
-        {(box.hidden.length > 0 || showAll) && (
-          <Button title={showAll ? 'Only those in which something happens' : names.slice(0, 20).join('\n')} onClick={onAll}>
-            {showAll ? 'Fewer' : `${names.length} ${box.more ? 'more' : 'quiet'}`}
-          </Button>
-        )}
-        {!areas.length && <span className="none">Nothing open here</span>}
-      </header>
-    </section>
-  );
 }

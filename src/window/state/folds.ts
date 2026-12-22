@@ -38,8 +38,6 @@ export function quietNow(was: ReadonlySet<string>, next: ReadonlySet<string>, { 
 
 export interface Folds {
   folded: ReadonlySet<string>;
-  opened: ReadonlySet<string>; // by hand
-  quiet: ReadonlySet<string>;
   fold(keys: readonly string[], fold: boolean): void;
   over(on: boolean): void; // whether the pointer is over the map: then no area folds or opens by itself
 }
@@ -88,7 +86,6 @@ export function useFolds(model: Model | null, app: AppState | null, sel: string 
     if (lifted) slim.delete(lifted);
     return slim;
   }, [hand, quiet, lifted]);
-  const opened = useMemo(() => new Set(hand.opened), [hand]);
   const fold = useCallback(
     (keys: readonly string[], on: boolean) => {
       if (on && chosen && keys.includes(chosen)) setFoldedAt(sel);
@@ -97,5 +94,5 @@ export function useFolds(model: Model | null, app: AppState | null, sel: string 
     [chosen, sel],
   );
   const over = useCallback((on: boolean) => void (pointer.current = { over: on, at: Date.now() }), []);
-  return { folded, opened, quiet: quiet.keys, fold, over };
+  return { folded, fold, over };
 }

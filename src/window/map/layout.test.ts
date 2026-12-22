@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import { fitsIn } from './card';
 import { CARD_W, GAP, betweenOf, columnsIn, frameOf, middles, placeMap, sceneOf, type AreaBox, type Arranged, type Board, type MapArea, type MapChat, type MapGroup, type Pt, type Rect } from './layout';
 import { crosses, labels, route, type Scene } from './lines';
-import { farScene, placeFar, type FarBand, type FarItem } from './projects';
 import { START, fit, reveal } from './view';
 
 const WIDE = 1440;
@@ -333,73 +332,6 @@ describe('a map laid out before', () => {
     const after = placeMap(areas, ROOM, { groups: more }, b.kept, true);
     expectClean(after, areas, more);
     for (const key of ['b', 'e']) expect(wheres(after)[key]).toEqual(wheres(b)[key]);
-  });
-});
-
-describe('the map of all projects', () => {
-  const items = (key: string, n: number, more: (i: number) => Partial<FarItem> = () => ({})): FarItem[] => Array.from({ length: n }, (_, i) => ({ key: `${key}${i}`, quiet: false, ...more(i) }));
-  const band = (key: string, areas: FarItem[], chats: FarItem[] = [], more: Partial<FarBand> = {}): FarBand => ({ key, all: false, loose: false, areas, chats, ...more });
-  const bands = (quiet: string[]) => ['p', 'q'].map((key) => band(key, items(key, 7, (i) => ({ quiet: quiet.includes(key + i) }))));
-
-  it('has a card for every task that is not quiet, and moves none of them when one goes quiet or wakes up', () => {
-    const a = placeFar(bands(['p5', 'q0']), WIDE);
-    expect(a.bands.map((b) => b.hidden)).toEqual([['p5'], ['q0']]);
-    expectTalks(farScene(a), [['p0', 'q3'], ['p1', 'p4'], ['q5', 'p2']]);
-    const b = placeFar(bands(['p5', 'p0']), WIDE, a.shown, true);
-    const { q0, ...others } = b.cards;
-    expect(others).toEqual(a.cards);
-    expect(q0).toBeTruthy();
-    // One that wakes up takes the place of a quiet one before the band grows.
-    const five = placeFar(bands(['p4', 'p5', 'p6']).map((x) => ({ ...x, areas: [...x.areas, ...items(`${x.key}x`, 1)] })), WIDE);
-    const c = placeFar(bands(['p0', 'p1', 'p2']), WIDE, five.shown, true);
-    expect(Object.keys(c.cards)).toEqual(expect.arrayContaining(['p3', 'p4', 'p5', 'p6']));
-  });
-
-  it('has a card for every chat where the tasks leave room, up to two rows, and starts none for chats at rest', () => {
-    const rests = (from: number) => (i: number) => ({ rests: i >= from });
-    const cards = (b: FarBand) => Object.keys(placeFar([b], WIDE).cards).length;
-    expect(cards(band('few', items('t', 4), items('c', 12)))).toBe(8);
-    expect(cards(band('many', items('t', 5), items('c', 12)))).toBe(5);
-    expect(cards(band('outside', items('t', 1), items('c', 10, rests(1)), { loose: true }))).toBe(4);
-    expect(cards(band('outside', items('t', 1), items('c', 10, rests(5)), { loose: true }))).toBe(8);
-    const quiet = band('quiet', items('t', 1, () => ({ quiet: true })), items('c', 9, () => ({ quiet: true, rests: true })), { loose: true });
-    expect(cards(quiet)).toBe(0);
-    const was = placeFar([quiet], WIDE);
-    expect(Object.keys(placeFar([{ ...quiet, all: true }], WIDE, was.shown, true).cards)).toHaveLength(9);
-  });
-
-  it('loses no chat, and moves no card and no other band with an event', () => {
-    for (let seed = 1; seed <= 150; seed++) {
-      const r = rng(seed);
-      const width = [480, 900, WIDE, 1920, 3400][int(r, 5)]!;
-      let id = 0;
-      const chatsOf = (n: number) => items(`c${id++}.`, n, () => ({ quiet: r() < 0.3, rests: r() < 0.4 }));
-      let all = Array.from({ length: 1 + int(r, 5) }, (_, k) => band(`b${k}`, items(`b${k}.`, 1 + int(r, 9), () => ({ quiet: r() < 0.3 })), chatsOf(int(r, 14)), { loose: r() < 0.4, all: r() < 0.1 }));
-      let was = placeFar(all, width);
-      for (let e = 0; e < 8; e++) {
-        const i = int(r, all.length);
-        const anew = r() < 0.2;
-        const change = (l: FarItem[]) => l.filter(() => r() > 0.1).map((c) => (r() < 0.3 ? { ...c, quiet: r() < 0.5, rests: r() < 0.5 } : c));
-        all = all.map((b, k) => (k === i ? { ...b, areas: change(b.areas), chats: [...change(b.chats), ...(anew ? chatsOf(1 + int(r, 3)) : [])] } : b));
-        const now = placeFar(all, width, was.shown, true);
-        tell(seed, () => {
-          const cards = Object.entries(now.cards);
-          for (const [n, [, c]] of cards.entries()) for (const [, o] of cards.slice(n + 1)) expect(apart(c, o, 16)).toBe(true);
-          for (const [k, b] of all.entries()) {
-            const box = now.bands[k]!;
-            const there = (was.shown[b.key]!.chats ? b.chats : b.areas).map((c) => c.key);
-            const shown = there.filter((c) => now.cards[c]);
-            expect([...shown, ...box.hidden].sort()).toEqual(there.sort());
-            expect(shown.every((c) => within(now.cards[c]!, box))).toBe(true);
-            expect(shown.every((c) => !was.cards[c] || (was.cards[c]!.x === now.cards[c]!.x && was.cards[c]!.y - was.bands[k]!.y === now.cards[c]!.y - box.y))).toBe(true);
-            if (!anew && !b.all) expect([k > i || box.y === was.bands[k]!.y, was.bands[k]!.h <= 64 || box.h === was.bands[k]!.h]).toEqual([true, true]);
-          }
-          const some = cards.map(([k]) => k);
-          expectTalks(farScene(now), some.length < 2 ? [] : Array.from({ length: 4 }, (): [string, string] => [some[int(r, some.length)]!, some[int(r, some.length)]!]).filter(([a, b]) => a !== b));
-        });
-        was = now;
-      }
-    }
   });
 });
 

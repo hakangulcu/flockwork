@@ -1,12 +1,11 @@
-// The map seen from far, where the text of the cards would be too small to read: sight.ts says what an area shows. And the
-// cards on the map of all projects.
+// The map seen from far, where the text of the cards would be too small to read: sight.ts says what an area shows.
 import { memo, useImperativeHandle, useState, type Ref } from 'react';
-import type { Chat, Id } from '../../shared/protocol';
+import type { Id } from '../../shared/protocol';
 import { Icon } from '../components/icons';
 import { Sign } from '../components/parts';
-import { Model, type Shape } from '../model';
+import type { Model } from '../model';
 import type { AreaBox, Rect } from './layout';
-import { areaText, saysOf, signOf, stateOf, type AreaData } from './scene';
+import type { AreaData } from './scene';
 import { showsIn, sightOf, type Shows, type Sight } from './sight';
 
 const place = (r: Rect): React.CSSProperties => ({ transform: `translate(${r.x}px,${r.y}px)`, width: r.w, height: r.h });
@@ -71,50 +70,4 @@ const FarArea = memo(
     );
   },
   (a, b) => a.at === b.at && a.slim === b.slim && a.picked === b.picked && a.onOpen === b.onOpen && JSON.stringify([a.sight, a.shows, a.rect]) === JSON.stringify([b.sight, b.shows, b.rect]),
-);
-
-/* ---------- all projects ---------- */
-
-export interface Far {
-  is: Shape;
-  name: string;
-  task?: string; // that a chat works on
-  text: string; // what it wants, else '': then the signs of its chats show
-  signs: Shape[];
-}
-
-export function farOf(model: Model, a: AreaData): Far {
-  const s = stateOf(model, a);
-  const c = s.wants[0];
-  const says = c && saysOf(model, c);
-  return {
-    is: s.is,
-    name: a.name,
-    text: c ? `${c.name}: ${says![0]!.toLowerCase()}${says!.slice(1)}` : a.kind === 'offer' ? 'Suggested' : !a.chats.length ? 'No chats yet' : s.failed ? areaText(model, a, s) : '',
-    signs: a.chats.map((x) => signOf(model, x)),
-  };
-}
-
-export const farChat = (model: Model, c: Chat, a: AreaData): Far => ({ is: signOf(model, c), name: c.name, task: a.task?.name, text: saysOf(model, c), signs: [] });
-
-// Drawn again only when one of its words or signs is another.
-export const FarCard = memo(
-  function FarCard({ at, far, rect, area, picked, onOpen }: { at: string; far: Far; rect: Rect; area?: 'full' | 'slim'; picked?: boolean; onOpen(at: string): void }) {
-    return (
-      <button className={['far-card', area && 'whole', area === 'slim' && 'slim', picked && 'picked'].filter(Boolean).join(' ')} style={place(rect)} data-at={at} tabIndex={-1} onClick={() => onOpen(at)}>
-        <Sign is={far.is} />
-        <strong>
-          {far.name}
-          {far.task && <span>{far.task}</span>}
-        </strong>
-        <span className="says">
-          {far.text ||
-            far.signs.map((s, i) => (
-              <Sign key={i} is={s} />
-            ))}
-        </span>
-      </button>
-    );
-  },
-  (a, b) => a.at === b.at && a.area === b.area && a.picked === b.picked && a.onOpen === b.onOpen && JSON.stringify([a.far, a.rect]) === JSON.stringify([b.far, b.rect]),
 );
