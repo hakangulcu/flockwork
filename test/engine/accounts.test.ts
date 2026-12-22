@@ -37,6 +37,7 @@ const target = (who: string | { provider: 'claude' | 'gemini'; name: string }, c
   ...(typeof who === 'string' ? { accountId: h.account(who).id } : { newAccount: who }),
   choices: { settings: false, tools: false, sessions: false, separate: false, ...choices },
 });
+const separate = () => Object.fromEntries(h.engine.snapshot().accounts.map((a) => [a.name, h.engine.setupState().accounts[a.id]!.separate]));
 const plan = (...targets: Target[]) => h.cmd<{ fingerprint: string; ruleNotes: string[] }[]>({ type: 'plan_sharing', targets });
 const apply = async (...targets: Target[]) => {
   const plans = await plan(...targets);
@@ -110,8 +111,63 @@ it('another login in a new folder of the old name does not come behind the wall 
   fs.unlinkSync(old);
   write(path.join(old, '.claude.json'), '{}');
   await h.cmd({ type: 'rescan_accounts' });
-  const separate = Object.fromEntries(h.engine.snapshot().accounts.map((a) => [a.name, h.engine.setupState().accounts[a.id]!.separate]));
-  expect(separate).toEqual({ Claude: false, 'Claude Work': true, 'Claude Work 2': false });
+  expect(separate()).toEqual({ Claude: false, 'Claude Work': true, 'Claude Work 2': false });
+});
+
+it('of two accounts on one folder, the wall stays at both when the folder of the one that has it becomes another', async () => {
+  const [home, data] = [temp(), temp()];
+  fs.mkdirSync(path.join(home, '.claude'));
+  const [work, job, other] = ['.claude-work', '.claude-job', 'other'].map((n) => path.join(home, n)) as [string, string, string];
+  for (const dir of [work, other]) write(path.join(dir, '.claude.json'), '{}');
+  fs.symlinkSync(work, job);
+  const lines = [['Claude', null], ['Claude Work', work], ['Job', job]].map(([name, configDir]) => ({ name, provider: 'claude', configDir }));
+  fs.writeFileSync(path.join(data, 'accounts.json'), JSON.stringify(lines));
+  await start(home, data);
+  await apply(target('Job', { separate: true }));
+  const walls = { Claude: false, 'Claude Work': true, Job: true };
+  expect(separate()).toEqual(walls);
+  fs.unlinkSync(job);
+  fs.symlinkSync(other, job);
+  await h.cmd({ type: 'rescan_accounts' });
+  expect(separate()).toEqual(walls);
+});
+
+it('a new account in the folder of several lost ones is separate when any of them was', async () => {
+  const [home, data] = [temp(), temp()];
+  await walled(home, data);
+  const work = h.account('Claude Work');
+  await h.close(true);
+  const store = new Store(data);
+  store.putAccount('claude:~/.claude-work/', work);
+  store.putAccount('claude:~/.claude-work', { ...work, id: 'later' });
+  const [record] = Object.values(JSON.parse(store.setting('sharingConsent')!).accounts);
+  store.putSetting('sharingConsent', JSON.stringify({ accounts: { [`id:${work.id}`]: record } }));
+  store.close();
+  const [dir, aside] = [path.join(home, '.claude-work'), path.join(home, 'aside')];
+  fs.renameSync(dir, aside);
+  fs.writeFileSync(path.join(data, 'accounts.json'), JSON.stringify([{ name: 'Claude', provider: 'claude', configDir: null }]));
+  await start(home, data);
+  fs.renameSync(aside, dir);
+  const again = target({ provider: 'claude', name: 'Work' });
+  expect((await plan(again))[0]!.ruleNotes.join()).toContain('Keep separate: files,');
+  await apply(again);
+  expect(separate()).toEqual({ Claude: false, Work: true });
+});
+
+it('Apply is refused when a wall was turned on after the review, and the new review says that it would go off', async () => {
+  const [home, data] = [temp(), temp()];
+  fs.mkdirSync(path.join(home, '.claude'));
+  write(path.join(home, '.claude-work', '.claude.json'), '{}');
+  await start(home, data);
+  const old = target('Claude Work');
+  const go = (fingerprint: string) => h.cmd<{ ok: boolean; stale?: boolean; plans: { fingerprint: string; ruleNotes: string[] }[] }>({ type: 'apply_sharing', plans: [{ target: old, fingerprint }] });
+  const [reviewed] = await plan(old);
+  await apply(target('Claude Work', { separate: true })); // in a second window
+  const refused = await go(reviewed!.fingerprint);
+  expect(refused).toMatchObject({ ok: false, stale: true, plans: [{ ruleNotes: [expect.stringContaining('Keep separate: off')] }] });
+  expect(separate()).toMatchObject({ 'Claude Work': true });
+  expect(await go(refused.plans[0]!.fingerprint)).toMatchObject({ ok: true });
+  expect(separate()).toMatchObject({ 'Claude Work': false });
 });
 
 it('Keep separate on the main account says which accounts go on reading its files, and does not call these walled off', async () => {

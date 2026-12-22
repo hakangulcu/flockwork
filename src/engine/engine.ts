@@ -1358,17 +1358,17 @@ export class Engine {
   // The accounts that accounts.json lists. Returns those that are new.
   private takeAccounts(entries: AccountEntry[]): Account[] {
     const listed = new Set(entries.map(accountKey));
+    const before = new Set(this.store.accountKeys().map((r) => r.id));
     const added = entries.flatMap((entry) => {
       const id = this.idFor(entry, listed);
       const account = this.addAccount(entry, id);
       if (account) this.unhideAccount(normalizedAccountKey(entry, this.home));
       return account ?? [];
     });
-    const walls = wallsByAccount(this.sharingConsent, (id) => {
-      const account = this.accountConfig(id);
-      return account ? normalizedAccountKey(account, this.home) : null;
-    });
-    if (walls !== this.sharingConsent) this.store.putSetting('sharingConsent', serializeSharingConsent((this.sharingConsent = walls)));
+    const known = this.store.accountKeys().filter((r) => before.has(r.id));
+    const walls = serializeSharingConsent(this.sharingConsent);
+    this.sharingConsent = wallsByAccount(this.sharingConsent, new Map(known.map((r) => [r.id, normalizedAccountKey(accountOfKey(r.key), this.home)])));
+    if (serializeSharingConsent(this.sharingConsent) !== walls) this.store.putSetting('sharingConsent', serializeSharingConsent(this.sharingConsent));
     return added;
   }
 
@@ -1765,14 +1765,20 @@ export class Engine {
   // same review, is no new account.
   private newAsKept(targets: SharingPlanTarget[]): SharingPlanTarget[] {
     const chosen = new Set(targets.map((t) => t.accountId));
-    const present = new Set([...this.accounts.values()].map(accountKey));
     return targets.map((t) => {
       if (t.accountId) return t;
       const { account, existing } = this.resolvePlanTarget(t);
       if (existing && chosen.has(existing.id)) throw new Error(`Another account is already called "${existing.name}".`);
-      const id = existing?.id ?? this.idFor(account, present);
-      return consentOf(this.sharingConsent, id ?? '', normalizedAccountKey(account, this.home))?.separate ? { ...t, choices: { ...t.choices, separate: true } } : t;
+      const had = this.store.accountKeys().filter((r) => sameAccount(accountOfKey(r.key), account, this.home));
+      const separate = ['', ...had.map((r) => r.id)].some((id) => consentOf(this.sharingConsent, id, normalizedAccountKey(account, this.home))?.separate);
+      return separate ? { ...t, choices: { ...t.choices, separate } } : t;
     });
+  }
+
+  // The plan as the window gets it: a wall that goes up or down after the review makes it stale, as a changed file does.
+  private reviewed(plan: SharingPlan): SharingPlan {
+    const walls = [...this.accounts.keys()].filter((id) => this.isAccountSeparate(id)).sort();
+    return { ...plan, fingerprint: `${plan.fingerprint} ${walls.join(' ')}` };
   }
 
   private planSharingTargets(asked: SharingPlanTarget[], chatsCrossAccount?: boolean): SharingPlan[] {
@@ -1786,7 +1792,7 @@ export class Engine {
         handover: existing ? this.appHandoverIncludes(existing.id) : false,
         chatsCrossAccount: this.chatsCrossAccount,
       };
-      return planSharing(account, t.choices, this.home, { chatsCrossAccount: cross, isNew, current, acrossWall: filesAcrossWall(account, files, this.home) });
+      return this.reviewed(planSharing(account, t.choices, this.home, { chatsCrossAccount: cross, isNew, current, acrossWall: filesAcrossWall(account, files, this.home) }));
     });
   }
 
@@ -1879,17 +1885,17 @@ export class Engine {
       seenNewKeys.add(fk);
     }
 
-    if (resolved.some((r) => r.fresh.fingerprint !== r.req.fingerprint)) {
+    if (resolved.some((r) => this.reviewed(r.fresh).fingerprint !== r.req.fingerprint)) {
       return {
         ok: false,
         stale: true,
-        plans: resolved.map((r) => r.fresh),
+        plans: resolved.map((r) => this.reviewed(r.fresh)),
         error: 'Files on disk changed since the preview. Review the updated list and apply again.',
       };
     }
 
     const blocked = resolved.map((r) => sharingBlocked(r.fresh)).find(Boolean);
-    if (blocked) return { ok: false, stale: false, plans: resolved.map((r) => r.fresh), error: blocked };
+    if (blocked) return { ok: false, stale: false, plans: resolved.map((r) => this.reviewed(r.fresh)), error: blocked };
 
     const appliedPlans: SharingPlan[] = [];
     const createdAccounts: Account[] = [];
@@ -1906,7 +1912,7 @@ export class Engine {
             return {
               ok: false,
               stale: outcome.stale,
-              plans: outcome.stale ? [outcome.freshPlan] : resolved.map((r) => r.fresh),
+              plans: (outcome.stale ? [outcome.freshPlan] : resolved.map((r) => r.fresh)).map((p) => this.reviewed(p)),
               error: outcome.error,
             };
           }
@@ -1934,7 +1940,7 @@ export class Engine {
             return {
               ok: false,
               stale: outcome.stale,
-              plans: outcome.stale ? [outcome.freshPlan] : resolved.map((r) => r.fresh),
+              plans: (outcome.stale ? [outcome.freshPlan] : resolved.map((r) => r.fresh)).map((p) => this.reviewed(p)),
               error: outcome.error,
             };
           }
