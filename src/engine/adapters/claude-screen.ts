@@ -364,7 +364,12 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     const open = [...this.requests].filter(([, r]) => r.tool !== QUESTION_TOOL && this.line.lastKey >= r.at);
     const status = open.length ? this.status() : null;
     if (status === null || this.menuOpen(status)) this.freeSeen = 0;
-    else if (++this.freeSeen >= 2) for (const [id] of open) this.closeRequest(id);
+    else if (++this.freeSeen >= 2) {
+      for (const [id] of open) {
+        this.granted = true; // it may have been a yes, for the rest of the session too
+        this.closeRequest(id);
+      }
+    }
   }
 
   // With the user's keys: the next tool, which could ask for a permission.
