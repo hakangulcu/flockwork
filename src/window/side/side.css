@@ -66,9 +66,9 @@
 .s-said,.s-term{grid-row:1;grid-column:1;display:flex;flex-direction:column;min-height:0}
 .s-chat[data-both] .s-term{grid-column:2;grid-row:1/-1;border-left:1px solid var(--c-line)}
 .s-chat .cp-know{grid-row:2;grid-column:1;max-height:34vh;padding:0 var(--in)}.s-chat .cp-know:not(:empty){padding:10px var(--in) 4px}
-.s-asks{grid-row:3;grid-column:1;padding:0 var(--in)}
+.s-asks{grid-row:3;grid-column:1;padding:0 var(--in) 10px}
 .s-write{grid-row:4;grid-column:1;display:flex;flex-direction:column;min-height:0;max-height:62vh}
-.c-side [data-key].here>*{animation:s-here 2.4s ease-out}@keyframes s-here{0%,40%{background:var(--pick);box-shadow:0 0 0 6px var(--pick);border-radius:4px}}
+.s-said[data-led] [data-key].here>*{animation:s-here 2.4s ease-out}@keyframes s-here{0%,40%{background:var(--pick);box-shadow:0 0 0 6px var(--pick);border-radius:4px}}
 .s-term>.screen-box,.s-term>.screen{margin:0}.s-term>.ui-bar{margin:16px var(--in)}.s-term>.s-none{padding:0 var(--in)}
 .c-side .ui-bar{border-radius:8px}
 
