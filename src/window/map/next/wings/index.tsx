@@ -51,6 +51,12 @@ export const Wings = memo(function Wings(props: WingsProps) {
   return <OneMap key={props.project} {...props} />;
 });
 
+// A task has no place of its own: its lead is lit, with all it is joined to.
+function leadOf(app: WingsProps['app'], taskId: string): Thing | null {
+  const its = app.chats.filter((c) => c.taskId === taskId);
+  const lead = its.find((c) => !its.some((x) => x.id === c.parentId));
+  return lead ? { kind: 'chat', id: lead.id } : null;
+}
 // What is open, by the name it has on the map; and back.
 function idOf(t: Thing | null): string | null {
   if (!t) return null;
@@ -255,7 +261,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     [point],
   );
 
-  const sel = idOf(opened);
+  const sel = idOf(opened?.kind === 'task' ? leadOf(app, opened.id) : opened);
   useLayoutEffect(() => {
     const m = model.current!;
     m.sel = sel;
