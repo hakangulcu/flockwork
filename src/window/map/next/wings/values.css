@@ -4,21 +4,26 @@
 .wings{
   --m-window:1400 2160;
   /* words. Nothing is ever smaller on the screen than --m-type-least */
-  --m-type-name:18;--m-type-words:14;--m-type-small:13;--m-type-talk:14.5;--m-type-least:12;
+  --m-type-name:18;--m-type-words:14;--m-type-small:13;--m-type-least:12;
   /* cards */
   --m-card-w:316 380;--m-card-pad:22;--m-card-r:14;--m-him-r:26;
   /* lines: who leads, a talk (fresh, old), an agent (at work, silent, ended) */
   --m-line-lead:2;--m-line-talk:2.4 2.2;--m-line-agent:1.4 1.9 1;
-  --m-ink-lead:.33;--m-ink-agent:.54 .8 .24; /* how strong they are drawn */
+  --m-ink-lead:.36;--m-ink-agent:.56 .8 .24; /* how strong they are drawn on dark, and on light: 3:1 to the ground */
+  --m-ink-lead-light:.48;--m-ink-agent-light:.74 .9 .32;
   --m-dim:.25; /* what is not joined to the one that is open */
-  /* levels: lines of the last sentence, the foot of a card, room between chats, between two that talk (once, more often), for their
-     words, between two agents of a small team, lines of his order, the free lane of the spine, rows of what came out, marks */
-  --m-say:5 4 3;--m-foot:1 1 0;--m-gap:56 40 30;--m-talk-once:216 196 122;--m-talk-much:346 196 122;--m-talk-room:250 126 60;
-  --m-row:40 38 26;--m-order:3 2 2;--m-lane:94 76 76;--m-list:6 5 4;--m-mark:7 6 5;
-  /* the wings. Steps between two of many agents; how far out they stand; how far the ends bend in; how wide a name may be */
+  /* levels: lines of the last sentence, the foot of a card, room between chats, between two that talk now and two that have talked,
+     the newest word around a lead, between two agents of a small team, lines of his order, the free lane of the spine, rows of what
+     came out, marks */
+  --m-say:3 3 3;--m-foot:1 1 0;--m-gap:56 44 34;--m-talk-open:312 272 216;--m-talk-shut:122 110 96;--m-type-newest:20 20 18;
+  --m-row:40 38 26;--m-order:3 2 2;--m-lane:112 98 90;--m-list:6 5 4;--m-mark:7 6 5;
+  /* a chat with many agents: a few teams of dots, and names only for those with news. Steps between two dots, room for the head of a
+     team, how wide the words may be, how many have words in one part of a wing (levels), how long one is new, in minutes */
+  --m-dots:14 12 10.5 9.5 8.5 7.5;--m-head:60;--m-note-w:200 330;--m-notes:6 5 4;--m-new:2;--m-type-team:16;
+  /* the wings with all names. Steps between two of many agents; how far out they stand; how far the ends bend in; how wide a name may be */
   --m-steps:31 27 24 21.5 20;--m-wing:84 118;--m-wing-many:112 190;--m-bend:76 122;--m-name-w:300;--m-name-w-many:320;
-  /* from him to the first chats: they have a wing at his side, a bare one, several bare ones; from a chat to those it leads */
-  --m-him-wing:48 70;--m-him-bare:330 430;--m-him-many:430 570;--m-kids-wing:100 120;--m-kids-bare:300 430;--m-fork:84 150;
+  /* A third number: when it is closer. From him to the first chats: they have a wing at his side, a bare one, several bare ones; from a chat to those it leads */
+  --m-him-wing:48 70 48;--m-him-bare:330 430 260;--m-him-many:430 570 280;--m-kids-wing:100 120 90;--m-kids-bare:300 430 270;--m-fork:84 150 76;
   /* minutes: silent from here on; a talk is fresh; names of what is done and of what was stopped stay */
   --m-silent:6;--m-fresh:5;--m-stay:3 5}
 
@@ -31,11 +36,14 @@
 .wings-top p>*{position:relative}.wings-top p>*+*::before{content:"·";position:absolute;left:-13px;color:var(--c-ink2)}
 .wings-top button{pointer-events:auto}
 .wings-tools{position:absolute;right:28px;bottom:20px;z-index:4;display:flex;gap:2px;height:32px;color:var(--c-ink2)}
-.wings-tools button{min-width:32px;height:32px;padding:0 8px;border-radius:8px;text-align:center}.wings-tools button:hover{background:var(--c-line);color:var(--c-ink)}
-/* moved by hand: names may lie under these, so they get a ground of their own */
-:is(.wings-top,.wings-tools)::before{content:"";position:absolute;inset:-10px -16px;z-index:-1;border:1px solid var(--c-line);border-radius:14px;background:var(--c-card);opacity:0;transition:opacity .2s}
-.wings[data-free] :is(.wings-top,.wings-tools)::before{opacity:1}
-/* the buttons of a card that waits for him */
-.wings-ask{position:absolute;left:0;top:0;z-index:2;transform-origin:0 0;font:var(--c-words)}.wings-ask:has(.ask-pop){z-index:7}
+.wings-tools button{min-width:32px;height:32px;padding:0 8px;border-radius:8px;text-align:center}.wings-tools button:hover{background:var(--c-hover,var(--c-line));color:var(--c-ink)}
+.wings-names{margin-left:14px}
+/* what lies outside the window, in the row of the tools: nothing lies on the map itself */
+.wings-edge{margin-right:6px;color:var(--c-ink1);white-space:nowrap}
+/* names may lie under these, so they stand on the ground */
+:is(.wings-top,.wings-tools)::before{content:"";position:absolute;inset:-8px -14px;z-index:-1;border-radius:14px;background:var(--c-ground);opacity:0;transition:opacity .2s}
+.wings[data-free] :is(.wings-top,.wings-tools)::before{opacity:.92}
+/* the buttons of a card that waits for him. They have no colour: blue is Gemini here */
+.wings-ask{--fill:var(--c-ink);--on-fill:var(--c-ground);--link:var(--c-ink2);position:absolute;left:0;top:0;z-index:2;transform-origin:0 0;font:var(--c-words)}.wings-ask:has(.ask-pop){z-index:7}
 .wings-ask :is(.request,.acts){margin-left:0;margin-right:0}.wings-ask .request{width:100%;margin-top:0;background:var(--c-ground);color:var(--c-ink)}.wings-ask .acts{height:28px;font:var(--c-small)}
 .wings-ask .ask-pop{background:var(--c-card);border:1px solid var(--c-edge)}

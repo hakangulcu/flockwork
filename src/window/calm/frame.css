@@ -3,21 +3,27 @@
    him, red failed. */
 @import './values.css';
 :root[data-pages=new]{
-  --back:var(--c-ground);--area:var(--c-card);--card:light-dark(#f1f2f4,#25292d);--float:light-dark(#ffffff,#22262a);--screen:light-dark(#ffffff,#0d0f11);--code:light-dark(#f1f2f4,#111315);
-  --text:var(--c-ink);--second:var(--c-ink2);--faint:var(--c-ink3);--line:light-dark(#cfd3d8,#3a3f45);
-  --fill:light-dark(#1f2327,#e6e9ec);--on-fill:light-dark(#ffffff,#15181b);--link:var(--c-ink);--off:light-dark(#8b9198,#6d747b);
-  --hover:color-mix(in srgb,var(--c-ink) 6%,transparent);--pick:color-mix(in srgb,var(--c-ink) 11%,transparent);
-  --working:var(--c-ink1);--working-text:var(--c-ink1);--working-tint:color-mix(in srgb,var(--c-ink) 9%,transparent);
+  --back:var(--c-ground);--area:var(--c-card);--card:var(--c-soft);--float:var(--c-float);--screen:var(--c-screen);--code:var(--c-soft);
+  --text:var(--c-ink);--second:var(--c-ink2);--faint:var(--c-ink3);--line:var(--c-edge);
+  --fill:var(--c-ink);--on-fill:var(--c-card);--link:var(--c-ink);--off:var(--c-off);--hover:var(--c-hover);--pick:var(--c-pick);
+  --working:var(--c-ink1);--working-text:var(--c-ink1);--working-tint:var(--c-hover);
   --needs:var(--c-waits);--needs-tint:var(--c-waits-tint);--stuck:var(--c-failed);
-  --shell:var(--c-ink);--shadow:0 12px 36px light-dark(rgb(20 30 45/.16),rgb(0 0 0/.45))}
+  --shell:var(--c-ink);--added:var(--c-added);--removed:var(--c-removed);--shadow:var(--c-float-lift);--veil:var(--c-veil)}
 
 /* the tabs and the foot are one ground with the page */
 [data-pages=new] .tb{height:52px;border-color:var(--c-line)}
 [data-pages=new] .tb-tabs button[aria-selected=true]{border-color:var(--c-ink)}
 [data-pages=new] .tb-count{background:none;padding:0;min-width:0;font-size:var(--small)}
+[data-pages=new] .status :is(.out,.lim .low){color:var(--c-ink);font-weight:500}[data-pages=new] .status .ui-sign.working{color:var(--c-ink2)}
 [data-pages=new] .status{height:32px;border-color:var(--c-line);color:var(--c-ink3)}
+/* the list of all chats comes from the left, as the side does from the right: over the page, which stays */
+[data-pages=new] .body{overflow:clip}
+[data-pages=new] .body>.tree{position:absolute;inset:0 auto 0 0;z-index:6;border-width:0 1px 0 0;border-style:solid;border-color:var(--c-line);border-radius:0;background:var(--c-card);box-shadow:var(--c-side-lift)}
 /* a link in a text is one by its line, not by a colour */
 [data-pages=new] :is(.md a,.link){text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}
 
 /* what still opens in the earlier side (a task, History) lies over the page as the new one does */
 [data-pages=new] .body>.side{position:absolute;inset:0 0 0 auto;z-index:6;border:0;border-left:1px solid var(--c-line);border-radius:0;background:var(--c-card);box-shadow:var(--c-side-lift)}
+
+/* who wrote it: the sign and the name in the maker's colour, on no ground of their own */
+[data-pages=new] :is(.who,.ap-who)>span{background:none;padding-inline:0}[data-pages=new] .ui-account.tile{background:none}

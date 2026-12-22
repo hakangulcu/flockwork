@@ -172,7 +172,7 @@ Every Claude or Gemini chat that you have open in a terminal, and every Claude C
 
 `Cmd+K`, type what you remember, and choose the last line: **Search in all chats: “…”**. It finds what was said and done in every chat of the app, also in closed ones: your orders, answers, messages between chats, commands and the names of files. Not what tools returned, what was written into files, or a chat's thoughts.
 
-- **Words**: every word has to be in the same message. A part of a word is enough, from three letters on, and Turkish and English letters find each other (`yavas` finds `YAVAŞ`). A phrase goes in quotes. A file is found by any part of its path, such as `engine/store.ts`. Of a very long message, only the first 50,000 characters are found.
+- **Words**: every word has to be in the same message. A part of a word is enough, from three letters on, and Turkish and English letters find each other (`yavas` finds `YAVAŞ`). A phrase goes in quotes. A file is found by any part of its path, such as `engine/store.ts`. Of a very long message, only the first 50,000 characters are found, and only the first 12 words that you type count.
 - **Results** are the sentences with your words, by chat, at most three of each: whole words first, then the newest. `Enter` opens the chat at that line, and **Back** goes on with the search. A closed chat that is off the map opens as the order that the line belongs to.
 - **Which chats**: those of all your accounts, also ones that are kept separate, as only you can search; no chat can. A chat or project that you remove is not found any more, until you bring it back.
 

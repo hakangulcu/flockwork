@@ -155,8 +155,8 @@ import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatNa
 import { CalledChats } from './called.js';
 import { isRunAsk, probably, StartedChats } from './started.js';
 import { readPart } from './history.js';
-import { inside, readTrail, timesIn } from './trail.js';
-import { recordEnds, TITLED, writeRecord } from './record.js';
+import { inside as liesIn, readTrail, timesIn } from './trail.js';
+import { RAN_OUTSIDE, recordEnds, TITLED, writeRecord } from './record.js';
 import { ChatFinder, CLOSED_STAYS_MS } from './finder.js';
 import { ClaudeApp } from './claude-app.js';
 import { ClosedChats } from './closed.js';
@@ -166,7 +166,7 @@ import { processTable, type ProcessTable } from './process-table.js';
 import { PeerMessages } from './peers.js';
 import { allUnpacked } from './packed.js';
 import { OutsideFollower, ranOutside, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
-import { Opener, type Programs } from './open-in.js';
+import { Opener, isLinked, type Programs } from './open-in.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
 import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, pushTask, pushedLink, type TaskBranch, type Work } from './merge.js';
 import { SameWorkWatch } from './overlap.js';
@@ -180,6 +180,7 @@ import {
   copyProblem,
   findCode,
   finishWorktree,
+  inside,
   listWorktrees,
   makeWorktree,
   nestedWorktrees,
@@ -834,8 +835,8 @@ export class Engine {
         skipped: (chat, since) => void this.pastMessages(chat, since),
         unreadable: (chat, lines) => this.unreadable.got(chat, lines, 'outside'),
         used: (chat, by) => this.tally.used(chat, by),
-        wrote: (chat, entries, model) => {
-          this.tally.read(chat, entries);
+        wrote: (chat, entries, model, leftOut) => {
+          this.tally.read(chat, entries, leftOut);
           const other = !!chat.found && !!model && this.setFoundModel(chat, model);
           const between = !chat.openElsewhere && entries.length > 0; // it ran outside while nobody looked
           if (between) ranOutside(chat, this.store.lastSeq(chat.id) - entries.length + 1, this.store.lastSeq(chat.id));
@@ -1048,6 +1049,7 @@ export class Engine {
     // After a restart no chat process runs: every chat is loaded as it was left, and nothing is started.
     const stored = this.store.listChats();
     const used = stored.some((c) => c.found) ? this.store.usedChats() : null;
+    const cutByEnd: Chat[] = [];
     for (const chat of stored) {
       chat.removedAt ??= null; // chats stored before Remove lack it
       if (chat.found) this.sinceOlderVersion(chat, used!.has(chat.id));
@@ -1082,6 +1084,7 @@ export class Engine {
         });
         chat.state = 'finished_unread';
         chat.unread = true;
+        cutByEnd.push(chat);
         this.log(`${this.who(chat.id, chat)} was cut off in its turn when the app or its engine ended`);
       } else if ((chat.state === 'account_limit' && !chat.limitResetsAt) || chat.state === 'starting') {
         // Without a reset time the next turn finds out again. A start had no turn yet.
@@ -1177,6 +1180,7 @@ export class Engine {
       },
       emit: (event) => this.emit(event),
     });
+    this.tally.cutByEnd(cutByEnd);
     this.onEvent((e) => this.tally.hears(e));
     // A tell that still waits, or that a turn read which a limit cut, gets its reply later. Nothing comes of any other one.
     for (const [id, state] of JSON.parse(this.store.setting('owedTells') ?? '[]') as [Id, 'owed' | 'waits' | 'limit'][]) {
@@ -1456,6 +1460,14 @@ export class Engine {
     const apart = this.accountConfig(id)?.name;
     const back = this.accounts.has(id) ? '' : `add ${apart} back to the app and `;
     throw new Error(`${where}, and ${apart} is kept separate. Go on with it in the Claude app, or ${back}turn off "Keep it separate from the other accounts" for ${apart} in Setup.`);
+  }
+
+  // The same for a chat of the app, which may have gone on in the Claude app since it last ran here.
+  private async assertRanHere(chat: Chat): Promise<void> {
+    const account = this.accounts.get(chat.accountId);
+    if (!account || !chat.sessionId) return;
+    const runsOn = await this.adapters[account.provider]?.ranOn?.([...this.accounts.values()], account, chat.sessionId, chat.cwd).catch(() => null);
+    if (runsOn !== undefined) this.assertNoWallToFolder({ accountId: account.id, found: 'claude_app', runsOn }, chat.name);
   }
 
   private moveWallReason(fromAccountId: Id, toAccountId: Id): string | null {
@@ -2227,11 +2239,14 @@ export class Engine {
   // A turn whose CLI cannot say any more that it ended. Goes in front of the note or error that tells the user.
   private endsCut(chatId: Id, cut: TurnCut): void {
     this.transcript(chatId, { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null, cut, ...this.ranOn(chatId) });
+    const chat = this.chats.get(chatId) ?? this.removed.get(chatId);
+    if (chat) this.tally.cut(chat, cut === 'limit');
   }
 
   private ranOn(chatId: Id): { ranOn?: { accountId: Id; model: string } } {
     const chat = this.chats.get(chatId);
-    return chat ? { ranOn: { accountId: chat.accountId, model: chat.model } } : {};
+    const accountId = chat && usedAccount(chat);
+    return accountId ? { ranOn: { accountId, model: chat.model } } : {};
   }
 
   private transcriptAt(chatId: Id, at: string, item: TranscriptItem): void {
@@ -2623,6 +2638,8 @@ export class Engine {
       if (r.startGen !== gen) throw new Error('Stopped before it started.');
       const blocked = this.cannotRun(account) ?? this.rulesFor(chat.projectId, chat.taskId).closed?.[account.provider];
       if (blocked) throw new Error(blocked);
+      await this.assertRanHere(chat);
+      if (r.startGen !== gen) throw new Error('Stopped before it started.');
       this.settleFork(chat);
       let handoff = this.store.handoff(chat.id);
       let fork = handoff?.fork;
@@ -2970,7 +2987,7 @@ export class Engine {
           ...this.ranOn(chatId),
           ...cutAs(this.atLimit.cutsTurn(chat) ? 'limit' : r.interrupting || event.error === INTERRUPTED_HERE ? 'interrupted' : r.refusalStopped ? 'stopped' : event.error ? 'error' : null),
         });
-        this.tally.turn(chat, event.usage, !!event.resultText.trim() && !r.commandTurn);
+        this.tally.turn(chat, event.usage, r.commandTurn ? 'command' : this.atLimit.cutsTurn(chat) ? 'limit' : 'model');
         this.onTurnEnd(chat, r, event);
         if (chat.taskId) {
           // Only the coder's turns (its subagents' edits come through it) say where the code is.
@@ -3988,6 +4005,7 @@ export class Engine {
       const code = await this.codeFacts(chat);
       const turn = this.inLine();
       if (turn) await turn;
+      await this.assertRanHere(chat);
 
       // Re-check invariants after awaiting process exit.
       if (this.closing) throw new Error('The app is closing.');
@@ -4376,6 +4394,7 @@ export class Engine {
   private async startFreshChat(chat: Chat): Promise<Chat> {
     if (this.atLimit.isMoving(chat.id)) throw new Error(`"${chat.name}" is already moving.`);
     if (await this.stillOpenElsewhere(chat)) throw new Error(`"${chat.name}" is open elsewhere: read only until it is closed there.`);
+    await this.assertRanHere(chat);
     const done = this.doneText(chat);
     if (done) throw new Error(done);
     const r = this.runtime(chat.id);
@@ -6692,15 +6711,19 @@ export class Engine {
       await this.opener.page(task && (await this.linkOf(task)));
       return null;
     }
-    if (chat) {
+    if (chat && !task) {
       await this.opener.folder(chat.cwd, what);
       return null;
     }
-    const dir = task!.worktreePath;
+    const plain = (p: string) => p.replace(/^\/private(?=\/)/, '');
+    const own = task!.worktreePath;
+    const dir = chat?.cwd ?? own;
     if (!dir) throw new Error(`Task "${task!.name}" has no worktree.`);
-    if (!(await listWorktrees(this.project(task!.projectId).repoPath)).some((w) => w.path === real(dir))) throw new Error(`git does not know the worktree of "${task!.name}" at ${dir}.`);
+    const root = own && inside(plain(dir), plain(own)) ? own : dir; // a chat found outside can be in a folder of it, or elsewhere
+    if (isLinked(root, this.worktreesDir) || !inside(real(dir), real(root))) throw new Error(`The folder of "${(chat ?? task!).name}" is a link now, so it was not opened: ${dir}`);
+    if (root === own && !(await listWorktrees(this.project(task!.projectId).repoPath)).some((w) => w.path === real(own))) throw new Error(`git does not know the worktree of "${task!.name}" at ${own}.`);
     let changed: string | undefined;
-    if (file) {
+    if (file && !chat) {
       changed = (await mergeChanges(this.branchOf(task!), file.at))?.files[file.no]?.path;
       if (changed === undefined) throw new Error('The files changed after the panel showed them: look at them again.');
     }
@@ -6987,7 +7010,7 @@ export class Engine {
 
   // When a session that worked in this folder came into the task: one in its worktree did from the start.
   private cameInto(task: Task, cwd: string): IsoTime {
-    return this.worktreesOf(task).some((f) => inside(f, cwd)) ? task.createdAt : this.iso();
+    return this.worktreesOf(task).some((f) => liesIn(f, cwd)) ? task.createdAt : this.iso();
   }
 
   // The chat goes to another task or folder, or out of its task. What it did stays with the task where it did it.
@@ -7585,7 +7608,7 @@ export class Engine {
   private keepLines(chat: Chat, sessionId: string, transcript: ImportedTranscript | null, ahead: Id | undefined, runsOn?: Id | null): void {
     if (ahead) this.store.arrived(ahead);
     else for (const e of pastLines(transcript)) this.store.appendTranscript(chat.id, e.at, e.item);
-    this.tally.read(chat, transcript?.entries ?? [], runsOn);
+    this.tally.read(chat, transcript?.entries ?? [], !!transcript?.truncated, runsOn);
     ranOutside(chat, 1, chat.found || chat.openElsewhere ? null : this.store.lastSeq(chat.id));
     this.words.catchUp(chat);
     this.saveChat(chat);
@@ -8631,7 +8654,7 @@ export class Engine {
           cmd,
         );
       case 'search_chats':
-        return this.search.search(cmd.text);
+        return this.search.search(cmd.text, from);
       case 'get_image':
         if (!this.images) throw new Error('This engine keeps no images.');
         return this.images.read(cmd.imageId);
@@ -8860,7 +8883,7 @@ export class Engine {
     const transcript = (await adapter.readTranscript?.(account, existing.sessionId, existing.cwd).catch(() => null)) ?? null;
     const runsOn = await adapter.ranOn?.([...this.accounts.values()], account, existing.sessionId, existing.cwd).catch(() => null);
     const known = this.removedChat(account.id, item.sessionId) ?? this.foundChat(account.id, item.sessionId);
-    if (known) this.assertNoWallToFolder(known, known.name);
+    if (known && !runsOn) this.assertNoWallToFolder(known, known.name); // what the file says for certain is newer
     if (runsOn !== undefined) this.assertNoWallToFolder({ accountId: account.id, found: 'claude_app', runsOn }, known?.name ?? existing.name ?? existing.title);
     const id = known ? undefined : await this.store.linesAhead(pastLines(transcript));
     this.project(project.id); // throws when it was removed during the wait
@@ -8924,6 +8947,7 @@ export class Engine {
         restoredBack = { chat, prev };
         if (item.name?.trim()) this.store.putSetting(TITLED + chat.id, name);
         this.keepFrom(chat, places);
+        if (runsOn !== undefined) this.store.putSetting(RAN_OUTSIDE + chat.id, `${this.iso()} ${runsOn ?? ''}`);
         if (target.isCopy) {
           chat.sessionId = null;
           chat.importedFrom = { accountId: account.id, sessionId: existing.sessionId };
@@ -8940,7 +8964,7 @@ export class Engine {
         this.saveChat(chat);
         this.store.atomic(() => {
           for (const e of fresh) this.transcriptAt(chat.id, e.at, e.item);
-          this.tally.read(chat, fresh, runsOn === undefined ? account.id : runsOn);
+          this.tally.read(chat, fresh, !!transcript?.truncated && fresh.length === transcript.entries.length, runsOn === undefined ? account.id : runsOn);
           const last = this.store.lastSeq(chat.id);
           if (prev.found || fresh.length || chat.openElsewhere) ranOutside(chat, prev.found ? 1 : last - fresh.length + 1, chat.openElsewhere ? null : last);
           this.saveChat(chat);
@@ -9027,6 +9051,7 @@ export class Engine {
       created = chat;
       if (item.name?.trim()) this.store.putSetting(TITLED + chat.id, name); // the user typed it
       this.keepFrom(chat, places);
+      if (runsOn !== undefined) this.store.putSetting(RAN_OUTSIDE + chat.id, `${this.iso()} ${runsOn ?? ''}`);
       if (target.isCopy) {
         chat.importedFrom = { accountId: account.id, sessionId: existing.sessionId };
         this.saveChat(chat);

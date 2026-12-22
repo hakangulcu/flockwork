@@ -3,7 +3,21 @@
 import { useEffect, useRef, useState } from 'react';
 import { Wings, type WingsHandle } from '../map/next/wings';
 import type { Thing } from '../side/thing';
+import { Actions, Button } from '../components/parts';
 import * as days from './next-day';
+
+// The page has no engine: it shows only where the buttons stand.
+const wants = (id: string) =>
+  id === 'q' ? (
+    <Button small>Move to Claude Work</Button>
+  ) : id !== 'u' && id !== 'l2' ? null : (
+    <Actions>
+      <Button small kind="filled">
+        Allow
+      </Button>
+      <Button small>Deny</Button>
+    </Actions>
+  );
 
 export function NextMapPage({ which, play }: { which: string; play: boolean }) {
   const [day, setDay] = useState(() => days.dayOf(days.CASES.find((c) => c === which) ?? 'swarm'));
@@ -28,7 +42,7 @@ export function NextMapPage({ which, play }: { which: string; play: boolean }) {
   }, [play]);
   return (
     <main style={{ position: 'fixed', inset: 0 }}>
-      <Wings ref={map} app={day.app} transcripts={day.transcripts} project="shop" opened={opened} sideWidth={opened ? 460 : 0} onOpen={setOpened} onBlank={() => setOpened(null)} />
+      <Wings ref={map} app={day.app} transcripts={day.transcripts} project="shop" opened={opened} sideWidth={opened ? 460 : 0} onOpen={setOpened} onBlank={() => setOpened(null)} wants={wants} />
     </main>
   );
 }

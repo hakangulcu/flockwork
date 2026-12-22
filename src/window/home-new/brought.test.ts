@@ -1,0 +1,162 @@
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it, vi } from 'vitest';
+import type { Chat, ChatWords } from '../../shared/protocol';
+import { makeDemo } from '../demo/data';
+import { withHomeDay, type HomeDay } from '../demo/home-days';
+import { Model } from '../model';
+import { initialState, reduce, type ClientState } from '../state/reducer';
+import { around, besides, fitting, homeNow, inTurn, piecesOf, type Piece } from './brought';
+import { HomeNew, rowsOf } from './HomeNew';
+
+vi.mock('../state/merges', () => ({ useMerges: () => new Map() }));
+
+const NOW = new Date(2026, 11, 17, 15, 0).getTime();
+const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
+const day = (d: HomeDay) => {
+  const data = withHomeDay(makeDemo(NOW), d, NOW);
+  return { s: data.events.reduce(reduce, initialState), since: data.lookedAt! };
+};
+const modelOf = (s: ClientState, offline = false) => new Model(s.app!, s.transcripts, new Set(), NOW, s.answered, offline);
+const change = (s: ClientState, id: string, x: Partial<Chat>, words: Partial<ChatWords> = {}) => {
+  const c = s.app!.chats.find((y) => y.id === id)!;
+  return reduce(s, { type: 'chat', chat: { ...c, ...x, words: { ...c.words!, ...words } } });
+};
+const pieces = (s: ClientState, opened: string[] = []) => piecesOf(modelOf(s), new Map(), new Set(opened));
+const piece = (list: Piece[], key: string) => list.find((p) => p.key === key)!;
+const texts = (list: { text: string }[]) => list.map((x) => x.text);
+
+describe('his chats', () => {
+  it('has a place for each piece of work that he gave, and what others started belongs to it', () => {
+    const { s } = day('asks');
+    const list = pieces(s);
+    expect(list.filter((p) => p.is !== 'rests').map((p) => `${p.name}: ${p.is}`).sort()).toEqual(['Arama sayfası neden yavaş: waits', 'Coordinator: works', 'Find the 214 missing returns: waits', 'Invoices as PDF: waits', 'Metric and imperial: waits', 'Move the photo upload to the new API: works', 'Read the invoice rules and say what is missing: works']);
+    // One that he writes to himself is his, as is one that waits for him.
+    expect(piece(list, 'h-design')).toBeUndefined();
+    expect(piece(pieces(change(s, 'h-design', {}, { userAt: ago(1) })), 'h-design').is).toBe('works');
+    expect(piece(pieces(change(s, 'h-design', { screenWaits: 'Do you trust this folder?' })), 'h-design').is).toBe('waits');
+  });
+
+  it('says the whole question, what one can choose in his terminal, and what broke', () => {
+    const list = pieces(day('asks').s);
+    const [returns, pdf, units, slow] = ['h-returns', 't:t-pdf', 'h-units', 'h-slow'].map((key) => piece(list, key).waits[0]!);
+    expect([returns!.since, returns!.question]).toEqual(['I found them. All 214 came in through the old return form, which did not ask for a country.', 'What shall I do with the 214 returns that have no country?']);
+    expect([pdf!.who, pdf!.question, pdf!.folder]).toEqual(['Invoice coder', 'npx playwright test tests/invoice-pdf.spec.ts --project=chromium --headed', '/Users/demo/.orchestrator/worktrees/invoices-as-pdf'.replace(/^\/Users\/[^/]+/, '~')]);
+    expect([units!.question, units!.where, units!.choices[0]!.options.map((o) => o.label)]).toEqual(['Which one is the default for a new user?', 'your terminal', ['Metric', 'What the phone is set to']]);
+    expect([slow!.failed, slow!.question, slow!.card.can]).toEqual([true, 'The CLI ended with code 137.', 'restart']);
+  });
+});
+
+describe('what came out', () => {
+  it('is new until he opened it, looked at its chat or wrote to it', () => {
+    const { s } = day('back');
+    const news = (x: ClientState, opened: string[] = []) => pieces(x, opened).flatMap((p) => (p.out?.isNew ? [p.key] : [])).sort();
+    expect(news(s)).toEqual(['h-hello', 'h-ids', 'h-invoice', 'h-lint']);
+    expect(news(s, [piece(pieces(s), 'h-ids').out!.key])).toEqual(['h-hello', 'h-invoice', 'h-lint']);
+    expect(news(change(s, 'h-ids', { lookedAt: ago(1) }))).toEqual(['h-hello', 'h-invoice', 'h-lint']);
+    expect(news(change(s, 'h-ids', {}, { userAt: ago(1) }))).toEqual(['h-hello', 'h-invoice', 'h-lint']);
+    expect(piece(pieces(s), 'h-lint').out).toMatchObject({ is: 'failed', text: 'The command “npm run lint” failed.' });
+  });
+
+  it('tells what the agents of a chat brought: each with its words, a team once, and what was stopped is no failure', () => {
+    const { s } = day('work');
+    const inside = piece(pieces(s), 'h-lead').inside;
+    expect(inside.map((x) => `${x.is}: ${x.text}`)).toEqual([
+      'came: Fault hunt, Find: all 12 are through.',
+      'came: The basket keeps its lines when a price changes.',
+      'came: Two prices were rounded twice, both are mended.',
+      'came: Three more results: Rebuild the part mail, Rebuild the part sign-in, Rebuild the part invoices',
+      'stopped: Three agents were stopped',
+    ]);
+    // Looked at a moment ago: only what came since.
+    expect(piece(pieces(change(s, 'h-lead', { lookedAt: ago(10) })), 'h-lead').inside.map((x) => x.is)).toEqual(['stopped']);
+    // One that failed counts, also when the chat rests and speaks for the others.
+    const agents = s.app!.chats.find((c) => c.id === 'h-lead')!.agents!.map((a) => (a.id === 'b3' ? { ...a, state: 'failed' as const, result: undefined } : a.state === 'working' ? { ...a, state: 'done' as const, endedAt: ago(1) } : a));
+    expect(piece(pieces(change(s, 'h-lead', { state: 'idle', step: null, agents })), 'h-lead').inside.filter((x) => x.is !== 'stopped').map((x) => [x.is, x.name])).toEqual([['failed', 'Rebuild the part stock']]);
+  });
+});
+
+describe('where each stands', () => {
+  const right = (list: Piece[], cards: string[] = []) => besides(list, cards, null, NOW);
+
+  it('has a card first for who waits, as the app counts them, then for who spoke last; the one he chose comes before all', () => {
+    const list = pieces(day('asks').s);
+    const keys = inTurn(list).map((p) => p.key);
+    expect(keys.slice(0, 4)).toEqual(['t:t-pdf', 'h-units', 'h-returns', 'h-slow']);
+    expect(keys.slice(4).sort()).toEqual(['h-lead', 'h-photos', 'h-rules']);
+    expect(inTurn(list, piece(list, 'h-returns').waits[0]!.key)[0]!.key).toBe('h-returns');
+  });
+
+  it('gives cards to as many as the window holds, and who has none stands at the right with the whole question', () => {
+    const list = pieces(day('asks').s);
+    const turn = inTurn(list);
+    const cards = fitting(turn, turn.map(() => 100), 20, 460).map((p) => p.key); // 100 + 3 x 120 = 460
+    expect(cards).toEqual(['t:t-pdf', 'h-units', 'h-returns', 'h-slow']);
+    expect(right(list, cards).work.map((p) => p.key).sort()).toEqual(['h-lead', 'h-photos', 'h-rules']);
+    expect(right(list, fitting(turn, turn.map(() => 100), 20, 250).map((p) => p.key)).also.map((x) => x.w.question)).toEqual(['What shall I do with the 214 returns that have no country?', 'The CLI ended with code 137.']);
+    expect(fitting(turn, turn.map(() => 900), 20, 250)).toHaveLength(1);
+  });
+
+  it('puts the first one in the middle and the next ones below and above it in turn', () => {
+    expect(around(['a', 'b', 'c', 'd', 'e'])).toEqual(['e', 'c', 'a', 'b', 'd']);
+  });
+
+  it('tells what failed first, and what ends on a card there, not twice', () => {
+    expect(texts(right(pieces(day('back').s)).out).slice(0, 2)).toEqual(['The command “npm run lint” failed.', 'It is never used again. The check that guards it is in orders.ts, and I added a test for it.']);
+    const next = pieces(change(day('work').s, 'h-rules', { state: 'finished_unread', step: null }, { said: { text: 'All 14 rules are covered.', at: ago(0) }, answeredAt: ago(0) }));
+    expect(piece(next, 'h-rules').out!.text).toBe('All 14 rules are covered.');
+    expect(texts(right(next, ['h-rules']).out)).not.toContain('All 14 rules are covered.');
+    expect(texts(right(next).out)).toContain('All 14 rules are covered.');
+  });
+
+  it('keeps the lines of the results: a read one stays, a new one stands on top once he does not point at them', () => {
+    const { s } = day('back');
+    const first = right(pieces(s)).out;
+    const came = rowsOf(null, first, false);
+    const later = [{ ...first[0]!, key: 'later' }, ...right(pieces(s, [first[0]!.key])).out];
+    expect(rowsOf(came.now, later, true)).toMatchObject({ more: 1, now: { keys: came.now.keys, cut: came.now.cut } });
+    expect(rowsOf(came.now, later, false).now.keys).toEqual(['later', ...came.now.keys]);
+  });
+
+  it('counts what is not on the page', () => {
+    const { s } = day('calm');
+    expect(right(pieces(s)).older).toBe(0);
+    const long = 10 * 24 * 60;
+    expect(right(pieces(change(s, 'h-week', { lastTurnAt: ago(long) }, { said: { text: 'Old.', at: ago(long) }, answeredAt: ago(long) }))).older).toBe(1);
+  });
+});
+
+describe('what stands under his name', () => {
+  const of = (s: ClientState, since: string, offline = false) => {
+    const model = modelOf(s, offline);
+    const h = homeNow(model, piecesOf(model), since);
+    return [h.title, ...h.lines];
+  };
+
+  it('says who waits, what is new and who works, with a time only when it is true', () => {
+    const asks = day('asks');
+    expect(of(asks.s, asks.since)).toEqual(['Four wait for you', 'Five new results · 4 chats and 11 agents at work']);
+    const back = day('back');
+    expect(of(back.s, back.since)[0]).toBe('Nobody waits for you');
+    expect(of(back.s, back.since)[1]).toMatch(/^Four things came out since .*, one failed · Nobody is at work$/);
+    expect(of(back.s, ago(20))[1]).toBe('Four new results, one failed · Nobody is at work');
+    const calm = day('calm');
+    expect(of(calm.s, calm.since)).toEqual(['Nobody waits for you', 'You have read everything · Nobody is at work']);
+    expect(of(asks.s, asks.since, true)).toEqual(['Not connected', 'What stands here is from before. What the chats do now is not known.']);
+  });
+});
+
+it('has Allow only beside the command that is open to its end', () => {
+  const { s, since } = day('asks');
+  const draw = (state: ClientState) => {
+    const none = () => {};
+    const html = renderToStaticMarkup(createElement(HomeNew, { model: modelOf(state), conn: {} as never, since, noAccount: null, opened: null, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: none, onMerges: none }));
+    return [...html.matchAll(/<article[^>]*>(.*?)<\/article>/gs)].map(([, x]) => ({ name: /c-name">(.*?)</.exec(x!)?.[1], buttons: [...x!.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map((b) => b[1]).filter((b) => ['Allow', 'Deny', 'Answer', 'Read it and answer', 'Restart'].includes(b!)) }));
+  };
+  expect(draw(s).filter((x) => x.buttons.length)).toEqual([
+    { name: 'Invoices as PDF', buttons: ['Allow', 'Deny'] },
+  ]);
+  // Another one is open: then not even here.
+  const first = change(s, 'h-units', { step: null, state: 'needs_permission', found: null });
+  expect(draw(reduce(first, { type: 'transcript', event: { chatId: 'h-units', seq: 9, at: ago(30), item: { type: 'permission_request', requestId: 'r2', tool: 'Bash', input: { command: 'npm test' } } } })).filter((x) => x.buttons.includes('Allow'))).toHaveLength(1);
+});

@@ -25,7 +25,7 @@ export function LookLines() {
           ]}
         />
       </Line>
-      <Line setting="pages" words="Home, All projects and the map" about={NEXT ? undefined : 'The earlier ones stay for some days.'}>
+      <Line setting="pages" words="Home, All projects and the map" about="The earlier look stays for some days. The window loads again, your chats go on.">
         <Choose
           menu="Pages"
           value={NEXT ? 'new' : 'earlier'}
@@ -39,6 +39,7 @@ export function LookLines() {
       <Line
         setting="terminal"
         words="Text in terminals"
+        hint="For the chats' real screens."
         about={
           <>
             For the chats' real screens. On a screen, <kbd>⌘+</kbd>, <kbd>⌘−</kbd> and <kbd>⌘0</kbd> change the size too.
