@@ -84,7 +84,7 @@ export function Home({ model, conn, since, noAccount, onAct, onMerges, children 
           {h.folders && !model.offline ? (
             <FirstStart folders={h.folders} model={model} noAccount={noAccount} act={act} />
           ) : (
-            <Work h={h} narrow={narrow} since={since} offline={model.offline} noAccount={noAccount} act={act} />
+            <Work h={h} narrow={narrow} since={since} offline={model.offline} reads={!!model.app.readsOpenChats} noAccount={noAccount} act={act} />
           )}
         </div>
       </main>
@@ -146,7 +146,7 @@ function useWas<T>(now: (was: T | null) => T): T {
   return next;
 }
 
-function Work({ h, narrow, since, offline, noAccount, act }: { h: HomeState; narrow: boolean; since: string; offline: boolean; noAccount: string | null; act: Act }) {
+function Work({ h, narrow, since, offline, reads, noAccount, act }: { h: HomeState; narrow: boolean; since: string; offline: boolean; reads: boolean; noAccount: string | null; act: Act }) {
   const main = useHold();
   const side = useHold();
   const held = main.held || (narrow && side.held); // one under the other, the first column moves the second
@@ -180,7 +180,7 @@ function Work({ h, narrow, since, offline, noAccount, act }: { h: HomeState; nar
       </header>
       <div className="hm-col" {...main.on}>
         <Needs cards={h.needs} place={place} all={all} onAll={setAll} box={main.on.ref} look={main.look} act={act} />
-        {nothing && !offline ? (
+        {nothing && !offline && !reads ? (
           <Empty
             title="Nothing is open here"
             actions={
@@ -199,7 +199,7 @@ function Work({ h, narrow, since, offline, noAccount, act }: { h: HomeState; nar
             {noAccount ?? 'Start a chat here, or in a terminal: it shows here by itself.'}
           </Empty>
         ) : (
-          <AtWork rows={h.work} quiet={h.quiet} needs={h.needs} since={h.since} offline={offline} reads={!!model.app.readsOpenChats} held={held} act={act} />
+          <AtWork rows={h.work} quiet={h.quiet} needs={h.needs} since={h.since} offline={offline} reads={reads} held={held} act={act} />
         )}
       </div>
       <div className="hm-col" {...side.on}>

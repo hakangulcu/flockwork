@@ -387,7 +387,7 @@ it('says at an account when it will be full at this pace, and nothing once that 
 });
 
 it('says that it still reads the chats on this Mac in place of how many work, until it has read them', () => {
-  const { state, since } = day('few');
+  const { state, since } = day('calm');
   const reads: ClientState = { ...state, app: { ...state.app!, readsOpenChats: true } };
   expect(drawn(reads, since).text).toContain('Still reading the chats on this Mac.');
   expect(drawn(reads, since).text).not.toMatch(/(is|are) at work/);
