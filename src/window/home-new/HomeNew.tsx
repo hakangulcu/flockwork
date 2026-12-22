@@ -210,7 +210,9 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
 
   /* away and back */
   const lines = useRef<{ since: string; rows: Rows | null }>({ since, rows: came?.rows ?? null });
-  if (lines.current.since !== since || settles) lines.current = { since, rows: null };
+  // Read here and written by the list: React can call this once more without drawing the list again.
+  const kept = lines.current.since === since && !settles ? lines.current.rows : null;
+  const keep = (rows: Rows) => void (lines.current = { since, rows });
   const leave = () => {
     touched.current = true;
     const item = document.activeElement?.closest<HTMLElement>('[data-item]')?.dataset.item ?? '';
@@ -316,7 +318,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
           )}
           {!empty && (
             <section className="hn-right" aria-label="Results" style={room.narrow ? undefined : { width: any ? room.side : room.main + (room.under ? 0 : 40), marginLeft: any ? room.gap : -room.line * 0.45, marginTop: any && room.under ? 36 : (made?.right ?? 120) }}>
-              <Right beside={beside} lines={lines} most={Math.max(3, Math.floor((size.h - 250) / 70) - beside.also.length - beside.work.length)} any={any} does={does} onAll={onAll} />
+              <Right beside={beside} was={kept} keep={keep} most={Math.max(3, Math.floor((size.h - 250) / 70) - beside.also.length - beside.work.length)} any={any} does={does} onAll={onAll} />
             </section>
           )}
         </div>
@@ -611,13 +613,13 @@ function Line({ item, mark, text, small, at, time, bold, failed, lit, cut, most 
   );
 }
 
-function Right({ beside, lines, most, any, does, onAll }: { beside: Beside; lines: RefObject<{ rows: Rows | null }>; most: number; any: boolean; does: Does; onAll(): void }) {
+function Right({ beside, was, keep, most, any, does, onAll }: { beside: Beside; was: Rows | null; keep(rows: Rows): void; most: number; any: boolean; does: Does; onAll(): void }) {
   const [held, setHeld] = useState(false);
   const [all, setAll] = useState(false);
   const { also, work, older } = beside;
-  const { rows, more, now } = rowsOf(lines.current.rows, beside.out, held);
+  const { rows, more, now } = rowsOf(was, beside.out, held);
   useLayoutEffect(() => {
-    if (now.keys.length) lines.current.rows = now;
+    if (now.keys.length) keep(now);
   });
   const shown = all ? rows : rows.slice(0, most);
   const small = (p: Piece) => [p.name, p.project.name].filter(Boolean).join(' · ');
