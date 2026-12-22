@@ -177,13 +177,19 @@ export function ProjectsPage(props: ProjectsPageProps) {
 
   const asks = shown.flatMap((c) => c.asks);
   const total = { chats: all.reduce((n, c) => n + c.chats, 0), agents: all.reduce((n, c) => n + c.agents, 0) };
+  const atWork = all.filter((c) => c.chats + c.agents > 0);
   const lastOne = shown.reduce<Column | null>((a, c) => (c.last && c.last.at > (a?.last?.at ?? '') ? c : a), null);
   const most = Math.max(4, Math.floor((room.height - OVER) / PIECE));
   return (
     <div className="pj-box">
       <main className="pj c-page" ref={page} aria-label="All projects" data-held={held ?? undefined} onKeyDown={onKeyDown} onPointerDown={carry}>
         <header className="pj-top">
-          {!model.offline && <h1>{goesOn(total) || 'Nobody is at work'}</h1>}
+          {!model.offline && (
+            <h1>
+              {goesOn(total) || 'Nobody is at work'}
+              {atWork.length > 0 && all.length > 1 && ` in ${atWork.length === 1 ? atWork[0]!.name : `${atWork.length} of ${all.length} projects`}`}
+            </h1>
+          )}
           {asks.length > 0 ? (
             <p>
               {asks.slice(0, 2).map((a) => (
@@ -194,7 +200,7 @@ export function ProjectsPage(props: ProjectsPageProps) {
               {asks.length > 2 && <span>and {asks.length - 2} more</span>}
             </p>
           ) : (
-            !model.offline && !goesOn(total) && lastOne?.last && <p>The last word came {whenOf(lastOne.last.at, model.now)}, in {lastOne.name}.</p>
+            !model.offline && <p>{goesOn(total) || !lastOne?.last ? 'Nothing waits for you' : `Nothing waits for you. The last word came ${whenOf(lastOne.last.at, model.now)}, in ${lastOne.name}.`}</p>
           )}
           {hidden.flatMap((c) =>
             c.asks.slice(0, 1).map((a) => (
@@ -232,7 +238,7 @@ export function ProjectsPage(props: ProjectsPageProps) {
               <aside className="pj-folded" aria-label="Folded projects">
                 {folded.map((c) => (
                   <section key={c.id} data-col={c.id} aria-label={c.name} data-is={held === c.id ? 'held' : undefined}>
-                    <Head c={c} folded act={act} offline={model.offline} />
+                    <Head c={c} now={model.now} folded act={act} offline={model.offline} />
                     <HeadSays c={c} now={model.now} act={act} />
                   </section>
                 ))}
@@ -291,9 +297,11 @@ const whenOf = (at: string, now: number) => {
   return day === clock(at) ? `at ${day}` : day === 'Yesterday' ? `yesterday at ${clock(at)}` : `on ${day}`;
 };
 
+const sinceOf = (at: string, now: number) => dayOf(at, now, clock).replace('Yesterday', 'yesterday');
+
 /* ---------- one project ---------- */
 
-function Head({ c, folded, offline, act }: { c: Column; folded?: boolean; offline: boolean; act: Doing }) {
+function Head({ c, now, folded, offline, act }: { c: Column; now: number; folded?: boolean; offline: boolean; act: Doing }) {
   const says = goesOn(c);
   return (
     <header
@@ -328,9 +336,9 @@ function Head({ c, folded, offline, act }: { c: Column; folded?: boolean; offlin
       </div>
       {!folded && (
         <p>
-          {c.asks.length > 0 && <b>{c.asks.length === 1 ? '1 asks you' : `${c.asks.length} ask you`}</b>}
+          {c.asks.length > 0 && <b>{c.asks.length === 1 ? `${c.asks[0]!.name} asks you` : `${c.asks.length} chats ask you`}</b>}
           {c.failed > 0 && <b data-is="failed">{c.failed} failed</b>}
-          <span>{says || (c.asks.length || c.failed || offline ? '' : c.found ? 'Seen on this Mac' : 'Quiet')}</span>
+          <span>{says || (c.asks.length || c.failed || offline ? '' : c.found ? 'Seen on this Mac' : c.rests[0] ? `Quiet since ${sinceOf(c.rests[0].at, now)}` : 'Quiet')}</span>
         </p>
       )}
     </header>
@@ -375,14 +383,20 @@ const Whole = memo(function Whole({ at, c, now: beat, most, older, opened, held,
   const [rest, setRest] = useState(false);
   useEffect(() => setRest(false), [older]);
   const { pieces, more } = useMemo(() => fitted(c.pieces, every ? Infinity : most), [c.pieces, every, most]);
-  const fresh = c.rests.filter((r) => r.text || r.ready).length;
+  const fresh = c.rests.filter((r) => r.fresh || r.ready).length;
   const few = Math.max(FEW, Math.min(fresh, FEW + 2));
   const rows = c.rests.slice(0, !older ? few : rest ? undefined : SOME);
   const under = c.rests.length - rows.length;
   return (
     <section className="pj-col" style={{ gridColumn: at }} data-col={c.id} aria-label={c.name} data-is={held ? 'held' : undefined}>
-      <Head c={c} act={act} offline={offline} />
+      <Head c={c} now={now} act={act} offline={offline} />
       <div className="pj-work">
+        {c.order && (
+          <button className="pj-order" onClick={() => act.open({ kind: 'chat', id: c.order!.chatId })}>
+            <small>You, {dayOf(c.order.at, now, clock)}</small>
+            <span>{c.order.text}</span>
+          </button>
+        )}
         <Line pieces={pieces} now={now} opened={opened} act={act} />
         {(more > 0 || every) && (
           <button className="pj-more" aria-expanded={every} onClick={() => setEvery(!every)}>
@@ -412,8 +426,8 @@ const Whole = memo(function Whole({ at, c, now: beat, most, older, opened, held,
           ) : (
             <p className="pj-count">{c.rests.length} at rest</p>
           ))}
-        {rows.map((r) => (
-          <Resting key={r.id} r={r} now={now} opened={opened} act={act} />
+        {rows.map((r, i) => (
+          <Resting key={r.id} r={r} whole={i < few} now={now} opened={opened} act={act} />
         ))}
         {older && under > 0 && (
           <button className="pj-more" onClick={() => setRest(true)}>
@@ -524,12 +538,19 @@ function Talk({ t, opened, act }: { t: TalkRow; opened: Thing | null; act: Doing
   );
 }
 
-function Resting({ r, now, opened, act }: { r: Rest; now: number; opened: Thing | null; act: Doing }) {
+// whole: with what came out of it; else its name and its day.
+function Resting({ r, whole, now, opened, act }: { r: Rest; whole: boolean; now: number; opened: Thing | null; act: Doing }) {
+  const says = whole && r.text;
   return (
-    <button className="pj-rest" data-new={r.text ? '' : undefined} data-lit={lit(opened, { kind: 'chat', id: r.id })} onClick={() => act.open({ kind: 'chat', id: r.id })}>
+    <button className="pj-rest" data-whole={says ? '' : undefined} data-new={r.fresh || undefined} data-lit={lit(opened, { kind: 'chat', id: r.id })} onClick={() => act.open({ kind: 'chat', id: r.id })}>
+      {says && (
+        <svg width="13" height="13" viewBox="0 0 13 13" aria-hidden="true">
+          <path d="M1.5 7L5 10.5L11.5 3" />
+        </svg>
+      )}
+      {says && <Said lines={2}>{says}</Said>}
       <span className="pj-rest-name">{r.name}</span>
       {r.ready ? <b>{r.ready}</b> : <Time at={r.at}>{dayOf(r.at, now, clock)}</Time>}
-      {r.text && <Said lines={2}>{r.text}</Said>}
     </button>
   );
 }

@@ -30,6 +30,13 @@
 
 /* the line from which it all hangs */
 .pj-work{padding-bottom:36px}
+/* his order, where the line begins */
+.pj-order{position:relative;display:block;width:100%;margin-top:8px;padding:0 0 0 26px;font:var(--c-words);color:var(--c-ink1)}
+.pj-order::before{content:"";position:absolute;left:0;top:4px;width:11.5px;height:11.5px;border-radius:50%;background:var(--c-ink)}
+.pj-order::after{content:"";position:absolute;left:5px;top:12px;bottom:0;border-left:1.5px solid var(--line)}
+.pj-order small{display:block;font:var(--c-small);color:var(--c-ink3)}
+.pj-order span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.pj-order:hover span{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--c-edge)}
 .pj-line{list-style:none;margin:0;padding:0}
 .pj-line>li{position:relative;padding:16px 0 0 26px}
 .pj-line>li:not(:last-child)::after{content:"";position:absolute;left:5px;top:0;bottom:0;border-left:1.5px solid var(--line)}
@@ -79,8 +86,10 @@
 .pj-rest{display:grid;grid-template-columns:1fr auto;gap:0 12px;width:100%;padding:4px 0;font:var(--c-words);color:var(--c-ink2)}
 .pj-rest-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pj-rest b{font:var(--c-small);font-weight:500;color:var(--c-ink)}
-.pj-rest .c-said{grid-column:1/3;margin:0 0 6px}.pj-rest[data-new] .pj-rest-name{color:var(--c-ink);font-weight:500}
-.pj-rest:hover .pj-rest-name,.pj-rest[data-lit] .pj-rest-name{color:var(--c-ink);text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--c-edge)}
+.pj-rest[data-whole]{position:relative;padding:5px 0 9px 26px}.pj-rest[data-whole] .pj-rest-name{font:var(--c-small);color:var(--c-ink3)}
+.pj-rest .c-said{grid-column:1/3;margin:0;color:var(--c-ink2)}.pj-rest[data-new] .c-said{color:var(--c-ink);font-weight:500}
+.pj-rest svg{position:absolute;left:0;top:9px;fill:none;stroke:var(--c-ink3);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.pj-rest[data-new] svg{stroke:var(--c-ink)}
+.pj-rest:is(:hover,[data-lit]) .pj-rest-name{color:var(--c-ink);text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--c-edge)}
 
 /* one that is only its head */
 .pj-folded .pj-head{margin-bottom:0}
