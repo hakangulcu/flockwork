@@ -906,6 +906,15 @@ describe('accounts', () => {
     expect(saved.some((a) => a.configDir === '~/.claude-personal')).toBe(true);
   });
 
+  it('gives an account the folder and sign-in of a removed one only when it is called the same', async () => {
+    h = await startHarness();
+    const add = (name: string) => h.cmd<Account>({ type: 'add_account', provider: 'claude', name, shareSettings: false, signIn: false });
+    const old = await add('Клиент API');
+    await h.cmd({ type: 'remove_account', accountId: old.id });
+    await expect(add('Проект API')).rejects.toThrow('~/.claude-api belongs to "Клиент API", which you removed.');
+    expect((await add('Claude клиент api')).id).toBe(old.id);
+  });
+
   it('runs sign-in where status decides, handles concurrency/cancel/timeout/window-close/shutdown, and never logs URLs', async () => {
     const logs: string[] = [];
     const auths = new Map<string, ReturnType<typeof fakeAuthProcess>>();
