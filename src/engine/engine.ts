@@ -715,8 +715,8 @@ export class Engine {
         },
         unreadable: (chat, lines) => this.unreadable.got(chat, lines, 'outside'),
         used: (chat, by) => this.tally.used(chat, by),
-        wrote: (chat, entries, model) => {
-          this.tally.read(chat, entries);
+        wrote: (chat, entries, model, leftOut) => {
+          this.tally.read(chat, entries, leftOut);
           const other = !!chat.found && !!model && this.setFoundModel(chat, model);
           const between = !chat.openElsewhere && entries.length > 0; // it ran outside while nobody looked
           if (between) ranOutside(chat, this.store.lastSeq(chat.id) - entries.length + 1, this.store.lastSeq(chat.id));
@@ -879,6 +879,7 @@ export class Engine {
     // After a restart no chat process runs: every chat is loaded as it was left, and nothing is started.
     const stored = this.store.listChats();
     const used = stored.some((c) => c.found) ? this.store.usedChats() : null;
+    const cutByEnd: Chat[] = [];
     for (const chat of stored) {
       chat.removedAt ??= null; // chats stored before Remove lack it
       if (chat.found) this.sinceOlderVersion(chat, used!.has(chat.id));
@@ -913,6 +914,7 @@ export class Engine {
         });
         chat.state = 'finished_unread';
         chat.unread = true;
+        cutByEnd.push(chat);
         this.log(`${this.who(chat.id, chat)} was cut off in its turn when the app or its engine ended`);
       } else if ((chat.state === 'account_limit' && !chat.limitResetsAt) || chat.state === 'starting') {
         // Without a reset time the next turn finds out again. A start had no turn yet.
@@ -1007,6 +1009,7 @@ export class Engine {
       },
       emit: (event) => this.emit(event),
     });
+    this.tally.cutByEnd(cutByEnd);
     this.onEvent((e) => this.tally.hears(e));
     for (const p of this.emptyFound()) this.dropProject(p);
     this.finder.start(); // first: what it read serves the follower's look too
@@ -1966,6 +1969,8 @@ export class Engine {
   // A turn whose CLI cannot say any more that it ended. Goes in front of the note or error that tells the user.
   private endsCut(chatId: Id, cut: TurnCut): void {
     this.transcript(chatId, { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null, cut });
+    const chat = this.chats.get(chatId) ?? this.removed.get(chatId);
+    if (chat) this.tally.cut(chat, cut === 'limit');
   }
 
   private transcriptAt(chatId: Id, at: string, item: TranscriptItem): void {
@@ -2622,7 +2627,7 @@ export class Engine {
           outputTokens: event.usage.outputTokens,
           ...cutAs(this.atLimit.cutsTurn(chat) ? 'limit' : r.interrupting || event.error === INTERRUPTED_HERE ? 'interrupted' : r.refusalStopped ? 'stopped' : event.error ? 'error' : null),
         });
-        this.tally.turn(chat, event.usage, !!event.resultText.trim() && !r.commandTurn);
+        this.tally.turn(chat, event.usage, r.commandTurn ? 'command' : this.atLimit.cutsTurn(chat) ? 'limit' : 'model');
         this.onTurnEnd(chat, r, event);
         if (chat.taskId) {
           // Only the coder's turns (its subagents' edits come through it) say where the code is.
@@ -7085,7 +7090,7 @@ export class Engine {
   private keepLines(chat: Chat, sessionId: string, transcript: ImportedTranscript | null, add: (at: string, item: TranscriptItem) => void): void {
     if (transcript?.truncated) add(transcript.entries[0]?.at ?? this.iso(), { type: 'note', text: 'Earlier messages from this outside chat were left out.' });
     for (const e of transcript?.entries ?? []) add(e.at, e.item);
-    this.tally.read(chat, transcript?.entries ?? []);
+    this.tally.read(chat, transcript?.entries ?? [], !!transcript?.truncated);
     ranOutside(chat, 1, chat.found || chat.openElsewhere ? null : this.store.lastSeq(chat.id));
     this.saveChat(chat);
     this.keepCost(sessionId, transcript);
@@ -8359,7 +8364,7 @@ export class Engine {
         this.saveChat(chat);
         this.store.atomic(() => {
           for (const e of fresh) this.transcriptAt(chat.id, e.at, e.item);
-          this.tally.read(chat, fresh, account.id);
+          this.tally.read(chat, fresh, !!transcript?.truncated && fresh.length === transcript.entries.length, account.id);
           const last = this.store.lastSeq(chat.id);
           if (prev.found || fresh.length || chat.openElsewhere) ranOutside(chat, prev.found ? 1 : last - fresh.length + 1, chat.openElsewhere ? null : last);
           this.saveChat(chat);

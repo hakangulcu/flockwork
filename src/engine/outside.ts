@@ -224,7 +224,7 @@ export interface OutsideDeps {
   emitChat(chat: Chat): void;
   appendTranscriptAt(chatId: Id, at: IsoTime, item: TranscriptItem): void;
   markCompacted(chatId: Id): void;
-  wrote(chat: Chat, entries: readonly ImportedTranscriptEntry[], model: string | null): void; // new lines of an outside run, and the model they name
+  wrote(chat: Chat, entries: readonly ImportedTranscriptEntry[], model: string | null, leftOut: boolean): void; // new lines of an outside run, the model they name, and whether there were more in front of them
   unreadable(chat: Chat, lines: readonly UnreadableLine[]): void; // of what an outside CLI wrote
   used(chat: Chat, by: readonly Used[]): void; // by its agents (Gemini)
   log(line: string): void;
@@ -821,9 +821,10 @@ export class OutsideFollower {
       if (own === 'idle' && !fresh.length) unreadable = []; // the app's own CLI wrote them, and has said so
     }
 
+    const leftOut = read.truncated && fresh.length > 0 && (mode === 'append' || (!!prev?.floor && fresh.length === parsed.entries.length));
     // Transcript, cost and cursor in one transaction, so a crash never doubles a line.
     this.deps.store.atomic(() => {
-      if (read.truncated && fresh.length && (mode === 'append' || (prev?.floor && fresh.length === parsed.entries.length))) {
+      if (leftOut) {
         this.deps.appendTranscriptAt(chat.id, fresh[0]!.at, { type: 'note', text: 'Earlier messages from this outside chat were left out.' });
       }
       for (const e of fresh) this.deps.appendTranscriptAt(chat.id, e.at, e.item);
@@ -844,7 +845,7 @@ export class OutsideFollower {
       if (lastTurnAt) chat.lastTurnAt = lastTurnAt;
       this.deps.saveChat(chat);
     }
-    if (fresh.length) this.deps.wrote(chat, fresh, parsed.model);
+    if (fresh.length) this.deps.wrote(chat, fresh, parsed.model, leftOut);
     if (followed) entry.claude?.heard(read.lines, parsed.entries);
     if (followed && provider === 'gemini') {
       if (fresh.length) this.agyStarts(chat, entry, fresh);

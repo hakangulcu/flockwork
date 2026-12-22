@@ -32,7 +32,7 @@ import { permissionRank } from '../../shared/local.js';
 import type { Effort, ImageRef, LimitWindow, PermissionMode, SlashCommand } from '../../shared/protocol.js';
 import { AccountQuestion } from './claude-account.js';
 import { ClaudeAgents } from './claude-agents.js';
-import { EDIT_TOOLS, QUESTION_TOOL, epochToIso, findTranscript, num, ownPids, toQuestions, toolResult, type Json } from './claude-common.js';
+import { EDIT_TOOLS, QUESTION_TOOL, epochToIso, findTranscript, num, ownPids, toQuestions, toolResult, usedBy, type Json } from './claude-common.js';
 import type { HookCall } from './claude-hooks.js';
 import { InputLine } from './claude-line.js';
 import { parseClaudeLimit } from './claude-usage.js';
@@ -843,6 +843,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       const input = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
       this.spent.set(String(message.id), { input, cached: u.cache_read_input_tokens ?? 0, output: u.output_tokens ?? 0 });
       this.contextTokens = input + (u.cache_read_input_tokens ?? 0) + (u.output_tokens ?? 0);
+      const used = this.turnOpen && usedBy(message, new Date().toISOString());
+      if (used) this.emit({ type: 'used', by: [used] });
     }
     for (const block of Array.isArray(message.content) ? message.content : []) {
       if (block?.type === 'tool_use') {

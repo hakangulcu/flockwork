@@ -154,7 +154,7 @@ export type ChatProcessEvent =
   | { type: 'state'; state: 'working' | 'needs_permission' | 'idle' }
   // earlierText: final texts the turn had already when a message sent during it made it go on; resultText is the last.
   | { type: 'turn_end'; resultText: string; earlierText?: string; error?: string; usage: TurnUsage } // error: the turn broke off with it
-  | { type: 'used'; by: Used[] } // Gemini: by the chat's agents, as no turn_end has it; of Claude's their files tell (agent-files.ts)
+  | { type: 'used'; by: Used[] } // Claude: a reply of the turn that runs, for when no turn_end comes. Gemini: by the chat's agents, as no turn_end has it; of Claude's their files tell (agent-files.ts)
   | { type: 'works' } // the chat's main model wrote, thought or called a tool: not a subagent, a tool's result, an error or a limit
   // The CLI ended a prompt without an error and goes on in the same turn with what `waits` there: the model has read and
   // answered what else was sent into this turn.

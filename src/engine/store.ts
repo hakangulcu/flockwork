@@ -93,11 +93,11 @@ const MIGRATIONS: string[] = [
   `
   CREATE TABLE IF NOT EXISTS used (
     id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, account_id TEXT NOT NULL, at INTEGER NOT NULL,
-    input INTEGER, output INTEGER, cached INTEGER, cost REAL, fixed INTEGER NOT NULL, agent TEXT
+    input INTEGER, output INTEGER, cached INTEGER, cost REAL, fixed INTEGER NOT NULL, agent TEXT, task_id TEXT
   ) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS agent_files (file TEXT PRIMARY KEY, read_to INTEGER NOT NULL, at INTEGER NOT NULL);
   CREATE TABLE IF NOT EXISTS worked (
-    chat_id TEXT NOT NULL, account_id TEXT NOT NULL, slot INTEGER NOT NULL, ms INTEGER NOT NULL, PRIMARY KEY (chat_id, account_id, slot)
+    chat_id TEXT NOT NULL, task_id TEXT NOT NULL, account_id TEXT NOT NULL, slot INTEGER NOT NULL, ms INTEGER NOT NULL, PRIMARY KEY (chat_id, task_id, account_id, slot)
   ) WITHOUT ROWID;
   CREATE TABLE IF NOT EXISTS limit_marks (account_id TEXT NOT NULL, period TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (account_id, period));
   CREATE TABLE IF NOT EXISTS task_progress (task_id TEXT PRIMARY KEY, data TEXT NOT NULL);
@@ -177,6 +177,7 @@ const parse = <T>(row: Row | undefined): T | undefined => (row ? (JSON.parse(Str
 
 export class Store {
   readonly db: DatabaseSync;
+  private readonly file: string;
   private inAtomic = false;
   private keepNow = false; // this transaction holds something that must not be lost
 
@@ -185,7 +186,8 @@ export class Store {
   // never a part of a transaction: a chat then reads a message twice. What must not be lost waits for the disk (keep).
   constructor(dataDir: string) {
     mkdirSync(dataDir, { recursive: true });
-    this.db = new DatabaseSync(path.join(dataDir, 'orchestrator.db'));
+    this.file = path.join(dataDir, 'orchestrator.db');
+    this.db = new DatabaseSync(this.file);
     this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 2000;');
     this.migrate();
   }
@@ -207,6 +209,14 @@ export class Store {
         throw err;
       }
     }
+  }
+
+  // All as it is now, to read in pieces while the engine writes on. Whoever takes it closes it.
+  asItIs(): DatabaseSync {
+    const db = new DatabaseSync(this.file, { readOnly: true });
+    db.exec('BEGIN');
+    db.prepare('SELECT 1 FROM settings LIMIT 1').get(); // it begins with the first read
+    return db;
   }
 
   close(): void {

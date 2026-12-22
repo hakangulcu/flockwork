@@ -6,7 +6,7 @@ import type { AppState, Chat, EngineEvent, Task } from '../../src/shared/protoco
 import type { ImportedTranscriptEntry } from '../../src/engine/adapters/types.js';
 import { Store } from '../../src/engine/store.js';
 import { Tally, lastChange } from '../../src/engine/tally.js';
-import { git, startHarness, type Harness } from './harness.js';
+import { gate, git, startHarness, type Harness } from './harness.js';
 
 let h: Harness | undefined;
 afterEach(() => h?.close());
@@ -57,7 +57,7 @@ it('takes a session file that is read again, or copied, only once', async () => 
   tally.read(chat('one'), [line('m1', 1), line('m1', 30), line('m2', 4)]);
   tally.read(chat('fork'), [line('m1', 30), line('m2', 4), line('m3', 6)]);
   const { use } = tally.state();
-  expect(use.chats.map((c) => [c.chatId, c.today])).toEqual([
+  expect(use!.chats.map((c) => [c.chatId, c.today])).toEqual([
     ['one', { tokens: { input: 10, output: 34, cached: 100 }, workMs: 0 }],
     ['fork', { tokens: { input: 5, output: 6, cached: 50 }, workMs: 0 }],
   ]);
@@ -91,14 +91,151 @@ it('counts the agents of a chat from their own files while they still work, also
   reply('workflows/wf_1/agent-y.jsonl', 'm3', 50);
   await look(tally);
   const all = { tokens: { input: 30, output: 1_450, cached: 1_500 }, agents: 2, workMs: 0 };
-  expect(tally.state().use.tasks[0]!.week).toMatchObject({ ...all, workMs: expect.any(Number) });
-  expect(tally.state().use.accounts.find((a) => a.accountId === 'a')!.week.tokens).toEqual(all.tokens);
+  expect(tally.state().use!.tasks[0]!.week).toMatchObject({ ...all, workMs: expect.any(Number) });
+  expect(tally.state().use!.accounts.find((a) => a.accountId === 'a')!.week.tokens).toEqual(all.tokens);
   tally.shutdown();
   store.close();
   chat = { ...chat, accountId: 'a', sessionId: 's-1' };
   tally = open((store = new Store(path.join(h.dataDir, 'own'))));
   await look(tally);
-  expect(tally.state().use.tasks[0]!.week).toMatchObject({ tokens: all.tokens, agents: 2 });
+  expect(tally.state().use!.tasks[0]!.week).toMatchObject({ tokens: all.tokens, agents: 2 });
+  tally.shutdown();
+  store.close();
+
+  chat = { ...chat, state: 'idle', found: 'terminal', createdAt: new Date().toISOString() } as Chat; // found while it rests: it may never work again
+  store = new Store(path.join(h.dataDir, 'found'));
+  tally = new Tally({ store, now: Date.now, chat: () => chat, chats: () => [], tasks: new Map(), provider: () => 'claude', sessionFile: () => session, emit: () => {} });
+  tally.hears({ type: 'chat', chat });
+  const at = new Date().toISOString();
+  tally.read(chat, [{ at, key: 'k', item: { type: 'assistant_text', text: 'x' }, use: { id: 'own', at, input: 1, output: 1, cached: null } }]);
+  await look(tally);
+  expect(tally.state().use!.chats[0]!.week).toMatchObject({ tokens: { output: 1 + 9_000 + all.tokens.output }, agents: 2 });
+  tally.shutdown();
+  store.close();
+});
+
+it('says "at least" of a turn that was cut, by a stop or a crash, unless the CLI told of its replies, also when the app closed in it', async () => {
+  h = await startHarness();
+  const task = (await h.setup({ Mute: 'Claude Work', Tells: 'Claude Personal', Quit: 'Claude Work' }, { task: true })).taskId!;
+  const ids = Object.fromEntries(['Mute', 'Tells', 'Quit'].map((n) => [n, h!.chat(n).id]));
+  const never = gate();
+  const at = new Date().toISOString();
+  for (const n of ['Mute', 'Tells', 'Quit'])
+    h.scripts.set(n, async (_, ctx) => {
+      (h!.engine as unknown as { chats: Map<string, Chat> }).chats.get(ids[n]!)!.runs = 'screen'; // there it tells of whole replies
+      if (n !== 'Mute') ctx.emit({ type: 'used', by: [{ id: `r ${n}`, at, input: 5, output: 2, cached: null }] });
+      ctx.emit({ type: 'item', item: { type: 'assistant_text', text: 'long work' } });
+      await never.promise;
+      return '';
+    });
+  const begins = async (n: string) => {
+    await h!.cmd({ type: 'send', chatId: ids[n]!, text: 'Go' });
+    await h!.waitFor(() => h!.events.some((e) => e.type === 'transcript' && e.event.chatId === ids[n] && e.event.item.type === 'assistant_text'), `${n} works`);
+  };
+  const today = (n: string) => h!.engine.snapshot().use!.chats.find((c) => c.chatId === ids[n])?.today;
+  await begins('Mute');
+  await h.cmd({ type: 'stop_chat', chatId: ids.Mute! });
+  await begins('Tells');
+  h.proc('Tells').emit({ type: 'exit', code: 1, error: 'boom' });
+  expect(today('Mute')).toMatchObject({ tokens: null, gaps: true });
+  expect(today('Tells')).toMatchObject({ tokens: { input: 5, output: 2 } });
+  expect(today('Tells')).not.toHaveProperty('gaps');
+  h.claude.turnUsage = { inputTokens: null, outputTokens: null };
+  h.scripts.set('Tells', () => '');
+  await h.cmd({ type: 'send', chatId: ids.Tells!, text: 'Go' });
+  await h.waitFor(() => today('Tells')?.gaps, 'a turn without a word and without a number is a gap too');
+
+  await begins('Quit');
+  expect(today('Quit')).not.toHaveProperty('gaps');
+  await h.close(true);
+  h = await startHarness({ dataDir: h.dataDir });
+  expect(today('Quit')).toMatchObject({ tokens: { input: 5, output: 2 } });
+  expect(today('Quit')).not.toHaveProperty('gaps');
+  expect(used(h.engine.snapshot(), task)).toMatchObject({ input: 10 });
+}, 30_000);
+
+it('counts for a task what a chat used in it: not what it did before it was imported, and also after the task is finished', async () => {
+  h = await startHarness();
+  const { projectId, taskId } = (await h.setup({}, { task: true })) as { projectId: string; taskId: string };
+  const accountId = h.account('Claude Work').id;
+  const at = new Date(Date.now() - 5 * 60_000).toISOString();
+  h.claude.existing = [{ accountId, sessionId: 's9', cwd: h.repo, title: 'Old', model: 'sonnet', lastUsedAt: at, openElsewhere: false } as never];
+  h.claude.transcripts.set('s9', { entries: [{ at, key: 'k', item: { type: 'assistant_text', text: 'x' }, use: { id: 'm9', at, input: 500_000, output: 9_000, cached: null } }], truncated: true, userPrompts: [], model: 'sonnet' } as never);
+  await h.cmd({ type: 'import_chats', projectId, taskId, items: [{ accountId, sessionId: 's9' }] } as never);
+  const chatId = h.engine.snapshot().chats.find((c) => c.taskId === taskId)!.id;
+  expect(used(h.engine.snapshot(), taskId)).toBeUndefined();
+  // Lines of the last days were left out, so there was more.
+  expect(h.engine.snapshot().use!.chats.find((c) => c.chatId === chatId)!.week).toMatchObject({ tokens: { input: 500_000 }, gaps: true });
+  await h.cmd({ type: 'send', chatId, text: 'Go' });
+  await h.waitFor(() => used(h!.engine.snapshot(), taskId)?.input === 1, 'its first turn in the task');
+
+  let now = Date.now();
+  const store = new Store(path.join(h.dataDir, 'own'));
+  let chat = { id: 'c', name: 'c', taskId: 't', accountId: 'a', sessionId: 's', found: 'terminal', createdAt: new Date(now).toISOString() } as unknown as Chat;
+  const tasks = new Map([['t', { id: 't', createdAt: new Date(now - 3_600_000).toISOString() } as Task]]);
+  const tally = new Tally({ store, now: () => now, chat: () => chat, chats: () => [chat], tasks, provider: () => 'claude', sessionFile: () => null, emit: () => {} });
+  const line = (id: string, when: number): ImportedTranscriptEntry => ({ at: new Date(when).toISOString(), key: id, item: { type: 'assistant_text', text: 'x' }, use: { id, at: new Date(when).toISOString(), input: 1, output: 1, cached: null } });
+  tally.read(chat, [line('before', now - 7_200_000), line('in it', now - 60_000)]); // it was found at work in the folder of the task
+  now += 60_000;
+  chat = { ...chat, taskId: null }; // finish_task leaves it where the user has it open
+  tally.hears({ type: 'chat', chat });
+  tally.read(chat, [line('late', now - 1_000), line('after', now + 1_000)]);
+  const { use } = tally.state();
+  expect([use!.tasks[0]!.week.tokens!.input, use!.chats.length, use!.chats[0]!.week.tokens!.input]).toEqual([2, 1, 4]);
+  tally.shutdown();
+  store.close();
+}, 30_000);
+
+it('starts without waiting for what was kept, and takes a long past in pieces: nothing twice, nothing lost', async () => {
+  h = await startHarness();
+  await h.setup({});
+  const now = Date.now();
+  const store = new Store(path.join(h.dataDir, 'own'));
+  const chat = { id: 'c0', name: 'c', taskId: null, accountId: 'a', sessionId: 's', createdAt: new Date(now).toISOString() } as unknown as Chat;
+  const open = () => new Tally({ store, now: Date.now, chat: () => chat, chats: () => [], tasks: new Map(), provider: () => 'claude', sessionFile: () => null, emit: () => {} });
+  const { db } = store;
+  const count = () => Number((db.prepare('SELECT count(*) AS n FROM used').get() as { n: number }).n);
+  const put = db.prepare('INSERT INTO used (id, chat_id, account_id, at, input, output, cached, cost, fixed, agent, task_id) VALUES (?, ?, ?, ?, 1, 1, NULL, 0, 0, NULL, ?)');
+  store.atomic(() => {
+    for (let i = 0; i < 5_000; i++) put.run(`m${i}`, `c${i % 5}`, 'a', now, i % 5 ? 't' : null);
+    for (let i = 0; i < 1_000; i++) put.run(`old${i}`, 'c0', 'a', now - 9 * 86_400_000, null);
+  });
+  const total = (t: Tally) => t.state().use?.accounts[0]?.week.tokens?.input;
+  let tally = open();
+  expect(tally.state().use).toBeUndefined(); // half of it would be a wrong number
+  const at = new Date(now).toISOString();
+  const lines = Array.from({ length: 3_000 }, (_, i): ImportedTranscriptEntry => ({ at, key: `${i}`, item: { type: 'thinking', text: '' }, use: { id: `m${i + 4_000}`, at, input: 1, output: 1, cached: null } }));
+  tally.read(chat, lines);
+  await h.waitFor(() => total(tally) === 7_000 && count() === 7_000, 'all of it, and the old ones are gone');
+  tally.read(chat, lines.map((l) => ({ ...l, use: { ...l.use!, id: `x${l.key}` } })));
+  expect(count()).toBeLessThan(10_000);
+  tally.shutdown();
+  tally = open();
+  await h.waitFor(() => total(tally) === 10_000, 'the app closed in between');
+  tally.shutdown();
+  store.close();
+}, 30_000);
+
+it('takes a commit that says nothing from git, and none that was not made', async () => {
+  h = await startHarness();
+  await h.setup({});
+  const { repo } = h;
+  const store = new Store(path.join(h.dataDir, 'own'));
+  const chat = { id: 'c', name: 'Coder', taskId: 't', accountId: 'a', cwd: repo } as unknown as Chat;
+  const tally = new Tally({ store, now: Date.now, chat: () => chat, chats: () => [chat], tasks: new Map([['t', { id: 't', status: 'open' } as Task]]), provider: () => 'claude', sessionFile: () => null, emit: () => {} });
+  const run = (command: string, act = () => {}) => {
+    const say = (item: object) => tally.hears({ type: 'transcript', event: { chatId: 'c', seq: 1, at: new Date().toISOString(), item } } as EngineEvent);
+    say({ type: 'tool_call', callId: command, name: 'Bash', input: { command }, subagentOf: null });
+    act();
+    say({ type: 'tool_result', callId: command, ok: true, text: '' });
+  };
+  git(repo, 'commit', '--quiet', '--allow-empty', '--date=2026-12-01T10:00:00', '-m', 'Long ago');
+  await new Promise((r) => setTimeout(r, 2_100)); // git knows whole seconds only
+  run('git merge --abort');
+  await new Promise((r) => setTimeout(r, 500));
+  expect(tally.state().progress).toEqual([]);
+  run('git commit -q -m Quiet', () => git(repo, 'commit', '--quiet', '--allow-empty', '-m', 'Quiet'));
+  await h.waitFor(() => tally.state().progress[0]?.last?.text === 'Quiet', 'the commit');
   tally.shutdown();
   store.close();
 });
