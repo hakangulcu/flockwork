@@ -717,6 +717,17 @@ export class Store {
     return new Set(rows.flatMap((r) => (r.id ? [String(r.id)] : [])));
   }
 
+  // The permission requests since the end of the chat's last turn that nothing closed.
+  openPermissions(chatId: Id): string[] {
+    const ofType = (type: string) => `chat_id = ? AND json_extract(item, '$.type') = '${type}'`;
+    const since = `seq > (SELECT COALESCE(MAX(seq), 0) FROM transcript WHERE ${ofType('turn_end')} AND json_extract(item, '$.type') IN ('user_text', 'turn_end'))`;
+    const id = `json_extract(item, '$.requestId')`;
+    const rows = this.db
+      .prepare(`SELECT ${id} AS id FROM transcript WHERE ${ofType('permission_request')} AND ${since} AND ${id} NOT IN (SELECT ${id} FROM transcript WHERE ${ofType('permission_closed')} AND ${since})`)
+      .all(chatId, chatId, chatId, chatId) as Row[];
+    return rows.map((r) => String(r.id));
+  }
+
   // What the transcript of a chat has of its agents: their calls and results ("<type> <call id>"), and the last state of each.
   agentLines(chatId: Id): { steps: Set<string>; states: Map<string, string> } {
     const rows = this.db

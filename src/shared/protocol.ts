@@ -689,7 +689,8 @@ export type TranscriptItem =
   // The end of a turn that the app ran; what ran outside has none. costUsd: this turn's. cut: it did not end by itself: the
   // user stopped the chat, somebody interrupted it, its account was at a limit, it broke off with an error, or the app quit.
   // ranOn: the account and model the chat was on when it ended. Missing: from before 45, or cut by the quit of the app.
-  | { type: 'turn_end'; costUsd: number | null; inputTokens: number | null; outputTokens: number | null; cut?: 'stopped' | 'interrupted' | 'limit' | 'error' | 'quit'; ranOn?: { accountId: Id; model: string } }
+  // open: requests that stay open after it, of agents that work on.
+  | { type: 'turn_end'; costUsd: number | null; inputTokens: number | null; outputTokens: number | null; cut?: 'stopped' | 'interrupted' | 'limit' | 'error' | 'quit'; ranOn?: { accountId: Id; model: string }; open?: string[] }
   // A command the user ran in the chat's folder, and how it ended: exitCode null when a signal ended it or it never started.
   // ended: why the app ended it, e.g. because the user pressed Esc. text: what it printed, without its middle when long.
   | { type: 'shell'; id: Id; command: string }

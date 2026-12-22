@@ -40,7 +40,7 @@ import { CLI_TAG } from './claude-history.js';
 import type { HookCall } from './claude-hooks.js';
 import { InputLine } from './claude-line.js';
 import { parseClaudeLimit } from './claude-usage.js';
-import { ASKS_FIRST, CliScreen, INTERRUPTED, TRUST, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
+import { ASKS_FIRST, BACKGROUND, CliScreen, INTERRUPTED, TRUST, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
 import { capText, parseLine, realPath, slashName } from './common.js';
 import { type ChatAtRest, type ChatProcess, type PromptImage, TOOL_TIMEOUT_MS } from './types.js';
 import { CLAUDE_FILE_LINES, TurnLines, failedOn } from './unreadable.js';
@@ -75,6 +75,15 @@ export function typed(text: string): string {
   if (safe.endsWith('\\')) safe += ' ';
   const lines = safe.split(/\r\n|\r|\n/);
   return `${lines.map((l) => (l.match(PIECE) ?? ['']).map(paste).join('')).join('\n')}\r`;
+}
+
+interface Request {
+  call: HookCall;
+  tool: string;
+  input: Json;
+  agent: string | null; // whose it is, if not the chat's own
+  at: number;
+  shown: boolean; // the CLI has said since that it waits
 }
 
 export interface ScreenChatOptions {
@@ -132,8 +141,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private next: string[] = []; // after that: what had waited in the CLI, and runs now
   private atWork = ''; // the prompt that runs
   private limitMenu: number | null = null; // the CLI's own question at the account's limit: when to close it
-  // shown: the CLI has said since that it waits.
-  private readonly requests = new Map<string, { call: HookCall; tool: string; input: Json; at: number; shown: boolean }>();
+  private readonly requests = new Map<string, Request>();
+  private allowed: Request[] = []; // answered in the app, and the tool has not run yet
   private freeSeen = 0; // how often in a row no question stood on its screen while requests were open
   // PreToolUse calls held while the app types, so that no permission can open; with the answer to each.
   private readonly tools = new Map<HookCall, Json | undefined>();
@@ -158,6 +167,9 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   private chosen: PermissionMode; // the mode outside of plan mode
   private stricterAt = 0; // when the CLI said, unasked, that it asks (manual or accept_edits)
+  private owed = false; // the user chose a stricter one in the app: it counts after the restart
+  private saidMode = ''; // by the CLI's last hook, in its own words
+  private modeKey = false; // Shift+Tab since the CLI last said another one
   private mayPlan = false; // in plan mode the CLI may use another model, which is no choice of the user
 
   private readonly lookTimer: NodeJS.Timeout;
@@ -230,12 +242,25 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   async setEffort(): Promise<'restart'> {
     return 'restart';
   }
-  async setPermissionMode(): Promise<'restart'> {
+  async setPermissionMode(mode: PermissionMode): Promise<'restart'> {
+    this.owed = permissionRank(mode) < permissionRank(this.chosen);
     return 'restart';
+  }
+
+  // Outside of plan mode: it goes back to that by itself.
+  get runsIn(): PermissionMode {
+    return this.chosen;
   }
 
   canRestart(): boolean {
     return this.ready && !this.turnOpen && !this.background && this.line.clear && !this.justTyped() && this.status() !== 'waiting';
+  }
+
+  restartNeeds(): string | null {
+    if (!this.ready || this.turnOpen || this.requests.size) return null;
+    if (this.status() === 'waiting') return 'A menu is open on its screen. Close it there.';
+    if (!this.line.clear) return 'Something may be half typed on its screen. Clear the line with Ctrl+C.';
+    return this.background ? BACKGROUND : null;
   }
 
   // Its own word, that it is idle, also covers a command behind its turn ('shell').
@@ -330,7 +355,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     if (!this.menuOpen()) this.touched = true;
     this.limitMenu = null; // the user answers it, or has
     if (this.busy && (keys === '\x1b' || keys === '\x03')) this.escaped = true;
-    if (keys.includes('\x1b[Z')) this.mayPlan = true; // Shift+Tab: the next hook tells the mode
+    if (keys.includes('\x1b[Z')) this.mayPlan = this.modeKey = true; // Shift+Tab: the next hook tells the mode
   }
 
   protected blocked(): string | null {
@@ -365,8 +390,9 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     const status = open.length ? this.status() : null;
     if (status === null || this.menuOpen(status)) this.freeSeen = 0;
     else if (++this.freeSeen >= 2) {
-      for (const [id] of open) {
+      for (const [id, r] of open) {
         this.granted = true; // it may have been a yes, for the rest of the session too
+        this.allowed.push(r); // when that tool is done, it closes no other request like it
         this.closeRequest(id);
       }
     }
@@ -573,6 +599,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       case 'SubagentStart':
         return this.agents.started(body);
       case 'SubagentStop':
+        this.closeRequests((r) => r.agent === String(body.agent_id));
         return this.agents.stopped(body);
       case 'Stop':
         this.background = Array.isArray(body.background_tasks) ? body.background_tasks.length : 0;
@@ -620,13 +647,13 @@ export class ScreenChat extends CliScreen implements ChatProcess {
         if (offset === 0) for (const u of readLineUuids(file)) uuids.add(u);
         this.lineFilter = { uuids, beforeMs: firstTail ? this.startedAt : Date.now(), inPrefix: true };
         // Tell /branch or /fork apart from /resume of another session: by hook source, late file (not on disk yet),
-        // or shared copied uuids / derived-from pointing to the previous session.
+        // or shared copied uuids.
         if (switching) {
           branched =
             body.source === 'branch' ||
             body.source === 'fork' ||
             offset === 0 ||
-            sharesHistory(file, prevUuids, this.sessionId);
+            sharesHistory(file, prevUuids);
         }
       }
     }
@@ -703,7 +730,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     if (typeof now.mode === 'string') this.mayPlan = (this.mode = now.mode) === 'plan';
     if (typeof now.model === 'string' && !this.mayPlan) this.shown.model = now.model;
     if (typeof now.effort === 'string') this.shown.effort = now.effort;
-    if (typeof now.mode === 'string') {
+    if (typeof now.mode === 'string' && this.modeCounts(now.mode)) {
       const mode: PermissionMode = ['auto', 'bypassPermissions'].includes(now.mode)
         ? 'auto'
         : now.mode === 'acceptEdits'
@@ -726,7 +753,17 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       ...(was.effort && effort !== was.effort ? { effort: effort as Effort } : {}),
       ...(mode !== was.mode ? { permissionMode: mode } : {}),
     };
+    if (changed.permissionMode) this.owed = false;
     if (Object.keys(changed).length) this.emit({ type: 'settings', ...changed });
+  }
+
+  // While a stricter mode waits for the restart, only one that the user goes to with Shift+Tab takes its place. Plan mode
+  // does not: from there the CLI goes back to the looser one by itself.
+  private modeCounts(mode: string): boolean {
+    const byKey = mode !== this.saidMode && this.modeKey;
+    if (mode !== this.saidMode) this.modeKey = false;
+    this.saidMode = mode;
+    return !this.owed || (byKey && mode !== 'plan');
   }
 
   // The main model wrote or called a tool. Without a prompt before it, the CLI goes on by itself: it answers what a
@@ -780,7 +817,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     const requestId = randomUUID();
     const tool = String(call.body.tool_name);
     const input = (call.body.tool_input ?? {}) as Json;
-    this.requests.set(requestId, { call, tool, input, at: Date.now(), shown: false });
+    this.requests.set(requestId, { call, tool, input, agent: agentOf(call.body), at: Date.now(), shown: false });
     this.releaseKeys(); // the next ones answer it
     call.onDropped(() => this.closeRequest(requestId));
     if (tool === QUESTION_TOOL) {
@@ -799,8 +836,13 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     const request = this.requests.get(requestId);
     if (!request) return;
     this.requests.delete(requestId);
+    if (decision.behavior === 'allow') this.allowed.push(request);
     request.call.reply({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } });
-    if (this.state === 'needs_permission' && !this.asking()) this.setState('working');
+    this.answered();
+  }
+
+  private answered(): void {
+    if (this.state === 'needs_permission' && !this.asking()) this.setState(this.turnOpen ? 'working' : 'idle'); // of an agent that works on after the turn
   }
 
   private closeRequest(requestId: string, answer?: string): void {
@@ -809,11 +851,12 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.requests.delete(requestId);
     request.call.reply(); // nobody waits for it any more
     this.emit({ type: 'request_closed', requestId, ...(answer ? { answer } : {}) });
-    if (this.state === 'needs_permission' && !this.asking()) this.setState('working');
+    this.answered();
   }
 
-  private closeRequests(): void {
-    for (const id of [...this.requests.keys()]) this.closeRequest(id);
+  private closeRequests(which: (r: Request) => boolean): void {
+    this.allowed = this.allowed.filter((r) => !which(r));
+    for (const [id, r] of [...this.requests]) if (which(r)) this.closeRequest(id);
   }
 
   private asking(): boolean {
@@ -824,10 +867,13 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private answeredThere(body: Json): void {
     const input = (body.tool_input ?? {}) as Json;
     const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+    const isFor = (r: Request) =>
+      r.tool === body.tool_name && r.agent === agentOf(body) && (r.tool === QUESTION_TOOL ? same(r.input.questions, input.questions) : same(r.input, input)); // a question's comes back with the answers in it
+    const here = this.allowed.findIndex(isFor);
+    if (here >= 0) return void this.allowed.splice(here, 1);
     for (const [id, r] of this.requests) {
-      if (r.tool !== body.tool_name) continue;
-      const question = r.tool === QUESTION_TOOL; // its input comes back with the answers in it
-      if (question ? !same(r.input.questions, input.questions) : !same(r.input, input)) continue;
+      if (!isFor(r)) continue;
+      const question = r.tool === QUESTION_TOOL;
       if (!question) this.granted = true;
       const byUser = question && this.line.lastKey > r.at;
       return this.closeRequest(id, byUser ? Object.values((input.answers ?? {}) as Json).join('; ') : undefined);
@@ -1006,7 +1052,9 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private cliDone(text: string, error?: string, limit = false, parsedLimit: { model: string | null; resetsAt: string | null } | null = null): void {
     this.busy = false;
     this.dropped = null;
-    this.closeRequests();
+    // An agent that works on still waits for the answer, unless what ended the prompt ended that too.
+    const all = limit || this.interrupting || error === INTERRUPTED;
+    this.closeRequests((r) => all || !r.agent || !this.agents.works(r.agent));
     if (limit) this.limitMenu = Date.now() + MENU_MS;
     const goesOn = this.unread.length > 0;
     if (this.interrupting) {
@@ -1037,6 +1085,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     const odd = this.turnLines.ends();
     if (!error) this.unreadable(...odd);
     const spent = [...this.spent.values()];
+    const open = [...this.requests].flatMap(([id, r]) => (r.agent ? [id] : []));
     const sum = (of: 'input' | 'cached' | 'output') => (spent.length ? spent.reduce((n, s) => n + s[of], 0) : null);
     const before = this.costSoFar ?? 0;
     const costUsd = this.cost === null ? null : this.cost >= before ? this.cost - before : this.cost;
@@ -1054,6 +1103,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       resultText,
       ...(this.earlier.length ? { earlierText: this.earlier.join('\n\n') } : {}),
       ...(error ? { error } : {}),
+      ...(open.length ? { open } : {}),
       usage: {
         inputTokens: sum('input'),
         outputTokens: sum('output'),
@@ -1065,7 +1115,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
         replies: [...this.spent.keys()],
       },
     });
-    if (!this.turnOpen) this.setState('idle'); // a listener may already have started the next prompt
+    if (!this.turnOpen) this.setState(this.asking() ? 'needs_permission' : 'idle'); // a listener may already have started the next prompt
   }
 
   // A slash command of the app that the CLI ran by itself, without the model.
@@ -1133,6 +1183,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   }
 }
 
+const agentOf = (body: Json): string | null => (body.agent_id ? String(body.agent_id) : null);
 const rests = (status: string | null): boolean => status === 'idle' || status === 'shell'; // no turn runs
 
 const isStop = (m: Json): boolean => m.type === 'user' && !m.isSidechain && (!!m.interruptedMessageId || /^\s*\[Request interrupted by user/.test(textOf(m.message?.content)));
@@ -1151,14 +1202,13 @@ function readLineUuids(file: string | null): Set<string> {
   return ids;
 }
 
-// True when `file` holds copied lines from the previous session (shared uuid or derived-from metadata).
-function sharesHistory(file: string, prevUuids: ReadonlySet<string>, prevSessionId: string): boolean {
+// True when `file` holds copied lines from the previous session.
+function sharesHistory(file: string, prevUuids: ReadonlySet<string>): boolean {
   try {
     for (const raw of readFileSync(file, 'utf8').split('\n')) {
       const m = parseLine(raw);
       if (!m) continue;
       if (typeof m.uuid === 'string' && prevUuids.has(m.uuid)) return true;
-      if (m.type === 'derived-from' && m.sourceSessionId === prevSessionId) return true;
     }
   } catch {
     return false;

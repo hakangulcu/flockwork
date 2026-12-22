@@ -5,8 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { findGit, gitCommand } from '../../src/engine/git-command.js';
-import { copyIntoWorktree, finishWorktree, makeWorktree, type FinishSpec, type WorktreeSpec } from '../../src/engine/worktrees.js';
-import { git, makeRepo } from './harness.js';
+import { copyIntoWorktree, finishWorktree, listWorktrees, makeWorktree, repoProblem, type FinishSpec, type WorktreeSpec } from '../../src/engine/worktrees.js';
+import { git, makeRepo, pushFromElsewhere } from './harness.js';
 
 
 let root: string;
@@ -238,6 +238,101 @@ describe('what Finish also finds', () => {
     rmSync(t.path, { recursive: true });
     expect(await finish(t.path)).toMatchObject({ removed: true, blockers: [] });
   });
+
+  it('what only its submodules hold is named, and no command is given that would delete it', async () => {
+    const allow = ['-c', 'protocol.file.allow=always'];
+    git(root, 'clone', '-q', '--bare', origin, 'lib.git');
+    git(repo, ...allow, 'submodule', '--quiet', 'add', path.join(root, 'lib.git'), 'lib');
+    git(repo, 'commit', '-q', '-m', 'sub');
+    git(repo, 'push', '-q');
+    const t = await make('x');
+    const lib = path.join(t.path, 'lib');
+    const found = async () => {
+      const { blockers } = await finish(t.path);
+      expect(JSON.stringify(blockers)).not.toContain('--force');
+      return blockers.flatMap((b) => b.items);
+    };
+    mkdirSync(lib, { recursive: true });
+    writeFileSync(path.join(lib, 'new.c'), 'work\n'); // not set up here: git says nothing of it
+    expect(await found()).toEqual(['lib/new.c']);
+    rmSync(path.join(lib, 'new.c'));
+    git(t.path, ...allow, 'submodule', '--quiet', 'update', '--init');
+    expect(await found()).toEqual([]);
+
+    git(lib, 'checkout', '-q', '-B', 'main', 'origin/main');
+    commit(lib, 'fix.txt');
+    const made = git(lib, 'rev-parse', 'HEAD');
+    git(lib, 'tag', 'only-here');
+    git(lib, 'reset', '-q', '--hard', 'origin/main'); // only its log and a tag name the commit now
+    expect(await found()).toEqual([expect.stringMatching(/^lib: \w+ add fix\.txt$/)]);
+    git(lib, 'push', '-q', 'origin', `${made}:refs/heads/fix`);
+    expect(await found()).toEqual([]);
+    writeFileSync(path.join(lib, 'README.md'), 'half of the work\n');
+    git(lib, 'stash');
+    expect((await found()).join()).toContain('WIP on main');
+  });
+
+  it('a stash of the branch, which stays in the repository', async () => {
+    const t = await make('x');
+    writeFileSync(path.join(t.path, 'README.md'), 'half of the work\n');
+    git(t.path, 'stash');
+    expect(await finish(t.path)).toMatchObject({ removed: true, text: expect.stringContaining('git stash on it stays too: stash@{0}') });
+  });
+
+  it('pushed commits, whatever git is set to show', async () => {
+    execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', path.join(root, 'key')]);
+    for (const [k, v] of [['gpg.format', 'ssh'], ['user.signingkey', path.join(root, 'key.pub')], ['commit.gpgsign', 'true'], ['log.showSignature', 'true'], ['color.ui', 'always']]) git(repo, 'config', k!, v!);
+    const t = await make('x');
+    commit(t.path, 'a.txt');
+    git(t.path, 'push', '-q', 'origin', 'task/x');
+    expect(await finish(t.path)).toMatchObject({ removed: true, blockers: [] });
+  });
+
+  it('a worktree in it whose folder was deleted by hand, with a command that helps', async () => {
+    const t = await make('x');
+    git(t.path, 'worktree', 'add', '-q', '-b', 'sub', path.join(t.path, '.claude/worktrees/s'));
+    rmSync(path.join(t.path, '.claude'), { recursive: true });
+    const [blocker] = (await finish(t.path)).blockers;
+    expect(blocker!.fix).toContain('git worktree prune');
+    git(repo, 'worktree', 'prune');
+    expect((await finish(t.path)).removed).toBe(true);
+  });
+});
+
+describe('a removal that git does not complete', () => {
+  // A git that ends as it does when a program goes on writing in `dir`: it lets go of the worktree, and files are left.
+  const halfWay = (dir: string) => {
+    const own = readFileSync(path.join(dir, '.git'), 'utf8').trim().slice('gitdir: '.length);
+    const bin = path.join(root, 'bin');
+    const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+    mkdirSync(bin);
+    writeFileSync(path.join(bin, 'git'), `#!/bin/sh\n[ "$1 $2 $3" = "worktree remove ${dir}" ] || exec '${real}' "$@"\nrm -rf "$3"/.git '${own}'; echo mine > "$3/new.txt"; echo "Directory not empty" >&2; exit 255\n`, { mode: 0o755 });
+    vi.stubEnv('PATH', `${bin}:${process.env.PATH}`);
+  };
+  afterEach(() => void vi.unstubAllEnvs());
+
+  it('counts as removed, names the folder and deletes nothing that is left', async () => {
+    writeFileSync(path.join(repo, 'local.txt'), 'S=1\n');
+    const t = await make('x');
+    await copyIntoWorktree(repo, t.path, ['local.txt']);
+    halfWay(t.path);
+    expect(await finish(t.path)).toMatchObject({ removed: true, blockers: [], text: expect.stringContaining(`still in ${t.path}`) });
+    expect(readdirSync(t.path).sort()).toEqual(['README.md', 'new.txt']);
+    expect((await listWorktrees(repo)).map((w) => w.path)).toEqual([repo]);
+  });
+
+  it('of a worktree in it keeps the one around it, though git ignores what is left', async () => {
+    commit(repo, '.gitignore', '.claude/worktrees/\n');
+    git(repo, 'push', '-q');
+    const t = await make('x');
+    const inner = path.join(t.path, '.claude/worktrees/s');
+    git(t.path, 'worktree', 'add', '-q', '-b', 'sub', inner);
+    halfWay(inner);
+    const r = await finish(t.path);
+    expect(r).toMatchObject({ removed: false, blockers: [{ text: `git removed the worktree at ${inner}, but files are still there` }] });
+    expect(r.text).not.toContain('Nothing was deleted');
+    expect(readFileSync(path.join(inner, 'new.txt'), 'utf8')).toBe('mine\n');
+  });
 });
 
 describe('time limits', () => {
@@ -279,6 +374,26 @@ describe('time limits', () => {
     const t = await make('x', { limits: { fetch: 500 } });
     expect(t.notes).toEqual([{ level: 'warning', text: 'Could not fetch origin (timed out after 1 s); started from the last fetched origin/main, which may be old.' }]);
   });
+});
+
+it('a task starts from the base branch, also beside a tag or a branch with the same short name', async () => {
+  git(repo, 'branch', 'origin/main'); // a slip with git checkout -b
+  const newest = pushFromElsewhere(origin, root, 'newer.txt');
+  expect(git((await make('a')).path, 'rev-parse', 'HEAD')).toBe(newest);
+  git(repo, 'remote', 'remove', 'origin');
+  git(repo, 'tag', 'main');
+  commit(repo, 'later.txt');
+  expect(git((await make('b')).path, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'refs/heads/main'));
+});
+
+it("a repository of another user is told apart from no repository, with git's own command for it", async () => {
+  vi.stubEnv('GIT_TEST_ASSUME_DIFFERENT_OWNER', '1'); // git's own switch for its tests
+  try {
+    expect(await repoProblem(repo)).toMatch(/belongs to another user.*git config --global --add safe\.directory/);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+  expect(await repoProblem(root)).toContain('is not a git repository');
 });
 
 describe('a start takes back only what it made', () => {

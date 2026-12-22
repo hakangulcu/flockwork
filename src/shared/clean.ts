@@ -66,7 +66,7 @@ const FACTS: [RegExp, string][] = [
   [/^Not delivered: this turn /, 'the turn answers an ask of that chat'],
 ];
 
-const AUTH_EXPIRED = /not (?:signed|logged) in|run \/login|authentication_(?:error|failed)|oauth token (?:has )?(?:expired|been revoked)|unauthenticated|not authenticated/i;
+const AUTH_EXPIRED = /not (?:signed|logged) in|please (?:sign|log) ?in|run \/login|authentication_(?:error|failed)|oauth token (?:has )?(?:expired|been revoked)|unauthenticated|not authenticated/i;
 
 export function isAuthError(text: string): boolean {
   return AUTH_EXPIRED.test(text);

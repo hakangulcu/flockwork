@@ -128,7 +128,7 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
       const said = literal(inputText(p.tool, p.input));
       const file = fileOf(p.tool, p.input);
       const wants = p.tool === 'run_command' ? 'run a command' : file ? `change ${literal(file.split('/').at(-1)!)}` : wantsTo(p.tool);
-      return { ...card, word: `Wants to ${wants}`, text: file ? literal(file.startsWith(`${c.cwd}/`) ? file.slice(c.cwd.length + 1) : file) : said, pending: { ...p, short: textIsAll(p.tool) && !saysMore(p, c.cwd) && said.length <= SHORT } };
+      return { ...card, word: `Wants to ${wants}`, text: file ? literal(file.startsWith(`${c.cwd}/`) ? file.slice(c.cwd.length + 1) : file) : said, pending: { ...p, short: textIsAll(p.tool, p.input) && !saysMore(p, c.cwd) && said.length <= SHORT } };
     }
     case 'question': {
       const ask = info.asks[0];

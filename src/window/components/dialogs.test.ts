@@ -4,6 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { Chat } from '../../shared/protocol';
 import { DemoEngine } from '../demo/engine';
 import { Model } from '../model';
+import { textIsAll } from '../literal';
 import { PermissionCard } from './chat';
 import { ContinueHere } from './Found';
 import { ImportDialog, NewChatDialog, initialImportScope } from './dialogs';
@@ -32,6 +33,20 @@ it('a request shows where, why, for whom and what it does around the whole comma
   const html = renderToStaticMarkup(createElement(PermissionCard, { requestId: 'c:1', tool: 'Bash', input: { command: 'git push' }, model: new Model(app, {}), about, onAnswer() {} }));
   const texts = html.replace(/<[^>]+>/g, '|').replace(/\|+/g, '|');
   expect(texts).toBe(`|Asks you|Wants to run a command|Shop · Fix login, on task/fix-login|It wrote before this: “|It is safe⟨U+202E⟩|”|git push|Pushes to origin (github.com/a/b)|The app cannot tell all that this does.|${lead.name} asked: “|Publish it|”|${lead.name} waits for its answer|See what|Deny|`);
+});
+
+it('a request says what its command or its change does not show: that it leaves the sandbox, that it replaces every place, and what the app does not know', () => {
+  const says = (tool: string, input: unknown) => renderToStaticMarkup(createElement(PermissionCard, { requestId: 'c:1', tool, input, onAnswer() {} })).replace(/<[^>]*>/g, ' ');
+  const edit = { old_string: 'a', new_string: 'b' };
+  const command = { command: 'npm install', description: 'Install', timeout: 1000 };
+  expect(says('Bash', { ...command, dangerouslyDisableSandbox: true })).toContain('Runs outside the sandbox');
+  expect(says('Bash', { ...command, shell_as: 'root' })).toContain('shell_as: &quot;root&quot;');
+  expect(says('Bash', command)).not.toMatch(/sandbox|timeout/);
+  expect(says('Edit', { file_path: '/r/a.ts', ...edit, replace_all: true })).toContain('Replaces every place');
+  expect(says('MultiEdit', { file_path: '/r/a.ts', edits: [edit, { ...edit, replace_all: true }] })).toContain('Replaces every place');
+  expect(says('Edit', { file_path: '/r/a.ts', ...edit, replace_all: false })).not.toContain('every place');
+  // On the map only the command shows: Allow stands beside it when that is all.
+  expect([textIsAll('Bash', command), textIsAll('Bash', { ...command, dangerouslyDisableSandbox: true })]).toEqual([true, false]);
 });
 
 it('New task keeps the branch picked in a project over a reload, and never offers it in another project', () => {

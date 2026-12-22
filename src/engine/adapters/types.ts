@@ -111,7 +111,7 @@ export interface StartOptions {
   // on a screen asks; the others have the instructions.
   nudge?(title: string, prompt: string): string | null;
   // Does another chat wait for what the current turn says? Then no subagent may be left running when it ends: a Claude chat
-  // on a screen starts them all in the foreground.
+  // on a screen starts them all in the foreground, and a Gemini chat there also waits for its commands in the background.
   answersChat?(): boolean;
   // Run the CLI on a screen of its own, this large, as in a terminal. Null: without one.
   screen?: { cols: number; rows: number } | null;
@@ -161,7 +161,8 @@ export type ChatProcessEvent =
   | { type: 'partial'; kind: 'assistant_text' | 'thinking'; text: string }
   | { type: 'state'; state: 'working' | 'needs_permission' | 'idle' }
   // earlierText: final texts the turn had already when a message sent during it made it go on; resultText is the last.
-  | { type: 'turn_end'; resultText: string; earlierText?: string; error?: string; usage: TurnUsage } // error: the turn broke off with it
+  // error: the turn broke off with it. open: the requests that stay open, of agents that work on.
+  | { type: 'turn_end'; resultText: string; earlierText?: string; error?: string; open?: string[]; usage: TurnUsage }
   | { type: 'used'; by: Used[] } // Claude: a reply of the turn that runs, for when no turn_end comes. Gemini: by the chat's agents, as no turn_end has it; of Claude's their files tell (agent-files.ts)
   | { type: 'works' } // the chat's main model wrote, thought or called a tool: not a subagent, a tool's result, an error or a limit
   // The CLI ended a prompt without an error and goes on in the same turn with what `waits` there: the model has read and
@@ -185,7 +186,8 @@ export type ChatProcessEvent =
   // Not from prompt() or sendNow(). Outside a turn it starts one, which ends with a turn_end like any other. Null: the CLI
   // went on by itself, e.g. because a background task ended.
   | { type: 'typed'; text: string | null }
-  | { type: 'request_closed'; requestId: string; answer?: string } // answered on the screen, or withdrawn: that also without a screen
+  // Answered on the screen, or withdrawn: that also without a screen. allow: by what the user chose in the app.
+  | { type: 'request_closed'; requestId: string; answer?: string; allow?: boolean }
   | { type: 'settings'; model?: { id: string; label: string | null }; effort?: Effort; permissionMode?: PermissionMode } // changed on the screen
   | { type: 'waits'; why: string | null }; // what the user must do on the screen before the CLI starts, or before a message can go in
 
@@ -225,6 +227,8 @@ export interface ChatProcess {
   setEffort(effort: Effort): Promise<void | 'restart'>;
   setPermissionMode(mode: PermissionMode): Promise<void | 'restart'>;
   canRestart?(): boolean; // nothing would be lost: no turn, no background task, nothing half typed
+  readonly runsIn?: PermissionMode; // the mode it is in until then
+  restartNeeds?(): string | null; // what the user can do so that it can; null: nothing, or only wait
   // May the app end it while nobody needs it, and go on later in a new process, as if nothing had happened? So nothing of it
   // may be planned for later either, and the new one must start in the same mode, without a question to the user. In doubt, no.
   // Missing: never. scheduled: did the chat ever order a prompt for later? Asked where the CLI does not say what is left of that.
@@ -289,6 +293,7 @@ export interface FollowCursor {
   gate?: boolean;
   ownTo?: number; // with `gate`: the size of the file when the app's own CLI ended, so all behind it is of an outside one
   lines?: TurnState; // of the turn that runs
+  failed?: { at: IsoTime; text: string } | null; // Gemini: the last step of the turn ended with this, and nothing came after it yet
 }
 
 // What a CLI that runs outside the app says of itself, apart from its session file.
@@ -312,7 +317,8 @@ export interface OpenSession {
 // untitled: its file holds nothing to name it by yet; the title is what its CLI calls it, if it does. byWords: the title is made
 // of its first message, and the session can still get one of its own. titled: it has a title of its own,
 // by the user or the CLI; without any of the three nobody looked. first: how that message begins, as it is.
-export type DescribedSession = ExistingChat & { untitled?: boolean; byWords?: boolean; titled?: boolean; first?: string };
+// unplaced: its file is in the folder of another cwd, which no line of it names yet.
+export type DescribedSession = ExistingChat & { untitled?: boolean; byWords?: boolean; titled?: boolean; first?: string; unplaced?: boolean };
 
 export interface ImportedTranscript {
   entries: ImportedTranscriptEntry[]; // oldest first, capped

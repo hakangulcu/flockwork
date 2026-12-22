@@ -74,6 +74,16 @@ describe('the parts of a transcript', () => {
     expect(lead).toEqual(['own', 'turn_end', 'the order', 'I look.', 'tool_call top', 'subagent top', 'tool_call under', 'subagent under', 'cli', 'cli', 'q']);
   });
 
+  it('bring the request and the question of an agent that worked on when the turn ended, also with turns behind it', async () => {
+    const stays: TranscriptItem = { ...end, open: ['cli', 'q'] };
+    put(user('old'), { type: 'permission_request', requestId: 'cli', tool: 'Bash', input: {} }, { type: 'permission_about', requestId: 'cli', about: {} as RequestAbout }, { type: 'question', requestId: 'q', questions: [] }, { type: 'permission_request', requestId: 'over', tool: 'Bash', input: {} }, stays);
+    const open = async () => (await part({ before: null }, { state: 'needs_permission' })).lead.flatMap(({ item }) => ('requestId' in item ? [item.requestId] : []));
+    put(user('new'), ...steps(300, 'long'));
+    expect(await open()).toEqual(['cli', 'cli', 'q']);
+    put(stays, user('newest'));
+    expect(await open()).toEqual(['cli', 'cli', 'q']);
+  });
+
   it('give all that one agent did, how agents ended, and what the user wrote', async () => {
     put(user('go'), { type: 'shell', id: 's', command: 'ls' }, user('from another', 'chat-2'), call('a', null, 'Agent'), agent('a', 'started'), call('b', 'a', 'Agent'), agent('b', 'started'));
     put(...steps(600, 'x', 'a').flatMap((e, i) => [e, ...steps(1, `other${i}-`)]), call('last', 'b'), back('last'), agent('a', 'done', 'long '.repeat(500)));
