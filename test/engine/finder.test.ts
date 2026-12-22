@@ -1231,7 +1231,7 @@ it('names the account of a chat in the Claude app only when its session file say
   const [work, personal] = [h.account('Claude Work'), h.account('Claude Personal')];
   await signIns({ '.claude-personal': 'org-max' });
   await h.waitFor(() => chats().length === 2, 'the chats');
-  await looks(NEW_LOOKS);
+  await newLooks();
   expect(h.chat('In the app')).toMatchObject({ accountId: work.id, runsOn: null });
 
   uses('s-app', dir, 'org-max');
