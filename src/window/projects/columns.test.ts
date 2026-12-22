@@ -67,7 +67,7 @@ it('puts calm work into a number where there is no room, never what asks or fail
   expect(some(col('harbor'), 1)).toEqual([['Offline sync', 'Sign-in flow'], 1]); // with the one that leads it
 });
 
-it('opens as many projects as there is room for: his own choice, who asks, who works, the latest', () => {
+it('keeps a project whole where he is needed or something goes on, and folds the quiet ones for lack of room', () => {
   const all = [
     { id: 'old', asks: false, works: false, at: '1' },
     { id: 'new', asks: false, works: false, at: '2' },
@@ -78,8 +78,8 @@ it('opens as many projects as there is room for: his own choice, who asks, who w
   const open = (kept: Kept, cols: number) => [...openOf(all, kept, cols)].sort();
   expect(open(none, 4)).toEqual(['asks', 'busy', 'new', 'old']);
   expect(open(none, 3)).toEqual(['asks', 'busy']); // the third holds the folded ones
-  expect(open(none, 1)).toEqual(['asks']);
-  expect(open(after(none, 'open', 'old'), 3)).toEqual(['asks', 'old']);
+  expect(open(none, 1)).toEqual(['asks', 'busy']); // more than fit: he scrolls
+  expect(open(after(none, 'open', 'old'), 3)).toEqual(['asks', 'busy', 'old']);
   expect(open(after(after(none, 'open', 'asks'), 'fold', 'asks'), 9)).toEqual(['busy', 'new', 'old']);
 });
 
