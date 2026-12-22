@@ -536,6 +536,33 @@ it('shows what two chats wrote each other in the last day, each message once', a
   expect(tells()[0]).toMatchObject({ from: h.chat('Planner').id, to: h.chat('Builder').id, text: 'The plan is ready', summary: 'S1' });
 });
 
+it('gives a message to the chat that wrote it, not to the one that its terminal went on with since', async () => {
+  const dir = repo('code/app');
+  session('s-plan', dir, 'Planner');
+  session('s-build', dir, 'Builder');
+  const planner = await open('s-plan', dir);
+  await open('s-build', dir);
+  const text = 'Drop the table';
+  write(
+    fileOf('s-plan', dir),
+    { type: 'assistant', uuid: 't1', message: { model: 'sonnet', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'SendMessage', input: { to: 'builder', message: text } }] } },
+    { type: 'user', uuid: 'r1', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'Message sent' }] }, toolUseResult: { success: true, msg_id: 'm-1' } },
+  );
+  write(fileOf('s-build', dir), { type: 'user', uuid: 'g1', isMeta: true, origin: { kind: 'peer', from: `uds:/tmp/${planner.pid}.sock`, verifiedPeerPid: planner.pid, msg_id: 'm-1', name: 'planner', body: text }, message: { role: 'user', content: text } });
+  // /clear in the planner's terminal, and the app starts a minute later.
+  session('s-card', dir, 'Holiday card');
+  planner.goTo('s-card');
+  clock += MINUTE;
+  await start();
+  const tells = () => h.engine.snapshot().messages.filter((m) => m.kind === 'tell').map((m) => [m.from, m.to]);
+  await h.waitFor(() => chats().length === 2, 'the two that are open');
+  await looks();
+  expect(tells()).toEqual([]);
+  planner.goTo('s-plan'); // /resume
+  await h.waitFor(() => tells().length, 'the message');
+  expect(tells()).toEqual([[h.chat('Planner').id, h.chat('Builder').id]]);
+});
+
 it('makes a found chat one of the app when the user imports it, with nothing twice', async () => {
   const dir = repo('code/app');
   session('s-1', dir, 'Fix the login');

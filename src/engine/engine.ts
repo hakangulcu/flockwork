@@ -674,6 +674,8 @@ export class Engine {
       accounts: () => [...this.accounts.values()],
       saveMessage: (m) => this.saveMessage(m),
       offer: (chat, sessionId) => this.called.offer(chat, sessionId),
+      now: () => this.now(),
+      written: async (sessionId, since) => (await Promise.all([...this.accounts.values()].filter((a) => a.provider === 'claude').map((a) => this.adapters.claude?.peerLines?.(a, sessionId, since) ?? []))).flat(),
       log: (line) => this.log(line),
     });
     this.unreadable = new Unreadable({
