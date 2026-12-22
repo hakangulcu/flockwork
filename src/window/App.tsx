@@ -5,7 +5,7 @@ import { ImportDialog, NewChatDialog, NewProjectDialog, RemoveProjectDialog } fr
 import { AllProjects } from './components/AllProjects';
 import { StatusBar, Tree, runningCount } from './components/chrome';
 import { Home, type HomeAct } from './components/Home';
-import { Bare, TopBar, type Page, type ProjectTab } from './components/TopBar';
+import { Bare, TopBar, tabsOf, type Page } from './components/TopBar';
 import { ThemeSwitch } from './components/ThemeSwitch';
 import { ChatView } from './components/ChatView';
 import { type GoOn } from './components/Found';
@@ -22,7 +22,7 @@ import { needYou, readyTasks, type Merges } from './home';
 import { beneath, whatShuts, type Spot } from './state/back';
 import { useLookedAt } from './state/look-back';
 import { preview } from './markdown';
-import { Model, awaitsAnswer, goesOnNow, isRunning, isWorking, readNow, withoutProject } from './model';
+import { Model, awaitsAnswer, goesOnNow, isRunning, readNow, withoutProject } from './model';
 import type { PaletteAction } from './palette';
 import { heldAgain, matchShortcut } from './shortcuts';
 import type { Connection, ConnectionStatus } from './state/client';
@@ -531,6 +531,16 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   // The full view shows while a chat is in the panel; anything else in the panel ends it.
   const fullChat = full && panel === 'chat' ? model?.chat(sel) : undefined;
   const placed = place && place.chatId === fullChat?.id ? place : null;
+  // The map or the page, with the list of messages, without what lies over them.
+  const uncover = (then: () => void, what: string) =>
+    leaveSettings(() => {
+      setTrail(null);
+      setPlace(null);
+      setFull(false);
+      then();
+    }, what);
+  const logShows = logOpen && !fullChat && !settings && !trailOf;
+  const showLog = (on: boolean) => (on ? uncover(() => setLogOpen(true), 'show the messages') : setLogOpen(false));
   const leaveFull = () => (placed ? placed.back() : setFull(false));
   useEffect(() => {
     if (full && app && !(panel === 'chat' && app.chats.some((c) => c.id === sel))) setFull(false);
@@ -910,20 +920,16 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         nextNeeding();
         return;
       case 'toggle_log':
-        setLogOpen(!logOpen);
+        showLog(!logShows);
         return;
       case 'fold_all':
-        foldAllInView(a.fold);
+        uncover(() => foldAllInView(a.fold), 'show the map');
         return;
       case 'fit_map':
-        setZoomCmd((z) => ({ dir: 'fit', seq: (z?.seq ?? 0) + 1 }));
+        uncover(() => setZoomCmd((z) => ({ dir: 'fit', seq: (z?.seq ?? 0) + 1 })), 'show the map');
         return;
     }
   };
-  const projectTabs = projects.map((p): ProjectTab => {
-    const chats = model.chats.filter((c) => c.projectId === p.id && model.live(c));
-    return { id: p.id, name: p.name, found: p.found, is: chats.some((c) => isWorking(c) && !model.needsYou(c)) ? 'working' : chats.length ? 'done' : 'new', needs: needing.filter((id) => model.chat(id)?.projectId === p.id).length };
-  });
   const needingHere = needing.filter((id) => shown === 'all' || model.chat(id)?.projectId === shown);
   const onHome = (a: HomeAct) => {
     switch (a.do) {
@@ -1078,7 +1084,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     <OpenTrail value={openTrail}>
       <TopBar
         at={settings || trailOf ? null : page === 'home' ? 'home' : view}
-        projects={projectTabs}
+        projects={tabsOf(model, projects)}
         onGo={go}
         onOrder={setOrder}
         onNew={openNewChat}
@@ -1221,7 +1227,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         )}
       </div>
       <StatusBar hidden={!!settings} model={model} view={shown} needs={needingHere.length} status={status} engineNote={engineNote} onNeeds={() => nextNeeding(needingHere)} onSetup={openSetup}>
-        <Waiting model={model} view={shown} log={logOpen} onPick={pickMessage} onLog={setLogOpen} />
+        <Waiting model={model} view={shown} log={logShows} onPick={pickMessage} onLog={showLog} />
       </StatusBar>
       {demo === null && lastRun && (
         <MessageBar className="at-end" onDismiss={() => setLastRun(null)}>
@@ -1293,7 +1299,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           model={model}
           projects={projects}
           view={shown}
-          shut={!logOpen}
+          shut={!logShows}
           hasFolded={hasFolded}
           hasUnfolded={hasUnfolded}
           needingCount={needing.length}

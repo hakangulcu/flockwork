@@ -64,6 +64,19 @@ describe('openNewChat', () => {
     expect(sent.slice(-2)).toMatchObject([{ type: 'create_task', projectId: 'p2', baseBranch: 'release/2.4' }, { type: 'open_chat', projectId: 'p2', taskId: `t${sent.length - 1}` }]);
   });
 
+  it('a second try uses the task of the first, and never one that starts from another branch than the user sees', async () => {
+    const sent: WindowCommandBody[] = [];
+    const run = async (body: WindowCommandBody) => {
+      sent.push(body);
+      if (body.type === 'open_chat') throw new Error('No account a1');
+      return { id: 't1' };
+    };
+    const memo = {};
+    await expect(openNewChat(run, { ...form, baseBranch: 'main' }, memo)).rejects.toThrow('No account');
+    await expect(openNewChat(run, { ...form, baseBranch: 'staging' }, memo)).rejects.toThrow('from main');
+    expect(sent.map((b) => b.type)).toEqual(['create_task', 'open_chat']);
+  });
+
   it('opens a chat on its own in an existing task, as its coder only when asked', async () => {
     const sent: WindowCommandBody[] = [];
     const run = async (body: WindowCommandBody) => (sent.push(body), { id: 'c1' });

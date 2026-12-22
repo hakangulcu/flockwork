@@ -1,6 +1,7 @@
 // The bar at the top: a tab for Home, for all projects and for each of them, the two things to start, and one menu for the rest.
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { Id } from '../../shared/protocol';
+import type { Id, Project } from '../../shared/protocol';
+import { isWorking, type Model } from '../model';
 import { moved } from '../state/tabs';
 import { Button, IconButton, Menu, MenuButton, Sign, type MenuItem } from './parts';
 import './topbar.css';
@@ -11,9 +12,16 @@ export interface ProjectTab {
   id: Id;
   name: string;
   found?: boolean; // only there while a chat is open in its folder
-  is: 'working' | 'done' | 'new';
+  is: 'working' | 'done' | 'new' | 'offline';
   needs: number; // chats that need the user
 }
+
+export const tabsOf = (model: Model, projects: readonly Project[]): ProjectTab[] =>
+  projects.map((p) => {
+    const chats = model.chats.filter((c) => c.projectId === p.id && model.live(c));
+    const is = model.offline ? 'offline' : chats.some((c) => isWorking(c) && !model.needsYou(c)) ? 'working' : chats.length ? 'done' : 'new';
+    return { id: p.id, name: p.name, found: p.found, is, needs: chats.filter((c) => model.needsYou(c)).length };
+  });
 
 const needText = (n: number) => `${n} ${n === 1 ? 'needs' : 'need'} you`;
 const Count = ({ n }: { n: number }) => (

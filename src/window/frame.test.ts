@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Chat, Message } from '../shared/protocol';
 import { boxOf, foldOf } from './allProjects';
-import { TopBar, type ProjectTab } from './components/TopBar';
+import { TopBar, tabsOf, type ProjectTab } from './components/TopBar';
 import { waitingIn } from './components/messages';
 import { makeDemo } from './demo/data';
 import { withMapDay } from './demo/map-day';
@@ -27,6 +27,15 @@ describe('the tabs', () => {
 
   it('mark the one that shows, and count what needs the user in each project', () => {
     expect(tabs('p1')).toEqual([['Home', 'false', '-1'], ['All projects', 'false', '-1'], ['Shop 2', 'true', '0'], ['Scripts', 'false', '-1']]);
+  });
+
+  it('are green where a chat works, and nowhere while the engine is not connected', () => {
+    const s = day();
+    const signs = (offline: boolean) => {
+      const model = new Model(s.app!, s.transcripts, new Set(), NOW, {}, offline);
+      return new Set(tabsOf(model, model.projects).map((t) => t.is));
+    };
+    expect([signs(false), signs(true)]).toEqual([new Set(['working']), new Set(['offline'])]);
   });
 
   it('mark none on a page of its own, and stay in reach of the keyboard', () => {

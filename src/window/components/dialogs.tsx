@@ -13,7 +13,7 @@ import { Choose, type Option } from './choose';
 import { FilterList } from './FilterList';
 import { Own } from './icons';
 import { forget, useSession } from '../state/session';
-import { idOf, nameFrom, noAccountHere, openNewChat, taskOfPlace } from './newChat';
+import { idOf, nameFrom, noAccountHere, openNewChat, taskOfPlace, type Made } from './newChat';
 import { AccountIcon, Actions, Button, Check, Chip, Dialog, Field, Input, MessageBar, Segments, Select, Textarea } from './parts';
 
 type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
@@ -53,11 +53,12 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
   const [mode, setMode] = useSession<PermissionMode>('newchat:mode', 'auto');
   const [coder, setCoder] = useSession('newchat:coder', false);
   const [bases, setBases] = useSession<Record<Id, string>>('newchat:base', {}); // of a new task, per project: never another one's branch
-  const base = bases[projectId] || (project?.baseBranch ?? '');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [more, setMore] = useState(false);
-  const made = useRef<Record<Id, Id>>({}); // by project: a task that a failed try already made
+  const made = useRef<Record<Id, Made>>({}); // by project: a task that a failed try already made
+  const there = made.current[projectId];
+  const base = there?.base ?? (bases[projectId] || (project?.baseBranch ?? ''));
   const under = managers.find((c) => c.id === where);
   const openTasks = model.openTasks(projectId);
   const place = taskOfPlace(where, under?.taskId ?? null);
@@ -130,7 +131,7 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
           effort: eff,
           permissionMode: effectiveMode,
           firstMessage: msg.trim() || null,
-          baseBranch: bases[projectId],
+          baseBranch: base || undefined,
         },
         made.current,
       );
@@ -279,7 +280,13 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
             </Field>
             {place === '+' && projectId && (
               <div className="says w">
-                Its branch starts from <BranchPicker start run={run} from={{ projectId }} value={base} onChange={(b) => setBases((all) => ({ ...all, [projectId]: b }))} />
+                {there ? (
+                  `The first try made the task already, on a branch from ${base}. Start uses it.`
+                ) : (
+                  <>
+                    Its branch starts from <BranchPicker start run={run} from={{ projectId }} value={base} onChange={(b) => setBases((all) => ({ ...all, [projectId]: b }))} />
+                  </>
+                )}
               </div>
             )}
             {effectiveMode === 'accept_edits' && <p className="note w">{ACCEPT_EDITS_NOTE}</p>}

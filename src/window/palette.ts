@@ -113,7 +113,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   projects.forEach((p, i) => {
     const cs = live.filter((c) => c.projectId === p.id);
     const q = cs.filter((c) => model.needsYou(c)).length;
-    const w = cs.filter(isWorking).length;
+    const w = model.offline ? 0 : cs.filter(isWorking).length;
     items.push({
       id: 'proj:' + p.id,
       kind: 'project',
