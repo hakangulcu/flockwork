@@ -268,7 +268,7 @@ async function workAt(t: TaskBranch, at: MergeCommits, signal?: AbortSignal): Pr
 }
 
 // The base as it counts here: with a remote it is the remote's, as last fetched.
-async function baseOf(t: Pick<TaskBranch, 'repoPath' | 'baseBranch'>): Promise<{ remote: string | null; base: string; baseRef: string }> {
+export async function baseOf(t: Pick<TaskBranch, 'repoPath' | 'baseBranch'>): Promise<{ remote: string | null; base: string; baseRef: string }> {
   const remote = await remoteOf(t.repoPath, t.baseBranch);
   const base = remote ? `${remote}/${t.baseBranch}` : t.baseBranch;
   return { remote, base, baseRef: remote ? `refs/remotes/${base}` : `refs/heads/${base}` };

@@ -439,6 +439,7 @@ export async function startHarness(
     loopMessages?: number;
     mergeLook?: EngineOptions['mergeLook'];
     programs?: EngineOptions['programs']; // without it nothing can be opened
+    sameWorkMs?: number;
     log?: (line: string) => void;
     now?: () => number;
     allowedOrigins?: string[];
@@ -492,6 +493,7 @@ export async function startHarness(
     loopMessages: opts.loopMessages,
     mergeLook: opts.mergeLook,
     programs: opts.programs,
+    sameWorkMs: opts.sameWorkMs,
     log: opts.log,
     now: opts.now,
     processes: async () => opts.processes?.() ?? [],

@@ -10,6 +10,7 @@ import { areasOf } from './map/scene';
 import { sightOf } from './map/sight';
 import { Model, accountBlocked, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, goesOnNow, handoverForMode, inputText, isRunning, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, tellTimesAs, seenNow, taskRun, writePreview, withoutProject } from './model';
 import { span } from '../shared/describe';
+import { sameWorkOf } from './sameWork';
 import { needsDetail } from './triage';
 import { WAITS_FOR_USER } from '../shared/describe';
 import { shortName } from './components/icons';
@@ -623,4 +624,24 @@ it('a chat in the Claude app counts for no account, unless its session file says
   expect(seen(null)).toEqual(unknown);
   const work = app!.accounts.find((a) => a.id === 'acc-work')!;
   expect(seen(work.id)).toEqual([work.name, `${project}, ${work.name}, in the Claude app`, [`${shortName(work, app!.accounts)} 1`], [work.name]]);
+});
+
+it('two chats at the same work: each side reads what the other one did', () => {
+  const app = start().app!;
+  const [a, b] = app.tasks.filter((t) => t.status === 'open') as [AppState['tasks'][number], AppState['tasks'][number]];
+  const lone = app.chats.find((c) => !c.taskId)!;
+  const coder = app.chats.find((c) => c.taskId === b.id)!;
+  const x = { fileCount: 4, files: ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts'], since: at };
+  const s = reduce(start(), {
+    type: 'same_work',
+    list: [
+      { ...x, id: '1', kind: 'tasks', sides: [{ chatId: null, taskId: a.id }, { chatId: coder.id, taskId: b.id }] },
+      { ...x, id: '2', kind: 'main', files: ['src/a.ts'], fileCount: 1, sides: [{ chatId: lone.id, taskId: null }, { chatId: null, taskId: a.id }] },
+    ],
+  });
+  const model = new Model(s.app!, s.transcripts, new Set(), NOW);
+  const says = (of: Parameters<typeof sameWorkOf>[1]) => sameWorkOf(model, of).map((l) => l.text.replace(/, since .*/, ''));
+  expect(says(a)).toEqual([`Task ${b.name} (“${coder.name}”) changed the same 4 files and is not merged yet: a.ts, b.ts, c.ts and 1 more`, `“${lone.name}” changed the same file in the project's main folder: a.ts`]);
+  expect(says(b)).toEqual([`Task ${a.name} changed the same 4 files and is not merged yet: a.ts, b.ts, c.ts and 1 more`]);
+  expect(says(lone)).toEqual([`Task ${a.name} changed the same file and is not merged yet: a.ts`]);
 });

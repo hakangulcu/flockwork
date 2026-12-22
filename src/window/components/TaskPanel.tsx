@@ -5,6 +5,7 @@ import { accountText } from '../accountWords';
 import { Model, clock, shortPath, tok } from '../model';
 import { editorOf, openLines, useLink } from '../openIn';
 import { saysOf, signOf } from '../map/scene';
+import { sameWorkOf } from '../sameWork';
 import { chatUrgency, chatsText } from '../taskFold';
 import { progressText, useText } from '../taskUse';
 import type { Run } from './chat';
@@ -219,7 +220,7 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
         ) : null}
         {isOpen && t.worktreePath && t.branch && (
           <div hidden={asking && !kept}>
-            <MergeBox t={t} coder={coder} run={run} editor={editorOf(model.app.openWith)} onFinish={kept ? undefined : () => setAsking(true)} />
+            <MergeBox t={t} coder={coder} run={run} same={sameWorkOf(model, t)} editor={editorOf(model.app.openWith)} onFinish={kept ? undefined : () => setAsking(true)} />
           </div>
         )}
         {started && (
