@@ -13,7 +13,7 @@ import type { OutsideStatus, Adapter, AccountProbe, AuthProcess, ChatProcess, Ch
 import { addAccountEntry, removeAccountEntry, updateAccountEntry, type AccountEntry } from '../../src/engine/accounts.js';
 import { claudeConfigRoot, encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
-import type { Process } from '../../src/engine/adapters/common.js';
+import { isPidAlive, type Process } from '../../src/engine/adapters/common.js';
 import { Engine, type EngineOptions } from '../../src/engine/engine.js';
 import { processTable } from '../../src/engine/process-table.js';
 import { startServer, type RunningServer } from '../../src/engine/server.js';
@@ -377,6 +377,7 @@ export function pushFromElsewhere(origin: string, root: string, file: string): s
 }
 
 export interface Harness {
+  listings: { n: number }; // how often the list of processes was read
   engine: Engine;
   server: RunningServer;
   token: string;
@@ -453,6 +454,7 @@ export async function startHarness(
     Object.assign(claude, { openSessions, openSigns, openSince, describeSession, peerLines, openElsewhereIds, readTranscript, sessionFile, listExisting });
   }
   if (opts.geminiLimits) gemini.readLimits = opts.geminiLimits;
+  const listings = { n: 0 };
   const engine = new Engine({
     store,
     adapters: { claude, gemini, local },
@@ -473,7 +475,8 @@ export async function startHarness(
     mergeLook: opts.mergeLook,
     log: opts.log,
     now: opts.now,
-    processes: processTable(async () => opts.processes?.() ?? []),
+    // Who is not in the given list has ended, also when the process that stands in for it runs on.
+    processes: processTable(async () => (listings.n++, opts.processes?.() ?? []), (pid) => isPidAlive(pid) && !!opts.processes?.().some((p) => p.pid === pid)),
     worktreesDir: worktrees,
     home,
     authTimeoutMs: opts.authTimeoutMs,
@@ -507,6 +510,7 @@ export async function startHarness(
     events,
     account: (name) => [...live.accounts.values()].find((a) => a.name === name)!,
     cmd: async <T>(body: WindowCommandBody) => (await engine.handleCommand({ id: randomUUID(), ...body } as never)) as T,
+    listings,
     chats: () => [...live.chats.values()],
     chat: (name) => h.chats().find((c) => c.name === name)!,
     proc: (name) => [...claude.processes, ...gemini.processes, ...local.processes].filter((p) => p.name === name).at(-1)!,

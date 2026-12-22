@@ -97,20 +97,19 @@ it('reads the list of all processes again only when a CLI has started, and sees 
   session('s-2', dir, 'Second');
   await open('s-1', dir);
   const first = running.at(-1)!;
-  let listed = 0;
-  await start({ processes: () => (listed++, processes) });
+  await start();
   await h.waitFor(() => h.chat('First'), 'the first');
   await looks();
-  const before = listed;
+  const before = h.listings.n;
   await looks();
-  expect(listed).toBe(before);
+  expect(h.listings.n).toBe(before);
 
   first.kill('SIGKILL'); // its record stays
   await h.waitFor(() => h.chat('First').closedAt, 'its end');
-  expect(listed).toBe(before);
+  expect(h.listings.n).toBe(before);
   await open('s-2', dir);
   await h.waitFor(() => h.chat('Second'), 'the second');
-  expect(listed).toBe(before + 1);
+  expect(h.listings.n).toBe(before + 1);
 });
 
 it('shows what is open in terminals by itself, on its account and in the place of its folder, and follows it', async () => {

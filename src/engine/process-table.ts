@@ -10,7 +10,7 @@ const MAY_BE_CLI = /claude|agy/;
 
 export type ProcessTable = (open: ReadonlyMap<Adapter, Account[]>) => Promise<Process[]>;
 
-export function processTable(list = listProcesses, now: () => number = () => performance.now()): ProcessTable {
+export function processTable(list = listProcesses, alive = isPidAlive): ProcessTable {
   let table: Process[] = [];
   let readAt = -Infinity;
   let known = new Set<string>(); // the signs there were when the list was read, or since
@@ -18,13 +18,13 @@ export function processTable(list = listProcesses, now: () => number = () => per
   return async (open) => {
     const asked = await Promise.all([...open].map(([adapter, accounts]) => adapter.openSigns?.(accounts).catch(() => null) ?? null));
     const signs = asked.includes(null) ? null : new Set(asked.flatMap((s) => s!));
-    if (!signs || now() - readAt > READ_AGAIN_MS || [...signs].some((s) => !known.has(s))) {
+    if (!signs || performance.now() - readAt > READ_AGAIN_MS || [...signs].some((s) => !known.has(s))) {
       table = await list();
-      readAt = table.length ? now() : -Infinity;
+      readAt = table.length ? performance.now() : -Infinity;
       const told = new Set([...(signs ?? [])].map((s) => parseInt(s, 10))); // most begin with the process
       clis = new Set(table.filter((p) => told.has(p.pid) || MAY_BE_CLI.test(p.command)).map((p) => p.pid));
     } else {
-      const ended = new Set([...clis].filter((pid) => !isPidAlive(pid)));
+      const ended = new Set([...clis].filter((pid) => !alive(pid)));
       if (ended.size) table = table.filter((p) => !ended.has(p.pid));
       for (const pid of ended) clis.delete(pid);
     }

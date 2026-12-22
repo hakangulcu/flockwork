@@ -7,11 +7,10 @@
 // lock file exists for a session, we fall back to checking recent writes (mtime) on the session's log/DB
 // files. Never reads any key, token or credential file.
 
-import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Account } from '../../shared/protocol.js';
-import { checkOpenFilesWithLsof, isPidAlive, openFilesOf, realPath, runsPrint, type Process } from './common.js';
+import { checkOpenFilesWithLsof, isPidAlive, openFilesOf, pidsNamed, realPath, runsPrint, type Process } from './common.js';
 import { geminiBrainDir, geminiCliDir, geminiConversationsDir } from './gemini-common.js';
 import { geminiSubagentIds, logOf } from './gemini-log.js';
 import type { OpenSession } from './types.js';
@@ -203,17 +202,6 @@ export async function geminiOpenSigns(accounts: readonly Account[], realHome: st
   const names = [...new Set(['agy', ...(cli ? [path.basename(realPath(cli))] : [])])].map((n) => n.slice(0, 16).replace(/[^\w-]/g, '\\$&'));
   const [pids, folders] = await Promise.all([pidsNamed(names.join('|')), signOf(accounts.map((a) => geminiPresenceDir(a, realHome)))]);
   return pids && [...pids.filter((pid) => !own.has(pid)).map(String), `presence ${folders}`];
-}
-
-// Null: pgrep failed. It ends with 1 when there is none.
-function pidsNamed(pattern: string): Promise<number[] | null> {
-  return new Promise((resolve) => {
-    try {
-      execFile('/usr/bin/pgrep', ['-a', '-x', pattern], { timeout: 10_000 }, (err, stdout) => resolve(err && err.code !== 1 ? null : String(stdout).split('\n').filter(Boolean).map(Number)));
-    } catch {
-      resolve(null);
-    }
-  });
 }
 
 // When the process began that holds this conversation open (ms). Null: not known.
