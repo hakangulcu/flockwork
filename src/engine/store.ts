@@ -2,9 +2,8 @@
 // Records are stored as JSON next to the few columns that queries need.
 
 import { DatabaseSync } from 'node:sqlite';
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { appError } from '../shared/clean.js';
 import type {
   Account,
   AccountLimits,
@@ -19,10 +18,8 @@ import type {
   TranscriptEvent,
   TranscriptItem,
 } from '../shared/protocol.js';
-import { copyBefore, dropOldCopies } from './store-copy.js';
+import { copyBefore, copyName, dropOldCopies, newerData } from './store-copy.js';
 import type { AsideItem, GeminiSessionFingerprint } from './adapters/gemini-common.js';
-
-const NEWER = 'Your data was last used by a newer version of Orchestrator, so this one leaves it alone: update it with "git pull && npm install && npm run app".';
 
 // Each entry moves the schema one version up. Append only; never edit a shipped migration.
 const MIGRATIONS: string[] = [
@@ -97,7 +94,7 @@ const MIGRATIONS: string[] = [
   // before all else, with an INSERT also for one that is there: this stops them there. putAccount does not do that.
   `
   CREATE TRIGGER IF NOT EXISTS accounts_older_version BEFORE INSERT ON accounts WHEN EXISTS (SELECT 1 FROM accounts WHERE id = NEW.id)
-    BEGIN SELECT RAISE(ABORT, '${NEWER}'); END;
+    BEGIN SELECT RAISE(ABORT, '${newerData(copyName(9))}'); END;
   `,
 ];
 
@@ -186,8 +183,12 @@ export class Store {
     const file = path.join(dataDir, 'orchestrator.db');
     this.db = new DatabaseSync(file);
     try {
-      if (this.schemaVersion > MIGRATIONS.length) throw new Error(NEWER);
-      this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 2000;');
+      this.db.exec('PRAGMA busy_timeout = 2000');
+      if (this.schemaVersion > MIGRATIONS.length) {
+        const copy = copyName(MIGRATIONS.length);
+        throw new Error(newerData(existsSync(path.join(dataDir, copy)) ? copy : null));
+      }
+      this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;');
       this.migrate(file);
       dropOldCopies(dataDir);
     } catch (err) {
@@ -203,19 +204,19 @@ export class Store {
 
   // All steps or none: an update that is cut leaves the data as it was, and the next start does it again.
   private migrate(file: string): void {
-    const from = this.schemaVersion;
-    if (from === MIGRATIONS.length) return;
-    if (from) {
-      this.updated = `data of an older version (${from}) updated to ${MIGRATIONS.length}`;
-      try {
-        this.updated += `; as it was: ${copyBefore(this.db, file, from)}`;
-      } catch (err) {
-        this.updated += `; no copy of it as it was: ${appError(err)}`; // the update needs none
-      }
-    }
-    this.db.exec('BEGIN IMMEDIATE');
+    if (this.schemaVersion === MIGRATIONS.length) return;
+    this.db.exec('PRAGMA wal_checkpoint(TRUNCATE); BEGIN IMMEDIATE'); // all of it in the one file, and nobody else writes
     try {
-      for (let v = this.schemaVersion; v < MIGRATIONS.length; v++) this.db.exec(`${MIGRATIONS[v]!}; PRAGMA user_version = ${v + 1}`);
+      const from = this.schemaVersion;
+      if (from && from < MIGRATIONS.length) {
+        this.updated = `data of an older version (${from}) updated to ${MIGRATIONS.length}`;
+        try {
+          this.updated += `; as it was: ${copyBefore(file, from)}`;
+        } catch (err) {
+          this.updated += `; no copy of it as it was: ${(err as Error).message}`; // the update needs none
+        }
+      }
+      for (let v = from; v < MIGRATIONS.length; v++) this.db.exec(`${MIGRATIONS[v]!}; PRAGMA user_version = ${v + 1}`);
       this.db.exec('COMMIT');
     } catch (err) {
       if (this.db.isTransaction) this.db.exec('ROLLBACK'); // SQLite may have done it, as on a full disk
