@@ -19,6 +19,7 @@ const MODES: PermissionMode[] = ['auto', 'accept_edits', 'manual']; // the one t
 // Claude would work with these, and not with the sign-in that the app knows of.
 const KEYS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY'];
 const ANTHROPIC = 'https://api.anthropic.com';
+const OTHER_MODEL = /^(ANTHROPIC_(\w+_)?|CLAUDE_CODE_SUBAGENT_)MODEL$/; // these put another model behind a name, or behind its agents
 
 // What is set in the environment that takes Claude past its sign-in, or takes the sign-in to another server.
 function pastSignIn(): string | null {
@@ -218,6 +219,8 @@ function accountIn(l: Layer, a: Known): string | null {
     const past = a.provider === 'claude' && fitting.every(signInFields) ? pastSignIn() : null;
     if (past) return `${only}, and ${past}`;
   }
+  const other = l.models && a.provider === 'claude' ? Object.keys(process.env).find((k) => OTHER_MODEL.test(k) && process.env[k] && !modelIn(l, a, process.env[k]!)) : undefined;
+  if (other) return `${RULES}${inFolder(l)} allow only the models ${l.models!.join(', ') || '(none)'}, and ${other} is set where this app was started, which gives Claude another one`;
   if (l.models && a.models?.length && !a.models.some((m) => modelIn(l, a, m.id))) return `${RULES}${inFolder(l)} allow only the models ${l.models.join(', ') || '(none)'}, and "${a.name}" has none of them`;
   return null;
 }
@@ -264,7 +267,8 @@ export interface PolicyHost {
   chats(): Iterable<Chat>;
   account(id: Id): Account | undefined;
   folders(projectId: Id, taskId: Id | null): (string | null | undefined)[]; // of the repository and of the task
-  runs(chat: Chat): 'no' | 'idle' | 'busy'; // its CLI
+  from(chat: Chat): string[]; // the folders that it came from, when it was taken into another one
+  runs(chat: Chat): boolean; // its CLI
   // As when the user changes it.
   set(chat: Chat, change: Extract<WindowCommandBody, { type: 'set_model' | 'set_permission_mode' }>): Promise<void>;
   save(chat: Chat): void;
@@ -284,7 +288,7 @@ export class Policy {
   private timer: NodeJS.Timeout | null = null;
   private readonly home = os.userInfo().homedir; // not from the environment, which the user sets
   private readonly told = new Map<Id, string>();
-  private readonly started = new Map<Id, string>(); // what each chat's CLI was started without
+  private readonly real = new Map<Id, { model: string; mode: PermissionMode; without: string }>(); // what each chat's CLI runs on, which may be behind what the chat is set to
   private readonly checked = new Map<Id, number>(); // when it was last asked who is signed in, by account
 
   constructor(
@@ -320,12 +324,13 @@ export class Policy {
   }
 
   // What cannot be read allows nothing, unless it was read before.
-  private whole(key: 'acrossAccounts' | 'moveToOtherAccount' | 'moveToOtherVendor'): boolean {
+  private whole(key: 'moveToOtherAccount' | 'moveToOtherVendor'): boolean {
     return this.rules ? this.rules[key] : !this.problem;
   }
 
+  // Not taken away by a file that was never understood: no new work starts then, and the asks that are under way go on.
   get acrossAccounts(): boolean {
-    return this.whole('acrossAccounts');
+    return this.rules?.acrossAccounts ?? true;
   }
 
   get keepRecord(): boolean {
@@ -370,7 +375,7 @@ export class Policy {
   }
 
   private of(chat: Chat): PlacedPolicy | null {
-    return this.at(chat.projectId, chat.taskId, chat.cwd);
+    return this.at(chat.projectId, chat.taskId, chat.cwd, ...this.host.from(chat));
   }
 
   mayPush(p: PlacedPolicy | null): boolean {
@@ -383,7 +388,7 @@ export class Policy {
     const p = this.of(chat);
     const account = p && this.host.account(chat.accountId);
     if (!p || !account) return null;
-    if (this.host.runs(chat) === 'no' && !chat.openElsewhere) this.tighten(chat, account, p);
+    if (!this.host.runs(chat) && !chat.openElsewhere) this.tighten(chat, account, p);
     const mode = chat.openElsewhere ? null : policyMode(p, chat.permissionMode); // it gets one that may be when it is closed there
     const unknown = !starts && !account.models.length; // the account is still being asked for its models
     return policyAccount(p, account) ?? (unknown ? null : policyModel(p, account, chat.model)) ?? mode;
@@ -409,13 +414,36 @@ export class Policy {
       await this.host.probe(account);
       this.checked.set(account.id, Date.now());
     }
-    const why = this.refusal(chat, true);
-    this.started.set(chat.id, JSON.stringify(this.forbids(chat)));
-    return why;
+    return this.refusal(chat, true);
   }
 
-  // What the CLI itself is told to refuse.
-  forbids(chat: Chat): { push?: true; auto?: true } {
+  // Its CLI starts, with what the chat is set to. Returns what the CLI itself is told to refuse.
+  starting(chat: Chat): { push?: true; auto?: true } {
+    const forbids = this.forbids(chat);
+    this.real.set(chat.id, { model: chat.model, mode: chat.permissionMode, without: JSON.stringify(forbids) });
+    return forbids;
+  }
+
+  // Its CLI has these now.
+  took(chat: Chat, now: { model?: string; mode?: PermissionMode }): void {
+    const real = this.real.get(chat.id);
+    if (real) Object.assign(real, now);
+  }
+
+  // Why no turn may start in the CLI as it runs, though the chat's settings are fine: it must start again first. Or null.
+  stale(chat: Chat): string | null {
+    const p = this.of(chat);
+    const real = this.real.get(chat.id);
+    const account = this.host.account(chat.accountId);
+    if (!p || !real || !account || chat.openElsewhere || !this.host.runs(chat)) return null;
+    return (
+      (real.model === chat.model ? null : policyModel({ ...p, problem: null }, account, real.model)) ??
+      (real.mode === chat.permissionMode ? null : policyMode(p, real.mode)) ??
+      (!p.problem && real.without !== JSON.stringify(this.forbids(chat)) ? `${RULES} changed since it started` : null)
+    );
+  }
+
+  private forbids(chat: Chat): { push?: true; auto?: true } {
     const p = this.of(chat);
     return p ? { ...(this.mayPush(p) ? {} : { push: true }), ...(policyMode(p, 'auto') ? { auto: true } : {}) } : {};
   }
@@ -438,7 +466,7 @@ export class Policy {
     const p = this.of(chat);
     const account = p && this.host.account(chat.accountId);
     if (!p || !account || chat.openElsewhere) return;
-    if (this.host.runs(chat) === 'no') return this.tighten(chat, account, p);
+    if (!this.host.runs(chat)) return this.tighten(chat, account, p);
     const was = chat.permissionMode;
     const mode = allowedMode(p, account.provider, was);
     const back = async () => {
@@ -461,8 +489,7 @@ export class Policy {
     for (const chat of this.host.chats()) {
       if (chat.found) continue;
       this.obey(chat);
-      const before = this.started.get(chat.id) ?? '{}';
-      if (this.host.runs(chat) !== 'no' && before !== JSON.stringify(this.forbids(chat)) && !this.refusal(chat)) this.host.restart(chat);
+      if (this.stale(chat)) this.host.restart(chat); // now or once it is free, and at the latest before its next turn
     }
   }
 

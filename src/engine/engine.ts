@@ -565,10 +565,8 @@ export class Engine {
       chats: () => this.chats.values(),
       account: (id) => this.accounts.get(id),
       folders: (projectId, taskId) => [(this.projects.get(projectId) ?? this.removedProjects.get(projectId))?.repoPath, taskId ? this.tasks.get(taskId)?.worktreePath : null],
-      runs: (chat) => {
-        const r = this.runtimes.get(chat.id);
-        return !r?.proc ? 'no' : r.inTurn ? 'busy' : 'idle';
-      },
+      from: (chat) => this.cameFrom(chat),
+      runs: (chat) => !!this.runtimes.get(chat.id)?.proc,
       set: (chat, change) => this.changeSetting(chat, change),
       save: (chat) => this.saveChat(chat),
       restart: (chat) => {
@@ -586,10 +584,7 @@ export class Engine {
       },
       log: (line) => this.log(line),
     });
-    this.screens.refuses = (id) => {
-      const chat = this.policy.on && !this.runtimes.get(id)?.inTurn ? this.chats.get(id) : undefined; // what runs goes on
-      return chat ? this.policy.holds(chat) : null;
-    };
+    this.screens.refuses = (id) => this.refusesTyped(id);
     this.auth = new AccountAuth(
       {
         home: this.home,
@@ -866,7 +861,7 @@ export class Engine {
       runtime: (id) => this.runtime(id),
       accountOf: (chat) => this.accountOf(chat),
       adapterOf: (a) => this.adapters[a.provider],
-      rulesFor: (chat) => this.rulesFor(chat.projectId, chat.taskId, chat.cwd),
+      rulesFor: (chat) => this.rulesOf(chat),
       doneText: (chat) => this.doneText(chat),
       heldByMerge: (chat) => this.heldByMerge(chat),
       atWork: (r) => this.atWork(r),
@@ -2230,6 +2225,56 @@ export class Engine {
     return policy ? { ...rules, policy, mayPublish: rules.mayPublish && this.policy.mayPush(policy) } : rules;
   }
 
+  private rulesOf(chat: Chat): MergedRules {
+    return this.rulesFor(chat.projectId, chat.taskId, ...(this.policy.on ? [chat.cwd, ...this.cameFrom(chat)] : []));
+  }
+
+  // The folders that a chat was in before it was taken into another one: what it knows from there stays under their rules.
+  // Kept for the chat, and for each of its sessions, which can come into the app again as another chat.
+  private cameFrom(chat: Pick<Chat, 'id' | 'sessionId'>): string[] {
+    return [chat.id, chat.sessionId].flatMap((id) => (id ? (JSON.parse(this.store.setting(`from:${id}`) ?? '[]') as string[]) : []));
+  }
+
+  private keepFrom(chat: Chat, folders: string[]): void {
+    const from = [...new Set([...this.cameFrom(chat), ...folders])].filter((f) => f !== chat.cwd);
+    if (from.length) for (const id of [chat.id, chat.sessionId]) if (id) this.store.putSetting(`from:${id}`, JSON.stringify(from));
+  }
+
+  // Why the user may not type this on a chat's screen, or null. What asks them something there always gets its answer.
+  private refusesTyped(id: Id): string | null {
+    const chat = this.policy.on ? this.chats.get(id) : undefined;
+    const r = this.runtimes.get(id);
+    if (!chat || !r) return null;
+    if (r.inTurn && (this.policy.broken || chat.screenWaits || r.needsPermission || r.userQuestions.size)) return null;
+    const now = r.inTurn && this.policy.refusal(chat);
+    const why = now ? `Refused: ${now}.` : r.inTurn ? null : this.policy.holds(chat);
+    const stale = why ? null : this.policy.stale(chat);
+    if (!stale) return why;
+    if (r.inTurn) return `Wait for the end of this turn: ${stale}.`;
+    if (!r.starting && !r.interrupting) this.restartProcess(chat, r);
+    return `The app starts this chat again, because ${stale}. Type it again in a moment.`;
+  }
+
+  // Before a turn that the CLI has begun by itself, or with what the user typed there: where the company's rules forbid it,
+  // the CLI ends, as nothing else would stop it.
+  private mayGoOn(chat: Chat, r: Runtime, text: string | null): boolean {
+    const why = this.policy.on ? this.policy.holds(chat) : null;
+    const stale = why || !this.policy.on ? null : this.policy.stale(chat);
+    if (!why && !stale) return true;
+    if (text !== null) this.queueUser(r, this.fromUser(chat, text));
+    if (stale) {
+      this.transcript(chat.id, { type: 'note', text: `Started again before its next turn, because ${stale}.` });
+      this.restartProcess(chat, r);
+      return false;
+    }
+    const proc = r.proc!;
+    this.letGo(chat, r);
+    r.killed = Promise.all([r.killed, this.end(chat.id, proc)]);
+    this.failPending(chat.id, why!);
+    this.saveChat(chat);
+    return false;
+  }
+
   // Why chats on this account cannot run now, or null: no adapter for its provider, its CLI is missing, signed out, or signing out.
   private cannotRun(account: Account): string | null {
     if (!this.adapters[account.provider]) return `No ${account.provider} adapter is available in this app, so chats on ${account.name} cannot run.`;
@@ -2255,7 +2300,7 @@ export class Engine {
     const moves = (chat: Chat, model: string | null) =>
       !chat.openElsewhere && !chat.found && !this.isAccountSeparate(accountId) &&
       !!pickHandoverAccount({
-        rules: this.rulesFor(chat.projectId, chat.taskId), currentAccountId: accountId, currentProvider: account.provider, accounts: this.accounts, limits: this.limits,
+        rules: this.rulesOf(chat), currentAccountId: accountId, currentProvider: account.provider, accounts: this.accounts, limits: this.limits,
         triedAccounts: new Set(), cannotRun: (a) => this.cannotRun(a), isWalled: (from, to) => !this.canAccountsMove(from, to), now: this.now(),
         requiredModel: model, currentModel: chat.model, currentEffort: chat.effort,
       });
@@ -2283,7 +2328,7 @@ export class Engine {
   }
 
   private ruledFor(chat: Chat): Parameters<typeof ruleLines>[0] {
-    const rules = this.rulesFor(chat.projectId, chat.taskId, chat.cwd);
+    const rules = this.rulesOf(chat);
     const canReachLocal = [...this.accounts.values()].some((a) => a.provider === 'local' && this.canChatsTalk(chat.accountId, a.id));
     const localFirst = rules.localFirst && canReachLocal && !this.onlyAnswers(chat);
     return { chat, task: chat.taskId ? this.tasks.get(chat.taskId) : undefined, mayPublish: rules.mayPublish, localFirst, rulesText: rules.text };
@@ -2373,7 +2418,7 @@ export class Engine {
       if (r.pendingStart) {
         const pending = r.pendingStart;
         r.pendingStart = null;
-        const rules = this.rulesFor(chat.projectId, chat.taskId);
+        const rules = this.rulesOf(chat);
         const effectiveEffort =
           pending.fromTool && !chat.effortByUser && rules.defaults.effort && pending.effort && isAbove(pending.effort, rules.defaults.effort)
             ? rules.defaults.effort
@@ -2393,13 +2438,14 @@ export class Engine {
         if (why) throw new Error(`${why}.`);
       }
       Object.assign(runs, { model: chat.model, effort: chat.effort, permissionMode: chat.permissionMode });
+      const forbids = this.policy.starting(chat);
       const start = adapter.start({
         account,
         cwd: chat.cwd,
         repoPath: this.projects.get(chat.projectId)?.repoPath,
         ...runs,
         readOnly: !chat.isCoder,
-        ...(this.policy.on ? { forbids: this.policy.forbids(chat) } : {}),
+        ...(this.policy.on ? { forbids } : {}),
         resumeSessionId: fork ? fork.sourceSessionId : chat.sessionId,
         ...(fork ? { forkSession: true, movedHere: fork.sourceAccountId !== account.id } : {}),
         sessionCostUsd: this.sessionCostFor(account, chat, fork),
@@ -2531,6 +2577,7 @@ export class Engine {
     return Promise.all(set.map((apply) => apply()))
       .then((done) => {
         if (done.includes('restart')) r.restart = true;
+        else this.policy.took(chat, { model, mode: permissionMode });
       })
       .catch((err: unknown) => this.log(`setting what changed while ${this.who(chat.id, chat)} started failed: ${appError(err)}`))
       .then(() => (r.proc === proc ? (this.setLate(chat, r, proc, { model, effort, permissionMode }) ?? undefined) : undefined));
@@ -2582,6 +2629,7 @@ export class Engine {
         if (event.model) chat.model = this.modelOf(chat, event.model);
         if (event.effort) Object.assign(chat, { effort: event.effort, effortByUser: true });
         if (event.permissionMode) this.setMode(chat, event.permissionMode);
+        this.policy.took(chat, { ...(event.model ? { model: chat.model } : {}), ...(event.permissionMode ? { mode: event.permissionMode } : {}) });
         this.saveChat(chat);
         this.policy.obey(chat, before);
         return;
@@ -2871,6 +2919,8 @@ export class Engine {
       this.restartProcess(chat, r);
       return;
     }
+    const from = this.cameFrom(chat);
+    if (from.length) this.store.putSetting(`from:${sessionId}`, JSON.stringify([...new Set([...from, ...this.cameFrom({ id: chat.id, sessionId })])]));
     const handoff = this.store.handoff(chat.id);
     if (handoff?.fork) {
       // Expected --fork-session: keep the handoff until the new session's .jsonl is actually on disk.
@@ -3663,7 +3713,7 @@ export class Engine {
     if (this.atWork(r) || r.interrupting) throw new Error('Wait for its turn to end, or stop it first.');
     if (r.userQuestions.size > 0) throw new Error('Answer or skip its question first, or stop it.');
     if (r.permissionRequests.size > r.pairs.size) throw new Error('Wait for its permission request to be answered, or stop it first.');
-    this.assertAllowed(chat.projectId, chat.taskId, toAccount, chat.cwd);
+    this.assertAllowed(chat.projectId, chat.taskId, toAccount, chat.cwd, ...this.cameFrom(chat));
     this.assertRunnable(toAccount);
     this.assertMayMove(chat, toAccount);
 
@@ -3700,7 +3750,7 @@ export class Engine {
       if (chat.accountId === freshTo.id) return { ...chat };
       const moveWallAfter = this.moveWallReason(chat.accountId, freshTo.id);
       if (moveWallAfter) throw new Error(moveWallAfter);
-      this.assertAllowed(chat.projectId, chat.taskId, freshTo, chat.cwd);
+      this.assertAllowed(chat.projectId, chat.taskId, freshTo, chat.cwd, ...this.cameFrom(chat));
       this.assertRunnable(freshTo);
       this.assertMayMove(chat, freshTo);
 
@@ -3845,7 +3895,7 @@ export class Engine {
         if (hasHistory && built.brief) nextHandoff = { brief: built.brief, briefSource };
       }
 
-      const { policy, ...ruled } = this.rulesFor(chat.projectId, chat.taskId, chat.cwd);
+      const { policy, ...ruled } = this.rulesOf(chat);
       const mapped = mapModelAndEffort(fromAccount, freshTo, chat.model, chat.effort, ruled);
       mapped.model = allowedModel(policy, freshTo, mapped.model);
       const nextPermissionMode: PermissionMode = allowedMode(policy, freshTo.provider,
@@ -4355,6 +4405,7 @@ export class Engine {
     // own turn first, after the user's messages from before it. Not what just failed: it would fail for ever.
     let i = r.queue.findIndex((d) => !d.restored);
     if (i < 0) return;
+    if (this.policy.on && this.policy.stale(chat)) return this.restartProcess(chat, r); // also with a draft or a background task there: no turn starts as it runs now
     if (!this.acquireLocalSlot(chat)) return;
     const command = r.queue.findIndex((d, n) => (d.restored ? !r.failed.has(d.messageId) : n === i) && slashName(d.text));
     if (command >= 0) i = r.queue.slice(0, command).findLastIndex((d) => d.from === 'user' && !d.shell && !slashName(d.text) && !r.failed.has(d.messageId));
@@ -4963,7 +5014,7 @@ export class Engine {
     if (target.id === caller.id) throw new ToolError('That is you: answer from what you know.');
     const wall = this.chatWallReason(caller.accountId, target.accountId);
     if (wall) throw new ToolError(`Refused: cannot reach that chat because ${wall}.`);
-    const hidden = this.hiddenReason(this.rulesFor(caller.projectId, caller.taskId), target);
+    const hidden = this.hiddenReason(this.rulesOf(caller), target);
     if (hidden) throw new ToolError(`Refused: "${target.name}" is hidden from you because ${hidden}.`);
     // A rule holds for the chat wherever it lives: its own scope may ban its account, whatever the caller's allows.
     const own = this.policy.refusal(target) ?? accountRefusal(this.rulesFor(target.projectId, target.taskId), this.accountOf(target));
@@ -5124,7 +5175,7 @@ export class Engine {
 
   toolListChats(chatId: Id): ToolResult {
     const caller = this.caller(chatId);
-    const rules = this.rulesFor(caller.projectId, caller.taskId);
+    const rules = this.rulesOf(caller);
     const now = this.now();
     const chats = [...this.chats.values()]
       .filter((c) => c.id === caller.id || (!c.found && !!this.visiblePeer(caller.accountId, c) && !this.hiddenReason(rules, c)))
@@ -5238,7 +5289,7 @@ export class Engine {
     const { nudged, inTurn, turn: last } = this.runtime(chatId);
     const turn = inTurn ? last : last + 1; // the CLI went on by itself, and the engine is about to hear of it
     if (!caller || nudged.turn === turn || this.onlyAnswers(caller)) return null;
-    const rules = this.rulesFor(caller.projectId, caller.taskId);
+    const rules = this.rulesOf(caller);
     const all = [...this.chats.values()]
       .filter((c) => c.id !== caller.id && c.id !== caller.parentId && this.mayHelp(caller, c, rules))
       .map((chat) => ({ chat, knows: cut(plainName(chat.card.knows)), jobs: this.lastJobs(chat, caller) }))
@@ -5284,7 +5335,7 @@ export class Engine {
     if ((this.localContextState(chat)?.pct ?? 0) >= LOCAL_CONTEXT_BLOCK_PCT) return false;
     if (this.hiddenReason(rules, chat)) return false;
     const account = this.accountOf(chat);
-    return !accountRefusal(this.rulesFor(chat.projectId, chat.taskId), account) && !this.cannotRun(account);
+    return !accountRefusal(this.rulesOf(chat), account) && !this.cannotRun(account);
   }
 
   // `sent` hears of the ask this call waits on.
@@ -5500,7 +5551,7 @@ export class Engine {
   // Does a message for this chat go into its running turn? Not while it waits for the user (their answer comes first) or
   // runs a slash command (the CLI would take the text as part of it): then it waits for the turn to end.
   private goesIn(chatId: Id, r: Runtime): boolean {
-    return !!r.proc && r.inTurn && !r.interrupting && !r.needsPermission && r.userQuestions.size === 0 && !r.commandTurn && !this.atLimit.isAtLimit(chatId);
+    return !!r.proc && r.inTurn && !r.interrupting && !r.needsPermission && r.userQuestions.size === 0 && !r.commandTurn && !this.atLimit.isAtLimit(chatId) && !(this.policy.on && this.policy.stale(this.chat(chatId)));
   }
 
   // Ends every waiting call of a chat, `first` with this text: its CLI reads nothing before the last one returns. The asks
@@ -6473,7 +6524,7 @@ export class Engine {
       chat.openElsewhere ||
       this.doneText(chat) ||
       this.atLimit.limitText(chat) ||
-      accountRefusal(this.rulesFor(chat.projectId, chat.taskId), account) ||
+      accountRefusal(this.rulesOf(chat), account) ||
       this.cannotRun(account) ||
       (!this.runtime(chat.id).proc && !existsSync(chat.cwd));
     if (cannot) {
@@ -6707,7 +6758,7 @@ export class Engine {
     this.atLimit.clearLimit(chat, r);
     // A command sent during a turn, or anything while its turn is being ended, waits for the end (below); so does what comes
     // after a message that waits.
-    const waits = !!r.proc && ((r.inTurn && (!!command || r.queue.some((q) => q.from === 'user' && !q.shell && !slashName(q.text)))) || r.interrupting);
+    const waits = !!r.proc && ((r.inTurn && (!!command || r.queue.some((q) => q.from === 'user' && !q.shell && !slashName(q.text)))) || r.interrupting || (r.inTurn && this.policy.on && !!this.policy.stale(chat)));
     const d = this.fromUser(chat, text, images);
     if (!r.proc) {
       if (waited) r.queue.push(d); // after the cut turn and what else waited, in the order it came
@@ -6758,6 +6809,7 @@ export class Engine {
 
   // The user wrote on the chat's own screen, or (null) the CLI there went on by itself: its turn counts like any other.
   private onTyped(chat: Chat, r: Runtime, text: string | null): void {
+    if (!r.inTurn && !this.mayGoOn(chat, r, text)) return;
     if (text !== null) {
       r.failed.clear();
       this.atLimit.freshTry(chat.id);
@@ -6777,6 +6829,7 @@ export class Engine {
 
   // What waited in a CLI runs there by itself once the turn before it was interrupted: the next turn, which it has already.
   private runsOn(chat: Chat, r: Runtime, texts: string[]): void {
+    if (!this.mayGoOn(chat, r, null)) return;
     const has = r.queue.filter((d) => texts.includes(d.text));
     r.queue = r.queue.filter((d) => !has.includes(d));
     for (const { messageId } of has) if (messageId) r.shown.add(messageId);
@@ -7607,6 +7660,7 @@ export class Engine {
       done = await r.proc?.setPermissionMode(cmd.mode);
       this.setMode(chat, cmd.mode);
     }
+    if (r.proc && done !== 'restart') this.policy.took(chat, cmd.type === 'set_model' ? { model: cmd.model } : cmd.type === 'set_permission_mode' ? { mode: cmd.mode } : {});
     this.saveChat(chat);
 
     // Switching off a full model on the same account clears the model limit; with `resume`, also continues waiting/cut work.
@@ -8286,6 +8340,7 @@ export class Engine {
         return setup;
       }
       case 'set_chats_cross_account': {
+        if (cmd.on && this.policy.broken) throw new Error(`Refused: ${this.policy.broken}.`);
         if (cmd.on && !this.policy.acrossAccounts) throw new Error('Refused: the company\'s rules do not let chats write to chats on another account.');
         const wasOn = this.chatsCrossAccount;
         this.chatsCrossAccount = cmd.on;
@@ -8369,14 +8424,16 @@ export class Engine {
     const targetCwd = (stays ? null : task?.worktreePath) ?? existing.cwd;
     if (!existsSync(targetCwd)) throw new Error(`Folder no longer exists: ${targetCwd}`);
     // A chat of a folder with rules of its own does not leave them by going on in another project.
-    this.assertAllowed(project.id, taskId, account, existing.cwd, targetCwd);
+    const was = this.removedChat(account.id, item.sessionId) ?? this.foundChat(account.id, item.sessionId);
+    const places = [existing.cwd, targetCwd, ...this.cameFrom({ id: was?.id ?? '', sessionId: existing.sessionId })];
+    this.assertAllowed(project.id, taskId, account, ...places);
 
     const transcript = (await adapter.readTranscript?.(account, existing.sessionId, existing.cwd).catch(() => null)) ?? null;
     this.project(project.id); // throws when it was removed during the wait
     if (taskId) this.openTaskForImport(taskId);
     const freshAccount = this.accounts.get(account.id);
     if (!freshAccount) throw new Error(`No account ${account.id}`);
-    this.assertAllowed(project.id, taskId, freshAccount, existing.cwd, targetCwd);
+    this.assertAllowed(project.id, taskId, freshAccount, ...places);
     this.assertRunnable(freshAccount);
     // Again after the wait: a second import of the same session may have made its chat meanwhile.
     const taken = this.importHolder(account.id, item.sessionId);
@@ -8384,7 +8441,7 @@ export class Engine {
     if (item.coder && task?.coderChatId) throw new Error(`Task "${task.name}" already has a coder.`);
 
     const target = prepareImportTarget(account, existing, stays ? null : task, !!item.forkOpen, this.home);
-    const { policy } = this.rulesFor(project.id, taskId, existing.cwd, targetCwd);
+    const { policy } = this.rulesFor(project.id, taskId, ...places);
     const resolved = resolveImportedModel(account, existing.model ?? transcript?.model ?? null);
     const noModel = account.models.length ? policyModel(policy, account, resolved.model) : null;
     if (noModel) Object.assign(resolved, { model: allowedModel(policy, account, resolved.model), effort: null });
@@ -8431,6 +8488,7 @@ export class Engine {
         const parentId = stays && this.chats.has(back.parentId ?? '') ? back.parentId : null;
         const chat = this.bringBack(back, { name, projectId: project.id, taskId, parentId, cwd: target.cwd, openElsewhere: target.openElsewhere });
         restoredBack = { chat, prev };
+        this.keepFrom(chat, places);
         if (target.isCopy) {
           chat.sessionId = null;
           chat.importedFrom = { accountId: account.id, sessionId: existing.sessionId };
@@ -8528,6 +8586,7 @@ export class Engine {
         openElsewhere: target.openElsewhere,
       });
       created = chat;
+      this.keepFrom(chat, places);
       if (target.isCopy) {
         chat.importedFrom = { accountId: account.id, sessionId: existing.sessionId };
         this.saveChat(chat);

@@ -109,6 +109,17 @@ describe('the file', () => {
   });
 });
 
+it('a first file that is broken takes nothing from the asks that are under way', async () => {
+  await begin({ Alpha: 'Claude Work', Beta: 'Claude Personal' });
+  const hold = gate();
+  h.scripts.set('Beta', async () => (await hold.promise, 'late'));
+  const asking = call('Alpha', 'ask', { chat: 'Beta', message: 'x' });
+  await h.waitFor(() => h.turns.some((t) => t.chat === 'Beta'), 'Beta to be asked');
+  await put('{');
+  hold.open();
+  expect(await asking).toMatchObject({ isError: false, text: expect.stringContaining('late') });
+});
+
 describe('what the user does', () => {
   it('vendors, accounts, models and modes hold for a new chat and for every change of one', async () => {
     const { projectId } = await begin({ Old: 'Claude Work', Gem: 'Gemini' });
@@ -143,6 +154,10 @@ describe('what the user does', () => {
     vi.stubEnv('ANTHROPIC_BASE_URL', 'https://api.anthropic.com.example.org');
     await expect(open(projectId)).rejects.toThrow('ANTHROPIC_BASE_URL is set where this app was started, which sends Claude to another server.');
     vi.stubEnv('ANTHROPIC_BASE_URL', 'https://api.anthropic.com');
+    vi.stubEnv('ANTHROPIC_DEFAULT_SONNET_MODEL', 'haiku');
+    await put({ accounts: [{ emailDomain: 'acme.com' }], models: ['sonnet'] });
+    await expect(open(projectId)).rejects.toThrow('allow only the models sonnet, and ANTHROPIC_DEFAULT_SONNET_MODEL is set where this app was started');
+    vi.stubEnv('ANTHROPIC_DEFAULT_SONNET_MODEL', undefined);
     h.claude.probeAs = { 'Claude Work': { email: 'ann@home.org' } }; // signed in as somebody else, in a terminal
     await open(projectId, { name: 'Late' });
     await h.waitFor(() => h.chat('Late').state === 'crashed', 'the start to be refused');
@@ -267,6 +282,82 @@ describe('what a chat does', () => {
     await expect(h.cmd({ type: 'type_screen', chatId: id('Beta'), data: 'go on\r' })).rejects.toThrow('the name "Nobody"');
     expect(typed).toEqual([]);
   });
+});
+
+describe('a CLI that is behind the rules', () => {
+  const byItself = () => {
+    h.proc('Beta').emit({ type: 'typed', text: null });
+    h.proc('Beta').emit({ type: 'works' });
+  };
+  const ends = (name: string) => h.proc(name).emit({ type: 'turn_end', resultText: 'more', usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, costUsd: 0, contextTokens: 10, contextWindow: 1000 } });
+
+  it('ends its turn, and begins none by itself on an account that is not allowed any more', async () => {
+    await begin({ Beta: 'Claude Work' });
+    byItself();
+    expect(h.chat('Beta').state).toBe('working');
+    await put({ vendors: ['gemini'] });
+    expect(h.chat('Beta')).toMatchObject({ state: 'working', runs: 'plain' });
+    ends('Beta');
+    const cli = h.proc('Beta');
+    byItself();
+    expect(h.chat('Beta')).toMatchObject({ runs: null });
+    expect(h.chat('Beta').state).not.toBe('working');
+    await h.waitFor(() => cli.stopCalls, 'its CLI to end');
+    expect(await notes('Beta')).toContain('Did not start: the company\'s rules allow only Gemini, not Claude.');
+  });
+
+  it('starts again before its next turn, also where a background task would keep it from that', async () => {
+    await begin({ Beta: 'Claude Work', Ctl: 'Claude Work' });
+    for (const name of ['Beta', 'Ctl']) Object.assign(h.proc(name), { setPermissionMode: async () => 'restart', canRestart: () => false });
+    await put({ askNothing: false });
+    await h.waitFor(() => h.chat('Beta').permissionMode === 'accept_edits' && h.chat('Ctl').permissionMode === 'accept_edits', 'the mode to be set');
+    expect(h.claude.started).toHaveLength(2);
+    await say('Beta', 'hi');
+    expect(h.claude.started.at(-1)).toMatchObject({ name: 'Beta', options: { permissionMode: 'accept_edits' } });
+    h.proc('Ctl').emit({ type: 'typed', text: null });
+    await h.waitFor(() => h.claude.started.length === 4, 'the other one to start again');
+    expect(h.claude.started.at(-1)).toMatchObject({ name: 'Ctl', options: { permissionMode: 'accept_edits' } });
+  });
+
+  it('learns that it may not push once it may work again, when another rule stopped it at the same time', async () => {
+    await begin({ Beta: 'Claude Work' });
+    await put({ models: ['haiku'], push: false });
+    await h.cmd({ type: 'set_model', chatId: id('Beta'), model: 'haiku' });
+    await say('Beta', 'hi');
+    expect(h.claude.started.at(-1)!.options).toMatchObject({ model: 'haiku', forbids: { push: true } });
+  });
+
+  it('takes no typed work into a turn that may not go on, but an Esc and an answer to what it asks', async () => {
+    await begin({ Beta: 'Claude Work' });
+    const typed: string[] = [];
+    h.engine.screens.started(id('Beta'), { size: { cols: 80, rows: 24 }, text: '', onData() {}, type: (d) => void typed.push(d), resize() {}, repaint() {} });
+    const type = (data: string) => h.cmd({ type: 'type_screen', chatId: id('Beta'), data });
+    byItself();
+    await put({ vendors: ['gemini'] });
+    await expect(type('and this\r')).rejects.toThrow('allow only Gemini, not Claude');
+    await type('\x1b');
+    h.proc('Beta').emit({ type: 'waits', why: 'It asks for your permission' });
+    await type('1');
+    expect(typed).toEqual(['\x1b', '1']);
+  });
+});
+
+it('a chat of a folder with rules keeps them in a task of another project, and after a move to another account', async () => {
+  const { projectId, taskId } = await begin({}, { task: true });
+  const root = path.join(h.dataDir, 'git', 'Bank');
+  mkdirSync(root);
+  const { repo } = makeRepo(root);
+  const session = { ...outside('Claude Work', 's-1', repo), title: 'Bank' };
+  h.claude.existing = [session];
+  await h.cmd({ type: 'import_chats', projectId, taskId, items: [{ accountId: h.account('Claude Work').id, sessionId: 's-1' }] });
+  expect(h.chat('Bank').cwd).not.toBe(repo);
+  await put({ folders: [{ path: root, vendors: ['claude'], permissionModes: ['manual'], push: false }] }); // also where they come later
+  expect(h.chat('Bank').permissionMode).toBe('manual');
+  await expect(h.cmd({ type: 'set_permission_mode', chatId: id('Bank'), mode: 'auto' })).rejects.toThrow(`the company's rules for ${root} do not allow the permission mode Auto`);
+  await expect(h.cmd({ type: 'move_chat_account', chatId: id('Bank'), accountId: h.account('Gemini').id })).rejects.toThrow('allow only Claude, not Gemini');
+  await h.cmd({ type: 'move_chat_account', chatId: id('Bank'), accountId: h.account('Claude Personal').id });
+  await say('Bank', 'go on');
+  expect(h.claude.started.at(-1)!.options).toMatchObject({ permissionMode: 'manual', forbids: { push: true, auto: true } });
 });
 
 it('what is changed in the app\'s own data counts for nothing at the next start', async () => {

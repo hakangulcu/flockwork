@@ -57,8 +57,9 @@ Only `version` is needed. What is left out has no rule.
 ## What happens
 
 - **Something is not allowed.** The app does not do it, and says which rule of the company says so: for you, for other chats, for `orch`, and for imported chats. A chat in a mode that is not allowed any more goes to the next one that asks more.
-- **The file cannot be used**, because it is broken, cannot be read, is for a newer version of the app or has a word that the app does not know. No new work starts, and every refusal says why. Turns that run go on, under the last rules that the app could read.
-- **The rules change while a chat works.** Its turn goes on. Its next one starts only if the new rules allow it.
+- **The file cannot be used**, because it is broken, cannot be read, is for a newer version of the app or has a word that the app does not know. No new work starts, and every refusal says why. Turns that run go on, under the last rules that the app could read, and so do the questions that chats asked each other before.
+- **The rules change while a chat works.** Its turn goes on. Its next one starts only if the new rules allow it, also one that the CLI begins by itself or that you type on its screen. Where it needs that, the app first starts its CLI again: what is half typed there and its background tasks end then.
+- **A chat is taken from a folder with rules into a task of another project.** The rules of that folder stay with it, also when it moves to another account.
 
 ## What it cannot do
 
@@ -66,8 +67,8 @@ It guards the app, not the Mac. Someone who wants to get around it can.
 
 - **A CLI that is started by hand** in a terminal (`claude`, `agy`) is outside its reach, and so is one that a chat starts with a shell command. For Claude Code, set its own managed settings too. Where the rules refuse a chat, the `claude` of the shell setup starts plain Claude Code.
 - **The app runs from source.** Who changes its code can take the check out.
-- **An account's name proves little.** The app gives a name in `accounts` to no other account, but a folder with such a name, or `accounts.json`, can be changed by hand. Use `organisation` or `emailDomain`: the CLI reports them, and the app asks again before a chat starts, at most once a minute.
-- **Claude Code's own settings files can hold a key or another server** (`env`, `apiKeyHelper`), which it then uses in place of the sign-in. The app checks only the environment it was started in. Managed settings of Claude Code can fix these.
+- **An account's name proves little.** The app gives a name in `accounts` to no other account, but a folder with such a name, or `accounts.json`, can be changed by hand. Use `organisation` or `emailDomain`: the CLI reports them, and the app asks again before a chat's CLI starts, at most once a minute. If you sign in as somebody else while a chat runs, the app sees that only when its CLI starts the next time, or when it next checks the account.
+- **Claude Code's own settings files can hold a key or another server** (`env`, `apiKeyHelper`) or put another model behind a name, which it then uses in place of what the app set. The app checks only the environment it was started in. Managed settings of Claude Code can fix these.
 - **A push is hard to stop.** Every chat is told not to push. Claude, and Gemini on its own screen, also refuse `git push` and `gh pr create`. A script that pushes gets through, and so does a Gemini chat without a screen that does not listen. Protect the branches on the server.
 - **Chats work beyond their folder.** A rule for a folder counts for chats that start in it, or in a folder that holds it. A shell command elsewhere can still read it, and a second copy of the repository elsewhere has no rule.
 - **Subagents choose their model themselves**, and the app does not stop that.

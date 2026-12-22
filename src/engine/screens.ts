@@ -35,6 +35,7 @@ const RETRY_MS = 200;
 const HALF = /\x1b(?:\[[<?>=]?[\d;$]*|[\]P_][^\x07\x1b]*\x1b?)?$/; // a sequence that goes on in the next piece
 const HALF_MAX = 100;
 const FOCUS_OUT = '\x1b[O';
+const NO_WORK = /^(?:\x1b|\x03|\x7f|\x08|\x15|\x1b\[[ABCD]|\x1b\[27u|\x1b\[99;5u)$/; // Esc, Ctrl+C, arrows and what clears the line
 const clamp = (n: unknown, min: number, max: number): number => Math.min(max, Math.max(min, Math.floor(Number(n)) || min));
 // What a view may ask for, whoever sends it.
 const fitted = (cols: unknown, rows: unknown): Size => ({ cols: clamp(cols, 20, 500), rows: clamp(rows, 5, 200) });
@@ -90,7 +91,7 @@ export class Screens {
     if (!now) throw new Error('That chat is not running.');
     const view = viewer && this.views.get(chatId)?.get(viewer);
     const sent = [...keysOf(data)];
-    const refused = sent.some((k) => k.typed) ? this.refuses(chatId) : null;
+    const refused = sent.some((k) => k.typed && !NO_WORK.test(k.key)) ? this.refuses(chatId) : null;
     if (refused) throw new Error(refused);
     if (!view) return now.screen.type(data);
     if (sent.some((k) => k.typed || CLICK.test(k.key))) this.use(chatId, view);
