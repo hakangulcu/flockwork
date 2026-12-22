@@ -11,6 +11,7 @@ import {
   LOCAL_CONTEXT_WARN_PCT,
   LOCAL_MAX_TURN_REFUSALS,
   contextPct,
+  permissionLabel,
   permissionRank,
 } from '../shared/local.js';
 import {
@@ -65,6 +66,7 @@ import {
 } from '../shared/protocol.js';
 import { AgentTree } from './agents.js';
 import { LastCommand } from './last-command.js';
+import { Stricter } from './stricter.js';
 import { agentsAtWork, describeTool, span } from '../shared/describe.js';
 import { startsOnScreen } from '../shared/screen.js';
 import {
@@ -513,6 +515,7 @@ export class Engine {
   readonly auth: AccountAuth;
   readonly outside: OutsideFollower;
   private readonly unreadable: Unreadable;
+  private readonly stricter = new Stricter({ waits: (chat, proc, why) => this.onProcessEvent(chat.id, proc, { type: 'waits', why }), drain: (id) => this.drain(id) });
   private readonly called: CalledChats;
   private readonly started: StartedChats;
   private readonly peers: PeerMessages;
@@ -2456,7 +2459,9 @@ export class Engine {
     if (!set.length) return null;
     return Promise.all(set.map((apply) => apply()))
       .then((done) => {
-        if (done.includes('restart')) r.restart = true;
+        if (!done.includes('restart')) return;
+        r.restart = true;
+        this.stricter.owed(chat, runs.permissionMode);
       })
       .catch((err: unknown) => this.log(`setting what changed while ${this.who(chat.id, chat)} started failed: ${appError(err)}`))
       .then(() => (r.proc === proc ? (this.setLate(chat, r, proc, { model, effort, permissionMode }) ?? undefined) : undefined));
@@ -2509,6 +2514,7 @@ export class Engine {
         if (event.permissionMode) this.setMode(chat, event.permissionMode);
         this.saveChat(chat);
         return;
+        if (event.permissionMode) this.stricter.over(chat, proc);
       }
       case 'waits':
         // agy's own questions come with what it wants to do.
@@ -2698,6 +2704,7 @@ export class Engine {
     this.unreadable.ended(chat);
     this.screens.ended(chat.id);
     chat.runs = chat.screenWaits = null;
+    this.stricter.over(chat, null);
     // It had not begun: nothing would say any more that it has.
     if (chat.state === 'starting') chat.state = chat.waitingFor ? 'waiting_for_chat' : chat.unread ? 'finished_unread' : 'idle';
     r.aside = false;
@@ -4269,7 +4276,7 @@ export class Engine {
     // What is restored goes in with the next message and starts no turn. A slash command must be a whole prompt: it gets its
     // own turn first, after the user's messages from before it. Not what just failed: it would fail for ever.
     let i = r.queue.findIndex((d) => !d.restored);
-    if (i < 0) return;
+    if (this.stricter.holds(chat, r.proc, i >= 0, this.atWork(r)) || i < 0) return;
     if (!this.acquireLocalSlot(chat)) return;
     const command = r.queue.findIndex((d, n) => (d.restored ? !r.failed.has(d.messageId) : n === i) && slashName(d.text));
     if (command >= 0) i = r.queue.slice(0, command).findLastIndex((d) => d.from === 'user' && !d.shell && !slashName(d.text) && !r.failed.has(d.messageId));
@@ -7519,7 +7526,10 @@ export class Engine {
 
     if (done === 'restart' && before !== [chat.model, chat.effort, chat.permissionMode].join()) {
       r.restart = true;
-      if (!this.restartIfFree(chat, r)) this.transcript(chat.id, { type: 'note', text: `The new ${{ set_model: 'model', set_effort: 'effort', set_permission_mode: 'permission mode' }[cmd.type]} counts from its next turn: Claude takes it when the app continues the session.` });
+      if (done === 'restart') this.stricter.owed(chat, chat.permissionMode);
+      const looser = this.stricter.looser(chat);
+      const until = looser ? ` Until then it still runs in ${permissionLabel(looser)}, also what you type on its screen; what you send it here waits.` : '';
+      if (!this.restartIfFree(chat, r)) this.transcript(chat.id, { type: 'note', text: `The new ${{ set_model: 'model', set_effort: 'effort', set_permission_mode: 'permission mode' }[cmd.type]} counts from its next turn: Claude takes it when the app continues the session.${until}` });
     }
   }
 

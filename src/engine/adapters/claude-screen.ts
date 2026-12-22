@@ -36,7 +36,7 @@ import { EDIT_TOOLS, QUESTION_TOOL, epochToIso, findTranscript, num, ownPids, to
 import type { HookCall } from './claude-hooks.js';
 import { InputLine } from './claude-line.js';
 import { parseClaudeLimit } from './claude-usage.js';
-import { ASKS_FIRST, CliScreen, INTERRUPTED, TRUST, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
+import { ASKS_FIRST, BACKGROUND, CliScreen, INTERRUPTED, TRUST, Tail, paste, plain, sizeOf, squash, type Out } from './cli-screen.js';
 import { parseLine, slashName } from './common.js';
 import { TOOL_TIMEOUT_MS, type ChatProcess, type PromptImage } from './types.js';
 import { CLAUDE_FILE_LINES, TurnLines, failedOn } from './unreadable.js';
@@ -228,6 +228,13 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     const lost = waiting();
     if (lost) this.late.push({ text: typing!.text, at: Date.now() });
     this.confirmed();
+  restartNeeds(): string | null {
+    if (!this.ready || this.turnOpen || this.requests.size) return null;
+    if (this.status() === 'waiting') return 'A menu is open on its screen. Close it there.';
+    if (!this.line.clear) return 'Something may be half typed on its screen. Clear the line with Ctrl+C.';
+    return this.background ? BACKGROUND : null;
+  }
+
     this.left = [...this.unread, ...this.outbox.filter((o) => !o.prompt).map((o) => o.text)];
     this.outbox.length = 0;
     this.command = null;

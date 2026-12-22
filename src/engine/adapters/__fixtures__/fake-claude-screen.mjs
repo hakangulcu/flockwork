@@ -3,7 +3,7 @@
 // Usage: node fake-claude-screen.mjs <scenario.json> <claude args...>
 // Scenario: { record, trust?: true (asks first; "y" or Enter is yes, "2" is no, arrows move), fails?: true (it ends before it has started), noHooks?: true, slowHook?: ms before a prompt's hook (its answer can block the prompt),
 // losesEnter?: true (the first one after a paste), slowKeys?: ms until it looks at a key, asksAfter?: ms from a PreToolUse's
-// answer to the question on the screen; the app hears of it as much later, asksAccount?: { option?: other words for
+// answer to the question on the screen; the app hears of it as much later, running?: tasks that outlive every turn, asksAccount?: { option?: other words for
 // "continue", reads?: other words for "read," in the second question, again?: true } (a fork asks whether to copy the session
 // to this account, in two questions as 2.1.353 drew them; again: both of them twice), vim?: true (the first Esc only leaves its INSERT mode) }. It records each start, the keys it got, each
 // prompt it took, each tool that was let go and each command that runs.
@@ -56,7 +56,7 @@ async function screen() {
   let pending = '';
   let mounted = false; // before this, keys go into the line and an Enter is lost
   let limited = '';
-  let running = []; // agents that outlive the turn
+  let running = scenario.running ?? []; // agents and commands that outlive the turn
   let afterStop = null;
   // Forked/branched lines held until the first write (or normal exit), as Claude Code 2.1.353 creates fork files late.
   let pendingForkLines = null;
