@@ -31,7 +31,7 @@ it('a chat at its limit says that it goes on by itself only where the rules let 
   expect(actsOf(day).over('q')).toMatchObject({ tone: 'limit', text: expect.stringContaining('the app starts nothing by itself'), notes: ['One message waits in it.'] });
   day.app.rules = day.app.rules.map((r) => ({ ...r, handover: { mode: 'order', accounts: ['acc-work'] } }));
   const { did, over } = actsOf(day);
-  expect(over('q').text).toContain('goes on by itself');
+  expect(over('q').text).toContain('Goes on by itself');
   press(over('q'), 'Move to Claude Work');
   expect(did).toHaveBeenCalledWith('onMove', 'q', 'acc-work');
 });
