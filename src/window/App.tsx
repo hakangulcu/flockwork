@@ -22,8 +22,8 @@ import { FirstSteps } from './calm/settings/FirstSteps';
 import { EmptyProject } from './calm/settings/EmptyProject';
 import { isNew } from './calm/settings/first';
 import { MapView } from './map/MapView';
-import { overChat } from './map/next/over/Over';
 import type { OverActs } from './map/next/over/state';
+import type { TaskActs } from './map/taskItems';
 import type { WingsHandle } from './map/next/wings';
 import { OpenSide } from './side/OpenSide';
 import { projectOf, type Thing } from './side/thing';
@@ -72,7 +72,7 @@ interface Toast {
 const TYPED = ['newchat:msg']; // outlives a closed New chat dialog; a started chat forgets it
 const NextHome = lazy(() => import('./home-new/HomeNew').then((m) => ({ default: m.HomeNew })));
 const NextProjects = lazy(() => import('./projects/ProjectsPage').then((m) => ({ default: m.ProjectsPage })));
-const NextMap = lazy(() => import('./map/next/wings').then((m) => ({ default: m.Wings })));
+const NextMap = lazy(() => import('./map/next/hands').then((m) => ({ default: m.MapNext })));
 const LATELY = 12 * 3600_000;
 const TOAST_MS = 6000; // also how long Undo works
 
@@ -1163,6 +1163,11 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     onRemove: remove,
     onContinue: takeOver,
   };
+  const taskActs: TaskActs = {
+    onPickTask: openTask,
+    onNewChatIn: newChatIn,
+    onStopTask: (id) => void run({ type: 'stop_task', taskId: id }, `Stopped everyone in ${model.task(id)?.name ?? 'the task'}`),
+  };
   const overMap = (
     <>
       {offbar}
@@ -1214,7 +1219,12 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             sideWidth={side.covers}
             onOpen={openThing}
             onBlank={() => (side.shown ? side.onShut() : panel && shutAll())}
-            wants={(id) => overChat(chatActs, id)}
+            acts={{ ...chatActs, ...taskActs }}
+            run={run}
+            conn={conn}
+            since={since}
+            shows={page === 'map'}
+            onMerges={setMerges}
           />
         </Suspense>
         {overMap}
@@ -1244,10 +1254,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             onList={() => setTreeOpen(!treeOpen)}
             {...chatActs}
             onPickMsg={pickMessage}
-            onPickTask={openTask}
+            {...taskActs}
             onToggleFold={toggleFold}
-            onNewChatIn={newChatIn}
-            onStopTask={(id) => void run({ type: 'stop_task', taskId: id }, `Stopped everyone in ${model.task(id)?.name ?? 'the task'}`)}
             starting={startingTasks}
             onStartSuggested={startSuggested}
             onDismissSuggested={(id) => void run({ type: 'dismiss_task', taskId: id }, `${model.task(id)?.name ?? 'The task'} dismissed`)}

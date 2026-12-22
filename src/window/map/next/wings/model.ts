@@ -220,7 +220,8 @@ export interface Talk {
   list: Msg[]; // those the window has, the newest last
   count: number;
   last: number;
-  now: boolean; // one of them spoke a moment ago
+  owed: Msg | null; // a question that one of them waits for the other to answer
+  now: boolean; // one of them spoke a moment ago, or waits for an answer
 }
 export interface Trip {
   path: { order: Chat } | { back: Chat } | { result: Agent } | { from: Chat; to: Chat };

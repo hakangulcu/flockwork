@@ -13,6 +13,7 @@ export interface Input {
   transcripts: Readonly<Record<Id, readonly TranscriptEvent[]>>;
   project: Id;
   offline?: boolean;
+  keeps?: ReadonlySet<Id>; // chats that never become older ones
 }
 
 const NOT_FOUND = 'not-found:'; // the id of a chat that the engine did not find begins so; the name the other side gave follows
@@ -99,7 +100,7 @@ function saysOf(lines: readonly TranscriptEvent[] = []): Say[] {
 /* ---------- him, and who is there ---------- */
 
 // Says true when somebody came or left.
-export function sync(m: Model, { app, transcripts, project, offline = false }: Input, at: number): boolean {
+export function sync(m: Model, { app, transcripts, project, offline = false, keeps }: Input, at: number): boolean {
   const now = offline && m.offline ? m.now : at; // time stands still while nothing is known
   m.now = now;
   m.offline = offline;
@@ -109,7 +110,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false }: I
   // Work of long ago is older. Who stands there already stays.
   const all = works(app, project);
   const halted = (id: Id) => ['account_limit', 'crashed'].includes(known.get(id)?.state ?? '');
-  const rests = all.filter((w) => !w.atWork && !w.chats.some((c) => halted(c.id)) && !w.asks.length && !w.chats.some((c) => m.byId.has(c.id) || known.get(c.id)?.unread));
+  const rests = all.filter((w) => !w.atWork && !w.chats.some((c) => halted(c.id) || keeps?.has(c.id)) && !w.asks.length && !w.chats.some((c) => m.byId.has(c.id) || known.get(c.id)?.unread));
   rests.sort((a, b) => (a.lastAt < b.lastAt ? 1 : -1));
   const busy = all.length - rests.length;
   const older = new Set(rests.filter((w, i) => i >= WORKS - busy || (busy + i > 0 && now - Date.parse(w.lastAt) > RECENT)));
@@ -400,7 +401,8 @@ function talksOf(m: Model, app: MapState, project: Id, now: number): void {
     const list = (lists.get(t.key) ?? []).map((x) => before.get(x.of) ?? x);
     const [first, second] = a.born <= b.born ? [a, b] : [b, a];
     list.sort((x, y) => x.at - y.at);
-    m.talks.set(t.key, { key: t.key, a: first, b: second, list, count: Math.max(list.length, t.sent + t.got), last: Date.parse(t.lastAt), now: false });
+    const asked = t.owed.findLast((x) => (m.byId.get(x.from) as Chat | undefined)?.now.waitingFor === x.by);
+    m.talks.set(t.key, { key: t.key, a: first, b: second, list, count: Math.max(list.length, t.sent + t.got), last: Date.parse(t.lastAt), owed: list.find((x) => x.of.id === asked?.messageId) ?? null, now: false });
   }
 }
 
@@ -411,8 +413,8 @@ export function newest(m: Model): void {
   m.newest = new Map();
   m.loud = new Set();
   for (const t of m.talks.values()) {
-    t.now = m.now - t.last < one(m, 'fresh') * MIN;
-    const last = t.list.at(-1);
+    t.now = !!t.owed || m.now - t.last < one(m, 'fresh') * MIN;
+    const last = latest(t);
     if (!last) continue;
     const had = m.newest.get(around(t));
     if (!had || last.at >= had.at) m.newest.set(around(t), last);
@@ -420,7 +422,14 @@ export function newest(m: Model): void {
     if (t.now && lead) m.loud.add(lead === t.a ? t.b.id : t.a.id);
   }
 }
-export const lastOf = (t: Talk, c: Chat): Msg | null => t.list.findLast((x) => x.from === c) ?? null;
+// What a talk is about now: the question that is still open, else its last word.
+export const latest = (t: Talk): Msg | undefined => t.owed ?? t.list.at(-1);
+// When it was said, or how long it waits for its answer.
+export function since(m: Model, t: Talk, msg: Msg): string {
+  const ms = m.now - msg.at;
+  return msg !== t.owed ? when(m, msg.at) : ms < MIN ? 'not answered yet' : `not answered for ${lasted(ms)}`;
+}
+export const lastOf = (t: Talk, c: Chat): Msg | null => (t.owed?.from === c ? t.owed : null) ?? t.list.findLast((x) => x.from === c) ?? null;
 
 /* ---------- what is joined to the one that is open ---------- */
 
@@ -505,7 +514,7 @@ export function readerOf(m: Model): { id: string; name: string }[] {
   const leads = m.chats.filter((c) => c.kids.length || c.agents.length);
   const out = [{ id: 'you', name: `You${m.roots.length ? `. You lead ${m.roots.map((c) => c.name).join(', ')}` : ''}` }];
   for (const c of [...leads, ...m.chats.filter((c) => !leads.includes(c))]) out.push({ id: c.id, name: chat(c) });
-  for (const t of m.talks.values()) out.push({ id: t.key, name: `${t.a.name} and ${t.b.name}, ${plural(t.count, 'message')}${t.list.length ? `. ${t.list.at(-1)!.from.name}: ${t.list.at(-1)!.text}` : ''}` });
+  for (const t of m.talks.values()) out.push({ id: t.key, name: `${t.a.name} and ${t.b.name}, ${plural(t.count, 'message')}${latest(t) ? `. ${latest(t)!.from.name}: ${latest(t)!.text}` : ''}${t.owed ? `, ${since(m, t, t.owed)}` : ''}` });
   for (const c of m.chats) if (c.done.length) out.push({ id: `done:${c.id}`, name: `${doneIn(c)} finished for ${c.name}` });
   for (const a of m.agents) {
     const is = a.st === 'work' ? (isSilent(m, a) ? `silent for ${lasted(m.now - a.last!)}` : doing(a) || 'at work') : { done: 'finished', stopped: 'stopped', failed: 'failed' }[a.st];
