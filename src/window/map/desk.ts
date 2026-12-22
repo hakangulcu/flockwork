@@ -17,6 +17,7 @@ export interface Before {
 }
 export interface Act extends Before, Change {
   nr: number;
+  made?: Id; // the group that was made: nothing else changed
 }
 export interface Shown {
   project: Project;
@@ -60,6 +61,12 @@ export class Desk {
     return this.do(on, { type: 'remove_group', projectId: on.project.id, groupId }, (p, t) => removeGroup(p, t, groupId), { kept }, said);
   }
 
+  // The engine has made a new group: it can be taken back as any other act.
+  made(on: Shown, groupId: Id, kept: Kept): void {
+    const was = standOf(on.project, on.tasks);
+    this.acts = [...this.acts, { projectId: on.project.id, kept, was, is: was, nr: ++this.nr, made: groupId }].slice(-MOST);
+  }
+
   last(projectId: Id): Act | undefined {
     return this.acts.findLast((a) => a.projectId === projectId);
   }
@@ -75,6 +82,10 @@ export class Desk {
       const act = takeBack(all, on.project, on.tasks);
       const again = () => (this.acts = [...this.acts, ...all].sort((a, b) => a.nr - b.nr));
       const before = { projectId: id, kept: now.kept, ...(first.view ? { view: now.view } : {}) };
+      // A group goes again, unless somebody put a task into it since.
+      const made = !which && first.made;
+      if (made && on.project.groups?.some((g) => g.id === made) && !on.tasks.some((t) => t.groupId === made))
+        return { to: first, done: this.send(on, { type: 'remove_group', projectId: id, groupId: made }, (p, t) => removeGroup(p, t, made), before, again) };
       if (act) return { to: first, done: this.send(on, { type: 'arrange_map', projectId: id, ...act }, (p, t) => arrange(p, t, act), before, again) };
       if (which) return null; // others changed all of it since
     }

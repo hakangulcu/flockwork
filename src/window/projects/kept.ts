@@ -49,17 +49,18 @@ export function useKept(): [Kept, (act: Act, id: Id) => void] {
 export interface Standing {
   id: Id;
   asks: boolean;
+  failed: boolean;
   works: boolean;
   at: string; // the last word in it
 }
 
-// Which ones are whole. What he opened by hand, who waits for him and where something goes on always are: he scrolls to those
-// for which there is no room. Quiet ones only while there is room, the latest first; the folded share one column.
-export function openOf(all: readonly Standing[], { folded, opened }: Kept, cols: number): Set<Id> {
+// Which ones are whole. All of them, where they fit. Else the folded ones stand in one stack that is always in sight, so nothing that
+// goes on is outside the window, and beside it is room for `beside`: those that he opened by hand, all of them; then who waits for
+// him, what failed, where something goes on, and the quiet ones, of each the latest first.
+export function openOf(all: readonly Standing[], { folded, opened }: Kept, { cols, beside }: { cols: number; beside: number }): Set<Id> {
   const may = all.filter((p) => !folded.includes(p.id));
-  if (may.length + Number(may.length < all.length) <= cols) return new Set(may.map((p) => p.id));
-  const counts = (p: Standing) => p.asks || p.works || opened.includes(p.id);
-  const quiet = may.filter((p) => !counts(p)).sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
-  const first = may.filter(counts);
-  return new Set([...first, ...quiet.slice(0, Math.max(first.length ? 0 : 1, cols - 1 - first.length))].map((p) => p.id));
+  if (may.length === all.length && all.length <= cols) return new Set(all.map((p) => p.id));
+  const rank = (p: Standing) => [opened.includes(p.id), p.asks, p.failed, p.works, true].indexOf(true);
+  const list = may.toSorted((a, b) => rank(a) - rank(b) || (a.at < b.at ? 1 : a.at > b.at ? -1 : 0));
+  return new Set(list.filter((p, i) => i < beside || rank(p) === 0).map((p) => p.id));
 }
