@@ -187,7 +187,7 @@ export function ProjectsPage(props: ProjectsPageProps) {
           {!model.offline && (
             <h1>
               {goesOn(total) || 'Nobody is at work'}
-              {atWork.length > 0 && all.length > 1 && ` in ${atWork.length === 1 ? atWork[0]!.name : `${atWork.length} of ${all.length} projects`}`}
+              {atWork.length > 0 && atWork.length < all.length && ` in ${atWork.length === 1 ? atWork[0]!.name : `${atWork.length} of ${all.length} projects`}`}
             </h1>
           )}
           {asks.length > 0 ? (
@@ -227,12 +227,11 @@ export function ProjectsPage(props: ProjectsPageProps) {
           )}
         </header>
         {room.cols > 0 && (
-          <div className="pj-all" ref={strip} onScroll={onScroll} style={{ '--n': open.length, '--w': `${wide}px`, '--covered': `${sideWidth}px` } as React.CSSProperties}>
+          <div className="pj-all" ref={strip} onScroll={onScroll} style={{ '--w': `${wide}px`, '--covered': `${sideWidth}px` } as React.CSSProperties}>
             <div className="pj-cols">
-              {open.map((c, i) => (
-                <Whole key={c.id} at={i + 1} c={c} now={beat} most={most} older={older.includes(c.id)} opened={opened} act={act} held={held === c.id} offline={model.offline} />
+              {open.map((c) => (
+                <Whole key={c.id} c={c} now={beat} most={most} older={older.includes(c.id)} opened={opened} act={act} held={held === c.id} offline={model.offline} />
               ))}
-              <div className="pj-ground" />
             </div>
             {folded.length > 0 && (
               <aside className="pj-folded" aria-label="Folded projects">
@@ -338,7 +337,7 @@ function Head({ c, now, folded, offline, act }: { c: Column; now: number; folded
         <p>
           {c.asks.length > 0 && <b>{c.asks.length === 1 ? `${c.asks[0]!.name} asks you` : `${c.asks.length} chats ask you`}</b>}
           {c.failed > 0 && <b data-is="failed">{c.failed} failed</b>}
-          <span>{says || (c.asks.length || c.failed || offline ? '' : c.found ? 'Seen on this Mac' : c.rests[0] ? `Quiet since ${sinceOf(c.rests[0].at, now)}` : 'Quiet')}</span>
+          <span>{says || (c.asks.length || c.failed || offline ? '' : c.rests[0] ? `Quiet since ${sinceOf(c.rests[0].at, now)}` : c.found ? 'Seen on this Mac' : 'Quiet')}</span>
         </p>
       )}
     </header>
@@ -377,7 +376,7 @@ function HeadSays({ c, now, act }: { c: Column; now: number; act: Doing }) {
   );
 }
 
-const Whole = memo(function Whole({ at, c, now: beat, most, older, opened, held, offline, act }: { at: number; c: Column; now: number; most: number; older: boolean; opened: Thing | null; held: boolean; offline: boolean; act: Doing }) {
+const Whole = memo(function Whole({ c, now: beat, most, older, opened, held, offline, act }: { c: Column; now: number; most: number; older: boolean; opened: Thing | null; held: boolean; offline: boolean; act: Doing }) {
   const now = beat * 30_000;
   const [every, setEvery] = useState(false); // also the calm ones for which there is no room
   const [rest, setRest] = useState(false);
@@ -388,9 +387,9 @@ const Whole = memo(function Whole({ at, c, now: beat, most, older, opened, held,
   const rows = c.rests.slice(0, !older ? few : rest ? undefined : SOME);
   const under = c.rests.length - rows.length;
   return (
-    <section className="pj-col" style={{ gridColumn: at }} data-col={c.id} aria-label={c.name} data-is={held ? 'held' : undefined}>
+    <section className="pj-col" data-col={c.id} aria-label={c.name} data-is={held ? 'held' : undefined}>
       <Head c={c} now={now} act={act} offline={offline} />
-      <div className="pj-work">
+      <div className="pj-work" data-none={!c.pieces.length && !c.offers.length && c.rests.length > 0 ? '' : undefined}>
         {c.order && (
           <button className="pj-order" onClick={() => act.open({ kind: 'chat', id: c.order!.chatId })}>
             <small>You, {dayOf(c.order.at, now, clock)}</small>

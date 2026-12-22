@@ -41,6 +41,7 @@ const BUSY: Record<string, { who: Who[]; talks?: [from: string, to: string, text
       { n: 'Search filters', a: 'g', asks: 'Keep the old token table for one more release?', agents: [2, 0], min: 6 },
       { n: 'Filter tests', by: 'Search filters', waits: 'Search filters', says: 'The cases for the old table are ready.', min: 12 },
     ],
+    talks: [['Nightly import', 'Search filters', 'The import writes the new table from tonight', 7]],
   },
   'little-shop': {
     who: [

@@ -213,7 +213,8 @@ function oddOf([first, ...more]: readonly MapAgent[], now: number): string {
   return `${first.name}: ${why}${more.length ? `, and ${more.length} more` : ''}`;
 }
 
-const restedAt = (c: Chat): IsoTime => [c.words?.said?.at, c.lastTurnAt, c.closedAt].reduce<IsoTime>((a, b) => (b && b > a ? b : a), c.createdAt);
+// A chat that the app found was made here when it was first seen: that says nothing about when it rested.
+const restedAt = (c: Chat): IsoTime => [c.words?.said?.at, c.lastTurnAt, c.closedAt, c.found ? null : c.createdAt].reduce<IsoTime>((a, b) => (b && b > a ? b : a), '') || c.createdAt;
 function restOf(model: Model, c: Chat, ready: ReadonlyMap<Id, string>): Rest {
   const says = saysOf(model, c);
   return {

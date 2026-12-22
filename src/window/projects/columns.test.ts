@@ -26,6 +26,13 @@ it('hangs what goes on under the one that started it, and lays what rests on the
   expect(harbor.rests.filter((r) => r.fresh)).toHaveLength(1);
 });
 
+it('orders what rests by when it did, not by when the app found it', () => {
+  change('Tidy the release script', { found: 'terminal', createdAt: ago(1), lastTurnAt: ago(5000), words: undefined });
+  const { rests } = col('harbor');
+  expect(rests[0]!.name).toBe('Eski kayıtları temizle');
+  expect(rests.find((r) => r.name === 'Tidy the release script')!.at).toBe(ago(5000));
+});
+
 it('begins with his last order, not with one that a chat gave', () => {
   change('Crash on resume', { words: { seq: 1, asked: { text: 'Bring it back as it was.', at: ago(30) } } });
   change('Sign-in flow', { words: { seq: 1, asked: { text: 'Look at the roles.', at: ago(5), byChat: true } } });

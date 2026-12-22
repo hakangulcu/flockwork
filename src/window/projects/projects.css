@@ -12,9 +12,8 @@
 .pj-top nav button{display:flex;align-items:center;gap:4px;font:inherit;white-space:nowrap;overflow:hidden}.pj-top nav button:hover{color:var(--c-ink)}.pj-top nav svg{flex:none;width:12px;height:12px}
 /* as wide as the page: what does not fit is at the right, and what is open there covers nothing for good */
 .pj-all{display:flex;gap:40px;flex:1 0 auto;margin:0 -32px;padding:16px calc(32px + var(--covered,0px)) 0 32px;overflow:auto hidden;scroll-padding:0 32px;scrollbar-width:none}
-/* rows: heads, what goes on, the line, what rests. So they are equally high in all columns. */
-.pj-cols{flex:none;display:grid;grid-template:auto auto 1px auto/repeat(var(--n),var(--w));gap:0 40px;align-content:start}
-.pj-col{display:grid;grid-row:1/5;grid-template-rows:subgrid;transition:opacity .15s}
+.pj-cols{flex:none;display:flex;align-items:flex-start;gap:40px}
+.pj-col{flex:0 0 var(--w);transition:opacity .15s}
 .pj-folded{flex:0 0 min(var(--w),420px);display:flex;flex-direction:column;gap:28px}
 [data-col][data-is=held]{opacity:.5}
 
@@ -29,7 +28,7 @@
 [data-col]:hover .pj-acts,.pj-head:focus-within .pj-acts{opacity:1}
 
 /* the line from which it all hangs */
-.pj-work{padding-bottom:36px}
+.pj-work{padding-bottom:28px}.pj-work[data-none]{padding-bottom:8px}
 /* his order, where the line begins */
 .pj-order{position:relative;display:block;width:100%;margin-top:8px;padding:0 0 0 26px;font:var(--c-words);color:var(--c-ink1)}
 .pj-order::before{content:"";position:absolute;left:0;top:4px;width:11.5px;height:11.5px;border-radius:50%;background:var(--c-ink)}
@@ -65,8 +64,11 @@
 .pj-talk>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 .pj-talk small{display:block;font:var(--c-small);color:var(--c-ink3)}
 .pj-talk::before{content:"";position:absolute;left:22px;top:0;bottom:-16px;border-left:2px solid var(--line)}
-.pj-team+.pj-line>li:first-child>.pj-talk{margin-top:0}
-.pj-talk+.pj-row{margin-top:16px}.pj-talk+.pj-row::before{top:-64px;height:calc(50% + 64px)}
+.pj-talk+.pj-row{margin-top:16px}.pj-talk+.pj-row::before{top:var(--up,-64px);height:calc(50% - var(--up,-64px))}
+/* under words, not under a card: its line does not begin at them */
+:is(.pj-team,.pj-talk[data-is=beyond])+.pj-line>li:first-child>.pj-talk:not([data-is=beyond]),li:has(>.pj-talk[data-is=beyond]:last-child)+li>.pj-talk:not([data-is=beyond]){margin-top:0}
+:is(.pj-team,.pj-talk[data-is=beyond])+.pj-line>li:first-child>.pj-row,li:has(>.pj-talk[data-is=beyond]:last-child)+li>.pj-row{--up:-84px}
+:is(.pj-team,.pj-talk[data-is=beyond])+.pj-line>li:first-child>.pj-talk::before,li:has(>.pj-talk[data-is=beyond]:last-child)+li>.pj-talk::before{top:6px}
 .pj-talk[data-fresh]::before{border-color:var(--c-ink2)}.pj-talk[data-fresh]{color:var(--c-ink)}
 .pj-talk svg{position:absolute;left:17px;top:50%;margin-top:-6px;padding:1px;box-sizing:content-box;background:var(--c-ground);fill:none;stroke:var(--c-ink2);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;margin-left:-1px}
 .pj-talk[data-is=beyond]{margin:0;padding:10px 0 0 var(--c-pad)}li:not(:has(>.pj-line))>.pj-talk[data-is=beyond]::before{display:none}
@@ -79,9 +81,8 @@
 .pj-none{padding-top:16px;color:var(--c-ink2)}
 
 /* what rests */
-.pj-ground{grid-area:3/1/4/-1;background:var(--c-line)}
+.pj-rests:not(:empty){border-top:1px solid var(--c-line)}
 .pj-count{display:flex;align-items:center;gap:6px;margin:0;padding:10px 0;font:var(--c-small);color:var(--c-ink3)}button.pj-count:hover{color:var(--c-ink)}.pj-count svg{width:12px;height:12px}
-.pj-rests{grid-row:4}
 .pj-rests{grid-row:4}
 .pj-rest{display:grid;grid-template-columns:1fr auto;gap:0 12px;width:100%;padding:4px 0;font:var(--c-words);color:var(--c-ink2)}
 .pj-rest-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
