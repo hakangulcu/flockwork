@@ -10,6 +10,7 @@ import path from 'node:path';
 import type { CoderJob, FileDiff, MergeChanges, MergeCommits, MergeFile, MergeState } from '../shared/protocol.js';
 import { fromStructuredPatch, lineDiff } from './adapters/diff.js';
 import { blobHash, GIT_LIMITS, git, gitUnanswered, hashes, inProgress, inside, landed, listWorktrees, onDisk, ownGitDir, quietSsh, readCopies, real, remoteOf, some, unsavedFiles, withoutLogins, type GitLimits } from './worktrees.js';
+import { hasSubmoduleCommit, onlyCopy } from './submodules.js';
 
 export interface TaskBranch {
   repoPath: string;
@@ -307,6 +308,14 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
   if (typeof files === 'string') return blocked(`git could not read the worktree: ${files}`, [], `Run \`git status\` in ${own.path} to see why.`);
   const unsaved = [...files.changed, ...files.hidden];
   if (unsaved.length) return blocked('the worktree has uncommitted changes', unsaved, 'They have to be committed first.', 'commit');
+  const stuck = files.submodules ? await stuckSubmodules(repo, [own.path, ...nested], at, remote ? null : all[0]!.path) : [];
+  if (stuck.length) {
+    return blocked(
+      'the task points at submodule commits that only its worktree has',
+      stuck.map((s) => `${s.file}: ${s.commit.slice(0, 7)}`),
+      `Push them first, from ${some(stuck.map((s) => s.dir)).join(', ')}: nobody else could check this work out.${remote ? '' : ` Or fetch them into your own copy in ${all[0]!.path}.`}`,
+    );
+  }
 
   if (await hasLanded(repo, at)) return { ...state, step: (await mergedWork(t)).merged ? 'landed' : 'empty' };
   const merged = state.behind ? await foresee(repo, at.base, head, GIT_LIMITS.write) : null;
@@ -325,6 +334,21 @@ export async function mergeState(t: TaskBranch): Promise<MergeState> {
     if (way.length) return blocked(`files in your checkout of ${base} are in the way`, way, `Commit or move them in ${checkout.path}. Nothing was changed.`);
   }
   return state;
+}
+
+// The submodule commits that the branch brings and that are nowhere but in the task's worktrees. `users`: the user's own
+// folder, whose copy of the submodule is enough when nothing is pushed.
+async function stuckSubmodules(repo: string, worktrees: string[], at: MergeCommits, users: string | null): Promise<{ file: string; commit: string; dir: string }[]> {
+  const fork = (await git(repo, ['merge-base', at.base, at.head])).out;
+  if (!fork) return [];
+  const stuck: { file: string; commit: string; dir: string }[] = [];
+  for (const { file, to } of await changes(repo, ['diff-tree', '-r', '--ignore-submodules=none', fork, at.head], GIT_LIMITS.write)) {
+    if (!to?.startsWith('160000 ')) continue;
+    const commit = to.slice(7);
+    const dir = await onlyCopy(worktrees, file, commit);
+    if (dir && !(users && (await hasSubmoduleCommit(users, file, commit)))) stuck.push({ file, commit, dir });
+  }
+  return stuck;
 }
 
 const SHOWN_COMMITS = 5;

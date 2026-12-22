@@ -253,6 +253,28 @@ describe('without a remote', () => {
     expect((await mergeState(t)).blocker).toMatchObject({ text: `main is checked out in a folder that is gone: ${gone}`, ask: null });
   });
 
+  it('keeps back a submodule commit that nobody else could get, until it is pushed or in the user\'s own copy', async () => {
+    const lib = path.join(root, 'lib.git');
+    git(root, 'clone', '-q', '--bare', origin, lib);
+    const allow = ['-c', 'protocol.file.allow=always'];
+    git(repo, ...allow, 'submodule', '--quiet', 'add', lib, 'lib');
+    git(repo, 'commit', '-q', '-m', 'sub');
+    await start('x');
+    git(t.worktreePath, ...allow, 'submodule', '--quiet', 'update', '--init');
+    const inTask = path.join(t.worktreePath, 'lib');
+    commit(inTask, 'fix.txt');
+    git(t.worktreePath, 'commit', '-q', '-am', 'bump lib');
+    const made = at('HEAD', inTask);
+    expect((await mergeState(t)).blocker).toMatchObject({ text: expect.stringContaining('only its worktree has'), items: [`lib: ${made.slice(0, 7)}`], ask: null });
+    git(path.join(repo, 'lib'), 'fetch', '-q', inTask, 'HEAD');
+    expect((await mergeState(t)).step).toBe('ready');
+    git(repo, 'remote', 'add', 'origin', origin); // with a push, that copy helps nobody
+    git(repo, 'fetch', '-q');
+    expect((await mergeState(t)).step).toBe('blocked');
+    git(inTask, 'push', '-q', 'origin', 'HEAD:refs/heads/fix');
+    expect((await mergeState(t)).step).toBe('ready');
+  });
+
   it('a merge commit that fails, is slow or is cancelled leaves everything as it was', async () => {
     await start('x');
     commit(t.worktreePath, 'a.txt');

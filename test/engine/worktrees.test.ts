@@ -1,11 +1,11 @@
 // Worktrees on real git repositories, without an engine: what counts as landed, time limits, copies and names.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { copyIntoWorktree, finishWorktree, makeWorktree, type FinishSpec, type WorktreeSpec } from '../../src/engine/worktrees.js';
-import { git, makeRepo } from './harness.js';
+import { copyIntoWorktree, finishWorktree, listWorktrees, makeWorktree, repoProblem, type FinishSpec, type WorktreeSpec } from '../../src/engine/worktrees.js';
+import { git, makeRepo, pushFromElsewhere } from './harness.js';
 
 vi.setConfig({ testTimeout: 30_000 }); // each test runs many git commands, slow ones on a busy machine
 
@@ -237,6 +237,26 @@ describe('what Finish also finds', () => {
     expect((await finish(t.path, { checkOnly: true })).blockers.map((b) => b.text)).toEqual(['the worktree has submodules, and git removes no worktree with submodules']);
     rmSync(t.path, { recursive: true });
     expect(await finish(t.path)).toMatchObject({ removed: true, blockers: [] });
+  });
+
+  it('what only its submodules hold: it is named, and no command is given that would delete it', async () => {
+    const t = await make('x');
+    git(t.path, '-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', origin, 'lib');
+    git(t.path, 'commit', '-q', '-m', 'sub');
+    git(t.path, 'push', '-q', 'origin', 'task/x');
+    const fix = async () => (await finish(t.path)).blockers.map((b) => `${b.items.join()} ${b.fix}`).join();
+    const lib = path.join(t.path, 'lib');
+    expect(await fix()).toContain('git worktree remove --force');
+    git(lib, 'checkout', '-q', '--detach');
+    commit(lib, 'fix.txt');
+    const made = git(lib, 'rev-parse', 'HEAD');
+    git(lib, 'checkout', '-q', 'main'); // as `git submodule update` does: only the log names the commit now
+    expect(await fix()).toMatch(/^lib: \w+ add fix\.txt (?!.*--force)/);
+    git(lib, 'push', '-q', 'origin', `${made}:refs/heads/fix`);
+    expect(await fix()).toContain('git worktree remove --force');
+    writeFileSync(path.join(lib, 'README.md'), 'half of the work\n');
+    git(lib, 'stash');
+    expect(await fix()).toMatch(/^lib: .*WIP on main.* (?!.*--force)/);
   });
 });
 

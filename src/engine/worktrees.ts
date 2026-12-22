@@ -11,6 +11,7 @@ import path from 'node:path';
 import type { FinishBlocker } from '../shared/protocol.js';
 import { slug } from '../shared/slug.js';
 import { runShell, type ShellRun } from './shell.js';
+import { submoduleWork } from './submodules.js';
 import { killTree } from './adapters/common.js';
 
 // How long a git command may take. write: whatever fills, checks or empties a worktree, with the hooks and filters (LFS) it runs.
@@ -790,10 +791,10 @@ export function inProgress(worktree: string): string | null {
 }
 
 // Commits that no branch, remote or tag reaches, and no branch's own log names: only this worktree's log of HEAD still
-// does, and it goes with the worktree. Throws when git cannot tell.
-async function looseCommits(repo: string, w: WorktreeInfo, limitMs: number): Promise<string[]> {
+// does, and it goes with the worktree. Throws when git cannot tell. `env`: for the git folder of a submodule.
+export async function looseCommits(repo: string, w: Pick<WorktreeInfo, 'path' | 'head'>, limitMs: number, env?: NodeJS.ProcessEnv): Promise<string[]> {
   const ask = async (cwd: string, args: string[], input?: string) => {
-    const r = await git(cwd, args, { limitMs, input });
+    const r = await git(cwd, args, { limitMs, input, env });
     if (!r.ok) throw new Error(r.err);
     return r.out.split('\n').filter(Boolean);
   };
@@ -997,7 +998,12 @@ export async function finishWorktree(spec: FinishSpec): Promise<FinishOutcome> {
         });
       }
       if (files.submodules || existsSync(path.join(ownGitDir(w.path) ?? w.path, 'modules'))) {
-        blockers.push({ text: `${shown} has submodules, and git removes no worktree with submodules`, items: [], fix: `Choose Finish anyway. Then, once its submodules hold nothing unsaved, run \`git worktree remove --force ${w.path}\` in ${repo}.` });
+        const work = await submoduleWork(w.path, limits.write);
+        blockers.push(
+          work.length
+            ? { text: `${shown} has submodules with work that is nowhere else, and git removes no worktree with submodules`, items: some(work), fix: `In the submodules in ${w.path}, commit and push what you need, then press Finish again. Removing the worktree deletes the rest for good.` }
+            : { text: `${shown} has submodules, and git removes no worktree with submodules`, items: [], fix: `Choose Finish anyway. Then, once its submodules hold nothing unsaved, run \`git worktree remove --force ${w.path}\` in ${repo}.` },
+        );
       }
       if (w.locked) blockers.push({ text: `${shown} is locked in git`, items: [], fix: `Run \`git worktree unlock ${w.path}\` in ${repo}.` });
       const doing = inProgress(w.path);
