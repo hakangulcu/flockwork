@@ -1486,7 +1486,7 @@ export class Engine {
     const id = pair.find((x) => this.isAccountSeparate(x))!;
     const apart = this.accountConfig(id)?.name;
     const back = this.accounts.has(id) ? '' : `add ${apart} back to the app and `;
-    throw new Error(`${where}, and ${apart} is kept separate. Go on with it in the Claude app, or ${back}turn off "Keep it separate from the other accounts" for ${apart} in Setup.`);
+    throw new Error(`${where}, and ${apart} is kept separate. Go on with it in the Claude app, or ${back}turn off "Keep it separate from the other accounts" for ${apart} in Settings.`);
   }
 
   // The same for a chat of the app, which may have gone on in the Claude app since it last ran here.
@@ -2507,7 +2507,7 @@ export class Engine {
   // The folders that a chat was in before it was taken into another one: what it knows from there stays under their rules.
   // Kept for the chat, and for each of its sessions, which can come into the app again as another chat.
   private cameFrom(chat: Pick<Chat, 'id' | 'sessionId'>): string[] {
-    return [chat.id, chat.sessionId].flatMap((id) => (id ? (JSON.parse(this.store.setting(`from:${id}`) ?? '[]') as string[]) : []));
+    return [chat.id, chat.sessionId].flatMap((id) => (id ? listOf(saved(this.store, `from:${id}`), isText) : []));
   }
 
   private keepFrom(chat: Chat, folders: string[]): void {
