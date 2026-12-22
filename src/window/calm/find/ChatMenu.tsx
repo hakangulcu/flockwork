@@ -1,14 +1,16 @@
 // The three dots of a chat: at most eight entries. One with an arrow opens its choices in the same place; Escape or the left
 // arrow goes back, then shuts it. While it is open its lines stay in their places (keptLines).
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { Chat, Id } from '../../../shared/protocol';
-import { heirsOf, keptLines, mergeTarget, settingsOf } from '../../chatSettings';
+import { keptLines, mergeTarget, settingsOf } from '../../chatSettings';
 import type { Run } from '../../components/chat';
 import { Icon } from '../../components/icons';
 import { IconButton } from '../../components/parts';
 import { useEscape } from '../../escape';
 import { isWorking, type Model } from '../../model';
 import { openLines, useLink } from '../../openIn';
+import { HandOver, type Handing } from '../dialogs/HandOver';
 import { chatEntries, knownOf, roleOf, workEntries, type Entry, type Page } from './menu';
 import './find.css';
 
@@ -36,6 +38,7 @@ export function ChatMenu(props: MenuProps) {
   const [open, setOpen] = useState(false);
   const [path, setPath] = useState<readonly Page[]>([]);
   const page = path.at(-1);
+  const [handing, setHanding] = useState<Handing | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const from = useRef<Page | null>(null); // the entry that opened the page: back on it afterwards
@@ -46,6 +49,11 @@ export function ChatMenu(props: MenuProps) {
     if (back) box.current?.querySelector('button')?.focus();
   };
   const go = (to: Page) => {
+    // Who takes over is asked in a dialog, which says what is left there and what goes with it.
+    if (to === 'Account' || to === 'heir') {
+      shut(true); // the focus comes back to the button after it
+      return setHanding(to === 'heir' ? 'chats' : 'account');
+    }
     from.current = null;
     setPath((p) => [...p, to]);
   };
@@ -103,6 +111,7 @@ export function ChatMenu(props: MenuProps) {
           {page ? <Choices key={page} {...props} link={link} page={page} onPage={go} onBack={back} onShut={shut} /> : <All {...props} link={link} onPage={go} onShut={shut} />}
         </div>
       )}
+      {handing && createPortal(<HandOver model={model} c={c} what={handing} run={run} onClose={() => setHanding(null)} />, document.body)}
     </div>
   );
 }
@@ -170,7 +179,7 @@ function Choices(p: Inside & { page: Page; onBack(): void }) {
     onShut(false);
     f();
   };
-  let [title, note, off, none]: [string, string | null, string | null, string] = [page, null, null, ''];
+  let [title, note, off]: [string, string | null, string | null] = [page, null, null];
   let more = '';
   let picks: Pick[] = [];
   if (page === 'fresh') {
@@ -195,16 +204,6 @@ function Choices(p: Inside & { page: Page; onBack(): void }) {
       end: { note: 'It does nothing now, but its CLI still runs. It starts again when you write to it.', onPick: once(() => send({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)) },
     };
     picks = workEntries(model, c, !!p.onUnfoldTask).map((e) => ({ onPick: () => {}, ...e, ...does[e.key] }));
-  } else if (page === 'heir') {
-    title = 'Hand over its chats';
-    note = 'Another chat leads them from then on. Its open questions move too.';
-    none = 'No other chat of this project or task can take them.';
-    picks = (heirsOf(model, c) ?? []).map((x) => ({
-      key: x.id,
-      label: x.name,
-      note: model.account(x.accountId).name,
-      onPick: once(() => send({ type: 'hand_over_master', fromChatId: c.id, toChatId: x.id }, `${x.name} now leads the chats of ${c.name}`)),
-    }));
   } else {
     const s = settingsOf(model, c).find((x) => x.name === page)!;
     ({ note, off } = s);
@@ -236,7 +235,6 @@ function Choices(p: Inside & { page: Page; onBack(): void }) {
           {x.page && <Icon name="chevron" />}
         </button>
       ))}
-      {!first.length && none && <p>{none}</p>}
       {off && <p className="why">{off}</p>}
       {note && <p>{note}</p>}
       {more && <p>{more}</p>}
