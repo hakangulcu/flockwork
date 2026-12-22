@@ -2,6 +2,7 @@
 // that still have room, down to none. Without a list the card counts them. Counted when the map is fitted, when a height or a place on
 // it changed and when another chat unfolds: a count lays the map out several times, so there are few of them.
 import { SMALL, fitted, anew } from './camera';
+import { isCut } from './edge';
 import { layout } from './layout';
 import { MIN, level, one, type Chat, type Model } from './model';
 import { ground } from '../hands/places';
@@ -22,7 +23,7 @@ function sizeWith(m: Model, rows: number, from: Model['laid'], spare = 0): numbe
 // Says for each number of rows whether it costs nothing: no word, and no card its place where he put one somewhere.
 function costs(m: Model, from: Model['laid']): (rows: number, spare?: number) => boolean {
   const alone = sizeWith(m, 0, from);
-  if (!m.all && alone < SMALL) return (rows) => rows === 0; // it is larger than the window already
+  if (isCut(m)) return (rows) => rows === 0; // it is larger than the window already
   const least = Math.min(alone, SMALL) - 0.0005;
   // What he placed is never pushed, and nobody comes up against it: above such a card the list has only the room that is free.
   const put = m.chats.filter((c) => m.places.has(c.id)).map((c) => [c, c.X, c.Y] as const);
@@ -107,7 +108,7 @@ export function roofOf(m: Model, c: Chat): number {
 }
 
 // Lays the map as it would stand at rest, and puts all back: what glides goes on gliding from where it is.
-function asIfStill<T>(m: Model, look: () => T): T {
+export function asIfStill<T>(m: Model, look: () => T): T {
   const all: object[] = [m, m.him, ...m.chats, ...m.agents, ...m.chats.flatMap((c) => c.parts), ...m.bunches, ...m.beyond, ...m.talks.values()];
   const inner = m.chats.flatMap((c) => [c.ext, c.bow, c.lev, c.low]);
   const was = [...all, ...inner].map((o) => [o, { ...o }] as const);

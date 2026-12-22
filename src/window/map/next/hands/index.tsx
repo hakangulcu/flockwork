@@ -11,7 +11,7 @@ import type { Thing } from '../../../side/thing';
 import type { Connection } from '../../../state/client';
 import { useMerges } from '../../../state/merges';
 import type { TaskActs } from '../../taskItems';
-import { overChat } from '../over/Over';
+import { inShort, overChat } from '../over/Over';
 import { lastSaid, type OverActs } from '../over/state';
 import { Wings, type WingsHandle, type WingsProps } from '../wings';
 import { Loose } from './Loose';
@@ -20,7 +20,7 @@ import { leadOf, menuOf, type MenuOf } from './menu';
 import { useHands } from './useHands';
 import './hands.css';
 
-export type MapNextProps = Omit<WingsProps, 'ref' | 'wants' | 'onMenu' | 'keeps' | 'arranged' | 'onDrop' | 'onGroup' | 'tools' | 'more' | 'children'> & {
+export type MapNextProps = Omit<WingsProps, 'ref' | 'wants' | 'wantsInShort' | 'onMenu' | 'keeps' | 'arranged' | 'onDrop' | 'onGroup' | 'tools' | 'more' | 'children'> & {
   ref?: Ref<MapHandle>;
   acts: OverActs & TaskActs;
   run: Run;
@@ -55,10 +55,10 @@ export function MapNext({ ref, acts, run, conn, since, shows, onMerges, onUndoab
   const { arranged } = hands.props;
   const keeps = useMemo(() => new Set([...ready.keys(), ...(arranged ? [...arranged.places.keys(), ...arranged.groups.flatMap((g) => g.chats)] : [])]), [ready, arranged]);
 
-  const wants = (id: Id): ReactNode => {
-    const over = overChat(acts, id);
+  const wants = (id: Id, folded: boolean): ReactNode => {
+    const over = overChat(acts, id, folded);
     const t = model.task(ready.get(id) ?? null);
-    if (!t) return over;
+    if (!t || folded) return over;
     return (
       <>
         {over}
@@ -82,7 +82,7 @@ export function MapNext({ ref, acts, run, conn, since, shows, onMerges, onUndoab
   }, [menu]);
   return (
     <>
-      <Wings ref={wings} {...map} {...hands.props} onOpen={onOpen} wants={wants} onMenu={onMenu} onGroup={onGroup} keeps={keeps} more={more} />
+      <Wings ref={wings} {...map} {...hands.props} onOpen={onOpen} wants={wants} wantsInShort={(id) => inShort(acts, id)} onMenu={onMenu} onGroup={onGroup} keeps={keeps} more={more} />
       {menu && createPortal(<Menu key={menu.label} label={menu.label} at={menu} items={menu.items} onClose={shut} />, document.body)}
     </>
   );

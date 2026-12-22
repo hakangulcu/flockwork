@@ -1,0 +1,158 @@
+// Where the map ends in its window. One that is cut or was moved fades out below the sentence and above the tools (values.css): there
+// words stand whole or not at all, a card is closed at the edge, and one that is more than half outside goes. No question can be
+// answered there. In px of the window, except where it says so.
+import { farY } from './beyond';
+import { ease, one, type Chat, type Far, type Model, type Shut } from './model';
+import { elsewhere, half, leadCurves, moved, winged } from './paths';
+import { firstOf, wrap } from './text';
+
+// Above the lower edge: the last word, where a card is closed, the last middle of one that is still there. Below the sentence: where
+// the band ends, the first word, the last middle, where a card is closed.
+const [WORDS, SHUT, MIDDLE] = [90, 86, 92];
+const [BAND, FIRST, HIGHEST, OPENS] = [20, 16, 14, 22];
+// In a card at rest: how far below the sentence its first word begins, how far above the lower edge its last one stands.
+const [BEGINS, ENDS] = [34, 100];
+const FADE = 26; // px over which the lower band begins
+const SIDE = 6; // px at the left and the right where a card is closed
+const LAST = 20; // px between the left edge and him
+
+export const isCut = (m: Model): boolean => m.cut && !m.all;
+export const isLoose = (m: Model): boolean => !m.auto || isCut(m);
+export const closes = (m: Model): boolean => m.auto && isCut(m); // at rest as the app shows it: by hand he sees that it goes on
+const floor = (m: Model): number => (isLoose(m) ? m.VH - WORDS : Infinity);
+export const isSeen = (m: Model, x: number, y: number): boolean => x > 0 && x < m.VW && y > m.top.bottom && y < (isLoose(m) ? m.VH - MIDDLE + FADE : m.VH); // a point, at least a little of it
+
+// Whether words that belong together stand there: y0 their upper edge, y1 the line they stand on.
+export const stands = (m: Model, y0: number, y1: number, onCard = false): boolean =>
+  onCard && closes(m) ? y1 <= m.VH - ENDS && y0 >= m.top.bottom + BEGINS : y1 <= floor(m) && (!isCut(m) || y0 >= m.top.bottom + FIRST);
+
+export type Edge = 'above' | 'below' | 'left' | 'right';
+interface Body {
+  x: number; // on the map
+  y: number;
+  h: number;
+}
+// Beyond which edge it lies, more than half of it. On a map that is cut also when its name would not stand there, or sideways a word of it.
+function beyondEdge(m: Model, { x, y, h }: Body, first: number, last: number): Edge | null {
+  if (!isLoose(m)) return null;
+  const [mid, X, H] = [y * m.k + m.ty, x * m.k + m.tx, half(m) * m.k];
+  const top = mid - (h / 2) * m.k;
+  if (mid > m.VH - MIDDLE || (closes(m) && top + last * m.k > m.VH - ENDS)) return 'below';
+  const head = isCut(m) || X - H < m.top.right + 16 ? m.top.bottom : -HIGHEST;
+  if (mid < head + HIGHEST || (closes(m) && top + first * m.k < head + BEGINS)) return 'above';
+  const over = closes(m) ? (one(m, 'card-pad') - 4) * m.k - H : 0;
+  return X + over < 0 ? 'left' : X - over > m.VW ? 'right' : null;
+}
+// first, last: how far below its upper edge its name begins, and the last line of it stands, as paint.ts draws them.
+const edgeOf = (m: Model, c: Chat): Edge | null => beyondEdge(m, { x: c.x, y: c.y, h: c.h ?? 0 }, 39 + 10 * m.Z, 39 + 24 * m.Z * Math.max(1, c.t?.name.length ?? 1));
+const farEdge = (m: Model, f: Far): Edge | null => (closes(m) ? edgeOf(m, f.here) : null) ?? beyondEdge(m, { x: f.here.x, y: farY(f), h: f.h }, (BEGINS - OPENS) / m.k, 47 * m.Z); // with its chat, and all of it or nothing
+export const farOut = (m: Model, f: Far): boolean => closes(m) && farEdge(m, f) !== null;
+
+// At rest nobody stands there with a piece of his card.
+export function ends(m: Model): void {
+  for (const c of m.chats) {
+    const out = closes(m) && edgeOf(m, c) !== null;
+    ease(m, c, 'inside', out ? 0 : 1, 13);
+    c.shut = out ? null : shutOf(m, c);
+  }
+}
+// It shows as many lines as have room, and never an empty foot. Its buttons and what it counts are not there then: of its question or
+// of what went wrong stands the beginning.
+function shutOf(m: Model, c: Chat): Shut | null {
+  const top = c.y - (c.h ?? 0) / 2;
+  if (!closes(m) || !c.t || (top + c.h!) * m.k + m.ty <= m.VH - SHUT) return null;
+  const { Z } = m;
+  const has = (y: number) => y * m.k + m.ty <= m.VH - ENDS;
+  const [size, room] = [one(m, 'type-words'), 2 * half(m) - 2 * one(m, 'card-pad')];
+  const box = (c.folded ? c.askF : c.askH) > 0;
+  const weight = c.folded || (c.asks === null && c.now.state !== 'crashed') ? 400 : 500;
+  const all = box ? wrap(m, c.inShort || c.asks || '', size, weight, room, c.folded ? 2 : 5) : c.t.say;
+  let end = top + 39 + c.t.name.length * 24 * Z;
+  const about = c.t.about.filter((_, i) => has(end + (i + 1) * 20 * Z));
+  end += about.length * 20 * Z;
+  const from = top + 47 + (c.t.name.length * 24 + c.t.about.length * 20) * Z;
+  const n = all.filter((_, i) => has(from + (i + 1) * 21 * Z)).length;
+  if (n) end = from + n * 21 * Z;
+  const y1 = Math.min(end + 16 * Z, (m.VH - SHUT - m.ty) / m.k);
+  return { y1, enter: Math.min(c.y, y1 - 20 / m.k), about, say: n ? firstOf(m, all, n, size, weight, room) : [], weight };
+}
+// What is drawn of a card, on the map.
+export function closed(m: Model, c: Chat): [x0: number, y0: number, x1: number, y1: number] {
+  const [H, h] = [half(m), c.h! / 2];
+  const all: [number, number, number, number] = [c.x - H, c.y - h, c.x + H, c.y + h];
+  if (!closes(m)) return all;
+  const [x, y] = [(v: number) => (v - m.tx) / m.k, (v: number) => (v - m.ty) / m.k];
+  const [x0, y0] = [Math.max(all[0], x(SIDE)), Math.max(all[1], y(m.top.bottom + OPENS))];
+  return [x0, y0, Math.max(x0, Math.min(all[2], x(m.VW - SIDE))), Math.max(y0, c.shut?.y1 ?? Math.min(all[3], y(m.VH - SHUT)))];
+}
+
+export const isWhole = (m: Model, c: Chat): boolean => {
+  const [x0, y0, x1, y1] = closed(m, c);
+  return c.inside > 0.5 && x1 - x0 > 2 * half(m) - 1 && y1 - y0 > c.h! - 1;
+};
+
+// The chats that lie outside the window, in one word for each direction, most of them first.
+export function outside(m: Model): { edge: Edge; n: number }[] {
+  const out = new Map<Edge, number>();
+  // One of another project that talks with two chats here has two cards: it is outside when both are.
+  const far = m.far.map((f) => ({ id: f.id, edge: farEdge(m, f) }));
+  const all = [...m.chats.filter((c) => c.vis > 0.5).map((c) => edgeOf(m, c)), ...far.filter((f, i) => far.findIndex((q) => q.id === f.id) === i && far.every((q) => q.id !== f.id || q.edge)).map((f) => f.edge)];
+  for (const e of all) if (e) out.set(e, (out.get(e) ?? 0) + 1);
+  return [...out].map(([edge, n]) => ({ edge, n })).sort((a, b) => b.n - a.n);
+}
+// Which chats these are, as they stand on the map.
+export const those = (m: Model, edge: Edge): { x0: number; y0: number; x1: number; y1: number }[] => [
+  ...m.chats.filter((c) => edgeOf(m, c) === edge).map((c) => ({ x0: c.x - c.ext.L, y0: c.y - c.h! / 2, x1: c.x + c.ext.R, y1: c.y + c.h! / 2 })),
+  ...m.far.filter((f) => farEdge(m, f) === edge).map((f) => ({ x0: f.here.x - half(m), y0: farY(f) - f.h / 2, x1: f.here.x + half(m), y1: farY(f) + f.h / 2 })),
+];
+
+// Down to where the band at the top lies over what begins at x0: over the whole width of a map that is cut, else beside the sentence.
+export const roof = (m: Model, x0: number): number => (isLoose(m) && (isCut(m) || x0 < m.top.right + 90) ? m.top.bottom + BAND : 0);
+// Whether all of a question stands where he can read and press it: not under a band, not beside the window, not under the open side.
+export function isClear(m: Model, x0: number, y0: number, x1: number, y1: number, covered: number): boolean {
+  return x0 >= 0 && x1 <= m.VW - covered && y0 >= roof(m, x0) && y1 <= m.VH - (isLoose(m) ? MIDDLE : 0);
+}
+// The buttons of a question are there only while all of it is: at the edge its first lines stand on the card alone (shutOf). y0, y1: of
+// the box that has the question and the buttons.
+export const canAnswer = (m: Model, c: Chat, x0: number, y0: number, x1: number, y1: number, covered: number): boolean => c.inside >= 0.99 && !c.shut && isClear(m, x0, y0, x1, y1, covered);
+
+/* ---------- him ---------- */
+
+export interface Seat {
+  x: number; // on the map
+  y: number;
+  on: Chat | null; // whose line he stands on at the edge; null: he stands where he belongs
+}
+// Where he is drawn, on a map that is cut; his place itself stays. Above and below he stands at that edge, as near to his place as all of
+// him is clear, and his lines start there. When his place lies beyond the left edge he slides to that edge, on the line of the one in the
+// middle, or else of the next one of his column where no card stands in his way. Null: there is no such line.
+export function seat(m: Model): Seat | null {
+  m.hisY = null;
+  moved(m);
+  const R = Math.max(one(m, 'him-r') * m.k, 17);
+  const at = LAST + R;
+  const own: Seat = { x: m.him.x, y: m.him.y, on: null };
+  const [X, Y] = [(v: number) => v * m.k + m.tx, (v: number) => v * m.k + m.ty];
+  const cards = m.chats.filter((c) => c.inside > 0.5 && c.vis > 0.3).map((c) => closed(m, c));
+  const [hi, lo] = [m.top.bottom + BAND + R, m.VH - WORDS - R];
+  const free = (y: number, x = at) => y >= hi && y <= lo && !cards.some(([x0, y0, x1, y1]) => X(x0) < x + R + 10 && X(x1) > x - at && Y(y0) < y + R + 4 && Y(y1) > y - R - 4);
+  if (X(own.x) >= at - 0.5 || !m.roots.length) {
+    const y = Y(own.y);
+    if (!closes(m) || !m.roots.length || (y >= hi && y <= lo)) return own;
+    const spots = [hi, lo, ...cards.flatMap(([, y0, , y1]) => [Y(y0) - R - 4, Y(y1) + R + 4])].filter((v) => free(v, X(own.x)));
+    if (!spots.length) return null;
+    m.hisY = (spots.reduce((a, b) => (Math.abs(b - y) < Math.abs(a - y) ? b : a)) - m.ty) / m.k;
+    moved(m);
+    return { ...own, y: m.hisY };
+  }
+  // Its line comes from the left at its own height.
+  const comes = (c: Chat) => {
+    const s = leadCurves(m, c).at(-1)!;
+    return Math.abs(s[1] - c.y) < 1 && Math.abs(s[7] - c.y) < 1;
+  };
+  const row = m.roots.filter((c) => !elsewhere(c) && c.vis > 0.5 && c.inside > 0.5 && X(c.x - (winged(m, c, 'L') ? c.bow.L + 20 : half(m))) > at + R + 30 && free(Y(c.y)) && comes(c));
+  const mid = m.byId.get(m.mid?.id ?? '');
+  const near = mid?.is === 'chat' && Y(mid.y) > 0 && Y(mid.y) < m.VH ? Y(mid.y) : m.VH / 2;
+  const [on] = row.sort((a, b) => Math.abs(Y(a.y) - near) - Math.abs(Y(b.y) - near));
+  return on ? { x: (at - m.tx) / m.k, y: on.y, on } : null;
+}

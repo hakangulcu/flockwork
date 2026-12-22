@@ -69,6 +69,15 @@ export function lastSaid(model: Model, id: Id): string {
   return last?.type === 'assistant_text' ? clean(last.text.slice(0, 4000)) : '';
 }
 
+// What stands on its card while another chat waits longer and there is no room for both: what it asks in few words, no button.
+export function foldedOf({ model }: OverActs, c: Chat): string {
+  const card = needCards(model, [c])[0];
+  if (!card) return '';
+  const about = card.pending?.input as { description?: unknown } | undefined;
+  const what = typeof about?.description === 'string' && about.description.trim() ? about.description : card.text;
+  return clean([!card.ask && card.word, what].filter(Boolean).join(': '));
+}
+
 export function overOf(acts: OverActs, c: Chat): Over | null {
   const { model } = acts;
   if (model.offline) return null;

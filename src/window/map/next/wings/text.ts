@@ -84,6 +84,14 @@ export function wrapAt(m: Model, s: string, size: number, weight: number, room: 
   return out;
 }
 
+// The first of these lines, and the last of them says that more follows.
+export function firstOf(m: Model, all: readonly string[], most: number, size: number, weight: number, room: number): string[] {
+  if (all.length <= most) return [...all];
+  let l = `${all[most - 1]} ${all[most]}`.replaceAll(`${JOIN} `, '').replace(/\s*…$/, '');
+  while (width(m, `${l} …`, size, weight) > room && l.length > 1) l = l.slice(0, l.includes(' ') ? l.lastIndexOf(' ') : -1);
+  return [...all.slice(0, most - 1), `${l.replace(/[.,:;]$/, '')} …`];
+}
+
 // A text of a chat without its links, headings, code and lists: what one says aloud of it.
 export function clean(text: string): string {
   let s = text

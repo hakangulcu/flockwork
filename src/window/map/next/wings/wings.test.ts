@@ -9,7 +9,8 @@ import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-da
 import { spread } from './calm';
 import { BUNCH, carry, dropped, frames, ground, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
 import { along, stay, stays, whole } from '../hands/view';
-import { byHand, look, outside, settle, show, unreveal, zoomTo } from './camera';
+import { byHand, look, settle, show, unreveal, zoomTo } from './camera';
+import { canAnswer, closes, isClear, outside, seat } from './edge';
 import { meets } from './beside';
 import { layout, sized } from './layout';
 import { COLOURS, newModel, valuesOf, type Chat, type Model, type Talk } from './model';
@@ -21,6 +22,8 @@ import { recountRows } from './rows';
 import { AGAIN, clock, joinedTo, latest, short, stateOf, sync, topOf } from './world';
 
 vi.stubGlobal('Path2D', class {});
+// The afternoon of today: just after midnight a time of yesterday has its day before it.
+vi.useFakeTimers({ toFake: ['Date'], now: new Date().setHours(15, 0, 0, 0) });
 const NOW = Date.now();
 const css = readFileSync(new URL('./values.css', import.meta.url), 'utf8');
 const values = valuesOf((n) => new RegExp(`${n}:([^;}]+)`).exec(css)![1]!);
@@ -28,10 +31,10 @@ const WIDE = /[A-ZÜİÖMWmw@%&]/;
 const measure = (s: string, f: string) => [...s].reduce((w, c) => w + (/[iljt.,:;'| ]/.test(c) ? 0.29 : WIDE.test(c) ? 0.72 : 0.55), 0) * Number(/([\d.]+)px/.exec(f)![1]);
 const colours = { ...Object.fromEntries(COLOURS.map((n) => [n, n])), dark: true } as Palette;
 
-function open(day: Day, w: number, h: number): Model {
-  const m = newModel(values, measure, NOW);
+function open(day: Day, w: number, h: number, now = NOW): Model {
+  const m = newModel(values, measure, now);
   m.top = { right: 460, bottom: 80 };
-  sync(m, { app: day.app, transcripts: day.transcripts, project: 'shop' }, NOW);
+  sync(m, { app: day.app, transcripts: day.transcripts, project: 'shop' }, now);
   sized(m, w, h);
   settle(m);
   return m;
@@ -125,11 +128,22 @@ it.each([...DAYS, 'swarm+'].flatMap((d) => SIZES.map(([w, h]) => [d, w, h] as co
   read(open(beyond(day, ['x1', chats[0]!.id, 4], [chats.at(-1)!.id, 'x2', 200], ['x3', chats[1 % chats.length]!.id, 9]), w, h));
 });
 
-it('opens at full size on the chat where most goes on, counts what lies outside, and shows all of it only when asked', () => {
+it('just after midnight, when a time of yesterday has its day before it, what one chat alone said stands clear of its times', () => {
+  const now = new Date(NOW).setHours(0, 20, 0, 0);
+  vi.setSystemTime(now);
+  try {
+    for (const [w, h] of SIZES) read(open(dayOf('alone', now), w, h, now));
+  } finally {
+    vi.setSystemTime(NOW);
+  }
+});
+
+it('opens with letters that he can read on the chat where most goes on, counts what lies outside, and shows all of it only when asked', () => {
   let day = dayOf('swarm', NOW);
   for (let i = 0; i < 30; i++) day = newChat(day, null);
   const m = open(day, 1440, 900);
-  expect(m.k).toBeGreaterThanOrEqual(0.9);
+  expect(m.cut).toBe(true);
+  expect(drawn(m).words.filter((x) => x.size < 12)).toEqual([]);
   const c = m.chats.find((x) => x.id === m.unfolded)!;
   expect(m.chats.filter((x) => x.open > 0.5)).toEqual([c]);
   const onScreen = (x: { x: number; y: number }) => Math.abs(x.y * m.k + m.ty - 450) < 450 && Math.abs(x.x * m.k + m.tx - 720) < 720;
@@ -177,7 +191,7 @@ it('counts also those that are not drawn, and says nothing is known while the en
   const done = agents.filter((a) => a.state === 'done').length;
   const m = open({ ...day, app }, 1720, 980);
   const said = () => drawn(m).words.map((w) => w.s);
-  expect(said()).toContain(`${done} finished`); // on the card: here a list has no room
+  expect(said().join()).toContain(`${done} agents finished`);
   sync(m, { app, transcripts: day.transcripts, project: 'shop', offline: true }, NOW + 1000);
   sync(m, { app, transcripts: day.transcripts, project: 'shop', offline: true }, NOW + 30 * 60_000);
   m.alive = false;
@@ -859,7 +873,9 @@ it.each(['four', 'led', 'many', 'three'] as const)('%s: a chat that he moved bri
     // Tomorrow, in another window.
     const later = open(day, 1440, 900);
     put(later, day, places);
-    stands(later, later.byId.get(c.id) as Chat);
+    const q = later.byId.get(c.id) as Chat;
+    if (which === 'led' && x === -700) expect(corner(later, q)).toEqual({ x: to.x, y: Math.round(later.him.y + later.v['him-r'][0]! + 34) }); // the cards are larger here: it stands directly below him
+    else stands(later, q);
   }
 });
 
@@ -949,7 +965,7 @@ it('a line never comes out of a card that it does not belong to, however the car
 
 it.each(['led', 'stress'] as const)('%s: words on a line move no card: they are not drawn while a card that he placed lies on them or nearer than 8, and come back', (which) => {
   const day = dayOf(which, NOW);
-  const m = open(day, 2324, 1300);
+  const m = open(day, 3400, 2600);
   rest(m);
   byHand(m);
   const c = m.roots.findLast((r) => !r.kids.length && !r.agents.length) ?? m.chats.findLast((r) => !r.kids.length)!;
@@ -1031,9 +1047,9 @@ it('keeps the place of the card that he moved, and none of a group elsewhere tha
   expect([into, new Set(Object.keys(act!.places!))]).toEqual(['g', new Set([a.id, b.id, d.id])]);
 });
 
-it.each([['swarm', 7, 12], ['many', 7, 12], ['stress', 7, 12], ['stress', 174_218, 8]] as const)('%s, %i: after many drops anywhere no card lies on another one, and no line comes out of a strange card', (which, first, drops) => {
+it.each([['swarm', 7, 12, 1300], ['many', 7, 12, 1300], ['stress', 7, 12, 12_000], ['stress', 174_218, 8, 1300]] as const)('%s, %i: after many drops anywhere no card lies on another one, and no line comes out of a strange card', (which, first, drops, high) => {
   const day = dayOf(which, NOW);
-  const m = open(day, 2324, 1300);
+  const m = open(day, 2324, high);
   rest(m);
   byHand(m);
   let seed: number = first;
@@ -1198,7 +1214,7 @@ it('let go at most 40 px beside its column, or beside the cards of the group it 
     const from = corner(m, q);
     const { act, into } = drag(m, q.id, x, y);
     put(m, day, kept(act, before), [{ ...groups[0]!, chats: [...(q === a ? [] : [a.id]), ...(into ? [q.id] : [])] }]);
-    expect([x, corner(m, q), covers(m)]).toEqual([x, { x: Math.round(to), y: y === 60 ? a.h! + 34 : from.y + y }, []]);
+    expect([x, corner(m, q), covers(m)]).toEqual([x, { x: Math.round(to), y: Math.round(y === 60 ? a.h! + 34 : from.y + y) }, []]);
     put(m, day, before, groups);
   }
 });
@@ -1392,7 +1408,7 @@ it('Tidy up with a group in the window: its name and all its cards stand whole i
     return [m.k, ...[x0 + m.tx, y0 + m.ty, 1440 - x1 - m.tx, 900 - y1 - m.ty].map(Math.round), Math.round(its[0]!.y + m.ty)] as number[];
   };
   const [k, left, top, right, foot] = see(3, (c) => 700 - c.y); // the first one far down: the others would be outside
-  expect([k, Math.min(left!, top!, right!) >= 24, foot]).toEqual([1, true, 84]); // 24 above the tools
+  expect([k, Math.min(left!, top!, right!) >= 24, foot]).toEqual([1, true, 92]); // 24 above the tools
   expect(see(6, (c) => 400 - c.y).at(-1)).toBe(400); // too high: only the chat keeps its place
 });
 
@@ -1407,8 +1423,14 @@ it('after a drop the map moves only when the card is not whole in the window, an
     return m.aim && [m.aim[0], Math.round(m.aim[1] - m.tx), Math.round(m.aim[2] - m.ty)];
   };
   const high = c.h! / 2;
-  expect([moved(450), moved(900 - 84 - high)]).toEqual([null, null]);
-  expect(moved(900 - 84 - high + 30)).toEqual([1, 0, -30]);
+  expect([moved(450), moved(900 - 92 - high)]).toEqual([null, null]);
+  // At the top a map that is cut fades out over its whole width, any other one beside the sentence.
+  const roof = m.top.bottom + 20;
+  m.cut = true;
+  expect(moved(roof + 24 + high - 30, 760)).toEqual([1, 0, 30]);
+  m.cut = false;
+  expect([moved(25 + high, 760), moved(roof + 24 + high - 30, 300)]).toEqual([null, [1, 0, 30]]);
+  expect(moved(900 - 92 - high + 30)).toEqual([1, 0, -30]);
   expect(moved(450, 1000)).toEqual([1, -Math.round(half(m) + 24), 0]); // beside what lies open at the right
 });
 
@@ -1499,6 +1521,213 @@ it.each([[1440, 900], [1200, 700]])('the name of each group can be read and pres
   expect(covers(m)).toEqual([]);
 });
 
+/* ---------- a map that is too large for its window ---------- */
+
+const HIGH = 140; // px of the buttons below a question
+// So many chats, four in a row work together. asks: who asks him, and for how many minutes already.
+function crowd(n: number, asks: Record<string, number>): Day {
+  const day = dayOf('stress', NOW);
+  const [like, busy] = [day.app.chats[0]!, day.app.chats[1]!];
+  const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
+  const chats = Array.from({ length: n }, (_, i): MapChat => {
+    const asked = asks[`n${i}`] !== undefined;
+    return { ...like, id: `n${i}`, name: `Work on part ${i + 1}`, createdAt: ago(200 - i), parentId: i % 4 && i < n * 0.8 ? `n${i - (i % 4)}` : null, agents: i % 9 === 4 ? busy.agents!.map((a) => ({ ...a, id: `${a.id}${i}` })) : [], ...(asked ? { state: 'needs_permission', step: null } : {}) };
+  });
+  const transcripts = Object.fromEntries(Object.entries(asks).map(([id, min]) => [id, [{ chatId: id, seq: 1, at: ago(min), item: { type: 'permission_request' as const, requestId: `r${id}`, tool: 'Bash', input: { command: 'npm test' } } }]]));
+  const message = (from: string, to: string, min: number): Message => ({ id: `${from}${to}`, from, to, kind: 'tell', text: 'Two prices were rounded twice', replyTo: null, status: 'delivered', reason: null, at: ago(min) });
+  return { ...day, transcripts, app: { ...day.app, chats, messages: [message('n1', 'n2', 2), { ...message('user', 'n4', 9), kind: 'user' }] } } as Day;
+}
+// With the buttons of those that ask, as the window measures them.
+function crowded(day: Day, w: number, h: number): Model {
+  const m = open(day, w, h);
+  for (const c of m.chats) if (c.asks !== null) [c.askH, c.askF] = [HIGH, 42];
+  settle(m);
+  rest(m);
+  m.alive = false;
+  return m;
+}
+const inWindow = (m: Model, c: Chat) => [(c.x - half(m)) * m.k + m.tx, (c.y - c.h! / 2) * m.k + m.ty, (c.x + half(m)) * m.k + m.tx, (c.y + c.h! / 2) * m.k + m.ty] as const;
+const isWhole = (m: Model, c: Chat) => {
+  const [x0, y0, x1, y1] = inWindow(m, c);
+  return x0 >= 0 && x1 <= m.VW && y0 >= m.top.bottom + 20 && y1 <= m.VH - 86;
+};
+
+it.each([9, 25, 60].flatMap((n) => [[1440, 900], [2324, 1189], [1440, 520]].map(([w, h]) => [n, w!, h!] as const)))('%i chats at %i x %i: no letter is small, nothing at the edge is half there, who waits longest is in sight, and all others are counted', (n, w, h) => {
+  const last = `n${n - 2}`;
+  // Of another project: x1 talks with two chats here, x2 with one.
+  const m = crowded(beyond(crowd(n, { n2: 2, [last]: 30, n5: 7 }), ['x1', 'n6', 4], ['x1', `n${n - 1}`, 5], ['x2', 'n0', 6]), w, h);
+  const { words, covered } = drawn(m);
+  expect([covered, words.filter((a) => a.size < 12).map((a) => a.s)]).toEqual([[], []]);
+  expect(isWhole(m, m.byId.get(last) as Chat)).toBe(true);
+  const chats = m.chats.map((c) => c.id);
+  const there = m.hits.filter(([id]) => chats.includes(id));
+  const far = new Set(m.hits.flatMap(([id]) => (id.startsWith('beyond:') ? [id.replace(/^beyond:|\||n\d+/g, '')] : [])));
+  expect(there.length + far.size + outside(m).reduce((sum, e) => sum + e.n, 0)).toBe(n + new Set(m.far.map((f) => f.id)).size);
+  if (!m.cut) return;
+  expect(words.filter((a) => a.x0 < 0 || a.x1 > w || a.y0 < m.top.bottom || a.y1 > h - 86).map((a) => a.s)).toEqual([]);
+  // A card that reaches the edge is closed there, and its name can be read.
+  for (const [id, x, y, wide, high] of there) {
+    expect([id, x * m.k + m.tx >= 0, (x + wide) * m.k + m.tx <= w, y * m.k + m.ty >= m.top.bottom + 20, (y + high) * m.k + m.ty <= h - 85]).toEqual([id, true, true, true, true]);
+    expect(words.map((a) => a.s)).toContain((m.byId.get(id) as Chat).name);
+  }
+});
+
+it('a map that is cut stays where it is while others write, and goes to the next one who waits when he answered', () => {
+  const day = crowd(60, { n2: 2, n58: 30 });
+  const m = crowded(day, 1440, 900);
+  const was = view(m);
+  const word: Message = { ...day.app.messages[0]!, id: 'new', from: 'n13', to: 'n14', at: new Date(NOW).toISOString() };
+  sync(m, { app: { ...day.app, messages: [...day.app.messages, word] }, transcripts: day.transcripts, project: 'shop' }, NOW + 1000);
+  rest(m);
+  expect(view(m)).toEqual(was);
+  const { n58: _, ...open } = day.transcripts;
+  sync(m, { app: { ...day.app, chats: day.app.chats.map((c) => (c.id === 'n58' ? { ...c, state: 'working' } : c)) }, transcripts: open, project: 'shop' }, NOW + 2000);
+  (m.byId.get('n58') as Chat).askH = 0;
+  m.auto = true; // he presses Fit back to it
+  settle(m);
+  rest(m);
+  expect(isWhole(m, m.byId.get('n2') as Chat)).toBe(true);
+});
+
+it('only where height is missing one question stands open, that of who waits longest; the next one opens after it', () => {
+  const day = crowd(25, { n2: 2, n19: 30, n5: 7 });
+  const folded = (m: Model) => m.chats.filter((c) => c.asks !== null && c.folded).map((c) => c.id);
+  expect(folded(crowded(crowd(4, { n2: 2, n1: 30 }), 2324, 1189))).toEqual([]);
+  const m = crowded(day, 1440, 900);
+  expect(folded(m)).toEqual(['n2', 'n5']);
+  const [one, other] = ['n19', 'n5'].map((id) => m.byId.get(id) as Chat) as [Chat, Chat];
+  expect(one.h!).toBeGreaterThan(other.h! + 60);
+  sync(m, { app: { ...day.app, chats: day.app.chats.map((c) => (c.id === 'n19' ? { ...c, state: 'working' } : c)) }, transcripts: { ...day.transcripts, n19: [] }, project: 'shop' }, NOW + 1000);
+  layout(m);
+  expect(folded(m)).toEqual(['n2']);
+});
+
+it('no question can be answered under a band, half outside, or under the open side', () => {
+  const m = crowded(crowd(60, { n2: 2 }), 1440, 900);
+  const clear = (x: number, y: number, covered = 0) => isClear(m, x, y, x + 260, y + 120, covered);
+  const [top, foot] = [m.top.bottom + 20, m.VH - 92];
+  expect([clear(600, top), clear(600, foot - 120)]).toEqual([true, true]);
+  expect([clear(600, top - 1), clear(600, foot - 119), clear(-1, 300), clear(1181, 300), clear(800, 300, 500)]).toEqual([false, false, false, false, false]);
+  // A map that he moved goes on beside the sentence.
+  m.cut = false;
+  byHand(m);
+  expect([clear(100, 60), clear(m.top.right + 90, 60), clear(600, foot - 119)]).toEqual([false, true, false]);
+});
+
+// The same map in many places: at rest, as the app shows it.
+function* places(m: Model): Generator<ReturnType<typeof drawn>> {
+  const [top, end] = [Math.min(...m.chats.map((c) => c.y - c.h! / 2)), Math.max(...m.chats.map((c) => c.y + c.h! / 2))];
+  for (let y = top - m.VH / m.k; y < end; y += 31) {
+    m.ty = m.top.bottom + 20 - y * m.k;
+    yield drawn(m);
+  }
+}
+it.each([[1440, 900], [1440, 520]])('a card at the edge has only whole lines and ends right below the last one, and a line comes in where it is still open: %i x %i', (w, h) => {
+  const day = crowd(25, { n2: 2, n19: 30, n9: 4 });
+  const m = crowded({ ...day, app: { ...day.app, chats: day.app.chats.map((c) => (c.id === 'n21' ? { ...c, state: 'crashed' } : c)) } }, w, h);
+  let [closed, low] = [0, 0];
+  for (const { words, lines } of places(m)) {
+    for (const [id, x, y, wide, high] of m.hits.filter(([id]) => /^n\d+$/.test(id))) {
+      const [x0, y0, x1, y1] = [x * m.k + m.tx, y * m.k + m.ty, (x + wide) * m.k + m.tx, (y + high) * m.k + m.ty];
+      const its = words.filter((q) => q.x0 > x0 && q.x1 < x1 && q.y0 > y0 - 1 && q.y0 < y1);
+      const c = m.byId.get(id) as Chat;
+      expect([id, its.some((q) => q.s === c.name), Math.min(...its.map((q) => q.y0)) >= m.top.bottom + 33]).toEqual([id, true, true]);
+      if ((c.y + c.h! / 2) * m.k + m.ty <= h - 86) continue;
+      const last = Math.max(...its.map((q) => q.y1 - q.size * 0.05));
+      expect([id, last <= h - 99, y1 - last > 8, y1 - last < 17]).toEqual([id, true, true, true]);
+      closed++;
+      if (its.length < 4) low++;
+      for (const l of lines) for (const [lx, ly] of [l.points[0]!, l.points.at(-1)!]) if (Math.abs(lx - x0) < 1 && ly > y0 && ly < y1 + 60) expect([id, y1 - ly >= 19]).toEqual([id, true]);
+    }
+  }
+  expect([closed > 20, low > 0]).toEqual([true, true]);
+});
+
+it('a question that is not all there has no buttons: at the edge its first line says that more follows, and it is whole again only when all of it is clear', () => {
+  const m = crowded(crowd(25, { n19: 30 }), 1440, 900);
+  const c = m.byId.get('n19') as Chat;
+  c.inShort = 'Wants to run a command: Compare all of the eight tables with the ones that were exported yesterday, and delete what is not in both of them';
+  let [short, whole] = [0, 0];
+  for (const { words } of places(m)) {
+    const s = m.Z * m.k;
+    const [x0, y0] = [(c.x - half(m)) * m.k + m.tx + 20, (c.y + c.askY) * m.k + m.ty];
+    const y1 = y0 + (c.askH / m.Z) * s;
+    const ok = canAnswer(m, c, x0, y0, x0 + 200, y1, 0);
+    const said = words.filter((q) => q.s.startsWith('Wants to run'));
+    if (ok) expect([said, y0 >= m.top.bottom + 20, y1 <= m.VH - 92, (c.y + c.h! / 2) * m.k + m.ty <= m.VH - 86]).toEqual([[], true, true, true]);
+    if (said.length) expect([ok, words.some((q) => q.s.endsWith(' …'))]).toEqual([false, y1 < m.VH ? expect.anything() : true]);
+    short += Number(said.length > 0);
+    whole += Number(ok);
+  }
+  expect([short > 0, whole > 0]).toEqual([true, true]);
+});
+
+it('above and below he stands at that edge at his own x, and every line of his begins at him; no other line begins or ends in sight without a card', () => {
+  const m = crowded(crowd(25, { n19: 30 }), 1440, 900);
+  m.tx += 40 - Math.min(40, m.him.x * m.k + m.tx - 60);
+  const [place, seen] = [{ x: m.him.x, y: m.him.y }, new Set<string>()];
+  for (const { words, lines } of places(m)) {
+    const own = m.him.y * m.k + m.ty;
+    const [you, r] = [words.find((q) => q.s === 'You')!, Math.max(m.v['him-r']![0]! * m.k, 17)];
+    const [x, y] = [m.him.x * m.k + m.tx, Math.max(m.top.bottom + 20 + r, Math.min(own, m.VH - 90 - r))];
+    expect([Math.round((you.x0 + you.x1) / 2), Math.abs((you.y0 + you.y1) / 2 - y) < 6]).toEqual([Math.round(x), true]);
+    seen.add(y === own ? 'there' : y < own ? 'below' : 'above');
+    const cards = m.hits.filter(([id]) => /^n\d+$/.test(id)).map(([, cx, cy, w, h]) => [cx * m.k + m.tx, cy * m.k + m.ty, (cx + w) * m.k + m.tx, (cy + h) * m.k + m.ty] as const);
+    for (const { colour, points } of lines) {
+      if (colour !== 'ink') continue;
+      for (const [px, py] of [points[0]!, points.at(-1)!]) {
+        if (py < m.top.bottom + 20 || py > m.VH - 92 || px < 0 || px > m.VW) continue;
+        expect([px, py, Math.hypot(px - x, py - y) < r + 1 || cards.some(([x0, y0, x1, y1]) => px > x0 - 2 && px < x1 + 2 && py > y0 - 2 && py < y1 + 2)]).toEqual([px, py, true]);
+      }
+    }
+  }
+  expect([[...seen].sort(), { x: m.him.x, y: m.him.y }]).toEqual([['above', 'below', 'there'], place]);
+});
+
+it('where the window is too low for both of a talk the one who spoke last stands whole, also when the other one answers', () => {
+  const day = crowd(9, {});
+  const m = crowded(day, 1440, 420);
+  for (const [i, id] of ['n1', 'n2', 'n1'].entries()) {
+    const word: Message = { ...day.app.messages[0]!, id: `new${i}`, from: id, to: id === 'n1' ? 'n2' : 'n1', at: new Date(NOW + i * 1000).toISOString() };
+    sync(m, { app: { ...day.app, messages: [...day.app.messages, word] }, transcripts: day.transcripts, project: 'shop' }, NOW + i * 1000);
+    rest(m);
+    expect([id, m.cut, isWhole(m, m.byId.get(id) as Chat)]).toEqual([id, true, true]);
+  }
+});
+
+it('the line to a chat that stands farther right than its siblings bends where theirs bend, and not behind them', () => {
+  const day = crowd(9, {});
+  const agents = Array.from({ length: 28 }, (_, i) => ({ ...day.app.chats[4]!.agents![0]!, id: `s${i}`, callId: `s${i}` }));
+  const m = open({ ...day, app: { ...day.app, chats: day.app.chats.map((c, i) => ({ ...c, parentId: i && i < 6 ? 'n0' : null, agents: i === 1 ? agents : [] })) } }, 2324, 1189);
+  rest(m);
+  const [a, b] = ['n1', 'n2'].map((id) => m.byId.get(id) as Chat) as [Chat, Chat];
+  expect(a.x).toBeGreaterThan(b.x + 100);
+  expect(strays(m)).toEqual([]);
+});
+
+it('beyond the left edge he is drawn at it on a line where no card is in his way, or not at all; his place stays', () => {
+  const day = crowd(16, {});
+  const m = open(day, 1440, 900);
+  rest(m);
+  byHand(m);
+  const card = m.roots.find((c) => !c.kids.length)!;
+  put(m, day, { [card.id]: { x: 0, y: 3000 } });
+  const place = { x: m.him.x, y: m.him.y };
+  [m.k, m.tx, m.ty] = [0.5, -m.him.x / 2 - 20, 450 - m.him.y / 2];
+  const you = () => drawn(m).words.filter((q) => q.s === 'You').map((q) => Math.round((q.x0 + q.x1) / 2));
+  const { y, on } = seat(m)!;
+  expect([y, you()]).toEqual([on!.y, [20 + 17]]);
+  expect({ x: m.him.x, y: m.him.y }).toEqual(place);
+  // A card that he put at the edge, on that line.
+  [card.x, card.y] = [(60 - m.tx) / m.k, y];
+  const next = seat(m)!;
+  expect(next.on).not.toBe(on);
+  expect(Math.abs(next.y - card.y)).toBeGreaterThan(card.h! / 2);
+  // No line is free any more when a card stands there from top to bottom.
+  card.h = 4000;
+  expect(seat(m)).toBeNull();
+});
+
 /* ---------- the words on the lines ---------- */
 
 // Chats a, b, … of his, the others led by the second one; who said what to whom, and how many minutes ago.
@@ -1523,9 +1752,9 @@ const random = (seed: number) => () => (seed = (seed * 16807) % 2147483647) / 21
 const placesNow = (m: Model) => new Map(m.lettering!.places);
 
 // The n-th invented map: talks, in every second one placed cards, in three windows.
-function invented(r: () => number, n: number): { m: Model; day: Day; all: string[]; his: string; led: string; said: Said[]; places: Places } {
+function invented(r: () => number, n: number, sizes: readonly (readonly [number, number])[] = SIZES, more = ''): { m: Model; day: Day; all: string[]; his: string; led: string; said: Said[]; places: Places } {
   const some = <T,>(all: readonly T[] | string) => all[Math.floor(r() * all.length)] as T;
-  const [his, led] = [r() < 0.3 ? 'abf' : 'ab', 'dsprv'.slice(0, 1 + Math.floor(r() * 4))];
+  const [his, led] = [r() < 0.3 ? 'abf' : 'ab', `${'dsprv'.slice(0, 1 + Math.floor(r() * 4))}${more}`];
   const all = [...his, ...led];
   const said: Said[] = [['user', 'a', 50, TOLD[0]!], ['user', 'b', 40, TOLD[3]!]];
   for (let i = 2 + Math.floor(r() * 6); i > 0; i--) {
@@ -1533,8 +1762,8 @@ function invented(r: () => number, n: number): { m: Model; day: Day; all: string
     if (p !== q) said.push([p, q, Math.ceil(r() * (r() < 0.5 ? 4 : 200)), some(TOLD)]);
   }
   const day = spoken(his, led, said);
-  const [w, h] = SIZES[n % 3]!;
-  const m = open(day, w!, h!);
+  const [w, h] = sizes[n % 3]!;
+  const m = open(day, w, h);
   const places: Places = n % 2 ? Object.fromEntries(all.filter(() => r() < 0.35).map((id) => [id, { x: Math.round(r() * 1500 - 300), y: Math.round(r() * 1200 - 600) }])) : {};
   if (n % 2) put(m, day, places);
   if (n % 4 > 1) m.all = true;
@@ -1606,7 +1835,7 @@ it('words along the line of a lead always say when: else an answer below a newer
     for (const b of m.lettering!.now!.blocks) {
       if (!/:(up|dn)$/.test(b.id) || b.id.includes('|') || !b.whole) continue;
       titles++;
-      if (!/, (\d+:\d\d|.*ago|now|not answered)/.test(b.rows[0]!.s)) without.push(`${n}: ${b.rows.map((q) => q.s).join(' / ')}`);
+      if (!/, (\d+:\d\d|.*ago|now|not answered)/.test(b.rows.map((q) => q.s).join(' '))) without.push(`${n}: ${b.rows.map((q) => q.s).join(' / ')}`);
     }
   }
   expect(titles).toBeGreaterThan(40);
@@ -1679,20 +1908,58 @@ it('along the line of a lead the newest message stands first: an older one never
     const mine = m.lettering!.now!.blocks.filter((b) => /^b:(up|dn)$/.test(b.id));
     if (mine.length > 1) both++;
     const newest = mine[0] && latest(m.talks.get(mine[0].of)!)!.text.slice(0, 4);
-    if (mine.some((b) => b.whole) && !mine.some((b) => b.whole && b.rows[1]!.s.startsWith(newest!))) alone.push(`${n}: ${mine.map((b) => b.rows.map((q) => q.s).join(' ')).join(' / ')}`);
+    if (mine.some((b) => b.whole) && !mine.some((b) => b.whole && b.rows.some((q) => q.s.startsWith(newest!)))) alone.push(`${n}: ${mine.map((b) => b.rows.map((q) => q.s).join(' ')).join(' / ')}`);
   }
   expect(alone).toEqual([]);
   expect(both).toBeGreaterThan(10);
 });
 
-// Pictures of the map while something goes on: what is wrong in each with the words on its lines. What he holds lies over cards.
+it('along the line of a lead a long name and the time stand whole, in two rows if one has no room; without room for the words that title stands alone, and a plain number only when the lead leads one chat', () => {
+  const long: Record<string, string> = { s: 'Stock list for small shops', d: 'Page design of the shop', p: 'Photo sizes of the old shop', r: 'Return labels of the winter' };
+  const seen = { two: 0, alone: 0 };
+  const bad: string[] = [];
+  const check = (n: number, m: Model, his: string, led: string, said: Said[], places: Places) => {
+    const day = spoken(his, led, said);
+    put(m, { ...day, app: { ...day.app, chats: day.app.chats.map((c) => ({ ...c, name: long[c.id] ?? c.name })) } }, places);
+    const now = () => (drawn(m), m.lettering!.now!.blocks.filter((b) => /^b:(up|dn)$/.test(b.id)).map((b) => ({ ...b, all: b.rows.map((q) => q.s).join(' ') })));
+    const blocks = now();
+    for (const b of blocks) {
+      const name = short(b.who[0]!.id === 'b' ? b.who[1]! : b.who[0]!);
+      const title = [`to ${name}, `, `from ${name}, `].find((t) => b.all.startsWith(t));
+      const number = /^\d+ messages?, /.test(b.all);
+      if (!number && (!title || !/^(\d+:\d\d|now|not answered)/.test(b.all.slice(title.length)))) bad.push(`${n}: ${b.all}`);
+      else if (!number && !b.whole) seen.alone++;
+      if (number && led.length > 1) bad.push(`${n}: ${b.all}, and nobody knows with whom`);
+      if (title && !b.rows[0]!.s.startsWith(title.trim())) seen.two++;
+      if (b.whole === (number || b.rows.every((q) => q.colour === 'ink3'))) bad.push(`${n}: ${b.all} counts as the words themselves: ${b.whole}`);
+    }
+    m.now += 1; // something else is drawn: what stands there stays
+    if (now().map((b) => b.all).join() !== blocks.map((b) => b.all).join()) bad.push(`${n}: ${blocks.map((b) => b.all)} became ${now().map((b) => b.all)}`);
+  };
+  const r = random(12);
+  for (let n = 0; n < 160; n++) {
+    const { m, his, led, said, places } = invented(r, n);
+    check(n, m, his, led, [...said, ['b', led[0]!, 158, TOLD[n % 5]!], [led[0]!, 'b', 1, TOLD[(n + 1) % 5]!]], places);
+  }
+  // Leads one chat: there both the title and the number may stand, and it is the title.
+  const one: Said[] = [['user', 'a', 50, TOLD[0]!], ['user', 'b', 40, TOLD[3]!], ['d', 'a', 4, TOLD[0]!], ['b', 'd', 158, TOLD[1]!], ['d', 'b', 1, TOLD[2]!]];
+  check(-1, open(spoken('ab', 'd', one), 1440, 900), 'ab', 'd', one, { b: { x: 939, y: -248 } });
+  expect(bad).toEqual([]);
+  expect(seen.two).toBeGreaterThan(0);
+  expect(seen.alone).toBeGreaterThan(0);
+});
+
+// Only what is wrong with the words on its lines: what he holds lies over cards, and lines go on behind them.
+const ofLines = (m: Model, d: ReturnType<typeof drawnAs>): string[] => {
+  const own = new Set([...m.sayings.values()].flatMap(({ block }) => block.rows.map((q) => q.s)));
+  return faults({ ...d, words: d.words.filter((w) => own.has(w.s)), covered: d.covered.filter((w) => own.has(w)) });
+};
+// Pictures of the map while something goes on: what is wrong in each.
 const film = (m: Model, frames: number): string[][] =>
   Array.from({ length: frames }, () => {
     m.dt = 1 / 60;
     layout(m);
-    const d = drawnAs(m);
-    const own = new Set([...m.sayings.values()].flatMap(({ block }) => block.rows.map((q) => q.s)));
-    return faults({ ...d, words: d.words.filter((w) => own.has(w.s)), covered: d.covered.filter((w) => own.has(w)) });
+    return ofLines(m, drawnAs(m));
   });
 const TALKS: Said[] = [['user', 'a', 46, TOLD[0]!], ['user', 'b', 20, TOLD[3]!], ['s', 'a', 13, 'Shelf 14 is empty, so that order has to wait'], ['d', 'a', 42, 'The new header fits on small screens'], ['d', 'p', 300, 'Crop the winter coat a little tighter at the top']];
 const theWords = (m: Model, text: string) => m.lettering!.now!.blocks.find((b) => b.whole && text.startsWith(b.rows[0]!.s))?.box;
@@ -1729,6 +1996,26 @@ it('the line of a talk never runs through the name of an agent, also when he mov
     const way = talkCurves(m, a, b);
     expect([wing, x, faults({ words, lines, covered: [] }), way.length === 1 && way[0]![0] === way[0]![6]]).toEqual([wing, x, [], straight]);
   }
+});
+
+it('after a drop the words stand where he sees them if there is room, and moving the map leaves them there', () => {
+  // Two talks share the way at the right side of the first, and right of that way the window ends.
+  const day = spoken('ahg', '', [['a', 'h', 6, TOLD[3]!], ['g', 'a', 2, TOLD[2]!]]);
+  const m = open(day, 2324, 1189);
+  rest(m);
+  byHand(m);
+  const { x, y } = corner(m, m.byId.get('a') as Chat);
+  m.tx = m.VW - (x + 2 * half(m) + 70) * m.k;
+  m.ty = 200 - y * m.k;
+  put(m, day, { h: { x: x - 160, y: y + 400 }, g: { x: x - 160, y: y + 560 } });
+  const read = () => drawn(m).words.map((w) => w.s);
+  for (const b of (drawn(m), m.lettering!.now!.blocks.filter((q) => q.of !== 'you'))) expect(read()).toEqual(expect.arrayContaining(b.rows.map((q) => q.s)));
+  expect(new Set(m.lettering!.now!.blocks.map((b) => b.of))).toEqual(new Set(['a|h', 'a|g']));
+  expect(faults(drawn(m))).toEqual([]);
+  const was = placesNow(m);
+  m.tx -= 900;
+  read();
+  expect(placesNow(m)).toEqual(was);
 });
 
 it('words go while he holds a card over them, and come back when he let go elsewhere; nothing is cut, and the others stay', () => {
@@ -1810,4 +2097,58 @@ it('among many chats pointing at one shows its old talks, and no other words cha
     for (const [id, place] of was) expect([c.id, id, m.lettering!.places.get(id)]).toEqual([c.id, id, place]);
   }
   expect(more).toBeGreaterThan(0);
+});
+
+/* ---------- those words where the map ends in its window ---------- */
+
+const WINDOWS = [[1440, 900], [2324, 1189], [1440, 520]] as const;
+// Words of talks and orders that are cut, that lie under a band or on him, and talks that nobody can tell who speaks in.
+const edgeFaults = (m: Model): string[] => {
+  const d = drawn(m);
+  const out = ofLines(m, d);
+  const R = Math.max(18 * m.k, 17);
+  const you = seat(m);
+  for (const { block: b } of m.sayings.values()) {
+    const seen = b.rows.filter((q) => d.words.some((w) => w.s === q.s && Math.abs(w.y1 - (b.box[1] + q.y) * m.k - m.ty) < 3 && w.x0 < b.box[2] * m.k + m.tx + 200 && w.x1 > b.box[0] * m.k + m.tx - 2));
+    if (seen.length && seen.length < b.rows.length) out.push(`${b.id}: only a part of "${b.rows.map((q) => q.s).join(' ')}"`);
+    if (!seen.length || b.who.length < 2) continue;
+    const [c, q] = b.who as [Chat, Chat];
+    if (Math.max(c.inside, q.inside) < 0.5) out.push(`${b.id}: both are outside`);
+    const lost = [c, q].find((x) => x.inside < 0.5);
+    if (lost && b.whole && !b.id.endsWith(':all') && !b.rows.some((x) => x.s.includes(short(lost)))) out.push(`${b.id}: does not name ${short(lost)}`);
+  }
+  if (closes(m))
+    for (const w of d.words) {
+      if (w.s === 'You' || /chats?$/.test(w.s)) continue;
+      if (w.y0 < m.top.bottom + 12 || w.y1 > m.VH - 86) out.push(`${w.s} under a band`);
+      if (you && w.x0 < you.x * m.k + m.tx + R - 1 && w.x1 > you.x * m.k + m.tx - R && w.y0 < you.y * m.k + m.ty + R - 1 && w.y1 > you.y * m.k + m.ty - R + 1) out.push(`${w.s} on him`);
+    }
+  return out;
+};
+
+it('invented maps that are cut by their window: words stand whole between the bands and on nothing, name who is outside, and keep their place when he moves the map', () => {
+  const r = random(17);
+  const bad: string[] = [];
+  let [cut, named] = [0, 0];
+  for (let n = 0; n < 180; n++) {
+    const { m } = invented(r, n, WINDOWS, n % 3 === 0 ? 'ghijkl' : '');
+    m.auto = true;
+    m.all = false;
+    settle(m);
+    bad.push(...edgeFaults(m).map((s) => `${n} ${m.VW}x${m.VH} it opens: ${s}`));
+    if (closes(m)) cut++;
+    named += [...m.sayings.values()].filter(({ block }) => block.who.length > 1 && block.who.filter((c) => c.inside < 0.5).length === 1).length;
+    const was = placesNow(m);
+    const same = m.hisY === null && m.chats.every((c) => !c.shut); // else his lines, or those to a card at the edge, go back to their places
+    byHand(m);
+    const [tx, ty] = [m.tx, m.ty];
+    for (const [x, y] of [[0, 0], [-300, 60], [140, -220], [0, 260]] as const) {
+      [m.tx, m.ty] = [tx + x, ty + y];
+      bad.push(...ofLines(m, drawn(m)).map((s) => `${n} ${m.VW}x${m.VH} moved: ${s}`));
+      if (same) expect([n, placesNow(m)]).toEqual([n, was]);
+    }
+  }
+  expect(bad).toEqual([]);
+  expect(cut).toBeGreaterThan(30);
+  expect(named).toBeGreaterThan(10);
 });
