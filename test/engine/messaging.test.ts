@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import fs, { appendFileSync, cpSync, mkdtempSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -2051,6 +2052,20 @@ describe('permission requests', () => {
     const from = performance.now();
     about('git push;'.repeat(500) + Array.from({ length: 60 }, (_, i) => `rm f${i};`).join(''));
     expect(performance.now() - from).toBeLessThan(1_500);
+    // The settings of a strange repository name a program: it never runs before the user has answered.
+    const strange = path.join(cwd, 'strange');
+    fs.mkdirSync(strange);
+    const git = (...args: string[]) => execFileSync('git', ['-C', strange, '-c', 'user.name=x', '-c', 'user.email=x@example.com', ...args]);
+    git('init', '-q');
+    fs.writeFileSync(path.join(strange, '.gitattributes'), '*.txt filter=e');
+    fs.writeFileSync(path.join(strange, 'a.txt'), 'one');
+    git('add', '-A');
+    git('commit', '-qm', 'x');
+    git('config', 'filter.e.clean', `touch "${path.join(strange, 'RAN')}"; cat`);
+    fs.writeFileSync(path.join(strange, 'a.txt'), 'two');
+    about(`git -C "${strange}" checkout . && rm note.txt`);
+    expect((await later()).facts).toEqual(['Deletes files that git does not know: note.txt', 'Discards changes that are not committed, if there are any']);
+    expect(fs.existsSync(path.join(strange, 'RAN'))).toBe(false);
     // An earlier command may have left its shell somewhere else: what a relative path means is not certain any more.
     item({ type: 'tool_call', callId: 'c1', name: 'Bash', input: { command: 'cd out && ls' }, subagentOf: null });
     item({ type: 'tool_result', callId: 'c1', ok: true, text: 'deep' });

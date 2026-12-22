@@ -37,6 +37,7 @@ export function aboutRequest(asked: Asked): { about: RequestAbout; more: Promise
   const { chat, project, home } = a;
   const task = a.tasks.find((t) => t.id === chat.taskId);
   const disk = new Looks(home, [chat.cwd, project.repoPath].map(realOr));
+  disk.ours = new Set(a.projects.flatMap((p) => disk.checkout(p.repoPath)?.main ?? []));
   const real = (p: string) => disk.real(p) ?? p;
   const mainPath = disk.root(project.repoPath) ?? real(project.repoPath);
   const its = [task?.worktreePath, task?.codeWorktreePath].flatMap((p) => (p ? [real(p)] : []));
@@ -168,6 +169,7 @@ interface Remotes {
 // Looks at the disk while a request comes in. Not into the folders that macOS asks the user about, unless the chat or its
 // project is there already. What only git knows is noted at the first look, and there at the second.
 class Looks implements Disk {
+  ours = new Set<string>(); // the main folders of the app's projects
   private readonly closed: string[];
   private readonly checkouts = new Map<string, Checkout | null>();
   private readonly reals = new Map<string, string | null>();
@@ -283,8 +285,10 @@ class Looks implements Disk {
   }
 
   changed(dir: string, paths: string[], head: boolean): string[] | null {
-    const root = this.root(dir);
-    if (!root) return null;
+    const checkout = this.checkout(dir);
+    // git compares with the programs that the repository's settings name: never those of a strange one, before the user said yes.
+    if (!checkout || !this.ours.has(checkout.main)) return null;
+    const { root } = checkout;
     const key = JSON.stringify([root, paths, head]);
     this.wantChanged.set(key, { root, paths, head });
     return this.changes.get(key) ?? null;
@@ -327,7 +331,7 @@ class Looks implements Disk {
         if (out !== null) this.untracked.set(root, files(root, out));
       }),
       ...[...this.wantChanged].map(async ([key, { root, paths, head }]) => {
-        const out = paths.length > GIT_PATHS ? null : await run(root, ['diff', '--no-ext-diff', '--no-textconv', '--name-only', '-z', ...(head ? ['HEAD'] : []), '--', ...paths]);
+        const out = paths.length > GIT_PATHS ? null : await run(root, ['diff', '--no-ext-diff', '--no-textconv', '--ignore-submodules=dirty', '--name-only', '-z', ...(head ? ['HEAD'] : []), '--', ...paths]);
         if (out !== null) this.changes.set(key, files(root, out));
       }),
       ...[...this.wantRemotes].map(async ([root, names]) => {
