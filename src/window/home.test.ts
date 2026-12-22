@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { NO_PLACE, type Account, type AccountLimits, type Chat, type ChatAgent, type ChatState, type RequestAbout, type TranscriptItem } from '../shared/protocol';
 import { leftWords, paceWords } from './accountWords';
 import { warningOf } from './calm/dialogs/limits';
+import { allOf } from './calm/find/found';
 import { useWords } from './calm/settings/use';
 import { alertsOf } from './chatNow';
 import { StatusBar } from './components/chrome';
@@ -423,6 +424,7 @@ it('no page names the next try of the app as the end of a limit, and each says w
   const { state } = day('calm');
   const soon = ago(-5);
   const rule = (accounts: string[]) => ({ scope: { level: 'app' as const }, allowedAccounts: null, allowedProviders: null, mayPublish: null, maxChatAgeMinutes: null, text: '', defaults: { accountId: null, model: null, effort: null }, handover: { mode: 'order' as const, accounts } });
+  const searched = (model: Model, c: Chat) => allOf({ model, projects: model.projects, view: 'all', shut: true, hasFolded: false, hasUnfolded: false, needingCount: 0 }).find((f) => f.id === `chat ${c.id}`)!.says();
   const says = (accounts: string[], key?: string) => {
     const block = { blockedUntil: soon, blockedAt: ago(0), blockedGuess: true as const };
     const limits: AccountLimits = { accountId: 'acc-work', fiveHour: { usedPct: 20, resetsAt: ago(-60) }, weekly: null, updatedAt: ago(5), reported: true, ...(key ? { models: { [key]: { resetsAt: null, ...block } } } : block) };
@@ -431,15 +433,17 @@ it('no page names the next try of the app as the end of a limit, and each says w
     const m = new Model(app, {}, new Set(), NOW);
     const [a, home] = [m.account('acc-work'), homeOf(m, none, ago(0))];
     const model = key && a.models.find((x) => x.label.toLowerCase().includes(key))?.id;
-    return { card: home.needs.map((n) => n.text).join() || alertsOf(m, c)[0]!.text, left: home.left.find((x) => x.id === a.id)!.note, warns: warningOf(m, a, model)!.text, ...(key ? {} : { line: home.line, brought: homeNow(m, piecesOf(m, none, new Set()), ago(0)).lines.join(' '), settings: useWords(m, a).join('. ') }) };
+    return { search: searched(m, c), card: home.needs.map((n) => n.text).join() || alertsOf(m, c)[0]!.text, left: home.left.find((x) => x.id === a.id)!.note, warns: warningOf(m, a, model)!.text, ...(key ? {} : { line: home.line, brought: homeNow(m, piecesOf(m, none, new Set()), ago(0)).lines.join(' '), settings: useWords(m, a).join('. ') }) };
   };
   const tries = `The app tries again ${resetTime(soon, NOW)}`;
   for (const key of [undefined, 'sonnet']) {
     const [alone, not] = [says(['acc-work'], key), says([], key)];
     for (const text of [...Object.values(alone), ...Object.values(not)]) expect(text).toMatch(/used up(?! until)/i);
-    for (const [page, text] of Object.entries(alone)) if (page !== 'line') expect(text, page).toContain(tries);
+    for (const [page, text] of Object.entries(alone)) if (page !== 'line' && page !== 'search') expect(text, page).toContain(tries);
     for (const text of Object.values(not)) expect(text).not.toContain('tries again');
   }
+  const known = { ...state.app!.chats.find((x) => x.accountId === 'acc-work' && !x.removedAt && !x.found)!, state: 'account_limit' as const, limitModel: null, limitResetsAt: soon };
+  expect(searched(new Model({ ...state.app!, chats: [known] }, {}, new Set(), NOW), known)).toBe(`Claude Work is used up until ${clock(soon, NOW)}.`);
 });
 
 it('says at an account when it will be used up at this pace, and nothing once that is old', () => {
