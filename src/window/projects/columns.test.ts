@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from 'vitest';
-import type { AppState, Chat, Message } from '../../shared/protocol';
+import type { AppState, Chat, Message, Task } from '../../shared/protocol';
 import { makeDemo } from '../demo/data';
 import { withProjects } from '../demo/projects-day';
 import { Model } from '../model';
@@ -9,7 +9,10 @@ import { after, openOf, type Kept } from './kept';
 const NOW = Date.parse('2026-05-06T14:00:00Z');
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
 let state: AppState;
+let makeTask: Task;
 beforeEach(() => {
+  const demo = makeDemo(NOW).events[0]!;
+  if (demo.type === 'snapshot') makeTask = demo.state.tasks[0]!;
   const first = withProjects(makeDemo(NOW), 'five', NOW).events[0]!;
   if (first.type === 'snapshot') state = first.state;
 });
@@ -69,14 +72,21 @@ it('tells a chat without a sign from one that broke', () => {
   expect(shop.find((x) => x.name === 'Price rounding')).toMatchObject({ is: 'failed', text: 'Stopped by an error: the CLI ended with code 1.' });
 });
 
-it('never says that a chat at its limit asks him, also when nothing ends that', () => {
-  const at = () => [flat(col('atlas').pieces)[0]!.is, col('atlas').asks.map((a) => a.name)];
+it('says of a chat at its limit until when, and never that it waits for him', () => {
   change('Nightly import', { state: 'account_limit', step: null, agents: undefined, limitResetsAt: ago(-95) });
-  expect(at()).toEqual(['limit', ['Search filters']]);
-  expect(flat(col('atlas').pieces)[0]!.until).toBe(ago(-95));
+  expect(flat(col('atlas').pieces)[0]).toMatchObject({ is: 'limit', until: ago(-95) });
   change('Nightly import', { limitResetsAt: null });
   state = { ...state, limits: [], rules: [] };
-  expect(at()).toEqual(['limit', ['Search filters']]);
+  expect(flat(col('atlas').pieces)[0]).toMatchObject({ is: 'limit', until: null });
+  expect(col('atlas').asks.map((a) => a.name)).toEqual(['Search filters']);
+});
+
+it('says of which task a chat is, where it stands and where it asks', () => {
+  state = { ...state, tasks: [{ ...makeTask, id: 't', projectId: 'atlas', name: 'Old token table' }] };
+  change('Search filters', { taskId: 't', name: 'Coder' });
+  expect(names(col('atlas'))).toContain('Old token table · Coder');
+  expect(col('atlas').asks[0]!.name).toBe('Old token table · Coder');
+  expect(flat(col('atlas').pieces).find((x) => x.name === 'Filter tests')!.waitsFor).toBe('Old token table · Coder');
 });
 
 it('gives as a result only what came at the end, after his last order', () => {

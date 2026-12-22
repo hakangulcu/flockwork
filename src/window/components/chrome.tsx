@@ -6,7 +6,7 @@ import { usedAccount, type Account, type Chat, type Id } from '../../shared/prot
 import { holds } from '../../shared/text';
 import type { ConnectionStatus } from '../state/client';
 import { useSession } from '../state/session';
-import { Model, clock, isRunning, limitsText, resetTime, isWorking } from '../model';
+import { Model, STILL_READING, clock, isRunning, limitsText, resetTime, isWorking } from '../model';
 import { howMuch, paceWords } from '../accountWords';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { Icon, Own, accColor } from './icons';
@@ -461,8 +461,8 @@ export function StatusBar({ model, needs, status, engineNote, hidden, onNeeds, o
         </span>
       ) : (
         <span>
-          <Sign is={works ? 'working' : 'done'} />
-          {works ? `${works} ${works === 1 ? 'chat' : 'chats'}` : 'Nobody'} at work
+          <Sign is={works || model.app.readsOpenChats ? 'working' : 'done'} />
+          {model.app.readsOpenChats ? STILL_READING : `${works ? `${works} ${works === 1 ? 'chat' : 'chats'}` : 'Nobody'} at work`}
         </span>
       )}
       {needs > 0 && (

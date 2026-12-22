@@ -6,6 +6,9 @@ import type { Chat, MergeState, Task, WindowCommandBody } from '../../../shared/
 type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
 export type Merging = ReturnType<typeof useMerge>;
 
+// Only such a task has a branch to ask about: for any other the engine refuses, and that would show as an error.
+export const hasMerge = (t: Task): boolean => t.status === 'open' && !!t.worktreePath && !!t.branch;
+
 export function useMerge(t: Task, coder: Chat | undefined, run: Run) {
   const [m, setM] = useState<MergeState | null>(null);
   const [error, setError] = useState('');
@@ -28,11 +31,13 @@ export function useMerge(t: Task, coder: Chat | undefined, run: Run) {
       .then(() => setError(''))
       .catch((e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   }, [send, t.id]);
+  const has = hasMerge(t);
   useEffect(() => {
+    if (!has) return;
     look();
     window.addEventListener('focus', look);
     return () => window.removeEventListener('focus', look);
-  }, [look, t, coder?.state, coder?.stopping]);
+  }, [look, has, t, coder?.state, coder?.stopping]);
 
   const act = (what: 'merge' | 'push' | 'look' | 'ask', cmd: WindowCommandBody, ok?: string) => {
     setDoing(what);

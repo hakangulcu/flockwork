@@ -3,7 +3,7 @@
 .pj{flex:1;display:flex;flex-direction:column;overflow-y:auto;padding:28px 32px 24px;--c-pad:16px;
   --line:color-mix(in srgb,var(--c-ink) 40%,var(--c-ground))} /* the branches: not to be seen through, as they lie over each other */
 .pj button{text-align:left}
-.pj-top{position:relative;min-height:56px;margin-bottom:8px}
+.pj-top{position:relative;flex:none;min-height:56px;margin-bottom:8px}
 .pj-top h1{font:var(--c-top);letter-spacing:-.01em}
 .pj-top p{display:flex;gap:16px;margin-top:3px;color:var(--c-ink2)}.pj-top p+p:last-of-type{margin-bottom:16px}
 .pj .c-link[data-is=failed]{color:var(--c-failed)}.pj .c-link[data-is=quiet]{color:var(--c-ink2)}
