@@ -309,7 +309,7 @@ export function Tree(props: {
                     title={chatsTitle(l, `in ${p.name}`)}
                     onClick={() => props.onGo(p.id)}
                   >
-                    <Sign is={l.some((c) => model.needsYou(c)) ? 'waiting' : model.offline ? 'offline' : l.some(isWorking) ? 'working' : l.length ? 'done' : 'new'} />
+                    <Sign is={l.some((c) => model.needsYou(c)) ? 'waiting' : taskSummary(model, l).dot} />
                     <span className="n">{p.name}</span>
                     <span className="q">{chatsText(l.length)}</span>
                   </button>

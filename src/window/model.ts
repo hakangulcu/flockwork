@@ -515,7 +515,7 @@ export class Model {
       return gone ? master(gone.parentId) : id;
     };
     const shown = app.chats.filter((c) => !hidden.has(c.id)).map((c) => (c.parentId && hidden.has(c.parentId) ? { ...c, parentId: master(c.parentId) } : c));
-    this.chats = offline ? shown.map((c) => ({ ...c, state: 'idle' as const, waitingFor: null })) : shown;
+    this.chats = offline ? shown.map((c) => ({ ...c, state: 'idle' as const, waitingFor: null, agents: undefined, step: null, quietSince: null })) : shown;
     for (const a of app.accounts) this.accountById.set(a.id, a);
     for (const c of this.chats) this.chatById.set(c.id, c);
     for (const c of this.chats) {
