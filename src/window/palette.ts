@@ -1,7 +1,8 @@
 // Pure item list, filtering, and ranking for the Cmd+K command palette.
 // Safety rule: palette items only navigate or invoke non-approval window actions — never approve a permission.
 import type { Account, Id } from '../shared/protocol';
-import { Model, isWorking } from './model';
+import type { Section } from './components/Settings';
+import { Model, isWorking, type Shape } from './model';
 import { chatsText, taskSummary } from './taskFold';
 
 export type PaletteKind = 'chat' | 'task' | 'project' | 'action';
@@ -9,14 +10,14 @@ export type PaletteKind = 'chat' | 'task' | 'project' | 'action';
 export type PaletteAction =
   | { type: 'chat'; chatId: Id }
   | { type: 'task'; projectId: Id; taskId: Id }
+  | { type: 'home' }
   | { type: 'project'; view: string }
   | { type: 'new_chat' }
   | { type: 'new_task' }
   | { type: 'new_project' }
   | { type: 'existing' }
   | { type: 'history' }
-  | { type: 'rules' }
-  | { type: 'setup' }
+  | { type: 'settings'; section?: Section }
   | { type: 'project_settings' }
   | { type: 'next_needs' }
   | { type: 'toggle_log' }
@@ -30,7 +31,7 @@ export interface PaletteItem {
   sub: string;
   keywords: string;
   shortcut?: string;
-  dot?: string;
+  dot?: Shape;
   account?: Account;
   needs?: boolean;
   inView: boolean;
@@ -104,7 +105,6 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
     label: 'All projects',
     sub: `${model.projects.length} ${model.projects.length === 1 ? 'project' : 'projects'} · ${chatsText(live.length)}`,
     keywords: 'all projects overview',
-    shortcut: '⌘1',
     inView: view === 'all',
     action: { type: 'project', view: 'all' },
   });
@@ -118,8 +118,8 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
       label: p.name,
       sub: [chatsText(cs.length), w ? `${w} working` : '', q ? `${q} ${q === 1 ? 'needs' : 'need'} you` : ''].filter(Boolean).join(' · '),
       keywords: `${p.name} ${p.repoPath} project`,
-      shortcut: i + 1 < 9 ? `⌘${i + 2}` : undefined,
-      dot: q ? 'waiting' : w ? 'working' : cs.length ? 'done' : '',
+      shortcut: i < 7 ? `⌘${i + 3}` : undefined,
+      dot: q ? 'waiting' : w ? 'working' : cs.length ? 'done' : 'new',
       needs: q > 0,
       inView: view === p.id,
       action: { type: 'project', view: p.id },
@@ -130,6 +130,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   const act = (id: string, label: string, sub: string, keywords: string, action: PaletteAction, shortcut?: string) =>
     items.push({ id: 'act:' + id, kind: 'action', label, sub, keywords: `${label} ${sub} ${keywords}`, shortcut, inView: true, action });
 
+  act('home', 'Home', 'What needs you and what is at work', 'start overview', { type: 'home' }, '⌘1');
   if (needingCount > 0) {
     act('next-needs', 'Next chat needing you', `${needingCount} waiting`, 'triage jump waiting', { type: 'next_needs' }, '⌘J');
   }
@@ -140,10 +141,15 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   act('new-project', 'New project', 'Add a repository folder', 'repo add', { type: 'new_project' });
   act('existing', 'Import chats', 'Bring in chats opened outside the app', 'existing resume', { type: 'existing' });
   act('history', 'History', 'Closed chats that were open on this Mac', 'continue resume closed', { type: 'history' });
-  act('rules', 'Rules', 'Account, provider and model rules', 'defaults', { type: 'rules' });
-  act('setup', 'Setup', 'Accounts, CLIs and screen mode', 'settings preferences', { type: 'setup' });
+  act('settings', 'Settings', 'Accounts, limits, permissions, chats, projects and look', 'setup rules preferences options', { type: 'settings' }, '⌘,');
+  const section = (at: Section, name: string, sub: string, keywords: string) => act(`settings-${at}`, `Settings: ${name}`, sub, `setup rules ${keywords}`, { type: 'settings', section: at });
+  section('accounts', 'Accounts', 'Sign in and out, add one, what they share', 'cli login logout rescan');
+  section('limits', 'Limits', 'What chats do when an account is full', 'handover move local model');
+  section('permissions', 'Permissions', 'Which accounts chats may use, and what they may do', 'provider push pull request loop');
+  section('chats', 'Chats', 'What a new chat starts on, and its instructions', 'default model effort screen orch terminal');
+  section('look', 'Look', 'Colours, and text in terminals', 'theme dark light font size');
   if (view !== 'all' && model.project(view)) {
-    act('project-settings', `Project settings (${model.project(view)!.name})`, 'Base branch, setup command and files to copy', 'config', { type: 'project_settings' });
+    act('project-settings', `Project settings (${model.project(view)!.name})`, 'What its new tasks start from, and what its chats may do', 'config', { type: 'project_settings' });
   }
   if (view !== 'all' && hasUnfolded) {
     act('fold-all', 'Fold all tasks', 'Tuck open tasks in this project', 'collapse', { type: 'fold_all', fold: true }, '⌥⌘[');

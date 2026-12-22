@@ -1,0 +1,120 @@
+/* A chosen chat or task: its head, its messages, what it asks and where the user writes. Values from look.css, parts from
+   parts.css. The terminal's own lines are in styles.css. */
+
+/* ---------- the pane, beside the map or full size ---------- */
+.cp{--in:var(--s24);--line-w:880px;display:flex;flex-direction:column;flex:1;min-height:0;position:relative;container:pane/inline-size}
+.cv{flex:1;border-width:0 var(--s8) var(--s8);border-radius:var(--s20)}
+.cp-head{flex:none;padding:var(--s16) var(--in) var(--s8)}
+.cp-top{display:flex;align-items:center;gap:var(--s8);height:32px;white-space:nowrap}.cp-top>:not(h2,.cp-task){flex:none}.cp-top h2{overflow:hidden;text-overflow:ellipsis}
+.cp-top>.ui-button:last-of-type{margin-right:calc(-1*var(--s8))}.cp-top>.ui-button.filled{margin-right:var(--s8)}
+.cp-task{flex:1 100 0;color:var(--second);overflow:hidden;text-overflow:ellipsis}
+.cp-second{display:flex;align-items:center;gap:var(--s8);height:32px;margin-top:var(--s12)}
+.cp-tabs{display:flex;gap:var(--s8);flex:none;margin-left:calc(-1*var(--s12))}
+.cp-tabs button{height:32px;padding:0 var(--s12);border-radius:var(--r-card);color:var(--second);font-weight:500;transition:background var(--fast)}.cp-tabs button:hover{color:var(--text)}.cp-tabs [aria-selected=true]{background:var(--card);color:var(--text)}
+.cp-drop{flex:0 1 auto;margin-left:auto}
+.cp-cfg{display:flex;align-items:center;gap:var(--s8);height:32px;margin-right:calc(-1*var(--s8));padding:0 var(--s8);border-radius:var(--r-card);color:var(--second);white-space:nowrap;transition:background var(--fast)}.cp-cfg:is(:hover,[aria-expanded=true]){color:var(--text)}.cp-cfg:hover{background:var(--hover)}
+.cp-now{overflow:hidden;text-overflow:ellipsis}.cp-cfg>svg.ic{width:12px;height:12px}
+.cp-know{display:flex;flex-direction:column;gap:var(--s8);flex:0 1 auto;max-height:40%;padding:0 var(--s16);overflow-y:auto}.cp-know:not(:empty){padding-bottom:var(--s8)}.cp-know>*{flex:none}
+.cp-body{flex:1;display:flex;flex-direction:column;min-height:0}
+.cp-body>:is(.term,.screen-box,.screen){margin:0 var(--s8) var(--s8);border-radius:var(--r-card);overflow:hidden}.cp-body>.ui-bar{margin:0 var(--s16) var(--s8)}
+.cp-foot{flex:none;padding:0 var(--in) var(--s12);color:var(--second);font-size:var(--small)}
+.cp-top>.cp-thin{display:none}
+.cp-do{flex:none}.cp-do:empty{display:none}.cp-do .ui-button.filled{margin-right:var(--s8)}
+/* narrow: the thing to do now stands under the rest of the head, where it moves neither Stop nor the menu */
+@container pane (max-width:460px){.cp>*{--in:var(--s16)}.cp-head{display:grid;grid-template-columns:minmax(0,max-content) minmax(0,1fr) auto auto;align-items:center;gap:var(--s12) var(--s8)}:is(.cp-top,.cp-second):has(+.cp-second,>.cp-tabs){display:contents}.cp-head h2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cp-tabs{grid-column:1/3}.cp-drop{grid-column:3/-1}.cp-do{grid-area:3/1/auto/-1}.cp-now,.cp-top .cp-wide{display:none}.cp-top>.cp-thin{display:inline-grid;margin-right:calc(-1*var(--s8))}.cp-tabs{gap:0}}
+
+/* the menu with the rest */
+.cp-menu.ui-menu{width:min(344px,calc(100cqw - var(--s16)));max-height:min(calc(100cqh - 120px),75vh);padding:var(--s8);overflow-y:auto}
+.cp-menu [role=group]+[role=group]{margin-top:var(--s12)}.cp-menu h3{padding:var(--s8) var(--s12)}
+.cp-menu :is(button,.row-like){display:flex;align-items:center;justify-content:space-between;gap:var(--s16);width:100%;min-height:36px;height:auto;padding:var(--s8) var(--s12);border-radius:var(--r-card);white-space:normal}
+.cp-menu .v{color:var(--second);text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cp-menu .say-small{padding:0 var(--s12) var(--s8);color:var(--second);font-size:var(--small);overflow-wrap:anywhere}.cp-menu .why{color:var(--needs)}
+.cp-menu u{flex:none;width:120px;height:4px;border-radius:var(--r-round);background:var(--line);overflow:hidden}.cp-menu u i{display:block;height:4px;border-radius:var(--r-round);background:var(--second)}.cp-menu u.full i{background:var(--needs)}
+.cp-menu .back{justify-content:flex-start;gap:var(--s8)}.cp-menu .back b{font-weight:600}.cp-menu .pick small{display:block;color:var(--second)}.cp-menu .pick:disabled{opacity:1;color:var(--faint)}
+.cp-menu .pick[aria-checked=true]{background:var(--pick)}
+.cp-menu .pick+.say-small{padding-top:var(--s8)}
+
+/* ---------- its messages ---------- */
+.cvs{padding:0}.cvw{max-width:calc(var(--line-w) + 2*var(--in));margin:0 auto;padding:var(--s16) var(--in) var(--s8)}.cvw>div[data-key]{display:flow-root} /* a row's height includes its children's margins */
+.row{margin-bottom:var(--s20);overflow-wrap:anywhere}.row .who,.said-by .who{display:flex;gap:var(--s8);align-items:center;margin-bottom:var(--s4);font-size:var(--small);color:var(--second)}.row .who b{color:var(--text)}
+.said-by{padding:var(--s12) var(--s16);border-radius:var(--r-area);background:var(--card);--well:var(--area)}
+.cp :is(.said,.row.in,.told,.wrong,.steps-line){max-width:min(680px,100%)}.cp .said .md{--well:var(--code)}
+.cp .said .tbl{max-width:none}
+/* what the user wrote; when, and its trail, on the line they point at */
+.row.mine{display:flex;flex-direction:column;align-items:flex-end;margin-bottom:0}.row.you{max-width:min(560px,88%);margin:0;padding:var(--s12) var(--s16);border-radius:var(--r-area);background:var(--card);--well:var(--area)}
+.cvw>.row.you{width:fit-content;margin:0 0 var(--s20) auto} /* the first order, while its CLI starts */
+.row.you .imgs{margin:0}.row.you .txt+.imgs{margin-top:var(--s8)}
+.aside{display:flex;align-items:center;gap:var(--s8);height:20px;color:var(--faint);font-size:var(--rare);opacity:0;transition:opacity var(--fast)}.aside .ui-button{height:20px;font-size:var(--rare)}
+.aside.turn{margin:calc(-1*var(--s16)) 0 var(--s4)}.aside.turn .ui-button{margin:0}
+:is(div[data-key]:is(:hover,:focus-within)>.mine>,div[data-key]:is(:hover,:focus-within)>,div[data-key]:hover+div[data-key]>).aside{opacity:1}
+/* another chat */
+.row.in{padding-left:var(--s16);box-shadow:inset 2px 0 var(--c,var(--line))}.who .own{font-size:0}.who .link{font-weight:600;color:var(--text)}.who .link:hover{color:var(--link);text-decoration:underline}
+.sum{margin:var(--s4) 0 var(--s8);font-weight:500;overflow-wrap:anywhere}.row.in .sum~* .md{color:var(--second)}
+.txt{white-space:pre-wrap}.told{color:var(--second);white-space:pre-wrap}.row.wrong{display:flex;gap:var(--s8);color:var(--stuck);white-space:pre-wrap}.wrong .ui-sign{margin-top:4px}
+.cvw>.note{margin-bottom:var(--s12)}.doing{display:flex;align-items:center;gap:var(--s8);margin-bottom:var(--s16);color:var(--second)}.doing span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.doing small{flex:none;color:var(--faint)}
+
+/* its steps: one line, and all of them under it */
+.steps{margin-bottom:var(--s20)}
+.steps-line{display:flex;align-items:center;gap:var(--s8);width:fit-content;max-width:100%;min-height:20px;color:var(--second);white-space:nowrap}.steps-line:hover{color:var(--text)}
+.steps-line>span{overflow:hidden;text-overflow:ellipsis}.steps-line small{flex:none;color:var(--faint)}.steps-line em{flex:none;color:var(--stuck);font-style:normal}
+:is(.steps-line,.tl)>svg.ic-chevron{flex:none;width:12px;height:12px;color:var(--second);transition:transform var(--fast)}:is(.steps-line,.tl)[aria-expanded=true]>svg.ic-chevron{transform:rotate(90deg)}
+@container pane (max-width:460px){.steps-line{align-items:flex-start;white-space:normal}.steps-line>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}.steps-line>:is(.ui-sign,svg.ic-chevron){margin-top:4px}}
+.steps.open{margin-bottom:var(--s8)}.step{margin-left:5px;padding:0 0 var(--s4) 15px;box-shadow:inset 1px 0 var(--line);--well:var(--code)}.step.last{margin-bottom:var(--s20)}.steps>.step.last{margin:var(--s8) 0 0 5px}
+.kids .tool-row{margin-bottom:var(--s4)}
+.tl{display:flex;align-items:center;gap:var(--s8);width:calc(100% + var(--s16));min-height:28px;margin:0 calc(-1*var(--s8));padding:var(--s4) var(--s8);border-radius:var(--r-card);color:var(--second);font:var(--small)/20px var(--mono);white-space:nowrap}
+.tl:hover{background:var(--hover)}.tl b{flex:none;color:var(--text);font-weight:500}.tl .arg{flex:1;overflow:hidden;text-overflow:ellipsis}.tl :is(.n,.dur){flex:none}
+.detail{margin:var(--s4) 0 var(--s12)}.detail .lbl{margin-top:var(--s8);font-size:var(--small);font-weight:500;color:var(--second)}
+pre.out{margin:var(--s4) 0;padding:var(--s8) var(--s12);border-radius:var(--r-card);background:var(--well);line-height:20px;white-space:pre-wrap;overflow-wrap:anywhere}pre.out.bad{color:var(--stuck)}
+.kids{margin:var(--s4) 0 var(--s4) var(--s20)}
+.ui-button.more{margin:var(--s4) 0 0 calc(-1*var(--s8))}
+.diff{margin:var(--s4) 0 var(--s12) var(--s20);border-radius:var(--r-card);background:var(--well);font:var(--small)/20px var(--mono);overflow:hidden}.step .diff{margin-left:0}
+.dh{display:flex;align-items:center;gap:var(--s12);padding:var(--s8) var(--s12)}.dh code{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dl{padding-bottom:var(--s8);overflow-x:auto}.dl>div>div{display:grid;grid-template-columns:40px 40px 16px max-content;min-width:100%}
+.dl i{padding-right:var(--s8);color:var(--second);font-style:normal;text-align:right;user-select:none}.dl span{color:var(--second);user-select:none}.dl pre{margin:0;white-space:pre;font:inherit}
+.dl .a{background:var(--added)}.dl .d{background:var(--removed)}.dl .a>*,.dl .d>*{color:var(--text)}
+.dl .gap{text-align:center;color:var(--second)}.diff .ui-button.more{margin:0 var(--s4) var(--s4)}.diff .note{padding:0 var(--s12) var(--s8);font-family:var(--font)}
+.imgs{display:flex;flex-wrap:wrap;gap:var(--s8);margin:var(--s4) 0 var(--s8)}
+.img{display:inline-block}.img img{display:block;max-width:min(320px,100%);max-height:240px;border-radius:var(--r-card);background:var(--well)}.img.big img{max-width:100%;max-height:none}.img.wait,.img.gone{color:var(--second);font-size:var(--small)}
+.long.cut{overflow:hidden;mask-image:linear-gradient(currentColor calc(100% - 40px),transparent)}
+
+/* ---------- what asks for the user's word ---------- */
+.permit{display:flex;flex-direction:column;gap:var(--s12);margin:0 0 var(--s20);padding:var(--s20);border-radius:var(--r-area);background:var(--card);--well:var(--area);outline:0}.permit>*{flex:none}
+.cp-body>.permit{flex:0 1 auto;align-self:center;width:calc(100% - 2*var(--in));max-width:var(--line-w);max-height:max(60%,200px);margin:var(--s8) 0}
+.cp-body>.permit>:is(.req,.ask-all){flex:0 1 auto;min-height:40px}.cp-body>.permit>:is(.req.all,.ask-all){overflow-y:auto}
+.ask-all{display:flex;flex-direction:column;gap:var(--s12);margin:-3px;padding:3px}
+.ask-top{display:flex;align-items:center;gap:var(--s12);color:var(--second)}
+.permit :is(code,pre){overflow-wrap:anywhere}.permit pre{margin:0;line-height:20px;white-space:pre-wrap}
+/* a command as it is: its lines, all its spaces, and its signs in the order in which they run */
+.literal{direction:ltr;unicode-bidi:bidi-override;white-space:break-spaces;overflow-wrap:anywhere}
+.req,.permit .q>pre{padding:var(--s12) var(--s16);border-radius:var(--r-card);background:light-dark(var(--area),var(--code))}.req pre{margin-top:var(--s8)}.req.short{max-height:184px;overflow:hidden}.req.short.cut{mask-image:linear-gradient(currentColor calc(100% - 40px),transparent)}
+.q{display:flex;flex-direction:column;gap:var(--s12)}.q+.q{margin-top:var(--s12)}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:var(--s12)}
+.opt{padding:var(--s12) var(--s16);border-radius:var(--r-card);background:var(--hover);font-weight:500;transition:background var(--fast)}.opt:hover{background:color-mix(in srgb,var(--text) 10%,transparent)}.opt[aria-pressed=true]{background:var(--pick);box-shadow:0 0 0 2px var(--fill)}.opt small{display:block;font-weight:400;color:var(--second)}
+
+/* ---------- where the user writes ---------- */
+.say{position:relative;flex:none;padding:var(--s8) var(--in) var(--s24)}.say:not(.term)>*{max-width:var(--line-w);margin-left:auto;margin-right:auto}
+.say>.in{display:flex;align-items:flex-end;gap:var(--s8);padding:11px var(--s8) 11px var(--s16);border:1px solid var(--line);border-radius:var(--r-area)}.say>.in:focus-within{border-color:var(--link)}
+.say .in textarea{flex:1;height:auto;min-height:32px;max-height:240px;padding:6px 0;border:0;background:none;outline:0;resize:none;field-sizing:content}
+.say>p{margin-top:var(--s8);padding:0 var(--s8);font-size:var(--small);color:var(--second)}.say>p.warn{color:var(--stuck)}.say.shell>.in{border-color:var(--shell)}.say.shell p.where{color:var(--shell)}
+.say.only{width:100%;max-width:calc(var(--line-w) + 2*var(--in));margin:0 auto;color:var(--second)}.say.only b{color:var(--text)}
+.cmds{position:absolute;left:max(var(--in),calc(50% - var(--line-w)/2));right:max(var(--in),calc(50% - var(--line-w)/2));bottom:100%;z-index:7;max-width:none;max-height:320px;padding:var(--s4);border-radius:var(--r-area);background:var(--float);box-shadow:var(--shadow);overflow-y:auto}
+.cmds button{display:block;width:100%;padding:6px var(--s12);border-radius:var(--r-card)}.cmds button:hover{background:var(--hover)}.cmds button[aria-selected=true]{background:var(--pick)}
+.cmds b{font:500 var(--small)/20px var(--mono)}.cmds .hint2{margin-left:var(--s8);color:var(--second);font:var(--small) var(--mono)}.cmds small{display:block;color:var(--second);font-family:var(--font);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cmds .note{padding:var(--s8) var(--s12)}
+.pasted{display:flex;gap:var(--s12);flex-wrap:wrap;margin-bottom:var(--s12)}.pasted span{position:relative}.pasted img{display:block;width:56px;height:56px;object-fit:cover;border-radius:var(--r-card)}.pasted button{position:absolute;top:-8px;right:-8px;border-radius:var(--r-round);background:var(--float);box-shadow:var(--shadow)}
+
+@media (max-height:560px){.cp-body>.permit{gap:var(--s8);max-height:max(60%,168px);margin:0;padding:var(--s12) var(--s16)}.cp-body>.say:not(.term){padding-bottom:var(--s8)}}
+
+/* ---------- its agents: one line each, under the one that started it ---------- */
+.agents{display:flex;flex-direction:column;padding:var(--s8) var(--s12) var(--s16)}.ag-sum{flex:none;padding:var(--s4) var(--s12) var(--s12);color:var(--second)}
+.ag{display:grid;grid-template-columns:auto minmax(0,auto) minmax(0,1fr) auto;gap:0 var(--s12);align-items:center;flex:none;width:100%;height:36px;padding:0 var(--s12) 0 calc(var(--s12) + var(--d)*var(--s24));border-radius:var(--r-card);white-space:nowrap}.ag:hover{background:var(--hover)}
+.ag :is(b,span){overflow:hidden;text-overflow:ellipsis}.ag b{font-weight:500}.ag :is(span,time){color:var(--second)}.ag time{font-size:var(--small)}.ag.done b{color:var(--second);font-weight:400}.ag.failed span{color:var(--stuck)}
+.agh{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s4) var(--s8);flex:none;padding:var(--s8) var(--in) var(--s12)}.agh>.ui-button{margin-left:calc(-1*var(--s8))}.agh b{flex:0 1 auto;overflow-wrap:anywhere}.agh p{flex:1 0 100%;font-size:var(--small);color:var(--second)}
+
+/* ---------- a task ---------- */
+.tk-what{margin-top:var(--s4);color:var(--second);overflow-wrap:anywhere}.tk-what b{font-weight:500;color:var(--text)}.tk-what .own{vertical-align:-4px}
+.scroll.tk{padding:var(--s8) var(--in) var(--s24)}.scroll.tk>:first-child{margin-top:0}.tk>.ui-actions+.note{margin-top:var(--s8)}.tk-other{margin-bottom:var(--s16)}
+.tk .ui-card.result{margin-top:0}
+.tk-h{display:flex;align-items:center;justify-content:space-between;height:32px;margin-top:var(--s24)}.tk-h .ui-button{margin-right:calc(-1*var(--s8))}
+.tk-chat{display:grid;grid-template-columns:auto minmax(0,auto) minmax(0,1fr) auto auto;align-items:center;gap:0 var(--s12);width:calc(100% + var(--s24));height:48px;margin:0 calc(-1*var(--s12));padding:0 var(--s12);border-radius:var(--r-card);white-space:nowrap}.tk-chat:hover{background:var(--hover)}
+.tk-chat :is(b,span){overflow:hidden;text-overflow:ellipsis}.tk-chat>:is(span,small){color:var(--second)}.tk-chat>.ui-account{grid-column:-2;color:var(--c)}
+.tk-more{margin-top:var(--s16)}.tk-more+.tk-more{margin-top:var(--s8)}.tk-more .facts{margin:var(--s12) 0}

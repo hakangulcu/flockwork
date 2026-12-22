@@ -2,9 +2,15 @@ import { createRoot } from 'react-dom/client';
 import type { ConnectionInfo, OrchestratorBridge } from '../main/bridge';
 import { App, EngineDown } from './App';
 import { NewBuildBar, NotesOffBar } from './components/chrome';
+import { Empty } from './components/parts';
+import type { Day } from './demo/days';
+import { tellTimesAs } from './model';
 import { DemoEngine } from './demo/engine';
 import { EngineClient, type Connection } from './state/client';
+import './look.css';
+import './components/parts.css';
 import './styles.css';
+import './state/theme';
 
 declare global {
   interface Window {
@@ -15,6 +21,7 @@ declare global {
 async function start() {
   const bridge = window.orchestrator;
   if (bridge) document.documentElement.classList.add('electron');
+  tellTimesAs(bridge?.times);
   let info: ConnectionInfo;
   try {
     info = bridge ? await bridge.connection() : { mode: 'demo', reason: 'Opened outside the app.' };
@@ -42,23 +49,26 @@ async function start() {
     return;
   }
   const params = new URLSearchParams(location.search);
+  if (info.mode === 'demo' && params.has('parts')) {
+    const { PartsPage } = await import('./demo/PartsPage');
+    return render(<PartsPage />);
+  }
   const conn: Connection =
     info.mode === 'engine'
       ? new EngineClient(`ws://127.0.0.1:${info.port}/?token=${encodeURIComponent(info.token)}`)
       : new DemoEngine(
           params.has('swarm') ? 1200 : 3600,
           params.has('empty') || params.has('setup'),
-          params.has('swarm') ? 'swarm' : params.has('crowd') && (params.get('crowd') === 'task' ? 'task' : 'shared'),
+          params.has('day') ? (params.get('day') === 'few' ? 'few' : Number(params.get('day'))) : params.has('swarm') ? 'swarm' : params.has('crowd') && (params.get('crowd') === 'task' ? 'task' : 'shared'),
+          (params.get('swarm') || undefined) as Day | undefined,
         );
-  render(<App conn={conn} demo={info.mode === 'demo' ? info.reason : null} bridge={bridge} />);
+  render(<App conn={conn} demo={info.mode === 'demo' ? info.reason : null} bridge={bridge} lookedAt={conn instanceof DemoEngine ? conn.lookedAt : undefined} />);
 }
 
 function Waiting({ text }: { text: string }) {
   return (
     <div className="body">
-      <p className="note" style={{ margin: 'auto', maxWidth: 420, textAlign: 'center' }} role="status">
-        {text}
-      </p>
+      <Empty role="status">{text}</Empty>
     </div>
   );
 }

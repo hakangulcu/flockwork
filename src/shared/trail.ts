@@ -127,6 +127,11 @@ const line = (text: string, max = 300): string => {
   const flat = text.replace(/\s+/g, ' ').trim();
   return flat.length > max ? `${flat.slice(0, max)}…` : flat;
 };
+// A command in one line: of a script its first one, and how many follow.
+const script = (text: string): string => {
+  const [first = '', ...more] = text.split('\n').filter((l) => l.trim());
+  return more.length ? `${line(first, 160)} … ${more.length} more ${more.length === 1 ? 'line' : 'lines'}` : first;
+};
 // May this call have sent that message?
 const near = (c: Call, m: Message): boolean => c.ms <= ms(m.at) + NEAR_MS && (!c.end || c.end.ms >= ms(m.at) - NEAR_MS);
 const gist = (m: Message): string => line(m.summary || m.text);
@@ -1001,7 +1006,7 @@ class Builder {
       } else if (item.type === 'shell') {
         const end = answers.get(item.id);
         const code = end?.item.type === 'shell_end' ? end.item.exitCode : null;
-        this.leaf(at(e), 'command', item.command, { by: 'user', state: end ? (code === 0 ? 'done' : 'failed') : live ? 'working' : 'stopped', ms: end ? ms(end.at) - ms(e.at) : null, tags: end && code !== 0 ? ['problem'] : [], rows: { chatId, ranges: [[e.seq, e.seq], ...(end ? [[end.seq, end.seq] as [number, number]] : [])] } });
+        this.leaf(at(e), 'command', script(item.command), { by: 'user', state: end ? (code === 0 ? 'done' : 'failed') : live ? 'working' : 'stopped', ms: end ? ms(end.at) - ms(e.at) : null, tags: end && code !== 0 ? ['problem'] : [], rows: { chatId, ranges: [[e.seq, e.seq], ...(end ? [[end.seq, end.seq] as [number, number]] : [])] } });
       }
     }
   }
@@ -1059,7 +1064,10 @@ class Builder {
       } else if (first.kind === 'tool') {
         const [, server, tool] = /^mcp__(.+?)__(.+)$/.exec(first.name) ?? [];
         this.leaf(first, 'tool', tool ? `${tool} (${server})` : first.name, x);
-      } else this.leaf(first, first.kind === 'commit' ? 'commit' : 'command', commandOf(first.input).replace(GOES_THERE, ''), x);
+      } else {
+        const text = commandOf(first.input).replace(GOES_THERE, '');
+        this.leaf(first, first.kind === 'commit' ? 'commit' : 'command', first.kind === 'commit' ? text : script(text), x);
+      }
     }
   }
 

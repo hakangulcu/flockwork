@@ -8,7 +8,9 @@ import type { Connection, ConnectionStatus } from '../state/client';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { isRunning, withoutProject } from '../model';
 import { withCrowd } from './crowd';
+import { withDay, type Day } from './days';
 import { makeDemo, type DemoData } from './data';
+import { withMapDay } from './map-day';
 import { demoChanges, demoDiff } from './merge';
 import { withSwarm } from './swarm';
 import { demoTrail } from './trail';
@@ -29,18 +31,25 @@ export class DemoEngine implements Connection {
 
   // `empty`: start with the accounts only, as on a first run, to try adding a project.
   // `crowd`: add busy projects, to try the map with many chats ('task': fifteen of them in a task); 'swarm': about 50 chats at
-  // full work instead, with their agents.
+  // full work instead, with their agents, on a heavy day or the one named (days.ts); a number: a day for the map with at least
+  // that many chats, 'few': one with little on it (map-day.ts).
   constructor(
     private readonly stepMs = 3600,
     private readonly empty = false,
-    crowd: false | 'shared' | 'task' | 'swarm' = false,
+    crowd: false | 'shared' | 'task' | 'swarm' | 'few' | number = false,
+    day: Day = 'heavy',
   ) {
-    this.data = crowd === 'swarm' ? withSwarm(makeDemo()) : crowd ? withCrowd(makeDemo(), Date.now(), crowd === 'task') : makeDemo();
+    this.data =
+      typeof crowd === 'number' || crowd === 'few' ? withMapDay(makeDemo(), Date.now(), crowd) : crowd === 'swarm' ? withDay(withSwarm(makeDemo()), day) : crowd ? withCrowd(makeDemo(), Date.now(), crowd === 'task') : makeDemo();
     for (const event of this.data.events) this.state = reduce(this.state, event);
     if (empty) {
       const app = this.state.app!;
       this.state = { ...initialState, app: { ...app, projects: [], tasks: [], chats: [], removedChats: [], messages: [], messagesHidden: 0, pairs: [] } };
     }
+  }
+
+  get lookedAt(): string | undefined {
+    return this.data.lookedAt;
   }
 
   subscribe(listener: (event: EngineEvent) => void): () => void {
@@ -90,7 +99,7 @@ export class DemoEngine implements Connection {
         ? { ...shared, way: 'push', base: 'origin/main', step: 'ready' }
         : t.id === 't-tokens'
           ? { ...shared, way: 'merge', base: 'main', step: 'conflict', behind: true, conflicts: ['src/agent/prompt.ts'] }
-          : { ...shared, way: 'merge', base: 'main', step: t.merged ? 'landed' : 'ready', behind: !t.merged };
+          : { ...shared, way: 'merge', base: 'main', step: t.merged ? 'landed' : this.data.ready?.includes(t.id) === false ? 'empty' : 'ready', behind: !t.merged };
     return this.merges.get(taskId) ?? first;
   }
   private merged(taskId: Id, patch: Partial<MergeState>, text: string): MergeState {

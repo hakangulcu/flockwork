@@ -24,22 +24,32 @@ export interface AgentsView {
   onAgent(id: Id | null): void;
 }
 
-// "Chat | Terminal", in a chat's header, and "Agents" while it has some.
-export function ViewSwitch({ c, term, onTerm, agentId, onAgent }: AgentsView & { c: Chat; term: boolean; onTerm(term: boolean): void }) {
-  const agents = agentId !== undefined;
+// Chat, Terminal, and Agents while it has some. The arrow keys go from one to the next; Enter shows it.
+export function ViewTabs({ c, term, onTerm, agentId, onAgent }: AgentsView & { c: Chat; term: boolean; onTerm(term: boolean): void }) {
+  const on = agentId !== undefined ? 'Agents' : term ? 'Terminal' : 'Chat';
+  const tabs = [
+    { name: 'Chat', show: () => onTerm(false) },
+    { name: 'Terminal', show: () => onTerm(true) },
+    ...(c.agents?.length ? [{ name: 'Agents', show: () => onAgent(null) }] : []),
+  ];
   return (
-    <div className="seg" role="group" aria-label="Show as">
-      <button aria-pressed={!term && !agents} onClick={() => onTerm(false)}>
-        Chat
-      </button>
-      <button aria-pressed={term && !agents} onClick={() => onTerm(true)}>
-        Terminal
-      </button>
-      {!!c.agents?.length && (
-        <button aria-pressed={agents} title="The agents it started, and theirs" onClick={() => onAgent(null)}>
-          Agents
+    <div
+      className="cp-tabs"
+      role="tablist"
+      aria-label="Show as"
+      onKeyDown={(e) => {
+        const by = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+        if (!by) return;
+        const all = [...e.currentTarget.children] as HTMLElement[];
+        all[(all.indexOf(e.target as HTMLElement) + by + all.length) % all.length]?.focus();
+        e.preventDefault();
+      }}
+    >
+      {tabs.map((t) => (
+        <button key={t.name} type="button" role="tab" aria-selected={t.name === on} aria-controls={`view-${c.id}`} tabIndex={t.name === on ? 0 : -1} title={t.name === 'Agents' ? 'The agents it started, and theirs' : undefined} onClick={t.show}>
+          {t.name}
         </button>
-      )}
+      ))}
     </div>
   );
 }
@@ -92,7 +102,7 @@ export function Terminal(props: {
                 ))}
               </div>
             )}
-            <TrailButton of={{ chatId: c.id }} row={row.key} className="trail-go" />
+            <TrailButton of={{ chatId: c.id }} row={row.key} />
           </Line>
         ) : (
           <From model={model} from={row.from} text={row.text} id={row.key} onOpen={props.onOpenChat} />
@@ -152,7 +162,7 @@ export function Terminal(props: {
         return (
           <p className="dim end">
             {[clock(row.at), row.costUsd != null && `$${row.costUsd.toFixed(3)}`, row.outputTokens != null && `${row.outputTokens.toLocaleString()} tokens out`].filter(Boolean).join(' · ')}
-            <TrailButton of={{ chatId: c.id }} row={row.key} className="trail-go" />
+            <TrailButton of={{ chatId: c.id }} row={row.key} />
           </p>
         );
     }
@@ -186,7 +196,7 @@ export function Terminal(props: {
         onDrafted={props.onDrafted}
         onSay={say}
         onApp={props.onApp}
-        placeholder={info.asks.length || c.state === 'stopped' || c.openElsewhere ? writeTo(c, info.asks.length) : 'Message, / for commands, ! to run one in the shell'}
+        placeholder={info.asks.length || c.state === 'stopped' || c.openElsewhere ? writeTo(c, info) : 'Message, / for commands, ! to run one in the shell'}
         footer={
           <p>
             {[permissionLabel(c.permissionMode), [model.modelLabel(c), c.effort].filter(Boolean).join(' '), model.ctxText(c), up && `${up.name} is told what you write`].filter(Boolean).join(' · ')}

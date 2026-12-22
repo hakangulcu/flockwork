@@ -1,5 +1,5 @@
-// Accounts in Setup: status (mail, plan, organisation, sign-in, limits, chats), sign in with optional CLI view,
-// confirmed sign out, adding a Claude account, removing an account, and renaming/look.
+// Accounts in Settings: status (mail, plan, organisation, sign-in, limits, chats), sign in with optional CLI view,
+// confirmed sign out, adding an account, removing one, and its name and look.
 import '@xterm/xterm/css/xterm.css';
 import { Terminal as Xterm } from '@xterm/xterm';
 import { useEffect, useRef, useState } from 'react';
@@ -11,19 +11,21 @@ import {
   formatDiskSize,
   validateLocalBaseUrl,
 } from '../../shared/local';
-import { accountProblem, type Account, type Id, type LocalAccountConfig, type LocalProbeResult, type Provider, type RemovedAccount } from '../../shared/protocol';
+import { type Account, type Id, type LocalAccountConfig, type LocalProbeResult, type Provider, type RemovedAccount } from '../../shared/protocol';
 import { claudeAccountSlug, geminiAccountSlug, localAccountSlug } from '../../shared/slug';
-import { COLORS, Model, clock, isRunning, limitsText, resetTime, shortPath, until } from '../model';
+import { EXPIRY_WARN_MS, accountWords, canSignIn, problemOf, signInExpired } from '../accountWords';
+import { COLORS, COLOR_WORDS, Model, clock, isRunning, limitsText, resetTime, shortPath, until } from '../model';
 import { handoverRulesForNewAccount, handoverRulesMissing, scopeLabel, withAccountInHandover } from '../rulesHelper';
+import { THEMES } from '../state/look';
 import { currentAuthUrl, onAuthScreen, onAuthUrl } from '../state/screens';
 import type { Run } from './chat';
-import { Icon, Own } from './icons';
-import { AccountSharingEditor } from './SetupGuide';
+import { Choose } from './choose';
+import { Own } from './icons';
+import { Line } from './line';
+import { AccountIcon, Actions, Button, Check, Dialog, Field, IconButton, Input, MessageBar, Segments, Select, Sign } from './parts';
 
 const COLOR_NAMES = Object.keys(COLORS) as Account['look']['color'][];
 const ICON_NAMES: Account['look']['icon'][] = ['briefcase', 'person', 'star', 'diamond', 'circle', 'server'];
-const EXPIRY_WARN_MS = 24 * 60 * 60_000;
-const AUTH_THEME = { background: '#121212', foreground: '#e0e0e0', cursor: '#e0e0e0', cursorAccent: '#121212', selectionBackground: '#3a5f8a' };
 
 function accountFolder(a: Pick<Account, 'provider' | 'configDir'>): string {
   if (a.provider === 'local') return shortPath(a.configDir ?? '~/.claude-local');
@@ -42,35 +44,20 @@ function CopyCmd({ cmd }: { cmd: string }) {
     }
   };
   return (
-    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginLeft: 4 }}>
+    <span className="cmd-copy">
       <code>{cmd}</code>
-      <button type="button" className="mini" onClick={() => void copy()}>
+      <Button small type="button" onClick={() => void copy()}>
         {copied ? 'Copied' : 'Copy'}
-      </button>
+      </Button>
     </span>
   );
 }
 
-function useModal(onClose: () => void) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const d = ref.current!;
-    if (!d.open) d.showModal();
-    const close = () => onClose();
-    d.addEventListener('close', close);
-    return () => d.removeEventListener('close', close);
-  }, [onClose]);
-  return ref;
-}
+export type Add = '' | Provider;
 
-export function SetupAccounts({ model, run }: { model: Model; run: Run }) {
-  const [adding, setAdding] = useState<'' | Provider>('');
+// One line for each account: how it stands, and the way to what can be done with it.
+export function AccountLines({ model, run, onGo }: { model: Model; run: Run; onGo(place: string): void }) {
   const [restoring, setRestoring] = useState<Id | null>(null);
-  const [signOutId, setSignOutId] = useState<Id | null>(null);
-  const [removeId, setRemoveId] = useState<Id | null>(null);
-
-  const signOutAcc = signOutId ? model.accounts.find((a) => a.id === signOutId) ?? null : null;
-  const removeAcc = removeId ? model.accounts.find((a) => a.id === removeId) ?? null : null;
   const removed = model.app.removedAccounts ?? [];
 
   const restore = async (r: RemovedAccount) => {
@@ -83,78 +70,85 @@ export function SetupAccounts({ model, run }: { model: Model; run: Run }) {
       setRestoring(null);
     }
   };
+  // The browser opens, and the page of the account shows how far it is.
+  const signIn = (a: Account) => {
+    void run({ type: 'sign_in_account', accountId: a.id }).then(
+      () => onGo(`a:${a.id}`),
+      () => {}, // run() says why
+    );
+  };
 
   return (
     <>
-      {model.accounts.map((a) => (
-        <AccountSetup key={a.id} a={a} model={model} run={run} onAskSignOut={() => setSignOutId(a.id)} onAskRemove={() => setRemoveId(a.id)} />
-      ))}
-      <div className="acct-add">
-        {adding === 'local' ? (
-          <AddLocalAccountForm model={model} run={run} onClose={() => setAdding('')} />
-        ) : adding ? (
-          <AddAccountForm provider={adding} model={model} run={run} onClose={() => setAdding('')} />
-        ) : (
-          <div className="acct-acts">
-            <button type="button" className="btn" onClick={() => setAdding('claude')}>
-              + Add Claude account
-            </button>
-            <button type="button" className="btn" onClick={() => setAdding('gemini')}>
-              + Add Gemini account
-            </button>
-            <button type="button" className="btn" onClick={() => setAdding('local')}>
-              + Add local model
-            </button>
+      {model.accounts.map((a) => {
+        const { text, tone } = accountWords(model, a);
+        const limits = a.provider !== 'local' && a.signedIn ? limitsText(a, model.limits(a.id), model.now).parts.map((x) => `${x.label} ${x.left}% left`).join(', ') : '';
+        return (
+          <div key={a.id} className="st-line st-acc">
+            <AccountIcon account={a} />
+            <b className="cut">{a.name}</b>
+            <span className={tone ? `cut ${tone}` : 'cut'} title={[text, a.email, a.plan, limits].filter(Boolean).join(' · ')}>
+              {tone && <Sign is={tone === 'needs' ? 'waiting' : 'crashed'} />}
+              {text}
+            </span>
+            {canSignIn(a, model.now) && (
+              <Button type="button" aria-label={`Sign in to ${a.name}`} disabled={model.offline} onClick={() => signIn(a)}>
+                Sign in
+              </Button>
+            )}
+            <Button type="button" aria-label={`Change ${a.name}`} data-goes={`a:${a.id}`} onClick={() => onGo(`a:${a.id}`)}>
+              Change
+            </Button>
           </div>
-        )}
-      </div>
-      {removed.length > 0 && (
-        <div className="acct-removed">
-          <h3>Removed accounts</h3>
-          {removed.map((r) => (
-            <div key={r.id} className="acct-head acct-rem-row">
-              <div>
-                <Own account={model.account(r.id)} full />
-                <p className="note" style={{ margin: '2px 0 0' }}>
-                  <code>{accountFolder(r)}</code>
-                </p>
-              </div>
-              <button type="button" className="mini go" disabled={restoring === r.id || model.offline} onClick={() => void restore(r)}>
-                {restoring === r.id ? 'Adding…' : 'Add back'}
-              </button>
-            </div>
-          ))}
+        );
+      })}
+      {removed.map((r) => (
+        <div key={r.id} className="st-line st-acc gone">
+          <AccountIcon account={r} />
+          <b className="cut">{r.name}</b>
+          <span className="cut" title={accountFolder(r)}>
+            Removed from the app, its folder is still there
+          </span>
+          <Button type="button" aria-label={`Add ${r.name} back`} disabled={restoring === r.id || model.offline} onClick={() => void restore(r)}>
+            {restoring === r.id ? 'Adding…' : 'Add back'}
+          </Button>
         </div>
-      )}
-      {signOutAcc && <SignOutDialog a={signOutAcc} model={model} run={run} onClose={() => setSignOutId(null)} />}
-      {removeAcc && <RemoveAccountDialog a={removeAcc} model={model} run={run} onClose={() => setRemoveId(null)} />}
+      ))}
     </>
   );
 }
 
-// Shared account status + sign-in row (used by Setup and the Guided setup steps 1–2).
+const ADDS: Record<Provider, string> = { claude: 'Add a Claude account', gemini: 'Add a Gemini account', local: 'Add a local model' };
+
+export function AddAccountDialog({ what, model, run, onQueue, onAdded, onClose }: { what: Provider; model: Model; run: Run; onQueue?: (draft: { provider: Provider; name: string }) => void; onAdded?(id: Id): void; onClose(): void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const close = () => ref.current?.close();
+  return (
+    <Dialog ref={ref} title={ADDS[what]} onClose={onClose}>
+      {what === 'local' ? (
+        <AddLocalAccountForm model={model} run={run} onClose={close} />
+      ) : (
+        <AddAccountForm provider={what} model={model} run={run} onQueue={onQueue && ((d) => (onQueue(d), close()))} onAdded={onAdded} onClose={close} />
+      )}
+    </Dialog>
+  );
+}
+
+// How an account stands, with Sign in, and the sign-in while it runs: on the page of the account and in Set up accounts.
 export function AccountSignInRow({
   a,
   model,
   run,
   allowSignIn = true,
   showFolder = false,
-  displayName,
-  displayLook,
-  open,
-  bodyId,
-  onToggle,
+  onSignOut,
 }: {
   a: Account;
   model: Model;
   run: Run;
   allowSignIn?: boolean;
   showFolder?: boolean;
-  displayName?: string;
-  displayLook?: Account['look'];
-  open?: boolean;
-  bodyId?: string;
-  onToggle?: () => void;
+  onSignOut?(): void;
 }) {
   const isLocal = a.provider === 'local';
   const [showCli, setShowCli] = useState(false);
@@ -204,9 +198,9 @@ export function AccountSignInRow({
           .map((other) => other.name)
       : [];
 
-  const problem = accountProblem(a);
+  const problem = problemOf(a);
   const checking = isLocal ? a.installed === null && !a.localStatus : a.installed === null && a.signedIn === null;
-  const expired = !isLocal && !!(a.signedIn && a.loginExpiresAt && Date.parse(a.loginExpiresAt) <= model.now);
+  const expired = signInExpired(a, model.now);
   const limits = !isLocal && a.installed !== false && a.signedIn !== false ? limitsText(a, model.limits(a.id), model.now) : null;
   const cli = a.provider === 'gemini' ? 'agy' : 'claude';
   const shortProblem = problem
@@ -258,15 +252,14 @@ export function AccountSignInRow({
     }
   };
 
-  const needsSignIn = !isLocal && a.installed !== false && !signingIn && !signingOut && (a.signedIn !== true || expired);
-  const shown = { ...a, name: displayName || a.name, look: displayLook ?? a.look };
+  const needsSignIn = canSignIn(a, model.now);
   const folderDisplay = model.app.setup?.accounts[a.id]?.folder ?? accountFolder(a);
   const folderTitle = a.configDir ?? folderDisplay;
   const mainContent = (
     <span className="acct-main">
       <span className="acct-top">
-        <Own account={shown} full />
-        {a.plan && a.plan.toLowerCase() !== shown.name.toLowerCase() && <span className="acct-plan">{a.plan}</span>}
+        <Own account={a} full />
+        {a.plan && a.plan.toLowerCase() !== a.name.toLowerCase() && <span className="acct-plan">{a.plan}</span>}
         {showFolder && (
           <code className="acct-folder" title={folderTitle}>
             {folderDisplay}
@@ -308,32 +301,29 @@ export function AccountSignInRow({
   return (
     <>
       <div className="acct-row">
-        {onToggle ? (
-          <button type="button" className="acct-toggle" aria-expanded={open} aria-controls={bodyId} onClick={onToggle}>
-            <Icon name="chevron" />
-            {mainContent}
-          </button>
-        ) : (
-          <div className="acct-toggle" style={{ cursor: 'default' }}>
-            {mainContent}
-          </div>
-        )}
+        {mainContent}
         {allowSignIn &&
           (signingIn ? (
-            <button type="button" className="mini" disabled={busy} onClick={() => void cancelSignIn()}>
+            <Button small type="button" disabled={busy} onClick={() => void cancelSignIn()}>
               Cancel
-            </button>
+            </Button>
           ) : signingOut ? (
             <span className="note">Signing out…</span>
-          ) : needsSignIn ? (
-            <button type="button" className="mini go" disabled={busy || model.offline} onClick={() => void startSignIn()}>
-              Sign in
-            </button>
-          ) : onToggle ? (
-            <button type="button" className="mini" aria-expanded={open} aria-controls={bodyId} onClick={onToggle}>
-              {open ? 'Done' : 'Edit'}
-            </button>
-          ) : null)}
+          ) : (
+            <>
+              {needsSignIn && (
+                <Button small kind="filled" type="button" disabled={busy || model.offline} onClick={() => void startSignIn()}>
+                  Sign in
+                </Button>
+              )}
+              {/* also when its sign-in ran out: the CLI still holds it */}
+              {onSignOut && !isLocal && a.installed !== false && a.signedIn === true && (
+                <Button small={needsSignIn} type="button" disabled={model.offline} onClick={onSignOut}>
+                  Sign out
+                </Button>
+              )}
+            </>
+          ))}
       </div>
       {allowSignIn && signingIn && (
         <div className="auth-box" role="status">
@@ -342,258 +332,196 @@ export function AccountSignInRow({
               ? `Waiting for sign-in in your browser for ${a.name}. To use another Google account, open this link and choose it there.`
               : `Waiting for sign-in in your browser for ${a.name}. Finish there, or open the CLI view if nothing opened.`}
           </p>
-          <div className="acct-acts">
+          <Actions>
             {(a.provider === 'gemini' || authUrl) && (
-              <button type="button" className="mini go" disabled={!authUrl} onClick={() => void copyAuthLink()}>
+              <Button small kind="filled" type="button" disabled={!authUrl} onClick={() => void copyAuthLink()}>
                 {copiedLink ? 'Copied' : 'Copy sign-in link'}
-              </button>
+              </Button>
             )}
-            <button type="button" className="mini" onClick={() => setShowCli((s) => !s)}>
+            <Button small type="button" onClick={() => setShowCli((s) => !s)}>
               {showCli ? 'Hide CLI' : 'Show CLI'}
-            </button>
-            <button type="button" className="mini" disabled={busy} onClick={() => void cancelSignIn()}>
+            </Button>
+            <Button small type="button" disabled={busy} onClick={() => void cancelSignIn()}>
               Cancel
-            </button>
-          </div>
+            </Button>
+          </Actions>
           {showCli && <AuthScreen accountId={a.id} run={run} />}
         </div>
       )}
       {sameEmail.length > 0 && !signingIn && !signingOut && (
-        <div className="acct-warn" role="status">
-          <span>
-            Same {a.provider === 'gemini' ? 'Google ' : ''}account as {sameEmail.join(', ')} ({a.email}). Both share one limit.
-          </span>
-          {allowSignIn && (
-            <button type="button" className="mini" disabled={busy || model.offline} onClick={() => void startSignIn()}>
-              Sign in with another account
-            </button>
-          )}
-        </div>
+        <MessageBar
+          tone="needs"
+          actions={
+            allowSignIn && (
+              <Button small type="button" disabled={busy || model.offline} onClick={() => void startSignIn()}>
+                Sign in with another account
+              </Button>
+            )
+          }
+        >
+          Same {a.provider === 'gemini' ? 'Google ' : ''}account as {sameEmail.join(', ')} ({a.email}). Both share one limit.
+        </MessageBar>
       )}
     </>
   );
 }
 
-export function AccountSetup({
-  a,
-  model,
-  run,
-  onAskSignOut,
-  onAskRemove,
-}: {
-  a: Account;
-  model: Model;
-  run: Run;
-  onAskSignOut(): void;
-  onAskRemove(): void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [name, setName] = useState(a.name);
-  const [look, setLook] = useState(a.look);
-  const isLocal = a.provider === 'local';
-  const [localUrl, setLocalUrl] = useState(a.local?.baseUrl ?? DEFAULT_OLLAMA_URL);
-  const [localDefaultModel, setLocalDefaultModel] = useState(a.local?.defaultModel ?? '');
-  const [localCtx, setLocalCtx] = useState(String(a.local?.contextWindow ?? DEFAULT_LOCAL_CONTEXT_WINDOW));
-  const [localConc, setLocalConc] = useState(String(a.local?.maxConcurrent ?? DEFAULT_OLLAMA_CONCURRENT));
-  const [localEditErr, setLocalEditErr] = useState('');
-  const [handoverBusy, setHandoverBusy] = useState(false);
-
+// The name, the look and, for a local model, how it runs: nothing counts before it is saved.
+export type AccountDraft = ReturnType<typeof useAccountDraft>;
+export function useAccountDraft(a: Account | undefined, run: Run) {
+  const saved = {
+    name: a?.name ?? '',
+    look: a?.look ?? { color: 'gray' as const, icon: 'circle' as const },
+    url: a?.local?.baseUrl ?? DEFAULT_OLLAMA_URL,
+    model: a?.local?.defaultModel ?? '',
+    context: String(a?.local?.contextWindow ?? DEFAULT_LOCAL_CONTEXT_WINDOW),
+    turns: String(a?.local?.maxConcurrent ?? DEFAULT_OLLAMA_CONCURRENT),
+  };
+  const [draft, setDraft] = useState(saved);
+  const [error, setError] = useState('');
+  const [urlError, setUrlError] = useState('');
+  const savedKey = JSON.stringify(saved);
   useEffect(() => {
-    setName(a.name);
-    setLook(a.look);
-    if (a.local) {
-      setLocalUrl(a.local.baseUrl);
-      setLocalDefaultModel(a.local.defaultModel);
-      setLocalCtx(String(a.local.contextWindow));
-      setLocalConc(String(a.local.maxConcurrent));
-    }
-  }, [a.name, a.look.color, a.look.icon, a.local?.baseUrl, a.local?.defaultModel, a.local?.contextWindow, a.local?.maxConcurrent]);
-
-  const signingIn = a.auth?.kind === 'signing_in';
-  const signingOut = a.auth?.kind === 'signing_out';
+    setDraft(saved);
+    setError('');
+    setUrlError('');
+  }, [savedKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const d = draft;
   const localChanged =
-    isLocal &&
-    !!a.local &&
-    (localUrl.trim() !== a.local.baseUrl ||
-      localDefaultModel.trim() !== a.local.defaultModel ||
-      Number(localCtx) !== a.local.contextWindow ||
-      Number(localConc) !== a.local.maxConcurrent);
-  const changed = name.trim() !== a.name || look.color !== a.look.color || look.icon !== a.look.icon || localChanged;
-  const sharing = model.app.setup?.accounts[a.id];
-  const needsSharingReview = !isLocal && !!sharing && (sharing.needsReview || sharing.unansweredCapabilities.length > 0);
-  const missingHandover = isLocal || sharing?.separate ? [] : handoverRulesMissing(model, a);
-  const bodyId = `acct-${a.id}`;
+    !!a?.local &&
+    (d.url.trim() !== a.local.baseUrl || d.model.trim() !== a.local.defaultModel || Number(d.context) !== a.local.contextWindow || Number(d.turns) !== a.local.maxConcurrent);
+  return {
+    d,
+    error,
+    urlError,
+    set: (patch: Partial<typeof draft>) => setDraft({ ...d, ...patch }),
+    dirty: !!a && (d.name.trim() !== a.name || d.look.color !== a.look.color || d.look.icon !== a.look.icon || localChanged),
+    reset() {
+      setDraft(saved);
+      setError('');
+      setUrlError('');
+    },
+    async save(): Promise<boolean> {
+      setError('');
+      setUrlError('');
+      if (!a) return false;
+      const name = d.name.trim();
+      if (!name) {
+        setError('The account needs a name.');
+        return false;
+      }
+      let nextLocal: LocalAccountConfig | undefined;
+      if (a.provider === 'local' && a.local) {
+        const checked = validateLocalBaseUrl(d.url);
+        if (!checked.ok) {
+          setUrlError(checked.error);
+          return false;
+        }
+        nextLocal = {
+          kind: a.local.kind,
+          baseUrl: checked.baseUrl,
+          defaultModel: d.model.trim(),
+          contextWindow: Math.max(2_048, Math.round(Number(d.context) || DEFAULT_LOCAL_CONTEXT_WINDOW)),
+          maxConcurrent: Math.max(1, Math.min(64, Math.round(Number(d.turns) || 1))),
+          auth: { mode: 'none' },
+        };
+      }
+      try {
+        await run({ type: 'rename_account', accountId: a.id, name, look: d.look, ...(nextLocal ? { local: nextLocal } : {}) }, `Saved ${name}`);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  };
+}
 
-  const includeInHandover = async () => {
-    if (!missingHandover.length) return;
-    setHandoverBusy(true);
+export function AccountLook({ draft: { d, set, error } }: { draft: AccountDraft }) {
+  return (
+    <>
+      <Line setting="name" words="Its name" error={error}>
+        <Input required maxLength={40} aria-label="Name" value={d.name} onChange={(e) => set({ name: e.target.value })} />
+      </Line>
+      <Line setting="look" words="Its colour">
+        <Choose
+          menu="Colour"
+          value={d.look.color}
+          options={COLOR_NAMES.map((c) => ({ value: c, label: COLOR_WORDS[c], lead: <span className="st-dot" style={{ background: COLORS[c] }} /> }))}
+          onChoose={(color) => set({ look: { ...d.look, color } })}
+        />
+      </Line>
+      <Line words="Its sign">
+        <div className="icons" role="group" aria-label="Sign" style={{ '--c': COLORS[d.look.color] } as React.CSSProperties}>
+          {ICON_NAMES.map((i) => (
+            <IconButton key={i} type="button" icon={i} label={i} aria-pressed={d.look.icon === i} onClick={() => set({ look: { ...d.look, icon: i } })} />
+          ))}
+        </div>
+      </Line>
+    </>
+  );
+}
+
+export function LocalModel({ a, draft: { d, set, urlError } }: { a: Account; draft: AccountDraft }) {
+  return (
+    <>
+      <Line setting="baseUrl" words="It runs at" about="Your chat text and files go to this address. Outside this Mac and your own network it has to be https." error={urlError}>
+        <Input aria-label="Address" value={d.url} onChange={(e) => set({ url: e.target.value })} />
+      </Line>
+      <Line setting="defaultModel" words="A new chat uses">
+        {a.models.length > 0 ? (
+          <Choose menu="Model" value={d.model} options={[{ value: '', label: 'the first model of the list' }, ...a.models.map((m) => ({ value: m.id, label: m.label }))]} onChoose={(model) => set({ model })} />
+        ) : (
+          <Input aria-label="Model" placeholder="e.g. qwen3.5:4b" value={d.model} onChange={(e) => set({ model: e.target.value })} />
+        )}
+      </Line>
+      <Line setting="contextWindow" words="How many tokens a chat can hold">
+        <Input className="short" aria-label="Context window" type="number" min={2048} max={2000000} step={1024} value={d.context} onChange={(e) => set({ context: e.target.value })} />
+      </Line>
+      <Line setting="maxConcurrent" words="How many chats work at a time" about="The others wait for their turn.">
+        <Input className="short" aria-label="Turns at a time" type="number" min={1} max={64} value={d.turns} onChange={(e) => set({ turns: e.target.value })} />
+      </Line>
+    </>
+  );
+}
+
+// Below an account's sign-in: what the user should look at.
+export function AccountNotes({ a, model, run }: { a: Account; model: Model; run: Run }) {
+  const [busy, setBusy] = useState(false);
+  const sharing = model.app.setup?.accounts[a.id];
+  const missing = a.provider === 'local' || sharing?.separate ? [] : handoverRulesMissing(model, a);
+  const takeOver = async () => {
+    if (!missing.length) return;
+    setBusy(true);
     try {
-      for (let i = 0; i < missingHandover.length; i++) {
-        const last = i === missingHandover.length - 1;
+      for (let i = 0; i < missing.length; i++) {
+        const last = i === missing.length - 1;
         await run(
-          { type: 'set_rules', rules: withAccountInHandover(missingHandover[i]!, a.id) },
+          { type: 'set_rules', rules: withAccountInHandover(missing[i]!, a.id) },
           last ? `${a.name} can now take over when a limit is full` : false,
         );
       }
     } catch {
       // toast already shown by run()
     } finally {
-      setHandoverBusy(false);
+      setBusy(false);
     }
   };
-
   return (
-    <section className="acct">
-      <AccountSignInRow
-        a={a}
-        model={model}
-        run={run}
-        displayName={name.trim() || a.name}
-        displayLook={look}
-        open={open}
-        bodyId={bodyId}
-        onToggle={() => setOpen((o) => !o)}
-      />
-      {a.securityWarning && (
-        <div className="acct-warn" role="status">
-          <span>{a.securityWarning}</span>
-        </div>
+    <>
+      {a.securityWarning && <MessageBar tone="needs">{a.securityWarning}</MessageBar>}
+      {sharing?.warning && <MessageBar tone="needs">{sharing.warning}</MessageBar>}
+      {missing.length > 0 && (
+        <MessageBar
+          actions={
+            <Button small type="button" disabled={busy || model.offline} onClick={() => void takeOver()}>
+              {busy ? 'Adding…' : 'Let it take over'}
+            </Button>
+          }
+        >
+          <span title={`Not chosen under “When an account is full” (${missing.map((r) => scopeLabel(model, r.scope)).join(', ')})`}>When another account is full, chats do not go on here.</span>
+        </MessageBar>
       )}
-      {sharing?.warning && (
-        <div className="acct-warn" role="status">
-          <span>{sharing.warning}</span>
-        </div>
-      )}
-      {needsSharingReview && !open && (
-        <div className="acct-handover" role="status">
-          <span>{sharing.needsReview ? 'You have not chosen yet what this account shares.' : 'New sharing option available.'}</span>
-          <button type="button" className="mini" onClick={() => setOpen(true)}>
-            Review sharing
-          </button>
-        </div>
-      )}
-      {missingHandover.length > 0 && (
-        <div className="acct-handover" role="status">
-          <span title={`Not listed in “When an account limit is full” (${missingHandover.map((r) => scopeLabel(model, r.scope)).join(', ')})`}>
-            Not used when another account hits its limit.
-          </span>
-          <button type="button" className="mini" disabled={handoverBusy || model.offline} onClick={() => void includeInHandover()}>
-            {handoverBusy ? 'Adding…' : 'Let it take over'}
-          </button>
-        </div>
-      )}
-      {open && (
-        <div id={bodyId} className="acct-body">
-          <AccountStatus a={a} model={model} />
-          <form
-            className="form acct-edit"
-            onSubmit={(e) => {
-              e.preventDefault();
-              setLocalEditErr('');
-              let nextLocal: LocalAccountConfig | undefined;
-              if (isLocal && a.local) {
-                const checked = validateLocalBaseUrl(localUrl);
-                if (!checked.ok) {
-                  setLocalEditErr(checked.error);
-                  return;
-                }
-                nextLocal = {
-                  kind: a.local.kind,
-                  baseUrl: checked.baseUrl,
-                  defaultModel: localDefaultModel.trim(),
-                  contextWindow: Math.max(2_048, Math.round(Number(localCtx) || DEFAULT_LOCAL_CONTEXT_WINDOW)),
-                  maxConcurrent: Math.max(1, Math.min(64, Math.round(Number(localConc) || 1))),
-                  auth: { mode: 'none' },
-                };
-              }
-              void run(
-                {
-                  type: 'rename_account',
-                  accountId: a.id,
-                  name: name.trim(),
-                  look,
-                  ...(nextLocal ? { local: nextLocal } : {}),
-                },
-                `Saved ${name.trim()}`,
-              );
-            }}
-          >
-            <label className="w">
-              Name
-              <input required maxLength={40} value={name} onChange={(e) => setName(e.target.value)} />
-            </label>
-            <label>
-              Colour
-              <select value={look.color} onChange={(e) => setLook({ ...look, color: e.target.value as Account['look']['color'] })}>
-                {COLOR_NAMES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <fieldset className="icons">
-              <legend>Icon</legend>
-              {ICON_NAMES.map((i) => (
-                <button key={i} type="button" className="mini" aria-label={i} aria-pressed={look.icon === i} onClick={() => setLook({ ...look, icon: i })}>
-                  <Icon name={i} />
-                </button>
-              ))}
-            </fieldset>
-            {isLocal && a.local && (
-              <>
-                <label className="w">
-                  Address
-                  <input value={localUrl} onChange={(e) => setLocalUrl(e.target.value)} />
-                </label>
-                <label className="w">
-                  Default model
-                  {a.models.length > 0 ? (
-                    <select value={localDefaultModel} onChange={(e) => setLocalDefaultModel(e.target.value)}>
-                      <option value="">First listed model</option>
-                      {a.models.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.label}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <input placeholder="e.g. qwen3.5:4b" value={localDefaultModel} onChange={(e) => setLocalDefaultModel(e.target.value)} />
-                  )}
-                </label>
-                <label>
-                  Context window
-                  <input type="number" min={2048} max={2000000} step={1024} value={localCtx} onChange={(e) => setLocalCtx(e.target.value)} />
-                </label>
-                <label>
-                  Turns at a time
-                  <input type="number" min={1} max={64} value={localConc} onChange={(e) => setLocalConc(e.target.value)} />
-                </label>
-                {localEditErr && (
-                  <p className="err w" role="alert">
-                    {localEditErr}
-                  </p>
-                )}
-              </>
-            )}
-            <div className="acct-foot w">
-              {!isLocal && a.installed !== false && !signingIn && !signingOut && a.signedIn === true && (
-                <button type="button" className="mini" disabled={model.offline} onClick={onAskSignOut}>
-                  Sign out
-                </button>
-              )}
-              <button type="button" className="mini" disabled={signingIn || signingOut || model.offline} onClick={onAskRemove}>
-                Remove
-              </button>
-              <button className="btn main" style={{ marginLeft: 'auto' }} disabled={!changed || !name.trim()}>
-                Save
-              </button>
-            </div>
-          </form>
-          <AccountSharingEditor a={a} model={model} run={run} />
-        </div>
-      )}
-    </section>
+    </>
   );
 }
 
@@ -601,7 +529,7 @@ export function AccountSetup({
 // limits left, chats, version, models, and folder.
 export function AccountStatus({ a, model }: { a: Account; model: Model }) {
   if (a.provider === 'local') {
-    const problem = accountProblem(a);
+    const problem = problemOf(a);
     const liveChats = model.chats.filter((c) => model.live(c) && c.accountId === a.id);
     const running = liveChats.filter(isRunning).length;
     const st = a.localStatus;
@@ -669,7 +597,7 @@ export function AccountStatus({ a, model }: { a: Account; model: Model }) {
     );
   }
   const cli = a.provider === 'claude' ? 'claude' : 'agy';
-  const problem = accountProblem(a);
+  const problem = problemOf(a);
   const folder =
     a.provider === 'claude'
       ? shortPath(a.configDir ?? '~/.claude')
@@ -783,7 +711,7 @@ function AuthScreen({ accountId, run }: { accountId: Id; run: Run }) {
       fontFamily: getComputedStyle(el).getPropertyValue('--mono'),
       fontSize: 12,
       scrollback: 1_000,
-      theme: AUTH_THEME,
+      theme: THEMES.dark,
       macOptionClickForcesSelection: true,
       linkHandler: { activate: () => {} },
     });
@@ -834,7 +762,7 @@ function AuthScreen({ accountId, run }: { accountId: Id; run: Run }) {
       send({ type: 'close_auth_screen', accountId });
     };
   }, [accountId, run]);
-  return <div className="auth-term" ref={box} />;
+  return <div className="auth-term" style={{ background: THEMES.dark.background }} ref={box} />;
 }
 
 export function AddLocalAccountForm({ model, run, onClose }: { model: Model; run: Run; onClose(): void }) {
@@ -933,79 +861,78 @@ export function AddLocalAccountForm({ model, run, onClose }: { model: Model; run
   const ollamaEmpty = kind === 'ollama' && !probing && probe?.reachable && models.length === 0;
 
   return (
-    <form className="form auth-box" onSubmit={(e) => void submit(e)}>
-      <h3 className="w" style={{ margin: 0 }}>
-        Add local model
-      </h3>
-      <div className="seg w" role="group" aria-label="Local model source">
-        <button type="button" aria-pressed={kind === 'ollama'} onClick={() => switchKind('ollama')}>
-          Ollama on this Mac
-        </button>
-        <button type="button" aria-pressed={kind === 'server'} onClick={() => switchKind('server')}>
-          Server address
-        </button>
+    <form className="form" onSubmit={(e) => void submit(e)}>
+      <div className="w">
+        <Segments
+          label="Local model source"
+          value={kind}
+          onChoose={switchKind}
+          options={[
+            { value: 'ollama', label: 'Ollama on this Mac' },
+            { value: 'server', label: 'Server address' },
+          ]}
+        />
       </div>
-      <label className="w">
+      <Field className="w">
         Name
-        <input required maxLength={40} placeholder={kind === 'ollama' ? 'Ollama' : 'e.g. Company GPU'} value={name} onChange={(e) => setName(e.target.value)} />
-      </label>
-      <label className="w">
+        <Input required maxLength={40} placeholder={kind === 'ollama' ? 'Ollama' : 'e.g. Company GPU'} value={name} onChange={(e) => setName(e.target.value)} />
+      </Field>
+      <Field className="w">
         Address
-        <div style={{ display: 'flex', gap: 6 }}>
-          <input
+        <div className="with-button">
+          <Input
             required
-            style={{ flex: 1 }}
             placeholder={kind === 'ollama' ? DEFAULT_OLLAMA_URL : 'https://llm.company.internal'}
             value={baseUrl}
             onChange={(e) => setBaseUrl(e.target.value)}
           />
-          <button type="button" className="btn" disabled={probing || !baseUrl.trim() || model.offline} onClick={() => void runProbe(kind, baseUrl)}>
+          <Button type="button" disabled={probing || !baseUrl.trim() || model.offline} onClick={() => void runProbe(kind, baseUrl)}>
             {probing ? 'Checking…' : kind === 'ollama' ? 'Check' : 'Test connection'}
-          </button>
+          </Button>
         </div>
-      </label>
+      </Field>
       {baseUrl.trim() && !checked.ok && (
-        <p className="err w" role="alert" style={{ margin: 0 }}>
+        <p className="err w" role="alert">
           {checked.error}
         </p>
       )}
       {checked.ok && !checked.isThisMac && (
-        <p className="warn w" role="status" style={{ margin: 0 }}>
+        <p className="warn w" role="status">
           This address is not on this Mac: your chat text and files will be sent to {checked.baseUrl}.
         </p>
       )}
       {probing && (
-        <p className="note w" role="status" style={{ margin: 0 }}>
+        <p className="note w" role="status">
           Checking {checked.ok ? checked.baseUrl : baseUrl}…
         </p>
       )}
       {ollamaOffline && (
-        <div className="note w" role="status" style={{ margin: 0 }}>
-          <p className="err" style={{ margin: '0 0 4px' }}>
+        <div className="note w" role="status">
+          <p className="err">
             Ollama is not running at {checked.ok ? checked.baseUrl : baseUrl}.
           </p>
-          <p style={{ margin: 0 }}>
+          <p>
             Start it yourself: <CopyCmd cmd="ollama serve" />
           </p>
         </div>
       )}
       {ollamaEmpty && (
-        <div className="note w" role="status" style={{ margin: 0 }}>
-          <p style={{ margin: '0 0 4px' }}>Ollama is running, with no models installed yet.</p>
-          <p style={{ margin: 0 }}>
+        <div className="note w" role="status">
+          <p>Ollama is running, with no models installed yet.</p>
+          <p>
             Download one yourself: <CopyCmd cmd="ollama pull qwen3.5:4b" />
           </p>
         </div>
       )}
       {kind === 'server' && !probing && probe && !probe.reachable && (
-        <p className="err w" role="status" style={{ margin: 0 }}>
+        <p className="err w" role="status">
           Could not reach {checked.ok ? checked.baseUrl : baseUrl} ({probe.error ?? 'offline'}).
         </p>
       )}
-      <label className="w">
+      <Field className="w">
         Default model
         {models.length > 0 ? (
-          <select value={defaultModel} onChange={(e) => setDefaultModel(e.target.value)}>
+          <Select value={defaultModel} onChange={(e) => setDefaultModel(e.target.value)}>
             {models.map((m) => {
               const sz = formatDiskSize(m.sizeBytes);
               return (
@@ -1014,20 +941,20 @@ export function AddLocalAccountForm({ model, run, onClose }: { model: Model; run
                 </option>
               );
             })}
-          </select>
+          </Select>
         ) : (
-          <input placeholder={kind === 'ollama' ? 'e.g. qwen3.5:4b' : 'Model ID from server'} value={defaultModel} onChange={(e) => setDefaultModel(e.target.value)} />
+          <Input placeholder={kind === 'ollama' ? 'e.g. qwen3.5:4b' : 'Model ID from server'} value={defaultModel} onChange={(e) => setDefaultModel(e.target.value)} />
         )}
-      </label>
-      <label>
+      </Field>
+      <Field>
         Context window
-        <input type="number" min={2048} max={2000000} step={1024} value={contextWindow} onChange={(e) => setContextWindow(e.target.value)} />
-      </label>
-      <label>
+        <Input type="number" min={2048} max={2000000} step={1024} value={contextWindow} onChange={(e) => setContextWindow(e.target.value)} />
+      </Field>
+      <Field>
         Turns at a time
-        <input type="number" min={1} max={64} value={maxConcurrent} onChange={(e) => setMaxConcurrent(e.target.value)} />
-      </label>
-      <p className="note w" style={{ margin: 0 }}>
+        <Input type="number" min={1} max={64} value={maxConcurrent} onChange={(e) => setMaxConcurrent(e.target.value)} />
+      </Field>
+      <p className="note w">
         Runs through Claude Code in its own folder without sign-in (<code>{folder}</code>). No API keys are carried or stored, and Orchestrator never starts Ollama or downloads models.
       </p>
       {error && (
@@ -1035,14 +962,14 @@ export function AddLocalAccountForm({ model, run, onClose }: { model: Model; run
           {error}
         </p>
       )}
-      <div className="end">
-        <button type="button" className="btn" disabled={busy} onClick={onClose}>
+      <Actions end className="w">
+        <Button type="button" disabled={busy} onClick={onClose}>
           Cancel
-        </button>
-        <button className="btn main" disabled={busy || !trimmed || !checked.ok}>
+        </Button>
+        <Button kind="filled" disabled={busy || !trimmed || !checked.ok}>
           {busy ? 'Adding…' : 'Add local model'}
-        </button>
-      </div>
+        </Button>
+      </Actions>
     </form>
   );
 }
@@ -1052,12 +979,14 @@ export function AddAccountForm({
   model,
   run,
   onQueue,
+  onAdded,
   onClose,
 }: {
   provider: Provider;
   model: Model;
   run: Run;
   onQueue?: (draft: { provider: Provider; name: string }) => void;
+  onAdded?(id: Id): void;
   onClose(): void;
 }) {
   const [name, setName] = useState('');
@@ -1068,6 +997,7 @@ export function AddAccountForm({
   const [takeOver, setTakeOver] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [more, setMore] = useState(false);
 
   const isGemini = provider === 'gemini';
   const trimmed = name.trim();
@@ -1101,6 +1031,7 @@ export function AddAccountForm({
         }
       }
       onClose();
+      if (created?.id) onAdded?.(created.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -1109,13 +1040,10 @@ export function AddAccountForm({
   };
 
   return (
-    <form className="form auth-box" onSubmit={(e) => void submit(e)}>
-      <h3 className="w" style={{ margin: 0 }}>
-        {isGemini ? 'Add Gemini account' : 'Add Claude account'}
-      </h3>
-      <label className="w">
-        Name
-        <input
+    <form className="form" onSubmit={(e) => void submit(e)}>
+      <Field className="w">
+        What do you call it?
+        <Input
           required
           autoFocus
           maxLength={40}
@@ -1123,42 +1051,39 @@ export function AddAccountForm({
           value={name}
           onChange={(e) => setName(e.target.value)}
         />
-      </label>
-      <p className="note w" style={{ margin: 0 }}>
-        Folder: <code>{folder}</code>
+      </Field>
+      <p className="note w">
+        It gets a folder of its own, <code>{folder}</code>
+        {onQueue
+          ? ', once you apply the changes at the end.'
+          : `, which uses ${shareRules && shareTools ? 'the settings, rules, skills and tools' : shareRules ? 'the settings and rules' : shareTools ? 'the skills, plugins and tools' : 'nothing'} of ${isGemini ? '~/.gemini' : '~/.claude'}.${signIn ? ' Then your browser opens to sign in.' : ''}`}
       </p>
-      {!onQueue && (
+      {!onQueue && more && (
         <>
-          <label className="w chk">
-            <input type="checkbox" checked={shareRules} onChange={(e) => setShareRules(e.target.checked)} />
-            Settings and rules ({isGemini ? 'syncs allow rules and AGENTS.md, links rules folders' : 'links settings.json, hooks and CLAUDE.md'})
-          </label>
-          <label className="w chk">
-            <input type="checkbox" checked={shareTools} onChange={(e) => setShareTools(e.target.checked)} />
-            Skills, plugins and tools ({isGemini ? 'writes mcp_config.json, links plugins, skills and workflows' : 'links skills, agents and plugins; MCP servers stay separate'})
-          </label>
+          <Check className="w" checked={shareRules} onChange={(e) => setShareRules(e.target.checked)}>
+            Settings and rules
+            <small>{isGemini ? 'Syncs allow rules and AGENTS.md, links rules folders.' : 'Links settings.json, hooks and CLAUDE.md.'}</small>
+          </Check>
+          <Check className="w" checked={shareTools} onChange={(e) => setShareTools(e.target.checked)}>
+            Skills, plugins and tools
+            <small>{isGemini ? 'Writes mcp_config.json, links plugins, skills and workflows.' : 'Links skills, agents and plugins. MCP servers stay separate.'}</small>
+          </Check>
           {!isGemini && (
-            <label className="w chk">
-              <input type="checkbox" checked={shareSessions} onChange={(e) => setShareSessions(e.target.checked)} />
-              Terminal Claude sessions seeing each other (links sessions to ~/.claude/sessions)
-            </label>
+            <Check className="w" checked={shareSessions} onChange={(e) => setShareSessions(e.target.checked)}>
+              Terminal Claude sessions seeing each other
+              <small>Links sessions to ~/.claude/sessions.</small>
+            </Check>
           )}
-          <label className="w chk">
-            <input type="checkbox" checked={signIn} onChange={(e) => setSignIn(e.target.checked)} />
+          <Check className="w" checked={signIn} onChange={(e) => setSignIn(e.target.checked)}>
             Sign in right away
-          </label>
+          </Check>
           {handoverRules.length > 0 && (
-            <label className="w chk">
-              <input type="checkbox" checked={takeOver} onChange={(e) => setTakeOver(e.target.checked)} />
-              <span>
-                Move chats at a limit
-                <small className="note" style={{ display: 'block' }}>
-                  Include in “When an account limit is full” ({handoverRules.map((r) => scopeLabel(model, r.scope)).join(', ')}).
-                </small>
-              </span>
-            </label>
+            <Check className="w" checked={takeOver} onChange={(e) => setTakeOver(e.target.checked)}>
+              Chats may go on here when another account is full
+              <small>Where that is on: {handoverRules.map((r) => scopeLabel(model, r.scope)).join(', ')}.</small>
+            </Check>
           )}
-          <p className="note w" style={{ margin: 0 }}>
+          <p className="note w">
             {isGemini
               ? 'Safety blocks, sandbox switches and hooks from ~/.gemini always stay on; sign-in, trust and chats stay separate.'
               : 'Existing files are never overwritten. Existing Claude folders are used without changing anything inside.'}
@@ -1170,20 +1095,25 @@ export function AddAccountForm({
           {error}
         </p>
       )}
-      <div className="end">
-        <button type="button" className="btn" disabled={busy} onClick={onClose}>
+      <Actions end className="w">
+        {!onQueue && (
+          <Button type="button" className="at-start" aria-expanded={more} onClick={() => setMore(!more)}>
+            {more ? 'Fewer choices' : 'More choices'}
+          </Button>
+        )}
+        <Button type="button" disabled={busy} onClick={onClose}>
           Cancel
-        </button>
-        <button className="btn main" disabled={busy || !trimmed}>
-          {onQueue ? 'Queue account' : busy ? 'Adding…' : 'Add account'}
-        </button>
-      </div>
+        </Button>
+        <Button kind="filled" disabled={busy || !trimmed}>
+          {busy ? 'Adding…' : 'Add account'}
+        </Button>
+      </Actions>
     </form>
   );
 }
 
-function SignOutDialog({ a, model, run, onClose }: { a: Account; model: Model; run: Run; onClose(): void }) {
-  const ref = useModal(onClose);
+export function SignOutDialog({ a, model, run, onClose }: { a: Account; model: Model; run: Run; onClose(): void }) {
+  const ref = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const cli = a.provider === 'claude' ? 'claude auth' : 'agy';
@@ -1210,13 +1140,10 @@ function SignOutDialog({ a, model, run, onClose }: { a: Account; model: Model; r
   };
 
   return (
-    <dialog ref={ref} aria-labelledby="signout-title">
-      <header>
-        <h2 id="signout-title">Sign out of {a.name}?</h2>
-      </header>
-      <div className="body">
+    <Dialog ref={ref} className="sure" title={`Sign out of ${a.name}?`} onClose={onClose}>
+      <div>
         <p>
-          This runs <code>{cli} logout</code> for <code>{folder}</code> and signs out the CLI in every terminal on this Mac, not only in Orchestrator.
+          This runs <code>{cli} logout</code> for <code>{folder}</code> and signs out the CLI in every terminal on this Mac, not only in Orchestrator. Its folder, its settings and its chats stay.
         </p>
         {sharedGemini.length > 0 && (
           <p className="err" role="status">
@@ -1231,20 +1158,20 @@ function SignOutDialog({ a, model, run, onClose }: { a: Account; model: Model; r
           </p>
         )}
       </div>
-      <footer>
-        <button type="button" className="btn" disabled={busy} onClick={() => ref.current?.close()}>
+      <Actions end>
+        <Button type="button" disabled={busy} onClick={() => ref.current?.close()}>
           Cancel
-        </button>
-        <button type="button" className="btn main" disabled={busy} onClick={() => void confirm()}>
+        </Button>
+        <Button kind="filled" type="button" disabled={busy} onClick={() => void confirm()}>
           {busy ? 'Signing out…' : stopping.length > 0 ? 'Stop chats and sign out' : 'Sign out'}
-        </button>
-      </footer>
-    </dialog>
+        </Button>
+      </Actions>
+    </Dialog>
   );
 }
 
-function RemoveAccountDialog({ a, model, run, onClose }: { a: Account; model: Model; run: Run; onClose(): void }) {
-  const ref = useModal(onClose);
+export function RemoveAccountDialog({ a, model, run, onClose }: { a: Account; model: Model; run: Run; onClose(): void }) {
+  const ref = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const folder = accountFolder(a);
@@ -1264,18 +1191,15 @@ function RemoveAccountDialog({ a, model, run, onClose }: { a: Account; model: Mo
   };
 
   return (
-    <dialog ref={ref} aria-labelledby="remove-acct-title">
-      <header>
-        <h2 id="remove-acct-title">Remove {a.name}?</h2>
-      </header>
-      <div className="body">
+    <Dialog ref={ref} className="sure" title={`Remove ${a.name}?`} onClose={onClose}>
+      <div>
         {live.length > 0 ? (
           <p>
             Stop and remove its {live.length} {live.length === 1 ? 'chat' : 'chats'} first, or sign out instead.
           </p>
         ) : (
           <p>
-            Remove {a.name} from Orchestrator? Its folder (<code>{folder}</code>), sessions and CLI sign-in stay untouched on this Mac.
+            It leaves Orchestrator, and Settings can add it back. Its folder (<code>{folder}</code>), sessions and CLI sign-in stay untouched on this Mac.
           </p>
         )}
         {error && (
@@ -1284,16 +1208,16 @@ function RemoveAccountDialog({ a, model, run, onClose }: { a: Account; model: Mo
           </p>
         )}
       </div>
-      <footer>
-        <button type="button" className="btn" disabled={busy} onClick={() => ref.current?.close()}>
+      <Actions end>
+        <Button type="button" disabled={busy} onClick={() => ref.current?.close()}>
           {live.length > 0 ? 'Close' : 'Cancel'}
-        </button>
+        </Button>
         {live.length === 0 && (
-          <button type="button" className="btn main" disabled={busy} onClick={() => void confirm()}>
+          <Button kind="danger" type="button" disabled={busy} onClick={() => void confirm()}>
             {busy ? 'Removing…' : 'Remove'}
-          </button>
+          </Button>
         )}
-      </footer>
-    </dialog>
+      </Actions>
+    </Dialog>
   );
 }

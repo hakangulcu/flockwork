@@ -27,23 +27,27 @@ export { modelLimitLabel };
 import { GIVE_WORK, GO_ON, OWN_REQUESTS, accountProblem } from '../shared/protocol';
 import { exchanges, type Exchange } from './exchanges';
 import { preview } from './markdown';
+import { asSettings } from './settingsName';
 
 const MIN = 60_000;
 
+// The names that the accounts file keeps for an account's colour, and what each shows as (COLOR_WORDS says it).
 export const COLORS: Record<Account['look']['color'], string> = {
-  blue: 'var(--work)',
-  orange: 'var(--personal)',
-  green: 'var(--gemini)',
-  teal: 'var(--teal)',
-  purple: 'var(--purple)',
-  gray: 'var(--gray)',
+  blue: 'var(--acc-violet)',
+  orange: 'var(--acc-pink)',
+  green: 'var(--acc-teal)',
+  teal: 'var(--acc-blue)',
+  purple: 'var(--acc-copper)',
+  gray: 'var(--acc-gray)',
 };
+export const COLOR_WORDS: Record<Account['look']['color'], string> = { blue: 'Violet', orange: 'Pink', green: 'Teal', teal: 'Blue', purple: 'Copper', gray: 'Gray' };
 
-// How a chat shows, everywhere: its dot (a colour and a shape of its own, see .st in styles.css), one word on cards and in
+// How a chat shows, everywhere: its dot (a colour and a shape of its own, see .ui-sign in parts.css), one word on cards and in
 // lists, and the words of its tooltip. Four groups (working, needs you, waits for another chat, done), and what went wrong
 // or was stopped.
 export type Sign = 'offline' | 'starting' | 'working' | 'you' | 'quiet' | 'chat' | 'unread' | 'done' | 'new' | 'limit' | 'crashed' | 'stopping' | 'stopped';
-export const SIGNS: Record<Sign, { dot: string; word: string; label: string }> = {
+export type Shape = 'offline' | 'starting' | 'working' | 'waiting' | 'blocked' | 'unread' | 'done' | 'new' | 'limit' | 'crashed' | 'paused';
+export const SIGNS: Record<Sign, { dot: Shape; word: string; label: string }> = {
   offline: { dot: 'offline', word: 'Not known', label: 'State not known while disconnected' },
   starting: { dot: 'starting', word: 'Starting', label: 'Starting' },
   working: { dot: 'working', word: 'Working', label: 'Working' },
@@ -52,7 +56,7 @@ export const SIGNS: Record<Sign, { dot: string; word: string; label: string }> =
   chat: { dot: 'blocked', word: 'Waits', label: 'Waits for another chat' },
   unread: { dot: 'unread', word: 'Not read', label: 'Done, not read yet' },
   done: { dot: 'done', word: 'Done', label: 'Done' },
-  new: { dot: '', word: 'New', label: 'New: no message yet' },
+  new: { dot: 'new', word: 'New', label: 'New: no message yet' },
   limit: { dot: 'limit', word: 'Limit', label: 'Account limit reached' },
   crashed: { dot: 'crashed', word: 'Crashed', label: 'Crashed' },
   stopping: { dot: 'paused', word: 'Stopping', label: 'Stopping' },
@@ -92,11 +96,14 @@ export const isRunning = (c: Chat) =>
 // none: the engine keeps that chat unread until it is opened.
 export const troubleOf = (c: Chat): string | null => (c.state === 'crashed' ? `${c.id} crashed` : isQuiet(c) ? `${c.id} ${c.quietSince}` : null);
 
-// The troubles the user has seen: those still there, and the one of the chat they look at. The same list when nothing changed.
+// The same for the agents of a chat that failed: another one makes it news again.
+const agentsFailed = (c: Chat) => (c.agents ?? []).filter((a) => a.state === 'failed');
+const failedOf = (c: Chat): string | null => (agentsFailed(c).length ? `${c.id} ${agentsFailed(c).map((a) => a.id).join()}` : null);
+
+// The troubles the user has seen: those still there, and those of the chat they look at. The same list when nothing changed.
 export function seenNow(seen: readonly string[], chats: Chat[], lookingAt: Id | null): readonly string[] {
   const next = chats.flatMap((c) => {
-    const trouble = troubleOf(c);
-    return trouble && (c.id === lookingAt || seen.includes(trouble)) ? [trouble] : [];
+    return [troubleOf(c), failedOf(c)].filter((x): x is string => !!x && (c.id === lookingAt || seen.includes(x)));
   });
   return next.length === seen.length && next.every((x) => seen.includes(x)) ? seen : next;
 }
@@ -109,8 +116,17 @@ export const ago = (iso: string, now = Date.now()) => {
   const m = Math.round((now - Date.parse(iso)) / MIN);
   return m < 1 ? 'now' : m < 60 ? m + ' min' : m < 48 * 60 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' d';
 };
-export const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-// Formats a future limit reset time: "at 04:00 PM" today, weekday + time within 6 days, month + day + time beyond that.
+// The locale that times are written in: the Mac's own way, told at the start, else the browser's. 04:00 or 4:00 AM.
+let times: string | undefined;
+let time: Intl.DateTimeFormatOptions;
+export function tellTimesAs(locale?: string): void {
+  times = locale;
+  const twelve = new Intl.DateTimeFormat(times, { hour: 'numeric' }).resolvedOptions().hour12;
+  time = { hour: twelve ? 'numeric' : '2-digit', minute: '2-digit' };
+}
+tellTimesAs();
+export const clock = (iso: string) => new Date(iso).toLocaleTimeString(times, time);
+// Formats a future limit reset time: "at 16:00" today, weekday + time within 6 days, month + day + time beyond that.
 export function resetTime(iso: string, now = Date.now(), timeZone?: string): string {
   const tz = timeZone ? { timeZone } : {};
   const dayOf = (ms: number) => {
@@ -121,9 +137,9 @@ export function resetTime(iso: string, now = Date.now(), timeZone?: string): str
   const targetMs = Date.parse(iso);
   const diffDays = Math.round((dayOf(targetMs) - dayOf(now)) / 86_400_000);
   const date = new Date(targetMs);
-  if (diffDays === 0) return `at ${date.toLocaleTimeString([], { ...tz, hour: '2-digit', minute: '2-digit' })}`;
-  if (diffDays > 0 && diffDays <= 6) return date.toLocaleString([], { ...tz, weekday: 'short', hour: '2-digit', minute: '2-digit' });
-  return date.toLocaleString([], { ...tz, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  if (diffDays === 0) return `at ${date.toLocaleTimeString(times, { ...tz, ...time })}`;
+  if (diffDays > 0 && diffDays <= 6) return date.toLocaleString(times, { ...tz, weekday: 'short', ...time });
+  return date.toLocaleString(times, { ...tz, month: 'short', day: 'numeric', ...time });
 }
 export const until = (iso: string, now = Date.now()) => {
   const m = Math.max(0, Math.round((Date.parse(iso) - now) / MIN));
@@ -295,7 +311,7 @@ export function freeMoveAccount(model: Model, c: Chat): Account | null {
   return free.find((a) => a.provider === current.provider) ?? free[0]!;
 }
 
-const WHERE: Record<Level, string> = { app: 'by the app rules', project: 'in this project', task: 'in this task' };
+const WHERE: Record<Level, string> = { app: 'by your settings', project: 'in this project', task: 'in this task' };
 
 // Why the rules keep an account out of a new chat here, in words for the New chat dialog; null when allowed.
 export function accountBlocked(rules: Effective, account: Pick<Account, 'id' | 'name' | 'provider'>): string | null {
@@ -308,17 +324,18 @@ export function accountBlocked(rules: Effective, account: Pick<Account, 'id' | '
 }
 
 // Transitions RuleSet.handover when the user picks a mode in Rules:
-// coming from "Not set here" or "Stop", ticks every account these rules allow in list order;
-// switching between the two active modes keeps the current ticks (filtered to allowed accounts).
+// coming from "Not set here" or "Stop", ticks the accounts that take over above this scope, else every account these rules
+// allow in list order; switching between the two active modes keeps the current ticks (filtered to allowed accounts).
 export function handoverForMode(
   current: LimitHandoverRule | null | undefined,
   mode: '' | LimitHandoverMode,
   allowedIds: readonly Id[],
+  above?: LimitHandoverRule | null,
 ): LimitHandoverRule | null {
   if (mode === '') return null;
   if (mode === 'off') return { mode: 'off', accounts: [] };
-  const wasOn = !!current && current.mode !== 'off';
-  const accounts = wasOn ? current.accounts.filter((id) => allowedIds.includes(id)) : [...allowedIds];
+  const from = [current, above].find((h) => h && h.mode !== 'off');
+  const accounts = from ? from.accounts.filter((id) => allowedIds.includes(id)) : [...allowedIds];
   return { mode, accounts };
 }
 
@@ -610,7 +627,7 @@ export class Model {
         return c.lastTurnAt || this.infoOf(c).jobs ? 'done' : 'new';
     }
   }
-  dot(c: Chat): string {
+  dot(c: Chat): Shape {
     return SIGNS[this.sign(c)].dot;
   }
   word(c: Chat): string {
@@ -628,6 +645,16 @@ export class Model {
     const said = [this.word(c), 'Account limit,'].find((w) => doing.startsWith(w) && /^([:,\s]|$)/.test(doing.slice(w.length)));
     return said ? doing.slice(said.length).replace(/^[:,]?\s*/, '') : doing;
   }
+  // The chats with a message to them that is new or changed since `was`. It keeps no earlier model, only its messages.
+  private readonly news = new Map<readonly Message[], Set<Id>>();
+  private gotSince(was: readonly Message[]): Set<Id> {
+    let to = this.news.get(was);
+    if (!to) {
+      const [now, then] = [new Set(this.app.messages), new Set(was)];
+      this.news.set(was, (to = new Set([...this.app.messages.filter((m) => !then.has(m)), ...was.filter((m) => !now.has(m))].map((m) => m.to))));
+    }
+    return to;
+  }
   // Whether a chat's card shows the same as with an earlier model: everything it reads besides the chat itself.
   showsSame(was: Model, c: Chat): boolean {
     const { app } = this;
@@ -636,7 +663,8 @@ export class Model {
       this.offline === was.offline &&
       this.transcripts[c.id] === was.transcripts[c.id] &&
       this.answered[c.id] === was.answered[c.id] &&
-      app.messages === was.app.messages &&
+      this.failed(c) === was.failed(c) &&
+      !this.gotSince(was.app.messages).has(c.id) &&
       app.accounts === was.app.accounts &&
       app.limits === was.app.limits &&
       app.rules === was.app.rules &&
@@ -673,6 +701,11 @@ export class Model {
     if (this.waitsForYou(c) || c.needs?.length) return true;
     const trouble = troubleOf(c);
     return !!trouble && !this.seen.includes(trouble);
+  }
+  // How many of its agents failed since the user looked.
+  failed(c: Chat): number {
+    const key = this.offline ? null : failedOf(c);
+    return key && !this.seen.includes(key) ? agentsFailed(c).length : 0;
   }
   // What a working chat does and for how long, once that passes a minute, e.g. "Running node --test · 3 min".
   longStep(c: Chat): string | null {
@@ -775,7 +808,7 @@ export class Model {
 
   private doing(c: Chat, items: TranscriptItem[], pending: Pending | null, ask: OpenQuestion | null): string {
     if (this.offline) return 'Not known: not connected to the engine';
-    if (c.screenWaits) return `Needs you: ${c.screenWaits}`;
+    if (c.screenWaits) return `Needs you: ${asSettings(c.screenWaits)}`;
     if (pending) return `Needs you: wants to ${wantsTo(pending.tool)}`;
     if (asksThere(c)) return `Needs you: answer it in ${foundPlace(c, 'its')}`;
     const long = this.longStep(c);
@@ -804,7 +837,7 @@ export class Model {
       }
       case 'crashed': {
         const err = [...items].reverse().find((i) => i.type === 'error');
-        return err?.type === 'error' ? `Crashed: ${err.text}` : 'Crashed: open it to see what happened';
+        return err?.type === 'error' ? `Crashed: ${asSettings(err.text)}` : 'Crashed: open it to see what happened';
       }
       case 'stopped':
         return c.stopping ? 'Stopping' : 'Stopped: write to it to go on';

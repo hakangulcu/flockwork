@@ -124,7 +124,7 @@ it('gives an answer and an agent that come after the next order to the order tha
   const first = lines('Lead', user('Ask Beta'), call('1', 'mcp__orchestrator__ask', { chat: 'Beta', message: 'Slow one' }), call('bg', 'Agent', { description: 'Behind', prompt: 'Go' }), { type: 'subagent', callId: 'bg', status: 'started', description: '', agentId: 'b' }, back('bg', 'Async agent launched'));
   message('ticket-1', 'Lead', 'Beta', 'ask', 'Slow one', { at: new Date(now - 35_000).toISOString() });
   lines('Lead', back('1', 'It works on: ticket'), says('Later'), end);
-  const second = lines('Lead', user('Something else'), call('late', 'Bash', { command: 'make' }, 'bg'), back('late'), call('own', 'Bash', { command: 'npm run lint' }), back('own'), { type: 'subagent', callId: 'bg', status: 'done', description: '', text: 'Built' }, says('Linted'), end);
+  const second = lines('Lead', user('Something else'), call('late', 'Bash', { command: 'make' }, 'bg'), back('late'), call('own', 'Bash', { command: 'npm run lint\n\nnpm run typecheck\nnpm test' }), back('own'), { type: 'subagent', callId: 'bg', status: 'done', description: '', text: 'Built' }, says('Linted'), end);
   message('t1-answer', 'Beta', 'Lead', 'answer', 'It is 7', { replyTo: 'ticket-1' });
   lines('Lead', letter('Beta', 'It is 7', 'Answer to your ask, ticket ticket-1] '), call('w', 'Write', { file_path: '/r/seven' }), back('w'), says('Seven'), end);
   expect(drawn(await read({ chatId: 'Lead', seq: first }))).toEqual([
@@ -134,7 +134,7 @@ it('gives an answer and an agent that come after the next order to the order tha
     '    command Lead: make [done]',
     '  file Lead: /r/seven [done change]',
   ]);
-  expect(drawn(await read({ chatId: 'Lead', seq: second }))).toEqual(['order Lead: Something else [done]', '  command Lead: npm run lint [done]']);
+  expect(drawn(await read({ chatId: 'Lead', seq: second }))).toEqual(['order Lead: Something else [done]', '  command Lead: npm run lint … 2 more lines [done]']);
   expect(drawn(await read({ chatId: 'Lead' }))[0]).toBe('order Lead: Ask Beta [done]'); // the last turn was for the first order
 });
 

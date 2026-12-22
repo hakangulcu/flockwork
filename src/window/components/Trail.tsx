@@ -5,19 +5,25 @@ import type { EngineEvent, Id, Trail, TrailDetail, TrailOf, TrailStep } from '..
 import { appWords, readIncoming } from '../exchanges';
 import { preview } from '../markdown';
 import { Model, askedTo, clock, shortPath, tok } from '../model';
-import { buildRows, diffStats, windowRange, type Row, type ToolCall } from '../rows';
+import { buildRows, diffStats, toolName, windowRange, type Row, type ToolCall } from '../rows';
+import { callKind } from '../../shared/trail';
 import type { Connection } from '../state/client';
-import { FILTERS, STATE_DOT, STATE_WORDS, didOf, inFolder, isPart, opensAt, took, trailLines, verbOf, type TrailFilter, type TrailLine } from '../trail';
+import { FILTERS, STATE_DOT, STATE_WORDS, didOf, inFolder, isPart, isRun, lineOf, opensAt, took, trailLines, verbOf, whyFailed, type TrailFilter, type TrailLine } from '../trail';
 import { DiffView, Img, Long, type Run } from './chat';
+import { Icon } from './icons';
 import { Markdown } from './Markdown';
 import { Who } from './messages';
+import { Actions, Button, Chip, Empty, MessageBar, Segments, Sign, Word } from './parts';
 import { Tool } from './Terminal';
 import './trail.css';
 
 /* ---------- the view ---------- */
 
-const ROW = 28; // px, as in trail.css
+// px, as in trail.css: somebody who worked on it takes two lines, a step of theirs one.
+const heightOf = (l: TrailLine) => (isPart(l.step) ? 64 : 32);
 const OVER = 400;
+const DEEPEST = 8; // steps further in stand no further in
+const EDGE = 16; // above the first line and below the last
 const known = (s: TrailStep) => Date.parse(s.at) > 0; // a chat that never had an order has a step without a time
 const AGAIN_MS = 1_000; // the least time between two looks while the order goes on
 const FULL_MS = 3_000; // and between two looks at the chosen step in full
@@ -99,9 +105,9 @@ export function TrailView(props: { model: Model; conn: Connection; run: Run; of:
   const loaded = !!trail;
   useEffect(() => tree.current?.focus({ preventScroll: true }), [loaded]);
 
-  const lines = useMemo(() => (trail ? trailLines(trail, filter, folds) : []), [trail, filter, folds]);
+  const lines = useMemo(() => (trail ? trailLines(trail, filter, folds, picked) : []), [trail, filter, folds, picked]);
   const at = lines.findIndex((l) => l.step.id === picked);
-  const step = trail?.steps.find((s) => s.id === picked) ?? trail?.steps[0];
+  const step = lines[at]?.step ?? trail?.steps.find((s) => s.id === picked) ?? trail?.steps[0];
   const root = trail?.steps[0];
   const fold = (id: string, open: boolean) => setFolds((f) => new Map(f).set(id, open));
 
@@ -117,54 +123,40 @@ export function TrailView(props: { model: Model; conn: Connection; run: Run; of:
     else if (e.key === 'ArrowRight' && line?.kids) line.open || all ? go(at + 1) : fold(line.step.id, true);
     else if (e.key === 'ArrowLeft' && line) {
       if (line.kids && line.open && !all) fold(line.step.id, false);
-      else if (line.step.parentId) setPicked(line.step.parentId);
+      else go(lines.findLastIndex((l, i) => i < at && l.depth < line.depth));
     } else return;
     e.preventDefault();
   };
 
   return (
     <section className="trail" ref={box} aria-label="What happened">
-      <header className="cvh">
-        <button className="mini" title="Back to where you were (Esc)" onClick={onBack}>
-          ← Back
-        </button>
-        <div>
-          <h2>What happened</h2>
-          <p>
-            {root ? (
-              <>
-                {(known(root) ? [STATE_WORDS[root.state], took(root.ms ?? (trail!.live ? now - Date.parse(root.at) : null)), `since ${clock(root.at)}`, preview(root.text)] : (root.notes ?? [])).filter(Boolean).join(' · ')}
-              </>
-            ) : (
-              'Reading…'
-            )}
-          </p>
-        </div>
-        <div className="seg" role="group" aria-label="Show">
-          {FILTERS.map((f) => {
+      <header className="trail-h">
+        <h1>What happened</h1>
+        <p>
+          {root
+            ? (known(root) ? [STATE_WORDS[root.state], took(root.ms ?? (trail!.live ? now - Date.parse(root.at) : null)), `since ${clock(root.at)}`, preview(root.text)] : (root.notes ?? [])).filter(Boolean).join(' · ')
+            : !error && 'Reading…'}
+        </p>
+        <Segments
+          className="on-back"
+          label="Show"
+          value={filter}
+          onChoose={setFilter}
+          options={FILTERS.map((f) => {
             const n = f.id === 'all' ? 0 : (trail?.steps.filter((s) => s.tags?.includes(f.id as never)).length ?? 0);
-            return (
-              <button key={f.id} aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>
-                {f.label}
-                {n > 0 && ` ${n}`}
-              </button>
-            );
+            return { value: f.id, label: n > 0 ? `${f.label} ${n}` : f.label };
           })}
-        </div>
+        />
+        <Button title="Back to where you were (Esc)" onClick={onBack}>
+          Close
+        </Button>
       </header>
-      {error && !trail && (
-        <div className="empty">
-          <h2>The app could not read this</h2>
-          <p>{error}</p>
-        </div>
-      )}
+      {error && !trail && <Empty title="The app could not read this">{error}</Empty>}
       {trail && step && (
         <div className="trail-b">
           <div className="trail-l">
             {trail.notes.map((n) => (
-              <p key={n} className="note trail-n">
-                {n}
-              </p>
+              <MessageBar key={n}>{n}</MessageBar>
             ))}
             <TreeOf key={filter} box={tree} model={model} lines={lines} at={at} picked={picked} now={now} onPick={setPicked} onFold={fold} onKeyDown={keys} none={FILTERS.find((f) => f.id === filter)!.none} found={filter === 'all' || trail.steps.some((s) => s.tags?.includes(filter))} />
           </div>
@@ -178,7 +170,7 @@ export function TrailView(props: { model: Model; conn: Connection; run: Run; of:
 function TreeOf(props: { box: React.RefObject<HTMLDivElement | null>; model: Model; lines: TrailLine[]; at: number; picked: string | null; now: number; none: string; found: boolean; onPick(id: string): void; onFold(id: string, open: boolean): void; onKeyDown(e: React.KeyboardEvent): void }) {
   const { box, lines, at } = props;
   const [view, setView] = useState({ top: 0, height: 800 });
-  const { start, end, before, after } = windowRange(lines.map(() => ROW), view.top, view.height, OVER);
+  const { start, end, before, after } = windowRange(lines.map(heightOf), view.top, view.height, OVER);
   useLayoutEffect(() => {
     const b = box.current!;
     const ro = new ResizeObserver(() => setView({ top: b.scrollTop, height: b.clientHeight }));
@@ -189,8 +181,10 @@ function TreeOf(props: { box: React.RefObject<HTMLDivElement | null>; model: Mod
   useLayoutEffect(() => {
     const b = box.current!;
     if (at < 0) return;
-    if (at * ROW < b.scrollTop) b.scrollTop = at * ROW;
-    else if ((at + 1) * ROW > b.scrollTop + b.clientHeight) b.scrollTop = (at + 1) * ROW - b.clientHeight;
+    const top = lines.slice(0, at).reduce((y, l) => y + heightOf(l), 0);
+    const bottom = top + heightOf(lines[at]!) + 2 * EDGE;
+    if (top < b.scrollTop) b.scrollTop = top;
+    else if (bottom > b.scrollTop + b.clientHeight) b.scrollTop = bottom - b.clientHeight;
   }, [props.picked]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="trail-t" role="tree" aria-label="Steps" tabIndex={0} ref={box} aria-activedescendant={at < 0 ? undefined : `tr-${lines[at]!.step.id}`} onKeyDown={props.onKeyDown} onScroll={(e) => setView({ top: e.currentTarget.scrollTop, height: e.currentTarget.clientHeight })}>
@@ -199,7 +193,7 @@ function TreeOf(props: { box: React.RefObject<HTMLDivElement | null>; model: Mod
         <Line key={l.step.id} {...props} l={l} on={l.step.id === props.picked} />
       ))}
       <div style={{ height: after }} aria-hidden="true" />
-      {!props.found && <p className="note trail-n">{props.none}</p>}
+      {!props.found && <p className="trail-none">{props.none}</p>}
     </div>
   );
 }
@@ -207,14 +201,24 @@ function TreeOf(props: { box: React.RefObject<HTMLDivElement | null>; model: Mod
 function Line({ model, l, on, now, onPick, onFold }: { model: Model; l: TrailLine; on: boolean; now: number; onPick(id: string): void; onFold(id: string, open: boolean): void }) {
   const { step: s } = l;
   const part = isPart(s);
-  const verb = verbOf(s);
+  const run = isRun(s);
+  const verb = run || s.kind === 'ask' || s.kind === 'agent' || s.kind === 'order' ? '' : verbOf(s);
   const time = s.state === 'working' || s.state === 'waiting' ? took(now - Date.parse(s.at)) : took(s.ms);
-  const mono = ['command', 'commit', 'file', 'tool', 'permission', 'refused'].includes(s.kind);
+  const mono = !run && ['command', 'commit', 'file', 'tool', 'permission', 'refused'].includes(s.kind);
   const chat = model.named(s.chatId);
   // Waiting for another chat is not waiting for the user.
   const dot = s.state === 'waiting' && isPart(s) && chat?.state === 'waiting_for_chat' ? 'blocked' : STATE_DOT[s.state];
   const text = mono && s.kind !== 'file' ? s.text : s.kind === 'file' ? shortPath(inFolder(s.text, chat?.cwd)) : preview(s.text) || (s.kind === 'order' ? 'The order is not in the app' : '');
-  const tokens = s.tokens && s.tokens.input + s.tokens.output;
+  const who = s.kind === 'agent' ? <b className="whom"><span>{s.name}</span></b> : (part || s.kind === 'opened' || s.kind === 'interrupt') && <Who model={model} id={s.chatId} />;
+  const gist = (
+    <span className={'gist' + (mono ? ' code' : '')} title={s.kind === 'agent' ? s.name : text}>
+      {l.now && s.now ? s.now : s.kind === 'agent' ? `Agent of ${chat?.name ?? 'a closed chat'}` : text}
+    </span>
+  );
+  const kind = s.agentKind && s.agentKind !== s.name && <Chip small>{s.agentKind}</Chip>;
+  const words = s.kind === 'permission' || s.kind === 'question' ? 'user' : ''; // what the user decided
+  // A failed one says so in a word, but for those whose verb does.
+  const bad = s.state === 'failed' && ['order', 'agent', 'ask', 'tell', 'started', 'command', 'commit', 'tool'].includes(s.kind);
   return (
     <div
       id={`tr-${s.id}`}
@@ -223,40 +227,57 @@ function Line({ model, l, on, now, onPick, onFold }: { model: Model; l: TrailLin
       aria-level={l.depth + 1}
       aria-selected={on}
       aria-expanded={l.kids ? l.open : undefined}
-      style={{ '--d': Math.min(l.depth, 10) } as React.CSSProperties}
+      style={{ '--d': Math.min(l.depth, DEEPEST) } as React.CSSProperties}
       onClick={() => onPick(s.id)}
       onDoubleClick={() => l.kids && onFold(s.id, !l.open)}
     >
-      <span
-        className="chev"
-        aria-hidden="true"
-        onClick={(e) => {
-          if (!l.kids) return;
-          e.stopPropagation();
-          onFold(s.id, !l.open);
-        }}
-      >
-        {l.kids ? (l.open ? '▾' : '▸') : ''}
-      </span>
-      {part || !['done', 'stopped'].includes(s.state) ? <i className={'st ' + dot} title={STATE_WORDS[s.state]} /> : <i className="trail-dot" />}
-      {s.kind === 'said' && s.by !== 'user' && <Who model={model} id={s.by} />}
-      {verb && <span className="verb">{verb}</span>}
-      {s.kind === 'agent' ? <b className="whom">{s.name}</b> : (part || s.kind === 'opened' || s.kind === 'interrupt') && <Who model={model} id={s.chatId} />}
-      {s.agentKind && s.agentKind !== s.name && <span className="tag">{s.agentKind}</span>}
-      <span className={'gist' + (mono ? ' code' : '')} title={s.kind === 'agent' ? s.name : text}>
-        {l.now && s.now ? s.now : s.kind === 'agent' ? '' : text}
-      </span>
-      {s.lines && (
-        <span className="trail-m">
-          <span className="add">+{s.lines.added}</span> <span className="del">−{s.lines.removed}</span>
+      {l.rails.slice(0, DEEPEST).map((on, k) => on && <i key={k} className="rail" style={{ '--k': k } as React.CSSProperties} />)}
+      {l.depth > 0 && <i className="rail turn" style={{ '--k': Math.min(l.depth, DEEPEST) - 1 } as React.CSSProperties} />}
+      {l.kids && l.open && <i className="rail down" style={{ '--k': Math.min(l.depth, DEEPEST) } as React.CSSProperties} />}
+      <div className="box">
+        {part || !['done', 'stopped'].includes(s.state) ? <Sign is={dot} title={STATE_WORDS[s.state]} /> : words ? <Icon name="person" /> : <i className="trail-dot" />}
+        {part ? (
+          <div className="two">
+            <div>
+              {verb && <span className="verb">{verb}</span>}
+              {who}
+              {kind}
+            </div>
+            {gist}
+          </div>
+        ) : (
+          <>
+            {s.kind === 'said' && s.by !== 'user' && <Who model={model} id={s.by} />}
+            {verb && <span className="verb">{verb}</span>}
+            {who}
+            {gist}
+          </>
+        )}
+        {s.lines && <Lines {...s.lines} />}
+        {s.count && <span className="trail-m">{s.kind === 'file' ? `${s.count} edits` : `${s.count} times`}</span>}
+        {bad && <Word is="crashed">Failed</Word>}
+        {time && <time>{time}</time>}
+        <span
+          className={'fold-at' + (l.open ? ' open' : '')}
+          aria-hidden="true"
+          onClick={(e) => {
+            if (!l.kids) return;
+            e.stopPropagation();
+            onFold(s.id, !l.open);
+          }}
+        >
+          {l.kids && <Icon name="chevron" />}
         </span>
-      )}
-      {s.count && <span className="trail-m">{s.kind === 'file' ? `${s.count} edits` : `${s.count} times`}</span>}
-      {!!tokens && tokens >= 1000 && <span className="trail-m">{tok(tokens)} tokens</span>}
-      {time && <time>{time}</time>}
+      </div>
     </div>
   );
 }
+
+const Lines = ({ added, removed }: { added: number; removed: number }) => (
+  <span className="trail-m">
+    <span className="add">+{added}</span> <span className="del">−{removed}</span>
+  </span>
+);
 
 /* ---------- the chosen step ---------- */
 
@@ -307,50 +328,54 @@ function Detail({ model, conn, run, of, trail, step, now, onHistory, onOpenChat,
     step.count && (step.kind === 'file' ? `${step.count} edits` : `${step.count} times`),
   ].filter(Boolean);
   return (
-    <div className="trail-d scroll" tabIndex={0} aria-label="The chosen step">
+    <div className="trail-d" tabIndex={0} aria-label="The chosen step">
       <header>
-        <h3>
-          {step.kind === 'agent' ? (
-            <>
-              <span className="verb">Agent</span>
-              <b>{step.name}</b>
-              <span className="verb">of</span>
-              <Who model={model} id={step.chatId} />
-            </>
-          ) : step.kind === 'order' ? (
-            <>
-              <Who model={model} id={step.by} />
-              <span className="verb">gave an order to</span>
-              <Who model={model} id={step.chatId} />
-            </>
-          ) : (
-            <>
-              {step.by !== 'user' && <Who model={model} id={step.by} />}
-              {step.by !== 'user' || !verbOf(step).startsWith('you') ? <span className="verb">{step.kind === 'reads' ? 'only read' : verbOf(step)}</span> : <b>{verbOf(step).replace('you', 'You')}</b>}
-              {(part || step.kind === 'opened' || step.kind === 'interrupt') && <Who model={model} id={step.chatId} />}
-            </>
-          )}
-        </h3>
-        {left && (
-          <button className="mini" title={`${left.name} was closed and is off the map. History can go on with it here.`} onClick={onHistory}>
-            Find it in History
-          </button>
-        )}
-        {place && !left && (
-          <button className="mini" disabled={!target} title={target ? `Open ${target.name} at this place` : 'This chat is not in the app any more: Import can bring it back.'} onClick={() => onOpenChat(place.chatId, place.seq, step.id)}>
-            {target ? 'Open the chat here' : 'The chat was removed'}
-          </button>
-        )}
-        {step.more && step.parentId && step.id.startsWith('m:') && (
-          <button className="mini" title="A trail of its own that begins at this step" onClick={() => onFrom({ messageId: step.id.slice(2), only: true }, step.id)}>
-            Show what it did
-          </button>
-        )}
-        {letter && step.rows?.messageId && (
-          <button className="mini" title="What the chat that wrote this was doing" onClick={() => onFrom({ messageId: step.rows!.messageId! }, step.id)}>
-            Show its own trail
-          </button>
-        )}
+        <div>
+          <h2>
+            {step.kind === 'agent' ? (
+              <>
+                <span className="verb">Agent</span>
+                <b>{step.name}</b>
+                <span className="verb">of</span>
+                <Who model={model} id={step.chatId} />
+              </>
+            ) : step.kind === 'order' ? (
+              <>
+                <Who model={model} id={step.by} />
+                <span className="verb">gave an order to</span>
+                <Who model={model} id={step.chatId} />
+              </>
+            ) : (
+              <>
+                {step.by !== 'user' && <Who model={model} id={step.by} />}
+                {step.by !== 'user' || !verbOf(step).startsWith('you') ? <span className="verb">{isRun(step) ? step.text.replace('Ran', 'ran') : step.kind === 'reads' ? 'only read' : ONE[step.kind] && step.by !== 'user' ? ONE[step.kind] : verbOf(step)}</span> : <b>{verbOf(step).replace('you', 'You')}</b>}
+                {(part || step.kind === 'opened' || step.kind === 'interrupt') && <Who model={model} id={step.chatId} />}
+              </>
+            )}
+          </h2>
+          <Actions>
+            {left && (
+              <Button small title={`${left.name} was closed and is off the map. History can go on with it here.`} onClick={onHistory}>
+                Find it in History
+              </Button>
+            )}
+            {place && !left && (
+              <Button small disabled={!target} title={target ? `Open ${target.name} at this place` : 'This chat is not in the app any more: Import can bring it back.'} onClick={() => onOpenChat(place.chatId, place.seq, step.id)}>
+                {target ? 'Open the chat here' : 'The chat was removed'}
+              </Button>
+            )}
+            {step.more && step.parentId && step.id.startsWith('m:') && (
+              <Button small title="A trail of its own that begins at this step" onClick={() => onFrom({ messageId: step.id.slice(2), only: true }, step.id)}>
+                Show what it did
+              </Button>
+            )}
+            {letter && step.rows?.messageId && (
+              <Button small title="What the chat that wrote this was doing" onClick={() => onFrom({ messageId: step.rows!.messageId! }, step.id)}>
+                Show its own trail
+              </Button>
+            )}
+          </Actions>
+        </div>
         <p>{facts.join(' · ')}</p>
         {step.fromFile && <p>Read from its session file: this ran outside the app.</p>}
         {step.why && <p>Why this chat: {step.why}</p>}
@@ -372,16 +397,16 @@ function Detail({ model, conn, run, of, trail, step, now, onHistory, onOpenChat,
       {got && (
         <>
           {did.files.length > 0 && (
-            <Section title="Files changed" n={did.files.length}>
+            <Section title={`Changed ${many(did.files.length, 'file')}`}>
               {did.files.map((f) => (
                 <Changed key={f.path} id={step.id} {...f} name={shortPath(inFolder(f.path, cwd))} run={run} open={!part} />
               ))}
             </Section>
           )}
-          <Calls title="Commands" id={step.id} calls={did.commands} run={run} />
-          <Calls title="Other tools" id={step.id} calls={did.tools} run={run} />
+          <Calls title={`Ran ${many(did.commands.length, 'command')}`} id={step.id} calls={did.commands} run={run} open={!part} />
+          <Calls title={`Used ${many(did.tools.length, 'other tool')}`} id={step.id} calls={did.tools} run={run} open={!part} />
           {others.length > 0 && (
-            <Section title="Asked and noted" n={others.length}>
+            <Section title="Asked and noted">
               {others.map((r) => (
                 <p key={r.key} className={r.kind === 'error' ? 'trail-o bad' : 'trail-o'}>
                   {said(r)}
@@ -389,16 +414,16 @@ function Detail({ model, conn, run, of, trail, step, now, onHistory, onOpenChat,
               ))}
             </Section>
           )}
-          {did.reads.length > 0 && <Reads reads={did.reads.map((r) => ({ ...r, text: shortPath(inFolder(r.text, cwd)) }))} all={!part} />}
+          {did.reads.length > 0 && <Reads reads={did.reads.map((r) => ({ ...r, text: shortPath(inFolder(r.text, cwd)) }))} open={!part} />}
           {got.cut && (
             <p className="note">
               Long texts are cut here.{' '}
               {whole ? (
                 'Open the chat to see them whole.'
               ) : (
-                <button className="more" onClick={() => setWhole(true)}>
+                <Button small onClick={() => setWhole(true)}>
                   Show all
-                </button>
+                </Button>
               )}
             </p>
           )}
@@ -415,13 +440,13 @@ function Detail({ model, conn, run, of, trail, step, now, onHistory, onOpenChat,
   );
 }
 
-function Section({ title, n, children }: { title: string; n?: number; children: React.ReactNode }) {
+const many = (n: number, what: string) => `${n} ${what}${n === 1 ? '' : 's'}`;
+const ONE: Partial<Record<TrailStep['kind'], string>> = { command: 'ran a command', commit: 'ran a command', tool: 'used a tool', file: 'changed a file' };
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section>
-      <h4>
-        {title}
-        {!!n && <span>{n}</span>}
-      </h4>
+      <h3>{title}</h3>
       {children}
     </section>
   );
@@ -451,14 +476,11 @@ function Changed({ id, path, name, calls, run, open: first }: { id: string; path
   const failed = calls.filter((c) => c.status === 'failed').length;
   return (
     <div className="trail-f">
-      <button className="tl" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="chev">{open ? '▾' : '▸'}</span>
-        <span className="arg" title={path}>
-          {name}
-        </span>
-        {failed > 0 && <span className="bad">{failed === calls.length ? 'failed' : `${failed} failed`}</span>}
-        <span className="add">+{sum.added}</span>
-        <span className="del">−{sum.removed}</span>
+      <button className="trail-c" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <code title={path}>{name}</code>
+        {failed > 0 && <Word is="crashed">{failed === calls.length ? 'Failed' : `${failed} failed`}</Word>}
+        <Lines {...sum} />
+        <Icon name="chevron" />
       </button>
       {open && (
         <div className="term">
@@ -469,45 +491,72 @@ function Changed({ id, path, name, calls, run, open: first }: { id: string; path
   );
 }
 
-const FIRST = 12; // calls and files of a long list, until the user asks for all
-function Calls({ title, id, calls, run }: { title: string; id: string; calls: ToolCall[]; run: Run }) {
+// One call in one line; a click shows its whole text and what it printed.
+const CALL_SIGN = { running: 'working', ok: 'done', failed: 'crashed', stopped: 'paused' } as const;
+function Call({ t, run, open: first }: { t: ToolCall; run: Run; open: boolean }) {
+  const [open, setOpen] = useState(first);
+  const { text, more } = lineOf(t);
+  const time = t.endAt ? took(Date.parse(t.endAt) - Date.parse(t.at)) : '';
+  return (
+    <div className="trail-f">
+      <button className="trail-c" aria-expanded={open} title={text} onClick={() => setOpen(!open)}>
+        <Sign is={CALL_SIGN[t.status]} title={{ running: 'Running', ok: 'Done', failed: 'Failed', stopped: 'Stopped before it finished' }[t.status]} />
+        <code>
+          {callKind(t.name, t.input) === 'tool' && `${toolName(t.name)} `}
+          {text}
+        </code>
+        {more > 0 && <span className="trail-m">{more} more {more === 1 ? 'line' : 'lines'}</span>}
+        {t.status === 'failed' ? <span className="bad">{whyFailed(t)}</span> : <span className="trail-m">{t.status === 'running' ? 'Running' : t.status === 'stopped' ? 'Stopped before it finished' : time}</span>}
+        <Icon name="chevron" />
+      </button>
+      {open && (
+        <div className="term">
+          <Tool t={t} run={run} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+const FEW = 6; // calls of a long list, until the user asks for all: what went wrong or goes on, and the last ones
+function Calls({ title, id, calls, run, open }: { title: string; id: string; calls: ToolCall[]; run: Run; open: boolean }) {
   const [all, setAll] = useState(false);
   if (!calls.length) return null;
-  const hidden = all ? 0 : Math.max(0, calls.length - FIRST);
+  const loud = calls.filter((t) => t.status !== 'ok');
+  const rest = calls.filter((t) => t.status === 'ok');
+  const shown = new Set(all || calls.length <= FEW + 1 ? calls : [...loud, ...rest.slice(Math.min(rest.length, Math.max(0, rest.length - Math.max(0, FEW - loud.length))))]);
+  const hidden = calls.length - shown.size;
   return (
-    <Section title={title} n={calls.length}>
-      <div className="term">
-        {hidden > 0 && (
-          <button className="more" onClick={() => setAll(true)}>
-            Show {hidden} earlier
-          </button>
-        )}
-        {calls.slice(hidden).map((t) => (
-          <Tool key={`${id}:${t.key}`} t={t} run={run} />
-        ))}
-      </div>
+    <Section title={title}>
+      {calls.map((t) => shown.has(t) && <Call key={`${id}:${t.key}`} t={t} run={run} open={open && calls.length === 1} />)}
+      {hidden > 0 && (
+        <Button small className="more" onClick={() => setAll(true)}>
+          {hidden} more, all of them finished
+        </Button>
+      )}
     </Section>
   );
 }
 
-function Reads({ reads, all: first }: { reads: { text: string; times: number }[]; all: boolean }) {
-  const [all, setAll] = useState(first);
+function Reads({ reads, open: first }: { reads: { text: string; times: number }[]; open: boolean }) {
+  const [open, setOpen] = useState(first);
   return (
-    <Section title="Pages and files read" n={reads.length}>
-      <ul className="trail-e">
-        {(all ? reads : reads.slice(0, FIRST)).map((r) => (
-          <li key={r.text} title={r.text}>
-            {r.text}
-            {r.times > 1 && <span> {r.times} times</span>}
-          </li>
-        ))}
-      </ul>
-      {!all && reads.length > FIRST && (
-        <button className="more" onClick={() => setAll(true)}>
-          Show {reads.length - FIRST} more
-        </button>
+    <section>
+      <button className="trail-o-h" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <h3>Read {many(reads.length, 'page or file').replace('page or files', 'pages and files')}</h3>
+        <Icon name="chevron" />
+      </button>
+      {open && (
+        <ul className="trail-e">
+          {reads.map((r) => (
+            <li key={r.text} title={r.text}>
+              {r.text}
+              {r.times > 1 && <span> {r.times} times</span>}
+            </li>
+          ))}
+        </ul>
       )}
-    </Section>
+    </section>
   );
 }
 
