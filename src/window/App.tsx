@@ -38,6 +38,7 @@ import { preview } from './markdown';
 import { Model, awaitsAnswer, goesOnNow, isRunning, readNow, withoutProject } from './model';
 import { wholeTask } from './trail';
 import type { PaletteAction } from './palette';
+import { keepFocus } from './focus';
 import { heldAgain, matchShortcut } from './shortcuts';
 import type { Connection, ConnectionStatus } from './state/client';
 import { initialState, reduce, sameScope } from './state/reducer';
@@ -665,6 +666,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     addEventListener('keydown', once, true); // before everything else that takes keys
     return () => removeEventListener('keydown', once, true);
   }, []);
+  useEffect(keepFocus, []);
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -728,6 +730,10 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         }
         case 'zoom':
         case 'undo': {
+          if (hit.kind === 'undo' && undos[0]) {
+            e.preventDefault();
+            return undos[0].undo?.(); // what was removed just now, before what was moved on the map
+          }
           if (!mapShows || (NEXT && hit.kind === 'undo')) return; // nothing is carried by hand on the new map
           e.preventDefault();
           if (NEXT) return zoomNext(hit.kind === 'zoom' ? hit.dir : 'fit');
@@ -983,11 +989,11 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         </div>
       )}
       <div className="undos">
-        {undos.map((t) => (
+        {undos.map((t, i) => (
           <div key={t.id} className="toast" role="status" onMouseEnter={t.pause} onMouseLeave={t.resume} onFocus={t.pause} onBlur={t.resume}>
             <span>{t.text}</span>
-            <Button small onClick={t.undo}>
-              Undo
+            <Button small aria-keyshortcuts={i ? undefined : 'Meta+Z'} onClick={t.undo}>
+              Undo{!i && <kbd>⌘Z</kbd>}
             </Button>
           </div>
         ))}

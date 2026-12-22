@@ -192,7 +192,8 @@ They are never captured inside text fields, dialogs or a CLI's own screen.
 | `Cmd+N` | Open **New chat**; `Cmd+Return` in it starts the chat |
 | `Cmd+,` | Open **Settings** |
 | `Cmd+0` / `Cmd++` / `Cmd+-` | Fit or zoom the map; elsewhere, the size of everything |
-| `Cmd+Z` | On the map of a project: take back what you moved last |
+| `Cmd+Z` | Take back what you just removed, while its **Undo** shows; else, on the map of a project, what you moved last |
+| `Cmd+T` | Leave a CLI's own screen, which gets all other keys: to the chat, or to the button above the screen |
 | `Cmd+Option+[` / `Cmd+Option+]` | Fold or unfold every open task in the project |
 | Arrow keys, `Enter` | On Home: go through the cards and lines, and open one. On the map: go from card to card along the tree, open the chat. In the sidebar: move and fold rows |
 | `+` / `-` / `0` | On the map: zoom, fit |
