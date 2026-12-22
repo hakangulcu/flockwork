@@ -4,7 +4,7 @@ import type { Account, Chat, Id, MergeState, Project, Task, UserQuestion } from 
 import { OWN_REQUESTS, accountProblem } from '../shared/protocol';
 import { agentsAtWork } from '../shared/describe';
 import { workingAgents } from './agents';
-import { Model, accountIsFull, asksThere, clock, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, modelIsFull, modelLimitLabel, resetTime, span, stepText, type Shape } from './model';
+import { LOW_LEFT, Model, accountIsFull, asksThere, clock, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, modelIsFull, modelLimitLabel, resetTime, span, stepText, type Shape } from './model';
 import { literal, textIsAll } from './literal';
 import { asSettings } from './settingsName';
 import { needsDetail } from './triage';
@@ -37,7 +37,7 @@ export interface NeedCard {
   ask: { requestId: string; questions: UserQuestion[]; raw: string | null } | null;
   can: 'stop' | 'restart' | null;
   move: { id: Id; name: string } | null; // an account with room, for a chat at its limit
-  open: 'Look' | 'Show' | 'Open';
+  open: 'Look' | 'Show' | 'Open' | 'See what it asks';
 }
 
 const SHORT = 400; // a longer command never fits on a card
@@ -127,7 +127,7 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
         const more = ask.questions.length - 1;
         return { ...card, text: (ask.questions[0]?.question ?? 'It asked a question the app could not read.') + (more > 0 ? ` And ${lower(counted(more, 'more question', 'more questions'))}.` : ''), ask };
       }
-      if (asksThere(c)) return { ...card, text: `Answer it in ${c.found === 'terminal' ? 'its terminal window' : foundPlace(c, 'its')}.`, open: 'Show' };
+      if (asksThere(c)) return { ...card, text: `It has waited for your answer in ${c.found && c.found !== 'terminal' ? foundPlace(c, 'its') : 'its terminal window'} for ${span(model.now - Date.parse(c.step!.since))}.`, open: 'See what it asks' };
       if (c.needs?.length && c.state !== 'asked_you') return { ...card, word: 'Needs you', text: ended(c.needs[0]!.what) };
       return { ...card, text: info.doing.replace(/^Asked you: /, '') };
     }
@@ -199,7 +199,7 @@ function rowOf(model: Model, c: Chat, task: Task | null, does: string): WorkRow 
   return { key: task ? `t:${task.id}` : c.id, name: task?.name ?? c.name, account: { name, look }, state: model.dot(c), says: model.label(c), does, chatId: c.id, taskId: task?.id ?? null, projectId: c.projectId };
 }
 
-const inTerminal = (c: Chat) => (c.found ? !c.closedAt && c.found !== 'command' : c.openElsewhere && !c.taskId);
+const inTerminal = (model: Model, c: Chat) => model.standsIn(c) === 'terminals' && !c.closedAt;
 
 // One line for each task in which a chat works that does not need the user, in the order of the tasks, and then the chats at work outside a task.
 export function tasksAtWork(model: Model, chats: readonly Chat[]): WorkRow[] {
@@ -207,13 +207,13 @@ export function tasksAtWork(model: Model, chats: readonly Chat[]): WorkRow[] {
   const order = new Map(model.projects.map((p, i) => [p.id, i]));
   const tasks = model.tasks.filter((t) => t.status === 'open').sort((a, b) => (order.get(a.projectId) ?? 0) - (order.get(b.projectId) ?? 0));
   const rows = tasks.flatMap((t): WorkRow[] => {
-    const own = working.filter((c) => c.taskId === t.id && !c.found);
+    const own = working.filter((c) => model.standsIn(c) === t.id);
     if (!own.length) return [];
     const agents = own.reduce((n, c) => n + workingAgents(c).length, 0);
     const shown = own.reduce((a, b) => (workingAgents(b).length - workingAgents(a).length || Number(b.isCoder) - Number(a.isCoder)) > 0 ? b : a);
     return [rowOf(model, shown, t, agents ? agentsAtWork(agents) : doesNow(model, shown))];
   });
-  const shared = working.filter((c) => !c.taskId && !c.found && !inTerminal(c));
+  const shared = working.filter((c) => model.standsIn(c) === 'shared');
   return [...rows, ...shared.map((c) => chatRow(model, c))];
 }
 
@@ -223,9 +223,10 @@ function chatRow(model: Model, c: Chat): WorkRow {
   return rowOf(model, c, null, agents ? agentsAtWork(agents) : rests ? `Quiet for ${span(model.now - Date.parse(c.lastTurnAt!))}` : doesNow(model, c));
 }
 
-// What is open in the user's own terminals: at work first. Not what already stands under "needs you".
+// What is open in the user's own terminals: at work first. Not what already stands under "needs you". What a command of a chat
+// there runs is no window of the user's: it is here only while it works.
 export function inTerminals(model: Model, chats: readonly Chat[]): WorkRow[] {
-  const open = chats.filter((c) => inTerminal(c) && !model.needsYou(c));
+  const open = chats.filter((c) => inTerminal(model, c) && !model.needsYou(c) && (c.found !== 'command' || isWorking(c)));
   return [...open.filter(isWorking), ...open.filter((c) => !isWorking(c))].map((c) => chatRow(model, c));
 }
 
@@ -356,9 +357,37 @@ export function fullUntil(model: Model, a: Account): string | null {
   return ends.sort().at(-1) ?? '';
 }
 
-// One sentence, only when it matters: an account is full, or a chat went on in another one. With nothing to do: what goes on.
-export function sentence(model: Model, chats: readonly Chat[], needs: number, atWork: number, since: string): string {
+const STALE = 6 * 60 * MIN; // an older reading says how much was left, not how much there is
+
+// The windows of its limits that go on now, as far as the last reading knows.
+const windowsNow = (model: Model, a: Account) => limitsText(a, model.limits(a.id), model.now).parts.filter((w) => !w.resetsAt || Date.parse(w.resetsAt) > model.now);
+
+// Nothing says that it cannot be used now, or soon not any more.
+function hasRoom(model: Model, a: Account): boolean {
+  const l = model.limits(a.id);
+  if (!l || !model.usableAccounts.includes(a) || accountIsFull(l, model.now) || !limitsText(a, l, model.now).parts.length) return false;
+  const windows = windowsNow(model, a);
+  return windows.every((w) => w.left >= LOW_LEFT) && (!windows.length || model.now - Date.parse(l.updatedAt) <= STALE);
+}
+
+// What goes on: how many chats work, and what the user should know about the accounts.
+export function sentence(model: Model, chats: readonly Chat[], needs: number, since: string): string {
   if (model.offline) return '';
+  const works = chats.filter((c) => model.dot(c) === 'working');
+  const places = new Set(works.map((c) => c.projectId)).size;
+  const used = model.accounts.filter((a) => a.provider !== 'local');
+  const room = used.length > 1 && used.every((a) => hasRoom(model, a));
+  const goesOn = `${works.length ? counted(works.length, 'chat') : needs ? 'Nothing else' : 'Nothing'} ${works.length > 1 ? 'are' : 'is'} at work${places > 1 ? ` in ${places} projects` : ''}${room ? ', and every account has room' : ''}.`;
+  const low = used.flatMap((a) => {
+    const windows = model.usableAccounts.includes(a) && fullUntil(model, a) === null ? windowsNow(model, a).filter((w) => w.left < LOW_LEFT) : [];
+    const said = windows.map((w, i) => `${w.left}% of its ${w.label === 'week' ? 'week' : '5 hours'}${i ? '' : ' left'}${w.resetsAt ? ` (resets ${resetTime(w.resetsAt, model.now)})` : ''}`);
+    return said.length ? [`${a.name} has ${joined(said)}.`] : [];
+  });
+  return [goesOn, fullOrMoved(model, chats, since), ...low].filter(Boolean).join(' ');
+}
+
+// An account is full, or a chat went on in another one because of that.
+function fullOrMoved(model: Model, chats: readonly Chat[], since: string): string {
   const moved = chats.filter((c) => c.moved?.why === 'limit' && model.live(c));
   const went = (list: Chat[]) => {
     const to = [...new Set(list.map((c) => model.account(c.accountId).name))];
@@ -379,10 +408,7 @@ export function sentence(model: Model, chats: readonly Chat[], needs: number, at
     const said = went(lately);
     return `${said[0]!.toUpperCase()}${said.slice(1)}, because ${joined([...new Set(lately.map((c) => model.account(c.moved!.fromAccountId).name))])} was full.`;
   }
-  if (needs) return '';
-  const used = model.usableAccounts.filter((a) => a.provider !== 'local');
-  const room = used.length > 1 && used.every((a) => limitsText(a, model.limits(a.id), model.now).parts.length);
-  return `${atWork ? counted(atWork, 'task') : 'Nothing'} ${atWork > 1 ? 'are' : 'is'} at work${room ? ', and every account has room' : ''}.`;
+  return '';
 }
 
 /* ---------- the first start ---------- */
@@ -399,7 +425,7 @@ export function foundFolders(model: Model): FoundFolder[] {
     .map((project) => ({
       project,
       chats: model.chats
-        .filter((c) => c.projectId === project.id && inTerminal(c))
+        .filter((c) => c.projectId === project.id && inTerminal(model, c) && c.found !== 'command')
         .map((c) => (asksThere(c) ? { ...chatRow(model, c), does: `Asks you in ${foundPlace(c, 'its')}` } : chatRow(model, c))),
     }))
     .filter((f) => f.chats.length)
@@ -432,7 +458,7 @@ export function homeOf(model: Model, view: string, merges: Merges, since: string
   const place = view === 'all' ? '' : ` in ${model.project(view)?.name ?? 'this project'}`;
   return {
     title: model.offline ? 'Not connected' : `${needs.length ? `${counted(needs.length, 'chat')} ${needs.length === 1 ? 'needs' : 'need'} you` : 'Nothing needs you'}${place}`,
-    line: sentence(model, chats, needs.length, tasks.length, since),
+    line: sentence(model, chats, needs.length, since),
     elsewhere: all.length - needs.length,
     needs,
     tasks,

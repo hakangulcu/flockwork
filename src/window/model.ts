@@ -77,8 +77,8 @@ export const needOf = (c: Chat): string | null => {
 export const foundPlace = (c: Chat, its = 'a'): string => (c.found === 'claude_app' ? 'the Claude app' : c.found === 'other_app' ? 'another app' : c.found === 'command' ? 'a command' : `${its} terminal`);
 // The user waits in its panel to go on with it here: now, not yet, or it is no found chat of the map any more.
 export const goesOnNow = (c: Chat | undefined): boolean | null => (c?.found ? !!c.closedAt : null);
-// A found chat that asks the user something there.
-export const asksThere = (c: Chat) => !!c.found && c.step?.text === WAITS_FOR_USER;
+// A chat that is open outside the app, found there or one the app had already, and asks the user something there.
+export const asksThere = (c: Chat) => (!!c.found || c.openElsewhere) && c.step?.text === WAITS_FOR_USER;
 // The engine's words for that name a terminal window, also when it is open in an app.
 export const stepText = (c: Chat): string | undefined => (asksThere(c) ? `Waiting for your answer in ${foundPlace(c, 'its')}` : c.step?.text);
 // That shows in place of a rest. A chat that works, or in which something went wrong, shows this first.
@@ -87,7 +87,7 @@ const rests = (c: Chat) => c.state === 'idle' || c.state === 'finished_unread';
 // Its turn is over, but its agents go on.
 const agentsGoOn = (c: Chat) => rests(c) && workingAgents(c).length > 0;
 // At work now, also when only its agents are. One that waits for the user on its screen, such as at the question whether it
-// may trust the folder, is not; nor is a found chat that asks something where it is open.
+// may trust the folder, is not; nor is a chat that asks something where it is open outside the app.
 export const isWorking = (c: Chat) => (c.state === 'working' || agentsGoOn(c)) && !c.screenWaits && !asksThere(c);
 // Chats that would stop if the app quit now.
 export const isRunning = (c: Chat) =>
@@ -452,6 +452,9 @@ export function limitsText(_account: Account, l: AccountLimits | undefined, now:
   return { parts, asOf: old ? l.updatedAt : null, none: null };
 }
 
+// Less than this much left of an account's week or its 5 hours, in percent, is little.
+export const LOW_LEFT = 15;
+
 // The state as it is once a project is removed: its chats only name old messages, and a chat of another project that
 // one of them managed moves up.
 export function withoutProject(app: AppState, projectId: Id): AppState {
@@ -726,6 +729,25 @@ export class Model {
   live(c: Chat): boolean {
     const t = this.task(c.taskId);
     return !t || t.status !== 'done';
+  }
+  // Where a chat stands, on Home as on the map: in its task, among those open in the user's own terminals, or with the shared
+  // chats. One that a command started stands where the chat that ran the command does.
+  private readonly stands = new Map<Id, Id | 'terminals' | 'shared'>();
+  standsIn(c: Chat, path: readonly Id[] = []): Id | 'terminals' | 'shared' {
+    const known = this.stands.get(c.id);
+    if (known) return known;
+    const by = c.found === 'command' && !path.includes(c.id) ? this.chat(c.parentId) : undefined;
+    const task = this.task(c.taskId);
+    const at =
+      by && by.projectId === c.projectId && this.live(by)
+        ? this.standsIn(by, [...path, c.id])
+        : task?.status === 'open' || task?.status === 'suggested'
+          ? task.id
+          : c.found || c.openElsewhere
+            ? 'terminals'
+            : 'shared';
+    this.stands.set(c.id, at);
+    return at;
   }
   openTasks(projectId: Id): Task[] {
     return this.app.tasks.filter((t) => t.projectId === projectId && t.status === 'open');

@@ -92,7 +92,7 @@ function Wants({ model, c, name, act }: { model: Model; c: Chat; name: string | 
       {label}
     </RequestButton>
   );
-  const look = button(want === 'question' && !c.found ? 'Answer' : 'Look', () => act.open(c));
+  const look = button(want === 'question' && !c.found && !c.openElsewhere ? 'Answer' : 'Look', () => act.open(c));
   const p = want === 'permission' && model.infoOf(c).open[0];
   if (p) return <Asks key={p.requestId} id={c.id} p={p} of={model.infoOf(c).open.length} name={name} onMore={onMore} onAnswer={(allow) => act.answer(c, p.requestId, allow)} />;
   const buttons = [look];
