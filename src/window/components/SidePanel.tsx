@@ -46,6 +46,7 @@ export interface PanelProps {
   onToggleFold(taskId: Id, all?: boolean): void;
   starting: ReadonlySet<Id>; // suggested tasks being started
   onStartTask(taskId: Id): void;
+  onDismissTask(taskId: Id): void;
 }
 
 export function SidePanel(props: PanelProps) {

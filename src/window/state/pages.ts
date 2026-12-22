@@ -1,5 +1,6 @@
 // The new pages (Home, All projects, the map, the side), or the earlier ones, for as long as those are still here: a switch in
 // Settings. Read once: the window loads again to change it.
+import { dropPlace } from './session';
 import { read, write } from './sizes';
 
 const KEY = 'look:earlier';
@@ -8,6 +9,6 @@ if (NEXT && globalThis.document) document.documentElement.dataset.pages = 'new';
 
 export function setEarlier(on: boolean): void {
   write(KEY, on || null);
-  for (const k of ['sel', 'panel', 'full']) sessionStorage.removeItem(k); // the chat beside the earlier map: these pages open their own
+  dropPlace(['sel', 'panel', 'full']); // the chat beside the earlier map: these pages open their own
   location.reload();
 }
