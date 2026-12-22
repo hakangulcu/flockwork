@@ -374,6 +374,7 @@ it('shows a subagent and the one it started, with what they do and answer', asyn
     { parentId: null, name: 'Lead job', kind: 'research', state: 'working' },
     { parentId: agents()[0]!.id, name: 'Deep job', kind: 'self', state: 'working' },
   ]);
+  await until('its word', async () => (await said()).includes('done: AGENTS now')); // else their report is of that turn
   letAgentsEnd();
   await answered('all done');
   expect(agents().every((a) => a.state === 'done')).toBe(true);
