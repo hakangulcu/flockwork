@@ -11,7 +11,8 @@ export interface Word {
 }
 
 export interface Command {
-  words: Word[]; // its name first; none: only redirects
+  words: Word[]; // its name first; none: only redirects, or names that are set
+  sets: string[]; // the names that are set in front of it
   writes: Word[]; // the files that its output goes to
   cwd: string | null;
 }
@@ -33,13 +34,14 @@ const GOES_ON = new Set(['then', 'elif', 'else', 'do', '!', 'time']);
 const NOT_READ = new Set(['case', 'esac', 'select', 'function', 'coproc', 'repeat', 'foreach', 'always']);
 export const SETS_NAMES = new Set(['export', 'declare', 'typeset', 'local', 'readonly', 'read', 'unset', 'set', 'shift', 'getopts', 'mapfile', 'readarray', 'let']);
 const RUNS_HERE = new Set(['source', '.', 'eval']); // in this shell: whatever it does to the folder and the names holds
-const RENAMES = new Set(['alias', 'hash', 'enable', 'disable']); // a name may mean something else from there on
+const RENAMES = new Set(['alias', 'hash', 'enable', 'disable', 'setopt', 'unsetopt', 'shopt', 'emulate']); // the rest of the line may mean something else
+const CHANGES_READING = /^(?:IFS|CDPATH|cdpath)$/; // how a line falls into words, and where cd leads
 const DEEPEST = 20;
 
 // The commands in the order in which they stand, and the folder the shell is in after them. A command counts when the line
 // holds it, also after && or in an if.
 export function readShell(line: string, place: ShellPlace): { commands: Command[]; cwd: string | null } | null {
-  if (line.length > 100_000) return null;
+  if (line.length > 20_000) return null;
   const commands: Command[] = [];
   try {
     const cwd = new Reader(line, place, commands, 0).all();
@@ -135,7 +137,7 @@ class Reader {
 
   // A command runs here that is not read.
   private hidden(): void {
-    this.out.push({ words: [{ text: null, known: '', glob: false, raw: '' }], writes: [], cwd: this.cwd });
+    this.out.push({ words: [{ text: null, known: '', glob: false, raw: '' }], sets: [], writes: [], cwd: this.cwd });
   }
 
   private skipBodies(): void {
@@ -175,7 +177,7 @@ class Reader {
       this.i++;
       this.sub();
       const writes = this.words().writes;
-      if (writes.length) this.out.push({ words: [], writes, cwd: this.cwd });
+      if (writes.length) this.out.push({ words: [], sets: [], writes, cwd: this.cwd });
       return;
     }
     const first = /^(?:[a-z]+|[{}!])(?=[ \t\n;&|()<>]|$)/.exec(this.src.slice(this.i, this.i + 12))?.[0] ?? '';
@@ -186,7 +188,7 @@ class Reader {
       if (this.inside < 0) throw new Unsure();
       if (first === 'for') {
         const name = this.words().words[0]?.text;
-        if (!name) throw new Unsure();
+        if (!name || CHANGES_READING.test(name)) throw new Unsure();
         this.names.set(name, null);
       }
       return;
@@ -234,16 +236,19 @@ class Reader {
     while (words[0] && /^[A-Za-z_]\w*\+?=/.test(words[0].raw)) {
       const word = words.shift()!;
       const name = /^\w+/.exec(word.raw)![0];
+      if (CHANGES_READING.test(name)) throw new Unsure();
       sets.push([name, word.text === null || word.glob || /^(?:\+|=~)/.test(word.raw.slice(name.length)) ? null : word.text.slice(name.length + 1)]);
     }
-    if (words.length || writes.length) this.out.push({ words, writes, cwd: here });
+    if (words.length || writes.length || sets.length) this.out.push({ words, sets: sets.map(([n]) => n), writes, cwd: here });
     if (!words.length) return this.change(sets);
     const name = words[0]!.text;
     if (name !== null && RENAMES.has(name)) throw new Unsure();
+    if (name === 'set' && !words.slice(1).every((w) => /^(?:[-+][euxo]+|errexit|nounset|pipefail|xtrace)$/.test(w.text ?? ''))) throw new Unsure();
+    if (name !== null && SETS_NAMES.has(name) && words.some((w) => w.text === null || CHANGES_READING.test(w.text.split(/[=+]/)[0]!))) throw new Unsure();
     if (name === null || RUNS_HERE.has(name)) {
       if (name === 'eval' && words.length === 2 && words[1]!.text !== null) this.nested(words[1]!.text);
       this.forget();
-    } else if (SETS_NAMES.has(name)) this.change([...this.names.keys(), 'HOME'].map((x) => [x, null]));
+    } else if (SETS_NAMES.has(name) || name === 'printf') this.change([...this.names.keys(), 'HOME'].map((x) => [x, null]));
     else if (name === 'cd') this.change([], this.goes(words.slice(1)));
     else if (name === 'pushd' || name === 'popd') this.change([], null);
   }
@@ -269,6 +274,7 @@ class Reader {
   }
 
   private arithmetic(skip: number): void {
+    for (const name of this.names.keys()) this.names.set(name, null); // it can set them
     let open = 2;
     for (this.i += skip; open; this.i++) {
       const c = this.src[this.i];
@@ -380,6 +386,7 @@ class Reader {
       const m = /^\$\{[^{}'"`\\]*\}/.exec(rest);
       if (!m || m[0].includes('$(')) throw new Unsure();
       this.i += m[0].length;
+      if (m[0].includes('=')) for (const name of this.names.keys()) this.names.set(name, null);
       return null;
     }
     if (!inQuotes && rest[1] === "'") {
