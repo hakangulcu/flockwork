@@ -230,6 +230,11 @@ export class Store {
     return row ? String(row.id) : undefined;
   }
 
+  // Every account the app ever had, by its ID and key: also those that accounts.json does not list any more.
+  accountKeys(): { id: Id; key: string }[] {
+    return (this.db.prepare('SELECT id, key FROM accounts').all() as Row[]).map((r) => ({ id: String(r.id), key: String(r.key) }));
+  }
+
   putAccount(key: string, account: Account): void {
     this.db
       .prepare('INSERT INTO accounts (id, key, data) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET key = excluded.key, data = excluded.data')
