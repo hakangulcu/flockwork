@@ -1,0 +1,341 @@
+// What a limit has a chat do, for the cells of the table in src/engine/limit-state.ts that no other test has: something happens
+// between the limit and the end of its turn, while the app looks for an account, while the chat moves, or while it waits.
+import path from 'node:path';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { normalizedAccountKey } from '../../src/engine/accounts.js';
+import { parseSharingConsent } from '../../src/engine/sharing.js';
+import type { RuleSet, TranscriptItem } from '../../src/shared/protocol.js';
+import { gate, startHarness, type Harness, type TurnContext } from './harness.js';
+
+const ACCOUNTS = [
+  { name: 'Work', provider: 'claude' as const, configDir: null, look: { color: 'blue' as const, icon: 'briefcase' as const } },
+  { name: 'Personal', provider: 'claude' as const, configDir: '~/.claude-personal', look: { color: 'orange' as const, icon: 'person' as const } },
+];
+const FAR = '2099-01-01T00:00:00Z';
+const GO_ON = expect.stringContaining('Continue from where you left off');
+
+let h: Harness;
+let full: Record<string, string | null>; // each account here refuses every turn, with this reset time
+let looked: ReturnType<typeof gate>; // the app's reading of Personal waits for this
+let used: Record<string, number>; // what a reading says of an account
+
+const id = (name: string) => h.chat(name).id;
+const at = (name: string) => h.engine.snapshot().accounts.find((a) => a.id === h.chat(name).accountId)!.name;
+const prompts = (name: string) => h.turns.filter((t) => t.chat === name).map((t) => t.prompt);
+const done = (name: string) => h.turns.filter((t) => t.chat === name && t.result === 'done').length;
+const wait = (ms = 40) => new Promise((r) => setTimeout(r, ms));
+const send = (name: string, text: string) => h.cmd({ type: 'send', chatId: id(name), text });
+const tell = (from: string, chat: string, message: string) => h.engine.toolTell(id(from), { chat, message, reason: 'test' }).then((r) => r.text, (e: Error) => e.message);
+const failure = (what: Promise<unknown>) => what.then(() => 'it worked', (e: Error) => e.message);
+const read = (name: string) => (h.engine as unknown as { readings: { refreshLimits(a: unknown): Promise<void> } }).readings.refreshLimits(h.account(name));
+const transcript = async (name: string) => (await h.cmd<{ item: TranscriptItem }[]>({ type: 'get_transcript', chatId: id(name), afterSeq: 0 })).map((e) => e.item);
+
+function rule(mode: 'order' | 'off', names = ACCOUNTS.map((a) => a.name)): Promise<unknown> {
+  const accounts = names.map((n) => h.account(n).id);
+  const rules: RuleSet = {
+    scope: { level: 'app' }, allowedAccounts: null, allowedProviders: null, defaults: { accountId: null, model: null, effort: null },
+    mayPublish: null, maxChatAgeMinutes: null, handover: { mode, accounts }, text: '',
+  };
+  return h.cmd({ type: 'set_rules', rules });
+}
+
+// A chat works a little, and then hits the limit of its account while that is in `full`. `late`: what it does before its turn ends.
+function limited(name: string, late: (ctx: TurnContext) => unknown = () => {}): void {
+  h.scripts.set(name, async (_p, ctx) => {
+    if (!(at(name) in full)) return 'done';
+    ctx.emit({ type: 'works' });
+    ctx.emit({ type: 'account_limit', resetsAt: full[at(name)]! });
+    await late(ctx);
+    return '';
+  });
+}
+
+async function start(opts: Parameters<typeof startHarness>[0] = {}): Promise<void> {
+  h = await startHarness({ accounts: ACCOUNTS, askWaitMs: 100, ...opts });
+  h.claude.readLimits = async (a) => {
+    if (a.name === 'Personal') await looked.promise;
+    return { fiveHour: { usedPct: used[a.name] ?? 5, resetsAt: FAR }, weekly: { usedPct: 5, resetsAt: FAR } };
+  };
+}
+
+async function again(): Promise<void> {
+  const { dataDir } = h;
+  await h.close(true);
+  await start({ dataDir });
+}
+
+beforeEach(async () => {
+  full = { Work: FAR };
+  used = {};
+  looked = gate();
+  await start();
+  await h.setup({ A: 'Work', B: 'Work', Other: 'Personal' });
+  await rule('order');
+});
+afterEach(() => h.close());
+
+// A's turn is cut on Work, and the app looks for an account until `looked` opens.
+async function cut(): Promise<void> {
+  limited('A');
+  await send('A', 'the job');
+  await h.waitFor(() => h.turns.some((t) => t.chat === 'A' && t.result === ''), 'the cut');
+  await wait();
+}
+
+it('between the limit and the end of its turn: a message goes in front of the cut turn, a stop or a quit ends it all', async () => {
+  looked.open();
+  const ends = { A: gate(), B: gate() };
+  for (const name of ['A', 'B'] as const) limited(name, () => ends[name].promise);
+  await Promise.all([send('A', 'the job'), send('B', 'the job')]);
+  await h.waitFor(() => h.engine.snapshot().limits.some((l) => l.blockedUntil === FAR) && h.turns.length === 2, 'the limit');
+  await wait();
+  await send('A', 'also this');
+  await tell('Other', 'A', 'some news');
+  await h.cmd({ type: 'stop_chat', chatId: id('B') });
+  for (const g of Object.values(ends)) g.open();
+  await h.waitFor(() => done('A'), 'A goes on');
+  await wait();
+  expect(prompts('A')).toHaveLength(2);
+  expect(prompts('A')[1]).toMatch(/also this[^]*some news[^]*Continue from where you left off/);
+  expect([at('A'), at('B'), h.chat('B').state, prompts('B').length]).toEqual(['Personal', 'Work', 'stopped', 1]);
+
+  // Quit there: the next start of the app moves nothing and starts nothing.
+  const last = gate();
+  limited('B', () => last.promise);
+  full = { Work: FAR, Personal: FAR };
+  h.scripts.set('Other', (_p, ctx) => (ctx.emit({ type: 'account_limit', resetsAt: FAR }), last.promise.then(() => '')));
+  await send('Other', 'the job');
+  await h.waitFor(() => prompts('Other').at(-1) === 'the job', 'its turn');
+  await wait();
+  await again();
+  await wait();
+  expect([h.turns.length, h.chat('Other').state, at('Other')]).toEqual([0, 'finished_unread', 'Personal']);
+  last.open();
+});
+
+// A's turn was cut with the rule off, and the rule is on now: the app looks for an account for what waits.
+async function waitsAndLooks(): Promise<void> {
+  await rule('off');
+  limited('A');
+  await send('A', 'the job');
+  await h.waitFor(() => h.chat('A').state === 'account_limit', 'it waits');
+  await rule('order');
+}
+
+it.each([['a cut turn', cut], ['what waits', waitsAndLooks]])('while it looks for an account for %s: room on its own account starts nothing besides', async (_what, looks) => {
+  await looks();
+  await wait(5); // a reading counts when it began after the rejection
+  await read('Work');
+  await wait();
+  expect(prompts('A')).toHaveLength(1);
+  looked.open();
+  await h.waitFor(() => done('A'), 'it goes on');
+  await wait();
+  expect([at('A'), prompts('A')]).toEqual(['Personal', ['the job', GO_ON]]);
+});
+
+it('while it looks for an account for a cut turn: a quit refuses what waits, and nothing starts later', async () => {
+  await cut();
+  const [mine, theirs] = [failure(send('A', 'also this')), tell('Other', 'A', 'some news')];
+  await wait();
+  const next = again();
+  await wait();
+  looked.open(); // while the app closes
+  await next;
+  expect([await mine, await theirs]).toEqual(['The app is closing.', 'The app is closing.']);
+  await wait();
+  expect([h.turns.length, h.chat('A').state, at('A')]).toEqual([0, 'finished_unread', 'Work']);
+});
+
+it('while it looks for an account for a message: another one shares the move, and after a stop none arrives', async () => {
+  for (const name of ['A', 'B']) limited(name);
+  h.proc('Other').emit({ type: 'alive' });
+  looked.open();
+  await send('A', 'the job'); // so the app knows that Work is full
+  await h.waitFor(() => done('A'), 'A has moved');
+  looked = gate();
+  const now = Date.now() + 120_000; // the reading of Personal is old by now
+  await h.close(true);
+  await start({ dataDir: h.dataDir, now: () => now });
+  limited('B');
+  const sent = [send('B', 'one'), send('B', 'two'), tell('Other', 'B', 'three')];
+  await wait();
+  expect(prompts('B')).toEqual([]);
+  looked.open();
+  await Promise.all(sent);
+  await h.waitFor(() => /one[^]*two[^]*three/.test([...prompts('B'), ...h.proc('B').sentNow].join()), 'all of it');
+  await wait();
+  const got = [...prompts('B'), ...h.proc('B').sentNow].join('\n');
+  for (const text of ['one', 'two', 'three']) expect(got.split(text)).toHaveLength(2);
+  expect([at('B'), (await transcript('B')).filter((i) => i.type === 'note' && i.text.startsWith('Moved from')).length]).toEqual(['Personal', 1]);
+});
+
+it('while it looks for an account for a message: after a stop none arrives and nothing moves, until the user writes again', async () => {
+  for (const name of ['A', 'B']) h.proc(name).emit({ type: 'account_limit', resetsAt: FAR });
+  await h.waitFor(() => ['A', 'B'].every((n) => h.chat(n).state === 'account_limit'), 'the limits');
+  const sent = ['A', 'B'].flatMap((n) => [failure(send(n, 'one')), tell('Other', n, 'two')]);
+  await wait();
+  for (const name of ['A', 'B']) await h.cmd({ type: 'stop_chat', chatId: id(name) });
+  const next = send('B', 'three'); // the look of the first ones has not ended yet
+  await wait();
+  looked.open();
+  for (const [i, s] of sent.entries()) expect(await s).toContain(`stopped "${i < 2 ? 'A' : 'B'}"`);
+  await next;
+  await h.waitFor(() => prompts('B').length, 'its turn');
+  await wait();
+  expect([at('A'), h.chat('A').state, prompts('A')]).toEqual(['Work', 'stopped', []]);
+  expect([at('B'), prompts('B')]).toEqual(['Personal', [expect.stringMatching(/three$/)]]);
+});
+
+// Holds the end of a chat's CLI, as each move waits for it.
+function slowEnd(name: string): ReturnType<typeof gate> {
+  const proc = h.proc(name);
+  const ends = gate();
+  const stop = proc.stop.bind(proc);
+  proc.stop = async () => (await ends.promise, stop());
+  return ends;
+}
+
+it('while a cut turn moves: a message comes after it, a reading starts nothing besides, and a stop leaves it where it was', async () => {
+  looked.open();
+  const ends = { A: slowEnd('A'), B: slowEnd('B') };
+  for (const name of ['A', 'B']) limited(name);
+  await Promise.all([send('A', 'the job'), send('B', 'the job')]);
+  await h.waitFor(() => ['A', 'B'].every((n) => h.proc(n).listeners.size === 1), 'both move');
+  const sent = [send('A', 'also this'), failure(send('B', 'also this'))];
+  await read('Work');
+  await wait();
+  expect(h.turns).toHaveLength(2);
+  const stopped = h.cmd({ type: 'stop_chat', chatId: id('B') });
+  for (const g of Object.values(ends)) g.open();
+  await stopped;
+  await h.waitFor(() => done('A') === 2, 'A goes on');
+  await wait();
+  expect(prompts('A')).toEqual(['the job', GO_ON, 'also this']);
+  expect(await sent[1]).toContain('stopped "B"');
+  expect([at('A'), at('B'), h.chat('B').state, prompts('B').length]).toEqual(['Personal', 'Work', 'stopped', 1]);
+});
+
+it.each([['move_chat_account', 'Personal'], ['start_fresh_chat', 'Work']] as const)('while the user has it %s: a message waits and arrives once, whatever limit it had', async (type, there) => {
+  h.proc('A').emit({ type: 'account_limit', resetsAt: FAR });
+  await rule('off');
+  const ends = slowEnd('A');
+  const moved = h.cmd({ type, chatId: id('A'), accountId: h.account('Personal').id } as never);
+  await h.waitFor(() => h.proc('A').listeners.size === 1, 'its CLI ends');
+  const sent = send('A', 'one');
+  await wait();
+  expect(prompts('A')).toEqual([]);
+  full = {};
+  ends.open();
+  await Promise.all([moved, sent]);
+  await h.waitFor(() => done('A') || h.turns.some((t) => t.chat === 'A' && t.result), 'its turn');
+  await wait();
+  expect([at('A'), prompts('A').length, h.chat('A').limitResetsAt]).toEqual([there, 1, null]);
+  expect(prompts('A')[0]).toMatch(/one$/);
+});
+
+it('a move by the user takes the chat off its limit and starts nothing: what waited goes in front of their next message', async () => {
+  full = { Work: FAR, Personal: FAR };
+  used = { Work: 100, Personal: 100 };
+  looked.open();
+  h.claude.silent = true;
+  h.scripts.set('A', (_p, ctx) => (at('A') in full ? (ctx.emit({ type: 'account_limit', resetsAt: full[at('A')]! }), '') : 'done'));
+  await send('A', 'the job');
+  await h.waitFor(() => h.chat('A').state === 'account_limit', 'it waits');
+  const there = at('A') === 'Work' ? 'Personal' : 'Work';
+  const n = prompts('A').length;
+  await h.cmd({ type: 'move_chat_account', chatId: id('A'), accountId: h.account(there).id });
+  await wait();
+  expect([h.chat('A').state, h.chat('A').limitResetsAt, prompts('A').length]).toEqual(['idle', null, n]);
+  full = {};
+  used = {};
+  await rule('off');
+  await send('A', 'go on');
+  await h.waitFor(() => done('A'), 'its turn');
+  expect(prompts('A').at(-1)).toMatch(/the job[^]*go on$/);
+  expect(prompts('A')).toHaveLength(n + 1);
+});
+
+it('while it waits: a limit without a reset time is forgotten by a quit, and its messages wait for the next one', async () => {
+  await rule('off');
+  full = { Work: null };
+  h.claude.silent = true;
+  h.scripts.set('A', (_p, ctx) => (ctx.emit({ type: 'account_limit', resetsAt: null }), ''));
+  await send('A', 'the job');
+  await h.waitFor(() => h.chat('A').state === 'account_limit' && h.turns[0]?.result === '', 'it waits');
+  await again();
+  await wait();
+  expect([h.chat('A').state, h.turns.length]).toEqual(['idle', 0]);
+  await send('A', 'go on');
+  await h.waitFor(() => prompts('A').length, 'its turn');
+  expect(prompts('A')).toEqual([expect.stringMatching(/^the job\n\ngo on$/)]);
+});
+
+it('while it waits: nothing goes on by itself on an account that is signed out, and at its sign-in the work does', async () => {
+  full = { Work: FAR, Personal: FAR };
+  used = { Personal: 100 };
+  looked.open();
+  await read('Personal');
+  limited('A');
+  await send('A', 'the job');
+  await h.waitFor(() => h.chat('A').state === 'account_limit', 'it waits');
+  expect(at('A')).toBe('Work');
+  full = {};
+  h.claude.probeAs.Work = { signedIn: false };
+  await h.cmd({ type: 'rescan_accounts' });
+  await read('Personal');
+  await wait();
+  expect([h.chat('A').state, prompts('A').length]).toEqual(['account_limit', 1]);
+  delete h.claude.probeAs.Work;
+  await h.cmd({ type: 'rescan_accounts' });
+  await h.waitFor(() => done('A'), 'it goes on');
+  await wait();
+  expect([at('A'), prompts('A')]).toEqual(['Work', ['the job', GO_ON]]);
+});
+
+it('while it waits: opened in a terminal, it is at no limit any more, and room starts nothing', async () => {
+  full = { Work: FAR, Personal: FAR };
+  used = { Personal: 100 };
+  looked.open();
+  await read('Personal');
+  limited('A');
+  await send('A', 'the job');
+  await h.waitFor(() => h.chat('A').state === 'account_limit', 'it waits');
+  h.claude.existing = [{ accountId: h.account('Work').id, sessionId: h.chat('A').sessionId!, cwd: path.dirname(h.repo), title: 'A', model: null, lastUsedAt: FAR, openElsewhere: true }];
+  await h.waitFor(() => h.chat('A').openElsewhere, 'it is open there');
+  expect(h.chat('A')).toMatchObject({ limitResetsAt: null });
+  full = {};
+  used = {};
+  await Promise.all([read('Work'), read('Personal')]);
+  await wait();
+  expect(prompts('A')).toHaveLength(1);
+});
+
+it('Keep separate: a cut turn passes over such an account, and does not leave one, also not for another one of its group', async () => {
+  await h.close();
+  const more = ['Third', 'Fourth'].map((name) => ({ ...ACCOUNTS[1]!, name, configDir: `~/.claude-${name}` }));
+  await start({ accounts: [...ACCOUNTS, ...more] });
+  await h.setup({ A: 'Work', B: 'Personal' });
+  const consent = { decidedAt: FAR, choices: {}, separate: true, group: 'separate:both' };
+  const accounts = Object.fromEntries(['Personal', 'Third'].map((n) => [normalizedAccountKey(h.account(n), h.dataDir), { ...consent, accountId: h.account(n).id }]));
+  (h.engine as unknown as { sharingConsent: unknown }).sharingConsent = parseSharingConsent(JSON.stringify({ accounts }));
+  await rule('order', ['Personal', 'Third', 'Fourth']);
+  looked.open();
+  full = { Work: FAR, Personal: FAR };
+  for (const name of ['A', 'B']) limited(name);
+  await Promise.all([send('A', 'the job'), send('B', 'the job')]);
+  await h.waitFor(() => h.chat('B').state === 'account_limit' && ['finished_unread', 'account_limit'].includes(h.chat('A').state), 'both ends');
+  await wait();
+  expect([at('A'), done('A'), at('B'), prompts('B').length]).toEqual(['Fourth', 1, 'Personal', 1]);
+});
+
+it('with the rule off, a chat on an account that reads as full still gets a message: only the account itself says no', async () => {
+  await rule('off');
+  used = { Work: 100 };
+  await read('Work');
+  await send('A', 'one');
+  await h.waitFor(() => h.chat('A').state === 'finished_unread', 'its turn');
+  expect(await tell('Other', 'A', 'two')).toMatch(/^Delivered/);
+  await h.waitFor(() => prompts('A').length === 2, 'both turns');
+  expect(at('A')).toBe('Work');
+});
