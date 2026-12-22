@@ -1,8 +1,9 @@
 import { expect, it } from 'vitest';
-import type { TrailStep } from '../shared/protocol';
-import { courseOf, opensAt, trailLines, workText } from './trail';
+import type { TrailStep, TrailSummary } from '../shared/protocol';
+import { checkRows, courseOf, opensAt, sumLines, trailLines, workText } from './trail';
 
 const step = (id: string, parentId: string | null, x: Partial<TrailStep> = {}): TrailStep => ({ id, parentId, kind: 'command', chatId: 'c', by: 'c', text: id, state: 'done', at: '', ms: null, ...x });
+const summary = { checks: [], files: [], problems: [], decisions: [] };
 
 it('lists the steps that a filter finds with everybody above them, else what is unfolded, and marks the lowest that works', () => {
   const steps = [
@@ -13,7 +14,7 @@ it('lists the steps that a filter finds with everybody above them, else what is 
     step('running', 'busy', { state: 'working' }),
     ...Array.from({ length: 100 }, (_, i) => step(`more${i}`, 'done')),
   ];
-  const trail = { steps, at: 'root', live: true, notes: [] };
+  const trail = { steps, at: 'root', live: true, notes: [], summary };
   const open = new Map(steps.map((s) => [s.id, opensAt(trail)(s)]));
   const drawn = (...x: Parameters<typeof trailLines>) => trailLines(...x).map((l) => `${'  '.repeat(l.depth)}${l.step.id}${l.now ? ' *' : ''}`);
   expect(drawn(trail, 'all', open)).toEqual(['root', '  done', '  busy', '    running *']);
@@ -43,6 +44,21 @@ it('tells the course of one chat by time: its work between two other things is o
     step('reads', 'mine', { kind: 'reads', text: '2 files read', ...at(1) }), // the tree has it last
     step('other', 'root', { kind: 'ask', ...at(9) }),
   ];
-  const course = courseOf({ steps, at: 'mine', live: false, notes: [] });
+  const course = courseOf({ steps, at: 'mine', live: false, notes: [], summary });
   expect(course.map((l) => (l.work.length ? workText(l.work) : l.step.id))).toEqual(['mine', '2 files read, 1 file changed, 3 commands run', 'agent', 'bad', '1 command run', 'push']);
+});
+
+it('says in two to four lines whether the tests passed, what changed, what is open and what the user decided', () => {
+  const of = { chatId: 'c', at: '2026-12-17T10:00:00Z', step: 's' };
+  const check = { ...of, by: 'c', text: 'npm run typecheck && npm test', after: 0 };
+  const full: TrailSummary = {
+    checks: [{ ...check, kind: 'build', end: 'failed', step: 'b' }, { ...check, kind: 'types', end: 'passed', after: 1 }, { ...check, kind: 'test', end: 'passed', after: 1 }],
+    files: [{ path: '/tmp/x', added: 9, removed: 9, step: 'x', away: true }, { path: 'a.ts', added: 4, removed: 1, step: 'a' }, { path: 'b.ts', added: 1, removed: 0, step: 'b' }],
+    problems: [{ ...of, kind: 'command', text: 'make', step: 'open' }, { ...of, kind: 'command', text: 'lint', settled: true }],
+    decisions: [{ ...of, kind: 'question', text: 'Which?', answer: 'This' }, { ...of, kind: 'allowed', text: 'ls' }, { ...of, kind: 'refused', text: 'git push', step: 'no' }],
+  };
+  expect(checkRows(full).map((c) => [c.words, c.after])).toEqual([['Tests and types passed', '1 file changed after it'], ['Build failed', undefined]]);
+  expect(sumLines(full).map((l) => `${l.text} > ${l.step}`)).toEqual(['Tests passed, 1 file changed after it > s', '2 files changed, +5 −1 > a', '1 problem is open > open', 'You answered 1 question and refused 1 command > no']);
+  expect(sumLines(summary)).toEqual([{ text: 'No test was run' }, { text: 'No file was changed with an edit tool' }]);
+  expect(sumLines({ ...full, problems: full.problems.slice(1), decisions: [{ ...of, kind: 'waiting', text: 'Which?' }] }).slice(2).map((l) => l.text)).toEqual(['1 problem, settled', 'It waits for your answer']);
 });

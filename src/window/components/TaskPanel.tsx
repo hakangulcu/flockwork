@@ -10,6 +10,7 @@ import { Own } from './icons';
 import { PanelHead } from './PanelHead';
 import { MergeBox } from './MergeBox';
 import { Actions, Button, Card, IconButton, MenuButton, Sign, type MenuItem } from './parts';
+import { TrailButton } from './TrailButton';
 
 export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded, onToggleFold, starting, onStartTask, t }: {
   model: Model;
@@ -204,7 +205,10 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
           <>
             <div className="tk-h" title={cs.length ? `${tok(cs.reduce((s, c) => s + (c.contextTokens ?? 0), 0))} tokens in the memory of its chats` : undefined}>
               <h3>{cs.length ? chatsText(cs.length) : 'No chats yet'}</h3>
-              {isOpen && <Button onClick={() => onNewChatIn(t.id)}>New chat</Button>}
+              <Actions>
+                {cs.length > 0 && <TrailButton of={{ taskId: t.id }} large />}
+                {isOpen && <Button onClick={() => onNewChatIn(t.id)}>New chat</Button>}
+              </Actions>
             </div>
             {cs.map((c) => (
               <button key={c.id} className="two-lines" title={[model.account(c.accountId).name, model.modelLabel(c), model.ctxText(c)].filter(Boolean).join(', ')} onClick={() => onOpenChat(c.id)}>

@@ -490,7 +490,7 @@ export function MapView(props: MapProps) {
           { label: 'Open', onPick: () => p.onOpenChat(c.id) },
           asks && { label: 'Deny', title: `Wants to ${wantsTo(asks.tool)}`, onPick: () => p.onAnswer(c.id, asks.requestId, false) },
           { label: 'Full size', title: 'Or a double click on its card', onPick: () => p.onFullChat(c.id) },
-          { label: 'What happened', title: 'What happened between its last order and the result', onPick: () => openTrail({ chatId: c.id }) },
+          { label: 'What happened', title: 'What happened in its task, or, outside a task, between its last order and the result', onPick: () => openTrail({ chatId: c.id }) },
           !!c.agents?.length && { label: 'Its agents', onPick: () => p.onOpenAgent(c.id, null) },
           c.found ? { label: c.closedAt ? 'Continue here' : 'Continue here…', title: c.closedAt ? 'Goes on with it in the app, on its real screen' : 'Shows the ways to go on here', onPick: () => (c.closedAt ? p.onContinue(c.id) : p.onOpenChat(c.id)) } : null,
           wantOf(p.model, c) === 'stuck' && !c.found && !c.openElsewhere && { label: 'Stop', title: 'Ends its turn. It keeps what it knew: write to it to go on.', onPick: () => p.onStop(c.id) },

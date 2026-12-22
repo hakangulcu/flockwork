@@ -1,9 +1,17 @@
-/* What happened: the trail of an order, over the window. Two areas: who worked on it, and the chosen step. */
+/* What happened: the trail of a task or an order, over the window. On top what one wants to know first, below it two areas:
+   who worked on it, and the chosen step. */
 .trail{position:absolute;inset:0;z-index:30;display:flex;flex-direction:column;gap:var(--s16);padding:var(--s16) var(--s40) var(--s24);background:var(--back)}
-.trail-h{display:flex;align-items:center;gap:var(--s16);flex:none;white-space:nowrap}.trail-h h1{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}.trail-h>b{flex:none;padding-top:var(--s4);font-weight:500}.trail-h p{flex:1;padding-top:var(--s4);color:var(--second);overflow:hidden;text-overflow:ellipsis}.trail-h .ui-segments{flex:none}
+.trail-h{display:flex;align-items:center;gap:var(--s16);flex:none;white-space:nowrap}.trail-h h1{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}.trail-h>b{flex:none;padding-top:var(--s4);font-weight:500}.trail-h p{flex:1;padding-top:var(--s4);color:var(--second);overflow:hidden;text-overflow:ellipsis}.trail-h>:is(.ui-select,.ui-button){flex:none}
 .trail-b{flex:1;min-height:0;display:grid;grid-template-columns:minmax(360px,40%) minmax(0,1fr);gap:var(--s24)}
 .trail-l,.trail-d{min-height:0;border-radius:var(--r-area);background:var(--area)}
-.trail-l{display:flex;flex-direction:column;overflow:hidden}.trail-l>.ui-bar{margin:var(--s12) var(--s12) 0}
+.trail-l{display:flex;flex-direction:column;overflow:hidden}.trail-l>.ui-bar{margin:var(--s12) var(--s12) 0}.trail-l>.ui-segments{flex:none;align-self:flex-start;margin:var(--s12)}
+/* in short: four parts, each line a way to its step */
+.trail-s{flex:none;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--s16) var(--s32);max-height:45%;overflow-y:auto}.trail-s h3{margin-bottom:var(--s8)}.trail-s p{color:var(--second)}
+.trail-s ul,ul.trail-s{list-style:none;margin:0;padding:0}.trail-s li>button{display:flex;align-items:flex-start;gap:var(--s8);width:calc(100% + var(--s16));margin:0 calc(-1*var(--s8));padding:var(--s4) var(--s8);border-radius:var(--r-card)}.trail-s li>button:hover{background:var(--hover)}
+.trail-s li>button>span:not(.trail-m,.ui-sign){flex:1}.trail-s li>button>.ui-sign{margin-top:var(--s4)}
+.trail-s li>button>span:not(.trail-m)>:is(span,small){display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.trail-s .code{font:var(--small)/20px var(--mono)}.trail-s small{color:var(--second)}.trail-s small.warn{color:var(--needs)}
+.trail-s .ui-button{margin-left:calc(-1*var(--s8))}
+.trail-s.short{display:block;max-height:none;padding:var(--s4) var(--in) var(--s12);box-shadow:inset 0 -1px var(--line)}.trail-s.short li:not(:has(button)){padding:var(--s4) 0;color:var(--second)}
 .trail-t{flex:1;min-height:0;padding:var(--s16) var(--s12);border-radius:var(--r-area);overflow-y:auto;overflow-x:hidden}.trail-none{padding:var(--s8) var(--s12);color:var(--second)}
 /* a line, 32 px high; who worked on it 64 (Trail.tsx counts on both). --d: how far in it stands */
 .trail-r{position:relative;height:32px;padding-left:calc(var(--d)*var(--s24));white-space:nowrap;cursor:default}.trail-r.part{height:64px}
@@ -34,7 +42,7 @@
 .trail-o-h{display:flex;align-items:center;gap:var(--s8);min-height:24px;border-radius:var(--s4)}.trail-d .trail-o-h h3{margin:0}
 .trail-o{margin-bottom:var(--s8);white-space:pre-wrap;overflow-wrap:anywhere}.trail-o.bad{color:var(--stuck)}
 .trail-e{list-style:none;margin:var(--s8) 0 0;padding:0;font:var(--small)/24px var(--mono)}.trail-e li{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.trail-e span{color:var(--second)}
-@media (max-width:1100px){.trail{padding:var(--s16) var(--s24)}}
+@media (max-width:1100px){.trail{padding:var(--s16) var(--s24)}.trail-s:not(.short){grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:860px){.trail-h{flex-wrap:wrap}.trail-h p{flex-basis:100%;order:1}.trail-b{grid-template-columns:none;grid-template-rows:minmax(0,45%) minmax(0,1fr)}}
 
 /* the course of one chat's job, in its panel: when, a line from one to the next, what */
