@@ -4302,6 +4302,7 @@ export class Engine {
       text = `[Note from the app] ${brief}\n\n${text}`;
     }
     for (const q of [...restored, d]) if (q.text && !q.shell && !q.shown && !shown(q.messageId)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.byApp ? 'app' : q.from, ...(q.images ? { images: q.images.refs } : {}), ...withId(q.messageId) });
+    this.updateWaiting(chat.id); // it works on something else now than the answer of a ticket
     if (!chat.waitingFor && !r.needsPermission) chat.state = this.begun(r) ? 'working' : 'starting';
     this.saveChat(chat);
     try {
