@@ -1,7 +1,7 @@
 // A request with all that he must have read before he allows it, and its Allow. Every place that shows a whole request (a card
 // of the map, the foot of a chat, Home) uses these three together, so that one rule says when Allow takes a press: useRead
 // watches the box that WholeRequest draws, and AllowRead asks it, once more at the press itself.
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { isRead, readOn, type ReadTo, type Sight } from '../allowGuard';
 import { literal } from '../literal';
 import { inputText } from '../model';
@@ -28,11 +28,19 @@ export interface Reading {
   read: ReadTo | null;
 }
 
-function sightOf(el: HTMLElement, what: string): Sight {
+// What cuts it off: the map, the page of Home, a list. The bars of the app lie beside these.
+function cuttersOf(el: HTMLElement): HTMLElement[] {
+  const all: HTMLElement[] = [];
+  for (let up = el.parentElement; up && up !== document.body; up = up.parentElement) if (getComputedStyle(up).overflowY !== 'visible') all.push(up);
+  return all;
+}
+function sightOf(el: HTMLElement, cutters: readonly HTMLElement[], what: string): Sight {
+  const cuts = cutters.map((x) => x.getBoundingClientRect());
   const { left, top, right, bottom, height } = el.getBoundingClientRect();
   const by = height / el.offsetHeight || 1; // a card of the map is drawn larger or smaller
-  const beside = left < -1 || right > innerWidth + 1; // its lines are cut
-  return { what, width: el.clientWidth, height: el.clientHeight, full: el.scrollHeight, top: el.scrollTop, over: beside ? Infinity : Math.max(0, -top / by), under: beside ? Infinity : Math.max(0, (bottom - innerHeight) / by) };
+  const [from, to] = [Math.max(0, ...cuts.map((r) => r.top)), Math.min(innerHeight, ...cuts.map((r) => r.bottom))];
+  const beside = left < Math.max(0, ...cuts.map((r) => r.left)) - 1 || right > Math.min(innerWidth, ...cuts.map((r) => r.right)) + 1; // its lines are cut
+  return { what, width: el.clientWidth, height: el.clientHeight, full: el.scrollHeight, top: el.scrollTop, over: beside ? Infinity : Math.max(0, (from - top) / by), under: beside ? Infinity : Math.max(0, (bottom - to) / by) };
 }
 
 // asked: null while no whole request is shown.
@@ -41,13 +49,14 @@ export function useRead(asked: Asked | null): Reading {
   const [el, box] = useState<HTMLDivElement | null>(null);
   const [read, setRead] = useState<ReadTo | null>(null);
   const last = useRef<ReadTo | null>(null);
+  const cutters = useMemo(() => (el ? cuttersOf(el) : []), [el]);
   const look = useCallback(() => {
     // Another text is read from its start: he sees that it is another one.
     if (el && last.current && last.current.at.what !== what) el.scrollTop = 0;
-    last.current = el && what !== null ? readOn(last.current, sightOf(el, what)) : null;
+    last.current = el && what !== null ? readOn(last.current, sightOf(el, cutters, what)) : null;
     setRead(last.current);
     return isRead(last.current);
-  }, [el, what]);
+  }, [el, cutters, what]);
   // The map, its page or a new width can move it or wrap it anew without a word, so it is looked at like the buttons.
   useLayoutEffect(() => {
     look();
