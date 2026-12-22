@@ -92,7 +92,7 @@ export function useHands(model: Model, projectId: Id, run: Run, map: { current: 
     return { label: `More of ${name}`, items: [{ label: 'Rename', onPick: () => setNaming(id) }, { label: 'Remove the group', title: 'Its chats stay on the map', onPick: () => mine.remove(id, KEPT) }] };
   };
 
-  const moved = Object.keys(mine.now?.project.places ?? {}).length > 0;
+  const moved = !!arranged?.places.size;
   const tools: ReactNode = moved && !model.offline && (
     <button className="hands-tidy" onClick={tidy} title="Puts all that you moved back in the order of the app. Groups stay">
       Tidy up
