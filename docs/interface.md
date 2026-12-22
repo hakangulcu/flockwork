@@ -37,7 +37,7 @@ The new map cannot do these yet; the earlier look has them: drag tasks and put t
 
 ## Home, the map and the top bar
 
-The window opens where you left it, also after you quit the app: on the same page, with the chat or task that was open at the right. The first time, and when that project, chat or task is gone, it opens on **Home**.
+The window opens where you left it, also after you quit the app: on the same page, with the chat or task that was open at the right. The first time, and when that project, chat or task is gone, it opens on **Home**. No CLI starts by that: where the screen of a chat was open, it says **Press to go on**, and your first press or key in it starts the CLI.
 
 What you typed and did not send waits in its field for 14 days, also after a restart: in a chat, in **New chat** and **New task**, in your own answer to a question and in **Send back** of a task. It is kept only on this Mac, in the app's data folder. Pasted images are not kept. The demo keeps its own, and changes nothing of yours.
 

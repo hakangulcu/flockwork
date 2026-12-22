@@ -15,6 +15,7 @@ import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import type { OpenSession } from '../../src/engine/adapters/types.js';
 import type { Account, ChatSearch, RepoEntry, TakenOver, Trail, TranscriptEvent } from '../../src/shared/protocol.js';
 import { ChatFinder, type FinderDeps } from '../../src/engine/finder.js';
+import { emptyRuleSet } from '../../src/engine/rules.js';
 import { Store } from '../../src/engine/store.js';
 import { ACCOUNTS, git, startHarness, type Harness, type ToolReply } from './harness.js';
 
@@ -1228,6 +1229,12 @@ it('goes on here with a closed chat: the same session, now a chat of the app in 
   expect(projectOf('Plan the week')!.found).toBe(true);
   cli.close();
   await h.waitFor(() => h.chat('Plan the week').closedAt, 'closed');
+  // Not on an account that the rules leave out.
+  const rules = emptyRuleSet({ level: 'app' });
+  await h.cmd({ type: 'set_rules', rules: { ...rules, allowedProviders: ['gemini'] } });
+  await expect(h.cmd({ type: 'take_over_chat', chatId: id })).rejects.toThrow('Refused: the app rules allow only gemini providers, not claude.');
+  expect(h.chat('Plan the week').found).toBe('terminal');
+  await h.cmd({ type: 'set_rules', rules });
 
   const taken = await h.cmd<TakenOver>({ type: 'take_over_chat', chatId: id });
   expect(taken).toMatchObject({ chat: { id, projectId, found: null }, said: 'notes is a project of yours now. Its folder is no git repository: chats work there, but tasks need one.' });

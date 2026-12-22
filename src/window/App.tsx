@@ -45,6 +45,7 @@ import { heldAgain, matchShortcut } from './shortcuts';
 import type { Connection, ConnectionStatus } from './state/client';
 import { initialState, oldestInLine, reduce, sameScope, type ClientAction } from './state/reducer';
 import { takeLive } from './state/live';
+import { openedByHim } from './state/opened';
 import { takeScreen } from './state/screens';
 import { together } from './state/together';
 import { commandOf, forgetLeaving, keepLeaving, leaving, stillThere, type Leaving } from './state/leaving';
@@ -446,6 +447,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       if (!c) return;
       if (NEXT) return openThing({ kind: 'chat', id });
       leaveSettings(() => {
+        openedByHim(id);
         if (!(page === 'map' && panel === 'chat' && sel === id)) toMap(); // the same one full size: the way back stays
         if (c.projectId !== view) {
           setView(c.projectId);
@@ -658,6 +660,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       setAgentOf(null);
       setWithoutAgents(null);
       setPlace(null);
+      if (t === 'terminal' && openChat) openedByHim(openChat);
       setChosenTab(t);
     },
     agentId: agentShows ? agentOf!.agentId : null,

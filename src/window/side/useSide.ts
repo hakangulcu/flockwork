@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { AppState, Id } from '../../shared/protocol';
 import { always, useSession } from '../state/session';
 import { clampSize, usePanelSize, type Limits } from '../state/sizes';
+import { openedByHim } from '../state/opened';
 import { back, begin, further, shownOf, still, type Path } from './path';
 import { isThere, type Thing } from './thing';
 
@@ -64,13 +65,20 @@ export function useSide(app: AppState | null, hidden: ReadonlySet<Id>, page: str
   // From the page. after: what shows again once it is shut, as a list of what was found.
   const open = useCallback(
     (t: Thing, after?: () => void) => {
+      if (t.kind === 'chat') openedByHim(t.id);
       if (!now.current.path.length) keys.current = document.activeElement;
       then.current = after ?? null;
       go(begin(now.current.path, t));
     },
     [go],
   );
-  const onGo = useCallback((t: Thing) => go(further(now.current.path, t)), [go]);
+  const onGo = useCallback(
+    (t: Thing) => {
+      if (t.kind === 'chat') openedByHim(t.id);
+      go(further(now.current.path, t));
+    },
+    [go],
+  );
   // The same thing, on another page.
   const carry = useCallback(
     (t: Thing, to: string) => {
