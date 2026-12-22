@@ -63,9 +63,7 @@ export const why = (a: Agent): string => doing(a) || (a.now.result ? clean(a.now
 
 // A time of today by the clock, one of these days with its day, an older one by its date.
 export function when(m: Model, at: number): string {
-  const d = new Date(at);
-  if (d.toDateString() === new Date(m.now).toDateString()) return clock(at);
-  return Math.abs(m.now - at) < 6 * 24 * 60 * MIN ? `${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${clock(at)}` : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  return Math.abs(m.now - at) < 6 * 24 * 60 * MIN ? clock(at) : new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 }
 // What stands at the top right of its card.
 export function stateOf(m: Model, c: Chat): ChatState {
