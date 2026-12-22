@@ -454,7 +454,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.fillText('You', X(x), Y(y) + Math.max(4.2, 5 * k));
     hit('you', x - r, y - r, 2 * r, 2 * r);
     if (m.older.length) {
-      text(plural(m.older.length, 'older chat'), x, y + r + 26, small, 400, isOn('older') ? C.ink : C.ink3, 'center', near * lit('older'));
+      text(older, x, olderAt.y, small, 400, isOn('older') ? C.ink : C.ink3, 'center', near * lit('older'));
       hit('older', x - 60, y + r + 10, 120, 24);
     }
   }
@@ -778,6 +778,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       if (c.groups.length) heads(c);
     }
   }
+  // The words under him: where they stand, and where they end.
+  const older = plural(m.older.length, 'older chat');
+  const olderAt = { y: m.him.y + one(m, 'him-r') + 26, right: m.him.x + width(m, older, small) / 2 };
   function wordsOf(c: Chat, a: Agent, sd: 'L' | 'R', seen: number): void {
     const { sg } = a;
     const live = isLive(a);
@@ -796,24 +799,32 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const weight = quiet ? 600 : 400;
     const lines = wrap(m, a.name, words, weight, a.nw, a.nl ?? 1);
     const apart = Math.abs(a.y - c.y);
-    const room = c.ext[sd] - a.rx - 26 + (sg < 0 ? (apart > 80 ? 120 : apart > 40 ? 60 : 0) : 0);
+    const beside = c.ext[sd] - a.rx - 26 + (sg < 0 ? (apart > 80 ? 120 : apart > 40 ? 60 : 0) : 0);
+    // Left of a wing the words under him may stand: what is said beside a name ends before them, whole or not at all.
+    const roomAt = (y: number) => (sg < 0 && m.older.length && Math.abs(y - olderAt.y) < 17 ? Math.min(beside, x - olderAt.right - 12) : beside);
     const y = a.y - (lines.length - 1) * 8.5 + lerp(5, -3.5, u);
     lines.forEach((l, i) => text(l, x, y + i * 17 * Z, words, weight, !live ? C.ink3 : quiet || a.st === 'failed' || !c.big || isOn(a.id) ? C.ink : C.ink1, align, alpha));
     const all = fact && more ? `${fact}${quiet ? '. ' : ' '}${more}` : fact || more;
     if (!all) return;
     const y2 = y + (lines.length - 1) * 17 * Z;
-    if (u > 0.4) text(wrap(m, all, small, 400, Math.max(180, room), 1)[0], x, y2 + 17 * Z, small, 400, colour, align, alpha * smooth(0.4, 1, u));
+    const under = roomAt(y2 + 17 * Z);
+    const brief = quiet ? lasted(m.now - a.last!) : '';
+    const below = under === beside ? wrap(m, all, small, 400, Math.max(180, under), 1)[0] : [all, brief].find((s) => width(m, s, small) <= under);
+    if (u > 0.4) text(below, x, y2 + 17 * Z, small, 400, colour, align, alpha * smooth(0.4, 1, u));
     if (u >= 0.5) return;
     const w = width(m, lines.at(-1) ?? '', words, weight);
+    const room = roomAt(y2);
     const left = room - w - 12;
     const wf = fact ? width(m, fact, small) : 0;
-    let s = width(m, all, small) <= left ? all : more && left >= 150 + wf ? (wrap(m, all, small, 400, left, 1)[0] ?? '') : fact && wf <= left + 64 ? fact : '';
+    const before = room < beside;
+    let s = width(m, all, small) <= left ? all : before ? '' : more && left >= 150 + wf ? (wrap(m, all, small, 400, left, 1)[0] ?? '') : fact && wf <= left + 64 ? fact : '';
     const x2 = x + sg * (w * (k < 0.97 ? 1.03 : 1) + 12 / Math.min(1, k));
     const fits = (t: string) => {
       const e = X(x2 + sg * width(m, t, small));
       return !m.auto || (e > 14 && e < m.VW - 14);
     };
-    if (quiet && u < 0.1 && (!s || !fits(s))) s = lasted(m.now - a.last!);
+    if (quiet && u < 0.1 && (!s || !fits(s))) s = brief;
+    if (before && width(m, s, small) > left) return;
     if (s && fits(s)) text(s, x2, y2, small, 400, colour, align, alpha * smooth(0.5, 0, u));
   }
   // Marks that lie close together: how many, in words.
