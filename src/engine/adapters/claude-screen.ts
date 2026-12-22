@@ -467,7 +467,18 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   /* ---------- the hooks ---------- */
 
+  // Most are answered only once what they say counts: the CLI goes on at once, and what it writes then can come in first.
   onHook(call: HookCall): void {
+    const { event, body } = call;
+    const back = event === 'UserPromptSubmit' && this.gaveBack(String(body.prompt ?? ''));
+    try {
+      this.heard(call);
+    } finally {
+      if (event !== 'PreToolUse' && event !== 'PermissionRequest') call.reply(back ? { decision: 'block', reason: GIVEN_BACK } : undefined);
+    }
+  }
+
+  private heard(call: HookCall): void {
     const { event, body } = call;
     const main = !body.agent_id;
     const startsAgent = body.tool_name === 'Agent' || body.tool_name === 'Task';
@@ -478,7 +489,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       this.tools.set(call, answer ? { hookSpecificOutput: { hookEventName: event, ...answer } } : undefined);
       if (this.held === null) this.letGo(call);
       else this.after(HOLD_MS, () => this.letGo(call));
-    } else if (event !== 'PermissionRequest') call.reply(event === 'UserPromptSubmit' && this.gaveBack(String(body.prompt ?? '')) ? { decision: 'block', reason: GIVEN_BACK } : undefined);
+    }
     if (this.exited) return;
     this.alive();
     if (event === 'StatusLine') return this.onStatus(body);
