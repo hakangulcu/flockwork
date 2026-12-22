@@ -21,6 +21,13 @@ npm run app        # builds, then opens the app
 
 To update: `git pull && npm install && npm run app`. If the app was already open, press **Restart** in its window: it starts again on the new version with the same data. From then on it no longer belongs to a terminal: closing the terminal you started it from does not quit it, and its log lines go to the log file only (see [Where your data lives](#where-your-data-lives)).
 
+When a new version changes the form of the database, the app first keeps a copy of your data as it was, and deletes it after 14 days. With too little room on the disk there is no copy; the log then says so. An older version refuses data that a newer one has changed, and leaves it as it is. To go back to the older version and to your data from before the update, without what came after it:
+
+1. Quit the app. In the Finder choose **Go > Go to Folder** and type `~/Library/Application Support/Orchestrator`.
+2. Look for the copy that the message of the older version names, `orchestrator-before-update-<number>.db`. Without it there is no way back.
+3. Move all files whose names begin with `orchestrator.db`, and `accounts.json`, to another folder.
+4. Rename the copy to `orchestrator.db`, and `orchestrator-before-update-<number>.accounts.json` to `accounts.json`.
+
 On macOS the app runs as `out/Orchestrator.app`: an APFS clone of Electron under the app's own name and bundle ID, built on the first start and after an Electron update. macOS asks once whether it may show notifications: press **Allow**. If notifications are off, the window says so; turn them on in **System Settings > Notifications**.
 
 Other commands:

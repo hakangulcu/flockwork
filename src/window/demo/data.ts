@@ -14,6 +14,7 @@ import {
   type ExistingChat,
   type FileDiff,
   type Id,
+  type MergeState,
   type Message,
   type MessageKind,
   type ModelInfo,

@@ -16,7 +16,7 @@ import { Button, IconButton, MenuButton, type MenuItem } from '../../components/
 import { needCards } from '../../home';
 import { saysOf } from '../../map/scene';
 import { clock, shortPath } from '../../model';
-import { editorOf, openLines, useLink } from '../../openIn';
+import { openLines, useLink, withOpen } from '../../openIn';
 import { Body, Frame, Named, type SideProps } from '../../side/parts';
 import type { Thing } from '../../side/thing';
 import { chatUrgency } from '../../taskFold';
@@ -44,9 +44,7 @@ export function TaskSide({ s, thing, t }: { s: SideProps; thing: Of; t: Task }) 
   const link = useLink(run, t, coder?.state);
   const finishing = useFinish(t, run);
   const opens: MenuItem[] = openLines(model.app.openWith, run, { taskId: t.id }, t.worktreePath, link);
-  const items: MenuItem[] = [
-    ...opens,
-    ...(opens.length && started ? (['line'] as const) : []),
+  const own: MenuItem[] = [
     ...(t.status === 'open'
       ? [
           { label: 'Stop everyone', title: 'Stops every chat in this task', disabled: !chats.some((c) => !['stopped', 'idle', 'finished_unread', 'crashed'].includes(c.state)), onPick: () => void run({ type: 'stop_task', taskId: t.id }, `Stopped everyone in ${t.name}`) },
@@ -56,6 +54,7 @@ export function TaskSide({ s, thing, t }: { s: SideProps; thing: Of; t: Task }) 
       : []),
     ...(started ? [{ label: 'Write a record…', title: 'Who gave which work to whom, and what came of it, as two files', onPick: () => setRecording(true) }] : []),
   ];
+  const items = withOpen(own, opens);
   const kind = { open: 'Task', done: 'Finished task', suggested: 'Suggested task', dismissed: 'Dismissed task' }[t.status];
   return (
     <Frame
@@ -299,7 +298,7 @@ function Changed({ s, t, r, merging: { m, look } }: { s: SideProps; t: Task; r: 
   if (t.status === 'open' && m?.step === 'ready')
     return (
       <Part title="Changed">
-        <Changes key={`${m.at.head} ${m.at.base}`} t={t} m={m} run={s.run} editor={editorOf(s.model.app.openWith)} stale={look} />
+        <Changes key={`${m.at.head} ${m.at.base}`} t={t} m={m} run={s.run} openWith={s.model.app.openWith} stale={look} />
       </Part>
     );
   if (!r) return null;
