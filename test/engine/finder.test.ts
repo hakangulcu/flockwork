@@ -1169,6 +1169,14 @@ it('adds a chat that only a command names under its caller, and says so when it 
   await h.waitFor(() => h.chat('Caller'), 'the caller');
   h.gemini.existing = [{ accountId: h.account('Gemini').id, sessionId: GEMINI, cwd: dir, title: 'Helper', model: null, lastUsedAt: new Date().toISOString(), openElsewhere: false }];
   const file = fileOf('s-c', dir);
+  // A look at the folders of sessions is no call of the one that writes there meanwhile.
+  const stranger = GEMINI.replaceAll('a', 'c');
+  write(file, commands('k0', 'ls -t ~/.claude/projects/-Users-me-shop--claude-worktrees | head'));
+  await looks();
+  session(stranger, dir, 'Nightly report');
+  write(file, result('k0', `${stranger}.jsonl`));
+  await looks();
+  expect(chats().map((c) => c.name)).toEqual(['Caller']);
   // A script says the id. Then a command has it.
   write(file, commands('k1', 'python3 ~/agy/ask.py'));
   await looks();

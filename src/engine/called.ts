@@ -17,7 +17,8 @@ import type { Adapter, ImportedTranscriptEntry } from './adapters/types.js';
 import { plain, runsBehind, type Call, type StartedChats } from './started.js';
 import type { Store } from './store.js';
 
-const RUNS_CLI = /\b(agy|claude)\b/;
+// Not its folders: ~/.claude, or ~/.claude/projects/-Users-me-shop--claude-worktrees.
+const RUNS_CLI = /(?<!\.)\b(agy|claude)\b(?!-(?!code\b))/;
 const IDS = /\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\b/gi;
 const RUNS_PROMPT = /\b(agy|claude)\b[^|;&\n]*\s(?:-p|--print|--prompt)\b/;
 const CHECK_MS = 2_000;
