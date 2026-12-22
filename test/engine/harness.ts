@@ -395,7 +395,7 @@ export function pushFromElsewhere(origin: string, root: string, file: string): s
 }
 
 export interface Harness {
-  listings: { n: number }; // how often the list of processes was read
+  listings: { n: number; asked: number }; // how often the list of processes was read, and how often a look asked for it
   engine: Engine;
   server: RunningServer;
   token: string;
@@ -481,7 +481,8 @@ export async function startHarness(
     Object.assign(claude, { openSessions, openSigns, openSince, describeSession, peerLines, openElsewhereIds, readTranscript, sessionFile, listExisting, ranOn });
   }
   if (opts.geminiLimits) gemini.readLimits = opts.geminiLimits;
-  const listings = { n: 0 };
+  const listings = { n: 0, asked: 0 };
+  const table = processTable(async () => (listings.n++, opts.processes?.() ?? []), (pid) => isPidAlive(pid) && !!opts.processes?.().some((p) => p.pid === pid));
   const engine = new Engine({
     store,
     adapters: { claude, gemini, local, grok: opts.grok ?? grok },
@@ -507,7 +508,7 @@ export async function startHarness(
     log: opts.log,
     now: opts.now,
     // Who is not in the given list has ended, also when the process that stands in for it runs on.
-    processes: processTable(async () => (listings.n++, opts.processes?.() ?? []), (pid) => isPidAlive(pid) && !!opts.processes?.().some((p) => p.pid === pid)),
+    processes: (open) => (listings.asked++, table(open)),
     worktreesDir: worktrees,
     home,
     authTimeoutMs: opts.authTimeoutMs,
