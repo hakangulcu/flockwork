@@ -252,19 +252,19 @@ export class CodexChat implements ChatProcess {
     await this.settings({ effort }).catch(() => {});
   }
 
-  // A running turn keeps its sandbox, and can only get another reviewer. Requests that wait stay with the user: nobody else
-  // has looked at them.
+  // A running turn keeps its sandbox, and can only get another reviewer: the chat says what holds from its next turn on.
+  // Requests that wait stay with the user: nobody else has looked at them.
   async setPermissionMode(mode: PermissionMode): Promise<void> {
-    const before = this.policy().approvalsReviewer;
+    const before = this.policy();
     this.mode = mode;
-    const { approvalsReviewer } = this.policy();
-    if (approvalsReviewer === before) return;
-    await this.settings({ approvalsReviewer }).catch(() => {
-      this.item({ type: 'error', text: 'Codex did not change who answers its requests in this turn: that holds from its next turn on. To have it now, interrupt the chat.' });
-    });
+    const { approvalsReviewer, approvalPolicy, permissions } = this.policy();
+    let keeps = permissions !== before.permissions || approvalPolicy !== before.approvalPolicy ? 'This turn keeps what it may do without asking' : '';
+    if (approvalsReviewer !== before.approvalsReviewer) await this.settings({ approvalsReviewer }).catch(() => (keeps = 'Codex did not change who answers its requests in this turn'));
+    if (keeps && this.inTurn) this.item({ type: 'error', text: `${keeps}: the new permissions hold from its next turn on. To have them now, interrupt the chat.` });
   }
 
   private async settings(change: Json): Promise<void> {
+    await this.starting; // before that the turn has no id
     if (this.turnId) await this.client.request('turn/settings/update', { threadId: this.threadId, turnId: this.turnId, ...change });
   }
 

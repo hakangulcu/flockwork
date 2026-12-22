@@ -1578,6 +1578,7 @@ export class Engine {
   async probeAccount(account: Account, opts?: { force?: boolean; signal?: AbortSignal }): Promise<void> {
     if (!opts?.force && this.auth.stateOf(account.id) === 'signing_out') return;
     const adapter = this.adapters[account.provider];
+    if (!adapter && account.provider === 'codex') this.emit({ type: 'account', account: Object.assign(account, { installed: false }) }); // switched off: accountProblem says so
     if (!adapter) return;
     // Count probes per account so an older probe finishing after sign-out or a newer probe cannot overwrite newer state.
     const gen = (this.probeGen.get(account.id) ?? 0) + 1;
