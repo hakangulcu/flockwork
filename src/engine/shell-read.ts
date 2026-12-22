@@ -38,6 +38,7 @@ const RUNS_HERE = new Set(['source', '.', 'eval']); // in this shell: whatever i
 const RENAMES = new Set(['alias', 'hash', 'enable', 'disable', 'setopt', 'unsetopt', 'shopt', 'emulate']); // the rest of the line may mean something else
 const CHANGES_READING = /^(?:IFS|CDPATH|cdpath)$/; // how a line falls into words, and where cd leads
 const DEEPEST = 20;
+const MOST_NAMES = 200; // every shell inside the line gets a copy of them
 
 // The commands in the order in which they stand, and the folder the shell is in after them. A command counts when the line
 // holds it, also after && or in an if.
@@ -270,6 +271,7 @@ class Reader {
     // In a loop or a branch it may happen never or twice, and in a pipe or behind the line in a shell of its own.
     const sure = !this.inside && !this.piped && !/^(?:\|(?!\|)|&(?!&))/.test(next);
     for (const [name, value] of names) this.names.set(name, sure ? value : null);
+    if (this.names.size > MOST_NAMES) throw new Unsure();
     if (cwd !== undefined) this.cwd = sure ? cwd : null;
     if (this.maybe) this.changed = true;
   }

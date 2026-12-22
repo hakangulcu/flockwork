@@ -225,6 +225,7 @@ it('takes no longer for a pattern or a line made to take long', () => {
   expect(bash('$('.repeat(40_000))).toEqual(['…']);
   bash('git push;'.repeat(1_000) + 'rm a.log;'.repeat(1_000));
   bash('a=$(b)\n'.repeat(2_800));
+  expect(bash(Array.from({ length: 1_500 }, (_, i) => `a${i}=1;`).join('') + '$();'.repeat(2_000))).toEqual(['…']);
   expect(performance.now() - from).toBeLessThan(3_000);
 });
 
