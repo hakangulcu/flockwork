@@ -46,7 +46,7 @@ function fields(text: string): string {
   } catch {
     // Cut before its end, or no fields after all.
     const said = /:\s*("(?:[^"\\\n]|\\.){20,}")/.exec(text)?.[1];
-    return said ? sentence(JSON.parse(said) as string) : sentence(text);
+    return sentence(said ? unquoted(said) : text);
   }
   if (Array.isArray(all)) return count(all.length, 'results');
   const list = Object.entries(all as Record<string, unknown>);
@@ -54,6 +54,15 @@ function fields(text: string): string {
   const counts = list.flatMap(([k, v]) => (Array.isArray(v) ? [count(v.length, words(k))] : []));
   const short = list.flatMap(([k, v]) => (['string', 'number', 'boolean'].includes(typeof v) && String(v).trim() ? [`${words(k)}: ${String(v).trim()}`] : []));
   return said ? sentence(said) : (counts.length ? counts : short).join(', ');
+}
+
+// It can have signs that JSON does not allow.
+function unquoted(said: string): string {
+  try {
+    return JSON.parse(said) as string;
+  } catch {
+    return said.slice(1, -1);
+  }
 }
 
 const words = (key: string): string => key.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').toLowerCase();

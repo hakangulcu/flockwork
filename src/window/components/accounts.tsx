@@ -1,6 +1,7 @@
 // Accounts in Settings: status (mail, plan, organisation, sign-in, limits, chats), sign in with optional CLI view,
 // confirmed sign out, adding an account, removing one, and its name and look.
 import '@xterm/xterm/css/xterm.css';
+import { NEXT } from '../state/pages';
 import { Terminal as Xterm } from '@xterm/xterm';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -442,6 +443,8 @@ export function AccountLook({ draft: { d, set, error } }: { draft: AccountDraft 
       <Line setting="name" words="Its name" error={error}>
         <Input required maxLength={40} aria-label="Name" value={d.name} onChange={(e) => set({ name: e.target.value })} />
       </Line>
+      {NEXT ? null : (
+      <>
       <Line setting="look" words="Its colour">
         <Choose
           menu="Colour"
@@ -457,6 +460,8 @@ export function AccountLook({ draft: { d, set, error } }: { draft: AccountDraft 
           ))}
         </div>
       </Line>
+      </>
+      )}
     </>
   );
 }

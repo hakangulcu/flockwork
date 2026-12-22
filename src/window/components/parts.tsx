@@ -5,7 +5,7 @@ import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, us
 import type { Account } from '../../shared/protocol';
 import { useEscape } from '../escape';
 import type { Shape } from '../model';
-import { Icon, accColor, type IconName } from './icons';
+import { Icon, Mark, accColor, type IconName } from './icons';
 
 const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(' ');
 
@@ -218,7 +218,7 @@ export function Chip({ is, tone, small, title, className, children }: { is?: Sha
 export function AccountIcon({ account, tile, state }: { account: Pick<Account, 'name' | 'look'>; tile?: boolean; state?: Shape }) {
   return (
     <span className={cx('ui-account', tile && 'tile')} role="img" aria-label={account.name} title={account.name} style={{ '--c': accColor(account) } as React.CSSProperties}>
-      <Icon name={account.look.icon} />
+      <Mark account={account} />
       {state && <Sign is={state} />}
     </span>
   );
