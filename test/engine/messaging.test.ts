@@ -3376,28 +3376,29 @@ describe('a message that waits', () => {
   });
 
   it('at a limit with a reset time waits for the user: the reset starts nothing, and one notification names who has work', async () => {
-    h = await startHarness({ askWaitMs: 30 });
+    let shift = 0;
+    h = await startHarness({ askWaitMs: 30, now: () => Date.now() + shift });
     await h.setup({ Lead: 'Claude Work', Idle: 'Claude Work', Worker: 'Claude Personal' });
     const [work, hit] = [gate(), gate()];
     h.scripts.set('Worker', () => work.promise.then(() => 'RESULT-42'));
-    const FAR = '2099-01-01T00:00:00Z';
+    const resetsAt = new Date(Date.now() + 3_600_000).toISOString();
     h.scripts.set('Lead', async (p, ctx) => {
       if (p !== 'go') return 'went on';
       await ctx.call('ask', { chat: 'Worker', message: 'long job' });
       await hit.promise;
-      ctx.emit({ type: 'account_limit', resetsAt: FAR });
+      ctx.emit({ type: 'account_limit', resetsAt });
       return '';
     });
     await send('Lead');
     await h.waitFor(() => row('long job') && h.chat('Lead').state === 'working', 'ticket');
-    h.proc('Idle').emit({ type: 'account_limit', resetsAt: FAR });
+    h.proc('Idle').emit({ type: 'account_limit', resetsAt });
     hit.open();
     await h.waitFor(resultOf('Lead') && (() => h.chat('Lead').state === 'account_limit'), 'Lead at its limit');
     work.open();
     await h.waitFor(() => row('RESULT-42'), 'the answer');
     expect(status('RESULT-42')).toEqual(['queued']);
     // Only now the reset comes near: a slow machine would else reach it before the answer.
-    const resetsAt = new Date(Date.now() + 100).toISOString();
+    shift = Date.parse(resetsAt) - Date.now() - 100;
     h.events.length = 0;
     for (const n of ['Lead', 'Idle']) h.proc(n).emit({ type: 'account_limit', resetsAt });
     await h.waitFor(() => h.chat('Lead').state !== 'account_limit' && h.chat('Idle').state !== 'account_limit', 'the limit is over');
