@@ -3,12 +3,11 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { Id, Project } from '../../shared/protocol';
 import type { Connection } from '../state/client';
-import { useLookedAt } from '../state/look-back';
 import { useMerges } from '../state/merges';
 import { useSession } from '../state/session';
 import { counted, homeOf, inWords, mergeAsks, placeCards, readyText, roomFor, share, type FoundFolder, type HomeState, type Left, type NeedCard, type SinceRow, type Slots, type WorkRow } from '../home';
 import { Model, clock, shortPath } from '../model';
-import { AllowButton } from './AllowButton';
+import { AllowButton, RequestButton } from './AllowButton';
 import { QuestionCard } from './chat';
 import { Icon } from './icons';
 import { AccountIcon, Actions, Area, Button, Card, Chip, Empty, Row, Sign } from './parts';
@@ -33,16 +32,15 @@ const leaveFrom = (el: Element | null) => {
   lastItem = el?.closest<HTMLElement>('[data-item]')?.dataset.item ?? '';
 };
 
-export function Home({ model, view, conn, lookedAt, noAccount, onAct, children }: {
+export function Home({ model, view, conn, since, noAccount, onAct, children }: {
   model: Model;
   view: string;
   conn: Connection;
-  lookedAt?: string; // the demo's own
+  since: string; // when the user last looked
   noAccount: string | null; // why no account can run a chat
   onAct: Act;
   children?: ReactNode; // what lies over it: messages of the app
 }) {
-  const since = useLookedAt(model.now, lookedAt);
   const merges = useMerges(conn, useMemo(() => mergeAsks(model), [model]), !model.offline, since);
   const last = useRef<HomeState | null>(null);
   const h = useMemo(() => (last.current = share(last.current as HomeState, homeOf(model, view, merges, since))), [model, view, merges, since]);
@@ -105,7 +103,7 @@ function Work({ h, size, since, offline, view, noAccount, act }: { h: HomeState;
   const hideLeft = useCallback(() => setLeftOpen(false), [setLeftOpen]);
   const news = sinceOpen && <Since rows={h.since} lines={room.news} since={since} act={act} onHide={hide} />;
   const ready = h.ready.filter((r) => !(sinceOpen && h.since.some((x) => x.taskId === r.taskId && x.act === 'Review')));
-  const nothing = !h.needs.length && !h.tasks.length && !h.terminals.length;
+  const nothing = !h.open && !h.needs.length;
   return (
     <>
       <header className="hm-title">
@@ -134,10 +132,10 @@ function Work({ h, size, since, offline, view, noAccount, act }: { h: HomeState;
           {noAccount ?? `Start a chat here, or in a terminal: it shows here by itself.${view === 'all' ? '' : ' To change code, start a task.'}`}
         </Empty>
       )}
-      {(h.tasks.length > 0 || h.terminals.length > 0) && (
+      {!nothing && (
         <div className="hm-pair">
           <List id="tasks" title="Tasks at work" rows={h.tasks} lines={room.lines} none="No chat of a task works now." act={act} />
-          <List id="terminals" title="In your terminals" rows={h.terminals} lines={room.lines} none="No chat is open in a terminal, or all of them need you." act={act} />
+          <List id="terminals" title="In your terminals" rows={h.terminals} lines={room.lines} none={h.needs.length ? 'No chat is open in a terminal, or all of them need you.' : 'No chat is open in a terminal.'} act={act} />
         </div>
       )}
       {!calm && news}
@@ -246,10 +244,29 @@ const Needs = memo(function Needs({ cards, room, act }: { cards: NeedCard[]; roo
   );
 });
 
+// Whether a text is cut off where it stands: until that is known it counts as cut.
+function useCut(text: string) {
+  const ref = useRef<HTMLParagraphElement>(null);
+  const [cut, setCut] = useState(true);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return setCut(true);
+    const look = () => setCut(el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1);
+    look();
+    const ro = new ResizeObserver(look);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [text]);
+  return [ref, cut] as const;
+}
+
 const Need = memo(function Need({ card: c, place, wide, onWide, act }: { card: NeedCard; place: number; wide: boolean; onWide(id: Id | null): void; act: Act }) {
   const open = () => act({ do: 'chat', chatId: c.id });
   const p = c.pending;
-  const answers = p && (p.short || wide);
+  // Allow only for what can be read: all of it stands on this card, or the user opened it.
+  const [text, cut] = useCut(`${c.text} ${c.code} ${c.waits}`);
+  const answers = p && ((p.short && !cut) || wide);
+  const key = p && `${c.id}:${p.requestId}`;
   return (
     <article
       className={wide ? 'hm-card hm-wide' : 'hm-card'}
@@ -281,16 +298,17 @@ const Need = memo(function Need({ card: c, place, wide, onWide, act }: { card: N
           </div>
         </>
       ) : (
-        <p className="hm-text">
-          {c.text}
-          {c.code && p?.short && (
+        <p className="hm-text" ref={text}>
+          {c.code && p?.short ? (
             <>
-              {' '}
-              <code>{c.code}</code>?
+              {c.text} <code className="literal">{c.code}</code>?
             </>
+          ) : p?.short ? (
+            <span className="literal">{c.text}</span>
+          ) : (
+            c.text
           )}{' '}
           {c.waits}
-          {p && p.more > 0 && ` ${counted(p.more, 'more request')} after it.`}
         </p>
       )}
       <Actions>
@@ -301,8 +319,10 @@ const Need = memo(function Need({ card: c, place, wide, onWide, act }: { card: N
         )}
         {answers && (
           <>
-            <AllowButton requestKey={`${c.id}:${p.requestId}`} place={place} onAllow={() => act({ do: 'allow', chatId: c.id, requestId: p.requestId })} />
-            <Button onClick={() => act({ do: 'deny', chatId: c.id, requestId: p.requestId })}>Deny</Button>
+            <AllowButton requestKey={key!} place={place} onAllow={() => act({ do: 'allow', chatId: c.id, requestId: p.requestId })} />
+            <RequestButton requestKey={key!} place={place} onPress={() => act({ do: 'deny', chatId: c.id, requestId: p.requestId })}>
+              Deny
+            </RequestButton>
           </>
         )}
         {p && !answers && (
@@ -325,7 +345,7 @@ const Need = memo(function Need({ card: c, place, wide, onWide, act }: { card: N
             Move to {c.move.name}
           </Button>
         )}
-        {wide ? <Button onClick={() => onWide(null)}>Less</Button> : !c.ask && !p?.short && <Button onClick={open}>{c.open}</Button>}
+        {wide ? <Button onClick={() => onWide(null)}>Less</Button> : !c.ask && !answers && <Button onClick={open}>{c.open}</Button>}
       </Actions>
     </article>
   );

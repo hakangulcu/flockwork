@@ -3,6 +3,7 @@ import { GIVE_WORK, GO_ON, type AppState, type Chat, type ChatAgent, type ChatSt
 import { agentTree } from './agents';
 import { makeDemo } from './demo/data';
 import { Model, accountBlocked, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, goesOnNow, handoverForMode, isRunning, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, tellTimesAs, seenNow, taskRun, writePreview, withoutProject } from './model';
+import { span } from '../shared/describe';
 import { needsDetail } from './triage';
 import { WAITS_FOR_USER } from '../shared/describe';
 import { shortName } from './components/icons';
@@ -527,6 +528,10 @@ describe('the window', () => {
       NOW,
     );
     expect(freeMoveAccount(bothFull, chat)).toBeNull();
+  });
+
+  it('says a long time in days', () => {
+    expect([14 * 60_000, 40 * 3_600_000, 87 * 3_600_000].map(span)).toEqual(['14 min', '40 h', '3 days']);
   });
 
   it('formats resetTime with time only today, weekday within 6 days, and date beyond 6 days', () => {

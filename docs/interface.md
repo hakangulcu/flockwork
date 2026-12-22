@@ -6,13 +6,13 @@ Reference for CLI screens inside the app, drawn terminals, live subagents, `!com
 
 The window opens on **Home**. It shows, from top to bottom:
 
-- **What needs you**, as cards: a chat that is stuck, asks you something, wants a permission, crashed or is at its limit with no way on. What holds up most comes first, and a card says how many chats wait for it. Answer, allow, deny or stop right there. A command that is too long for the card shows in full with **See what** before you can allow it. The cards keep their places while the pointer is on them or you write in one.
+- **What needs you**, as cards: a chat that is stuck, asks you something, wants a permission, crashed or is at its limit with no way on. What holds up most comes first, and a card says how many chats wait for it. Answer, allow, deny or stop right there. A command that the card cannot show whole opens with **See what** before you can allow it: line by line, with signs that cannot be seen or that turn the reading direction written out, such as `⟨U+202E⟩`. If a chat has several things for you, the oldest shows and the card says how many more there are. The cards keep their places while the pointer is on them or you write in one.
 - **Tasks at work** and **In your terminals**: what each does now, or how many agents it has at work.
 - **Since you last looked**: what finished, failed, was merged or went on in another account while the window was not in front for more than five minutes. It opens by itself when nothing needs you. It is read from how things stand now, so something that already went on again is not in it.
 - Which tasks are **ready to merge**, or to push when the project has a remote. The app asks git about a task once its coder rests.
 - **What you can still use**: what is left of each account's limits, and when they reset.
 
-A click opens the chat or task on the **Map**; `Esc` brings you back. **What happened**, on a line you point at, shows everything between its order and its result. At the top right you choose the project that shows (or **All projects**), start a new project and open **Project settings**. **New chat** is beside it, and **⋯** has everything else: search, **New task**, **Import chats**, **History**, **Rules** and **Setup**.
+A click opens the chat or task on the **Map**; `Esc` closes what you opened last, and then brings you back. Home and the map each keep their place. **What happened**, on a line you point at, shows everything between its order and its result. At the top right you choose the project that shows (or **All projects**), start a new project and open **Project settings**. **New chat** is beside it, and **⋯** has everything else: search, **New task**, **Import chats**, **History**, **Rules** and **Setup**.
 
 ## Own CLI screens and drawn terminals
 
@@ -132,7 +132,7 @@ Every Claude or Gemini chat that you have open in a terminal, and every Claude C
 | `Cmd+0` / `Cmd++` / `Cmd+-` | Fit or zoom the map |
 | `Cmd+Option+[` / `Cmd+Option+]` | Fold or unfold every open task in the project |
 | Arrow keys, `Enter` | On Home: go through the cards and lines, and open one. In the sidebar list: move and fold rows |
-| `Esc` | Close full-size view or panel, or go back to Home from what you opened there; in a drawn terminal, stop the chat or `!command` |
+| `Esc` | Close what was opened last (a message, Rules, Setup, full size, a panel), then go back to Home if you came from there; in a drawn terminal, stop the chat or `!command` |
 
 ## Stop, remove and quit
 

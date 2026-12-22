@@ -3,9 +3,10 @@ import type { Chat, ChatState, TranscriptItem } from '../shared/protocol';
 import { makeDemo } from './demo/data';
 import { withDay, type Day } from './demo/days';
 import { withSwarm } from './demo/swarm';
-import { homeOf, mergeAsks, needCards, needYou, placeCards, roomFor, share, type Merges, type Slots } from './home';
+import { homeOf, mergeAsks, needCards, needYou, nextMerge, placeCards, roomFor, share, type Merges, type Slots } from './home';
 import { Model } from './model';
-import { lookedAt } from './state/look-back';
+import { beneath, whatShuts, type Spot } from './state/back';
+import { lookedAt, notAhead } from './state/look-back';
 import { initialState, reduce, type ClientState } from './state/reducer';
 
 const NOW = Date.parse('2026-12-17T12:00:00Z');
@@ -45,15 +46,29 @@ describe('needs you', () => {
     expect(cards[1]!.waits).toBe('Two chats wait for this.');
   });
 
-  it('allows from a card only what the card shows in full', () => {
+  it('allows from a card only what the card can show, with every sign that hides or turns the order written out', () => {
     const heavy = day('heavy').state;
     const coder = 't-sw2-code';
     const card = (s: ClientState) => needCards(modelOf(s)).find((c) => c.id === coder)!;
+    const asks = (tool: string, input: unknown) =>
+      card(say(reduce(heavy, { type: 'permission_answered', chatId: coder, requestId: 'perm-t-sw2' }), coder, ago(1), { type: 'permission_request', requestId: 'r', tool, input }));
     expect(card(heavy)).toMatchObject({ text: 'May it run', code: 'npm run index:rebuild', pending: { short: true } });
-    for (const input of [{ command: 'x'.repeat(200) }, { command: 'npm test\nrm -rf build' }]) {
-      const s = say(reduce(heavy, { type: 'permission_answered', chatId: coder, requestId: 'perm-t-sw2' }), coder, ago(1), { type: 'permission_request', requestId: 'long', tool: 'Bash', input });
-      expect(card(s).pending).toMatchObject({ requestId: 'long', short: false });
-    }
+    expect(asks('Bash', { command: 'x'.repeat(5000) }).pending).toMatchObject({ requestId: 'r', short: false });
+    expect(asks('WebFetch', { url: 'https://a.example' }).pending).toMatchObject({ short: false });
+    // Lines and spaces stay; what is no plain space, or cannot be seen, does not pass for one.
+    expect(asks('Bash', { command: 'ls   -a\n\trm \u202e~ fr-\u00a0\u200b' }).code).toBe('ls   -a\n\trm ⟨U+202E⟩~ fr-⟨U+00A0⟩⟨U+200B⟩');
+  });
+
+  it('shows the oldest of several things that a chat has for the user, and says how many more there are', () => {
+    const { state } = day('calm');
+    const id = 't-sw2-code';
+    const ask = (requestId: string, question: string): TranscriptItem => ({ type: 'question', requestId, questions: [{ question, header: '', options: [], multiSelect: false }] });
+    const need = (what: string, min: number) => ({ id: what, what, at: ago(min) });
+    const one = (s: ClientState) => needCards(modelOf(s)).find((c) => c.id === id)!;
+    expect(one(change(state, id, { state: 'idle', needs: [need('Set the key', 50), need('Renew the token', 5)] as Chat['needs'] }))).toMatchObject({ text: 'Set the key.', waits: 'And one more.' });
+    let s = change(state, id, { state: 'asked_you' });
+    s = say(say(s, id, ago(9), ask('q1', 'Which database?')), id, ago(8), ask('q2', 'Delete the backup?'));
+    expect(one(s)).toMatchObject({ text: 'Which database?', waits: 'And one more.', ask: { requestId: 'q1' } });
   });
 
   it('sends the user to where a chat outside the app asks', () => {
@@ -68,6 +83,10 @@ describe('the places of the cards', () => {
     expect(placeCards(start, ['a', 'b', 'c', 'd'], 4, false, false)).toEqual({ slots: ['a', 'b', 'c', 'd'], rest: [], folded: false, all: false });
     expect(placeCards(start, ['a', 'b', 'c', 'd', 'e'], 4, false, false)).toEqual({ slots: ['a', 'b', 'c'], rest: ['d', 'e'], folded: true, all: false });
     expect(placeCards(start, ['a', 'b', 'c', 'd', 'e'], 4, true, false).slots).toHaveLength(5);
+  });
+
+  it('stand one under the other when only one column fits, and still show the first', () => {
+    expect(placeCards(start, ['a', 'b', 'c'], 1, false, false)).toMatchObject({ slots: ['a'], rest: ['b', 'c'], folded: true });
   });
 
   it('hold still under the pointer: an answered card leaves its place empty, a new one comes last', () => {
@@ -110,6 +129,35 @@ describe('since you last looked', () => {
     expect(lookedAt({ ...l, left: null }, NOW)).toBe(ago(300)); // in front
     expect(lookedAt({ since: ago(60), left: ago(300) }, NOW)).toBe(ago(60)); // the app died in front: never backwards
   });
+
+  it('does not wait for a time that the clock of the Mac took back', () => {
+    const ok = { since: ago(300), left: ago(60) };
+    expect(notAhead(ok, NOW)).toBe(ok);
+    expect(notAhead({ since: ago(-900), left: null }, NOW)).toEqual({ since: ago(0), left: null });
+    expect(notAhead({ since: ago(300), left: ago(-900) }, NOW)).toEqual({ since: ago(300), left: ago(0) });
+  });
+});
+
+describe('Escape', () => {
+  const chat: Spot = { sel: 'c', panel: 'chat', full: false };
+  const over: Spot = { sel: 'm#1', panel: 'message', full: false };
+  const setup: Spot = { sel: null, panel: 'setup', full: false };
+  const none: Spot = { sel: null, panel: '', full: false };
+  it('shuts what was opened last, and shows what was under it', () => {
+    const from = (x: Spot) => whatShuts({ trail: false, ...x, fromHome: true });
+    let under = beneath(null, none, chat);
+    expect([under, from(chat)]).toEqual([null, 'home']);
+    under = beneath(under, chat, over);
+    expect([under, from(over)]).toEqual([chat, 'over']);
+    under = beneath(under, over, setup); // one after the other over the same chat
+    expect([under, from(setup)]).toEqual([chat, 'over']);
+    expect(beneath(under, setup, chat)).toBeNull();
+    expect(beneath(null, none, setup)).toBeNull(); // over nothing
+    expect(from({ ...chat, full: true })).toBe('full');
+    expect(whatShuts({ trail: true, ...setup, fromHome: true })).toBe('trail');
+    expect(whatShuts({ trail: false, ...chat, fromHome: false })).toBe('place');
+    expect(whatShuts({ trail: false, ...none, fromHome: false })).toBeNull();
+  });
 });
 
 describe('home', () => {
@@ -126,6 +174,16 @@ describe('home', () => {
     expect(mergeAsks(modelOf(reduce(state, { type: 'task', task: { ...task, merged: { head: 'x', at: ago(1) } } }))).some((a) => a.taskId === taskId)).toBe(false);
   });
 
+  it('asks git again about a task only a while after a try that failed', () => {
+    const asks = [{ taskId: 't1', key: 'k1' }, { taskId: 't2', key: 'k2' }];
+    const bad: Merges = new Map([['k1', { step: 'blocked', way: 'merge', again: NOW + 60_000 }]]);
+    expect(nextMerge(asks, null, NOW).ask).toBe(asks[0]);
+    expect(nextMerge(asks, bad, NOW).ask).toBe(asks[1]);
+    const all: Merges = new Map([['k1', bad.get('k1')!], ['k2', { step: 'ready', way: 'merge' }]]);
+    expect(nextMerge(asks, all, NOW)).toEqual({ ask: undefined, at: NOW + 60_000 });
+    expect(nextMerge(asks, all, NOW + 60_000).ask).toBe(asks[0]);
+  });
+
   it('keeps every part that did not change, so that it is not drawn again', () => {
     const { state, since } = day('heavy');
     const was = homeOf(modelOf(state), 'all', none, since);
@@ -134,6 +192,14 @@ describe('home', () => {
     expect(next.tasks).toBe(was.tasks);
     expect(next.terminals.filter((r, i) => r !== was.terminals[i]).map((r) => r.does)).toEqual(['Reading other.log']);
     expect(share(was, homeOf(modelOf(state), 'all', none, since))).toBe(was);
+  });
+
+  it('says that nothing is open only when nothing is', () => {
+    const { state, since } = day('calm');
+    const only = (x: Partial<Chat>[]) => ({ ...state, app: { ...state.app!, tasks: [], chats: x.map((c, i) => ({ ...state.app!.chats[0]!, taskId: null, parentId: null, step: null, agents: undefined, id: `c${i}`, ...c })) } });
+    const open = (s: ClientState) => homeOf(modelOf(s), 'all', none, since).open;
+    expect(open(only([]))).toBe(false);
+    for (const st of ['idle', 'starting', 'waiting_for_chat'] as ChatState[]) expect(open(only([{ state: st }])), st).toBe(true);
   });
 
   it('shows one project alone, and says what waits in the others', () => {

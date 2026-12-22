@@ -5,6 +5,7 @@ import { OWN_REQUESTS, accountProblem } from '../shared/protocol';
 import { agentsAtWork } from '../shared/describe';
 import { workingAgents } from './agents';
 import { Model, accountIsFull, asksThere, clock, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, modelIsFull, modelLimitLabel, resetTime, span, stepText, type Shape } from './model';
+import { literal } from './literal';
 import { needsDetail } from './triage';
 
 const MIN = 60_000;
@@ -12,6 +13,7 @@ const WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eig
 export const inWords = (n: number) => WORDS[n] ?? String(n);
 export const counted = (n: number, one: string, many = one + 's') => `${inWords(n)} ${n === 1 ? one : many}`;
 const lower = (s: string) => s[0]!.toLowerCase() + s.slice(1);
+const ended = (s: string) => (/[.?!…]$/.test(s) ? s : `${s}.`);
 const joined = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 
 // The chats that need the user: the one list behind every count (the title, the top bar, the Dock).
@@ -29,15 +31,15 @@ export interface NeedCard {
   account: Pick<Account, 'name' | 'look'>;
   text: string;
   code: string | null; // a command that stands after the text
-  waits: string; // who else is held up
-  pending: { requestId: string; tool: string; input: unknown; more: number; short: boolean } | null; // short: the card shows all of it
+  waits: string; // what else it has for the user, and who else is held up
+  pending: { requestId: string; tool: string; input: unknown; short: boolean } | null; // short: the card's text has all of it, and shows it if there is room
   ask: { requestId: string; questions: UserQuestion[]; raw: string | null } | null;
   can: 'stop' | 'restart' | null;
   move: { id: Id; name: string } | null; // an account with room, for a chat at its limit
   open: 'Look' | 'Show' | 'Open';
 }
 
-const SHORT = 72; // a longer command is not all in sight on a card
+const SHORT = 400; // a longer command never fits on a card
 
 // Most blocking first, as the brief of this screen orders them: stuck, a question, a permission, crashed, at its limit.
 const RANK = { stuck: 0, question: 1, permission: 2, crashed: 3, limit: 4, cut: 5 } as const;
@@ -87,6 +89,9 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
   const task = model.task(c.taskId);
   const { name, look } = model.account(c.accountId);
   const info = model.infoOf(c);
+  // The oldest thing shows. The others are requests, questions, and what it said that it needs.
+  const shown = kind === 'permission' ? info.open.length : kind === 'question' ? info.asks.length || (!asksThere(c) && c.state !== 'asked_you' && c.needs?.length) : 0;
+  const others = info.open.length + info.asks.length + (c.needs?.length ?? 0) - (shown ? 1 : 0);
   const card: NeedCard = {
     id: c.id,
     word: 'Asks you',
@@ -97,7 +102,7 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
     account: { name, look },
     text: '',
     code: null,
-    waits: held ? `${counted(held, 'chat')} ${held === 1 ? 'waits' : 'wait'} for this.` : '',
+    waits: [others > 0 && `And ${lower(inWords(others))} more.`, held && `${counted(held, 'chat')} ${held === 1 ? 'waits' : 'wait'} for this.`].filter(Boolean).join(' '),
     pending: null,
     ask: null,
     can: null,
@@ -122,21 +127,21 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
         return { ...card, text: (ask.questions[0]?.question ?? 'It asked a question the app could not read.') + (more > 0 ? ` And ${lower(counted(more, 'more question', 'more questions'))}.` : ''), ask };
       }
       if (asksThere(c)) return { ...card, text: `Answer it in ${c.found === 'terminal' ? 'its terminal window' : foundPlace(c, 'its')}.`, open: 'Show' };
-      if (c.needs?.length && c.state !== 'asked_you') return { ...card, word: 'Needs you', text: c.needs.at(-1)!.what };
+      if (c.needs?.length && c.state !== 'asked_you') return { ...card, word: 'Needs you', text: ended(c.needs[0]!.what) };
       return { ...card, text: info.doing.replace(/^Asked you: /, '') };
     }
     case 'permission': {
       const p = info.open[0];
       if (!p) return { ...card, text: c.screenWaits ?? 'It waits for your permission.', open: c.screenWaits ? 'Show' : 'Open' };
       const own = OWN_REQUESTS.includes(p.tool);
-      const said = inputText(p.input);
+      const said = literal(inputText(p.input));
       const shell = p.tool === 'Bash' || p.tool === 'run_command';
-      const short = (own || shell) && said.length <= (own ? 2 * SHORT : SHORT) && !said.includes('\n');
+      const short = (own || shell) && said.length <= SHORT;
       return {
         ...card,
-        text: own ? said : shell ? (short ? 'May it run' : 'May it run this command?') : `May it use ${p.tool}?`,
+        text: own ? (short ? said : 'It asks you to allow this:') : shell ? (short ? 'May it run' : 'May it run this command?') : `May it use ${p.tool}?`,
         code: shell ? said : null,
-        pending: { requestId: p.requestId, tool: p.tool, input: p.input, more: info.open.length - 1, short },
+        pending: { requestId: p.requestId, tool: p.tool, input: p.input, short },
       };
     }
     case 'crashed':
@@ -163,8 +168,8 @@ export interface Slots {
 export function placeCards(was: Slots, ids: readonly Id[], room: number, all: boolean, held: boolean): Slots {
   if (!held || !was.slots.length || was.all !== all) {
     const folded = !all && ids.length > room;
-    const slots = folded ? ids.slice(0, room - 1) : [...ids];
-    return { slots, rest: folded ? ids.slice(room - 1) : [], folded, all };
+    const shown = folded ? Math.max(1, room - 1) : ids.length; // in one column the list stands below the first
+    return { slots: ids.slice(0, shown), rest: ids.slice(shown), folded, all };
   }
   const slots = was.slots.map((id) => (id && ids.includes(id) ? id : null));
   const others = ids.filter((id) => !slots.includes(id));
@@ -235,7 +240,13 @@ export function mergeAsks(model: Model): { taskId: Id; key: string }[] {
     return [{ taskId: t.id, key: [t.id, coder.lastTurnAt, coder.state, t.codeBranch, t.log.length].join(' ') }];
   });
 }
-export type Merges = ReadonlyMap<string, Pick<MergeState, 'step' | 'way'>>; // by the key above
+export type Merges = ReadonlyMap<string, Pick<MergeState, 'step' | 'way'> & { again?: number }>; // by the key above; again: git could not say, ask once more at that time
+
+// The next one to ask git about, and when to look again when there is none now.
+export function nextMerge(asks: readonly { taskId: Id; key: string }[], known: Merges | null, now: number): { ask: { taskId: Id; key: string } | undefined; at: number | null } {
+  const again = asks.flatMap((a) => known?.get(a.key)?.again ?? []);
+  return { ask: asks.find((a) => !known?.has(a.key) || (known.get(a.key)!.again ?? Infinity) <= now), at: again.length ? Math.min(...again) : null };
+}
 
 export interface ReadyTask {
   taskId: Id;
@@ -403,6 +414,7 @@ export interface HomeState {
   needs: NeedCard[];
   tasks: WorkRow[];
   terminals: WorkRow[];
+  open: boolean; // a chat or task is open here, at work or not
   ready: ReadyTask[];
   since: SinceRow[];
   left: Left[];
@@ -424,6 +436,7 @@ export function homeOf(model: Model, view: string, merges: Merges, since: string
     needs,
     tasks,
     terminals: inTerminals(model, chats),
+    open: chats.length > 0 || model.tasks.some((t) => inView(t.projectId) && (t.status === 'open' || t.status === 'suggested')),
     ready,
     since: sinceLook(model, chats, since, ready, inView),
     left: whatIsLeft(model),

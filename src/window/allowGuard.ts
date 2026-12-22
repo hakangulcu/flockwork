@@ -1,12 +1,12 @@
-// Pure guard against accidental permission approvals: a request must have been visible
-// at its current place for a short moment before Allow accepts a click or key press,
-// and double-clicks or held/repeated keys never allow.
+// Pure guard against answers by accident: a request must have been visible at its current place
+// for a short moment before Allow, Deny, Answer or Skip takes a click or key press, and
+// double-clicks or held/repeated keys never answer.
 
 export const ALLOW_HOLD_MS = 700;
 
 export interface AllowState {
   shownAt: number; // timestamp (ms) when this request settled at its current place
-  lastAllowAt: number; // timestamp (ms) of the last successful Allow anywhere (0 if none)
+  lastAllowAt: number; // timestamp (ms) of the last answer to any request (0 if none)
 }
 
 export interface AllowPress {
@@ -21,8 +21,8 @@ export function mayAllow(state: AllowState, press: AllowPress, now: number): boo
   return true;
 }
 
-// Module-level timestamp of the last approval across all Allow buttons, so a second request
-// taking the same spot (or sliding under the mouse) cannot be approved by a stray second press.
+// Module-level timestamp of the last answer across all these buttons, so a second request
+// taking the same spot (or sliding under the mouse) cannot be answered by a stray second press.
 let lastApprovedAt = 0;
 
 export function getLastAllowAt(): number {

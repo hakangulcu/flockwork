@@ -13,7 +13,8 @@ import { appCommand, commandsOf, type Answer, type Choice } from '../slash';
 import { useBeside } from '../state/live';
 import { useSession } from '../state/session';
 import { Icon, accColor } from './icons';
-import { AllowButton } from './AllowButton';
+import { ALLOW_HOLD_MS } from '../allowGuard';
+import { AllowButton, RequestButton } from './AllowButton';
 import { Markdown } from './Markdown';
 import { ToolInput } from './writePreview';
 import { Meter } from '../map/MapView';
@@ -650,15 +651,16 @@ export function ShellRow({ c, row }: { c: Chat; row: Extract<Row, { kind: 'shell
 /* ---------- cards ---------- */
 
 export function PermissionCard({ requestId, tool, input, onAnswer }: { requestId?: string; tool: string; input: unknown; onAnswer(allow: boolean): void }) {
+  const key = requestId ?? `${tool}:${inputText(input)}`;
   return (
     <div className="permit">
       <p>Wants to {wantsTo(tool)}</p>
       <ToolInput tool={tool} input={input} />
       <Actions>
-        <AllowButton requestKey={requestId ?? `${tool}:${inputText(input)}`} onAllow={() => onAnswer(true)} />
-        <Button onClick={() => onAnswer(false)}>
+        <AllowButton requestKey={key} onAllow={() => onAnswer(true)} />
+        <RequestButton requestKey={key} onPress={() => onAnswer(false)}>
           Deny
-        </Button>
+        </RequestButton>
       </Actions>
     </div>
   );
@@ -669,7 +671,16 @@ export function PermissionCard({ requestId, tool, input, onAnswer }: { requestId
 // What was picked so far survives the card unmounting (a long transcript draws only the rows in view).
 const drafts = new Map<string, { picked: Record<number, string[]>; own: Record<number, string> }>();
 
-export function QuestionCard(props: { id: string; questions: UserQuestion[]; raw: string | null; onAnswer(answers: Record<string, string> | null): void }) {
+interface QuestionProps {
+  id: string; // of the chat and its request
+  questions: UserQuestion[];
+  raw: string | null;
+  onAnswer(answers: Record<string, string> | null): void;
+}
+// A card for each request, wherever it stands: what was picked for one must never be there for the next.
+export const QuestionCard = (props: QuestionProps) => <Question key={props.id} {...props} />;
+
+function Question(props: QuestionProps) {
   const { id, questions, raw, onAnswer } = props;
   const [picked, setPickedState] = useState<Record<number, string[]>>(() => drafts.get(id)?.picked ?? {});
   const [own, setOwnState] = useState<Record<number, string>>(() => drafts.get(id)?.own ?? {});
@@ -687,12 +698,15 @@ export function QuestionCard(props: { id: string; questions: UserQuestion[]; raw
     });
   const answerOf = (i: number) => own[i]?.trim() || (picked[i] ?? []).join(', ');
   const ready = questions.length > 0 && questions.every((_, i) => answerOf(i));
-  const pick = (i: number, q: UserQuestion, label: string) =>
+  const [shownAt] = useState(Date.now);
+  const pick = (i: number, q: UserQuestion, label: string) => {
+    if (Date.now() - shownAt < ALLOW_HOLD_MS) return; // a click for what stood here before
     setPicked((p) => {
       const now = p[i] ?? [];
       const next = q.multiSelect ? (now.includes(label) ? now.filter((l) => l !== label) : [...now, label]) : [label];
       return { ...p, [i]: next };
     });
+  };
   return (
     <div className="permit" role="group" aria-label="Question for you">
       {questions.map((q, i) => (
@@ -720,13 +734,13 @@ export function QuestionCard(props: { id: string; questions: UserQuestion[]; raw
       )}
       <Actions>
         {questions.length > 0 && (
-          <Button kind="filled" disabled={!ready} onClick={() => onAnswer(Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)])))}>
+          <RequestButton requestKey={id} kind="filled" disabled={!ready} onPress={() => onAnswer(Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)])))}>
             Answer
-          </Button>
+          </RequestButton>
         )}
-        <Button title="Tell the chat you will not answer, so it goes on" onClick={() => onAnswer(null)}>
+        <RequestButton requestKey={id} title="Tell the chat you will not answer, so it goes on" onPress={() => onAnswer(null)}>
           Skip
-        </Button>
+        </RequestButton>
       </Actions>
     </div>
   );

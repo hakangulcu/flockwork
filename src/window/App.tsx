@@ -16,6 +16,8 @@ import { OpenTrail } from './components/TrailButton';
 import { SetupGuide } from './components/SetupGuide';
 import { MapView } from './map/MapView';
 import { needYou } from './home';
+import { beneath, whatShuts, type Spot } from './state/back';
+import { useLookedAt } from './state/look-back';
 import { preview } from './markdown';
 import { Model, awaitsAnswer, goesOnNow, isRunning, readNow, withoutProject } from './model';
 import type { PaletteAction } from './palette';
@@ -53,6 +55,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   // These survive a reload (the app reloads the page when the engine restarts on a new port).
   const [page, setPage] = useSession<Page>('page', 'home');
   const [fromHome, setFromHome] = useSession<{ view: string; back: boolean } | null>('fromHome', null); // home showed this project (or 'all') when something was opened from it; back: Escape goes there
+  const [mapWas, setMapWas] = useState<{ view: string; home: string } | null>(null); // the project that the map showed when the user went home, and the one that home shows since
   const [view, setView] = useSession<string | null>('view', null);
   const [sel, setSel] = useSession<string | null>('sel', null);
   const [panel, setPanel] = useSession<Panel>('panel', '');
@@ -84,6 +87,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const toastId = useRef(0);
   const loaded = useRef(new Set<Id>());
+  const mid = useRef<React.ReactNode>(null);
   const transcriptsRef = useRef(client.transcripts);
   transcriptsRef.current = client.transcripts;
   // The chat open in the panel now: its notifications are not shown while the window has focus.
@@ -266,6 +270,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const running = client.app && !offline ? runningCount(client.app.chats) : 0; // what a quit stops, so hidden ones too
   useEffect(() => bridge?.setRunningCount(demo ? 0 : running), [bridge, running, demo]);
 
+  const since = useLookedAt(model?.now ?? Date.now(), lookedAt); // here, not in Home: the user looks at the map too
   const needing = model ? needYou(model).map((c) => c.id) : [];
   const needs = demo ? '' : model && !offline ? needing.join(' ') : null; // null: not known, so the Dock keeps its badge
   useEffect(() => {
@@ -288,7 +293,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       const c = app?.chats.find((x) => x.id === id);
       if (!c) return;
       leaveRules(() => {
-        toMap();
+        if (!(page === 'map' && panel === 'chat' && sel === id)) toMap(); // the same one full size: the way back stays
         if (c.projectId !== view) {
           setView(c.projectId);
           setFitKey((k) => k + 1);
@@ -302,7 +307,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         if (c.unread) void conn.send({ type: 'mark_read', chatId: id }).catch(() => {});
       }, `open ${c.name}`);
     },
-    [app, view, conn, loadTranscript, leaveRules, toMap],
+    [app, view, page, panel, sel, conn, loadTranscript, leaveRules, toMap],
   );
 
   const openRef = useRef(open);
@@ -361,7 +366,12 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const goPage = (to: Page) => {
     if (to === page) return setTrail(null);
     leaveRules(() => {
-      if (to === 'home' && fromHome) setView(fromHome.view);
+      // Each of the two comes back on the project it showed, unless the user chose another one meanwhile.
+      if (to === 'home') {
+        const home = fromHome?.view ?? view ?? 'all';
+        setMapWas({ view: view ?? 'all', home });
+        setView(home);
+      } else if (mapWas?.home === view) setView(mapWas.view);
       setFromHome(null);
       setPage(to);
       setSel(null);
@@ -424,11 +434,28 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       setPanel('');
     }, 'close Rules');
   };
+  // The chat or task that a message, Rules, Setup and the like were opened over: closing them with Escape shows it again.
+  const [under, setUnder] = useState<Spot | null>(null);
+  const spot = useRef<Spot>({ sel, panel, full });
+  useEffect(() => {
+    const was = spot.current;
+    const now = (spot.current = { sel, panel, full });
+    setUnder((u) => beneath(u, was, now));
+  }, [sel, panel, full]);
+  const shutOver = () => {
+    const back = under && (under.panel === 'chat' ? model?.chat(under.sel) : model?.task(under.sel?.slice(2))) ? under : null;
+    if (!back) return shutAll();
+    leaveRules(() => {
+      setSel(back.sel);
+      setPanel(back.panel);
+      setFull(back.full);
+    }, 'close Rules');
+  };
   // A message from the log or its line on the map: the exchange it belongs to opens in the side panel. Again closes it.
   const exchange = panel === 'message' && sel?.startsWith('m#') ? model?.exchange(sel.slice(2)) : undefined;
   const pickMessage = (id: Id) => {
     const e = model?.exchange(id);
-    if (!e || e.id === exchange?.id) return shutAll();
+    if (!e || e.id === exchange?.id) return shutOver();
     leaveRules(() => {
       setSel('m#' + e.id);
       setPanel('message');
@@ -484,11 +511,13 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (dialog || paletteOpen) return;
-        if (trailOf) closeTrail();
-        else if (fullChat) leaveFull(); // back to the map, the same chat still selected, or to the trail
-        else if (page === 'map' && fromHome?.back) goPage('home');
-        else if (sel || panel) shutAll();
+        if (dialog || paletteOpen || document.querySelector('dialog[open]')) return;
+        const shuts = whatShuts({ trail: !!trailOf, panel, sel, full: !!fullChat, fromHome: page === 'map' && !!fromHome?.back });
+        if (shuts === 'trail') closeTrail();
+        else if (shuts === 'over') shutOver();
+        else if (shuts === 'full') leaveFull(); // back to the map, the same chat still selected, or to the trail
+        else if (shuts === 'home') goPage('home');
+        else if (shuts === 'place') shutAll();
         return;
       }
       if (!model) return;
@@ -878,83 +907,10 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const viewTasks = view !== 'all' ? model.openTasks(view) : [];
   const hasFolded = viewTasks.some((t) => folded.has(t.id));
   const hasUnfolded = viewTasks.some((t) => !folded.has(t.id));
-
-  return (
-    <OpenTrail value={openTrail}>
-      <TopBar
-        page={page}
-        view={view}
-        projects={model.projects.map((p) => ({ id: p.id, name: p.name, found: p.found, needs: needing.filter((id) => model.chat(id)?.projectId === p.id).length }))}
-        needs={needing.length}
-        onPage={goPage}
-        onView={go}
-        onNew={model.ownProjects.length ? openNewChat : () => setDialog('first')}
-        onNewTask={openNewTask}
-        onNewProject={() => setDialog('project')}
-        onProjectSettings={openProjectSettings}
-        onImport={() => setDialog('existing')}
-        onHistory={openHistory}
-        onPalette={() => setPaletteOpen(true)}
-        onRules={() => setPanel('rules')}
-        onSetup={openSetup}
-      />
-      <div className="body" ref={bodyRef}>
-        {page === 'home' && (
-          <Home model={model} view={view} conn={conn} lookedAt={lookedAt} noAccount={noAccount} onAct={onHome}>
-            {offbar}
-            {toastBox}
-          </Home>
-        )}
-        {page === 'map' && <Tree
-          model={model}
-          view={view}
-          sel={sel}
-          only={only}
-          needsOnly={needsOnly}
-          folded={folded}
-          filterRef={filterRef}
-          onOpen={open}
-          onFull={openFull}
-          onGo={go}
-          onGoTask={goTask}
-          onTask={openTask}
-          onToggleFold={toggleFold}
-          onOnly={setOnly}
-          onNeedsOnly={setNeedsOnly}
-          history={panel === 'history'}
-          onHistory={() => (panel === 'history' ? shutAll() : openHistory())}
-        />}
-        {fullChat && (
-          <ChatView
-            key={fullChat.id}
-            model={model}
-            c={fullChat}
-            run={run}
-            onBack={leaveFull}
-            place={placed?.seq}
-            onOpenChat={open}
-            onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
-            onMerge={merge}
-            onRemove={remove}
-            goOn={goOn}
-            term={term}
-            onTerm={showAs}
-            agents={agents}
-            onApp={onApp}
-            draft={draftFor && draftFor.chatId === fullChat.id ? draftFor.text : ''}
-            onDrafted={() => setDraftFor(null)}
-            taskFolded={!!fullChat.taskId && folded.has(fullChat.taskId) && model.task(fullChat.taskId)?.status === 'open'}
-            onUnfoldTask={() => fullChat.taskId && toggleFold(fullChat.taskId)}
-            toast={
-              <>
-                {offbar}
-                {toastBox}
-              </>
-            }
-          />
-        )}
-        {/* The map stays mounted under the full view, so coming back finds it as it was. */}
-        {page === 'map' && <div className="mid" hidden={!!fullChat}>
+  // Once seen, the map keeps its place and its zoom behind Home. It is not drawn again there: it stays the same element.
+  if (page === 'map')
+    mid.current = (
+      <>
           {model.projects.length === 0 ? (
             <main className="map" aria-label="Live map">
               {offbar}
@@ -1062,7 +1018,89 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             onToggle={() => setShut(!shut)}
             onOlder={older}
           />
-        </div>}
+      </>
+    );
+
+  return (
+    <OpenTrail value={openTrail}>
+      <TopBar
+        page={page}
+        view={view}
+        projects={model.projects.map((p) => ({ id: p.id, name: p.name, found: p.found, needs: needing.filter((id) => model.chat(id)?.projectId === p.id).length }))}
+        needs={needing.length}
+        onPage={goPage}
+        onView={go}
+        onNew={model.ownProjects.length ? openNewChat : () => setDialog('first')}
+        onNewTask={openNewTask}
+        onNewProject={() => setDialog('project')}
+        onProjectSettings={openProjectSettings}
+        onImport={() => setDialog('existing')}
+        onHistory={openHistory}
+        onPalette={() => setPaletteOpen(true)}
+        onRules={() => setPanel('rules')}
+        onSetup={openSetup}
+      />
+      <div className="body" ref={bodyRef}>
+        {page === 'home' && (
+          <Home model={model} view={view} conn={conn} since={since} noAccount={noAccount} onAct={onHome}>
+            {offbar}
+            {toastBox}
+          </Home>
+        )}
+        {page === 'map' && <Tree
+          model={model}
+          view={view}
+          sel={sel}
+          only={only}
+          needsOnly={needsOnly}
+          folded={folded}
+          filterRef={filterRef}
+          onOpen={open}
+          onFull={openFull}
+          onGo={go}
+          onGoTask={goTask}
+          onTask={openTask}
+          onToggleFold={toggleFold}
+          onOnly={setOnly}
+          onNeedsOnly={setNeedsOnly}
+          history={panel === 'history'}
+          onHistory={() => (panel === 'history' ? shutAll() : openHistory())}
+        />}
+        {fullChat && (
+          <ChatView
+            key={fullChat.id}
+            model={model}
+            c={fullChat}
+            run={run}
+            onBack={leaveFull}
+            place={placed?.seq}
+            onOpenChat={open}
+            onAnswered={(chatId, requestId) => dispatch({ type: 'permission_answered', chatId, requestId })}
+            onMerge={merge}
+            onRemove={remove}
+            goOn={goOn}
+            term={term}
+            onTerm={showAs}
+            agents={agents}
+            onApp={onApp}
+            draft={draftFor && draftFor.chatId === fullChat.id ? draftFor.text : ''}
+            onDrafted={() => setDraftFor(null)}
+            taskFolded={!!fullChat.taskId && folded.has(fullChat.taskId) && model.task(fullChat.taskId)?.status === 'open'}
+            onUnfoldTask={() => fullChat.taskId && toggleFold(fullChat.taskId)}
+            toast={
+              <>
+                {offbar}
+                {toastBox}
+              </>
+            }
+          />
+        )}
+        {/* The map stays mounted under the full view and behind Home, so coming back finds it as it was. */}
+        {mid.current && (
+          <div className="mid" hidden={!!fullChat || page === 'home'}>
+            {mid.current}
+          </div>
+        )}
         <SidePanel
           model={model}
           panel={fullChat ? '' : panel}
