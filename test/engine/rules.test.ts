@@ -1266,7 +1266,7 @@ describe('existing chats', () => {
     call('k1', `agy -r ${ids[0]} -p "not like ${ids[2]}"`);
     call('k2', 'agy -p "start a new one"');
     fs.writeFileSync(logs[0], '{}\n');
-    fs.writeFileSync(logs[1], '{}\n');
+    fs.writeFileSync(logs[1], JSON.stringify({ created_at: new Date().toISOString() }) + '\n');
     write({ type: 'user', uuid: 'q2', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'k2', content: `conversation ${ids[1]}\nok` }] } });
     await h.waitFor(() => offered().length === 2, 'both offered');
     expect(offered().sort()).toEqual(['Helper 1', 'Helper 2']);
