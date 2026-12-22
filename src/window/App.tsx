@@ -26,6 +26,8 @@ import { wantOf } from './map/scene';
 import { OpenSide } from './side/OpenSide';
 import { chatsOf, type Thing } from './side/thing';
 import { useSide } from './side/useSide';
+import { Find } from './calm/find/Find';
+import { Tips } from './calm/find/Tips';
 import { asSettings } from './settingsName';
 import { needYou, readyTasks, type Merges } from './home';
 import { beneath, whatShuts, type Spot } from './state/back';
@@ -488,6 +490,19 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       setPanel('');
       setFitKey((k) => k + 1);
     }, 'switch views');
+  };
+  // Lit on the map of its project, and open beside it.
+  const toItsMap = (t: Thing) => {
+    const to = model && chatsOf(model, t)[0]?.projectId;
+    if (!to) return openThing(t);
+    leaveSettings(() => {
+      setTrail(null);
+      setSel(null);
+      setPanel('');
+      if (!(page === 'map' && view === to)) toMap();
+      setView(to);
+      side.carry(t, to);
+    }, 'show that on the map');
   };
   const openTask = (taskId: Id) => {
     leaveSettings(() => {
@@ -1409,11 +1424,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
               project={shown}
               onMap={
                 onMap && !(page === 'map' && view === onMap)
-                  ? (t) => {
-                      toMap();
-                      setView(onMap);
-                      side.carry(t, onMap);
-                    }
+                  ? toItsMap
                   : undefined
               }
               draft={draftFor}
@@ -1513,7 +1524,25 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       )}
       {recordOf && model.project(recordOf) && <RecordDialog of={{ projectId: recordOf }} name={model.project(recordOf)!.name} run={run} onClose={() => setRecordOf(null)} />}
       {stoppingCover}
-      {paletteOpen && (
+      {NEXT && <Tips />}
+      {NEXT && (paletteOpen || search !== null) && (
+        <Find
+          {...{ model, projects, hasFolded, hasUnfolded, conn }}
+          first={search}
+          view={shown}
+          shut={!logShows}
+          needingCount={needing.length}
+          onDo={runPalette}
+          onOpen={openThing}
+          onMap={toItsMap}
+          onPlace={(id, seq, typed) => (seq === undefined ? openTrail({ chatId: id }) : openFound(id, seq, typed))}
+          onClose={() => {
+            setPaletteOpen(false);
+            setSearch(null);
+          }}
+        />
+      )}
+      {!NEXT && paletteOpen && (
         <Palette
           model={model}
           projects={projects}
@@ -1526,7 +1555,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           onClose={() => setPaletteOpen(false)}
         />
       )}
-      {search !== null && <SearchChats model={model} conn={conn} first={search} onOpen={openFound} onClose={() => setSearch(null)} />}
+      {!NEXT && search !== null && <SearchChats model={model} conn={conn} first={search} onOpen={openFound} onClose={() => setSearch(null)} />}
       {dialog === 'existing' && (
         <ImportDialog
           model={model}
