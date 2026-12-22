@@ -20,6 +20,8 @@ const LATE_MS = 10_000; // a message the app gave up on can still be taken withi
 const TYPING_MS = 1_500; // the user pressed a key this recently: the app types nothing
 
 export const ASKS_FIRST = 'It has not started yet. It may ask something first, such as whether you trust this folder: look at its screen.';
+// Why it cannot be started again now (restartNeeds).
+export const BACKGROUND = 'A command still runs in its background, and would end too. Let it end, or stop the chat and write to it again.';
 export const TRUST = 'It asks on its screen whether you trust this folder, and starts once you have answered there.';
 export { INTERRUPTED_HERE as INTERRUPTED } from '../../shared/cuts.js';
 

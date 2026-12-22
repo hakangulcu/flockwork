@@ -97,6 +97,26 @@ describe('claude adapter', () => {
     expect(events.flatMap((e) => (e.type === 'item' && e.item.type === 'subagent' ? [e.item.status] : e.type === 'state' ? [e.state] : []))).toEqual(['working', 'started', 'idle', 'done']);
   });
 
+  it('the request of an agent that works on outlives the turn, and closes when that agent ends', async () => {
+    const asks = (request_id: string, agent_id: string) => ({ out: { type: 'control_request', request_id, request: { subtype: 'can_use_tool', tool_name: 'Bash', input: {}, agent_id } } });
+    const { start } = setup({
+      turns: [
+        [
+          { out: { type: 'system', subtype: 'task_started', task_id: 't1', tool_use_id: 'toolu_A', description: 'Look around', subagent_type: 'Explore' } },
+          asks('agent', 't1'),
+          result(),
+          { out: { type: 'system', subtype: 'task_notification', task_id: 't1', status: 'stopped' } },
+        ],
+      ],
+    });
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('Hi');
+    await waitFor((e) => e.type === 'state' && e.state === 'idle');
+    const seen = events.flatMap((e) => (e.type === 'state' ? [e.state] : e.type === 'request_closed' ? [`${e.requestId} closed`] : e.type === 'turn_end' ? [`${e.open} stays`] : []));
+    expect(seen).toEqual(['working', 'needs_permission', 'agent stays', 'agent closed', 'idle']);
+  });
+
   it('can be ended after a turn, but not while a command runs behind it, or once it planned a prompt for later', async () => {
     const task = (subtype: string, extra: object) => ({ out: { type: 'system', subtype, tool_use_id: 'toolu_B', ...extra } });
     const { start } = setup({
