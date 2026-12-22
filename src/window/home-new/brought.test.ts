@@ -174,17 +174,17 @@ describe('what stands under his name', () => {
   });
 });
 
-it('has Allow only beside the command that is open to its end', () => {
+it('answers only on the card that is open, and has no Allow before its command was seen to fit', () => {
   const { s, since } = day('asks');
   const draw = (state: ClientState) => {
     const none = () => {};
     const html = renderToStaticMarkup(createElement(HomeNew, { model: modelOf(state), conn: {} as never, since, noAccount: null, opened: null, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: none, onMerges: none }));
-    return [...html.matchAll(/<article[^>]*>(.*?)<\/article>/gs)].map(([, x]) => ({ name: /c-name">(.*?)</.exec(x!)?.[1], buttons: [...x!.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map((b) => b[1]).filter((b) => ['Allow', 'Deny', 'Answer', 'Read it and answer', 'Restart'].includes(b!)) }));
+    return [...html.matchAll(/<article[^>]*>(.*?)<\/article>/gs)].map(([, x]) => ({ name: /c-name">(.*?)</.exec(x!)?.[1], buttons: [...x!.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map((b) => b[1]).filter((b) => ['Allow', 'Deny', 'Read all of it', 'Do not allow', 'Answer', 'Read it and answer', 'Restart'].includes(b!)) }));
   };
   expect(draw(s).filter((x) => x.buttons.length)).toEqual([
-    { name: 'Invoices as PDF', buttons: ['Allow', 'Deny'] },
+    { name: 'Invoices as PDF', buttons: ['Read all of it', 'Do not allow'] },
   ]);
   // Another one is open: then not even here.
   const first = change(s, 'h-units', { step: null, state: 'needs_permission', found: null });
-  expect(draw(reduce(first, { type: 'transcript', event: { chatId: 'h-units', seq: 9, at: ago(30), item: { type: 'permission_request', requestId: 'r2', tool: 'Bash', input: { command: 'npm test' } } } })).filter((x) => x.buttons.includes('Allow'))).toHaveLength(1);
+  expect(draw(reduce(first, { type: 'transcript', event: { chatId: 'h-units', seq: 9, at: ago(30), item: { type: 'permission_request', requestId: 'r2', tool: 'Bash', input: { command: 'npm test' } } } })).filter((x) => x.buttons.includes('Do not allow'))).toHaveLength(1);
 });

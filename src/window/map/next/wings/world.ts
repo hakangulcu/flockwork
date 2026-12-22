@@ -193,6 +193,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
 
 // He answered: what he looks at stays where it is until he moves the map, or fits it.
 function stand(m: Model): void {
+  m.clock = Math.max(m.clock, OPENS); // a map at rest has no frames, so its clock stands: it had long found its order
   if (m.back) m.back.auto = false;
   if (!m.auto || !m.alive) return;
   m.auto = false;

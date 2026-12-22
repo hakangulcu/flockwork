@@ -11,7 +11,7 @@ import { paint, type Palette } from './paint';
 import { farKey, farY } from './beyond';
 import { half } from './paths';
 import { width, wrap } from './text';
-import { OPENS, joinedTo, short, sync } from './world';
+import { joinedTo, short, sync } from './world';
 
 vi.stubGlobal('Path2D', class {});
 const NOW = Date.now();
@@ -310,7 +310,6 @@ it('nothing moves that he did not touch when he answered one', () => {
     const asked = open(day, w, h);
     const where = () => asked.chats.map((c) => [c.id, Math.round(c.x * asked.k + asked.tx), Math.round(c.y * asked.k + asked.ty)]);
     asked.chats.find((c) => c.id === 'u')!.askH = 140;
-    asked.clock = OPENS; // it has found its order
     rest(asked);
     const was = where();
     sync(asked, { app: to('u', { state: 'working', openRequests: undefined, needs: undefined }), transcripts: day.transcripts, project: 'shop' }, NOW + 1000);
