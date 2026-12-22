@@ -1,7 +1,7 @@
 // The engine process. The window starts it and reads the first stdout line: EngineReady JSON.
 // Everything else it says goes to stderr.
 
-import { mkdirSync } from 'node:fs';
+import { chmodSync, mkdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -35,7 +35,13 @@ async function main(): Promise<void> {
   process.env[IN_CHAT] = '1'; // every chat's commands get it: `orch` refuses there
   // Absolute: the CLIs get files in it by name, and run in the projects' folders.
   const dataDir = dataDirOf(process.env);
-  mkdirSync(dataDir, { recursive: true });
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  // It holds every chat's words and images. Outside ~/Library nothing else keeps the Mac's other users out.
+  try {
+    chmodSync(dataDir, 0o700);
+  } catch (err) {
+    log(`other users of this Mac may be able to read ${dataDir}: ${appError(err)}`);
+  }
   // One engine per data folder, checked before anything is opened or printed.
   const lock = acquireLock(dataDir);
   if (!lock.ok) {

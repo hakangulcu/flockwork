@@ -80,8 +80,9 @@ export function writeSettings(dir: string, url: string, secret: string, ownStatu
     return at;
   };
   const quoted = (at: string) => `'${at.replaceAll("'", `'\\''`)}'`;
+  // noproxy: the user's shell can name a proxy, which must get neither the secret nor what the chat does.
   const post = (to: string) =>
-    `/usr/bin/curl -K ${quoted(file(`${to}.curl`, `url = "${url}/${to}"\nheader = "Authorization: Bearer ${secret}"\ndata-binary = "@-"\nsilent\noutput = "/dev/null"\nmax-time = 5\n`))}`;
+    `/usr/bin/curl -K ${quoted(file(`${to}.curl`, `url = "${url}/${to}"\nheader = "Authorization: Bearer ${secret}"\ndata-binary = "@-"\nnoproxy = "*"\nsilent\noutput = "/dev/null"\nmax-time = 5\n`))}`;
   const hook = { type: 'http', url: `${url}/hook`, headers: { Authorization: `Bearer ${secret}` } };
   // The CLI has one status line: this one passes its data on and shows what the user's own prints.
   const line = file(

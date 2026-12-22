@@ -1,11 +1,13 @@
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import readline from 'node:readline';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CLAUDE_SHARED_ITEMS, createClaudeAccountFolder } from '../accounts.js';
 import { claudeArgs, claudeEnv, encodeClaudeFolder, prepareFork, removeStagedFork } from './claude-common.js';
-import { writeSettings } from './claude-hooks.js';
+import { HookServer, writeSettings } from './claude-hooks.js';
 import { listClaudeChats, readClaudeSessionCost, readClaudeTranscript } from './claude-history.js';
 import { parseClaudeReset, parseClaudeUsageJson } from './claude-usage.js';
 import { ScreenChat } from './claude-screen.js';
@@ -1077,6 +1079,36 @@ describe('claude adapter', () => {
       expect(env.CLAUDE_CONFIG_DIR).toBe('/x/.claude-personal');
     } finally {
       process.env = keep;
+    }
+  });
+
+  it('with a proxy set, what a chat tells the app goes to the app and never to the proxy', async () => {
+    const atProxy: (string | undefined)[] = [];
+    const proxy = http.createServer((req, res) => (atProxy.push(req.headers.authorization), res.writeHead(502).end()));
+    await new Promise<void>((r) => proxy.listen(0, '127.0.0.1', r));
+    const keep = { ...process.env };
+    for (const name of Object.keys(process.env)) if (/_proxy$/i.test(name)) delete process.env[name];
+    try {
+      expect(Object.keys(claudeEnv(account('claude'), '/home/u')).filter((name) => /_proxy$/i.test(name))).toEqual([]); // no proxy: nothing to say
+      process.env.http_proxy = `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`;
+      // For the calls that the CLI makes itself. The user's own list stays, under both names.
+      for (const [own, both] of [[undefined, '127.0.0.1,localhost'], ['.corp.example', '.corp.example,127.0.0.1,localhost'], ['*', '*']] as const) {
+        if (own === undefined) delete process.env.NO_PROXY;
+        else process.env.NO_PROXY = own;
+        expect(claudeEnv(account('claude'), '/home/u')).toMatchObject({ no_proxy: both, NO_PROXY: both });
+      }
+      delete process.env.NO_PROXY;
+      const hooks = new HookServer();
+      const calls: string[] = [];
+      const { secret } = hooks.add((call) => (calls.push(call.event), call.reply()));
+      const settings = JSON.parse(fs.readFileSync(writeSettings(tempDir(), await hooks.url(), secret, null, false), 'utf8'));
+      for (const command of [settings.hooks.SessionStart[0].hooks[0].command, settings.statusLine.command]) {
+        await new Promise((r) => execFile('/bin/sh', ['-c', command], { env: process.env }, r).stdin!.end('{"hook_event_name":"SessionStart"}'));
+      }
+      expect({ calls, atProxy }).toEqual({ calls: ['SessionStart', 'StatusLine'], atProxy: [] });
+    } finally {
+      process.env = keep;
+      proxy.close();
     }
   });
 
