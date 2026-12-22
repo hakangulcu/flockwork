@@ -1,14 +1,15 @@
 // What the load test (docs/load-test.md) found, each in a run of its own.
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, promises, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, promises, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { encodeClaudeFolder } from '../../src/engine/adapters/claude-common.js';
 import { processStart, type Process } from '../../src/engine/adapters/common.js';
 import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
+import type { Adapter } from '../../src/engine/adapters/types.js';
 import { StartedChats } from '../../src/engine/started.js';
 import { Store } from '../../src/engine/store.js';
 import type { TranscriptEvent } from '../../src/shared/protocol.js';
@@ -120,6 +121,157 @@ describe('the look for merges, when it knows a branch already', () => {
     works(task);
     await h.waitFor(() => existsSync(path.join(bin, 'failed')), 'it fails once');
     await h.waitFor(() => merged(task.id), 'the merge');
+  });
+});
+
+describe('the agents of an agy chat in a terminal, when the app begins to follow it', () => {
+  const MAIN = 'aaaaaaaa-0000-4222-8333-444444444444';
+  let root = '';
+  let since = 0; // when the CLI began
+  const spies: { mockRestore(): void }[] = [];
+  const at = (session: string) => logOf(geminiBrainDir({ configDir: null }, path.join(root, 'home')), session);
+  const steps = new Map<string, number>();
+  const log = (session: string, line: object) => {
+    const step = steps.get(session) ?? 0;
+    steps.set(session, step + 1);
+    mkdirSync(path.dirname(at(session)), { recursive: true });
+    writeFileSync(at(session), `${JSON.stringify({ step_index: step, status: 'DONE', created_at: new Date().toISOString(), ...line })}\n`, { flag: 'a' });
+  };
+  const user = (text: string) => log(MAIN, { type: 'USER_INPUT', content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>` });
+  const calls = (id: string, parent = MAIN) => log(parent, { type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'invoke_subagent', args: { Role: id, TypeName: 'self', Prompt: 'x' } }] });
+  const begins = (id: string, parent = MAIN) => {
+    log(id, { type: 'USER_INPUT', content: 'x' });
+    log(parent, { type: 'GENERIC', content: JSON.stringify({ conversationId: id }) });
+  };
+  const runs = (id: string, command: string) => log(id, { type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'run_command', args: { CommandLine: command } }] });
+  const ends = (id: string, parent = MAIN) => {
+    log(id, { type: 'GENERIC', content: 'ok' });
+    log(id, { type: 'PLANNER_RESPONSE', tool_calls: [{ name: 'send_message', args: { Recipient: parent, Message: `${id} is done` } }] });
+    log(id, { type: 'GENERIC', content: 'Message sent.' });
+    log(id, { type: 'PLANNER_RESPONSE', content: 'told it' });
+    log(parent, { type: 'SYSTEM_MESSAGE', content: `[Message] timestamp=x sender=${id} priority=MESSAGE_PRIORITY_HIGH content=${id} is done` });
+  };
+  const start = async (dir: string) => {
+    h = await startHarness({ home: path.join(root, 'home'), dataDir: path.join(root, dir), processes: () => [{ pid: 1, ppid: 0, tty: null, startedAt: 'x', command: '/sbin/launchd' }], openElsewhereCheckMs: 20, followPollMs: 20 });
+    await h.waitFor(() => chat()?.openElsewhere, 'the chat');
+  };
+  const killed = async (from: string, to: string, meanwhile = () => {}) => {
+    cpSync(path.join(root, from), path.join(root, to), { recursive: true });
+    await h.close(true);
+    meanwhile();
+    await start(to);
+  };
+  const chat = () => h.engine.snapshot().chats.find((c) => c.sessionId === MAIN)!;
+  const agents = () => (chat().agents ?? []).map((a) => [a.name, a.state, a.step, chat().agents!.find((x) => x.id === a.parentId)?.name ?? null]);
+  const shows = (...list: unknown[]) => vi.waitFor(() => expect(agents()).toEqual(list), { timeout: 5_000, interval: 20 });
+  // What the transcript has of an agent, in its order: its own steps, and what became of it.
+  const told = async (id: string) => {
+    const items = (await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId: chat().id, afterSeq: 0 })).map((e) => e.item);
+    const call = items.flatMap((i) => (i.type === 'tool_call' && (i.input as { Role?: string }).Role === id ? [i.callId] : []))[0];
+    return items.flatMap((i) => (i.type === 'tool_call' && i.subagentOf === call ? [(i.input as { CommandLine?: string }).CommandLine ?? i.name] : i.type === 'subagent' && i.callId === call ? [i.status] : []));
+  };
+
+  beforeEach(() => {
+    root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orch-agy-')));
+    made.push(root);
+    since = 0;
+    steps.clear();
+    const home = path.join(root, 'home');
+    mkdirSync(path.join(home, 'work'), { recursive: true });
+    const real = createGeminiAdapter({ home, command: 'false' });
+    const fake = FakeAdapter.prototype as Adapter; // before the engine starts: it asks at once
+    const sessions = { openSessions: fake.openSessions, openElsewhereIds: fake.openElsewhereIds, describeSession: fake.describeSession, openSince: fake.openSince };
+    spies.push(vi.spyOn(FakeAdapter.prototype, 'sessionFile').mockImplementation((a, id, cwd) => real.sessionFile!(a, id, cwd)), vi.spyOn(FakeAdapter.prototype, 'readTranscript').mockImplementation((a, id) => real.readTranscript!(a, id, '')));
+    Object.assign(fake, {
+      openSessions: async (accounts: { id: string }[]) => [{ pid: 7, sessionId: MAIN, accountId: accounts[0]!.id, cwd: path.join(home, 'work'), name: null, where: 'terminal', headless: false }],
+      openElsewhereIds: async (_: unknown, ids: string[]) => new Set(ids),
+      describeSession: real.describeSession,
+      openSince: () => since,
+    });
+    spies.push({ mockRestore: () => void Object.assign(fake, sessions) });
+  });
+  afterEach(() => {
+    for (const x of spies.splice(0)) x.mockRestore();
+  });
+
+  it('shows those at work after a kill, once, until they end', async () => {
+    user('go');
+    calls('one');
+    begins('one');
+    calls('two');
+    begins('two');
+    await start('first');
+    runs('one', 'npm test');
+    runs('two', 'npm run lint');
+    await shows(['one', 'working', 'Running npm test', null], ['two', 'working', 'Running npm run lint', null]);
+    await killed('first', 'second', () => {
+      ends('two');
+      log('one', { type: 'GENERIC', content: 'ok' });
+      runs('one', 'npm run build');
+    });
+    await shows(['one', 'working', 'Running npm run build', null]);
+    expect(await told('one')).toEqual(['started', 'npm test', 'npm run build']);
+    expect(await told('two')).toEqual(['started', 'npm run lint', 'send_message', 'done']);
+    // Quit, and started again.
+    await h.close(true);
+    await start('second');
+    await shows(['one', 'working', 'Running npm run build', null]);
+    ends('one');
+    await shows(['one', 'done', null, null]);
+    expect(await told('one')).toEqual(['started', 'npm test', 'npm run build', 'send_message', 'done']);
+    expect(await told('two')).toEqual(['started', 'npm run lint', 'send_message', 'done']);
+  });
+
+  it('shows one whose call was read before a kill, and its result after it', async () => {
+    user('go');
+    await start('first');
+    calls('one');
+    await h.waitFor(() => chat().step?.text.includes('one') || chat().step?.text !== 'Thinking', 'the call');
+    await killed('first', 'second');
+    begins('one');
+    runs('one', 'npm test');
+    await shows(['one', 'working', 'Running npm test', null]);
+    expect(await told('one')).toEqual(['started', 'npm test']);
+  });
+
+  it('shows those of a chat that it finds, with their own agents, and nothing that has ended', async () => {
+    user('go');
+    calls('old');
+    begins('old');
+    ends('old');
+    log(MAIN, { type: 'PLANNER_RESPONSE', content: 'Done.' });
+    user('more');
+    calls('one');
+    begins('one');
+    calls('under', 'one');
+    begins('under', 'one');
+    runs('under', 'npm test');
+    calls('over');
+    begins('over');
+    ends('over');
+    await start('first');
+    await shows(['one', 'working', 'Thinking', null], ['under', 'working', 'Running npm test', 'one']);
+    await killed('first', 'second');
+    await shows(['one', 'working', 'Thinking', null], ['under', 'working', 'Running npm test', 'one']);
+    ends('under', 'one');
+    ends('one');
+    await shows(['one', 'done', null, null], ['under', 'done', null, 'one']);
+  });
+
+  it('does not show one whose CLI died, or that the user canceled', async () => {
+    user('go');
+    calls('dead');
+    begins('dead');
+    runs('dead', 'npm test');
+    utimesSync(at('dead'), new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+    since = Date.now() - 30_000;
+    calls('canceled');
+    begins('canceled');
+    log(MAIN, { type: 'SYSTEM_MESSAGE', content: '[Message] timestamp=x sender=system priority=x content=Subagent "canceled" has been explicitly canceled by the user' });
+    calls('one');
+    begins('one');
+    await start('first');
+    await shows(['one', 'working', 'Thinking', null]);
   });
 });
 

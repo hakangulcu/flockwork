@@ -194,6 +194,12 @@ export async function geminiOpenSessions(accounts: readonly Account[], realHome:
   });
 }
 
+// When the process began that holds this conversation open (ms). Null: not known.
+export function geminiOpenSince(sessionId: string): number | null {
+  const key = [...asked].find(([, a]) => a.lock?.sessionId === sessionId)?.[0];
+  return key ? Date.parse(`${key.slice(key.indexOf(' ') + 1)} UTC`) || null : null;
+}
+
 // Did a look at the followed chats find that this process no longer holds the file?
 function leftSince(lock: string, pid: number, at: number): boolean {
   const k = known.get(lock);

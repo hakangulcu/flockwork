@@ -314,7 +314,7 @@ export interface Adapter {
   peerLines?(account: Account, sessionId: string, since: number): Promise<ImportedTranscriptEntry[]>;
   // Of a session that is open outside. Null: the CLI does not say.
   outsideStatus?(sessionId: string): Promise<OutsideStatus | null>;
-  // Claude: when the process that has it open began (ms). Null: not known yet.
+  // When the process that has it open began (ms). Null: not known yet.
   openSince?(sessionId: string): number | null;
   // Resolves the session transcript file path on disk (read only), if available.
   sessionFile?(account: Account, sessionId: string, cwd: string): string | null;

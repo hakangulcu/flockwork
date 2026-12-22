@@ -523,6 +523,17 @@ export class Store {
     return new Set(rows.flatMap((r) => (r.id ? [String(r.id)] : [])));
   }
 
+  // What the transcript of a chat has of its agents: their calls and results ("<type> <call id>"), and the last state of each.
+  agentLines(chatId: Id): { steps: Set<string>; states: Map<string, string> } {
+    const rows = this.db
+      .prepare(`SELECT json_extract(item, '$.type') AS type, json_extract(item, '$.callId') AS id, json_extract(item, '$.status') AS status FROM transcript WHERE chat_id = ? AND json_extract(item, '$.type') IN ('tool_call', 'tool_result', 'subagent') ORDER BY seq`)
+      .all(chatId) as Row[];
+    return {
+      steps: new Set(rows.flatMap((r) => (r.type === 'subagent' ? [] : [`${r.type} ${r.id}`]))),
+      states: new Map(rows.flatMap((r) => (r.type === 'subagent' ? [[String(r.id), String(r.status)] as const] : []))),
+    };
+  }
+
   // The newest `limit` transcript events of a chat, oldest first.
   lastTranscriptEvents(chatId: Id, limit: number): TranscriptEvent[] {
     return (

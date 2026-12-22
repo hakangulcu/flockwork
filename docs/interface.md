@@ -76,7 +76,7 @@ Subagents started by a chat, and nested subagents they start, stand under the ch
 
 Clicking an agent or a dot opens that agent live and read-only: its job, tool calls and answer. **Agents** in the chat's header lists them all; finished agents stay there and on the map until the chat's next message. A chat whose subagents keep running after its turn still counts as working and reports finished once none are left. Gemini chats without a screen do not report their subagents.
 
-A Claude chat that runs in a terminal outside the app shows its subagents too, within about two seconds, from the files that Claude Code keeps of them. Those that still worked when the app found the chat are there, with their job and last steps; those that ended before its last order are not. An agent counts as working until those files say that it ended, also when it writes nothing for long, or until its terminal is closed.
+A Claude chat that runs in a terminal outside the app shows its subagents too, within about two seconds, from the files that Claude Code keeps of them. Those that still worked when the app found the chat are there, with their job and last steps; those that ended before its last order are not. An agent counts as working until those files say that it ended, also when it writes nothing for long, or until its terminal is closed. For a Gemini chat in a terminal, those that still work when the app finds the chat, or starts again, are there in the same way.
 
 ## What happened: the trail of an order
 
