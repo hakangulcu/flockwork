@@ -496,6 +496,11 @@ const WhatIsLeft = memo(function WhatIsLeft({ left }: { left: Left[] }) {
               )}
             </Fragment>
           ))}
+          {a.pace.map((says) => (
+            <p key={says} className="low">
+              {says}
+            </p>
+          ))}
           {a.note && <p>{a.note}</p>}
         </div>
       ))}

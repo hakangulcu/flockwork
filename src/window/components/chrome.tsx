@@ -5,7 +5,7 @@ import { usedAccount, type Account, type Chat, type Id } from '../../shared/prot
 import type { ConnectionStatus } from '../state/client';
 import { useSession } from '../state/session';
 import { Model, clock, isRunning, limitsText, resetTime, isWorking } from '../model';
-import { howMuch } from '../accountWords';
+import { howMuch, paceWords } from '../accountWords';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { Icon, Own, accColor } from './icons';
 import { AccountIcon, Button, Chip, IconButton, Input, MessageBar, Sign, Word } from './parts';
@@ -506,7 +506,7 @@ function localLeft(a: Account): { says: string; bad: boolean; works: boolean; ti
   return { says, bad: a.installed === false || (st != null && !st.reachable), works: active > 0, title: title.join('\n') };
 }
 
-// One account: the limit of which the least is left. The others are in its title.
+// One account: the limit of which the least is left, and the one that will be full first at this pace. The others are in its title.
 function Left({ a, model, onSetup }: { a: Account; model: Model; onSetup(): void }) {
   if (a.provider === 'local') {
     const l = localLeft(a);
@@ -532,7 +532,8 @@ function Left({ a, model, onSetup }: { a: Account; model: Model; onSetup(): void
   const l = problem ? { parts: [], asOf: null, none: problem } : limitsText(a, model.limits(a.id), model.now);
   const least = l.parts.length ? l.parts.reduce((x, y) => (y.left < x.left ? y : x)) : null;
   const all = l.parts.map((x) => `${x.label} ${x.left}% left${x.resetsAt ? ` (resets ${resetTime(x.resetsAt, model.now)})` : ''}`).join(' · ');
-  const title = `${a.name}: ${l.none ?? (all || 'limit left')}${l.asOf ? `, as of ${clock(l.asOf)}` : ''}${a.securityWarning ? `\n${a.securityWarning}` : ''}`;
+  const pace = problem ? [] : paceWords(model, a);
+  const title = `${a.name}: ${l.none ?? (all || 'limit left')}${l.asOf ? `, as of ${clock(l.asOf)}` : ''}${pace.map((p) => `\n${p.says}`).join('')}${a.securityWarning ? `\n${a.securityWarning}` : ''}`;
   return (
     <button type="button" className="lim" title={title} onClick={onSetup}>
       <Own account={a} all={model.accounts} />
@@ -540,6 +541,12 @@ function Left({ a, model, onSetup }: { a: Account; model: Model; onSetup(): void
         <span className={howMuch(least.left).tone}>
           <i>{least.label} </i>
           {howMuch(least.left).says}
+        </span>
+      )}
+      {pace[0] && (
+        <span className="low">
+          {pace[0].label === least?.label ? '' : `${pace[0].label} `}
+          {pace[0].short}
         </span>
       )}
       {l.asOf && <span className="asof">as of {clock(l.asOf)}</span>}

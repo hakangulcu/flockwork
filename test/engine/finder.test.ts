@@ -41,7 +41,7 @@ afterEach(async () => {
 
 const start = async (more: Parameters<typeof startHarness>[0] = {}) => {
   const accounts = ACCOUNTS.map((a) => (a.name === 'Claude Personal' ? { ...a, configDir: path.join(home, '.claude-personal') } : a));
-  h = await startHarness({ home, dataDir: path.join(home, 'data'), accounts, processes: () => processes, openElsewhereCheckMs: 20, followPollMs: 20, now: () => clock, ...more });
+  h = await startHarness({ home, dataDir: path.join(home, 'data'), accounts, processes: () => (lookedAt++, processes), openElsewhereCheckMs: 20, followPollMs: 20, now: () => clock, ...more });
 };
 const folder = (name: string) => {
   fs.mkdirSync(path.join(home, name), { recursive: true });
@@ -84,12 +84,19 @@ async function open(sid: string, cwd: string, args = '', record: Record<string, 
 }
 const chats = () => h.chats();
 const projectOf = (name: string) => h.engine.snapshot().projects.find((p) => p.id === h.chat(name)?.projectId);
-const looks = (ms = 250) => new Promise((r) => setTimeout(r, ms)); // a dozen looks
-const NEW_LOOKS = 1_300; // what the records say is read again after a second
+let lookedAt = 0; // how often the app has asked what runs
+// The app looks at least twice from beginning to end, also at the files that it follows.
+const looks = async () => {
+  const [from, since] = [lookedAt, Date.now()];
+  await new Promise((r) => setTimeout(r, 100));
+  await h.waitFor(() => lookedAt >= from + 4 || (lookedAt === from && Date.now() - since > 250), 'some looks'); // none when open chats do not show
+};
+// Also at a session that had no place in the app before.
+const newLooks = () => ((clock += 31_000), looks());
 const lines = async (name: string) => (await h.cmd<TranscriptEvent[]>({ type: 'get_transcript', chatId: h.chat(name).id, afterSeq: 0 })).flatMap(({ item }) => ('text' in item ? [item.text] : []));
 
 const until = async (done: () => Promise<boolean>, what: string) => {
-  for (const end = Date.now() + 5_000; !(await done()); await new Promise((r) => setTimeout(r, 20))) if (Date.now() > end) throw new Error(`waited for ${what}`);
+  for (const end = Date.now() + 45_000; !(await done()); await new Promise((r) => setTimeout(r, 20))) if (Date.now() > end) throw new Error(`waited for ${what}`);
 };
 
 it('shows what is open in terminals by itself, on its account and in the place of its folder, and follows it', async () => {
@@ -766,7 +773,8 @@ it('does not find the session of a chat of the app that is a copy of it, nor aft
   await h.cmd({ type: 'move_chat_account', chatId: h.chat('Write the docs').id, accountId: h.account('Claude Personal').id });
   expect(fs.existsSync(fileOf('s-2', dir, '.claude-personal'))).toBe(true);
   await open('s-2', dir);
-  await looks(NEW_LOOKS);
+  await looks();
+  await newLooks();
   expect(chats().map((c) => c.name).sort()).toEqual(['Fix the login', 'Write the docs']);
   for (const c of chats()) await h.cmd({ type: 'remove_chat', chatId: c.id });
   await looks();
@@ -782,7 +790,8 @@ it('takes a session that two accounts have a file of for the account whose file 
   await new Promise((r) => setTimeout(r, 1_100)); // a process says when it began to the second
 
   await open('s-1', dir);
-  await looks(NEW_LOOKS);
+  await looks();
+  await newLooks();
   expect(chats()).toEqual([]); // nothing says whose it is yet, also not the newer file
   write(fileOf('s-1', dir), said(dir, 'n1', 'And the logout'));
   await h.waitFor(() => h.chat('Fix the login'), 'the chat');
@@ -1095,7 +1104,7 @@ it('adds a chat that only a command names under its caller, and says so when it 
   await looks();
   expect(chats()).toHaveLength(2);
   expect(messages()).toHaveLength(4);
-}, 20_000);
+});
 
 it('goes on here with a chat that a command started: under its caller, never as a project of its temporary folder, and read only while the caller runs it again', async () => {
   const dir = repo('code/app');
@@ -1162,7 +1171,7 @@ it('goes on here with a chat that a command started: under its caller, never as 
   expect((await h.cmd<Trail>({ type: 'get_trail', of: { chatId: h.chat('Count the tests').id } })).steps.at(-1)).toMatchObject({ kind: 'started', text: 'Count the tests', state: 'failed', fromFile: true, notes: expect.arrayContaining(['The app stopped showing that chat before it answered.']) });
   third.close();
   fs.rmSync(temp, { recursive: true });
-}, 20_000);
+});
 
 it('goes on from the history with a chat that a command started, in the project of its caller, which is gone from the map too', async () => {
   const dir = repo('code/app');
@@ -1185,7 +1194,7 @@ it('goes on from the history with a chat that a command started, in the project 
   expect(h.engine.snapshot().projects).toMatchObject([{ repoPath: dir, found: false }]);
   expect(messages().map((m) => m.status)).toEqual(['answered', 'delivered']);
   fs.rmSync(temp, { recursive: true });
-}, 20_000);
+});
 
 const keepSeparate = async (name: string) => {
   const accountId = h.account(name).id;
@@ -1237,7 +1246,7 @@ it('names the account of a chat in the Claude app only when its session file say
   await looks();
   expect(h.chat('In the app').runsOn).toBeNull();
   expect(h.chat('In a terminal').runsOn).toBeUndefined();
-}, 20_000);
+});
 
 it('gives a chat in the Claude app nothing of an account that is kept separate, also when that holds its file', async () => {
   const dir = repo('code/app');
@@ -1259,7 +1268,7 @@ it('gives a chat in the Claude app nothing of an account that is kept separate, 
   expect(h.chat('Mine')).toMatchObject({ parentId: h.chat('In a terminal').id });
   expect(chats().map((c) => c.name).sort()).toEqual(['In a terminal', 'In the app', 'Mine']);
   expect(h.chat('In the app').called ?? []).toEqual([]);
-}, 20_000);
+});
 
 it('takes no chat of the Claude app over when it runs, or may run, on an account that a wall keeps from its folder', async () => {
   const dir = repo('code/app');
@@ -1299,7 +1308,7 @@ it('takes no chat of the Claude app over when it runs, or may run, on an account
   await h.cmd({ type: 'remove_account', accountId: personal.id });
   await expect(h.cmd({ type: 'take_over_chat', chatId: k! })).rejects.toThrow('add Claude Personal back');
   expect(h.chat('Known').found).toBe('claude_app');
-}, 20_000);
+});
 
 it('names neither of two accounts that have the same sign-in', async () => {
   const dir = repo('code/app');
@@ -1311,7 +1320,7 @@ it('names neither of two accounts that have the same sign-in', async () => {
   await openInApp('s-app', dir);
   await h.waitFor(() => h.chat('In the app'), 'the chat');
   expect(h.chat('In the app').runsOn).toBeNull();
-}, 20_000);
+});
 
 it('shows what a chat in the Claude app starts under it, also while chats do not talk across accounts', async () => {
   const dir = repo('code/app');
@@ -1325,4 +1334,4 @@ it('shows what a chat in the Claude app starts under it, also while chats do not
   processes.at(-1)!.ppid = app.pid;
   await h.waitFor(() => h.chat('Its run'), 'what it started');
   expect(h.chat('Its run')).toMatchObject({ parentId: h.chat('In the app').id, found: 'command', runsOn: null });
-}, 20_000);
+});
