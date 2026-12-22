@@ -1,5 +1,5 @@
 // The rules of the whole app, a project or a task while the user changes them: nothing counts before it is saved.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { LimitHandoverMode, Provider, RuleScope, RuleSet } from '../shared/protocol';
 import { Model, accountBlocked, effectiveRules, handoverForMode } from './model';
 import { rulesEqual } from './rulesHelper';
@@ -40,16 +40,32 @@ export interface Unsaved {
   reset(): void;
 }
 
+// The rules were saved from elsewhere while something here is not: what the user changed stays, the rest is as it is saved
+// now. sent: what this page saved itself, which the engine may have kept in its own words.
+export function rebased(draft: RuleSet, was: RuleSet, now: RuleSet, sent: RuleSet | null = null): RuleSet {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  const kept = <T extends object>(d: T, w: T, n: T, s: T | null): T => {
+    const keys = [...new Set([...Object.keys(n), ...Object.keys(d)])] as (keyof T)[];
+    return Object.fromEntries(keys.map((k) => [k, same(d[k], w[k]) || (s && same(d[k], s[k])) ? n[k] : d[k]])) as T;
+  };
+  return { ...kept(draft, was, now, sent), defaults: kept(draft.defaults, was.defaults, now.defaults, sent && sent.defaults) };
+}
+
 export type RuleDraft = ReturnType<typeof useRuleDraft>;
 
 export function useRuleDraft(model: Model, run: Run, scope: RuleScope) {
   const saved = model.app.rules.find((r) => sameScope(r.scope, scope)) ?? blank(scope);
   const [draft, setDraft] = useState(saved);
   const [handoverError, setHandoverError] = useState<string | null>(null);
-  // Start again from what is saved when the scope changes or the engine reports new rules.
+  const last = useRef(saved);
+  const sent = useRef<RuleSet | null>(null);
+  // Start again from what is saved when the scope changes; when the engine reports new rules, what is not saved stays.
   const savedKey = JSON.stringify(saved);
   useEffect(() => {
-    setDraft(saved);
+    const [was, mine] = [last.current, sent.current];
+    last.current = saved;
+    sent.current = null;
+    setDraft((d) => (sameScope(d.scope, saved.scope) && sameScope(was.scope, saved.scope) ? rebased(d, was, saved, mine) : saved));
     setHandoverError(null);
   }, [savedKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -100,10 +116,13 @@ export function useRuleDraft(model: Model, run: Run, scope: RuleScope) {
         return false;
       }
       setHandoverError(null);
+      const rules = on ? { ...d, handover: { ...d.handover!, accounts: taking } } : d;
+      sent.current = d;
       try {
-        await run({ type: 'set_rules', rules: on ? { ...d, handover: { ...d.handover!, accounts: taking } } : d }, 'Saved. New chats follow it at once, open ones from their next turn.');
+        await run({ type: 'set_rules', rules }, 'Saved. New chats follow it at once, open ones from their next turn.');
         return true;
       } catch {
+        sent.current = null;
         return false;
       }
     },
