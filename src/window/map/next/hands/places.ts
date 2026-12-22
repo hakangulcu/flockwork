@@ -172,8 +172,9 @@ export function carry(m: Model, held: Held, move: Spot, pointer: Spot): void {
 /* ---------- what the engine has to know ---------- */
 
 // The map as the arithmetic of the earlier one takes it (arrange.ts): a chat with all it brings is an area. Those that the app
-// placed are `slim`: it finds them another place.
-function boardOf(m: Model, from: ReadonlyMap<Id, Spot>) {
+// placed are `slim`: it finds them another place. So are the groups of which he moved nothing, unless this act is about one (its).
+function boardOf(m: Model, from: ReadonlyMap<Id, Spot>, its: Id | null) {
+  const bunches = m.bunches.filter((g) => g.id === its || g.chats.some((c) => m.places.has(c.id)));
   const at = (c: Chat) => from.get(c.id) ?? { x: 0, y: 0 };
   const heads = [...m.roots.filter((c) => !c.away), ...m.chats.filter((c) => c.away)];
   const held = m.held && m.byId.get(m.held.id);
@@ -185,25 +186,24 @@ function boardOf(m: Model, from: ReadonlyMap<Id, Spot>) {
     const more = (ROOM - CLOSE) / 2; // so that it leaves as much room between two as the map does
     const r = rect([x0 - more, y0 - more, x1 + more, y1 + more]);
     corner.set(c.id, { x: c.X - half(m) + x - r.x, y: c.Y - c.h! / 2 + y - r.y });
-    return { ...r, key: c.id, kind: 'task', slim: !c.away };
+    return { ...r, key: c.id, kind: 'task', slim: !m.places.has(c.id) };
   });
-  const groups = m.bunches.map((g) => ({ id: g.id, name: g.name, tasks: g.chats.map((c) => c.id), ...frameOf(areas.filter((a) => g.chats.some((c) => c.id === a.key))) }));
+  const groups = bunches.map((g) => ({ id: g.id, name: g.name, tasks: g.chats.map((c) => c.id), ...frameOf(areas.filter((a) => g.chats.some((c) => c.id === a.key))) }));
   return { board: { areas, groups } as unknown as Board, corner };
 }
 
 // Puts something down, in a group or in none. The keys are ids of chats.
 // Null: it left the map meanwhile.
 function drop(m: Model, id: string, to: (b: Board) => Spot, into: Id | null, from: ReadonlyMap<Id, Spot> = new Map()): Arrange | null {
-  const { board, corner } = boardOf(m, from);
+  const { board, corner } = boardOf(m, from, into ?? id.replace(BUNCH, ''));
   if (![...board.areas.map((a) => a.key), ...board.groups.map((g) => g.id)].includes(id.replace(BUNCH, ''))) return null;
   const placed = Object.fromEntries([...m.places].flatMap(([k, p]) => (corner.has(k) ? [[k, { x: p.x - corner.get(k)!.x, y: p.y - corner.get(k)!.y }]] : [])));
   const act = putDown(board, placed, id.replace(BUNCH, ''), to(board), into);
   if (!act) return null;
-  // The app's own stay the app's: only what he moved, what he had placed before and what had to step aside is kept, and the group
-  // that it came into, because he put it beside those. The earlier map would show the others somewhere else, too.
+  // The app's own stay the app's: only what he moved and what he had placed before is kept, and the group that it came into,
+  // because he put it beside those. The earlier map would show the others somewhere else, too.
   const his = new Set([id, ...m.places.keys(), ...(m.bunches.find((g) => g.id === into || BUNCH + g.id === id)?.chats.map((c) => c.id) ?? [])]);
-  const aside = (k: string, p: Spot) => board.areas.some((a) => a.key === k && Math.hypot(p.x * REM - a.x, p.y * REM - a.y) > 1);
-  const places = Object.fromEntries(Object.entries(act.places ?? {}).filter(([k, p]) => his.has(k) || (p && aside(k, p))).map(([k, p]) => [k, p && { x: p.x + corner.get(k)!.x / REM, y: p.y + corner.get(k)!.y / REM }]));
+  const places = Object.fromEntries(Object.entries(act.places ?? {}).filter(([k]) => his.has(k)).map(([k, p]) => [k, p && { x: p.x + corner.get(k)!.x / REM, y: p.y + corner.get(k)!.y / REM }]));
   return { ...act, places };
 }
 // What he held, where he let it go. The map around it is the one he saw while he held it.

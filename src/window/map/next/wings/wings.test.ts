@@ -463,6 +463,11 @@ it('keeps the place of the card that he moved, and none of a group elsewhere tha
   const groups = [{ id: 'g', name: 'Payments', chats: [a.id, b.id] }];
   put(m, day, {}, groups);
   expect(Object.keys(drag(m, c.id, 0, -900).act!.places!)).toEqual([c.id]);
+  // Also when it lands on them: they make room by themselves.
+  const act2 = drag(m, c.id, b.x - half(m) - c.x - 40, b.y + b.h! / 2 + 60 - c.y);
+  expect([act2.into, Object.keys(act2.act!.places!)]).toEqual([null, [c.id]]);
+  put(m, day, kept(act2.act), groups);
+  expect(covers(m)).toEqual([]);
   put(m, day, {}, groups);
   // But those that he puts one beside stay with it.
   const { act, into } = drag(m, d.id, b.x - d.x + 60, b.y - d.y);
