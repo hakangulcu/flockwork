@@ -121,6 +121,31 @@ it('a card that he moved a little keeps its room: only those that it presses mov
   expect(more.y('b3') - more.y('b1')).toBe(140); // b1 goes on holding it
 });
 
+it('taken away one after the other: who holds the middle stands still, and no gap that closed opens again, also when a chat goes', () => {
+  const m = five().drop('b', 2000, 0); // c holds the middle
+  expect(m.ys('a', 'c', 'd', 'e')).toEqual([-140, 0, 140, 280]);
+  expect(m.drop('c', 2600, 0).ys('a', 'd', 'e')).toEqual([-140, 0, 140]); // now a, where it stands
+  expect(m.drop('a', 3200, 0).ys('d', 'e')).toEqual([0, 140]);
+  expect(m.drop('d', 3800, 0).ys('e')).toEqual([140]);
+  // Leads with those that they lead, and one of the middle goes: what stands there now does not move.
+  const three = () => mapOf(['a', 'b', 'c'].map((id) => card(id, 100, [1, 2, 3].map((i) => card(id + i)))));
+  const still = (q: ReturnType<typeof mapOf>, act: () => unknown, ...ids: Id[]) => {
+    const was = q.ys(...ids);
+    act();
+    expect(q.ys(...ids)).toEqual(was);
+  };
+  const q = three().drop('b', 2000, 0);
+  still(q, () => q.drop('b1', 5000, 0), 'a', 'c', 'a1', 'c3');
+  const [a, c1] = q.ys('a', 'c1');
+  still(q, () => q.drop('c', 3500, 0), 'a', 'a1', 'a3');
+  expect(q.ys('a')).toEqual([a]);
+  const n = three().drop('b', 2000, 0);
+  still(n, () => n.drop('a', 3500, 0), 'c', 'c1', 'c3');
+  expect(n.y('c1')).toBe(c1);
+  const gone = three().drop('b', 2000, 0);
+  still(gone, () => gone.set({ roots: gone.plan.roots.slice(1) }), 'c', 'c1', 'c3');
+});
+
 it('he stands still: a card let go on him goes directly above or below him, its middle decides, or to the other side when that one is taken', () => {
   const m = five();
   const { x, y } = m.laid.him;
