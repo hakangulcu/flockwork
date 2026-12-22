@@ -75,6 +75,7 @@ export class AcpChat implements ChatProcess {
   private inTurn = false;
   private queued: Queued[] = []; // sent during the turn, not given to the program yet
   private unseen: string[] = []; // given to the program since the model's last word
+  private steered: Queued[] = []; // the same, of what went by a steering call of the vendor's own
   private readonly kinds = new Map<string, string>(); // tool call id -> its kind
   private refusalSaid = false; // this turn's chat knows why a tool was refused
   private commandRuns = false; // a slash command's prompt is open
@@ -117,7 +118,10 @@ export class AcpChat implements ChatProcess {
     this.provider = program.provider;
     this.aside =
       program.aside?.({
-        item: (item) => this.item(item),
+        item: (item) => {
+          if (item.type === 'question') this.flushText(); // it asks after what it wrote
+          this.item(item);
+        },
         unreadable: (line) => this.unreadable(line),
         alive: () => this.hub.emit({ type: 'alive' }),
         request: (method, params) => this.connection.agent.request(method, params),
@@ -166,10 +170,21 @@ export class AcpChat implements ChatProcess {
   private onLine(line: string): void {
     const m = parseLine(line);
     if (!m) return line.trim() ? this.unreadable(NOT_JSON) : undefined;
+    if (this.program.knownCalls && typeof m.method === 'string') this.onCall(m.method, 'id' in m);
     if (m.method !== 'session/update' || this.replaying || m.params?.sessionId !== this.sessionId) return;
     const type = m.params?.update?.sessionUpdate;
     if (ACP_UPDATES.has(type)) this.arrived.push(type);
     else this.turnLines.got({ type });
+  }
+
+  private onCall(method: string, asks: boolean): void {
+    if (ACP_CALLS.has(method) || this.aside?.methods?.[method] || this.program.knownCalls!.has(method)) return;
+    if (asks) this.unreadable({ ...failedOn(method, null), why: 'a request that the app does not know' });
+    else this.turnLines.got({ type: method });
+  }
+
+  errorText(error: unknown): string {
+    return this.program.errorText?.(error) ?? (error instanceof Error ? error.message : String(error));
   }
 
   private unreadable(...lines: UnreadableLine[]): void {
@@ -180,10 +195,11 @@ export class AcpChat implements ChatProcess {
     const agent = this.connection.agent;
     const init = await agent.request('initialize', initializeParams());
     this.imageInput = init.agentCapabilities?.promptCapabilities?.image === true;
+    if (this.program.signIn) await agent.request('authenticate', this.program.signIn((init.authMethods ?? []).map((m) => m.id)));
     const mcpServers: acp.McpServer[] = [
       {
         type: 'http',
-        name: this.options.mcp.name,
+        name: this.program.mcpName ?? this.options.mcp.name,
         url: this.options.mcp.url,
         headers: Object.entries(this.options.mcp.headers).map(([name, value]) => ({ name, value })),
       },
@@ -198,8 +214,7 @@ export class AcpChat implements ChatProcess {
       try {
         opened = await agent.request('session/load', { sessionId: this.sessionId, cwd: this.options.cwd, mcpServers, ...more, ..._meta });
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        throw new SessionLoadError(msg);
+        throw new SessionLoadError(this.errorText(err));
       } finally {
         this.replaying = false;
       }
@@ -223,8 +238,15 @@ export class AcpChat implements ChatProcess {
         this.hub.emit({ type: 'settings', model: { id: current, label: null } });
       }
     }
+    this.checkModel();
     if (this.options.effort) await this.setOption(optionIds.effort, this.level(this.options.effort));
-    await this.setMode();
+    if (!this.program.startsInMode) await this.setMode();
+  }
+
+  // The model can change without the app: by a slash command, or by the program itself.
+  private checkModel(): void {
+    const current = this.configOptions.find((o) => o.id === this.program.optionIds.model)?.currentValue;
+    this.program.checkModel?.(typeof current === 'string' && current ? current : null);
   }
 
   private async setMode(): Promise<void> {
@@ -270,6 +292,7 @@ export class AcpChat implements ChatProcess {
     this.limitHit = false;
     this.error = null;
     this.unseen = [];
+    this.steered = [];
     this.setState('working');
     void this.send({ text, images });
   }
@@ -294,21 +317,28 @@ export class AcpChat implements ChatProcess {
   private async steer(call: Exclude<AcpProgram['steer'], string>): Promise<void> {
     this.openPrompts++;
     const taken = this.takeQueued();
+    this.steered.push(...taken);
     const { text, images } = joined(taken);
     try {
       const { method, params } = call(this.sessionId, this.content(text, images));
       await this.connection.agent.request(method, params);
     } catch {
-      if (!this.canceled && !this.error) {
-        this.unseen = this.unseen.filter((t) => !taken.some((q) => q.text === t));
-        this.queued.unshift(...taken);
-      }
+      this.giveAgain(taken);
     }
     this.promptAnswered();
   }
 
-  answerQuestion(): void {
-    // ACP has no questions to the user.
+  // For the next prompt.
+  private giveAgain(given: Queued[]): void {
+    this.steered = this.steered.filter((q) => !given.includes(q));
+    if (this.canceled || this.error) return;
+    this.unseen = this.unseen.filter((t) => !given.some((q) => q.text === t));
+    this.queued.unshift(...given);
+  }
+
+  // ACP has no questions to the user: only an aside can have asked one.
+  answerQuestion(requestId: string, answers: Record<string, string> | null, note?: string): void {
+    this.aside?.answerQuestion?.(requestId, answers, note);
   }
 
   answerPermission(requestId: string, allow: boolean): void {
@@ -321,6 +351,7 @@ export class AcpChat implements ChatProcess {
   }
 
   async setModel(model: string): Promise<void> {
+    this.program.checkModel?.(model);
     await this.setOption(this.program.optionIds.model, model, true);
   }
 
@@ -328,13 +359,19 @@ export class AcpChat implements ChatProcess {
     await this.setOption(this.program.optionIds.effort, this.level(effort), true);
   }
 
-  async setPermissionMode(mode: PermissionMode): Promise<void> {
+  async setPermissionMode(mode: PermissionMode): Promise<void | 'restart'> {
     this.program.checkMode?.(mode);
+    const { startsInMode } = this.program;
+    const own = () => this.program.mode(this.permissionMode, this.options.readOnly);
+    const before = own();
     this.permissionMode = mode;
-    await this.setMode();
+    let done: void | 'restart' = undefined;
+    if (!startsInMode) await this.setMode();
+    else if (own() !== before) done = await this.setMode().catch(() => 'restart' as const);
     if (mode === 'auto') {
       for (const id of [...this.permissions.keys()]) this.answerPermission(id, true);
     }
+    return done;
   }
 
   async interrupt(): Promise<string[]> {
@@ -345,6 +382,7 @@ export class AcpChat implements ChatProcess {
     // ACP: after session/cancel the client answers open permission requests with "cancelled".
     for (const pending of this.permissions.values()) pending.resolve({ outcome: { outcome: 'cancelled' } });
     this.permissions.clear();
+    this.aside?.interrupted?.();
     await this.connection.agent.notify('session/cancel', { sessionId: this.sessionId });
     return unread;
   }
@@ -374,6 +412,7 @@ export class AcpChat implements ChatProcess {
     if (withInstructions) body = `${this.options.instructions.trim()}\n\n---\n\n${next.text}`;
     const prompt = this.content(body, next.images);
     try {
+      this.checkModel();
       if (withInstructions) this.instructionsPending = false;
       const response = (await this.connection.agent.request('session/prompt', {
         sessionId: this.sessionId,
@@ -391,7 +430,7 @@ export class AcpChat implements ChatProcess {
     } catch (error) {
       if (withInstructions) this.instructionsPending = true; // the program has not taken them
       this.flushText();
-      const message = error instanceof Error ? error.message : String(error);
+      const message = this.errorText(error);
       this.error = message;
       this.limitHit = this.program.isLimit(message);
       if (!this.stopping && !this.exited) this.item({ type: 'error', text: message });
@@ -413,6 +452,7 @@ export class AcpChat implements ChatProcess {
   private promptAnswered(): void {
     if (--this.openPrompts > 0) return; // the turn goes on under the newest prompt
     this.flushText();
+    this.giveAgain(this.steered); // it took them, and ended without a word on them: once, as a prompt is no steering call
     this.commandRuns = false;
     const more = this.stopping || this.exited ? null : this.nextQueued();
     if (more) {
@@ -496,7 +536,7 @@ export class AcpChat implements ChatProcess {
       this.sayRefusal(text);
       return this.choose(params.options, false);
     }
-    if (this.permissionMode === 'auto' || appTool) return this.choose(params.options, true);
+    if (this.permissionMode === 'auto' || appTool || this.program.unasked?.(this.permissionMode, { ...params.toolCall, kind: (kind ?? null) as acp.ToolKind | null })) return this.choose(params.options, true);
     this.flushText();
     const requestId = `${this.permissionPrefix}-${++this.permissionCounter}`;
     const tool = params.toolCall;
@@ -539,6 +579,7 @@ export class AcpChat implements ChatProcess {
     // Not an update of a tool call: that is the program saying what the tool did.
     if (/^agent_|^tool_call$/.test(u.sessionUpdate)) {
       this.unseen = [];
+      this.steered = [];
       this.hub.emit({ type: 'works' });
     }
     if (typeof u.toolCallId === 'string' && typeof u.kind === 'string') this.kinds.set(u.toolCallId, u.kind);
@@ -691,6 +732,9 @@ export class AcpChat implements ChatProcess {
 // The kinds of tool a reading chat may use. The others ACP knows are edit, delete, move, switch_mode and other: "other",
 // or no kind at all, can be anything, so it is refused too.
 const READER_KINDS: readonly acp.ToolKind[] = ['read', 'search', 'fetch', 'think', 'execute'];
+
+// What ACP itself has a program call the app for, and this chat answers.
+const ACP_CALLS: ReadonlySet<string> = new Set(['session/update', 'session/request_permission']);
 
 function flatOptions(option: acp.SessionConfigOption): string[] {
   if (option.type !== 'select') return [];
