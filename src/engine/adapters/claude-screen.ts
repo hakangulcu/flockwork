@@ -565,13 +565,13 @@ export class ScreenChat extends CliScreen implements ChatProcess {
         if (offset === 0) for (const u of readLineUuids(file)) uuids.add(u);
         this.lineFilter = { uuids, beforeMs: firstTail ? this.startedAt : Date.now(), inPrefix: true };
         // Tell /branch or /fork apart from /resume of another session: by hook source, late file (not on disk yet),
-        // or shared copied uuids / derived-from pointing to the previous session.
+        // or shared copied uuids.
         if (switching) {
           branched =
             body.source === 'branch' ||
             body.source === 'fork' ||
             offset === 0 ||
-            sharesHistory(file, prevUuids, this.sessionId);
+            sharesHistory(file, prevUuids);
         }
       }
     }
@@ -1045,14 +1045,13 @@ function readLineUuids(file: string | null): Set<string> {
   return ids;
 }
 
-// True when `file` holds copied lines from the previous session (shared uuid or derived-from metadata).
-function sharesHistory(file: string, prevUuids: ReadonlySet<string>, prevSessionId: string): boolean {
+// True when `file` holds copied lines from the previous session.
+function sharesHistory(file: string, prevUuids: ReadonlySet<string>): boolean {
   try {
     for (const raw of readFileSync(file, 'utf8').split('\n')) {
       const m = parseLine(raw);
       if (!m) continue;
       if (typeof m.uuid === 'string' && prevUuids.has(m.uuid)) return true;
-      if (m.type === 'derived-from' && m.sourceSessionId === prevSessionId) return true;
     }
   } catch {
     return false;
