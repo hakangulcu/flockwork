@@ -504,7 +504,7 @@ export class Engine {
   private readonly removedAccounts = new Map<Id, RemovedAccount>();
   private readonly probeGen = new Map<Id, number>(); // per-account probe counter: older probes are dropped
   private readonly accountsFile: string | null;
-  private line: Promise<void> = Promise.resolve();
+  private line: (() => void)[] | null = null; // who waits in inLine(); null: nobody went in this round
   readonly screens = new Screens();
   readonly auth: AccountAuth;
   readonly outside: OutsideFollower;
@@ -2238,7 +2238,8 @@ export class Engine {
     const started = Promise.all([setup, r.killed, probe]).then(async () => {
       if (r.startGen !== gen) throw new Error('Stopped before it started.');
       if (chat.sessionId && (await this.outside.stillOpenElsewhere(chat, true))) throw new OpenElsewhere();
-      await this.inLine();
+      const turn = this.inLine();
+      if (turn) await turn;
       if (r.startGen !== gen) throw new Error('Stopped before it started.');
       const blocked = this.cannotRun(account);
       if (blocked) throw new Error(blocked);
@@ -3580,7 +3581,8 @@ export class Engine {
         r.killed = Promise.all([r.killed, started.then((p) => p && this.end(chat.id, p))]);
       }
       await r.killed;
-      await this.inLine();
+      const turn = this.inLine();
+      if (turn) await turn;
 
       // Re-check invariants after awaiting process exit.
       if (this.closing) throw new Error('The app is closing.');
@@ -4192,9 +4194,18 @@ export class Engine {
   }
 
   // Many chats can start or move at the same moment: one after the other, each in a round of the event loop of its own, so that
-  // the engine answers in between.
-  private inLine(): Promise<void> {
-    return (this.line = this.line.then(() => new Promise((resolve) => setImmediate(resolve))));
+  // the engine answers in between. null: it is its turn now.
+  private inLine(): Promise<void> | null {
+    if (this.line) return new Promise((resolve) => this.line!.push(resolve));
+    this.line = [];
+    const next = () => {
+      const first = this.line!.shift();
+      if (!first) return void (this.line = null);
+      first();
+      setImmediate(next);
+    };
+    setImmediate(next);
+    return null;
   }
 
   // Goes on with what is queued: in its CLI, or in one that starts now.
