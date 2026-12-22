@@ -1,4 +1,4 @@
-// Allow and Deny wherever the new look shows a whole request: Home, a card of the map, the foot of a chat. React draws them for
+// Allow and Deny wherever a whole request shows: Home, a card of the map, the foot of a chat, and the earlier look. React draws them for
 // real on a page made of plain objects, so the effects run; a press calls what React keeps for that button.
 import { act, createElement, type ReactNode } from 'react';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
@@ -7,8 +7,7 @@ import { ALLOW_HOLD_MS, markAllowAt } from '../allowGuard';
 import { stateDay } from '../demo/map-states';
 import { Model } from '../model';
 
-// Every box is as high as the window; `full` is how high all of what it holds is, `cut` how much of it the page that
-// scrolls it cuts off above.
+// Every box is as high as the window; `full` is how high all of what it holds is, `cut` how much of it something hides above.
 const page = { full: 0, cut: 0 };
 class El {
   nodeType = 1;
@@ -50,7 +49,7 @@ class El {
   all(): El[] { return [this, ...this.childNodes.flatMap((x) => x.all())]; }
   get props() { return (this as unknown as Record<string, Record<string, (e?: object) => void>>)[Object.keys(this).find((k) => k.startsWith('__reactProps'))!]!; }
   checkVisibility() { return true; }
-  getBoundingClientRect() { return { left: 0, top: this === body ? page.cut : 0, right: 80, bottom: 800, height: 800 }; }
+  getBoundingClientRect() { return { left: 0, top: 0, right: 80, bottom: 800, height: 800 }; }
   querySelector() { return null; }
   querySelectorAll() { return []; }
   setAttribute() {}
@@ -58,7 +57,8 @@ class El {
   addEventListener() {}
   removeEventListener() {}
   scrollIntoView() {}
-  contains() { return false; }
+  contains(x: El) { return this.all().includes(x); }
+  closest() { return this; }
   focus() {}
 }
 
@@ -70,10 +70,11 @@ beforeAll(async () => {
   doc.createElementNS = (_: string, name: string) => new El(name, doc);
   doc.createTextNode = (text: string) => Object.assign(new El('#text', doc), { nodeType: 3, nodeValue: text });
   body = new El('DIV', doc);
-  Object.assign(doc, { body: new El('BODY', doc), activeElement: null, documentElement: new El('HTML', doc), defaultView: globalThis });
+  // At each place of the page lies the text of the request, or what hides it.
+  Object.assign(doc, { elementFromPoint: (_: number, y: number) => (y < page.cut ? body : readBox()?.firstChild), querySelectorAll: () => [], body: new El('BODY', doc), activeElement: null, documentElement: new El('HTML', doc), defaultView: globalThis });
   const store = { getItem: () => null, setItem() {}, removeItem() {}, length: 0, key: () => null };
   const none = class { observe() {} unobserve() {} disconnect() {} };
-  const globals: Record<string, unknown> = { window: globalThis, document: doc, HTMLIFrameElement: none, getComputedStyle: (x: El) => ({ overflowY: x === body ? 'auto' : 'visible' }), ResizeObserver: none, localStorage: store, sessionStorage: store, innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1, addEventListener() {}, removeEventListener() {}, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, CSS: { escape: String }, IS_REACT_ACT_ENVIRONMENT: true };
+  const globals: Record<string, unknown> = { window: globalThis, document: doc, HTMLIFrameElement: none, ResizeObserver: none, localStorage: store, sessionStorage: store, innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1, addEventListener() {}, removeEventListener() {}, requestAnimationFrame: () => 0, cancelAnimationFrame() {}, CSS: { escape: String }, IS_REACT_ACT_ENVIRONMENT: true };
   for (const [k, v] of Object.entries(globals)) vi.stubGlobal(k, v);
   vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'], now: Date.parse('2026-12-22T14:00:00Z') });
 });
@@ -130,8 +131,9 @@ const press = async (name: string, detail = 1) => {
   await click(button(name), detail);
 };
 const later = () => act(async () => void vi.advanceTimersByTime(ALLOW_HOLD_MS + 100));
+const readBox = () => body.all().filter((x) => x.props?.['aria-label'] === ('All that it asks for' as never)).at(-1);
 const toEnd = async () => {
-  const box = body.all().find((x) => x.props?.['aria-label'] === ('All that it asks for' as never))!;
+  const box = readBox()!;
   box.scrollTop = page.full - box.clientHeight;
   await act(async () => box.props.onScroll!());
   await later();
@@ -179,4 +181,28 @@ it('a card of the map: what the app learns of a request after it was read shuts 
   await toEnd();
   await press('Allow');
   expect(sent).toEqual([['r1', true]]);
+});
+
+const earlier: Record<string, (answer: (allow: boolean) => void) => Promise<ReactNode>> = {
+  'the earlier Home': async (answer) => {
+    const { Home } = await import('./Home');
+    return createElement(Home, { model: modelOf('r1', 'a long command'), conn: { send: async () => null } as never, since: '2026-12-22T09:00:00Z', noAccount: null, onAct: (a) => a.do === 'allow' && answer(true), onMerges() {} });
+  },
+  'the earlier map': async (answer) => {
+    const { Asks } = await import('../map/Asks');
+    return createElement('div', null, createElement(Asks, { id: 'u', p: { requestId: 'r1', tool: 'Bash', input: { command: 'a long command' } }, of: 1, onMore() {}, onAnswer: answer }));
+  },
+};
+it.each(Object.keys(earlier))('%s: "See what" opens all of it, and Allow waits until its end was in sight', async (place) => {
+  Object.assign(page, { full: 2000, cut: 0 });
+  const answer = vi.fn();
+  const drawn = await earlier[place]!(answer);
+  await act(async () => root.render(drawn));
+  await click(button('See what'));
+  await later();
+  await press('Allow');
+  expect(answer).not.toHaveBeenCalled();
+  await toEnd();
+  await press('Allow');
+  expect(answer).toHaveBeenCalledWith(true);
 });

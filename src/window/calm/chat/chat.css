@@ -87,4 +87,6 @@ button.k-line:hover,button.k-line:hover b{color:var(--c-ink)}button.k-line:hover
 :is(.k-read,.s-chat .permit .req,.s-chat .permit .ask-all){mask-image:linear-gradient(#000 calc(100% - var(--k-fade)),transparent);animation:k-end linear;animation-timeline:scroll(self)}@keyframes k-end{0%,90%{--k-fade:36px}100%{--k-fade:0px}}
 
 @media (max-height:760px){.k-ops{gap:6px;margin-top:10px}.s-chat .k-ops .ui-button{padding:6px 14px}.k-own{margin-top:8px}.k-ask,.s-chat .k-asks>.permit{margin-top:8px;padding:12px 18px 14px}.k-foot{padding-bottom:12px}}
+/* a low window with large text: the card keeps the height that its buttons need, and what does not fit scrolls */
+@media (max-height:560px){.c-side:has(.k-foot)>header{padding-top:8px}.c-side:has(.k-foot)>header:not(:has(.s-faces)){padding-bottom:8px}.k-foot:has(>:is(.k-ask,.k-asks)){overflow-y:auto;padding-bottom:6px}.k-foot>:is(.k-ask,.k-asks){min-height:148px}.k-ask,.s-chat .k-asks>.permit{margin-top:4px;padding:8px 14px 10px}.s-chat .permit .ask-top{display:none}.c-side .k-asks h3{margin-top:0}.s-chat .permit .req{margin-top:6px}.s-chat .permit .ui-actions{margin-top:8px}.s-chat .k-now{height:28px}}
 @media (prefers-reduced-motion:reduce){.k-line u,.k-now>i{animation:none}}
