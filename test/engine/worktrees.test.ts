@@ -433,7 +433,7 @@ describe('time limits', () => {
       await expect(make('x', { limits: { write: s * 1_000 } })).rejects.toThrow(new RegExp(`^Making the worktree timed out after ${s} s\\. .*Nothing was left behind`));
     }
     expect(existsSync(pid)).toBe(true);
-    expect(alive(pid)).toBe(false);
+    await vi.waitFor(() => expect(alive(pid)).toBe(false), 5_000); // it let go of its output; the system clears its number a moment later
     expect([readdirSync(path.join(root, 'wt', 'p')), git(repo, 'branch', '--list', 'task/*'), git(repo, 'worktree', 'list').split('\n').length]).toEqual([[], '', 1]);
     rmSync(hook);
     expect((await make('x')).branch).toBe('task/x');
