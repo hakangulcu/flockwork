@@ -91,14 +91,19 @@ function around(m: Model, x0: number, y0: number, c: Chat, from: Chat | null): C
   const side = beside ? 1 : -s; // of the chat where it comes in
   const others = [...m.chats.filter((q) => q !== c && q !== from && q.vis > 0.3).map((q) => (q.open > 0.5 ? wingsOf(q) : boxOf(m, q, 4))), ...m.bunches.map((g): Box => [g.frame.x, g.frame.y + 6, g.frame.x + 2 * H, g.frame.y + 24])];
   const all = [...others, boxOf(m, c, -1), ...(from ? [boxOf(m, from, -1)] : [])];
-  const meets = ([p, q]: Pt, [u, v]: Pt) => all.filter(([l, t, r, d]) => Math.min(p, u) < r && Math.max(p, u) > l && Math.min(q, v) < d && Math.max(q, v) > t);
+  const meets = ([p, q]: Pt, [u, v]: Pt): Box[] => {
+    const [x1, x2, y1, y2] = [Math.min(p, u), Math.max(p, u), Math.min(q, v), Math.max(q, v)];
+    return all.filter((o) => x1 < o[2] && x2 > o[0] && y1 < o[3] && y2 > o[1]);
+  };
   const [lo, hi] = beside ? [Math.max(a, b) + 28, Math.max(a, b) + 140] : [Math.min(a, b) + 14, Math.max(a, b) - 14];
   const first = beside ? lo : from ? b - s * Math.min(wide(m, 'fork'), Math.abs(b - a) * 0.8) / 2 : a + Math.min(44, (b - a) / 3);
   const lanes = [...new Set([first, a + s * 17, ...others.flatMap(([l, , r]) => [l - 13, r + 13])].map(Math.round))].filter((x) => s * (x - a) >= 13);
   let [way, least]: [Pt[], number] = [[], Infinity];
   const take = (p: Pt[], lane: number) => {
+    // First how long it is: most ways are out by that alone.
     let cost = Math.abs(lane - first) / 10;
-    for (let i = 1; i < p.length && cost < least; i++) cost += 5000 * meets(p[i - 1]!, p[i]!).length + Math.hypot(p[i]![0] - p[i - 1]![0], p[i]![1] - p[i - 1]![1]) + 60;
+    for (let i = 1; i < p.length; i++) cost += Math.abs(p[i]![0] - p[i - 1]![0]) + Math.abs(p[i]![1] - p[i - 1]![1]) + 60;
+    for (let i = 1; i < p.length && cost < least; i++) cost += 5000 * meets(p[i - 1]!, p[i]!).length;
     if (cost < least) [way, least] = [p, cost];
   };
   for (const t of [first, ...lanes]) if (t === first || (t >= lo && t <= hi)) take([[a, y0], [t, y0], [t, c.y], [b, c.y]], t);
@@ -127,7 +132,22 @@ function past(m: Model, way: Curve[], c: Chat, from: Chat | null, any = false): 
   return from ? around(m, 0, from.y, c, from) : around(m, m.him.x + m.v['him-r'][0]!, m.him.y, c, null);
 }
 
-export function leadCurves(m: Model, c: Chat): Curve[] {
+// With something moved a way takes looking for. It is kept until something stands elsewhere.
+const known = new WeakMap<Model, { at: string; ways: Map<string, Curve[]> }>();
+export function moved(m: Model): void {
+  if (!m.places.size && !m.bunches.length) return;
+  const at = [m.him, ...m.chats].map((c) => ('ext' in c ? `${c.x},${c.y},${c.h},${c.ext.L},${c.ext.R},${c.U},${c.D},${c.open > 0.5},${c.vis > 0.3},${c.away},${c.broken}` : `${c.x},${c.y}`)).join() + m.bunches.map((g) => `${g.frame.x},${g.frame.y}`).join();
+  if (known.get(m)?.at !== at) known.set(m, { at, ways: new Map() });
+}
+function kept(m: Model, id: string, find: () => Curve[]): Curve[] {
+  const ways = m.places.size || m.bunches.length ? known.get(m)?.ways : undefined;
+  let way = ways?.get(id);
+  if (!way) ways?.set(id, (way = find()));
+  return way ?? find();
+}
+
+export const leadCurves = (m: Model, c: Chat): Curve[] => kept(m, c.id, () => lead(m, c));
+function lead(m: Model, c: Chat): Curve[] {
   const x = m.him.x + m.v['him-r'][0]!;
   if (c.away) return c.parent ? around(m, 0, c.parent.y, c, c.parent) : around(m, x, m.him.y, c, null);
   return past(m, c.parent ? fork(m, c.parent.x + half(m), c.parent.y, c, false) : m.roots.length > 3 ? trunk(m, c) : fork(m, x, m.him.y, c, true), c, c.parent);
@@ -136,6 +156,9 @@ export function leadCurves(m: Model, c: Chat): Curve[] {
 export function talkCurves(m: Model, a: Chat, b: Chat): Curve[] {
   if (a.parent === b) return reversed(leadCurves(m, a));
   if (b.parent === a) return leadCurves(m, b);
+  return kept(m, `${a.id}|${b.id}`, () => talk(m, a, b));
+}
+function talk(m: Model, a: Chat, b: Chat): Curve[] {
   const row = a.parent === b.parent ? (a.parent ? a.parent.kids : m.roots) : [];
   const apart = Math.abs(row.indexOf(a) - row.indexOf(b));
   if (a.away || b.away || (row.length && apart === 1 && (b.y > a.y ? b : a).broken)) return around(m, 0, a.y, b, a);

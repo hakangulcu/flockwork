@@ -3,7 +3,7 @@
 import { farRoom, pick } from './beyond';
 import { brief, calmWings } from './calm';
 import { HALVES, MIN, WINGS, calm, clamp, countOf, ease, isLive, level, mix, lerp, one, talkOf, wide, type Agent, type Came, type Card, type Chat, type Half, type Model } from './model';
-import { agentCurve, at, half, winged } from './paths';
+import { agentCurve, at, half, moved, winged } from './paths';
 import { frames, led, stand } from '../hands/places';
 import { width, wrap } from './text';
 import { when, doneIn, lastOf, newest, parts, plural, stateOf } from './world';
@@ -151,6 +151,7 @@ export function layout(m: Model): void {
     ease(m, o, 'y', o.Y, 7);
   }
   frames(m);
+  moved(m);
   for (const c of m.chats)
     for (const a of c.agents) {
       a.sg = (calm(m, c) ? a.spot?.side : a.side) === 'L' ? -1 : 1;

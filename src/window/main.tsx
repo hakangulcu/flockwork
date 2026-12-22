@@ -86,6 +86,7 @@ async function start() {
           params.has('task') ? withTaskDay(makeDemo()) : params.has('accounts') ? withAccounts(makeDemo(), params.get('accounts') as AccountsDay) : homeDay ? withHomeDay(makeDemo(), homeDay) : params.has('projects') ? withProjects(makeDemo(), (params.get('projects') || 'five') as ProjectsDay) : day !== null ? (day === 'few' || day === 'quiet' || day === 'side' || day === 'side-long' ? day : Number(day)) : params.has('swarm') ? 'swarm' : params.has('crowd') && (params.get('crowd') === 'task' ? 'task' : 'shared'),
           (params.get('swarm') || undefined) as Day | undefined,
         );
+  (window as any).__c = conn;
   render(<App conn={conn} demo={info.mode === 'demo' ? info.reason : null} bridge={bridge} lookedAt={conn instanceof DemoEngine ? conn.lookedAt : undefined} />);
 }
 
