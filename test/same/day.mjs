@@ -521,7 +521,11 @@ const STEPS = [
     const chat = luck.pick(w.own.filter((c) => c.needs?.length));
     if (chat) void w.cmd({ type: 'close_need', chatId: chat.id, needId: chat.needs[0].id });
   }],
-  [6, 'work', 'shell', (w, luck, name) => void w.cmd({ type: 'run_shell', chatId: idOf(w, name), command: luck.pick(['echo hello', 'echo a; warn b; exit 2', 'print 900', 'sleep 40; echo late', 'deaf; sleep 90', 'leave 5; echo gone on', 'nothing', '']) })],
+  [6, 'work', 'shell', (w, luck, name) => {
+    const chatId = idOf(w, name);
+    void w.cmd({ type: 'run_shell', chatId, command: luck.pick(['echo hello', 'echo a; warn b; exit 2', 'print 900', 'sleep 40; echo late', 'deaf; sleep 90', 'leave 5; echo gone on', 'nothing', '']) });
+    if (luck.chance(0.5)) void sleep(luck.ms(20_000)).then(() => w.cmd({ type: 'stop_shell', chatId }));
+  }],
   [2, 'work', 'end the shell', (w, luck) => void w.cmd({ type: 'stop_shell', chatId: luck.pick(w.own)?.id ?? 'gone' })],
   [5, 'work', 'look back', (w, luck, name) => {
     const { messages } = w.state;
