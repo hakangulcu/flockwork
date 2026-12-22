@@ -10,7 +10,7 @@ import type { MapActs } from './MapView';
 import { fitsIn } from './card';
 import { wantOf } from './scene';
 
-export function Wants({ model, c, act }: { model: Model; c: Chat; act: MapActs }) {
+export function Wants({ model, c, act }: { model: Model; c: Chat; act: Pick<MapActs, 'open' | 'menu' | 'answer' | 'stop' | 'restart' | 'move' | 'switchModel' | 'rules'> }) {
   const want = wantOf(model, c);
   const onMore = (e: MouseEvent) => act.menu(e, c);
   const button = (label: string, onPress: () => void, title?: string) => (

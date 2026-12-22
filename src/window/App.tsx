@@ -19,6 +19,10 @@ import { TrailView } from './components/Trail';
 import { OpenTrail } from './components/TrailButton';
 import { Settings, placeName, type Section, type SettingsAt } from './components/Settings';
 import { MapView } from './map/MapView';
+import type { ChatActs } from './map/chatItems';
+import { ChatWants } from './map/next/ChatWants';
+import type { WingsHandle } from './map/next/wings';
+import { wantOf } from './map/scene';
 import { OpenSide } from './side/OpenSide';
 import { chatsOf, type Thing } from './side/thing';
 import { useSide } from './side/useSide';
@@ -40,7 +44,7 @@ import { forget, useSession } from './state/session';
 import { inOrder, keepLastProject, lastProject, useTabOrder } from './state/tabs';
 import { useFolds } from './state/folds';
 import { useKept } from './projects/kept';
-import type { Thing } from './side/thing';
+import { NEXT } from './state/pages';
 import { tabOf, type Tab } from './state/tab';
 import { LOG_HEIGHT, NARROW, NO_TREE, clampSize, logLimits, mapWidth, sideLimits, sideWidthOf, usePanelSize, useShown } from './state/sizes';
 import { CARD_LINES, LoadLines, PANEL_LINES, tooLong, type Loader } from './state/transcript';
@@ -61,10 +65,10 @@ interface Toast {
   resume?: () => void;
 }
 const TYPED = ['newchat:msg']; // outlives a closed New chat dialog; a started chat forgets it
-// The new map, while it has no look: only in a build with VITE_MAP_NEXT=1. In any other it is not even there.
-const NextMap = import.meta.env.VITE_MAP_NEXT ? lazy(() => import('./map/next').then((m) => ({ default: m.MapNext }))) : null;
-const NEXT = !!import.meta.env.VITE_MAP_NEXT; // with it, one side shows whatever is open (side/), in place of the panel
-const NextProjects = import.meta.env.VITE_MAP_NEXT ? lazy(() => import('./projects/ProjectsPage').then((m) => ({ default: m.ProjectsPage }))) : null;
+const NextHome = lazy(() => import('./home-new/HomeNew').then((m) => ({ default: m.HomeNew })));
+const NextProjects = lazy(() => import('./projects/ProjectsPage').then((m) => ({ default: m.ProjectsPage })));
+const NextMap = lazy(() => import('./map/next/wings').then((m) => ({ default: m.Wings })));
+const LATELY = 12 * 3600_000;
 const TOAST_MS = 6000; // also how long Undo works
 
 // lookedAt: when the demo's user last looked.
@@ -87,6 +91,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [foldEvent, setFoldEvent] = useState({ key: '', seq: 0, all: 0 }); // the last area folded or opened by hand; all: how often all were
   const [merges, setMerges] = useState<Merges>(() => new Map()); // what git said while Home showed
   const [zoomCmd, setZoomCmd] = useState<{ dir: 'in' | 'out' | 'fit' | 'undo'; seq: number } | null>(null);
+  const nextMap = useRef<WingsHandle>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const [finds, setFinds] = useState(0); // Cmd+F: once the tree shows, its filter takes the keys
   useEffect(() => {
@@ -247,7 +252,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [order, setOrder] = useTabOrder();
   const everyProject = useMemo(() => inOrder(model?.projects ?? [], order), [model, order]);
   const [keptProjects, keepProject] = useKept();
-  const projects = useMemo(() => (NextProjects ? everyProject.filter((p) => !keptProjects.hidden.includes(p.id)) : everyProject), [everyProject, keptProjects]);
+  const projects = useMemo(() => (NEXT ? everyProject.filter((p) => !keptProjects.hidden.includes(p.id)) : everyProject), [everyProject, keptProjects]);
   const { folded, fold, over } = useFolds(model, client.app, sel);
   const mapShows = shown !== 'all' && !settings && !(full && panel === 'chat');
   useEffect(() => {
@@ -297,6 +302,13 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       if (awaitsAnswer(c) || c.state === 'crashed' || c.state === 'finished_unread') loadTranscript(c.id, CARD_LINES);
     }
   }, [app, status, loadTranscript]);
+  // A card of the new map says what its chat said last.
+  useEffect(() => {
+    if (!NEXT || status !== 'open' || !app || shown === 'all') return;
+    for (const c of app.chats) {
+      if (c.projectId === shown && !c.closedAt && (isRunning(c) || (c.lastTurnAt && Date.now() - Date.parse(c.lastTurnAt) < LATELY))) loadTranscript(c.id, CARD_LINES);
+    }
+  }, [app, status, shown, loadTranscript]);
   // Every chat tells the window what it does, for days: of those that nobody looks at only the newest lines stay.
   const letGo = useRef(new Set<Id>());
   useEffect(() => {
@@ -377,10 +389,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       const c = app?.chats.find((x) => x.id === id);
       if (!c) return;
       if (NEXT) return openThing({ kind: 'chat', id });
-      const stays = !!NextProjects && page === 'map' && view === 'all'; // it opens beside all projects
       leaveSettings(() => {
-        if (!stays && !(page === 'map' && panel === 'chat' && sel === id)) toMap(); // the same one full size: the way back stays
-        if (!stays && c.projectId !== view) {
+        if (!(page === 'map' && panel === 'chat' && sel === id)) toMap(); // the same one full size: the way back stays
+        if (c.projectId !== view) {
           setView(c.projectId);
           setFitKey((k) => k + 1);
         }
@@ -459,12 +470,24 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   };
   const goTask = (projectId: Id, taskId: Id) => {
     leaveSettings(() => {
-      toMap();
-      setView(projectId);
+      if (!NEXT) {
+        toMap();
+        setView(projectId);
+        setFitKey((k) => k + 1);
+      }
       setSel('t:' + taskId);
       setPanel('task');
-      setFitKey((k) => k + 1);
     }, 'open the task');
+  };
+  // From Home to a project's map: Escape comes back.
+  const goMap = (projectId: Id) => {
+    leaveSettings(() => {
+      toMap();
+      setView(projectId);
+      setSel(null);
+      setPanel('');
+      setFitKey((k) => k + 1);
+    }, 'switch views');
   };
   const openTask = (taskId: Id) => {
     leaveSettings(() => {
@@ -508,6 +531,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     if (what === 'resume') return setDialog('existing');
     openNew({ ...(c.taskId ? { where: `t:${c.taskId}` } : {}), account: c.accountId });
   };
+  const zoomNext = (dir: 'in' | 'out' | 'fit') => (dir === 'fit' ? nextMap.current?.fit() : nextMap.current?.zoom(dir === 'in' ? 1.25 : 0.8));
   const shutAll = () => {
     leaveSettings(() => {
       setSel(null);
@@ -686,13 +710,14 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         }
         case 'zoom':
         case 'undo': {
-          if (!mapShows) return;
+          if (!mapShows || (NEXT && hit.kind === 'undo')) return; // nothing is carried by hand on the new map
           e.preventDefault();
+          if (NEXT) return zoomNext(hit.kind === 'zoom' ? hit.dir : 'fit');
           setZoomCmd((z) => ({ dir: hit.kind === 'undo' ? 'undo' : hit.dir, seq: (z?.seq ?? 0) + 1 }));
           return;
         }
         case 'fold_all': {
-          if (!mapShows || !model.openTasks(shown).length) return;
+          if (NEXT || !mapShows || !model.openTasks(shown).length) return;
           e.preventDefault();
           foldAllInView(hit.fold);
           return;
@@ -1024,7 +1049,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         uncover(() => foldAllInView(a.fold), 'show the map');
         return;
       case 'fit_map':
-        uncover(() => setZoomCmd((z) => ({ dir: 'fit', seq: (z?.seq ?? 0) + 1 })), 'show the map');
+        uncover(() => NEXT ? zoomNext('fit') : setZoomCmd((z) => ({ dir: 'fit', seq: (z?.seq ?? 0) + 1 })), 'show the map');
         return;
     }
   };
@@ -1059,13 +1084,6 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         return openSetup();
     }
   };
-  // What was pressed on All projects, for the panel as it is.
-  const openThing = (t: Thing) => {
-    if (t.kind === 'chat') return open(t.id);
-    if (t.kind === 'agent' || t.kind === 'team') return openAgent(t.chatId, t.kind === 'agent' ? t.agentId : null);
-    const last = t.kind === 'talk' && model.app.messages.findLast((m) => (m.from === t.a && m.to === t.b) || (m.from === t.b && m.to === t.a));
-    if (last) pickMessage(last.id);
-  };
   const viewTasks = shown !== 'all' ? model.openTasks(shown) : [];
   const ready = new Map(merges.size ? readyTasks(model, merges).map((t) => [t.taskId, `Ready to ${t.push ? 'push' : 'merge'}`]) : []);
   const hasFolded = viewTasks.some((t) => folded.has(t.id));
@@ -1093,32 +1111,85 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       {toastBox}
     </main>
   );
+  // What a chat's card on the map can have done.
+  const chatActs: ChatActs = {
+    model,
+    onOpenChat: open,
+    onFullChat: openFull,
+    onOpenAgent: openAgent,
+    onAnswer: answer,
+    onStop: (id) => void run({ type: 'stop_chat', chatId: id }, `Stopped ${model.chat(id)?.name ?? 'the chat'}`),
+    onRestart: (id) => void run({ type: 'restart_chat', chatId: id }, `Restarting ${model.chat(id)?.name ?? 'the chat'}`),
+    onMove: (id, accountId) => void run({ type: 'move_chat_account', chatId: id, accountId }, `Moved ${model.chat(id)?.name ?? 'the chat'} to ${model.account(accountId).name}`),
+    onSwitchModel: (id, modelId) => {
+      const chat = model.chat(id);
+      const label = chat ? (model.account(chat.accountId).models.find((m) => m.id === modelId)?.label ?? modelId) : modelId;
+      void run({ type: 'set_model', chatId: id, model: modelId, resume: true }, `Switched ${chat?.name ?? 'the chat'} to ${label}`);
+    },
+    onRules: openLimits,
+    onRemove: remove,
+    onContinue: takeOver,
+  };
+  const overMap = (
+    <>
+      {offbar}
+      {emptyProject && (
+        <div className="over pass">
+          <Empty title={model.tasks.some((t) => t.projectId === view && t.status === 'done') ? 'Nothing open here' : 'Nothing here yet'}>
+          <p>
+            Open a chat to ask about this project: it reads the code and answers. To change code, start a task: it gets its own
+            branch and worktree, and one chat in it writes the code.
+          </p>
+          {noAccount && <p>{noAccount}</p>}
+          <Actions>
+            {noAccount && (
+              <Button kind="filled" onClick={openSetup}>
+                Open Settings
+              </Button>
+            )}
+            <Button kind={noAccount ? 'text' : 'filled'} onClick={openNewChat}>
+              New chat
+            </Button>
+            <Button onClick={openNewTask}>
+              New task
+            </Button>
+          </Actions>
+          </Empty>
+        </div>
+      )}
+      {toastBox}
+    </>
+  );
   // Once seen, the map keeps its place and its zoom behind the other pages and a full-size chat. It is not drawn again there: it
   // stays the same element. One that could not be drawn does not stay there: it would take the other pages with it.
   if (broken.current && (shown === 'all' || fullChat || settings)) mid.current = null;
-  else if (NextMap && shown !== 'all' && !fullChat && (mid.current || !settings))
+  else if (NEXT && shown !== 'all' && !fullChat && (mid.current || !settings))
     mid.current = (
       <main className="map" aria-label="Live map">
         <Suspense>
           <NextMap
+            ref={nextMap}
             app={app!}
             transcripts={client.transcripts}
             project={shown}
             offline={offline}
-            sel={sel}
-            overlay={overlay}
-            onOpen={(x) => (x.is === 'message' ? pickMessage(x.id) : x.is === 'agent' ? openAgent(x.chat, x.agent) : open(x.chat))}
-            onBlank={() => (sel || panel) && shutAll()}
+            opened={page === 'map' ? side.shown : null}
+            sideWidth={side.covers}
+            onOpen={openThing}
+            onBlank={() => (side.shown ? side.onShut() : panel && shutAll())}
+            wants={(id) => {
+              const c = model.chat(id);
+              return c && wantOf(model, c) ? <ChatWants acts={chatActs} c={c} /> : null;
+            }}
           />
         </Suspense>
-        {toastBox}
+        {overMap}
       </main>
     );
   else if (shown !== 'all' && !fullChat && (mid.current || !settings))
     mid.current = (
       <>
           <MapView
-            model={model}
             view={view}
             room={mapWidth(width, treeOpen)}
             sel={sel}
@@ -1137,9 +1208,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             onUndoable={sayUndoable}
             list={treeOpen}
             onList={() => setTreeOpen(!treeOpen)}
-            onOpenChat={open}
-            onFullChat={openFull}
-            onOpenAgent={openAgent}
+            {...chatActs}
             onPickMsg={pickMessage}
             onPickTask={openTask}
             onToggleFold={toggleFold}
@@ -1148,54 +1217,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             starting={startingTasks}
             onStartSuggested={startSuggested}
             onDismissSuggested={(id) => void run({ type: 'dismiss_task', taskId: id }, `${model.task(id)?.name ?? 'The task'} dismissed`)}
-            onAnswer={answer}
-            onStop={(id) => void run({ type: 'stop_chat', chatId: id }, `Stopped ${model.chat(id)?.name ?? 'the chat'}`)}
-            onRestart={(id) => void run({ type: 'restart_chat', chatId: id }, `Restarting ${model.chat(id)?.name ?? 'the chat'}`)}
-            onMove={(id, accountId) =>
-              void run(
-                { type: 'move_chat_account', chatId: id, accountId },
-                `Moved ${model.chat(id)?.name ?? 'the chat'} to ${model.account(accountId).name}`,
-              )
-            }
-            onSwitchModel={(id, modelId) => {
-              const chat = model.chat(id);
-              const label = chat ? (model.account(chat.accountId).models.find((m) => m.id === modelId)?.label ?? modelId) : modelId;
-              void run({ type: 'set_model', chatId: id, model: modelId, resume: true }, `Switched ${chat?.name ?? 'the chat'} to ${label}`);
-            }}
-            onRules={openLimits}
-            onRemove={remove}
-            onContinue={takeOver}
             onBlank={() => (sel || panel) && shutAll()}
-            toast={
-              <>
-                {offbar}
-                {emptyProject && (
-                  <div className="over pass">
-                    <Empty title={model.tasks.some((t) => t.projectId === view && t.status === 'done') ? 'Nothing open here' : 'Nothing here yet'}>
-                    <p>
-                      Open a chat to ask about this project: it reads the code and answers. To change code, start a task: it gets its own
-                      branch and worktree, and one chat in it writes the code.
-                    </p>
-                    {noAccount && <p>{noAccount}</p>}
-                    <Actions>
-                      {noAccount && (
-                        <Button kind="filled" onClick={openSetup}>
-                          Open Settings
-                        </Button>
-                      )}
-                      <Button kind={noAccount ? 'text' : 'filled'} onClick={openNewChat}>
-                        New chat
-                      </Button>
-                      <Button onClick={openNewTask}>
-                        New task
-                      </Button>
-                    </Actions>
-                    </Empty>
-                  </div>
-                )}
-                {toastBox}
-              </>
-            }
+            toast={overMap}
           />
       </>
     );
@@ -1271,14 +1294,34 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             />
           )}
           <div className="mid" hidden={!!fullChat}>
-            {page === 'home' && (
+            {page === 'home' && NEXT && (
+              <Suspense>
+                <NextHome
+                  model={model}
+                  conn={conn}
+                  since={since}
+                  noAccount={noAccount}
+                  opened={side.shown}
+                  covered={side.covers}
+                  onOpen={openThing}
+                  onMap={goMap}
+                  onAll={() => go('all')}
+                  onAct={onHome}
+                  onMerges={setMerges}
+                >
+                  {offbar}
+                  {toastBox}
+                </NextHome>
+              </Suspense>
+            )}
+            {page === 'home' && !NEXT && (
               <Home model={model} conn={conn} since={since} noAccount={noAccount} onAct={onHome} onMerges={setMerges}>
                 {offbar}
                 {toastBox}
               </Home>
             )}
             {page === 'map' && shown === 'all' && !model.projects.length && nothing}
-            {NextProjects && page === 'map' && shown === 'all' && model.projects.length > 0 && (
+            {NEXT && page === 'map' && shown === 'all' && model.projects.length > 0 && (
               <Suspense>
                 <NextProjects
                   model={model}
@@ -1286,8 +1329,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
                   ready={ready}
                   kept={keptProjects}
                   onKeep={keepProject}
-                  opened={panel === 'chat' && sel ? { kind: 'chat', id: sel } : null}
-                  sideWidth={0}
+                  opened={side.shown}
+                  sideWidth={side.covers}
                   onOpen={openThing}
                   onMap={(id) => {
                     go(id);
@@ -1303,7 +1346,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
                 </NextProjects>
               </Suspense>
             )}
-            {!NextProjects && page === 'map' && shown === 'all' && model.projects.length > 0 && (
+            {!NEXT && page === 'map' && shown === 'all' && model.projects.length > 0 && (
               <AllProjects model={model} projects={projects} ready={ready} onOpenChat={open} onTask={goTask} onMap={go}>
                 {offbar}
                 {toastBox}

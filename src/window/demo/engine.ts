@@ -13,7 +13,6 @@ import { withCrowd } from './crowd';
 import { withDay, type Day } from './days';
 import { makeDemo, type DemoData } from './data';
 import { withMapDay } from './map-day';
-import { withProjects, type ProjectsDay } from './projects-day';
 import { withQuietDay } from './quiet-day';
 import { withSideDay } from './side-day';
 import { demoChanges, demoDiff } from './merge';
@@ -38,15 +37,15 @@ export class DemoEngine implements Connection {
   // `crowd`: add busy projects, to try the map with many chats ('task': fifteen of them in a task); 'swarm': about 50 chats at
   // full work instead, with their agents, on a heavy day or the one named (days.ts); a number: a day for the map with at least
   // that many chats, 'few': one with little on it (map-day.ts); 'quiet': one on which hardly anything goes on (quiet-day.ts);
-  // 'side': what opens at the right (side-day.ts); projects: one for the page All projects (projects-day.ts).
+  // 'side': what opens at the right (side-day.ts); or the day itself.
   constructor(
     private readonly stepMs = 3600,
     private readonly empty = false,
-    crowd: false | 'shared' | 'task' | 'swarm' | 'few' | 'quiet' | 'side' | 'side-long' | number | { projects: ProjectsDay } = false,
+    crowd: false | 'shared' | 'task' | 'swarm' | 'few' | 'quiet' | 'side' | 'side-long' | number | DemoData = false,
     day: Day = 'heavy',
   ) {
     this.data =
-      typeof crowd === 'object' ? withProjects(makeDemo(), crowd.projects) : crowd === 'side' || crowd === 'side-long' ? withSideDay(makeDemo(), crowd === 'side-long') : crowd === 'quiet' ? withQuietDay(makeDemo()) : typeof crowd === 'number' || crowd === 'few' ? withMapDay(makeDemo(), Date.now(), crowd) : crowd === 'swarm' ? withDay(withSwarm(makeDemo()), day) : crowd ? withCrowd(makeDemo(), Date.now(), crowd === 'task') : makeDemo();
+      typeof crowd === 'object' ? crowd : crowd === 'side' || crowd === 'side-long' ? withSideDay(makeDemo(), crowd === 'side-long') : crowd === 'quiet' ? withQuietDay(makeDemo()) : typeof crowd === 'number' || crowd === 'few' ? withMapDay(makeDemo(), Date.now(), crowd) : crowd === 'swarm' ? withDay(withSwarm(makeDemo()), day) : crowd ? withCrowd(makeDemo(), Date.now(), crowd === 'task') : makeDemo();
     for (const event of this.data.events) this.state = reduce(this.state, event);
     if (empty) {
       const app = this.state.app!;

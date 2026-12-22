@@ -1,5 +1,6 @@
 // Look in Settings: the window, light or dark, and how the chats' real screens look. It counts at once for all that is open.
 import { useState } from 'react';
+import { NEXT, setEarlier } from '../state/pages';
 import { SIZES, USUAL, fontProblem, setLook, useLook } from '../state/look';
 import { setTheme, useTheme } from '../state/theme';
 import { Choose, Drop } from './choose';
@@ -21,6 +22,17 @@ export function LookLines() {
             { value: 'mac', label: 'Same as the Mac' },
             { value: 'light', label: 'Light' },
             { value: 'dark', label: 'Dark' },
+          ]}
+        />
+      </Line>
+      <Line setting="pages" words="Home, All projects and the map" about={NEXT ? undefined : 'The earlier ones stay for some days.'}>
+        <Choose
+          menu="Pages"
+          value={NEXT ? 'new' : 'earlier'}
+          onChoose={(v) => setEarlier(v === 'earlier')}
+          options={[
+            { value: 'new', label: 'New look' },
+            { value: 'earlier', label: 'Earlier look' },
           ]}
         />
       </Line>
