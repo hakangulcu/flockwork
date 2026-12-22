@@ -356,6 +356,32 @@ it('when chats come the list loses its rows from the end and then goes, and the 
   expect(back).toEqual([0, 0, 0, 0, 1, 1, 2]);
 });
 
+it('the rows are counted only when something changed, not in the frame in which it came, and not again in each frame while the map glides', () => {
+  const m = fitted(six(), 2324, 1189);
+  rest(m);
+  // Only a count tries the map without a row. Says in which frames there was one.
+  let [rows, counts] = [m.rows, 0];
+  Object.defineProperty(m, 'rows', { get: () => rows, set: (n: number) => void (n === 0 && counts++, (rows = n)), enumerable: true, configurable: true });
+  const run = (day: Day, ms: number, frames: number) => {
+    sync(m, { app: day.app, transcripts: {}, project: 'shop' }, NOW + ms);
+    const at: number[] = [];
+    for (let i = 0; i < frames; i++) {
+      const before = counts;
+      m.clock += m.dt * 1000;
+      layout(m);
+      look(m);
+      if (counts > before) at.push(i);
+    }
+    return at;
+  };
+  for (let i = 1; i <= 8; i++) expect(run(six(), i * 250, 2)).toEqual([]);
+  expect(run(more(2), 5000, 9)).toEqual([1]);
+  expect(m.still).toBe(0); // it glides, and more come
+  expect(run(more(3), 5300, 3)).toEqual([1]);
+  const last = run(more(4), 5400, 400);
+  expect([last.length, last[0]! > 1, last[0]! * m.dt < 0.25]).toEqual([1, true, true]); // it waits a little, and what it finds holds for the end of the way
+});
+
 it('the rows stay as they were while he looks nearer or moves the map, also when chats come; Fit counts them again', () => {
   const m = fitted(six(), 2324, 1189);
   zoomTo(m, 1.25);

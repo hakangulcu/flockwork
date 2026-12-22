@@ -1,11 +1,12 @@
 // How many rows the list of those that finished may have: the size of the map is chosen without it (camera.ts), then it gets the rows
-// that still have room, down to none. Without a list the card counts them. Counted when the map is fitted, when something on it
-// changed and when another chat unfolds, never in each frame.
+// that still have room, down to none. Without a list the card counts them. Counted when the map is fitted, when a height or a place on
+// it changed and when another chat unfolds: a count lays the map out several times, so there are few of them.
 import { SMALL, fitted, anew } from './camera';
 import { layout } from './layout';
 import { MIN, level, type Model } from './model';
 
 const [SPARE, SURE] = [60, 600]; // a row comes back when so many px more are free, and still are after so many ms
+const APART = 250; // ms between two counts while the day goes on
 
 // What stands on the map with so many rows, and how large that would be.
 function sizeWith(m: Model, rows: number, spare = 0): number {
@@ -31,13 +32,39 @@ function most(m: Model, from: number, fits: (rows: number) => boolean): number {
 // The map is fitted: nothing on it moves, all of it is new.
 export function countRows(m: Model): void {
   [m.rowsOf, m.lost, m.free, m.recount] = [m.unfolded, -Infinity, null, false];
-  m.rows = m.unfolded ? most(m, level(m, 'list'), costs(m)) : 0;
-  sizeWith(m, m.rows);
+  const rows = m.unfolded ? most(m, level(m, 'list'), costs(m)) : 0;
+  if (rows !== m.rows || !m.unfolded) sizeWith(m, rows); // else it was laid out so just now
+  note(m);
 }
 
-// While the day goes on. A row that has no room any more goes at once; one comes back a minute later at the earliest.
+// What came or went, and the height each card will have: this is known at once, also while the map still glides there.
+function newsOf(m: Model): string {
+  const c = m.byId.get(m.unfolded ?? '');
+  const last = c?.is === 'chat' ? c.done[0]?.id : '';
+  return [m.VW, m.VH, m.all, m.unfolded, last, ...m.chats.map((q) => `${q.id},${Math.round(q.t.h)},${q.done.length},${q.agents.length}`)].join('|');
+}
+// And where it all stands: this is another one in each frame while the map glides.
+function keyOf(m: Model): string {
+  const px = (v: number) => Math.round(v * 10);
+  return [m.top.right, m.top.bottom, m.level, m.KF, m.now - m.lost >= MIN, ...m.chats.map((c) => [c.X, c.Y, c.U, c.D, c.ext.L, c.ext.R].map(px).join())].join('|');
+}
+const note = (m: Model) => (m.counted = { news: newsOf(m), key: keyOf(m), now: m.now, clock: m.clock });
+// Whether it is worth a count now. It keeps the map drawing while one has to wait.
+function due(m: Model): boolean {
+  const same = m.counted.news === newsOf(m);
+  if (m.still === 0 && same) return false; // it glides: once more when it stands
+  if (same && m.free === null && m.counted.key === keyOf(m)) return (m.recount = false);
+  const waits = m.fresh || Math.max(m.now - m.counted.now, m.clock - m.counted.clock) < APART; // the frame in which news came has enough to do
+  m.fresh = false;
+  if (waits) m.moving = true;
+  return !waits;
+}
+
+// While the day goes on. A row that has no room any more goes at the next count; one comes back a minute later at the earliest.
 export function recountRows(m: Model): void {
+  if (m.rowsOf === m.unfolded && !due(m)) return;
   m.recount = false;
+  note(m);
   if (m.rowsOf !== m.unfolded) {
     const rows = m.unfolded ? asIfStill(m, () => most(m, level(m, 'list'), costs(m))) : 0;
     [m.rowsOf, m.rows, m.lost, m.free] = [m.unfolded, rows, -Infinity, null];
