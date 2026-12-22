@@ -7,7 +7,7 @@ import type { Tree } from './layout';
 import { MANY_AGENTS, countsText, linesOf, tallyText, type AgentLine } from './tray';
 
 const nameOf = (a: ChatAgent) => a.name || a.kind || 'Agent';
-const doing = (a: ChatAgent) => (a.state === 'working' ? (a.step ?? 'Working') : a.state === 'done' ? 'Done' : 'Failed');
+const doing = (a: ChatAgent) => (a.state === 'working' ? (a.step ?? 'Working') : a.state === 'done' ? 'Done' : a.state === 'stopped' ? 'Stopped' : 'Failed');
 
 interface Acts {
   onAgent(id: Id): void;
@@ -48,7 +48,7 @@ export function AgentsOf({ c, names, onAgent, onOpen }: { c: Chat; names: boolea
   const n = countsOf(agents);
   const many = agents.length >= MANY_AGENTS;
   const part = (of: number) => ({ width: `${(100 * of) / agents.length}%` });
-  const all = `${agentsText(agents.length)}: ${[n.working && `${n.working} work`, n.failed && `${n.failed} failed`, n.done && `${n.done} done`].filter(Boolean).join(', ')}`;
+  const all = `${agentsText(agents.length)}: ${[n.working && `${n.working} work`, n.failed && `${n.failed} failed`, n.done && `${n.done} done`, n.stopped && `${n.stopped} stopped`].filter(Boolean).join(', ')}`;
   return (
     <button className="ags count" title={`${all}\nClick to see each of them, and who started whom`} aria-label={all} aria-expanded={false} onClick={onOpen}>
       <span>
