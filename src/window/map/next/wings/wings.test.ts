@@ -4,12 +4,14 @@ import { expect, it, vi } from 'vitest';
 import type { Message } from '../../../../shared/protocol';
 import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-day';
 import { spread } from './calm';
-import { look, outside, settle, zoomTo } from './camera';
+import { look, outside, settle, show, unreveal, zoomTo } from './camera';
 import { layout, sized } from './layout';
-import { COLOURS, newModel, valuesOf, type Model } from './model';
+import { COLOURS, newModel, valuesOf, type Chat, type Model } from './model';
 import { paint, type Palette } from './paint';
-import { joinedTo, short, sync } from './world';
 import { farKey } from './beyond';
+import { half } from './paths';
+import { width, wrap } from './text';
+import { joinedTo, short, sync } from './world';
 
 vi.stubGlobal('Path2D', class {});
 const NOW = Date.now();
@@ -201,4 +203,77 @@ it('keeps the line of a question open until it is answered, and says how long th
   };
   expect(words(true)).toMatch(/Which tax counts for a voucher\?.*Not answered for 42 min/);
   expect(words(false, [{ ...ask, id: 'then', from: to!.id, to: from!.id, kind: 'answer', replyTo: 'open', text: 'That of the goods.' }])).not.toContain('answered for');
+});
+
+it('cuts a name of one long word where its card ends', () => {
+  const m = open(dayOf('alone', NOW), 1440, 900);
+  for (const l of wrap(m, 'x'.repeat(200), 18, 600, 272, 4)) expect(width(m, l.replace('\u200b', ''), 18, 600)).toBeLessThanOrEqual(272);
+});
+
+/* ---------- the side beside it ---------- */
+
+function rest(m: Model): void {
+  m.alive = true;
+  m.dt = 1 / 30;
+  for (let i = 0; i < 400; i++) (layout(m), look(m));
+}
+const view = (m: Model) => [m.k, m.tx, m.ty].map((n) => Math.round(n * 100) / 100);
+function press(m: Model, id: string, covered: number): [left: number, right: number] {
+  const c = m.byId.get(id) as Chat;
+  if (c.agents.length) m.unfolded = id;
+  show(m, id, covered);
+  rest(m);
+  return [(c.x - half(m)) * m.k + m.tx, (c.x + half(m)) * m.k + m.tx];
+}
+
+it.each([[1728, 1117], [1440, 900], [1020, 700]])('brings what was opened clear of the side with its name in sight, also when it unfolds there or the map is large: %i x %i', (width, height) => {
+  for (const id of ['l', 'p', 'q', 'u'])
+    for (const large of [1, 1.25]) {
+      const m = open(dayOf('led', NOW), width, height);
+      rest(m);
+      if (large > 1) zoomTo(m, large);
+      rest(m);
+      const [left, right] = press(m, id, 700);
+      const room = width - 700;
+      expect([id, large, left >= 23]).toEqual([id, large, true]);
+      if (right - left <= room - 48) expect([id, large, right <= room - 23]).toEqual([id, large, true]);
+    }
+});
+
+it('shows the map as if nothing had been open, once the side is shut in a window of another size', () => {
+  for (const [w, h, w2, h2] of [[1728, 1117, 1100, 700], [1100, 700, 1728, 1117]] as const) {
+    const after = (id: string | null) => {
+      const m = open(dayOf('led', NOW), w, h);
+      m.unfolded = 'u';
+      rest(m);
+      if (id) press(m, id, 700);
+      sized(m, w2, h2);
+      settle(m);
+      if (id) expect(press(m, id, 700)[0]).toBeGreaterThanOrEqual(23);
+      unreveal(m);
+      rest(m);
+      return [m.level, ...view(m).map((n) => Math.round(n))];
+    };
+    expect([w, ...after('u')]).toEqual([w, ...after(null)]);
+  }
+});
+
+it('zooms from where the map is, also right after the side is shut', () => {
+  const m = open(dayOf('led', NOW), 1440, 900);
+  rest(m);
+  const before = view(m);
+  m.dt = 1 / 30;
+  show(m, 'u', 700);
+  for (let i = 0; i < 3; i++) (layout(m), look(m));
+  unreveal(m);
+  rest(m);
+  zoomTo(m, 1.25);
+  rest(m);
+  expect(m.tx).toBeCloseTo(720 - (720 - before[1]!) * 1.25, 0);
+});
+
+it('leaves the map lit when a chat is open that is not on it', () => {
+  const m = open(dayOf('led', NOW), 1440, 900);
+  expect(joinedTo(m, 'gone')).toBeNull();
+  expect(joinedTo(m, 'p')).toContain('l');
 });

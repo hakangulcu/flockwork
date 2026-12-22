@@ -470,7 +470,7 @@ export function joinedTo(m: Model, id: string | null): Set<string> | null {
     for (const x of [...o.agents, ...o.kids]) on.add(x.id);
     for (const x of m.talks.values()) if (x.a === o || x.b === o) on.add(x.a.id).add(x.b.id).add(x.key);
     for (const f of m.beyond) if (f.here === o) on.add(farKey(f));
-  }
+  } else if (id !== 'older') return null; // it is not on this map: nothing steps back for it
   return on;
 }
 

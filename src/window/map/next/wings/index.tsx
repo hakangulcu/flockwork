@@ -13,7 +13,7 @@ import type { Thing } from '../../../side/thing';
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey } from './beyond';
-import { fit, goTo, look, outside, pan, reveal, settle, slideTo, unreveal, zoomAt, zoomTo } from './camera';
+import { fit, goTo, look, outside, pan, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
 import { layout, sized } from './layout';
 import { COLOURS, newModel, one, valuesOf, type Chat, type Model } from './model';
 import { paint, type Palette } from './paint';
@@ -103,6 +103,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const [free, setFree] = useState(false);
   const [edges, setEdges] = useState<ReturnType<typeof outside>>([]);
   const askers = useRef(new Map<Id, HTMLElement>());
+  const covered = useRef(0);
+  covered.current = sideWidth;
 
   /* ---------- the picture ---------- */
 
@@ -178,6 +180,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       sized(m, el.clientWidth, el.clientHeight);
       run.current.shown = true;
       settle(m);
+      if (m.sel && covered.current) show(m, m.sel, covered.current);
       wake();
     });
     eye.observe(root.current!);
@@ -206,6 +209,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     sync(m, { app, transcripts, project, offline, keeps }, now);
     if (were > m.chats.length) m.seen = null;
     m.joined = joinedTo(m, m.sel);
+    if (!were && m.chats.length && !m.auto) m.auto = true; // he moved an empty map
     // In its first moments it opens again with what came later, without a movement.
     if (m.VW && (!were !== !m.chats.length || (m.auto && m.clock < OPENS))) settle(m);
     drawAgain();
@@ -287,14 +291,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     }
     m.joined = joinedTo(m, sel);
     if (!sel) unreveal(m);
-    else if (sideWidth) {
-      const o = m.byId.get(sel);
-      const t = m.talks.get(sel);
-      if (o) reveal(m, o.x, o.y, o.is === 'agent' ? 170 : half(m), sideWidth);
-      else if (t) reveal(m, Math.max(t.a.x, t.b.x), (t.a.y + t.b.y) / 2, half(m), sideWidth);
-      const far = m.beyond.find((f) => farKey(f) === sel);
-      if (far) reveal(m, far.here.x, far.here.y, half(m), sideWidth);
-    }
+    else if (sideWidth) show(m, sel, sideWidth);
     wake();
   }, [sel, sideWidth, wake]);
 
@@ -348,7 +345,11 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       if (id) open(id);
       else blank();
     });
-    on('pointercancel', () => (drag = null));
+    on('pointercancel', () => {
+      drag = null;
+      run.current.dragged = false;
+      el.style.cursor = '';
+    });
     on('pointerleave', () => point(null));
     on('dblclick', (e) => {
       const o = m.byId.get(pick(e) ?? '');
@@ -388,7 +389,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       },
       show: (id: Id) => act((m) => {
         const o = m.byId.get(id);
-        if (o) reveal(m, o.x, o.y, o.is === 'agent' ? 170 : half(m), 0);
+        if (o) show(m, id, covered.current);
       }),
     };
   }, [wake]);
