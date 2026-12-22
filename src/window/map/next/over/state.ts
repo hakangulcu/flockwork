@@ -96,9 +96,9 @@ export function overOf(acts: OverActs, c: Chat): Over | null {
   const look: Press = { is: 'main', label: ours && card.kind === 'question' ? 'Answer' : 'See what it asks', go: () => acts.onOpenChat(c.id) };
   switch (card.kind) {
     case 'crashed':
-      return { ...over, said, tone: 'failed', word: '', notes: [...(card.can ? ['After a restart it keeps what it knew.'] : []), ...waits], presses: card.can ? [{ is: 'main', label: 'Restart', title: 'Starts its CLI again', go: () => acts.onRestart(c.id) }] : [] };
+      return { ...over, tone: 'failed', word: '', notes: [...(card.can ? ['After a restart it keeps what it knew.'] : []), ...waits], presses: card.can ? [{ is: 'main', label: 'Restart', title: 'Starts its CLI again', go: () => acts.onRestart(c.id) }] : [] };
     case 'stuck':
-      return { ...over, said, tone: 'failed', notes: waits, presses: card.can ? [{ is: 'main', label: 'Stop', title: 'Ends its turn. It keeps what it knew: write to it to go on.', go: () => acts.onStop(c.id) }] : [] };
+      return { ...over, tone: 'failed', notes: waits, presses: card.can ? [{ is: 'main', label: 'Stop', title: 'Ends its turn. It keeps what it knew: write to it to go on.', go: () => acts.onStop(c.id) }] : [] };
     case 'limit': {
       const limit = limitOf(acts, c, ours);
       return { ...over, said, tone: 'limit', word: '', ...limit, notes: [...limit.notes, ...waits] };
@@ -116,9 +116,9 @@ function limitOf({ model, ...acts }: OverActs, c: Chat, ours: boolean): Pick<Ove
   const when = until && Date.parse(until) > model.now ? whenOf(until, model.now) : null;
   const { handover } = effectiveRules(model.app.rules, c.projectId, c.taskId);
   const alone = !!handover && handover.mode !== 'off' && handover.accounts.length > 0;
-  let text = `It has room again ${when ?? 'when its account does'}.`;
-  if (ours && alone) text = when ? `Its work goes on by itself ${when}, or sooner on another account that has room.` : 'Its work goes on by itself as soon as an account has room.';
-  else if (ours) text = when ? `It has room again ${when}. Write to it then: the app starts nothing by itself.` : 'Nobody has said until when. The app starts nothing by itself.';
+  let text = `Has room again ${when ?? 'when its account does'}.`;
+  if (ours && alone) text = when ? `Goes on by itself ${when}, or sooner on another account that has room.` : 'Goes on by itself as soon as an account has room.';
+  else if (ours) text = when ? `Has room again ${when}. Write to it then: the app starts nothing by itself.` : 'Nobody has said until when. The app starts nothing by itself.';
   const presses: Press[] = [];
   const to = ours ? freeMoveAccount(model, c) : null;
   const alt = ours ? alternateModel(model, c) : null;
