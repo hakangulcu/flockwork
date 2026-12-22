@@ -137,11 +137,11 @@ describe('what stands under his name', () => {
     const asks = day('asks');
     expect(of(asks.s, asks.since)).toEqual(['Four wait for you', 'Five new results · 4 chats and 11 agents at work']);
     const back = day('back');
-    expect(of(back.s, back.since)[0]).toBe('Nobody waits for you');
+    expect(of(back.s, back.since)[0]).toBe('No question is open');
     expect(of(back.s, back.since)[1]).toMatch(/^Four things came out since .*, one failed · Nobody is at work$/);
     expect(of(back.s, ago(20))[1]).toBe('Four new results, one failed · Nobody is at work');
     const calm = day('calm');
-    expect(of(calm.s, calm.since)).toEqual(['Nobody waits for you', 'You have read everything · Nobody is at work']);
+    expect(of(calm.s, calm.since)).toEqual(['No question is open', 'You have read everything · Nobody is at work']);
     expect(of(asks.s, asks.since, true)).toEqual(['Not connected', 'What stands here is from before. What the chats do now is not known.']);
   });
 });

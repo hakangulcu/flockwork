@@ -241,6 +241,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     () => client.app && client.app.projects.filter((p) => hidden.has(p.id)).reduce((a, p) => withoutProject(a, p.id), client.app),
     [client.app, hidden],
   );
+  // The map paints from the state itself: a removed chat goes at once, as everywhere.
+  const mapApp = useMemo(() => (app && hidden.size ? { ...app, chats: app.chats.filter((c) => !hidden.has(c.id)) } : app), [app, hidden]);
   // Not connected: the last state stays on screen, but no chat is shown as working or waiting.
   const offline = demo === null && status !== 'open';
   const seen = useSeen(client.app && !offline ? client.app.chats : null, looking);
@@ -1199,7 +1201,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         <Suspense>
           <NextMap
             ref={nextMap}
-            app={app!}
+            app={mapApp!}
             transcripts={client.transcripts}
             project={shown}
             offline={offline}
