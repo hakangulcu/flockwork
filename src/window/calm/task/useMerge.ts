@@ -9,6 +9,10 @@ export type Merging = ReturnType<typeof useMerge>;
 // Only such a task has a branch to ask about: for any other the engine refuses, and that would show as an error.
 export const hasMerge = (t: Task): boolean => t.status === 'open' && !!t.worktreePath && !!t.branch;
 
+// Said beside the push: the branch goes to the remote, but what it was cut from is not there to compare or merge it with.
+export const baseGone = (t: Task, m: MergeState): string | null =>
+  m.way === 'push' && m.at.head && !m.at.base ? `${t.baseBranch} is gone on ${m.base.slice(0, -t.baseBranch.length - 1)}; it may have been merged. If it was never there, push it first.` : null;
+
 export function useMerge(t: Task, coder: Chat | undefined, run: Run) {
   const [m, setM] = useState<MergeState | null>(null);
   const [error, setError] = useState('');
