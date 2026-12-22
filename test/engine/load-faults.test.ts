@@ -214,15 +214,17 @@ describe('the agents of an agy chat in a terminal, when the app begins to follow
       log('one', { type: 'GENERIC', content: 'ok' });
       runs('one', 'npm run build');
     });
-    await shows(['one', 'working', 'Running npm run build', null]);
+    // The app knew "two", and "one" of the same order still works: what came of "two" stays until that work is over.
+    const two = ['two', 'done', null, null];
+    await shows(['one', 'working', 'Running npm run build', null], two);
     expect(await told('one')).toEqual(['started', 'npm test', 'npm run build']);
     expect(await told('two')).toEqual(['started', 'npm run lint', 'send_message', 'done']);
     // Quit, and started again.
     await h.close(true);
     await start('second');
-    await shows(['one', 'working', 'Running npm run build', null]);
+    await shows(['one', 'working', 'Running npm run build', null], two);
     ends('one');
-    await shows(['one', 'done', null, null]);
+    await shows(['one', 'done', null, null], two);
     expect(await told('one')).toEqual(['started', 'npm test', 'npm run build', 'send_message', 'done']);
     expect(await told('two')).toEqual(['started', 'npm run lint', 'send_message', 'done']);
   });
@@ -297,7 +299,7 @@ describe('the agents of an agy chat in a terminal, when the app begins to follow
     expect([...new Set(h.events.flatMap((e) => (e.type === 'chat' && e.chat.quietSince) || []))]).toEqual([new Date(last).toISOString()]);
   });
 
-  it('does not show one whose CLI died, or that the user canceled', async () => {
+  it('does not show one whose CLI died, and shows one that the user canceled as stopped while others of its order work', async () => {
     user('go');
     calls('dead');
     begins('dead');
@@ -310,7 +312,8 @@ describe('the agents of an agy chat in a terminal, when the app begins to follow
     calls('one');
     begins('one');
     await start('first');
-    await shows(['one', 'working', 'Thinking', null]);
+    // It brought nothing back: without its line nobody would see that a part of this work is missing.
+    await shows(['canceled', 'stopped', null, null], ['one', 'working', 'Thinking', null]);
   });
 });
 
