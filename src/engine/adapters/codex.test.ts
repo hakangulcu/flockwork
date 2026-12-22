@@ -419,7 +419,7 @@ describe('codex adapter', () => {
     screen.close();
   });
 
-  it('a change of mode in a turn changes who answers at once, or says that it does not', async () => {
+  it('a change of mode in a turn changes who answers at once, and says what holds only from the next turn on', async () => {
     for (const refuses of [false, true]) {
       const { start, requests } = setup({ turns: [[{ say: 'x' }, { hold: 1 }]], ...(refuses ? { refuse: { 'turn/settings/update': 'unknown method' } } : {}) });
       const chat = await start({ permissionMode: 'auto' });
@@ -428,12 +428,20 @@ describe('codex adapter', () => {
       await rec.waitFor(isItem('assistant_text'));
       await chat.setPermissionMode('manual');
       expect(requests('turn/settings/update')).toEqual([{ threadId: MAIN, turnId: 'turn-1', approvalsReviewer: 'user' }]);
-      expect(items(rec.events).some((i) => i.type === 'error')).toBe(refuses);
+      const said = () => items(rec.events).flatMap((i) => (i.type === 'error' ? [i.text] : []));
+      expect(said()).toEqual([expect.stringContaining(refuses ? 'did not change who answers' : 'keeps what it may do without asking')]);
+      // The same one answers in these two, but the sandbox is another.
+      await chat.setPermissionMode('accept_edits');
+      await chat.setPermissionMode('manual');
+      expect(said().slice(1)).toEqual(Array(2).fill(expect.stringContaining('hold from its next turn on')));
       chat.sendNow('go on');
       await rec.waitFor(ended);
       chat.prompt('Next');
       await until(() => requests('turn/start').length === 2);
       expect(requests('turn/start')[1]).toMatchObject({ approvalsReviewer: 'user', permissions: 'orchestrator-read' });
+      await until(() => rec.events.filter(ended).length === 2);
+      await chat.setPermissionMode('auto');
+      expect(said()).toHaveLength(3); // between turns there is nothing to say
     }
   });
 

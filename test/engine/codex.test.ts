@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { processStart, type Process } from '../../src/engine/adapters/common.js';
 import * as cx from '../../src/engine/adapters/__fixtures__/codex-files.js';
 import { CodexGate } from '../../src/engine/codex-gate.js';
-import type { Account, Project, TranscriptEvent } from '../../src/shared/protocol.js';
+import { accountProblem, type Account, type Project, type TranscriptEvent } from '../../src/shared/protocol.js';
 import { ACCOUNTS, git, startHarness, type Harness } from './harness.js';
 
 const CODEX = { name: 'Codex', provider: 'codex' as const, configDir: null, look: { color: 'green' as const, icon: 'circle' as const } };
@@ -92,6 +92,8 @@ it('adds no account, starts no chat and takes no message where the file does not
   says(['demo'], false);
   await expect(h.cmd({ type: 'send', chatId: h.chat('Cx').id, text: 'more' })).rejects.toThrow('switched off');
   expect(h.turns.length).toBe(turns);
+  await h.engine.probeAccounts(); // so the window neither waits for a check of it nor offers it
+  expect(accountProblem(h.account('Codex Work'))?.what).toContain('switched off');
 });
 
 it('follows a chat in a terminal with its agents at any depth, and says that a command may wait for the user', async () => {
