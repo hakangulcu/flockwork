@@ -11,7 +11,6 @@ import type { ImportedTranscriptEntry, TurnUsage, Used } from './adapters/types.
 import { appError } from '../shared/clean.js';
 import { agentNews } from './agent-files.js';
 import { Progress, progressOf, type Kept, type Stall } from './progress.js';
-import { isMap, isNumber, isText, listOf, saved } from './saved.js';
 import type { Store } from './store.js';
 import { isMap, isNumber, isText, listOf, saved } from './saved.js';
 import { KEPT_MS, SLOT_MS, UseBook, bookedOn, type Mark, type UseRow } from './use.js';
@@ -26,7 +25,6 @@ const FEW = 500; // rows that are read or written at once; of more, each piece t
 const WORK_MS = 8;
 const PRUNE_MS = 86_400_000;
 const LATE = 'useLate '; // the settings with rows of a long past that are not written yet
-const isUseRow = (v: unknown): v is UseRow => isMap(v) && [v.id, v.chatId, v.accountId].every(isText) && isNumber(v.at);
 const CUT = 'useCut'; // the chats that the end of the app cut in a turn whose replies are known
 const MAX_FILES = 500; // of one worktree that are looked at
 

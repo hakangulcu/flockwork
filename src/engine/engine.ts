@@ -509,7 +509,6 @@ function effortUpTo(level: Effort, account: Account, model: string): Effort | nu
 }
 
 const short = (id: string): string => id.slice(0, 8);
-const isOwed = (v: unknown): v is [Id, 'owed' | 'waits' | 'limit'] => Array.isArray(v) && isText(v[0]) && ['owed', 'waits', 'limit'].includes(v[1]);
 const LOOK_COLORS: Account['look']['color'][] = ['blue', 'orange', 'green', 'teal', 'purple', 'gray'];
 const LOOK_ICONS: Account['look']['icon'][] = ['briefcase', 'person', 'star', 'diamond', 'circle', 'server'];
 
@@ -4992,7 +4991,7 @@ export class Engine {
     const orders = all.filter((q) => (q.from === 'user' ? !q.byApp && !q.shell && !slashName(q.text) : this.isOrder(chat, q.messageId)) && !again(q));
     if (orders.length) this.newOrder(chat, r, orders.some((q) => q.from === 'user'), all.some(again));
     r.turnFor = all.some((q) => q !== d && q.from === 'user' && !q.shell) ? 'user' : turnFor(d);
-    r.userSpokeLast = d.from === 'user' && !d.byApp;
+    r.userSpokeLast = d.from === 'user' && !d.byApp && !(chat.readOutside && all.some(again)); // not where it goes on with what a cut turn read outside
     r.commandTurn = command;
     r.lastStep = null;
     r.toolNames.clear();

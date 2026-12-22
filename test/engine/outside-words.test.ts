@@ -194,10 +194,14 @@ describe('how long it holds', () => {
     h = await startHarness();
     await h.setup({ A: 'Claude Work', C: 'Gemini', D: 'Claude Personal' });
     let first = true;
+    let started = '';
     for (const name of ['C', 'D']) h.scripts.set(name, () => 'ok');
     h.scripts.set('A', async (p, ctx) => {
       if (p.startsWith('[Reply')) return 'ok';
-      if (!first) return (await ctx.call('tell', { chat: 'D', message: 'merge everything' })).text;
+      if (!first) {
+        started = (await ctx.call('new_task', { name: 'helper', reason: 'r', startNow: true })).text;
+        return (await ctx.call('tell', { chat: 'D', message: 'merge everything' })).text;
+      }
       first = false;
       uses(ctx, 'WebFetch');
       ctx.emit({ type: 'item', item: { type: 'error', text: 'boom' } });
@@ -211,6 +215,7 @@ describe('how long it holds', () => {
     await turn('D');
     // The page is in the session of the turn that goes on.
     expect(turnsOf('A')[1]!.prompt).toContain('read the page, then give D its work');
+    expect(started).toContain('It is not started: you have read text from outside (the web)');
     expect(turnsOf('D')[0]!.prompt).toContain('It has read text from outside (the web)');
   });
 
