@@ -675,5 +675,5 @@ it('two chats at the same work: each side reads what the other one did', () => {
   expect(says(b)).toEqual([`Task ${a.name} changed the same 4 files and is not merged yet: a.ts, b.ts, c.ts and 1 more`]);
   expect(says(lone)).toEqual([`Task ${a.name} changed the same file and is not merged yet: a.ts`]);
   // With the day, when that is not today.
-  expect(sameWorkOf(model, a).map((l) => /since (.*?)\d+:/.exec(l.text)?.[1])).toEqual(['', 'Tue, Dec 15, ']);
+  expect(sameWorkOf(model, a).map((l) => /since (.*?)\d+:/.exec(l.text)?.[1])).toEqual(['', 'Tue ']);
 });

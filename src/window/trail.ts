@@ -238,12 +238,8 @@ const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : 
 const END = { passed: 'passed', failed: 'failed', running: '', unknown: 'ran, the result is not known' } as const;
 const SHAPE: Record<keyof typeof END, Shape> = { passed: 'done', failed: 'crashed', running: 'working', unknown: 'paused' };
 
-// "11:51 AM", of another day with it: "Sun 11:51 AM", "Dec 3, 11:51 AM".
-export function when(iso: string, now = Date.now()): string {
-  const at = new Date(iso);
-  if (at.toDateString() === new Date(now).toDateString()) return clock(iso);
-  return now - at.getTime() < 6 * 86_400_000 ? `${at.toLocaleDateString('en', { weekday: 'short' })} ${clock(iso)}` : `${at.toLocaleDateString('en', { month: 'short', day: 'numeric' })}, ${clock(iso)}`;
-}
+// The time, of another day with it.
+export const when = clock;
 
 export interface CheckRow {
   words: string; // "Types and tests passed", "src/a.test.ts passed", "Tests passed in web"
