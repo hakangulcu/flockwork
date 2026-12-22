@@ -1,5 +1,5 @@
 import { beforeEach, expect, it } from 'vitest';
-import { arrange, removeGroup, renameGroup, tidy } from '../../shared/arranged';
+import { arrange, makeGroup, removeGroup, renameGroup, tidy } from '../../shared/arranged';
 import type { Project, Task, WindowCommandBody } from '../../shared/protocol';
 import { Desk, type Before } from './desk';
 import type { Kept } from './layout';
@@ -22,6 +22,7 @@ const engine = (body: WindowCommandBody) => {
   if (body.type === 'arrange_map') arrange(project, tasks, body);
   else if (body.type === 'rename_group') renameGroup(project, body.groupId, body.name);
   else if (body.type === 'remove_group') removeGroup(project, tasks, body.groupId);
+  else if (body.type === 'make_group') makeGroup(project, 'new', body.name, body.place);
   else if (body.type === 'tidy_map') tidy(project);
 };
 const at = (x: number, y = 0) => ({ x, y });
@@ -102,4 +103,22 @@ it('what is refused stands as before, and an undo that was refused can be tried 
   void desk.undo(shows(), { kept: kept('4') });
   await answer();
   expect(project.places).toEqual({});
+});
+
+it('takes a new group back before the move that came before it, and leaves one that somebody filled', async () => {
+  void desk.put(shows(), { places: { b: at(2) } }, kept('1'));
+  await answer();
+  const make = () => {
+    engine({ type: 'make_group', projectId: 'p', name: 'Group 1', place: null });
+    desk.made(shows(), 'new', kept('2'));
+  };
+  make();
+  void desk.undo(shows(), { kept: kept('3') });
+  await answer();
+  expect([project.groups!.map((g) => g.id), project.places]).toEqual([['g'], { b: at(2) }]);
+  make();
+  engine({ type: 'arrange_map', projectId: 'p', tasks: { c: 'new' } }); // another window
+  void desk.undo(shows(), { kept: kept('3') });
+  await answer();
+  expect([project.groups!.map((g) => g.id), project.places]).toEqual([['g', 'new'], {}]);
 });

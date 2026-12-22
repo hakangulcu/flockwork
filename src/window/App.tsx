@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useReducer, useRef, us
 import type { Chat, Id, Message, RuleScope, TakenOver, TrailOf, TranscriptPart, WindowCommandBody } from '../shared/protocol';
 import type { EngineState, OrchestratorBridge } from '../main/bridge';
 import { ImportDialog, NewChatDialog, NewProjectDialog, RemoveProjectDialog } from './components/dialogs';
+import { taken } from './allowGuard';
 import { AllProjects } from './components/AllProjects';
 import { StatusBar, Tree, runningCount } from './components/chrome';
 import { Home, type HomeAct } from './components/Home';
@@ -1098,9 +1099,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         return goTask(a.projectId, a.taskId);
       case 'allow':
       case 'deny':
-        return answer(a.chatId, a.requestId, a.do === 'allow');
+        return taken(answer(a.chatId, a.requestId, a.do === 'allow'));
       case 'answer':
-        return run({ type: 'answer_question', chatId: a.chatId, requestId: a.requestId, answers: a.answers }).then(() => dispatch({ type: 'permission_answered', chatId: a.chatId, requestId: a.requestId }));
+        return taken(run({ type: 'answer_question', chatId: a.chatId, requestId: a.requestId, answers: a.answers }).then(() => dispatch({ type: 'permission_answered', chatId: a.chatId, requestId: a.requestId })));
       case 'stop':
         return void run({ type: 'stop_chat', chatId: a.chatId }, `Stopped ${a.name}`).catch(() => {});
       case 'restart':
@@ -1159,7 +1160,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     onOpenChat: open,
     onFullChat: openFull,
     onOpenAgent: openAgent,
-    onAnswer: (chatId, requestId, allow) => void answer(chatId, requestId, allow).catch(() => {}), // run said why
+    onAnswer: (chatId, requestId, allow) => taken(answer(chatId, requestId, allow)), // run said why
     onReply: (chatId, requestId, answers) => onHome({ do: 'answer', chatId, requestId, answers }),
     onStop: (id) => void run({ type: 'stop_chat', chatId: id }, `Stopped ${model.chat(id)?.name ?? 'the chat'}`),
     onRestart: (id) => void run({ type: 'restart_chat', chatId: id }, `Restarting ${model.chat(id)?.name ?? 'the chat'}`),
@@ -1229,6 +1230,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             sideWidth={side.covers}
             onOpen={openThing}
             onBlank={() => (side.shown ? side.onShut() : panel && shutAll())}
+            onBeyond={(id) => toItsMap({ kind: 'chat', id })}
+            onMessages={() => showLog(true)}
             acts={{ ...chatActs, ...taskActs }}
             run={run}
             conn={conn}

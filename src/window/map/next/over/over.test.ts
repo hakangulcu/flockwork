@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest';
 import type { Chat, TranscriptItem } from '../../../../shared/protocol';
 import { stateDay, type StateDay } from '../../../demo/map-states';
 import { Model } from '../../../model';
-import { overOf, type OverActs } from './state';
+import { overOf, stillTold, type OverActs, type Told } from './state';
 
 const NOW = Date.parse('2026-12-22T14:00:00Z');
 const actsOf = (day: StateDay) => {
@@ -34,4 +34,11 @@ it('a chat at its limit says that it goes on by itself only where the rules let 
   expect(over('q').text).toContain('It goes on by itself');
   press(over('q'), 'Move to Claude Work');
   expect(did).toHaveBeenCalledWith('onMove', 'q', 'acc-work');
+});
+
+it('what he answered goes once another question stands there, or the chat waits for something else', () => {
+  const chat = (x: Partial<Chat>) => ({ state: 'needs_permission', ...x }) as Chat;
+  const told: Told = { text: 'Allow', at: NOW, of: 'r1', state: 'needs_permission' };
+  const still = (c: Partial<Chat>, open?: string) => stillTold(told, chat(c), open, NOW + 1000);
+  expect([still({}), still({}, 'r1'), still({}, 'r2'), still({ state: 'asked_you' }), still({ screenWaits: 'x' } as Partial<Chat>)]).toEqual([true, true, false, false, false]);
 });
