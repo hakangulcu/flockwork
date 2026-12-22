@@ -77,8 +77,8 @@ textarea.ui-input{height:auto;min-height:72px;padding:var(--s4) var(--s12);resiz
 /* one of a list: a picture, a name, what it does, and at the end what one can do with it */
 .ui-row{display:flex;align-items:center;gap:var(--s16);min-height:48px;padding:0 var(--s8);margin:0 calc(-1*var(--s8));border-radius:var(--r-card)}
 .ui-row.act{transition:background var(--fast)}.ui-row.act:hover{background:var(--hover)}.ui-row.picked{background:var(--pick)}
-.ui-row-main{display:flex;align-items:center;gap:var(--s16);flex:1;align-self:stretch;white-space:nowrap}.ui-row-main b{flex:0 0 auto;width:184px;overflow:hidden;text-overflow:ellipsis}
-.ui-row-main>span:last-child{flex:1;overflow:hidden;text-overflow:ellipsis;color:var(--second)}
+.ui-row-main{display:flex;align-items:center;gap:var(--s16);flex:1;align-self:stretch;white-space:nowrap}.ui-row-main>b{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis} /* whole while there is room */
+.ui-row-main>span:last-child{flex:1 0 30%;overflow:hidden;text-overflow:ellipsis;color:var(--second)}
 
 dialog.ui-dialog{width:min(480px,calc(100vw - var(--s32)));max-height:min(86vh,800px);padding:var(--s24);border:0;border-radius:var(--r-area);background:var(--area);color:var(--text);box-shadow:var(--shadow);overflow-y:auto}
 dialog.ui-dialog.wide{width:min(640px,calc(100vw - var(--s32)))}dialog.ui-dialog::backdrop{background:var(--veil)}

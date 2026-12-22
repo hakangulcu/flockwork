@@ -103,10 +103,9 @@ export function FirstMessage({ model, c, loading }: { model: Model; c: Chat; loa
 
 // What to type into, by the chat's state.
 export function writeTo(c: Chat, info: ChatInfo, more = ''): string {
-  if (c.openElsewhere) return 'Followed live; read only until closed there';
   const answers = answerTo(info);
   if (answers) return answers.says;
-  return c.state === 'stopped' ? 'Stopped. Write to start it again.' : `Message ${c.name}${more}`;
+  return c.state === 'stopped' ? 'Stopped. Write to start it again.' : `Message ${c.name.length > 40 ? 'this chat' : c.name}${more}`; // the field is no place for a name of three lines
 }
 
 /* ---------- composer ---------- */
@@ -157,18 +156,17 @@ function usePasted(id: Id): [Pasted[], (f: (list: Pasted[]) => Pasted[]) => void
   return [list, change];
 }
 
-// In place of the text box of a chat that the app only shows: where it runs, and what can be done.
-function OnlyShown({ model, c }: { model: Model; c: Chat }) {
-  const there = c.closedAt ? 'Continue here to write to it.' : c.found === 'command' ? 'This follows it live.' : asksThere(c) ? 'It asks you something: answer it there.' : 'Write to it there; this follows it live.';
+// In place of the text box of a chat that the app only shows: where it runs, and what can be done (children).
+export function OnlyShown({ model, c, children }: { model: Model; c: Chat; children?: React.ReactNode }) {
+  const there = c.closedAt ? 'Continue here to write to it.' : c.found === 'command' ? 'This follows it live.' : asksThere(c) ? 'It asks you something: answer it there.' : c.found ? 'Write to it there; this follows it live.' : 'Write to it there, or here once it is closed there.';
   return (
-    <p className="say only">
-      <b>{model.whereFound(c)}.</b> {there}
-    </p>
+    <div className="say only">
+      <p>
+        <b>{model.whereFound(c)}.</b> {there}
+      </p>
+      {children}
+    </div>
   );
-}
-
-export function Composer(props: ComposerProps) {
-  return props.c.found ? <OnlyShown model={props.model} c={props.c} /> : <TextBox {...props} />;
 }
 
 interface ComposerProps {
@@ -184,7 +182,7 @@ interface ComposerProps {
   onSay?(command: string, text: string): void; // the terminal's lines; without it what a command did shows below the input
 }
 
-function TextBox(props: ComposerProps) {
+export function Composer(props: ComposerProps) {
   const { model, c, run, drafted, onDrafted, term } = props;
   const [draft, setDraft] = useSession(`composer:${c.id}`, '');
   const [images, setImages] = usePasted(c.id);

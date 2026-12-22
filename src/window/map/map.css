@@ -114,8 +114,3 @@
 .far-card:hover{box-shadow:0 0 0 1px var(--line)}.far-card:has(>.ui-sign:is(.waiting)){box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--needs) 60%,transparent)}.far-card:has(>.ui-sign:is(.crashed,.limit)){box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--stuck) 60%,transparent)}
 .far-card.whole{align-content:start;padding:var(--s20);border-radius:var(--r-area);background:var(--area)}.far-card.slim{align-content:center;padding:0 var(--s20)}.far-card.picked{box-shadow:0 0 0 2px var(--fill)}
 .far-card.slim .says,.world[data-tiny] .far-card:not(.whole) .says{display:none}
-
-/* ---------- under the map ---------- */
-.map-bar{display:flex;align-items:center;gap:var(--s16);flex:none;height:40px;padding:0 var(--s32);color:var(--second)}.map-bar>.zoom{display:flex;align-items:center}
-.last-said{display:flex;align-items:center;gap:var(--s12);flex:1;height:32px;font-size:var(--small);white-space:nowrap}.last-said>span:first-child{overflow:hidden;text-overflow:ellipsis}.last-said>:not(:first-child){flex:none}.last-said:hover>span:first-child{color:var(--text)}.last-said svg.ic{width:12px;height:12px}
-@media (max-width:860px){.map-bar>.to-tree{display:none}}

@@ -438,7 +438,7 @@ async function play() {
     wrong.push(...mapIsRight(played, app, tasks, project, maps.at(-1)));
   }
   await look(null);
-  wrong.push(...allIsRight(played, app, tasks, maps, await app.page('far()')));
+  wrong.push(...allIsRight(played, app, tasks, await app.page('far()')));
   await look(0);
   await app.order('picture', { file: at('map.png') });
 

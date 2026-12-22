@@ -9,7 +9,11 @@
 .world :is(.lines,.chip){transition:opacity var(--fast)}.world:is(.arranging,.glide) :is(.lines,.chip){opacity:.15}
 .glide :is(.area,.far-area,.frame):not(.held){transition:transform var(--slow),width var(--slow),height var(--slow)}
 
+/* what the signs mean covers what is under it */
+.map>.legend{background:var(--back)}
+
 /* in the corner of the map */
 .map-tools{position:absolute;right:var(--s16);bottom:var(--s12);z-index:8;display:flex;align-items:center;padding:var(--s4);border-radius:var(--r-area);background:var(--float);box-shadow:var(--shadow);cursor:default}
 .map-tools>div{display:flex;align-items:center}.map-tools>div+div{margin-left:var(--s4);padding-left:var(--s4);border-left:1px solid var(--line)}
+@media (max-width:860px){.map-tools>.to-list{display:none}.map-tools>.to-list+div{margin-left:0;padding-left:0;border-left:0}}
 .map-tools .percent{min-width:56px;color:var(--second);text-align:center}

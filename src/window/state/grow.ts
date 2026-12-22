@@ -1,0 +1,40 @@
+// The text and the space around it grow with the window: 14 px, 16 from 2,000 px on, 19 from 3,400. The whole page is zoomed, as
+// ⌘+ does it, so that the map, the menus and a CLI's real screen measure in the same pixels as before. The user's own ⌘+ and
+// ⌘− come on top of it, and ⌘0 takes away only those.
+import { read, write } from './sizes';
+
+export const growth = (width: number): number => (width >= 3400 ? 19 / 14 : width >= 2000 ? 16 / 14 : 1);
+
+export interface Zoomed {
+  own: number; // the user's part of it
+  is: number; // all of it
+}
+
+// now: what the page is zoomed to. Something else than `was` comes from the user.
+export function zoomFor(was: Zoomed | null, now: number, width: number): Zoomed {
+  const own = !was ? now : Math.abs(now - was.is) < 0.005 ? was.own : now === 1 ? 1 : (now * was.own) / was.is;
+  return { own, is: own * growth(width) };
+}
+
+const KEY = 'zoom:own';
+
+// A zoom changes the inner size of the window, never the outer one, and tells the page as a new size does.
+export function growWithWindow(page: { zoom(): number; setZoom(to: number): void }): void {
+  const kept = read(KEY);
+  let at: Zoomed | null = typeof kept === 'number' && kept > 0 ? { own: kept, is: page.zoom() } : null;
+  const look = () => {
+    const now = page.zoom();
+    const next = zoomFor(at, now, outerWidth);
+    if (next.own !== at?.own) write(KEY, next.own);
+    if (Math.abs(next.is - now) >= 0.005) page.setZoom(next.is);
+    at = next;
+  };
+  // The outer size is told a moment after the inner one.
+  let late: ReturnType<typeof setTimeout> | undefined;
+  addEventListener('resize', () => {
+    look();
+    clearTimeout(late);
+    late = setTimeout(look, 100);
+  });
+  look();
+}

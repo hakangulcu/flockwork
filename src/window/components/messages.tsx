@@ -1,5 +1,5 @@
 // What chats say to each other: the Messages panel under the map, where an ask and its answer are one entry, and the
-// side panel that shows one exchange as a short conversation.
+// side panel that shows one exchange as a short conversation; and, in the bottom line, the ones that wait for an answer.
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { Id, Message, MessageKind } from '../../shared/protocol';
 import { gist, senderOf, type Exchange, type ExchangeState } from '../exchanges';
@@ -10,7 +10,7 @@ import { Long } from './chat';
 import { Icon, accColor } from './icons';
 import { Markdown } from './Markdown';
 import { Splitter } from './Splitter';
-import { Actions, Button, Chip, IconButton, Sign } from './parts';
+import { AccountIcon, Actions, Button, IconButton, Sign, useDrop } from './parts';
 import { TrailButton } from './TrailButton';
 
 type Side = Id | 'user' | 'app';
@@ -62,41 +62,96 @@ function Title({ model, m, view }: { model: Model; m: Message; view?: string }) 
 
 const ROWS = 40; // drawn at once; "Show older" adds as many
 
-// What was said here, the newest first: on all projects between them, else to or from a chat of this one.
+// What was said here, the newest first: in all projects, or to or from a chat of this one.
 function saidIn(model: Model, view: string): Exchange[] {
   const proj = (id: Side) => (id === 'user' ? null : (model.named(id)?.projectId ?? null));
   return model.exchanges.filter((e) => {
     const m = (e.ask ?? e.answer)!;
     const a = proj(m.from);
     const b = proj(m.to);
-    if (view === 'all') return a !== null && b !== null && a !== b;
-    return a === view || b === view;
+    return view === 'all' ? a !== null || b !== null : a === view || b === view;
   });
 }
-// The newest of it in one line: "Coder asked Tester: Which cases fail?"
-export function LastSaid({ model, view }: { model: Model; view: string }) {
-  const all = saidIn(model, view);
-  const e = all[0];
-  if (!e) return <span>{view === 'all' ? 'No messages between projects yet' : 'No messages yet'}</span>;
-  const m = (e.ask ?? e.answer)!;
-  const name = (id: Side) => (id === 'user' ? 'you' : id === 'app' ? 'the app' : (model.named(id)?.name ?? 'a closed chat'));
-  const who = name(senderOf(m));
-  const waiting = all.filter((x) => x.state === 'waiting').length;
+/* ---------- the ones that wait ---------- */
+
+// A question between two chats that has no answer yet, the oldest first. One whose chat has left the app gets none any more.
+export const waitingIn = (model: Model, view: string): Exchange[] =>
+  model.offline ? [] : saidIn(model, view).filter((e) => e.state === 'waiting' && !!model.chat(e.ask!.to) && !!model.chat(e.ask!.from)).reverse();
+
+// "Coder in Refund flow", or a chat outside tasks by its name alone.
+const inTask = (model: Model, id: Side): string => {
+  const c = model.named(id);
+  const task = model.task(c?.taskId);
+  return c ? (task ? `${c.name} in ${task.name}` : c.name) : 'a closed chat';
+};
+
+// In the bottom line: how many wait, and under it a list of only those. log: the list of all messages shows.
+export function Waiting({ model, view, log, onPick, onLog }: { model: Model; view: string; log: boolean; onPick(id: Id): void; onLog(on: boolean): void }) {
+  const { ref, open, setOpen } = useDrop();
+  const list = waitingIn(model, view);
+  const toLog = (
+    <Button
+      small
+      aria-pressed={list.length ? undefined : log}
+      title="What the chats wrote to each other"
+      onClick={() => {
+        setOpen(false);
+        onLog(!log);
+      }}
+    >
+      {list.length ? (log ? 'Hide all messages' : 'Show all messages') : 'Messages'}
+    </Button>
+  );
+  if (!list.length) return toLog;
+  const says = `${list.length} ${list.length === 1 ? 'message waits' : 'messages wait'} for an answer`;
   return (
-    <>
-      <span>
-        Last: {who} {VERB[m.kind]}
-        {m.kind === 'new_task' ? '' : ` ${name(m.to)}`}: {gist(m)}
-      </span>
-      <time dateTime={e.at}>{ago(e.at, model.now)}</time>
-      {waiting > 0 && (
-        <Chip small title="Questions waiting for an answer">
-          {waiting} waiting
-        </Chip>
+    <div className="ui-drop start up" ref={ref}>
+      <button type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {says}
+      </button>
+      {open && (
+        <div className="ui-pop waits" role="dialog" aria-label={says}>
+          <h2>{says}</h2>
+          <ul>
+            {list.map((e) => {
+              const m = e.ask!;
+              const from = model.chat(m.from)!;
+              const to = model.chat(m.to)!;
+              const [here, there] = [from, to].map((c) => model.project(c.projectId)?.name ?? '');
+              return (
+                <li key={e.id}>
+                  <button
+                    type="button"
+                    title={gist(m)}
+                    onClick={() => {
+                      setOpen(false);
+                      onPick(e.id);
+                    }}
+                  >
+                    <AccountIcon account={model.account(from.accountId)} tile />
+                    <span>
+                      <b>{gist(m)}</b>
+                      <small>
+                        {inTask(model, m.from)} asks {inTask(model, m.to)}
+                        {there !== here ? ` in ${there}` : ''}
+                      </small>
+                      <small>
+                        {here}, {ago(m.at, model.now) === 'now' ? 'just now' : `for ${ago(m.at, model.now)}`}
+                      </small>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {toLog}
+        </div>
       )}
-    </>
+    </div>
   );
 }
+
+/* ---------- all of them ---------- */
 
 export function Log(props: {
   model: Model;
@@ -122,7 +177,7 @@ export function Log(props: {
       <header onClick={props.onToggle} title="Hide messages">
         <strong>Messages</strong>
         <span className="where">
-          {view === 'all' ? 'Between projects' : 'In ' + (model.project(view)?.name ?? '')}
+          {view === 'all' ? 'In all projects' : 'In ' + (model.project(view)?.name ?? '')}
           {hidden > 0 && ` · ${hidden} older ${hidden === 1 ? 'message is' : 'messages are'} hidden`}
         </span>
         <IconButton small icon="down" aria-expanded label="Hide messages" />
@@ -133,7 +188,7 @@ export function Log(props: {
         ))}
         {!list.length && (
           <p className="note">
-            {hidden > 0 ? 'None of the newest messages is from here.' : view === 'all' ? 'No messages between projects yet. Those inside a project are in its own list.' : 'No messages yet. When chats write to each other, you see it here and on the map.'}
+            {hidden > 0 ? 'None of the newest messages is from here.' : 'No messages yet. When chats write to each other, you see it here and on the map.'}
           </p>
         )}
         {(all.length > n || hidden > 0) && (

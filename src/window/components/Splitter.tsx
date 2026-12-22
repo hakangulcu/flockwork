@@ -1,7 +1,7 @@
 // The edge between two panels: drag it, or use the arrow keys, to resize; a double click brings the usual size back.
 // It sits on the top or left edge of the panel it resizes, so dragging up or left makes that panel bigger.
-import { useRef } from 'react';
-import type { Limits } from '../state/sizes';
+import { useEffect, useRef } from 'react';
+import { dragBegins, dragEnds, type Limits } from '../state/sizes';
 
 export function Splitter(props: {
   edge: 'top' | 'left';
@@ -20,7 +20,9 @@ export function Splitter(props: {
     if (!d) return;
     cancelAnimationFrame(d.frame);
     if (d.next !== d.size) to(d.next);
+    requestAnimationFrame(dragEnds); // once it has its last size
   };
+  useEffect(() => () => void (drag.current && dragEnds()), []); // it went away in the middle of a drag
   return (
     <div
       className={`split ${edge}`}
@@ -35,6 +37,7 @@ export function Splitter(props: {
       onPointerDown={(e) => {
         if (e.button) return;
         e.currentTarget.setPointerCapture(e.pointerId); // the drag, and the click that ends it, stay with this edge
+        dragBegins();
         drag.current = { from: top ? e.clientY : e.clientX, size, next: size, frame: 0 };
       }}
       onPointerMove={(e) => {

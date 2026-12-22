@@ -10,7 +10,7 @@ import { Model, alternateModel, freeMoveAccount, taskRun, wantsTo } from '../mod
 import { AreaView } from './AreaView';
 import { FarAreas, FarCard, farChat, farOf, type FarZoom } from './FarView';
 import { Group } from './GroupView';
-import { MapTools } from './MapBar';
+import { MapTools } from './MapTools';
 import { Chips, Legend, Lines, type Drawn } from './TalkLines';
 import { keepInSight, putDown, wayInto, wayOut, type Spot } from './arrange';
 import { glide, listen, pickUp, type InHand } from './hand';
@@ -43,6 +43,8 @@ export interface MapProps {
   toast: React.ReactNode;
   run: Run;
   onUndoable(text: string, undo: () => void): void; // says what was done, with a button that takes it back
+  list: boolean; // the list of all chats is open beside it
+  onList(): void;
   onTree(shut: (() => void) | null): void; // all the agents of a chat were unfolded: how to fold them again
   onOver(over: boolean): void; // the pointer is over the map: nothing folds now
   onOpenChat(id: Id): void;
@@ -612,6 +614,7 @@ export function MapView(props: MapProps) {
     const near = Math.max(scale, SMALL); // near enough to be read
     hands.current.put({ scale: near, tx: width / 2 - (at.x + at.w / 2) * near, ty: Math.max(MARGIN.top, (height - at.h * near) / 2) - at.y * near }, true);
   }, []);
+  const wide = area.width > 440; // room for all the tools
   const frames = project && board.groups.map((g) => <Group key={g.id} g={g} naming={naming === g.id} act={act.current} />);
 
   return (
@@ -698,7 +701,7 @@ export function MapView(props: MapProps) {
         </div>
       </div>
       {project && areas.length > 0 && area.width > 780 && <Legend signs={new Set(areas.flatMap((a) => [stateOf(model, a).is, ...a.chats.map((c) => signOf(model, c))]))} />}
-      <MapTools percent={percent} covered={box.width - area.width} onNewGroup={project && !project.found ? () => newGroup() : undefined} onTidy={project && area.width > 360 ? tidyUp : undefined} onZoom={(by) => (by ? zoom(by) : fitAll())} onFull={() => zoom(1 / t.current.scale)} />
+      <MapTools percent={percent} covered={box.width - area.width} list={props.list} onList={wide ? props.onList : undefined} onNewGroup={wide && project && !project.found ? () => newGroup() : undefined} onTidy={wide && project ? tidyUp : undefined} onZoom={(by) => (by ? zoom(by) : fitAll())} onFull={() => zoom(1 / t.current.scale)} />
       {props.toast}
       {menu && (
         <Menu
