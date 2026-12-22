@@ -758,7 +758,7 @@ export interface AppState {
   tasks: Task[];
   chats: Chat[];
   removedChats: Chat[]; // taken out of the app by the user, alone or with their project, or found chats that left the map: only so that old messages can still name them
-  messages: Message[]; // oldest first; the newest ones only
+  messages: Message[]; // oldest first; the newest ones, and before them those that still wait (messages.ts)
   messagesHidden: number; // how many older messages were left out
   pairs: PairCount[];
   rules: RuleSet[];

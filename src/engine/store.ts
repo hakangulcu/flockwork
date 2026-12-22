@@ -18,6 +18,7 @@ import type {
   TranscriptEvent,
   TranscriptItem,
 } from '../shared/protocol.js';
+import { NEWEST_MESSAGES, stillWaits } from '../shared/messages.js';
 import type { AsideItem, GeminiSessionFingerprint } from './adapters/gemini-common.js';
 
 // Each entry moves the schema one version up. Append only; never edit a shipped migration.
@@ -352,6 +353,16 @@ export class Store {
         : this.db.prepare("SELECT data FROM messages WHERE kind <> 'shell' ORDER BY seq DESC LIMIT ?").all(limit)
     ) as Row[];
     return rows.map((r) => parse<Message>(r)!).reverse();
+  }
+
+  // The newest ones, and before them the older ones that still wait, oldest first.
+  newestMessages(): Message[] {
+    const newest = this.messagesBefore(null, NEWEST_MESSAGES);
+    if (newest.length < NEWEST_MESSAGES) return newest;
+    const before = this.db
+      .prepare("SELECT data FROM messages WHERE seq < (SELECT seq FROM messages WHERE id = ?) AND (status = 'queued' OR (status = 'delivered' AND kind = 'ask')) ORDER BY seq")
+      .all(newest[0]!.id) as Row[];
+    return [...before.map((r) => parse<Message>(r)!).filter(stillWaits), ...newest];
   }
 
   countMessages(): number {
