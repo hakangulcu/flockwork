@@ -1,16 +1,17 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Account, AccountLimits, ApplySharingResult, Chat, Project, SharingPlan, Task, TranscriptEvent } from '../shared/protocol.js';
 import type { Adapter, ChatProcess, ChatProcessEvent, StartOptions } from './adapters/types.js';
 import { Engine } from './engine.js';
 import { asMaterial } from './ranks.js';
 import { STALE_LIMIT_MS, buildHandoverBrief, isAccountFull, mapModelAndEffort, pickHandoverAccount, weeklyLeftPct } from './handover.js';
+import { CHATS, NAMES } from './__fixtures__/handover-chats.js';
 import { emptyRuleSet, mergeRules } from './rules.js';
 import { Store } from './store.js';
 
-const acc = (id: string, name: string, provider: 'claude' | 'gemini', models: Account['models']): Account => ({
+const acc = (id: string, name: string, provider: 'claude' | 'gemini' | 'grok', models: Account['models']): Account => ({
   id,
   name,
   provider,
@@ -194,9 +195,9 @@ describe('buildHandoverBrief', () => {
       transcript,
       historyPath: '/home/u/.claude/projects/-wt-fix-auth/s1.jsonl',
       why: 'user',
-      maxBytes: 4_000,
+      maxBytes: 6_000,
     });
-    expect(Buffer.byteLength(withPath, 'utf8')).toBeLessThanOrEqual(4_000);
+    expect(Buffer.byteLength(withPath, 'utf8')).toBeLessThanOrEqual(6_000);
     expect(withPath).toContain('Summary made by Orchestrator');
     expect(withPath).toContain('auth middleware');
     expect(withPath).toContain('task/fix-auth');
@@ -236,6 +237,24 @@ describe('buildHandoverBrief', () => {
       transcript: [{ chatId: 'c1', seq: 1, at: '2026-12-20T10:01:00Z', item: { type: 'user_text', from: 'c2', text: asMaterial('Qwen', 'x'.repeat(2_000)) } }],
     });
     expect(long).toMatch(/…\n\[End of output (\w+)\]$/);
+  });
+});
+
+// What the summaries of three made-up chats say, word for word (__fixtures__/<name>.txt). Read them as the new model does: what
+// is asked, what is done, what is next?
+describe('the summary of a long and messy chat', () => {
+  it.each(Object.entries(CHATS))('%s', async (name, make) => {
+    const input = make();
+    const brief = buildHandoverBrief(input, (id) => NAMES[id] ?? id);
+    expect(Buffer.byteLength(brief, 'utf8')).toBeLessThanOrEqual(input.maxBytes ?? 20_000);
+    await expect(brief).toMatchFileSnapshot(`./__fixtures__/${name}.txt`);
+  });
+
+  it('keeps the newest order, the cut turn and the rules in a fifth of the room, and says what it left out', () => {
+    const brief = buildHandoverBrief({ ...CHATS['cut-coder'](), maxBytes: 4_000 }, (id) => NAMES[id] ?? id);
+    expect(Buffer.byteLength(brief, 'utf8')).toBeLessThanOrEqual(4_000);
+    for (const kept of ['kupon satırı toplamın ÜSTÜNDE', 'Running git push origin task/coupons', 'Do nothing twice', 'Asks user first: pushing to main', 'Never add a dependency']) expect(brief).toContain(kept);
+    expect(brief).toMatch(/\(\d+ more left out for length\.\)/);
   });
 });
 
@@ -362,6 +381,17 @@ describe('pickHandoverAccount', () => {
       pickHandoverAccount({ rules: claudeRules, currentAccountId: 'cl1', currentProvider: 'claude', accounts: all, limits: new Map(), triedAccounts: new Set(), cannotRun: () => null, now })?.id,
     ).toBe('cl2');
   });
+
+  it('never goes from one Grok account to another, but does go to and from the other CLIs', () => {
+    const gr1 = acc('gr1', 'Grok', 'grok', []);
+    const gr2 = acc('gr2', 'Grok 2', 'grok', []);
+    const all = new Map([work, gr1, gr2].map((a) => [a.id, a]));
+    const pick = (from: Account, accounts: string[]) =>
+      pickHandoverAccount({ rules: mergeRules([{ ...emptyRuleSet({ level: 'app' }), handover: { mode: 'order', accounts } }]), currentAccountId: from.id, currentProvider: from.provider, accounts: all, limits: new Map(), triedAccounts: new Set(), cannotRun: () => null, now })?.id ?? null;
+    expect(pick(gr1, ['gr2'])).toBeNull();
+    expect(pick(gr1, ['gr2', 'work'])).toBe('work');
+    expect(pick(work, ['gr2'])).toBe('gr2');
+  });
 });
 
 describe('Keep separate isolation wall', () => {
@@ -369,6 +399,10 @@ describe('Keep separate isolation wall', () => {
   afterEach(() => {
     for (const d of tmpDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true });
   });
+
+  const until = (check: () => void) => vi.waitFor(check, { timeout: 45_000, interval: 5 });
+  // Until a chat has got these words: a fixed time is too short on a busy Mac.
+  const arrived = (started: { prompts: string[] }[], text: string) => until(() => expect(started.flatMap((s) => s.prompts).join('\n')).toContain(text));
 
   function fakeAdapter(
     provider: 'claude' | 'gemini',
@@ -495,8 +529,7 @@ describe('Keep separate isolation wall', () => {
         reason: 'review',
         summary: 'Review draft',
       });
-      // Give the engine a microtask so the ask is queued/delivered on persChat
-      await new Promise((r) => setTimeout(r, 20));
+      await arrived(started, 'Check this draft?');
 
       // Apply Keep separate on Claude Personal via plan_sharing + apply_sharing
       const choices = { settings: false, tools: false, sessions: false, separate: true, handover: false };
@@ -596,7 +629,7 @@ describe('Keep separate isolation wall', () => {
         permissionMode: 'auto',
         firstMessage: 'Hello from user',
       })) as Chat;
-      await new Promise((r) => setTimeout(r, 20));
+      await arrived(started, 'Hello from user');
       expect(started.length).toBe(1);
       expect(started[0]!.opts.instructions).not.toContain('Work Lead');
       expect(started[0]!.opts.instructions).not.toContain('Claude Work');
@@ -763,7 +796,9 @@ describe('Keep separate isolation wall', () => {
       // Seed a secret user message on Personal Secret Child before walling (for handOverMaster last-asked test)
       await engine.handleCommand({ id: 'u-pre', type: 'send', chatId: persChild.id, text: 'PERSONAL_BANK_SECRET_1' });
       // Finish persChild's turn so it is idle
-      started.at(-1)?.emit({
+      await arrived(started, 'PERSONAL_BANK_SECRET_1');
+      const ofChild = () => started.filter((s) => s.opts.instructions.includes('You are "Personal Secret Child"')).at(-1)!;
+      ofChild().emit({
         type: 'turn_end',
         resultText: 'done',
         usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, costUsd: 0, contextTokens: 10, contextWindow: 200_000 },
@@ -776,7 +811,7 @@ describe('Keep separate isolation wall', () => {
         { chat: persTarget.id, message: 'Quick check?', reason: 'r', summary: 's' },
         ac.signal,
       );
-      await new Promise((r) => setTimeout(r, 20));
+      await arrived(started, 'Quick check?');
       // Convert live call to a ticket so failAsk queues a delivery (from: target, answerTo: rec) into workLead's queue!
       ac.abort();
       const ticketRes = await ticketedAsk;
@@ -815,7 +850,8 @@ describe('Keep separate isolation wall', () => {
       expect(persChildNotes.some((m) => m.text.includes('Work Heir'))).toBe(false);
 
       // #2b: startFreshChat on Personal Secret Child (finish its turn first) must NOT include walled parent Work Lead in brief!
-      started.at(-1)?.emit({
+      await arrived(started, 'TOP_SECRET_USER_TEXT');
+      ofChild().emit({
         type: 'turn_end',
         resultText: 'done2',
         usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, costUsd: 0, contextTokens: 10, contextWindow: 200_000 },
@@ -865,7 +901,7 @@ describe('Keep separate isolation wall', () => {
         firstMessage: null,
       })) as Chat;
       const moveAsk = engine.toolAsk(wA.id, { chat: wB.id, message: 'Still here?', reason: 'r', summary: 's' });
-      await new Promise((r) => setTimeout(r, 20));
+      await arrived(started, 'Still here?');
       await engine.handleCommand({ id: 'mv-wa', type: 'move_chat_account', chatId: wA.id, accountId: persAcc!.id });
       const moveAskRes = await moveAsk;
       expect(moveAskRes.text).toMatch(/moved to another account/i);
@@ -900,6 +936,15 @@ describe('Keep separate isolation wall', () => {
     const [work, personal] = engine.snapshot().accounts.map((a) => a.id) as [string, string];
     const settle = () => new Promise((r) => setTimeout(r, 25));
     const procs = (name: string) => started.filter((s) => s.opts.instructions.includes(`You are "${name}"`));
+    const prompts = (chat: Chat) => procs(chat.name).flatMap((s) => s.prompts).join('\n');
+    // Does it, and waits until the chat has got these words, once more than before.
+    const reaches = async <T>(chat: Chat, text: string, act: () => T): Promise<Awaited<T>> => {
+      const times = () => prompts(chat).split(text).length;
+      const before = times();
+      const done = await act();
+      await until(() => expect(times()).toBeGreaterThan(before));
+      return done;
+    };
     return {
       engine,
       home,
@@ -913,7 +958,7 @@ describe('Keep separate isolation wall', () => {
           model: 'sonnet', effort: 'high', permissionMode: 'auto', firstMessage: null,
         }) as Promise<Chat>,
       say: async (chat: Chat, text: string) => {
-        await engine.handleCommand({ id: `say-${text}`, type: 'send', chatId: chat.id, text });
+        await reaches(chat, text, () => engine.handleCommand({ id: `say-${text}`, type: 'send', chatId: chat.id, text }));
         await settle();
       },
       emit: (chat: Chat, e: ChatProcessEvent) => procs(chat.name).at(-1)!.emit(e),
@@ -928,13 +973,12 @@ describe('Keep separate isolation wall', () => {
       // An ask whose tool call ended before the answer: the answer comes as a message.
       ticket: async (from: Chat, to: Chat, message: string) => {
         const stop = new AbortController();
-        const call = engine.toolAsk(from.id, { chat: to.id, message, reason: 'r', summary: 's' }, stop.signal);
-        await settle();
+        const { call } = await reaches(to, message, () => ({ call: engine.toolAsk(from.id, { chat: to.id, message, reason: 'r', summary: 's' }, stop.signal) }));
         stop.abort();
         await call;
       },
       tighten: () => engine.handleCommand({ id: 'wall', type: 'apply_sharing', plans: [], chatsCrossAccount: false }),
-      prompts: (chat: Chat) => procs(chat.name).flatMap((s) => s.prompts).join('\n'),
+      prompts,
       close: async () => {
         await engine.shutdown();
         store.close();
@@ -978,7 +1022,7 @@ describe('Keep separate isolation wall', () => {
       const stop = new AbortController();
       const asks = ['Far', 'Near'].map((chat) => ({ chat, message: `question for ${chat}`, reason: 'r', summary: 's' }));
       let call = w.engine.toolAskMany(asker.id, { asks }, stop.signal);
-      await w.settle();
+      for (const chat of [far, near]) await until(() => expect(w.prompts(chat)).toContain(`question for ${chat.name}`));
       if (tool === 'tell') {
         void w.engine.toolAsk(mid.id, { chat: 'Asker', message: 'a question', reason: 'r', summary: 's' });
         await call;
@@ -1066,7 +1110,7 @@ describe('Keep separate isolation wall', () => {
       const before = w.prompts(mover).length;
       w.emit(mover, { type: 'account_limit', resetsAt: new Date(Date.now() + 3600_000).toISOString() });
       await w.end(mover, '');
-      await w.settle();
+      await until(() => expect(w.prompts(mover).slice(before)).toContain('USER_MORE'));
       const after = w.prompts(mover).slice(before);
       expect(w.engine.snapshot().chats.find((c) => c.id === mover.id)!.accountId).toBe(w.personal);
       expect(after.match(/USER_MORE/g)).toHaveLength(1);

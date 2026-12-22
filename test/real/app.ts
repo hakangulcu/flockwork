@@ -120,6 +120,9 @@ export class Seen {
     } else if (e.type === 'chat') {
       this.chats.set(e.chat.id, e.chat);
       this.chat(e.chat);
+    } else if (e.type === 'agents') {
+      const c = this.chats.get(e.chatId);
+      if (c) this.event({ type: 'chat', chat: { ...c, agents: [...new Map([...(c.agents ?? []), ...e.agents].map((a) => [a.id, a])).values()] } });
     } else if (e.type === 'show_open_chats') this.finding = e.on;
     else if (e.type === 'message') this.messages.set(e.message.id, e.message);
     else if (e.type === 'limits') this.limits.set(e.limits.accountId, e.limits);

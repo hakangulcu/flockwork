@@ -1,7 +1,8 @@
 // accounts.json in the data folder names the accounts the app uses.
 // On every start (and on a rescan from Setup) the engine looks for the CLIs and config folders on this Mac and adds
 // the ones accounts.json does not list yet; it never removes or renames what the file holds.
-// It only reads folder names here: nothing is ever written into ~/.claude*, ~/.gemini.
+// It only reads folder names here: nothing is ever written into ~/.claude*, ~/.gemini. Grok is not looked for: the user
+// switches it on first (grok-gate.ts), and adds each account.
 
 import { accessSync, constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -21,6 +22,9 @@ export const CLAUDE_TOOLS_ITEMS = ['skills', 'agents', 'plugins'] as const;
 export const CLAUDE_SHARED_ITEMS = [...CLAUDE_SETTINGS_ITEMS, ...CLAUDE_TOOLS_ITEMS] as const;
 
 export const LOCAL_ACCOUNT_MARKER = '.orchestrator-local';
+
+const PROVIDERS: readonly unknown[] = ['claude', 'gemini', 'local', 'grok'] satisfies Provider[];
+const isProvider = (p: unknown): p is Provider => PROVIDERS.includes(p);
 
 export interface AccountEntry {
   name: string;
@@ -98,6 +102,7 @@ export function defaultLook(provider: Provider, configDir: string | null): Accou
     const hash = [...base].reduce((n, ch) => n + ch.charCodeAt(0), 0);
     return { color: others[hash % others.length]!, icon: 'diamond' };
   }
+  if (provider === 'grok') return { color: 'teal', icon: 'diamond' };
   if (!configDir) return { color: 'blue', icon: 'briefcase' };
   const base = path.basename(configDir).toLowerCase();
   if (base === '.claude-personal') return { color: 'orange', icon: 'person' };
@@ -205,12 +210,12 @@ export function normalizedAccountKey(entry: Pick<AccountEntry, 'provider' | 'con
     const norm = full === realPath(path.resolve(home)) ? null : full;
     return `gemini:${norm ?? ''}`;
   }
-  const norm = full === realPath(path.join(home, '.claude')) ? null : full;
+  const norm = full === realPath(path.join(home, `.${entry.provider}`)) ? null : full; // ~/.claude or ~/.grok
   return `${entry.provider}:${norm ?? ''}`;
 }
 
 // The same account whatever way accounts.json spells its folder: "~/.claude-personal" / "~/.gemini-personal",
-// the full path, or the CLI's default home (~/.claude for Claude, ~ for Gemini).
+// the full path, or the CLI's default home (~/.claude for Claude, ~ for Gemini, ~/.grok for Grok).
 export function sameAccount(a: Pick<AccountEntry, 'provider' | 'configDir'>, b: Pick<AccountEntry, 'provider' | 'configDir'>, home: string): boolean {
   if (a.provider !== b.provider) return false;
   return normalizedAccountKey(a, home) === normalizedAccountKey(b, home);
@@ -237,7 +242,7 @@ export function parseRemovedAccounts(raw: string | undefined): RemovedAccount[] 
         typeof a === 'object' &&
         typeof a.id === 'string' &&
         typeof a.name === 'string' &&
-        (a.provider === 'claude' || a.provider === 'gemini' || a.provider === 'local') &&
+        isProvider(a.provider) &&
         (a.configDir === null || typeof a.configDir === 'string') &&
         !!a.look &&
         typeof a.look.color === 'string' &&
@@ -445,6 +450,21 @@ export function createLocalAccountFolder(
   return { created: true, configDir: full };
 }
 
+// A folder of its own for a further Grok account: Grok puts its sign-in, settings and sessions there (GROK_HOME). Empty, as only
+// Grok writes into it.
+export function createGrokAccountFolder(dir: string, home: string): { created: boolean; configDir: string } {
+  const full = path.resolve(expandHome(dir, home));
+  const label = `~/${path.basename(full)}`;
+  if (existsSync(full)) {
+    if (!isDir(full)) throw new Error(`${label} already exists and is not a folder.`);
+    const inside = readdirSync(full);
+    if (inside.length && !['config.toml', 'auth.json', 'sessions', 'agent-host'].some((f) => inside.includes(f))) throw new Error(`${label} already exists and is not a Grok folder.`);
+    return { created: false, configDir: realPath(full) };
+  }
+  mkdirSync(full, { mode: 0o700 });
+  return { created: true, configDir: full };
+}
+
 // Reads accounts.json and adds the accounts found on this Mac that it does not list yet (and writes it back if it
 // added any, or if there was none). Entries and fields the user wrote stay as they are; hiddenKeys keeps removed
 // accounts from being re-added by detection.
@@ -455,8 +475,8 @@ export function loadAccountEntries(dataDir: string, home: string, pathEnv: strin
   if (!Array.isArray(raw)) throw new Error(`${file} must hold an array of accounts`);
   const defaultGeminiDot = realPath(path.join(home, '.gemini'));
   const entries = raw.map((a: Partial<AccountEntry> | null, i): AccountEntry => {
-    if (typeof a?.name !== 'string' || (a.provider !== 'claude' && a.provider !== 'gemini' && a.provider !== 'local')) {
-      throw new Error(`${file}: entry ${i} needs a name and a provider ("claude", "gemini", or "local")`);
+    if (typeof a?.name !== 'string' || !isProvider(a.provider)) {
+      throw new Error(`${file}: entry ${i} needs a name and a provider ("claude", "gemini", "local" or "grok")`);
     }
     const configDir = typeof a.configDir === 'string' ? a.configDir : null;
     if (a.provider === 'gemini' && configDir && realPath(path.resolve(expandHome(configDir, home))) === defaultGeminiDot) {
@@ -539,7 +559,7 @@ export function addAccountEntry(dataDir: string, entry: AccountEntry, home: stri
   const list = raw as Partial<AccountEntry>[];
   const exists = list.some(
     (a) =>
-      (a.provider === 'claude' || a.provider === 'gemini' || a.provider === 'local') &&
+      isProvider(a.provider) &&
       sameAccount({ provider: a.provider, configDir: typeof a.configDir === 'string' ? a.configDir : null }, entry, home),
   );
   if (!exists) {

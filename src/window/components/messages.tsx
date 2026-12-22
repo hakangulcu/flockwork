@@ -34,7 +34,7 @@ export function Who({ model, id, view }: { model: Model; id: Side; view?: string
   if (id === 'user' || id === 'app') return <b className="whom">{id === 'user' ? 'You' : 'App'}</b>;
   const c = model.named(id);
   if (!c) return <b className="whom">A closed chat</b>;
-  const a = model.account(c.accountId);
+  const a = model.accountOf(c);
   const where = view !== undefined && c.projectId !== view ? (model.project(c.projectId)?.name ?? '') : '';
   return (
     <b className="whom" style={{ '--c': accColor(a) } as React.CSSProperties} title={`${c.name}, ${a.name}${where && `, in ${where}`}`}>
@@ -129,7 +129,7 @@ export function Waiting({ model, log, onOpenChat, onLog }: { model: Model; log: 
                       onOpenChat(to.id);
                     }}
                   >
-                    <AccountIcon account={model.account(from.accountId)} tile />
+                    <AccountIcon account={model.accountOf(from)} tile />
                     <span>
                       <b>{gist(m)}</b>
                       <small>
@@ -315,7 +315,7 @@ export function ExchangePanel({ model, e, onOpenChat, close }: { model: Model; e
 // One side of the conversation, in its sender's colour.
 function Said({ model, m, fold }: { model: Model; m: Message; fold: number }) {
   const c = model.named(m.from);
-  const color = c ? accColor(model.account(c.accountId)) : undefined;
+  const color = c ? accColor(model.accountOf(c)) : undefined;
   return (
     <section className={'said-by' + (senderOf(m) === 'user' ? ' me' : '')} style={{ '--c': color } as React.CSSProperties}>
       <div className="who">

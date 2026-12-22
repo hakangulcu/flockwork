@@ -46,7 +46,7 @@ const bridge: OrchestratorBridge = {
   onEngineState: (listener) => listen<EngineState>(CH.engineState, listener),
   retryEngine: () => ipcRenderer.send(CH.retryEngine),
   useDemo: () => ipcRenderer.send(CH.useDemo),
-  pickFolder: () => ipcRenderer.invoke(CH.pickFolder) as Promise<string | null>,
+  pickFolder: (what) => ipcRenderer.invoke(CH.pickFolder, what) as Promise<string | null>,
   onNewBuild: (listener) => {
     void (ipcRenderer.invoke(CH.newBuild) as Promise<NewBuild | null>).then(listener);
     return listen<NewBuild | null>(CH.newBuild, listener);

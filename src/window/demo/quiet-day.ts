@@ -4,6 +4,7 @@
 import type { Account, AccountLimits, Chat, EngineEvent, Id, Message, Project, Task, TranscriptItem } from '../../shared/protocol';
 import { WAITS_FOR_USER } from '../../shared/describe';
 import type { DemoData } from './data';
+import { finishedStory } from './trail';
 
 const MIN = 60_000;
 const HOUR = 60;
@@ -99,6 +100,11 @@ export function withQuietDay(data: DemoData, now = Date.now()): DemoData {
   const events = OPEN.flatMap((o) => story(o).map((item, i): EngineEvent => ({ type: 'transcript', event: { chatId: o.id, seq: i + 1, at: ago(o.rest ?? o.since!), item } })));
   const asked: Message = { id: 'q-m1', from: 'q-ids-3', to: 'q-ids', kind: 'ask', text: 'Which order number do the messages carry?', replyTo: null, status: 'answered', reason: null, at: ago(4 * DAY) };
   const messages: Message[] = [asked, { ...asked, id: 'q-a1', from: 'q-ids', to: 'q-ids-3', kind: 'answer', text: 'The short one, as on the invoice.', replyTo: 'q-m1', status: 'delivered', at: ago(4 * DAY - 2) }];
+
+  const [lead, coder] = ['q-t0-lead', 'q-t0-code'].map((id) => chats.find((c) => c.id === id)!);
+  const search = finishedStory({ order: 'Make the search answer in less than 100 ms.', question: 'May it show at most 50 results?', said: 'Yes, 50 are enough', files: ['src/search/find.ts', 'test/find.test.ts', 'docs/search.md'], tests: 'npm test -- find', last: 'The search answers in 40 ms here.' }, lead!, coder!, now, 2 * DAY);
+  messages.push(...search.messages);
+  events.push(...search.events);
 
   const state = { ...snap.state, accounts, limits, projects, tasks, chats, messages, messagesHidden: 0, pairs: [], removedChats: [], rules: snap.state.rules.filter((r) => r.scope.level === 'app') };
   return { ...data, events: [{ type: 'snapshot', state }, ...events], live: [[]], older: [], tick: undefined, lookedAt: ago(14 * HOUR), ready: [] };

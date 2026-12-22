@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { ChatProcessEvent } from './types.js';
+import { shorten } from '../../shared/checks.js';
 import { IMAGE_MAX_BYTES, megabytes, type Effort } from '../../shared/protocol.js';
 
 // Delivers chat events to listeners. Events raised before anyone listens are kept and handed
@@ -266,17 +267,30 @@ interface Tree {
 // After SIGKILL: a process the system cannot end must not hold its chat for good.
 const KILLED_WAIT_MS = 1_000;
 
+let nextGroups: Promise<string> | null = null; // it has not begun
+let lastGroups: Promise<string> = Promise.resolve('');
+
+// Every process with its parent and its group, from a ps that begins after the call. One at a time, and one for all who ask
+// while it runs: when the app stops, every chat asks.
+function groupsNow(): Promise<string> {
+  nextGroups ??= lastGroups = lastGroups.then(() => {
+    nextGroups = null;
+    return new Promise((resolve) => {
+      try {
+        execFile('ps', ['-A', '-o', 'pid=,ppid=,pgid='], (err, stdout) => resolve(err ? '' : stdout));
+      } catch {
+        resolve('');
+      }
+    });
+  });
+  return nextGroups;
+}
+
 // From one `ps` listing: signals go to the CLI's group and to every group led by one of its descendants (any other
 // descendant by pid), never to a group whose leader is not the CLI or below it. What is in the CLI's group counts as below
 // it: the CLI itself, or the shell of a user's command, may have ended before what it started.
 async function processTree(root: number): Promise<Tree> {
-  const listing = await new Promise<string>((resolve) => {
-    try {
-      execFile('ps', ['-A', '-o', 'pid=,ppid=,pgid='], (err, stdout) => resolve(err ? '' : stdout));
-    } catch {
-      resolve('');
-    }
-  });
+  const listing = await groupsNow();
   const below = new Map<number, { pid: number; pgid: number }[]>();
   const add = (parent: number, p: { pid: number; pgid: number }) => below.set(parent, [...(below.get(parent) ?? []), p]);
   for (const line of listing.split('\n')) {
@@ -418,6 +432,17 @@ export function listProcesses(): Promise<Process[]> {
   });
 }
 
+// The processes whose executable has a name that is this pattern. Null: pgrep failed. It ends with 1 when there is none.
+export function pidsNamed(pattern: string): Promise<number[] | null> {
+  return new Promise((resolve) => {
+    try {
+      execFile('/usr/bin/pgrep', ['-a', '-x', pattern], { timeout: 10_000 }, (err, stdout) => resolve(err && err.code !== 1 ? null : String(stdout).split('\n').filter(Boolean).map(Number)));
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
 // Is this the command line of a CLI that runs one prompt and ends (-p)? What follows the first word that is neither an
 // option nor what may be an option's value is the user's text.
 export function runsPrint(command: string): boolean {
@@ -470,6 +495,9 @@ export function imageNote(base64: string): string {
 export function capText(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max)}\n… (truncated)`;
 }
+
+// The same for what a tool printed: its end says how it went, and so do some lines before that.
+export const capOutput = (text: string, max: number): string => shorten(text, Math.round(max * 0.75), Math.round(max * 0.25), '… (truncated)');
 
 // Truncates oversized string fields inside imported tool_call inputs (bounded depth and array length).
 export function sanitizeValue(value: unknown, maxString = 4_000, depth = 0): unknown {

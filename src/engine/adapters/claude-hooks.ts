@@ -73,7 +73,7 @@ export class HookServer {
 }
 
 // Writes the chat's settings file into its folder and returns its path.
-export function writeSettings(dir: string, url: string, secret: string, ownStatusLine: Json | null, readOnly: boolean): string {
+export function writeSettings(dir: string, url: string, secret: string, ownStatusLine: Json | null, readOnly: boolean, noAuto = false): string {
   const file = (name: string, text: string) => {
     const at = path.join(dir, name);
     writeFileSync(at, text, { mode: 0o600, flag: 'wx' });
@@ -91,6 +91,7 @@ export function writeSettings(dir: string, url: string, secret: string, ownStatu
   const settings = {
     // At the account's limit the CLI would go on by itself when it resets: in the app only the user starts work again.
     autoContinueAtUsageLimit: false,
+    ...(noAuto ? { disableAutoMode: 'disable', permissions: { disableBypassPermissionsMode: 'disable' } } : {}),
     statusLine: { ...(ownStatusLine ?? { type: 'command' }), command: `/bin/sh ${quoted(line)}` },
     hooks: {
       SessionStart: [{ hooks: [{ type: 'command', command: post('hook') }] }], // the CLI runs no http hook this early

@@ -1,27 +1,49 @@
 // The agents that run under one chat, as a tree of any depth: built from the items its adapter sends, whatever the CLI.
 // It alone decides who works. An adapter reports each start, act and end it sees, also one that does not fit what it
 // reported before: an end can come too early, and a call after it puts the agent back to work until its next end.
-import type { ChatAgent, TranscriptItem } from '../shared/protocol.js';
+// A chat can have a thousand of them: an item costs the same, however many there are.
+import type { Chat, ChatAgent, EngineEvent, TranscriptItem } from '../shared/protocol.js';
 import { describeTool } from '../shared/describe.js';
+import { resultLine } from '../shared/result.js';
 
 // The calls that start an agent: Claude's, then agy's.
 const STARTS = new Set(['Agent', 'Task', 'invoke_subagent']);
+const WAITED = new Set(['Agent', 'Task']); // of these the result is the agent's answer, when the call waited for it
+const WAITS = 'Waiting for its own command';
+const EARLY_MS = 60_000; // an end that came too early: within this it goes on, later it was called again
+export const KEPT = 100; // so many that ended stay
+const SIGN_MS = 10_000; // a sign without a new step shows no more often than this
 
 export class AgentTree {
-  private list: ChatAgent[] = [];
-  private readonly starts = new Map<string, { input: Record<string, unknown>; by: string | null }>(); // callId -> the call
-  private readonly others = new Map<string, string>(); // further calls that woke an agent -> its id
-  private readonly calls = new Map<string, { agentId: string; step: string }>(); // the agents' own calls still running
+  private readonly agents = new Map<string, ChatAgent>(); // by id, in the order they started; one that changes is replaced
+  private readonly byCall = new Map<string, string>(); // each call that started or woke an agent -> its id
+  private readonly starts = new Map<string, { name: string; input: Record<string, unknown>; by: string | null }>(); // callId -> the call
+  private readonly calls = new Map<string, string>(); // the agents' own calls still running -> whose
+  private readonly steps = new Map<string, Map<string, string>>(); // the same by agent: callId -> step
+  private readonly said = new Map<string, string>(); // what an agent handed back before its end
+  private readonly changed = new Set<string>();
+  private left = false; // some of them left since the last news
+  private atWork = 0;
+  private list: ChatAgent[] | undefined;
 
   constructor(private readonly now: () => string) {}
 
-  // What a chat's `agents` says: a copy, as the list goes on changing.
+  // What a chat's `agents` says. Nobody changes this list or an agent in it.
   get shown(): ChatAgent[] | undefined {
-    return this.list.length ? this.list.map((a) => ({ ...a })) : undefined;
+    return this.agents.size ? (this.list ??= [...this.agents.values()]) : undefined;
   }
 
   get working(): number {
-    return this.list.filter((a) => a.state === 'working').length;
+    return this.atWork;
+  }
+
+  // What the windows have to hear since the last time: only the agents that changed.
+  news(chat: Chat): EngineEvent {
+    const agents = [...this.changed].flatMap((id) => this.agents.get(id) ?? []);
+    const { left } = this;
+    this.changed.clear();
+    this.left = false;
+    return left ? { type: 'chat', chat: { ...chat } } : { type: 'agents', chatId: chat.id, agents };
   }
 
   // Takes one item in; true when the list changed.
@@ -29,37 +51,46 @@ export class AgentTree {
     if (item.type === 'tool_call') {
       let changed = false;
       if (STARTS.has(item.name)) {
-        this.starts.set(item.callId, { input: (item.input ?? {}) as Record<string, unknown>, by: item.subagentOf });
+        this.starts.set(item.callId, { name: item.name, input: (item.input ?? {}) as Record<string, unknown>, by: item.subagentOf });
         const started = this.of(item.callId); // the CLI can report the agent before the call
         if (started) changed = this.describe(started);
       }
       const agent = item.subagentOf ? this.of(item.subagentOf) : undefined;
       if (!agent) return changed;
+      if (item.name === 'SubagentHandback') this.said.set(agent.id, String((item.input as { message?: unknown } | null)?.message ?? ''));
       const step = describeTool(item.name, item.input).slice(0, 200);
-      this.calls.set(item.callId, { agentId: agent.id, step });
+      this.calls.set(item.callId, agent.id);
+      if (!this.steps.has(agent.id)) this.steps.set(agent.id, new Map());
+      this.steps.get(agent.id)!.set(item.callId, step);
       this.works(agent, step);
       return true;
     }
     if (item.type === 'tool_result') {
+      let changed = false;
       const started = this.of(item.callId);
-      const refused = !item.ok && started?.state === 'working';
-      if (refused) this.ended(started, 'failed');
-      const call = this.calls.get(item.callId);
-      if (!call) return refused;
+      if (!item.ok && started?.state === 'working') {
+        this.ended(started, 'failed', item.text);
+        changed = true;
+      } else if (started && WAITED.has(this.starts.get(item.callId)?.name ?? '') && item.text && !item.text.startsWith('Async agent launched')) {
+        if (started.state === 'working') this.said.set(started.id, this.said.get(started.id) || item.text);
+        else if (!started.result) changed = !!this.set(started, { result: resultLine(item.text) });
+      }
+      const agent = this.agents.get(this.calls.get(item.callId) ?? '');
       this.calls.delete(item.callId);
-      const agent = this.list.find((a) => a.id === call.agentId);
-      if (agent?.state !== 'working') return refused;
-      agent.step = [...this.calls.values()].filter((c) => c.agentId === agent.id).at(-1)?.step ?? 'Thinking';
+      if (agent) this.steps.get(agent.id)?.delete(item.callId);
+      if (agent?.state !== 'working') return changed;
+      this.set(agent, { step: [...(this.steps.get(agent.id)?.values() ?? [])].at(-1) ?? 'Thinking', lastAt: this.now() });
       return true;
     }
-    if (item.type !== 'subagent' || item.status === 'progress') return false;
-    const known = this.of(item.callId) ?? this.list.find((a) => a.id === item.agentId);
-    if (known && known.callId !== item.callId) this.others.set(item.callId, known.id);
+    if (item.type !== 'subagent') return false;
+    const known = this.of(item.callId) ?? this.agents.get(item.agentId ?? '');
+    if (item.status === 'progress') return !!known && this.sign(known.id, Date.parse(this.now()));
+    if (known) this.byCall.set(item.callId, known.id);
     if (item.status !== 'started') {
       if (!known) return false;
       // Said again, or an answer after all from one that seemed to have failed.
-      if (known.state !== 'working' && !(known.state === 'failed' && item.status === 'done' && item.text)) return false;
-      this.ended(known, item.status);
+      if (known.state !== 'working' && !(known.state !== 'done' && item.status === 'done' && item.text)) return false;
+      this.ended(known, item.stopped ? 'stopped' : item.status, item.text);
       return true;
     }
     if (known) {
@@ -67,6 +98,7 @@ export class AgentTree {
       this.works(known, 'Thinking');
       return true;
     }
+    const now = this.now();
     const agent: ChatAgent = {
       id: item.agentId ?? item.callId,
       parentId: null,
@@ -75,60 +107,107 @@ export class AgentTree {
       kind: item.kind ?? '',
       state: 'working',
       step: 'Thinking',
-      startedAt: this.now(),
+      startedAt: now,
       endedAt: null,
+      lastAt: now,
+      ...(item.model ? { model: item.model } : {}),
+      ...(item.run ? { run: item.run } : {}),
     };
-    this.list.push(agent);
-    this.describe(agent, item.description);
+    this.atWork++;
+    this.byCall.set(item.callId, agent.id);
+    this.describe(this.set(agent, {}), item.description);
     return true;
   }
 
-  // The chat got its next message: what ended leaves, but for the agents that others still work under.
+  // Its turn is over, but it is not: it waits for a command of its own. Or it did, and goes on. True when that shows.
+  waits(id: string, on: boolean): boolean {
+    const a = this.agents.get(id);
+    if (a?.state !== 'working' || this.steps.get(id)?.size || (a.step === WAITS) === on) return false;
+    this.set(a, { step: on ? WAITS : 'Thinking' });
+    return true;
+  }
+
+  // It gave a sign that is no item, for example wrote to its file. True when that shows.
+  sign(id: string, ms: number): boolean {
+    const a = this.agents.get(id);
+    if (a?.state !== 'working' || !(ms - Date.parse(a.lastAt ?? a.startedAt) >= SIGN_MS)) return false;
+    this.set(a, { lastAt: new Date(ms).toISOString() });
+    return true;
+  }
+
+  // The chat got its next message. As long as one of them works all stay, with what came out: of those that ended the last
+  // hundred, and the ones that others still work under. Once none works, that work is over, and they leave.
   nextMessage(): void {
     const keep = new Set<string>();
-    for (const a of this.list.filter((x) => x.state === 'working'))
-      for (let at: ChatAgent | undefined = a; at && !keep.has(at.id); at = this.list.find((x) => x.id === at!.parentId)) keep.add(at.id);
-    this.list = this.list.filter((a) => keep.has(a.id));
-    for (const [callId, id] of this.others) if (!keep.has(id)) this.others.delete(callId);
+    for (const a of this.agents.values())
+      if (a.state === 'working') for (let at: ChatAgent | undefined = a; at && !keep.has(at.id); at = this.agents.get(at.parentId ?? '')) keep.add(at.id);
+    if (this.atWork) {
+      const ended = [...this.agents.values()].filter((a) => a.endedAt).sort((a, b) => b.endedAt!.localeCompare(a.endedAt!));
+      for (const a of ended.slice(0, KEPT)) keep.add(a.id);
+    }
+    for (const id of [...this.agents.keys()]) {
+      if (keep.has(id)) continue;
+      this.agents.delete(id);
+      this.steps.delete(id);
+      this.said.delete(id);
+      this.left = true;
+    }
+    this.list = undefined;
+    for (const [callId, id] of this.byCall) if (!keep.has(id)) this.byCall.delete(callId);
     // An agent that works on may have just called another, which has not started yet.
     for (const [callId, { by }] of this.starts) if (!this.of(callId) && !(by && this.of(by))) this.starts.delete(callId);
   }
 
-  // Their CLI ended, or says that none of them runs; true when one was still working.
-  stop(): boolean {
-    const working = this.list.filter((a) => a.state === 'working');
-    for (const a of working) this.ended(a, 'failed');
+  // Their CLI ended, or says that none of them runs; true when one was still working. byUser: the user stopped the chat.
+  stop(byUser = false): boolean {
+    const working = [...this.agents.values()].filter((a) => a.state === 'working');
+    for (const a of working) this.ended(a, byUser ? 'stopped' : 'failed');
     this.starts.clear();
     return working.length > 0;
   }
 
   private of(callId: string): ChatAgent | undefined {
-    const id = this.others.get(callId);
-    return this.list.find((a) => (id ? a.id === id : a.callId === callId));
+    return this.agents.get(this.byCall.get(callId) ?? '');
+  }
+
+  private set(a: ChatAgent, x: Partial<ChatAgent>): ChatAgent {
+    const next = { ...a, ...x };
+    this.atWork += Number(next.state === 'working') - Number(a.state === 'working');
+    this.agents.set(a.id, next);
+    this.changed.add(a.id);
+    this.list = undefined;
+    return next;
   }
 
   private works(a: ChatAgent, step: string): void {
-    a.state = 'working';
-    a.endedAt = null;
-    a.step = step;
+    const now = this.now();
+    const again = a.endedAt !== null && Date.parse(now) - Date.parse(a.endedAt) > EARLY_MS;
+    this.set(a, { state: 'working', endedAt: null, step, lastAt: now, result: undefined, ...(again ? { wokenAt: now } : {}) });
   }
 
-  private ended(a: ChatAgent, state: 'done' | 'failed'): void {
-    a.state = state;
-    a.endedAt = this.now();
-    a.step = null;
-    for (const [id, c] of this.calls) if (c.agentId === a.id) this.calls.delete(id);
+  private ended(a: ChatAgent, state: 'done' | 'failed' | 'stopped', text = ''): void {
+    const result = resultLine(this.said.get(a.id) || text);
+    this.said.delete(a.id);
+    this.set(a, { state, endedAt: this.now(), step: null, ...(result ? { result } : {}) });
+    for (const callId of this.steps.get(a.id)?.keys() ?? []) this.calls.delete(callId);
+    this.steps.delete(a.id);
   }
 
   // Who started it, and what for, from the call that started it.
   private describe(a: ChatAgent, description = ''): boolean {
-    const before = JSON.stringify(a);
     const call = this.starts.get(a.callId);
     const word = (...from: unknown[]) => from.find((x): x is string => typeof x === 'string' && x.trim() !== '')?.replace(/\s+/g, ' ').trim().slice(0, 80) ?? '';
     const by = call?.by ? this.of(call.by) : undefined;
-    if (by && by !== a) a.parentId = by.id;
-    a.kind = word(a.kind, call?.input.subagent_type, call?.input.TypeName);
-    a.name = word(call?.input.description, call?.input.Role, description, a.name, a.kind, 'Subagent');
-    return JSON.stringify(a) !== before;
+    const kind = word(a.kind, call?.input.subagent_type, call?.input.TypeName);
+    const model = word(a.model, call?.input.model);
+    const about: Partial<ChatAgent> = {
+      parentId: by && by.id !== a.id ? by.id : a.parentId,
+      kind,
+      name: word(call?.input.description, call?.input.Role, description, a.name, kind, 'Subagent'),
+      ...(model ? { model } : {}),
+    };
+    if (Object.entries(about).every(([k, v]) => a[k as keyof ChatAgent] === v)) return false;
+    this.set(a, about);
+    return true;
   }
 }

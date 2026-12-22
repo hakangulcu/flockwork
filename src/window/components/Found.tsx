@@ -72,7 +72,7 @@ export function History({ model, view, busy, onContinue, onRemove, onImport, clo
   const [filter, setFilter] = useState('');
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
   const all = model.history(view);
-  const fits = (name: string) => (c: Chat) => words.every((w) => `${c.name} ${name} ${c.cwd} ${model.account(c.accountId).name}`.toLowerCase().includes(w));
+  const fits = (name: string) => (c: Chat) => words.every((w) => `${c.name} ${name} ${c.cwd} ${model.accountOf(c).name}`.toLowerCase().includes(w));
   const groups = all
     .map((g) => ({ ...g, chats: g.chats.filter(fits(g.name)), started: g.started.map((x) => ({ ...x, chats: x.chats.filter(fits(`${g.name} ${x.by}`)) })).filter((x) => x.chats.length) }))
     .filter((g) => g.chats.length || g.started.length);
@@ -81,7 +81,7 @@ export function History({ model, view, busy, onContinue, onRemove, onImport, clo
       <div>
         <strong title={c.name}>{c.name}</strong>
         <span>
-          <AccountIcon account={model.account(c.accountId)} />
+          <AccountIcon account={model.accountOf(c)} />
           <i title={shortPath(c.cwd)}>closed {agoText(c.closedAt ?? c.leftAt!, model.now)}</i>
         </span>
       </div>

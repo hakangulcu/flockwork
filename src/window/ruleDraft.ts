@@ -10,6 +10,7 @@ export const PROVIDERS: { id: Provider; name: string }[] = [
   { id: 'claude', name: 'Claude' },
   { id: 'gemini', name: 'Gemini' },
   { id: 'local', name: 'Local' },
+  { id: 'grok', name: 'Grok' },
 ];
 
 const blank = (scope: RuleScope): RuleSet => ({

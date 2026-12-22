@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import type { FinishBlocker } from '../shared/protocol.js';
 import { slug } from '../shared/slug.js';
+import { gitCommand } from './git-command.js';
 import { runShell, type ShellRun } from './shell.js';
 import { killTree } from './adapters/common.js';
 
@@ -57,7 +58,7 @@ export function git(cwd: string, args: string[], { limitMs = GIT_LIMITS.read, si
   return new Promise((resolve) => {
     const dir = outlive ? mkdtempSync(path.join(os.tmpdir(), 'orchestrator-git-')) : null;
     const file = dir ? openSync(path.join(dir, 'out'), 'w') : null;
-    const child = spawn('git', args, {
+    const child = spawn(gitCommand(), args, {
       cwd,
       detached: true,
       stdio: [input === undefined ? 'ignore' : 'pipe', file ?? 'pipe', file ?? 'pipe'],

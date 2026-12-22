@@ -3,9 +3,32 @@
 const basename = (p: unknown): string => (typeof p === 'string' ? (p.split('/').pop() ?? p) : 'a file');
 const oneLine = (text: string): string => text.replace(/[\s\x85]+/g, ' ').trim();
 
-// A tool call's arguments: agy wraps those of an MCP tool.
+// A command without what stands before it: where it runs, variables, comments, and what only wraps it. The step in full has it.
+const VALUE = String.raw`(?:"[^"]*"|'[^']*'|\$\([^()]*\)|[^\s;&|"'()])*`;
+const BEFORE = [
+  /^cd\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)\s*(?:;|&&|\n)\s*/,
+  new RegExp(String.raw`^(?:export\s+)?[A-Za-z_]\w*=${VALUE}(?:\s*(?:;|&&|\n)\s*|[ \t]+)`),
+  /^set\s+[-+][\w \t-]*(?:;|&&|\n)\s*/,
+  /^#[^\n]*\n\s*/,
+  /^(?:env|time|nohup|nice(?:\s+-n\s*-?\d+|\s+-\d+)?|timeout(?:\s+(?:-[ks]\s+\S+|-\S+))*\s+[\d.]+[smhd]?|npx(?:\s+(?:-y|--yes|--no-install))*)\s+(?=[^\s-])/,
+];
+export function bareCommand(command: string): string {
+  let left = command.trim();
+  for (let was = ''; was !== left; ) {
+    was = left;
+    for (const before of BEFORE) left = left.replace(before, '') || left;
+  }
+  return left;
+}
+
+// Of a long path its last two parts say the most.
+const shortPaths = (text: string): string =>
+  text.replace(/(^|[\s"'=(:])((?:~|\$\w+|\$\{\w+\})?(?:\/[^\s"'`;|&<>(),:/]+){3,}\/?)/g, (all: string, sign: string, path: string) => (path.length > 32 ? `${sign}…/${path.split('/').filter(Boolean).slice(-2).join('/')}` : all));
+
+// A tool call's arguments: agy and Grok wrap those of an MCP tool.
 export function toolArgs(input: unknown): Record<string, unknown> {
   const i = (input ?? {}) as Record<string, unknown>;
+  if (typeof i.tool_name === 'string' && i.tool_input && typeof i.tool_input === 'object') return i.tool_input as Record<string, unknown>;
   return typeof i.ToolName === 'string' && i.Arguments && typeof i.Arguments === 'object' ? (i.Arguments as Record<string, unknown>) : i;
 }
 
@@ -18,7 +41,8 @@ function describe(name: string, input: unknown, line: (text: string) => string):
   // Claude's names, then agy's.
   if (name === 'Bash' || name === 'run_command') {
     const command = i.command ?? i.CommandLine;
-    return typeof command === 'string' ? `Running ${command}` : 'Running a command';
+    if (name === 'Bash' && typeof i.description === 'string' && i.description.trim()) return i.description;
+    return typeof command === 'string' ? `Running ${shortPaths(bareCommand(command))}` : 'Running a command';
   }
   if (name === 'Read' || name === 'view_file') return `Reading ${basename(i.file_path ?? i.AbsolutePath)}`;
   if (['Edit', 'Write', 'MultiEdit', 'write_to_file', 'replace_file_content', 'multi_replace_file_content'].includes(name)) return `Editing ${basename(i.file_path ?? i.TargetFile)}`;
