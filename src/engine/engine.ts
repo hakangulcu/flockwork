@@ -64,6 +64,7 @@ import {
   type Effort,
 } from '../shared/protocol.js';
 import { AgentTree } from './agents.js';
+import { LastCommand } from './last-command.js';
 import { agentsAtWork, describeTool, span } from '../shared/describe.js';
 import { startsOnScreen } from '../shared/screen.js';
 import {
@@ -356,6 +357,7 @@ export interface Runtime {
   killed: Promise<unknown>; // the end of its last process: the next one starts after that
   calls: Map<string, NonNullable<Chat['step']>>; // the turn's own tool calls still running (not its subagents')
   agents: AgentTree; // the agents its CLI runs, as `chat.agents` shows them
+  lastCommand: LastCommand; // for `chat.failedCommand`
   over: Over | null;
   aside: boolean; // a CLI without a screen went on by itself: no turn of the engine's
   lastSign: number; // when its CLI last sent anything, or it last waited for someone else
@@ -714,7 +716,9 @@ export class Engine {
           const other = !!chat.found && !!model && this.setFoundModel(chat, model);
           const between = !chat.openElsewhere && entries.length > 0; // it ran outside while nobody looked
           if (between) ranOutside(chat, this.store.lastSeq(chat.id) - entries.length + 1, this.store.lastSeq(chat.id));
-          if (this.windowFromOthers(chat) || other || between) this.saveChat(chat);
+          const newer = !!chat.failedCommand && entries.length > 0;
+          if (newer) chat.failedCommand = null; // it went on there
+          if (this.windowFromOthers(chat) || other || between || newer) this.saveChat(chat);
           this.called.seen(chat, entries);
           this.peers.seen(chat, entries);
         },
@@ -2017,6 +2021,7 @@ export class Engine {
         killed: Promise.resolve(),
         calls: new Map(),
         agents: new AgentTree(() => this.iso()),
+        lastCommand: new LastCommand(),
         over: null,
         aside: false,
         lastSign: this.now(),
@@ -2524,6 +2529,7 @@ export class Engine {
         else if (event.item.type === 'tool_call' && !event.item.subagentOf) this.dropLive(chatId);
         this.transcript(chatId, event.item);
         this.followStep(chat, r, event.item);
+        r.lastCommand.follow(event.item);
         if (r.agents.follow(event.item)) this.showAgents(chat, r);
         if (event.item.type === 'tool_call') {
           r.toolNames.set(event.item.callId, event.item.name);
@@ -2950,6 +2956,7 @@ export class Engine {
     const goesOn = !limited && (!!r.over || r.agents.working > 0); // its agents do, or what they brought back does
     chat.state = limited ? 'account_limit' : r.needsPermission ? 'needs_permission' : waiting ? 'waiting_for_chat' : goesOn ? 'working' : forUser || chat.unread ? 'finished_unread' : 'idle';
     chat.waitingFor = waiting;
+    if (!error && !r.interrupting && !refusalStopped) chat.failedCommand = r.lastCommand.failed; // what cut the turn may have ended it
     if (forUser && !waiting && !goesOn) chat.unread = true;
     this.saveChat(chat);
     if (goesOn) this.betweenTurns(chat, r, forUser && !waiting);
@@ -3304,6 +3311,7 @@ export class Engine {
     r.over = null;
     if (this.chats.get(chat.id) !== chat || ['stopped', 'crashed'].includes(chat.state)) return;
     chat.unread ||= over.unread;
+    if (r.cut !== r.turn) chat.failedCommand = r.lastCommand.failed;
     if (chat.state === 'working' || chat.state === 'idle') chat.state = chat.unread ? 'finished_unread' : 'idle';
     this.clearStep(chat, r);
     this.saveChat(chat);
@@ -4334,8 +4342,12 @@ export class Engine {
     r.lastSign = this.now();
     r.calls.clear();
     // A turn the CLI starts by itself goes on with what an agent of its brought back: the list stays.
-    if (!typed || d.text) r.agents.nextMessage();
+    if (!typed || d.text) {
+      r.agents.nextMessage();
+      r.lastCommand.nextMessage();
+    }
     chat.agents = r.agents.shown;
+    chat.failedCommand = null;
     chat.step = this.stepNow(chat, r);
     // The CLI gets all of it as one prompt; the transcript keeps each with its own sender.
     let text = (typed ? restored : [...restored, d]).map((q) => q.text).join('\n\n');
@@ -5897,6 +5909,7 @@ export class Engine {
     this.store.atomic(() => {
       this.transcript(chat.id, { type: 'shell_end', id, exitCode, ended, text });
       chat.shell = null;
+      if (exitCode === 0 && command === chat.failedCommand) chat.failedCommand = null; // the user ran it again
       this.saveChat(chat);
       if (!this.chats.has(chat.id)) return; // it left the app, with its project or alone
       const how = ended ? `${ended} before it was done.` : exitCode ? `Exit code ${exitCode}.` : null;

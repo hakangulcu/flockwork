@@ -516,7 +516,7 @@ export const PermissionCard = (props: PermissionProps) => <Permission key={props
 // takes a press once the user has seen its end. The buttons stay in view while the text scrolls.
 function Permission({ requestId, tool, input, of = 1, onAnswer }: PermissionProps) {
   const [all, setAll] = useState(false);
-  const [box, cut] = useCut<HTMLDivElement>(`${tool} ${inputText(input)}`);
+  const [box, cut] = useCut<HTMLDivElement>(`${tool} ${inputText(tool, input)}`);
   const whole = !cut && !writePreview(tool, input)?.rest.length;
   const [seen, setSeen] = useState(false); // all of it, down to its end
   const text = useRef<HTMLDivElement | null>(null);

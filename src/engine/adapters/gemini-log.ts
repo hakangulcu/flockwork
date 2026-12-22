@@ -47,7 +47,7 @@ export function resultOf(call: Call, l: Json): TranscriptItem & { type: 'tool_re
   const { Path: file, Edits: edits, Target: target, Replacement: replacement, Content: content } = call.args;
   const changes = Array.isArray(edits) ? edits : typeof target === 'string' ? [{ Target: target, Replacement: replacement }] : [];
   const diffs = !ok || typeof file !== 'string' ? [] : typeof content === 'string' ? (call.args.Overwrite ? [] : [lineDiff(file, null, content)]) : changes.map((c: Json) => lineDiff(file, String(c.Target ?? ''), String(c.Replacement ?? '')));
-  return { type: 'tool_result', callId: call.callId, ok, text: said || (l.status === 'RUNNING' ? 'It runs on in the background.' : ''), ...(diffs.length ? { diffs } : {}) };
+  return { type: 'tool_result', callId: call.callId, ok, text: said || (l.status === 'RUNNING' ? 'It runs on in the background.' : ''), ...(diffs.length ? { diffs } : {}), ...(typeof l.exit_code === 'number' && l.exit_code ? { exitCode: l.exit_code } : {}) };
 }
 
 // Subagent sessions recorded under <brain>/<parent>/.system_generated/subagents/<id>.json: not standalone chats.
