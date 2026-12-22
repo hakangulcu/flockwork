@@ -58,6 +58,7 @@ describe('chat view rows', () => {
     expect(mainArg('mcp__orchestrator__ask_many', { asks: [{ chat: 'Red', message: 'q', summary: 'One' }, { chat: 'Blue', message: 'q' }] })).toBe('Red: One; Blue');
     // agy wraps an MCP call's arguments.
     expect(mainArg('mcp__orchestrator__ask', { ServerName: 'orchestrator', ToolName: 'ask', Arguments: { chat: 'Red', message: 'q', summary: 'One' } })).toBe('Red: One');
+    expect(mainArg('mcp__orchestrator__ask', { tool_name: 'orchestrator-0a1b2c3d__ask', tool_input: { chat: 'Red', message: 'q', summary: 'One' } })).toBe('Red: One');
     expect(describeTool('mcp__orchestrator__ask_many', { ServerName: 'orchestrator', ToolName: 'ask_many', Arguments: { asks: [{ chat: 'Red' }, { chat: 'Blue' }] } })).toBe('Asking Red, Blue');
     expect(describeTool('mcp__orchestrator__list_chats', {})).toBe('Looking up the other chats');
     expect(mainArg('Read', { file_path: '/Users/me/r/a.ts' }, '/Users/me')).toBe('~/r/a.ts');
