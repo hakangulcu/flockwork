@@ -18,7 +18,7 @@ import './projects.css';
 const LEAST = 360; // px of a column
 const WIDEST = 560;
 const GAP = 40;
-const SIDES = 80; // both edges of the page
+const SIDES = 64; // both edges of the page
 const PIECE = 104; // px of a card with its gap, about: how many fit
 const OVER = 300; // px of the page that are not for cards
 const FEW = 3; // of those that rest, at first
@@ -41,6 +41,8 @@ export interface ProjectsPageProps {
   onNewProject(): void;
   children?: ReactNode; // what lies over it: messages of the app
 }
+
+const glide = (): ScrollBehavior => (matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth');
 
 let left: { id: Id; y: number } | null = null; // the project he went to from here: back on it when he returns
 
@@ -88,8 +90,27 @@ export function ProjectsPage(props: ProjectsPageProps) {
   const strip = useRef<HTMLDivElement>(null);
   const [from, setFrom] = useState(0);
   const onScroll = () => setFrom(Math.round((strip.current?.scrollLeft ?? 0) / (wide + GAP)));
+  // What is open at the right lies over the columns: they keep their width and slide only so far that the pressed one is in sight,
+  // and back when it is shut.
+  const before = useRef<number | null>(null);
+  useEffect(() => {
+    const el = strip.current;
+    if (!el) return;
+    if (!sideWidth) {
+      if (before.current !== null) el.scrollTo({ left: before.current, behavior: glide() });
+      before.current = null;
+      return;
+    }
+    const lit = el.querySelector('[data-lit]')?.closest('.pj-row')?.getBoundingClientRect() ?? el.querySelector('[data-lit]')?.getBoundingClientRect();
+    if (!lit) return;
+    const box = el.getBoundingClientRect();
+    const over = Math.min(lit.right - (box.right - sideWidth - SIDES / 2), lit.left - box.left - SIDES / 2);
+    if (over <= 0) return;
+    before.current ??= el.scrollLeft;
+    el.scrollBy({ left: over, behavior: glide() });
+  }, [opened, sideWidth]);
   const right = [...open, ...folded].filter((c, i) => (i < open.length ? i : open.length) >= from + seen);
-  const turn = (by: number) => strip.current?.scrollBy({ left: by * (wide + GAP), behavior: matchMedia('(prefers-reduced-motion:reduce)').matches ? 'auto' : 'smooth' });
+  const turn = (by: number) => strip.current?.scrollBy({ left: by * (wide + GAP), behavior: glide() });
 
   useEffect(() => {
     if (!left || !room.cols) return;

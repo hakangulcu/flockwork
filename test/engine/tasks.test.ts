@@ -858,3 +858,38 @@ describe('a shared master staffs a task', () => {
     expect(task(started.id).coderChatId).toBe(h.chat('Coder').id);
   });
 });
+
+describe('New chat', () => {
+  const FAR = '2099-01-01T00:00:00Z';
+  const first = (projectId: Id, taskId: Id | null, account: string, model: string, firstMessage: string) =>
+    h.cmd({ type: 'open_chat', projectId, taskId, parentId: null, name: 'New', accountId: h.account(account).id, model, effort: 'high', permissionMode: 'auto', firstMessage, ...(taskId ? { coder: true } : {}) });
+
+  it('opens no chat when its first message is refused, so the text stays with who wrote it and a retry makes one chat', async () => {
+    h = await startHarness();
+    const { projectId, taskId } = await h.setup({}, { task: true });
+    await expect(first(projectId, taskId, 'Claude Work', 'sonnet', '/plan the payments')).rejects.toThrow('/plan does not run in the app');
+    h.claude.readLimits = async () => ({ fiveHour: { usedPct: 100, resetsAt: FAR }, weekly: { usedPct: 100, resetsAt: FAR } }) as never;
+    await h.cmd({ type: 'set_rules', rules: { ...emptyRuleSet({ level: 'app' }), handover: { mode: 'order', accounts: ['Claude Work', 'Claude Personal'].map((n) => h.account(n).id) } } });
+    await h.cmd({ type: 'rescan_accounts' });
+    await h.waitFor(() => h.engine.snapshot().limits.length >= 2, 'the limits');
+    await expect(first(projectId, taskId, 'Claude Work', 'sonnet', 'Fix the payments')).rejects.toThrow('No allowed account has limit left');
+    expect([h.engine.snapshot().chats, task(taskId!).coderChatId, h.turns]).toEqual([[], null, []]);
+  });
+
+  it('starts on an account whose last look listed no models, with those it had or with the default', async () => {
+    h = await startHarness();
+    const { projectId } = await h.setup({});
+    const had = h.account('Claude Work').models;
+    h.claude.probeAs['Claude Work'] = { models: [] }; // signed in, and the list did not come
+    await h.cmd({ type: 'rescan_accounts' });
+    expect([had.length, h.account('Claude Work').models]).toEqual([2, had]);
+    h.claude.probeAs['Claude Work'] = { models: [], signedIn: false };
+    await h.cmd({ type: 'rescan_accounts' });
+    h.claude.probeAs['Claude Work'] = { models: [] };
+    await h.cmd({ type: 'rescan_accounts' });
+    expect(h.account('Claude Work').models).toEqual([]);
+    await first(projectId, null, 'Claude Work', '', 'Hello');
+    await h.waitFor(() => h.turns.find((t) => t.chat === 'New' && t.result !== null), 'its turn');
+    expect(h.chat('New')).toMatchObject({ model: 'default', effort: null });
+  });
+});

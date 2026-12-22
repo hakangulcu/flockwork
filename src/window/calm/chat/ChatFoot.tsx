@@ -1,0 +1,165 @@
+// The foot of an open chat: what it does now with Stop, and where he writes. A question or a request takes the place of the
+// field, whole, with its answers; what he was typing waits in the field and is there again after it.
+import { useRef, useState } from 'react';
+import type { Chat } from '../../../shared/protocol';
+import { doingNow, stopOf } from '../../chatNow';
+import { settingsOf } from '../../chatSettings';
+import { useSession } from '../../state/session';
+import { awaitsAnswer, type Model, type OpenQuestion } from '../../model';
+import { Asks, Took, type ChatFootProps } from '../../components/ChatFoot';
+import { ContinueHere } from '../../components/Found';
+import { RequestButton } from '../../components/AllowButton';
+import { Choose } from '../../components/choose';
+import { Composer, OnlyShown, type Run } from '../../components/chat';
+import { Button, Textarea } from '../../components/parts';
+import { vendorOf } from '../../side/parts';
+import './chat.css';
+
+// own: the terminal above has the questions and the prompt itself.
+export function ChatFoot({ own, ...props }: ChatFootProps & { own: boolean }) {
+  const { model, c, run, onAnswered } = props;
+  const { open, asks } = model.infoOf(c);
+  const [q] = asks;
+  const there = !!c.found || c.openElsewhere;
+  const waits = !own && !c.found && (open.length > 0 || !!q);
+  const [beside, setBeside] = useState(false); // he writes to it while a request still waits
+  const one = !open.length && q?.questions.length === 1 && !q.questions[0]!.multiSelect ? q : null;
+  return (
+    <div className="k-foot">
+      {waits &&
+        (one ? (
+          <Question key={one.requestId} c={c} q={one} of={asks.length} run={run} onAnswered={() => onAnswered(c.id, one.requestId)} />
+        ) : (
+          <div className="k-asks">
+            <Asks {...props} whole />
+          </div>
+        ))}
+      <Now model={model} c={c} run={run} waits={waits} onWrite={open.length && !beside ? () => setBeside(true) : undefined} />
+      {there ? (
+        <OnlyShown model={model} c={c}>
+          {c.found && <ContinueHere model={model} c={c} goOn={props.goOn} />}
+        </OnlyShown>
+      ) : (
+        !own &&
+        (!waits || (beside && open.length > 0)) && <Composer files model={model} c={c} run={run} drafted={props.draft} onDrafted={props.onDrafted} onApp={props.onApp} placeholder={c.state === 'stopped' ? 'Stopped. Write to start it again.' : `Write to ${c.name.length > 40 ? 'this chat' : c.name}`} footer={<How model={model} c={c} run={run} />} />
+      )}
+    </div>
+  );
+}
+
+// One question: a press on a choice answers it, and so does Enter behind his own words.
+function Question({ c, q: { requestId, questions }, of, run, onAnswered }: { c: Chat; q: OpenQuestion; of: number; run: Run; onAnswered(): void }) {
+  const { header, question, options } = questions[0]!;
+  const [words, setWords] = useSession(`own:${c.id}:${requestId}`, '');
+  const id = `${c.id}:${requestId}`;
+  const sent = useRef(false);
+  const answer = (text: string | null) => {
+    if (sent.current) return;
+    sent.current = true;
+    void run({ type: 'answer_question', chatId: c.id, requestId, answers: text === null ? null : { [question]: text } })
+      .then(() => {
+        setWords('');
+        onAnswered();
+      })
+      .finally(() => (sent.current = false));
+  };
+  const form = useRef<HTMLDivElement>(null);
+  return (
+    <div className="k-ask" role="group" aria-label="Question for you" ref={form}>
+      <p className="k-top">
+        <b>It asks you</b>
+        <span>{[header, of > 1 && `1 of ${of}`].filter(Boolean).join(' · ')}</span>
+      </p>
+      <div className="k-read" tabIndex={0}>
+        <h3>{question}</h3>
+        <div className="k-ops">
+          {options.map((o, i) => (
+            <RequestButton key={o.label} requestKey={`${id}:${o.label}`} onPress={() => answer(o.label)}>
+              <b>{i + 1}</b>
+              <span>
+                {o.label}
+                {o.description && <small>{o.description}</small>}
+              </span>
+            </RequestButton>
+          ))}
+        </div>
+      </div>
+      <div className="k-own">
+        <Textarea
+          rows={1}
+          aria-label="Your own answer"
+          placeholder={options.length ? 'Or write your own answer' : 'Write your answer'}
+          value={words}
+          onChange={(e) => setWords(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
+            e.preventDefault();
+            if (!e.repeat && words.trim()) answer(words.trim());
+          }}
+        />
+        {words.trim() && (
+          <RequestButton requestKey={`${id}:own`} kind="filled" onPress={() => answer(words.trim())}>
+            Answer
+          </RequestButton>
+        )}
+        <RequestButton requestKey={`${id}:skip`} title="Tell the chat you will not answer, so it goes on" onPress={() => answer(null)}>
+          Skip
+        </RequestButton>
+      </div>
+    </div>
+  );
+}
+
+// Always one line high: the real terminal above keeps its size when a turn begins or ends.
+function Now({ model, c, run, waits, onWrite }: { model: Model; c: Chat; run: Run; waits: boolean; onWrite?(): void }) {
+  const { text, since } = doingNow(model, c);
+  const stop = stopOf(c);
+  const works = !waits && ['working', 'quiet'].includes(model.sign(c));
+  const says = waits ? 'It goes on when you have answered.' : text;
+  return (
+    <div className="cp-now k-now">
+      {works && <i data-vendor={vendorOf(model, c) ?? undefined} />}
+      <span title={says}>{says}</span>
+      {since && !awaitsAnswer(c) && <Took since={since} />}
+      {waits && onWrite && (
+        <Button small onClick={onWrite}>
+          Write to it
+        </Button>
+      )}
+      {stop && !model.offline && (
+        <RequestButton requestKey={`${c.id}:stop`} small kind={stop.urgent ? 'danger' : 'text'} title="End its turn and stop it. It can be continued later." onPress={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
+          Stop
+        </RequestButton>
+      )}
+    </div>
+  );
+}
+
+// How it works, under the field: its model and what it may do without asking. The menu in the head has the rest.
+function How({ model, c, run }: { model: Model; c: Chat; run: Run }) {
+  return (
+    <div className="k-how">
+      {settingsOf(model, c).map(
+        ({ name, value, choices, off, note }) =>
+          (name === 'Model' || name === 'Permissions') && (
+            <Choose
+              key={name}
+              start
+              quiet
+              label={`${name}:`}
+              menu={name}
+              title={off ?? [name, note].filter(Boolean).join('. ')}
+              disabled={!!off}
+              shown={value}
+              value={choices.find((x) => x.now)?.value}
+              options={choices.map((x) => ({ value: x.value, label: x.label }))}
+              onChoose={(v) => {
+                const x = choices.find((y) => y.value === v);
+                if (x && !x.now) void run(x.body, x.done).catch(() => {});
+              }}
+            />
+          ),
+      )}
+    </div>
+  );
+}
