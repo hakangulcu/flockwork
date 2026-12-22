@@ -122,7 +122,8 @@ export function ProjectsPage(props: ProjectsPageProps) {
         : [...card.closest('.pj-col')!.querySelectorAll<HTMLElement>('[data-of]:not([data-short])')].filter((t) => t.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).map((t) => t.dataset.of!),
     );
     away.current = false;
-    if (more.length || !talks.open || next.join() !== talks.open.join()) setTalks({ open: next, short: [...talks.short, ...more] });
+    // Has the window just changed, all is decided anew: these are the talks from before it.
+    if (more.length || !talks.open || next.join() !== talks.open.join()) setTalks((now) => (now === talks ? { open: next, short: [...now.short, ...more] } : now));
   });
   useEffect(() => {
     const left = () => {
@@ -677,7 +678,6 @@ const WingView = memo(function WingView({ chat, vendor, dots, open, act }: { cha
   );
 });
 
-// Two that talk just now: the line between them opens for their last words, in the colour of the one who wrote last.
 // The talk of two that stand one below the other. It opens and closes in 0.3 s, and what stands below glides with it.
 function Between({ open, short, ...rest }: { of: Id; t: TalkRow; open: boolean; short: boolean; opened: Thing | null; act: Doing }) {
   const el = useRef<HTMLButtonElement>(null);
@@ -698,6 +698,7 @@ function Between({ open, short, ...rest }: { of: Id; t: TalkRow; open: boolean; 
   return open ? <Letters el={el} {...rest} /> : <Talk el={el} short={short} {...rest} />;
 }
 
+// Two that talk just now: the line between them opens for their last words, in the colour of the one who wrote last.
 function Letters({ el, of, t, opened, act }: { el: React.Ref<HTMLButtonElement>; of: Id; t: TalkRow; opened: Thing | null; act: Doing }) {
   const thing: Thing = { kind: 'talk', a: t.a, b: t.b };
   const say = (l: Letter, upper: boolean, last?: boolean) => (

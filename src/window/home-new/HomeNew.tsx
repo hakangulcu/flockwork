@@ -466,9 +466,9 @@ const Card = memo(function Card({ p, open, first, order, width, said, restarting
   const large = first && !w && width !== undefined && width > 420;
   const chat: Thing = w ? { kind: 'chat', id: w.card.id } : (p.out?.thing ?? { kind: 'chat', id: p.chatId });
   const at = w ? w.at : said ? new Date(said.at).toISOString() : p.out ? p.out.at : p.saysAt;
-  const time = !at ? null : p.out && !w && !said ? whenOf(at, does.now) : wide && !w.failed && ageOf(at, does.now) !== 'Now' ? `asked ${ageOf(at, does.now)}` : ageOf(at, does.now);
+  const time = !at ? null : p.out && !w && !said ? whenOf(at, does.now) : wide && w.is === 'waits' && ageOf(at, does.now) !== 'Now' ? `asked ${ageOf(at, does.now)}` : ageOf(at, does.now);
   return (
-    <article className="hn-card" style={{ width }} data-item={p.key} data-first={first || undefined} data-line={w ? (w.failed ? 'failed' : 'waits') : p.is} data-open={wide || undefined} data-large={large || undefined} data-lit={sameThing(chat, does.opened) || undefined}>
+    <article className="hn-card" style={{ width }} data-item={p.key} data-first={first || undefined} data-line={w ? w.is : p.failed ? 'failed' : p.is} data-open={wide || undefined} data-large={large || undefined} data-lit={sameThing(chat, does.opened) || undefined}>
       <div className="hn-top">
         <Who vendor={p.vendor}>{p.account}</Who>
         <ProjectName p={p} does={does} />
@@ -522,7 +522,7 @@ function Asks({ p, w, wide, does }: { p: Piece; w: Waiting; wide: boolean; does:
   return (
     <>
       {what && (
-        <p className="hn-what" data-failed={w.failed || undefined}>
+        <p className="hn-what" data-is={w.is}>
           {what}
         </p>
       )}
@@ -679,7 +679,7 @@ const Right = memo(function Right({ beside, ended, was, keep, most, any, does }:
           <h2>Also {also.length === 1 ? 'needs' : 'need'} you</h2>
           <ul>
             {also.map(({ p, w }) => (
-              <Line key={w.key} item={`also:${w.key}`} mark={<i className="hn-dot" data-is={w.failed ? 'failed' : 'waits'} />} text={w.question} small={small(p)} at={w.at} time={w.at ? lasted(does.now - Date.parse(w.at)) : ''} bold onOpen={() => does.wide(p, w)} />
+              <Line key={w.key} item={`also:${w.key}`} mark={<i className="hn-dot" data-is={w.is} />} text={w.question} small={small(p)} at={w.at} time={w.at ? lasted(does.now - Date.parse(w.at)) : ''} bold onOpen={() => does.wide(p, w)} />
             ))}
           </ul>
         </>

@@ -8,7 +8,7 @@
 .hn-lines{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
 .hn-lines path{fill:none;stroke:var(--c-ink3);stroke-opacity:.75;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 .hn-lines [data-is=waits]{stroke:var(--c-waits-edge);stroke-opacity:.65;stroke-width:2}.hn-lines [data-is=waits][data-first]{stroke-opacity:1;stroke-width:2.4}
-.hn-lines [data-is=failed]{stroke:var(--c-failed);stroke-opacity:1}
+.hn-lines [data-is=failed]{stroke:var(--c-failed);stroke-opacity:1;stroke-width:2}
 
 /* him */
 .hn-head{position:absolute;left:32px;top:26px;max-width:720px}
@@ -39,10 +39,11 @@
 .hn-card[data-large]{padding:24px 28px 23px}.hn-card[data-large] .c-name{font:600 22px/28px var(--c-font)}.hn-card[data-large] .c-said{font:400 16px/25px var(--c-font);color:var(--c-ink)}
 .hn-card:has(.hn-open:hover){border-color:var(--c-ink3)}.hn-card[data-lit]{border-color:var(--c-ink2)}
 
-/* who waits: the only yellow. What stands still because it broke says so in red, on a card like any other */
+/* who waits: the only yellow. What failed is red, as on the map and in All projects; who is only silent has no colour */
+.hn-card[data-line=failed]:not([data-lit]){border-color:var(--c-failed)}
 .hn-card[data-line=waits]{border-color:var(--c-waits-edge)}.hn-card[data-line=waits] .c-time{color:var(--c-waits)}
 .hn-card[data-line=waits][data-open]{border-width:1.6px;padding:20px 26px 24px;background:linear-gradient(var(--c-waits-tint) 0 0),var(--c-card)}.hn-card[data-open] .c-time{font-weight:600}
-.hn-what{margin-top:4px!important;color:var(--c-waits);font-weight:500}.hn-what[data-failed]{color:var(--c-failed)}
+.hn-what{margin-top:4px!important;color:var(--c-waits);font-weight:500}.hn-what[data-is=failed]{color:var(--c-failed)}.hn-what[data-is=silent]{color:var(--c-ink1)}
 .hn-since{margin-top:8px!important;color:var(--c-ink1)}
 .hn-question{margin-top:6px!important;color:var(--c-ink);font:var(--c-words);font-weight:500;overflow-wrap:anywhere}.hn-card[data-line=waits][data-open] .hn-question{margin-top:16px!important;font:600 20px/28px var(--c-font)}
 .hn-command{margin-top:6px!important;font:13px/20px var(--mono);overflow-wrap:anywhere}
@@ -67,7 +68,7 @@
 .hn-right>*+h2,.hn-right>*+div{margin-top:26px}
 .hn-mark{flex:none;margin-top:5px;fill:none;stroke:var(--c-ink2);stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.hn-mark[data-is=failed]{stroke:var(--c-failed)}
 .hn-row{position:relative;scroll-margin:20px;display:grid;grid-template-columns:14px 1fr auto;gap:12px;margin:0 -12px;padding:9px 12px;border-radius:var(--c-r-tip)}
-.hn-row>.hn-mark,.hn-row>.c-sign,.hn-dot{margin-top:6px}.hn-dot{width:9px;height:9px;border-radius:50%;background:var(--c-waits-edge)}.hn-dot[data-is=failed]{background:var(--c-failed)}
+.hn-row>.hn-mark,.hn-row>.c-sign,.hn-dot{margin-top:6px}.hn-dot{width:9px;height:9px;border-radius:50%;background:var(--c-waits-edge)}.hn-dot[data-is=failed]{background:var(--c-failed)}.hn-dot[data-is=silent]{background:var(--c-ink3)}
 .hn-row:has(.hn-open:hover),.hn-row[data-lit]{background:var(--c-hover)}
 .hn-row .c-said{font:400 15px/22px var(--c-font);color:var(--c-ink1)}.hn-row[data-new] .c-said{font-weight:600;color:var(--c-ink)}.hn-row[data-new]>.hn-mark[data-is=came]{stroke:var(--c-ink)}
 .hn-row[data-failed] .c-said{color:var(--c-failed)}
