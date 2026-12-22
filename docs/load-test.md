@@ -31,7 +31,7 @@ Three projects with six tasks each, on two Claude accounts and one Gemini accoun
 
 - **Delay**: from the moment a chat or an agent begins a step until that step, or a newer one, stands on the map of the project in front.
 - **Pauses**: gaps between two frames and long tasks in the window; a timer that comes late in the engine. A block of the engine with little work in it was a wait: for the disk, for a process to start, or for a Mac that is too busy.
-- **Truth**: the test writes down what it did (`played.mjs`) and compares it with the app's messages, its events and the cards on the map (`truth.mjs`). Each fault names the chat, the message and the time.
+- **Truth**: the test writes down what it did (`played.mjs`) and compares it with the app's messages, its events and the cards on the map (`truth.mjs`). Each fault names the chat, the message and the time. To follow one, run with `--keep` and search the run's folder for its mark, for example `M-12 `: it stands in the session files and in the database.
 
 Close other heavy programs first: on a busy Mac the delays are not the app's own. The report says how long the test itself stood still.
 
