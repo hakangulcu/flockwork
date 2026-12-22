@@ -718,8 +718,8 @@ class GeminiChat implements ChatProcess {
   }
 
   // A reading chat stays in "default" mode whatever its permission mode: there agy asks before it edits.
-  private agyMode(): string {
-    return this.options.readOnly ? 'default' : agyMode(this.permissionMode);
+  private agyMode(mode = this.permissionMode): string {
+    return this.options.readOnly ? 'default' : agyMode(mode);
   }
 
   get pid(): number | null {
@@ -802,8 +802,16 @@ class GeminiChat implements ChatProcess {
         throw new Error(`Cannot switch to Auto mode on ${this.options.account.name}: its hooks.json is weaker than ~/.gemini's.`);
       }
     }
+    // A yes that nobody gave must not come of it: asking less counts only once agy has taken it, asking more at once.
+    const was = this.permissionMode;
+    if (mode !== 'auto') this.permissionMode = mode;
+    try {
+      await this.setOption('mode', this.agyMode(mode));
+    } catch (err) {
+      this.permissionMode = was;
+      throw err;
+    }
     this.permissionMode = mode;
-    await this.setOption('mode', this.agyMode());
     if (mode === 'auto') {
       for (const id of [...this.permissions.keys()]) {
         this.answerPermission(id, true);
