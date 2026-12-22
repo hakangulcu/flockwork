@@ -1,6 +1,6 @@
 // Pure item list, filtering, and ranking for the Cmd+K command palette.
 // Safety rule: palette items only navigate or invoke non-approval window actions — never approve a permission.
-import type { Account, Id } from '../shared/protocol';
+import type { Account, Id, Project } from '../shared/protocol';
 import type { Section } from './components/Settings';
 import { Model, isWorking, type Shape } from './model';
 import { chatsText, taskSummary } from './taskFold';
@@ -40,7 +40,8 @@ export interface PaletteItem {
 
 export interface PaletteContext {
   model: Model;
-  view: string;
+  projects: readonly Project[]; // in the order of the tabs
+  view: string; // the project that shows, or 'all'
   shut: boolean;
   hasFolded: boolean;
   hasUnfolded: boolean;
@@ -48,7 +49,7 @@ export interface PaletteContext {
 }
 
 export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
-  const { model, view, shut, hasFolded, hasUnfolded, needingCount } = ctx;
+  const { model, projects, view, shut, hasFolded, hasUnfolded, needingCount } = ctx;
   const items: PaletteItem[] = [];
   const live = model.chats.filter((c) => model.live(c));
 
@@ -103,12 +104,13 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
     id: 'proj:all',
     kind: 'project',
     label: 'All projects',
+    shortcut: '⌘2',
     sub: `${model.projects.length} ${model.projects.length === 1 ? 'project' : 'projects'} · ${chatsText(live.length)}`,
     keywords: 'all projects overview',
     inView: view === 'all',
     action: { type: 'project', view: 'all' },
   });
-  model.projects.forEach((p, i) => {
+  projects.forEach((p, i) => {
     const cs = live.filter((c) => c.projectId === p.id);
     const q = cs.filter((c) => model.needsYou(c)).length;
     const w = cs.filter(isWorking).length;
@@ -136,7 +138,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   }
   if (model.projects.length > 0) {
     act('new-chat', 'New chat', 'Open a new chat', 'create start', { type: 'new_chat' }, '⌘N');
-    act('new-task', 'New task', 'Start a task with its own worktree', 'branch create', { type: 'new_task' });
+    act('new-task', 'New task', 'A chat that writes code, on a branch of its own', 'branch create', { type: 'new_task' });
   }
   act('new-project', 'New project', 'Add a repository folder', 'repo add', { type: 'new_project' });
   act('existing', 'Import chats', 'Bring in chats opened outside the app', 'existing resume', { type: 'existing' });
@@ -157,8 +159,8 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   if (view !== 'all' && hasFolded) {
     act('unfold-all', 'Unfold all tasks', 'Expand folded tasks in this project', 'expand', { type: 'fold_all', fold: false }, '⌥⌘]');
   }
-  act('toggle-log', shut ? 'Show Messages' : 'Hide Messages', 'Toggle the Messages drawer', 'log drawer', { type: 'toggle_log' });
-  if (model.projects.length > 0) {
+  act('toggle-log', shut ? 'Show Messages' : 'Hide Messages', 'What the chats wrote to each other', 'log drawer', { type: 'toggle_log' });
+  if (view !== 'all') {
     act('fit-map', 'Fit map', 'Zoom the map to fit everything', 'zoom reset', { type: 'fit_map' }, '⌘0');
   }
 

@@ -4,7 +4,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { DemoEngine } from '../demo/engine';
 import { Model } from '../model';
 import { PermissionCard } from './chat';
-import { ImportDialog, NewChatDialog, NewTaskDialog, initialImportScope } from './dialogs';
+import { ImportDialog, NewChatDialog, initialImportScope } from './dialogs';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -18,12 +18,10 @@ it('New task keeps the branch picked in a project over a reload, and never offer
   const app = (demo as unknown as { app: ConstructorParameters<typeof Model>[0] }).app;
   const model = new Model(app, {});
   const [one, two] = app.projects;
-  const saved = new Map([['newtask:base', JSON.stringify({ [one!.id]: 'release/2.4' })]]);
+  const saved = new Map([['newchat:where', '"+"'], ['newchat:coder', 'true'], ['newchat:base', JSON.stringify({ [one!.id]: 'release/2.4' })]]);
   vi.stubGlobal('sessionStorage', { getItem: (k: string) => saved.get(k) ?? null });
   const shown = (projectId: string) =>
-    /from the branch.*?class="cut">([^<]*)</.exec(
-      renderToStaticMarkup(createElement(NewTaskDialog, { model, projectId, run: () => new Promise(() => {}), onClose() {}, onCreated() {} })),
-    )?.[1];
+    /It writes code, on a new branch from ([^<]*)\.</.exec(renderToStaticMarkup(createElement(NewChatDialog, { model, projectId, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onSetup() {} })))?.[1];
   expect(shown(one!.id)).toBe('release/2.4');
   expect(shown(two!.id)).toBe(two!.baseBranch);
 });
@@ -80,6 +78,13 @@ it('New chat keeps the project and the place in reach where the rules allow no a
   expect(html).toContain(`The settings of ${first!.name} allow only Claude Personal`);
   expect(html).not.toContain('aria-label="Account ');
   expect(shown(second!.id)).toContain('aria-label="Account ');
+});
+
+it('New chat asks for the project where none shows, and names it where one does', () => {
+  const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
+  const project = (projectId: string) =>
+    /aria-label="Project ([^"]*)"/.exec(renderToStaticMarkup(createElement(NewChatDialog, { model: new Model(app, {}), projectId, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onSetup() {} })))?.[1];
+  expect([project(''), project(app.projects[1]!.id)]).toEqual(['choose a project', app.projects[1]!.name]);
 });
 
 it('a name that was typed for a chat shows also while More choices is shut', () => {

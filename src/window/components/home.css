@@ -1,14 +1,4 @@
-/* The top bar and the home screen. Values from look.css, parts from parts.css. */
-
-.tb{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:var(--s16);flex:none;height:56px;padding:0 var(--s24);-webkit-app-region:drag}
-.tb button,.tb .ui-menu{-webkit-app-region:no-drag}
-.tb-lights{display:flex;gap:var(--s8)}.tb-lights i{width:12px;height:12px;border-radius:var(--r-round);background:var(--line)}
-html.electron .tb-lights{visibility:hidden} /* the Mac draws its own there */
-.tb .ui-segments button{display:inline-flex;align-items:center;gap:var(--s8);height:28px;padding:0 var(--s16);font-size:var(--normal)}
-.tb-count{min-width:20px;padding:0 var(--s4);border-radius:var(--r-round);background:var(--needs-tint);color:var(--needs);font-size:var(--rare);line-height:20px;text-align:center}
-.tb-end{display:flex;align-items:center;justify-content:flex-end;gap:var(--s8);margin-right:calc(-1*var(--s8))}
-.tb-end .ui-drop{min-width:0}.tb-end .ui-drop>.ui-button{color:var(--second);font-weight:400;max-width:220px;overflow:hidden;text-overflow:ellipsis}
-.tb .ui-menu{max-height:calc(100vh - 72px);overflow-y:auto}
+/* The home screen. Values from look.css, parts from parts.css. */
 
 .hm-box{position:relative;flex:1;display:flex}
 .hm{flex:1;overflow-y:auto;padding:var(--s24) var(--s40)}
@@ -59,6 +49,5 @@ html.electron .tb-lights{visibility:hidden} /* the Mac draws its own there */
 /* A narrow place, such as beside the open Setup: one under the other. */
 .hm{container-type:inline-size}
 @container (max-width:760px){.hm-pair,.hm-folders{grid-template-columns:1fr}}
-@media (max-width:760px){.tb{gap:var(--s8)}html:not(.electron) .tb{grid-template-columns:auto 1fr}html:not(.electron) .tb-lights{display:none}}
 
 @media (max-height:760px){.hm{padding-top:var(--s16);padding-bottom:var(--s12)}.hm-in{gap:var(--s24)}}

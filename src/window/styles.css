@@ -29,7 +29,7 @@ summary{cursor:pointer;font-size:var(--small);color:var(--second)}
 .tr.fold-row{gap:var(--s4);padding-left:calc(var(--d,0)*var(--s16))}.task-btn{flex:1;display:flex;align-items:center;gap:var(--s8);height:100%}
 .tr.hist-row{margin-top:var(--s16)}
 
-.mid{flex:1;display:flex;flex-direction:column}
+.mid{flex:1;display:flex;flex-direction:column;min-height:0}.mid>.hm-box{min-height:0}
 .over{position:absolute;inset:0;display:flex}.over.pass{pointer-events:none}.over.pass button{pointer-events:auto}
 .toasts{position:absolute;inset:var(--s16);display:flex;flex-direction:column;justify-content:flex-end;gap:var(--s8);z-index:9;pointer-events:none}.toasts>*{align-self:center;max-width:100%}
 /* The newest at the bottom, where it opens scrolled to; one that ends moves none of the newer ones. */
@@ -151,16 +151,19 @@ dialog.pal{width:min(600px,calc(100vw - var(--s32)));max-height:min(70vh,560px);
 .pal-lead{display:inline-flex;align-items:center;justify-content:center;width:48px;flex:none;color:var(--second)}.pal-main{flex:1;display:flex;flex-direction:column}.pal-main>*{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.pal-main strong{font-weight:500}.pal-main small,.pal-row kbd{color:var(--second)}.pal-empty{padding:var(--s16)}
 .cover{position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;background:var(--veil)}.cover>div{max-width:440px;padding:var(--s24);border-radius:var(--r-area);background:var(--area);box-shadow:var(--shadow)}.cover p{margin-top:var(--s8);color:var(--second)}
 .ui-bar.at-end{padding:0 var(--s16) var(--s8);border-radius:0;background:none;font-size:var(--small);--well:var(--area)}.at-end .ui-segments [aria-pressed=true]{background:var(--card)}
-.status{display:flex;gap:0 var(--s20);align-items:center;height:28px;flex:none;padding:0 var(--s16) var(--s8);color:var(--second);font-size:var(--rare);white-space:nowrap;overflow:auto hidden;scrollbar-width:none}.status::-webkit-scrollbar{display:none}.status>*{flex:none}.status>span{display:flex;gap:var(--s8);align-items:center}.status .r{margin-left:auto}
-.status .own{font-size:var(--rare)}.status .own svg.ic{width:12px;height:12px}.status .conn{color:var(--needs)}
-.status .lim{display:inline-flex;gap:var(--s8);align-items:center;height:20px;padding:0 var(--s8);margin:0 calc(-1*var(--s8));border-radius:var(--r-round)}.status .lim:hover{background:var(--hover)}.status i{font-style:normal}.status .lim-short{display:none}
-.status.many{gap:0 var(--s16)}.status.many :is(.lim-long,.asof){display:none}.status.many .lim-short{display:inline}
+.status{display:flex;gap:0 var(--s20);align-items:center;height:36px;flex:none;padding:0 var(--s24);border-top:1px solid color-mix(in srgb,var(--line) 50%,transparent);color:var(--second);font-size:var(--small);white-space:nowrap}
+.status>*{flex:none}.status>span{display:flex;gap:var(--s8);align-items:center}.status button:hover{color:var(--text)}.status :is(.need,.need:hover,.conn,.low){color:var(--needs)}.status>.ui-button{color:inherit;margin:0 calc(-1*var(--s8));font-weight:400}
+/* the accounts give way first; they scroll */
+.lims{display:flex;align-items:center;gap:var(--s20);flex:0 1 auto!important;margin-left:auto;overflow:auto hidden;scrollbar-width:none}
+.lim{display:inline-flex;gap:var(--s8);align-items:center;flex:none;height:24px}.lim .own{font-weight:400}.lim .low{font-weight:600}.lim .own svg.ic{width:14px;height:14px}
+.ui-drop.up>.ui-pop{top:auto;bottom:calc(100% + var(--s8))}
+.waits{width:min(480px,calc(100vw - var(--s40)));padding:var(--s16);white-space:normal;color:var(--text);font-size:var(--normal)}.waits>h2{margin-bottom:var(--s8)}.waits>.ui-button{margin:var(--s8) 0 0 calc(-1*var(--s8))}
+.waits ul{max-height:min(400px,50vh);margin:0 calc(-1*var(--s8));padding:0;overflow-y:auto;list-style:none}
+.waits li button{display:flex;gap:var(--s12);width:100%;padding:var(--s8);border-radius:var(--r-card)}.waits li button:hover{background:var(--hover)}.waits li button>span:last-child{flex:1}
+.waits b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}.waits small{display:block;color:var(--second)}
 
 /* ---------- less room (the widths are in state/sizes.ts too) ---------- */
-@media (max-width:1280px){.status.many .jobs{display:none}}
-@media (max-width:1240px){.status .jobs{display:none}}
-@media (max-width:1160px){.status{gap:0 var(--s16)}.status .lim-long{display:none}.status .lim-short{display:inline}}
-@media (max-width:1080px){.status .asof{display:none}
+@media (max-width:1280px){.lim .asof{display:none}}
+@media (max-width:1080px){.status,.lims{gap:0 var(--s16)}.status{padding:0 var(--s16)}
   .side{position:absolute;right:0;top:0;bottom:0;z-index:8;max-width:100%;border-color:var(--back);box-shadow:-8px 0 0 var(--back)}}
-@media (max-width:960px){.status.many :is(.lim-extra,.lim-sep){display:none}}
-@media (max-width:860px){.tree{display:none}.mid,.cv{margin-left:var(--s8)}}
+@media (max-width:860px){.tree{display:none}.log,.cv{margin-left:var(--s8)}}

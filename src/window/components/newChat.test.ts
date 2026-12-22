@@ -60,8 +60,8 @@ describe('openNewChat', () => {
     const opens = sent.filter((b) => b.type === 'open_chat');
     expect(opens.map((b) => (b.type === 'open_chat' ? [b.taskId, b.coder] : null))).toEqual([['t1', true], ['t1', true]]);
     // Another project gets a task of its own.
-    await openNewChat(run, { ...form, projectId: 'p2' }, memo);
-    expect(sent.slice(-2)).toMatchObject([{ type: 'create_task', projectId: 'p2' }, { type: 'open_chat', projectId: 'p2', taskId: `t${sent.length - 1}` }]);
+    await openNewChat(run, { ...form, projectId: 'p2', baseBranch: 'release/2.4' }, memo);
+    expect(sent.slice(-2)).toMatchObject([{ type: 'create_task', projectId: 'p2', baseBranch: 'release/2.4' }, { type: 'open_chat', projectId: 'p2', taskId: `t${sent.length - 1}` }]);
   });
 
   it('opens a chat on its own in an existing task, as its coder only when asked', async () => {

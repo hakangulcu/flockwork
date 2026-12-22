@@ -15,6 +15,7 @@ export interface NewChatForm {
   permissionMode: PermissionMode;
   firstMessage: string | null;
   coder: boolean; // answers for the code in its task
+  baseBranch?: string; // of a new task; without it, the project's
 }
 
 // The task a chat placed at `where` belongs to: null for shared, '+' for a new one.
@@ -78,7 +79,7 @@ export async function openNewChat(run: (body: WindowCommandBody) => Promise<unkn
   const place = taskOfPlace(form.where, form.underTaskId);
   let taskId: Id | null = place === '+' ? null : place;
   if (place === '+') {
-    taskId = memo[form.projectId] ?? idOf(await run({ type: 'create_task', projectId: form.projectId, name: form.name }));
+    taskId = memo[form.projectId] ?? idOf(await run({ type: 'create_task', projectId: form.projectId, name: form.name, ...(form.baseBranch ? { baseBranch: form.baseBranch } : {}) }));
     if (!taskId) throw new Error('The engine did not return the new task.');
     memo[form.projectId] = taskId;
   }

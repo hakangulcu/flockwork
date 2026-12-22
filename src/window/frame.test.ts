@@ -1,0 +1,71 @@
+// What stands around the map: the tabs, the page of all projects and the messages that wait.
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import type { Chat, Message } from '../shared/protocol';
+import { boxOf, foldOf } from './allProjects';
+import { TopBar, type Tab } from './components/TopBar';
+import { waitingIn } from './components/messages';
+import { makeDemo } from './demo/data';
+import { withMapDay } from './demo/map-day';
+import { Model } from './model';
+import { initialState, reduce } from './state/reducer';
+
+const NOW = Date.parse('2026-12-17T12:00:00Z');
+const day = () => withMapDay(makeDemo(NOW), NOW, 50).events.reduce(reduce, initialState);
+type App = ConstructorParameters<typeof Model>[0];
+const modelOf = (app: App, transcripts = {}) => new Model(app, transcripts, new Set(), NOW);
+
+describe('the tabs', () => {
+  const projects: Tab[] = [
+    { id: 'p1', name: 'Shop', is: 'working', needs: 2 },
+    { id: 'p2', name: 'Scripts', is: 'done', needs: 0, found: true },
+  ];
+  const nothing = () => {};
+  const tabs = (at: string | null) =>
+    [...renderToStaticMarkup(createElement(TopBar, { at, projects, onGo: nothing, onOrder: nothing, onNew: nothing, onNewTask: nothing, onNewProject: nothing, onProjectSettings: nothing, onImport: nothing, onHistory: nothing, onPalette: nothing, onSettings: nothing })).matchAll(/<button[^>]*role="tab"[^>]*aria-selected="(\w+)" tabindex="(-?\d)"[^>]*>(.*?)<\/button>/g)].map((m) => [m[3]!.replace(/<[^>]*>/g, ' ').trim().replace(/\s+/g, ' '), m[1], m[2]]);
+
+  it('mark the one that shows, and count what needs the user in each project', () => {
+    expect(tabs('p1')).toEqual([['Home', 'false', '-1'], ['All projects', 'false', '-1'], ['Shop 2', 'true', '0'], ['Scripts', 'false', '-1']]);
+  });
+
+  it('mark none on a page of its own, and stay in reach of the keyboard', () => {
+    expect(tabs(null).map(([, on, stop]) => [on, stop])).toEqual([['false', '0'], ['false', '-1'], ['false', '-1'], ['false', '-1']]);
+  });
+});
+
+describe('all projects', () => {
+  it('has each chat once: in the card of its task, as a card of its own, or counted as quiet; what needs the user first', () => {
+    const s = day();
+    const model = modelOf(s.app!, s.transcripts);
+    for (const p of model.projects) {
+      const b = boxOf(model, p, new Map());
+      const chats = model.chats.filter((c) => c.projectId === p.id && model.live(c));
+      expect(b.cards.flatMap((c) => c.who).reduce((n, w) => n + w.chats, 0) + b.quiet, p.name).toBe(chats.length);
+      expect(b.needs, p.name).toBe(chats.filter((c) => model.needsYou(c)).length);
+      expect(b.cards.map((c) => c.needs), p.name).toEqual(b.cards.map((c) => c.needs).sort((x, y) => Number(y) - Number(x)));
+    }
+    const shop = boxOf(model, model.projects.find((p) => p.name === 'Shop')!, new Map());
+    expect(shop.quiet).toBeGreaterThan(0);
+    expect(shop.cards.some((c) => !c.taskId && c.needs)).toBe(true); // the chat that asks in its terminal
+  });
+
+  it('folds what is calm only as far as what needs the user would be out of sight', () => {
+    const project = (needs: number) => ({ cards: Array.from({ length: 6 }, (_, i) => ({ needs: i < needs })) });
+    const laptop = [5, 808] as const; // cards beside each other at 1440 x 900, and the height of the page
+    expect(foldOf([project(1), project(0), project(0), project(0), project(0)], ...laptop)).toEqual({ tight: false, rows: Array(5).fill(Infinity) });
+    expect(foldOf([1, 0, 1].map(project), ...laptop)).toEqual({ tight: true, rows: Array(3).fill(Infinity) });
+    expect(foldOf([1, 1, 1, 1, 1].map(project), ...laptop)).toEqual({ tight: true, rows: [1, 1, 1, 1, 1] });
+    expect(foldOf([0, 0, 0, 1, 6].map(project), 3, 676)).toEqual({ tight: true, rows: [0, 0, 0, 1, 2] });
+  });
+});
+
+it('the messages that wait are the questions without an answer, of the project that shows, and none to a chat that is gone', () => {
+  const app = day().app!;
+  const [a, b] = app.projects.map((p) => app.chats.filter((c) => c.projectId === p.id)) as [Chat[], Chat[]];
+  const msg = (id: string, from: Chat, to: string, x: Partial<Message> = {}): Message => ({ id, from: from.id, to, kind: 'ask', text: id, replyTo: null, status: 'delivered', reason: null, at: new Date(NOW - Number(id.slice(1)) * 60_000).toISOString(), ...x });
+  const messages = [msg('m9', a[0]!, a[1]!.id), msg('m7', b[0]!, b[1]!.id), msg('m5', a[0]!, 'c-gone'), msg('m4', a[0]!, a[1]!.id, { status: 'answered' }), msg('m3', a[1]!, a[0]!.id, { kind: 'tell' }), msg('m2', b[0]!, a[1]!.id)];
+  const waits = (view: string) => waitingIn(modelOf({ ...app, messages }), view).map((e) => e.id);
+  expect(waits('all')).toEqual(['m9', 'm7', 'm2']);
+  expect(waits(app.projects[0]!.id)).toEqual(['m9', 'm2']);
+});

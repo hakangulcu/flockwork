@@ -8,8 +8,10 @@ import { heldAgain, matchShortcut } from '../shortcuts';
 import { chatsText, chatsTitle, taskSummary } from '../taskFold';
 import { needsDetail } from '../triage';
 import { initialState, reduce } from './reducer';
+import { growth, zoomFor } from './grow';
 import { foldByHand, prune, quietNow, slimAreas } from './folds';
 import { LOG_HEIGHT, SIDE_WIDTH, clampSize, logLimits, sideLimits } from './sizes';
+import { inOrder, moved } from './tabs';
 
 describe('panel sizes', () => {
   it('a chosen size shows as far as the window has room, and a broken one as the usual size', () => {
@@ -30,6 +32,24 @@ describe('panel sizes', () => {
     }
     expect(clampSize(5000, SIDE_WIDTH, sideLimits(320))).toBe(300); // only the panel's own minimum wins over the map
     expect(clampSize(10, SIDE_WIDTH, sideLimits(1440))).toBeGreaterThanOrEqual(280);
+  });
+
+  it('the text grows with the window and leaves the zoom of the user alone', () => {
+    expect([1440, 2745, 4693].map((w) => Math.round(14 * growth(w)))).toEqual([14, 16, 19]);
+    const start = zoomFor(null, 1, 1440);
+    const large = zoomFor(start, start.is, 4693);
+    expect(large.own).toBe(1);
+    const more = zoomFor(large, large.is * 1.2, 4693); // ⌘+
+    expect(more.own).toBeCloseTo(1.2);
+    expect(zoomFor(more, more.is, 1440).is).toBeCloseTo(1.2); // a smaller window: only the user's part is left
+    expect(zoomFor(more, 1, 4693)).toEqual(large); // ⌘0
+  });
+
+  it('the projects stand as the user dragged them, a new one last, and those of others behind the own', () => {
+    const ids = (order: string[]) => inOrder([{ id: 'a' }, { id: 'x', found: true }, { id: 'b' }, { id: 'c' }, { id: 'y', found: true }], order).map((p) => p.id);
+    expect(ids([])).toEqual(['a', 'b', 'c', 'x', 'y']);
+    expect(ids(['y', 'gone', 'c', 'a'])).toEqual(['c', 'a', 'b', 'y', 'x']);
+    expect([moved(['a', 'b', 'c'], 'a', 1), moved(['a', 'b', 'c'], 'c', 0)]).toEqual([['b', 'a', 'c'], ['c', 'a', 'b']]);
   });
 
   it('an area that went quiet folds, but one the user opened stays open and one they folded stays folded, until it is gone', () => {
@@ -101,12 +121,15 @@ describe('panel sizes', () => {
     const model = new Model(state.app!, state.transcripts, new Set(), now);
     const items = buildPaletteItems({
       model,
+      projects: model.projects.toReversed(),
       view: 'p-web',
       shut: false,
       hasFolded: false,
       hasUnfolded: true,
       needingCount: 5,
     });
+    expect(items.filter((x) => x.kind === 'project').map((x) => x.shortcut)).toEqual(['⌘2', ...model.projects.map((_, i) => `⌘${i + 3}`)]);
+    expect(items.find((x) => x.shortcut === '⌘3')!.label).toBe(model.projects.at(-1)!.name); // as the tabs stand
     // Safety: no palette item ever approves a permission; selecting a permission-waiting chat only opens it.
     expect(items.every((x) => !x.label.toLowerCase().startsWith('allow'))).toBe(true);
     const coder = items.find((x) => x.id === 'chat:c-tcode');

@@ -58,6 +58,8 @@ export interface OrchestratorBridge {
   orchCommand(action: OrchAction): Promise<OrchCommand>; // rejects with why it did not work
   shellLines(action: ShellLinesAction, stamp?: string): Promise<ShellLines>; // add: with the preview's stamp
   pathOf(file: File): string; // where a file is that was dragged into the window
+  zoom(): number; // what the page is zoomed to
+  setZoom(to: number): void;
   restart(): void; // restart the app on that build; asks first when chats are working
 }
 
@@ -77,4 +79,5 @@ export const CHANNELS = {
   restart: 'orchestrator:restart',
   orchCommand: 'orchestrator:orch-command',
   shellLines: 'orchestrator:shell-lines',
+  zoomed: 'orchestrator:zoomed',
 } as const;

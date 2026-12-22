@@ -19,13 +19,14 @@ export function Palette(props: PaletteContext & { onPick(action: PaletteAction):
     () =>
       buildPaletteItems({
         model: props.model,
+        projects: props.projects,
         view: props.view,
         shut: props.shut,
         hasFolded: props.hasFolded,
         hasUnfolded: props.hasUnfolded,
         needingCount: props.needingCount,
       }),
-    [props.model, props.view, props.shut, props.hasFolded, props.hasUnfolded, props.needingCount],
+    [props.model, props.projects, props.view, props.shut, props.hasFolded, props.hasUnfolded, props.needingCount],
   );
   const shown = useMemo(() => filterPalette(all, query).slice(0, 60), [all, query]);
   const at = resolvePaletteSelection(shown, selectedId);
