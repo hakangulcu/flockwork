@@ -1,0 +1,23 @@
+/* What stands around the new pages, and all the rest of the app with them (settings, dialogs, the search, the lists): the values
+   of look.css in the colours of values.css. The app's own things are white and grey; a colour is somebody's, yellow waits for
+   him, red failed. */
+@import './values.css';
+:root[data-pages=new]{
+  --back:var(--c-ground);--area:var(--c-card);--card:light-dark(#f1f2f4,#25292d);--float:light-dark(#ffffff,#22262a);--screen:light-dark(#ffffff,#0d0f11);--code:light-dark(#f1f2f4,#111315);
+  --text:var(--c-ink);--second:var(--c-ink2);--faint:var(--c-ink3);--line:light-dark(#cfd3d8,#3a3f45);
+  --fill:light-dark(#1f2327,#e6e9ec);--on-fill:light-dark(#ffffff,#15181b);--link:var(--c-ink);--off:light-dark(#8b9198,#6d747b);
+  --hover:color-mix(in srgb,var(--c-ink) 6%,transparent);--pick:color-mix(in srgb,var(--c-ink) 11%,transparent);
+  --working:var(--c-ink1);--working-text:var(--c-ink1);--working-tint:color-mix(in srgb,var(--c-ink) 9%,transparent);
+  --needs:var(--c-waits);--needs-tint:var(--c-waits-tint);--stuck:var(--c-failed);
+  --shell:var(--c-ink);--shadow:0 12px 36px light-dark(rgb(20 30 45/.16),rgb(0 0 0/.45))}
+
+/* the tabs and the foot are one ground with the page */
+[data-pages=new] .tb{height:52px;border-color:var(--c-line)}
+[data-pages=new] .tb-tabs button[aria-selected=true]{border-color:var(--c-ink)}
+[data-pages=new] .tb-count{background:none;padding:0;min-width:0;font-size:var(--small)}
+[data-pages=new] .status{height:32px;border-color:var(--c-line);color:var(--c-ink3)}
+/* a link in a text is one by its line, not by a colour */
+[data-pages=new] :is(.md a,.link){text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}
+
+/* what still opens in the earlier side (a task, History) lies over the page as the new one does */
+[data-pages=new] .body>.side{position:absolute;inset:0 0 0 auto;z-index:6;border:0;border-left:1px solid var(--c-line);border-radius:0;background:var(--c-card);box-shadow:var(--c-side-lift)}

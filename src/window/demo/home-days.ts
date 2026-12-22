@@ -1,0 +1,102 @@
+// Invented days for the new Home (open the window with ?home=work, asks, back, calm or first): nobody's real words. What the
+// app says of each chat comes from the lines of its transcript, as in the engine.
+import type { Account, AppState, Chat, ChatAgent, ChatWords, EngineEvent, Id, Project, Task, TranscriptItem } from '../../shared/protocol';
+import { WAITS_FOR_USER } from '../../shared/describe';
+import { heard } from '../../shared/says';
+import type { DemoData } from './data';
+
+export const HOME_DAYS = ['work', 'asks', 'back', 'calm', 'first'] as const;
+export type HomeDay = (typeof HOME_DAYS)[number];
+
+const MIN = 60_000;
+const HOUR = 60;
+const PARTS = ['basket', 'search', 'refunds', 'stock', 'prices', 'mail', 'sign-in', 'invoices', 'returns', 'gift cards', 'reviews', 'delivery'];
+const FOUND = ['The basket keeps its lines when a price changes.', 'Two prices were rounded twice, both are mended.', 'Search answers in 40 ms, down from 310.', 'One order was sent twice. The cause is a retry without a key.', 'Kargo sayfası hazır, dört boyutta da denendi.', 'The refund mail goes out once, also after a restart.', 'Nothing to mend here: all 41 callers pass the currency.'];
+
+type Line = [minutesAgo: number, item: TranscriptItem];
+const you = (min: number, text: string): Line => [min, { type: 'user_text', text, from: 'user' }];
+const from = (min: number, id: Id, text: string): Line => [min, { type: 'user_text', text, from: id }];
+const says = (min: number, text: string): Line => [min, { type: 'assistant_text', text }];
+const end = (min: number): Line => [min, { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null }];
+
+export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): DemoData {
+  const snap = data.events[0];
+  if (snap?.type !== 'snapshot') return data;
+  const ago = (min: number) => new Date(now - min * MIN).toISOString();
+  const project = (id: Id, name: string): Project => ({ id, name, repoPath: `/Users/demo/code/${name}`, baseBranch: 'main', setupCommand: null, copyFiles: [] });
+  const projects = [project('p-shop', 'web-shop'), project('p-bot', 'help-bot'), project('p-recipes', 'recipe-box')];
+  const base = snap.state.chats[0]!;
+  const events: EngineEvent[] = [];
+  const chats: Chat[] = [];
+  const chat = (id: Id, name: string, x: Partial<Chat>, lines: Line[] = []): Chat => {
+    let words: ChatWords | undefined;
+    lines.forEach(([min, item], i) => {
+      words = heard(words, item, ago(min), i + 1);
+      events.push({ type: 'transcript', event: { chatId: id, seq: i + 1, at: ago(min), item } });
+    });
+    const accountId = x.accountId ?? 'acc-work';
+    const c: Chat = {
+      ...base, id, name, accountId, projectId: 'p-shop', taskId: null, parentId: null, isCoder: false, sessionId: `demo-${id}`, model: snap.state.accounts.find((a) => a.id === accountId)!.models[0]!.id,
+      cwd: projects.find((p) => p.id === (x.projectId ?? 'p-shop'))!.repoPath, state: 'idle', waitingFor: null, step: null, agents: undefined, warmUntil: null, unread: false, openRequests: undefined, needs: undefined,
+      createdAt: ago((lines[0]?.[0] ?? 10) + 5), lastTurnAt: ago(lines.at(-1)?.[0] ?? 5), words, ...x,
+    };
+    chats.push(c);
+    return c;
+  };
+  const doing = (text: string, min = 1): Partial<Chat> => ({ state: 'working', step: { text, since: ago(min) } });
+  const agent = (id: Id, name: string, x: Partial<ChatAgent> = {}): ChatAgent => ({ id, parentId: null, callId: id, name, kind: 'implementer', state: 'working', step: 'Running the tests', startedAt: ago(50), endedAt: null, lastAt: ago(1), ...x });
+  const done = (min: number, result: string): Partial<ChatAgent> => ({ state: 'done', step: null, endedAt: ago(min), result });
+  const task = (id: Id, name: string, coderChatId: Id): Task => ({ id, projectId: 'p-shop', name, status: 'open', baseBranch: 'main', worktreePath: `/Users/demo/.orchestrator/worktrees/${id}`, branch: `task/${id}`, codeBranch: `task/${id}`, codeWorktreePath: null, coderChatId, suggestedBy: null, reason: null, log: [], createdAt: ago(180) });
+  const make = (lookedAt: number, tasks: Task[] = [], more: Partial<AppState> = {}): DemoData => ({
+    ...data,
+    events: [{ type: 'snapshot', state: { ...snap.state, projects, tasks, chats, messages: [], messagesHidden: 0, pairs: [], removedChats: [], limits: snap.state.limits.map((l) => ({ ...l, blockedUntil: undefined, fiveHour: l.fiveHour && { ...l.fiveHour, usedPct: 30 }, weekly: l.weekly && { ...l.weekly, usedPct: 40 }, models: undefined })), rules: snap.state.rules.filter((r) => r.scope.level === 'app'), ...more } }, ...events],
+    live: [[]], older: [], tick: undefined, lookedAt: ago(lookedAt), ready: [],
+  });
+
+  // What rests since days, read long ago.
+  const quiet = () => {
+    chat('h-numbers', 'Order numbers in messages to customers', { lookedAt: ago(20 * HOUR) }, [you(21 * HOUR, 'Which order number do we put in the messages?'), says(20.5 * HOUR, 'Use the short one, as it stands on the invoice.'), end(20.5 * HOUR)]);
+    chat('h-week', 'Plan the week', { projectId: 'p-bot', accountId: 'acc-personal', lookedAt: ago(40 * HOUR) }, [you(42 * HOUR, 'Plan the week with me.'), says(41 * HOUR, 'Here are the five days. The release stands on Thursday.'), end(41 * HOUR)]);
+    chat('h-egg', 'Scale a recipe to three people', { projectId: 'p-recipes', accountId: 'acc-gemini', lookedAt: ago(60 * HOUR) }, [you(62 * HOUR, 'What does the scaler do with half an egg?'), says(61 * HOUR, 'It rounds up to a whole egg and says so under the list.'), end(61 * HOUR)]);
+  };
+
+  if (day === 'first') return { ...make(0), events: [{ type: 'snapshot', state: { ...snap.state, projects: [], tasks: [], chats: [], messages: [], messagesHidden: 0, pairs: [], removedChats: [], rules: [] } }] };
+
+  if (day === 'calm') {
+    quiet();
+    chat('h-old', 'What happens to the number of a deleted order', { accountId: 'acc-personal', lookedAt: ago(100) }, [you(130, 'What happens to the number of a deleted order?'), says(128, 'It is never used again.'), end(128)]);
+    return make(90);
+  }
+
+  if (day === 'back') {
+    quiet();
+    chat('h-ids', 'What happens to the number of a deleted order', { accountId: 'acc-personal', state: 'finished_unread', unread: true }, [you(70, 'What happens to the number of a deleted order?'), says(16, 'It is never used again. The check that guards it is in orders.ts, and I added a test for it.'), end(16)]);
+    chat('h-hello', 'Yardım botu için yeni karşılama metni', { projectId: 'p-bot', state: 'finished_unread', unread: true }, [you(75, 'Yeni karşılama metnini yaz, Türkçe ve İngilizce.'), says(31, 'Metin hazır, Türkçe ve İngilizce. Kısa olanı seçtim, çünkü telefonda iki satıra sığıyor.'), end(31)]);
+    chat('h-invoice', 'Invoices as PDF', { accountId: 'acc-gemini', state: 'finished_unread', unread: true }, [you(80, 'Make the invoices available as PDF.'), says(44, 'An invoice can be loaded as PDF from the order page. All 74 tests pass.'), end(44)]);
+    chat('h-lint', 'Try the new linter on the bot', { projectId: 'p-bot', state: 'finished_unread', unread: true, failedCommand: 'npm run lint' }, [you(78, 'Try the new linter.'), says(52, 'I turned it on.'), [52, { type: 'tool_call', callId: 'l1', name: 'Bash', input: { command: 'npm run lint' }, subagentOf: null } as TranscriptItem], end(51)]);
+    return make(62);
+  }
+
+  // Both busy days: a lead with many agents, two chats that it started, and others in two projects.
+  const agents = [
+    ...PARTS.map((p, i) => agent(`b${i}`, `Rebuild the part ${p}`, i > 8 ? { state: 'stopped', step: null, endedAt: ago(9) } : i > 2 && i < 8 ? done(4 + i * 5, FOUND[i - 3]!) : {})),
+    ...PARTS.map((p, i) => agent(`f${i}`, `find: ${p}`, { kind: 'workflow-subagent', run: { id: 'w1', name: 'Fault hunt', phase: 'Find' }, ...done(12 + i, 'Nothing more here.') })),
+    ...PARTS.slice(0, 7).map((p, i) => agent(`r${i}`, `prove: ${p}`, { kind: 'workflow-subagent', run: { id: 'w1', name: 'Fault hunt', phase: 'Prove' } })),
+  ];
+  chat('h-lead', 'Coordinator', { ...doing('28 agents at work'), agents }, [you(58, 'The basket and all pages around it must stand by tonight. Go on without me, I am back in an hour.'), says(3, 'Six of the twelve parts stand. I look at the delivery page now, and hold back the release until the fault hunt is through.')]);
+  chat('h-design', 'Designer', { parentId: 'h-lead', ...doing('Editing delivery.css') }, [from(50, 'h-lead', 'Draw the delivery page in four sizes.'), says(5, 'The delivery page holds all four sizes.')]);
+  chat('h-front', 'Frontend lead', { parentId: 'h-lead', accountId: 'acc-gemini', state: 'waiting_for_chat', waitingFor: 'h-design' }, [from(48, 'h-lead', 'Build what the designer draws.'), says(8, 'I clean up the lines of the cards.')]);
+  chat('h-rules', 'Read the invoice rules and say what is missing', { accountId: 'acc-personal', ...doing('Reading rules.md') }, [you(24, 'Read the invoice rules and say what is missing.'), says(2, '11 of the 14 rules are covered. I am looking at the last three now.')]);
+  chat('h-photos', 'Move the photo upload to the new API', { projectId: 'p-recipes', accountId: 'acc-gemini', ...doing('Running npm test') }, [you(33, 'Move the photo upload to the new API.'), says(6, 'The client is changed, 41 tests pass. The server side is next.')]);
+  chat('h-deleted', 'What happens to the number of a deleted order', { state: 'finished_unread', unread: true }, [you(66, 'What happens to the number of a deleted order?'), says(19, 'It is never used again.'), end(19)]);
+  quiet();
+  if (day === 'work') return make(57);
+
+  const waits: Line = [6, { type: 'question', requestId: 'q-returns', questions: [{ question: 'What shall I do with the 214 returns that have no country?', header: 'Returns', multiSelect: false, options: [{ label: 'Fill in the country of the order they belong to', description: 'The report is then complete' }, { label: 'Leave them out, and say so under the report', description: '' }] }] }];
+  chat('h-returns', 'Find the 214 missing returns', { accountId: 'acc-personal', state: 'asked_you' }, [you(29, 'Find out why the returns report is short, but do not change anything yet.'), says(6.5, 'I found them. All 214 came in through the old return form, which did not ask for a country.'), waits]);
+  chat('h-pdf-lead', 'Invoice lead', { taskId: 't-pdf', state: 'waiting_for_chat', waitingFor: 'h-pdf-code' }, [you(47, 'Make the invoices available as PDF.'), says(20, 'The coder writes the page, then I read it.')]);
+  chat('h-pdf-code', 'Invoice coder', { taskId: 't-pdf', parentId: 'h-pdf-lead', isCoder: true, state: 'needs_permission', cwd: '/Users/demo/.orchestrator/worktrees/invoices-as-pdf' }, [from(45, 'h-pdf-lead', 'Write the page.'), says(4, 'The page stands.'), [2, { type: 'permission_request', requestId: 'r-pdf', tool: 'Bash', input: { command: 'npx playwright test tests/invoice-pdf.spec.ts --project=chromium --headed' } }]]);
+  chat('h-units', 'Metric and imperial', { projectId: 'p-recipes', found: 'terminal', closedAt: null, state: 'working', step: { text: WAITS_FOR_USER, since: ago(19) } }, [you(40, 'Show both kinds of units.'), says(20, 'Both kinds work.'), [19, { type: 'tool_call', callId: 'ask1', name: 'AskUserQuestion', subagentOf: null, input: { questions: [{ question: 'Which one is the default for a new user?', header: 'Units', multiSelect: false, options: [{ label: 'Metric', description: '' }, { label: 'What the phone is set to', description: '' }] }] } } as TranscriptItem]]);
+  chat('h-slow', 'Arama sayfası neden yavaş', { state: 'crashed' }, [you(50, 'Arama sayfası neden yavaş, bul.'), [11, { type: 'error', text: 'The CLI ended with code 137.' } as TranscriptItem]]);
+  return make(57, [task('t-pdf', 'Invoices as PDF', 'h-pdf-code')], { accounts: snap.state.accounts.map((a): Account => a) });
+}

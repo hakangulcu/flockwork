@@ -1,0 +1,258 @@
+// What All projects shows, from the state of the app: a column for each project. At its top, on one line, those who work, wait
+// or ask, each under the one that started it; on its ground those that rest. No look, no sizes. Pure. ProjectsPage.tsx draws it.
+import { atWork, asksHim, steady, talks, teams, works, type MapAgent, type MapState, type Talk } from '../../shared/map-data';
+import type { Chat, Id, IsoTime, Provider } from '../../shared/protocol';
+import { chatSays, isNew, nameOf } from '../../shared/says';
+import type { Model } from '../model';
+import type { Dot } from './wing';
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const FRESH = 3 * 60_000; // a talk is bright for so long, as on the map
+const TEAMS = 3; // of a chat, in words
+const FEW = 8; // up to so many agents at work, their number is enough
+
+// asks: it waits for him. quiet: at work, but without a sign for long.
+export type Is = 'asks' | 'failed' | 'works' | 'quiet' | 'waits' | 'rests';
+
+export interface Piece {
+  id: Id; // of the chat
+  name: string;
+  vendor: Provider | null;
+  account: string;
+  is: Is;
+  text: string; // one true sentence; '' when it has said nothing yet
+  at: IsoTime | null; // when that was said
+  since: IsoTime | null; // quiet: the last sign
+  waitsFor: string; // '' or the name of the chat
+  agents: { working: number; dots: Dot[] };
+  teams: TeamLine[];
+  talk: TalkRow | null; // with the one that stands before it here
+  beyond: TalkRow | null; // the last one with somebody who does not
+  kids: Piece[];
+}
+export interface TeamLine {
+  key: string;
+  name: string;
+  says: string; // "5 at work, 19 done"
+  odd: string; // '' or who to look at, and why
+  agentIds: Id[];
+}
+export interface TalkRow {
+  key: string;
+  a: Id;
+  b: Id;
+  down: boolean; // the last words went to the one that stands lower
+  who: string; // of one beyond: "to Money core, in split-bill"; '' between two that stand there
+  text: string;
+  at: IsoTime;
+  count: number;
+  fresh: boolean;
+}
+export interface Rest {
+  id: Id;
+  name: string;
+  vendor: Provider | null;
+  text: string; // what came out, while he has not looked at it; '' after that
+  at: IsoTime;
+  ready: string; // '' or "Ready to merge"
+}
+export interface Column {
+  id: Id;
+  name: string;
+  found: boolean;
+  asks: { chatId: Id; name: string; text: string }[]; // the one that holds up most others first, then the oldest
+  chats: number; // at work
+  agents: number;
+  failed: number;
+  pieces: Piece[];
+  offers: { taskId: Id; name: string }[]; // suggested tasks
+  rests: Rest[]; // the newest first
+  last: { chatId: Id; name: string; text: string; at: IsoTime } | null; // what the project said last
+}
+
+interface Around {
+  ready: ReadonlyMap<Id, string>; // the tasks that are ready to merge or to push, in words
+  spoken: ReadonlyMap<Id, Talk[]>; // by chat
+  held: ReadonlyMap<Id, number>; // how many wait for a chat
+}
+
+// was: what this said last time, while he is on the page.
+export function columnsOf(model: Model, ready: ReadonlyMap<Id, string>, was: readonly Column[] = []): Column[] {
+  const app: MapState = model.app;
+  const spoken = new Map<Id, Talk[]>();
+  for (const t of talks(app, null, model.now))
+    for (const id of [t.a, t.b]) {
+      const list = spoken.get(id);
+      if (list) list.push(t);
+      else spoken.set(id, [t]);
+    }
+  const held = new Map<Id, number>();
+  for (const c of model.chats) if (c.waitingFor) held.set(c.waitingFor, (held.get(c.waitingFor) ?? 0) + 1);
+  const old = new Map(was.map((c) => [c.id, c]));
+  return model.projects.map((p) => columnOf(model, app, p, { ready, spoken, held }, old.get(p.id)));
+}
+
+function columnOf(model: Model, app: MapState, p: Model['projects'][number], { ready, spoken, held }: Around, was: Column | undefined): Column {
+  const groups = steady(works(app, p.id), was?.pieces.map((x) => ({ key: x.id })));
+  const stood = new Set(was && flat(was.pieces).map((x) => x.id)); // who stands there stays, also when its work ends: nothing jumps
+  const pieces: Piece[] = [];
+  const rests: Rest[] = [];
+  const asking: { id: Id; piece: Piece }[] = [];
+  const out: Column = { id: p.id, name: p.name, found: !!p.found, asks: [], chats: 0, agents: 0, failed: 0, pieces, offers: [], rests, last: lastOf(model, p.id) };
+
+  for (const w of groups) {
+    const members = w.chats.flatMap((m) => {
+      const c = model.chat(m.id);
+      return c ? [{ m, c, is: isOf(model, c) }] : [];
+    });
+    // Those that count, and all who lead them.
+    const by = new Map(w.chats.map((m) => [m.id, m.by]));
+    const here = new Set<Id>();
+    for (const { c, is } of members) {
+      if (is === 'rests' && !stood.has(c.id)) continue;
+      for (let id: Id | null | undefined = c.id; id && by.has(id) && !here.has(id); id = by.get(id)) here.add(id);
+    }
+    const placed = new Map<Id, Piece>();
+    for (const { m, c, is } of members) {
+      if (!here.has(c.id)) {
+        rests.push(restOf(model, c, ready));
+        continue;
+      }
+      const piece = pieceOf(model, c, is);
+      placed.set(c.id, piece);
+      ((m.by && placed.get(m.by)?.kids) || pieces).push(piece);
+      if (is === 'asks') asking.push({ id: c.id, piece });
+      out.chats += Number(is === 'works' || is === 'quiet');
+      out.agents += piece.agents.working;
+      out.failed += Number(is === 'failed');
+    }
+  }
+  join(model, p.id, flat(pieces), spoken);
+  asking.sort((x, y) => (held.get(y.id) ?? 0) - (held.get(x.id) ?? 0) || (x.piece.at ?? '').localeCompare(y.piece.at ?? '') || x.id.localeCompare(y.id));
+  out.asks = asking.map(({ piece: x }) => ({ chatId: x.id, name: x.name, text: x.text }));
+  out.offers = model.tasks.flatMap((t) => (t.projectId === p.id && t.status === 'suggested' ? [{ taskId: t.id, name: t.name }] : []));
+  rests.sort((x, y) => (x.at < y.at ? 1 : x.at > y.at ? -1 : x.id.localeCompare(y.id)));
+  return out;
+}
+
+export const flat = (pieces: readonly Piece[]): Piece[] => pieces.flatMap((x) => [x, ...flat(x.kids)]);
+
+// Who talks with whom: between two that stand one below the other it is a line, with all others a sentence under the lower one.
+function join(model: Model, project: Id, all: readonly Piece[], spoken: Around['spoken']): void {
+  const at = new Map(all.map((x, i) => [x.id, i]));
+  all.forEach((x, i) => {
+    for (const t of spoken.get(x.id) ?? []) {
+      const id = t.a === x.id ? t.b : t.a;
+      const place = at.get(id);
+      if (place !== undefined && place > i) continue; // it stands under that one
+      const row: TalkRow = { key: t.key, a: t.a, b: t.b, down: t.last?.to === x.id, who: '', text: t.last?.text ?? '', at: t.lastAt, count: t.sent + t.got, fresh: t.ageMs < FRESH };
+      if (place === i - 1) {
+        if (t.ageMs < DAY) x.talk = row;
+        continue;
+      }
+      const other = model.named(id);
+      if (!other || t.ageMs >= HOUR || (x.beyond && x.beyond.at >= t.lastAt)) continue;
+      const where = other.projectId === project ? '' : `, in ${model.project(other.projectId)?.name ?? 'another project'}`;
+      x.beyond = { ...row, who: `${row.down ? 'from' : 'to'} ${nameOf(other)}${where}` };
+    }
+  });
+}
+
+function isOf(model: Model, c: Chat): Is {
+  if (model.offline) return atWork(c) ? 'works' : 'rests'; // so it was; nobody is said to ask
+  if (asksHim(c) || c.state === 'account_limit') return 'asks';
+  if (c.state === 'crashed') return model.now - Date.parse(c.lastTurnAt ?? c.createdAt) < DAY ? 'failed' : 'rests';
+  if (c.state === 'waiting_for_chat') return 'waits';
+  return !atWork(c) ? 'rests' : c.quietSince ? 'quiet' : 'works';
+}
+
+// Of one without a sign it says that beside the sentence.
+const saysOf = (model: Model, c: Chat) => chatSays(c.quietSince ? { ...c, quietSince: null } : c, { now: model.now, account: (id) => model.account(id).name });
+
+function pieceOf(model: Model, c: Chat, is: Is): Piece {
+  const says = saysOf(model, c);
+  const account = model.accountOf(c);
+  const groups = teams(c, model.now);
+  const working = groups.reduce((n, t) => n + t.working, 0);
+  const late = new Set(groups.flatMap((t) => t.odd.map((a) => a.id)));
+  const agents = new Map(groups.flatMap((t) => t.agents.map((a) => [a.id, a] as const)));
+  const waitsFor = is === 'waits' ? model.named(c.waitingFor) : undefined;
+  return {
+    id: c.id,
+    name: nameOf(c),
+    vendor: account.provider,
+    account: account.name,
+    is,
+    text: !says ? (is === 'works' ? (c.step?.text ?? '') : '') : says.kind === 'you-asked' ? `${says.byChat ? 'It was asked' : 'You asked'}: ${says.text}` : says.text,
+    at: says?.at ?? null,
+    since: is === 'quiet' ? c.quietSince : null,
+    waitsFor: waitsFor ? nameOf(waitsFor) : '',
+    agents: {
+      working,
+      dots: (c.agents ?? []).map(({ id }) => ({ id, is: agents.get(id)!.state === 'working' && late.has(id) ? 'late' : agents.get(id)!.state })),
+    },
+    teams: working > FEW ? groups.filter((t) => !t.single && t.working).slice(0, TEAMS).map((t) => ({ key: t.key, name: t.name, says: countsOf(t), odd: oddOf(t.odd, model.now), agentIds: t.agents.map((a) => a.id) })) : [],
+    talk: null,
+    beyond: null,
+    kids: [],
+  };
+}
+
+const countsOf = (t: { working: number; done: number; failed: number; stopped: number }) => ([[t.working, 'at work'], [t.done, 'done'], [t.failed, 'failed'], [t.stopped, 'stopped']] as const).flatMap(([n, word]) => (n ? [`${n} ${word}`] : [])).join(', ');
+function oddOf([first, ...more]: readonly MapAgent[], now: number): string {
+  if (!first) return '';
+  const why = first.state === 'failed' ? 'failed' : `no sign for ${Math.round((now - Date.parse(first.lastAt ?? first.startedAt)) / 60_000)} min`;
+  return `${first.name}: ${why}${more.length ? `, and ${more.length} more` : ''}`;
+}
+
+const restedAt = (c: Chat): IsoTime => [c.words?.said?.at, c.lastTurnAt, c.closedAt].reduce<IsoTime>((a, b) => (b && b > a ? b : a), c.createdAt);
+function restOf(model: Model, c: Chat, ready: ReadonlyMap<Id, string>): Rest {
+  const says = isNew([c], { now: model.now, merged: !!model.task(c.taskId)?.merged }) ? saysOf(model, c) : null;
+  return { id: c.id, name: nameOf(c), vendor: model.accountOf(c).provider, text: says?.kind === 'said' ? says.text : '', at: restedAt(c), ready: (c.isCoder && c.taskId && ready.get(c.taskId)) || '' };
+}
+
+function lastOf(model: Model, project: Id): Column['last'] {
+  let last: Column['last'] = null;
+  for (const c of model.chats) {
+    const said = c.projectId === project ? c.words?.said : undefined;
+    if (said && !said.weak && said.at > (last?.at ?? '')) last = { chatId: c.id, name: nameOf(c), text: said.text, at: said.at };
+  }
+  return last;
+}
+
+/* ---------- too many for the room ---------- */
+
+// So many of them show. What asks or failed always does, with those that lead it; of the calm ones the last go first into a number.
+export function fitted(pieces: readonly Piece[], room: number): { pieces: readonly Piece[]; more: number } {
+  const all = flat(pieces).length;
+  let left = all;
+  const trim = (list: readonly Piece[]): readonly Piece[] => {
+    const out: Piece[] = [];
+    for (const x of list.toReversed()) {
+      const kids = left > room ? trim(x.kids) : x.kids;
+      if (left > room && !kids.length && x.is !== 'asks' && x.is !== 'failed') left--;
+      else out.unshift(kids === x.kids ? x : { ...x, kids: [...kids] });
+    }
+    return out.length === list.length && out.every((x, i) => x === list[i]) ? list : out;
+  };
+  return { pieces: trim(pieces), more: all - left };
+}
+
+/* ---------- in words ---------- */
+
+const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
+export function goesOn({ chats, agents }: { chats: number; agents: number }): string {
+  const who = [chats && many(chats, 'chat'), agents && many(agents, 'agent')].filter(Boolean).join(' and ');
+  return who && `${who} at work`;
+}
+
+// 14:05 today, else the day.
+export function dayOf(at: IsoTime, now: number, clock: (at: IsoTime) => string): string {
+  const [then, today] = [new Date(at), new Date(now)];
+  const days = Math.round((new Date(today).setHours(0, 0, 0, 0) - new Date(then).setHours(0, 0, 0, 0)) / DAY);
+  if (days <= 0) return clock(at);
+  if (days === 1) return 'Yesterday';
+  if (days < 7) return then.toLocaleDateString('en', { weekday: 'long' });
+  return then.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(then.getFullYear() !== today.getFullYear() && { year: 'numeric' }) });
+}
