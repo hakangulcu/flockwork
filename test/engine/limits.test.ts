@@ -1181,7 +1181,7 @@ it('a try that worked counts for that limit only: at the next one the user first
   expect(done('A')).toBe(2);
 });
 
-it("a user's try that works at the limit of a model starts nothing that waits in another chat, and is no word of room", async () => {
+it.each(['written in the app', 'typed on its screen'])("a user's try that works at the limit of a model starts nothing that waits in another chat, and is no word of room (%s)", async (how) => {
   looked.open();
   const until = soon(50 * HOUR);
   reads({ Work: { sonnetUntil: until }, Personal: { sonnetUntil: until } });
@@ -1190,10 +1190,18 @@ it("a user's try that works at the limit of a model starts nothing that waits in
   await failure(send('A', 'one'));
   await send('A', 'the job');
   await h.waitFor(() => prompts('A').length === 1 && h.chat('A').state === 'account_limit', 'its cut turn waits');
-  h.scripts.set('B', () => 'done');
-  await failure(send('B', 'one'));
-  await send('B', 'only B may spend');
-  await h.waitFor(() => done('B') === 1, 'the try');
+  if (how.startsWith('typed')) {
+    h.proc('B').emit({ type: 'typed', text: 'only B may spend' });
+    await wait();
+    h.proc('B').emit({ type: 'works' });
+    h.proc('B').emit({ type: 'turn_end', resultText: 'done', usage: { costUsd: 0, inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, contextTokens: null, contextWindow: null } });
+    await h.waitFor(() => h.chat('B').state === 'finished_unread', 'the try');
+  } else {
+    h.scripts.set('B', () => 'done');
+    await failure(send('B', 'one'));
+    await send('B', 'only B may spend');
+    await h.waitFor(() => done('B') === 1, 'the try');
+  }
   await wait(300);
   expect([h.chat('A').state, prompts('A').length]).toEqual(['account_limit', 1]);
   expect(told().filter((t) => t.includes('can work again'))).toEqual([]);
