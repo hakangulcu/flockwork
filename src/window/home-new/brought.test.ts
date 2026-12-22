@@ -196,3 +196,19 @@ it('has Allow only beside the command that is open to its end', () => {
   const first = change(s, 'h-units', { step: null, state: 'needs_permission', found: null });
   expect(draw(reduce(first, { type: 'transcript', event: { chatId: 'h-units', seq: 9, at: ago(30), item: { type: 'permission_request', requestId: 'r2', tool: 'Bash', input: { command: 'npm test' } } } })).filter((x) => x.buttons.includes('Allow'))).toHaveLength(1);
 });
+
+it('names who ended with a question below who waits, not among what came out, until he has seen it', () => {
+  const { s, since } = day('asks');
+  const home = (x: ClientState) => homeNow(modelOf(x), pieces(x), since);
+  expect(home(s).ended.map((x) => [x.chatId, x.text])).toEqual([
+    ['h-ends', 'Shall I also rename them in the export, which two customers read by the old names?'],
+    ['h-ends-tr', 'Eskisini silmek için onayını bekliyorum.'],
+  ]);
+  // Each alone, and both in one task that rests.
+  const task = reduce(s, { type: 'task', task: { ...s.app!.tasks.find((t) => t.id === 't-pdf')!, id: 't-two', coderChatId: null } });
+  const two = change(change(task, 'h-ends', { taskId: 't-two' }), 'h-ends-tr', { taskId: 't-two' });
+  for (const x of [s, two]) expect(besides(home(x).pieces, [], null, NOW).out.some((o) => o.thing.kind === 'chat' && o.thing.id.startsWith('h-ends'))).toBe(false);
+  const seen = change(s, 'h-ends', {}, { ends: undefined });
+  expect(home(seen).ended.map((x) => x.chatId)).toEqual(['h-ends-tr']);
+  expect(besides(home(seen).pieces, [], null, NOW).out.some((x) => x.thing.kind === 'chat' && x.thing.id === 'h-ends')).toBe(true);
+});

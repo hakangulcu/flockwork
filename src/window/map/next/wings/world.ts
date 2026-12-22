@@ -5,7 +5,7 @@ import { asksHim, atWork, talks, teams, wordsOf, works, type MapAgent, type MapC
 import type { Chat as Protocol, Id, Message, TranscriptEvent } from '../../../../shared/protocol';
 import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Squad, type Talk, type Trip, type Wing, isSilent, one } from './model';
 import { clockOf } from '../../../calm/parts';
-import { chatSays, modelOn, nameIn, nameOf, nameParts, usedUp } from '../../../../shared/says';
+import { chatSays, lineOf, modelOn, nameIn, nameOf, nameParts, usedUp } from '../../../../shared/says';
 import { beyondOf, farKey } from './beyond';
 import { clean } from './text';
 
@@ -152,7 +152,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
       // The same sentence as on the other pages, and before it what it said earlier.
       const line = chatSays(now1 as Protocol);
       const all = saysOf(transcripts[c.id]);
-      const says = line?.kind === 'said' && line.at ? [...all.filter((x) => x.at < Date.parse(line.at!)), { at: Date.parse(line.at), text: line.text }] : all;
+      const says = line?.kind === 'said' && line.at ? [...all.filter((x) => x.at < Date.parse(line.at!)), { at: Date.parse(line.at), text: line.asks ? lineOf(line) : line.text }] : all;
       c.says = says.length || !now1.step?.text ? says : [{ at: time(now1.step.since) ?? now, text: now1.step.text }];
       const order = orders.get(c.id);
       const typed = now1.words?.asked; // also what he wrote to it outside the app

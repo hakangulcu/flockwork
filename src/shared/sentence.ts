@@ -23,8 +23,8 @@ const ITEM = /^(\s*)(?:[-*+•]|\d{1,3}[.)])\s+(?:\[[xX]\]\s+)?/;
 const OPEN_ITEM = /^\s*(?:(?:[-*+•]|\d{1,3}[.)])\s+)?(?:\[ ?\]|[☐⬜])\s*/u; // a point that is not done says nothing about what is
 const COLON = /[:：]\s*[*_]*\s*$/;
 
-function blocksOf(text: string): Block[] {
-  const lines = text.slice(0, READ).replace(/<!--(?:(?!<!--)[\s\S])*?-->|<system-reminder>(?:(?!<system-reminder>)[\s\S])*?<\/system-reminder>/g, '').split(/\r?\n/);
+function blocksOf(text: string, read = READ): Block[] {
+  const lines = text.slice(0, read).replace(/<!--(?:(?!<!--)[\s\S])*?-->|<system-reminder>(?:(?!<system-reminder>)[\s\S])*?<\/system-reminder>/g, '').split(/\r?\n/);
   const out: Block[] = [];
   let open: Block | null = null;
   let fence = '';
@@ -228,4 +228,51 @@ export function orderOf(order: string): Found | null {
     text = rest;
   }
   return sentenceOf(text.replace(LONG_PATH, (all, path: string) => path.split('/').filter(Boolean).at(-1) ?? all), true);
+}
+
+/* ---------- a question at the end ---------- */
+
+// The same as a question in words. In what it quotes they ask nothing.
+const WAITS_FOR_WORD =
+  /(?<!\b(?:not|no longer|never|was|were|without) |n't )\bwaiting for your (?:yes|word|answer)\b|\bi(?:'ll| will)? wait for your (?:yes|word|answer)\b|(?:onayını|cevabını|yanıtını)(?:zı)? bekliyorum(?![\p{L}])|söylersen(?:iz)? başlarım(?![\p{L}])/u;
+const FILE_LINK = /^[*_\s]*\[[^[\]]+\]\((?!https?:)[^()\s]+\)/;
+const QUOTED = /"[^"]*"|“[^”]*”|«[^»]*»|(?<!\p{L})['‘][^'’]*['’](?!\p{L})/gu;
+
+const READ_END = 8_000; // of a long text: a question at its end stands there
+const QUOTE_SIGN = /^\s*(?:>\s?)+/;
+
+// The end of a text from the beginning of a line, and inside the code block that it stands in.
+function endOf(text: string): string {
+  if (text.length <= READ_END) return text;
+  const from = text.indexOf('\n', text.length - READ_END) + 1 || text.length - READ_END;
+  let fence = '';
+  for (const line of text.slice(0, from).split('\n')) {
+    const bare = line.replace(QUOTE_SIGN, '');
+    const mark = FENCE.exec(bare)?.[1];
+    if (mark && !fence) fence = mark;
+    else if (mark && mark[0] === fence[0] && mark.length >= fence.length && !bare.replace(FENCE, '').trim()) fence = '';
+  }
+  return `${fence && `${fence}\n`}${text.slice(from)}`;
+}
+
+// The last sentence, whole, when a text ends with a question or says that it waits for the user's word. What stands behind it
+// and is no sentence of its own does not count: code, tables, quotes and lists of files. Nor does a list that it stands right
+// above: one chooses from it. A title over a list or a table asks nobody.
+export function askedAtEnd(text: string): string | null {
+  const end = endOf(text).trimEnd();
+  const blocks = blocksOf(end, Infinity).filter((b) => /[\p{L}\p{N}]/u.test(b.text) && !(b.item && (FILE_LINK.test(b.text) || PATH_FIRST.test(plain(b.text)))));
+  const last = blocks.findLast((b) => b.kind !== 'quote');
+  if (!last) return null;
+  const own = asksIn(last);
+  if (own) return last.kind === 'heading' && !end.endsWith(last.text.trim()) ? null : own;
+  const above = last.item ? blocks[blocks.findLastIndex((b) => !b.item)] : undefined;
+  return above?.kind === 'text' ? asksIn(above) : null;
+}
+
+function asksIn({ text }: Block): string | null {
+  const sentence = sentencesIn(plain(text.slice(-READ_BLOCK))).flatMap((s) => s.split(/(?<=[。！？])/)).findLast((s) => /[\p{L}\p{N}]/u.test(s))?.trim();
+  if (!sentence) return null;
+  // One that stands in quotation marks or in `code` is somebody else's.
+  const asks = /[?？][)\]]*$/.test(sentence) && !/[?？]`+[^\p{L}\p{N}]*$/u.test(text);
+  return asks || WAITS_FOR_WORD.test(lower(sentence).replace(QUOTED, '')) ? short(sentence) : null;
 }

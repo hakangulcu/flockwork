@@ -6,7 +6,7 @@ import { cutOf, ENDED_HERE, INTERRUPTED_HERE, INTERRUPTED_THERE, OTHER_SESSION }
 import { OWN_REQUESTS, type Chat, type ChatAgent, type ChatWords, type Id, type IsoTime, type Message, type TranscriptItem } from './protocol.js';
 import { ownWords, withoutNote } from './own-words.js';
 import { modelLimitLabel } from './models.js';
-import { orderOf, plain, sentenceOf, short } from './sentence.js';
+import { askedAtEnd, orderOf, plain, sentenceOf, short } from './sentence.js';
 
 /* ---------- the sentence ---------- */
 
@@ -25,6 +25,7 @@ export interface Says {
   before?: true; // it answered after this, but with no more than "Understood." or a table: put the age behind it
   to?: string; // the text is only "No." or "Done.": this is what it answers
   over?: { chatId: Id; at: IsoTime }; // of a task: that chat only said that it is ready, so these are the words of the one who did it
+  asks?: true; // said: its last message ended with this question, and nobody wrote to it since
   byChat?: true; // you-asked, to: not the user asked it, but a command of another chat
 }
 
@@ -41,6 +42,7 @@ export const usedUp = (until: string): string => `used up${until ? ` until ${unt
 export const modelOn = (model: string | null | undefined, account: string): string => (model ? `${modelLimitLabel(model)} on ${account}` : account);
 
 const agentsOf = (c: Chat, state: ChatAgent['state']): ChatAgent[] => (c.agents ?? []).filter((a) => a.state === state);
+const rests = (c: Chat): boolean => c.state === 'idle' || c.state === 'finished_unread';
 const works = (c: Chat): boolean => ['starting', 'working', 'waiting_for_chat', 'needs_permission', 'asked_you'].includes(c.state) || agentsOf(c, 'working').length > 0;
 const asksOutside = (c: Chat): boolean => (!!c.found || c.openElsewhere) && c.step?.text === WAITS_FOR_USER;
 
@@ -69,10 +71,20 @@ function failedNow(c: Chat, { now = Date.now(), account, until }: Around): Omit<
   return null;
 }
 
+// The question that its last message to the user ended with, while it rests. It keeps nothing standing still, so it is no
+// 'asks'. Not once its terminal is closed: nobody can answer there. The Claude app keeps a chat whose CLI it has ended.
+export function endedAsking(c: Chat): NonNullable<ChatWords['ends']> | null {
+  const { ends, failed, answeredAt, orderAt = '' } = c.words ?? {};
+  // A version that does not know of it keeps it while the chat goes on.
+  return ends && ends.at === answeredAt && ends.at >= orderAt && !failed && rests(c) && !works(c) && (!c.closedAt || c.found === 'claude_app') && !c.quietSince && c.found !== 'command' && !asksNow(c) ? ends : null;
+}
+
 // Null: nobody has said anything yet, not even an order.
 export function chatSays(c: Chat, around: Around = {}): Says | null {
   const first = asksNow(c) ?? failedNow(c, around);
   if (first) return { ...first, text: c.taskId && !first.quoted ? first.text.replace(/^It (?=wants |has |asks )/, () => `${c.name} `) : first.text, chatId: c.id }; // in a task one must know who
+  const ends = endedAsking(c);
+  if (ends) return { kind: 'said', text: ends.text, at: ends.at, quoted: true, chatId: c.id, asks: true };
   const { said, asked, orderAt = '', answeredAt = '', shortAt = '' } = c.words ?? {};
   const by = asked?.byChat ? { byChat: true as const } : {};
   const toThat = !!said && !!asked && asked.at === orderAt && said.at >= orderAt;
@@ -95,6 +107,7 @@ const AGED = 10 * 60_000; // what it said while it works is news for so long
 export function lineOf(s: Says, { now = Date.now(), clock }: Around = {}): string {
   if (s.kind === 'you-asked') return `${s.byChat ? 'It was asked' : 'You asked'}: ${s.text}`;
   if (s.kind !== 'said' || !s.at) return s.text;
+  if (s.asks) return `Ended with a question: ${s.text}`;
   if (s.to) return `Its answer to “${s.to}”: ${s.text}`;
   if (s.old) return `Its last answer, ${clock?.(s.at) ?? `${span(now - Date.parse(s.at))} ago`}: ${s.text}`;
   return s.before || (s.goesOn && now - Date.parse(s.at) >= AGED) ? `${s.text} (${span(now - Date.parse(s.at))} ago)` : s.text;
@@ -113,7 +126,8 @@ export const onlyReady = (text: string): boolean => ONLY_READY.some((r) => r.tes
 export function taskSays(chats: readonly Chat[], messages: readonly Message[] = [], around: Around = {}): Says | null {
   const all = chats.flatMap((c) => chatSays(c, around) ?? []);
   const oldest = (kind: Says['kind']) => all.filter((s) => s.kind === kind).sort((a, b) => (a.at ?? '').localeCompare(b.at ?? ''))[0];
-  const first = oldest('asks') ?? oldest('failed');
+  const ended = all.filter((s) => s.asks).sort((a, b) => a.at!.localeCompare(b.at!))[0];
+  const first = oldest('asks') ?? oldest('failed') ?? ended;
   if (first) return first;
   const ids = new Set(chats.map((c) => c.id));
   const goesOn = chats.some(works);
@@ -219,7 +233,8 @@ function questionIn(questions: unknown): string | null {
 
 // Its words after one more line of its transcript. The same object when nothing changed that a page shows (`calls` and `seq`
 // change in place: they go out with the next step). byChat: a command of another chat runs it, so no prompt is the user's.
-export function heard(was: ChatWords | undefined, item: TranscriptItem, at: IsoTime, seq: number, byChat = false): ChatWords {
+// forUser: whether its turn is for the user. Missing: nobody knows, so it is for who wrote to it last.
+export function heard(was: ChatWords | undefined, item: TranscriptItem, at: IsoTime, seq: number, byChat = false, forUser?: boolean): ChatWords {
   const w = was ?? { seq };
   w.seq = seq;
   switch (item.type) {
@@ -234,9 +249,12 @@ export function heard(was: ChatWords | undefined, item: TranscriptItem, at: IsoT
     }
     case 'assistant_text': {
       if (!item.text.trim()) return w;
-      const found = sentenceOf(withoutNote(item.text));
-      const { failed: _failed, ...rest } = w;
+      const text = withoutNote(item.text);
+      const found = sentenceOf(text);
+      const { failed: _failed, ...rest } = unasked(w);
       const next: ChatWords = { ...rest, answeredAt: at };
+      const ends = item.goesOn || byChat || !(forUser ?? w.orderBy !== 'chat') ? null : askedAtEnd(text);
+      if (ends) next.ends = { id: `ends:${seq}`, text: ends, at };
       const weak = !found || found.kind === 'heard' || found.kind === 'announces';
       if (weak && found?.kind !== 'announces') next.shortAt = at;
       if (found && (!weak || !w.said || w.said.weak)) next.said = { text: found.text, at, ...(item.goesOn ? { midWork: true as const } : {}), ...(weak ? { weak: true as const } : {}), ...(found.kind === 'verdict' ? { verdict: true as const } : found.kind === 'word' ? { word: true as const } : {}) };
@@ -248,7 +266,8 @@ export function heard(was: ChatWords | undefined, item: TranscriptItem, at: IsoT
       if (item.subagentOf) return w;
       const question = QUESTIONS.has(item.name) ? questionIn((toolArgs(item.input) as { questions?: unknown }).questions) : null;
       const said = w.said && !w.said.midWork && w.said.at >= (w.orderAt ?? '') ? { said: { ...w.said, midWork: true as const } } : {};
-      return question ? { ...w, ...said, asks: { text: question, at, id: item.callId } } : 'said' in said ? { ...w, ...said } : w;
+      const on = unasked(w);
+      return question ? { ...on, ...said, asks: { text: question, at, id: item.callId } } : 'said' in said ? { ...on, ...said } : on;
     }
     case 'tool_result':
       if (w.calls) w.calls = w.calls.filter((c) => c.id !== item.callId);
@@ -288,7 +307,7 @@ export function heard(was: ChatWords | undefined, item: TranscriptItem, at: IsoT
 // It was asked something new: what it asked and what failed before is over. The app's own request outlives the turn.
 function asked(w: ChatWords): ChatWords {
   ownCallsOver(w);
-  const { asks, failed: _failed, ...rest } = w;
+  const { asks, failed: _failed, ...rest } = unasked(w);
   return asks?.own ? { ...rest, asks } : rest;
 }
 // Those of its agents go on after its turn.
@@ -304,5 +323,14 @@ const closed = (w: ChatWords, id: Id): ChatWords => {
   const { asks: _asks, ...rest } = w;
   return rest;
 };
+// It went on, or somebody wrote to it, after the question that its message ended with.
+function unasked(w: ChatWords): ChatWords {
+  if (!w.ends) return w;
+  const { ends: _ends, ...rest } = w;
+  return rest;
+}
 // A turn that did not end by itself has no result.
-const cut = (w: ChatWords): ChatWords => (w.said && !w.said.midWork && w.said.at >= (w.orderAt ?? '') ? { ...w, said: { ...w.said, midWork: true } } : w);
+const cut = (was: ChatWords): ChatWords => {
+  const w = unasked(was);
+  return w.said && !w.said.midWork && w.said.at >= (w.orderAt ?? '') ? { ...w, said: { ...w.said, midWork: true } } : w;
+};
