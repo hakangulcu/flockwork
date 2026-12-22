@@ -104,6 +104,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   }, [finds]);
   const [toast, setToast] = useState<Toast | null>(null);
   const [undos, setUndos] = useState<Toast[]>([]); // one per removal, newest first: each keeps its Undo for its whole time
+  const removed = undos.find((t) => t.pause); // Cmd+Z brings it back, before what was moved on the map (which has its own steps)
   const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project' | 'first' | 'remove'>('dialog', '');
   const [removing, setRemoving] = useSession<Id | null>('removing', null); // the project that 'remove' asks about
   const [recordOf, setRecordOf] = useState<Id | null>(null); // the project that a record is asked of
@@ -733,9 +734,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         }
         case 'zoom':
         case 'undo': {
-          if (hit.kind === 'undo' && undos[0]) {
+          if (hit.kind === 'undo' && removed) {
             e.preventDefault();
-            return undos[0].undo?.(); // what was removed just now, before what was moved on the map
+            return removed.undo?.();
           }
           if (!mapShows || (NEXT && hit.kind === 'undo')) return; // nothing is carried by hand on the new map
           e.preventDefault();
@@ -992,11 +993,11 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         </div>
       )}
       <div className="undos">
-        {undos.map((t, i) => (
+        {undos.map((t) => (
           <div key={t.id} className="toast" role="status" onMouseEnter={t.pause} onMouseLeave={t.resume} onFocus={t.pause} onBlur={t.resume}>
             <span>{t.text}</span>
-            <Button small aria-keyshortcuts={i ? undefined : 'Meta+Z'} onClick={t.undo}>
-              Undo{!i && <kbd>⌘Z</kbd>}
+            <Button small aria-keyshortcuts={t === removed ? 'Meta+Z' : undefined} onClick={t.undo}>
+              Undo{t === removed && <kbd>⌘Z</kbd>}
             </Button>
           </div>
         ))}

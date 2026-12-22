@@ -208,9 +208,10 @@ export function Menu({ label, items, at, onClose }: { label: string; items: read
 
 /* ---------- state, number, account ---------- */
 
+// says: no word stands beside it, so a screen reader reads its title.
 // The sign of a state: model.outcome(c).is, model.dot(c), taskSummary(…).dot, agentDot(a). Its word stands beside it, or is its title.
-export function Sign({ is, title }: { is: Shape; title?: string }) {
-  return <i className={'ui-sign ' + is} title={title} {...(title && { role: 'img', 'aria-label': title })} />;
+export function Sign({ is, title, says }: { is: Shape; title?: string; says?: boolean }) {
+  return <i className={'ui-sign ' + is} title={title} {...(says && title && { role: 'img', 'aria-label': title })} />;
 }
 export function Word({ is, children }: { is: Shape; children: ReactNode }) {
   return <span className={'ui-word ' + is}>{children}</span>;

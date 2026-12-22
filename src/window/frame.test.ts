@@ -32,8 +32,8 @@ describe('the tabs', () => {
   });
 
   it('say their state and their number in words to who does not see the sign', () => {
-    const said = [...bar('p1').matchAll(/<button[^>]*role="tab".*?<\/button>/g)].map((m) => [...m[0].matchAll(/role="img" aria-label="([^"]*)"/g)].map((x) => x[1]));
-    expect(said).toEqual([[], [], ['A chat works here', '2 need you'], ['Done']]);
+    const said = [...bar('p1').matchAll(/<button[^>]*role="tab"[^>]*?aria-label="([^"]*)"/g)].map((m) => m[1]);
+    expect(said).toEqual(['Shop, 2 need you, working', 'Scripts, done']);
   });
 
   it('are green where a chat works, and nowhere while the engine is not connected', () => {

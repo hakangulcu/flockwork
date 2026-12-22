@@ -681,7 +681,7 @@ function Call({ t, run, open: first }: { t: ToolCall; run: Run; open: boolean })
   return (
     <div className="trail-f">
       <button className="trail-c" aria-expanded={open} title={text} onClick={() => setOpen(!open)}>
-        <Sign is={CALL_SIGN[t.status]} title={{ running: 'Running', ok: 'Done', failed: 'Failed', stopped: 'Stopped before it finished' }[t.status]} />
+        <Sign says is={CALL_SIGN[t.status]} title={{ running: 'Running', ok: 'Done', failed: 'Failed', stopped: 'Stopped before it finished' }[t.status]} />
         <code>
           {callKind(t.name, t.input) === 'tool' && `${toolName(t.name)} `}
           {text}

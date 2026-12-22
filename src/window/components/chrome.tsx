@@ -133,7 +133,7 @@ export function Tree(props: {
             title={`${t.name}: ${chatsTitle(tChats, 'in this task')}${t.merged ? `, merged into ${t.baseBranch}` : ''}`}
             onClick={pickTask}
           >
-            {isFolded ? <Sign is={sum.dot} title={sum.needCount || sum.badCount ? undefined : shapeWord(sum.dot)} /> : <Icon name="branch" />}
+            {isFolded ? <Sign says is={sum.dot} title={sum.needCount || sum.badCount ? undefined : shapeWord(sum.dot)} /> : <Icon name="branch" />}
             <span className="n">{t.name}</span>
             {isFolded && sum.needCount > 0 && (
               <Chip
@@ -310,7 +310,7 @@ export function Tree(props: {
                     title={chatsTitle(l, `in ${p.name}`)}
                     onClick={() => props.onGo(p.id)}
                   >
-                    <Sign {...projectSign(model, l)} />
+                    <Sign says {...projectSign(model, l)} />
                     <span className="n">{p.name}</span>
                     <span className="q">{chatsText(l.length)}</span>
                   </button>
