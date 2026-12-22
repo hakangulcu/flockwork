@@ -237,7 +237,7 @@ function follow(m: Model): void {
   else if (o) reveal(m, o.X, o.Y, half(m), covered, (o.h ?? 0) / 2);
   else if (t) reveal(m, Math.max(t.a.X, t.b.X), (t.a.Y + t.b.Y) / 2, half(m), covered);
   const far = m.beyond.find((f) => farKey(f) === id);
-  if (far) reveal(m, far.here.X, far.here.Y, half(m), covered);
+  if (far) reveal(m, far.here.X, farY(far), half(m), covered);
 }
 const roomOf = (m: Model) => `${m.VW} ${m.VH}`;
 // wide, high: half of its width and height on the map.
