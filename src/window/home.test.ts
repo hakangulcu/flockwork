@@ -238,7 +238,7 @@ describe('the line under the title', () => {
       return [homeOf(m, none, ago(0)).line.split(' at work')[0], /(\S+)\s+at work/.exec(line)![1]];
     };
     expect(both({})).toEqual(['One chat is', '1']);
-    expect(both({ needs: [{ id: 'n1', what: 'Sign in to npm', mergeOf: null, at: ago(3) }] })).toEqual(['Nothing is', 'Nothing']);
+    expect(both({ needs: [{ id: 'n1', what: 'Sign in to npm', mergeOf: null, at: ago(3) }] })).toEqual(['Nothing else is', 'Nothing']);
     const silent = { ...chat, quietSince: ago(9) };
     expect(both(silent, [troubleOf(silent)!])).toEqual(['One chat is', '1']);
   });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { stillWaits } from '../../shared/messages';
 import type { AppState, ChatState, EngineEvent, Message } from '../../shared/protocol';
 import { makeDemo } from '../demo/data';
 import { MESSAGE_CAP, initialState, oldestInLine, reduce, type ClientAction, type ClientState } from './reducer';
@@ -60,8 +61,9 @@ describe('reduce', () => {
 
     const many = Array.from({ length: MESSAGE_CAP }, (_, i) => ({ type: 'message', message: msg(`b${i}`, '2026-12-17T13:00:00Z') }) as const);
     const full = apply(answered, ...many);
-    expect(app(full).messages).toHaveLength(MESSAGE_CAP);
-    expect(app(full).messagesHidden).toBe(hidden + app(answered).messages.length);
+    const waits = app(answered).messages.filter(stillWaits).length;
+    expect(app(full).messages).toHaveLength(waits + MESSAGE_CAP);
+    expect(app(full).messagesHidden).toBe(hidden + app(answered).messages.length - waits);
   });
 
   it('takes a found chat that left off the map, and what found chats wrote before is not live news', () => {
