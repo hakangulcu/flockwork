@@ -1118,7 +1118,8 @@ class GeminiChat implements ChatProcess {
     const extras = this.toolExtras.get(u.toolCallId);
     this.toolExtras.delete(u.toolCallId);
     let text = contentText(u.content) || (typeof u.rawOutput === 'string' ? u.rawOutput : u.rawOutput != null ? JSON.stringify(u.rawOutput) : '');
-    const ok = u.status === 'completed' && !exitedNonzero(u, text);
+    const exitCode = exitCodeOf(u, text);
+    const ok = u.status === 'completed' && !exitCode;
     if (extras?.notes.length) text = [text, ...extras.notes].filter(Boolean).join('\n');
     this.item({
       type: 'tool_result',
@@ -1127,6 +1128,7 @@ class GeminiChat implements ChatProcess {
       text,
       ...(extras?.images.length ? { images: extras.images } : {}),
       ...(extras?.diffs.length ? { diffs: extras.diffs } : {}),
+      ...(exitCode ? { exitCode } : {}),
     });
     const invoked = this.invoked.get(u.toolCallId);
     if (!invoked) return;
@@ -1188,9 +1190,7 @@ function choose(options: acp.PermissionOption[], allow: boolean): acp.RequestPer
 }
 
 // agy marks a shell command "completed" when it ran, whatever it exited with: a nonzero exit is a failure.
-function exitedNonzero(u: Json, text: string): boolean {
+function exitCodeOf(u: Json, text: string): number {
   const code = u.rawOutput && typeof u.rawOutput === 'object' ? (u.rawOutput.exitCode ?? u.rawOutput.exit_code) : undefined;
-  if (typeof code === 'number') return code !== 0;
-  const said = /^Command exited with code (-?\d+)/.exec(text.trimStart());
-  return said !== null && Number(said[1]) !== 0;
+  return typeof code === 'number' ? code : Number(/^Command exited with code (-?\d+)/.exec(text.trimStart())?.[1] ?? 0);
 }
