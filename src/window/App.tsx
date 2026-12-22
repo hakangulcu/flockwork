@@ -324,7 +324,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   // Every chat tells the window what it does, for days: of those that nobody looks at only the newest lines stay.
   const letGo = useRef(new Set<Id>());
   useEffect(() => {
-    if (status !== 'open') return;
+    if (status !== 'open' || demo !== null) return; // the demo gives all lines at once, so it would ask for ever
     for (const id of tooLong(client.transcripts, reading.current)) {
       if (letGo.current.has(id)) continue;
       letGo.current.add(id);
@@ -334,7 +334,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         .catch(() => {})
         .finally(() => letGo.current.delete(id));
     }
-  }, [client.transcripts, panel, sel, status, lines]);
+  }, [client.transcripts, panel, sel, status, lines, demo]);
 
   // A chat that finishes while you look at it is read.
   useEffect(() => {
