@@ -25,6 +25,7 @@ export function OrchLines() {
     <>
       <Line
         setting="orch"
+        hint="Type orch claude or orch agy in the folder of a project, and type in either place."
         words={
           <>
             The <code>orch</code> command opens a chat here and in your terminal at once
