@@ -38,9 +38,9 @@ afterEach(async () => {
   fs.rmSync(home, { recursive: true, force: true });
 });
 
-const start = async () => {
+const start = async (more: Parameters<typeof startHarness>[0] = {}) => {
   const accounts = ACCOUNTS.map((a) => (a.name === 'Claude Personal' ? { ...a, configDir: path.join(home, '.claude-personal') } : a));
-  h = await startHarness({ home, dataDir: path.join(home, 'data'), accounts, processes: () => processes, openElsewhereCheckMs: 20, followPollMs: 20, now: () => clock });
+  h = await startHarness({ home, dataDir: path.join(home, 'data'), accounts, processes: () => processes, openElsewhereCheckMs: 20, followPollMs: 20, now: () => clock, ...more });
 };
 const folder = (name: string) => {
   fs.mkdirSync(path.join(home, name), { recursive: true });
@@ -407,6 +407,43 @@ it('ends the agents of a chat with its terminal, and takes none of them for aliv
   expect(h.chat('Fix the login')).toMatchObject({ found: null, openElsewhere: true });
   expect(agents('Fix the login')).toEqual(['- > a: working, Running ls']);
   expect(await steps('Fix the login')).toEqual(all);
+});
+
+it('is not quiet while an agent of it writes, whatever that is, and is once they all rest, also after a restart', async () => {
+  const dir = repo('code/app');
+  clock = Math.ceil(clock / 1_000) * 1_000; // a file's time as it is set below
+  const opts = { quietMs: 5_000, quietCheckMs: 10 };
+  const quiet = () => h.chat('Fix the login').quietSince;
+  const thinks = (uuid: string) => ({ type: 'assistant', uuid, message: { model: 'claude-opus-5-5', stop_reason: null, content: [{ type: 'thinking', thinking: 'Hm.' }] } });
+  write(fileOf('s-1', dir), said(dir, 'u1', 'Fix the login'), calls('c-a', 'Agent', { description: 'x' }));
+  await open('s-1', dir, '', { status: 'busy' });
+  agentOf('s-1', dir, 'a', { toolUseId: 'c-a' }).does(calls('c-b', 'Agent', { description: 'x' }));
+  const b = agentOf('s-1', dir, 'b', { toolUseId: 'c-b', parentAgentId: 'a', spawnDepth: 2 });
+  await start(opts);
+  await h.waitFor(() => h.chat('Fix the login'), 'the chat');
+  await saw('Fix the login', ['- > a: working, Running a subagent', 'a > b: working, Thinking']);
+  clock += 10_000;
+  await h.waitFor(quiet, 'nobody writes');
+  h.events.length = 0;
+  await looks();
+  expect(h.events.filter((e) => e.type === 'chat')).toEqual([]); // the card stays as it is
+  b.does(thinks('b-1'));
+  b.wrote(clock);
+  await h.waitFor(() => !quiet(), 'a sign of the agent of an agent');
+
+  // While the app was closed it wrote once more, and then nothing.
+  await h.close(true);
+  const last = clock + 60_000;
+  b.does(thinks('b-2'));
+  b.wrote(last);
+  clock = last + 3_000;
+  await start(opts);
+  await saw('Fix the login', ['- > a: working, Running a subagent', 'a > b: working, Thinking']);
+  await looks();
+  expect(quiet()).toBeNull();
+  clock += 3_000;
+  await h.waitFor(quiet, 'quiet again');
+  expect([...new Set(h.events.flatMap((e) => (e.type === 'chat' && e.chat.quietSince) || []))]).toEqual([new Date(last).toISOString()]);
 });
 
 it('never finds again what the user removed, and the switch takes all found chats off the map and back', async () => {

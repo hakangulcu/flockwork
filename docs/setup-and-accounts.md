@@ -8,7 +8,7 @@ Reference for running Orchestrator, managing accounts and limits, checking where
 - Node.js 22.13 or newer, and npm.
 - git, for tasks (each task has its own git branch and worktree).
 - Claude Code (`claude`), installed and signed in. Install it as Anthropic's "Set up Claude Code" page says, then run `claude` in a terminal and type `/login`. Tested with Claude Code `2.1.352` to `2.1.354`; other versions usually work, and Settings tells you when yours is not a tested one.
-- Optional: the Antigravity CLI (`agy`) for Gemini chats, from Google's Antigravity page, signed in with `agy`. Tested with `agy` `1.6.0` and `1.6.1`.
+- Optional: the Antigravity CLI (`agy`) for Gemini chats, from Google's Antigravity page, signed in with `agy`. Tested with `agy` `1.6.0`, `1.6.1` and `1.6.2`.
 
 The app never installs or updates a CLI for you, never asks for, reads, stores or logs passwords, tokens or one-time codes, and never handles billing. **Sign in** and **Sign out** in Settings run your own `claude` or `agy` CLI directly in a terminal of its own.
 

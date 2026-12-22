@@ -42,7 +42,7 @@ export function heldByDrag(f: () => void): boolean {
   return !!waits;
 }
 
-// The width the map is laid out for: a panel beside it, or one over it, moves nothing on it.
+// The width beside the list: the map is put in order again when it changes, and not when a panel opens beside or over it.
 export const mapWidth = (windowWidth: number, tree: boolean) => windowWidth - (tree && windowWidth > NO_TREE ? TREE : 0);
 
 // `wanted` can be anything a broken or old store holds.

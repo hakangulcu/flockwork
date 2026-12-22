@@ -517,6 +517,24 @@ it('at the account\'s limit the card says so, and the next message closes the CL
   await answered('done: LIMIT\n\nworks'); // what met the limit goes with it: the model never had it
 });
 
+it('a message that the CLI read and answered in a prompt of its own is not given again when a later one of the same turn meets the limit', async () => {
+  await begin();
+  await send('AGENTS');
+  await h.waitFor(() => h.chat('A').agents?.length, 'the agents');
+  await send('SOON two');
+  await h.waitFor(() => prompts().includes('SOON two'), 'the CLI has it');
+  letAgentsEnd();
+  await until('the first answer', async () => (await said()).includes('done: AGENTS'));
+  expect(status('SOON two')).toBe('queued'); // no word says yet that the model has read it
+  await send('LIMIT');
+  await h.waitFor(() => h.chat('A').state === 'needs_permission', 'the question');
+  await keys('y');
+  await h.waitFor(() => h.chat('A').state === 'account_limit', 'the limit');
+  expect(status('SOON two')).toBe('delivered');
+  await send('works');
+  await answered('done: LIMIT\n\nworks');
+});
+
 it('at a single-model limit on a screen the account stays free and switching model resumes the work', async () => {
   await begin();
   await h.cmd({ type: 'set_model', chatId: h.chat('A').id, model: 'fable' });

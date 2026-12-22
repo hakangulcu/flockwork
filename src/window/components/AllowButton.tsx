@@ -1,8 +1,8 @@
 // The buttons that answer a request of a chat (Allow, Deny, those of a question), and those that do something with a chat or
 // a task and can change while the user looks (Stop, Restart, Move, Merge …). A double click, a held key, or a press that was
 // meant for what stood there before does nothing.
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { ALLOW_HOLD_MS, getLastAllowAt, markAllowAt, mayAllow } from '../allowGuard';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { ALLOW_HOLD_MS, getLastAllowAt, markAllowAt, mayAllow, standing, type Place, type Stood } from '../allowGuard';
 import { Button, type ButtonKind } from './parts';
 
 export interface AllowButtonProps {
@@ -11,6 +11,30 @@ export interface AllowButtonProps {
   small?: boolean;
   disabled?: boolean; // its end was not seen yet
   onAllow(): void;
+}
+
+// Where it stands on the screen, or null while nobody can see it. Asked first whether it shows: to measure what is hidden would
+// lay out all that is hidden with it.
+function placeOf(el: Element): Place | null {
+  if (!el.checkVisibility({ visibilityProperty: true })) return null;
+  const { left, top, right, bottom } = el.getBoundingClientRect();
+  return [left * devicePixelRatio, top * devicePixelRatio, right * devicePixelRatio, bottom * devicePixelRatio];
+}
+
+// A card, its area, the whole map or a list can move one of these buttons, and none of them tells it. So all that are there
+// are looked at all the time, not only at the press: when one came to rest is what counts, and no press is needed to find out.
+const EVERY = 50; // ms
+const all = new Set<() => void>();
+let ticks: ReturnType<typeof setInterval> | undefined;
+function lookedAt(look: () => void): () => void {
+  all.add(look);
+  ticks ??= setInterval(() => all.forEach((f) => f()), EVERY);
+  return () => {
+    all.delete(look);
+    if (all.size) return;
+    clearInterval(ticks);
+    ticks = undefined;
+  };
 }
 
 export const AllowButton = ({ onAllow, ...rest }: AllowButtonProps) => (
@@ -31,61 +55,26 @@ export function RequestButton({ requestKey, place, small, kind, title, wait, dis
   children: ReactNode;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
-  const shownAt = useRef(Date.now());
-  const prevPos = useRef<{ left: number; top: number } | null>(null);
-  const prevKey = useRef(requestKey);
-  const prevPlace = useRef(place);
+  const stood = useRef<Stood | null>(null);
   const began = useRef<{ key: string; at: number } | null>(null);
   const [armed, setArmed] = useState(false);
-  const [armTick, setArmTick] = useState(0);
-
-  // Reset the hold whenever this button shows a new request, changes slot, or physically moves to a new place.
-  useLayoutEffect(() => {
-    const el = ref.current;
-    const rect = el ? el.getBoundingClientRect() : null;
-    const pos = rect && (rect.width || rect.height) ? { left: Math.round(rect.left), top: Math.round(rect.top) } : null;
-    const moved =
-      !!pos &&
-      !!prevPos.current &&
-      (Math.abs(pos.left - prevPos.current.left) > 2 || Math.abs(pos.top - prevPos.current.top) > 2);
-    const changed = prevKey.current !== requestKey || prevPlace.current !== place;
-    if (pos) prevPos.current = pos;
-    if (changed || moved) {
-      prevKey.current = requestKey;
-      prevPlace.current = place;
-      shownAt.current = Date.now();
-      setArmed(false);
-      setArmTick((n) => n + 1);
-    }
-  });
-
-  // And whenever it comes back: Home and the map stay as they are behind each other, so nothing is drawn again then.
-  useEffect(() => {
-    const el = ref.current!;
-    let hidden = false;
-    const ro = new ResizeObserver(() => {
-      if (hidden && el.offsetWidth) {
-        shownAt.current = Date.now();
-        setArmed(false);
-        setArmTick((n) => n + 1);
-      }
-      hidden = !el.offsetWidth;
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  // Purely visual cue: the actual synchronous gate lives in mayAllow() at press time.
-  useEffect(() => {
-    const wait = Math.max(0, ALLOW_HOLD_MS - (Date.now() - shownAt.current));
-    const t = setTimeout(() => setArmed(true), wait);
-    return () => clearTimeout(t);
-  }, [armTick]);
-
   const key = `${requestKey} ${place ?? ''}`;
-  const begin = () => void (began.current = { key, at: Date.now() });
-  const check = (detail: number, repeat: boolean) =>
-    mayAllow({ shownAt: shownAt.current, lastAllowAt: getLastAllowAt() }, { detail, repeat, key, began: began.current }, Date.now());
+  const now = useRef(key);
+  now.current = key;
+
+  const since = () => (stood.current = standing(stood.current, now.current, placeOf(ref.current!), Date.now()))?.since ?? Date.now();
+  // It only looks as if it waits: what counts is asked at the press.
+  useLayoutEffect(() => {
+    const look = () => setArmed(Date.now() - since() >= ALLOW_HOLD_MS);
+    look();
+    return lookedAt(look);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const begin = () => {
+    since();
+    began.current = { key, at: Date.now() };
+  };
+  const check = (detail: number, repeat: boolean) => mayAllow({ shownAt: since(), lastAllowAt: getLastAllowAt() }, { detail, repeat, key, began: began.current }, Date.now());
 
   return (
     <Button

@@ -58,7 +58,7 @@ import { AGY_UPDATES, NOT_JSON, TurnLines, failedOn, type UnreadableLine } from 
 // What a tool call's content holds so far; kept: each image seen in the call (by its bytes) to its file or note.
 type ToolExtras = { diffs: FileDiff[]; images: ImageRef[]; notes: string[]; kept: Map<string, ImageRef | string> };
 
-export const TESTED_AGY_VERSIONS = ['1.6.0', '1.6.1'];
+export const TESTED_AGY_VERSIONS = ['1.6.0', '1.6.1', '1.6.2'];
 // What agy prints when no one is signed in; matched loosely, as no agy version's exact text is pinned here. Anything
 // else that fails says nothing about the sign-in.
 const SIGNED_OUT = /not (signed|logged) in|please (sign|log) ?in|unauthenticated|not authenticated/i;
@@ -624,7 +624,7 @@ class GeminiChat implements ChatProcess {
       this.item(item);
       if (item.type === 'subagent' && item.status === 'started') this.lookAtAgents(); // also one that was woken: its end may be no line
     };
-    this.agents = new GeminiAgents(brain, options.mcp.name, said, (line) => this.unreadable(line));
+    this.agents = new GeminiAgents(brain, options.mcp.name, said, (line) => this.unreadable(line), () => this.hub.emit({ type: 'alive' }));
     this.permissionMode = options.permissionMode;
     this.instructionsPending = !options.resumeSessionId && options.instructions.trim() !== '';
     child.stderr.on('data', (d) => this.stderr.push(d));
@@ -1057,18 +1057,19 @@ class GeminiChat implements ChatProcess {
     this.lookAtAgents();
   }
 
-  // While its subagents work, or one is still to be found: a few times a second.
+  // While its subagents work, or one is still to be found: a few times a second. Later one of them can be woken.
   private lookAtAgents(): void {
-    if (this.agentsTimer || this.exited) return;
-    this.agentsTimer = setInterval(() => {
+    this.stopLooking();
+    if (this.exited) return;
+    this.agentsTimer = setTimeout(() => {
       this.agents.look();
-      if (!this.agents.busy) this.stopLooking();
-    }, 250);
+      if (this.agents.any) this.lookAtAgents();
+    }, this.agents.busy ? 250 : 2_000);
     this.agentsTimer.unref();
   }
 
   private stopLooking(): void {
-    if (this.agentsTimer) clearInterval(this.agentsTimer);
+    if (this.agentsTimer) clearTimeout(this.agentsTimer);
     this.agentsTimer = null;
   }
 

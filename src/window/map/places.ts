@@ -3,7 +3,6 @@
 import type { Chat, Id } from '../../shared/protocol';
 import { read, write } from '../state/sizes';
 import type { Kept } from './layout';
-import type { FarShown } from './projects';
 import type { Room, View } from './view';
 import type { Unfolded } from './scene';
 
@@ -11,7 +10,6 @@ const FORGET = 10 * 60_000; // away for so long: the map may be put in order aga
 
 interface Place {
   kept?: Kept;
-  far?: FarShown;
   at: number; // when it was last on screen
 }
 const places = new Map<string, Place>();

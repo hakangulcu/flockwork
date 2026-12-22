@@ -193,6 +193,14 @@ export class App extends EventEmitter {
     // The app names a chat outside it after its first words, which hold the test's name for it.
     return [...(this.chats?.values() ?? [])].filter((c) => nameIn(c.name) === name);
   }
+  async wholeTranscript(chatId) {
+    const all = [];
+    for (;;) {
+      const page = await this.command({ type: 'get_transcript', chatId, afterSeq: all.at(-1)?.seq ?? 0 });
+      if (!page.length) return all;
+      all.push(...page);
+    }
+  }
   async allMessages() {
     const all = [];
     for (let before = null; ; ) {

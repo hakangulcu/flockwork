@@ -1,15 +1,13 @@
 /* The map: areas with their cards, the lines between, and what is seen from far. layout.ts places them, MapView.tsx moves
    them all. The heights of a card stand in card.ts, those of an area in layout.ts: both sides go together. */
 .map{flex:1;position:relative;overflow:hidden;cursor:grab;touch-action:none}.map.pan{cursor:grabbing}
-/* Near, no text is under 12 px on the screen: the small one grows a little before the map is seen from far. --least is for the
-   map of all projects, --k for what keeps its size on the screen. */
+/* Near, no text is under 12 px on the screen: the small one grows a little before the map is seen from far. --k is for
+   what keeps its size on the screen. */
 .world{--tiny:var(--small);--k:1;position:absolute;left:0;top:0;transform-origin:0 0;user-select:none;-webkit-user-select:none}.world[data-small]{--tiny:var(--normal)}
-.world.all{--least:12px;--tiny:max(var(--small),var(--least));--plain:max(var(--normal),var(--least));--head:max(var(--title),var(--least));--sign:max(12px,var(--least));font-size:var(--plain);line-height:max(20px,calc(var(--least)*1.4))}
 .world :is(.near,.far){position:absolute;left:0;top:0}
-.world.all .ui-sign{width:var(--sign);height:var(--sign)}.world.all :is(.ui-button,.name){font-size:var(--plain)}.world.all .ui-chip{font-size:var(--tiny)}
 
 /* ---------- the areas ---------- */
-.area,.band,.frame{position:absolute;left:0;top:0;border-radius:var(--r-area);background:var(--area)}
+.area,.frame{position:absolute;left:0;top:0;border-radius:var(--r-area);background:var(--area)}
 /* What changes in one is not laid out in the others. No content-visibility: it would show each of them empty for a frame. */
 .area{contain:layout style}.area:has(.ask-pop){z-index:5}.area.picked{box-shadow:0 0 0 2px var(--fill)}
 .area>header{position:absolute;inset:var(--s16) var(--s16) auto;display:flex;align-items:flex-start;gap:var(--s8);line-height:24px}
@@ -77,13 +75,13 @@
 .chip svg.ic{width:12px;height:18px;color:var(--c)}.chip b{margin-right:var(--s4)}.chip small{font-size:var(--tiny);color:var(--second)}
 .ask{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}.ask.n1{display:block;white-space:nowrap;text-overflow:ellipsis}
 .chip .back{grid-column:1/-1;display:flex;align-items:center;gap:var(--s8);color:var(--second);white-space:nowrap}.back span{overflow:hidden;text-overflow:ellipsis}.back i{flex:none;width:7px;height:7px;margin:-6px 1px 0 var(--s4);border:solid var(--faint);border-width:0 0 1.5px 1.5px}
-/* what the signs mean */
-.legend{position:absolute;left:var(--s16);bottom:var(--s12);display:flex;gap:var(--s16);padding:var(--s4) var(--s8);border-radius:var(--r-card);background:var(--back);color:var(--second);font-size:var(--small);z-index:7;pointer-events:none}.legend span{display:flex;align-items:center;gap:var(--s8)}
+/* What the signs mean: the map goes over it, so that it hides no card and no button. */
+.legend{position:absolute;left:var(--s16);bottom:var(--s12);display:flex;gap:var(--s16);padding:var(--s4) var(--s8);border-radius:var(--r-card);background:var(--back);color:var(--second);font-size:var(--small);pointer-events:none}.legend span{display:flex;align-items:center;gap:var(--s8)}
 
 /* ---------- from far ---------- */
 /* At every moment there is one of the two maps, never both. */
-.world .far,.world[data-far]:not(.all) .near{visibility:hidden;content-visibility:hidden}
-.world:is([data-far],.all) .far{visibility:visible;content-visibility:visible}
+.world .far,.world[data-far] .near{visibility:hidden;content-visibility:hidden}
+.world[data-far] .far{visibility:visible;content-visibility:visible}
 /* what is in it has the size of the screen: as wide and high as the area looks there */
 .same-size{display:block;width:calc(100%/var(--k));height:calc(100%/var(--k));transform:scale(var(--k));transform-origin:0 0}
 .far .frame{border-width:calc(1.5px*var(--k))}
@@ -101,16 +99,6 @@
 .chats.lines>span{display:flex;flex-wrap:wrap;align-items:center;gap:0 var(--s8)}.lines b{flex:0 1 auto}.lines b+span{flex:1;margin-left:var(--s4);overflow:hidden;text-overflow:ellipsis}.lines time{flex:none;margin-left:auto}
 .lines :has(>.below) b{flex:1}.lines .below{flex:none;width:100%;padding-left:20px;overflow:hidden;text-overflow:ellipsis}.lines .two{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;height:44px;white-space:normal;overflow-wrap:anywhere}
 .names{display:flex;flex-wrap:wrap;column-gap:var(--s12)}.names>span{display:flex;align-items:center;gap:var(--s8);max-width:100%}
-.far-area.slim .same-size{display:flex;align-items:center;padding:0 var(--s12)}.far-area.slim .same-size>span{flex:1;display:flex;flex-wrap:wrap;column-gap:var(--s12);min-height:22px}.far-area.slim .how{max-width:100%}
-
-
-/* ---------- all projects ---------- */
-.band>header{position:absolute;inset:var(--s20) var(--s20) auto;display:flex;align-items:center;gap:var(--s12);height:24px;white-space:nowrap}
-.band>header>.ui-button{margin:0 calc(-1*var(--s8)) 0 auto}
-.band .name{flex:0 1 auto;font-size:var(--head);font-weight:600;line-height:24px;overflow:hidden;text-overflow:ellipsis}
-.all .talks path{stroke:var(--second);opacity:1}
-.far-card{position:absolute;left:0;top:0;display:grid;grid-template-columns:auto minmax(0,1fr);align-content:center;align-items:center;column-gap:var(--s12);padding:0 var(--s16);border-radius:var(--r-card);background:var(--card);font-size:var(--plain);white-space:nowrap;transition:transform var(--slow)}
-.far-card strong{overflow:hidden;text-overflow:ellipsis}.far-card strong span{margin-left:var(--s8);font-weight:400;color:var(--second)}.far-card .says{grid-column:2;display:block;height:max(20px,calc(var(--least)*1.4))}.far-card .says .ui-sign{margin-right:var(--s8);vertical-align:-1px}
-.far-card:hover{box-shadow:0 0 0 1px var(--line)}.far-card:has(>.ui-sign:is(.waiting)){box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--needs) 60%,transparent)}.far-card:has(>.ui-sign:is(.crashed,.limit)){box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--stuck) 60%,transparent)}
-.far-card.whole{align-content:start;padding:var(--s20);border-radius:var(--r-area);background:var(--area)}.far-card.slim{align-content:center;padding:0 var(--s20)}.far-card.picked{box-shadow:0 0 0 2px var(--fill)}
-.far-card.slim .says,.world[data-tiny] .far-card:not(.whole) .says{display:none}
+/* a folded one: how far it is stands beside its name, or below it */
+.far-area.slim .same-size{display:flex;align-items:center;padding:0 var(--s12)}.far-area.slim .how{flex:1;display:grid;gap:0 var(--s8);grid-template-columns:auto auto minmax(0,1fr);height:auto;line-height:20px}.far-area.slim .how>span{margin-left:var(--s4)}.far-area.slim strong{display:block;color:var(--text);text-overflow:ellipsis}
+.far-area.slim .two{grid-template-columns:auto minmax(0,1fr)}.far-area.slim .two strong{line-height:19px}.far-area.slim .two>span{grid-column:2;margin:0;line-height:17px}

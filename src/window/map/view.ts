@@ -42,13 +42,6 @@ export function reveal(v: View, b: Rect, room: Room): View {
   return { ...v, tx: v.tx + by(b.x * v.scale + v.tx, b.w * v.scale, room.width), ty: v.ty + by(b.y * v.scale + v.ty, b.h * v.scale, room.height) };
 }
 
-// As a page scrolls: no further than the end of the map, and what fits stays where it is, in the middle from side to side.
-export function within(v: View, map: { x?: number; y?: number; w: number; h: number }, room: Room): View {
-  const [x, y, w, h] = [(map.x ?? 0) * v.scale, (map.y ?? 0) * v.scale, map.w * v.scale, map.h * v.scale];
-  const by = (t: number, size: number, all: number, from: number, to: number) => Math.min(from, Math.max(all - size - to, t));
-  return { ...v, tx: w + 2 * EDGE <= room.width ? (room.width - w) / 2 - x : by(v.tx + x, w, room.width, EDGE, EDGE) - x, ty: h + TOP + FOOT <= room.height ? TOP - y : by(v.ty + y, h, room.height, TOP, FOOT) - y };
-}
-
 export type Dir = 'left' | 'right' | 'up' | 'down';
 
 // The next card in a direction: the nearest one, and of these the one most in line.

@@ -12,14 +12,15 @@ export const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk
 export let h: Harness;
 export let records: () => any[];
 export let letAgentsEnd: () => void;
+export let home: string;
 afterEach(() => h.close());
 
 // The engine alone, with the fake adapters.
 export const beginPlain = async () => void (h = await startHarness());
 
-export async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {}, settings: object | string = {}): Promise<void> {
-  h = await startHarness({ quietCheckMs: 200 });
-  const home = path.join(tempDir(), "the user's home");
+export async function begin(chats: string[] = ['A'], cli: Record<string, unknown> = {}, settings: object | string = {}, more: Parameters<typeof startHarness>[0] = {}): Promise<void> {
+  h = await startHarness({ quietCheckMs: 200, ...more });
+  home = path.join(tempDir(), "the user's home");
   mkdirSync(path.join(home, '.gemini/antigravity-cli'), { recursive: true });
   mkdirSync(path.join(home, '.gemini/config'), { recursive: true });
   writeFileSync(path.join(home, '.gemini/antigravity-cli/settings.json'), typeof settings === 'string' ? settings : JSON.stringify(settings));

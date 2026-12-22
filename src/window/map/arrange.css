@@ -10,7 +10,6 @@
 .glide :is(.area,.far-area,.frame):not(.held){transition:transform var(--slow),width var(--slow),height var(--slow)}
 
 /* what the signs mean covers what is under it */
-.map>.legend{background:var(--back)}
 
 /* in the corner of the map */
 .map-tools{position:absolute;right:var(--s16);bottom:var(--s12);z-index:8;display:flex;align-items:center;padding:var(--s4);border-radius:var(--r-area);background:var(--float);box-shadow:var(--shadow);cursor:default}

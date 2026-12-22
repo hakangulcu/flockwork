@@ -29,6 +29,7 @@ export interface MapChat {
   parent: string | null;
   heights: readonly number[]; // that its card can have, the best first: the lower ones say less
   quiet: boolean; // nothing goes on in it: outside a task it has no card, and is only counted
+  needs?: boolean; // the user: it has a card in any case
 }
 
 export interface MapArea {
@@ -354,7 +355,7 @@ interface Box extends Rect {
 const across = (a: Rect, b: Rect, by = 0) => a.x < b.x + b.w + by && b.x < a.x + a.w + by;
 // How far one stands above the other at least.
 const below = (a: Box, b: Box) => (a.own || b.own || (a.slim && b.slim) ? CLOSE : LANE);
-const beside = (a: Box, b: Box) => across(a, b, a.own || b.own ? 0 : GAP);
+const beside = (a: Box, b: Box) => across(a, b, a.own || b.own ? CLOSE : GAP);
 const tooNear = (a: Box, b: Box) => beside(a, b) && a.y < b.y + b.h + below(a, b) && b.y < a.y + a.h + below(a, b);
 
 function shift(b: Box, dx: number, dy: number): void {
@@ -576,13 +577,14 @@ export function placeMap(areas: readonly MapArea[], room: Room, { groups = [], p
       const knew = new Set(before.map((c) => c.id));
       for (const id of awake(a)) {
         if (cards.includes(id)) continue;
-        // Where a quiet one stood, else after the others, else it is only counted. One that comes in anew always has a card.
+        // Where a quiet one stood, else after the others, else it is only counted. One that comes in anew always has a card, and
+        // so does one that needs the user.
         const place = lacks || (ids.get(id)!.parent && ids.has(ids.get(id)!.parent!)) ? -1 : cards.findIndex((o) => ids.get(o)!.quiet && !a.all && !a.chats.some((c) => c.parent === o || (c.id === o && c.parent && ids.has(c.parent))));
         const had = [...cards];
         if (place < 0) cards.push(id);
         else cards[place] = id;
         got[id] = Math.max(got[id] ?? 0, ids.get(id)!.heights.at(-1)!);
-        if (knew.has(id) && !fits()) cards.splice(0, Infinity, ...had);
+        if (knew.has(id) && !ids.get(id)!.needs && !fits()) cards.splice(0, Infinity, ...had);
       }
     }
     // A card gets no lower than it was, unless another one needs the room.

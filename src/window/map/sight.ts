@@ -12,7 +12,7 @@ import { linesIn, widthOf } from './words';
 export interface Sight {
   name: string;
   is: Shape;
-  text: string;
+  text: string; // how far it is
   need: 'needs' | 'stuck' | null;
   accounts: { id: Id; icon: IconName; color: string; text: string }[];
   chats: { id: Id; name: string; is: Shape; does: string; time: string }[]; // those that need the user first, then those at work
@@ -86,6 +86,19 @@ export function showsIn(s: Sight, w: number, h: number): Shows {
   let shown = n;
   while (shown && flow([...widths.slice(0, shown), ...(shown < n ? [widthOf(`${n - shown} more`, 'far')] : [])], AIR, wide) > left) shown--;
   return { ...shows, as: 'names', does: Array(shown).fill(null), more: left > 0 ? n - shown : 0, airy: false };
+}
+
+// A folded area has one line, or two small ones, and no more words than fit.
+export interface Folded {
+  below: boolean; // how far it is stands below the name, not beside it
+  text: string;
+}
+const TWO = 36; // px, both lines
+export function foldedIn(s: Sight, w: number, h: number): Folded {
+  const wide = w - 2 * PAD.x - SIGN;
+  const below = h >= TWO;
+  const room = below ? wide : wide - widthOf(s.name, 'farTitle') * 1.01 - AIR;
+  return { below, text: [s.text, short(s.text)].find((t) => t && widthOf(t, 'far') * 1.01 <= room) ?? (below ? s.text : '') };
 }
 
 // In how many rows they stand, one after the other.

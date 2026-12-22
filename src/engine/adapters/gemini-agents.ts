@@ -52,6 +52,7 @@ export class GeminiAgents {
     private readonly server: string,
     private readonly item: (item: TranscriptItem) => void,
     private readonly unreadable: (line: UnreadableLine) => void,
+    private readonly wrote: (at: number) => void, // one of them wrote, whatever it was: the time of its log
   ) {}
 
   // The subagents the session has now are of earlier runs (a continued session).
@@ -81,7 +82,7 @@ export class GeminiAgents {
     this.read(child);
   }
 
-  // A few times a second: what no new line tells.
+  // A few times a second, or less often while none works: what no new line tells, and who was woken.
   look(): void {
     this.find();
     for (const child of this.children.values()) {
@@ -129,7 +130,9 @@ export class GeminiAgents {
   }
 
   private read(child: Child): void {
-    for (const line of child.tail.read()) {
+    const lines = child.tail.read();
+    if (lines.length) this.wrote(this.wroteAt(child.id));
+    for (const line of lines) {
       child.at = Date.now();
       child.seen = true;
       const { when } = this;
@@ -189,6 +192,11 @@ export class GeminiAgents {
     return this.running || this.pending.size > 0;
   }
 
+  // One that has ended can be woken.
+  get any(): boolean {
+    return this.children.size > 0 || this.pending.size > 0;
+  }
+
   // The calls without a subagent yet, oldest first, each to the first new file with its Role.
   private find(): void {
     for (const [callId, { parent, call, at }] of this.pending) {
@@ -242,6 +250,7 @@ export class GeminiAgents {
   private ended(child: Child, status: 'done' | 'failed'): void {
     child.working = false;
     child.endedAt = Date.now();
+    child.tail.rest();
     child.calls = [];
     child.tasks.clear();
     const text = status === 'done' ? (child.answer ?? child.words) : '';

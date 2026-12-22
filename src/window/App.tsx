@@ -231,7 +231,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const shown = page === 'home' ? 'all' : (view ?? 'all');
   const [order, setOrder] = useTabOrder();
   const projects = useMemo(() => inOrder(model?.projects ?? [], order), [model, order]);
-  const { folded, opened, quiet, fold, over } = useFolds(model, client.app, sel);
+  const { folded, fold, over } = useFolds(model, client.app, sel);
   const mapShows = shown !== 'all' && !settings && !(full && panel === 'chat');
   useEffect(() => {
     if (!mapShows) over(false); // a map that goes away under the pointer does not say that it left
@@ -1019,8 +1019,6 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             sel={sel}
             only={only}
             folded={folded}
-            opened={opened}
-            quiet={quiet}
             ready={ready}
             onTree={(shut) => (treeOfAgents.current = shut && { shut, here })}
             onOver={over}
@@ -1041,8 +1039,6 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             onPickTask={openTask}
             onToggleFold={toggleFold}
             onNewChatIn={newChatIn}
-            onGo={go}
-            onGoTask={goTask}
             onStopTask={(id) => void run({ type: 'stop_task', taskId: id }, `Stopped everyone in ${model.task(id)?.name ?? 'the task'}`)}
             starting={startingTasks}
             onStartSuggested={startSuggested}
