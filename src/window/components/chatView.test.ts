@@ -33,12 +33,15 @@ it('has Stop beside what runs, away from Close, and only while something runs; w
   for (const tab of ['chat', 'terminal', 'agents', 'happened'] as const) expect(text(drawn({ state: 'working', openElsewhere: true, found: 'terminal' }, [], { tab }))).toMatch(/Open in a terminal\..*Continue here/);
 });
 
-it('lists the agents that work first, and what the others found', () => {
-  const agent = (id: string, state: 'working' | 'done', x = {}) => ({ id, callId: id, parentId: null, name: `Job ${id}`, kind: '', state, step: state === 'working' ? 'Reading auth.ts' : null, startedAt: '2026-12-17T11:00:00Z', endedAt: state === 'done' ? '2026-12-17T11:00:20Z' : null, ...x });
+it('lists the agents that failed, then the tree with those that work first, and what the others found', () => {
+  const agent = (id: string, state: 'working' | 'done' | 'failed', x = {}) => ({ id, callId: id, parentId: null, name: `Job ${id}`, kind: '', state, step: state === 'working' ? 'Reading auth.ts' : null, startedAt: '2026-12-17T11:00:00Z', endedAt: state === 'working' ? null : '2026-12-17T11:00:20Z', ...x });
   const found: TranscriptItem = { type: 'subagent', callId: 'a', status: 'done', description: '', text: 'Four calls must change. The rest is fine and can stay.' };
   // The one under a finished one works too: that one comes first with it.
   const html = text(drawn({ state: 'working', agents: [agent('a', 'done'), agent('b', 'done'), agent('c', 'working', { parentId: 'b' })] }, [found], { tab: 'agents' }));
   expect(html).toMatch(/Agents 3 .*Job b.*Job c Reading auth\.ts · .*Job a Four calls must change\. .*· 20 s/);
+  // Those that failed stand above the tree, each with who started it, and still have their place in it.
+  const failed = text(drawn({ name: 'Lead', state: 'working', agents: [agent('a', 'working'), agent('b', 'failed', { parentId: 'a' }), agent('c', 'failed')] }, [], { tab: 'agents' }));
+  expect(failed).toMatch(/Failed Job b Started by Job a, did not finish .*Job c Started by Lead, did not finish .*All agents Job a .*Job b Did not finish .*Job c Did not finish/);
 });
 
 describe('the text field while the chat asks', () => {

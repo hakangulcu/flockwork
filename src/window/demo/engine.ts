@@ -1,6 +1,7 @@
 // A stand-in for the engine in demo mode: plays the recorded events and answers commands
 // with the effects a real engine would report, so every control in the window can be tried.
 import type { Account, AccountSharingState, ApplySharingResult, BranchList, Chat, EngineEvent, ExistingChat, Id, MergeState, Message, PairCount, Project, RemovedAccount, RepoEntry, SetupState, SharingPlan, SharingPlanOp, SharingPlanTarget, TakenOver, Task, TranscriptItem, WindowCommandBody, ImportChatFailure, ImportChatItem, ImportChatsResult } from '../../shared/protocol';
+import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../../shared/arranged';
 import { OTHER_CHATS_RULE_BLOCK } from '../../shared/other-chats-rule';
 import { startsOnScreen } from '../../shared/screen';
 import { claudeAccountSlug, geminiAccountSlug, localAccountSlug } from '../../shared/slug';
@@ -89,6 +90,23 @@ export class DemoEngine implements Connection {
 
   private get app() {
     return this.state.app!;
+  }
+  // Changes how the user arranged a project's map, as the engine does.
+  private arrange<T>(projectId: Id, change: (project: Project, tasks: Task[]) => T): T {
+    const found = this.app.projects.find((p) => p.id === projectId);
+    if (!found) throw new Error('No such project.');
+    const project = { ...found };
+    const were = this.app.tasks.filter((t) => t.projectId === projectId && (t.status === 'open' || t.status === 'suggested'));
+    const tasks = were.map((t) => ({ ...t }));
+    const out = change(project, tasks);
+    tasks.forEach((task, i) => task.groupId !== were[i]!.groupId && this.emit({ type: 'task', task }));
+    this.emit({ type: 'project', project });
+    return out;
+  }
+  private taskLeft(task: Task): Task {
+    this.arrange(task.projectId, (p, tasks) => leaveMap(p, tasks.filter((t) => t.id !== task.id), task));
+    this.emit({ type: 'task', task });
+    return task;
   }
   // Web app merges locally; Docs pushes to origin; Cut token cost conflicts first.
   private merge(taskId: Id): MergeState {
@@ -379,13 +397,13 @@ export class DemoEngine implements Connection {
         if (body.anyway) {
           const text = `Finished anyway. The worktree at ${t.worktreePath} and its branch ${t.branch} stay; nothing was deleted.`;
           const next: Task = { ...t, status: 'done', log: [...t.log, { at: now, level: 'info', text }] };
-          this.emit({ type: 'task', task: next });
+          this.taskLeft(next);
           return { task: next, removed: false, text, blockers: [], ignored: [], checkedAt: now };
         }
         if (remove) {
           const text = `Removed the worktree at ${t.worktreePath}; nothing in it was unsaved. The branch ${t.branch} stays. Deleted as you asked: ${ignored.join(', ')}. Also removed: node_modules.`;
           const next: Task = { ...t, status: 'done', worktreePath: null, codeWorktreePath: null, log: [...t.log, { at: now, level: 'info', text }] };
-          this.emit({ type: 'task', task: next });
+          this.taskLeft(next);
           return { task: next, removed: true, text, blockers: [], ignored: [], checkedAt: now };
         }
         const text = `Kept the worktree at ${t.worktreePath}: the worktree has files git ignores that removing it would delete: ${ignored.join(', ')}. Nothing was deleted. The task stays open. Its chats go on.`;
@@ -431,9 +449,7 @@ export class DemoEngine implements Connection {
       case 'dismiss_task': {
         const t = this.app.tasks.find((k) => k.id === body.taskId);
         if (!t) throw new Error('No such task.');
-        const next: Task = { ...t, status: 'dismissed' };
-        this.emit({ type: 'task', task: next });
-        return next;
+        return this.taskLeft({ ...t, status: 'dismissed' });
       }
       case 'create_task': {
         const slug = body.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
@@ -484,6 +500,20 @@ export class DemoEngine implements Connection {
         this.emit({ type: 'project', project });
         return project;
       }
+      case 'arrange_map':
+        this.arrange(body.projectId, (p, tasks) => arrange(p, tasks, body));
+        return null;
+      case 'make_group':
+        return this.arrange(body.projectId, (p) => makeGroup(p, `g-${Date.now()}`, body.name, body.place));
+      case 'rename_group':
+        this.arrange(body.projectId, (p) => renameGroup(p, body.groupId, body.name));
+        return null;
+      case 'remove_group':
+        this.arrange(body.projectId, (p, tasks) => removeGroup(p, tasks, body.groupId));
+        return null;
+      case 'tidy_map':
+        this.arrange(body.projectId, tidy);
+        return null;
       case 'answer_question': {
         this.addTranscript(body.chatId, { type: 'question_answered', requestId: body.requestId, text: body.answers ? Object.values(body.answers).join('; ') : 'Skipped.' });
         this.addTranscript(body.chatId, { type: 'assistant_text', text: body.answers ? 'Thanks, going on with that.' : 'Going on without it.' });

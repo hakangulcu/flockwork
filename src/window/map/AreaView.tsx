@@ -105,7 +105,7 @@ function Offer({ model, a, box, starting, sel, act }: AreaProps) {
   const task = a.task!;
   const by = model.named(task.suggestedBy);
   return (
-    <section className={'area suggested' + (sel === `t:${task.id}` ? ' picked' : '')} data-area={a.key} style={place(box)} aria-label={`Suggested task: ${task.name}`}>
+    <section className={'area suggested' + (sel === `t:${task.id}` ? ' picked' : '')} data-area={a.key} style={place(box)} aria-label={`Suggested task: ${task.name}`} onContextMenu={(e) => act.areaMenu(e, a)}>
       <header>
         <button className="name" title={`${task.name}\nClick for its details`} onClick={() => act.task(task.id)}>
           {task.name}

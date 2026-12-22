@@ -160,7 +160,7 @@ dialog.pal{width:min(600px,calc(100vw - var(--s32)));max-height:min(70vh,560px);
 .waits{width:min(480px,calc(100vw - var(--s40)));padding:var(--s16);white-space:normal;color:var(--text);font-size:var(--normal)}.waits>h2{margin-bottom:var(--s8)}.waits>.ui-button{margin:var(--s8) 0 0 calc(-1*var(--s8))}
 .waits ul{max-height:min(400px,50vh);margin:0 calc(-1*var(--s8));padding:0;overflow-y:auto;list-style:none}
 .waits li button{display:flex;gap:var(--s12);width:100%;padding:var(--s8);border-radius:var(--r-card)}.waits li button:hover{background:var(--hover)}.waits li button>span:last-child{flex:1}
-.waits b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}.waits small{display:block;color:var(--second)}
+.waits b{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}.waits small{display:block;color:var(--second)}.waits small>span{margin-left:var(--s4);white-space:nowrap}.waits small .ui-sign{vertical-align:-1px}
 
 /* ---------- less room (the widths are in state/sizes.ts too) ---------- */
 @media (max-width:1280px){.lim .asof{display:none}}

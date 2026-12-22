@@ -1,0 +1,116 @@
+// What the user does to the map of a project. It shows at once, before the engine has kept it. When the engine refuses it, or is
+// away, all stands where it was. Every act can be taken back, one after the other, until the window closes.
+import { arrange, removeGroup, renameGroup, tidy, type Arrange } from '../../shared/arranged';
+import type { Id, Project, Task, WindowCommandBody } from '../../shared/protocol';
+import { standOf, stillThere, takeBack, type Change } from './arrange';
+import type { Kept } from './layout';
+import type { View } from './view';
+
+export type Run = (body: WindowCommandBody, done?: string | false) => Promise<unknown>;
+
+// How the map stood before an act: also what the app itself had put somewhere. view: where it was seen from, when the act
+// changed that too.
+export interface Before {
+  projectId: Id;
+  kept: Kept;
+  view?: View;
+}
+export interface Act extends Before, Change {
+  nr: number;
+}
+export interface Shown {
+  project: Project;
+  tasks: Task[];
+}
+const MOST = 50;
+
+export class Desk {
+  private ahead: Shown | null = null; // of what the engine has said
+  private acts: Act[] = [];
+  private nr = 0;
+  private open = 0; // commands without an answer
+  private refused = new Map<Id, Before>(); // how a map stood before the first of them that was refused
+
+  // changed: the map has to be drawn again. back: it has to stand as it did then.
+  constructor(
+    private run: Run,
+    private changed: () => void,
+    private back: (to: Before) => void,
+  ) {}
+
+  get busy(): boolean {
+    return this.open > 0;
+  }
+  now(project: Project, tasks: Task[]): Shown {
+    return this.ahead?.project.id === project.id ? this.ahead : { project, tasks };
+  }
+
+  // Each of these resolves to true once the engine has kept it.
+  put(on: Shown, act: Arrange, kept: Kept, said?: string): Promise<boolean> {
+    const what = stillThere(on.project, on.tasks, act); // what left while the user held something
+    return this.do(on, { type: 'arrange_map', projectId: on.project.id, ...what }, (p, t) => arrange(p, t, what), { kept }, said);
+  }
+  tidy(on: Shown, kept: Kept, view: View): Promise<boolean> {
+    return this.do(on, { type: 'tidy_map', projectId: on.project.id }, tidy, { kept, view });
+  }
+  rename(on: Shown, groupId: Id, name: string, kept: Kept): Promise<boolean> {
+    return this.do(on, { type: 'rename_group', projectId: on.project.id, groupId, name }, (p) => renameGroup(p, groupId, name), { kept });
+  }
+  remove(on: Shown, groupId: Id, kept: Kept, said: string): Promise<boolean> {
+    return this.do(on, { type: 'remove_group', projectId: on.project.id, groupId }, (p, t) => removeGroup(p, t, groupId), { kept }, said);
+  }
+
+  last(projectId: Id): Act | undefined {
+    return this.acts.findLast((a) => a.projectId === projectId);
+  }
+  // Takes back the last act on this map, or one on any map with all that came after it there. `kept` and `view`: how it stands
+  // now, should the engine refuse that. Null: there is nothing to take back.
+  undo(on: Shown, now: Omit<Before, 'projectId'>, which?: Act): { to: Before; done: Promise<boolean> } | null {
+    const { id } = on.project;
+    for (;;) {
+      const first = which ?? this.last(id);
+      if (!first || !this.acts.includes(first)) return null;
+      const all = this.acts.filter((a) => a.projectId === id && a.nr >= first.nr);
+      this.acts = this.acts.filter((a) => !all.includes(a));
+      const act = takeBack(all, on.project, on.tasks);
+      const again = () => (this.acts = [...this.acts, ...all].sort((a, b) => a.nr - b.nr));
+      const before = { projectId: id, kept: now.kept, ...(first.view ? { view: now.view } : {}) };
+      if (act) return { to: first, done: this.send(on, { type: 'arrange_map', projectId: id, ...act }, (p, t) => arrange(p, t, act), before, again) };
+      if (which) return null; // others changed all of it since
+    }
+  }
+
+  private do(on: Shown, body: WindowCommandBody, change: (p: Project, t: Task[]) => unknown, before: Omit<Before, 'projectId'>, said?: string): Promise<boolean> {
+    const was = standOf(on.project, on.tasks);
+    const to = { ...before, projectId: on.project.id };
+    const act: Act = { ...to, was, is: was, nr: ++this.nr };
+    const done = this.send(on, body, change, to, () => (this.acts = this.acts.filter((a) => a !== act)), said);
+    act.is = standOf(this.ahead!.project, this.ahead!.tasks);
+    this.acts = [...this.acts, act].slice(-MOST);
+    return done;
+  }
+
+  private async send(on: Shown, body: WindowCommandBody, change: (p: Project, t: Task[]) => unknown, before: Before, undone: () => void, said?: string): Promise<boolean> {
+    const next = { project: { ...on.project }, tasks: on.tasks.map((t) => ({ ...t })) };
+    change(next.project, next.tasks);
+    this.ahead = next;
+    this.open++;
+    this.changed();
+    const ok = await this.run(body, said).then(
+      () => true,
+      () => false, // run() has said why
+    );
+    this.open--;
+    if (!ok) {
+      undone();
+      if (!this.refused.has(before.projectId)) this.refused.set(before.projectId, before);
+    }
+    if (!this.open) {
+      this.ahead = null;
+      for (const to of this.refused.values()) this.back(to);
+      this.refused.clear();
+      this.changed();
+    }
+    return ok;
+  }
+}

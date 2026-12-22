@@ -51,6 +51,6 @@
 /* a dialog that asks one question */
 dialog.ui-dialog.ask{width:min(640px,calc(100vw - var(--s32)));padding:var(--s32)}
 .ask .big{font-size:var(--title);line-height:24px}.ask textarea.big{min-height:112px;padding:var(--s16);border-color:transparent}.ask input.big{height:48px;padding:0 var(--s16);border-color:transparent}
-.ask .says{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s4);color:var(--second);min-height:32px}.ask .says .pick-at,.ask .says .pick-branch{max-width:240px}
+.ask .says{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s4);color:var(--second);min-height:32px}.ask .says .pick-at,.ask .says .pick-branch{max-width:240px}.ask .pick-list small{max-width:none}
 .ui-dialog .ui-actions .at-start.ui-button{margin-left:calc(-1*var(--s8))}
 .ask .says+.note{margin-top:var(--s4)}

@@ -28,16 +28,19 @@ interface Who {
 }
 interface Work {
   t: string | null; // a task, or null: outside every task
+  g?: string; // the user put it into this group
+  at?: [number, number]; // and there, in rem; without: the app orders it. null and at: the chats in terminals
   who: Who[];
 }
 
 const SHOP: Work[] = [
   { t: 'Checkout errors', who: [{ n: 'Lead', a: 'g', waits: 'Coder' }, { n: 'Coder', a: 'w', by: 'Lead', does: 'Running npm run test:browser', quiet: 14 }, { n: 'Log reader', a: 'g', by: 'Lead', said: 'Found two causes', rest: 9 }] },
   { t: 'Search filters', who: [{ n: 'Lead', a: 'w', waits: 'Coder' }, { n: 'Coder', a: 'w', by: 'Lead', runs: 'npm run index:rebuild -- --all-shops' }, { n: 'Tester', a: 'g', by: 'Lead', waits: 'Coder' }] },
-  { t: 'Refund flow', who: [{ n: 'Lead', a: 'p', waits: 'Coder' }, { n: 'Reviewer', a: 'g', by: 'Lead', does: 'Reading refunds.ts' }, { n: 'Coder', a: 'w', by: 'Lead', does: 'Running the refund tests', agents: 3 }] },
-  { t: 'Price rounding', who: [{ n: 'Lead', a: 'w', waits: 'Coder' }, { n: 'Coder', a: 'g', by: 'Lead', does: 'Editing round.ts' }, { n: 'Tester', a: 'p', by: 'Lead', said: '18 cases pass', rest: 6 }] },
+  { t: 'Refund flow', g: 'Payments', who: [{ n: 'Lead', a: 'p', waits: 'Coder' }, { n: 'Reviewer', a: 'g', by: 'Lead', does: 'Reading refunds.ts' }, { n: 'Coder', a: 'w', by: 'Lead', does: 'Running the refund tests', agents: 3 }] },
+  { t: 'Price rounding', g: 'Payments', who: [{ n: 'Lead', a: 'w', waits: 'Coder' }, { n: 'Coder', a: 'g', by: 'Lead', does: 'Editing round.ts' }, { n: 'Tester', a: 'p', by: 'Lead', said: '18 cases pass', rest: 6 }] },
   {
     t: 'Move orders to Postgres',
+    g: 'Storage',
     who: [
       { n: 'Lead', a: 'w', waits: 'Coder' },
       { n: 'Table checker', a: 'w', by: 'Lead', does: 'Comparing the tables', agents: 38, failed: 2 },
@@ -48,7 +51,7 @@ const SHOP: Work[] = [
       { n: 'Tester', a: 'p', by: 'Coder', does: 'Running npm test' },
     ],
   },
-  { t: 'Rate limits', who: [{ n: 'Lead', a: 'w', said: 'Ready for you to merge', rest: 95 }, { n: 'Coder', a: 'g', by: 'Lead', said: 'All tests pass', rest: 97 }] },
+  { t: 'Rate limits', g: 'Storage', who: [{ n: 'Lead', a: 'w', said: 'Ready for you to merge', rest: 95 }, { n: 'Coder', a: 'g', by: 'Lead', said: 'All tests pass', rest: 97 }] },
   {
     t: null,
     who: [
@@ -60,13 +63,14 @@ const SHOP: Work[] = [
     ],
   },
 ];
+// Arranged by hand.
 const PHONE: Work[] = [
-  { t: 'Push alerts', who: [{ n: 'Lead', a: 'p', asks: 'Keep the old token table for one more release?' }, { n: 'Coder', a: 'w', by: 'Lead', waits: 'Lead' }] },
-  { t: 'Offline mode', who: [{ n: 'Lead', a: 'w', waits: 'Coder' }, { n: 'Coder', a: 'w', by: 'Lead', does: 'Editing sync.ts', agents: 4 }, { n: 'Tester', a: 'g', by: 'Lead', said: 'Two cases fail offline', rest: 8 }] },
-  { t: 'New sign-in', who: [{ n: 'Lead', a: 'p', waits: 'Coder' }, { n: 'Coder', a: 'w', by: 'Lead', does: 'Editing session.ts' }, { n: 'Designer', a: 'g', by: 'Lead', does: 'Reading the sketches' }] },
-  { t: 'Upgrade the payment library to version 5', who: [{ n: 'Lead', a: 'w', waits: 'Coder' }, { n: 'Coder', a: 'g', by: 'Lead', does: 'Running npm test' }] },
+  { t: 'Push alerts', at: [0, 0], who: [{ n: 'Lead', a: 'p', asks: 'Keep the old token table for one more release?' }, { n: 'Coder', a: 'w', by: 'Lead', waits: 'Lead' }] },
+  { t: 'Offline mode', at: [22, 0], who: [{ n: 'Lead', a: 'w', waits: 'Coder' }, { n: 'Coder', a: 'w', by: 'Lead', does: 'Editing sync.ts', agents: 4 }, { n: 'Tester', a: 'g', by: 'Lead', said: 'Two cases fail offline', rest: 8 }] },
+  { t: 'New sign-in', g: 'Version 5', at: [57, 3.5], who: [{ n: 'Lead', a: 'p', waits: 'Coder' }, { n: 'Coder', a: 'w', by: 'Lead', does: 'Editing session.ts' }, { n: 'Designer', a: 'g', by: 'Lead', does: 'Reading the sketches' }] },
+  { t: 'Upgrade the payment library to version 5', g: 'Version 5', at: [57, 29], who: [{ n: 'Lead', a: 'w', waits: 'Coder' }, { n: 'Coder', a: 'g', by: 'Lead', does: 'Running npm test' }] },
   { t: 'Dark theme', who: [{ n: 'Coder', a: 'w', said: 'All screens done', rest: 200 }] },
-  { t: null, who: [{ n: 'Update the icons', a: 'p', found: 'terminal', does: 'Editing icons.ts' }, { n: 'Design notes', a: 'p', rest: 140 }] },
+  { t: null, at: [0, 28], who: [{ n: 'Update the icons', a: 'p', found: 'terminal', does: 'Editing icons.ts' }, { n: 'Design notes', a: 'p', rest: 140 }] },
 ];
 const DATA: Work[] = [
   { t: 'Nightly import', who: [{ n: 'Lead', a: 'w', waits: 'Coder' }, { n: 'Coder', a: 'p', by: 'Lead', crashed: 'The CLI ended with code 1.' }] },
@@ -174,6 +178,13 @@ export function withMapDay(data: DemoData, now = Date.now(), size: number | 'few
     if (w.t) tasks.push({ id: tid!, projectId: project.id, name: w.t + suffix, status: 'open', baseBranch: 'main', worktreePath: where, branch: `task/${slug}`, codeBranch: `task/${slug}`, codeWorktreePath: where, coderChatId: ids.get('Coder') ?? null, suggestedBy: null, reason: null, log: [], createdAt: ago(400) });
   };
   for (let round = 0; !round || chats.length < least; round++) for (const [i, p] of day.entries()) for (const w of p.works) if (!round || chats.length < least) add(projects[i]!, w, round);
+  for (const [i, { works }] of day.entries()) {
+    const p = projects[i]!;
+    const task = (w: Work) => tasks.find((t) => t.projectId === p.id && t.name === w.t);
+    p.groups = [...new Set(works.flatMap((w) => w.g ?? []))].map((name) => ({ id: `day-g-${name}`, name, at: null }));
+    p.places = Object.fromEntries(works.flatMap((w) => (w.at ? [[task(w)?.id ?? `term:${p.id}`, { x: w.at[0], y: w.at[1] }]] : [])));
+    for (const w of works) if (w.g) task(w)!.groupId = `day-g-${w.g}`;
+  }
 
   TALK.forEach(([from, to, min, text], i) => {
     const [a, b] = [byPath.get(from), byPath.get(to)];

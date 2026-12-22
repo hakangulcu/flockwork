@@ -1,13 +1,13 @@
 // The dialogs that start something: a chat, a task, a project, an import. Each asks one question, says in a sentence what will
 // happen, and keeps what is seldom chosen behind More choices.
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import type { OrchestratorBridge } from '../../main/bridge';
-import type { Effort, ExistingChat, Id, ImportChatFailure, ImportChatItem, ImportChatsResult, PermissionMode, Project, RepoEntry, WindowCommandBody } from '../../shared/protocol';
+import type { Account, Effort, ExistingChat, Id, ImportChatFailure, ImportChatItem, ImportChatsResult, PermissionMode, Project, RepoEntry, WindowCommandBody } from '../../shared/protocol';
 import { permissionLabel } from '../../shared/local';
 import { onlyAnswers } from '../../shared/ranks';
-import { accountWords, problemOf } from '../accountWords';
+import { leftWords, problemOf } from '../accountWords';
 import { ACCEPT_EDITS_NOTE, GEMINI_ASK_FIRST } from '../chatSettings';
-import { Model, accountBlocked, accountIsFull, ago, effectiveRules, isRunning, modelLabelOf, shortPath } from '../model';
+import { Model, accountBlocked, ago, effectiveRules, isRunning, modelLabelOf, shortPath } from '../model';
 import { BranchPicker } from './BranchPicker';
 import { Choose, type Option } from './choose';
 import { FilterList } from './FilterList';
@@ -30,6 +30,15 @@ const ProjectChoice = ({ model, value, last, onChoose }: { model: Model; value: 
     onChoose={onChoose}
   />
 );
+
+// "week 8% left, 5h 62%"
+const LeftOf = ({ model, a }: { model: Model; a: Account }) =>
+  leftWords(model, a).map((x, i) => (
+    <Fragment key={x.text}>
+      {i > 0 && ', '}
+      <span className={x.tone}>{x.text}</span>
+    </Fragment>
+  ));
 
 // For a new chat, and for a new task with the chat that writes its code: App says which by the place it fills in.
 export function NewChatDialog({ model, projectId: first, last, run, onClose, onOpened, onSetup }: {
@@ -217,15 +226,22 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
             />{' '}
             {!none && (
               <>
-                on{' '}
-                <Choose
-                  start
-                  menu="Accounts"
-                  label="Account"
-                  value={acc?.id}
-                  options={accounts.map((a) => ({ value: a.id, label: a.name, lead: <AccountIcon account={a} />, note: accountIsFull(model.limits(a.id), model.now) ? accountWords(model, a).text : undefined }))}
-                  onChoose={setAccountId}
-                />{' '}
+                <span>
+                  on{' '}
+                  <Choose
+                    start
+                    menu="Accounts"
+                    label="Account"
+                    value={acc?.id}
+                    options={accounts.map((a) => ({ value: a.id, label: a.name, lead: <AccountIcon account={a} />, note: <LeftOf model={model} a={a} /> }))}
+                    onChoose={setAccountId}
+                  />{' '}
+                  {acc && (
+                    <small>
+                      <LeftOf model={model} a={acc} />
+                    </small>
+                  )}
+                </span>{' '}
                 with{' '}
                 <Choose start menu="Models" label="Model" value={mi?.id} shown={mi ? undefined : 'loading models…'} options={(acc?.models ?? []).map((m) => ({ value: m.id, label: m.label }))} onChoose={setModelId} />
               </>
