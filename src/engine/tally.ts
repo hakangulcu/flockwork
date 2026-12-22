@@ -485,7 +485,7 @@ export class Tally {
       for (const [id, told] of this.live) {
         const chat = this.deps.chat(id);
         if (!chat) continue;
-        this.write([...told.by.values()].map(rowOfUsed).map((r) => ({ ...r, chatId: id, taskId: this.taskAt(chat, r.at), accountId: told.accountId })));
+        this.write([...told.by.values()].map(rowOfUsed).map((r) => ({ ...r, chatId: id, taskId: this.taskAt(chat, r.at), accountId: bookedOn(told.accountId) })));
         if (told.whole) cut.push(id);
       }
       store.putSetting(CUT, JSON.stringify(cut));

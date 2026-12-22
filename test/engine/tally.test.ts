@@ -77,8 +77,8 @@ it('a chat in the Claude app counts for the account of its sign-in, or for none 
   for (const c of chats) tally.read(c, [{ at, item: { type: 'assistant_text', text: 'x' }, use: { id: `m-${c.id}`, at, input: 5, output: 7, cached: null } }]);
   for (let again = 0; again < 2; again++) {
     const { use } = tally.state();
-    expect(use.accounts.map((a) => [a.accountId, a.today.tokens?.output])).toEqual([['b', 7]]);
-    expect([use.chats.length, use.tasks[0]!.today.tokens?.output]).toEqual([2, 14]);
+    expect(use!.accounts.map((a) => [a.accountId, a.today.tokens?.output])).toEqual([['b', 7]]);
+    expect([use!.chats.length, use!.tasks[0]!.today.tokens?.output]).toEqual([2, 14]);
     tally.shutdown();
     tally = open();
   }
