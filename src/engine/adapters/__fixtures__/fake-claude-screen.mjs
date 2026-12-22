@@ -16,7 +16,7 @@
 // What a prompt does is its first word: BROKEN writes a line that is not JSON and one of an unknown shape before its answer, RENAMED answers in a line of an
 // unknown type, HOLD works until Esc, MUTE does so without a word, RUN does so with a command that
 // needs no permission, ASK wants permission for a command (any key but Esc is yes, on the screen), SOON does so after 600 ms, QUESTION asks the user ("1" on the screen), LIMIT hits the account's limit once, ERR ends in an API error, CHILD
-// starts a command that outlives the turn, BLOCKED meets a Stop hook of the user's own that takes 2 s and sends Claude back to work, READS has a subagent read a text and an image, AGENT starts a subagent that starts another one, and calls again when it is
+// starts a command that outlives the turn, LATE sends a sign of its work only after its Stop (LATE BARE without a turn_duration), BLOCKED meets a Stop hook of the user's own that takes 2 s and sends Claude back to work, READS has a subagent read a text and an image, AGENT starts a subagent that starts another one, and calls again when it is
 // refused, BACK <ms> (anywhere) starts two in the background, of which one starts one too; they report after so long (without <ms>, once <record>.end is there), AGENTS runs a tree of agents until the file <record>.end is there (with
 // the word "behind" the turn does not wait for them, and the CLI goes on by itself once they are done), anything else is answered with "done: <prompt>". /quiet says nothing at all, /menu opens a menu (Esc closes
 // it), /menu 2 one of two levels, "?" in an empty line the help (Esc closes that too, and the status does not tell it), /mode auto and /model <id> set these, /resume <id> opens a session, and /clear and /exit do what they do.
@@ -189,9 +189,10 @@ async function screen() {
           await hook('Stop', { last_assistant_message: 'now they pass: 42', background_tasks: running, stop_hook_active: true });
         }
       }
+      if (word === 'LATE') await sleep(600), await hook('MessageDisplay', { message_id: randomUUID(), index: 0, delta: 'done', final: true });
       await afterStop?.();
       afterStop = null;
-      write({ type: 'system', subtype: 'turn_duration' });
+      if (!prompt.startsWith('LATE BARE')) write({ type: 'system', subtype: 'turn_duration' });
     }
     cost += 0.01;
     const isLimit = how === 'limit' || how === 'fable_limit';

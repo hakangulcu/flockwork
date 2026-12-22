@@ -113,9 +113,11 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private earlier: string[] = []; // results of this turn from before a message that the CLI ran after them
   private readonly spent = new Map<string, { input: number; cached: number; output: number }>(); // by reply: each of its blocks repeats it
   private lastWords = ''; // the last text of this prompt in the transcript
+  private lastText = ''; // the same, as it was written
+  private dropped: string | null = null; // what a Stop ended with, after which the CLI seemed to go on
   private said = ''; // a last text that went out before the transcript had it
   private partial = { id: '', text: '' };
-  private ending: { now(): void; drop(): void; failed: boolean; written: boolean; cost: boolean; limit: boolean; limitKnown: boolean } | null = null; // a turn that waits for its last lines
+  private ending: { text: string; now(): void; drop(): void; failed: boolean; written: boolean; cost: boolean; limit: boolean; limitKnown: boolean } | null = null; // a turn that waits for its last lines
   private endedAt = 0;
   private idleSeen = 0;
   private escaped = false; // the user pressed Esc or Ctrl+C in this prompt
@@ -484,7 +486,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.busy = true;
     this.escaped = false;
     this.idleSeen = 0;
-    this.lastWords = '';
+    this.lastWords = this.lastText = '';
+    this.dropped = null;
     this.setState('working');
   }
 
@@ -711,8 +714,17 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   // The CLI works after its Stop. If that turn was not over yet, a Stop hook of the user's own sent it back.
   private goesOn(): void {
     const { ending } = this;
-    if (ending?.failed || ending?.written) ending?.now();
-    else ending?.drop();
+    if (ending?.failed || ending?.written) return ending.now();
+    if (!ending) return;
+    this.dropped = ending.text;
+    ending.drop();
+  }
+
+  // It did not: that was a late sign of the work before, and no other Stop comes.
+  private endsAfterAll(): boolean {
+    if (this.ending || this.dropped === null) return false;
+    this.ends(this.lastText || this.dropped);
+    return true;
   }
 
   // Can a Stop hook of the user's own still send Claude back to work?
@@ -835,6 +847,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     if (m.type === 'permission-mode') return this.settings({ mode: m.permissionMode });
     if (m.type === 'attachment' && m.attachment?.type === 'queued_command') return this.read(textOf(m.attachment.prompt));
     if (m.type === 'system' && m.subtype === 'turn_duration') {
+      this.endsAfterAll();
       if (this.ending) this.ending.written = true;
       return this.settled();
     }
@@ -895,6 +908,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       } else if (block?.type === 'text' && block.text) {
         this.turnLines.said();
         this.lastWords = squash(block.text);
+        this.lastText = block.text;
         if (this.lastWords === this.said) this.said = '';
         else this.item({ type: 'assistant_text', text: block.text });
       } else if (block?.type === 'thinking' && block.thinking) {
@@ -938,7 +952,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       }
       this.cliDone(text, error, limit, parsedLimit);
     };
-    this.ending = { now, drop, failed: error !== undefined, written: false, cost: false, limit, limitKnown: !!parsedLimit && (!!parsedLimit.model || !!parsedLimit.resetsAt) };
+    this.dropped = null;
+    this.ending = { text, now, drop, failed: error !== undefined, written: false, cost: false, limit, limitKnown: !!parsedLimit && (!!parsedLimit.model || !!parsedLimit.resetsAt) };
     this.readTranscript();
   }
 
@@ -956,6 +971,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   private cliDone(text: string, error?: string, limit = false, parsedLimit: { model: string | null; resetsAt: string | null } | null = null): void {
     this.busy = false;
+    this.dropped = null;
     this.closeRequests();
     if (limit) this.limitMenu = Date.now() + MENU_MS;
     const goesOn = this.unread.length > 0;
@@ -1048,7 +1064,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       // Esc before the model's first word: the prompt stands in the line again, so it is the user's now and not sent again.
       this.line.set(this.lastPrompt);
       this.tookUp();
-    }
+    } else if (this.endsAfterAll()) return;
     this.stopped();
   }
 

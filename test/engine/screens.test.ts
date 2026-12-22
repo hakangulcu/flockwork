@@ -309,6 +309,16 @@ it('what the user sends while that hook runs waits its turn, and does not end th
   expect([await turnEnds(), await said(), await orders()]).toEqual([1, ['done: BLOCKED fix the tests', 'now they pass: 42', 'done: and the docs'], ['BLOCKED fix the tests', 'and the docs']]);
 });
 
+it('a sign of work that comes in after the Stop of its turn takes nothing from the answer', async () => {
+  await begin();
+  for (const text of ['LATE one', 'LATE BARE two']) {
+    await send(text);
+    await until('the end', async () => (await said()).includes(`done: ${text}`) && h.chat('A').state === 'finished_unread');
+  }
+  await new Promise((r) => setTimeout(r, 1_000));
+  expect([await turnEnds(), (await said()).length, (await items()).filter(({ item }) => item.type === 'note').length]).toEqual([2, 2, 0]);
+});
+
 it('a master interrupts while that hook runs: Claude does not go back to work', async () => {
   await begin(['Boss', 'A']);
   h.chat('A').parentId = h.chat('Boss').id;
