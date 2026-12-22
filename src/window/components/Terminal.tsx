@@ -40,7 +40,7 @@ export function ViewTabs({ c, tab, onTab }: { c: Chat; tab: Tab; onTab(tab: Tab)
       }}
     >
       {tabs.map((t) => (
-        <button key={t} type="button" role="tab" aria-selected={t === tab} aria-controls={`view-${c.id}`} tabIndex={t === tab ? 0 : -1} onClick={() => onTab(t)}>
+        <button key={t} type="button" role="tab" aria-selected={t === tab} data-out={t === tab || undefined} title={t === 'terminal' ? '⌘T leaves it, to here' : undefined} aria-controls={`view-${c.id}`} tabIndex={t === tab ? 0 : -1} onClick={() => onTab(t)}>
           {TABS[t]}
           {t === 'agents' && <span className="n"> {c.agents!.length}</span>}
         </button>
@@ -367,8 +367,11 @@ function Working({ model, c }: { model: Model; c: Chat }) {
     <div className="ln1 busy" role="status">
       <span className="sign">✻</span>
       <div>
-        {what}… {shown}
-        {!c.shell && !c.openElsewhere && ' · esc to stop'}
+        {what}…{' '}
+        <span aria-hidden="true">
+          {shown /* a new time each second is not said each second */}
+          {!c.shell && !c.openElsewhere && ' · esc to stop'}
+        </span>
       </div>
     </div>
   );

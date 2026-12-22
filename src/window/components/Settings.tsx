@@ -150,6 +150,13 @@ function Page({ model, at, from, guard, onBack, onGo, place, lead, sub, cards, d
     setSeen(id);
     scroll.current?.querySelector(`[data-card="${id}"],[data-part="${id}"]`)?.scrollIntoView({ block: 'start', behavior: how });
   };
+  // Chosen with a key: the next Tab goes into the card, and not to the name below.
+  const enter = (id: string) => {
+    const head = scroll.current?.querySelector<HTMLElement>(`[data-card="${id}"] :is(h2,h3)`);
+    if (!head) return;
+    head.tabIndex = -1;
+    head.focus({ preventScroll: true });
+  };
   // Where the user came back to is where they left; else the card that was asked for.
   useLayoutEffect(() => {
     const to = ledOn.get(place);
@@ -224,7 +231,10 @@ function Page({ model, at, from, guard, onBack, onGo, place, lead, sub, cards, d
         {sub && <p className="note">{sub}</p>}
         <nav ref={nav} aria-label="Settings" hidden={cards.length < 2}>
           {cards.map((c) => (
-            <button key={c.id} type="button" data-to={c.id} aria-current={seen === c.id || c.parts?.includes(seen) ? 'true' : undefined} onClick={() => jump(c.id, 'smooth')}>
+            <button key={c.id} type="button" data-to={c.id} aria-current={seen === c.id || c.parts?.includes(seen) ? 'true' : undefined} onClick={(e) => {
+              jump(c.id, 'smooth');
+              if (!e.detail) enter(c.id);
+            }}>
               {c.name}
             </button>
           ))}
