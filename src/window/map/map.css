@@ -100,7 +100,7 @@
 .lines :has(>.below) b{flex:1}.lines .below{flex:none;width:100%;padding-left:20px;overflow:hidden;text-overflow:ellipsis}.lines .two{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;height:44px;white-space:normal;overflow-wrap:anywhere}
 .names{display:flex;flex-wrap:wrap;column-gap:var(--s12)}.names>span{display:flex;align-items:center;gap:var(--s8);max-width:100%}
 /* a folded one: how far it is stands beside its name, or below it */
-.far-area.slim .same-size{display:flex;align-items:center;padding:0 var(--s12)}.far-area.slim .how{flex:1;display:grid;grid-template-columns:auto auto minmax(0,1fr);height:auto;line-height:20px}.far-area.slim .how>span{margin-left:var(--s4)}.far-area.slim strong{color:var(--text)}
+.far-area.slim .same-size{display:flex;align-items:center;padding:0 var(--s12)}.far-area.slim .how{flex:1;display:grid;gap:0 var(--s8);grid-template-columns:auto auto minmax(0,1fr);height:auto;line-height:20px}.far-area.slim .how>span{margin-left:var(--s4)}.far-area.slim strong{display:block;color:var(--text);text-overflow:ellipsis}
 .far-area.slim .two{grid-template-columns:auto minmax(0,1fr)}.far-area.slim .two strong{line-height:19px}.far-area.slim .two>span{grid-column:2;margin:0;line-height:17px}
 
 /* ---------- under the map ---------- */
