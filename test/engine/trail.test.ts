@@ -234,6 +234,158 @@ it('gives what an agent sent behind the next order to the order that started the
   expect(drawn(await read({ messageId: 'ask' }))).toEqual(first);
 });
 
+// What a chat tells another, and the reply that comes back, as the engine writes them.
+const tells = (from: string, to: string, text: string, id: string) => {
+  const seq = lines(from, call(id, 'mcp__orchestrator__tell', { chat: to, message: text }));
+  message(id, from, to, 'tell', text, { status: 'answered' });
+  lines(from, back(id, `Delivered to "${to}".`));
+  return seq;
+};
+const reads = (from: string, to: string, text: string, id: string) => lines(to, { ...letter(from, text), messageId: id } as TranscriptItem);
+const replies = (from: string, to: string, text: string, id: string) => void message(`${id}-reply`, from, to, 'answer', text, { replyTo: id });
+const gets = (from: string, to: string, text: string, id: string) => lines(to, { type: 'user_text', from, text: `[Reply to your message] From chat "${from}", project P, account A\n${text}`, messageId: `${id}-reply` });
+const works = (id: string, command: string) => lines(id, call(command, 'Bash', { command }), back(command), says(`${command} is done`), end);
+
+it('keeps the turns that replies to a tell wake in the order that sent it, from wherever it is opened', async () => {
+  for (const id of ['Lead', 'B', 'C', 'D']) chat(id);
+  lines('Lead', user('Hand it out'));
+  for (const to of ['B', 'C', 'D']) tells('Lead', to, `Job of ${to}`, `t${to}`);
+  lines('Lead', says('Handed out'), end);
+  for (const by of ['B', 'C', 'D']) {
+    reads('Lead', by, `Job of ${by}`, `t${by}`);
+    works(by, `make ${by}`);
+    replies(by, 'Lead', `${by} is ready`, `t${by}`);
+  }
+  // One reply by itself, then two that are joined in one turn.
+  const one = gets('B', 'Lead', 'B is ready', 'tB');
+  const said = works('Lead', 'check B') + 2;
+  const two = gets('C', 'Lead', 'C is ready', 'tC');
+  gets('D', 'Lead', 'D is ready', 'tD');
+  works('Lead', 'check C and D');
+  const first = ['order Lead: Hand it out [done]', ...['B', 'C', 'D'].flatMap((x) => [`  tell ${x}: Job of ${x} [done]`, `    command ${x}: make ${x} [done]`]), '  command Lead: check B [done]', '  command Lead: check C and D [done]'];
+  const opened = async (of: TrailOf) => {
+    const t = await read(of);
+    expect(drawn(t)).toEqual(first);
+    return t.steps.find((s) => s.id === t.at)!.text;
+  };
+  expect(await opened({ chatId: 'Lead' })).toBe('Hand it out');
+  expect(await opened({ chatId: 'Lead', seq: one })).toBe('Job of B');
+  expect(await opened({ chatId: 'Lead', seq: said })).toBe('Hand it out');
+  expect(await opened({ chatId: 'Lead', seq: two + 1 })).toBe('Job of D');
+  expect(await opened({ messageId: 'tC-reply' })).toBe('Job of C');
+  const t = await read({ chatId: 'Lead' });
+  expect(await detail(t.steps[1]!.rows)).toMatchObject({ order: { text: 'Job of B' }, answer: 'B is ready' });
+  expect((await detail(t.steps[0]!.rows)).answer).toBe('check C and D is done');
+});
+
+it('gives a reply behind the next order to the order that it answers, also when both come in one turn or that one was cut', async () => {
+  for (const id of ['Lead', 'B', 'C']) chat(id);
+  const one = lines('Lead', user('One'));
+  tells('Lead', 'B', 'Job', 'tB');
+  lines('Lead', { ...end, cut: 'interrupted' } as TranscriptItem);
+  const two = lines('Lead', user('Two'));
+  tells('Lead', 'C', 'Other job', 'tC');
+  lines('Lead', says('ok'), end);
+  replies('B', 'Lead', 'B is ready', 'tB');
+  const reply = gets('B', 'Lead', 'B is ready', 'tB');
+  works('Lead', 'check B');
+  // The app wakes it once more: that goes on with the turn before.
+  lines('Lead', { type: 'user_text', from: 'app', text: '[From the app] task/x was merged into main. "x" is done: go on.' });
+  works('Lead', 'npm run release');
+  replies('C', 'Lead', 'C is ready', 'tC');
+  const first = ['order Lead: One [done problem]', '  tell B: Job [done]', '  command Lead: check B [done]', '  command Lead: npm run release [done]'];
+  const second = ['order Lead: Two [done]', '  tell C: Other job [done]'];
+  for (const seq of [one, reply, reply + 2, reply + 6]) expect(drawn(await read({ chatId: 'Lead', seq }))).toEqual(first);
+  expect((await read({ chatId: 'Lead' })).steps[0]!.notes).toEqual(['An earlier turn of it was cut. It was interrupted.']);
+  expect(drawn(await read({ chatId: 'Lead', seq: two }))).toEqual(second);
+  // The user's next order in one turn with the reply to the second one: the user's word counts.
+  gets('C', 'Lead', 'C is ready', 'tC');
+  const three = lines('Lead', user('Three'));
+  works('Lead', 'npm run lint');
+  expect(drawn(await read({ chatId: 'Lead', seq: two }))).toEqual(second);
+  expect(drawn(await read({ chatId: 'Lead', seq: three + 1 }))).toEqual(['order Lead: Three [done]', '  command Lead: npm run lint [done]']);
+});
+
+it('follows a chain of tells whose replies come back one after the other', async () => {
+  for (const id of ['Lead', 'Mid', 'Low', 'Deep']) chat(id);
+  lines('Lead', user('Top'));
+  tells('Lead', 'Mid', 'For Mid', 't1');
+  lines('Lead', says('sent'), end);
+  for (const [by, to, id, from, was] of [['Mid', 'Low', 't2', 'Lead', 't1'], ['Low', 'Deep', 't3', 'Mid', 't2']] as const) {
+    reads(from, by, `For ${by}`, was);
+    tells(by, to, `For ${to}`, id);
+    lines(by, says('sent on'), end);
+    replies(by, from, 'sent on', was);
+    gets(by, from, 'sent on', was);
+    works(from, `${from} waits`);
+  }
+  reads('Low', 'Deep', 'For Deep', 't3');
+  works('Deep', 'make');
+  replies('Deep', 'Low', 'made', 't3');
+  const last = gets('Deep', 'Low', 'made', 't3');
+  works('Low', 'make install');
+  const t = await read({ chatId: 'Low', seq: last });
+  expect(drawn(t)).toEqual([
+    'order Lead: Top [done]',
+    '  tell Mid: For Mid [done]',
+    '    tell Low: For Low [done]',
+    '      tell Deep: For Deep [done]',
+    '        command Deep: make [done]',
+    '      command Low: make install [done]',
+    '    command Mid: Mid waits [done]',
+    '  command Lead: Lead waits [done]',
+  ]);
+  expect(t.at).toBe('m:t3');
+});
+
+it('stays bounded and quick for two chats that go on answering each other', async () => {
+  for (const id of ['A', 'B']) chat(id);
+  const start = lines('A', user('Settle it'));
+  for (let i = 0; i < 20; i++) {
+    tells('A', 'B', `Round ${i}`, `r${i}`);
+    lines('A', says('sent'), end);
+    reads('A', 'B', `Round ${i}`, `r${i}`);
+    works('B', `try ${i}`);
+    replies('B', 'A', `no, ${i}`, `r${i}`);
+    gets('B', 'A', `no, ${i}`, `r${i}`);
+  }
+  lines('A', says('Settled'), end);
+  const { steps, notes } = await read({ chatId: 'A' });
+  expect([steps.length, steps[0]!.text, steps[0]!.rows!.ranges, notes]).toEqual([41, 'Settle it', [[start, start + 102]], []]);
+});
+
+it('tells the user\'s next order from what a CLI goes on with by itself after the report of an agent, and gives that to the order of the agent', async () => {
+  chat('Lead');
+  const start = (id: string): TranscriptItem[] => [call(id, 'Agent', { description: id, prompt: 'Go' }), { type: 'subagent', callId: id, status: 'started', description: '', agentId: id }, back(id, 'Async agent launched')];
+  const report = (id: string): TranscriptItem => ({ type: 'subagent', callId: id, status: 'done', description: '', text: 'found' });
+  // A CLI without a screen: that turn has no end.
+  lines('Lead', user('One'), ...start('a1'), says('Started'), end, report('a1'), call('1', 'Bash', { command: 'use it' }), back('1'), says('Used'));
+  const two = lines('Lead', user('Two'), ...start('a2'), ...start('a3'), says('ok'), end, report('a2'), says('Used too'), end);
+  const three = lines('Lead', user('Three'), says('ok'), end);
+  const late = lines('Lead', report('a3'), call('2', 'Bash', { command: 'use the last' }), back('2'), says('All used'), end);
+  const first = ['order Lead: One [done]', '  agent a1: Go [done]', '  command Lead: use it [done]'];
+  const second = ['order Lead: Two [done]', '  agent a2: Go [done]', '  agent a3: Go [done]', '  command Lead: use the last [done]'];
+  expect(drawn(await read({ chatId: 'Lead', seq: two - 1 }))).toEqual(first);
+  for (const seq of [two, late + 1]) expect(drawn(await read({ chatId: 'Lead', seq }))).toEqual(second);
+  expect(drawn(await read({ chatId: 'Lead', seq: three }))).toEqual(['order Lead: Three [done]']);
+});
+
+it('knows from an older line without an id, and from the news of an ask or tell that failed, what it was about', async () => {
+  for (const id of ['Lead', 'B']) chat(id);
+  lines('Lead', user('One'));
+  tells('Lead', 'B', 'Job', 'tB');
+  lines('Lead', says('sent'), end);
+  message('tB-reply', 'B', 'Lead', 'answer', 'B is ready', { replyTo: 'tB' });
+  const two = lines('Lead', user('Two'), says('ok'), end);
+  lines('Lead', letter('B', 'B is ready', 'Reply to your message] '));
+  works('Lead', 'check B');
+  message('none', 'B', 'Lead', 'note', '[No reply to your message to "B"] It was stopped.', { replyTo: 'tB' });
+  const none = lines('Lead', { type: 'user_text', from: 'B', text: '[No reply to your message to "B"] It was stopped.', messageId: 'none' });
+  works('Lead', 'go without B');
+  expect(drawn(await read({ chatId: 'Lead', seq: none + 1 }))).toEqual(['order Lead: One [done]', '  tell B: Job [done]', '  command Lead: check B [done]', '  command Lead: go without B [done]']);
+  expect(drawn(await read({ chatId: 'Lead', seq: two }))).toEqual(['order Lead: Two [done]']);
+});
+
 it('gives work to the ask that was read, not to one with the same words that failed before', async () => {
   chat('Lead');
   chat('Beta');
@@ -400,7 +552,7 @@ it('never shows a turn that was cut as finished: interrupted, stopped, at a limi
 it('reads the trail of a real order through the engine, also once a chat of it was removed', async () => {
   const h = await startHarness();
   try {
-    await h.setup({ Alpha: 'Claude Work', Beta: 'Claude Personal' });
+    await h.setup({ Alpha: 'Claude Work', Beta: 'Claude Personal', Gamma: 'Claude Personal' });
     h.scripts.set('Beta', () => 'Forty-two');
     h.scripts.set('Alpha', async (_p, ctx) => (await ctx.call('ask', { chat: 'Beta', message: 'How many?', summary: 'Count them' })).text);
     const alpha = h.chat('Alpha').id;
@@ -415,6 +567,25 @@ it('reads the trail of a real order through the engine, also once a chat of it w
       ['ask', beta, 'Count them', 'done'],
     ]);
     expect(await h.cmd({ type: 'get_trail', of: { messageId: sent.id }, rows: t.steps[1]!.rows })).toMatchObject({ order: { text: 'How many?' }, answer: 'Forty-two' });
+
+    // The reply to a tell wakes the chat with a line of its own: that is still the user's order.
+    h.scripts.set('Gamma', async () => {
+      await h.waitFor(() => h.turns.some((x) => x.chat === 'Alpha' && x.result?.startsWith('Delivered')), 'the end of the turn that told it');
+      return 'Noted';
+    });
+    h.scripts.set('Alpha', async (p, ctx) => {
+      if (!p.includes('[Reply to your message]')) return (await ctx.call('tell', { chat: 'Gamma', message: 'It is x', summary: 'Say it' })).text;
+      ctx.emit({ type: 'item', item: says('All know it') });
+      return 'All know it';
+    });
+    await h.cmd({ type: 'send', chatId: alpha, text: 'Tell them' });
+    await h.waitFor(() => h.turns.some((x) => x.result === 'All know it') && h.chat('Alpha').state !== 'working', 'the reply');
+    const reply = h.engine.snapshot().messages.findLast((m) => m.kind === 'answer')!;
+    for (const of of [{ chatId: alpha }, { messageId: reply.id }]) {
+      const told = await h.cmd<Trail>({ type: 'get_trail', of });
+      expect(told.steps.map((x) => [x.kind, x.text, x.state])).toEqual([['order', 'Tell them', 'done'], ['tell', 'Say it', 'done']]);
+      expect(await h.cmd({ type: 'get_trail', of, rows: told.steps[0]!.rows })).toMatchObject({ answer: 'All know it' });
+    }
   } finally {
     await h.close();
   }
