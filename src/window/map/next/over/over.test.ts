@@ -28,10 +28,10 @@ it('Allow and Deny reach the chat whose card they stand on, for the request that
 
 it('a chat at its limit says that it goes on by itself only where the rules let it', () => {
   const day = stateDay('limit', NOW);
-  expect(actsOf(day).over('q')).toMatchObject({ tone: 'limit', text: expect.stringContaining('the app starts nothing by itself'), notes: ['One message waits in it.'] });
+  expect(actsOf(day).over('q')).toMatchObject({ tone: 'limit', text: expect.stringContaining('it does not start by itself'), notes: ['One message waits for it.'] });
   day.app.rules = day.app.rules.map((r) => ({ ...r, handover: { mode: 'order', accounts: ['acc-work'] } }));
   const { did, over } = actsOf(day);
-  expect(over('q').text).toContain('Goes on by itself');
+  expect(over('q').text).toContain('It goes on by itself');
   press(over('q'), 'Move to Claude Work');
   expect(did).toHaveBeenCalledWith('onMove', 'q', 'acc-work');
 });
