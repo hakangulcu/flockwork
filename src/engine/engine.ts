@@ -1260,7 +1260,7 @@ export class Engine {
     if (event.type !== 'chat') return this.emitNow(event);
     const { commands, ...chat } = event.chat;
     this.emitNow({ type: 'chat', chat });
-    if (!commands || commands === this.toldCommands.get(chat.id) || (!commands.length && !this.toldCommands.has(chat.id))) return;
+    if (!commands || commands === this.toldCommands.get(chat.id)) return;
     this.toldCommands.set(chat.id, commands);
     this.emitNow({ type: 'commands', chatId: chat.id, commands });
   }

@@ -690,6 +690,20 @@ describe('the full-size chat view', () => {
     expect(readdirSync(path.join(h.dataDir, 'images'))).toHaveLength(1);
   });
 
+  it('tells the window that a chat has no commands any more, also when it told it nothing of them since its start', async () => {
+    h = await startHarness();
+    await h.setup({ A: 'Claude Work' });
+    h.proc('A').emit({ type: 'commands', commands: [{ name: 'compact', description: '', hint: '' }] });
+    const { dataDir } = h;
+    await h.close(true);
+    h = await startHarness({ dataDir });
+    const chatId = h.chat('A').id;
+    expect(h.chat('A').commands).toHaveLength(1); // in the snapshot
+    await h.cmd({ type: 'move_chat_account', chatId, accountId: h.account('Gemini').id });
+    await h.waitFor(() => h.events.some((e) => e.type === 'commands'), 'the news');
+    expect(h.events.find((e) => e.type === 'commands')).toEqual({ type: 'commands', chatId, commands: [] });
+  });
+
   it('offers the slash commands the CLI reports minus the ones the app refuses, and refuses those when sent', async () => {
     h = await startHarness();
     await h.setup({ A: 'Claude Work', G: 'Gemini' });
