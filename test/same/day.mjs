@@ -209,6 +209,7 @@ class World {
   commands = 0;
   lives = 0;
   localDown = false;
+  refuses = 0; // until then the user refuses all that is asked, at once
   worktrees = [];
   views = [1, 2].map((n) => ({ behind: 0, send: (e) => this.life.say('view', { view: n, ...e }), waiting: () => this.views[n - 1].behind }));
 
@@ -258,6 +259,19 @@ class World {
     const f = this.full.get(account);
     if (!f || f.until <= clock.now()) return null;
     return f.model && model && !model.includes(f.model) ? null : f;
+  }
+
+  // A chat asks the user, who answers later, or at once when nothing is allowed now.
+  asked(life, ask) {
+    life.asks.push(ask);
+    if (this.refuses > clock.now()) void sleep(1_500).then(() => life.asks.includes(ask) && (life.asks.splice(life.asks.indexOf(ask), 1), this.answer(ask, false)));
+  }
+  answers(luck) {
+    const ask = this.life.asks.splice(luck.ms(this.life.asks.length), 1)[0];
+    if (ask) void this.answer(ask, luck.chance(0.6));
+  }
+  answer({ chatId, requestId, question }, yes) {
+    return this.cmd(question ? { type: 'answer_question', chatId, requestId, answers: yes ? { 'Which one?': 'This' } : null } : { type: 'answer_permission', chatId, requestId, allow: yes });
   }
 
   /* what goes in */
@@ -472,13 +486,8 @@ const STEPS = [
   [8, 'work', 'send to several', (w, luck) => {
     for (const c of w.own.filter(() => luck.chance(0.5))) void w.cmd({ type: 'send', chatId: c.id, text: `All of you: ${w.count('job')}` });
   }],
-  [18, 'work', 'answer', (w, luck) => {
-    const open = w.life.asks.splice(luck.ms(w.life.asks.length), 1)[0];
-    if (!open) return;
-    const { chatId } = open;
-    if (open.question) return void w.cmd({ type: 'answer_question', chatId, requestId: open.requestId, answers: luck.chance(0.7) ? { 'Which one?': 'This' } : null });
-    void w.cmd({ type: 'answer_permission', chatId, requestId: open.requestId, allow: luck.chance(0.6) });
-  }],
+  [18, 'work', 'answer', (w, luck) => w.answers(luck)],
+  [3, 'local', 'refuse all', (w) => void (w.refuses = clock.now() + 2 * MINUTE)],
   [7, 'work', 'answer the app', async (w, luck) => {
     // What the app itself asks the user stands only in the transcript.
     for (const c of w.own) {
@@ -493,7 +502,13 @@ const STEPS = [
     const account = luck.pick(w.state.accounts);
     void w.cmd({ type: 'open_chat', projectId: task?.projectId ?? project?.id ?? 'gone', taskId: task?.id ?? null, parentId: luck.chance(0.3) ? luck.pick(w.own)?.id ?? null : null, name: luck.chance(0.9) ? `Chat ${w.count('chat')}` : luck.pick(['A', 'user', 'x'.repeat(90)]), accountId: account?.id ?? 'gone', model: luck.chance(0.8) ? luck.pick(MODELS[account?.provider ?? 'claude']) : '', effort: luck.pick([null, 'low', 'max']), permissionMode: luck.pick(account?.provider === 'local' ? ['accept_edits', 'manual', 'auto'] : ['auto', 'auto', 'manual', 'accept_edits']), firstMessage: luck.chance(0.6) ? `Begin with ${w.count('job')}` : null, ...(luck.chance(0.4) ? { coder: true } : {}) });
   }],
-  [6, 'work', 'stop', (w, _l, name) => void w.cmd({ type: 'stop_chat', chatId: idOf(w, name) })],
+  [6, 'work', 'stop', (w, luck, name) => {
+    const chat = luck.pick(w.own.filter((c) => c.state === 'working')) ?? w.chat(name);
+    // Also one that would start again with another model after its turn.
+    if (chat && luck.chance(0.35)) void w.cmd({ type: 'set_model', chatId: chat.id, model: luck.pick(Object.values(MODELS).find((all) => all.includes(chat.model)) ?? ['opus']) });
+    void sleep(luck.ms(2_000)).then(() => w.cmd({ type: 'stop_chat', chatId: chat?.id ?? 'gone' }));
+    if (luck.chance(0.5)) void sleep(8_000).then(() => w.cmd({ type: 'send', chatId: chat?.id ?? 'gone', text: `Go on with ${w.count('job')}` }));
+  }],
   [6, 'work', 'restart', (w, luck, name) => void w.cmd({ type: 'restart_chat', chatId: luck.pick(w.own.filter((c) => ['stopped', 'crashed'].includes(c.state)))?.id ?? idOf(w, name) })],
   [2, 'work', 'remove', (w, luck) => void w.cmd({ type: 'remove_chat', chatId: luck.pick(luck.chance(0.7) ? w.state.chats : w.state.removedChats)?.id ?? 'gone' })],
   [7, 'work', 'settings', (w, luck, name) => {
@@ -822,7 +837,7 @@ try {
     if (wait) await pass(day.ms(wait) + 1);
   }
   record.say('step', '--- evening');
-  for (const { chatId, requestId, question } of w.life.asks.splice(0)) void w.cmd(question ? { type: 'answer_question', chatId, requestId, answers: null } : { type: 'answer_permission', chatId, requestId, allow: false });
+  for (const ask of w.life.asks.splice(0)) void w.answer(ask, false);
   await pass(3 * MINUTE);
   record.say('window', { type: 'snapshot', state: w.engine.snapshot() });
   await w.again(false);

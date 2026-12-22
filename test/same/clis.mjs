@@ -105,7 +105,7 @@ export class Cli {
     this.session = null;
     this.waits = new Map(); // requestId -> goes on
     this.cost = options.sessionCostUsd ?? 0;
-    this.context = 1_000;
+    this.context = (options.resumeSessionId && this.chat?.contextTokens) || 1_000;
     this.deaf = life.luck('deaf', name, life.clis.length).chance(0.04); // does not end when it is told to
     this.pid = processes.add({ command: `${this.provider}-cli ${name}`, ppid: process.pid, onSignal: (s) => this.signalled(s) });
     if (options.screen) {
@@ -309,9 +309,10 @@ export class Cli {
     await sleep(luck.ms(atOnce ? 100 : 2_000));
     if (!live()) return;
     if (/^\/\w/.test(prompt)) {
-      if (prompt.startsWith('/compact')) this.emit({ type: 'compacted' });
+      if (prompt.startsWith('/compact')) (this.context = 2_000), this.emit({ type: 'compacted' });
       return this.ends('Compacted.');
     }
+    if (this.context > (this.provider === 'local' ? 58_000 : 180_000)) (this.context = 2_000), this.emit({ type: 'compacted' }); // it is full
     if (!atOnce) {
       this.emit({ type: 'works' });
       this.emit({ type: 'alive' });
@@ -353,7 +354,8 @@ export class Cli {
   ends(resultText, error, earlierText) {
     const luck = this.luck('usage', this.turnNo);
     this.turnNo++;
-    this.context += luck.ms(this.provider === 'local' ? 25_000 : 30_000);
+    this.context += luck.ms(this.provider === 'local' ? 40_000 : 30_000);
+    if (luck.chance(0.12)) this.context = Math.round(this.context / 2); // it dropped old tool results
     this.cost += 0.25;
     const known = !luck.chance(0.1);
     this.emit({
@@ -411,6 +413,23 @@ const write = (file, text) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, text);
 };
+
+async function asksUser(c, luck, live) {
+  const requestId = c.world.id('request');
+  const question = luck.chance(c.provider === 'local' ? 0.1 : 0.45);
+  const waits = new Promise((r) => c.waits.set(requestId, r));
+  if (question) c.item({ type: 'question', requestId, questions: [{ question: 'Which one?', header: 'Pick', multiSelect: false, options: [{ label: 'This', description: 'the first' }, { label: 'That', description: 'the second' }] }], ...(luck.chance(0.1) ? { raw: '{"q":1}' } : {}) });
+  else c.item({ type: 'permission_request', requestId, tool: luck.pick(['Bash', 'Edit', 'ExitPlanMode']), input: { command: 'rm x', plan: 'First this.' } });
+  c.emit({ type: 'state', state: 'needs_permission' });
+  c.world.asked(c.life, { chatId: c.id, requestId, question });
+  if (luck.chance(0.15)) {
+    await sleep(luck.ms(60_000));
+    if (!live() || !c.waits.has(requestId)) return;
+    c.emit({ type: 'request_closed', requestId, ...(luck.chance(0.5) ? { answer: 'This' } : {}) });
+  } else await waits;
+  c.waits.delete(requestId);
+  if (live()) c.emit({ type: 'state', state: 'working' });
+}
 
 // What a turn may do, each as often as its number says.
 const ACTS = [
@@ -493,24 +512,12 @@ const ACTS = [
   [5, 'lists', (c, luck) => c.app(luck, 'list_chats', {})],
   [1, 'calls wrongly', (c, luck) => c.app(luck, luck.pick(['ask', 'fly']), { chat: 'X' })],
   [9, 'asks the user', async (c, luck, live) => {
-    const requestId = c.world.id('request');
-    const question = luck.chance(0.45);
-    const waits = new Promise((r) => c.waits.set(requestId, r));
-    if (question) c.item({ type: 'question', requestId, questions: [{ question: 'Which one?', header: 'Pick', multiSelect: false, options: [{ label: 'This', description: 'the first' }, { label: 'That', description: 'the second' }] }], ...(luck.chance(0.1) ? { raw: '{"q":1}' } : {}) });
-    else c.item({ type: 'permission_request', requestId, tool: luck.pick(['Bash', 'Edit', 'ExitPlanMode']), input: { command: 'rm x', plan: 'First this.' } });
-    c.emit({ type: 'state', state: 'needs_permission' });
-    c.life.asks.push({ chatId: c.id, requestId, question });
-    if (luck.chance(0.15)) {
-      await sleep(luck.ms(60_000));
-      if (!live() || !c.waits.has(requestId)) return;
-      c.emit({ type: 'request_closed', requestId, ...(luck.chance(0.5) ? { answer: 'This' } : {}) });
-    } else await waits;
-    c.waits.delete(requestId);
-    if (live()) c.emit({ type: 'state', state: 'working' });
+    // A local model asks again when it is refused.
+    for (let more = c.provider === 'local' ? 4 : 1; more > 0 && live(); more--) await asksUser(c, luck, live);
   }],
   [4, 'says its limits', async (c, luck) => c.emit({ type: 'limits', fiveHour: { usedPct: luck.ms(101), resetsAt: clock.iso(clock.now() + 3 * 60 * MINUTE) }, weekly: luck.chance(0.5) ? { usedPct: luck.ms(99), resetsAt: clock.iso(clock.now() + 3 * DAY) } : null })],
   [2, 'says its commands', async (c) => (c.emit({ type: 'commands', commands: COMMANDS }), c.emit({ type: 'image_input', supported: c.provider !== 'local' }))],
-  [2, 'is compacted', async (c) => c.emit({ type: 'compacted' })],
+  [2, 'is compacted', async (c) => ((c.context = 2_000), c.emit({ type: 'compacted' }))],
   [1, 'cannot be read', async (c) => c.emit({ type: 'unreadable', lines: [{ type: 'assistant', why: 'TypeError' }] })],
   [5, 'starts a CLI', (c, luck) => c.world.runs(c, luck)],
   [4, 'works long', (c, luck) => sleep(20_000 + luck.ms(150_000))],

@@ -2,10 +2,14 @@
 //   <seconds since the morning> <where to> <what>
 // Where to: window (its events), view (what one window's open screens get), db (each write), cli (what a chat's CLI is told),
 // tool (what an MCP call returned), reply (of a window command), runs (git that changes something, shells, signals), log.
-// Not compared: how ids and tokens look (they are named in the order they come), and the order of the fields in an object.
+// Not compared: how ids and tokens look (they are named in the order they come), the order of the fields in an object, and the
+// lines of the code that an error in the log names.
 import fs from 'node:fs';
 
 export const sorted = (v) => (Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
+
+// Where in the code an error came from, as the log says it: that moves with every line.
+const FRAMES = /(?: \||\\n) +at (?:[^|(\n"]*\([^)]*\)|(?:async )?(?:file|node):[^ |"\\]*)/g;
 
 export class Recorder {
   lines = [];
@@ -22,6 +26,7 @@ export class Recorder {
     return text
       .replace(/(ends at the line with|End of output) [0-9a-f]{6}\b/g, '$1 <mark>')
       .replace(/"ino":\d+/g, '"ino":0')
+      .replace(FRAMES, '')
       .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g, named)
       .replace(/\b[0-9a-f]{48}\b/g, '<token>')
       .replace(/\b[0-9a-f]{8}\b/g, (id) => this.ids.get(id) ?? id);
