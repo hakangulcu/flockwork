@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 53;
+export const PROTOCOL_VERSION = 55;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -733,12 +733,16 @@ export interface TranscriptPart {
   through?: number; // agent: the chat's last line that was looked at
 }
 
-// Text that is still being written: all of it so far, or the last part of a shell command's output. Never stored; the
-// transcript item of the same kind (shell_end for 'shell') takes its place, and an empty text takes it back.
+// Text that is still being written, or the last part of a shell command's output. Only what was added is sent: `from` is the
+// length at which it starts, 0 for all of it so far, as when a window connects or the text does not go on from the last one
+// (then it is another text, with a higher `nr`). Never stored; the transcript item of the same kind (shell_end for 'shell')
+// takes its place, and an empty text takes it back. Without `nr`, for a window of another protocol, it is all of it.
 export interface LiveText {
   chatId: Id;
   kind: 'assistant_text' | 'thinking' | 'shell';
   text: string;
+  nr?: number;
+  from?: number;
 }
 
 /* ---------- the search in all chats ---------- */
@@ -1013,6 +1017,9 @@ export interface AppState {
   policy?: PolicyState | null; // the company's rules; null or missing: there are none
 }
 
+// A chat as its events tell it: the commands come by themselves, and stay as they were until then.
+export type ChatNews = Omit<Chat, 'commands'> & { commands?: SlashCommand[] };
+
 export type EngineEvent =
   | { type: 'snapshot'; state: AppState } // sent first after connecting, whenever the window asks with 'hello', and when a project leaves or returns
   | { type: 'account'; account: Account }
@@ -1025,7 +1032,8 @@ export type EngineEvent =
   | { type: 'limits'; limits: AccountLimits }
   | { type: 'project'; project: Project }
   | { type: 'task'; task: Task }
-  | { type: 'chat'; chat: Chat } // with removedAt or leftAt set: it left the app
+  | { type: 'chat'; chat: ChatNews } // with removedAt or leftAt set: it left the app
+  | { type: 'commands'; chatId: Id; commands: SlashCommand[] } // when they change: with every step they would be most of what is sent
   // Agents of a chat that are new or changed, each as a whole; the others are as they were. When some leave, the chat is sent.
   | { type: 'agents'; chatId: Id; agents: ChatAgent[] }
   | { type: 'message'; message: Message }
@@ -1120,6 +1128,7 @@ export type WindowCommandBody =
   | { type: 'open_screen'; chatId: Id }
   | { type: 'close_screen'; chatId: Id }
   | { type: 'type_screen'; chatId: Id; data: string }
+  | { type: 'get_live'; chatId: Id } // a piece of what it writes is missing here: 'live' events with all of it come before the reply
   // What this window has room for. The CLI takes it only while this window leads: see `size` of the 'screen' event.
   // focus: the user turned to this screen, so it leads now.
   | { type: 'resize_screen'; chatId: Id; cols: number; rows: number; focus?: boolean }
@@ -1217,7 +1226,8 @@ export interface EngineReady {
   protocolVersion: number;
 }
 
-// The window connects to ws://127.0.0.1:<port>/?token=<token>.
+// The window connects to ws://127.0.0.1:<port>/?token=<token>&protocol=<PROTOCOL_VERSION>. Without this number there, a
+// chat's events have its commands in them.
 // The engine listens on 127.0.0.1 only, refuses a wrong or missing token,
 // and refuses any Origin header not listed in ORCHESTRATOR_ALLOWED_ORIGINS (comma separated).
 // ORCHESTRATOR_DATA_DIR sets where the engine keeps its state;
