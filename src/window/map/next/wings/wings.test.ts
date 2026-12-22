@@ -10,6 +10,7 @@ import { spread } from './calm';
 import { BUNCH, carry, dropped, frames, ground, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
 import { along, stay, stays, whole } from '../hands/view';
 import { byHand, look, outside, settle, show, unreveal, zoomTo } from './camera';
+import { meets } from './beside';
 import { layout, sized } from './layout';
 import { COLOURS, newModel, valuesOf, type Chat, type Model } from './model';
 import { paint, type Palette } from './paint';
@@ -1521,25 +1522,32 @@ const TOLD = ['The basket keeps its lines now', 'Which tax counts for a gift car
 const random = (seed: number) => () => (seed = (seed * 16807) % 2147483647) / 2147483647;
 const placesNow = (m: Model) => new Map(m.lettering!.places);
 
+// The n-th invented map: talks, in every second one placed cards, in three windows.
+function invented(r: () => number, n: number): { m: Model; day: Day; all: string[]; his: string; led: string; said: Said[]; places: Places } {
+  const some = <T,>(all: readonly T[] | string) => all[Math.floor(r() * all.length)] as T;
+  const [his, led] = [r() < 0.3 ? 'abf' : 'ab', 'dsprv'.slice(0, 1 + Math.floor(r() * 4))];
+  const all = [...his, ...led];
+  const said: Said[] = [['user', 'a', 50, TOLD[0]!], ['user', 'b', 40, TOLD[3]!]];
+  for (let i = 2 + Math.floor(r() * 6); i > 0; i--) {
+    const [p, q] = [some<string>(all), some<string>(all)];
+    if (p !== q) said.push([p, q, Math.ceil(r() * (r() < 0.5 ? 4 : 200)), some(TOLD)]);
+  }
+  const day = spoken(his, led, said);
+  const [w, h] = SIZES[n % 3]!;
+  const m = open(day, w!, h!);
+  const places: Places = n % 2 ? Object.fromEntries(all.filter(() => r() < 0.35).map((id) => [id, { x: Math.round(r() * 1500 - 300), y: Math.round(r() * 1200 - 600) }])) : {};
+  if (n % 2) put(m, day, places);
+  if (n % 4 > 1) m.all = true;
+  settle(m);
+  return { m, day, all, his, led, said, places };
+}
+
 it('invented maps with talks and placed cards, in three windows: no words lie on words, on a card or on a line, and none change their place when he moves the map or zooms', () => {
   const r = random(7);
-  const some = <T,>(all: readonly T[] | string) => all[Math.floor(r() * all.length)] as T;
   const bad: string[] = [];
   let shown = 0;
   for (let n = 0; n < 120; n++) {
-    const [his, led] = [r() < 0.3 ? 'abf' : 'ab', 'dsprv'.slice(0, 1 + Math.floor(r() * 4))];
-    const all = [...his, ...led];
-    const said: Said[] = [['user', 'a', 50, TOLD[0]!], ['user', 'b', 40, TOLD[3]!]];
-    for (let i = 2 + Math.floor(r() * 6); i > 0; i--) {
-      const [p, q] = [some<string>(all), some<string>(all)];
-      if (p !== q) said.push([p, q, Math.ceil(r() * (r() < 0.5 ? 4 : 200)), some(TOLD)]);
-    }
-    const day = spoken(his, led, said);
-    const [w, h] = SIZES[n % 3]!;
-    const m = open(day, w!, h!);
-    if (n % 2) put(m, day, Object.fromEntries(all.filter(() => r() < 0.35).map((id) => [id, { x: Math.round(r() * 1500 - 300), y: Math.round(r() * 1200 - 600) }])));
-    if (n % 4 > 1) m.all = true;
-    settle(m);
+    const { m } = invented(r, n);
     const look = (what: string) => bad.push(...faults(drawn(m)).map((s) => `${n} ${what}: ${s}`));
     look('it opens');
     const was = placesNow(m);
@@ -1554,6 +1562,55 @@ it('invented maps with talks and placed cards, in three windows: no words lie on
   }
   expect(bad).toEqual([]);
   expect(shown).toBeGreaterThan(400);
+});
+
+// Only how many messages, beside a line: it names nobody, so more than one line there is one too many.
+const nobodys = (m: Model): string[] =>
+  m.lettering!.now!.blocks.filter((b) => b.id.endsWith(':by') && !b.whole).flatMap((b) => {
+    const by = [...m.lettering!.lines.values()].filter((l) => meets(l, b.box, 15.5)).map((l) => l.id);
+    return by.length > 1 ? [`${b.id} ${b.rows[0]!.s} beside ${by.join(' and ')}`] : [];
+  });
+
+it('only how many messages, without a name, stands where its line runs alone, also when another line comes there later', () => {
+  const r = random(21);
+  const [first, later]: string[][] = [[], []];
+  let counts = 0;
+  for (let n = 0; n < 300; n++) {
+    const { m, all, his, led, said, places } = invented(r, n);
+    drawn(m);
+    first!.push(...nobodys(m).map((s) => `${n}: ${s}`));
+    const was = m.lettering!.now!.blocks.filter((b) => b.id.endsWith(':by') && !b.whole).length;
+    counts += was;
+    if (!was) continue;
+    for (let i = 0; i < 3; i++) {
+      const [p, q] = [all[Math.floor(r() * all.length)]!, all[Math.floor(r() * all.length)]!];
+      if (p !== q) said.push([p, q, 190 - i, TOLD[4]!]);
+    }
+    const next = spoken(his, led, said);
+    sync(m, { app: next.app, transcripts: {}, project: 'shop', arranged: arrangedWith(next, places) }, NOW);
+    rest(m);
+    drawn(m);
+    later!.push(...nobodys(m).map((s) => `${n}: ${s}`));
+  }
+  expect(counts).toBeGreaterThan(10);
+  expect({ first, later }).toEqual({ first: [], later: [] });
+});
+
+it('words along the line of a lead always say when: else an answer below a newer order reads as the answer to it', () => {
+  const r = random(33);
+  const without: string[] = [];
+  let titles = 0;
+  for (let n = 0; n < 160; n++) {
+    const { m } = invented(r, n);
+    drawn(m);
+    for (const b of m.lettering!.now!.blocks) {
+      if (!/:(up|dn)$/.test(b.id) || b.id.includes('|') || !b.whole) continue;
+      titles++;
+      if (!/, (\d+:\d\d|.*ago|now|not answered)/.test(b.rows[0]!.s)) without.push(`${n}: ${b.rows.map((q) => q.s).join(' / ')}`);
+    }
+  }
+  expect(titles).toBeGreaterThan(40);
+  expect(without).toEqual([]);
 });
 
 // Pictures of the map while something goes on: what is wrong in each with the words on its lines. What he holds lies over cards.

@@ -4,7 +4,7 @@
 // words of all other talks take a free place beside their line (beside.ts) in a fixed order. A place is looked for only when all
 // stands still and something changed, never because he moves or zooms the map, and is kept while it is free. paint.ts draws it.
 import { ground } from '../hands/places';
-import { boxAt, KEPT, along, lineOf, meets, over, placeOf, stands, type Box, type Line, type Side, type Size } from './beside';
+import { isAlone, boxAt, KEPT, along, lineOf, meets, over, placeOf, stands, type Box, type Line, type Side, type Size } from './beside';
 import { wanted } from './camera';
 import { foldedWords } from './layout';
 import { calm, level, mix, one, wide, type Chat, type Colour, type Look, type Model, type Msg, type Talk } from './model';
@@ -92,6 +92,7 @@ interface Item {
 
 const STILL = 6; // px a second: slower than this it stands, for the eye
 const CHANGED = 1.5; // px that something stands elsewhere than when places were looked for
+const COUNT = 2; // the form that says only how many messages
 const [ROOM, WIRE] = [8, 6]; // px from words in their own room to cards and to lines
 const [OUT, IN] = [8, 4.2]; // how fast words go and come: 0.13 s and 0.24 s
 
@@ -325,7 +326,7 @@ function alongLead(m: Model, t: Talk, p: Chat, last: Msg, count: string): { x: n
   const c = p === t.a ? t.b : t.a;
   for (const q of m.talks.values()) if (q !== t && leadOf(q) === p && !(p === q.a ? q.b : q.a).away && q.list.length && (!!q.owed === !!t.owed ? q.last > t.last || (q.last === t.last && q.key > t.key) : !!q.owed)) return null;
   const [H, Z] = [half(m), m.Z];
-  const [words, less] = [one(m, 'type-words'), one(m, 'type-small')];
+  const words = one(m, 'type-words');
   const x = Math.max(p.x + H + 26, p.x + p.bow.R + 14);
   const end = Math.min(...p.led.map((q) => q.x - H - (p.led.length === 1 && Math.abs(q.y - p.y) < 1 ? 0 : wide(m, 'fork')))) - 14; // before the first line bends off
   const w = Math.min(330, end - x);
@@ -345,7 +346,8 @@ function alongLead(m: Model, t: Talk, p: Chat, last: Msg, count: string): { x: n
     const who = msg.from === p ? `to ${short(msg.to, p)}` : `from ${short(msg.from, p)}`;
     const time = `${who}, ${since(m, t, msg)}`;
     for (const [form, room] of [w, 140].entries()) {
-      if (room > w || (!form && w < 130) || !msg.text) continue;
+      // Without its time an old answer below a new order reads as the answer to that one.
+      if (room > w || (!form && w < 130) || !msg.text || small(m, time, 500) > w) continue;
       let o = saying(m, msg, room, large && msg === last && !form, newer);
       if (form) {
         const lines = wrap(m, msg.text, words, o.weight, room, 4);
@@ -353,12 +355,11 @@ function alongLead(m: Model, t: Talk, p: Chat, last: Msg, count: string): { x: n
         o = { ...o, lines };
       }
       const n = (o.lines.length - 1) * o.lh;
-      const title = small(m, time, 500) <= room ? time : wrap(m, who, less, 500, room, 1)[0]!;
       const y = above ? p.y - 16 * Z - n : low + 22 * Z + o.size * 0.2;
       const yt = above ? y - o.lh - (o.size > words ? 1 : 0) : low;
       const colour: Colour = o.large || newer ? 'ink' : 'ink2';
-      const rows = [oneRow(m, title, newer ? ((msg.from.vendor ?? 'ink2') as Colour) : 'ink3', newer ? 500 : 400), ...o.lines.map((s, i): Row => ({ s, y: y - yt + 13 + i * o.lh, size: o.size, weight: o.weight, colour }))];
-      yield* steps(o.key, form, Math.max(small(m, title, 500), ...o.lines.map((l) => width(m, l, o.size, o.weight))), yt - 13, y + n + 6, rows);
+      const rows = [oneRow(m, time, newer ? ((msg.from.vendor ?? 'ink2') as Colour) : 'ink3', newer ? 500 : 400), ...o.lines.map((s, i): Row => ({ s, y: y - yt + 13 + i * o.lh, size: o.size, weight: o.weight, colour }))];
+      yield* steps(o.key, form, Math.max(small(m, time, 500), ...o.lines.map((l) => width(m, l, o.size, o.weight))), yt - 13, y + n + 6, rows);
     }
     if (counts) yield* steps(String(last.at), 2, small(m, count), p.y - 28 * Z, p.y - 11 * Z, [oneRow(m, count, 'ink3', 400, 13 * Z)]);
   }
@@ -442,8 +443,9 @@ function placed(m: Model, known: Known, talks: TalkLine[], look: boolean, tries:
   const passes = [...wires.values()].filter((l) => passing.has(l.id));
   const blocks: Block[] = [];
   const hits: Hit[] = [];
-  const show = (o: Item, some: readonly Block[]) => {
-    if (o.passing || !some.some((b) => passes.some((l) => l.id !== o.line?.id && meets(l, b.box, KEPT, o.line)))) blocks.push(...some);
+  const show = (o: Item, some: readonly Block[], nameless = false) => {
+    const others = passes.filter((l) => l.id !== o.line?.id);
+    if (o.passing || !some.some((b) => others.some((l) => meets(l, b.box, KEPT, o.line)) || (nameless && !isAlone(b.box, others)))) blocks.push(...some);
   };
 
   // First those in a room of their own. What takes that room sends them to look for a place like all others.
@@ -486,10 +488,10 @@ function placed(m: Model, known: Known, talks: TalkLine[], look: boolean, tries:
     const had = places.get(o.id);
     const there = { boxes: taken, lines: lasting.filter((l) => l.id !== o.line!.id) };
     const kept = boxOf(o, had);
-    let place = kept && stands(kept, there, o.line) ? had! : null;
+    let place = kept && stands(kept, there, o.line) && (had!.form !== COUNT || isAlone(kept, there.lines)) ? had! : null;
     if ((o.passing ? tries && !place : look) && (!place || place.form > 0 || !seen(kept!))) {
       const later = rest.slice(i + 1).map((q) => boxOf(q, places.get(q.id))).filter((b) => b !== null);
-      const next = placeOf(o.line, o.forms.map((f, n) => (f && (!place || n < place.form || !seen(kept!)) ? f.size : null)), there, later, seen);
+      const next = placeOf(o.line, o.forms.map((f, n) => (f && (!place || n < place.form || !seen(kept!)) ? f.size : null)), there, later, seen, COUNT);
       if (next && (!place || next.form < place.form || (!seen(kept!) && seen(boxOf(o, next)!)))) place = next;
       if (place) places.set(o.id, place);
       else places.delete(o.id);
@@ -498,7 +500,7 @@ function placed(m: Model, known: Known, talks: TalkLine[], look: boolean, tries:
     if (!box) continue;
     taken.push(box);
     const { rows, key } = o.forms[place!.form]!;
-    show(o, [{ id: `${o.id}:by`, key: `${key}|${place!.form}|${place!.u}|${place!.side}`, of: o.of, who: o.who, box, right: place!.side === 'left', rows, whole: place!.form < 2 }]);
+    show(o, [{ id: `${o.id}:by`, key: `${key}|${place!.form}|${place!.u}|${place!.side}`, of: o.of, who: o.who, box, right: place!.side === 'left', rows, whole: place!.form < COUNT }], place!.form === COUNT);
   }
 
   // He points at the line itself as well.

@@ -111,10 +111,13 @@ export interface There {
   lines: readonly Line[]; // not its own
 }
 export const stands = (b: Box, there: There, own?: Line): boolean => !there.boxes.some((t) => over(b, t, KEPT)) && !(own && meets(own, b, 4)) && !there.lines.some((l) => meets(l, b, KEPT, own));
+// Whether its own line is the only one beside it, also where others run on the same way.
+export const isAlone = (b: Box, lines: readonly Line[]): boolean => !lines.some((l) => meets(l, b, OTHER - 1));
 
 // The best free place for the first of these sizes that has one. later: words that choose after these: they are left where they
-// are if there is another place. seen: what the window shows; places in it come first.
-export function placeOf(line: Line, sizes: readonly (Size | null)[], there: There, later: readonly Box[], seen: (b: Box) => boolean): (Spot & { form: number }) | null {
+// are if there is another place. seen: what the window shows; places in it come first. nameless: the size that does not say who wrote,
+// so it stands only where its line runs alone.
+export function placeOf(line: Line, sizes: readonly (Size | null)[], there: There, later: readonly Box[], seen: (b: Box) => boolean, nameless: number): (Spot & { form: number }) | null {
   // Most of what stands on the map is too far away to matter.
   const far = NEAR + OTHER + Math.max(...sizes.map((s) => (s ? Math.max(...s) : 0)));
   const [boxes, others, after] = [there.boxes.filter((b) => over(b, line.hull, far)), there.lines.filter((l) => over(l.hull, line.hull, far)), later.filter((b) => over(b, line.hull, far))];
@@ -131,7 +134,7 @@ export function placeOf(line: Line, sizes: readonly (Size | null)[], there: Ther
         if (!inside && outside) continue;
         const pushes = after.some((b) => over(b, box, AROUND));
         if (pushes && (first || !inside)) continue;
-        if (boxes.some((b) => over(b, box, AROUND)) || meets(line, box, 8) || others.some((l) => meets(l, box, OTHER, line))) continue;
+        if (boxes.some((b) => over(b, box, AROUND)) || meets(line, box, 8) || others.some((l) => meets(l, box, OTHER, form === nameless ? undefined : line))) continue;
         if (!inside) outside = { u, side, form };
         else if (!pushes) return { u, side, form };
         else first = { u, side };
