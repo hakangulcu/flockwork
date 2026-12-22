@@ -1489,7 +1489,7 @@ describe('claude adapter', () => {
     ];
     // Longer than what is read of it at once.
     const long = { type: 'user', uuid: 'long-old', timestamp: oldAt, sessionId: srcSid, message: { role: 'user', content: 'x'.repeat(1_500_000) } };
-    fs.writeFileSync(srcFile, [long, ...oldLines.map((l) => JSON.stringify(l)).join('\n') + '\n');
+    fs.writeFileSync(srcFile, [long, ...oldLines].map((l) => JSON.stringify(l)).join('\n') + '\n');
 
     const exitCbs: ((e: { exitCode: number; signal?: number }) => void)[] = [];
     const fakePty = {
