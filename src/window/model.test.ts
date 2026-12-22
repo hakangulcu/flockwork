@@ -374,7 +374,7 @@ describe('the window', () => {
     const gemini: Chat = { ...c, accountId: 'acc-gemini', cwd: '/Users/demo/.orchestrator/worktrees/x' };
     expect(whyNoScreen(m, gemini)).toContain('trust');
     expect(whyNoScreen(m, { ...c, runs: 'plain' })).toContain('started without a screen');
-    expect(whyNoScreen(new Model({ ...on, ownScreen: { ...on.ownScreen, claude: false } }, {}, new Set(), NOW), c)).toContain('Setup > Claude chats');
+    expect(whyNoScreen(new Model({ ...on, ownScreen: { ...on.ownScreen, claude: false } }, {}, new Set(), NOW), c)).toContain('Settings > Chats > Claude chats');
   });
 
   it('a removed or hidden chat is in no list, its chats sit under its master, and old messages still name it', () => {

@@ -22,6 +22,13 @@ export function taskOfPlace(where: string, underTaskId: Id | null): Id | '+' | n
   return underTaskId;
 }
 
+// What a chat is called when the user gives it no name: the start of the first line they wrote, cut between two words.
+export function nameFrom(text: string, max = 40): string {
+  const line = text.trim().split('\n')[0]!.replace(/\s+/g, ' ');
+  const cut = line.length <= max ? line : line.slice(0, max + 1).replace(/\s+\S*$/, '').slice(0, max);
+  return cut.replace(/[\s.,:;!?]+$/, '');
+}
+
 export const idOf = (data: unknown): Id | null =>
   data && typeof data === 'object' && typeof (data as { id?: unknown }).id === 'string' ? (data as { id: string }).id : null;
 

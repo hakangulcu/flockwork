@@ -348,7 +348,7 @@ export function whatIsLeft(model: Model): Left[] {
 
 /* ---------- the title and the line under it ---------- */
 
-function fullUntil(model: Model, a: Account): string | null {
+export function fullUntil(model: Model, a: Account): string | null {
   const l = model.limits(a.id);
   if (!l || !accountIsFull(l, model.now)) return null;
   const ends = [l.blockedUntil, ...[l.fiveHour, l.weekly].flatMap((w) => (w && w.usedPct >= 100 ? [w.resetsAt] : []))].filter((x): x is string => !!x && Date.parse(x) > model.now);

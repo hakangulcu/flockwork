@@ -68,6 +68,7 @@ describe('panel sizes', () => {
     expect(matchShortcut(key('k'), false)).toEqual({ kind: 'palette' });
     expect(matchShortcut(key('f'), false)).toEqual({ kind: 'find' });
     expect(matchShortcut(key('n'), false)).toEqual({ kind: 'new_chat' });
+    expect(matchShortcut(key(','), false)).toEqual({ kind: 'settings' });
     expect(matchShortcut(key('0'), false)).toEqual({ kind: 'zoom', dir: 'fit' });
     expect(matchShortcut(key('='), false)).toEqual({ kind: 'zoom', dir: 'in' });
     expect(matchShortcut(key('+', { shiftKey: true }), false)).toEqual({ kind: 'zoom', dir: 'in' });
@@ -115,8 +116,9 @@ describe('panel sizes', () => {
     expect(found.some((x) => x.id === 'proj:p-docs')).toBe(true);
 
     // Exact label match beats substring match and actions are findable.
-    const rules = filterPalette(items, 'rules');
-    expect(rules[0]).toMatchObject({ kind: 'action', label: 'Rules' });
+    expect(filterPalette(items, 'settings')[0]).toMatchObject({ kind: 'action', label: 'Settings' });
+    expect(filterPalette(items, 'rules')[0]).toMatchObject({ kind: 'action', label: 'Settings' }); // by its old names too
+    expect(filterPalette(items, 'setup')[0]).toMatchObject({ kind: 'action', label: 'Settings' });
 
     // Selection is tracked by item id: stays on the same item when rows arrive/leave above it, falls back to first if gone.
     const list = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];

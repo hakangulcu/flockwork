@@ -7,6 +7,7 @@ export type Shortcut =
   | { kind: 'needs' } // Cmd+J
   | { kind: 'find' } // Cmd+F
   | { kind: 'new_chat' } // Cmd+N
+  | { kind: 'settings' } // Cmd+,
   | { kind: 'zoom'; dir: 'in' | 'out' | 'fit' } // Cmd+= / Cmd++ / Cmd+- / Cmd+0
   | { kind: 'fold_all'; fold: boolean }; // Cmd+Option+[ / Cmd+Option+]
 
@@ -54,5 +55,6 @@ export function matchShortcut(e: KeyLike, dialogOpen: boolean): Shortcut | null 
   if (k === 'j') return { kind: 'needs' };
   if (k === 'f') return { kind: 'find' };
   if (k === 'n') return { kind: 'new_chat' };
+  if (k === ',') return { kind: 'settings' };
   return null;
 }

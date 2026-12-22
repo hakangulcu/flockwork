@@ -142,7 +142,7 @@ describe('since you last looked', () => {
 describe('Escape', () => {
   const chat: Spot = { sel: 'c', panel: 'chat', full: false };
   const over: Spot = { sel: 'm#1', panel: 'message', full: false };
-  const setup: Spot = { sel: null, panel: 'setup', full: false };
+  const history: Spot = { sel: null, panel: 'history', full: false };
   const none: Spot = { sel: null, panel: '', full: false };
   it('shuts what was opened last, and shows what was under it', () => {
     const from = (x: Spot) => whatShuts({ trail: false, ...x, fromHome: true });
@@ -150,12 +150,13 @@ describe('Escape', () => {
     expect([under, from(chat)]).toEqual([null, 'home']);
     under = beneath(under, chat, over);
     expect([under, from(over)]).toEqual([chat, 'over']);
-    under = beneath(under, over, setup); // one after the other over the same chat
-    expect([under, from(setup)]).toEqual([chat, 'over']);
-    expect(beneath(under, setup, chat)).toBeNull();
-    expect(beneath(null, none, setup)).toBeNull(); // over nothing
+    under = beneath(under, over, history); // one after the other over the same chat
+    expect([under, from(history)]).toEqual([chat, 'over']);
+    expect(beneath(under, history, chat)).toBeNull();
+    expect(beneath(null, none, history)).toBeNull(); // over nothing
     expect(from({ ...chat, full: true })).toBe('full');
-    expect(whatShuts({ trail: true, ...setup, fromHome: true })).toBe('trail');
+    expect(whatShuts({ trail: true, ...history, fromHome: true })).toBe('trail');
+    expect(whatShuts({ settings: true, trail: true, ...history, fromHome: true })).toBe('settings'); // they lie over the trail too
     expect(whatShuts({ trail: false, tree: true, ...chat, fromHome: true })).toBe('tree'); // agents unfolded on the map after the chat was opened
     expect(whatShuts({ trail: false, ...chat, fromHome: false })).toBe('place');
     expect(whatShuts({ trail: false, ...none, fromHome: false })).toBeNull();

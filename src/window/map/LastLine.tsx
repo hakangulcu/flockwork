@@ -107,7 +107,7 @@ function Wants({ model, c, name, act }: { model: Model; c: Chat; name: string | 
     if (alt) buttons.push(button(`Use ${alt.label}`, () => act.switchModel(c, alt.id), `Goes on with ${alt.label} on ${model.account(c.accountId).name}`));
     if (next) buttons.push(button(`Move to ${next.name}`, () => act.move(c, next.id), `Moves this chat to ${next.name}${what ? `, where ${what} still has room` : ''}`));
     if (!buttons.length) says = 'No other account free';
-    buttons.push(button('Rules', () => act.rules(c), 'Turn on automatic handover in Rules'));
+    buttons.push(button('Settings', () => act.rules(c), 'Choose what chats do when an account is full'));
   }
   return (
     <Acts buttons={buttons} name={name} onMore={onMore}>

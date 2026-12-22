@@ -6,7 +6,7 @@ import './home.css';
 export type Page = 'home' | 'map';
 
 export function TopBar(props: {
-  page: Page;
+  page: Page | null; // null: Settings, which lies over both
   view: string; // a project's id, or 'all'
   projects: readonly { id: Id; name: string; found?: boolean; needs: number }[];
   needs: number; // chats that need the user, in all projects
@@ -19,8 +19,7 @@ export function TopBar(props: {
   onImport(): void;
   onHistory(): void;
   onPalette(): void;
-  onRules(): void;
-  onSetup(): void;
+  onSettings(): void;
 }) {
   const { page, view, projects, needs } = props;
   const own = projects.filter((p) => !p.found);
@@ -35,13 +34,15 @@ export function TopBar(props: {
       onPick: () => props.onView(p.id),
     };
   };
+  const settings: MenuItem = { label: 'Settings', keys: '⌘,', title: 'Accounts, limits, permissions, chats, projects and look', onPick: props.onSettings };
   const menu: MenuItem[] = [
     { label: 'All projects', onPick: () => props.onView('all') },
     ...own.map(item),
     ...(found.length ? (['line', ...found.map(item)] as const) : []),
     'line',
     { label: 'New project', onPick: props.onNewProject },
-    { label: 'Project settings', disabled: !shown, title: shown ? 'Base branch, setup command and files to copy' : 'Choose a project first', onPick: props.onProjectSettings },
+    { label: 'Project settings', disabled: !shown, title: shown ? 'What its new tasks start from, and what its chats may do' : 'Choose a project first', onPick: props.onProjectSettings },
+    settings,
   ];
   const more: MenuItem[] = [
     { label: 'Find or do anything', keys: '⌘K', onPick: props.onPalette },
@@ -50,10 +51,9 @@ export function TopBar(props: {
     { label: 'Import chats', onPick: props.onImport },
     { label: 'History', title: 'Chats that were open on this Mac and are closed now', onPick: props.onHistory },
     'line',
-    { label: 'Rules', onPick: props.onRules },
-    { label: 'Setup', title: 'Accounts, command line tools, terminal and look', onPick: props.onSetup },
+    settings,
   ];
-  const count = needs > 0 && page === 'map' && (
+  const count = needs > 0 && page !== 'home' && (
     <span className="tb-count" title={`${needs} ${needs === 1 ? 'chat needs' : 'chats need'} you (⌘J goes to the next)`}>
       {needs}
     </span>

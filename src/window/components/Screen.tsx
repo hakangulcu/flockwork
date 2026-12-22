@@ -22,7 +22,7 @@ export function whyNoScreen(model: Model, c: Chat): string | null {
   if (c.openElsewhere || c.found || hasScreen(model, c)) return null;
   const { provider } = model.account(c.accountId);
   if (provider === 'local') return 'Drawn by the app: a local model has no screen of its own.';
-  if (!model.app.ownScreen[provider]) return `Drawn by the app: Setup > ${provider === 'gemini' ? 'Gemini' : 'Claude'} chats is on "No screen".`;
+  if (!model.app.ownScreen[provider]) return `Drawn by the app: Settings > Chats > ${provider === 'gemini' ? 'Gemini' : 'Claude'} chats is on "No screen".`;
   if (!startsOnScreen(model.app.ownScreen, provider, c, model.project(c.projectId)))
     return "Drawn by the app: agy asks in each new folder whether you trust it, so a Gemini chat has its real screen only in the project's own folder.";
   return 'Drawn by the app: this chat started without a screen. Stop it and start it again to get its real one.';

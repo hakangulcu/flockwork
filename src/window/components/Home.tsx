@@ -125,10 +125,14 @@ function Work({ h, size, since, offline, view, noAccount, act }: { h: HomeState;
           title={h.since.length ? undefined : 'Nothing is open here'}
           actions={
             <>
-              <Button kind="filled" onClick={() => act({ do: 'new_chat' })}>
+              {noAccount && (
+                <Button kind="filled" onClick={() => act({ do: 'setup' })}>
+                  Open Settings
+                </Button>
+              )}
+              <Button kind={noAccount ? 'text' : 'filled'} onClick={() => act({ do: 'new_chat' })}>
                 New chat
               </Button>
-              {noAccount && <Button onClick={() => act({ do: 'setup' })}>Open Setup</Button>}
             </>
           }
         >
@@ -476,13 +480,18 @@ function FirstStart({ folders, model, noAccount, act }: { folders: FoundFolder[]
   if (!chats.length) {
     return (
       <Empty
-        title="Start your first chat"
+        title={noAccount ? 'First, an account' : 'Start your first chat'}
         actions={
           <>
-            <Button kind="filled" title="First you choose the folder it works in" onClick={() => act({ do: 'new_chat' })}>
+            {noAccount && (
+              <Button kind="filled" onClick={() => act({ do: 'setup' })}>
+                Open Settings
+              </Button>
+            )}
+            <Button kind={noAccount ? 'text' : 'filled'} title="First you choose the folder it works in" onClick={() => act({ do: 'new_chat' })}>
               New chat
             </Button>
-            <Button onClick={() => act(noAccount ? { do: 'setup' } : { do: 'guide' })}>{noAccount ? 'Open Setup' : 'Guided setup'}</Button>
+            {!noAccount && <Button onClick={() => act({ do: 'guide' })}>Set up accounts</Button>}
           </>
         }
       >
@@ -512,12 +521,12 @@ function FirstStart({ folders, model, noAccount, act }: { folders: FoundFolder[]
             <Button title="Nothing changes before you apply it" onClick={() => act({ do: 'guide' })}>
               Choose what they share
             </Button>
-            <Button title="The guide stays in Setup" onClick={() => act({ do: 'guide_off' })}>
+            <Button title="It stays in Settings" onClick={() => act({ do: 'guide_off' })}>
               Not now
             </Button>
           </p>
         ) : (
-          <Button onClick={() => act({ do: 'guide' })}>Guided setup</Button>
+          <Button onClick={() => act({ do: 'guide' })}>Set up accounts</Button>
         )}
       </footer>
     </>

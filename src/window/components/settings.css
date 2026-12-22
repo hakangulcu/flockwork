@@ -1,0 +1,56 @@
+/* Settings: the names at the left, a card for each kind at the right, a line for each setting. It lies over Home and the map. */
+.set-box{position:absolute;inset:0;z-index:30;background:var(--back)}
+.sets{position:absolute;inset:0;display:grid;grid-template-columns:176px minmax(0,840px);gap:0 var(--s40);align-items:start;justify-content:center;padding:0 var(--s40) var(--s40);overflow:hidden auto;scrollbar-gutter:stable;scroll-padding-top:var(--s24)}
+.sets aside{position:sticky;top:0;padding-top:var(--s24);background:var(--back)}
+.set-back{margin:0 0 var(--s4) var(--s4)}
+.sets h1{display:flex;overflow-wrap:anywhere;align-items:center;gap:var(--s12);padding:0 var(--s12);margin-bottom:var(--s16)}.sets aside:has(.set-back) h1{font-size:var(--title);line-height:24px}
+.sets aside .note{padding:0 var(--s12);margin:calc(-1*var(--s8)) 0 var(--s16);overflow-wrap:anywhere}
+.sets nav{display:flex;flex-direction:column;gap:var(--s4)}
+.sets nav button{flex:none;height:36px;padding:0 var(--s12);border-radius:var(--r-card);color:var(--second);font-weight:500;white-space:nowrap;transition:background var(--fast)}
+.sets nav button:hover{color:var(--text)}.sets nav button[aria-current]{background:var(--area);color:var(--text)}
+.set-cards{display:flex;flex-direction:column;gap:var(--s24);padding-top:var(--s24);min-height:100%}
+.sets .ui-area{padding-bottom:var(--s12)}.sets .ui-area>header{margin-bottom:var(--s8)}.sets .ui-area>header>:is(.ui-button,.pick-at){flex:none;margin-right:calc(-1*var(--s8))}
+.sets .note{color:var(--second)}.sets code{overflow-wrap:anywhere}
+
+.st-line{display:flex;align-items:center;gap:var(--s4) var(--s8);min-height:44px;padding:var(--s4) 0}
+.st-line>p{flex:0 1 auto}.st-end{display:flex;flex:1 1 auto;align-items:center;justify-content:flex-end;gap:var(--s4) var(--s16);max-width:62%;margin-left:auto}
+.st-end>:is(.ui-button.text,.pick-at,.pick-branch):last-child{margin-right:calc(-1*var(--s8))}.st-end>.ui-input{max-width:320px}.st-end>.ui-input.short{max-width:120px}
+.st-line .ui-icon-button.small{color:var(--faint)}
+.st-about{margin:0 0 var(--s8);max-width:640px;color:var(--second);font-size:var(--small)}.st-about details{margin-top:var(--s4)}.st-about summary{color:var(--link);cursor:pointer}
+.st>.err,.st>.note{margin:0 0 var(--s8)}.st>.ui-input{margin:0 0 var(--s8)}.st>.lines{margin:0 0 var(--s12)}.st>.lines>*+*{margin-top:var(--s8)}.st>.lines pre.out{max-height:340px;overflow:auto}.pick-form .size{display:flex;align-items:center;font-size:var(--small);color:var(--second)}.pick-form .size>span{flex:1}
+.st-is{color:var(--second)}.st-dot{width:12px;height:12px;flex:none;border-radius:var(--r-round)}
+.st-acc{display:grid;grid-template-columns:16px 160px minmax(0,1fr) auto auto;gap:var(--s16)}.st-prj{gap:var(--s16)}
+:is(.st-acc,.st-prj)>span.cut{color:var(--second)}.st-prj>span.cut{flex:1}.st-prj>b{flex:none;max-width:45%}
+.st-acc>.ui-button{grid-column:4}.st-acc>.ui-button:last-child{grid-column:5}:is(.st-acc,.st-prj)>.ui-button:last-child{margin-right:calc(-1*var(--s8))}
+.st-acc>span.needs{color:var(--needs)}.st-acc>span.stuck{color:var(--stuck)}.st-acc .ui-sign{margin-right:var(--s8);vertical-align:-1px}
+.st-acc.gone :is(b,.ui-account){color:var(--second);font-weight:400}
+.st-more{display:flex;align-items:center;gap:var(--s8);min-height:44px;color:var(--second)}.st-more>.ui-button:first-child{margin-left:calc(-1*var(--s8))}.st-more .at-end{margin-left:auto;margin-right:calc(-1*var(--s8))}
+.sets .ui-area>.ui-bar{margin:var(--s4) 0 var(--s8)}.sets .ui-area>.ui-actions{margin:var(--s8) 0}.sets .ui-area>.note{padding:var(--s8) 0}
+.sets .icons{justify-content:flex-end}
+.set-files{padding:0 var(--s20)}.set-files .note p+p{margin-top:var(--s8)}.set-files .note{max-width:720px}
+.ui-button.danger-text{color:var(--stuck)}
+
+.set-save{position:sticky;bottom:var(--s16);z-index:2;margin-top:auto}.set-save .ui-bar{background:var(--float);box-shadow:var(--shadow);padding:var(--s12) var(--s16)}.set-save .ui-bar.needs{background:linear-gradient(var(--needs-tint),var(--needs-tint)),var(--float)}
+
+/* set up accounts: one step at a time */
+.sg-steps{display:flex;gap:var(--s4);list-style:none;margin:0;padding:0}.sg-steps button{width:24px;height:24px;border-radius:var(--r-round);font-size:var(--small);font-weight:500;color:var(--second);text-align:center}
+.sg-steps button:hover:not(:disabled){background:var(--hover)}.sg-steps button[aria-current]{background:var(--pick);color:var(--text)}.sg-steps button:disabled{opacity:.5}
+.sg-body>*+*{margin-top:var(--s12)}.sg-list{display:flex;flex-direction:column}
+.sg-one.open{margin:var(--s8) calc(-1*var(--s12));padding:var(--s4) var(--s12);border-radius:var(--r-card);background:var(--card);--well:var(--area)}.sg-one .st-line>.cut{flex:1;color:var(--second)}.sg-one .st-line>.own{flex:none}.sg-one .st-line>.ui-button{margin-right:calc(-1*var(--s8))}
+.sets .ui-actions.sg-foot{margin:var(--s24) 0 var(--s8)}.sg-foot .at-start{flex:1}
+
+/* a narrow window: the names stand in a row on top */
+@media (max-width:900px){
+  .sets{grid-template-columns:minmax(0,1fr);padding:0 var(--s24) var(--s24);scroll-padding-top:112px}
+  .sets aside{z-index:1;padding:var(--s12) 0;margin:0 calc(-1*var(--s8))}.sets h1{margin-bottom:var(--s8)}
+  .sets nav{flex-direction:row;overflow-x:auto;scrollbar-width:none}.set-cards{padding-top:var(--s4)}
+  .sets aside:has(.set-back){display:flex;flex-wrap:wrap;align-items:center}.sets aside:has(.set-back) h1{margin:0}.sets aside nav{flex:1 0 100%}.sets aside .note{margin:0}
+  .st-end{max-width:70%}.st-acc{grid-template-columns:16px minmax(96px,144px) minmax(0,1fr) auto auto;gap:var(--s12)}
+}
+
+/* a dialog that asks one question */
+dialog.ui-dialog.ask{width:min(640px,calc(100vw - var(--s32)));padding:var(--s32)}
+.ask .big{font-size:var(--title);line-height:24px}.ask textarea.big{min-height:112px;padding:var(--s16);border-color:transparent}.ask input.big{height:48px;padding:0 var(--s16);border-color:transparent}
+.ask .says{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s4);color:var(--second);min-height:32px}.ask .says .pick-at,.ask .says .pick-branch{max-width:240px}
+.ui-dialog .ui-actions .at-start.ui-button{margin-left:calc(-1*var(--s8))}
+.ask .says+.note{margin-top:var(--s4)}

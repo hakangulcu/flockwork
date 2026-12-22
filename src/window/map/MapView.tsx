@@ -49,7 +49,7 @@ export interface MapProps {
   onRestart(chatId: Id): void; // a crashed chat's CLI starts again
   onMove(chatId: Id, accountId: Id): void; // moves a chat at its limit to another free account
   onSwitchModel(chatId: Id, model: string): void; // switches a model-limited chat to another model on the same account and continues
-  onRules(chatId: Id): void; // opens Rules to configure automatic handover
+  onRules(chatId: Id): void; // opens Settings, where the user chooses what chats do at a limit
   onRemove(chatId: Id): void;
   onContinue(chatId: Id): void; // a found chat goes on in the app
   onBlank(): void;
@@ -471,7 +471,7 @@ export function MapView(props: MapProps) {
           c.state === 'crashed' && { label: 'Restart', title: 'Starts its CLI again; the chat keeps what it knew', onPick: () => p.onRestart(c.id) },
           alt && { label: `Use ${alt.label}`, onPick: () => p.onSwitchModel(c.id, alt.id) },
           next && { label: `Move to ${next.name}`, onPick: () => p.onMove(c.id, next.id) },
-          c.state === 'account_limit' && { label: 'Rules', title: 'Turn on automatic handover', onPick: () => p.onRules(c.id) },
+          c.state === 'account_limit' && { label: 'Settings for limits', title: 'Choose what chats do when an account is full', onPick: () => p.onRules(c.id) },
           'line',
           { label: 'Remove', title: `Takes it off the map and out of the lists.${c.found ? ' It does not come back by itself.' : ''} Its session stays on this Mac: Import can bring it back.`, onPick: () => p.onRemove(c.id) },
         ]);

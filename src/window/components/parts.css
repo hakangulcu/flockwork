@@ -100,3 +100,24 @@ dialog.ui-dialog.wide{width:min(640px,calc(100vw - var(--s32)))}dialog.ui-dialog
 .ui-dots>.done::before{background:none;border:1px solid var(--faint)}
 .ui-dots>.failed::before{border-radius:0;background:var(--stuck);clip-path:polygon(20% 0,50% 30%,80% 0,100% 20%,70% 50%,100% 80%,80% 100%,50% 70%,20% 100%,0 80%,30% 50%,0 20%)}
 .ui-dots>button:is(:hover,:focus-visible){outline:1.5px solid var(--text);outline-offset:-1px}
+
+/* what a sentence ends in (choose.tsx): words that open a choice, and a switch */
+.pick-at{display:inline-flex;max-width:100%}:is(.pick-at,.pick-branch){anchor-scope:--pick}.pick{anchor-name:--pick}
+.ui-button.pick{max-width:100%;gap:var(--s4)}.ui-button.pick .cut{overflow:hidden;text-overflow:ellipsis}.ui-button.quiet{color:var(--second);font-weight:400}
+.pick-pop{position:fixed;position-anchor:--pick;inset:auto;margin:0;padding:var(--s4);border:0;top:calc(anchor(bottom) + var(--s4));right:anchor(right);position-try-fallbacks:flip-block,flip-inline,flip-block flip-inline;max-width:min(480px,calc(100vw - var(--s32)));max-height:min(400px,60vh);overflow:hidden auto;color:var(--text);background:var(--float);border-radius:var(--r-area);box-shadow:var(--shadow);--well:var(--back);font-size:var(--normal);font-weight:400;text-align:left}
+.pick-pop.start{right:auto;left:anchor(left)}
+.pick-list{display:flex;flex-direction:column;min-width:216px}
+.pick-list button{display:flex;align-items:center;gap:var(--s12);flex:none;height:32px;padding:0 var(--s12);border-radius:var(--r-card);white-space:nowrap}
+.pick-list button:is(:hover,:focus-visible){background:var(--hover)}.pick-list button[aria-checked=true]{background:var(--pick)}
+.pick-list .after-line{margin-top:9px}.pick-list .after-line::before{content:"";position:absolute;left:var(--s16);right:var(--s16);margin-top:-41px;border-top:1px solid var(--line)}
+:is(.pick-list,.pick-find) button .cut{flex:1;overflow:hidden;text-overflow:ellipsis}:is(.pick-list,.pick-find) button small{flex:none;max-width:60%;overflow:hidden;text-overflow:ellipsis;color:var(--second)}
+.pick-find button .cut{color:var(--text);font-size:var(--normal)}
+.pick-find{width:360px;max-width:100%}.pick-find .pickl{max-height:264px;padding:var(--s4) 0 0;background:none}.pick-find .pickl button{display:flex;align-items:center;gap:var(--s12);min-height:32px;padding:0 var(--s12);white-space:nowrap}
+.pick-pop.branches{width:320px}.branches .filter{border-color:transparent;background:none}
+.pick-checks,.pick-form{display:flex;flex-direction:column;padding:var(--s8) var(--s12);min-width:240px}.pick-checks{gap:var(--s4)}.pick-form{gap:var(--s12);width:296px}
+.pick-checks .ui-check{align-items:center;flex:1;min-height:28px}.pick-checks .ui-check>span{display:flex;align-items:center;gap:var(--s8)}.pick-checks>div{display:flex;align-items:center}.pick-checks hr{width:100%;margin:var(--s4) 0;border:0;border-top:1px solid var(--line)}
+.pick-checks .own{font-size:var(--normal);font-weight:400}
+.ui-switch{display:inline-block;flex:none;width:36px;height:20px;padding:2px;border-radius:var(--r-round);background:var(--off);transition:background var(--fast)}
+.ui-switch i{display:block;width:16px;height:16px;border-radius:var(--r-round);background:var(--on-fill);transition:transform var(--fast)}
+.ui-switch[aria-checked=true]{background:var(--fill)}.ui-switch[aria-checked=true] i{transform:translateX(16px)}.ui-switch:disabled{opacity:.5}.ui-switch:focus-visible{outline-offset:2px}
+:is(.pick,.pick-pop,.sets) .cut{white-space:nowrap}

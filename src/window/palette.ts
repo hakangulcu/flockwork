@@ -1,6 +1,7 @@
 // Pure item list, filtering, and ranking for the Cmd+K command palette.
 // Safety rule: palette items only navigate or invoke non-approval window actions — never approve a permission.
 import type { Account, Id } from '../shared/protocol';
+import type { Section } from './components/Settings';
 import { Model, isWorking, type Shape } from './model';
 import { chatsText, taskSummary } from './taskFold';
 
@@ -16,8 +17,7 @@ export type PaletteAction =
   | { type: 'new_project' }
   | { type: 'existing' }
   | { type: 'history' }
-  | { type: 'rules' }
-  | { type: 'setup' }
+  | { type: 'settings'; section?: Section }
   | { type: 'project_settings' }
   | { type: 'next_needs' }
   | { type: 'toggle_log' }
@@ -141,10 +141,15 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   act('new-project', 'New project', 'Add a repository folder', 'repo add', { type: 'new_project' });
   act('existing', 'Import chats', 'Bring in chats opened outside the app', 'existing resume', { type: 'existing' });
   act('history', 'History', 'Closed chats that were open on this Mac', 'continue resume closed', { type: 'history' });
-  act('rules', 'Rules', 'Account, provider and model rules', 'defaults', { type: 'rules' });
-  act('setup', 'Setup', 'Accounts, CLIs and screen mode', 'settings preferences', { type: 'setup' });
+  act('settings', 'Settings', 'Accounts, limits, permissions, chats, projects and look', 'setup rules preferences options', { type: 'settings' }, '⌘,');
+  const section = (at: Section, name: string, sub: string, keywords: string) => act(`settings-${at}`, `Settings: ${name}`, sub, `setup rules ${keywords}`, { type: 'settings', section: at });
+  section('accounts', 'Accounts', 'Sign in and out, add one, what they share', 'cli login logout rescan');
+  section('limits', 'Limits', 'What chats do when an account is full', 'handover move local model');
+  section('permissions', 'Permissions', 'Which accounts chats may use, and what they may do', 'provider push pull request loop');
+  section('chats', 'Chats', 'What a new chat starts on, and its instructions', 'default model effort screen orch terminal');
+  section('look', 'Look', 'Colours, and text in terminals', 'theme dark light font size');
   if (view !== 'all' && model.project(view)) {
-    act('project-settings', `Project settings (${model.project(view)!.name})`, 'Base branch, setup command and files to copy', 'config', { type: 'project_settings' });
+    act('project-settings', `Project settings (${model.project(view)!.name})`, 'What its new tasks start from, and what its chats may do', 'config', { type: 'project_settings' });
   }
   if (view !== 'all' && hasUnfolded) {
     act('fold-all', 'Fold all tasks', 'Tuck open tasks in this project', 'collapse', { type: 'fold_all', fold: true }, '⌥⌘[');

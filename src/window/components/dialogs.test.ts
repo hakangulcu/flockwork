@@ -34,10 +34,10 @@ it('New task keeps the branch picked in a project over a reload, and never offer
   const app = (demo as unknown as { app: ConstructorParameters<typeof Model>[0] }).app;
   const model = new Model(app, {});
   const [one, two] = app.projects;
-  const saved = new Map([[`newtask:base:${one!.id}`, '"release/2.4"']]);
+  const saved = new Map([['newtask:base', JSON.stringify({ [one!.id]: 'release/2.4' })]]);
   vi.stubGlobal('sessionStorage', { getItem: (k: string) => saved.get(k) ?? null });
   const shown = (projectId: string) =>
-    /class="ui-input combo"[^>]*>([^<]*)</.exec(
+    /from the branch.*?class="cut">([^<]*)</.exec(
       renderToStaticMarkup(createElement(NewTaskDialog, { model, projectId, run: () => new Promise(() => {}), onClose() {}, onCreated() {} })),
     )?.[1];
   expect(shown(one!.id)).toBe('release/2.4');
@@ -50,7 +50,7 @@ it('Import shows project toggle and account pills, and DemoEngine imports multip
   const model = new Model(app, {});
   const project = app.projects[0]!;
   const html = renderToStaticMarkup(createElement(ImportDialog, { model, projectId: project.id, run: () => new Promise(() => {}), onClose() {}, onOpened() {} }));
-  expect(html).toMatch(/<h2[^>]*>Import<\/h2>/);
+  expect(html).toContain('Which chats should come in?');
   expect(html).toContain('This project');
   expect(html).toContain('All folders');
   expect(html).toContain('All accounts');

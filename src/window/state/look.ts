@@ -31,7 +31,7 @@ export function onLook(listener: () => void): () => void {
   listeners.add(listener);
   return () => void listeners.delete(listener);
 }
-export const useLook = (): Look => useSyncExternalStore(onLook, lookNow);
+export const useLook = (): Look => useSyncExternalStore(onLook, lookNow, lookNow);
 
 // The chosen font, and the app's own for what it lacks and while it is not on this Mac.
 export const fontOf = ({ font }: Look, own: string): string => (font.trim() ? `"${font.trim().replace(/["\\]/g, '')}", ${own}` : own);

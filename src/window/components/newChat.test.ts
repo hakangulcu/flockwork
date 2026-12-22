@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WindowCommandBody } from '../../shared/protocol';
-import { openNewChat, type NewChatForm } from './newChat';
+import { nameFrom, openNewChat, type NewChatForm } from './newChat';
 
 const form: NewChatForm = {
   projectId: 'p1',
@@ -14,6 +14,13 @@ const form: NewChatForm = {
   firstMessage: null,
   coder: true,
 };
+
+it('names a chat after the first line of what it should do, cut between two words', () => {
+  expect(nameFrom('Refunds fail for orders that were paid with two cards. Find out why.')).toBe('Refunds fail for orders that were paid');
+  expect(nameFrom('  Fix the login.\n\nIt fails on Safari')).toBe('Fix the login');
+  expect(nameFrom('a'.repeat(60))).toHaveLength(40); // what the name field takes
+  expect(nameFrom(' \n ')).toBe('');
+});
 
 describe('openNewChat', () => {
   it('makes one task for "In a new task", even when opening the chat fails and the user tries again', async () => {

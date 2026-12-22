@@ -29,4 +29,4 @@ export const useTheme = (): Theme =>
   useSyncExternalStore((l) => {
     listeners.add(l);
     return () => void listeners.delete(l);
-  }, themeNow);
+  }, themeNow, themeNow);

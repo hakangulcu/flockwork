@@ -1,0 +1,76 @@
+// A project in Settings: where its new tasks start from, and what each of their worktrees gets.
+import { useEffect, useState } from 'react';
+import type { Project } from '../../shared/protocol';
+import { shortPath } from '../model';
+import { BranchPicker } from './BranchPicker';
+import type { Run } from './chat';
+import { Line } from './line';
+import { Actions, Button, Input, Textarea } from './parts';
+
+export type ProjectDraft = ReturnType<typeof useProjectDraft>;
+
+// Nothing counts before it is saved.
+export function useProjectDraft(p: Project | undefined, run: Run) {
+  const saved = { base: p?.baseBranch ?? '', setup: p?.setupCommand ?? '', files: p?.copyFiles.join('\n') ?? '' };
+  const [d, setDraft] = useState(saved);
+  const savedKey = JSON.stringify(saved);
+  useEffect(() => setDraft(saved), [savedKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const files = d.files.split('\n').map((f) => f.trim()).filter(Boolean);
+  return {
+    d,
+    set: (patch: Partial<typeof d>) => setDraft({ ...d, ...patch }),
+    dirty: !!p && !p.found && (d.base.trim() !== p.baseBranch || (d.setup.trim() || null) !== p.setupCommand || files.join('\n') !== p.copyFiles.join('\n')),
+    reset: () => setDraft(saved),
+    async save(): Promise<boolean> {
+      if (!p || !d.base.trim()) return false;
+      try {
+        await run({ type: 'update_project', projectId: p.id, baseBranch: d.base.trim(), setupCommand: d.setup.trim() || null, copyFiles: files }, 'Project settings saved');
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
+export function ProjectLines({ p, draft: { d, set }, run }: { p: Project; draft: ProjectDraft; run: Run }) {
+  return (
+    <>
+      <Line setting="baseBranch" words="They start from" about={`Each new task gets its own branch, made from the newest ${d.base} (the remote's, if there is one). The New task dialog can choose another.`} error={d.base.trim() ? null : 'Name the branch they start from.'}>
+        <BranchPicker run={run} from={{ projectId: p.id }} value={d.base} onChange={(base) => set({ base })} />
+      </Line>
+      <Line
+        setting="setupCommand"
+        words="First, this command runs in the new worktree"
+        about="With your login shell. What it prints goes to the task's log, and the chats of the task start after it."
+      >
+        <Input aria-label="Setup command" placeholder="None, e.g. npm ci" value={d.setup} onChange={(e) => set({ setup: e.target.value })} />
+      </Line>
+      <Line
+        setting="copyFiles"
+        words="These files are copied into it"
+        about="Paths inside the repository, one on each line. Useful for files that git ignores."
+        below={<Textarea rows={2} aria-label="Files to copy" placeholder={'None, one path per line, e.g.\n.env'} value={d.files} onChange={(e) => set({ files: e.target.value })} />}
+      />
+    </>
+  );
+}
+
+// A folder that shows only while a chat is open in it.
+export function FoundLines({ p, run, onRemove }: { p: Project; run: Run; onRemove(): void }) {
+  return (
+    <>
+      <p className="note">
+        {shortPath(p.repoPath)} is here because a chat is open in this folder, and it leaves with the last one. Make it a project to have tasks and chats in it. That changes nothing in the folder.
+      </p>
+      <Actions>
+        <Button kind="filled" onClick={() => void run({ type: 'create_project', name: p.name, repoPath: p.repoPath, baseBranch: p.baseBranch }, `Added ${p.name}`).catch(() => {})}>
+          Make it a project
+        </Button>
+        <Button title="Its chats leave the map, and new ones in this folder do not show" onClick={onRemove}>
+          Do not show it
+        </Button>
+      </Actions>
+    </>
+  );
+}

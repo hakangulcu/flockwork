@@ -429,17 +429,19 @@ export function StatusBar({
   status,
   engineNote,
   onSetup,
+  hidden,
 }: {
   model: Model;
   status: ConnectionStatus;
   engineNote: string;
   onSetup?: () => void;
+  hidden?: boolean;
 }) {
   const live = model.chats.filter((c) => model.live(c));
   const jobs = model.handedOut();
   const many = model.accounts.length >= 4;
   return (
-    <div className={'status' + (many ? ' many' : '')}>
+    <div className={'status' + (many ? ' many' : '')} hidden={hidden}>
       {model.offline ? (
         <span className="conn">
           <Sign is="offline" />

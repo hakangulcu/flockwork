@@ -1,0 +1,66 @@
+import { readFileSync } from 'node:fs';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { AppState, RuleSet } from '../../shared/protocol';
+import { DemoEngine } from '../demo/engine';
+import { Model } from '../model';
+import { Settings, type SettingsAt } from './Settings';
+
+beforeEach(() => vi.stubGlobal('window', {})); // outside the app: no bridge
+afterEach(() => vi.unstubAllGlobals());
+
+const demo = () => (new DemoEngine(0) as unknown as { app: AppState }).app;
+const page = (app: AppState, at: SettingsAt) =>
+  renderToStaticMarkup(createElement(Settings, { model: new Model(app, {}), run: () => new Promise(() => {}), at, from: null, guard: { current: null }, onGo() {}, onBack() {}, onNewProject() {}, onRemoveProject() {} }));
+
+// Read from the shared types themselves, so that a setting that is added there without a place on the page fails here.
+function settingsOfTheTypes(): string[] {
+  const src = readFileSync(new URL('../../shared/protocol.ts', import.meta.url), 'utf8');
+  const fields = (name: string, not: string[]) => {
+    const body = new RegExp(`export interface ${name} \\{\\n([\\s\\S]*?)\\n\\}`).exec(src)![1]!;
+    return [...body.matchAll(/^ {2}(\w+)\??:/gm)].map((m) => m[1]!).filter((x) => !not.includes(x));
+  };
+  const command = (name: string, not: string[]) => [...new RegExp(`type: '${name}';([^}]*)`).exec(src)![1]!.matchAll(/(\w+)\??:/g)].map((m) => m[1]!).filter((x) => !not.includes(x));
+  // What the user sets for the whole app at once: every "set" command that is not about one chat.
+  const whole = [...src.matchAll(/type: '(set_\w+)';([^}]*)/g)].filter((m) => !m[2]!.includes('chatId') && m[1] !== 'set_rules').map((m) => m[1]!);
+  return [
+    ...fields('RuleSet', ['scope']),
+    ...whole,
+    ...command('update_project', ['projectId']),
+    ...command('rename_account', ['accountId', 'local', 'shareSettings']),
+    ...fields('LocalAccountConfig', ['kind', 'auth']), // what it is, and a sign-in that no server needs yet
+    ...fields('AccountSharingChoices', []),
+  ];
+}
+
+it('every setting of the shared types has its line in Settings', () => {
+  vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k.startsWith('settings:more:') ? 'true' : null) }); // More is open
+  const app = demo();
+  app.accounts.push({ ...app.accounts[0]!, id: 'acc-local', name: 'Ollama', provider: 'local', local: { kind: 'ollama', baseUrl: 'http://127.0.0.1:11434', defaultModel: '', contextWindow: 32_768, maxConcurrent: 1 } });
+  const second = app.accounts.find((a) => a.provider === 'claude' && a.configDir !== null)!;
+  const html = ['', `p:${app.projects[0]!.id}`, `a:${second.id}`, 'a:acc-local'].map((place) => page(app, { place })).join('');
+  const shown = new Set([...html.matchAll(/data-setting="(\w+)"/g)].map((m) => m[1]!));
+  const all = settingsOfTheTypes();
+  expect(all.length).toBeGreaterThan(20); // the types were found
+  expect(all.filter((x) => !shown.has(x))).toEqual([]);
+});
+
+it('a project or a task with a value of its own is named at the line, and leads there', () => {
+  const app = demo();
+  const project = app.projects[0]!;
+  const task = app.tasks.find((t) => t.status === 'open' && t.projectId === project.id)!;
+  const rule = (scope: RuleSet['scope'], own: Partial<RuleSet>): RuleSet => ({ scope, allowedAccounts: null, allowedProviders: null, defaults: { accountId: null, model: null, effort: null }, mayPublish: null, maxChatAgeMinutes: null, text: '', ...own });
+  const lines = (rules: RuleSet[], place = '') => {
+    app.rules = rules;
+    const at = page(app, { place }).split('data-setting="mayPublish"')[1]!.split('data-setting=')[0]!;
+    return [/data-goes="([^"]*)"/.exec(at)?.[1], / in (?:<!-- -->)?([^<]+)<\/span>/.exec(at.replace(/<!-- -->/g, ''))?.[1]];
+  };
+  const ofProject = rule({ level: 'project', projectId: project.id }, { mayPublish: true });
+  const ofTask = rule({ level: 'task', taskId: task.id }, { mayPublish: false });
+  expect(lines([ofProject])).toEqual([`p:${project.id}`, project.name]);
+  expect(lines([ofTask])).toEqual([`t:${task.id}`, task.name]);
+  expect(lines([ofProject, ofTask])[1]).toBe('2 places');
+  expect(lines([ofProject, ofTask], `p:${project.id}`)).toEqual([`t:${task.id}`, task.name]); // its own is at the right already
+  expect(lines([rule({ level: 'project', projectId: 'gone' }, { mayPublish: true })])[0]).toBeUndefined();
+});

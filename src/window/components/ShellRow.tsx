@@ -1,14 +1,16 @@
-// "Typing claude or agy opens the chat here too" in Setup: the exact lines, the file they go into, and a click that writes them.
+// "Typing claude or agy opens the chat here too" in Settings: the exact lines, the file they go into, and a click that writes them.
 import { useEffect, useState } from 'react';
 import type { ShellLines, ShellLinesAction } from '../../main/bridge';
+import { asSettings } from '../accountWords';
 import { shortPath } from '../model';
 import { useCopy } from './Markdown';
+import { Line } from './line';
 import { Actions, Button } from './parts';
 
 // What the app says went wrong, without Electron's words around it.
 export const bridgeError = (e: unknown): string => (e instanceof Error ? e.message : String(e)).replace(/^Error invoking remote method '[^']*': (?:Error: )?/, '');
 
-export function ShellRow({ installed }: { installed: boolean }) {
+export function ShellLine({ installed }: { installed: boolean }) {
   const bridge = window.orchestrator;
   const [now, setNow] = useState<ShellLines | null>(null);
   const [open, setOpen] = useState(false);
@@ -33,94 +35,95 @@ export function ShellRow({ installed }: { installed: boolean }) {
   if (!now && !error) return null;
   const file = now?.file && shortPath(now.file);
   const added = now?.state === 'added';
+  const outdated = now?.state === 'outdated';
   return (
-    <div>
-      <h3 className="head">
-        Typing <code>claude</code> or <code>agy</code> in a terminal opens the chat here too
-      </h3>
-      <p className="note">
-        {added ? (
-          <>
-            On, by a few lines in <code>{file}</code>. New terminal windows have it.
-          </>
-        ) : now?.state === 'broken' ? (
-          <>
-            The lines for this in <code>{file}</code> were changed.
-          </>
-        ) : now?.state === 'outdated' ? (
-          <>
-            The lines in <code>{file}</code> are from an earlier version. Look at the new ones to renew them.
-          </>
-        ) : (
-          <>
-            Off. It takes a few lines in your shell&#39;s file, which you see first. A chat that opens here follows your rules here: it reads only, unless it writes a task&#39;s
-            code.
-          </>
-        )}{' '}
-        Outside your projects, with other arguments, in scripts and while the app is closed, the CLI itself starts, as always.
-        {added && (
-          <>
-            {' '}
-            To get it at any time: <code>command claude</code>.
-          </>
-        )}
-      </p>
-      {!installed && (added || now?.state === 'outdated') && (
-        <p className="note" role="status">
-          Until <code>orch</code> is installed and up to date (above), only the CLI itself starts.
-        </p>
-      )}
-      {(error || now?.problem) && (
-        <p className="note" role="alert">
-          {error || now?.problem}
-        </p>
-      )}
-      {open && now && now.state !== 'broken' && (
-        <div className="lines">
-          {now.changed && !now.problem && (
-            <p className="note" role="alert">
-              The file has changed since you looked, so nothing was written. This is how it is now.
-            </p>
-          )}
-          {file && !now.problem && (
+    <Line
+      setting="shell"
+      words={
+        <>
+          Typing <code>claude</code> or <code>agy</code> in a terminal opens the chat here too
+        </>
+      }
+      about={
+        <>
+          {added ? (
+            <>
+              By a few lines in <code>{file}</code>. New terminal windows have it. To get the CLI itself at any time: <code>command claude</code>.
+            </>
+          ) : (
+            <>It takes a few lines in your shell&#39;s file, which you see first. A chat that opens here follows your rules here: it reads only, unless it writes a task&#39;s code.</>
+          )}{' '}
+          Outside your projects, with other arguments, in scripts and while the app is closed, the CLI itself starts, as always.
+        </>
+      }
+      below={
+        <>
+          {now?.state === 'broken' && (
             <p className="note">
-              {now.state === 'outdated' ? 'These lines take the place of the old ones in ' : now.after ? `These lines go to the end of ` : 'These lines go into '}
-              <code>{file}</code>
-              {now.state !== 'outdated' && now.after > 0 && `, after line ${now.after}`}. Nothing else in it changes.
+              The lines for this in <code>{file}</code> were changed.
             </p>
           )}
-          <pre className="out" tabIndex={0} aria-label="The lines">
-            {now.lines}
-          </pre>
-        </div>
+          {outdated && !open && (
+            <p className="note">
+              The lines in <code>{file}</code> are from an earlier version. Look at the new ones to renew them.
+            </p>
+          )}
+          {!installed && (added || outdated) && (
+            <p className="note" role="status">
+              Until <code>orch</code> is installed and up to date (above), only the CLI itself starts.
+            </p>
+          )}
+          {(error || now?.problem) && (
+            <p className="note" role="alert">
+              {error || asSettings(now!.problem!)}
+            </p>
+          )}
+          {open && now && now.state !== 'broken' && (
+            <div className="lines">
+              {now.changed && !now.problem && (
+                <p className="note" role="alert">
+                  The file has changed since you looked, so nothing was written. This is how it is now.
+                </p>
+              )}
+              {file && !now.problem && (
+                <p className="note">
+                  {outdated ? 'These lines take the place of the old ones in ' : now.after ? `These lines go to the end of ` : 'These lines go into '}
+                  <code>{file}</code>
+                  {!outdated && now.after > 0 && `, after line ${now.after}`}. Nothing else in it changes.
+                </p>
+              )}
+              <pre className="out" tabIndex={0} aria-label="The lines">
+                {now.lines}
+              </pre>
+              <Actions>
+                {now.file && !now.problem && (
+                  <Button kind="filled" type="button" disabled={busy} onClick={() => act('add')}>
+                    {outdated ? 'Renew them' : 'Add them'}
+                  </Button>
+                )}
+                <Button type="button" onClick={click}>
+                  {said || 'Copy'}
+                </Button>
+                <Button type="button" onClick={() => setOpen(false)}>
+                  Close
+                </Button>
+              </Actions>
+            </div>
+          )}
+        </>
+      }
+    >
+      <span className="st-is">{added ? 'On' : outdated ? 'Out of date' : now?.state === 'broken' ? 'Changed by hand' : 'Off'}</span>
+      {(added || outdated) && (
+        <Button type="button" disabled={busy} onClick={() => act('remove')}>
+          Remove
+        </Button>
       )}
-      <Actions>
-        {!open && !added && now?.state !== 'broken' && (
-          <Button type="button" disabled={busy || !installed} title={installed ? undefined : 'Install orch first'} onClick={() => act('preview')}>
-            {busy ? 'Looking…' : 'Show the lines'}
-          </Button>
-        )}
-        {open && now?.file && !now.problem && (
-          <Button kind="filled" type="button" disabled={busy} onClick={() => act('add')}>
-            {now.state === 'outdated' ? 'Renew them' : 'Add them'}
-          </Button>
-        )}
-        {open && now?.state !== 'broken' && (
-          <>
-            <Button type="button" onClick={click}>
-              {said || 'Copy'}
-            </Button>
-            <Button type="button" onClick={() => setOpen(false)}>
-              Close
-            </Button>
-          </>
-        )}
-        {(added || now?.state === 'outdated') && (
-          <Button type="button" disabled={busy} onClick={() => act('remove')}>
-            Remove
-          </Button>
-        )}
-      </Actions>
-    </div>
+      {!open && !added && now?.state !== 'broken' && (
+        <Button type="button" disabled={busy || !installed} title={installed ? undefined : 'Install orch first'} onClick={() => act('preview')}>
+          {busy ? 'Looking…' : 'Show the lines'}
+        </Button>
+      )}
+    </Line>
   );
 }
