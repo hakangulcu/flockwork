@@ -131,9 +131,14 @@ export class Chat {
   // A chat outside the app that a command of this one runs, for one prompt.
   async command(voice, name, line) {
     const m = this.played.message(this.name, name, 'run', 'look at this part');
-    this.played.chats.get(name).startedAt = Date.now();
-    const out = await voice.command(line(m.text), async () => (await voice.cli.run(line(m.text))).output);
-    this.played.read(this, out);
+    const started = this.played.chats.get(name);
+    started.startedAt = Date.now();
+    try {
+      this.played.read(this, await voice.command(line(m.text), async () => (await voice.cli.run(line(m.text))).output));
+    } catch (err) {
+      this.played.messages.get(m.id).cut = !started.session; // the turn was cut before the command began
+      throw err;
+    }
   }
 
   // `size` agents under this chat, up to three levels deep, which it waits for.
