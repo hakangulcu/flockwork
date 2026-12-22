@@ -23,6 +23,7 @@ export interface ChatThing {
   id: Id;
   name: string;
   title: string;
+  task: string | null; // the name of the task it works on: many chats are only called Lead or Coder
   provider: Provider | null;
   account: string;
   is: 'works' | 'asks' | 'failed' | 'stopped' | 'waits' | 'rests' | 'gave'; // gave: it ended its turn, and he has not looked yet
@@ -129,6 +130,7 @@ export interface Seen {
 export function sceneOf(s: MapState, { project, now, said, all }: Seen, was: Scene | null = null): Scene {
   const chats = new Map(s.chats.map((c) => [c.id, c]));
   const accounts = new Map((s.accounts ?? []).map((a) => [a.id, a]));
+  const tasks = new Map(s.tasks.map((t) => [t.id, t.name]));
   const groups = works(s, project);
 
   // Those of long ago are one thing together. Who stands there already stays, however old it gets meanwhile.
@@ -152,7 +154,7 @@ export function sceneOf(s: MapState, { project, now, said, all }: Seen, was: Sce
       const live = c.agents?.some((a) => a.state === 'working');
       const boss = m.by && m.by !== 'user' ? (chats.get(m.by)?.name ?? m.byName) : m.by ? null : m.byName;
       const by = m.by && (m.by === 'user' || shown.has(m.by)) ? m.by : null;
-      const more: More = { by, boss, chats: kids.get(c.id) ?? 0, said: said[c.id] ?? '', waitsFor, order: order ?? null, provider: accounts.get(c.accountId)?.provider ?? null, account: accounts.get(c.accountId)?.name ?? '' };
+      const more: More = { by, boss, task: (c.taskId && tasks.get(c.taskId)) || null, chats: kids.get(c.id) ?? 0, said: said[c.id] ?? '', waitsFor, order: order ?? null, provider: accounts.get(c.accountId)?.provider ?? null, account: accounts.get(c.accountId)?.name ?? '' };
       const key = JSON.stringify([more, live && tick]);
       const before = was?.parts.get(c.id);
       const part = before?.chat === c && before.key === key ? before : partOf(c, more, now, key, before);
@@ -203,6 +205,7 @@ export const leadId = (from: string, to: string) => `lead:${from}>${to}`;
 interface More {
   by: Id | 'user' | null; // who started it, if that one is on this map
   boss: string | null; // the name of that chat
+  task: string | null;
   chats: number;
   said: string;
   waitsFor: string | null;
@@ -211,14 +214,14 @@ interface More {
   account: string;
 }
 
-function partOf(c: MapChat, { by, boss, chats, said, waitsFor, order, provider, account }: More, now: number, key: string, was: Part | undefined): Part {
+function partOf(c: MapChat, { by, boss, task, chats, said, waitsFor, order, provider, account }: More, now: number, key: string, was: Part | undefined): Part {
   const all = teams(c, now, was?.teams);
   const agents = { working: 0, late: 0, done: 0, failed: 0, stopped: 0 };
   for (const t of all) for (const k of Object.keys(agents) as (keyof typeof agents)[]) agents[k] += t[k];
   const is = stateOf(c);
   const asks = is === 'asks';
   const me: ChatThing = {
-    kind: chats || all.length ? 'lead' : 'chat', id: c.id, title: c.name, provider, account, is,
+    kind: chats || all.length ? 'lead' : 'chat', id: c.id, title: c.name, task, provider, account, is,
     does: (asks && (c.openRequests?.[0]?.question ?? c.needs?.[0]?.what ?? c.screenWaits)) || (c.step?.text === WAITS_FOR_USER ? '' : (c.step?.text ?? '')),
     since: c.step?.since ?? c.lastTurnAt, quiet: is === 'works' ? c.quietSince : null, said,
     waitsFor: c.waitingFor && waitsFor !== null ? { id: c.waitingFor, name: waitsFor } : null, chats, agents,
@@ -259,7 +262,7 @@ const agentIs = (a: MapAgent, late: boolean) => (a.state === 'working' ? (late ?
 function readerOf(c: ChatThing): string {
   const agents = countsOf(c.agents);
   const is = c.is === 'waits' ? `waits for ${c.waitsFor?.name ?? 'a chat'}` : IS[c.is];
-  return [`${c.title}, ${is}`, c.does, c.chats && `leads ${many2(c.chats, 'chat')}`, agents && `agents: ${agents}`, c.said].filter(Boolean).join('. ');
+  return [`${c.title}${c.task ? `, ${c.task}` : ''}, ${is}`, c.does, c.chats && `leads ${many2(c.chats, 'chat')}`, agents && `agents: ${agents}`, c.said].filter(Boolean).join('. ');
 }
 
 interface Order {

@@ -39,6 +39,10 @@ describe('what counts as progress', () => {
     ['an edit that failed', (w) => w.call('Edit', { file_path: '/r/src/auth.ts' }, false, 'no match'), null],
     ['a commit', (w) => w.bash('cd /r && git commit -m "Fix it"', true, '[task/a 1a2b3c4] Fix it\n 1 file changed'), 'commit: Fix it'],
     ['a commit of nothing', (w) => w.bash('git commit -m x', true, 'nothing to commit, working tree clean'), null],
+    ['the first commit, after a hook that says much', (w) => w.bash('git commit -m Begin', true, '[lint] ok\n[main (root-commit) 1a2b3c4] Begin'), 'commit: Begin'],
+    ...([['git merge --abort', ''], ['git rebase --abort', ''], ['git commit --dry-run', 'On branch x'], ['git push origin x', 'To github.com:a/b'], ['git commit -m a || true', '[lint] error: hook failed']] as const).map(
+      ([command, text]) => [`${command}, which commits nothing`, (w: ReturnType<typeof world>) => w.bash(command, true, text), null] as [string, (w: ReturnType<typeof world>) => unknown, null],
+    ),
     ['tests with the same result', (w) => (w.bash('npm test', false, '2 failed, 8 passed in 1.2s'), w.bash('npm test', false, '2 failed, 8 passed in 3.4s')), null],
     ['tests with another result', (w) => (w.bash('npm test', false, '2 failed, 8 passed'), w.bash('cd /r && npm  test', false, '1 failed, 9 passed')), 'check: npm test: failed 1 failed, 9 passed'],
     ['an answer of the user', (w) => w.hears({ type: 'question_answered', requestId: 'q', text: 'Use Postgres' }, 'coder'), 'decision: You answered: Use Postgres'],

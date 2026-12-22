@@ -69,6 +69,7 @@ function ChatBox({ chat: c, size, children }: { chat: ChatThing; size: Size; chi
       <b data-grip>{c.title}</b>
       {size !== 'far' && (
         <small>
+          {c.task && `${c.task} · `}
           {c.account} · {c.is}
           {c.waitsFor && ` for ${c.waitsFor.name}`}
           {c.by && ` · by ${c.by}`} <Age at={c.quiet ?? c.since} />

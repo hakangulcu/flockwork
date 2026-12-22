@@ -4,7 +4,7 @@ import type { Chat, Id, Message, Task, TaskTime, Trail, TrailDetail, TrailOf, Tr
 import { shorten } from '../shared/checks.js';
 import { briefly, buildTrail, trailDetail, type TrailSource } from '../shared/trail.js';
 import { isShell, plainPath } from '../shared/trail-summary.js';
-import { unpacked } from './packed.js';
+import { lengthOf, unpacked } from './packed.js';
 import type { Store } from './store.js';
 
 type Row = Record<string, unknown>;
@@ -106,7 +106,7 @@ export function sourceOf(store: Store, { chat, task, chats, worktreesOf, leftOf 
     let chars = 0;
     for (const r of rows.iterate(chatId, from, end(to), limit) as Iterable<Row>) {
       const all = parse(chatId, r);
-      chars += all.item.type === 'tool_result' ? all.item.text.length : String(r.item).length;
+      chars += lengthOf(String(r.item), all.item);
       const e = { ...all, item: make(all.item) };
       out.rows.push(e);
       out.chars += e.item.type === 'tool_result' ? e.item.text.length + 300 : Math.min(String(r.item).length, 20_000);

@@ -20,12 +20,12 @@ export const half = (m: Model): number => wide(m, 'card-w') / 2;
 export const winged = (m: Model, c: Chat, side: 'L' | 'R'): boolean => c.ext[side] > half(m) + 5;
 
 export function agentCurve(m: Model, a: Agent): Curve {
-  if (a.up) return [a.up.x, a.up.y, a.up.x + 2 * a.sg, lerp(a.up.y, a.y, 0.8), lerp(a.up.x, a.x, 0.2), a.y, a.x, a.y];
+  if (a.up && a.chat.open > 0.5) return [a.up.x, a.up.y, a.up.x + 2 * a.sg, lerp(a.up.y, a.y, 0.8), lerp(a.up.x, a.x, 0.2), a.y, a.x, a.y];
   const c = a.chat;
   const h = c.h ?? 0;
-  const [x0, y0] = [c.x + a.sg * half(m), c.y + clamp((a.y - c.y) * 0.12, -h * 0.36, h * 0.36)];
-  const d = Math.abs(a.x - x0);
-  return [x0, y0, x0 + a.sg * d * 0.62, y0, a.x - a.sg * d * 0.55, a.y, a.x, a.y];
+  const [x0, y0] = [c.x + lerp(half(m), a.sg * half(m), c.open), c.y + clamp((a.y - c.y) * 0.12, -h * 0.36, h * 0.36)];
+  const d = a.x - x0;
+  return [x0, y0, x0 + d * 0.62, y0, a.x - d * 0.55, a.y, a.x, a.y];
 }
 
 // A straight trunk and a bend. early: it bends at the start, so that words can stand on the level of the chat.
@@ -40,7 +40,18 @@ function fork(m: Model, px: number, py: number, c: Chat, early: boolean): Curve[
   const f = cl - Math.min(wide(m, 'fork'), (cl - px) * 0.8);
   return [straight(px, py, f), [f, py, (f + cl) / 2, py, (f + cl) / 2, c.y, cl, c.y]];
 }
-export const leadCurves = (m: Model, c: Chat): Curve[] => (c.parent ? fork(m, c.parent.x + half(m), c.parent.y, c, false) : fork(m, m.him.x + m.v['him-r'][0]!, m.him.y, c, true));
+// From him to several chats goes one trunk along all of them, with a branch to each.
+function trunk(m: Model, c: Chat): Curve[] {
+  const [px, py] = [m.him.x + m.v['him-r'][0]!, m.him.y];
+  const line = (x0: number, y0: number, x1: number, y1: number): Curve => [x0, y0, lerp(x0, x1, 0.33), lerp(y0, y1, 0.33), lerp(x0, x1, 0.67), lerp(y0, y1, 0.67), x1, y1];
+  const cl = c.x - half(m);
+  if (Math.abs(c.y - py) < 1) return [line(px, py, cl, py)];
+  const t = px + Math.min(44, (cl - px) / 3);
+  const r = Math.min(22, Math.abs(c.y - py) / 2, t - px);
+  const s = c.y > py ? 1 : -1;
+  return [line(px, py, t - r, py), [t - r, py, t - r / 2, py, t, py + (s * r) / 2, t, py + s * r], line(t, py + s * r, t, c.y - s * r), [t, c.y - s * r, t, c.y - (s * r) / 2, t + r / 2, c.y, t + r, c.y], line(t + r, c.y, cl, c.y)];
+}
+export const leadCurves = (m: Model, c: Chat): Curve[] => (c.parent ? fork(m, c.parent.x + half(m), c.parent.y, c, false) : m.roots.length > 3 ? trunk(m, c) : fork(m, m.him.x + m.v['him-r'][0]!, m.him.y, c, true));
 
 export function talkCurves(m: Model, a: Chat, b: Chat): Curve[] {
   if (a.parent === b) return reversed(leadCurves(m, a));

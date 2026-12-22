@@ -2,7 +2,8 @@
 // place; who is new comes behind the others. No sizes and no drawing here.
 import { asksHim, atWork, talks, teams, wordsOf, works, type MapAgent, type MapChat, type MapEvent, type MapState } from '../../../../shared/map-data';
 import type { Id, Message, TranscriptEvent } from '../../../../shared/protocol';
-import { MIN, HALVES, WINGS, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Say, type Trip, type Wing, isSilent, one } from './model';
+import { MIN, HALVES, WINGS, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Squad, type Trip, type Wing, isSilent, one } from './model';
+import { clockOf } from '../../../calm/parts';
 import { clean } from './text';
 
 export interface Input {
@@ -14,17 +15,13 @@ export interface Input {
 const SAYS = 14; // sentences that are kept of a chat
 const FEW = 9; // up to so many agents stand on one side
 const MANY = 12; // from here on a chat has many: one line for each, and a list of what came out
-const MARKS = 60; // of those that ended: more are only counted
+const MARKS = 90; // of those that ended: more are only counted
 const BRIEF = 20; // letters of a name
 const RECENT = 3 * 60 * MIN; // work where nothing went on for longer is older
 const WORKS = 8; // pieces of work at rest that still stand there
 const NOISE = /^(Runs a command|Wait on|[A-Z][a-z]+[A-Z]\w+|Reads \S+\.(png|jpg))$/;
 
-const two = (n: number) => String(n).padStart(2, '0');
-export const clock = (t: number): string => {
-  const d = new Date(t);
-  return `${two(d.getHours())}:${two(d.getMinutes())}`;
-};
+export const clock = clockOf;
 export const lasted = (ms: number): string => {
   const m = Math.max(0, Math.round(ms / MIN));
   return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`;
@@ -130,21 +127,31 @@ export function sync(m: Model, { app, transcripts, project }: Input, now: number
     }
   changed ||= chats.length !== m.chats.length;
   m.chats = chats;
+  // His chats in the order of their news when the map opens; who comes later stands above the others.
+  const news = (c: Chat): number => (tree(c).some((x) => x.asks !== null) ? 4e15 : tree(c).some((x) => x.works) ? 2e15 : 0) + Math.max(...tree(c).map((x) => x.last));
+  const place = new Map(m.order.map((id, i) => [id, i]));
+  m.roots.sort((a, b) => (place.get(a.id) ?? -1) - (place.get(b.id) ?? -1) || news(b) - news(a));
+  m.order = m.roots.map((c) => c.id);
+  // One chat shows who its agents are: the one he pressed, else the one where most goes on.
+  const has = (c: Chat | Agent | undefined): c is Chat => c?.is === 'chat' && c.agents.length > 0;
+  const open = m.unfolded ? m.byId.get(m.unfolded) : undefined;
+  if (!has(open)) m.unfolded = chats.filter(has).sort((a, b) => b.agents.filter(isLive).length - a.agents.filter(isLive).length || b.last - a.last)[0]?.id ?? null;
   m.agents = chats.flatMap((c) => c.agents);
   talksOf(m, app, project, now);
   if (m.hov && !stands(m, m.hov)) m.hov = null;
   return changed;
 }
 
+const tree = (c: Chat): Chat[] => [c, ...c.kids.flatMap(tree)];
 const stands = (m: Model, id: string) => m.byId.has(id) || m.talks.has(id) || id === 'you' || id === 'older' || id.startsWith('done:');
 
 function newChat(now: MapChat, vis: number): Chat {
   const born = Date.parse(now.createdAt);
   return {
     is: 'chat', id: now.id, now, name: now.name, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, says: [], order: null, asks: null, works: false, last: born, agents: [], done: [], teams: [], groups: [],
-    up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, brief: { L: false, R: false },
+    up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, brief: { L: false, R: false },
     t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], before: [], foot: [] },
-    x: NaN, y: NaN, X: 0, Y: 0, vis, askH: 0, askY: 0, U: 0, D: 0, sU: 0, sD: 0, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, rows: new Map(),
+    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, askH: 0, askY: 0, U: 0, D: 0, sU: 0, sD: 0, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
   };
 }
 
@@ -202,6 +209,7 @@ function agentsOf(m: Model, c: Chat, was: ReadonlyMap<Id, Chat | Agent>, now: nu
   c.done = ended.filter((a) => a.state === 'done').flatMap((a) => (m.byId.get(a.id)?.is === 'agent' ? [m.byId.get(a.id) as Agent] : []));
   c.big = c.agents.length > MANY;
   place(c);
+  if (c.big) squadsOf(c);
   return old.length !== c.agents.length || old.some((a, i) => a !== c.agents[i]);
 }
 
@@ -215,7 +223,7 @@ function shorter(name: string, team: string | undefined): string {
 function newAgent(now: MapAgent, chat: Chat, app: number): Agent {
   return {
     is: 'agent', id: now.id, chat, now, name: now.name, full: now.name, group: null, up: null, sub: [], born: Date.parse(now.startedAt), end: null, last: null, st: 'work', side: null, half: 'up', indent: false, head: null,
-    x: 0, y: 0, gx: 0, gy: 0, rx: 0, ry: 0, sg: 1, app, nw: 0, fold: false,
+    x: 0, y: 0, fx: 0, fy: 0, gx: 0, gy: 0, rx: 0, ry: 0, sg: 1, app, nw: 0, fold: false, spot: null, slot: 0, note: null,
   };
 }
 
@@ -259,6 +267,62 @@ function place(c: Chat): void {
   for (const side of WINGS) {
     const l = HALVES.flatMap((h) => c[h][side]);
     c.brief[side] = l.length > 0 && l.reduce((n, a) => n + a.name.length, 0) / l.length < BRIEF;
+  }
+}
+
+// The same agents as dots: a team is a step of a workflow, else those of one kind. Two steps of one piece of work mirror each
+// other: the same area stands at the same height above and below.
+const KINDS: Record<string, string> = { implementer: 'Builders', reviewer: 'Reviews' };
+const areaOf = (a: Agent) => /:\s*(.*)$/.exec(a.full)?.[1] ?? a.full;
+function squadsOf(c: Chat): void {
+  const all = new Map<string, Squad>();
+  for (const a of c.agents) {
+    const { run, kind } = (a.up ?? a).now;
+    const key = run ? [run.name, run.phase].filter(Boolean).join(', ') : (KINDS[kind.split(':').at(-1)!] ?? 'Research');
+    if (!all.has(key)) all.set(key, { key, flow: !!run, list: [] });
+    all.get(key)!.list.push(a);
+  }
+  // Who has a ground keeps it; of the new ones the largest first.
+  const was = c.squads.map((s) => s.key);
+  const place = (s: Squad) => (was.includes(s.key) ? was.indexOf(s.key) : was.length);
+  c.squads = [...all.values()].sort((a, b) => place(a) - place(b) || (a.flow && b.flow ? 0 : b.list.length - a.list.length));
+  const old = new Map(c.parts.map((p) => [`${p.squad.key}|${p.half}${p.side}`, p.len]));
+  c.parts = [];
+  const set = (squad: Squad | undefined, ...at: [Half, Wing][]) =>
+    at.forEach(([half, side], i) => {
+      if (!squad) return;
+      const list = squad.list.filter((_, n) => n % at.length === i);
+      const part: Part = { squad, half, side, list, goesOn: i > 0, len: old.get(`${squad.key}|${half}${side}`), head: 0, n: list.length };
+      list.forEach((a, n) => {
+        a.spot = part;
+        a.slot = n;
+      });
+      c.parts.push(part);
+    });
+  const [uL, uR, dL, dR] = [['up', 'L'], ['up', 'R'], ['dn', 'L'], ['dn', 'R']] as [[Half, Wing], [Half, Wing], [Half, Wing], [Half, Wing]];
+  const [flow, own] = [c.squads.filter((s) => s.flow), c.squads.filter((s) => !s.flow)];
+  if (c.squads.length > 4) {
+    // Many teams: each on the part of the wings that is emptiest.
+    const load = new Map([uL, uR, dL, dR].map((q) => [q, 0]));
+    for (const s of c.squads) {
+      const at = [...load].reduce((x, y) => (y[1] < x[1] ? y : x))[0];
+      load.set(at, load.get(at)! + s.list.length + 6);
+      set(s, at);
+    }
+  } else if (flow.length) {
+    own.forEach((s, i) => set(s, i ? dL : uL));
+    flow.forEach((s, i) => (own.length ? set(s, i ? dR : uR) : set(s, [uR, dR, uL, dL][i]!)));
+    const first = new Map(flow[0]!.list.map((a) => [areaOf(a), a.slot]));
+    const next = flow[1]?.list ?? [];
+    if (new Set(next.map(areaOf)).size === next.length && next.every((a) => first.has(areaOf(a)))) for (const a of next) a.slot = first.get(areaOf(a))!;
+  } else if (own.length === 1) set(own[0], uL, uR, dL, dR);
+  else {
+    set(own[0], uL, dL);
+    if (own.length === 2) set(own[1], uR, dR);
+    else {
+      set(own[1], uR);
+      set(own[2], dR);
+    }
   }
 }
 

@@ -9,7 +9,8 @@ import { accountText } from '../accountWords';
 import { Model, isWorking, knowsParts } from '../model';
 import { openLines, useLink } from '../openIn';
 import type { Run } from './chat';
-import { Icon, accColor } from './icons';
+import { Icon, Mark, accColor } from './icons';
+import { IconButton } from './parts';
 
 type Page = Setting['name'] | 'fresh' | 'heir';
 
@@ -20,6 +21,7 @@ export function ChatMenu(props: {
   onMerge(chatId: Id, toId: Id): void;
   onRemove(chatId: Id): void;
   onUnfoldTask?(): void; // its task is folded on the map
+  small?: boolean; // three dots in place of the band
 }) {
   const { model, c, run } = props;
   const a = model.accountOf(c);
@@ -76,13 +78,17 @@ export function ChatMenu(props: {
   };
   const uses = model.modelLabel(c);
   return (
-    <div className="ui-drop cp-drop" ref={box}>
+    <div className={props.small ? 'ui-drop' : 'ui-drop cp-drop'} ref={box}>
+      {props.small ? (
+        <IconButton type="button" icon="more" label={`Settings of ${c.name}, and more`} title="Model, effort, permissions, memory, and what else can be done with this chat" aria-haspopup="menu" aria-expanded={open} onClick={() => (open ? shut(false) : setOpen(true))} />
+      ) : (
       <button type="button" className="cp-band" style={{ '--c': accColor(a) } as React.CSSProperties} aria-haspopup="menu" aria-expanded={open} aria-label={`${a.name}, ${uses}: settings of ${c.name}, and more`} title={`${usedAccount(c) ? '' : `${accountText(model, c)}. `}Account, model, memory, and what else can be done with this chat`} onClick={() => (open ? shut(false) : setOpen(true))}>
-        <Icon name={a.look.icon} />
+        <Mark account={a} />
         <b>{a.name}</b>
         <span>{uses}</span>
         <Icon name={open ? 'up' : 'down'} />
       </button>
+      )}
       {open && (
         <div
           className="ui-menu cp-menu"

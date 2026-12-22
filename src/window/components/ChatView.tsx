@@ -123,7 +123,7 @@ function ToDo({ model, c, run }: { model: Model; c: Chat; run: Run }) {
 }
 
 // What the user must know now: nothing of it hides in the menu, and nothing stands here on a usual day.
-function Know({ model, c, run, goOn }: { model: Model; c: Chat; run: Run; goOn: GoOn }) {
+export function Know({ model, c, run, goOn }: { model: Model; c: Chat; run: Run; goOn: GoOn }) {
   return (
     <div className="cp-know">
       {alertsOf(model, c).map((x) => (

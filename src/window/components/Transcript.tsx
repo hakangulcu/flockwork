@@ -1,6 +1,7 @@
 // The scrolling list of rows that a chat's messages and the drawn terminal share.
 import { Component, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { windowRange } from '../rows';
+import type { Mem } from '../side/places';
 import { seqOf } from '../steps';
 
 const ROW_GUESS = 34; // height of a row not measured yet
@@ -11,7 +12,8 @@ const OVERSCAN = 900;
 // above it changes height, and Still when rows come in above it. At the bottom, new rows keep the view there; but when the
 // user opens or unfolds something, the line they clicked stays where it was.
 // place: the line of the chat to show first, when the user came for it; times: again when this changes. end: told whether the view stands at the bottom.
-export function Transcript<R extends { key: string }>({ rows, draw, empty, after: tail, place, times = 0, end: atEnd }: { rows: readonly R[]; draw(row: R): React.ReactNode; empty: React.ReactNode; after?: React.ReactNode; place?: number; times?: number; end?: { current: boolean } }) {
+// off: that line began so far below the top of the view. mem: told the line at the top, null at the bottom.
+export function Transcript<R extends { key: string }>({ rows, draw, empty, after: tail, place, off = 12, mem, times = 0, end: atEnd }: { rows: readonly R[]; draw(row: R): React.ReactNode; empty: React.ReactNode; after?: React.ReactNode; place?: number; off?: number; mem?: Mem; times?: number; end?: { current: boolean } }) {
   const box = useRef<HTMLDivElement>(null);
   const heights = useRef(new Map<string, number>());
   const [view, setView] = useState<View>({ top: 0, height: 800, at: [] });
@@ -72,6 +74,8 @@ export function Transcript<R extends { key: string }>({ rows, draw, empty, after
     const { rows, sizes } = now.current;
     for (let i = 0, y = 0; i < rows.length && at.length < 20; y += sizes[i++]!) if (y + sizes[i]! > b.scrollTop && stays(rows[i]!.key)) at.push({ key: rows[i]!.key, y });
     setView({ top: b.scrollTop, height: b.clientHeight, at });
+    const first = at.find((x) => seqOf(x.key));
+    if (mem && b.clientHeight) mem.current = stick.current || !first ? null : { seq: seqOf(first.key), off: first.y - b.scrollTop };
   };
   // The rows from the one under the pointer on, else from the first in view: the first of them that is still there after the
   // change stays where it was.
@@ -114,7 +118,7 @@ export function Transcript<R extends { key: string }>({ rows, draw, empty, after
       const b = box.current;
       if (!b) return;
       const el = b.querySelector('.here');
-      if (el) b.scrollTop += el.getBoundingClientRect().top - b.getBoundingClientRect().top - 12;
+      if (el) b.scrollTop += el.getBoundingClientRect().top - b.getBoundingClientRect().top - off;
       else b.scrollTop = now.current.sizes.slice(0, now.current.rows.findLastIndex((r) => seqOf(r.key) <= place!)).reduce((y, h) => y + h, 0);
       look(b);
       if (++tries < 12) next = requestAnimationFrame(go);
