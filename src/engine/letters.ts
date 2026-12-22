@@ -43,7 +43,8 @@ export function onlyBegins(title: string, message: string): boolean {
 // Two names that look the same have the same key.
 export const nameKey = (name: string): string => name.normalize('NFKC').replace(HIDDEN, '').replace(/\s+/g, ' ').trim().toLowerCase();
 
-const MARKER = /^(?:from ?chat|note ?from ?the ?app|from ?the ?app|answer ?to ?your ?ask|your ?ask,? ?ticket|output ?of ?the ?local ?model|end ?of ?output)(?![\p{L}\p{N}])/u;
+// The words that the app's markers begin with, as they are compared: small letters, without the spaces.
+const MARKERS = ['fromchat', 'notefromtheapp', 'fromtheapp', 'answertoyourask', 'youraskticket', 'outputofthelocalmodel', 'endofoutput'];
 
 // Cyrillic and Greek letters that look like the Latin ones in the markers, and brackets that look like square ones.
 const ALIKE = new Map<string, string>();
@@ -53,40 +54,89 @@ for (const [from, to] of [
   ['\u3010\u3014\u3016\u3018\u301a\u27e6\u2045\u2772', '[[[[[[[['],
   ['\u3011\u3015\u3017\u3019\u301b\u27e7\u2046\u2773', ']]]]]]]]'],
 ] as const) [...from].forEach((c, i) => ALIKE.set(c, to[i]!));
-const plainForm = (line: string): string => line.normalize('NFKD').replace(HIDDEN, '').replace(/[\u0370-\u051d\u2045\u2046\u2772\u2773\u27e6\u27e7\u3010-\u301b]/g, (c) => ALIKE.get(c) ?? c);
-const BRACKET = /[[\uff3b\ufe47\ufe5d\u2045\u2772\u27e6\u3010\u3014\u3016\u3018\u301a]/;
+const BRACKET = /[[\uff3b\ufe47\ufe5d\u2045\u2772\u27e6\u3010\u3014\u3016\u3018\u301a]/g;
+const isBreak = (code: number): boolean => (code >= 10 && code <= 13) || code === 0x85 || code === 0x2028 || code === 0x2029;
 
-// Does a line open like one of the app's markers: the marker's words first in a square bracket, with no word before it?
-// Compared in a plain form, as a chat reads over odd spaces, marks and characters that do not show.
-function looksLikeMarker(line: string): boolean {
-  if (!BRACKET.test(line) || /^\s*>/.test(line)) return false; // one already quoted is left alone
-  const plain = plainForm(line);
-  const word = plain.search(/\p{L}/u);
-  const open = plain.lastIndexOf('[', word);
-  if (word < 0 || open < 0 || plain.slice(open, word).includes(']')) return false;
-  // Marks can stand inside a word ("No**te") or between two ("app](x)"): those that only style text go first.
-  const words = plain.slice(word).toLowerCase();
-  const styled = words.replace(/[*_~`\\]+/g, '');
-  return [words.replace(/[^\p{L}\p{N}\s"',]+/gu, ''), styled.replace(/[^\p{L}\p{N}\s"',]+/gu, ' ')].some((w) => MARKER.test(w.replace(/\s+/g, ' ')));
+// What a character is to a marker, as a chat reads over odd forms and characters that do not show: a small letter, "?" for a
+// letter that no marker has, "0" for a number, a bracket, a quote or comma, "*" for what only styles text, else a space.
+const kinds = new Map<number, string>();
+function kindOf(code: number): string {
+  let kind = kinds.get(code);
+  if (kind === undefined) {
+    kind = '';
+    for (const c of String.fromCodePoint(code).normalize('NFKD').replace(HIDDEN, '')) {
+      const l = (ALIKE.get(c) ?? c).toLowerCase();
+      kind += /^[a-z[\]"',]$/.test(l) ? l : /\p{L}/u.test(l) ? '?' : /\p{N}/u.test(l) ? '0' : /[*_~`\\]/.test(l) ? '*' : ' ';
+    }
+    if (kinds.size < 10_000) kinds.set(code, kind);
+  }
+  return kind;
 }
 
-// A chat's own text as another chat gets it: such a line becomes a quote, the rest stays as it is. A marker can also be broken
-// over lines, after its bracket or between its words (six at most): then each of them becomes one.
-export function quoteMarkers(text: string): string {
-  const parts = text.split(/([\n\r\v\f\x85\u2028\u2029]+)/); // the lines, and between them their breaks
-  for (let i = 0; i < parts.length; i += 2) {
-    const line = parts[i]!;
-    let last = looksLikeMarker(line) ? i : -1;
-    if (last < 0 && BRACKET.test(line)) {
-      const plain = plainForm(line);
-      let joined = plain.lastIndexOf('[') > plain.lastIndexOf(']') ? line : '';
-      for (let n = i + 2; joined && last < 0 && n < parts.length && n <= i + 12; n += 2) {
-        joined += ` ${parts[n]!.slice(0, 200)}`;
-        if (looksLikeMarker(joined)) last = n;
+// Where the marker ends that the line at `start` opens like: its words first in a square bracket, with no word before it. It can
+// be broken over lines. Else -1, known at the first letter that no marker goes on with: a long text costs one look at each line.
+function markerEnd(text: string, start: number): number {
+  let open = false;
+  let broken = false; // over a line break
+  let words = '';
+  let whole = false;
+  let blank = true; // nothing but spaces so far
+  for (let at = start; at < text.length; at++) {
+    const code = text.codePointAt(at)!;
+    if (isBreak(code)) {
+      if (whole) return at;
+      if (!open) return -1;
+      broken = true;
+      continue;
+    }
+    if (blank && code === 62) return -1; // ">": one already quoted is left alone
+    if (blank && code !== 32) blank = !String.fromCodePoint(code).trim();
+    const kind = kindOf(code);
+    for (let i = 0; i < kind.length; i++) {
+      const k = kind[i]!;
+      if ((k >= 'a' && k <= 'z') || k === '?' || k === '0') {
+        if (whole) return -1; // "from the apps"
+        if (!words && k === '0') continue; // "1. ["
+        if (!open) return -1;
+        words += k;
+        if (!MARKERS.some((m) => m.startsWith(words))) return -1;
+        whole = MARKERS.includes(words);
+      } else if (whole) {
+        if (k !== '*') return at;
+      } else if (words) {
+        if (k === '"' || k === "'" || (k === ',' && words !== 'yourask')) return -1;
+      } else if (k === '[' || k === ']') {
+        if (broken) return -1; // the later line is looked at by itself
+        open = k === '[';
       }
     }
-    for (; i <= last; i += 2) if (parts[i]) parts[i] = `> ${parts[i]}`;
-    if (last >= 0) i = last;
+    if (code > 0xffff) at++;
   }
-  return parts.join('');
+  return whole ? text.length : -1;
+}
+
+// A chat's own text as another chat gets it: a line that opens like a marker becomes a quote, with the lines that the marker
+// goes on over. The rest stays as it is.
+export function quoteMarkers(text: string): string {
+  const nextBreak = (from: number): number => {
+    let at = from;
+    while (at < text.length && !isBreak(text.charCodeAt(at))) at++;
+    return at;
+  };
+  let out = '';
+  let done = 0; // up to here it is in `out`
+  let line = 0; // the start of a line; all before it is looked at
+  for (;;) {
+    BRACKET.lastIndex = line;
+    const bracket = BRACKET.exec(text);
+    if (!bracket) return out + text.slice(done);
+    for (let at = nextBreak(line); at < bracket.index; at = nextBreak(line)) line = at + 1;
+    const end = markerEnd(text, line);
+    const stop = nextBreak(Math.max(end, bracket.index));
+    if (end >= 0) {
+      out += text.slice(done, line) + text.slice(line, stop).replace(/[^\n\r\v\f\x85\u2028\u2029]+/g, '> $&');
+      done = stop;
+    }
+    line = stop;
+  }
 }
