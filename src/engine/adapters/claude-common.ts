@@ -1,7 +1,8 @@
 // What the two ways of running `claude` share: with a screen of its own (claude-screen.ts) and without (claude.ts).
 
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Account, FileDiff, ImageRef, PermissionMode, TranscriptItem, UserQuestion } from '../../shared/protocol.js';
 import { chatEnv, expandHome, imageNote } from './common.js';
@@ -151,6 +152,22 @@ export interface PreparedFork {
   stagedPath: string | null;
 }
 
+const LARGE_BYTES = 8 * 1024 * 1024;
+
+// Nothing else in the engine runs meanwhile, and a long session has hundreds of megabytes: 100 take over 0.1 s. cp -c lets
+// both files share their blocks until one changes, in a few ms whatever the size; Node cannot (COPYFILE_FICLONE copies).
+function copySession(from: string, to: string): void {
+  if (statSync(from).size >= LARGE_BYTES) {
+    try {
+      execFileSync('/bin/cp', ['-c', from, to], { stdio: 'ignore' });
+      return utimesSync(to, new Date(), new Date()); // as of a copy
+    } catch {
+      // another disk, or no program can start just now
+    }
+  }
+  copyFileSync(from, to);
+}
+
 // Stages a Claude session's .jsonl for --resume <id> --fork-session in another account or folder.
 // Never overwrites an existing file and never modifies the source.
 export function prepareFork(options: PrepareForkOptions): PreparedFork | null {
@@ -170,7 +187,7 @@ export function prepareFork(options: PrepareForkOptions): PreparedFork | null {
   mkdirSync(dstDir, { recursive: true });
   const tmpFile = path.join(dstDir, `.${options.sessionId}.${randomUUID()}.tmp`);
   try {
-    copyFileSync(found.file, tmpFile);
+    copySession(found.file, tmpFile);
     linkSync(tmpFile, dstFile); // atomic EEXIST guard: never overwrites a file that was there before
     return { sessionId: options.sessionId, sourcePath: found.file, stagedPath: dstFile };
   } catch {

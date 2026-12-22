@@ -1039,6 +1039,15 @@ describe('claude adapter', () => {
     removeStagedFork(srcFile, srcFile);
     expect(fs.existsSync(srcFile)).toBe(true);
 
+    // A long session (it is copied in another way): what one of the two gets afterwards is not in the other.
+    fs.writeFileSync(srcFile, `${'x'.repeat(99)}\n`.repeat(90_000));
+    fs.utimesSync(srcFile, 1, 1);
+    const long = prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: srcRoot, sessionId: SID, srcCwd: cwdA, dstCwd: cwdB })!.stagedPath!;
+    expect(fs.readFileSync(long).equals(fs.readFileSync(srcFile))).toBe(true);
+    expect(fs.statSync(long).mtimeMs).toBeGreaterThan(Date.now() - 60_000);
+    fs.appendFileSync(long, 'more\n');
+    expect(fs.statSync(srcFile).size).toBe(9_000_000);
+
     // Missing source returns null.
     expect(prepareFork({ srcConfigRoot: srcRoot, dstConfigRoot: dstRoot, sessionId: 'missing-id', srcCwd: cwdA, dstCwd: cwdA })).toBeNull();
 
