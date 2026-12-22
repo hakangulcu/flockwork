@@ -1,5 +1,5 @@
-// The band on top of a chat, with its account and its model: a click opens one menu with all that is seldom used. How it works, its memory, and what else can
-// be done with it. A line with an arrow opens its choices in the same place; Escape goes back, then shuts it.
+// The band on top of a chat, with its account and its model: a click opens one menu with all that is seldom used. How it works,
+// its memory, and what else can be done with it. A line with an arrow opens its choices in the same place; Escape goes back, then shuts it.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
 import { stopOf } from '../chatNow';

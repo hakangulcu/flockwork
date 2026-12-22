@@ -149,7 +149,7 @@ function Know({ model, c, run, goOn }: { model: Model; c: Chat; run: Run; goOn: 
       <Needs c={c} run={run} />
       <MemoryFull model={model} c={c} run={run} />
       <Called model={model} c={c} run={run} />
-      {c.found ? <Waiting model={model} c={c} goOn={goOn} /> : c.openElsewhere && <MessageBar>Open in a terminal, with its real screen there. Read only here until it is closed there.</MessageBar>}
+      {c.found && <Waiting model={model} c={c} goOn={goOn} />}
     </div>
   );
 }

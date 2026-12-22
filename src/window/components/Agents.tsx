@@ -33,7 +33,7 @@ export function Agents(props: { model: Model; c: Chat; run: Run; agentId: Id | n
   if (one) return <OneAgent key={one.id} {...props} a={one} took={took(one)} />;
   return (
     <div className="scroll agents">
-      {agents.length >= MANY && <p className="ag-sum">{[works && `${workingAgents(c).length} at work`, countsText(agents)].filter(Boolean).join(', ')}</p>}
+      {agents.length >= MANY && <p className="ag-sum">{[works && `${workingAgents(c).length} at work`, countsText(agents)].filter(Boolean).join(', ').replace(/^a/, 'A')}</p>}
       {agentTree(workFirst(agents)).map(({ agent: a, depth }) => (
         <button key={a.id} className={`two-lines ${a.state}`} style={{ '--d': Math.min(depth, 3) } as React.CSSProperties} title={[a.name, a.kind !== a.name && a.kind].filter(Boolean).join(', ')} onClick={() => props.onAgent(a.id)}>
           <Sign is={agentDot(a)} title={agentState(a)} />

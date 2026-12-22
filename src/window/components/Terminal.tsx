@@ -180,7 +180,7 @@ export function Terminal(props: {
       }}
     >
       <Transcript rows={rows} draw={draw} empty={<FirstMessage model={model} c={c} loading={!events} />} after={(stops || c.openElsewhere) && <Working key={c.id} model={model} c={c} />} />
-      {!c.found && (
+      {!c.found && !c.openElsewhere && (
         <Composer
           term
           model={model}
@@ -190,7 +190,7 @@ export function Terminal(props: {
           onDrafted={props.onDrafted}
           onSay={say}
           onApp={props.onApp}
-          placeholder={info.asks.length || c.state === 'stopped' || c.openElsewhere ? writeTo(c, info) : 'Message, / for commands, ! to run one in the shell'}
+          placeholder={info.asks.length || c.state === 'stopped' ? writeTo(c, info) : 'Message, / for commands, ! to run one in the shell'}
           footer={
             <p>
               {[permissionLabel(c.permissionMode), [model.modelLabel(c), c.effort].filter(Boolean).join(' '), model.ctxText(c), up && `${up.name} is told what you write`].filter(Boolean).join(' · ')}

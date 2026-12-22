@@ -31,9 +31,9 @@ export function ChatFoot({ own, ...props }: ChatFootProps & { own: boolean }) {
     <>
       {!own && !c.found && <Asks {...props} />}
       <Now model={model} c={c} run={run} />
-      {c.found ? (
+      {c.found || c.openElsewhere ? (
         <OnlyShown model={model} c={c}>
-          <ContinueHere model={model} c={c} goOn={props.goOn} />
+          {c.found && <ContinueHere model={model} c={c} goOn={props.goOn} />}
         </OnlyShown>
       ) : (
         !own && <Composer model={model} c={c} run={run} drafted={props.draft} onDrafted={props.onDrafted} onApp={props.onApp} placeholder={writeTo(c, model.infoOf(c), up && !up.found ? `. ${up.name} is told what you write` : ', / for commands')} />

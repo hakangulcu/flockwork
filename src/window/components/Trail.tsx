@@ -313,7 +313,7 @@ export function Course({ model, c, conn }: { model: Model; c: Chat; conn: Connec
   });
   if (!trail) return <div className="scroll">{error ? <Empty title="The app could not read this">{error}</Empty> : <p className="note">Reading…</p>}</div>;
   const order = lines[0]!.step;
-  if (!known(order)) return <div className="scroll">{<Empty title="Nothing yet">{order.notes?.join(' ')}</Empty>}</div>;
+  if (!known(order)) return <div className="scroll"><Empty title="Nothing yet">{order.notes?.join(' ')}</Empty></div>;
   // What came back: the answer of a chat, of the user, or of an agent.
   const back = (s: TrailStep): string => {
     if (s.kind === 'ask' || s.kind === 'tell' || s.kind === 'started') {
@@ -351,7 +351,7 @@ export function Course({ model, c, conn }: { model: Model; c: Chat; conn: Connec
 function CourseRow({ model, l: { step: s, work }, first, back, onOpen }: { model: Model; l: CourseLine; first: boolean; back: string; onOpen(): void }) {
   const users = s.by === 'user' || s.kind === 'question' || s.kind === 'permission'; // his word, also when it was no
   const bad = !work.length && (s.kind === 'command' ? s.state === 'failed' || !users : s.state === 'failed' && !users);
-  const waits = users && s.state === 'waiting';
+  const waits = s.kind !== 'order' && s.kind !== 'ask' && users && s.state === 'waiting'; // for his answer; an order waits for other chats
   const code = !work.length && ['command', 'commit', 'permission', 'refused', 'file'].includes(s.kind);
   const cwd = model.named(s.chatId)?.cwd;
   const text = s.kind === 'file' ? shortPath(inFolder(s.text, cwd)) : code ? s.text : preview(s.text);
