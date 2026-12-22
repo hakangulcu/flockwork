@@ -293,6 +293,14 @@ it('keeps a closed chat for 30 minutes, brings the same one back when it is open
   await h.waitFor(() => !chats().length, 'off the map again');
   await looks();
   expect(h.engine.snapshot().removedChats).toHaveLength(1);
+  // While the switch is off nothing is deleted, and once it is on again the 14 days begin anew.
+  for (const [on, days] of [[false, 15], [true, 13]] as const) {
+    await h.cmd({ type: 'set_show_open_chats', on });
+    await looks();
+    clock += days * DAY;
+    await looks();
+    expect(h.engine.snapshot().removedChats).toHaveLength(1);
+  }
   clock += 2 * DAY;
   // Not where the company's rules keep the record: only once they are gone, at a later start.
   fs.writeFileSync(path.join(h.dataDir, 'policy.json'), '{ "version": 1, "keepRecord": true }');

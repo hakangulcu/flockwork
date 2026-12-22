@@ -432,6 +432,33 @@ describe('asks between chats', () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(h.turns.filter((t) => t.chat === 'Asker')).toHaveLength(2);
   });
+
+  it('with the switch for chats of other accounts off, a chat neither reaches one there nor reads what it suggested, also after a restart', async () => {
+    h = await startHarness();
+    await h.setup({ Work: 'Claude Work', Private: 'Claude Personal' });
+    const calls = async (chat: string, tool: string, args: Record<string, unknown> = {}): Promise<ToolReply> => {
+      let reply: ToolReply;
+      h.scripts.set(chat, async (_p, ctx) => ((reply = await ctx.call(tool, args)), 'done'));
+      const before = h.turns.length;
+      await say(chat, 'go');
+      await h.waitFor(() => h.turns.slice(before).find((t) => t.chat === chat && t.result), `the turn of ${chat}`);
+      return reply!;
+    };
+    await calls('Private', 'new_task', { name: 'Sell the house', reason: 'We move away' });
+    expect((await calls('Work', 'list_chats')).text).toContain('Sell the house');
+
+    await h.cmd({ type: 'set_chats_cross_account', on: false });
+    const { dataDir } = h;
+    for (const restarted of [false, true]) {
+      if (restarted) {
+        await h.close(true);
+        h = await startHarness({ dataDir });
+      }
+      expect((await calls('Work', 'list_chats')).text).not.toMatch(/Private|Sell the house|We move away/);
+      expect(await calls('Work', 'ask', { chat: 'Private', message: 'how much?' })).toMatchObject({ isError: true });
+    }
+    expect(h.turns.filter((t) => t.chat === 'Private' && t.prompt.includes('how much?'))).toEqual([]);
+  });
 });
 
 describe('several asks in one call', () => {
