@@ -541,6 +541,43 @@ it('shows the agents of a chat in a terminal, those that ran before it was found
   await until(async () => (await steps(name)).includes('c-b calls b-4'), 'its steps');
   await looks();
   expect(await steps(name)).toEqual([...all, 'b-3 gave', 'c-b calls b-4']);
+
+  // None works any more, and the user goes on: what they brought back stays, also when the app is opened again.
+  b.does(gave('b-4', 'ok'));
+  b.is({ finished: true });
+  chat(over('b', 'completed', 'The docs are built'));
+  await h.waitFor(() => agents(name).includes('a > b: done'), 'the end of b');
+  chat(said(dir, 'u7', 'And the next thing'), answered('u8', 'Fine.'));
+  await looks();
+  const ended = ['- > a: done', '- > bad: failed', '- > k: stopped', '- > slow: stopped', '- > w: done', 'a > b: done'];
+  expect(agents(name).sort()).toEqual(ended);
+  await h.close(true);
+  await start();
+  await looks();
+  expect(agents(name).sort()).toEqual(ended);
+  expect(h.chat(name).agents!.find((x) => x.id === 'b')).toMatchObject({ result: 'The docs are built' });
+});
+
+it('takes no agent of a terminal for failed because the app was closed while it worked', async () => {
+  const dir = repo('code/app');
+  const name = 'Fix the login';
+  const chat = (...l: Record<string, unknown>[]) => write(fileOf('s-1', dir), ...l);
+  chat(said(dir, 'u1', name), calls('c-a', 'Agent', { description: 'x' }), launched('c-a'));
+  const a = agentOf('s-1', dir, 'a', { toolUseId: 'c-a' });
+  a.does(runs('a-1', 'npm run lint'));
+  await openLong('s-1', dir);
+  await start();
+  await h.waitFor(() => h.chat(name), 'the chat');
+  await saw(name, ['- > a: working, Running npm run lint']);
+  await h.close(true);
+  a.does(gave('a-1', 'ok'));
+  a.is({ finished: true });
+  chat(over('a', 'completed', 'Lint is clean'), answered('u2', 'All fine.'));
+  const later = new Date(Date.now() + 3_000).toISOString(); // the next order comes after that end
+  chat({ ...said(dir, 'u3', 'Now the docs'), timestamp: later }, { ...answered('u4', 'Done.'), timestamp: later });
+  await start();
+  await looks();
+  expect(agents(name)).not.toContain('- > a: failed');
 });
 
 it('gives an agent to the order that caused it, however late it begins: of a workflow, or called again, also before the app found the chat', async () => {

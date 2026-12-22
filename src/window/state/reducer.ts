@@ -119,7 +119,7 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
       const same = (c: Chat) => c.id === action.chat.id;
       const shown = app.chats.find(same);
       const was = shown?.state;
-      const news: Chat = { ...action.chat, commands: action.chat.commands ?? (shown ?? app.removedChats.find(same))?.commands ?? [] };
+      const news: Chat = { ...action.chat, commands: action.chat.commands ?? (shown ?? app.removedChats.find(same))?.commands ?? [], ...(action.sameAgents && shown?.agents ? { agents: shown.agents } : {}) };
       const others = (list: Chat[]) => list.filter((c) => c.id !== action.chat.id);
       if (action.chat.removedAt || action.chat.leftAt) {
         const held = { ...state.held };

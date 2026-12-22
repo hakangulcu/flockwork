@@ -147,6 +147,7 @@ export class App extends EventEmitter {
       for (const c of e.state.chats) this.seeAgents(c);
       if (first) this.emit('ready');
     } else if (e.type === 'chat') {
+      if (e.sameAgents) e.chat.agents = this.chats.get(e.chat.id)?.agents;
       if (e.chat.removedAt || e.chat.leftAt) this.chats.delete(e.chat.id);
       else this.chats.set(e.chat.id, e.chat);
       this.step(e.chat.step?.text);
