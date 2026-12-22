@@ -1,8 +1,10 @@
 // Days to look at All projects with (?projects=three, five, one, hidden, agents, eleven, idle): every name and word here is made up.
+// 'full' is the size of a real one, and it runs (full-day.ts).
 import type { AppState, Chat, ChatAgent, Id, Message, Project, TranscriptEvent } from '../../shared/protocol';
 import type { DemoData } from './data';
+import { FULL, MANY, runs } from './full-day';
 
-export const DAYS = ['three', 'five', 'one', 'hidden', 'agents', 'eleven', 'idle'] as const;
+export const DAYS = ['three', 'five', 'one', 'hidden', 'agents', 'eleven', 'idle', 'full'] as const;
 export type ProjectsDay = (typeof DAYS)[number];
 
 const MIN = 60_000;
@@ -13,7 +15,7 @@ const JOBS = ['Read the error log of last night', 'Check the currency table', 'F
 
 const ORDERS: Record<string, string> = { harbor: 'Work without a network by Friday. Nothing may get lost.', atlas: 'Filtreler bugün bitsin, import gece çalışsın.', 'little-shop': 'Every screen in dark, and the costs of each day.', tooling: 'Bring payments to version 5 this week. Nothing may change on old receipts.' };
 
-interface Who {
+export interface Who {
   n: string;
   a?: 'w' | 'p' | 'g';
   by?: string;
@@ -68,7 +70,7 @@ export function withProjects(data: DemoData, day: ProjectsDay, now = Date.now())
   if (snap?.type !== 'snapshot') return data;
   const { state } = snap;
   const ago = (min: number) => new Date(now - min * MIN).toISOString();
-  const names = NAMES.slice(0, { three: 3, five: 5, one: 1, hidden: 4, agents: 2, eleven: 11, idle: 3 }[day]);
+  const names = NAMES.slice(0, { three: 3, five: 5, one: 1, hidden: 4, agents: 2, eleven: 11, idle: 3, full: 6 }[day]);
   const projects: Project[] = names.map((name) => ({ id: name, name, repoPath: `/Users/demo/code/${name}`, baseBranch: 'main', setupCommand: null, copyFiles: [] }));
   const accounts = { w: 'acc-work', p: 'acc-personal', g: 'acc-gemini' };
   const like = state.chats[0]!;
@@ -82,7 +84,7 @@ export function withProjects(data: DemoData, day: ProjectsDay, now = Date.now())
   const messages: Message[] = [];
   const idOf = (name: string) => chats.find((c) => c.name === name)!.id;
   // Two projects of 'three' work, the third is quiet.
-  const busy = (name: string): Who[] => (day === 'idle' ? [] : day === 'agents' && name === 'harbor' ? SWARM : day === 'three' && name === 'little-shop' ? [] : (BUSY[name]?.who ?? []));
+  const busy = (name: string): Who[] => (day === 'idle' ? [] : day === 'full' ? (FULL[name] ?? []) : day === 'agents' && name === 'harbor' ? SWARM : day === 'three' && name === 'little-shop' ? [] : (BUSY[name]?.who ?? []));
   for (const p of projects) {
     for (const w of busy(p.name)) {
       const min = w.min ?? 1;
@@ -103,7 +105,7 @@ export function withProjects(data: DemoData, day: ProjectsDay, now = Date.now())
   }
   for (const p of projects) for (const [from, to, text, min] of busy(p.name).length ? (BUSY[p.name]?.talks ?? []) : [])
     if (chats.some((c) => c.name === from) && chats.some((c) => c.name === to)) messages.push({ id: `m${messages.length}`, from: idOf(from), to: idOf(to), kind: 'tell', text, summary: text, replyTo: null, status: 'delivered', reason: null, at: ago(min) } as Message);
-  const many = { three: [31, 24, 18], five: [96, 71, 58, 41, 24], one: [12], hidden: [31, 24, 18, 9], agents: [22, 14], idle: [31, 24, 18], eleven: [31, 58, 62, 112, 24, 9, 7, 5, 3, 2, 1] }[day];
+  const many = { three: [31, 24, 18], five: [96, 71, 58, 41, 24], one: [12], hidden: [31, 24, 18, 9], agents: [22, 14], idle: [31, 24, 18], eleven: [31, 58, 62, 112, 24, 9, 7, 5, 3, 2, 1], full: MANY }[day];
   projects.forEach((p, k) => {
     for (let i = 0; i < many[k]!; i++) {
       const min = k * 700 + 60 + i * i * 47 + i * 300;
@@ -116,5 +118,5 @@ export function withProjects(data: DemoData, day: ProjectsDay, now = Date.now())
   const asker = chats.find((c) => c.state === 'asked_you');
   const question = asker && { type: 'question' as const, requestId: 'q', questions: [{ header: 'Old tokens', question: asker.words!.asks!.text, multiSelect: false, options: [{ label: 'Yes, for one release', description: '' }, { label: 'No', description: '' }] }] };
   const lines = chats.flatMap((c): TranscriptEvent[] => (c.state === 'needs_permission' ? [{ chatId: c.id, seq: 1, at: ago(3), item: { type: 'permission_request', requestId: 'r', tool: 'Bash', input: { command: BUSY['docs-site']!.who[0]!.runs } } }] : c === asker ? [{ chatId: c.id, seq: 1, at: ago(6), item: question! }] : c.state === 'crashed' ? [{ chatId: c.id, seq: 1, at: ago(40), item: { type: 'error' as const, text: 'The CLI ended with code 1.' } }] : []));
-  return { ...data, events: [{ type: 'snapshot', state: next }, ...lines.map((event) => ({ type: 'transcript' as const, event }))], live: [[]], tick: undefined };
+  return { ...data, events: [{ type: 'snapshot', state: next }, ...lines.map((event) => ({ type: 'transcript' as const, event }))], live: [[]], tick: undefined, ...(day === 'full' && runs(chats, messages, now)) };
 }

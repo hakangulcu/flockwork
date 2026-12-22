@@ -104,6 +104,14 @@ function saysOf(lines: readonly TranscriptEvent[] = []): Say[] {
   return out;
 }
 
+// Nothing new for this map: only another project moved on, or a chat ran a command between two sentences.
+export function sameHere(was: Input, now: Input): boolean {
+  if (was.project !== now.project || was.app.messages !== now.app.messages || was.app.tasks !== now.app.tasks || was.app.removedChats !== now.app.removedChats || was.app.accounts !== now.app.accounts) return false;
+  const [a, b] = [was, now].map((x) => x.app.chats.filter((c) => c.projectId === x.project)) as [MapChat[], MapChat[]];
+  const says = (x: Input, id: Id) => saysOf(x.transcripts[id]);
+  return a.length === b.length && b.every((c, i) => c === a[i] && says(was, c.id).length === says(now, c.id).length && says(was, c.id).at(-1)?.at === says(now, c.id).at(-1)?.at);
+}
+
 /* ---------- him, and who is there ---------- */
 
 // Says true when somebody came or left.

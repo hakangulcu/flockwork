@@ -10,6 +10,7 @@ import { waiting } from './components/messages';
 import { makeDemo } from './demo/data';
 import { withMapDay } from './demo/map-day';
 import { Model } from './model';
+import { buildPaletteItems, filterPalette } from './palette';
 import { initialState, reduce } from './state/reducer';
 
 const NOW = Date.parse('2026-12-17T12:00:00Z');
@@ -97,6 +98,13 @@ describe('the chats list', () => {
     vi.stubGlobal('sessionStorage', { getItem: (k: string) => (k === 'tree:openProjs' ? JSON.stringify([project.id]) : null) });
     expect(list('all')).toEqual(['Projects', 't1', 'lead', 'run', 'Shared chats', 'alone', 'helper', 'In your terminals', 'mine', 'sub', 'Accounts']);
     vi.unstubAllGlobals();
+  });
+
+  it('Cmd+K names the group of the map too, so typing "terminal" finds those', () => {
+    const items = buildPaletteItems({ model, projects: app.projects, view: 'all', shut: true, hasFolded: false, hasUnfolded: false, needingCount: 0 });
+    const sub = (id: string) => items.find((x) => x.id === 'chat:' + id)!.sub;
+    expect([sub('mine'), sub('alone'), sub('run')]).toEqual([expect.stringContaining('/ In your terminals'), expect.stringContaining('/ Shared chats'), expect.stringContaining(`/ ${task.name}`)]);
+    expect(filterPalette(items, 'terminal').map((x) => x.id)).toContain('chat:mine');
   });
 });
 

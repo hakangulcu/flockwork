@@ -19,7 +19,7 @@ import { COLOURS, newModel, one, valuesOf, type Chat, type Model } from './model
 import { paint, type Palette } from './paint';
 import { half } from './paths';
 import { forget } from './text';
-import { calls, doneIn, failedOnes, joinedTo, OPENS, plural, readerOf, send, silentOnes, sync, topOf } from './world';
+import { calls, doneIn, failedOnes, joinedTo, OPENS, plural, readerOf, sameHere, send, silentOnes, sync, topOf } from './world';
 import '../../../calm/values.css';
 import '../../../calm/parts.css';
 import './values.css';
@@ -200,14 +200,15 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
 
   /* ---------- who is there, and what just happened ---------- */
 
+  const seen = useRef({ app, transcripts, project });
+  if (!sameHere(seen.current, { app, transcripts, project })) seen.current = { app, transcripts, project };
+  const here = seen.current;
   const before = useRef<MapState | null>(null);
-  const said = useRef(transcripts);
-  said.current = transcripts;
   const take = useCallback(() => {
     const m = model.current!;
     const now = Date.now();
     const were = m.chats.length;
-    sync(m, { app, transcripts, project, offline, keeps }, now);
+    sync(m, { ...here, offline, keeps }, now);
     if (were > m.chats.length) m.seen = null;
     m.joined = joinedTo(m, m.sel);
     if (!were && m.chats.length && !m.auto) m.auto = true; // he moved an empty map
@@ -215,7 +216,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     if (m.VW && (!were !== !m.chats.length || (m.auto && m.clock < OPENS))) settle(m);
     drawAgain();
     wake();
-  }, [app, transcripts, project, offline, keeps, wake]);
+  }, [here, offline, keeps, wake]);
   useLayoutEffect(take, [take]);
   useEffect(() => {
     const timer = setInterval(() => {
@@ -225,11 +226,11 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   }, [take]);
   useEffect(() => {
     const was = before.current;
-    before.current = app;
-    if (!was || was === app || offline || document.hidden || !model.current!.alive) return;
-    send(model.current!, events(was, app, Date.now(), said.current));
+    before.current = here.app;
+    if (!was || was === here.app || offline || document.hidden || !model.current!.alive) return;
+    send(model.current!, events(was, here.app, Date.now(), here.transcripts));
     wake();
-  }, [app, offline, wake]);
+  }, [here, offline, wake]);
 
   // The sentence at the top left: the map steps aside for it.
   useLayoutEffect(() => {
