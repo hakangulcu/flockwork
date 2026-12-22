@@ -1,5 +1,6 @@
 // Where all of it stands: him, then who he leads, then whom they lead, from left to right; the agents of a chat left and right of
 // it. Each frame asks this again: it says where each wants to be and moves him a step nearer. Nobody moves until room is needed.
+import { farRoom, pick } from './beyond';
 import { brief, calmWings } from './calm';
 import { HALVES, MIN, WINGS, calm, clamp, countOf, ease, isLive, level, mix, lerp, one, talkOf, wide, type Agent, type Came, type Card, type Chat, type Half, type Model } from './model';
 import { agentCurve, at, half, winged } from './paths';
@@ -106,6 +107,7 @@ function cameOf(m: Model, c: Chat): number {
 export function layout(m: Model): void {
   m.moving = false;
   newest(m);
+  pick(m);
   for (const a of m.agents) ease(m, a, 'app', 1, 5);
   for (const c of m.chats) {
     const row = c.parent ? c.parent.kids : m.roots;
@@ -119,6 +121,7 @@ export function layout(m: Model): void {
     ease(m, c, 'h', c.t.h, 7);
     wings(m, c);
     fold(m, c);
+    farRoom(m, c);
   }
 
   // How much room a chat takes with all below it, then where each stands.

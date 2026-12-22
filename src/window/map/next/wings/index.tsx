@@ -11,6 +11,7 @@ import type { Id, TranscriptEvent } from '../../../../shared/protocol';
 import type { Thing } from '../../../side/thing';
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
+import { farKey } from './beyond';
 import { fit, goTo, look, outside, pan, reveal, settle, slideTo, unreveal, zoomAt, zoomTo } from './camera';
 import { layout, sized } from './layout';
 import { COLOURS, newModel, one, valuesOf, type Chat, type Model } from './model';
@@ -32,6 +33,8 @@ export interface WingsProps {
   sideWidth?: number; // px at the right that the side covers
   onOpen(what: Thing): void;
   onBlank(): void; // the empty ground was pressed
+  onBeyond?(chat: Id): void; // a chat of another project was pressed
+  onMessages?(): void; // all talks
   wants?(chat: Id): ReactNode; // the buttons for what a chat waits for; nothing: it waits for nothing
   children?: ReactNode;
 }
@@ -62,6 +65,8 @@ function thingOf(m: Model, id: string): Thing | null {
   const t = m.talks.get(id);
   if (o) return o.is === 'chat' ? { kind: 'chat', id } : { kind: 'agent', chatId: o.chat.id, agentId: id };
   if (t) return { kind: 'talk', a: t.a.id, b: t.b.id };
+  const far = m.far.find((f) => farKey(f) === id);
+  if (far) return { kind: 'talk', a: far.here.id, b: far.id };
   if (id === 'you' || id === 'silent' || id === 'failed') return { kind: id };
   if (id === 'older') return { kind: 'older', chatIds: m.older.map((c) => c.id) };
   const c = m.byId.get(id.replace(/^done:/, ''));
@@ -75,7 +80,7 @@ function coloursOf(el: HTMLElement): Palette {
   return { ...all, dark: r + g + b < 384 };
 }
 
-function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0, onOpen, onBlank, wants, children }: WingsProps) {
+function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0, onOpen, onBlank, onBeyond, onMessages, wants, children }: WingsProps) {
   const root = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const top = useRef<HTMLDivElement>(null);
@@ -232,9 +237,11 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
     },
     [wake],
   );
-  const call = useRef({ onOpen, onBlank });
-  call.current = { onOpen, onBlank };
+  const call = useRef({ onOpen, onBlank, onBeyond });
+  call.current = { onOpen, onBlank, onBeyond };
   const open = useCallback((id: string) => {
+    const far = model.current!.far.find((f) => id === `beyond:${farKey(f)}`);
+    if (far) return call.current.onBeyond?.(far.id);
     const t = thingOf(model.current!, id);
     if (t) call.current.onOpen(t);
   }, []);
@@ -271,6 +278,8 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
       const t = m.talks.get(sel);
       if (o) reveal(m, o.x, o.y, o.is === 'agent' ? 170 : half(m), sideWidth);
       else if (t) reveal(m, Math.max(t.a.x, t.b.x), (t.a.y + t.b.y) / 2, half(m), sideWidth);
+      const far = m.beyond.find((f) => farKey(f) === sel);
+      if (far) reveal(m, far.here.x, far.here.y, half(m), sideWidth);
     }
     wake();
   }, [sel, sideWidth, wake]);
@@ -402,6 +411,11 @@ function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0
               </button>
             )}
             <LastOut m={m} onOpen={open} />
+            {m.farMore > 0 && onMessages && (
+              <button className="c-link" onClick={onMessages}>
+                {m.farMore === 1 ? '1 more talk' : `${m.farMore} more talks`} with other projects
+              </button>
+            )}
           </p>
         )}
       </div>
