@@ -801,12 +801,18 @@ it('subagents of a turn that another chat waits for do not go to the background,
   await until('the report', async () => (await said()).includes('done: <task-notification>42</task-notification>'));
 });
 
+// The subagents end once the CLI has read this Enter, and before its hook has told the app.
+const reportsNow = async (prompt: string) => {
+  await h.waitFor(() => records().some((r) => r.kind === 'prompt' && r.prompt === prompt), 'the Enter');
+  letAgentsEnd();
+};
+
 it('a report that comes in after the user\'s Enter is not the user\'s word', async () => {
   await begin(['Boss', 'A'], { slowHook: 1_500 });
-  const answer = ask('BACK 1500 please');
+  const answer = ask('BACK please');
   await h.waitFor(() => records().filter((r) => r.kind === 'background').length === 3, 'the subagents');
-  await new Promise((r) => setTimeout(r, 600));
   await keys('mine\r');
+  await reportsNow('mine');
   await until('its answer', async () => (await said()).includes('done: mine'));
   const words = (await items()).flatMap(({ item }) => (item.type === 'user_text' && item.from === 'user' ? [item.text] : []));
   expect(words).toEqual(['mine']);
@@ -815,10 +821,10 @@ it('a report that comes in after the user\'s Enter is not the user\'s word', asy
 
 it('a message that the app types while a report with the same words comes in is still the chat\'s to read', async () => {
   await begin(['Boss', 'A'], { slowHook: 1_500 });
-  const answer = ask('BACK 1500 please');
+  const answer = ask('BACK please');
   await h.waitFor(() => records().filter((r) => r.kind === 'background').length === 3, 'the subagents');
-  await new Promise((r) => setTimeout(r, 600));
   await send('it is 42');
+  await reportsNow('it is 42');
   await answered('done: it is 42');
   expect(await answer).toContain('it counted 42');
   expect(await turnEnds()).toBe(1);

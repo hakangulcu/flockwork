@@ -11,7 +11,7 @@
 // unknown type, HOLD works until Esc, MUTE does so without a word, RUN does so with a command that
 // needs no permission, ASK wants permission for a command (any key but Esc is yes, on the screen), SOON does so after 600 ms, QUESTION asks the user ("1" on the screen), LIMIT hits the account's limit once, ERR ends in an API error, CHILD
 // starts a command that outlives the turn, AGENT starts a subagent that starts another one, and calls again when it is
-// refused, BACK <ms> (anywhere) starts two in the background, of which one starts one too; they report after so long, AGENTS runs a tree of agents until the file <record>.end is there (with
+// refused, BACK <ms> (anywhere) starts two in the background, of which one starts one too; they report after so long (without <ms>, once <record>.end is there), AGENTS runs a tree of agents until the file <record>.end is there (with
 // the word "behind" the turn does not wait for them, and the CLI goes on by itself once they are done), anything else is answered with "done: <prompt>". /menu opens a menu (Esc closes
 // it), /mode auto and /model <id> set these, /resume <id> opens a session, and /clear and /exit do what they do.
 import { execFileSync, spawn } from 'node:child_process';
@@ -37,6 +37,7 @@ async function screen() {
   let stash = null;
   let dialog = null; // takes the keys: (key) => void
   let turn = null; // { prompt, stop() }
+  let escaped = false; // Esc came before the turn, while the prompt's hook was asked
   let waiting = []; // messages taken during the turn
   let cost = 0;
   let pending = '';
@@ -108,18 +109,20 @@ async function screen() {
     });
 
   async function take(prompt) {
+    escaped = false;
     record({ kind: 'prompt', prompt });
     if (scenario.slowHook) await new Promise((resolve) => setTimeout(resolve, scenario.slowHook));
     const answer = await hook('UserPromptSubmit', { prompt });
     if (answer && JSON.parse(answer).decision === 'block') return record({ kind: 'blocked', prompt });
     if (turn) return void waiting.push(prompt);
-    await run(prompt);
+    await run(prompt, escaped);
   }
 
-  async function run(prompt) {
+  async function run(prompt, stop = false) {
     let ended;
     const stopped = new Promise((resolve) => (ended = resolve));
     turn = { prompt, spoke: false, stop: () => ended('stopped') };
+    if (stop) turn.stop();
     status('busy');
     const word = prompt.trim().split(/\s/)[0];
     if (word !== 'MUTE') user(prompt);
@@ -196,7 +199,8 @@ async function screen() {
       };
       const calls = [await start({}), await start({})];
       await start({ agent_id: 'a1', agent_type: 'Explore' });
-      const work = new Promise((resolve) => setTimeout(resolve, Number(/BACK (\d+)/.exec(prompt)[1])));
+      const ms = /BACK (\d+)/.exec(prompt)?.[1];
+      const work = ms ? new Promise((resolve) => setTimeout(resolve, Number(ms))) : until('end');
       if (!calls[0].goesOn) {
         // In the foreground, as 2.1.353 does it on a screen: the agents end, their calls have results, and then each report
         // comes as a prompt of the same turn. An agent of the CLI's own stops after the turn.
@@ -443,7 +447,7 @@ async function screen() {
     else if (k === '\r') {
       if (line.endsWith('\\')) line = `${line.slice(0, -1)}\n`;
       else return enter();
-    } else if (k === '\x1b') turn?.stop();
+    } else if (k === '\x1b') turn ? turn.stop() : (escaped = true);
     else if (k === '\x03' && turn) turn.stop(); // the draft stays
     else if (k === '\x03') line = '';
     else if (k === '\x15') line = line.slice(0, line.endsWith('\n') ? -1 : line.lastIndexOf('\n') + 1);
