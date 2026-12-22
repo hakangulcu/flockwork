@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 38;
+export const PROTOCOL_VERSION = 60;
 
 /* ---------- basics ---------- */
 
@@ -510,7 +510,8 @@ export type TranscriptItem =
   | { type: 'question_answered'; requestId: string; text: string } // the user's answer, or "Skipped.
   // The end of a turn that the app ran; what ran outside has none. costUsd: this turn's. cut: it did not end by itself: the
   // user stopped the chat, somebody interrupted it, its account was at a limit, it broke off with an error, or the app quit.
-  | { type: 'turn_end'; costUsd: number | null; inputTokens: number | null; outputTokens: number | null; cut?: 'stopped' | 'interrupted' | 'limit' | 'error' | 'quit' }
+  // open: requests that stay open after it, of agents that work on.
+  | { type: 'turn_end'; costUsd: number | null; inputTokens: number | null; outputTokens: number | null; cut?: 'stopped' | 'interrupted' | 'limit' | 'error' | 'quit'; open?: string[] }
   // A command the user ran in the chat's folder, and how it ended: exitCode null when a signal ended it or it never started.
   // ended: why the app ended it, e.g. because the user pressed Esc. text: what it printed, without its middle when long.
   | { type: 'shell'; id: Id; command: string }

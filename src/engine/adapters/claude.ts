@@ -468,7 +468,7 @@ export class ClaudeChat implements ChatProcess {
   private readonly hub = new EventHub();
   private readonly stderr = new StderrTail();
   private readonly controls = new Map<string, PendingControl>();
-  private readonly permissions = new Map<string, unknown>(); // request id -> tool input
+  private readonly permissions = new Map<string, { input: unknown; agent: string | null; question?: true }>(); // by request id; agent: whose it is
   // By task id. foreground: the call that started it has no result until it ends. An end is told whatever was told before.
   private readonly subagentTasks = new Map<string, { callId: string; foreground: boolean; parent: string | null; working: boolean }>();
   private readonly wokenBy = new Map<string, string>(); // a later call that woke an agent -> the call that started it
@@ -560,7 +560,7 @@ export class ClaudeChat implements ChatProcess {
 
   answerQuestion(requestId: string, answers: Record<string, string> | null, note?: string): void {
     if (!this.permissions.has(requestId)) return;
-    const input = (this.permissions.get(requestId) ?? {}) as Json;
+    const input = (this.permissions.get(requestId)?.input ?? {}) as Json;
     this.permissions.delete(requestId);
     const response = answers
       ? { behavior: 'allow', updatedInput: { ...input, answers } }
@@ -570,13 +570,24 @@ export class ClaudeChat implements ChatProcess {
 
   answerPermission(requestId: string, allow: boolean): void {
     if (!this.permissions.has(requestId)) return;
-    const input = this.permissions.get(requestId);
+    const input = this.permissions.get(requestId)?.input;
     this.permissions.delete(requestId);
     const response = allow
       ? { behavior: 'allow', updatedInput: input ?? {} }
       : { behavior: 'deny', message: 'The user refused this in Orchestrator.' };
     this.write({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } });
+    this.askedNoMore();
+  }
+
+  private askedNoMore(): void {
     if (this.permissions.size === 0 && this.state === 'needs_permission') this.setState(this.turnOpen || this.ownTurn ? 'working' : 'idle'); // of an agent that works on after the turn
+  }
+
+  // The CLI needs no answer to this request any more.
+  private withdrawn(requestId: string): void {
+    if (!this.permissions.delete(requestId)) return;
+    this.emit({ type: 'request_closed', requestId });
+    this.askedNoMore();
   }
 
   async setModel(model: string): Promise<void | 'restart'> {
@@ -721,14 +732,14 @@ export class ClaudeChat implements ChatProcess {
     const request = m.request ?? {};
     if (request.subtype === 'can_use_tool' && request.tool_name === QUESTION_TOOL) {
       // A question for the user, not a permission: it is asked in every mode, also auto.
-      this.permissions.set(m.request_id, request.input);
+      this.permissions.set(m.request_id, { input: request.input, agent: request.agent_id ?? null, question: true });
       const questions = toQuestions(request.input);
       // One it cannot read still shows, raw, so the user can skip it: the CLI waits for an answer.
       this.item({ type: 'question', requestId: m.request_id, questions, ...(questions.length ? {} : { raw: JSON.stringify(request.input ?? null, null, 1) }) });
       return;
     }
     if (request.subtype === 'can_use_tool') {
-      this.permissions.set(m.request_id, request.input);
+      this.permissions.set(m.request_id, { input: request.input, agent: request.agent_id ?? null });
       // State first: a listener that answers at once must find the chat waiting.
       this.setState('needs_permission');
       this.item({ type: 'permission_request', requestId: m.request_id, tool: String(request.tool_name), input: request.input });
@@ -843,6 +854,7 @@ export class ClaudeChat implements ChatProcess {
       this.item({ type: 'subagent', callId: task.callId, status: 'progress', description: String(m.description ?? '') });
     } else if (m.subtype === 'task_notification' && task) {
       task.working = false;
+      for (const [id, p] of this.permissions) if (p.agent === String(m.task_id)) this.withdrawn(id);
       const done = m.status === undefined || m.status === 'completed';
       const text = typeof m.handback_report?.text === 'string' ? m.handback_report.text : '';
       this.item({ type: 'subagent', callId: task.callId, status: done ? 'done' : 'failed', description: String(m.description ?? m.summary ?? ''), ...(done && text ? { text } : {}) });
@@ -945,15 +957,19 @@ export class ClaudeChat implements ChatProcess {
     const odd = this.turnLines.ends();
     if (!isError && !this.interrupted) this.unreadable(...odd);
     // Before turn_end, so the core knows the chat is at its limit when the turn ends.
-    if (!this.chatOptions.noLimits && (this.limitResetsAt !== undefined || this.turn.rejected429)) {
+    const limit = !this.chatOptions.noLimits && (this.limitResetsAt !== undefined || this.turn.rejected429);
+    // Only an agent that works on still waits for an answer.
+    for (const [id, p] of this.permissions) if (limit || !p.agent || this.subagentTasks.get(p.agent)?.working === false) this.permissions.delete(id);
+    const open = [...this.permissions.keys()];
+    if (limit) {
       const parsed = parseClaudeLimit(this.limitType, text);
       const resetsAt = this.limitResetsAt ?? parsed.resetsAt;
       this.emit({ type: 'account_limit', resetsAt, ...(parsed.model ? { model: parsed.model } : {}) });
     }
     this.limitResetsAt = undefined;
     this.limitType = null;
-    this.emit({ type: 'turn_end', resultText, ...(this.earlier.length ? { earlierText: this.earlier.join('\n\n') } : {}), ...(error ? { error } : {}), usage });
-    if (!this.turnOpen) this.setState('idle'); // a listener may already have started the next prompt
+    this.emit({ type: 'turn_end', resultText, ...(this.earlier.length ? { earlierText: this.earlier.join('\n\n') } : {}), ...(error ? { error } : {}), ...(open.length ? { open } : {}), usage });
+    if (!this.turnOpen) this.setState([...this.permissions.values()].some((p) => !p.question) ? 'needs_permission' : 'idle'); // a listener may already have started the next prompt
   }
 
   private onExit(code: number | null, signal: NodeJS.Signals | null): void {

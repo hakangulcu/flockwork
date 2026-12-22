@@ -142,7 +142,8 @@ export type ChatProcessEvent =
   | { type: 'partial'; kind: 'assistant_text' | 'thinking'; text: string }
   | { type: 'state'; state: 'working' | 'needs_permission' | 'idle' }
   // earlierText: final texts the turn had already when a message sent during it made it go on; resultText is the last.
-  | { type: 'turn_end'; resultText: string; earlierText?: string; error?: string; usage: TurnUsage } // error: the turn broke off with it
+  // error: the turn broke off with it. open: the requests that stay open, of agents that work on.
+  | { type: 'turn_end'; resultText: string; earlierText?: string; error?: string; open?: string[]; usage: TurnUsage }
   | { type: 'works' } // the chat's main model wrote, thought or called a tool: not a subagent, a tool's result, an error or a limit
   // The CLI ended a prompt without an error and goes on in the same turn with what `waits` there: the model has read and
   // answered what else was sent into this turn.
@@ -198,8 +199,8 @@ export interface ChatProcess {
   setEffort(effort: Effort): Promise<void | 'restart'>;
   setPermissionMode(mode: PermissionMode): Promise<void | 'restart'>;
   canRestart?(): boolean; // nothing would be lost: no turn, no background task, nothing half typed
-  // End the current turn and the command that runs in it, keep the chat. Returns the sendNow texts the CLI had not read.
   restartNeeds?(): string | null; // what the user can do so that it can; null: nothing, or only wait
+  // End the current turn and the command that runs in it, keep the chat. Returns the sendNow texts the CLI had not read.
   interrupt(): Promise<string[]>;
   // Which of those the CLI runs by itself now, as its next turn: right after an interrupt, where it cannot give them back.
   goesOnWith?(): string[];

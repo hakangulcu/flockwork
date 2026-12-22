@@ -92,6 +92,26 @@ describe('claude adapter', () => {
     expect(events.flatMap((e) => (e.type === 'item' && e.item.type === 'subagent' ? [e.item.status] : e.type === 'state' ? [e.state] : []))).toEqual(['working', 'started', 'idle', 'done']);
   });
 
+  it('the request of an agent that works on outlives the turn, and closes when that agent ends', async () => {
+    const asks = (request_id: string, agent_id: string) => ({ out: { type: 'control_request', request_id, request: { subtype: 'can_use_tool', tool_name: 'Bash', input: {}, agent_id } } });
+    const { start } = setup({
+      turns: [
+        [
+          { out: { type: 'system', subtype: 'task_started', task_id: 't1', tool_use_id: 'toolu_A', description: 'Look around', subagent_type: 'Explore' } },
+          asks('agent', 't1'),
+          result(),
+          { out: { type: 'system', subtype: 'task_notification', task_id: 't1', status: 'stopped' } },
+        ],
+      ],
+    });
+    const chat = await start();
+    const { events, waitFor } = recorder(chat);
+    chat.prompt('Hi');
+    await waitFor((e) => e.type === 'state' && e.state === 'idle');
+    const seen = events.flatMap((e) => (e.type === 'state' ? [e.state] : e.type === 'request_closed' ? [`${e.requestId} closed`] : e.type === 'turn_end' ? [e.open] : []));
+    expect(seen).toEqual(['working', 'needs_permission', ['agent'], 'agent closed', 'idle']);
+  });
+
   it('maps a turn of stream-json to transcript items and events', async () => {
     const { start } = setup({
       turns: [

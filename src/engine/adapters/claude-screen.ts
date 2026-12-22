@@ -68,6 +68,14 @@ export function typed(text: string): string {
   return `${lines.map((l) => (l.match(PIECE) ?? ['']).map(paste).join('')).join('\n')}\r`;
 }
 
+interface Request {
+  call: HookCall;
+  tool: string;
+  input: Json;
+  agent: string | null; // whose it is, if not the chat's own
+  at: number;
+}
+
 export interface ScreenChatOptions {
   pty: IPty;
   sessionId: string;
@@ -121,7 +129,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private next: string[] = []; // after that: what had waited in the CLI, and runs now
   private atWork = ''; // the prompt that runs
   private limitMenu: number | null = null; // the CLI's own question at the account's limit: when to close it
-  private readonly requests = new Map<string, { call: HookCall; tool: string; input: Json; at: number }>();
+  private readonly requests = new Map<string, Request>();
+  private allowed: Request[] = []; // answered in the app, and the tool has not run yet
   // PreToolUse calls held while the app types, so that no permission can open; with the answer to each.
   private readonly tools = new Map<HookCall, Json | undefined>();
   private toolAt = 0; // when the last one was let go
@@ -219,6 +228,13 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     return this.ready && !this.turnOpen && !this.background && this.line.clear && !this.justTyped() && this.status() !== 'waiting';
   }
 
+  restartNeeds(): string | null {
+    if (!this.ready || this.turnOpen || this.requests.size) return null;
+    if (this.status() === 'waiting') return 'A menu is open on its screen. Close it there.';
+    if (!this.line.clear) return 'Something may be half typed on its screen. Clear the line with Ctrl+C.';
+    return this.background ? BACKGROUND : null;
+  }
+
   async interrupt(): Promise<string[]> {
     this.interrupting = true;
     // What the app has just typed is the CLI's a moment later: only then can Esc end it, and is it known who said it.
@@ -228,13 +244,6 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     const lost = waiting();
     if (lost) this.late.push({ text: typing!.text, at: Date.now() });
     this.confirmed();
-  restartNeeds(): string | null {
-    if (!this.ready || this.turnOpen || this.requests.size) return null;
-    if (this.status() === 'waiting') return 'A menu is open on its screen. Close it there.';
-    if (!this.line.clear) return 'Something may be half typed on its screen. Clear the line with Ctrl+C.';
-    return this.background ? BACKGROUND : null;
-  }
-
     this.left = [...this.unread, ...this.outbox.filter((o) => !o.prompt).map((o) => o.text)];
     this.outbox.length = 0;
     this.command = null;
@@ -527,6 +536,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       case 'SubagentStart':
         return this.agents.started(body);
       case 'SubagentStop':
+        this.closeRequests((r) => r.agent === String(body.agent_id));
         return this.agents.stopped(body);
       case 'Stop':
         this.background = Array.isArray(body.background_tasks) ? body.background_tasks.length : 0;
@@ -710,7 +720,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     const requestId = randomUUID();
     const tool = String(call.body.tool_name);
     const input = (call.body.tool_input ?? {}) as Json;
-    this.requests.set(requestId, { call, tool, input, at: Date.now() });
+    this.requests.set(requestId, { call, tool, input, agent: agentOf(call.body), at: Date.now() });
     this.releaseKeys(); // the next ones answer it
     call.onDropped(() => this.closeRequest(requestId));
     if (tool === QUESTION_TOOL) {
@@ -728,8 +738,13 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     const request = this.requests.get(requestId);
     if (!request) return;
     this.requests.delete(requestId);
+    if (decision.behavior === 'allow') this.allowed.push(request);
     request.call.reply({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision } });
-    if (this.state === 'needs_permission' && !this.asking()) this.setState('working');
+    this.answered();
+  }
+
+  private answered(): void {
+    if (this.state === 'needs_permission' && !this.asking()) this.setState(this.turnOpen ? 'working' : 'idle'); // of an agent that works on after the turn
   }
 
   private closeRequest(requestId: string, answer?: string): void {
@@ -738,11 +753,12 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.requests.delete(requestId);
     request.call.reply(); // nobody waits for it any more
     this.emit({ type: 'request_closed', requestId, ...(answer ? { answer } : {}) });
-    if (this.state === 'needs_permission' && !this.asking()) this.setState('working');
+    this.answered();
   }
 
-  private closeRequests(): void {
-    for (const id of [...this.requests.keys()]) this.closeRequest(id);
+  private closeRequests(which: (r: Request) => boolean): void {
+    this.allowed = this.allowed.filter((r) => !which(r));
+    for (const [id, r] of [...this.requests]) if (which(r)) this.closeRequest(id);
   }
 
   private asking(): boolean {
@@ -753,10 +769,13 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private answeredThere(body: Json): void {
     const input = (body.tool_input ?? {}) as Json;
     const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+    const isFor = (r: Request) =>
+      r.tool === body.tool_name && r.agent === agentOf(body) && (r.tool === QUESTION_TOOL ? same(r.input.questions, input.questions) : same(r.input, input)); // a question's comes back with the answers in it
+    const here = this.allowed.findIndex(isFor);
+    if (here >= 0) return void this.allowed.splice(here, 1);
     for (const [id, r] of this.requests) {
-      if (r.tool !== body.tool_name) continue;
-      const question = r.tool === QUESTION_TOOL; // its input comes back with the answers in it
-      if (question ? !same(r.input.questions, input.questions) : !same(r.input, input)) continue;
+      if (!isFor(r)) continue;
+      const question = r.tool === QUESTION_TOOL;
       const byUser = question && this.line.lastKey > r.at;
       return this.closeRequest(id, byUser ? Object.values((input.answers ?? {}) as Json).join('; ') : undefined);
     }
@@ -915,7 +934,9 @@ export class ScreenChat extends CliScreen implements ChatProcess {
 
   private cliDone(text: string, error?: string, limit = false, parsedLimit: { model: string | null; resetsAt: string | null } | null = null): void {
     this.busy = false;
-    this.closeRequests();
+    // An agent that works on still waits for the answer, unless what ended the prompt ended that too.
+    const all = limit || this.interrupting || error === INTERRUPTED;
+    this.closeRequests((r) => all || !r.agent || !this.agents.works(r.agent));
     if (limit) this.limitMenu = Date.now() + MENU_MS;
     const goesOn = this.unread.length > 0;
     if (this.interrupting) {
@@ -946,6 +967,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     const odd = this.turnLines.ends();
     if (!error) this.unreadable(...odd);
     const spent = [...this.spent.values()];
+    const open = [...this.requests].flatMap(([id, r]) => (r.agent ? [id] : []));
     const sum = (of: 'input' | 'cached' | 'output') => (spent.length ? spent.reduce((n, s) => n + s[of], 0) : null);
     const before = this.costSoFar ?? 0;
     const costUsd = this.cost === null ? null : this.cost >= before ? this.cost - before : this.cost;
@@ -963,6 +985,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       resultText,
       ...(this.earlier.length ? { earlierText: this.earlier.join('\n\n') } : {}),
       ...(error ? { error } : {}),
+      ...(open.length ? { open } : {}),
       usage: {
         inputTokens: sum('input'),
         outputTokens: sum('output'),
@@ -973,7 +996,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
         contextWindow: this.contextWindow,
       },
     });
-    if (!this.turnOpen) this.setState('idle'); // a listener may already have started the next prompt
+    if (!this.turnOpen) this.setState(this.asking() ? 'needs_permission' : 'idle'); // a listener may already have started the next prompt
   }
 
   // A slash command of the app that the CLI ran by itself, without the model.
@@ -1035,6 +1058,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.options.onExit();
   }
 }
+
+const agentOf = (body: Json): string | null => (body.agent_id ? String(body.agent_id) : null);
 
 const isStop = (m: Json): boolean => m.type === 'user' && !m.isSidechain && (!!m.interruptedMessageId || /^\s*\[Request interrupted by user/.test(textOf(m.message?.content)));
 

@@ -897,7 +897,9 @@ export class Engine {
         }
       }
       chat.openRequests = [];
-      const between = ['waiting_for_chat', 'needs_permission'].includes(chat.state) && this.store.lastTranscriptItem(chat.id)?.type === 'turn_end';
+      // Unless an agent of its still worked and waited for an answer: that was cut.
+      const last = this.store.lastTranscriptItem(chat.id);
+      const between = ['waiting_for_chat', 'needs_permission'].includes(chat.state) && last?.type === 'turn_end' && !last.open?.length;
       if (chat.openElsewhere) {
         // An outside chat kept running when this app quit; the follower catches up its live state next.
         chat.state = 'idle';
@@ -2512,9 +2514,9 @@ export class Engine {
         if (event.model) chat.model = this.modelOf(chat, event.model);
         if (event.effort) Object.assign(chat, { effort: event.effort, effortByUser: true });
         if (event.permissionMode) this.setMode(chat, event.permissionMode);
+        if (event.permissionMode) this.stricter.over(chat, proc);
         this.saveChat(chat);
         return;
-        if (event.permissionMode) this.stricter.over(chat, proc);
       }
       case 'waits':
         // agy's own questions come with what it wants to do.
@@ -2604,6 +2606,7 @@ export class Engine {
           inputTokens: event.usage.inputTokens,
           outputTokens: event.usage.outputTokens,
           ...cutAs(this.atLimit.cutsTurn(chat) ? 'limit' : r.interrupting || event.error === INTERRUPTED_HERE ? 'interrupted' : r.refusalStopped ? 'stopped' : event.error ? 'error' : null),
+          ...(event.open?.length ? { open: event.open } : {}),
         });
         this.onTurnEnd(chat, r, event);
         if (chat.taskId) {
@@ -2701,10 +2704,10 @@ export class Engine {
     r.unsubscribe = null;
     r.proc = null;
     r.restart = false;
+    this.stricter.over(chat, null);
     this.unreadable.ended(chat);
     this.screens.ended(chat.id);
     chat.runs = chat.screenWaits = null;
-    this.stricter.over(chat, null);
     // It had not begun: nothing would say any more that it has.
     if (chat.state === 'starting') chat.state = chat.waitingFor ? 'waiting_for_chat' : chat.unread ? 'finished_unread' : 'idle';
     r.aside = false;
@@ -2899,7 +2902,7 @@ export class Engine {
     }
   }
 
-  private onTurnEnd(chat: Chat, r: Runtime, { resultText, earlierText, error, usage }: Extract<ChatProcessEvent, { type: 'turn_end' }>): void {
+  private onTurnEnd(chat: Chat, r: Runtime, { resultText, earlierText, error, open = [], usage }: Extract<ChatProcessEvent, { type: 'turn_end' }>): void {
     this.settleFork(chat);
     const { contextTokens, contextWindow } = usage;
     const hit = this.atLimit.takeHit(chat.id);
@@ -2908,7 +2911,7 @@ export class Engine {
       r.sendingBrief = false;
       r.lastStep = null;
       r.toolNames.clear();
-      this.clearPermissions(r);
+      this.clearPermissions(r, undefined, []);
       this.clearStep(chat, r);
       const at = this.now();
       chat.lastTurnAt = new Date(at).toISOString();
@@ -2933,7 +2936,7 @@ export class Engine {
       r.given = null;
       r.sendingBrief = false;
     } else this.tookUp(chat, r);
-    this.clearPermissions(r);
+    this.clearPermissions(r, undefined, open);
     this.clearStep(chat, r);
     const at = this.now();
     chat.lastTurnAt = new Date(at).toISOString();
@@ -2960,7 +2963,7 @@ export class Engine {
     // A turn that ended on a ticket has not finished the job: it waits for that answer and wakes with it.
     const waiting = r.outgoing.filter((a) => !a.done && !a.parked).at(-1)?.to ?? null;
     const goesOn = !limited && (!!r.over || r.agents.working > 0); // its agents do, or what they brought back does
-    chat.state = limited ? 'account_limit' : r.needsPermission ? 'needs_permission' : waiting ? 'waiting_for_chat' : goesOn ? 'working' : forUser || chat.unread ? 'finished_unread' : 'idle';
+    chat.state = limited ? 'account_limit' : r.needsPermission ? 'needs_permission' : r.userQuestions.size ? 'asked_you' : waiting ? 'waiting_for_chat' : goesOn ? 'working' : forUser || chat.unread ? 'finished_unread' : 'idle';
     chat.waitingFor = waiting;
     if (!error && !r.interrupting && !refusalStopped) chat.failedCommand = r.lastCommand.failed; // what cut the turn may have ended it
     if (forUser && !waiting && !goesOn) chat.unread = true;
@@ -3174,12 +3177,22 @@ export class Engine {
   }
 
   // The app's own request stays open after the turn, as nothing in the CLI waits for it, unless `closes` says why not.
-  private clearPermissions(r: Runtime, closes?: string): void {
+  // stays: at the end of a turn, the CLI's requests that outlive it, as its transcript says too. Else what closes is written.
+  private clearPermissions(r: Runtime, closes?: string, stays?: string[]): void {
     if (closes) this.leavePairs(r, closes);
     for (const w of this.heldCalls(r)) w.answer('later');
-    r.permissionRequests = new Set(r.pairs.keys());
-    r.needsPermission = r.pairs.size > 0;
-    r.userQuestions.clear();
+    const chatId = [...this.runtimes].find(([, x]) => x === r)?.[0];
+    for (const requestId of r.permissionRequests) {
+      if (r.pairs.has(requestId) || stays?.includes(requestId)) continue;
+      r.permissionRequests.delete(requestId);
+      if (!stays && chatId) this.transcript(chatId, { type: 'permission_closed', requestId });
+    }
+    r.needsPermission = r.permissionRequests.size > 0;
+    for (const requestId of r.userQuestions.keys()) {
+      if (stays?.includes(requestId)) continue;
+      r.userQuestions.delete(requestId);
+      if (!stays && chatId) this.transcript(chatId, { type: 'question_answered', requestId, text: 'Closed: the chat waits for no answer any more.' });
+    }
   }
 
   // The calls of this chat that wait for the user's answer to the app's own requests, also to one on another chat's card.
@@ -4399,7 +4412,7 @@ export class Engine {
     }
     for (const q of all) if (q.text && !q.shell && !q.shown && !shown(q.messageId, q.restored)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.byApp ? 'app' : q.from, ...(q.images ? { images: q.images.refs } : {}), ...withId(q.messageId) });
     this.updateWaiting(chat.id); // it works on something else now than the answer of a ticket
-    if (!chat.waitingFor && !r.needsPermission) chat.state = this.begun(r) ? 'working' : 'starting';
+    if (!chat.waitingFor && !r.needsPermission && !r.userQuestions.size) chat.state = this.begun(r) ? 'working' : 'starting';
     this.saveChat(chat);
     try {
       if (!typed) r.proc!.prompt(text, images.length ? images : undefined);
@@ -7513,6 +7526,7 @@ export class Engine {
         }
       }
       done = await r.proc?.setPermissionMode(cmd.mode);
+      if (done === 'restart') this.stricter.owed(chat, chat.permissionMode);
       this.setMode(chat, cmd.mode);
     }
     this.saveChat(chat);
@@ -7526,7 +7540,6 @@ export class Engine {
 
     if (done === 'restart' && before !== [chat.model, chat.effort, chat.permissionMode].join()) {
       r.restart = true;
-      if (done === 'restart') this.stricter.owed(chat, chat.permissionMode);
       const looser = this.stricter.looser(chat);
       const until = looser ? ` Until then it still runs in ${permissionLabel(looser)}, also what you type on its screen; what you send it here waits.` : '';
       if (!this.restartIfFree(chat, r)) this.transcript(chat.id, { type: 'note', text: `The new ${{ set_model: 'model', set_effort: 'effort', set_permission_mode: 'permission mode' }[cmd.type]} counts from its next turn: Claude takes it when the app continues the session.${until}` });
@@ -7835,6 +7848,7 @@ export class Engine {
         }
         if (cmd.requestId.startsWith(PAIR)) throw new Error('That request is not open any more: nothing was sent.');
         if (!r.proc) throw new Error('That chat is not running.');
+        if (!r.permissionRequests.has(cmd.requestId)) throw new Error('That request is not open any more.');
         r.proc.answerPermission(cmd.requestId, cmd.allow);
         this.transcript(cmd.chatId, { type: 'permission_closed', requestId: cmd.requestId, allow: cmd.allow });
         answered();
@@ -7848,7 +7862,6 @@ export class Engine {
             this.transcript(chat.id, {
               type: 'note',
               text: `Stopped this turn after ${LOCAL_MAX_TURN_REFUSALS} refused requests.`,
-        if (!r.permissionRequests.has(cmd.requestId)) throw new Error('That request is not open any more.');
             });
             void r.proc.interrupt().catch(() => {});
           }

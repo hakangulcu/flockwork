@@ -5,12 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { FAKE_AGY, FAKE_CLAUDE, scenario } from '../../src/engine/adapters/__fixtures__/harness.js';
 import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
+import type { ChatProcessEvent } from '../../src/engine/adapters/types.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import { geminiBrainDir, geminiCliDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { Store } from '../../src/engine/store.js';
-import { GIVE_WORK, GO_ON, type TranscriptItem } from '../../src/shared/protocol.js';
+import { GIVE_WORK, GO_ON, type TranscriptEvent, type TranscriptItem } from '../../src/shared/protocol.js';
+import { Model } from '../../src/window/model.js';
 import { gate, startHarness, WITH_OLLAMA, type Harness, type ToolReply, type TurnContext } from './harness.js';
 
 let h: Harness;
@@ -1766,7 +1768,44 @@ describe('permission requests', () => {
     expect(h.chat('Chat').state).toBe('needs_permission');
     await h.cmd({ type: 'answer_permission', chatId: h.chat('Chat').id, requestId: 'r2', allow: false });
     expect(h.chat('Chat').state).toBe('working');
+    // It is answered: a second answer counts for nothing, and is not kept.
+    await expect(h.cmd({ type: 'answer_permission', chatId: h.chat('Chat').id, requestId: 'r2', allow: true })).rejects.toThrow('not open any more');
+    const events = (await h.cmd({ type: 'get_transcript', chatId: h.chat('Chat').id, afterSeq: 0 })) as { item: TranscriptItem }[];
+    expect(events.flatMap(({ item }) => (item.type === 'permission_closed' ? [item.allow] : []))).toEqual([true, false]);
     hold.open();
+  });
+
+  it('a request of an agent that works on stays open over the end of the turn, also while the next one runs, until the chat is stopped', async () => {
+    h = await startHarness();
+    await h.setup({ Chat: 'Claude Work' });
+    const chatId = h.chat('Chat').id;
+    const holds = [gate(), gate()];
+    let turn = 0;
+    h.scripts.set('Chat', async () => (await holds[turn++]!.promise, 'done'));
+    // What the window shows of it.
+    const shown = async () => {
+      const events = (await h.cmd({ type: 'get_transcript', chatId, afterSeq: 0 })) as TranscriptEvent[];
+      const model = new Model(h.engine.snapshot() as never, { [chatId]: events }, new Set(), Date.now(), {});
+      return [h.chat('Chat').state, ...model.infoOf(h.chat('Chat')).open.map((p) => p.requestId)];
+    };
+    await say('Chat', 'go');
+    const emit = (e: ChatProcessEvent) => h.proc('Chat').emit(e);
+    emit({ type: 'item', item: { type: 'tool_call', callId: 'a1', name: 'Agent', input: { description: 'the tests' }, subagentOf: null } });
+    emit({ type: 'item', item: { type: 'subagent', callId: 'a1', status: 'started', description: 'the tests', agentId: 'A', kind: 'Explore' } });
+    for (const requestId of ['of the agent', 'of the chat']) emit({ type: 'item', item: { type: 'permission_request', requestId, tool: 'Bash', input: {} } });
+    emit({ type: 'turn_end', resultText: 'done', open: ['of the agent'], usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, costUsd: 0, contextTokens: 10, contextWindow: 1000 } });
+    expect(await shown()).toEqual(['needs_permission', 'of the agent']);
+    holds[0]!.open();
+    await new Promise((r) => setTimeout(r, 20));
+    await say('Chat', 'and now this');
+    expect(await shown()).toEqual(['needs_permission', 'of the agent']);
+    await h.cmd({ type: 'stop_chat', chatId });
+    holds[1]!.open();
+    h.scripts.set('Chat', () => 'done');
+    await say('Chat', 'again');
+    await h.waitFor(() => h.chat('Chat').state === 'finished_unread', 'the end');
+    emit({ type: 'item', item: { type: 'permission_request', requestId: 'later', tool: 'Bash', input: {} } });
+    expect(await shown()).toEqual(['needs_permission', 'later']);
   });
 
   it('a question to the user shows as asked_you with a notification, and the answer goes back to the chat', async () => {
