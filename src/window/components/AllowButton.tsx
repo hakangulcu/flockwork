@@ -38,21 +38,34 @@ export function lookedAt(look: () => void): () => void {
   };
 }
 
-// The last press anywhere: a card or the side can bring one of these buttons under a pointer that pressed something else. After
-// one that does not count nothing counts there before a rest, so pressing on and on never gets through.
+// The last press anywhere: a card, the side or the next request can bring one of these buttons under who pressed something else.
 let pressed: PressAt | null = null;
-let stray = false;
-if (typeof document !== 'undefined')
+const KEYS = { x: -1000, y: -1000 };
+const actionOf = new WeakMap<Element, () => string>();
+const note = (target: EventTarget | null, x: number, y: number) => {
+  const el = (target as Element | null)?.closest('button, a, [role=button]') ?? null;
+  const now = { x, y, at: Date.now(), on: (el && actionOf.get(el)?.()) ?? el };
+  pressed = { ...now, stray: isStray(pressed, now) };
+};
+if (typeof document !== 'undefined') {
+  document.addEventListener('pointerdown', (e) => note(e.target, e.clientX, e.clientY), true);
   document.addEventListener(
-    'pointerdown',
+    'keydown',
     (e) => {
-      const on = (e.target as Element | null)?.closest?.('button, a, [role=button]');
-      const now = { x: e.clientX, y: e.clientY, at: Date.now(), what: on?.textContent ?? '' };
-      stray = isStray(pressed, now);
-      pressed = stray ? { ...now, what: '\0' } : now;
+      if (e.key === 'Enter' || e.key === ' ') note(e.target, KEYS.x, KEYS.y);
+      else if (pressed?.x === KEYS.x) pressed = null; // he went on with Tab or an arrow
     },
     true,
   );
+}
+// Whether a press on it now would be a stray one.
+function shutBy(el: Element, on: string): boolean {
+  if (!pressed) return false;
+  const { x, y } = pressed;
+  const { left, top, right, bottom } = el.getBoundingClientRect();
+  const here = x === KEYS.x ? document.activeElement === el : x >= left && x <= right && y >= top && y <= bottom;
+  return here && isStray(pressed, { x, y, at: Date.now(), on });
+}
 
 export const AllowButton = ({ onAllow, ...rest }: AllowButtonProps) => (
   <RequestButton kind="filled" title={rest.disabled ? 'Read it to its end first' : undefined} wait={rest.disabled ? undefined : 'Wait a moment before allowing'} onPress={onAllow} {...rest}>
@@ -82,15 +95,18 @@ export function RequestButton({ requestKey, place, small, kind, className, title
 
   const since = () => (stood.current = standing(stood.current, now.current, placeOf(ref.current!), Date.now()))?.since ?? Date.now();
   // It only looks as if it waits: what counts is asked at the press.
+  const action = () => `${now.current} ${ref.current!.textContent}`;
+  const look = () => setArmed(Date.now() - since() >= ALLOW_HOLD_MS && !shutBy(ref.current!, action()));
   useLayoutEffect(() => {
-    const look = () => setArmed(Date.now() - since() >= ALLOW_HOLD_MS);
+    actionOf.set(ref.current!, action);
     look();
     return lookedAt(look);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const begin = (byPointer: boolean) => {
+  const begin = () => {
     since();
-    began.current = { key, at: Date.now(), stray: byPointer && stray };
+    began.current = { key, at: Date.now(), stray: !!pressed?.stray };
+    look();
   };
   const check = (detail: number, repeat: boolean) => mayAllow({ shownAt: since(), lastAllowAt: getLastAllowAt() }, { detail, repeat, key, began: began.current }, Date.now());
 
@@ -107,15 +123,15 @@ export function RequestButton({ requestKey, place, small, kind, className, title
       title={armed ? title : (wait ?? title)}
       onKeyDown={(e) => {
         if (e.key !== 'Enter' && e.key !== ' ') return;
-        if (!e.repeat) begin(false);
-        if (e.repeat || !check(0, e.repeat)) {
+        if (!e.repeat) begin();
+        if (e.repeat || began.current?.stray || !check(0, e.repeat)) {
           e.preventDefault();
           e.stopPropagation();
         }
       }}
-      onPointerDown={() => begin(true)}
+      onPointerDown={begin}
       onClick={(e) => {
-        const takes = !began.current?.stray && check(e.detail, false);
+        const takes = !(e.detail && began.current?.stray) && check(e.detail, false); // without detail it was a key, asked above, or neither
         began.current = null;
         if (!takes) {
           e.preventDefault();

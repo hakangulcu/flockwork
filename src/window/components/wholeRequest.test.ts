@@ -65,9 +65,9 @@ class El {
 
 let root: { render(x: ReactNode): void; unmount(): void };
 let body: El;
-const heard: ((e: object) => void)[] = []; // what listens for a press anywhere on the page
+const heard: Record<string, ((e: object) => void)[]> = {}; // what listens on the whole page
 beforeAll(async () => {
-  const doc: Record<string, unknown> = { nodeType: 9, addEventListener: (type: string, f: (e: object) => void) => void (type === 'pointerdown' && heard.push(f)), removeEventListener() {}, visibilityState: 'visible', hasFocus: () => true };
+  const doc: Record<string, unknown> = { nodeType: 9, addEventListener: (type: string, f: (e: object) => void) => void (heard[type] ??= []).push(f), removeEventListener() {}, visibilityState: 'visible', hasFocus: () => true };
   doc.createElement = (name: string) => new El(name.toUpperCase(), doc);
   doc.createElementNS = (_: string, name: string) => new El(name, doc);
   doc.createTextNode = (text: string) => Object.assign(new El('#text', doc), { nodeType: 3, nodeValue: text });
@@ -130,11 +130,20 @@ const ask = async (place: string, id: string, command: string, facts?: string[])
 };
 const button = (name: string) => body.all().find((x) => x.nodeName === 'BUTTON' && x.textContent === name)!;
 const click = (x: El, detail = 1) => act(async () => void (x.props.disabled || x.props.onClick!({ detail, preventDefault() {}, stopPropagation() {} })));
-// at: where the pointer is, when that matters.
-const press = async (name: string, detail = 1, at?: number) => {
-  if (at !== undefined) for (const f of heard) f({ clientX: at, clientY: 0, target: button(name) });
+// at: where the pointer is; else it goes to another place for each press.
+let far = 1000;
+const press = async (name: string, detail = 1, at = (far += 20)) => {
+  for (const f of heard.pointerdown ?? []) f({ clientX: at, clientY: 0, target: button(name) });
   if (!button(name).props.disabled) button(name).props.onPointerDown!();
   await click(button(name), detail);
+};
+// Enter goes down and up; the click comes only when the button let it.
+const enter = async (name: string) => {
+  const e = { key: 'Enter', repeat: false, target: button(name), preventDefault: vi.fn(), stopPropagation() {} };
+  Object.assign(document, { activeElement: e.target });
+  for (const f of heard.keydown ?? []) f(e);
+  button(name).props.onKeyDown!(e);
+  if (!e.preventDefault.mock.calls.length) await click(button(name), 0);
 };
 const later = () => act(async () => void vi.advanceTimersByTime(ALLOW_HOLD_MS + 100));
 const readBox = () => body.all().filter((x) => ['All that it asks for', 'The first lines of what it asks for'].includes(x.props?.['aria-label'] as never)).at(-1);
@@ -228,25 +237,67 @@ it.each(Object.keys(places))('%s: what the app learns of a request after it was 
   expect(sent).toEqual([['r1', true]]);
 });
 
-it.each(['Home', 'a card of the map'])('%s: "Do not allow" takes no press of a pointer that only wanted to read all of it, wherever the card moves', async (place) => {
+const after = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
+it.each(['Home', 'a card of the map'])('%s: "Do not allow" takes no press of a pointer that presses on after "Read all of it"', async (place) => {
   Object.assign(page, { full: 2000, cut: 0 });
   await ask(place, 'r1', 'a long command');
-  await act(async () => void vi.advanceTimersByTime(5000));
-  await press('Read all of it', 1, 300);
-  // The side opens, the card moves, and the other button is under the pointer: each press after a rest that Allow accepts.
-  for (let i = 0; i < 4; i++) {
-    await later();
-    await press('Do not allow', 1, 303);
+  await after(5000);
+  await press('Read all of it', 1, 20);
+  // The side opens, the card moves, and the other button is under the pointer, longer than any button has to rest.
+  for (let i = 0; i < 30; i++) {
+    await after(120);
+    await press('Do not allow', 1, 23);
   }
   expect(sent).toEqual([]);
-  await press('Do not allow', 1, 340); // he went there
+  await press('Do not allow', 1, 60); // he went there
   expect(sent).toEqual([['r1', false]]);
-  await press('Read all of it', 1, 300);
-  await later();
-  await later();
-  await later();
-  await press('Do not allow', 1, 300); // or he waited
-  expect(sent).toHaveLength(2);
+});
+
+it.each(Object.keys(places))('%s: who presses on at Allow never allows the next request, and it looks shut as long as it is', async (place) => {
+  Object.assign(page, { full: 100, cut: 0 });
+  for (const by of ['the mouse', 'the keyboard']) {
+    sent.length = 0;
+    const go = async () => (by === 'the mouse' ? press('Allow', 1, 20) : enter('Allow'));
+    await ask(place, `${by} 1`, 'npm test');
+    await after(5000);
+    await go();
+    await ask(place, `${by} 2`, 'rm -r build');
+    for (let i = 0; i < 20; i++) {
+      await after(120);
+      await go();
+    }
+    expect(sent).toEqual([[`${by} 1`, true]]);
+    expect(button('Allow').props['aria-disabled']).toBe(true);
+    await after(900); // refused, he waits one beat and no more
+    expect(button('Allow').props['aria-disabled']).toBeUndefined();
+    await go();
+    expect(sent).toHaveLength(2);
+  }
+});
+
+it.each([1000, 1500, 1900])('honest presses on what comes in the same place all count, one every %i ms', async (gap) => {
+  Object.assign(page, { full: 100, cut: 0 });
+  await after(5000);
+  for (const i of [1, 2, 3, 4]) {
+    await ask('the foot of a chat', `r${i}`, `npm test ${i}`);
+    await after(gap);
+    await press(i % 2 ? 'Allow' : 'Deny', 1, 20); // another action under a mouse that rests
+    expect(sent).toHaveLength(i);
+  }
+});
+
+it('a stray press of the mouse is not counted against one without mouse and key', async () => {
+  Object.assign(page, { full: 100, cut: 0 });
+  await ask('the foot of a chat', 'r1', 'npm test');
+  await after(5000);
+  await press('Allow', 1, 20);
+  await ask('the foot of a chat', 'r2', 'npm run lint');
+  await after(750);
+  for (const f of heard.pointerdown ?? []) f({ clientX: 20, clientY: 0, target: button('Allow') });
+  button('Allow').props.onPointerDown!(); // and it is let go beside the button
+  await after(750);
+  await click(button('Allow'), 0);
+  expect(sent).toEqual([['r1', true], ['r2', true]]);
 });
 
 const earlier: Record<string, (answer: (allow: boolean) => void) => Promise<ReactNode>> = {
