@@ -7848,6 +7848,7 @@ export class Engine {
             this.transcript(chat.id, {
               type: 'note',
               text: `Stopped this turn after ${LOCAL_MAX_TURN_REFUSALS} refused requests.`,
+        if (!r.permissionRequests.has(cmd.requestId)) throw new Error('That request is not open any more.');
             });
             void r.proc.interrupt().catch(() => {});
           }
