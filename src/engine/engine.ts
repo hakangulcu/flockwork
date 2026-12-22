@@ -2728,7 +2728,19 @@ export class Engine {
         this.clearPermissions(r, 'You crashed');
         this.clearStep(chat, r);
         r.turnEnded?.();
-        if (r.stopping) return;
+        if (r.stopping) {
+          // Only when the stop broke off, as the disk was full: else it has let go of the CLI. It is finished here.
+          this.atLimit.stopped(chatId);
+          chat.state = 'stopped';
+          chat.stoppedAt = this.iso();
+          chat.needs = [];
+          chat.waitingFor = null;
+          this.leaveAsks(chat, r, 'stopped');
+          this.failPending(chatId, `The user stopped "${chat.name}".`);
+          if (wasInTurn) this.endsCut(chatId, 'stopped');
+          this.saveChat(chat);
+          return;
+        }
         this.leaveAsks(chat, r, 'crashed');
         chat.state = 'crashed';
         chat.waitingFor = null;

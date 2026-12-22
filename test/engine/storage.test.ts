@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Store } from '../../src/engine/store.js';
-import { gate, startHarness, type Harness } from './harness.js';
+import { gate, startHarness, type Harness, type Script } from './harness.js';
 
 let h: Harness;
 const after: (() => void)[] = [];
@@ -30,7 +30,7 @@ function commitsFail(x: Harness): () => void {
 }
 
 // Chats in a turn that ends once the gate opens. Their CLIs have a pid, which the engine keeps.
-async function working(...names: string[]) {
+async function working(names: string[], scripts: Record<string, Script> = {}) {
   h = await startHarness();
   const real = spawn('sleep', ['60']);
   after.push(() => void real.kill());
@@ -38,33 +38,38 @@ async function working(...names: string[]) {
   await h.setup(Object.fromEntries(names.map((n) => [n, 'Claude Work'])));
   const answer = gate();
   for (const n of names) {
-    h.scripts.set(n, async (_p, ctx) => {
+    h.scripts.set(n, scripts[n] ?? (async (_p, ctx) => {
       if (h.turns.filter((t) => t.chat === n).length > 1) return 'SECOND';
       await answer.promise;
       ctx.emit({ type: 'item', item: { type: 'assistant_text', text: 'I count' } });
       return 'FIRST';
-    });
+    }));
     await h.cmd({ type: 'send', chatId: h.chat(n).id, text: 'go' });
   }
-  await h.waitFor(() => names.every((n) => h.chat(n).state === 'working') && storeOf(h).listProcesses().length, 'they work');
+  await h.waitFor(() => names.every((n) => ['working', 'waiting_for_chat'].includes(h.chat(n).state)) && storeOf(h).listProcesses().length, 'they work');
   return { id: h.chat('A').id, answer };
 }
 
 describe('the disk is full', () => {
-  it('Stop ends the CLI all the same, and with room again the chat starts, in one CLI', async () => {
-    const { id } = await working('A');
+  it('Stop ends the CLI all the same, the chat shows it and who asked it hears it, and with room again it starts in one CLI', async () => {
+    let got = '';
+    const { id } = await working(['A', 'B'], { B: async (_p, ctx) => (got = (await ctx.call('ask', { chat: 'A', message: '1+1?' })).text) });
+    await h.waitFor(() => h.chat('B').waitingFor === id, 'B waits for A');
     const first = h.proc('A');
     const room = commitsFail(h);
     await h.cmd({ type: 'stop_chat', chatId: id }).catch(() => {}); // it says that the disk is full
     await h.waitFor(() => first.stopCalls === 1 && !first.used, 'its CLI has ended');
+    await h.waitFor(() => got, 'B hears it');
+    expect(got).toContain('The user stopped "A"');
+    expect(h.events.findLast((e) => e.type === 'chat' && e.chat.id === id)).toMatchObject({ chat: { state: 'stopped' } });
     room();
     await h.cmd({ type: 'send', chatId: id, text: 'again' });
     await h.waitFor(() => h.chat('A').state === 'finished_unread', 'it goes on');
-    expect(h.claude.processes).toHaveLength(2);
+    expect(h.claude.processes.filter((p) => p.name === 'A')).toHaveLength(2);
   });
 
   it('a quit waits until every CLI has ended', async () => {
-    await working('A', 'B');
+    await working(['A', 'B']);
     let ended = false;
     const b = h.proc('B');
     const stop = b.stop.bind(b);
@@ -79,7 +84,7 @@ describe('the disk is full', () => {
   });
 
   it('the user hears once that nothing is kept, and no line after it has the number of one that the window got', async () => {
-    const { id, answer } = await working('A');
+    const { id, answer } = await working(['A']);
     const room = commitsFail(h);
     answer.open();
     await h.waitFor(() => h.chat('A').state === 'finished_unread', 'the turn ended');
