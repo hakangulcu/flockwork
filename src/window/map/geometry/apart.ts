@@ -9,6 +9,7 @@ export interface Track {
   b: number;
   was: readonly Pt[] | null; // where it ran before
   free: boolean; // whether it may leave that
+  words: number; // how much room its words need above it and below; 0: it has none
 }
 interface Part {
   t: number; // its line
@@ -18,6 +19,7 @@ interface Part {
   want: number;
   lo: number;
   hi: number;
+  room: number; // that it keeps to the next one, for its words
   p: number; // from where to where it goes, the lower number first
   q: number;
 }
@@ -36,9 +38,15 @@ export function setApart(tracks: readonly Track[], boxes: readonly Box[], xs: Fl
   const lines = tracks.map((t, i) => t.path.legs.map((leg, k): Part => {
     const mid = (leg.down ? xs : ys)[leg.lane]!;
     const at = t.was ? t.was[k]![leg.down ? 0 : 1] : mid;
-    return { t: i, k, leg, at, want: at, lo: 0, hi: 0, p: 0, q: 0 };
+    return { t: i, k, leg, at, want: at, lo: 0, hi: 0, room: 0, p: 0, q: 0 };
   }));
   const all = lines.flat();
+  // The words go on the longest leg that goes across.
+  lines.forEach((legs, i) => {
+    if (!tracks[i]!.words || tracks[i]!.was) return;
+    const long = (s: Part) => (s.leg.down ? -1 : Math.abs(xs[s.leg.from]! - xs[s.leg.to]!));
+    legs.reduce((a, b) => (long(b) > long(a) ? b : a)).room = tracks[i]!.words;
+  });
   const sets = [all.filter((s) => s.leg.down), all.filter((s) => !s.leg.down)];
   const dirs = tracks.map((t) => directions(t.path));
 
@@ -230,10 +238,15 @@ function follow(a: Part, b: Part, way: number, tracks: readonly Track[], dirs: r
 // that stand there together move closer. Lines that were there stay, unless there is no room for a new one then.
 function solve(order: readonly Part[], beside: (a: Part, b: Part) => boolean, tracks: readonly Track[], apart: number): void {
   const n = order.length;
+  // Two that were there keep what they have between them.
+  const gapOf = (a: Part, b: Part) => {
+    const kept = Number(!!tracks[a.t]!.was) + Number(!!tracks[b.t]!.was);
+    return kept === 2 ? Math.min(apart, Math.max(0, b.at - a.at)) : kept ? apart : Math.max(apart, a.room, b.room);
+  };
   const left = order.map(() => [] as number[]); // who runs left of it,
   const gaps = order.map(() => [] as number[]); // and how far away
   for (let j = 1; j < n; j++) {
-    for (let i = 0; i < j; i++) if (beside(order[i]!, order[j]!)) left[j]!.push(i), gaps[j]!.push(apart);
+    for (let i = 0; i < j; i++) if (beside(order[i]!, order[j]!)) left[j]!.push(i), gaps[j]!.push(gapOf(order[i]!, order[j]!));
   }
   const lo = new Float64Array(n);
   const hi = new Float64Array(n);
@@ -262,10 +275,11 @@ function solve(order: readonly Part[], beside: (a: Part, b: Part) => boolean, tr
     }
     if (freed < 0) {
       // then all of them move closer.
-      const each = Math.max(0, count ? Math.floor((hi[i]! - lo[first]!) / count) : 0);
-      for (let k = i; by[k]! >= 0; k = left[k]![by[k]!]!) gaps[k]![by[k]!] = Math.min(gaps[k]![by[k]!]!, each);
-      if (!count || !each && lo[first]! > hi[i]!) hi[i] = lo[i]!; // cannot be: they stand on the wrong sides of each other
-      else i = first - 1;
+      if (!count) continue;
+      const each = Math.floor((hi[i]! - lo[first]!) / count);
+      // Less than nothing: they stand on the wrong sides of each other. Rather that than a line through a body.
+      for (let k = i; by[k]! >= 0; k = left[k]![by[k]!]!) gaps[k]![by[k]!] = each < 0 ? -Infinity : Math.min(gaps[k]![by[k]!]!, each);
+      i = first - 1;
     } else i = freed - 1;
   }
   for (let i = n - 1; i >= 0; i--) left[i]!.forEach((k, x) => (hi[k] = Math.min(hi[k]!, hi[i]! - gaps[i]![x]!)));

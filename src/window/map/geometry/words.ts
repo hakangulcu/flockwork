@@ -24,22 +24,28 @@ export function placeWords(lines: readonly Line[], ways: ReadonlyMap<string, Pt[
   const out = new Map<string, Words>();
   const free = (id: string, r: Rect) => !solid.some((o) => over(r, o)) && !drawn.some((o) => o.id !== id && over(r, o.r));
   const rest: Line[] = [];
+  const short = new Map<string, Words>(); // these move only where they get all the room they need
   for (const l of lines) {
     const pts = ways.get(l.id);
     if (!pts || !l.words) continue;
     const old = was[l.id];
     const w = old?.words;
-    if (w?.whole && w.w === l.words.w && w.h === l.words.h && same(old!.pts, pts) && free(l.id, w)) {
+    if (!w || w.h !== l.words.h || !same(old!.pts, pts) || !free(l.id, w)) rest.push(l);
+    else if (w.w === l.words.w) {
       out.set(l.id, w);
       solid.push(grow(w));
-    } else rest.push(l);
+    } else {
+      rest.push(l);
+      short.set(l.id, w);
+    }
   }
   for (const l of rest) {
     const place = best(legs.get(l.id)!, l.words!, [...solid, ...drawn.flatMap((o) => (o.id === l.id ? [] : [o.r]))], least);
     if (!place) continue;
-    const { x, y, w, h, whole } = place;
+    const old = short.get(l.id);
+    const { x, y, w, h, whole } = !place.whole && old && old.w <= l.words!.w && free(l.id, old) ? { ...old, whole: false } : place;
     out.set(l.id, { x, y, w, h, whole });
-    solid.push(grow(place));
+    solid.push(grow({ x, y, w, h }));
   }
   return out;
 }

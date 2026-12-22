@@ -83,28 +83,27 @@ interface Wish {
   above: number; // and its lower edge not lower than this
 }
 
-// The best free place for something of this size, `room` away from everything. The cost of x and that of y do not depend on
+// The best free place for something of this size, `rx` away from everything at its sides, and `ry` above and below. The cost of x and that of y do not depend on
 // each other, so the first free place in the order of both is the best one of its row. Null: none between `below` and `above`.
-function findGround({ w, h }: Size, { pulls, below, above }: Wish, taken: readonly Rect[], room: number): Rect | null {
+function findGround({ w, h }: Size, { pulls, below, above }: Wish, taken: readonly Rect[], rx: number, ry: number): Rect | null {
   const costs = (at: number[], cost: (v: number) => number) => [...new Set(at)].map((v) => [v, cost(v)] as const).sort((a, b) => a[1] - b[1] || a[0] - b[0]);
   const xs = costs(
-    [...pulls.map((p) => Math.round(p.x)), ...taken.flatMap((t) => [Math.ceil(t.x + t.w + room), Math.floor(t.x - room - w)])],
+    [...pulls.map((p) => Math.round(p.x)), ...taken.flatMap((t) => [Math.ceil(t.x + t.w + rx), Math.floor(t.x - rx - w)])],
     (x) => pulls.reduce((sum, p) => sum + p.px * Math.abs(x - p.x), 0),
   );
   const ys = costs(
-    [...pulls.map((p) => Math.round(p.y)), ...taken.flatMap((t) => [Math.ceil(t.y + t.h + room), Math.floor(t.y - room - h)]), ...[below, above - h].filter(Number.isFinite)],
+    [...pulls.map((p) => Math.round(p.y)), ...taken.flatMap((t) => [Math.ceil(t.y + t.h + ry), Math.floor(t.y - ry - h)]), ...[below, above - h].filter(Number.isFinite)],
     (y) => pulls.reduce((sum, p) => sum + p.py * Math.abs(y - p.y), 0),
   ).filter(([y]) => y >= below - NEAR && y + h <= above + NEAR);
   let best: Rect | null = null;
   let least = Infinity;
   for (const [y, cy] of ys) {
     if (cy >= least) break;
-    const row = taken.filter((t) => t.y < y + h + room - NEAR && y < t.y + t.h + room - NEAR);
+    const row = taken.filter((t) => t.y < y + h + ry - NEAR && y < t.y + t.h + ry - NEAR);
     for (const [x, cx] of xs) {
       if (cx + cy >= least) break;
-      const r = { x, y, w, h };
-      if (row.some((t) => nearer(r, t, room))) continue;
-      [best, least] = [r, cx + cy];
+      if (row.some((t) => t.x < x + w + rx - NEAR && x < t.x + t.w + rx - NEAR)) continue;
+      [best, least] = [{ x, y, w, h }, cx + cy];
       break;
     }
   }
@@ -178,7 +177,9 @@ function settled(bodies: readonly Body[], ties: Ties, before: Places, g: Ground,
       pulls.push({ x: Math.round(all.x + all.w / 2 - w / 2), y: Math.round(all.y + all.h / 2 - h / 2), px: 0.1 / Math.sqrt(g.aspect), py: 0.1 * Math.sqrt(g.aspect) });
     }
     const taken = [...now.values()];
-    const spot = findGround({ w, h }, { pulls, below, above }, taken, room) ?? findGround({ w, h }, { pulls, below, above: Infinity }, taken, room)!;
+    const words = Math.max(room, ...talks.flatMap((t) => (!home && at.has(t.from) !== at.has(t.to) ? [t.room ?? 0] : [])));
+    const [rx, ry] = g.flow === 'down' ? [words, room] : [room, words];
+    const spot = findGround({ w, h }, { pulls, below, above }, taken, rx, ry) ?? findGround({ w, h }, { pulls, below, above: Infinity }, taken, rx, ry)!;
     for (const [id, r] of at) now.set(id, { ...r, x: spot.x + r.x, y: spot.y + r.y });
   };
 
@@ -224,33 +225,39 @@ function blockOf(id: string, by: ReadonlyMap<string, Body>, led: ReadonlyMap<str
   const kids = (led.get(id) ?? []).filter((k) => free.has(k)).map((k) => blockOf(k, by, led, free, talks, order, g));
   if (!kids.length) return { w, h, at: new Map([[id, { x: 0, y: 0, w, h }]]) };
   const row = sideBySide(kids, talks, order);
+  // Between two who talk there is room for their words, where a line between them goes across.
+  const words = (a: string, b: string) => Math.max(room, ...talks.flatMap((t) => ((t.from === a && t.to === b) || (t.from === b && t.to === a) ? [t.room ?? 0] : [])));
+  const after = (a: Block, b: Block) => (g.flow === 'down' ? words(first(a), first(b)) : room);
+  const wide = (r: readonly Block[]) => r.reduce((sum, b, i) => sum + Math.ceil(b.w) + (i ? after(r[i - 1]!, b) : 0), 0);
+  const deep = g.flow === 'down' ? room : Math.max(...kids.map((k) => words(id, first(k))));
   let best: { rows: Block[][]; w: number; h: number } | null = null;
   let least = Infinity;
   for (let n = 1; n <= Math.ceil(Math.sqrt(row.length)); n++) {
-    const rows = inRows(row, n, room);
-    const size = { w: Math.max(w, ...rows.map((r) => wide(r, room))), h: h + rows.reduce((sum, r) => sum + room + Math.max(...r.map((b) => b.h)), 0) };
+    const rows = inRows(row, n, room, wide(row));
+    const size = { w: Math.max(w, ...rows.map((r) => wide(r))), h: h + rows.reduce((sum, r) => sum + deep + Math.max(...r.map((b) => b.h)), 0) };
     const cost = Math.max(size.w / g.aspect, size.h) * (1 + 0.08 * (n - 1));
     if (cost < least) [best, least] = [{ rows, ...size }, cost];
   }
   const at = new Map([[id, { x: Math.round((best!.w - w) / 2), y: 0, w, h }]]);
-  let y = h + room;
+  let y = h + deep;
   for (const r of best!.rows) {
-    let x = Math.round((best!.w - wide(r, room)) / 2);
-    for (const b of r) {
+    let x = Math.round((best!.w - wide(r)) / 2);
+    for (const [i, b] of r.entries()) {
+      if (i) x += after(r[i - 1]!, b);
       for (const [k, o] of b.at) at.set(k, { ...o, x: x + o.x, y: y + o.y });
-      x += Math.ceil(b.w + room);
+      x += Math.ceil(b.w);
     }
-    y += Math.ceil(Math.max(...r.map((b) => b.h)) + room);
+    y += Math.ceil(Math.max(...r.map((b) => b.h)) + deep);
   }
   const size = boundsOf([...at.values()]);
   return { w: size.w, h: size.h, at };
 }
 
-const wide = (row: readonly Block[], room: number) => row.reduce((sum, b) => sum + Math.ceil(b.w + room), -room);
+const first = (b: Block) => b.at.keys().next().value!; // the leader of all in it
 
 // In `n` rows of about the same width, in their order.
-function inRows(all: readonly Block[], n: number, room: number): Block[][] {
-  const most = wide(all, room) / n;
+function inRows(all: readonly Block[], n: number, room: number, long: number): Block[][] {
+  const most = long / n;
   const rows: Block[][] = [[]];
   let x = 0;
   all.forEach((b, i) => {
@@ -264,7 +271,7 @@ function inRows(all: readonly Block[], n: number, room: number): Block[][] {
 // Changes places in a row as long as those who talk come nearer to each other by it.
 function sideBySide(kids: readonly Block[], talks: readonly Talk[], order: Places): Block[] {
   const x = (b: Block) => {
-    const r = order[b.at.keys().next().value!];
+    const r = order[first(b)];
     return r ? r.x + r.w / 2 : Infinity;
   };
   const row = kids.map((b, i) => ({ b, i, x: x(b) })).sort((a, b) => (a.x === b.x ? a.i - b.i : a.x - b.x)).map(({ b }) => b);

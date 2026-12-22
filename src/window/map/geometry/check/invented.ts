@@ -7,6 +7,8 @@ export interface Invented {
   leads: Lead[];
   talks: Talk[];
 }
+const WORDS = { w: 150, h: 18 };
+const ROOM = WORDS.w + 40;
 export const KINDS = ['alone', 'star', 'chain', 'tree', 'crowd', 'swarm'] as const;
 
 export function dice(seed: number): () => number {
@@ -43,7 +45,7 @@ export function invent(seed: number, kind: (typeof KINDS)[number] = KINDS[seed %
       const key = [a, b].sort().join();
       if (a === b || has.has(key)) continue;
       has.add(key);
-      talks.push({ from: a, to: b, much: upTo(1, 40) });
+      talks.push({ from: a, to: b, much: upTo(1, 40), room: ROOM });
       n--;
     }
   };
@@ -60,19 +62,19 @@ export function invent(seed: number, kind: (typeof KINDS)[number] = KINDS[seed %
     talk(upTo(10, 21));
   } else if (kind === 'crowd') {
     for (let i = upTo(3, 8); i > 0; i--) add();
-    for (const [i, a] of bodies.entries()) for (const b of bodies.slice(i + 1)) talks.push({ from: a.id, to: b.id, much: upTo(1, 40) });
+    for (const [i, a] of bodies.entries()) for (const b of bodies.slice(i + 1)) talks.push({ from: a.id, to: b.id, much: upTo(1, 40), room: ROOM });
   } else if (kind === 'swarm') {
     // A few chats, each with its own agents, who talk among themselves and with each other.
     const chats = [first, ...Array.from({ length: upTo(1, 4) }, add)];
     if (roll() < 0.5) for (const c of chats.slice(1)) leads.push({ from: first, to: c });
     for (const c of chats) for (let i = upTo(0, 6); i > 0; i--) under(c);
-    for (const [i, a] of chats.entries()) if (chats[i + 1]) talks.push({ from: a, to: chats[i + 1]!, much: upTo(5, 60) });
+    for (const [i, a] of chats.entries()) if (chats[i + 1]) talks.push({ from: a, to: chats[i + 1]!, much: upTo(5, 60), room: ROOM });
     talk(upTo(2, 8));
   }
   return { name: `${kind} ${seed}`, bodies, leads, talks };
 }
 
-export function linesOf({ leads, talks }: Invented, words = { w: 150, h: 18 }): Line[] {
+export function linesOf({ leads, talks }: Invented, words = WORDS): Line[] {
   return [
     ...leads.map((l): Line => ({ id: `${l.from}>${l.to}`, kind: 'leads', from: l.from, to: l.to })),
     ...talks.map((t): Line => ({ id: `${t.from}~${t.to}`, kind: 'talks', from: t.from, to: t.to, words })),

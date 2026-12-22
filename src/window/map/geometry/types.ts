@@ -26,6 +26,7 @@ export interface Talk {
   from: string;
   to: string;
   much?: number; // how much they talk, 1 when left out: who talks more stands nearer
+  room?: number; // how wide their words are: so much is left between them where they stand side by side
 }
 export interface Ties {
   leads: readonly Lead[];

@@ -21,13 +21,14 @@ export function draw(places: Places, lines: readonly Line[], before: Drawing = {
 
   const tracks = new Map<string, Track>();
   const anew: { l: Line; a: number; b: number; far: number }[] = [];
+  const roomFor = (l: Line) => (l.words ? Math.ceil(l.words.h / 2 + air) + 1 : 0);
   for (const l of asked) {
     const [a, b] = [index.get(l.from)!, index.get(l.to)!];
     const old = before[l.id];
     const kept = old && mend(old.pts, boxes, a, b);
     if (kept) {
       const path = ways.pathOf(kept.pts, a, b);
-      tracks.set(l.id, { path, a, b, was: kept.pts, free: kept.moved });
+      tracks.set(l.id, { path, a, b, was: kept.pts, free: kept.moved, words: 0 });
       ways.mark(path, a, b, 1);
     } else {
       const [p, q] = [boxes[a]!, boxes[b]!];
@@ -44,7 +45,7 @@ export function draw(places: Places, lines: readonly Line[], before: Drawing = {
       const path = ways.find(a, b, l.kind);
       if (!path) continue;
       ways.mark(path, a, b, 1);
-      tracks.set(l.id, { path, a, b, was: null, free: true });
+      tracks.set(l.id, { path, a, b, was: null, free: true, words: roomFor(l) });
     }
     if (anew.length < 2) break;
   }
@@ -54,15 +55,16 @@ export function draw(places: Places, lines: readonly Line[], before: Drawing = {
   let laid = lay();
   // Where some came too close to each other, they look for another way.
   for (let turn = 0, now = laid; turn < TURNS && now.close.length; turn++) {
-    const again = new Set(now.close.map((c) => drawn[c.line]!).filter((l) => !tracks.get(l.id)!.was));
-    if (!again.size) break;
+    const all = [...new Set(now.close.map((c) => drawn[c.line]!))];
+    const fresh = all.filter((l) => !tracks.get(l.id)!.was); // the others only when it is among themselves
+    const again = fresh.length ? fresh : all;
     now.close.forEach((c) => ways.avoid(c.leg));
     for (const l of again) {
-      const { path, a, b } = tracks.get(l.id)!;
+      const { path, a, b, words } = tracks.get(l.id)!;
       ways.mark(path, a, b, -1);
       const other = ways.find(a, b, l.kind) ?? path;
       ways.mark(other, a, b, 1);
-      tracks.set(l.id, { path: other, a, b, was: null, free: true });
+      tracks.set(l.id, { path: other, a, b, was: null, free: true, words });
     }
     now = lay();
     if (now.close.length < laid.close.length) laid = now;
@@ -76,6 +78,7 @@ export function draw(places: Places, lines: readonly Line[], before: Drawing = {
 // A line from before, on the bodies as they are now, or null when it needs another way.
 function mend(old: readonly Pt[], boxes: readonly Box[], a: number, b: number): { pts: Pt[]; moved: boolean } | null {
   if (old.length < 2) return null;
+  const same = (p: Pt, q: Pt, r: Pt, s: Pt) => sideTo(p, q) === sideTo(r, s);
   const pts = old.map(([x, y]): Pt => [x, y]);
   const last = pts.length - 1;
   // Both ends to the edges of their bodies.
@@ -95,25 +98,28 @@ function mend(old: readonly Pt[], boxes: readonly Box[], a: number, b: number): 
       const [i, o] = down ? [0, 1] : [1, 0];
       const [from, to] = [Math.min(p[o]!, q[o]!), Math.max(p[o]!, q[o]!)];
       let at = p[i]!;
+      let hit = false;
       for (const [n, box] of boxes.entries()) {
         const { far } = box;
         if ((k === 0 && n === a) || (k === last - 1 && n === b)) {
           const [side, long] = down ? [box.x, box.w] : [box.y, box.h];
           const inset = Math.min(INSET, long / 4);
-          at = Math.min(Math.floor(side + long - inset), Math.max(Math.ceil(side + inset), at));
+          const on = Math.min(Math.floor(side + long - inset), Math.max(Math.ceil(side + inset), at));
+          if (on !== at) [at, hit] = [on, true];
           continue;
         }
         const [s1, s2, f1, f2] = down ? [far.y, far.y + far.h, far.x, far.x + far.w] : [far.x, far.x + far.w, far.y, far.y + far.h];
         if (s1 >= to - 0.01 || s2 <= from + 0.01 || at <= f1 + 0.01 || at >= f2 - 0.01) continue;
-        at = at - f1 < f2 - at ? Math.floor(f1) : Math.ceil(f2);
+        [at, hit] = [at - f1 < f2 - at ? Math.floor(f1) : Math.ceil(f2), true];
       }
-      if (at === p[i]) continue;
+      if (!hit) continue;
+      if (at === p[i]) return null; // from one body into the next
       p[i] = q[i] = at;
       [clean, moved] = [false, true];
     }
     if (clean) {
       const out = straight(pts);
-      return sideTo(out[0]!, out[1]!) === sideTo(old[0]!, old[1]!) ? { pts: out, moved } : null;
+      return same(out[0]!, out[1]!, old[0]!, old[1]!) && same(out.at(-1)!, out.at(-2)!, old.at(-1)!, old.at(-2)!) ? { pts: out, moved } : null;
     }
   }
   return null;
