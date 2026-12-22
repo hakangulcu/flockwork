@@ -318,7 +318,7 @@ function Checked({ r, s }: { r: Read; s: SideProps }) {
 // What git says the merge brings, once there is something to merge; before that and after it, what was edited.
 function Changed({ s, t, r, merging: { m, look } }: { s: SideProps; t: Task; r: Read | null; merging: Merging }) {
   const [all, setAll] = useState(false);
-  if (t.status === 'open' && m?.step === 'ready')
+  if (t.status === 'open' && m?.step === 'ready' && m.at.base)
     return (
       <Part title="Changed">
         <Changes key={`${m.at.head} ${m.at.base}`} t={t} m={m} run={s.run} openWith={s.model.app.openWith} stale={look} />

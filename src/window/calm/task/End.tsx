@@ -13,7 +13,7 @@ import { useSession } from '../../state/session';
 import { Mark } from './Mark';
 import { MergeButton } from './MergeButton';
 import type { Finishing } from './useFinish';
-import { hasMerge, type Merging } from './useMerge';
+import { baseGone, hasMerge, type Merging } from './useMerge';
 import { takerOf, testsOf } from './words';
 
 export interface EndProps {
@@ -154,6 +154,7 @@ function Merge(p: EndProps) {
     case 'pushed': {
       const conflicts = push && m.conflicts.length > 0;
       const page = push && m.step === 'pushed';
+      const gone = baseGone(t, m);
       const says = page
         ? 'All of it is on the remote. Its chats stay for changes; push again after them.'
         : push
@@ -166,6 +167,7 @@ function Merge(p: EndProps) {
             <>
               {claim}
               <p className="t-quiet">{says}</p>
+              {gone && <p>{gone}</p>}
               {conflicts && <p>It conflicts with {m.base} in:</p>}
             </>
           }
