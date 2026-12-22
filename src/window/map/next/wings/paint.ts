@@ -113,10 +113,10 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
 
   /* ---------- 1. who leads whom: calm and lasting ---------- */
 
-  function leads(chats: readonly Chat[]): void {
+  function leads(): void {
     // One stroke for all that share a trunk, so that it is not darker than its branches.
     const sets = new Map<string, { alpha: number; ways: Curve[][] }>();
-    for (const c of chats) {
+    for (const c of m.chats) {
       if ((!c.parent && !c.his) || m.loud.has(c.id)) continue; // a talk now is the line itself
       const from = c.parent?.id ?? 'you';
       const alpha = c.vis * both(c.id, from);
@@ -938,9 +938,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const of = <T,>(all: readonly T[], ids: (o: T) => (string | undefined)[]): readonly T[] => (m.hand.size ? all.filter((o) => ids(o).every((id) => id !== undefined && m.hand.has(id)) === hand) : all);
     const chats = of(m.chats, (c) => [c.id]);
     const talks = of([...m.talks.values()], (t) => [t.a.id, t.b.id]);
-    leads(of(m.chats, (c) => [c.id, c.parent?.id]));
+    if (!hand) leads(); // a line between two never runs over a card, also not one between two that he holds
     for (const a of of(m.agents, (a) => [a.chat.id])) agentLine(a);
-    for (const t of [...talks].sort((a, b) => a.last - b.last)) talkLine(t);
+    if (!hand) for (const t of [...m.talks.values()].sort((a, b) => a.last - b.last)) talkLine(t);
     for (const t of talks) talk(t);
     for (const f of of(m.far, (f) => [f.here.id])) beyond(f);
     if (!hand) trips();
