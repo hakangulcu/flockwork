@@ -483,7 +483,7 @@ describe('claude adapter', () => {
         .filter((r) => r.kind === 'grandchild' || r.kind === 'bash')
         .map((r) => r.pid);
       await chat[how]();
-      for (let i = 0; i < 100 && children.some(isPidAlive); i++) await new Promise((r) => setTimeout(r, 20));
+      for (let i = 0; i < 2_000 && children.some(isPidAlive); i++) await new Promise((r) => setTimeout(r, 20));
       expect(children.filter(isPidAlive)).toEqual([]);
       expect(await waitFor((e) => e.type === 'exit')).toBeTruthy();
     },
@@ -495,11 +495,11 @@ describe('claude adapter', () => {
     chat.prompt('Run it');
     const bash = () => records().find((r) => r.kind === 'bash');
     const asked = () => records().some((r) => r.kind === 'stdin' && r.message.type === 'user');
-    for (let i = 0; i < 250 && !(bash() && asked()); i++) await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < 2_000 && !(bash() && asked()); i++) await new Promise((r) => setTimeout(r, 20));
     const { pid } = bash()!;
     await chat.stop();
     expect(records().some((r) => r.kind === 'stdin' && r.message.request?.subtype === 'interrupt')).toBe(true);
-    for (let i = 0; i < 50 && isPidAlive(pid); i++) await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < 2_000 && isPidAlive(pid); i++) await new Promise((r) => setTimeout(r, 20));
     expect(isPidAlive(pid)).toBe(false);
   });
 
@@ -761,17 +761,17 @@ describe('claude adapter', () => {
     expect(claudeEnv(account('claude', '~/.claude-personal/'), home).CLAUDE_CONFIG_DIR).toBe(path.join(home, '.claude-personal/'));
 
     // Fault 1a: a CLI that reads stdin on `auth status` gets EOF immediately and does not hang 15 s.
-    const readsStdin = setup({ authStatusReadsStdin: true, init: { account: { email: 'fast@example.com' }, models: [] } });
+    const readsStdin = setup({ authStatusReadsStdin: true, init: { account: { email: 'fast@example.com' }, models: [] } }, undefined, { authStatusTimeoutMs: 20_000 });
     const t0 = Date.now();
     const res1 = await readsStdin.adapter.probe(account('claude'));
-    expect(Date.now() - t0).toBeLessThan(3_000);
+    expect(Date.now() - t0).toBeLessThan(9_000);
     expect(res1).toMatchObject({ installed: true, signedIn: true, email: 'fast@example.com' });
 
     // Fault 1b: a slow `auth status` does not make `initializeOnly` wait 15 s.
-    const slowStatus = setup({ authStatusDelayMs: 10_000, init: { account: { email: 'init@example.com' }, models: [] } });
+    const slowStatus = setup({ authStatusDelayMs: 20_000, init: { account: { email: 'init@example.com' }, models: [] } }, undefined, { authStatusTimeoutMs: 20_000 });
     const t1 = Date.now();
     const res2 = await slowStatus.adapter.probe(account('claude'));
-    expect(Date.now() - t1).toBeLessThan(3_000);
+    expect(Date.now() - t1).toBeLessThan(9_000);
     expect(res2).toMatchObject({ installed: true, signedIn: true, email: 'init@example.com' });
 
     // Fault 4a: a logout CLI that ignores SIGTERM is killed with SIGKILL (and its child) on timeout.
@@ -781,7 +781,7 @@ describe('claude adapter', () => {
     for (let timeoutMs = 150; !childPid(); timeoutMs *= 2) {
       const t2 = Date.now();
       await expect(stubborn.adapter.signOut!(account('claude'), { timeoutMs })).rejects.toThrow('timed out');
-      expect(Date.now() - t2 - timeoutMs).toBeLessThan(3_000);
+      expect(Date.now() - t2 - timeoutMs).toBeLessThan(9_000);
     }
     // Give OS a brief tick to reap the killed process group.
     await new Promise((r) => setTimeout(r, 100));

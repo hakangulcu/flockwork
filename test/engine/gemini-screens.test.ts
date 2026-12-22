@@ -1,13 +1,15 @@
 // Gemini chats on a screen of their own, with the engine and a fake agy.
 import { appendFileSync, chmodSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { expect, it, vi } from 'vitest';
+import { expect, it as alone, vi } from 'vitest';
 import { isPidAlive } from '../../src/engine/adapters/common.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import { geminiBrainDir } from '../../src/engine/adapters/gemini-common.js';
 import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { h, records, begin, beginPlain, keys, send, prompts, times, answers, typedAndSent, starts, items, said, usersWords, until, answered, holds, letAgentsEnd, home, waitsFor, status, tell, beMaster, escs, sleep } from './agy-screen.js';
 import { SLEEP_AFTER_MS } from '../../src/engine/sleep.js';
+
+const it = alone.concurrent; // they mostly wait for their CLIs
 
 it('types a message as it was written, shows the turn, and has the app\'s tools and its instructions from the first turn on', async () => {
   await begin();
@@ -333,7 +335,7 @@ it('a turn goes on while a subagent works, so an ask gets what it found; a stop 
   expect(starts()).toHaveLength(2); // the same CLIs
 });
 
-it('a turn waits for a subagent whose command runs in the background, and not for one that is gone without a report', async () => {
+alone('a turn waits for a subagent whose command runs in the background, and not for one that is gone without a report', async () => {
   await begin(['Boss', 'Behind', 'Mute', 'Canceled', 'Silent']);
   const ask = async (chat: string, message: string) => (await h.engine.toolAsk(h.chat('Boss').id, { chat, message, reason: 'it knows' })).text;
   const silent = ask('Silent', 'AGENT');
@@ -381,11 +383,13 @@ it('shows a subagent and the one it started, with what they do and answer', asyn
   ]);
   await until('its word', async () => (await said()).includes('done: AGENTS now')); // else their report is of that turn
   // What one of them writes is a sign of the chat, also what is no step.
-  await new Promise((r) => setTimeout(r, 1_500)); // its screen rests
-  clock += 25_000;
-  await h.waitFor(() => h.chat('A').quietSince, 'nobody writes');
-  appendFileSync(logOf(geminiBrainDir({ configDir: null }, home), agents()[1]!.id), `${JSON.stringify({ type: 'SYSTEM_MESSAGE', status: 'DONE', content: 'a word to it' })}\n`);
-  await h.waitFor(() => !h.chat('A').quietSince, 'a sign of the subagent');
+  await h.waitFor(() => ((clock += 200), h.chat('A').quietSince), 'nobody writes'); // the clock goes on: its screen may still say something
+  const log = logOf(geminiBrainDir({ configDir: null }, home()), agents()[1]!.id);
+  await until('a sign of the subagent', async () => {
+    appendFileSync(log, `${JSON.stringify({ type: 'SYSTEM_MESSAGE', status: 'DONE', content: 'a word to it' })}\n`);
+    await new Promise((r) => setTimeout(r, 400)); // the app takes one sign a second: a word right after another sign is none
+    return !h.chat('A').quietSince;
+  });
   letAgentsEnd();
   await answered('all done');
   expect(agents().every((a) => a.state === 'done')).toBe(true);
