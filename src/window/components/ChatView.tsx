@@ -4,6 +4,7 @@ import type { Chat, Id, WindowCommandBody } from '../../shared/protocol';
 import { LOCAL_CONTEXT_BLOCK_PCT, LOCAL_CONTEXT_WARN_PCT } from '../../shared/local';
 import { alertsOf, nowOf } from '../chatNow';
 import { Model, isWorking } from '../model';
+import { sameWorkOf } from '../sameWork';
 import type { Connection } from '../state/client';
 import type { Tab } from '../state/tab';
 import { Agents } from './Agents';
@@ -78,7 +79,7 @@ export function ChatView(props: ChatViewProps) {
         below={<ViewTabs c={c} tab={tab} onTab={props.onTab} />}
       >
         {full ? (
-          <Button title={place === undefined ? 'The chat stays open beside it (Esc)' : 'Back to what happened (Esc)'} onClick={() => props.onFull(false)}>
+          <Button title={place === undefined ? 'The chat stays open beside it (Esc)' : 'Back to where you were (Esc)'} onClick={() => props.onFull(false)}>
             {place === undefined ? 'Back to the map' : 'Back'}
           </Button>
         ) : (
@@ -146,6 +147,12 @@ function Know({ model, c, run, goOn }: { model: Model; c: Chat; run: Run; goOn: 
           {x.text}
         </MessageBar>
       ))}
+      {!c.taskId &&
+        sameWorkOf(model, c).map((s) => (
+          <MessageBar key={s.key} title={s.files || undefined}>
+            {s.text}
+          </MessageBar>
+        ))}
       <Needs c={c} run={run} />
       <MemoryFull model={model} c={c} run={run} />
       <Called model={model} c={c} run={run} />

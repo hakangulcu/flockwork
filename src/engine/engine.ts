@@ -5,6 +5,7 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { existsSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   DEFAULT_LOCAL_CONTEXT_WINDOW,
   LOCAL_CONTEXT_BLOCK_PCT,
@@ -21,6 +22,7 @@ import {
   LOOP_MESSAGES,
   USER_LINE,
   accountProblem,
+  usedAccount,
   type Account,
   type AccountLimits,
   type AccountSharingChoices,
@@ -58,6 +60,7 @@ import {
   type TaskLogEntry,
   type UserNeed,
   type UserQuestion,
+  type TranscriptEvent,
   type TranscriptItem,
   type WindowCommand,
   type WindowCommandBody,
@@ -102,14 +105,17 @@ import {
   undoGeminiPlan,
 } from './adapters/gemini-common.js';
 import { logOf } from './adapters/gemini-log.js';
-import { EFFORTS, isPidAlive, killTree, listProcesses, nearest, processStart, realPath, slashName, type Process } from './adapters/common.js';
+import { EFFORTS, isPidAlive, killTree, nearest, processStart, realPath, slashName, type Process } from './adapters/common.js';
 import { appError, factsIn, isAuthError } from '../shared/clean.js';
 import { buildHandoverBrief, mapModelAndEffort, modelLimitLabel, pickHandoverAccount } from './handover.js';
-import { AtLimit } from './limits.js';
+import { briefRecords, hasReply, readCode, sentUnread, type CodeFacts } from './handover-facts.js';
+import { AtLimit, type Refusal } from './limits.js';
 import { LimitReadings, type LIMITS_POLL } from './limit-readings.js';
 import { paceLine, paceNews } from './pace.js';
+import { Tally } from './tally.js';
 import { ImageStore, inspectImage } from './images.js';
 import { Screens, type Viewer } from './screens.js';
+import { Sleep } from './sleep.js';
 import { accountKey, normalizeLocalConfig, normalizedAccountKey, parseHiddenAccounts, parseRemovedAccounts, pickNewAccountLook, sameAccount, unusableAccountFolders, type AccountEntry } from './accounts.js';
 import { AccountAuth } from './account-auth.js';
 import { claudeAccountSlug, geminiAccountSlug, slug } from '../shared/slug.js';
@@ -131,24 +137,37 @@ import {
   type PlanSharingAccount,
   type SharingConsentStore,
 } from './sharing.js';
+import { accountsBehind, type Side } from './walls.js';
+import { GROK_OFF, GrokGate } from './grok-gate.js';
 import { accountRefusal, emptyRuleSet, mergeRules, type MergedRules } from './rules.js';
+import { POLICY_FILE, Policy, allowedMode, allowedModel, policyModel } from './policy.js';
 import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager } from './ranks.js';
 import { APP_QUIT, ENDED_HERE, INTERRUPTED_HERE, interruptedBy, type TurnCut } from '../shared/cuts.js';
 import { onlyAnswers } from '../shared/ranks.js';
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../shared/arranged.js';
-import { scopeKey, type BriefSource, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
+import { pastKey, scopeKey, type BriefSource, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
 import { defaultBranch, findRepos, gitPlace, inTempFolder, listBranches } from './repos.js';
 import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatName, defaultImportedCard, fromFirstWords, modelKey, prepareImportTarget, resolveImportedModel } from './import.js';
 import { CalledChats } from './called.js';
 import { isRunAsk, probably, StartedChats } from './started.js';
+import { readPart } from './history.js';
 import { readTrail } from './trail.js';
-import { ChatFinder } from './finder.js';
+import { recordEnds, TITLED, writeRecord } from './record.js';
+import { ChatFinder, CLOSED_STAYS_MS } from './finder.js';
+import { ClaudeApp } from './claude-app.js';
+import { ClosedChats } from './closed.js';
+import { Links } from './links.js';
+import { ChatSearcher } from './search.js';
+import { processTable, type ProcessTable } from './process-table.js';
 import { PeerMessages } from './peers.js';
+import { allUnpacked } from './packed.js';
 import { OutsideFollower, ranOutside, filterFreshImportEntries, loadFollowCursor, saveFollowCursor } from './outside.js';
+import { Opener, type Programs } from './open-in.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
-import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, pushTask, type TaskBranch, type Work } from './merge.js';
+import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, pushTask, pushedLink, type TaskBranch, type Work } from './merge.js';
+import { SameWorkWatch } from './overlap.js';
 import { Unreadable } from './unreadable.js';
 import {
   baseBranchProblem,
@@ -158,6 +177,7 @@ import {
   copyProblem,
   findCode,
   finishWorktree,
+  listWorktrees,
   makeWorktree,
   nestedWorktrees,
   real,
@@ -191,9 +211,10 @@ const withId = (messageId: Id | null) => (messageId ? { messageId } : {});
 const cutAs = (cut: TurnCut | null) => (cut ? { cut } : {});
 const jobWords = (text: string) => words(text.replace(/(?<![\p{L}\p{N}])[\p{L}\p{N}]{2,3}(?![\p{L}\p{N}])/gu, (w) => (/\p{Lu}/u.test(w) && w === w.toUpperCase() ? w : ' ')));
 const GOES_ON_MS = 2_000; // Claude goes on with what an agent brought back within a tenth of a second
-const PAST_MESSAGES_MS = 24 * 60 * 60_000; // how far back the messages between two chats outside the app are read
+const PAST_MESSAGES_MS = 3 * 24 * 60 * 60_000; // how far back the messages between two chats outside the app are read
 // What the window may still do with a chat that the app only shows (Chat.found).
-const FOUND_MAY = new Set<WindowCommand['type']>(['open_screen', 'close_screen', 'resize_screen', 'remove_chat', 'take_over_chat', 'mark_read', 'close_need', 'get_transcript', 'ignore_called', 'stop_shell']);
+const FOUND_MAY = new Set<WindowCommand['type']>(['open_screen', 'close_screen', 'resize_screen', 'remove_chat', 'take_over_chat', 'mark_read', 'close_need', 'get_transcript', 'get_transcript_part', 'ignore_called', 'stop_shell']);
+const LEFT_TASK = 'A chat went on in its terminal, without the task';
 const foundId = (folder: string): Id => `found-${createHash('sha256').update(folder).digest('hex').slice(0, 16)}`; // one per folder
 // The folder of a found project that is gone: one of these, or one above.
 const folderOfFound = (id: Id, cwds: string[]): string | null => {
@@ -204,7 +225,13 @@ const folderOfFound = (id: Id, cwds: string[]): string | null => {
   return null;
 };
 const foundWhere = (s: OpenSession): NonNullable<Chat['found']> => (s.headless ? 'command' : s.where);
+// What a chat that comes into the app has of its past.
+const pastLines = (t: ImportedTranscript | null): { at: string; item: TranscriptItem }[] => [
+  ...(t?.truncated ? [{ at: t.entries[0]?.at ?? new Date().toISOString(), item: { type: 'note' as const, text: 'Earlier messages from this outside chat were left out.' } }] : []),
+  ...(t?.entries ?? []),
+];
 const NO_ROOM = /\b(?:EBADF|EMFILE|ENFILE|EAGAIN)\b/; // too many files or programs are open
+const CODE_WAIT_MS = 5_000; // a move waits at most this long for a look at where the code is
 const LIVE_MS = 100; // how often text that is being written goes to the window, at most
 const NEED_CHARS = 300;
 // How often the remote is asked whether a task's branch was merged: the timer, and so a project where a chat waits for a
@@ -341,7 +368,9 @@ export interface Runtime {
   jobs: Job[]; // what it still owes other chats after a turn that ended too early
   during: { rec: AskRec; d: Delivery }[]; // asks it read in the middle of this turn: answered with tell, else its next turn
   sentNow: Delivery[]; // what was given to the CLI during this turn
-  toldBy: Map<Id, 'owed' | 'waits'>; // the tells its turns got, until their tellers have a reply; 'waits': a turn that got it did nothing with it, and the teller knows
+  // The tells its turns got, until their tellers have a reply, also over a restart (keepTold). 'waits': a turn that got it did
+  // nothing with it, and the teller knows. 'limit': it waits for the end of a limit, and the teller knows that.
+  toldBy: Map<Id, 'owed' | 'waits' | 'limit'>;
   given: Id[] | null; // what this turn's prompt and the results of its calls carried; null once the model went on with it
   failed: Set<Id | null>; // messages put back by a turn that ended in an error: they start no other turn before the user writes
   shown: Set<Id>; // messages given to a turn that did nothing with them: the transcript has them already
@@ -397,13 +426,18 @@ export interface EngineOptions {
   rescanAccounts?: (hiddenKeys: ReadonlySet<string>) => AccountEntry[];
   authTimeoutMs?: number; // how long a CLI sign-in waits before cancelling (default 5 min)
   accountsFile?: string | null; // shown in Setup
+  grokFile?: string | null; // where the user switches Grok on (grok-gate.ts); without it Grok is off
   // How often chats open elsewhere are checked again, so one opened or closed outside the app is noticed (default 2 s).
   openElsewhereCheckMs?: number;
-  processes?: () => Promise<Process[]>; // every process on this Mac: where chats that are open outside are looked for
+  processes?: ProcessTable; // every process on this Mac: where chats that are open outside are looked for
   // How often watched outside session files are stat-polled alongside fs.watch (default 1 s).
   followPollMs?: number;
   mergeLook?: typeof MERGE_LOOK;
+  programs?: Programs; // starts the user's programs; without it nothing can be opened
+  sameWorkMs?: number; // how long changes are gathered before git is asked whether two chats do the same work
   limitsPoll?: Partial<typeof LIMITS_POLL>;
+  policyFile?: string; // tests: the company's rules; never from the environment, which a user can set
+  policyCheckMs?: number;
 }
 
 // Tools that change files: a path in their input says where a chat works on the code.
@@ -447,6 +481,7 @@ const LOOK_ICONS: Account['look']['icon'][] = ['briefcase', 'person', 'star', 'd
 
 export class Engine {
   private readonly store: Store;
+  private readonly grok: GrokGate;
   private readonly adapters: Partial<Adapters>;
   private readonly askWaitMs: number;
   private readonly geminiAskWaitMs: number;
@@ -457,6 +492,7 @@ export class Engine {
   private readonly interruptMs: number;
   private readonly goesOnMs: number;
   private readonly quietTimer: NodeJS.Timeout;
+  private readonly policy: Policy;
   private quietChecked: number;
   private closing = false;
   private readonly now: () => number;
@@ -470,6 +506,8 @@ export class Engine {
   private readonly activeProbes = new Map<Id, { run: Promise<void>; stop: AbortController }>(); // non-forced probes aborted before sign-out
   private readonly probeRuns = new Map<Id, Promise<void>>(); // every in-flight probe (including forced), awaited before starting with no models
   private readonly atLimit: AtLimit;
+  private readonly sleep: Sleep;
+  private toldKept = ''; // what the store has of toldBy
   private readonly projects = new Map<Id, Project>();
   private readonly tasks = new Map<Id, Task>();
   private readonly chats = new Map<Id, Chat>(); // the chats in the app; a removed one is only in `removed`
@@ -501,6 +539,8 @@ export class Engine {
   private readonly mergeTimers: NodeJS.Timeout[];
   private readonly looks = new Map<string, { at: number; fails: number }>(); // the last one per project and base branch
   private readonly repoKeys = new Map<string, string>(); // repoKey, by path
+  // normalizedAccountKey, for one round of the event loop: it asks the disk, and one tool call can ask about every chat.
+  private readonly accountKeys = new Map<string, string>();
   private looking: { stop: AbortController; done: Promise<void> } | null = null; // one at a time, in all projects
   private readonly knownNested = new Map<Id, string[]>(); // worktrees under a task's worktree at its last check
   private readonly saveAccount: (entry: AccountEntry) => void;
@@ -519,12 +559,17 @@ export class Engine {
   private readonly called: CalledChats;
   private readonly started: StartedChats;
   private readonly peers: PeerMessages;
+  private readonly links: Links;
   private readonly finder: ChatFinder;
+  private readonly sameWork: SameWorkWatch;
+  private readonly search: ChatSearcher;
   private readonly stoppedOutside = new Set<Id>(); // chats the user had stopped here before they were opened outside
   private readonly ending = new Map<Id, number>(); // how many CLIs of a chat are on their way out
+  private readonly tally: Tally; // what each chat and task used, and whether it moves
   private ownScreen: Record<Provider, boolean>;
   private loopBrake: boolean;
   private showOpenChats: boolean;
+  private readonly opener: Opener | null;
   private readonly contextWindows: Record<string, number>; // by modelKey: the size of its context, as a chat of the app reported last
   private readonly loopMessages: number;
   // Per-local-account concurrency gate: active chat ids and FIFO queue of waiting chat ids.
@@ -540,7 +585,8 @@ export class Engine {
 
   constructor(options: EngineOptions) {
     this.store = options.store;
-    this.adapters = options.adapters;
+    this.grok = new GrokGate(options.grokFile ?? null, options.home ?? os.homedir());
+    this.adapters = this.grok.guard(options.adapters);
     this.askWaitMs = options.askWaitMs ?? ASK_WAIT_MS;
     this.geminiAskWaitMs = Math.min(this.askWaitMs, options.geminiAskWaitMs ?? GEMINI_ASK_WAIT_MS);
     this.askProgressMs = options.askProgressMs ?? ASK_PROGRESS_MS;
@@ -557,6 +603,30 @@ export class Engine {
     this.hiddenAccounts = parseHiddenAccounts(this.store.setting('hiddenAccounts'));
     for (const r of parseRemovedAccounts(this.store.setting('removedAccounts'))) this.removedAccounts.set(r.id, r);
     this.accountsFile = options.accountsFile ?? null;
+    this.policy = new Policy(options.policyFile ?? POLICY_FILE, {
+      chats: () => this.chats.values(),
+      account: (id) => this.accounts.get(id),
+      folders: (projectId, taskId) => [(this.projects.get(projectId) ?? this.removedProjects.get(projectId))?.repoPath, taskId ? this.tasks.get(taskId)?.worktreePath : null],
+      from: (chat) => this.cameFrom(chat),
+      runs: (chat) => !!this.runtimes.get(chat.id)?.proc,
+      set: (chat, change) => this.changeSetting(chat, change),
+      save: (chat) => this.saveChat(chat),
+      restart: (chat) => {
+        const r = this.runtime(chat.id);
+        r.restart = true;
+        this.restartIfFree(chat, r);
+      },
+      probe: (account) => this.probeAccount(account),
+      note: (chat, text) => this.transcript(chat.id, { type: 'note', text }),
+      notify: (chat, title, body) => this.notify(chat, title, body),
+      changed: () => {
+        this.emit({ type: 'policy', policy: this.policy.state() });
+        this.emitSetup();
+        if (!this.policy.acrossAccounts) this.closeWalledAsks('The company\'s rules do not let chats write to chats on another account.');
+      },
+      log: (line) => this.log(line),
+    });
+    this.screens.refuses = (id) => this.refusesTyped(id);
     this.auth = new AccountAuth(
       {
         home: this.home,
@@ -628,8 +698,9 @@ export class Engine {
       },
       { authTimeoutMs: options.authTimeoutMs },
     );
-    this.ownScreen = { claude: this.store.setting('claudeScreen') !== 'off', gemini: this.store.setting('geminiScreen') !== 'off', local: false };
+    this.ownScreen = { claude: this.store.setting('claudeScreen') !== 'off', gemini: this.store.setting('geminiScreen') !== 'off', local: false, grok: false };
     this.loopBrake = this.store.setting('loopBrake') !== 'off';
+    this.opener = options.programs ? new Opener(options.programs, this.store) : null;
     this.showOpenChats = this.store.setting('showOpenChats') !== 'off';
     this.contextWindows = JSON.parse(this.store.setting('contextWindows') ?? '{}') as Record<string, number>;
     this.chatsCrossAccount = this.store.setting('chatsCrossAccount') !== 'false';
@@ -645,8 +716,11 @@ export class Engine {
       store: this.store,
       chat: (id) => this.chats.get(id),
       chatWith: (accountId, sessionId) => this.chatWith(accountId, sessionId),
-      ownChat: (pid) => [...this.runtimes].find(([, r]) => r.proc?.pid === pid)?.[0],
-      canTalk: (a, b) => this.canChatsTalk(a, b),
+      ownChat: (pid) => {
+        for (const [id, r] of this.runtimes) if (r.proc?.pid === pid) return id;
+        return undefined;
+      },
+      canTalk: (a, b) => !this.keptApart(a, b),
       saveMessage: (m) => void this.saveMessage(m),
     });
     this.called = new CalledChats(
@@ -660,19 +734,55 @@ export class Engine {
         accounts: () => [...this.accounts.values()].filter((a) => a.provider !== 'local'),
         adapterOf: (a) => this.adapters[a.provider],
         listExisting: (id) => this.listExistingChats(id),
-        canTalk: (a, b) => this.canChatsTalk(a, b),
+        canTalk: (a, b) => !this.keptApart(a, b),
         saveChat: (chat) => this.saveChat(chat),
         log: (line) => this.log(line),
       },
       options.openElsewhereCheckMs,
     );
+    const claudeApp = new ClaudeApp(this.home, this.store);
+    const leftChat = (sessionId: string) => this.leftChats().find((c) => c.sessionId === sessionId);
+    const closed = new ClosedChats({
+      now: () => this.now(),
+      on: () => this.showOpenChats && !this.closing,
+      accounts: () => [...this.accounts.values()].filter((a) => a.provider === 'claude'),
+      adapterOf: (a) => this.adapters[a.provider],
+      holds: (sessionId) => this.sessionTaken(sessionId) || !!leftChat(sessionId) || [...this.chats.values()].some((c) => c.sessionId === sessionId),
+      inClaudeApp: async (sessionId) => !!(await claudeApp.idOf(sessionId)),
+      folderOf: (cwd) => this.finder.folderOf(cwd),
+      show: (s, listed, folder) => this.showFound(s, listed, folder, listed.lastUsedAt),
+    });
+    const bring = async (sessionId: string) => {
+      const chat = await closed.bring(sessionId);
+      if (chat && this.now() - Date.parse(chat.closedAt!) >= CLOSED_STAYS_MS) this.leaveMap([chat]);
+      if (chat) void this.pastMessages(chat);
+    };
+    this.links = new Links(
+      {
+        store: this.store,
+        app: claudeApp,
+        closing: () => this.closing,
+        chats: () => [...this.chats.values()].filter((c) => this.accounts.get(c.accountId)?.provider === 'claude'),
+        left: () => this.leftChats(),
+        bring,
+        known: (id) => this.chats.has(id) || this.removed.has(id),
+        chatWith: (sessionId) => [...this.chats.values()].find((c) => c.sessionId === sessionId) ?? leftChat(sessionId),
+        saveChat: (chat) => this.saveChat(chat),
+        changed: (pair) => this.emit({ type: 'pair', pair }),
+        log: (line) => this.log(line),
+      },
+      options.openElsewhereCheckMs,
+    );
     this.peers = new PeerMessages({
+      app: claudeApp,
+      left: () => this.leftChats(),
+      bring,
       home: this.home,
       closing: () => this.closing,
       store: this.store,
       chats: () => [...this.chats.values()],
       accounts: () => [...this.accounts.values()],
-      saveMessage: (m) => this.saveMessage(m),
+      saveMessage: (m) => void this.saveMessage(m),
       offer: (chat, sessionId) => this.called.offer(chat, sessionId),
       log: (line) => this.log(line),
     });
@@ -698,13 +808,7 @@ export class Engine {
         getAccount: (id) => this.accounts.get(id),
         getAdapter: (p) => this.adapters[p],
         ownCli: (id) => this.ownCli(id),
-        endOwnCli: (chat) => {
-          const r = this.runtime(chat.id);
-          const proc = r.proc!;
-          this.letGo(chat, r);
-          r.killed = Promise.all([r.killed, this.end(chat.id, proc)]);
-          this.saveChat(chat);
-        },
+        endOwnCli: (chat) => this.endIdle(chat),
         locked: (chat) => {
           if (chat.state === 'stopped') this.stoppedOutside.add(chat.id);
           this.atLimit.clearLimit(chat, this.runtime(chat.id));
@@ -715,8 +819,11 @@ export class Engine {
           this.unreadable.ended(chat);
           this.freed(chat);
         },
+        skipped: (chat, since) => void this.pastMessages(chat, since),
         unreadable: (chat, lines) => this.unreadable.got(chat, lines, 'outside'),
+        used: (chat, by) => this.tally.used(chat, by),
         wrote: (chat, entries, model) => {
+          this.tally.read(chat, entries);
           const other = !!chat.found && !!model && this.setFoundModel(chat, model);
           const between = !chat.openElsewhere && entries.length > 0; // it ran outside while nobody looked
           if (between) ranOutside(chat, this.store.lastSeq(chat.id) - entries.length + 1, this.store.lastSeq(chat.id));
@@ -728,6 +835,7 @@ export class Engine {
         },
         saveChat: (chat) => this.saveChat(chat),
         emitChat: (chat) => this.emit({ type: 'chat', chat: { ...chat } }),
+        emit: (event) => this.emit(event),
         appendTranscriptAt: (chatId, at, item) => this.transcriptAt(chatId, at, item),
         markCompacted: (chatId) => {
           const chat = this.chats.get(chatId);
@@ -741,6 +849,32 @@ export class Engine {
         quietMs: this.quietMs,
       },
     );
+    this.sameWork = new SameWorkWatch(
+      {
+        store: this.store,
+        now: () => this.now(),
+        tasks: () => this.tasks.values(),
+        projects: () => this.projects.values(),
+        chat: (id) => this.chats.get(id),
+        repoOf: (repoPath) => this.repoOf(repoPath),
+        leadOf: (chat) => this.masterOf(chat.accountId, chat) ?? chat,
+        canTalk: (a, b) => !!usedAccount(a) && !!usedAccount(b) && !this.wallBetween(a, b),
+        saveMessage: (m) => void this.saveMessage(m),
+        takeBack: ({ id, to }) => {
+          const r = this.runtimes.get(to);
+          if (r?.given?.includes(id)) return false;
+          if (r) r.queue = r.queue.filter((d) => d.messageId !== id);
+          this.setMessageStatus(id, 'dropped', 'It changed or was over before the chat read it.');
+          return true;
+        },
+        emit: (list) => this.emit({ type: 'same_work', list }),
+        log: (line) => this.log(line),
+      },
+      options.sameWorkMs,
+    );
+    this.onEvent((event) => this.sameWork.saw(event));
+    // Of all accounts, also those kept separate: only the user searches.
+    this.search = new ChatSearcher({ store: this.store, chats: () => [...this.leftChats(), ...this.chats.values()].map((c) => c.id), log: (line) => this.log(line) });
     this.finder = new ChatFinder(
       {
         home: this.home,
@@ -750,7 +884,7 @@ export class Engine {
         busy: () => [...this.chats.values()].some((c) => c.state === 'working' && this.accounts.get(c.accountId)?.provider !== 'local'),
         started: this.started,
         chatWith: (accountId, sessionId) => this.chatWith(accountId, sessionId),
-        processes: options.processes ?? listProcesses,
+        processes: options.processes ?? processTable(),
         accounts: () => [...this.accounts.values()].filter((a) => a.provider !== 'local'),
         adapterOf: (a) => this.adapters[a.provider],
         foundChats: () => [...this.chats.values()].filter((c) => c.found),
@@ -761,8 +895,8 @@ export class Engine {
         show: async (session, chat, place) => (typeof place !== 'string' && this.called.ignored(session.sessionId) ? null : this.showFound(session, chat, place)),
         shown: (chat, session) => {
           const where = foundWhere(session);
-          if (chat.found !== where || chat.closedAt) {
-            chat.found = where;
+          if (chat.found !== where || chat.runsOn !== session.runsOn || chat.closedAt) {
+            Object.assign(chat, { found: where, runsOn: session.runsOn });
             if (chat.closedAt) chat.closedAt = this.iso(); // it may be closed again before the follower sees it open
             this.saveChat(chat);
           }
@@ -775,9 +909,10 @@ export class Engine {
         },
         drop: (chat) => {
           // A message to or from anything but another found chat is in no file of a CLI.
-          if (this.store.wroteWith(chat.id).some((id) => !(this.chats.get(id) ?? this.removed.get(id))?.found)) return false;
+          if (this.policy.keepRecord || this.store.wroteWith(chat.id).some((id) => !(this.chats.get(id) ?? this.removed.get(id))?.found)) return false;
           this.removed.delete(chat.id);
           this.store.deleteChat(chat.id);
+          this.links.dropped(chat.id);
           return true;
         },
         pastMessages: (chat) => this.pastMessages(chat),
@@ -833,7 +968,7 @@ export class Engine {
       runtime: (id) => this.runtime(id),
       accountOf: (chat) => this.accountOf(chat),
       adapterOf: (a) => this.adapters[a.provider],
-      rulesFor: (chat) => this.rulesFor(chat.projectId, chat.taskId),
+      rulesFor: (chat) => this.rulesOf(chat),
       doneText: (chat) => this.doneText(chat),
       heldByMerge: (chat) => this.heldByMerge(chat),
       atWork: (r) => this.atWork(r),
@@ -861,6 +996,24 @@ export class Engine {
       failPending: (id, reason) => this.failPending(id, reason),
       move: (chat, to, opts) => this.moveChatAccount(chat, to, { why: 'limit', start: false, ...opts }),
       within: (readings) => this.within(readings, this.readings.poll.timeoutMs + this.stopTimeoutMs),
+    });
+    this.sleep = new Sleep({
+      store: this.store,
+      chats: this.chats,
+      runtimes: this.runtimes,
+      now: () => this.now(),
+      account: (chat) => this.accounts.get(chat.accountId),
+      adapterOf: (a) => this.adapters[a.provider],
+      ownCli: (id) => this.ownCli(id),
+      holds: (chat) => {
+        const account = this.accountOf(chat);
+        const { id, taskId } = chat;
+        if (account.auth || this.cannotRun(account) || this.doneText(chat) || (taskId && this.setups.has(taskId))) return true;
+        return this.heldByMerge(chat) || this.shells.has(id) || this.atLimit.holdsStart(id) || this.atLimit.isAtLimit(id) || this.screens.isOpen(id);
+      },
+      end: (chat) => this.endIdle(chat),
+      who: (chat) => this.who(chat.id, chat),
+      log: (line) => this.log(line),
     });
     for (const acc of this.accounts.values()) {
       try {
@@ -944,11 +1097,12 @@ export class Engine {
       this.atLimit.load(chat);
     }
     this.freeTeams(this.chats.values());
+    this.policy.start(options.policyCheckMs);
     for (const m of this.store.messagesWithStatus(['queued'])) {
       if ((m.kind === 'ask' || m.kind === 'tell') && this.onlyAnswers(this.chats.get(m.from) ?? this.removed.get(m.from))) this.store.putMessage({ ...m, status: 'failed', statusReason: ORDER_DROPPED });
     }
     const left = this.store.listProcesses();
-    this.started.engineDied(left);
+    this.started.readCuts(left, () => this.closing, (err) => this.log(`reading what an engine that died left running failed: ${appError(err)}`));
     // What was on its way when the engine stopped. A restart spends no tokens, so nothing is started now: what no chat
     // has read goes in front of its next turn. A delivered ask whose answer never came was cut with its target's turn: it
     // failed, and the asker reads a note on its next turn instead of being woken.
@@ -997,7 +1151,32 @@ export class Engine {
         note(m, `${m.kind === 'ask' ? 'Your ask' : 'Your message'} to ${to ? `"${to.name}"` : 'the user'} was lost when the app closed${this.onlyAnswers(this.chats.get(m.from)) ? '' : '; ask again if you still need it'}. It said: ${m.text.slice(0, 300)}`);
       });
     }
+    this.tally = new Tally({
+      store: this.store,
+      now: () => this.now(),
+      chat: (id) => this.chats.get(id) ?? this.removed.get(id),
+      chats: () => this.chats.values(),
+      tasks: this.tasks,
+      provider: (id) => this.accounts.get(id)?.provider,
+      sessionFile: (id, sessionId, cwd) => {
+        const account = this.accounts.get(id);
+        return (account && this.adapters[account.provider]?.sessionFile?.(account, sessionId, cwd)) ?? null;
+      },
+      emit: (event) => this.emit(event),
+    });
+    this.onEvent((e) => this.tally.hears(e));
+    // A tell that still waits, or that a turn read which a limit cut, gets its reply later. Nothing comes of any other one.
+    for (const [id, state] of JSON.parse(this.store.setting('owedTells') ?? '[]') as [Id, 'owed' | 'waits' | 'limit'][]) {
+      const m = this.store.getMessage(id);
+      const chat = m && this.chats.get(m.to);
+      if (!chat || !['queued', 'delivered'].includes(m.status)) continue;
+      const r = this.runtime(chat.id);
+      if (m.status === 'queued' || this.atLimit.goesOnAlone(chat, r)) r.toldBy.set(id, state);
+      else if (this.chats.has(m.from)) note(m, `The app closed before "${chat.name}" had replied to your message, so no reply comes: ask it where things stand if you still need one. It said: ${m.text.slice(0, 300)}`);
+    }
+    this.keepTold();
     for (const p of this.emptyFound()) this.dropProject(p);
+    this.search.start();
     this.finder.start(); // first: what it read serves the follower's look too
     // What a CLI started ends with it, so the app looks once before that.
     const seen = Promise.race([this.finder.look(), new Promise((resolve) => setTimeout(resolve, LEFT_LOOK_MS).unref())]);
@@ -1007,7 +1186,9 @@ export class Engine {
     }
     this.outside.start();
     this.called.start();
+    this.sameWork.start();
     void seen.then(() => this.called.cut());
+    this.links.start();
     void this.pastOfEarlierImports();
     void this.betterNames().catch((err: unknown) => this.log(`naming the chats from outside failed: ${appError(err)}`));
   }
@@ -1036,6 +1217,13 @@ export class Engine {
   onEvent(listener: (event: EngineEvent) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  // An event as the windows get it. A line of a transcript can be a megabyte long, and was made into JSON to be stored.
+  textOf(event: EngineEvent): string {
+    if (event.type !== 'transcript') return JSON.stringify(event);
+    const { chatId, seq, at, item } = event.event;
+    return `{"type":"transcript","event":{"chatId":${JSON.stringify(chatId)},"seq":${seq},"at":${JSON.stringify(at)},"item":${this.store.itemText(item)}}}`;
   }
 
   private emit(event: EngineEvent): void {
@@ -1099,6 +1287,7 @@ export class Engine {
       Object.assign(known, { name: entry.name, look: entry.look, ...(entry.local ? { local: entry.local } : {}) });
       return null;
     }
+    if (entry.provider === 'grok' && !id && !this.grok.on) return null; // written into accounts.json by hand
     const isSecGem = entry.provider === 'gemini' && isSecondaryGemini(entry, this.home);
     const gemAudit = isSecGem ? inspectSecondaryGemini(entry, this.home) : null;
     const account: Account = {
@@ -1143,7 +1332,13 @@ export class Engine {
   /* ---------- guided setup, account sharing and cross-account isolation ---------- */
 
   private consentFor(account: Pick<Account, 'provider' | 'configDir'>): AccountConsentRecord | undefined {
-    return this.sharingConsent.accounts[normalizedAccountKey(account, this.home)];
+    const name = `${account.provider} ${account.configDir}`;
+    let key = this.accountKeys.get(name);
+    if (key === undefined) {
+      if (!this.accountKeys.size) setImmediate(() => this.accountKeys.clear());
+      this.accountKeys.set(name, (key = normalizedAccountKey(account, this.home)));
+    }
+    return this.sharingConsent.accounts[key];
   }
 
   private accountGroup(accountId: Id): string {
@@ -1158,7 +1353,7 @@ export class Engine {
   }
 
   private canChatsTalk(aId: Id, bId: Id): boolean {
-    return accountsCanTalk(aId, bId, this.chatsCrossAccount, (id) => this.accountGroup(id));
+    return !this.policy.crossing(aId, bId) && accountsCanTalk(aId, bId, this.chatsCrossAccount, (id) => this.accountGroup(id));
   }
 
   // Single gate for putting any chat's name, text or relationship into another chat (or into a brief for viewerAccountId).
@@ -1166,7 +1361,7 @@ export class Engine {
     if (!peer) return undefined;
     const chat = typeof peer === 'string' ? (this.chats.get(peer) ?? this.removed.get(peer)) : peer;
     if (!chat) return undefined;
-    return this.canChatsTalk(viewerAccountId, chat.accountId) ? chat : undefined;
+    return this.wallBetween(viewerAccountId, chat) ? undefined : chat;
   }
 
   // The chat that manages it, where this account may see that one. One that the app only shows started it, but manages
@@ -1202,20 +1397,57 @@ export class Engine {
   }
 
   private canAccountsMove(aId: Id, bId: Id): boolean {
-    return accountsCanMove(aId, bId, (id) => this.accountGroup(id));
+    return !this.policy.moving(aId, bId) && accountsCanMove(aId, bId, (id) => this.accountGroup(id));
   }
 
   private chatWallReason(fromAccountId: Id, toAccountId: Id): string | null {
     if (this.canChatsTalk(fromAccountId, toAccountId)) return null;
+    const company = this.policy.crossing(fromAccountId, toAccountId);
+    if (company) return company;
     if (this.isAccountSeparate(fromAccountId) || this.isAccountSeparate(toAccountId)) {
       return 'one of the accounts is kept separate';
     }
     return 'chats talking across accounts is off';
   }
 
+  // The same between two chats, or an account and one. A chat whose account nobody knows may be on any: no wall may stand
+  // between any of those and the other side.
+  private wallBetween(a: Chat | Id, b: Chat | Id): string | null {
+    const pair = this.firstPair(a, b, (x, y) => !this.canChatsTalk(x, y));
+    return pair && this.chatWallReason(...pair);
+  }
+
+  // Only what Keep separate says, whether chats talk across accounts or not: for what the app itself shows or takes over.
+  private keptApart(a: Side, b: Side): [Id, Id] | null {
+    return this.firstPair(a, b, (x, y) => !accountsCanMove(x, y, (id) => this.accountGroup(id)));
+  }
+
+  private firstPair(a: Side, b: Side, is: (x: Id, y: Id) => boolean): [Id, Id] | null {
+    const all = [...this.accounts.values(), ...this.removedAccounts.values()];
+    const others = accountsBehind(b, all);
+    for (const x of accountsBehind(a, all)) for (const y of others) if (is(x, y)) return [x, y];
+    return null;
+  }
+
+  // A chat that goes on in the app runs on the account of its folder: what was said in the Claude app on another one, or on
+  // one that nobody knows, comes along.
+  private assertNoWallToFolder(side: Exclude<Side, Id>, name: string): void {
+    const used = this.accountConfig(usedAccount(side) ?? '')?.name;
+    const where = used ? `"${name}" runs on ${used} in the Claude app` : `The app does not know on which account "${name}" runs in the Claude app`;
+    const moves = this.firstPair(side, side.accountId, (x, y) => !!this.policy.moving(x, y));
+    if (moves) throw new Error(`${where}, and ${this.policy.moving(...moves)}.`);
+    const pair = this.keptApart(side, side.accountId);
+    if (!pair) return;
+    const id = pair.find((x) => this.isAccountSeparate(x))!;
+    const apart = this.accountConfig(id)?.name;
+    const back = this.accounts.has(id) ? '' : `add ${apart} back to the app and `;
+    throw new Error(`${where}, and ${apart} is kept separate. Go on with it in the Claude app, or ${back}turn off "Keep it separate from the other accounts" for ${apart} in Setup.`);
+  }
+
   private moveWallReason(fromAccountId: Id, toAccountId: Id): string | null {
     if (this.canAccountsMove(fromAccountId, toAccountId)) return null;
-    return 'Cannot move chats across a separate account.';
+    const company = this.policy.moving(fromAccountId, toAccountId);
+    return company ? `Refused: ${company}.` : 'Cannot move chats across a separate account.';
   }
 
   setupState(): SetupState {
@@ -1226,7 +1458,7 @@ export class Engine {
     return {
       completedAt: this.setupCompletedAt,
       openedAt: this.setupOpenedAt,
-      chatsCrossAccount: this.chatsCrossAccount,
+      chatsCrossAccount: this.chatsCrossAccount && this.policy.acrossAccounts,
       accounts,
       unusableFolders: unusableAccountFolders(
         this.home,
@@ -1246,7 +1478,7 @@ export class Engine {
     const tells = m.from !== 'app' ? [m.from] : (m.parts?.flatMap((p) => p.about) ?? (asked && asked.from !== reader.id ? [asked.from, asked.to] : []));
     for (const id of tells) {
       const chat = this.chats.get(id) ?? this.removed.get(id);
-      if (chat && !this.canChatsTalk(reader.accountId, chat.accountId)) return chat;
+      if (chat && this.wallBetween(reader, chat)) return chat;
     }
     return undefined;
   }
@@ -1260,7 +1492,7 @@ export class Engine {
     for (const m of this.store.queuedTo(chat.id)) {
       const other = given.has(m.id) ? undefined : this.walledIn(chat, m);
       if (!other) continue;
-      const wall = this.chatWallReason(chat.accountId, other.accountId)!;
+      const wall = this.wallBetween(chat, other)!;
       const reason = why ?? `${wall[0]!.toUpperCase()}${wall.slice(1)}.`;
       const d = r?.queue.find((q) => q.messageId === m.id);
       this.store.atomic(() => {
@@ -1297,7 +1529,11 @@ export class Engine {
   // A wall went up, or a chat moved across one: ends the open asks and requests between chats that can no longer talk, tells
   // both sides, and drops what is on its way.
   private closeWalledAsks(why: string): void {
+    // Most often no wall stands anywhere, and when an account is full, many chats move at once.
+    if (this.chatsCrossAccount && [...this.accounts.keys(), ...this.removedAccounts.keys()].every((id) => this.accountGroup(id) === 'default')) return;
     this.called.prune();
+    const asks = new Map<Id, AskRec[]>(); // by who is asked
+    for (const x of this.runtimes.values()) for (const rec of [...x.outgoing, ...x.left]) asks.set(rec.to, [...(asks.get(rec.to) ?? []), rec]);
     for (const target of this.chats.values()) {
       const tr = this.runtimes.get(target.id);
       if (!tr) continue;
@@ -1310,7 +1546,7 @@ export class Engine {
         ...[tr, ...(held ? [held] : [])].flatMap((x) => [...x.turnWaiters, ...x.questions, ...x.during.map((y) => y.rec)]),
         ...[...tr.jobs, ...(held?.activeJobs ?? [])].flatMap((j) => j.askers),
         ...tr.queue.flatMap((d) => d.waiter ?? []),
-        ...[...this.runtimes.values()].flatMap((x) => [...x.outgoing, ...x.left]).filter((rec) => rec.to === target.id),
+        ...(asks.get(target.id) ?? []),
       ]);
       for (const rec of recs) {
         const asker = this.chats.get(rec.from);
@@ -1354,7 +1590,7 @@ export class Engine {
       };
     }
     if (!target.newAccount) throw new Error('Sharing plan target needs accountId or newAccount.');
-    if (target.newAccount.provider === 'local') throw new Error('Local accounts are added directly, not queued for sharing.');
+    if (target.newAccount.provider === 'local' || target.newAccount.provider === 'grok') throw new Error('An account that shares nothing is added directly, not queued for sharing.');
     const name = target.newAccount.name.trim();
     if (!name || name.length > 60) throw new Error('An account needs a name of 1 to 60 characters.');
     const bad = nameProblem(name);
@@ -1423,6 +1659,8 @@ export class Engine {
     chatsCrossAccount?: boolean,
     completeSetup?: boolean,
   ): Promise<ApplySharingResult> {
+    if (!this.policy.acrossAccounts) chatsCrossAccount = undefined; // the window sends what holds; the user's own choice stays
+    for (const { target } of requests) if (target.newAccount) this.policy.accountName(target.newAccount.name, null, target.newAccount.provider);
     const cross = chatsCrossAccount ?? this.chatsCrossAccount;
     const resolved = requests.map((req) => {
       const info = this.resolvePlanTarget(req.target);
@@ -1673,11 +1911,17 @@ export class Engine {
       if (chat.accountId !== accountId) continue;
       const r = this.runtimes.get(chat.id);
       if (!r?.proc || r.inTurn || this.atWork(r) || r.starting) continue;
-      const proc = r.proc;
-      this.letGo(chat, r);
-      r.killed = Promise.all([r.killed, this.end(chat.id, proc)]);
-      this.saveChat(chat);
+      this.endIdle(chat);
     }
+  }
+
+  // Ends a CLI between turns. Its chat stays as it is: the next message starts one again in the same session, once this one is gone.
+  private endIdle(chat: Chat): void {
+    const r = this.runtime(chat.id);
+    const proc = r.proc!;
+    this.letGo(chat, r);
+    r.killed = Promise.all([r.killed, this.end(chat.id, proc)]);
+    this.saveChat(chat);
   }
 
   // One label per model id: CLIs of different accounts name the same model "Sonnet" or "Sonnet 5.5".
@@ -1754,14 +1998,19 @@ export class Engine {
       removedChats: [...this.removed.values()].map((c) => (c.found && this.removedProjects.has(c.projectId) ? { ...c, found: null } : c)),
       messages: this.store.messagesBefore(null, SNAPSHOT_MESSAGES),
       messagesHidden: Math.max(0, this.store.countMessages() - SNAPSHOT_MESSAGES),
-      pairs: this.store.listPairs(),
+      pairs: this.links.list(),
       rules: [...this.rules.values()],
       accountsFile: this.accountsFile,
       ownScreen: this.ownScreen,
+      grokOn: this.grok.on,
       loopBrake: this.loopBrake,
       showOpenChats: this.showOpenChats,
+      openWith: this.opener?.offered(),
       apiKeySet: 'ANTHROPIC_API_KEY' in process.env,
       setup: this.setupState(),
+      ...this.tally.state(),
+      sameWork: this.sameWork.list,
+      policy: this.policy.state(),
     };
   }
 
@@ -1777,13 +2026,18 @@ export class Engine {
   // Each stop() gets stopTimeoutMs; a stop that hangs is left behind (the contract has no kill).
   async shutdown(): Promise<void> {
     this.closing = true;
+    this.search.shutdown();
     this.outside.shutdown();
     this.called.shutdown();
     this.finder.shutdown();
+    this.links.shutdown();
+    const looked = this.sameWork.shutdown();
     clearInterval(this.quietTimer);
+    this.policy.stop();
     for (const t of this.mergeTimers) clearInterval(t);
     this.readings.shutdown();
-    const setupsStopped = Promise.all([this.stopSetups(), this.endShells(() => true, 'The app closed'), this.auth.shutdown()]); // side by side with the chats' stops: both fit the app's shutdown budget
+    this.tally.shutdown();
+    const setupsStopped = Promise.all([this.stopSetups(), this.endShells(() => true, 'The app closed'), this.auth.shutdown(), recordEnds(this.store)]); // side by side with the chats' stops: both fit the app's shutdown budget
     await Promise.all(
       [...this.runtimes.entries()].map(async ([id, r]) => {
         // Open asks keep their status: the next start fails them and leaves their askers a note.
@@ -1811,7 +2065,7 @@ export class Engine {
         await Promise.all([this.within(r.killed), proc && this.end(id, proc)]);
       }),
     );
-    await setupsStopped;
+    await Promise.all([setupsStopped, looked]);
   }
 
   // The promise's value, or undefined when it takes longer than `ms`.
@@ -1926,7 +2180,9 @@ export class Engine {
   }
 
   private saveMessage(message: Message): Message {
+    const first = !this.store.hasMessage(message.id);
     this.store.putMessage(message);
+    if (first) this.links.wrote(message);
     if (message.kind !== 'shell') this.emit({ type: 'message', message: { ...message } });
     if (message.status === 'failed') this.logFailed(message);
     return message;
@@ -1952,7 +2208,12 @@ export class Engine {
 
   // A turn whose CLI cannot say any more that it ended. Goes in front of the note or error that tells the user.
   private endsCut(chatId: Id, cut: TurnCut): void {
-    this.transcript(chatId, { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null, cut });
+    this.transcript(chatId, { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null, cut, ...this.ranOn(chatId) });
+  }
+
+  private ranOn(chatId: Id): { ranOn?: { accountId: Id; model: string } } {
+    const chat = this.chats.get(chatId);
+    return chat ? { ranOn: { accountId: chat.accountId, model: chat.model } } : {};
   }
 
   private transcriptAt(chatId: Id, at: string, item: TranscriptItem): void {
@@ -1961,19 +2222,6 @@ export class Engine {
       this.log(`${this.who(chatId)} asks for permission: ${/^[\w.:-]{1,100}$/.test(item.tool) ? item.tool : 'a tool without a name'} (request ${item.requestId.slice(-8)})`);
     } else if (item.type === 'permission_closed') this.log(`${this.who(chatId)}: request ${item.requestId.slice(-8)} was answered on its screen or withdrawn`);
     this.emit({ type: 'transcript', event: this.store.appendTranscript(chatId, at, item) });
-  }
-
-  private lastTranscriptAt(chatId: Id): string | null {
-    let after = 0;
-    let last: string | null = null;
-    for (;;) {
-      const batch = this.store.transcriptAfter(chatId, after, 2000);
-      if (!batch.length) return last;
-      const tail = batch[batch.length - 1]!;
-      last = tail.at;
-      after = tail.seq;
-      if (batch.length < 2000) return last;
-    }
   }
 
   private runtime(chatId: Id): Runtime {
@@ -2178,16 +2426,71 @@ export class Engine {
     return `${this.header(from)}\n${summary ? `${USER_LINE}${summary}\n` : ''}${text}`;
   }
 
-  rulesFor(projectId: Id, taskId: Id | null): MergedRules {
-    return mergeRules([
+  // cwds: where its chat works, when that may be another folder than the project's.
+  rulesFor(projectId: Id, taskId: Id | null, ...cwds: string[]): MergedRules {
+    const merged = mergeRules([
       this.rules.get('app'),
       this.rules.get(`project:${projectId}`),
       taskId ? this.rules.get(`task:${taskId}`) : undefined,
     ]);
+    const rules = { ...merged, closed: { grok: this.grok.refusal(projectId, this.projects) } };
+    const policy = this.policy.at(projectId, taskId, ...cwds);
+    return policy ? { ...rules, policy, mayPublish: rules.mayPublish && this.policy.mayPush(policy) } : rules;
+  }
+
+  private rulesOf(chat: Chat): MergedRules {
+    return this.rulesFor(chat.projectId, chat.taskId, ...(this.policy.on ? [chat.cwd, ...this.cameFrom(chat)] : []));
+  }
+
+  // The folders that a chat was in before it was taken into another one: what it knows from there stays under their rules.
+  // Kept for the chat, and for each of its sessions, which can come into the app again as another chat.
+  private cameFrom(chat: Pick<Chat, 'id' | 'sessionId'>): string[] {
+    return [chat.id, chat.sessionId].flatMap((id) => (id ? (JSON.parse(this.store.setting(`from:${id}`) ?? '[]') as string[]) : []));
+  }
+
+  private keepFrom(chat: Chat, folders: string[]): void {
+    const from = [...new Set([...this.cameFrom(chat), ...folders])].filter((f) => f !== chat.cwd);
+    if (from.length) for (const id of [chat.id, chat.sessionId]) if (id) this.store.putSetting(`from:${id}`, JSON.stringify(from));
+  }
+
+  // Why the user may not type this on a chat's screen, or null. What asks them something there always gets its answer.
+  private refusesTyped(id: Id): string | null {
+    const chat = this.policy.on ? this.chats.get(id) : undefined;
+    const r = this.runtimes.get(id);
+    if (!chat || !r) return null;
+    if (r.inTurn && (this.policy.broken || chat.screenWaits || r.needsPermission || r.userQuestions.size)) return null;
+    const now = r.inTurn && this.policy.refusal(chat);
+    const why = now ? `Refused: ${now}.` : r.inTurn ? null : this.policy.holds(chat);
+    const stale = why ? null : this.policy.stale(chat);
+    if (!stale) return why;
+    if (r.inTurn) return `Wait for the end of this turn: ${stale}.`;
+    if (!r.starting && !r.interrupting) this.restartProcess(chat, r);
+    return `The app starts this chat again, because ${stale}. Type it again in a moment.`;
+  }
+
+  // Before a turn that the CLI has begun by itself, or with what the user typed there: where the company's rules forbid it,
+  // the CLI ends, as nothing else would stop it.
+  private mayGoOn(chat: Chat, r: Runtime, text: string | null): boolean {
+    const why = this.policy.on ? this.policy.holds(chat) : null;
+    const stale = why || !this.policy.on ? null : this.policy.stale(chat);
+    if (!why && !stale) return true;
+    if (text !== null) this.queueUser(r, this.fromUser(chat, text));
+    if (stale) {
+      this.transcript(chat.id, { type: 'note', text: `Started again before its next turn, because ${stale}.` });
+      this.restartProcess(chat, r);
+      return false;
+    }
+    const proc = r.proc!;
+    this.letGo(chat, r);
+    r.killed = Promise.all([r.killed, this.end(chat.id, proc)]);
+    this.failPending(chat.id, why!);
+    this.saveChat(chat);
+    return false;
   }
 
   // Why chats on this account cannot run now, or null: no adapter for its provider, its CLI is missing, signed out, or signing out.
   private cannotRun(account: Account): string | null {
+    if (account.provider === 'grok' && !this.grok.on) return `${GROK_OFF}, so chats on ${account.name} cannot run.`;
     if (!this.adapters[account.provider]) return `No ${account.provider} adapter is available in this app, so chats on ${account.name} cannot run.`;
     if (account.auth?.kind === 'signing_out') return `Chats on ${account.name} cannot run while it is signing out.`;
     const problem = accountProblem(account);
@@ -2211,7 +2514,7 @@ export class Engine {
     const moves = (chat: Chat, model: string | null) =>
       !chat.openElsewhere && !chat.found && !this.isAccountSeparate(accountId) &&
       !!pickHandoverAccount({
-        rules: this.rulesFor(chat.projectId, chat.taskId), currentAccountId: accountId, currentProvider: account.provider, accounts: this.accounts, limits: this.limits,
+        rules: this.rulesOf(chat), currentAccountId: accountId, currentProvider: account.provider, accounts: this.accounts, limits: this.limits,
         triedAccounts: new Set(), cannotRun: (a) => this.cannotRun(a), isWalled: (from, to) => !this.canAccountsMove(from, to), now: this.now(),
         requiredModel: model, currentModel: chat.model, currentEffort: chat.effort,
       });
@@ -2234,12 +2537,12 @@ export class Engine {
       parent,
       coder,
       realHome: this.home,
-      isolated: !this.chatsCrossAccount || this.isAccountSeparate(chat.accountId),
+      isolated: !this.chatsCrossAccount || !this.policy.acrossAccounts || this.isAccountSeparate(chat.accountId),
     });
   }
 
   private ruledFor(chat: Chat): Parameters<typeof ruleLines>[0] {
-    const rules = this.rulesFor(chat.projectId, chat.taskId);
+    const rules = this.rulesOf(chat);
     const canReachLocal = [...this.accounts.values()].some((a) => a.provider === 'local' && this.canChatsTalk(chat.accountId, a.id));
     const localFirst = rules.localFirst && canReachLocal && !this.onlyAnswers(chat);
     return { chat, task: chat.taskId ? this.tasks.get(chat.taskId) : undefined, mayPublish: rules.mayPublish, localFirst, rulesText: rules.text };
@@ -2289,7 +2592,7 @@ export class Engine {
       const turn = this.inLine();
       if (turn) await turn;
       if (r.startGen !== gen) throw new Error('Stopped before it started.');
-      const blocked = this.cannotRun(account);
+      const blocked = this.cannotRun(account) ?? this.rulesFor(chat.projectId, chat.taskId).closed?.[account.provider];
       if (blocked) throw new Error(blocked);
       this.settleFork(chat);
       let handoff = this.store.handoff(chat.id);
@@ -2329,7 +2632,7 @@ export class Engine {
       if (r.pendingStart) {
         const pending = r.pendingStart;
         r.pendingStart = null;
-        const rules = this.rulesFor(chat.projectId, chat.taskId);
+        const rules = this.rulesOf(chat);
         const effectiveEffort =
           pending.fromTool && !chat.effortByUser && rules.defaults.effort && pending.effort && isAbove(pending.effort, rules.defaults.effort)
             ? rules.defaults.effort
@@ -2343,13 +2646,20 @@ export class Engine {
           this.saveChat(chat);
         }
       }
+      if (this.policy.on) {
+        const why = await this.policy.mayStart(chat, account);
+        if (r.startGen !== gen) throw new Error('Stopped before it started.');
+        if (why) throw new Error(`${why}.`);
+      }
       Object.assign(runs, { model: chat.model, effort: chat.effort, permissionMode: chat.permissionMode });
+      const forbids = this.policy.starting(chat);
       const start = adapter.start({
         account,
         cwd: chat.cwd,
         repoPath: this.projects.get(chat.projectId)?.repoPath,
         ...runs,
         readOnly: !chat.isCoder,
+        ...(this.policy.on ? { forbids } : {}),
         resumeSessionId: fork ? fork.sourceSessionId : chat.sessionId,
         ...(fork ? { forkSession: true, movedHere: fork.sourceAccountId !== account.id } : {}),
         sessionCostUsd: this.sessionCostFor(account, chat, fork),
@@ -2481,6 +2791,7 @@ export class Engine {
     return Promise.all(set.map((apply) => apply()))
       .then((done) => {
         if (done.includes('restart')) r.restart = true;
+        else this.policy.took(chat, { model, mode: permissionMode });
       })
       .catch((err: unknown) => this.log(`setting what changed while ${this.who(chat.id, chat)} started failed: ${appError(err)}`))
       .then(() => (r.proc === proc ? (this.setLate(chat, r, proc, { model, effort, permissionMode }) ?? undefined) : undefined));
@@ -2499,6 +2810,9 @@ export class Engine {
         return;
       case 'unreadable':
         this.unreadable.got(chat, event.lines, proc.screen ? 'screen' : 'plain');
+        return;
+      case 'used':
+        this.tally.used(chat, event.by);
         return;
       case 'works':
         this.tookUp(chat, r);
@@ -2528,10 +2842,13 @@ export class Engine {
         return;
       }
       case 'settings': {
+        const before = chat.model;
         if (event.model) chat.model = this.modelOf(chat, event.model);
         if (event.effort) Object.assign(chat, { effort: event.effort, effortByUser: true });
         if (event.permissionMode) this.setMode(chat, event.permissionMode);
+        this.policy.took(chat, { ...(event.model ? { model: chat.model } : {}), ...(event.permissionMode ? { mode: event.permissionMode } : {}) });
         this.saveChat(chat);
+        this.policy.obey(chat, before);
         return;
       }
       case 'waits':
@@ -2621,8 +2938,10 @@ export class Engine {
           costUsd: event.usage.costUsd,
           inputTokens: event.usage.inputTokens,
           outputTokens: event.usage.outputTokens,
+          ...this.ranOn(chatId),
           ...cutAs(this.atLimit.cutsTurn(chat) ? 'limit' : r.interrupting || event.error === INTERRUPTED_HERE ? 'interrupted' : r.refusalStopped ? 'stopped' : event.error ? 'error' : null),
         });
+        this.tally.turn(chat, event.usage, !!event.resultText.trim() && !r.commandTurn);
         this.onTurnEnd(chat, r, event);
         if (chat.taskId) {
           // Only the coder's turns (its subagents' edits come through it) say where the code is.
@@ -2727,7 +3046,7 @@ export class Engine {
     r.aside = false;
     if (chat.step?.text.startsWith('Waiting for ')) this.showStep(chat, null);
     this.releaseLocalSlot(chat.id);
-    if (r.agents.stop()) this.showAgents(chat, r);
+    if (r.agents.stop(r.stopping)) this.showAgents(chat, r);
     if (r.over) this.settleSoon(chat, r);
   }
 
@@ -2741,6 +3060,7 @@ export class Engine {
 
   private restartIfFree(chat: Chat, r: Runtime): boolean {
     if (!r.restart || !r.proc || this.atWork(r) || r.interrupting || this.closing || r.proc.canRestart?.() === false) return false;
+    if (this.policy.on && this.policy.refusal(chat)) return false; // it could not start again
     this.restartProcess(chat, r);
     return true;
   }
@@ -2818,6 +3138,8 @@ export class Engine {
       this.restartProcess(chat, r);
       return;
     }
+    const from = this.cameFrom(chat);
+    if (from.length) this.store.putSetting(`from:${sessionId}`, JSON.stringify([...new Set([...from, ...this.cameFrom({ id: chat.id, sessionId })])]));
     const handoff = this.store.handoff(chat.id);
     if (handoff?.fork) {
       // Expected --fork-session: keep the handoff until the new session's .jsonl is actually on disk.
@@ -2873,7 +3195,7 @@ export class Engine {
   }
 
   private defaultModelFor(account: Account, rules: MergedRules): string {
-    const listed = account.models;
+    const listed = account.models.filter((m) => !policyModel(rules.policy, account, m.id));
     if (listed.length) {
       const localDefault =
         account.provider === 'local' && account.local?.defaultModel
@@ -2897,7 +3219,7 @@ export class Engine {
     const raw = wantedModel?.trim() || '';
     let model: string;
     if (!raw) model = this.defaultModelFor(account, rules);
-    else if (raw === 'default') model = listed.some((m) => m.id === 'default') ? 'default' : this.defaultModelFor(account, rules);
+    else if (raw === 'default') model = listed.some((m) => m.id === 'default') && !policyModel(rules.policy, account, 'default') ? 'default' : this.defaultModelFor(account, rules);
     else if ((!listed.length || checkOtherProviderWhenListed) && this.isOtherProviderModel(account, raw)) model = this.defaultModelFor(account, rules);
     else model = raw;
     const effort = account.provider === 'local' || !wantedEffort || !listed.length ? null : effortUpTo(wantedEffort, account, model);
@@ -3297,7 +3619,7 @@ export class Engine {
 
   private showAgents(chat: Chat, r: Runtime): void {
     chat.agents = r.agents.shown;
-    this.emit({ type: 'chat', chat: { ...chat } });
+    this.emit(r.agents.news(chat));
     if (!r.inTurn) this.betweenTurns(chat, r);
   }
 
@@ -3407,6 +3729,7 @@ export class Engine {
       }
       this.tellQuiet(chat, r);
     }
+    this.sleep.look();
   }
 
   private tellQuiet(chat: Chat, r: Runtime): void {
@@ -3596,6 +3919,7 @@ export class Engine {
     if (chat.accountId === toAccount.id) return { ...chat };
     const moveWall = this.moveWallReason(chat.accountId, toAccount.id);
     if (moveWall) throw new Error(moveWall);
+    if (opts.why === 'limit' && toAccount.provider === 'grok' && this.accountOf(chat).provider === 'grok') throw new Error('Only the user moves a chat between two Grok accounts.');
     if (this.atLimit.isMoving(chat.id)) throw new Error(`"${chat.name}" is already moving to another account.`);
     const done = this.doneText(chat);
     if (done) throw new Error(done);
@@ -3610,7 +3934,7 @@ export class Engine {
     if (this.atWork(r) || r.interrupting) throw new Error('Wait for its turn to end, or stop it first.');
     if (r.userQuestions.size > 0) throw new Error('Answer or skip its question first, or stop it.');
     if (r.permissionRequests.size > r.pairs.size) throw new Error('Wait for its permission request to be answered, or stop it first.');
-    this.assertAllowed(chat.projectId, chat.taskId, toAccount);
+    this.assertAllowed(chat.projectId, chat.taskId, toAccount, chat.cwd, ...this.cameFrom(chat));
     this.assertRunnable(toAccount);
     this.assertMayMove(chat, toAccount);
 
@@ -3632,6 +3956,7 @@ export class Engine {
         r.killed = Promise.all([r.killed, started.then((p) => p && this.end(chat.id, p))]);
       }
       await r.killed;
+      const code = await this.codeFacts(chat);
       const turn = this.inLine();
       if (turn) await turn;
 
@@ -3647,7 +3972,7 @@ export class Engine {
       if (chat.accountId === freshTo.id) return { ...chat };
       const moveWallAfter = this.moveWallReason(chat.accountId, freshTo.id);
       if (moveWallAfter) throw new Error(moveWallAfter);
-      this.assertAllowed(chat.projectId, chat.taskId, freshTo);
+      this.assertAllowed(chat.projectId, chat.taskId, freshTo, chat.cwd, ...this.cameFrom(chat));
       this.assertRunnable(freshTo);
       this.assertMayMove(chat, freshTo);
 
@@ -3674,7 +3999,7 @@ export class Engine {
 
       let nextLeft = [...(prevHandoff?.geminiLeft ?? [])];
 
-      const briefSource: BriefSource = { fromAccountId: fromAccount.id, srcAccountId: srcAccount.id, srcSessionId, why: opts.why };
+      const briefSource: BriefSource = { fromAccountId: fromAccount.id, srcAccountId: srcAccount.id, srcSessionId, why: opts.why, code };
       const buildFallbackBrief = (): { hasHistory: boolean; brief: string } =>
         this.buildSafeBrief(
           chat,
@@ -3685,6 +4010,7 @@ export class Engine {
           opts.why,
           r,
           !!prevHandoff?.brief || !!prevHandoff?.geminiCopy?.fallbackBrief,
+          code,
         );
 
       let mode: 'fork' | 'brief' = 'brief';
@@ -3792,15 +4118,17 @@ export class Engine {
         if (hasHistory && built.brief) nextHandoff = { brief: built.brief, briefSource };
       }
 
-      const mapped = mapModelAndEffort(fromAccount, freshTo, chat.model, chat.effort, this.rulesFor(chat.projectId, chat.taskId));
-      const nextPermissionMode: PermissionMode =
+      const { policy, ...ruled } = this.rulesOf(chat);
+      const mapped = mapModelAndEffort(fromAccount, freshTo, chat.model, chat.effort, ruled);
+      mapped.model = allowedModel(policy, freshTo, mapped.model);
+      const nextPermissionMode: PermissionMode = allowedMode(policy, freshTo.provider,
         freshTo.provider === 'local' && chat.permissionMode === 'auto'
           ? chat.isCoder
             ? 'accept_edits'
             : 'manual'
           : freshTo.provider === 'gemini' && chat.permissionMode === 'accept_edits'
             ? 'manual'
-            : chat.permissionMode;
+            : chat.permissionMode);
       this.releaseLocalSlot(chat.id, fromAccount.id);
       this.store.atomic(() => {
         this.saveHandoff(chat.id, { ...(nextHandoff ?? {}), ...(nextLeft.length ? { geminiLeft: nextLeft } : {}) });
@@ -3890,12 +4218,14 @@ export class Engine {
     why: 'user' | 'limit',
     r: Runtime,
     hasExtraHistory = false,
+    code?: CodeFacts,
   ): { hasHistory: boolean; brief: string } {
     const viewerAccountId = toAccount.id;
     const wall = this.hasWall(viewerAccountId);
     const unread = this.store.queuedTo(chat.id);
     const ownCalls = new Set<string>();
-    const transcript = this.store.lastTranscriptEvents(chat.id, 120).filter(({ item }) => {
+    const records = briefRecords(this.store, chat.id);
+    const maySee = ({ item }: TranscriptEvent): boolean => {
       if (item.type === 'user_text') {
         // What it has not read yet comes to it by itself.
         if (unread.some((m) => m.from === item.from && (item.from === 'user' ? item.text === m.text : item.text.includes(m.text)))) return false;
@@ -3910,8 +4240,11 @@ export class Engine {
         return own;
       }
       if (item.type === 'tool_result') return ownCalls.has(item.callId);
-      return item.type !== 'note' && item.type !== 'error' && !(item.type === 'user_text' && item.from === 'app');
-    });
+      return !['note', 'error', 'subagent', 'permission_request'].includes(item.type) && !(item.type === 'user_text' && item.from === 'app');
+    };
+    const transcript = records.events.filter(maySee);
+    const [first] = records.orders.events;
+    const orders = { ...records.orders, events: records.orders.events.filter(maySee), fromStart: records.orders.fromStart && !!first && maySee(first) };
     const historyPath = this.historyFileOf(srcAccount, srcSessionId, chat.cwd);
     // A CLI on a screen names its session before any turn; notes and errors of the app are no history either.
     const anyHistory =
@@ -3937,8 +4270,9 @@ export class Engine {
       const m = this.store.getMessage(a.messageId);
       openAsks.push({ direction: 'incoming', peerName: peer.name, text: m?.text ?? '' });
     }
-    const recentMessages = this.store
-      .recentMessagesOf(chat.id, 12)
+    // Its last words with others, and all that is still on its way to them. The user's own words stand in the orders.
+    const recent = this.store.recentMessagesOf(chat.id, 12).filter((m) => m.from !== 'user');
+    const recentMessages = [...sentUnread(this.store, chat.id).filter((m) => !recent.some((x) => x.id === m.id)), ...recent]
       .filter((m) => !(m.to === chat.id && m.status === 'queued') && !(m.parts && m.status === 'failed')) // a failed one lives on in parts
       .filter((m) => !(wall && m.from === 'app' && !m.parts && !m.replyTo) && this.visibleMessage(viewerAccountId, m))
       .map((m) => ({
@@ -3947,7 +4281,10 @@ export class Engine {
         text: m.parts ? this.visibleParts(viewerAccountId, m.parts).map((p) => p.text).join('') : m.text,
         at: m.at,
         byLocal: m.byLocal,
+        ...(m.from === chat.id ? { to: nameOf(m.to) } : {}),
+        ...(m.from !== chat.id ? {} : m.status === 'queued' ? { state: 'not read yet' } : m.status === 'failed' ? { state: 'not delivered' } : m.kind === 'tell' && !hasReply(this.store, m.id) ? { state: 'delivered, no reply so far' } : {}),
       }));
+    const rules = this.rulesFor(chat.projectId, chat.taskId);
     const brief = buildHandoverBrief(
       {
         chat,
@@ -3960,7 +4297,12 @@ export class Engine {
         openAsks,
         recentMessages,
         ranLocal: this.ranLocal(chat),
+        waiting: unread.filter((m) => m.from === 'user' || (m.from !== 'app' && !!this.visiblePeer(viewerAccountId, m.from))).length,
         transcript,
+        partial: records.partial,
+        orders,
+        code,
+        rules: { text: rules.text, mayPublish: rules.mayPublish },
         historyPath,
         why,
       },
@@ -3978,12 +4320,22 @@ export class Engine {
     const account = this.accountOf(chat);
     const from = (src && this.accounts.get(src.fromAccountId)) ?? account;
     const read = (src && this.accountConfig(src.srcAccountId)) ?? from;
-    return this.buildSafeBrief(chat, from, account, read, src?.srcSessionId ?? null, src?.why ?? 'user', r, true).brief;
+    return this.buildSafeBrief(chat, from, account, read, src?.srcSessionId ?? null, src?.why ?? 'user', r, true, src?.code).brief;
+  }
+
+  // What git says of a coder's worktree, once the app has settled where its code is.
+  private async codeFacts(chat: Chat): Promise<CodeFacts | undefined> {
+    if (!chat.isCoder || !chat.taskId) return undefined;
+    const check = this.codeChecks.get(chat.taskId);
+    if (check) await Promise.race([check, delay(CODE_WAIT_MS, undefined, { ref: false })]);
+    const task = this.tasks.get(chat.taskId);
+    const folder = task?.codeWorktreePath ?? task?.worktreePath;
+    return task && folder ? readCode(folder, task.baseBranch, this.iso()) : undefined;
   }
 
   // Where a previous session's full history lives on disk, only if the file actually exists.
   private historyFileOf(account: Pick<Account, 'provider' | 'configDir'>, sessionId: string | null, cwd: string): string | null {
-    if (!sessionId || account.provider === 'local') return null;
+    if (!sessionId || account.provider === 'local' || account.provider === 'grok') return null; // where Grok 2 keeps it stands nowhere
     if (account.provider === 'claude') return findTranscript(claudeConfigRoot(account, this.home), sessionId, cwd)?.file ?? null;
     const p = logOf(geminiBrainDir(account, this.home), sessionId);
     return existsSync(p) ? p : null;
@@ -4016,10 +4368,11 @@ export class Engine {
         r.killed = Promise.all([r.killed, started.then((p) => p && this.end(chat.id, p))]);
       }
       await r.killed;
-      const built = this.buildSafeBrief(chat, account, account, account, chat.sessionId, 'user', r);
+      const code = await this.codeFacts(chat);
+      const built = this.buildSafeBrief(chat, account, account, account, chat.sessionId, 'user', r, false, code);
       const hasHistory = built.hasHistory;
       const brief = built.brief;
-      const briefSource: BriefSource = { fromAccountId: account.id, srcAccountId: account.id, srcSessionId: chat.sessionId, why: 'user' };
+      const briefSource: BriefSource = { fromAccountId: account.id, srcAccountId: account.id, srcSessionId: chat.sessionId, why: 'user', code };
       const defaultCtx =
         account.models.find((m) => m.id === chat.model)?.contextWindow ??
         (account.provider === 'local' ? account.local?.contextWindow ?? DEFAULT_LOCAL_CONTEXT_WINDOW : null);
@@ -4288,12 +4641,19 @@ export class Engine {
     const r = this.runtime(chatId);
     this.dropOrders(r);
     if (this.atLimit.holdsBack(chat, r)) return;
+    if (this.policy.on && r.proc && !r.inTurn && !r.starting && !r.interrupting && r.queue.some((d) => !d.restored) && this.policy.refusal(chat)) {
+      const now = r.queue.filter((d) => !d.restored); // it came while the last turn ran
+      r.queue = r.queue.filter((d) => d.restored);
+      for (const d of now) this.deliver(chat, d); // refused there
+      return;
+    }
     if (!r.proc || r.inTurn || r.starting || r.interrupting || this.restartIfFree(chat, r)) return;
     this.dropWalled(chat);
     // What is restored goes in with the next message and starts no turn. A slash command must be a whole prompt: it gets its
     // own turn first, after the user's messages from before it. Not what just failed: it would fail for ever.
     let i = r.queue.findIndex((d) => !d.restored);
     if (i < 0) return;
+    if (this.policy.on && this.policy.stale(chat)) return this.restartProcess(chat, r); // also with a draft or a background task there: no turn starts as it runs now
     if (!this.acquireLocalSlot(chat)) return;
     const command = r.queue.findIndex((d, n) => (d.restored ? !r.failed.has(d.messageId) : n === i) && slashName(d.text));
     if (command >= 0) i = r.queue.slice(0, command).findLastIndex((d) => d.from === 'user' && !d.shell && !slashName(d.text) && !r.failed.has(d.messageId));
@@ -4378,6 +4738,7 @@ export class Engine {
     r.turnWaiters = [d, ...restored, ...also].flatMap((q) => q.waiter ?? []);
     r.given = all.flatMap((q) => q.messageId ?? []);
     for (const id of r.given) if (!r.toldBy.has(id) && this.store.getMessage(id)?.kind === 'tell') r.toldBy.set(id, 'owed');
+    this.keepTold();
     if (typed) r.sentNow = [...restored];
     // again: it may have been given to a turn before, which was cut.
     const shown = (id: Id | null, again = false) => !!id && (r.shown.has(id) || !r.shown.add(id) || (again && this.store.showsMessage(chat.id, id)));
@@ -4414,7 +4775,7 @@ export class Engine {
       r.sendingBrief = true;
       text = `[Note from the app] ${brief}\n\n${text}`;
     }
-    for (const q of all) if (q.text && !q.shell && !q.shown && !shown(q.messageId, q.restored)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.byApp ? 'app' : q.from, ...(q.images ? { images: q.images.refs } : {}), ...withId(q.messageId) });
+    for (const q of all) if (q.text && !q.shell && !q.shown && !shown(q.messageId, q.restored !== undefined)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.byApp ? 'app' : q.from, ...(q.images ? { images: q.images.refs } : {}), ...withId(q.messageId) });
     this.updateWaiting(chat.id); // it works on something else now than the answer of a ticket
     if (!chat.waitingFor && !r.needsPermission) chat.state = this.begun(r) ? 'working' : 'starting';
     this.saveChat(chat);
@@ -4465,7 +4826,7 @@ export class Engine {
       void this.atLimit.lazyHandoverAndRun(chat);
       return 'starting';
     }
-    const limit = gone ?? (chat.state === 'stopped' ? `The user stopped "${chat.name}".` : this.atLimit.limitText(chat));
+    const limit = gone ?? (chat.state === 'stopped' ? `The user stopped "${chat.name}".` : (this.policy.holds(chat) ?? this.atLimit.limitText(chat)));
     if (limit) {
       if (d.waiter) this.failAsk(d.waiter, limit);
       else if (gone) this.undelivered(chat, d.messageId, gone);
@@ -4612,7 +4973,7 @@ export class Engine {
       rec.answer = m.id;
       const asker = this.chats.get(rec.from);
       if (read && asker) this.handed(asker, m.id, rec.turn);
-      this.emit({ type: 'pair', pair: this.store.addRoundTrip(by.id, rec.from) });
+      this.links.roundTrip(by.id, rec.from);
     } else if (!read) {
       rec.answer = this.newMessage({ from: by.id, to: rec.from, kind: 'note', text: letter, status: 'queued' }).id;
     }
@@ -4783,9 +5144,11 @@ export class Engine {
     this.replyToTells(chat, r, { why: reason }, new Set(recs.map((a) => a.from)));
   }
 
-  // Asks and tells that their target cannot take (whyNot) are answered at once and recorded as failed.
-  private refuse(caller: Chat, target: Chat, kind: 'ask' | 'tell', args: { message: string; reason: string; summary?: string | null }, why: string | null): ToolResult | null {
-    if (!why) return null;
+  // Asks and tells that their target cannot take (whyNot) are answered at once and recorded as failed; not a tell to a chat
+  // at its limit, which waits there.
+  private refuse(caller: Chat, target: Chat, kind: 'ask' | 'tell', args: { message: string; reason: string; summary?: string | null }, refusal: Refusal | null): ToolResult | null {
+    if (!refusal) return null;
+    const { why } = refusal;
     this.newMessage({ from: caller.id, to: target.id, kind, text: args.message, reason: args.reason, summary: args.summary, status: 'failed', statusReason: why });
     return { text: why, isError: true };
   }
@@ -4875,9 +5238,9 @@ export class Engine {
       throw new ToolError(`Refused: cannot reach "${ref}" because ${wall ?? 'accounts are kept separate'}.`);
     }
     const found = byId ?? [...this.chats.values()].find((c) => nameKey(c.name) === nameKey(ref));
-    if (found) throw new ToolError(this.visiblePeer(caller.accountId, found) ? this.foundText(found) : `Refused: cannot reach "${ref}" because ${this.chatWallReason(caller.accountId, found.accountId)}.`);
+    if (found) throw new ToolError(this.visiblePeer(caller.accountId, found) ? this.foundText(found) : `Refused: cannot reach "${ref}" because ${this.wallBetween(caller, found)}.`);
     const gone = this.removed.get(ref) ?? [...this.removed.values()].find((c) => nameKey(c.name) === nameKey(ref));
-    if (gone && this.canChatsTalk(caller.accountId, gone.accountId)) throw new ToolError(`${this.goneText(gone)} Use list_chats.`);
+    if (gone && this.visiblePeer(caller.accountId, gone)) throw new ToolError(`${this.goneText(gone)} Use list_chats.`);
     throw new ToolError(`No chat named "${ref}". Use list_chats.`);
   }
 
@@ -4902,10 +5265,10 @@ export class Engine {
     if (target.id === caller.id) throw new ToolError('That is you: answer from what you know.');
     const wall = this.chatWallReason(caller.accountId, target.accountId);
     if (wall) throw new ToolError(`Refused: cannot reach that chat because ${wall}.`);
-    const hidden = this.hiddenReason(this.rulesFor(caller.projectId, caller.taskId), target);
+    const hidden = this.hiddenReason(this.rulesOf(caller), target);
     if (hidden) throw new ToolError(`Refused: "${target.name}" is hidden from you because ${hidden}.`);
     // A rule holds for the chat wherever it lives: its own scope may ban its account, whatever the caller's allows.
-    const own = accountRefusal(this.rulesFor(target.projectId, target.taskId), this.accountOf(target));
+    const own = this.policy.refusal(target) ?? accountRefusal(this.rulesFor(target.projectId, target.taskId), this.accountOf(target));
     if (own) throw new ToolError(`Refused: "${target.name}" may not run under its own rules: ${own}.`);
     if (await this.stillOpenElsewhere(target, false)) {
       throw new ToolError(`Refused: "${target.name}" is open elsewhere (outside the app), so it is read only here until the user closes it there.`);
@@ -5063,7 +5426,7 @@ export class Engine {
 
   toolListChats(chatId: Id): ToolResult {
     const caller = this.caller(chatId);
-    const rules = this.rulesFor(caller.projectId, caller.taskId);
+    const rules = this.rulesOf(caller);
     const now = this.now();
     const chats = [...this.chats.values()]
       .filter((c) => c.id === caller.id || (!c.found && !!this.visiblePeer(caller.accountId, c) && !this.hiddenReason(rules, c)))
@@ -5177,7 +5540,7 @@ export class Engine {
     const { nudged, inTurn, turn: last } = this.runtime(chatId);
     const turn = inTurn ? last : last + 1; // the CLI went on by itself, and the engine is about to hear of it
     if (!caller || nudged.turn === turn || this.onlyAnswers(caller)) return null;
-    const rules = this.rulesFor(caller.projectId, caller.taskId);
+    const rules = this.rulesOf(caller);
     const all = [...this.chats.values()]
       .filter((c) => c.id !== caller.id && c.id !== caller.parentId && this.mayHelp(caller, c, rules))
       .map((chat) => ({ chat, knows: cut(plainName(chat.card.knows)), jobs: this.lastJobs(chat, caller) }))
@@ -5223,7 +5586,7 @@ export class Engine {
     if ((this.localContextState(chat)?.pct ?? 0) >= LOCAL_CONTEXT_BLOCK_PCT) return false;
     if (this.hiddenReason(rules, chat)) return false;
     const account = this.accountOf(chat);
-    return !accountRefusal(this.rulesFor(chat.projectId, chat.taskId), account) && !this.cannotRun(account);
+    return !accountRefusal(this.rulesOf(chat), account) && !this.cannotRun(account);
   }
 
   // `sent` hears of the ask this call waits on.
@@ -5262,7 +5625,7 @@ export class Engine {
         this.setMessageStatus(question.messageId, 'answered');
         return m;
       });
-      this.emit({ type: 'pair', pair: this.store.addRoundTrip(caller.id, target.id) });
+      this.links.roundTrip(caller.id, target.id);
       self.questions = self.questions.filter((q) => q !== question);
       // The caller's own asks that the question turned into tickets wait in this call again, also those to other chats:
       // the caller gets their answers, and each gets exactly one.
@@ -5439,7 +5802,7 @@ export class Engine {
   // Does a message for this chat go into its running turn? Not while it waits for the user (their answer comes first) or
   // runs a slash command (the CLI would take the text as part of it): then it waits for the turn to end.
   private goesIn(chatId: Id, r: Runtime): boolean {
-    return !!r.proc && r.inTurn && !r.interrupting && !r.needsPermission && r.userQuestions.size === 0 && !r.commandTurn && !this.atLimit.isAtLimit(chatId);
+    return !!r.proc && r.inTurn && !r.interrupting && !r.needsPermission && r.userQuestions.size === 0 && !r.commandTurn && !this.atLimit.isAtLimit(chatId) && !(this.policy.on && this.policy.stale(this.chat(chatId)));
   }
 
   // Ends every waiting call of a chat, `first` with this text: its CLI reads nothing before the last one returns. The asks
@@ -5578,7 +5941,8 @@ export class Engine {
       const list = open.map(({ rec }) => `- ticket ${short(rec.id)}: ${(this.store.getMessage(rec.messageId)?.text ?? '').slice(0, 300)}`);
       return { text: `Not sent. Say with ticket which question of "${target.name}" you answer; open are:\n${list.join('\n')}`, isError: true };
     }
-    const refused = this.refuse(caller, target, 'tell', args, await this.atLimit.whyNot(target, caller));
+    const no = await this.atLimit.whyNot(target, caller);
+    const refused = no?.full ? null : this.refuse(caller, target, 'tell', args, no);
     if (refused) return refused;
     this.liftStop(target);
     // The turn answers the target's ask: its reply goes back as the answer, so a tell would only wake the target for
@@ -5607,8 +5971,15 @@ export class Engine {
     const message = this.newMessage({ from: caller.id, to: target.id, kind: 'tell', text: args.message, status: 'queued', reason: args.reason, summary: args.summary });
     this.countLoop(caller, target);
     const d: Delivery = { text: this.letter(caller, args.message, args.summary), from: caller.id, waiter: null, messageId: message.id };
+    const waits = no && this.atLimit.keepTell(target, d);
+    if (waits) {
+      this.runtime(target.id).toldBy.set(message.id, 'limit');
+      this.keepTold();
+      return { text: waits };
+    }
     if (this.sendInto(target, d)) {
       this.runtime(target.id).toldBy.set(message.id, 'owed');
+      this.keepTold();
       return { text: `Delivered to "${target.name}": it is in a turn and reads your message at its next step.` };
     }
     const how = this.deliver(target, d);
@@ -5644,8 +6015,9 @@ export class Engine {
   // What a chat was told is over: its reply goes back to each teller once, as the answer to the last tell it read from it,
   // and wakes it as the answer to an ask would; a teller in a turn reads it at its next step. `why`: there is no reply (an
   // error, a stop, a crash, a limit, an interrupt), and the teller reads why, once also for a tell that the chat did nothing
-  // with: that one waits, and the turn that reads it replies. Not to `knows`, who got this end in another way. A tell that a
-  // turn held back has a replyTo, and a reply is an answer: neither gets a reply.
+  // with: that one waits, and the turn that reads it replies. Not to `knows`, who got this end in another way, nor of a limit
+  // to who knows that the tell waits for its end. A tell that a turn held back has a replyTo, and a reply is an answer:
+  // neither gets a reply.
   private replyToTells(chat: Chat, r: Runtime, end: { text: string } | { why: string }, knows: ReadonlySet<Id>): void {
     const last = new Map<Id, Message>();
     const goesOn = 'why' in end && this.atLimit.goesOnAlone(chat, r); // the turn that ends what a limit cut replies
@@ -5653,7 +6025,7 @@ export class Engine {
       const m = this.store.getMessage(id);
       const waits = m?.status === 'queued' || (goesOn && m?.status === 'delivered');
       if (!waits) r.toldBy.delete(id);
-      else if ('text' in end || state === 'waits') continue;
+      else if ('text' in end || state === 'waits' || (state === 'limit' && chat.state === 'account_limit')) continue;
       else r.toldBy.set(id, 'waits');
       if (m && (waits || m.status === 'delivered') && !m.replyTo && !knows.has(m.from)) last.set(m.from, m);
     }
@@ -5674,6 +6046,12 @@ export class Engine {
       const d: Delivery = { text, from: chat.id, waiter: null, messageId: m.id };
       if (!this.sendInto(teller, d)) this.deliver(teller, d);
     }
+    this.keepTold();
+  }
+
+  private keepTold(): void {
+    const told = JSON.stringify([...this.runtimes.values()].flatMap((r) => [...r.toldBy]));
+    if (told !== this.toldKept) this.store.putSetting('owedTells', (this.toldKept = told));
   }
 
   // The target's ask that the end of this chat's turn answers.
@@ -5772,6 +6150,8 @@ export class Engine {
     const tooMuch = account.provider !== 'local' && !!args.effort && !!most && isAbove(args.effort, most);
     const wantedEffort = account.provider === 'local' ? null : (args.effort && !tooMuch ? args.effort : most);
     const { model, effort } = this.resolveModelAndEffort(account, rules, wantedModel, wantedEffort);
+    const noModel = listed.length ? policyModel(rules.policy, account, model) : null; // else once its models are known
+    if (noModel) throw new ToolError(`Refused: ${noModel}.`);
     const modelNote =
       wantedModel && model !== wantedModel
         ? !listed.length
@@ -5798,7 +6178,7 @@ export class Engine {
       isCoder: !!args.coder,
       model,
       effort,
-      permissionMode,
+      permissionMode: allowedMode(rules.policy, account.provider, permissionMode),
       // Chats in a task work in its worktree: the coder writes there, the others read it. Others work in the project.
       cwd: task ? task.worktreePath! : this.projects.get(caller.projectId)!.repoPath,
       sessionId: null,
@@ -6025,6 +6405,14 @@ export class Engine {
     return name;
   }
 
+  // Where the code of a task is. After Finish only its log says where that was.
+  private worktreesOf(task: Task): string[] {
+    const now = [task.codeWorktreePath, task.worktreePath].filter((f) => f !== null);
+    if (now.length) return now;
+    const said = (re: RegExp) => task.log.findLast((l) => re.test(l.text))?.text.match(re)?.[1];
+    return [said(/^The code is on .+ \((\/.+)\)\.$/), said(/^Made .+ from .+ in (\/.+)\.$/)].filter((f) => f !== undefined);
+  }
+
   private taskLog(task: Task, level: TaskLogEntry['level'], text: string): void {
     task.log = [...task.log, { at: this.iso(), level, text }].slice(-200);
   }
@@ -6040,6 +6428,7 @@ export class Engine {
 
   // Makes the task's worktree and opens it. The task is saved only once its worktree exists: a failure leaves nothing half made.
   private startTask(task: Task): Promise<Task> {
+    if (this.policy.broken) return Promise.reject(new Error(`Refused: ${this.policy.broken}.`));
     const run = (this.worktreeQueues.get(task.projectId) ?? Promise.resolve()).then(async () => {
       const project = this.project(task.projectId);
       this.making.add(project.id);
@@ -6169,7 +6558,9 @@ export class Engine {
       for (const c of this.chats.values()) {
         if (!c.found || c.taskId !== task.id) continue;
         c.taskId = null; // it goes on where the user has it open
+        c.leftTask = { id: task.id, at: this.iso() };
         this.saveChat(c);
+        this.taskLog(task, 'info', `${LEFT_TASK}: "${c.name}".`);
       }
       await Promise.all([...this.chats.values()].filter((c) => c.taskId === task.id).map((c) => this.stopChat(c)));
       if (this.closing) throw new Error('The app is closing.');
@@ -6252,6 +6643,34 @@ export class Engine {
     if (task.status !== 'open') throw new Error(`Task "${task.name}" is not open.`);
     if (!task.worktreePath || !task.branch) throw new Error(`Task "${task.name}" has no worktree.`);
     return { repoPath: this.project(task.projectId).repoPath, worktreePath: task.worktreePath, branch: task.branch, baseBranch: task.baseBranch, codeWorktreePath: task.codeWorktreePath };
+  }
+
+  private async linkOf(task: Task): Promise<string | null> {
+    return task.branch ? pushedLink({ repoPath: this.project(task.projectId).repoPath, baseBranch: task.baseBranch, branch: task.branch }) : null;
+  }
+
+  private async openIn({ of, what, file }: Extract<WindowCommand, { type: 'open_in' }>): Promise<null> {
+    if (!this.opener) throw new Error('This engine opens no programs.');
+    const chat = 'chatId' in of ? this.chat(of.chatId) : null;
+    const task = 'taskId' in of ? this.task(of.taskId) : chat?.taskId ? this.task(chat.taskId) : null;
+    if (what === 'github') {
+      await this.opener.page(task && (await this.linkOf(task)));
+      return null;
+    }
+    if (chat) {
+      await this.opener.folder(chat.cwd, what);
+      return null;
+    }
+    const dir = task!.worktreePath;
+    if (!dir) throw new Error(`Task "${task!.name}" has no worktree.`);
+    if (!(await listWorktrees(this.project(task!.projectId).repoPath)).some((w) => w.path === real(dir))) throw new Error(`git does not know the worktree of "${task!.name}" at ${dir}.`);
+    let changed: string | undefined;
+    if (file) {
+      changed = (await mergeChanges(this.branchOf(task!), file.at))?.files[file.no]?.path;
+      if (changed === undefined) throw new Error('The files changed after the panel showed them: look at them again.');
+    }
+    await this.opener.folder(dir, what, changed);
+    return null;
   }
 
   private heldByMerge(chat: Chat): boolean {
@@ -6409,7 +6828,7 @@ export class Engine {
       chat.openElsewhere ||
       this.doneText(chat) ||
       this.atLimit.limitText(chat) ||
-      accountRefusal(this.rulesFor(chat.projectId, chat.taskId), account) ||
+      accountRefusal(this.rulesOf(chat), account) ||
       this.cannotRun(account) ||
       (!this.runtime(chat.id).proc && !existsSync(chat.cwd));
     if (cannot) {
@@ -6536,6 +6955,7 @@ export class Engine {
       Chat,
       'id' | 'state' | 'waitingFor' | 'step' | 'quietSince' | 'contextTokens' | 'contextWindow' | 'lastTurnAt' | 'warmUntil' | 'openElsewhere' | 'unread' | 'createdAt' | 'removedAt' | 'limitResetsAt' | 'commands' | 'imageInput'
     > & {
+      id?: Id; // its lines are there already
       openElsewhere?: boolean;
     },
   ): Chat {
@@ -6545,7 +6965,7 @@ export class Engine {
       modelCtx ?? (account?.provider === 'local' ? account.local?.contextWindow ?? DEFAULT_LOCAL_CONTEXT_WINDOW : null);
     const chat: Chat = {
       ...c,
-      id: randomUUID(),
+      id: c.id ?? randomUUID(),
       state: 'idle',
       waitingFor: null,
       step: null,
@@ -6574,7 +6994,7 @@ export class Engine {
     return (look || chat.openElsewhere) && this.outside.stillOpenElsewhere(chat);
   }
 
-  // It is closed there: the chat is as it was, and what waited for it goes.
+  // It is closed there: the chat is as it was, and what waited for it goes. (Of what waited at a limit only a tell.)
   private freed(chat: Chat): void {
     if (chat.found) {
       Object.assign(chat, { state: 'idle', closedAt: this.iso() });
@@ -6584,14 +7004,22 @@ export class Engine {
     const stopped = this.stoppedOutside.delete(chat.id);
     chat.state = stopped ? 'stopped' : r.needsPermission ? 'needs_permission' : chat.waitingFor ? 'waiting_for_chat' : chat.unread ? 'finished_unread' : 'idle';
     this.saveChat(chat);
-    if (!stopped && r.queue.some((d) => !d.restored)) this.ensureProcess(chat);
+    if (!stopped && (this.atLimit.tellGoesIn(chat) || r.queue.some((d) => !d.restored))) this.ensureProcess(chat);
   }
 
   // A rule holds for the chat wherever it lives: the rules of its own project and task, whoever opens or writes to it
   // (the user here; another chat in reachable(), which also checks the caller's rules). The same refusal the tools give.
-  private assertAllowed(projectId: Id, taskId: Id | null, account: Account): void {
-    const refusal = accountRefusal(this.rulesFor(projectId, taskId), account);
+  private assertAllowed(projectId: Id, taskId: Id | null, account: Account, ...cwds: string[]): void {
+    const refusal = accountRefusal(this.rulesFor(projectId, taskId, ...cwds), account);
     if (refusal) throw new Error(`Refused: ${refusal}.`);
+  }
+
+  // The same for a chat that is there, with what it is set to. What runs goes on while the company's rules cannot be read.
+  private assertMayWork(chat: Chat): void {
+    if (this.policy.broken && this.runtime(chat.id).inTurn) return;
+    const why = this.policy.refusal(chat);
+    if (why) throw new Error(`Refused: ${why}.`);
+    this.assertAllowed(chat.projectId, chat.taskId, this.accountOf(chat));
   }
 
   private async userSend(chat: Chat, text: string, pasted: { mimeType: string; data: string }[] = []): Promise<void> {
@@ -6621,9 +7049,9 @@ export class Engine {
     }
     // Answering it, like answering a permission request, is always allowed; new work is not.
     const waited = this.atLimit.inMove(chat.id);
-    const why = await this.atLimit.whyNot(chat, null);
-    if (why) throw new Error(why);
-    this.assertAllowed(chat.projectId, chat.taskId, this.accountOf(chat));
+    const refusal = await this.atLimit.whyNot(chat, null);
+    if (refusal) throw new Error(refusal.why);
+    this.assertMayWork(chat);
     if (!r.proc && !existsSync(chat.cwd)) {
       throw new Error(`"${chat.name}" cannot start: its folder ${chat.cwd} is gone${chat.taskId ? ' (Finish removed the task worktree)' : ''}.`);
     }
@@ -6635,7 +7063,7 @@ export class Engine {
     this.atLimit.clearLimit(chat, r);
     // A command sent during a turn, or anything while its turn is being ended, waits for the end (below); so does what comes
     // after a message that waits.
-    const waits = !!r.proc && ((r.inTurn && (!!command || r.queue.some((q) => q.from === 'user' && !q.shell && !slashName(q.text)))) || r.interrupting);
+    const waits = !!r.proc && ((r.inTurn && (!!command || r.queue.some((q) => q.from === 'user' && !q.shell && !slashName(q.text)))) || r.interrupting || (r.inTurn && this.policy.on && !!this.policy.stale(chat)));
     const d = this.fromUser(chat, text, images);
     if (!r.proc) {
       if (waited) r.queue.push(d); // after the cut turn and what else waited, in the order it came
@@ -6686,6 +7114,7 @@ export class Engine {
 
   // The user wrote on the chat's own screen, or (null) the CLI there went on by itself: its turn counts like any other.
   private onTyped(chat: Chat, r: Runtime, text: string | null): void {
+    if (!r.inTurn && !this.mayGoOn(chat, r, text)) return;
     if (text !== null) {
       r.failed.clear();
       this.atLimit.freshTry(chat.id);
@@ -6705,6 +7134,7 @@ export class Engine {
 
   // What waited in a CLI runs there by itself once the turn before it was interrupted: the next turn, which it has already.
   private runsOn(chat: Chat, r: Runtime, texts: string[]): void {
+    if (!this.mayGoOn(chat, r, null)) return;
     const has = r.queue.filter((d) => texts.includes(d.text));
     r.queue = r.queue.filter((d) => !has.includes(d));
     for (const { messageId } of has) if (messageId) r.shown.add(messageId);
@@ -6794,13 +7224,15 @@ export class Engine {
 
   /* ---------- chats that are open outside the app, shown by themselves (finder.ts) ---------- */
 
-  // Whatever the rules allow: it is only a view. place: the chat that started it, or the folder of its project.
-  private async showFound(s: OpenSession & { sessionId: string }, listed: DescribedSession, place: string | Chat): Promise<Chat | null> {
+  // Whatever the rules allow: it is only a view. place: the chat that started it, or the folder of its project. closedAt: it
+  // is not open now, and was last used then.
+  private async showFound(s: OpenSession & { sessionId: string }, listed: DescribedSession, place: string | Chat, closedAt: IsoTime | null = null): Promise<Chat | null> {
     const account = this.accounts.get(listed.accountId)!;
     const [by, folder] = typeof place === 'string' ? [null, place] : [place, ''];
     const e = await this.placed(listed);
-    const transcript = (await this.adapters[account.provider]!.readTranscript?.(account, s.sessionId, listed.cwd).catch(() => null)) ?? null;
+    const transcript = (await this.adapters[account.provider]?.readTranscript?.(account, s.sessionId, listed.cwd).catch(() => null)) ?? null;
     const branch = by || e.projectId ? null : await defaultBranch(folder);
+    const id = this.foundChat(account.id, s.sessionId) ? undefined : await this.store.linesAhead(pastLines(transcript));
     // Again after the waits.
     if (this.closing || !this.showOpenChats || this.accounts.get(account.id) !== account) return null;
     if (by ? this.chats.get(by.id) !== by || this.chatWith(account.id, s.sessionId) : this.removedProjectAt(folder)) return null;
@@ -6813,7 +7245,7 @@ export class Engine {
     const name = this.freeName(project.id, before?.name ?? e.name ?? e.title, before);
     // Called by a second chat, it stays under the first.
     const parentId = before?.parentId && this.chats.has(before.parentId) ? before.parentId : (by?.id ?? before?.parentId ?? null);
-    const there = { name, projectId: project.id, taskId, parentId, cwd: listed.cwd, found: foundWhere(s), openElsewhere: true };
+    const there = { name, projectId: project.id, taskId, parentId, cwd: listed.cwd, found: foundWhere(s), runsOn: s.runsOn, openElsewhere: !closedAt };
     if (before) {
       this.removed.delete(before.id);
       this.chats.set(before.id, before);
@@ -6824,15 +7256,17 @@ export class Engine {
     }
     return this.store.atomic(() => {
       const card = defaultImportedCard(e, transcript);
-      const chat = this.createChat({ ...there, accountId: account.id, isCoder: false, model: '', effort: null, permissionMode: 'auto', sessionId: s.sessionId, card, openReason: null });
-      this.keepLines(chat, s.sessionId, transcript, (at, item) => this.store.appendTranscript(chat.id, at, item));
+      const chat = this.createChat({ ...there, id, accountId: account.id, isCoder: false, model: '', effort: null, permissionMode: 'auto', sessionId: s.sessionId, card, openReason: null });
+      this.keepLines(chat, s.sessionId, transcript, id);
       if (listed.untitled || listed.byWords) this.store.putSetting(`untitled:${chat.id}`, name);
+      if (listed.titled) this.store.putSetting(TITLED + chat.id, name);
       this.setFoundModel(chat, listed.model ?? transcript?.model ?? '');
       chat.contextTokens = transcript?.contextTokens ?? null;
       this.windowFromOthers(chat);
       chat.lastTurnAt = transcript?.entries.at(-1)?.at ?? null;
+      if (closedAt) chat.closedAt = closedAt;
       this.saveChat(chat);
-      this.outside.watch(chat, { cursor: transcript?.cursor ?? null });
+      this.outside.watch(chat, { cursor: transcript?.cursor ?? null }); // only one that is open
       this.called.added(chat, transcript?.entries ?? []);
       return chat;
     });
@@ -6908,7 +7342,9 @@ export class Engine {
   // One that a command of an outside chat names, whose process the app did not see.
   private async showCalled(by: Chat, account: Account, sessionId: string, listed: ExistingChat | undefined, doubt: boolean): Promise<Chat | null | false> {
     if (!this.showOpenChats) return false;
-    const s = { pid: 0, sessionId, accountId: account.id, cwd: listed?.cwd ?? by.cwd, name: null, where: 'other_app', headless: true } as const;
+    // What it runs may use its sign-in, not that of the folder.
+    const runsOn = account.provider === 'claude' && usedAccount(by) !== by.accountId ? null : undefined;
+    const s = { pid: 0, sessionId, accountId: account.id, cwd: listed?.cwd ?? by.cwd, name: null, where: 'other_app', runsOn, headless: true } as const;
     // The list leaves out what Claude ran in a temporary folder. What agy's leaves out is a subagent.
     const e = listed ?? (account.provider === 'claude' ? await this.adapters.claude?.describeSession?.(account, s) : null);
     const chat = e ? await this.showFound(s, e, by) : null;
@@ -6946,6 +7382,7 @@ export class Engine {
     if (listed.byWords) this.titleLook.set(chat.id, this.now() + TITLE_LOOK_MS);
     const name = this.freeName(chat.projectId, defaultChatName(listed, account.provider, this.projects.get(chat.projectId), this.home), chat);
     this.store.putSetting(key, listed.byWords && chat.name === given ? name : '');
+    if (listed.titled && (chat.name === given || chat.name === name)) this.store.putSetting(TITLED + chat.id, name);
     if (chat.name !== given || name === given) return;
     chat.name = name;
     chat.card = defaultImportedCard(listed, null);
@@ -7053,25 +7490,26 @@ export class Engine {
     this.store.deleteProject(project.id);
   }
 
-  // What the chat and other Claude chats wrote to each other in the last day.
-  private async pastMessages(chat: Chat): Promise<void> {
+  // What the chat and other Claude chats wrote to each other in the last days, or since then if that is later.
+  private async pastMessages(chat: Chat, since: IsoTime | null = null): Promise<void> {
     const account = this.accounts.get(chat.accountId);
     if (!account || !chat.sessionId || account.provider === 'local') return;
     try {
-      this.peers.seen(chat, (await this.adapters[account.provider]?.peerLines?.(account, chat.sessionId, this.now() - PAST_MESSAGES_MS)) ?? []);
+      if (since) this.store.putSetting(pastKey(chat.id), ''); // it may close before all is read
+      this.peers.seen(chat, (await this.adapters[account.provider]?.peerLines?.(account, chat.sessionId, Math.max(this.now() - PAST_MESSAGES_MS, Date.parse(since ?? '') || 0))) ?? []);
+      await this.peers.settled();
+      if (!this.closing) this.store.putSetting(pastKey(chat.id), 'read');
     } catch (err) {
       this.log(`reading the past messages of ${this.who(chat.id, chat)} failed: ${appError(err)}`);
     }
   }
 
-  // Once, for the chats that were in the app before it read them.
+  // For the chats that were in the app before it read them all, and those for which it closed in the middle of that.
   private async pastOfEarlierImports(): Promise<void> {
-    if (this.store.setting('pastMessages')) return;
-    for (const chat of [...this.chats.values()]) {
+    for (const chat of [...this.chats.values(), ...this.leftChats()]) {
       if (this.closing) return;
-      await this.pastMessages(chat);
+      if (!this.store.setting(pastKey(chat.id))) await this.pastMessages(chat);
     }
-    if (!this.closing) this.store.putSetting('pastMessages', 'read');
   }
 
   // Names stay unique in a project, as open_chat keeps them: a second "Fix login" is "Fix login (2)".
@@ -7083,9 +7521,10 @@ export class Engine {
   }
 
   // The lines, cost and place in the file of a session that came into the app.
-  private keepLines(chat: Chat, sessionId: string, transcript: ImportedTranscript | null, add: (at: string, item: TranscriptItem) => void): void {
-    if (transcript?.truncated) add(transcript.entries[0]?.at ?? this.iso(), { type: 'note', text: 'Earlier messages from this outside chat were left out.' });
-    for (const e of transcript?.entries ?? []) add(e.at, e.item);
+  private keepLines(chat: Chat, sessionId: string, transcript: ImportedTranscript | null, ahead: Id | undefined, runsOn?: Id | null): void {
+    if (ahead) this.store.arrived(ahead);
+    else for (const e of pastLines(transcript)) this.store.appendTranscript(chat.id, e.at, e.item);
+    this.tally.read(chat, transcript?.entries ?? [], runsOn);
     ranOutside(chat, 1, chat.found || chat.openElsewhere ? null : this.store.lastSeq(chat.id));
     this.saveChat(chat);
     this.keepCost(sessionId, transcript);
@@ -7198,7 +7637,7 @@ export class Engine {
     this.outside.stopWatching(chat.id);
     // Nor what it did where it was open.
     delete chat.agents;
-    Object.assign(chat, { parentId: null, ...place, isCoder: false, openReason: null, state: 'idle', step: null, quietSince: null, removedAt: null, found: null, closedAt: null, leftAt: null });
+    Object.assign(chat, { parentId: null, ...place, isCoder: false, openReason: null, state: 'idle', step: null, quietSince: null, removedAt: null, found: null, runsOn: undefined, closedAt: null, leftAt: null });
     this.removed.delete(chat.id);
     this.chats.set(chat.id, chat);
     this.saveChat(chat);
@@ -7275,7 +7714,8 @@ export class Engine {
   private handOverMaster(from: Chat, to: Chat): void {
     if (from.id === to.id) throw new Error('A chat cannot hand over to itself.');
     if (!this.canChatsTalk(from.accountId, to.accountId) || !this.canAccountsMove(from.accountId, to.accountId)) {
-      throw new Error('Cannot hand over across separate accounts.');
+      const company = this.policy.crossing(from.accountId, to.accountId) ?? this.policy.moving(from.accountId, to.accountId);
+      throw new Error(company ? `Refused: ${company}.` : 'Cannot hand over across separate accounts.');
     }
     // The heir works where the master works: in the same task, or shared for a shared master.
     if (to.projectId !== from.projectId || to.taskId !== from.taskId) {
@@ -7341,6 +7781,7 @@ export class Engine {
       if (d.messageId) {
         const m = this.store.getMessage(d.messageId);
         if (m) this.saveMessage({ ...m, to: to.id });
+        fr.toldBy.delete(d.messageId); // the heir replies to it
       }
       this.atLimit.givenAgain([d.messageId]);
       this.deliver(to, { ...d, restored: false }); // work for the heir now, also what waited through a restart
@@ -7499,6 +7940,7 @@ export class Engine {
   private async changeSetting(chat: Chat, cmd: Extract<WindowCommandBody, { type: 'set_model' | 'set_effort' | 'set_permission_mode' }>, byRules = false): Promise<void> {
     // Its settings belong to the session the terminal runs: the next turn there would run on what was set here.
     if (await this.stillOpenElsewhere(chat)) throw new Error(`"${chat.name}" is open elsewhere: read only until it is closed there.`);
+    this.policy.setting(chat, cmd);
     const r = this.runtime(chat.id);
     const before = [chat.model, chat.effort, chat.permissionMode].join();
     const full = cmd.type === 'set_model' ? this.atLimit.fullModel(chat) : null;
@@ -7533,6 +7975,7 @@ export class Engine {
       done = await r.proc?.setPermissionMode(cmd.mode);
       this.setMode(chat, cmd.mode);
     }
+    if (r.proc && done !== 'restart') this.policy.took(chat, cmd.type === 'set_model' ? { model: cmd.model } : cmd.type === 'set_permission_mode' ? { mode: cmd.mode } : {});
     this.saveChat(chat);
 
     // Switching off a full model on the same account clears the model limit; with `resume`, also continues waiting/cut work.
@@ -7544,7 +7987,7 @@ export class Engine {
 
     if (done === 'restart' && before !== [chat.model, chat.effort, chat.permissionMode].join()) {
       r.restart = true;
-      if (!this.restartIfFree(chat, r)) this.transcript(chat.id, { type: 'note', text: `The new ${{ set_model: 'model', set_effort: 'effort', set_permission_mode: 'permission mode' }[cmd.type]} counts from its next turn: Claude takes it when the app continues the session.` });
+      if (!this.restartIfFree(chat, r)) this.transcript(chat.id, { type: 'note', text: `The new ${{ set_model: 'model', set_effort: 'effort', set_permission_mode: 'permission mode' }[cmd.type]} counts from its next turn: ${acc?.provider === 'grok' ? 'Grok' : 'Claude'} takes it when the app continues the session.` });
     }
   }
 
@@ -7581,6 +8024,7 @@ export class Engine {
       const chat = this.chats.get(id);
       if (chat?.found) throw new Error(this.foundText(chat));
     }
+    if ('chatId' in cmd && cmd.chatId) this.sleep.used(cmd.chatId);
     switch (cmd.type) {
       case 'hello':
         return null;
@@ -7598,7 +8042,7 @@ export class Engine {
         this.screens.resize(this.chat(cmd.chatId).id, cmd.cols, cmd.rows, from, cmd.focus === true);
         return null;
       case 'set_own_screen':
-        if (cmd.provider === 'local') return null;
+        if (cmd.provider === 'local' || cmd.provider === 'grok') return null;
         this.ownScreen = { ...this.ownScreen, [cmd.provider]: cmd.on };
         this.store.putSetting(`${cmd.provider}Screen`, cmd.on ? 'on' : 'off');
         this.emit({ type: 'own_screen', provider: cmd.provider, on: cmd.on });
@@ -7610,6 +8054,10 @@ export class Engine {
         this.loops.clear(); // also a no: every pair starts again
         if (!cmd.on) this.letGoOn(() => true);
         this.emit({ type: 'loop_brake', on: cmd.on });
+        return null;
+      case 'set_open_with':
+        this.opener?.choose(cmd.kind, String(cmd.program));
+        if (this.opener) this.emit({ type: 'open_with', openWith: this.opener.offered() });
         return null;
       case 'set_show_open_chats':
         if (cmd.on === this.showOpenChats) return null;
@@ -7766,6 +8214,10 @@ export class Engine {
         return mergeChanges(this.branchOf(this.task(cmd.taskId)), cmd.at);
       case 'get_merge_diff':
         return mergeDiff(this.branchOf(this.task(cmd.taskId)), cmd.at, cmd.path);
+      case 'open_in':
+        return this.openIn(cmd);
+      case 'get_link':
+        return this.linkOf(this.task(cmd.taskId));
       case 'merge_task':
         return this.mergeBranch(this.task(cmd.taskId), cmd.at);
       case 'push_task':
@@ -7803,7 +8255,9 @@ export class Engine {
         }
         const wantedModel = cmd.model?.trim() || null;
         const wantedEffort = account.provider === 'local' ? null : cmd.effort;
-        const { model, effort } = this.resolveModelAndEffort(account, this.rulesFor(project.id, cmd.taskId), wantedModel, wantedEffort, false);
+        const rules = this.rulesFor(project.id, cmd.taskId);
+        const { model, effort } = this.resolveModelAndEffort(account, rules, wantedModel, wantedEffort, false);
+        this.policy.choice(rules.policy, account, { mode: cmd.permissionMode, ...(account.models.length ? { model } : {}) });
         const chat = this.createChat({
           name: cmd.name.trim(),
           accountId: cmd.accountId,
@@ -7884,7 +8338,7 @@ export class Engine {
         if (await this.stillOpenElsewhere(chat)) throw new Error(`"${chat.name}" is open elsewhere: read only until it is closed there.`);
         const done = this.doneText(chat);
         if (done) throw new Error(done);
-        this.assertAllowed(chat.projectId, chat.taskId, this.accountOf(chat));
+        this.assertMayWork(chat);
         this.assertRunnable(this.accountOf(chat));
         if (!existsSync(chat.cwd)) throw new Error(`"${chat.name}" cannot start: its folder ${chat.cwd} is gone.`);
         // The user starts it on purpose: what other chats sent it meanwhile is its first turn, all of it in the order it was
@@ -7905,6 +8359,8 @@ export class Engine {
         return adapter.probeUrl(cmd.kind, cmd.baseUrl);
       }
       case 'add_account': {
+        this.grok.assertOn(cmd.provider);
+        this.policy.accountName(cmd.name, null, cmd.provider);
         const added = await this.auth.addAccount(cmd);
         this.emitSetup();
         return added;
@@ -7921,6 +8377,7 @@ export class Engine {
         this.emitSetup();
         return null;
       case 'restore_account': {
+        this.grok.assertOn(this.removedAccounts.get(cmd.accountId)?.provider);
         const restored = await this.auth.restoreAccount(cmd.accountId);
         this.emitSetup();
         return restored;
@@ -8005,6 +8462,7 @@ export class Engine {
         // Chats name an account in open_chat: two with one name could not be told apart.
         const clash = [...this.accounts.values()].find((a) => a.id !== account.id && nameKey(a.name) === nameKey(name));
         if (clash) throw new Error(`Another account is already called "${clash.name}".`);
+        this.policy.accountName(name, account.name, account.provider);
         if (!LOOK_COLORS.includes(cmd.look.color) || !LOOK_ICONS.includes(cmd.look.icon)) throw new Error('Unknown colour or icon.');
         if (account.provider === 'gemini' && isSecondaryGemini(account, this.home) && typeof cmd.shareSettings === 'boolean') {
           if (cmd.shareSettings !== (account.shareSettings === true)) {
@@ -8068,9 +8526,42 @@ export class Engine {
       }
       case 'get_transcript':
         this.chat(cmd.chatId);
-        return this.store.transcriptAfter(cmd.chatId, cmd.afterSeq);
+        return allUnpacked(this.store.transcriptAfter(cmd.chatId, cmd.afterSeq));
+      case 'get_transcript_part': {
+        const part = await readPart(this.store, this.chat(cmd.chatId), cmd.of);
+        await allUnpacked([...part.events, ...part.lead]);
+        return part;
+      }
       case 'get_trail':
-        return readTrail(this.store, (id) => this.chats.get(id) ?? this.removed.get(id), cmd.of, cmd.rows, cmd.whole);
+        return readTrail(
+          this.store,
+          {
+            chat: (id) => this.chats.get(id) ?? this.removed.get(id),
+            task: (id) => this.tasks.get(id) ?? this.removedTasks.get(id),
+            chats: () => [...this.chats.values(), ...this.removed.values()],
+            worktreesOf: (task) => this.worktreesOf(task),
+            leftOf: (task) => task.log.filter((l) => l.text.startsWith(LEFT_TASK)).length,
+          },
+          cmd.of,
+          cmd,
+        );
+      case 'write_record':
+        return writeRecord(
+          {
+            store: this.store,
+            now: () => this.now(),
+            chats: [...this.chats.values(), ...this.removed.values()],
+            tasks: [...this.tasks.values(), ...this.removedTasks.values()],
+            projects: [...this.projects.values(), ...this.removedProjects.values()],
+            accounts: [...this.accounts.values(), ...this.removedAccounts.values()],
+            separate: (id) => this.isAccountSeparate(id),
+            home: this.home,
+            signal: this.quitting.signal,
+          },
+          cmd,
+        );
+      case 'search_chats':
+        return this.search.search(cmd.text);
       case 'get_image':
         if (!this.images) throw new Error('This engine keeps no images.');
         return this.images.read(cmd.imageId);
@@ -8105,8 +8596,10 @@ export class Engine {
         };
         if (rules.scope.level === 'project' && this.removedProjects.has(rules.scope.projectId)) this.project(rules.scope.projectId); // throws
         if (rules.scope.level === 'task' && this.removedTasks.has(rules.scope.taskId)) this.task(rules.scope.taskId); // throws
-        const effortFor = (c: Chat) => this.rulesFor(c.projectId, c.taskId).defaults.effort;
         const { scope } = rules;
+        const taskId = scope.level === 'task' ? scope.taskId : null;
+        this.policy.userRules(rules, prev, scope.level === 'project' ? scope.projectId : (this.tasks.get(taskId ?? '')?.projectId ?? ''), taskId);
+        const effortFor = (c: Chat) => this.rulesFor(c.projectId, c.taskId).defaults.effort;
         const inScope = (c: Chat) => scope.level === 'app' || (scope.level === 'project' ? c.projectId === scope.projectId : c.taskId === scope.taskId);
         const before = [...this.chats.values()].filter(inScope).map((chat) => ({ chat, most: effortFor(chat) }));
         this.rules.set(key, rules);
@@ -8206,6 +8699,8 @@ export class Engine {
         return setup;
       }
       case 'set_chats_cross_account': {
+        if (cmd.on && this.policy.broken) throw new Error(`Refused: ${this.policy.broken}.`);
+        if (cmd.on && !this.policy.acrossAccounts) throw new Error('Refused: the company\'s rules do not let chats write to chats on another account.');
         const wasOn = this.chatsCrossAccount;
         this.chatsCrossAccount = cmd.on;
         this.store.putSetting('chatsCrossAccount', cmd.on ? 'true' : 'false');
@@ -8287,13 +8782,22 @@ export class Engine {
 
     const targetCwd = (stays ? null : task?.worktreePath) ?? existing.cwd;
     if (!existsSync(targetCwd)) throw new Error(`Folder no longer exists: ${targetCwd}`);
+    // A chat of a folder with rules of its own does not leave them by going on in another project.
+    const was = this.removedChat(account.id, item.sessionId) ?? this.foundChat(account.id, item.sessionId);
+    const places = [existing.cwd, targetCwd, ...this.cameFrom({ id: was?.id ?? '', sessionId: existing.sessionId })];
+    this.assertAllowed(project.id, taskId, account, ...places);
 
     const transcript = (await adapter.readTranscript?.(account, existing.sessionId, existing.cwd).catch(() => null)) ?? null;
+    const runsOn = await adapter.ranOn?.([...this.accounts.values()], account, existing.sessionId, existing.cwd).catch(() => null);
+    const known = this.removedChat(account.id, item.sessionId) ?? this.foundChat(account.id, item.sessionId);
+    if (known) this.assertNoWallToFolder(known, known.name);
+    if (runsOn !== undefined) this.assertNoWallToFolder({ accountId: account.id, found: 'claude_app', runsOn }, known?.name ?? existing.name ?? existing.title);
+    const id = known ? undefined : await this.store.linesAhead(pastLines(transcript));
     this.project(project.id); // throws when it was removed during the wait
     if (taskId) this.openTaskForImport(taskId);
     const freshAccount = this.accounts.get(account.id);
     if (!freshAccount) throw new Error(`No account ${account.id}`);
-    this.assertAllowed(project.id, taskId, freshAccount);
+    this.assertAllowed(project.id, taskId, freshAccount, ...places);
     this.assertRunnable(freshAccount);
     // Again after the wait: a second import of the same session may have made its chat meanwhile.
     const taken = this.importHolder(account.id, item.sessionId);
@@ -8301,7 +8805,11 @@ export class Engine {
     if (item.coder && task?.coderChatId) throw new Error(`Task "${task.name}" already has a coder.`);
 
     const target = prepareImportTarget(account, existing, stays ? null : task, !!item.forkOpen, this.home);
+    const { policy } = this.rulesFor(project.id, taskId, ...places);
     const resolved = resolveImportedModel(account, existing.model ?? transcript?.model ?? null);
+    const noModel = account.models.length ? policyModel(policy, account, resolved.model) : null;
+    if (noModel) Object.assign(resolved, { model: allowedModel(policy, account, resolved.model), effort: null });
+    if (noModel) resolved.note = `It continues on ${resolved.model}: ${noModel}.`;
 
     let created: Chat | null = null;
     let restoredBack: { chat: Chat; prev: Chat } | null = null;
@@ -8314,7 +8822,7 @@ export class Engine {
       const historyPath = target.needsBrief ? this.historyFileOf(account, existing.sessionId, existing.cwd) : null;
 
       if (back) {
-        const lastAt = transcript?.entries.length ? this.lastTranscriptAt(back.id) : null;
+        const lastAt = transcript?.entries.length ? (this.store.lastTranscriptEvents(back.id, 1)[0]?.at ?? null) : null;
         const held = loadFollowCursor(this.store, back.id);
         const fresh = filterFreshImportEntries(transcript?.entries ?? [], lastAt, held, transcript?.cursor);
         // The app may have followed a found chat past what was read just now.
@@ -8344,12 +8852,15 @@ export class Engine {
         const parentId = stays && this.chats.has(back.parentId ?? '') ? back.parentId : null;
         const chat = this.bringBack(back, { name, projectId: project.id, taskId, parentId, cwd: target.cwd, openElsewhere: target.openElsewhere });
         restoredBack = { chat, prev };
+        if (item.name?.trim()) this.store.putSetting(TITLED + chat.id, name);
+        this.keepFrom(chat, places);
         if (target.isCopy) {
           chat.sessionId = null;
           chat.importedFrom = { accountId: account.id, sessionId: existing.sessionId };
         }
         chat.card = card;
         if (prev.found) Object.assign(chat, { model: resolved.model, effort: resolved.effort });
+        chat.permissionMode = allowedMode(policy, account.provider, chat.permissionMode);
         if (willCode && task) {
           chat.isCoder = true;
           task.coderChatId = chat.id;
@@ -8359,6 +8870,7 @@ export class Engine {
         this.saveChat(chat);
         this.store.atomic(() => {
           for (const e of fresh) this.transcriptAt(chat.id, e.at, e.item);
+          this.tally.read(chat, fresh, runsOn === undefined ? account.id : runsOn);
           const last = this.store.lastSeq(chat.id);
           if (prev.found || fresh.length || chat.openElsewhere) ranOutside(chat, prev.found ? 1 : last - fresh.length + 1, chat.openElsewhere ? null : last);
           this.saveChat(chat);
@@ -8373,6 +8885,7 @@ export class Engine {
         if (chat.openElsewhere) this.outside.watch(chat, { cursor });
         this.called.added(chat, transcript?.entries ?? []);
         this.peers.seen(chat, transcript?.entries ?? []);
+        if (chat.sessionId) void this.pastMessages(chat);
         this.tidyFound();
         return chat;
       }
@@ -8423,6 +8936,7 @@ export class Engine {
         : null;
 
       const chat = this.createChat({
+        id,
         name,
         accountId: account.id,
         projectId: project.id,
@@ -8432,7 +8946,7 @@ export class Engine {
         model: resolved.model,
         effort: resolved.effort,
         // The user's rule: no extra permission prompts. ExistingChat does not carry the session's mode, so 'auto'.
-        permissionMode: 'auto',
+        permissionMode: allowedMode(policy, account.provider, 'auto'),
         cwd: target.cwd,
         sessionId: target.sessionId,
         card,
@@ -8440,6 +8954,8 @@ export class Engine {
         openElsewhere: target.openElsewhere,
       });
       created = chat;
+      if (item.name?.trim()) this.store.putSetting(TITLED + chat.id, name); // the user typed it
+      this.keepFrom(chat, places);
       if (target.isCopy) {
         chat.importedFrom = { accountId: account.id, sessionId: existing.sessionId };
         this.saveChat(chat);
@@ -8455,7 +8971,7 @@ export class Engine {
         this.saveChat(chat);
       }
       this.store.atomic(() => {
-        this.keepLines(chat, existing.sessionId, transcript, (at, item) => this.transcriptAt(chat.id, at, item));
+        this.keepLines(chat, existing.sessionId, transcript, id, runsOn);
         if (resolved.note) this.transcript(chat.id, { type: 'note', text: resolved.note });
         if (target.fork) this.store.putHandoff(chat.id, { fork: target.fork });
         else if (brief) this.store.putHandoff(chat.id, { brief });

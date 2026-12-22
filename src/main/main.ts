@@ -258,10 +258,10 @@ function main() {
     if (!fromWindow(e) || connection?.mode !== 'failed') return;
     setConnection({ mode: 'demo', reason: 'You chose demo data because the engine did not start.' });
   });
-  ipcMain.handle(CHANNELS.pickFolder, async (e) => {
-    if (!fromWindow(e) || !win) return null;
+  ipcMain.handle(CHANNELS.pickFolder, async (e, what: unknown) => {
+    if (!fromWindow(e) || !win?.isVisible()) return null; // a test's window is hidden: no dialog
     const r = await dialog.showOpenDialog(win, {
-      title: 'Choose the repository folder',
+      title: what === 'record' ? 'Choose where the record goes' : 'Choose the repository folder',
       buttonLabel: 'Choose',
       properties: ['openDirectory', 'createDirectory'],
     });

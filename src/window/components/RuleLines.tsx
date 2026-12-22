@@ -95,7 +95,7 @@ export function LimitLines(p: RuleProps) {
       <Line
         setting="handover"
         words="When an account is full, its chats"
-        about="An account of the same provider gets a copy of the session: it then has the whole conversation, with the files that were read in it. Another provider, or a local account, starts with a summary."
+        about="Same provider: the whole conversation goes along, so the other account also gets every file that was read in it. Another provider or a local account: only a summary goes along, so details can get lost."
         error={mode && mode !== 'off' ? null : rules.handoverError}
       >
         <Own_ p={p} of={(r) => r.handover != null} />

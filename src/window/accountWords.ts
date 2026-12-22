@@ -1,9 +1,9 @@
 // An account in the words of Settings: how it stands, in a few of them.
 import { paceNow } from '../engine/pace';
 import { claudeModelKey } from '../shared/models';
-import { accountProblem, type Account, type LimitPace } from '../shared/protocol';
+import { accountProblem, usedAccount, type Account, type Chat, type LimitPace } from '../shared/protocol';
 import { counted, fullUntil } from './home';
-import { LOW_LEFT, Model, clock, isWorking, limitsText, modelLimitLabel, resetTime, span, until } from './model';
+import { IN_CLAUDE_APP, LOW_LEFT, Model, clock, isWorking, limitsText, modelLimitLabel, resetTime, span, until } from './model';
 import { asSettings } from './settingsName';
 
 export function problemOf(a: Parameters<typeof accountProblem>[0]): { what: string; fix: string } | null {
@@ -63,7 +63,7 @@ export function paceWords(model: Model, a: Account): { limit: LimitPace; label: 
   return paceNow(model.limits(a.id), model.now).map((limit) => {
     const label = limit.model ? modelLimitLabel(limit.model) : limit.window === 'weekly' ? 'week' : '5h';
     const short = `full ${resetTime(limit.fullAt, model.now)}`;
-    const n = model.chats.filter((c) => c.accountId === a.id && isWorking(c) && (!limit.model || claudeModelKey(c.model, a.models) === limit.model)).length;
+    const n = model.chats.filter((c) => usedAccount(c) === a.id && isWorking(c) && (!limit.model || claudeModelKey(c.model, a.models) === limit.model)).length;
     const early = span(Date.parse(limit.resetsAt) - Date.parse(limit.fullAt)).replace(/ min$/, ' minutes');
     const says = `At this pace ${limit.model ? `${label} on ` : ''}${a.name} is ${short}, ${early} before ${limit.model || limit.window === 'weekly' ? 'its week' : 'it'} resets.${n ? ` ${counted(n, 'chat')} ${n === 1 ? 'works' : 'work'} on it.` : ''}`;
     return { limit, label, short, says };
@@ -87,3 +87,6 @@ export function leftWords(model: Model, a: Account): { text: string; tone?: 'low
     ...(asOf ? [{ text: `as of ${clock(asOf)}` }] : []),
   ];
 }
+
+// Whose limits a chat uses, where that matters.
+export const accountText = (model: Model, c: Chat): string => (usedAccount(c) ? model.accountOf(c).name : `${IN_CLAUDE_APP.name}, may run on another account`);

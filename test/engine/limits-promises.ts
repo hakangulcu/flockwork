@@ -1,8 +1,9 @@
-// Three promises about work at a limit, for the random runs (limits-world.ts). They are checked over the whole run, from what
+// Four promises about work at a limit, for the random runs (limits-world.ts). They are checked over the whole run, from what
 // the user and the CLIs see and the messages in the store, without another engine to compare with:
 // 1. What was stopped or interrupted starts no turn by itself.
 // 2. A chat of which the user reads that it goes on by itself has its turn then, or they read why not.
 // 3. Work that still waits at the end was named: to the user, or to who asked for it.
+// 4. A tell that was taken by a chat at its limit goes in or waits; is it dropped, its sender reads so.
 import type { Chat, EngineEvent, Id, Message } from '../../src/shared/protocol.js';
 
 const SOON = 15_000; // a CLI takes a while to start, and to end before a move
@@ -33,6 +34,7 @@ interface Seen {
 export interface Look {
   chat(name: string): Chat | undefined;
   message(id: Id): Message | undefined;
+  inApp(chatId: Id): boolean;
   queued(chatId: Id): Message[];
   given(chatId: Id): Id[]; // the messages of its turn
   heard(id: Id): boolean; // did who sent this message hear that it waits?
@@ -44,6 +46,7 @@ export class Promises {
   readonly broken: string[] = [];
   private readonly began = Date.now();
   private readonly all = new Map<string, Seen>();
+  private readonly tells = new Set<Id>(); // that wait, or did, in a chat at its limit
 
   constructor(private readonly look: () => Look) {}
 
@@ -82,6 +85,12 @@ export class Promises {
     if (!s.turn) return;
     if (begun || s.turn.goesOn) Object.assign(s, { cut: true, cutTold: false });
     else s.refused = true;
+  }
+
+  // A tell to this chat was taken, and waits there.
+  waits(name: string, id: Id): void {
+    this.tells.add(id);
+    if (this.look().message(id)?.status === 'queued') this.of(name).owed.add(id);
   }
 
   // Its turn ended without one.
@@ -170,6 +179,9 @@ export class Promises {
   }
 
   end(): void {
+    for (const m of [...this.tells].map((id) => this.look().message(id)!)) {
+      if (m.status === 'failed' && this.look().inApp(m.from) && !this.look().heard(m.id)) this.breaks(`4: nobody told the sender that this was dropped: ${m.text} (${m.statusReason})`);
+    }
     for (const [name, s] of this.all) {
       const chat = this.look().chat(name);
       if (!chat || !['idle', 'finished_unread', 'account_limit'].includes(chat.state) || cardSays(chat) || this.look().looks(chat.id)) continue;

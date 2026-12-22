@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { GIVE_WORK, GO_ON, type AppState, type Chat, type ChatAgent, type ChatState, type Message, type Project, type RuleSet, type TranscriptItem } from '../shared/protocol';
 import { agentTree } from './agents';
+import { accountText } from './accountWords';
+import { boxOf } from './allProjects';
 import { makeDemo } from './demo/data';
+import { withSwarm } from './demo/swarm';
+import { needCards } from './home';
+import { areasOf } from './map/scene';
+import { sightOf } from './map/sight';
 import { Model, accountBlocked, accountIsFull, alternateModel, effectiveRules, freeMoveAccount, goesOnNow, handoverForMode, inputText, isRunning, isWorking, knowsParts, limitsText, matchModel, modelLabelOf, readNow, resetTime, tellTimesAs, seenNow, taskRun, writePreview, withoutProject } from './model';
 import { span } from '../shared/describe';
+import { sameWorkOf } from './sameWork';
 import { needsDetail } from './triage';
 import { WAITS_FOR_USER } from '../shared/describe';
 import { shortName } from './components/icons';
@@ -367,7 +374,7 @@ describe('the window', () => {
 
   it('a found chat gets no screen of its own, waits for its end there, and any other chat without one says why', () => {
     const c: Chat = { ...chats.find((x) => x.accountId === 'acc-work')!, openElsewhere: false, runs: null };
-    const on = { ...s.app!, ownScreen: { claude: true, gemini: true, local: false } };
+    const on = { ...s.app!, ownScreen: { claude: true, gemini: true, local: false, grok: false } };
     const m = new Model(on, {}, new Set(), NOW);
     const found: Chat = { ...c, found: 'terminal', closedAt: at };
     expect([hasScreen(m, found), hasScreen(m, c), whyNoScreen(m, c)]).toEqual([false, true, null]); // opening one starts no CLI
@@ -599,4 +606,44 @@ describe('the window', () => {
     const m = new Model({ ...app, accounts: all, limits: [], chats: [gemChat] }, {}, new Set(), NOW);
     expect(freeMoveAccount(m, gemChat)?.id).toBe(gemPersonal.id);
   });
+});
+
+it('a chat in the Claude app counts for no account, unless its session file says which one', () => {
+  const data = withSwarm(makeDemo(NOW), NOW);
+  const { app } = data.events.reduce(reduce, initialState);
+  const chat = app!.chats.find((c) => c.found === 'claude_app')!;
+  const seen = (runsOn?: string | null) => {
+    const model = new Model({ ...app!, chats: [{ ...chat, runsOn }] }, {}, new Set(), NOW, {});
+    const [c] = model.chats;
+    const project = model.project(chat.projectId)!;
+    return [accountText(model, c!), needCards(model)[0]!.where, sightOf(model, areasOf(model, project)[0]!, undefined).accounts.map((a) => a.text), boxOf(model, project, new Map()).cards[0]!.who.map((w) => w.account.name)];
+  };
+  const project = app!.projects.find((p) => p.id === chat.projectId)!.name;
+  const unknown = ['In the Claude app, may run on another account', `${project}, in the Claude app`, ['In the Claude app 1'], ['In the Claude app']];
+  expect(seen()).toEqual(unknown);
+  expect(seen(null)).toEqual(unknown);
+  const work = app!.accounts.find((a) => a.id === 'acc-work')!;
+  expect(seen(work.id)).toEqual([work.name, `${project}, ${work.name}, in the Claude app`, [`${shortName(work, app!.accounts)} 1`], [work.name]]);
+});
+
+it('two chats at the same work: each side reads what the other one did', () => {
+  const app = start().app!;
+  const [a, b] = app.tasks.filter((t) => t.status === 'open') as [AppState['tasks'][number], AppState['tasks'][number]];
+  const lone = app.chats.find((c) => !c.taskId)!;
+  const coder = app.chats.find((c) => c.taskId === b.id)!;
+  const x = { fileCount: 4, files: ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/d.ts'], since: at };
+  const s = reduce(start(), {
+    type: 'same_work',
+    list: [
+      { ...x, id: '1', kind: 'tasks', sides: [{ chatId: null, taskId: a.id }, { chatId: coder.id, taskId: b.id }] },
+      { ...x, id: '2', kind: 'main', files: ['src/a.ts'], fileCount: 1, since: '2026-12-15T12:00:00Z', sides: [{ chatId: lone.id, taskId: null }, { chatId: null, taskId: a.id }] },
+    ],
+  });
+  const model = new Model(s.app!, s.transcripts, new Set(), NOW);
+  const says = (of: Parameters<typeof sameWorkOf>[1]) => sameWorkOf(model, of).map((l) => l.text.replace(/, since .*/, ''));
+  expect(says(a)).toEqual([`Task ${b.name} (“${coder.name}”) changed the same 4 files and is not merged yet: a.ts, b.ts, c.ts and 1 more`, `“${lone.name}” changed the same file in the project's main folder: a.ts`]);
+  expect(says(b)).toEqual([`Task ${a.name} changed the same 4 files and is not merged yet: a.ts, b.ts, c.ts and 1 more`]);
+  expect(says(lone)).toEqual([`Task ${a.name} changed the same file and is not merged yet: a.ts`]);
+  // With the day, when that is not today.
+  expect(sameWorkOf(model, a).map((l) => /since (.*?)\d+:/.exec(l.text)?.[1])).toEqual(['', 'Tue, Dec 15, ']);
 });
