@@ -695,6 +695,13 @@ const STEPS: [number, string, (w: World, luck: Luck, name: string, n: number) =>
   [1, 'remove', (w, _l, name) => void w.cmd({ type: 'remove_chat', chatId: chatNamed(w, name)?.id ?? 'gone' })],
   [3, 'quit', (w) => w.again(false)],
   [2, 'die', (w) => w.again(true)],
+  [5, 'quit at a limit', async (w, luck, name, n) => {
+    // The app ends soon after chats hit a limit that does not say its end.
+    for (const { name: account } of ACCOUNTS) w.full.set(account, { until: Date.now() + luck.pick([20_000, 600_000]), says: 'nothing', model: null });
+    for (const x of new Set([name, luck.pick(NAMES), luck.pick(NAMES)])) void w.cmd({ type: 'send', chatId: chatNamed(w, x)?.id ?? 'gone', text: `job ${n}` });
+    await pass(luck.ms(9_000) + 1);
+    await w.again(luck.chance(0.3));
+  }],
   [26, 'soon', (w, luck, _name, n) => {
     // Another step, just when a chat hits a limit or its CLI is told to end: while the app looks for an account, or moves it.
     const [, what, run] = luck.pick(STEPS.filter(([, x]) => ['send', 'typed', 'by a chat', 'stop', 'restart', 'move', 'fresh', 'model', 'rules', 'merge', 'wall', 'sign out', 'remove', 'interrupt', 'fill', 'terminal', 'separate', 'task rules', 'finish', 'team', 'hand over', 'remove account', 'read'].includes(x)));
