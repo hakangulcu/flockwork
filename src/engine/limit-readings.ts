@@ -250,11 +250,11 @@ export class LimitReadings {
   }
 
   // Coalesces post-turn limit refreshes for providers that do not report limits with a turn (Gemini).
-  // Claude reports limits with each turn; its standalone /usage runs at start, before picking, on unknown-reset limits, and on the poll timer.
+  // Claude and Codex report limits with each turn; Claude's standalone /usage runs at start, before picking, on unknown-reset limits, and on the poll timer.
   private scheduleLimitsRefresh(accountId: Id): void {
     if (this.host.closing() || this.unsupported.has(accountId)) return;
     const account = this.host.account(accountId);
-    if (!account || account.provider === 'claude' || !this.host.adapterOf(account)?.readLimits) return;
+    if (!account || account.provider === 'claude' || account.provider === 'codex' || !this.host.adapterOf(account)?.readLimits) return;
     if (account.installed === false || account.signedIn === false) return;
     if (this.reads.has(accountId)) {
       this.rerun.add(accountId);

@@ -131,6 +131,7 @@ import {
   type PlanSharingAccount,
   type SharingConsentStore,
 } from './sharing.js';
+import { codexFile, codexHome } from './adapters/codex-log.js';
 import { CODEX_OFF, CodexGate } from './codex-gate.js';
 import { accountRefusal, emptyRuleSet, mergeRules, type MergedRules } from './rules.js';
 import { nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
@@ -2358,6 +2359,7 @@ export class Engine {
         repoPath: this.projects.get(chat.projectId)?.repoPath,
         ...runs,
         readOnly: !chat.isCoder,
+        ...(account.provider === 'codex' ? { closed: this.codex.closed({ projects: this.projects.values(), tasks: this.tasks.values(), accounts: this.accounts.values() }) } : {}),
         resumeSessionId: fork ? fork.sourceSessionId : chat.sessionId,
         ...(fork ? { forkSession: true, movedHere: fork.sourceAccountId !== account.id } : {}),
         sessionCostUsd: this.sessionCostFor(account, chat, fork),
@@ -3994,6 +3996,7 @@ export class Engine {
   private historyFileOf(account: Pick<Account, 'provider' | 'configDir'>, sessionId: string | null, cwd: string): string | null {
     if (!sessionId || account.provider === 'local') return null;
     if (account.provider === 'claude') return findTranscript(claudeConfigRoot(account, this.home), sessionId, cwd)?.file ?? null;
+    if (account.provider === 'codex') return codexFile(codexHome(account, this.home), sessionId);
     const p = logOf(geminiBrainDir(account, this.home), sessionId);
     return existsSync(p) ? p : null;
   }

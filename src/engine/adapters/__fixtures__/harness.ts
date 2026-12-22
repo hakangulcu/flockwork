@@ -7,6 +7,7 @@ import type { ChatProcess, ChatProcessEvent } from '../types.js';
 
 export const FAKE_CLAUDE = path.join(import.meta.dirname, 'fake-claude.mjs');
 export const FAKE_AGY = path.join(import.meta.dirname, 'fake-agy.mjs');
+export const FAKE_CODEX = path.join(import.meta.dirname, 'fake-codex.mjs');
 
 export function tempDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'orch-test-'));
