@@ -1,4 +1,5 @@
-// One chat of a program that speaks the Agent Client Protocol (ACP).
+// One chat of a program that speaks the Agent Client Protocol (ACP), without a screen. What differs from vendor to vendor is in
+// its AcpProgram (acp.ts); nothing here may ask which program it is.
 
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';

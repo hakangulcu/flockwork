@@ -1,7 +1,13 @@
 // What the app needs to run any program that speaks the Agent Client Protocol (ACP). The chat itself is in acp-chat.ts.
 // A vendor's adapter supplies an AcpProgram and keeps what is its own: accounts, sign-in, limits, log files, its screen.
 
-import type { LimitWindow, PermissionMode, Provider, TranscriptItem } from '../../shared/protocol.js';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import * as acp from '@agentclientprotocol/sdk';
+import { isAuthError } from '../../shared/clean.js';
+import type { ExistingChat, LimitWindow, PermissionMode, Provider, TranscriptItem } from '../../shared/protocol.js';
+import { AcpChat, acpStream, initializeParams } from './acp-chat.js';
+import { stopProcess, withTimeout } from './common.js';
+import { SessionLoadError, type ChatProcess, type StartOptions } from './types.js';
 import type { UnreadableLine } from './unreadable.js';
 
 type Json = Record<string, any>;
@@ -50,4 +56,73 @@ export interface AcpAside {
   called(callId: string, name: string, input: unknown): void; // after the item of a tool call
   answered(callId: string, text: string, ok: boolean): void; // after the item of its result
   exited(): void; // the process is gone: nothing more may come
+}
+
+// Starts a program as its own process group (stop() ends what it started too). Rejects if it cannot start.
+export async function startAcpProcess(command: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): Promise<ChildProcessWithoutNullStreams> {
+  const child = spawn(command, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
+  await new Promise<void>((resolve, reject) => {
+    child.once('spawn', resolve);
+    child.once('error', reject);
+  });
+  child.on('error', () => {}); // later errors (a failed kill) show up as the exit event
+  return child;
+}
+
+// Opens a chat in a process that startAcpProcess started: a new session, or the one to continue. Resolves when it takes a
+// prompt; when it cannot, the process is gone and the error says why. folder: one outside the chat's own that it may use.
+export async function startAcpChat(
+  child: ChildProcessWithoutNullStreams,
+  options: StartOptions,
+  program: AcpProgram,
+  { timeoutMs, stopGraceMs, folder }: { timeoutMs: number; stopGraceMs: number; folder: string | null },
+): Promise<ChatProcess> {
+  const chat = new AcpChat(child, options, program, stopGraceMs, folder);
+  try {
+    await withTimeout(chat.open(), timeoutMs, program.name);
+  } catch (error) {
+    const why = await chat.failureDetail();
+    const killed = chat.killedBySignal;
+    await chat.stop();
+    const message = error instanceof Error ? error.message : String(error);
+    const text = why ? `${program.name} could not open the chat: ${why} (${message})` : `${program.name} could not open the chat: ${message}`;
+    if (error instanceof SessionLoadError && !killed && !isAuthError(text)) {
+      throw new SessionLoadError(text);
+    }
+    throw new Error(text);
+  }
+  return chat;
+}
+
+// The program's sessions, as session/list gives them: none is created. Ends the process.
+export async function listAcpChats(child: ChildProcessWithoutNullStreams, name: string, accountId: string, timeoutMs: number): Promise<ExistingChat[]> {
+  const connection = acp.client().connect(acpStream(child));
+  try {
+    return await withTimeout(listSessions(connection, accountId), timeoutMs, `${name} session/list`);
+  } finally {
+    connection.close();
+    await stopProcess(child, 1_000);
+  }
+}
+
+async function listSessions(connection: acp.ClientConnection, accountId: string): Promise<ExistingChat[]> {
+  await connection.agent.request('initialize', initializeParams());
+  const chats: ExistingChat[] = [];
+  let cursor: string | null | undefined;
+  do {
+    const page = await connection.agent.request('session/list', cursor ? { cursor } : {});
+    for (const s of page.sessions) {
+      chats.push({
+        accountId,
+        sessionId: s.sessionId,
+        cwd: s.cwd,
+        title: s.title || 'Untitled chat',
+        model: null, // not in the list; it is known when the session is loaded
+        lastUsedAt: s.updatedAt ? new Date(s.updatedAt).toISOString() : new Date(0).toISOString(),
+        openElsewhere: false, // ACP does not say which sessions run elsewhere
+      });
+    }
+    cursor = page.nextCursor;
+  } while (cursor);
+  return chats.sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt));
 }

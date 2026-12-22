@@ -1,5 +1,5 @@
-// The Gemini adapter: one Antigravity (`agy`) process per chat, on a screen of its own (gemini-screen.ts) or without one. Here:
-// `agy acp`, through the Agent Client Protocol.
+// The Gemini adapter: one Antigravity (`agy`) process per chat, on a screen of its own (gemini-screen.ts) or without one:
+// `agy acp`, through the Agent Client Protocol (acp.ts). Here: the accounts, and what is agy's own in such a chat.
 //
 // How agy behaves (agy 1.6.0, checked live):
 // - session/new connects the session's MCP servers before it answers: the app server saw
@@ -32,16 +32,14 @@
 //   as prompt text ("/name args"). Image prompts only when initialize advertises promptCapabilities.image;
 //   tool calls carry { type: 'diff', path, oldText, newText } and image content. Checked with the fake agent only.
 
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import * as acp from '@agentclientprotocol/sdk';
-import { isAuthError } from '../../shared/clean.js';
-import type { Account, Effort, ExistingChat, LimitWindow, ModelInfo, TranscriptItem } from '../../shared/protocol.js';
-import { EFFORTS, chatEnv, findCli, nearest, parseLine, parseVersion, removeDir, runCommand, stopProcess, withEmptyDir, withTimeout } from './common.js';
-import type { AcpAside, AcpProgram, AcpSink } from './acp.js';
-import { AcpChat, acpStream, initializeParams, num } from './acp-chat.js';
+import type { Account, Effort, LimitWindow, ModelInfo, TranscriptItem } from '../../shared/protocol.js';
+import { EFFORTS, chatEnv, findCli, nearest, parseLine, parseVersion, removeDir, runCommand, withEmptyDir } from './common.js';
+import { listAcpChats, startAcpChat, startAcpProcess, type AcpAside, type AcpProgram, type AcpSink } from './acp.js';
+import { num } from './acp-chat.js';
 import { runAuthCommand, startAuthPty } from './auth-pty.js';
 import { geminiBrainDir, geminiEnv, geminiHome, inspectSecondaryGemini, isSecondaryGemini, syncSecondaryGeminiConfig } from './gemini-common.js';
 import { GeminiAgents } from './gemini-agents.js';
@@ -50,7 +48,7 @@ import { firstGeminiPrompt, geminiSubagentIds, logOf, readGeminiTranscript, type
 import { geminiOpenElsewhereIds, geminiOpenSessions, geminiOpenSince, ownGeminiPids, type GeminiPresenceOptions } from './gemini-presence.js';
 import { AGY_SCREEN_ENV, GeminiScreen } from './gemini-screen.js';
 import { loadPty } from './pty-screen.js';
-import { SessionLoadError, type AccountProbe, type Adapter, type ChatProcess, type LimitsRead, type StartOptions } from './types.js';
+import type { AccountProbe, Adapter, ChatProcess, LimitsRead, StartOptions } from './types.js';
 
 export const TESTED_AGY_VERSIONS = ['1.6.0', '1.6.1', '1.6.2'];
 // What agy prints when no one is signed in; matched loosely, as no agy version's exact text is pinned here. Anything
@@ -288,27 +286,11 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
       if (startOptions.screen) return startOnScreen(agy, startOptions, startOptions.screen, share);
       const env = envFor(startOptions.account, true);
       const child = await spawnAcp(agy, commandArgs, startOptions.cwd, env);
-      const chat = new AcpChat(
-        child,
-        startOptions,
-        agyAcp(startOptions, home, (tier) => lastPlan.set(startOptions.account.id, tier)),
+      return startAcpChat(child, startOptions, agyAcp(startOptions, home, (tier) => lastPlan.set(startOptions.account.id, tier)), {
+        timeoutMs,
         stopGraceMs,
-        options.repoGitFolder ? gitFolderOf(startOptions.cwd) : null,
-      );
-      try {
-        await withTimeout(chat.open(), timeoutMs, 'agy');
-      } catch (error) {
-        const why = await chat.failureDetail();
-        const killed = chat.killedBySignal;
-        await chat.stop();
-        const message = error instanceof Error ? error.message : String(error);
-        const text = why ? `agy could not open the chat: ${why} (${message})` : `agy could not open the chat: ${message}`;
-        if (error instanceof SessionLoadError && !killed && !isAuthError(text)) {
-          throw new SessionLoadError(text);
-        }
-        throw new Error(text);
-      }
-      return chat;
+        folder: options.repoGitFolder ? gitFolderOf(startOptions.cwd) : null,
+      });
     },
 
     // ACP session/list in an empty folder: no session is created. No agy: no chats.
@@ -325,13 +307,7 @@ export function createGeminiAdapter(options: GeminiAdapterOptions = {}): Adapter
             if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
             throw error;
           }
-          const connection = acp.client().connect(acpStream(child));
-          try {
-            return await withTimeout(listSessions(connection, account.id), timeoutMs, 'agy session/list');
-          } finally {
-            connection.close();
-            await stopProcess(child, 1_000);
-          }
+          return listAcpChats(child, 'agy', account.id, timeoutMs);
         }),
         geminiSubagentIds(brain),
       ]);
@@ -457,46 +433,19 @@ class AgyAgents implements AcpAside {
   }
 }
 
-async function listSessions(connection: acp.ClientConnection, accountId: string): Promise<ExistingChat[]> {
-  await connection.agent.request('initialize', initializeParams());
-  const chats: ExistingChat[] = [];
-  let cursor: string | null | undefined;
-  do {
-    const page = await connection.agent.request('session/list', cursor ? { cursor } : {});
-    for (const s of page.sessions) {
-      chats.push({
-        accountId,
-        sessionId: s.sessionId,
-        cwd: s.cwd,
-        title: s.title || 'Untitled chat',
-        model: null, // not in the list; agy reports it when the session is loaded
-        lastUsedAt: s.updatedAt ? new Date(s.updatedAt).toISOString() : new Date(0).toISOString(),
-        openElsewhere: false, // agy does not say which sessions run elsewhere
-      });
-    }
-    cursor = page.nextCursor;
-  } while (cursor);
-  return chats.sort((a, b) => b.lastUsedAt.localeCompare(a.lastUsedAt));
-}
-
-// Starts `agy acp` as its own process group (stop() ends what it started too). Rejects if it cannot start.
+// Starts `agy acp`, as one of the app's own agy processes. Rejects if it cannot start.
 async function spawnAcp(
   agy: string,
   commandArgs: string[],
   cwd: string,
   env: NodeJS.ProcessEnv,
 ): Promise<ChildProcessWithoutNullStreams> {
-  const child = spawn(agy, [...commandArgs, 'acp'], { cwd, env, stdio: ['pipe', 'pipe', 'pipe'], detached: true });
-  await new Promise<void>((resolve, reject) => {
-    child.once('spawn', resolve);
-    child.once('error', reject);
-  });
+  const child = await startAcpProcess(agy, [...commandArgs, 'acp'], cwd, env);
   if (child.pid) {
     const pid = child.pid;
     ownGeminiPids.add(pid);
     child.once('exit', () => ownGeminiPids.delete(pid));
   }
-  child.on('error', () => {}); // later errors (a failed kill) show up as the exit event
   return child;
 }
 
