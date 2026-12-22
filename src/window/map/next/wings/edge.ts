@@ -3,7 +3,7 @@
 // answered there. In px of the window, except where it says so.
 import { farY } from './beyond';
 import { ease, one, type Chat, type Far, type Model, type Shut } from './model';
-import { elsewhere, half, leadCurves, moved, winged } from './paths';
+import { elsewhere, forkX, half, leadCurves, moved, winged } from './paths';
 import { firstOf, wrap } from './text';
 
 // Above the lower edge: the last word, where a card is closed, the last middle of one that is still there. Below the sentence: where
@@ -125,10 +125,11 @@ export interface Seat {
   on: Chat | null; // whose line he stands on at the edge; null: he stands where he belongs
 }
 // Where he is drawn, on a map that is cut; his place itself stays. Above and below he stands at that edge, as near to his place as all of
-// him is clear, and his lines start there. When his place lies beyond the left edge he slides to that edge, on the line of the one in the
+// him is clear, and his lines start there. When his place lies beyond the left edge he slides to that edge: at his own height, or when
+// the fork of his lines is outside too, on the line of the one in the
 // middle, or else of the next one of his column where no card stands in his way. Null: there is no such line.
 export function seat(m: Model): Seat | null {
-  m.hisY = null;
+  m.hisX = m.hisY = null;
   moved(m);
   const R = Math.max(one(m, 'him-r') * m.k, 17);
   const at = LAST + R;
@@ -145,6 +146,12 @@ export function seat(m: Model): Seat | null {
     m.hisY = (spots.reduce((a, b) => (Math.abs(b - y) < Math.abs(a - y) ? b : a)) - m.ty) / m.k;
     moved(m);
     return { ...own, y: m.hisY };
+  }
+  // As long as he sees where the lines fork, he stands at the edge at his own height, and all of them begin there.
+  const first = Math.min(...m.roots.filter((c) => c.vis > 0.3 && !c.away).map((c) => X(c.x - half(m))));
+  if (X(forkX(m)) > 0 && free(Y(own.y)) && first > at + R + 20) {
+    m.hisX = (at - m.tx) / m.k;
+    return { ...own, x: m.hisX };
   }
   // Its line comes from the left at its own height.
   const comes = (c: Chat) => {

@@ -9,7 +9,7 @@ import { wanted } from './camera';
 import { closes, isClear, rests } from './edge';
 import { foldedWords } from './layout';
 import { calm, isLive, level, mix, one, wide, type Agent, type Chat, type Colour, type Look, type Model, type Msg, type Talk } from './model';
-import { elsewhere, half, inLine, leadCurves, lineY, talkCurves, winged, type Curve } from './paths';
+import { elsewhere, half, inLine, hisX, hisY, leadCurves, lineY, talkCurves, winged, type Curve } from './paths';
 import { width, wrap } from './text';
 import { cap, isLarge, lastOf, latest, leadOf, plural, saying, short, since, when } from './world';
 
@@ -158,7 +158,6 @@ function wiresOf(m: Model, known: Known, talks: readonly TalkLine[]): Map<string
 
 /* ---------- what else stands there ---------- */
 
-const hisY = (m: Model): number => m.hisY ?? m.him.y; // where he is drawn
 interface Thing {
   id: string; // whose it is
   box: Box;
@@ -166,7 +165,7 @@ interface Thing {
 }
 function thingsOf(m: Model): Thing[] {
   const [H, Z] = [half(m), m.Z];
-  const out: Thing[] = [{ id: 'you', box: [m.him.x - 64, hisY(m) - 40, m.him.x + 64, hisY(m) + 62] }];
+  const out: Thing[] = [{ id: 'you', box: [hisX(m) - 64, hisY(m) - 40, hisX(m) + 64, hisY(m) + 62] }];
   for (const c of m.chats) {
     const put = (x0: number, y0: number, x1: number, y1: number) => out.push({ id: c.id, box: [c.x + x0, c.y + y0, c.x + x1, c.y + y1] });
     for (const b of ground(m, c)) put(...b);
@@ -306,7 +305,7 @@ function itemsOf(m: Model, known: Known, talks: readonly TalkLine[], wires: Read
   function* beforeCard(m: Model, c: Chat): Iterable<Way> {
     const [wing, y] = [winged(m, c, 'L'), lineY(c)];
     const right = wing ? c.x - c.bow.L - 14 : c.x - H - 26;
-    const w = Math.min(wing ? mix(m, 228, 290) : mix(m, 240, 330), right - m.him.x - one(m, 'him-r') - (m.roots.length > 3 ? 58 : Math.abs(y - hisY(m)) < 1 ? 40 : wide(m, 'fork') + 14));
+    const w = Math.min(wing ? mix(m, 228, 290) : mix(m, 240, 330), right - hisX(m) - one(m, 'him-r') - (m.roots.length > 3 ? 58 : Math.abs(y - hisY(m)) < 1 ? 40 : wide(m, 'fork') + 14));
     if (w < 100) return;
     const words = one(m, 'type-words');
     const lines = wrap(m, c.order!.text, words, 400, w, level(m, 'order'));
@@ -434,7 +433,7 @@ function alongLead(m: Model, known: Known, t: Talk, p: Chat, last: Msg, count: s
 // Where all stands. The wings come last: when one looks nearer more names stand there, and they have other heights.
 // lines: where a line comes in, and he is drawn, on a map that ends at rest: by hand nobody looks for a place because of that.
 function numbers(m: Model): { cards: number[]; wings: number[]; lines: number[] } {
-  const [cards, wings, lines] = [[m.him.x, m.him.y, m.Z * 100, m.level * 100, m.head], [] as number[], [hisY(m)]];
+  const [cards, wings, lines] = [[m.him.x, m.him.y, m.Z * 100, m.level * 100, m.head], [] as number[], [hisX(m), hisY(m)]];
   for (const c of m.chats) {
     cards.push(c.x, c.y, c.h!, c.card.up, c.card.dn, c.foldH, c.open * 100, c.vis > 0.3 ? 100 : 0, elsewhere(c) ? 100 : 0);
     lines.push(lineY(c) - c.y);
@@ -457,8 +456,16 @@ const farthest = (a: readonly number[], b: readonly number[]): number => {
 };
 const begin = (): Known => ({ now: null, is: [], at: { cards: [], wings: [], lines: [] }, looked: null, places: new Map(), outs: new Set(), gone: new Set(), tried: '', lines: new Map(), forms: new Map(), reads: false, came: false });
 
-// Called once in each frame, before anything is drawn.
+// Called once in each frame, before anything is drawn. By hand he slides along the left edge while the map moves: the words stand beside
+// his lines as they are without that, and paint.ts leaves out those that a line of his meets then.
 export function lettering(m: Model): Lettering {
+  const slid = m.hisX;
+  if (!rests(m)) m.hisX = null;
+  const out = letters(m);
+  m.hisX = slid;
+  return out;
+}
+function letters(m: Model): Lettering {
   const known = (m.lettering ??= begin());
   const at = numbers(m);
   const by = Math.max(farthest(at.cards, known.at.cards), farthest(at.wings, known.at.wings), farthest(at.lines, known.at.lines));

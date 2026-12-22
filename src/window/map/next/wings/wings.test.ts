@@ -1713,7 +1713,7 @@ it('beyond the left edge he is drawn at it on a line where no card is in his way
   const card = m.roots.find((c) => !c.kids.length)!;
   put(m, day, { [card.id]: { x: 0, y: 3000 } });
   const place = { x: m.him.x, y: m.him.y };
-  [m.k, m.tx, m.ty] = [0.5, -m.him.x / 2 - 20, 450 - m.him.y / 2];
+  [m.k, m.tx, m.ty] = [0.5, -m.him.x / 2 - 60, 450 - m.him.y / 2];
   const you = () => drawn(m).words.filter((q) => q.s === 'You').map((q) => Math.round((q.x0 + q.x1) / 2));
   const { y, on } = seat(m)!;
   expect([y, you()]).toEqual([on!.y, [20 + 17]]);
@@ -1726,6 +1726,35 @@ it('beyond the left edge he is drawn at it on a line where no card is in his way
   // No line is free any more when a card stands there from top to bottom.
   card.h = 4000;
   expect(seat(m)).toBeNull();
+});
+
+it('as long as the place where his lines fork is in the window he stands at the left edge at his own height, all his lines begin at him, and nothing stands left of him', () => {
+  let slid = 0;
+  for (const n of [2, 9, 25])
+    for (const rests of [true, false]) {
+      const m = crowded(crowd(n, {}), 1440, 900);
+      const his = m.roots.length;
+      if (!rests) byHand(m);
+      m.ty = 450 - m.him.y * m.k;
+      drawn(m);
+      const was = placesNow(m);
+      for (let left = 34; left > -44; left -= 6) {
+        m.tx = left - m.him.x * m.k; // where his own place is, in the window
+        const { words, lines } = drawn(m);
+        const you = words.find((q) => q.s === 'You');
+        const [x, y, r] = [20 + Math.max(m.v['him-r']![0]! * m.k, 17), m.him.y * m.k + m.ty, Math.max(m.v['him-r']![0]! * m.k, 17)];
+        const fork = left + m.v['him-r']![0]! * m.k + (his > 3 ? 44 * m.k : 0);
+        if (fork < 1 || !you) continue;
+        slid++;
+        expect([n, left, Math.round((you.x0 + you.x1) / 2), Math.abs((you.y0 + you.y1) / 2 - y) < 6]).toEqual([n, left, Math.round(x), true]);
+        const own = lines.filter((l) => l.colour === 'ink' && Math.hypot(l.points[0]![0] - x, l.points[0]![1] - y) < r + 1);
+        expect([n, left, own.length > 0]).toEqual([n, left, true]);
+        for (const l of lines) if (l.colour === 'ink') for (const [px] of l.points) expect([n, left, px > x - r]).toEqual([n, left, true]);
+        expect([n, left, faults({ words, lines, covered: [] })]).toEqual([n, left, []]);
+        if (!rests) expect(placesNow(m)).toEqual(was);
+      }
+    }
+  expect(slid).toBeGreaterThan(30);
 });
 
 it('a chat that is only counted takes its whole wing along: no name and no title of its agents stands without it, and none can be pressed', () => {

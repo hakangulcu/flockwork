@@ -5,10 +5,10 @@ import { farKey } from './beyond';
 import { foundPlace } from '../../../model';
 import { BUNCH, OLDER, howMany, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
-import { closed, closes, ends, farOut, isLoose, isSeen, seat, stands } from './edge';
+import { closed, closes, ends, farOut, isLoose, isSeen, rests, seat, stands } from './edge';
 import { HALVES, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, one, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Talk } from './model';
 import { agentCurve, at, half, leadCurves, part, tripCurves, type Curve } from './paths';
-import { over, type Box } from './beside';
+import { lineOf, meets, over, type Box } from './beside';
 import { headed, inSight, isHidden, lettering, shownNow, thick, type Shown, type TalkLine } from './lettering';
 import { roofOf } from './rows';
 import { clean, font, grown, width, widthAt, wrap, wrapAt } from './text';
@@ -47,7 +47,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
 
   ends(m);
   const you = seat(m);
-  const slid = !you || !!you.on || m.hisY !== null; // he is drawn at the edge, away from his place
+  const slid = !you || !!you.on || m.hisX !== null || m.hisY !== null; // he is drawn at the edge, away from his place
   const loose = isLoose(m);
   const sides = closes(m);
   let whole = true; // words that belong together stand there all, or none of them does. In px of the map
@@ -227,14 +227,16 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   function boxNow({ box, of, who, to }: Shown['block']): Box | null {
     if (who.every((c) => c.inside < 0.5)) return null;
     let b = box;
-    if (you?.on) {
+    if (you?.on || m.hisX !== null) {
       const R = Math.max(one(m, 'him-r') * k, 17) / k;
-      const from = you.x + R + 10 / k;
-      if (of === 'you' && to !== undefined && who[0] === you.on && from > b[0]) {
+      const from = you!.x + R + 10 / k;
+      if (of === 'you' && to !== undefined && who[0] === you!.on && from > b[0]) {
         b = [from, b[1], from + b[2] - b[0], b[3]];
         if (b[2] > to) return null;
-      } else if (over(b, [0, you.y - R, you.x + R, you.y + R], 4 / k)) return null;
+      } else if (over(b, [-Infinity, you!.y - R, you!.x + R, you!.y + R], 4 / k)) return null;
     }
+    // His lines came nearer to words that had their place before he moved the map.
+    if (his.some((l) => meets(l, b, 4))) return null;
     return inSight(m, b) ? b : null;
   }
   function letter({ block: { id, of, who, right, rows, after }, a }: Shown): void {
@@ -911,6 +913,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   g.lineCap = 'round';
   const letters = lettering(m);
   const said = shownNow(m, letters.blocks);
+  const his = m.hisX === null || rests(m) ? [] : m.roots.filter((c) => c.his && !m.loud.has(c.id)).map((c) => lineOf(c.id, leadCurves(m, c)));
   const there = new Map<string, Box>();
   if (near > 0) for (const { block } of said) {
     const b = boxNow(block);
