@@ -110,6 +110,8 @@ const macSwitch = (key: string) => systemPreferences.getUserDefault(key, 'boolea
 
 function main() {
   log(`app started from ${folder}, commit ${commit()}, Electron ${process.versions.electron}, macOS ${process.getSystemVersion()} (${process.arch})`);
+  // The app can outlive its terminal: each line would be an error then, and that a line again, without end.
+  for (const out of [process.stdout, process.stderr]) out.on('error', () => {});
   process.on('uncaughtExceptionMonitor', (e) => log(`uncaught: ${appError(e)}`)); // what happens then stays as it is
   process.on('unhandledRejection', (e) => log(`unhandled rejection: ${appError(e)}`)); // Electron only prints a warning
   // The GPU's process and other helpers; the window's own has its line in createWindow.
