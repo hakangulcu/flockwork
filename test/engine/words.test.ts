@@ -111,14 +111,17 @@ it('keeps the question that a message to the user ended with, not one that a cha
   await h.setup({ Alpha: 'Claude Work', Beta: 'Claude Work', Gamma: 'Gemini' });
   const says = (text: string) => (_p: string, ctx: { emit(e: ChatProcessEvent): void }) => (ctx.emit({ type: 'item', item: { type: 'assistant_text', text } }), text);
   const asks = 'The menu is short now. Shall I merge it?';
-  h.scripts.set('Beta', says('Do you mean the large menu?'));
+  h.scripts.set('Beta', async (prompt, ctx) => {
+    await h.waitFor(() => h.chat('Alpha').state === 'finished_unread', 'the end of the turn that told it'); // else the reply goes into that
+    return says('Do you mean the large menu?')(prompt, ctx);
+  });
   h.scripts.set('Alpha', async (prompt, ctx) => {
     if (prompt.includes('large menu')) return says(asks)(prompt, ctx);
     return (await ctx.call('tell', { chat: 'Beta', message: 'Is the menu short enough?' })).text;
   });
   h.scripts.set('Gamma', says(asks));
   for (const name of ['Alpha', 'Gamma']) await h.cmd({ type: 'send', chatId: h.chat(name).id, text: 'Make the menu shorter.' });
-  await h.waitFor(() => endedAsking(h.chat('Alpha')) && endedAsking(h.chat('Gamma')), 'their questions');
+  for (const name of ['Gamma', 'Alpha']) await h.waitFor(() => endedAsking(h.chat(name)), `the question of ${name}`);
   expect(endedAsking(h.chat('Alpha'))!.text).toBe('Shall I merge it?');
   expect([h.chat('Beta').words!.said!.text, endedAsking(h.chat('Beta'))]).toEqual(['Do you mean the large menu?', null]); // that went to Alpha
 
@@ -132,7 +135,7 @@ it('keeps the question that a message to the user ended with, not one that a cha
   store.putSetting('endsKept', '');
   store.close();
   h = open = await startHarness(opts);
-  await h.waitFor(() => endedAsking(h.chat('Alpha')) && endedAsking(h.chat('Gamma')), 'their questions after a restart');
+  for (const name of ['Gamma', 'Alpha']) await h.waitFor(() => endedAsking(h.chat(name)), `the question of ${name} after a restart`);
 
   await h.cmd({ type: 'close_need', chatId: h.chat('Alpha').id, needId: h.chat('Alpha').words!.ends!.id });
   expect(endedAsking(h.chat('Alpha'))).toBeNull();
