@@ -18,7 +18,7 @@ import { GeminiAgents } from './adapters/gemini-agents.js';
 import { parseGeminiLines, type Call } from './adapters/gemini-log.js';
 import { AGY_LOG_LINES, TurnLines, type UnreadableLine } from './adapters/unreadable.js';
 import { AgentTree } from './agents.js';
-import { QUIET_MS, type Adapter, type FollowCursor, type ImportedTranscriptEntry, type OutsideStatus } from './adapters/types.js';
+import { QUIET_MS, type Adapter, type FollowCursor, type ImportedTranscriptEntry, type OutsideStatus, type Used } from './adapters/types.js';
 import type { Store } from './store.js';
 
 const FOLLOW_KEY_PREFIX = 'follow:';
@@ -226,6 +226,7 @@ export interface OutsideDeps {
   markCompacted(chatId: Id): void;
   wrote(chat: Chat, entries: readonly ImportedTranscriptEntry[], model: string | null): void; // new lines of an outside run, and the model they name
   unreadable(chat: Chat, lines: readonly UnreadableLine[]): void; // of what an outside CLI wrote
+  used(chat: Chat, by: readonly Used[]): void; // by its agents
   log(line: string): void;
 }
 
@@ -899,7 +900,7 @@ export class OutsideFollower {
       if (agy.past) return void agy.past.push({ at: agents.when ?? at, item });
       this.deps.appendTranscriptAt(now.id, new Date(this.deps.now()).toISOString(), item);
       if (changed) this.showAgents(now, tree);
-    }, (line) => follows() && !agy.past && this.deps.unreadable(chat, [line]), (when) => this.agentsWrote(entry, when));
+    }, (line) => follows() && !agy.past && this.deps.unreadable(chat, [line]), (when) => this.agentsWrote(entry, when), (by) => follows() && this.deps.used(chat, by));
     agents.since = since ?? Date.now() - SILENT_MS;
     const agy: AgyAgents = { agents, tree, calls: new Map(), past: [] };
     entry.agy = agy;
@@ -955,8 +956,9 @@ export class OutsideFollower {
     if (since === null && Date.now() - entry.followedAt < UNSURE_MS) return;
     if (entry.claude?.file !== cursor.file) entry.claude = new ClaudeOutsideAgents(cursor.file, () => this.toldAgents(chat.id));
     const { claude } = entry;
-    const { entries, unreadable, offsets, changed } = await claude.look(since ?? 0, cursor.agents, cursor.floor ?? null);
+    const { entries, unreadable, offsets, changed, used } = await claude.look(since ?? 0, cursor.agents, cursor.floor ?? null);
     if (this.deps.closing() || this.watched.get(chat.id) !== entry) return;
+    if (used.length) this.deps.used(chat, used);
     const known = cursor.agents;
     if (entries.length || unreadable.length || !known || Object.keys(offsets).some((name) => offsets[name] !== known[name])) {
       const next = { ...cursor, agents: offsets };

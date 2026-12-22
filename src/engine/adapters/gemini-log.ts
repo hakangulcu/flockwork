@@ -6,7 +6,7 @@ import type { TranscriptItem } from '../../shared/protocol.js';
 import { appendSeenKeys, capText, lineHash, sanitizeValue } from './common.js';
 import { lineDiff } from './diff.js';
 import { serverIn } from './gemini-config.js';
-import type { FollowCursor, ImportedTranscript, ImportedTranscriptEntry } from './types.js';
+import type { FollowCursor, ImportedTranscript, ImportedTranscriptEntry, Used } from './types.js';
 import { AGY_LOG_LINES, NOT_JSON, TurnLines, failedOn, type TurnState, type UnreadableLine } from './unreadable.js';
 
 type Json = Record<string, any>;
@@ -29,6 +29,13 @@ export const logOf = (brain: string, session: string): string => path.join(brain
 export function callsIn(l: Json, session: string, server: string): Call[] {
   const calls = (Array.isArray(l.tool_calls) ? l.tool_calls : []) as Json[];
   return calls.map((c, i) => ({ callId: `${session}-${l.step_index}-${i}`, name: toolName(c, server), args: (c.args ?? {}) as Json }));
+}
+
+// What the model used for one PLANNER_RESPONSE.
+export function usedIn(l: Json, session: string): Used | null {
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  if (n(l.output_tokens) === null || n(l.input_tokens) === null || n(l.step_index) === null) return null;
+  return { id: `${session}-${l.step_index}`, at: typeof l.created_at === 'string' ? l.created_at : new Date().toISOString(), input: l.input_tokens, output: l.output_tokens, cached: n(l.cache_read_tokens) };
 }
 
 // The app's own tools read alike in every chat: mcp__<server>__<tool>.
@@ -179,6 +186,8 @@ export function parseGeminiLines(
           continue;
         }
         const calls = callsIn(l, sessionId, server);
+        const used = usedIn(l, sessionId);
+        const first = entries.length;
         if (emit && typeof l.thinking === 'string' && l.thinking.trim()) {
           entries.push({ at, key, item: { type: 'thinking', text: capText(l.thinking, TEXT_MAX) } });
         }
@@ -205,6 +214,7 @@ export function parseGeminiLines(
             });
           }
         }
+        if (used) for (const e of entries.slice(first)) e.use = used;
         if (calls.length > 0 || pending.length > 0) {
           inTurn = true;
           const last = pending.at(-1)!;

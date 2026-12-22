@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 36;
+export const PROTOCOL_VERSION = 47;
 
 /* ---------- basics ---------- */
 
@@ -154,6 +154,38 @@ export interface AccountLimits {
   blockedAt?: IsoTime | null; // when that rejection happened: only a newer reading with room clears blockedUntil
   // Per-model limits keyed by normalized family (e.g. 'fable', 'opus', 'sonnet'); never marks the whole account full.
   models?: Record<string, ModelLimit>;
+}
+
+/* ---------- what was used, and what moved ---------- */
+
+// Of one chat, task or account, its agents too.
+export interface UseSum {
+  tokens: { input: number; output: number; cached: number | null } | null; // null: the CLI does not report them. cached: read from the cache
+  gaps?: true; // some turns were not reported: it is more than this
+  workMs: number; // how long chats were at work, side by side ones added up
+}
+
+// About how many percent of an account's whole limit it took; null: that cannot be said. Always an estimate: the CLI only
+// says how full the account is.
+export interface UseShare {
+  accountId: Id;
+  week: number | null; // of the account's own week
+  fiveHours: number | null;
+}
+
+// today: since midnight. week: since Monday.
+export interface UseState {
+  chats: { chatId: Id; today: UseSum; week: UseSum; shares: UseShare[] }[];
+  tasks: { taskId: Id; today: UseSum; week: UseSum; shares: UseShare[] }[]; // with the chats that were removed since
+  accounts: { accountId: Id; today: UseSum; week: UseSum }[];
+}
+
+export type ProgressKind = 'commit' | 'file' | 'check' | 'answer' | 'decision';
+
+export interface TaskProgress {
+  taskId: Id;
+  last: { at: IsoTime; kind: ProgressKind; text: string } | null; // the last thing that counts
+  stalled: { since: IsoTime; why: string } | null; // its chats are busy, and nothing that counts came since then
 }
 
 /* ---------- projects and tasks ---------- */
@@ -754,6 +786,8 @@ export interface AppState {
   showOpenChats: boolean; // the chats that are open on this Mac show by themselves (Chat.found)
   apiKeySet: boolean; // ANTHROPIC_API_KEY is in the engine's environment, so in every chat's too; never the key
   setup?: SetupState; // guided setup completion, cross-account chat switch, and live per-account sharing state
+  use?: UseState;
+  progress?: TaskProgress[];
 }
 
 export type EngineEvent =
@@ -778,6 +812,7 @@ export type EngineEvent =
   | { type: 'loop_brake'; on: boolean }
   | { type: 'show_open_chats'; on: boolean }
   | { type: 'setup'; setup: SetupState }
+  | { type: 'use'; use: UseState; progress: TaskProgress[] } // only those that changed, every few seconds at most
   // What a chat's CLI draws, only to a window that opened its screen. With `start` it is the whole picture so far, for a
   // terminal of this size that shows nothing yet: when the screen opens, the CLI starts again or the window fell behind.
   // With `size` the CLI draws at that size from here on: the view the user typed in or turned to last decides it.

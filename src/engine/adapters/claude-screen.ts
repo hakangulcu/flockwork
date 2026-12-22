@@ -126,7 +126,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private readonly tools = new Map<HookCall, Json | undefined>();
   private toolAt = 0; // when the last one was let go
   private readonly edits = new Map<string, { name: string; input: Json }>(); // edit tool calls waiting for their result
-  private readonly agents = new ClaudeAgents((item) => this.item(item));
+  private readonly agents = new ClaudeAgents((item) => this.item(item), (by) => this.emit({ type: 'used', by }));
   private background = 0; // tasks that run on after the turn
 
   private cost: number | null = null;
@@ -964,6 +964,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
         sessionCostUsd: this.cost,
         contextTokens: this.contextTokens,
         contextWindow: this.contextWindow,
+        replies: [...this.spent.keys()],
       },
     });
     if (!this.turnOpen) this.setState('idle'); // a listener may already have started the next prompt

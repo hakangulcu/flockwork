@@ -6,7 +6,7 @@ import path from 'node:path';
 import type { Account, FileDiff, ImageRef, PermissionMode, TranscriptItem, UserQuestion } from '../../shared/protocol.js';
 import { chatEnv, expandHome, imageNote } from './common.js';
 import { fromStructuredPatch, lineDiff } from './diff.js';
-import { TOOL_TIMEOUT_MS, type StartOptions } from './types.js';
+import { TOOL_TIMEOUT_MS, type StartOptions, type Used } from './types.js';
 
 export const EDIT_TOOLS = ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'];
 // A reading chat (every chat but a task's coder) runs without these, and so do its subagents and theirs, also one whose type
@@ -283,4 +283,11 @@ function editDiff(name: string, input: Json | undefined, result: Json | undefine
 
 export function num(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+// What a reply used, from any of its lines: each repeats it, and only the last one has all of its output.
+export function usedBy(message: Json | undefined, at: string): Used | null {
+  const u = message?.usage;
+  if (!u || typeof message.id !== 'string' || !message.id || message.model === '<synthetic>' || num(u.output_tokens) === null) return null;
+  return { id: message.id, at, input: (num(u.input_tokens) ?? 0) + (num(u.cache_creation_input_tokens) ?? 0), output: num(u.output_tokens)!, cached: num(u.cache_read_input_tokens) };
 }

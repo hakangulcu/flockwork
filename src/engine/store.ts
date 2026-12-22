@@ -89,6 +89,18 @@ const MIGRATIONS: string[] = [
   CREATE INDEX IF NOT EXISTS messages_from ON messages (json_extract(data, '$.from'), json_extract(data, '$.at'));
   CREATE INDEX IF NOT EXISTS messages_reply ON messages (json_extract(data, '$.replyTo')) WHERE json_extract(data, '$.replyTo') IS NOT NULL;
   `,
+  // What the chats used (use.ts) and how their tasks moved (progress.ts), of the last days: tally.ts.
+  `
+  CREATE TABLE IF NOT EXISTS used (
+    id TEXT PRIMARY KEY, chat_id TEXT NOT NULL, account_id TEXT NOT NULL, at INTEGER NOT NULL,
+    input INTEGER, output INTEGER, cached INTEGER, cost REAL, fixed INTEGER NOT NULL
+  ) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS worked (
+    chat_id TEXT NOT NULL, account_id TEXT NOT NULL, slot INTEGER NOT NULL, ms INTEGER NOT NULL, PRIMARY KEY (chat_id, account_id, slot)
+  ) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS limit_marks (account_id TEXT NOT NULL, period TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY (account_id, period));
+  CREATE TABLE IF NOT EXISTS task_progress (task_id TEXT PRIMARY KEY, data TEXT NOT NULL);
+  `,
 ];
 
 export interface ForkHandoff {

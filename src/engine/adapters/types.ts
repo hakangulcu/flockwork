@@ -124,6 +124,15 @@ export interface PromptImage {
   data: string; // base64
 }
 
+// What one reply of a model used. id: the same wherever that reply is read again, also in a copy of the session.
+export interface Used {
+  id: string;
+  at: IsoTime;
+  input: number; // with what went into the cache
+  output: number;
+  cached: number | null; // read from the cache
+}
+
 export interface TurnUsage {
   inputTokens: number | null;
   outputTokens: number | null;
@@ -132,6 +141,7 @@ export interface TurnUsage {
   sessionCostUsd?: number | null; // Claude: the CLI's running cost total after this turn, kept for the next process
   contextTokens: number | null;
   contextWindow: number | null;
+  replies?: string[]; // Claude: the ids of the replies that are in it, to know them in its session file
 }
 
 export type ChatProcessEvent =
@@ -143,6 +153,7 @@ export type ChatProcessEvent =
   | { type: 'state'; state: 'working' | 'needs_permission' | 'idle' }
   // earlierText: final texts the turn had already when a message sent during it made it go on; resultText is the last.
   | { type: 'turn_end'; resultText: string; earlierText?: string; error?: string; usage: TurnUsage } // error: the turn broke off with it
+  | { type: 'used'; by: Used[] } // by the chat's agents: no turn_end has it
   | { type: 'works' } // the chat's main model wrote, thought or called a tool: not a subagent, a tool's result, an error or a limit
   // The CLI ended a prompt without an error and goes on in the same turn with what `waits` there: the model has read and
   // answered what else was sent into this turn.
@@ -212,6 +223,7 @@ export interface ImportedTranscriptEntry {
   at: IsoTime;
   item: TranscriptItem;
   key?: string; // line deduplication key (Claude uuid or raw-line hash), kept out of stored transcript items
+  use?: Used; // of the reply that it is a part of
   peer?: PeerLine; // Claude: a message this chat sent to, or got from, another Claude chat with Claude Code's own messaging
 }
 

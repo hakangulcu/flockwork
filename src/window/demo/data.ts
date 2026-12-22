@@ -473,6 +473,18 @@ export function makeDemo(now = Date.now()): DemoData {
     loopBrake: true,
     showOpenChats: true,
     apiKeySet: false,
+    use: {
+      chats: [],
+      accounts: [],
+      tasks: [
+        { taskId: 't-dark', today: { tokens: { input: 1_240_000, output: 86_000, cached: 14_200_000 }, workMs: 96 * MIN }, week: { tokens: { input: 3_900_000, output: 240_000, cached: 41_000_000 }, workMs: 310 * MIN }, shares: [{ accountId: 'acc-work', week: 9, fiveHours: 21 }] },
+        { taskId: 't-tokens', today: { tokens: { input: 620_000, output: 31_000, cached: null }, gaps: true, workMs: 58 * MIN }, week: { tokens: { input: 620_000, output: 31_000, cached: null }, gaps: true, workMs: 58 * MIN }, shares: [] },
+      ],
+    },
+    progress: [
+      { taskId: 't-dark', last: { at: ago(4), kind: 'file', text: 'theme.ts' }, stalled: null },
+      { taskId: 't-tokens', last: { at: ago(44), kind: 'commit', text: 'Cache the tool list' }, stalled: { since: ago(44), why: 'Lead ran the same command 14 times with the same result: npm test' } },
+    ],
     setup: {
       completedAt: null,
       openedAt: null,

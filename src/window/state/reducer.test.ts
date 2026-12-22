@@ -34,8 +34,11 @@ describe('reduce', () => {
       { type: 'pair', pair: { ...a.pairs[0]!, roundTrips: 9 } },
       { type: 'rules', rules: { ...a.rules[0]!, text: 'New text' } },
       { type: 'rules', rules: { ...a.rules[0]!, scope: { level: 'project', projectId: 'p-web' } } },
+      ...[1, 2].map((n): EngineEvent => ({ type: 'use', use: { chats: [], accounts: [], tasks: [{ taskId: 't-dark', today: { tokens: null, workMs: n }, week: { tokens: null, workMs: n }, shares: [] }] }, progress: [{ taskId: `t-${n}`, last: null, stalled: null }] })),
     );
     const b = app(s);
+    expect(b.use!.tasks.filter((t) => t.taskId === 't-dark').map((t) => t.today.workMs)).toEqual([2]);
+    expect(b.progress!.map((p) => p.taskId)).toEqual(expect.arrayContaining(['t-1', 't-2']));
     expect(b.accounts[0]!.signedIn).toBe(false);
     expect(b.accounts).toHaveLength(a.accounts.length);
     expect(b.limits[0]!.fiveHour!.usedPct).toBe(99);
