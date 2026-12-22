@@ -16,7 +16,7 @@ export interface Found {
   id: string;
   kind: Kind;
   name: string;
-  where: string; // its project; of what the app does, what that is for
+  where: string; // its task and its project; of what the app does, what that is for
   vendor: Vendor;
   is: 'waits' | 'failed' | 'silent' | 'works' | 'over' | null;
   needs?: boolean; // of a chat: it waits for him, or does not go on without him
@@ -85,7 +85,7 @@ export function allOf(ctx: PaletteContext): Found[] {
     const at = signAt(c);
     const vendor: Vendor = 'provider' in a ? a.provider : null;
     all.push({
-      id: `chat ${c.id}`, kind: 'chat', name, where: project, vendor, is, needs, at,
+      id: `chat ${c.id}`, kind: 'chat', name, where: [task, project].filter(Boolean).join(' · '), vendor, is, needs, at,
       weight: (needs ? 0 : is === 'works' ? 1 : live ? 2 : 4) + (c.projectId === ctx.view ? 0 : 0.5) + age(at, model.now) / 2,
       says: () => {
         const s = model.offline ? null : chatSays(c, around);
