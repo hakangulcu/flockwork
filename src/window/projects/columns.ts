@@ -2,10 +2,11 @@
 // or ask, each under the one that started it; on its ground those that rest. No look, no sizes. Pure. ProjectsPage.tsx draws it.
 import { atWork, asksHim, steady, talks, teams, wordsOf, works, type MapAgent, type MapState, type Talk } from '../../shared/map-data';
 import type { Chat, Id, IsoTime, Provider } from '../../shared/protocol';
-import { chatSays, isNew, nameIn } from '../../shared/says';
+import { chatSays, isNew, nameIn, nameParts } from '../../shared/says';
+import { limitWords } from '../accountWords';
 import { lasted } from '../calm/parts';
 import { countOf } from '../counts';
-import { foundPlace, inputText, wantsTo, type Model } from '../model';
+import { foundPlace, inputText, stepText, wantsTo, type Model } from '../model';
 import { upTo, type Dot } from './wing';
 
 const HOUR = 3_600_000;
@@ -23,6 +24,7 @@ export type Is = 'asks' | 'failed' | 'limit' | 'works' | 'quiet' | 'waits' | 're
 export interface Piece {
   id: Id; // of the chat
   name: string;
+  about: string; // '' or what stands behind the colon of its name
   vendor: Provider | null;
   account: string;
   place: string; // "in your terminal", of one that does not run in the app; ''
@@ -31,7 +33,8 @@ export interface Piece {
   command: string; // the first line of what it wants to do; ''
   at: IsoTime | null; // when that was said
   since: IsoTime | null; // quiet: the last sign
-  until: IsoTime | null; // limit: when its account has room again, if known
+  does: string; // quiet: what it was doing then, as far as known
+  next: string; // limit: what happens once its account has room
   waitsFor: string; // '' or the name of the chat
   agents: { working: number; dots: Dot[] };
   teams: TeamLine[];
@@ -258,6 +261,8 @@ function pieceOf(model: Model, c: Chat, is: Is): Piece {
   const late = new Set(groups.flatMap((t) => t.odd.map((a) => a.id)));
   const agents = new Map(groups.flatMap((t) => t.agents.map((a) => [a.id, a] as const)));
   const wants = is === 'asks' && c.state === 'needs_permission' ? model.infoOf(c).open[0] : undefined;
+  const [name, about] = model.task(c.taskId) ? [nameOf(model, c), ''] : nameParts(nameOf(model, c));
+  const limit = is === 'limit' ? limitWords(model, c) : null;
   const waitsFor = is === 'waits' ? model.named(c.waitingFor) : undefined;
   const dotOf = (id: Id): Dot => {
     const { state } = agents.get(id)!;
@@ -265,16 +270,18 @@ function pieceOf(model: Model, c: Chat, is: Is): Piece {
   };
   return {
     id: c.id,
-    name: nameOf(model, c),
+    name,
+    about,
     vendor: account.provider,
     account: account.name,
     place: c.found || c.openElsewhere ? `in ${foundPlace(c, 'your')}` : '',
     is,
-    text: wants ? `Wants to ${wantsTo(wants.tool)}` : wasCut(model, c) ? 'The app quit in the middle of its turn.' : !says ? (is === 'works' ? (c.step?.text ?? '') : '') : says.kind === 'you-asked' ? `${says.byChat ? 'It was asked' : 'You asked'}: ${says.text}` : says.text,
+    text: limit ? limit.says : wants ? `Wants to ${wantsTo(wants.tool)}` : wasCut(model, c) ? 'The app quit in the middle of its turn.' : !says ? (is === 'works' ? (c.step?.text ?? '') : '') : says.kind === 'you-asked' ? `${says.byChat ? 'It was asked' : 'You asked'}: ${says.text}` : says.text,
     command: wants ? (inputText(wants.tool, wants.input).trim().split('\n')[0] ?? '') : '',
     at: says?.at ?? null,
     since: is === 'quiet' ? c.quietSince : null,
-    until: is === 'limit' ? model.limitReset(c) : null,
+    does: (is === 'quiet' && stepText(c)) || '',
+    next: limit?.next ?? '',
     waitsFor: waitsFor ? nameOf(model, waitsFor) : '',
     agents: {
       working,

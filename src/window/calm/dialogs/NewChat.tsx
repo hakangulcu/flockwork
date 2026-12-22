@@ -21,6 +21,7 @@ export interface NewChatLook {
   submit(): void;
   msg: string;
   setMsg(text: string): void;
+  at: { projectId: Id | null; taskId: Id | null }; // where it will work
   project: ReactNode; // the choice of the project, and of the place in it
   place: { value: string; shown: string; options: Option<string>[]; choose(to: string): void };
   happens: string; // what will happen, in a line
@@ -51,7 +52,7 @@ const capital = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 
 export function NewChatForm(p: NewChatLook) {
   const { model, acc, mi, none } = p;
-  const warning = acc && !none ? warningOf(model, acc, mi?.id) : null;
+  const warning = acc && !none ? warningOf(model, acc, mi?.id, p.at) : null;
   const other = warning?.full && acc ? roomiest(model, p.accounts, acc.id) : null;
   const local = acc?.provider === 'local';
   const gemini = acc?.provider === 'gemini';

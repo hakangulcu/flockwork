@@ -94,16 +94,16 @@ it('says of a command what it wants, and its first line', () => {
 
 it('tells a chat without a sign from one that broke', () => {
   const shop = flat(col('little-shop').pieces);
-  expect(shop.find((x) => x.name === 'Push alerts')).toMatchObject({ is: 'quiet', text: 'Alerts arrive once, not twice.' });
+  expect(shop.find((x) => x.name === 'Push alerts')).toMatchObject({ is: 'quiet', text: 'Alerts arrive once, not twice.', does: 'Running npm test' });
   expect(shop.find((x) => x.name === 'Price rounding')).toMatchObject({ is: 'failed', text: 'Stopped by an error: the CLI ended with code 1.' });
 });
 
 it('says of a chat at its limit until when, and never that it waits for him', () => {
   change('Nightly import', { state: 'account_limit', step: null, agents: undefined, limitResetsAt: ago(-95) });
-  expect(flat(col('atlas').pieces)[0]).toMatchObject({ is: 'limit', until: ago(-95) });
+  expect(flat(col('atlas').pieces)[0]).toMatchObject({ is: 'limit', text: expect.stringMatching(/ is used up until .+\.$/) });
   change('Nightly import', { limitResetsAt: null });
   state = { ...state, limits: [], rules: [] };
-  expect(flat(col('atlas').pieces)[0]).toMatchObject({ is: 'limit', until: null });
+  expect(flat(col('atlas').pieces)[0]).toMatchObject({ is: 'limit', text: expect.stringMatching(/ is used up\.$/) });
   expect(col('atlas').asks.map((a) => a.name)).toEqual(['Search filters']);
 });
 

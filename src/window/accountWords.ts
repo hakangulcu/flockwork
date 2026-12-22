@@ -1,9 +1,10 @@
 // An account in the words of Settings: how it stands, in a few of them.
 import { paceNow } from '../engine/pace';
 import { claudeModelKey } from '../shared/models';
-import { accountProblem, usedAccount, type Account, type Chat, type LimitPace } from '../shared/protocol';
+import { accountProblem, usedAccount, type Account, type Chat, type Id, type LimitHandoverRule, type LimitPace } from '../shared/protocol';
+import { modelOn, usedUp } from '../shared/says';
 import { counted, fullUntil } from './home';
-import { IN_CLAUDE_APP, LOW_LEFT, Model, clock, isWorking, limitsText, modelLimitLabel, resetTime, span, until } from './model';
+import { IN_CLAUDE_APP, LOW_LEFT, Model, clock, effectiveRules, isWorking, limitsText, modelLimitLabel, resetTime, span, until } from './model';
 import { asSettings } from './settingsName';
 
 export function problemOf(a: Parameters<typeof accountProblem>[0]): { what: string; fix: string } | null {
@@ -20,7 +21,52 @@ export const signInExpired = (a: Account, now: number): boolean => a.provider !=
 export const canSignIn = (a: Account, now: number): boolean =>
   a.provider !== 'local' && a.installed !== false && !a.auth && (a.signedIn !== true || signInExpired(a, now));
 
-const fullWords = (until: string, now: number) => (until ? `Full until ${resetTime(until, now).replace(/^at /, '')}` : 'Full');
+/* ---------- used up ---------- */
+
+// "used up until 5:34 PM", of another day "used up until Fri 5:34 PM"; until: '' or null when nobody knows.
+export const usedUpUntil = (until: string | null, now: number): string => usedUp(until ? resetTime(until, now).replace(/^at /, '') : '');
+// The same of an account as it is now; null: it has room.
+export function usedUpNow(model: Model, a: Account): string | null {
+  const until = fullUntil(model, a);
+  return until === null ? null : usedUpUntil(until, model.now);
+}
+
+// The same of a model on it that is used up.
+export function modelUsedUp(model: Model, a: Account, key: string): { until: string | null; says: string } {
+  const l = model.limits(a.id)?.models?.[key];
+  const until = [l?.blockedUntil, l && l.usedPct! >= 100 ? l.resetsAt : null].filter((x): x is string => !!x && Date.parse(x) > model.now).sort().at(-1) ?? null;
+  return { until, says: `${modelOn(key, a.name)} is ${usedUpUntil(until, model.now)}.` };
+}
+
+type Place = { projectId: Id | null; taskId?: Id | null };
+// Does this rule let a chat at its limit go on by itself?
+const alone = (rule: LimitHandoverRule | null | undefined): boolean => !!rule && rule.mode !== 'off' && rule.accounts.length > 0;
+const goesOnAlone = (model: Model, { projectId, taskId = null }: Place): boolean => alone(effectiveRules(model.app.rules, projectId, taskId).handover);
+
+// Of a chat at its limit: what is used up, and what happens then. At its start the app starts nothing by itself (engine/limits.ts,
+// roomAgain), so it must be open.
+export function limitWords(model: Model, c: Chat): { says: string; next: string } {
+  const at = model.limitReset(c);
+  const until = at && Date.parse(at) > model.now ? at : null;
+  const says = `${modelOn(c.limitModel, model.accountOf(c).name)} is ${usedUpUntil(until, model.now)}.`;
+  if (c.found || c.openElsewhere) return { says, next: until ? 'It can go on then.' : 'It can go on once its account has room again.' };
+  if (goesOnAlone(model, c)) return { says, next: `It goes on by itself ${until ? 'then, or sooner if another account has room' : 'as soon as an account has room'}. The app must be open then.` };
+  return { says, next: until ? 'Write to it then: it does not start by itself.' : 'It is not known when it can go on. It does not start by itself.' };
+}
+
+// The same for the chats of an account that is used up. at: one place, for a chat that would start there; else all of them,
+// for which the rules can differ. known: is it known until when.
+export function nextThere(model: Model, known: boolean, at?: Place): string {
+  const then = known ? 'then' : 'once it has room';
+  const open = 'The app must be open then.';
+  if (at) return goesOnAlone(model, at) ? `A chat there goes on by itself ${then}, or sooner if another account has room. ${open}` : `A chat there does not start by itself: write to it ${then}.`;
+  const all = [goesOnAlone(model, { projectId: null }), ...model.app.rules.flatMap((r) => (r.scope.level !== 'app' && r.handover ? [alone(r.handover)] : []))];
+  if (all.every(Boolean)) return `Its chats go on by themselves ${then}, or sooner if another account has room. ${open}`;
+  if (all.some(Boolean)) return `Some of its chats go on by themselves ${then}, as your rules for limits say.`;
+  return `Write to its chats ${then}: they do not start by themselves.`;
+}
+
+/* ---------- how it stands ---------- */
 
 // tone: it cannot be used as it is (stuck), or there is something to look at (needs).
 export function accountWords(model: Model, a: Account): { text: string; tone?: 'needs' | 'stuck' } {
@@ -35,8 +81,8 @@ export function accountWords(model: Model, a: Account): { text: string; tone?: '
   if (warning) return { text: warning, tone: 'needs' };
   if (sharing?.needsReview) return { text: 'Choose what it shares', tone: 'needs' };
   if (sharing?.unansweredCapabilities.length) return { text: 'There is a new sharing option', tone: 'needs' };
-  const full = fullUntil(model, a);
-  if (full !== null) return { text: fullWords(full, model.now), tone: 'stuck' };
+  const out = usedUpNow(model, a);
+  if (out) return { text: capital(out), tone: 'stuck' };
   if (local) return { text: a.localStatus?.activeTurns ? `Ready, ${a.localStatus.activeTurns} of ${a.local?.maxConcurrent ?? 1} turns at work` : 'Ready' };
   const left = a.loginExpiresAt ? Date.parse(a.loginExpiresAt) - model.now : null;
   if (left !== null && left > 0 && left <= EXPIRY_WARN_MS) return { text: `Sign-in expires in ${until(a.loginExpiresAt!, model.now)}`, tone: 'needs' };
@@ -56,13 +102,14 @@ export function accountWords(model: Model, a: Account): { text: string; tone?: '
 
 // What is left of one limit, as the bottom line says it. tone: the class of its colour.
 export const howMuch = (left: number): { says: string; tone?: 'low' | 'out' } =>
-  left === 0 ? { says: 'full', tone: 'out' } : left < LOW_LEFT ? { says: `${left}% left`, tone: 'low' } : { says: `${left}%` };
+  left === 0 ? { says: usedUp(''), tone: 'out' } : left < LOW_LEFT ? { says: `${left}% left`, tone: 'low' } : { says: `${left}%` };
 
-// The limits of an account that will be full before they reset, the first one in front. short: "full at 15:40"; says: all of it.
+// The limits of an account that will be used up before they reset, the first one in front. short: "used up by 15:40"; says: all
+// of it.
 export function paceWords(model: Model, a: Account): { limit: LimitPace; label: string; short: string; says: string }[] {
   return paceNow(model.limits(a.id), model.now).map((limit) => {
     const label = limit.model ? modelLimitLabel(limit.model) : limit.window === 'weekly' ? 'week' : '5h';
-    const short = `full ${resetTime(limit.fullAt, model.now)}`;
+    const short = `${usedUp('')} by ${resetTime(limit.fullAt, model.now).replace(/^at /, '')}`;
     const n = model.chats.filter((c) => usedAccount(c) === a.id && isWorking(c) && (!limit.model || claudeModelKey(c.model, a.models) === limit.model)).length;
     const early = span(Date.parse(limit.resetsAt) - Date.parse(limit.fullAt)).replace(/ min$/, ' minutes');
     const says = `At this pace ${limit.model ? `${label} on ` : ''}${a.name} is ${short}, ${early} before ${limit.model || limit.window === 'weekly' ? 'its week' : 'it'} resets.${n ? ` ${counted(n, 'chat')} ${n === 1 ? 'works' : 'work'} on it.` : ''}`;
@@ -70,20 +117,20 @@ export function paceWords(model: Model, a: Account): { limit: LimitPace; label: 
   });
 }
 
-// The same for all of an account, where one is chosen: the limit of which the least is left first. Until when it is full
+// The same for all of an account, where one is chosen: the limit of which the least is left first. Until when it is used up
 // stands in place of the limits that are used up.
 export function leftWords(model: Model, a: Account): { text: string; tone?: 'low' | 'out' }[] {
   if (a.provider === 'local') return [{ text: accountWords(model, a).text }];
   const { parts, asOf, none } = limitsText(a, model.limits(a.id), model.now);
-  const full = fullUntil(model, a);
+  const out = usedUpNow(model, a);
   return [
-    ...(full !== null ? [{ text: fullWords(full, model.now), tone: 'out' as const }] : []),
+    ...(out ? [{ text: capital(out), tone: 'out' as const }] : []),
     ...parts
-      .filter((x) => full === null || x.left > 0)
+      .filter((x) => !out || x.left > 0)
       .sort((x, y) => x.left - y.left)
       .map((x) => ({ text: `${x.label} ${howMuch(x.left).says}`, tone: howMuch(x.left).tone })),
     ...paceWords(model, a).map((p) => ({ text: `${p.limit.model ? `${p.label} ` : ''}${p.short} at this pace`, tone: 'low' as const })),
-    ...(none && full === null ? [{ text: none }] : []),
+    ...(none && !out ? [{ text: none }] : []),
     ...(asOf ? [{ text: `as of ${clock(asOf, model.now)}` }] : []),
   ];
 }

@@ -467,7 +467,7 @@ export function StatusBar({ model, needs, status, engineNote, hidden, onNeeds, o
       )}
       {needs > 0 && (
         <button type="button" className="need" title="Goes to the next one (⌘J)" onClick={onNeeds}>
-          {needs} {needs === 1 ? 'waits' : 'wait'} for you
+          {needs} {needs === 1 ? 'needs' : 'need'} you
         </button>
       )}
       {children}
@@ -508,7 +508,7 @@ function localLeft(a: Account): { says: string; bad: boolean; works: boolean; ti
   return { says, bad: a.installed === false || (st != null && !st.reachable), works: active > 0, title: title.join('\n') };
 }
 
-// One account: the limit of which the least is left, and the one that will be full first at this pace. The others are in its title.
+// One account: the limit of which the least is left, and the one that will be used up first at this pace. The others are in its title.
 function Left({ a, model, onSetup }: { a: Account; model: Model; onSetup(): void }) {
   if (a.provider === 'local') {
     const l = localLeft(a);

@@ -236,7 +236,7 @@ describe('the line under the title', () => {
     expect(line(s)).toBe(all);
     expect(line(account(s, 'acc-personal', { fiveHour: { usedPct: 86, resetsAt: ago(-60) } }))).toMatch(/has 14% of its 5 hours left/);
     expect(line(account(s, 'acc-personal', { weekly: { usedPct: 93, resetsAt: ago(5) } }))).toBe(all); // that week is over
-    expect(line(account(s, 'acc-personal', { weekly: { usedPct: 100, resetsAt: ago(-60) } }))).toMatch(/^One chat is at work\. Claude Personal is full until .+\.$/);
+    expect(line(account(s, 'acc-personal', { weekly: { usedPct: 100, resetsAt: ago(-60) } }))).toMatch(/^One chat is at work\. Claude Personal is used up until .+\.$/);
     for (const unknown of [account(s, 'acc-personal', {}, { signedIn: false }), account(s, 'acc-personal', { reported: false }), account(s, 'acc-personal', { updatedAt: ago(24 * 60) })]) expect(line(unknown)).toBe('One chat is at work.');
   });
 });
@@ -267,7 +267,7 @@ describe('since you last looked', () => {
       ['Rate limits', 'Merged into main', null, false],
       ['Cost report', 'Ready to merge', 'Review', true],
       ['Rename the env vars', 'Finished', 'Open', true],
-      ['Offline mode', 'Claude Personal was full, it went on in Claude Work', null, false],
+      ['Offline mode', 'Claude Personal was used up, it went on in Claude Work', null, false],
       ['Move orders to Postgres', '2 of 50 agents failed, the chat went on', 'Look', true],
     ]);
     expect(homeOf(model, merges, ago(0)).since).toEqual([]);
@@ -367,19 +367,19 @@ describe('home', () => {
   });
 });
 
-it('names the day of what is not today: until when an account is full, and when a chat ended', () => {
+it('names the day of what is not today: until when an account is used up, and when a chat ended', () => {
   const { state } = day('calm');
   const friday = ago(-(20 * 60)); // Friday 08:00 UTC, while NOW is a Thursday
   const limits: AccountLimits = { accountId: 'acc-work', fiveHour: { usedPct: 20, resetsAt: ago(-60) }, weekly: { usedPct: 97, resetsAt: friday }, updatedAt: ago(5), reported: true, blockedUntil: friday, blockedAt: ago(5) };
   const model = modelOf(reduce(state, { type: 'limits', limits }));
-  expect(homeOf(model, none, ago(0)).left.find((x) => x.id === 'acc-work')!.note).toMatch(/^Full until Fri /);
+  expect(homeOf(model, none, ago(0)).left.find((x) => x.id === 'acc-work')!.note).toMatch(/^Used up until Fri /);
   tellTimesAs('en-BE-u-hc-h23');
   const at = (days: number) => new Date(2026, 11, 22 - days, 14, 5).toISOString();
   expect([0, 1, 6, 7].map((days) => clock(at(days), new Date(2026, 11, 22, 15).getTime()))).toEqual(['14:05', 'Mon 14:05', 'Wed 14:05', '15 Dec, 14:05']);
   tellTimesAs();
 });
 
-it('says at an account when it will be full at this pace, and nothing once that is old', () => {
+it('says at an account when it will be used up at this pace, and nothing once that is old', () => {
   const { state } = day('calm');
   const later = (min: number) => ago(-min);
   const limits: AccountLimits = {
@@ -391,9 +391,9 @@ it('says at an account when it will be full at this pace, and nothing once that 
   };
   const model = modelOf(reduce(state, { type: 'limits', limits }));
   const [a, l] = [model.account('acc-work'), (m: Model) => homeOf(m, none, ago(0)).left.find((x) => x.id === 'acc-work')!.pace];
-  const at = resetTime(later(100), NOW);
-  expect(l(model)).toEqual([expect.stringMatching(new RegExp(`^At this pace ${a.name} is full ${at}, 50 minutes before it resets\\. \\w+ chats? works? on it\\.$`))]);
-  expect(leftWords(model, a)).toContainEqual({ text: `full ${at} at this pace`, tone: 'low' });
+  const at = resetTime(later(100), NOW).replace('at ', 'by ');
+  expect(l(model)).toEqual([expect.stringMatching(new RegExp(`^At this pace ${a.name} is used up ${at}, 50 minutes before it resets\\. \\w+ chats? works? on it\\.$`))]);
+  expect(leftWords(model, a)).toContainEqual({ text: `used up ${at} at this pace`, tone: 'low' });
   const old = new Model({ ...model.app }, {}, new Set(), NOW + 20 * 60_000);
   expect([l(old), paceWords(old, a)]).toEqual([[], []]);
 });

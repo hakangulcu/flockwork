@@ -2,7 +2,7 @@
 // card leads to all that can be done with the account.
 import { useState } from 'react';
 import type { Account, Id, RemovedAccount } from '../../../shared/protocol';
-import { accountWords, canSignIn } from '../../accountWords';
+import { accountWords, canSignIn, usedUpNow } from '../../accountWords';
 import type { Run } from '../../components/chat';
 import { Button } from '../../components/parts';
 import { shortPath, type Model } from '../../model';
@@ -67,10 +67,10 @@ const said = (s: { text: string; is?: string }) => (
   </p>
 );
 
-// How it stands, where that is news: that it is signed in is none, and that it is full stands with its use.
+// How it stands, where that is news: that it is signed in is none, and that it is used up stands with its use.
 function stateOf(model: Model, a: Account): { text: string; is?: 'asks' | 'failed' } | null {
   const { text, tone } = accountWords(model, a);
-  if (text.startsWith('Full')) return null;
+  if (text.slice(1) === usedUpNow(model, a)?.slice(1)) return null;
   if (tone) return { text, is: tone === 'needs' || canSignIn(a, model.now) ? 'asks' : 'failed' };
   const rest = text.replace(/^Signed in(, )?/, '');
   return rest ? { text: rest[0]!.toUpperCase() + rest.slice(1) } : null;
