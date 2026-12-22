@@ -4,7 +4,7 @@
 /* ---------- the search ---------- */
 dialog.cf{width:min(760px,calc(100vw - 48px));height:min(70vh,640px);margin-top:min(13vh,120px);padding:0;border:1px solid var(--c-edge);border-radius:var(--c-r-card);background:var(--c-card);color:var(--c-ink);font:var(--c-words);box-shadow:var(--c-side-lift);overflow:hidden}
 dialog.cf[open]{display:flex;flex-direction:column}
-dialog.cf::backdrop{background:light-dark(rgb(20 26 34/.18),rgb(0 0 0/.5))}
+dialog.cf::backdrop{background:var(--c-veil)}
 .cf-field{flex:none;display:flex;align-items:center;gap:12px;height:60px;padding:0 var(--c-pad);border-bottom:1px solid var(--c-line)}
 .cf-field input{flex:1;height:100%;padding:0;border:0;background:none;outline:0;color:var(--c-ink);font:400 18px/24px var(--c-font)}
 .cf-field input::placeholder{color:var(--c-ink3)}
@@ -48,7 +48,7 @@ dialog.cf::backdrop{background:light-dark(rgb(20 26 34/.18),rgb(0 0 0/.5))}
 .cf-menu p{padding:4px 10px 6px;font:var(--c-small);color:var(--c-ink2);white-space:normal}.cf-menu p.row{display:flex;justify-content:space-between;gap:16px}
 
 /* ---------- tips ---------- */
-.cf-tip{position:fixed;inset:0 auto auto 0;margin:0;max-width:340px;padding:6px 10px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);background:light-dark(#fff,#24282c);color:var(--c-ink1);font:var(--c-small);box-shadow:0 6px 18px var(--c-lift);white-space:pre-line;overflow-wrap:anywhere;pointer-events:none;opacity:0;transition:opacity .12s}
+.cf-tip{position:fixed;inset:0 auto auto 0;margin:0;max-width:340px;padding:6px 10px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);background:var(--c-float);color:var(--c-ink1);font:var(--c-small);box-shadow:0 6px 18px var(--c-lift);white-space:pre-line;overflow-wrap:anywhere;pointer-events:none;opacity:0;transition:opacity .12s}
 
 /* ---------- notes ---------- */
 [data-pages=new] .toasts{inset:auto auto 20px 24px;max-width:min(460px,calc(100% - 48px));max-height:60%;align-items:flex-start;z-index:12}

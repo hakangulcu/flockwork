@@ -1,6 +1,6 @@
 /* An open chat: what was said, what the machine did, and where he answers. Values: calm/values.css. Its words are large and
    bright, his stand on a ground of their own, everything else is one grey line. Yellow only for what waits for him. */
-.s-chat{--k-read:400 15px/23px var(--c-font);--k-his:light-dark(#eff1f3,#262a2e);--k-code:light-dark(#f6f7f8,#121416);}
+.s-chat{--k-read:400 15px/23px var(--c-font);--k-his:var(--c-soft);--k-code:var(--c-well);}
 .s-chat .cvs{padding:0}.s-chat .cvw{display:flex;flex-direction:column;min-height:100%;padding-top:28px;padding-bottom:16px}.s-chat .cvw>*{flex:none}.s-chat .cvw>:first-child{margin-top:auto} /* a short chat stands above the field */
 .s-chat [data-key]{display:flow-root}
 .s-chat .cvw time{flex:none;font:var(--c-small);line-height:23px;color:var(--c-ink3);font-variant-numeric:tabular-nums}
