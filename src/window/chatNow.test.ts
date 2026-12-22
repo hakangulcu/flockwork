@@ -20,17 +20,18 @@ const now = (...a: Parameters<typeof chat>) => {
 const alerts = (...a: Parameters<typeof chat>) => alertsOf(...chat(...a)).map((x) => `${x.key}: ${x.text}`);
 
 describe('the one thing to do now with a chat', () => {
-  it.each<[string, Partial<Chat>, string | null, 'on' | 'filled' | 'off']>([
+  it.each<[string, Partial<Chat>, string | null, 'on' | 'urgent' | 'none']>([
     ['at work', { state: 'working' }, null, 'on'],
-    ['at rest', { state: 'idle' }, null, 'on'],
-    ['no sign', { state: 'working', quietSince: at(-14) }, null, 'filled'],
-    ['crashed', { state: 'crashed' }, 'restart', 'off'],
-    ['stopped', { state: 'stopped' }, null, 'off'],
-    ['open in a terminal', { state: 'working', openElsewhere: true, found: 'terminal' }, 'go_on', 'off'],
-    ['imported, open elsewhere', { state: 'working', openElsewhere: true }, null, 'off'],
+    ['at rest', { state: 'idle' }, null, 'none'],
+    ['asks you', { state: 'needs_permission' }, null, 'on'],
+    ['no sign', { state: 'working', quietSince: at(-14) }, null, 'urgent'],
+    ['crashed', { state: 'crashed' }, 'restart', 'none'],
+    ['stopped', { state: 'stopped' }, null, 'none'],
+    ['open in a terminal', { state: 'working', openElsewhere: true, found: 'terminal' }, 'go_on', 'none'],
+    ['imported, open elsewhere', { state: 'working', openElsewhere: true }, null, 'none'],
   ])('%s', (_, x, wanted, stop) => {
     const s = stopOf(chat('c-guide', x)[1]);
-    expect([now('c-guide', x), s.off ? 'off' : s.filled ? 'filled' : 'on']).toEqual([wanted, stop]);
+    expect([now('c-guide', x), !s ? 'none' : s.urgent ? 'urgent' : 'on']).toEqual([wanted, stop]);
   });
 
   it('at a limit moves to an account with room, else goes on with a model that has some', () => {
@@ -52,11 +53,11 @@ describe('what the user must know stands under the head of every view', () => {
     expect(alerts('c-guide', { state: 'idle' })).toEqual([]);
   });
 
-  it('says at the end of the conversation what it does, and that messages wait', () => {
-    expect(doingNow(...chat('c-guide', { state: 'idle' }))).toBeNull();
+  it('says beside Stop what it does or how it rests, and that messages wait', () => {
+    expect(doingNow(...chat('c-guide', { state: 'idle', lastTurnAt: at(-3) }))).toEqual({ text: 'Done 3 min ago', since: null });
     expect(doingNow(...chat('c-guide', { state: 'working', step: { text: 'Running npm test', since: at(-1) } }))).toEqual({ text: 'Running npm test', since: at(-1) });
     const waits = { ...demo.app!.messages[0]!, id: 'w', from: 'user', to: 'c-guide', status: 'queued' as const };
-    expect(doingNow(...chat('c-guide', { state: 'stopped' }, { messages: [waits] }))?.text).toBe('1 message waits for its next turn');
+    expect(doingNow(...chat('c-guide', { state: 'stopped' }, { messages: [waits] })).text).toBe('1 message waits for its next turn');
   });
 });
 

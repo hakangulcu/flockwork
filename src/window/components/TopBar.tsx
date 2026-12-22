@@ -7,7 +7,7 @@ import './topbar.css';
 
 export type Page = 'home' | 'map';
 
-export interface Tab {
+export interface ProjectTab {
   id: Id;
   name: string;
   found?: boolean; // only there while a chat is open in its folder
@@ -24,7 +24,7 @@ const Count = ({ n }: { n: number }) => (
 
 export function TopBar(props: {
   at: string | null; // 'home', 'all' or a project's id; null: a page that belongs to none of them, such as Settings
-  projects: readonly Tab[];
+  projects: readonly ProjectTab[];
   onGo(to: string): void;
   onOrder(ids: Id[]): void;
   onNew(): void;
@@ -129,9 +129,9 @@ export function TopBar(props: {
     else if (id && Math.abs(to - i) === 1) shift(id, to > i ? 1 : -1);
   };
 
-  const hint = (p: Tab) => [projects.indexOf(p) < 7 && `⌘${projects.indexOf(p) + 3}`, p.found && 'Here while a chat is open in its folder'].filter(Boolean).join(' · ');
+  const hint = (p: ProjectTab) => [projects.indexOf(p) < 7 && `⌘${projects.indexOf(p) + 3}`, p.found && 'Here while a chat is open in its folder'].filter(Boolean).join(' · ');
   const known = at !== null && (at === 'home' || at === 'all' || projects.some((p) => p.id === at));
-  const tab = (id: string, name: string, title: string, p?: Tab) => (
+  const tab = (id: string, name: string, title: string, p?: ProjectTab) => (
     <button
       key={id}
       type="button"
@@ -157,7 +157,7 @@ export function TopBar(props: {
     </button>
   );
 
-  const item = (p: Tab): MenuItem => ({ label: p.name, keys: p.needs ? needText(p.needs) : undefined, title: hint(p) || undefined, onPick: () => props.onGo(p.id) });
+  const item = (p: ProjectTab): MenuItem => ({ label: p.name, keys: p.needs ? needText(p.needs) : undefined, title: hint(p) || undefined, onPick: () => props.onGo(p.id) });
   const found = projects.filter((p) => p.found);
   const all: MenuItem[] = [
     { label: 'Home', keys: '⌘1', onPick: () => props.onGo('home') },

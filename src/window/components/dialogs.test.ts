@@ -20,10 +20,14 @@ it('New task keeps the branch picked in a project over a reload, and never offer
   const [one, two] = app.projects;
   const saved = new Map([['newchat:where', '"+"'], ['newchat:coder', 'true'], ['newchat:base', JSON.stringify({ [one!.id]: 'release/2.4' })]]);
   vi.stubGlobal('sessionStorage', { getItem: (k: string) => saved.get(k) ?? null });
-  const shown = (projectId: string) =>
-    /It writes code, on a new branch from ([^<]*)\.</.exec(renderToStaticMarkup(createElement(NewChatDialog, { model, projectId, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onSetup() {} })))?.[1];
+  const html = (projectId: string) => renderToStaticMarkup(createElement(NewChatDialog, { model, projectId, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onSetup() {} }));
+  const shown = (projectId: string) => /It writes code, on a new branch from ([^<]*)\.</.exec(html(projectId))?.[1];
   expect(shown(one!.id)).toBe('release/2.4');
   expect(shown(two!.id)).toBe(two!.baseBranch);
+  const title = () => /<h2[^>]*>([^<]*)</.exec(html(one!.id))?.[1];
+  expect(title()).toBe('New task');
+  saved.set('newchat:where', '""'); // the user chose another place in the sentence
+  expect(title()).toBe('New chat');
 });
 
 it('Import shows project toggle and account pills, and DemoEngine imports multiple chats isolating failures', async () => {

@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Chat, Message } from '../shared/protocol';
 import { boxOf, foldOf } from './allProjects';
-import { TopBar, type Tab } from './components/TopBar';
+import { TopBar, type ProjectTab } from './components/TopBar';
 import { waitingIn } from './components/messages';
 import { makeDemo } from './demo/data';
 import { withMapDay } from './demo/map-day';
@@ -17,7 +17,7 @@ type App = ConstructorParameters<typeof Model>[0];
 const modelOf = (app: App, transcripts = {}) => new Model(app, transcripts, new Set(), NOW);
 
 describe('the tabs', () => {
-  const projects: Tab[] = [
+  const projects: ProjectTab[] = [
     { id: 'p1', name: 'Shop', is: 'working', needs: 2 },
     { id: 'p2', name: 'Scripts', is: 'done', needs: 0, found: true },
   ];

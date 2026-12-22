@@ -162,7 +162,7 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
   ];
 
   return (
-    <Dialog ref={ref} title="What should it do?" className="ask" onClose={onClose}>
+    <Dialog ref={ref} title={place === '+' ? 'New task' : 'New chat'} className="ask" onClose={onClose}>
       <form
         className="form"
         onSubmit={(e) => {
@@ -175,16 +175,18 @@ export function NewChatDialog({ model, projectId: first, last, run, onClose, onO
           void submit();
         }}
       >
-        <Textarea
-          className="w big"
-          autoFocus
-          rows={4}
-          aria-label="What should it do?"
-          placeholder="A question or a job, in your words. Leave it empty to write to it later."
-          value={msg}
-          onChange={(e) => setMsg(e.target.value)}
-          onFocus={(e) => e.target.setSelectionRange(e.target.value.length, e.target.value.length)}
-        />
+        <Field className="w">
+          What should it do?
+          <Textarea
+            className="big"
+            autoFocus
+            rows={4}
+            placeholder="A question or a job, in your words. Leave it empty to write to it later."
+            value={msg}
+            onChange={(e) => setMsg(e.target.value)}
+            onFocus={(e) => e.target.setSelectionRange(e.target.value.length, e.target.value.length)}
+          />
+        </Field>
         <div className="w">
           <div className="says">
             Works in{' '}

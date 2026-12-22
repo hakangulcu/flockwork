@@ -165,6 +165,8 @@ export function buildRows(events: TranscriptEvent[], live = true, said: readonly
 
 // One agent's own rows: the job it was given, its calls as they come (with those of the agents it started under theirs),
 // and its answer.
+const NOT_ITS_ANSWER = /^Async agent launched/; // it only began
+
 export function agentRows(events: TranscriptEvent[], agent: ChatAgent, working: ReadonlySet<string>): { job: string; rows: Row[]; answer: string } {
   const mine = new Set([agent.callId]); // the calls of it and of the agents under it
   const own: TranscriptEvent[] = [];
@@ -181,13 +183,26 @@ export function agentRows(events: TranscriptEvent[], agent: ChatAgent, working: 
     } else if (item.type === 'subagent' && item.callId === agent.callId) answer = item.status === 'done' ? (item.text ?? '') : '';
     else if ((item.type === 'subagent' || item.type === 'tool_result') && mine.has(item.callId)) {
       if (item.callId !== agent.callId) own.push(e);
-      else if (item.type === 'tool_result' && !answer && !/^Async agent launched/.test(item.text)) answer = item.text;
+      else if (item.type === 'tool_result' && !answer && !NOT_ITS_ANSWER.test(item.text)) answer = item.text;
     }
   }
   // The call that hands over the answer says it once more.
   const handsOver = ({ tool }: { tool: ToolCall }) => ['message', 'Message'].some((k) => answer && (tool.input as Record<string, unknown> | null)?.[k] === answer);
   const rows = buildRows(own, agent.state === 'working', [], working).filter((r) => r.kind !== 'tool' || !handsOver(r));
   return { job, rows, answer: agent.state === 'working' ? '' : answer };
+}
+
+// What each agent gave back at its end, by the call that started it.
+export function agentAnswers(events: readonly TranscriptEvent[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const calls = new Set<string>();
+  for (const { item } of events) {
+    if (item.type === 'subagent') {
+      calls.add(item.callId);
+      if (item.status === 'done' && item.text) out.set(item.callId, item.text);
+    } else if (item.type === 'tool_result' && item.ok && calls.has(item.callId) && !out.has(item.callId) && !NOT_ITS_ANSWER.test(item.text)) out.set(item.callId, item.text);
+  }
+  return out;
 }
 
 // Collapses runs of two or more looking tool calls into one group row.

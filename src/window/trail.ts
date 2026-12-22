@@ -139,6 +139,43 @@ export function took(ms: number | null): string {
   return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`;
 }
 
+export interface CourseLine {
+  step: TrailStep;
+  work: TrailStep[]; // what the line stands for when it is only work, else nothing
+}
+
+const WORK: TrailKind[] = ['reads', 'file', 'command', 'tool'];
+const WENT_WRONG = (s: TrailStep) => s.state === 'failed' || (s.kind === 'command' && !!s.tags?.includes('problem')); // a command also when it worked later
+
+// The course of one chat's job, oldest first: the order, and what the chat itself did for it. What it read, changed and ran
+// between two other things is one line; what failed, a commit and what the user ran stand alone.
+export function courseOf(trail: Trail): CourseLine[] {
+  const order = trail.steps.find((s) => s.id === trail.at) ?? trail.steps[0];
+  if (!order) return [];
+  const out: CourseLine[] = [{ step: order, work: [] }];
+  const own = trail.steps.filter((s) => s.parentId === order.id).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  for (const step of own) {
+    const works = WORK.includes(step.kind) && step.by !== 'user' && !WENT_WRONG(step);
+    const last = out.at(-1)!;
+    if (works && last.work.length) last.work.push(step);
+    else out.push({ step, work: works ? [step] : [] });
+  }
+  return out;
+}
+
+// "12 files read, 3 files changed, 6 commands run"
+export function workText(work: readonly TrailStep[]): string {
+  const of = (kind: TrailKind) => work.filter((s) => s.kind === kind);
+  const n = (list: readonly TrailStep[]) => list.reduce((sum, s) => sum + (s.count ?? 1), 0);
+  const count = (x: number, one: string, many: string) => x > 0 && `${x} ${x === 1 ? one : many}`;
+  return [
+    ...of('reads').map((s) => s.text),
+    count(of('file').length, 'file changed', 'files changed'),
+    count(n(of('command')), 'command run', 'commands run'),
+    count(n(of('tool')), 'other tool used', 'other tools used'),
+  ].filter(Boolean).join(', ');
+}
+
 // A path as the chat sees it: from its own folder on.
 export const inFolder = (path: string, cwd: string | undefined): string => (cwd && path.startsWith(`${cwd}/`) ? path.slice(cwd.length + 1) : path);
 
