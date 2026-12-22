@@ -1,10 +1,11 @@
 // npm run dev: the Vite dev server for the window, and Electron pointed at it.
 // Arguments after `--` go to Electron, e.g. `npm run dev -- --demo`.
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { appBinary } from './mac-app.mjs';
 
-const server = await createServer({ configFile: new URL('../vite.config.ts', import.meta.url).pathname });
+const server = await createServer({ configFile: fileURLToPath(new URL('../vite.config.ts', import.meta.url)) });
 await server.listen();
 const url = server.resolvedUrls?.local[0];
 if (!url) throw new Error('The Vite dev server did not report a URL.');
