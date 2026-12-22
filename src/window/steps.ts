@@ -1,22 +1,42 @@
 // A chat as a conversation: what was said stays in sight, and the steps between fold to one line, "Read 4 files, changed 2,
-// ran 2 commands". Pure: made from the rows of rows.ts.
+// ran 2 commands". Unfolded, each step is a row of its own, so that a list of a thousand draws only what is seen. Pure: made
+// from the rows of rows.ts.
 import { describeTool } from '../shared/describe';
 import { callKind, editedFile, readOf } from '../shared/trail';
 import { askedTo } from './model';
 import { preview } from './markdown';
 import { mainArg, toolName, type Row, type ToolCall } from './rows';
 
-export type Step = Extract<Row, { kind: 'tool' | 'group' | 'thinking' | 'permission' }>;
+export type Step = Extract<Row, { kind: 'tool' | 'thinking' | 'permission' }>;
 export interface Steps {
   kind: 'steps';
   key: string;
   steps: Step[];
 }
-export type TalkRow = Exclude<Row, Step | { kind: 'said' }> | Steps;
+export interface OneStep {
+  kind: 'step';
+  key: string;
+  step: Step;
+  last: boolean;
+}
+export type TalkRow = Exclude<Row, Step | { kind: 'group' | 'said' }> | Steps | OneStep;
 
-// open: the requests that still wait. They stand above the text field, not here.
-export function talkRows(rows: readonly Row[], open: ReadonlySet<string> = new Set()): TalkRow[] {
-  const out: TalkRow[] = [];
+// A step alone needs no list: its line opens straight to what it did.
+export const alone = (s: Steps): ToolCall | null => (s.steps.length === 1 && s.steps[0]!.kind === 'tool' ? s.steps[0]!.tool : null);
+
+// The place of a row in the chat: rows are named after their first item.
+export const seqOf = (key: string): number => Number(/\d+$/.exec(key)?.[0]);
+
+// open: the requests that still wait. They stand above the text field, not here. unfolded: whether these steps show.
+export function talkRows(rows: readonly Row[], open: ReadonlySet<string> = new Set(), unfolded: (key: string) => boolean = () => false): TalkRow[] {
+  const folded = fold(rows, open);
+  return folded.flatMap((r): TalkRow[] =>
+    r.kind === 'steps' && !alone(r) && unfolded(r.key) ? [r, ...r.steps.map((step, i) => ({ kind: 'step' as const, key: step.key, step, last: i === r.steps.length - 1 }))] : [r],
+  );
+}
+
+function fold(rows: readonly Row[], open: ReadonlySet<string>): Exclude<TalkRow, OneStep>[] {
+  const out: Exclude<TalkRow, OneStep>[] = [];
   for (const row of rows) {
     if ((row.kind === 'permission' || row.kind === 'question') && open.has(row.requestId)) continue;
     if (row.kind === 'said') continue; // the terminal's own lines
@@ -24,14 +44,15 @@ export function talkRows(rows: readonly Row[], open: ReadonlySet<string> = new S
       out.push(row);
       continue;
     }
+    const steps: Step[] = row.kind === 'group' ? row.tools.map((tool) => ({ kind: 'tool', key: tool.key, tool })) : [row];
     const last = out.at(-1);
-    if (last?.kind === 'steps') last.steps.push(row);
-    else out.push({ kind: 'steps', key: `st:${row.key.replace(/^g:/, '')}`, steps: [row] }); // the first step names it: more of them keep it open
+    if (last?.kind === 'steps') last.steps.push(...steps);
+    else out.push({ kind: 'steps', key: `st:${steps[0]!.key}`, steps }); // the first step names it: more of them keep it open
   }
   return out;
 }
 
-export const callsOf = (steps: readonly Step[]): ToolCall[] => steps.flatMap((s) => (s.kind === 'tool' ? [s.tool] : s.kind === 'group' ? s.tools : []));
+export const callsOf = (steps: readonly Step[]): ToolCall[] => steps.flatMap((s) => (s.kind === 'tool' ? [s.tool] : []));
 
 const base = (path: string) => path.split('/').at(-1) || path;
 const times = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

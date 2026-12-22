@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
 import { Model, ago, clock, foundPlace, shortPath } from '../model';
 import { chatsText } from '../taskFold';
+import { RequestButton } from './AllowButton';
 import { AccountIcon, Button, Input, MenuButton, MessageBar } from './parts';
 
 export interface GoOn {
@@ -19,19 +20,24 @@ export function ContinueHere({ model, c, goOn }: { model: Model; c: Chat; goOn: 
   const reads = 'With all that was said, on its real screen. Here it reads only: code is written by the coder of a task.';
   if (c.closedAt) {
     return (
-      <Button kind="filled" disabled={goOn.busy} title={reads} onClick={() => goOn.onContinue(c.id)}>
+      <RequestButton key="here" requestKey={`${c.id}:here`} kind="filled" disabled={goOn.busy} title={reads} onPress={() => goOn.onContinue(c.id)}>
         {goOn.busy ? 'Opening…' : 'Continue here'}
-      </Button>
+      </RequestButton>
     );
   }
   const once = c.found === 'command' ? 'Once its run ends' : 'Once it is closed there';
   const copy = { label: 'In a copy, now', title: `The one that is open stays as it is, and the two know nothing of each other. ${reads}`, disabled: goOn.busy, onPick: () => goOn.onContinue(c.id, true) };
-  if (goOn.waits) return copies ? <Button disabled={goOn.busy} title={copy.title} onClick={copy.onPick}>Continue in a copy</Button> : null;
+  if (goOn.waits)
+    return copies ? (
+      <RequestButton key="copy" requestKey={`${c.id}:copy`} disabled={goOn.busy} title={copy.title} onPress={copy.onPick}>
+        Continue in a copy
+      </RequestButton>
+    ) : null;
   if (!copies)
     return (
-      <Button kind="filled" disabled={goOn.busy} title={`${once}. ${reads}`} onClick={() => goOn.onWait(true)}>
+      <RequestButton key="wait" requestKey={`${c.id}:wait`} kind="filled" disabled={goOn.busy} title={`${once}. ${reads}`} onPress={() => goOn.onWait(true)}>
         Continue here
-      </Button>
+      </RequestButton>
     );
   return <MenuButton kind="filled" label="Continue here" title={reads} items={[{ label: once, title: reads, onPick: () => goOn.onWait(true) }, copy]} />;
 }
@@ -43,9 +49,9 @@ export function Waiting({ model, c, goOn }: { model: Model; c: Chat; goOn: GoOn 
   return (
     <MessageBar
       actions={
-        <Button small onClick={() => goOn.onWait(false)}>
+        <RequestButton requestKey={`${c.id}:no-wait`} small onPress={() => goOn.onWait(false)}>
           Do not wait
-        </Button>
+        </RequestButton>
       }
     >
       <b>{runs ? `${model.whereFound(c)}.` : `Close it in ${foundPlace(c, 'its')} now.`}</b> It goes on here by itself a few seconds {runs ? 'after that ends' : 'later'}, while this stays open.

@@ -1,18 +1,21 @@
-// What the head of a chat offers and what stands under it, whatever view is open: the one thing to do now, and what the user
-// must know. Pure.
+// What the head of a chat offers and what stands under it, whatever view is open: Stop, the one other thing to do now, and
+// what the user must know. And whose words the text field takes. Pure.
 import { span } from '../shared/describe';
 import type { Account, Chat, ModelInfo } from '../shared/protocol';
-import { Model, alternateModel, awaitsAnswer, freeMoveAccount, isQuiet, isRunning, modelLimitLabel, resetTime, stepText } from './model';
+import { Model, alternateModel, awaitsAnswer, freeMoveAccount, isQuiet, modelLimitLabel, resetTime, stepText, type ChatInfo } from './model';
 
 export type Now =
-  | { do: 'stop'; filled: boolean }
   | { do: 'restart' | 'go_on' }
   | { do: 'move'; to: Account }
   | { do: 'model'; to: ModelInfo };
 
-export const canStop = (c: Chat): boolean => !c.openElsewhere && !c.found && c.state !== 'stopped' && c.state !== 'crashed';
+// Stop has its own place in the head, which no other action ever takes. off: why it is greyed.
+export function stopOf(c: Chat): { filled: boolean; off: string | null } {
+  const off = c.closedAt ? 'It is closed.' : c.found || c.openElsewhere ? 'It runs in a terminal: stop it there.' : c.state === 'crashed' ? 'It crashed: nothing runs.' : c.state === 'stopped' ? (c.stopping ? 'It is stopping.' : 'It is stopped.') : null;
+  return { filled: !off && isQuiet(c) && !awaitsAnswer(c), off };
+}
 
-// Null: nothing presses. A chat at rest can still be stopped, in the menu.
+// Null: nothing presses.
 export function nowOf(model: Model, c: Chat): Now | null {
   if (c.found) return { do: 'go_on' };
   if (c.openElsewhere) return null;
@@ -23,9 +26,18 @@ export function nowOf(model: Model, c: Chat): Now | null {
     const other = alternateModel(model, c);
     if (other) return { do: 'model', to: other };
   }
-  if (!canStop(c)) return null;
-  if (isQuiet(c)) return { do: 'stop', filled: !awaitsAnswer(c) };
-  return isRunning(c) || awaitsAnswer(c) || c.screenWaits ? { do: 'stop', filled: false } : null;
+  return null;
+}
+
+// While the chat asks the user something, the engine takes what they write as the answer to its oldest question. What is
+// asked shows one at a time, requests first: a question that a request still hides gets no answer from the text field.
+export function answerTo(info: Pick<ChatInfo, 'open' | 'asks'>): { requestId: string; hidden: boolean; says: string } | null {
+  const [ask] = info.asks;
+  if (!ask) return null;
+  if (info.open.length) return { requestId: ask.requestId, hidden: true, says: 'Allow or deny the request first' };
+  const [q, more] = ask.questions;
+  const says = !q ? 'Or write your own answer' : more ? `Or answer all ${ask.questions.length} questions here in your own words` : `Or write your own answer to “${q.question.length > 80 ? `${q.question.slice(0, 80)}…` : q.question}”`;
+  return { requestId: ask.requestId, hidden: false, says };
 }
 
 export interface Alert {

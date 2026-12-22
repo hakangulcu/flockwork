@@ -2,8 +2,7 @@
 // be done with it. A line with an arrow opens its choices in the same place; Escape goes back, then shuts it.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
-import { canStop, nowOf } from '../chatNow';
-import { heirsOf, memoryOf, mergeTarget, settingsOf, type Setting } from '../chatSettings';
+import { heirsOf, keptLines, memoryOf, mergeTarget, settingsOf, type Setting } from '../chatSettings';
 import { Model, isWorking, knowsParts } from '../model';
 import type { Run } from './chat';
 import { Icon, accColor } from './icons';
@@ -84,7 +83,14 @@ export function ChatMenu(props: {
         <Icon name={open ? 'up' : 'down'} />
       </button>
       {open && (
-        <div className="ui-menu cp-menu" role="menu" aria-label={`More of ${c.name}`} ref={list} onKeyDown={onKeyDown}>
+        <div
+          className="ui-menu cp-menu"
+          role="menu"
+          aria-label={`More of ${c.name}`}
+          ref={list}
+          onKeyDown={onKeyDown}
+          onClickCapture={(e) => e.detail > 1 && e.stopPropagation()} // the second click of a double one is not for the page it opened
+        >
           {page ? <Choices {...props} page={page} onBack={() => setPage(null)} onShut={() => shut(true)} /> : <All {...props} onPage={go} onShut={() => shut(false)} />}
         </div>
       )}
@@ -102,46 +108,76 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-function Item({ page, value, title, disabled, onPick, children }: { page?: Page; value?: string; title?: string; disabled?: boolean; onPick(): void; children: ReactNode }) {
-  return (
-    <button type="button" role="menuitem" aria-haspopup={page ? 'menu' : undefined} data-page={page} title={title} disabled={disabled} onClick={onPick}>
-      <span>{children}</span>
-      {value !== undefined && <span className="v">{value}</span>}
-    </button>
-  );
+interface Line {
+  key: string;
+  label: string;
+  page?: Page;
+  title?: string;
+  off?: boolean;
+  onPick(): void;
 }
+
+const Item = ({ line: x, value }: { line: Line; value?: string }) => (
+  <button type="button" role="menuitem" aria-haspopup={x.page ? 'menu' : undefined} data-page={x.page} title={x.off ? 'Not now' : x.title} disabled={x.off} onClick={x.onPick}>
+    <span>{x.label}</span>
+    {value !== undefined && <span className="v">{value}</span>}
+  </button>
+);
 
 type MenuProps = Parameters<typeof ChatMenu>[0];
 
-function All({ model, c, run, full, onFull, onMerge, onRemove, onUnfoldTask, onPage, onShut }: MenuProps & { onPage(page: Page): void; onShut(): void }) {
+function All({ model, c, onFull, full, onMerge, onRemove, onUnfoldTask, onPage, onShut }: MenuProps & { onPage(page: Page): void; onShut(): void }) {
   const openTrail = useOpenTrail();
   const memory = memoryOf(model, c);
-  const knows = knowsParts(c.card?.knows ?? '');
   const up = model.chat(c.parentId);
-  const kids = model.managed(c.id).length;
   const target = mergeTarget(model, c);
   const does = (f: () => void) => () => {
     onShut();
     f();
   };
-  const role = [
-    up && `${c.found || up.found ? 'Started' : 'Managed'} by ${up.name}.`,
-    kids > 0 && `Manages ${kids} ${kids === 1 ? 'chat' : 'chats'}.`,
-    c.found ? null : c.isCoder ? 'Answers for the code.' : 'Reads only.',
-  ].filter(Boolean).join(' ');
+  const lines: Line[] = [
+    ...(c.found ? [] : [{ key: 'fresh', page: 'fresh' as const, label: 'Start fresh with a summary', onPick: () => onPage('fresh') }]),
+    { key: 'trail', label: 'What happened', title: 'What happened between its last order and the result', onPick: does(() => openTrail({ chatId: c.id })) },
+    { key: 'full', label: full ? 'Show beside the map' : 'Full size', title: full ? 'Beside the map (Esc)' : 'Or a double click on its card', onPick: does(() => onFull(!full)) },
+    ...(onUnfoldTask ? [{ key: 'unfold', label: 'Unfold its task on the map', onPick: does(onUnfoldTask) }] : []),
+    ...(target ? [{ key: `merge ${target.id}`, label: `Use ${target.name} instead`, title: `${target.name} takes over its work, and it stops`, onPick: does(() => onMerge(c.id, target.id)) }] : []),
+    ...(!c.found && heirsOf(model, c) ? [{ key: 'heir', page: 'heir' as const, label: 'Hand over its chats', onPick: () => onPage('heir') }] : []),
+    {
+      key: 'remove',
+      label: 'Remove from the map',
+      title: `Take it off the map and out of the lists.${c.found ? ' It does not come back by itself.' : ''} Its session stays on this Mac: Import can bring it back.`,
+      onPick: does(() => onRemove(c.id)),
+    },
+  ];
+  // As they were when it opened, the texts too: a longer one would push the lines under it.
+  const [first] = useState(() => {
+    const kids = model.managed(c.id).length;
+    const knows = knowsParts(c.card?.knows ?? '');
+    return {
+      lines,
+      found: !!c.found,
+      memory: `${memory.more}${knows.length ? ` It knows: ${knows.join(', ')}.` : ''}${c.card?.asksUserFirst ? ` It asks you first: ${c.card.asksUserFirst}` : ''}`,
+      role: [
+        up && `${c.found || up.found ? 'Started' : 'Managed'} by ${up.name}.`,
+        kids > 0 && `Manages ${kids} ${kids === 1 ? 'chat' : 'chats'}.`,
+        c.found ? null : c.isCoder ? 'Answers for the code.' : 'Reads only.',
+        c.openReason && `New chat${up ? `, opened by ${up.name}` : ''}: ${c.openReason}`,
+      ].filter(Boolean).join(' '),
+    };
+  });
+  const [fresh, others] = [(x: Line) => x.key === 'fresh', (x: Line) => x.key !== 'fresh'];
+  const kept = keptLines(first.lines, lines);
   return (
     <>
       <Group title="How it works">
         {settingsOf(model, c).map((s) =>
-          c.found ? (
+          first.found ? (
             <p key={s.name} className="row-like">
               <span>{s.name}</span>
               <span className="v">{s.value}</span>
             </p>
           ) : (
-            <Item key={s.name} page={s.name} value={s.value} onPick={() => onPage(s.name)}>
-              {s.name}
-            </Item>
+            <Item key={s.name} line={{ key: s.name, page: s.name, label: s.name, onPick: () => onPage(s.name) }} value={s.value} />
           ),
         )}
       </Group>
@@ -154,49 +190,16 @@ function All({ model, c, run, full, onFull, onMerge, onRemove, onUnfoldTask, onP
             </u>
           )}
         </p>
-        <p className="say-small">
-          {memory.more}
-          {knows.length > 0 && ` It knows: ${knows.join(', ')}.`}
-          {c.card?.asksUserFirst && ` It asks you first: ${c.card.asksUserFirst}`}
-        </p>
-        {!c.found && (
-          <Item page="fresh" onPick={() => onPage('fresh')}>
-            Start fresh with a summary
-          </Item>
-        )}
+        <p className="say-small">{first.memory}</p>
+        {kept.filter(fresh).map((x) => (
+          <Item key={x.key} line={x} />
+        ))}
       </Group>
       <Group title="This chat">
-        {(role || c.openReason) && (
-          <p className="say-small">
-            {role}
-            {c.openReason && ` New chat${up ? `, opened by ${up.name}` : ''}: ${c.openReason}`}
-          </p>
-        )}
-        <Item title="What happened between its last order and the result" onPick={does(() => openTrail({ chatId: c.id }))}>
-          What happened
-        </Item>
-        <Item title={full ? 'Beside the map (Esc)' : 'Or a double click on its card'} onPick={does(() => onFull(!full))}>
-          {full ? 'Show beside the map' : 'Full size'}
-        </Item>
-        {onUnfoldTask && <Item onPick={does(onUnfoldTask)}>Unfold its task on the map</Item>}
-        {canStop(c) && nowOf(model, c)?.do !== 'stop' && (
-          <Item title="End its turn and stop it. It can be continued later." onPick={does(() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`))}>
-            Stop
-          </Item>
-        )}
-        {target && (
-          <Item title={`${target.name} takes over its work, and it stops`} onPick={does(() => onMerge(c.id, target.id))}>
-            Use {target.name} instead
-          </Item>
-        )}
-        {!c.found && heirsOf(model, c) && (
-          <Item page="heir" onPick={() => onPage('heir')}>
-            Hand over its chats
-          </Item>
-        )}
-        <Item title={`Take it off the map and out of the lists.${c.found ? ' It does not come back by itself.' : ''} Its session stays on this Mac: Import can bring it back.`} onPick={does(() => onRemove(c.id))}>
-          Remove from the map
-        </Item>
+        {first.role && <p className="say-small">{first.role}</p>}
+        {kept.filter(others).map((x) => (
+          <Item key={x.key} line={x} />
+        ))}
       </Group>
     </>
   );
@@ -206,6 +209,7 @@ interface Pick {
   key: string;
   label: string;
   note?: string;
+  off?: boolean;
   now?: boolean; // one of a few: how it is set
   onPick(): void;
 }
@@ -244,15 +248,15 @@ function Choices({ model, c, run, page, onBack, onShut }: MenuProps & { page: Pa
       },
     }));
   }
+  const [first] = useState(picks);
   return (
     <div role="group" aria-label={title}>
       <button type="button" role="menuitem" className="back" aria-label={`Back from ${title}`} onClick={onBack}>
         <Icon name="back" />
         <b>{title}</b>
       </button>
-      {off && <p className="say-small why">{off}</p>}
-      {picks.map((x) => (
-        <button key={x.key} type="button" role={x.now === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={x.now} disabled={!!off} className="pick" onClick={x.onPick}>
+      {keptLines(first, picks).map((x) => (
+        <button key={x.key} type="button" role={x.now === undefined ? 'menuitem' : 'menuitemradio'} aria-checked={x.now} disabled={!!off || x.off} className="pick" onClick={x.onPick}>
           <span>
             {x.label}
             {x.note && <small>{x.note}</small>}
@@ -260,7 +264,8 @@ function Choices({ model, c, run, page, onBack, onShut }: MenuProps & { page: Pa
           {x.now && <i className="ui-sign done" />}
         </button>
       ))}
-      {!picks.length && <p className="say-small">{none}</p>}
+      {!first.length && <p className="say-small">{none}</p>}
+      {off && <p className="say-small why">{off}</p>}
       {note && <p className="say-small">{note}</p>}
     </div>
   );

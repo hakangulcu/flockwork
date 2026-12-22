@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AppState, Chat } from '../shared/protocol';
-import { alertsOf, doingNow, nowOf } from './chatNow';
-import { memoryOf, settingsOf } from './chatSettings';
+import { alertsOf, doingNow, nowOf, stopOf } from './chatNow';
+import { keptLines, memoryOf, settingsOf } from './chatSettings';
 import { makeDemo } from './demo/data';
 import { Model } from './model';
 import { initialState, reduce } from './state/reducer';
@@ -15,20 +15,23 @@ const chat = (id: string, x: Partial<Chat>, app: Partial<AppState> = {}): [Model
 };
 const now = (...a: Parameters<typeof chat>) => {
   const n = nowOf(...chat(...a));
-  return n && [n.do, ...('to' in n ? ['name' in n.to ? n.to.name : n.to.label] : []), ...('filled' in n && n.filled ? ['filled'] : [])].join(' ');
+  return n && [n.do, ...('to' in n ? ['name' in n.to ? n.to.name : n.to.label] : [])].join(' ');
 };
 const alerts = (...a: Parameters<typeof chat>) => alertsOf(...chat(...a)).map((x) => `${x.key}: ${x.text}`);
 
 describe('the one thing to do now with a chat', () => {
-  it.each<[string, Partial<Chat>, string | null]>([
-    ['at work', { state: 'working' }, 'stop'],
-    ['asks something', { state: 'asked_you' }, 'stop'],
-    ['at rest', { state: 'idle' }, null],
-    ['no sign', { state: 'working', quietSince: at(-14) }, 'stop filled'],
-    ['crashed', { state: 'crashed' }, 'restart'],
-    ['open in a terminal', { state: 'working', openElsewhere: true, found: 'terminal' }, 'go_on'],
-    ['imported, open elsewhere', { state: 'working', openElsewhere: true }, null],
-  ])('%s', (_, x, wanted) => expect(now('c-guide', x)).toBe(wanted));
+  it.each<[string, Partial<Chat>, string | null, 'on' | 'filled' | 'off']>([
+    ['at work', { state: 'working' }, null, 'on'],
+    ['at rest', { state: 'idle' }, null, 'on'],
+    ['no sign', { state: 'working', quietSince: at(-14) }, null, 'filled'],
+    ['crashed', { state: 'crashed' }, 'restart', 'off'],
+    ['stopped', { state: 'stopped' }, null, 'off'],
+    ['open in a terminal', { state: 'working', openElsewhere: true, found: 'terminal' }, 'go_on', 'off'],
+    ['imported, open elsewhere', { state: 'working', openElsewhere: true }, null, 'off'],
+  ])('%s', (_, x, wanted, stop) => {
+    const s = stopOf(chat('c-guide', x)[1]);
+    expect([now('c-guide', x), s.off ? 'off' : s.filled ? 'filled' : 'on']).toEqual([wanted, stop]);
+  });
 
   it('at a limit moves to an account with room, else goes on with a model that has some', () => {
     const limit = { state: 'account_limit' as const, limitModel: 'opus', limitResetsAt: at(60) };
@@ -53,6 +56,11 @@ describe('what the user must know stands under the head of every view', () => {
     const waits = { ...demo.app!.messages[0]!, id: 'w', from: 'user', to: 'c-guide', status: 'queued' as const };
     expect(doingNow(...chat('c-guide', { state: 'stopped' }, { messages: [waits] }))?.text).toBe('1 message waits for its next turn');
   });
+});
+
+it('keeps every line of an open menu in its place: what goes is greyed, what comes waits', () => {
+  const lines = keptLines([{ key: 'a' }, { key: 'unfold' }, { key: 'remove' }], [{ key: 'heir' }, { key: 'a' }, { key: 'remove' }]);
+  expect(lines).toEqual([{ key: 'a' }, { key: 'unfold', off: true }, { key: 'remove' }]);
 });
 
 describe('the settings of a chat', () => {

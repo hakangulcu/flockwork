@@ -1,11 +1,12 @@
 // Parts of a chat that its views share: the composer (with the "/" menu and images), permission and question cards, who sent
 // a message, images and diffs.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ImageCache } from '../state/images';
 import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type FileDiff, type Id, type ImageRef, type ImportChatsResult, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
 import { appWords, readIncoming, senderOf } from '../exchanges';
 import { preview } from '../markdown';
-import { Model, asksThere, inputText, shortPath, wantsTo, writePreview } from '../model';
+import { answerTo } from '../chatNow';
+import { Model, asksThere, inputText, shortPath, wantsTo, writePreview, type ChatInfo } from '../model';
 import { diffStats, fold, type Row, type ToolCall } from '../rows';
 import { appCommand, commandsOf, type Answer, type Choice } from '../slash';
 import { useBeside } from '../state/live';
@@ -33,9 +34,9 @@ export function Needs({ c, run }: { c: Chat; run: Run }) {
       key={n.id}
       tone="needs"
       actions={
-        <Button small title="Takes this away. The chat gets no message: write to it when it should go on." onClick={() => void run({ type: 'close_need', chatId: c.id, needId: n.id })}>
+        <RequestButton requestKey={`${n.id}:done`} small title="Takes this away. The chat gets no message: write to it when it should go on." onPress={() => void run({ type: 'close_need', chatId: c.id, needId: n.id })}>
           Done
-        </Button>
+        </RequestButton>
       }
     >
       <b>Needs you:</b> {n.what}
@@ -52,11 +53,12 @@ export function Called({ model, c, run }: { model: Model; c: Chat; run: Run }) {
       key={x.sessionId}
       actions={
         <>
-          <Button
+          <RequestButton
+            requestKey={`${x.sessionId}:add`}
             small
             title="Adds it to this project and follows it live"
             disabled={busy}
-            onClick={() => {
+            onPress={() => {
               setBusy(true);
               void run({ type: 'import_chats', projectId: c.projectId, taskId: null, items: [{ accountId: x.accountId, sessionId: x.sessionId }] })
                 .then((r) => setFailed((r as ImportChatsResult | null)?.failed[0]?.error ?? ''))
@@ -65,10 +67,10 @@ export function Called({ model, c, run }: { model: Model; c: Chat; run: Run }) {
             }}
           >
             Add
-          </Button>
-          <Button small title="Do not offer this chat again" onClick={() => void run({ type: 'ignore_called', chatId: c.id, sessionId: x.sessionId })}>
+          </RequestButton>
+          <RequestButton requestKey={`${x.sessionId}:no`} small title="Do not offer this chat again" onPress={() => void run({ type: 'ignore_called', chatId: c.id, sessionId: x.sessionId })}>
             No
-          </Button>
+          </RequestButton>
         </>
       }
     >
@@ -100,9 +102,10 @@ export function FirstMessage({ model, c, loading }: { model: Model; c: Chat; loa
 }
 
 // What to type into, by the chat's state.
-export function writeTo(c: Chat, asks: number, more = ''): string {
+export function writeTo(c: Chat, info: ChatInfo, more = ''): string {
   if (c.openElsewhere) return 'Followed live; read only until closed there';
-  if (asks) return 'Or write your own answer';
+  const answers = answerTo(info);
+  if (answers) return answers.says;
   return c.state === 'stopped' ? 'Stopped. Write to start it again.' : `Message ${c.name}${more}`;
 }
 
@@ -138,6 +141,22 @@ async function readImage(file: File): Promise<Pasted> {
   return { mimeType: type, data: url.slice(url.indexOf(',') + 1), url, name: file.name || 'pasted image' };
 }
 
+// The images that wait to be sent, by chat: they stay while another view or chat shows, like the text beside them.
+const pasted = new Map<Id, Pasted[]>();
+function usePasted(id: Id): [Pasted[], (f: (list: Pasted[]) => Pasted[]) => void] {
+  const [list, setList] = useState(() => pasted.get(id) ?? []);
+  const change = useCallback(
+    (f: (list: Pasted[]) => Pasted[]) => {
+      const next = f(pasted.get(id) ?? []);
+      if (next.length) pasted.set(id, next);
+      else pasted.delete(id);
+      setList(next);
+    },
+    [id],
+  );
+  return [list, change];
+}
+
 // In place of the text box of a chat that the app only shows: where it runs, and what can be done.
 function OnlyShown({ model, c }: { model: Model; c: Chat }) {
   const there = c.closedAt ? 'Continue here to write to it.' : c.found === 'command' ? 'This follows it live.' : asksThere(c) ? 'It asks you something: answer it there.' : 'Write to it there; this follows it live.';
@@ -168,7 +187,7 @@ interface ComposerProps {
 function TextBox(props: ComposerProps) {
   const { model, c, run, drafted, onDrafted, term } = props;
   const [draft, setDraft] = useSession(`composer:${c.id}`, '');
-  const [images, setImages] = useState<Pasted[]>([]);
+  const [images, setImages] = usePasted(c.id);
   const [{ note, good }, setSaid] = useState({ note: '', good: false });
   const setNote = (text: string, ok = false) => setSaid({ note: text, good: ok });
   const [pick, setPick] = useState(0);
@@ -226,6 +245,11 @@ function TextBox(props: ComposerProps) {
     }
   };
 
+  // What it asks now, and since when: what is written goes to it as its answer.
+  const answers = answerTo(model.infoOf(c));
+  const asked = useRef({ id: answers?.requestId, at: 0 });
+  if (asked.current.id !== answers?.requestId) asked.current = { id: answers?.requestId, at: Date.now() };
+
   const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
   const tell = (command: string, text: string, ok: boolean) => (props.onSay ? props.onSay(command, text) : setNote(text, ok));
   const change = (command: string, { body, done }: Pick<Choice, 'body' | 'done'>) =>
@@ -272,9 +296,11 @@ function TextBox(props: ComposerProps) {
     }
     const own = images.length ? null : appCommand(text, c, model, model.infoOf(c));
     if (own) return answer(text, own);
+    if (answers?.hidden) return setNote('Not sent: it asks you a question too, and would take this as the answer. Allow or deny the request first, then you see the question.');
+    if (answers && Date.now() - asked.current.at < ALLOW_HOLD_MS) return setNote('Not sent: it has just asked you something. Send again to answer it with this.');
     const sent = images;
     setDraft('');
-    setImages([]);
+    setImages(() => []);
     setNote('');
     run({ type: 'send', chatId: c.id, text, ...(sent.length ? { images: sent.map(({ mimeType, data }) => ({ mimeType, data })) } : {}) }, props.onSay && false).catch((e: unknown) => {
       props.onSay?.(text.split('\n')[0]!, why(e));
@@ -488,17 +514,35 @@ interface PermissionProps {
 // A card for each request: one that was opened must not leave the next one open.
 export const PermissionCard = (props: PermissionProps) => <Permission key={props.requestId} {...props} />;
 
-// Allow only for what can be read: it stands there when all of the request does, else at the end of all of it, which "See
-// what" opens.
+// Allow only for what can be read: it stands there when all of the request does. Else "See what" opens all of it, and Allow
+// takes a press once the user has seen its end. The buttons stay in view while the text scrolls.
 function Permission({ requestId, tool, input, of = 1, onAnswer }: PermissionProps) {
   const [all, setAll] = useState(false);
   const [box, cut] = useCut<HTMLDivElement>(`${tool} ${inputText(input)}`);
   const whole = !cut && !writePreview(tool, input)?.rest.length;
+  const [seen, setSeen] = useState(false); // all of it, down to its end
+  const text = useRef<HTMLDivElement | null>(null);
+  const both = useCallback((el: HTMLDivElement | null) => {
+    text.current = el;
+    box(el);
+  }, [box]);
+  const look = () => {
+    const el = text.current;
+    if (el?.clientHeight && el.scrollHeight - el.scrollTop - el.clientHeight < 8) setSeen(true);
+  };
   const card = useRef<HTMLDivElement>(null);
   const open = (on: boolean) => {
     card.current?.focus({ preventScroll: true }); // the button that was pressed goes
     setAll(on);
   };
+  useLayoutEffect(() => {
+    setSeen(false);
+    if (!all) return;
+    look();
+    const ro = new ResizeObserver(look);
+    ro.observe(text.current!);
+    return () => ro.disconnect();
+  }, [all]);
   useEffect(() => {
     if (!all) return;
     const key = (e: KeyboardEvent) => {
@@ -516,12 +560,17 @@ function Permission({ requestId, tool, input, of = 1, onAnswer }: PermissionProp
         {of > 1 && <small>1 of {of}</small>}
       </div>
       <h3>Wants to {wantsTo(tool)}</h3>
-      <div className={all ? 'req' : cut ? 'req short cut' : 'req short'} ref={box}>
+      <div
+        className={all ? 'req all' : cut ? 'req short cut' : 'req short'}
+        ref={both}
+        tabIndex={all ? 0 : undefined}
+        onScroll={all ? look : undefined}
+      >
         <ToolInput tool={tool} input={input} all={all} />
       </div>
       <Actions>
         {all || whole ? (
-          <AllowButton requestKey={requestId} onAllow={() => onAnswer(true)} />
+          <AllowButton requestKey={`${requestId}:${all}`} disabled={all && !seen} onAllow={() => onAnswer(true)} />
         ) : (
           <Button kind="filled" aria-expanded={false} title="All that it asks for, and Allow or Deny" onClick={() => open(true)}>
             See what
@@ -545,6 +594,7 @@ interface QuestionProps {
   id: string; // of the chat and its request
   questions: UserQuestion[];
   raw: string | null;
+  of?: number; // so many wait, this one first
   field?: boolean; // the text field below takes an own answer to a question that comes alone
   onAnswer(answers: Record<string, string> | null): void;
 }
@@ -552,7 +602,7 @@ interface QuestionProps {
 export const QuestionCard = (props: QuestionProps) => <Question key={props.id} {...props} />;
 
 function Question(props: QuestionProps) {
-  const { id, questions, raw, field, onAnswer } = props;
+  const { id, questions, raw, of = 1, field, onAnswer } = props;
   const [picked, setPickedState] = useState<Record<number, string[]>>(() => drafts.get(id)?.picked ?? {});
   const [own, setOwnState] = useState<Record<number, string>>(() => drafts.get(id)?.own ?? {});
   const setPicked = (f: (p: Record<number, string[]>) => Record<number, string[]>) =>
@@ -585,30 +635,33 @@ function Question(props: QuestionProps) {
       <div className="ask-top">
         <Chip is="waiting">Asks you</Chip>
         {one && <small>{questions[0]!.header}</small>}
+        {of > 1 && <small>1 of {of}</small>}
       </div>
-      {questions.map((q, i) => (
-        <div key={i} className="q">
-          {!one && q.header && <small>{q.header}</small>}
-          <h3>{q.question}</h3>
-          <div className="opts">
-            {q.options.map((o) => (
-              <button key={o.label} type="button" className="opt" aria-pressed={(picked[i] ?? []).includes(o.label)} onClick={() => pick(i, q, o.label)}>
-                {o.label}
-                {o.description && <small>{o.description}</small>}
-              </button>
-            ))}
+      <div className="ask-all">
+        {questions.map((q, i) => (
+          <div key={i} className="q">
+            {!one && q.header && <small>{q.header}</small>}
+            <h3>{q.question}</h3>
+            <div className="opts">
+              {q.options.map((o) => (
+                <button key={o.label} type="button" className="opt" aria-pressed={(picked[i] ?? []).includes(o.label)} onClick={() => pick(i, q, o.label)}>
+                  {o.label}
+                  {o.description && <small>{o.description}</small>}
+                </button>
+              ))}
+            </div>
+            {!below && (
+              <Input aria-label="Your own answer" placeholder="Or write your own answer" value={own[i] ?? ''} onChange={(e) => setOwn((x) => ({ ...x, [i]: e.target.value }))} />
+            )}
           </div>
-          {!below && (
-            <Input aria-label="Your own answer" placeholder="Or write your own answer" value={own[i] ?? ''} onChange={(e) => setOwn((x) => ({ ...x, [i]: e.target.value }))} />
-          )}
-        </div>
-      ))}
-      {!questions.length && (
-        <div className="q">
-          <h3>It asked a question the app could not read:</h3>
-          <pre>{raw ?? 'no details'}</pre>
-        </div>
-      )}
+        ))}
+        {!questions.length && (
+          <div className="q">
+            <h3>It asked a question the app could not read:</h3>
+            <pre>{raw ?? 'no details'}</pre>
+          </div>
+        )}
+      </div>
       <Actions>
         {questions.length > 0 && (
           <RequestButton requestKey={id} kind="filled" disabled={!ready} onPress={() => onAnswer(Object.fromEntries(questions.map((q, i) => [q.question, answerOf(i)])))}>
@@ -693,13 +746,14 @@ export function Img({ image, run }: { image: ImageRef; run: Run }) {
 const DIFF_LINES = 24;
 // What the user unfolded, by id: rows of a long transcript unmount when scrolled away and must come back unfolded.
 const unfolded = new Set<string>();
+export const isUnfolded = (id: string): boolean => unfolded.has(id);
+export const setUnfolded = (id: string, open: boolean): void => void (open ? unfolded.add(id) : unfolded.delete(id));
 export function useUnfolded(id: string): [boolean, (open: boolean) => void] {
   const [all, setAll] = useState(() => unfolded.has(id));
   return [
     all,
     (open) => {
-      if (open) unfolded.add(id);
-      else unfolded.delete(id);
+      setUnfolded(id, open);
       setAll(open);
     },
   ];

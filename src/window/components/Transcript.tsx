@@ -1,6 +1,7 @@
 // The scrolling list of rows that a chat's messages and the drawn terminal share.
 import { useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { windowRange } from '../rows';
+import { seqOf } from '../steps';
 
 const ROW_GUESS = 34; // height of a row not measured yet
 const OVERSCAN = 900;
@@ -61,7 +62,7 @@ export function Transcript<R extends { key: string }>({ rows, draw, empty, after
     if (anchor.current) hold();
     else if (b && stick.current) b.scrollTop = b.scrollHeight;
   });
-  const goal = place === undefined ? -1 : rows.findLastIndex((r) => Number(/\d+$/.exec(r.key)?.[0]) <= place);
+  const goal = place === undefined ? -1 : rows.findLastIndex((r) => seqOf(r.key) <= place);
   const went = useRef<number | undefined>(undefined);
   useLayoutEffect(() => {
     if (goal < 0 || went.current === place) return;

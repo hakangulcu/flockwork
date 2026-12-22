@@ -92,6 +92,10 @@ function permissionsOf(c: Chat, provider: string, readOnly: string | null): Sett
   };
 }
 
+// While a menu is open its lines never move: one that no longer applies stays in its place, greyed, and one that is new comes
+// when the menu opens again.
+export const keptLines = <T extends { key: string; off?: boolean }>(first: readonly T[], now: readonly T[]): T[] => first.map((x) => now.find((y) => y.key === x.key) ?? { ...x, off: true });
+
 // How full its memory is. Nobody knows how much fits of a model that no chat of the app has run on yet: then only what it holds.
 export function memoryOf(model: Model, c: Chat): { text: string; pct: number | null; more: string } {
   const pct = model.ctxPct(c);

@@ -19,7 +19,9 @@
 .cp-body>:is(.term,.screen-box,.screen){margin:0 var(--s8) var(--s8);border-radius:var(--r-card);overflow:hidden}.cp-body>.ui-bar{margin:0 var(--s16) var(--s8)}
 .cp-foot{flex:none;padding:0 var(--in) var(--s12);color:var(--second);font-size:var(--small)}
 .cp-top>.cp-thin{display:none}
-@container pane (max-width:460px){.cp>*{--in:var(--s16)}.cp-now,.cp-top .cp-wide{display:none}.cp-top>.cp-thin{display:inline-grid;margin-right:calc(-1*var(--s8))}.cp-tabs{gap:0}}
+.cp-do{flex:none}.cp-do:empty{display:none}.cp-do .ui-button.filled{margin-right:var(--s8)}
+/* narrow: the thing to do now stands under the rest of the head, where it moves neither Stop nor the menu */
+@container pane (max-width:460px){.cp>*{--in:var(--s16)}.cp-head{display:grid;grid-template-columns:minmax(0,max-content) minmax(0,1fr) auto auto;align-items:center;gap:var(--s12) var(--s8)}:is(.cp-top,.cp-second):has(+.cp-second,>.cp-tabs){display:contents}.cp-head h2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.cp-tabs{grid-column:1/3}.cp-drop{grid-column:3/-1}.cp-do{grid-area:3/1/auto/-1}.cp-now,.cp-top .cp-wide{display:none}.cp-top>.cp-thin{display:inline-grid;margin-right:calc(-1*var(--s8))}.cp-tabs{gap:0}}
 
 /* the menu with the rest */
 .cp-menu.ui-menu{width:min(344px,calc(100cqw - var(--s16)));max-height:min(calc(100cqh - 120px),75vh);padding:var(--s8);overflow-y:auto}
@@ -56,15 +58,15 @@
 .steps-line>span{overflow:hidden;text-overflow:ellipsis}.steps-line small{flex:none;color:var(--faint)}.steps-line em{flex:none;color:var(--stuck);font-style:normal}
 :is(.steps-line,.tl)>svg.ic-chevron{flex:none;width:12px;height:12px;color:var(--second);transition:transform var(--fast)}:is(.steps-line,.tl)[aria-expanded=true]>svg.ic-chevron{transform:rotate(90deg)}
 @container pane (max-width:460px){.steps-line{align-items:flex-start;white-space:normal}.steps-line>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}.steps-line>:is(.ui-sign,svg.ic-chevron){margin-top:4px}}
-.steps-all{margin:var(--s8) 0 0 5px;padding-left:15px;box-shadow:inset 1px 0 var(--line);--well:var(--code)}
-.tool-row{margin-bottom:var(--s4)}
+.steps.open{margin-bottom:var(--s8)}.step{margin-left:5px;padding:0 0 var(--s4) 15px;box-shadow:inset 1px 0 var(--line);--well:var(--code)}.step.last{margin-bottom:var(--s20)}.steps>.step.last{margin:var(--s8) 0 0 5px}
+.kids .tool-row{margin-bottom:var(--s4)}
 .tl{display:flex;align-items:center;gap:var(--s8);width:calc(100% + var(--s16));min-height:28px;margin:0 calc(-1*var(--s8));padding:var(--s4) var(--s8);border-radius:var(--r-card);color:var(--second);font:var(--small)/20px var(--mono);white-space:nowrap}
 .tl:hover{background:var(--hover)}.tl b{flex:none;color:var(--text);font-weight:500}.tl .arg{flex:1;overflow:hidden;text-overflow:ellipsis}.tl :is(.n,.dur){flex:none}
 .detail{margin:var(--s4) 0 var(--s12)}.detail .lbl{margin-top:var(--s8);font-size:var(--small);font-weight:500;color:var(--second)}
 pre.out{margin:var(--s4) 0;padding:var(--s8) var(--s12);border-radius:var(--r-card);background:var(--well);line-height:20px;white-space:pre-wrap;overflow-wrap:anywhere}pre.out.bad{color:var(--stuck)}
 .kids{margin:var(--s4) 0 var(--s4) var(--s20)}
 .ui-button.more{margin:var(--s4) 0 0 calc(-1*var(--s8))}
-.diff{margin:var(--s4) 0 var(--s12) var(--s20);border-radius:var(--r-card);background:var(--well);font:var(--small)/20px var(--mono);overflow:hidden}.steps-all .diff{margin-left:0}
+.diff{margin:var(--s4) 0 var(--s12) var(--s20);border-radius:var(--r-card);background:var(--well);font:var(--small)/20px var(--mono);overflow:hidden}.step .diff{margin-left:0}
 .dh{display:flex;align-items:center;gap:var(--s12);padding:var(--s8) var(--s12)}.dh code{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dl{padding-bottom:var(--s8);overflow-x:auto}.dl>div>div{display:grid;grid-template-columns:40px 40px 16px max-content;min-width:100%}
 .dl i{padding-right:var(--s8);color:var(--second);font-style:normal;text-align:right;user-select:none}.dl span{color:var(--second);user-select:none}.dl pre{margin:0;white-space:pre;font:inherit}
@@ -76,7 +78,9 @@ pre.out{margin:var(--s4) 0;padding:var(--s8) var(--s12);border-radius:var(--r-ca
 
 /* ---------- what asks for the user's word ---------- */
 .permit{display:flex;flex-direction:column;gap:var(--s12);margin:0 0 var(--s20);padding:var(--s20);border-radius:var(--r-area);background:var(--card);--well:var(--area);outline:0}.permit>*{flex:none}
-.cp-body>.permit{flex:0 1 auto;align-self:center;width:calc(100% - 2*var(--in));max-width:var(--line-w);max-height:60%;margin:var(--s8) 0;overflow-y:auto}
+.cp-body>.permit{flex:0 1 auto;align-self:center;width:calc(100% - 2*var(--in));max-width:var(--line-w);max-height:max(60%,200px);margin:var(--s8) 0}
+.cp-body>.permit>:is(.req,.ask-all){flex:0 1 auto;min-height:40px}.cp-body>.permit>:is(.req.all,.ask-all){overflow-y:auto}
+.ask-all{display:flex;flex-direction:column;gap:var(--s12);margin:-3px;padding:3px}
 .ask-top{display:flex;align-items:center;gap:var(--s12);color:var(--second)}
 .permit :is(code,pre){overflow-wrap:anywhere}.permit pre{margin:0;line-height:20px;white-space:pre-wrap}
 /* a command as it is: its lines, all its spaces, and its signs in the order in which they run */
@@ -96,6 +100,8 @@ pre.out{margin:var(--s4) 0;padding:var(--s8) var(--s12);border-radius:var(--r-ca
 .cmds button{display:block;width:100%;padding:6px var(--s12);border-radius:var(--r-card)}.cmds button:hover{background:var(--hover)}.cmds button[aria-selected=true]{background:var(--pick)}
 .cmds b{font:500 var(--small)/20px var(--mono)}.cmds .hint2{margin-left:var(--s8);color:var(--second);font:var(--small) var(--mono)}.cmds small{display:block;color:var(--second);font-family:var(--font);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.cmds .note{padding:var(--s8) var(--s12)}
 .pasted{display:flex;gap:var(--s12);flex-wrap:wrap;margin-bottom:var(--s12)}.pasted span{position:relative}.pasted img{display:block;width:56px;height:56px;object-fit:cover;border-radius:var(--r-card)}.pasted button{position:absolute;top:-8px;right:-8px;border-radius:var(--r-round);background:var(--float);box-shadow:var(--shadow)}
+
+@media (max-height:560px){.cp-body>.permit{gap:var(--s8);max-height:max(60%,168px);margin:0;padding:var(--s12) var(--s16)}.cp-body>.say:not(.term){padding-bottom:var(--s8)}}
 
 /* ---------- its agents: one line each, under the one that started it ---------- */
 .agents{display:flex;flex-direction:column;padding:var(--s8) var(--s12) var(--s16)}.ag-sum{flex:none;padding:var(--s4) var(--s12) var(--s12);color:var(--second)}

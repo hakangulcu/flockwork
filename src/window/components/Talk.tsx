@@ -1,13 +1,13 @@
 // A chat as messages: what the user wrote in a bubble at the right, what the chat says as plain text, and its steps folded to
 // one line that opens (steps.ts). Only the rows in view are drawn. What it asks stands in one card above the text field.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useReducer, useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
 import { workingAgents } from '../agents';
 import { doingNow } from '../chatNow';
 import { Model, askedTo, awaitsAnswer, clock, isRunning, shortPath } from '../model';
 import { buildRows, duration, groupLabel, mainArg, toolName, type ToolCall, type ToolItem } from '../rows';
-import { callsOf, sayOf, talkRows, type Step, type Steps, type TalkRow } from '../steps';
-import { Composer, DiffView, FirstMessage, Folded, FromChat, Img, PermissionCard, QuestionCard, ShellRow, inputOf, useUnfolded, writeTo, type Run } from './chat';
+import { alone, sayOf, seqOf, talkRows, type Step, type Steps, type TalkRow } from '../steps';
+import { Composer, DiffView, FirstMessage, Folded, FromChat, Img, PermissionCard, QuestionCard, ShellRow, inputOf, isUnfolded, setUnfolded, useUnfolded, writeTo, type Run } from './chat';
 import { Icon } from './icons';
 import { Markdown } from './Markdown';
 import { Sign } from './parts';
@@ -31,11 +31,22 @@ export function Talk(props: {
   const live = isRunning(c) || awaitsAnswer(c) || (c.openElsewhere && c.state === 'working');
   const agents = workingAgents(c).map((x) => x.callId).join('\n');
   const built = useMemo(() => buildRows(events ?? [], live, [], new Set(agents.split('\n'))), [events, live, agents]);
-  const { open, asks } = model.infoOf(c);
-  const waiting = [...open, ...asks].map((x) => x.requestId).join('\n');
-  const rows = useMemo(() => talkRows(built, new Set(waiting.split('\n'))), [built, waiting]);
-  const goal = place === undefined ? undefined : rows.findLast((r) => Number(/\d+$/.exec(r.key)?.[0]) <= place)?.key;
+  const info = model.infoOf(c);
+  const waiting = [...info.open, ...info.asks].map((x) => x.requestId).join('\n');
+  const [folds, folded] = useReducer((n: number) => n + 1, 0);
+  const [came, setCame] = useState(true); // the steps that the user came for show, until they fold them
+  const { rows, goal } = useMemo(() => {
+    const wait = new Set(waiting.split('\n'));
+    const goal = place !== undefined && came ? talkRows(built, wait).findLast((r) => seqOf(r.key) <= place)?.key : undefined;
+    return { goal, rows: talkRows(built, wait, (key) => key === goal || isUnfolded(key)) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [built, waiting, folds, place, came]);
 
+  const unfold = (key: string, on: boolean) => {
+    if (!on) setCame(false);
+    setUnfolded(key, on);
+    folded();
+  };
   // The step at work says itself what it does: no second line for it, only its time.
   const now = doingNow(model, c);
   const last = rows.at(-1);
@@ -44,7 +55,13 @@ export function Talk(props: {
   const draw = (row: TalkRow): React.ReactNode => {
     switch (row.kind) {
       case 'steps':
-        return <StepsRow row={row} run={run} start={row.key === goal} since={row.key === saidBy ? now!.since : null} />;
+        return <StepsRow row={row} run={run} open={row.key === goal || isUnfolded(row.key)} onOpen={(on) => unfold(row.key, on)} since={row.key === saidBy ? now!.since : null} />;
+      case 'step':
+        return (
+          <div className={row.last ? 'step last' : 'step'}>
+            <StepRow step={row.step} run={run} />
+          </div>
+        );
       case 'user':
         if (row.from !== 'user') return <FromChat id={row.key} model={model} c={c} from={row.from} text={row.text} onOpen={props.onOpenChat} />;
         return (
@@ -111,7 +128,7 @@ export function Talk(props: {
         onAllow={(requestId, allow) => void run({ type: 'answer_permission', chatId: c.id, requestId, allow }).then(() => onAnswered(c.id, requestId))}
         onAnswer={(requestId, answers) => void run({ type: 'answer_question', chatId: c.id, requestId, answers }).then(() => onAnswered(c.id, requestId))}
       />
-      <Composer model={model} c={c} run={run} drafted={props.draft} onDrafted={props.onDrafted} onApp={props.onApp} placeholder={writeTo(c, asks.length, up && !up.found ? `. ${up.name} is told what you write` : ', / for commands')} />
+      <Composer model={model} c={c} run={run} drafted={props.draft} onDrafted={props.onDrafted} onApp={props.onApp} placeholder={writeTo(c, info, up && !up.found ? `. ${up.name} is told what you write` : ', / for commands')} />
     </>
   );
 }
@@ -121,7 +138,7 @@ function Asks({ model, c, onAllow, onAnswer }: { model: Model; c: Chat; onAllow(
   const { open, asks } = model.infoOf(c);
   const [p, q] = [open[0], asks[0]];
   if (p) return <PermissionCard requestId={`${c.id}:${p.requestId}`} tool={p.tool} input={p.input} of={open.length + asks.length} onAnswer={(allow) => onAllow(p.requestId, allow)} />;
-  return q ? <QuestionCard field id={`${c.id}:${q.requestId}`} questions={q.questions} raw={q.raw} onAnswer={(answers) => onAnswer(q.requestId, answers)} /> : null;
+  return q ? <QuestionCard field of={asks.length} id={`${c.id}:${q.requestId}`} questions={q.questions} raw={q.raw} onAnswer={(answers) => onAnswer(q.requestId, answers)} /> : null;
 }
 
 // The last line while something goes on: what, and for how long.
@@ -147,39 +164,31 @@ function Took({ since }: { since: string }) {
 const SIGN = { running: ['working', 'Running'], ok: ['done', 'Done'], failed: ['crashed', 'Failed'], stopped: ['new', 'Stopped before it finished'] } as const;
 const Status = ({ status }: { status: ToolCall['status'] }) => <Sign is={SIGN[status][0]} title={SIGN[status][1]} />;
 
-// start: the user came for something in it, so it shows open. since: it is at work since then.
-function StepsRow({ row, run, start, since }: { row: Steps; run: Run; start: boolean; since: string | null }) {
-  const [kept, setKept] = useUnfolded(row.key);
-  const [begin, setBegin] = useState(start);
-  const open = kept || begin;
+// since: it is at work since then.
+function StepsRow({ row, run, open, onOpen, since }: { row: Steps; run: Run; open: boolean; onOpen(open: boolean): void; since: string | null }) {
   const { text, state, failed } = sayOf(row.steps);
-  const [one] = callsOf(row.steps);
-  const alone = row.steps.length === 1 && row.steps[0]!.kind === 'tool' ? one : undefined;
+  const one = alone(row);
   return (
-    <div className="steps">
-      <button
-        className="steps-line"
-        aria-expanded={open}
-        title={alone ? shortPath(text) : undefined}
-        onClick={() => {
-          setBegin(false);
-          setKept(!open);
-        }}
-      >
+    <div className={open ? 'steps open' : 'steps'}>
+      <button className="steps-line" aria-expanded={open} title={one ? shortPath(text) : undefined} onClick={() => onOpen(!open)}>
         <Status status={state} />
         <span>{shortPath(text)}</span>
         {failed && <em>{failed}</em>}
         {since && <Took since={since} />}
         <Icon name="chevron" />
       </button>
-      {open && <div className="steps-all">{alone ? <Detail id={row.key} t={alone} run={run} /> : row.steps.map((s) => <OneStep key={s.key} step={s} run={run} />)}</div>}
+      {open && one && (
+        <div className="step last">
+          <Detail id={row.key} t={one} run={run} />
+        </div>
+      )}
     </div>
   );
 }
 
-function OneStep({ step, run }: { step: Step; run: Run }) {
+function StepRow({ step, run }: { step: Step; run: Run }) {
   const [open, setOpen] = useUnfolded(step.key);
-  if (step.kind === 'tool' || step.kind === 'group') return <ToolRow item={step} run={run} />;
+  if (step.kind === 'tool') return <ToolRow item={step} run={run} />;
   if (step.kind === 'permission') return <p className="told">{askedTo(step.tool, step.input)}</p>;
   return (
     <>

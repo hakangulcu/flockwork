@@ -5,6 +5,7 @@ import { Model, clock, shortPath, tok } from '../model';
 import { saysOf, signOf } from '../map/scene';
 import { chatUrgency, chatsText } from '../taskFold';
 import type { Run } from './chat';
+import { RequestButton } from './AllowButton';
 import { Own } from './icons';
 import { MergeBox } from './MergeBox';
 import { AccountIcon, Actions, Button, Card, IconButton, MenuButton, Sign, type MenuItem } from './parts';
@@ -79,9 +80,9 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
         </div>
       ))}
       {kept.ignored.length > 0 && (
-        <Button kind="danger" disabled={busy} onClick={() => finish({ deleteIgnored: { entries: kept.ignored, listedAt: kept.checkedAt } })}>
+        <RequestButton requestKey={`${t.id}:delete:${kept.checkedAt}`} kind="danger" disabled={busy} onPress={() => finish({ deleteIgnored: { entries: kept.ignored, listedAt: kept.checkedAt } })}>
           {busy ? 'Deleting…' : 'Delete these and finish'}
-        </Button>
+        </RequestButton>
       )}
     </>
   );
@@ -132,12 +133,12 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
         {t.status === 'suggested' && (
           <>
             <Actions>
-              <Button kind="filled" disabled={starting.has(t.id)} onClick={() => onStartTask(t.id)}>
+              <RequestButton requestKey={`${t.id}:start`} kind="filled" disabled={starting.has(t.id)} onPress={() => onStartTask(t.id)}>
                 {starting.has(t.id) ? 'Starting…' : 'Start'}
-              </Button>
-              <Button disabled={starting.has(t.id)} onClick={() => void run({ type: 'dismiss_task', taskId: t.id }, `${t.name} dismissed`)}>
+              </RequestButton>
+              <RequestButton requestKey={`${t.id}:dismiss`} disabled={starting.has(t.id)} onPress={() => void run({ type: 'dismiss_task', taskId: t.id }, `${t.name} dismissed`)}>
                 Dismiss
-              </Button>
+              </RequestButton>
             </Actions>
             <p className="note">Start makes its worktree: a branch task/… from the newest {t.baseBranch}.</p>
           </>
@@ -158,12 +159,12 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
             {t.worktreePath && (
               <>
                 <Actions>
-                  <Button disabled={busy} title="Checks the worktree again and removes it if nothing in it would be lost" onClick={() => finish()}>
+                  <RequestButton requestKey={`${t.id}:finish-again`} disabled={busy} title="Checks the worktree again and removes it if nothing in it would be lost" onPress={() => finish()}>
                     {busy ? 'Checking…' : 'Finish again'}
-                  </Button>
-                  <Button disabled={busy} onClick={reopen}>
+                  </RequestButton>
+                  <RequestButton requestKey={`${t.id}:reopen`} disabled={busy} onPress={reopen}>
                     Reopen task
-                  </Button>
+                  </RequestButton>
                 </Actions>
                 <p className="note">Finish again removes the kept worktree once nothing in it would be lost.</p>
               </>
@@ -178,12 +179,12 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
             </b>
             {blockers}
             <Actions>
-              <Button disabled={busy} onClick={() => finish()}>
+              <RequestButton requestKey={`${t.id}:check`} disabled={busy} onPress={() => finish()}>
                 {busy ? 'Checking…' : 'Check again'}
-              </Button>
-              <Button disabled={busy} onClick={() => finish({ anyway: true })}>
+              </RequestButton>
+              <RequestButton requestKey={`${t.id}:anyway`} disabled={busy} onPress={() => finish({ anyway: true })}>
                 Finish anyway
-              </Button>
+              </RequestButton>
             </Actions>
             <p className="note">Finish anyway stops its chats and closes the task. The worktree and its branch stay on this Mac, and you can reopen it.</p>
           </Card>
@@ -191,9 +192,9 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
           <Card className="confirm">
             <p>Finish first checks that nothing would be lost. Then it stops the chats of this task and removes its worktree. If something is uncommitted, or not pushed or merged, the task stays open and you see what. Branches are never deleted.</p>
             <Actions>
-              <Button kind="filled" disabled={busy} onClick={() => finish()}>
+              <RequestButton requestKey={`${t.id}:finish`} kind="filled" disabled={busy} onPress={() => finish()}>
                 {busy ? 'Checking…' : 'Finish task'}
-              </Button>
+              </RequestButton>
               <Button disabled={busy} onClick={() => setAsking(false)}>
                 Cancel
               </Button>

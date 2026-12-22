@@ -1,10 +1,11 @@
-// One chat, beside the map or full size: its name, the one thing to do now and Close; under it Chat, Terminal, Agents and the
+// One chat, beside the map or full size: its name, the one thing to do now, Stop and Close; under it Chat, Terminal, Agents and the
 // menu with the rest. Then what the user must know now, whatever view is open, and the view.
-import type { Chat, Id } from '../../shared/protocol';
+import type { Chat, Id, WindowCommandBody } from '../../shared/protocol';
 import { LOCAL_CONTEXT_BLOCK_PCT, LOCAL_CONTEXT_WARN_PCT } from '../../shared/local';
-import { alertsOf, nowOf } from '../chatNow';
+import { alertsOf, nowOf, stopOf } from '../chatNow';
 import { Model, isWorking } from '../model';
 import { Agents } from './Agents';
+import { RequestButton } from './AllowButton';
 import { Called, Needs, type Run } from './chat';
 import { ChatMenu } from './ChatMenu';
 import { ContinueHere, Waiting, type GoOn } from './Found';
@@ -52,7 +53,10 @@ export function ChatView(props: ChatViewProps) {
           <span className="cp-task" title={task ? `Task: ${task.name}` : undefined}>
             {task?.name}
           </span>
-          <ToDo model={model} c={c} run={run} goOn={props.goOn} />
+          <div className="cp-do">
+            <ToDo model={model} c={c} run={run} goOn={props.goOn} />
+          </div>
+          <Stop c={c} run={run} />
           {full ? (
             <Button title={place === undefined ? 'The chat stays open beside it (Esc)' : 'Back to what happened (Esc)'} onClick={() => props.onFull(false)}>
               {back}
@@ -93,36 +97,36 @@ export function ChatView(props: ChatViewProps) {
   );
 }
 
-// The one thing to do now.
+// Always in the same place, greyed while there is nothing to stop: no other button ever stands under a press meant for it.
+function Stop({ c, run }: { c: Chat; run: Run }) {
+  const { off, filled } = stopOf(c);
+  return (
+    <RequestButton requestKey={`${c.id}:stop`} kind={filled ? 'filled' : 'text'} disabled={!!off} title={off ?? 'End its turn and stop it. It can be continued later.'} onPress={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
+      Stop
+    </RequestButton>
+  );
+}
+
+// The one other thing to do now. Each is a button of its own: a press that began on one never does the next.
 function ToDo({ model, c, run, goOn }: { model: Model; c: Chat; run: Run; goOn: GoOn }) {
   const now = nowOf(model, c);
+  const button = (label: string, body: WindowCommandBody, done: string, title?: string) => {
+    const key = `${c.id}:${body.type}:${label}`;
+    return (
+      <RequestButton key={key} requestKey={key} kind="filled" title={title} onPress={() => void run(body, done)}>
+        {label}
+      </RequestButton>
+    );
+  };
   switch (now?.do) {
     case 'go_on':
       return <ContinueHere model={model} c={c} goOn={goOn} />;
-    case 'stop':
-      return (
-        <Button kind={now.filled ? 'filled' : 'text'} title="End its turn and stop it. It can be continued later." onClick={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
-          Stop
-        </Button>
-      );
     case 'restart':
-      return (
-        <Button kind="filled" title="Start its CLI again. The chat keeps what it knew." onClick={() => void run({ type: 'restart_chat', chatId: c.id }, `Restarting ${c.name}`)}>
-          Restart
-        </Button>
-      );
+      return button('Restart', { type: 'restart_chat', chatId: c.id }, `Restarting ${c.name}`, 'Start its CLI again. The chat keeps what it knew.');
     case 'move':
-      return (
-        <Button kind="filled" onClick={() => void run({ type: 'move_chat_account', chatId: c.id, accountId: now.to.id }, `Moved ${c.name} to ${now.to.name}`)}>
-          Move to {now.to.name}
-        </Button>
-      );
+      return button(`Move to ${now.to.name}`, { type: 'move_chat_account', chatId: c.id, accountId: now.to.id }, `Moved ${c.name} to ${now.to.name}`);
     case 'model':
-      return (
-        <Button kind="filled" onClick={() => void run({ type: 'set_model', chatId: c.id, model: now.to.id, resume: true }, `Switched ${c.name} to ${now.to.label}`)}>
-          Use {now.to.label}
-        </Button>
-      );
+      return button(`Use ${now.to.label}`, { type: 'set_model', chatId: c.id, model: now.to.id, resume: true }, `Switched ${c.name} to ${now.to.label}`);
     default:
       return null;
   }
@@ -138,9 +142,9 @@ function Know({ model, c, run, goOn }: { model: Model; c: Chat; run: Run; goOn: 
           tone={x.tone}
           actions={
             x.model && (
-              <Button small onClick={() => void run({ type: 'set_model', chatId: c.id, model: x.model!.id, resume: true }, `Switched ${c.name} to ${x.model!.label}`)}>
+              <RequestButton requestKey={`${c.id}:use:${x.model.id}`} small onPress={() => void run({ type: 'set_model', chatId: c.id, model: x.model!.id, resume: true }, `Switched ${c.name} to ${x.model!.label}`)}>
                 Use {x.model.label}
-              </Button>
+              </RequestButton>
             )
           }
         >
@@ -163,9 +167,9 @@ function MemoryFull({ model, c, run }: { model: Model; c: Chat; run: Run }) {
     <MessageBar
       tone="needs"
       actions={
-        <Button small disabled={isWorking(c) || c.state === 'asked_you' || c.openElsewhere} onClick={() => void run({ type: 'start_fresh_chat', chatId: c.id }, `Started ${c.name} fresh with a summary`)}>
+        <RequestButton requestKey={`${c.id}:fresh`} small disabled={isWorking(c) || c.state === 'asked_you' || c.openElsewhere} onPress={() => void run({ type: 'start_fresh_chat', chatId: c.id }, `Started ${c.name} fresh with a summary`)}>
           Start fresh with a summary
-        </Button>
+        </RequestButton>
       }
     >
       {pct >= LOCAL_CONTEXT_BLOCK_PCT

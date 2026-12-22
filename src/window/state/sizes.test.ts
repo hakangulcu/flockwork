@@ -144,6 +144,12 @@ describe('panel sizes', () => {
     expect(mayAllow({ shownAt: t0, lastAllowAt: approvedAt }, { detail: 1 }, approvedAt + ALLOW_HOLD_MS)).toBe(true);
   });
 
+  it('counts a press only when it began on the same action, after the short moment', () => {
+    const t0 = 10_000;
+    const press = (key: string, beganAt: number) => mayAllow({ shownAt: t0, lastAllowAt: 0 }, { detail: 1, key: 'stop', began: { key, at: t0 + beganAt } }, t0 + 5_000);
+    expect([press('stop', ALLOW_HOLD_MS), press('restart', ALLOW_HOLD_MS), press('stop', ALLOW_HOLD_MS - 1)]).toEqual([true, false, false]);
+  });
+
   it('detects unsaved Rules edits and finds active limit-handover rules missing an account', () => {
     const now = Date.parse('2026-12-17T12:00:00Z');
     const state = makeDemo(now).events.reduce(reduce, initialState);

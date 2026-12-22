@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Chat, CoderJob, FileDiff, MergeChanges, MergeFile, MergeState, Task, WindowCommandBody } from '../../shared/protocol';
 import { DiffView } from './chat';
+import { RequestButton } from './AllowButton';
 import { useCopy } from './Markdown';
 import { Actions, Button, Card, Sign } from './parts';
 
@@ -57,9 +58,9 @@ export function MergeBox({ t, coder, run, onFinish }: { t: Task; coder: Chat | u
       .finally(() => setCancelling(false));
   };
   const ask = (job: CoderJob, label = ASK[job]) => (
-    <Button kind="filled" disabled={!!doing || !coder} title={coder ? `Sends "${coder.name}" a message from you` : 'Open a coder chat in this task first'} onClick={() => act('ask', { type: 'ask_coder', taskId: t.id, job }, `Asked ${coder?.name}`)}>
+    <RequestButton key={`ask ${job}`} requestKey={`${t.id}:ask:${job}`} kind="filled" disabled={!!doing || !coder} title={coder ? `Sends "${coder.name}" a message from you` : 'Open a coder chat in this task first'} onPress={() => act('ask', { type: 'ask_coder', taskId: t.id, job }, `Asked ${coder?.name}`)}>
       {label}
-    </Button>
+    </RequestButton>
   );
   const again = (
     <Button disabled={!!doing} onClick={() => act('look', { type: 'get_merge', taskId: t.id })}>
@@ -73,9 +74,9 @@ export function MergeBox({ t, coder, run, onFinish }: { t: Task; coder: Chat | u
   if (running) {
     return (
       <Box title={running === 'merge' ? `Merging ${m.branch} into ${m.base}…` : `Pushing ${m.branch}…`}>
-        <Button disabled={cancelling} onClick={cancel}>
+        <RequestButton key="cancel" requestKey={`${t.id}:cancel`} disabled={cancelling} onPress={cancel}>
           {cancelling ? 'Cancelling…' : 'Cancel'}
-        </Button>
+        </RequestButton>
       </Box>
     );
   }
@@ -100,9 +101,9 @@ export function MergeBox({ t, coder, run, onFinish }: { t: Task; coder: Chat | u
         >
           {ask('merge', m.unfinished && !m.conflicts.length ? 'Let the coder finish it' : undefined)}
           {m.unfinished && (
-            <Button disabled={!!doing} title="Drops the merge in the task's worktree, with what was resolved in it" onClick={() => act('ask', { type: 'cancel_merge', taskId: t.id })}>
+            <RequestButton key="drop" requestKey={`${t.id}:drop`} disabled={!!doing} title="Drops the merge in the task's worktree, with what was resolved in it" onPress={() => act('ask', { type: 'cancel_merge', taskId: t.id })}>
               Cancel the merge
-            </Button>
+            </RequestButton>
           )}
         </Box>
       );
@@ -110,9 +111,9 @@ export function MergeBox({ t, coder, run, onFinish }: { t: Task; coder: Chat | u
       return (
         <Box title={`${m.branch} is in ${m.base}`} text="Finish closes the task when you are done with it.">
           {onFinish && (
-            <Button kind="filled" onClick={onFinish}>
+            <RequestButton key="finish" requestKey={`${t.id}:finish`} kind="filled" onPress={onFinish}>
               Finish task
-            </Button>
+            </RequestButton>
           )}
         </Box>
       );
@@ -137,9 +138,9 @@ export function MergeBox({ t, coder, run, onFinish }: { t: Task; coder: Chat | u
           below={m.step === 'ready' && <Changes key={`${m.at.head} ${m.at.base}`} t={t} m={m} run={run} stale={look} />}
         >
           {m.step === 'ready' && (
-            <Button kind="filled" disabled={!!doing} onClick={() => act(m.way, { type: push ? 'push_task' : 'merge_task', taskId: t.id, at: m.at })}>
+            <RequestButton key={m.way} requestKey={`${t.id}:${m.way}:${m.at.head}:${m.at.base}`} kind="filled" disabled={!!doing} onPress={() => act(m.way, { type: push ? 'push_task' : 'merge_task', taskId: t.id, at: m.at })}>
               {push ? 'Push branch' : `Merge into ${m.base}`}
-            </Button>
+            </RequestButton>
           )}
           {conflicts && ask('merge')}
         </Box>
