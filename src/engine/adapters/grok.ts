@@ -15,6 +15,7 @@
 //  6. The words for a folder that is not trusted, and for a session that is open elsewhere: NOT_TRUSTED, IN_USE.
 //  7. An edit: does its request name the files (inFolder), and does its call carry a diff? (acp-chat.ts takes ACP's own form.)
 //  8. A call of an MCP tool: rawInput with tool_name, "<server>__<tool>" (mcpTool). Else the app's own tools ask the user each time.
+//     May such a call take the 8 minutes of an `ask`? Grok's pages say 6000 s (engine.ts, askWaitMs).
 //  9. A refusal with reject_once ended the whole turn in 1.0.52. The app's reason then goes as the next prompt (acp-chat.ts, sayRefusal).
 // 10. session/set_mode with "default" and "auto" in the middle of a chat: mode(), startsInMode.
 // 11. A message into the turn just as it ends: 1.0.45 answers "queued" also when no turn reads it. The app sends it again when the turn
@@ -228,7 +229,7 @@ function grokAcp(o: StartOptions): AcpProgram {
     mcpTool: (input) => mcpTool(input, mcpName, o.mcp.name),
     unasked: (mode, call) => mode === 'accept_edits' && call.kind === 'edit' && inFolder(o.cwd, call),
     // Both off: "always approve" in the user's settings would else count here too.
-    meta: { ...(o.instructions.trim() ? { rules: o.instructions } : {}), yoloMode: false, autoMode: auto },
+    meta: { ...(o.instructions.trim() ? { rules: `${o.instructions.trim()}\n\nHere the app's MCP server "${o.mcp.name}" is called "${mcpName}": its tools are ${mcpName}__<tool>.` } : {}), yoloMode: false, autoMode: auto },
     steer: (sessionId, prompt) => ({ method: '_x.ai/interject', params: { sessionId, text: prompt.map((b) => (b.type === 'text' ? b.text : '')).join(''), content: prompt } }),
     isLimit: (error) => LIMIT.test(error),
     errorText,
