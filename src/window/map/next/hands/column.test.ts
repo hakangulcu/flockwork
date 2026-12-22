@@ -26,7 +26,7 @@ function mapOf(roots: Unit[], x: Partial<Plan> = {}) {
       const its = new Map(ids.map((k) => [k, { x: map.laid.at.get(k)!.x + dx, y: map.laid.at.get(k)!.y + dy }]));
       const units = new Map(map.plan.roots.flatMap(all).map((u) => [u.id, u]));
       const hand = new Set(ids.flatMap((k) => all(units.get(k)!).filter((u) => u.id === k || !map.plan.places.has(u.id)).map((u) => u.id)));
-      const put = letGo(map.plan, map.laid, { its, hand, group: g?.id ?? null, into });
+      const put = letGo(map.plan, map.laid, { its, by: { x: dx, y: dy }, hand, group: g?.id ?? null, into });
       const groups = g ? map.plan.groups : map.plan.groups.map((q): Bunched => ({ ...q, chats: [...q.chats.filter((k) => k !== id), ...(q.id === into ? [id] : [])] }));
       return map.set({ groups, places: new Map([...map.plan.places, ...[...put].map(([k, at]) => [k, { x: at.x - HALF, y: at.y - units.get(k)!.h / 2 }] as const)]) });
     },
@@ -71,6 +71,25 @@ it('let go on a card of a group, its middle decides: nobody above moves, and tho
   const own = mapOf(['a', 'b', 'c', 'd', 'x'].map((id) => card(id)), { ...pay('c', 'd'), mid: { id: 'c', y: 0 } });
   const [c, d] = own.ys('c', 'd');
   expect([put(own, 'x', 0, d! + 20, 'pay').ys('c', 'd', 'x'), [...own.plan.places.keys()].sort()]).toEqual([[c, d, d! + 134], ['c', 'd', 'x']]);
+});
+
+it('a card of a group that stands lower only while another one is large keeps the place that he gave it, also when he moves all of them', () => {
+  const places = new Map([['a', { x: 1000, y: 0 }], ['b', { x: 1000, y: 300 }]]);
+  const m = () => grown(mapOf(['a', 'b', 'c', 'd'].map((id) => card(id)), { ...pay('a', 'b'), places, mid: { id: 'c', y: 0 } }), 'a', 358); // b stands at 392 for now
+  const saved = (q: ReturnType<typeof mapOf>, ...ids: Id[]) => ids.map((id) => Math.round(q.plan.places.get(id)!.y));
+  expect(m().ys('a', 'b')).toEqual([179, 442]);
+  const below = put(m(), 'c', 1000, 480, 'pay');
+  expect([saved(below, 'a', 'b', 'c'), grown(below, 'a', 100).ys('a', 'b', 'c')]).toEqual([[0, 300, 526], [50, 350, 576]]);
+  // Above b it steps down for the card that he let go.
+  expect(saved(put(m(), 'c', 1000, 420, 'pay'), 'a', 'c', 'b')).toEqual([0, 392, 526]);
+  // Above a both step down, as far from each other as he put them.
+  expect(saved(put(m(), 'c', 1000, 40, 'pay'), 'c', 'a', 'b')).toEqual([-10, 124, 424]);
+  expect(saved(m().drop('pay', 0, 40), 'a', 'b')).toEqual([40, 340]);
+  // The whole group stands lower for now: what he lets go goes with it, and the one above stands still.
+  const under = mapOf(['a', 'b', 'c', 'd'].map((id) => card(id)), { ...pay('a', 'b'), places: new Map([...places, ['d', { x: 1000, y: -150 }]]), mid: { id: 'c', y: 0 } });
+  expect(under.ys('d', 'a', 'b')).toEqual([-100, 68, 368]); // with room for its name
+  expect(put(under, 'c', 1000, 400, 'pay').ys('d', 'a', 'b', 'c')).toEqual([-100, 68, 368, 502]);
+  expect(saved(under, 'a', 'b')).toEqual([0, 300]);
 });
 
 it('of two that he placed the upper one stands still, also of two groups; the lower one goes down for as long as that is so', () => {
@@ -182,15 +201,15 @@ it('200 maps with 10 drops each: what he placed stands still, nobody above moves
       const own = ids.filter((id) => !m.plan.groups.some((o) => o.chats.includes(id)));
       const [was, before] = [new Map(m.laid.at), m.plan.places];
       const known = m.laid.free;
-      let [moved, into]: [Id[], Bunched | null] = [[], null];
+      let [moved, into, stays]: [Id[], Bunched | null, readonly Id[] | null] = [[], null, null];
       if (g && any(5) === 0) [moved] = [[...g.chats]], m.drop(g.id, any(800) - 400, any(900) - 450);
       else {
-        const id = own.length ? own[any(own.length)]! : ids[any(ids.length)]!;
+        const id = any(3) && own.length ? own[any(own.length)]! : ids[any(ids.length)]!;
         const at = was.get(id)!;
-        const on = g && any(2) && !g.chats.includes(id) && apart([...g.chats, id]).length === g.chats.length + 1 ? was.get(g.chats[any(g.chats.length)]!)! : null;
+        const on = g && any(2) && (g.chats.includes(id) ? g.chats.length > 1 : apart([...g.chats, id]).length === g.chats.length + 1) ? was.get(g.chats[any(g.chats.length)]!)! : null;
         const to = on ?? was.get(ids[any(ids.length)]!)!;
         moved = [id];
-        if (on) into = g!;
+        if (on) [into, stays] = [g!, g!.chats];
         m.drop(id, to.x - at.x + (on || any(2) ? 0 : any(60) - 30), to.y - at.y + any(240) - 120, into?.id ?? null);
       }
       const what = [map, i, moved.join(), into?.id ?? ''];
@@ -202,7 +221,7 @@ it('200 maps with 10 drops each: what he placed stands still, nobody above moves
       // What he placed before goes down at most, and only for one that he placed too.
       for (const [id, at] of before) if (!moved.includes(id) && !into?.chats.includes(id)) expect([...what, id, now.get(id)!.y >= at.y + m.plan.roots.flatMap(all).find((u) => u.id === id)!.h / 2 - 0.01]).toEqual([...what, id, true]);
       // The others keep the order that he saw.
-      const left = !into && moved.some((id) => !own.includes(id)); // a group that the app placed stands elsewhere without one of its chats
+      const left = moved.some((id) => !own.includes(id) && !stays?.includes(id)); // a group that the app placed stands elsewhere without one of its chats
       const free = left ? [] : [...m.laid.free].filter((id) => known.has(id));
       for (const [k, x] of free.entries()) for (const y of free.slice(k + 1)) {
         if (!inOneColumn(m, x, y) || Math.abs(was.get(x)!.x - was.get(y)!.x) >= 2 * HALF) continue;

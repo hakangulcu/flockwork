@@ -143,7 +143,7 @@ export function dropped(m: Model, held: Held): Arrange | null {
   if (!m.laid || (!g && c?.is !== 'chat')) return null; // it left the map meanwhile
   const dx = held.by.x + beside(m, held);
   const its = held.all.filter(([q]) => (g ? g.chats.includes(q) : q === c)).map(([q, x, y]): [Id, Spot] => [q.id, { x: x + dx, y: y + held.by.y }]);
-  const put = letGo(planOf(m), m.laid, { its: new Map(its), hand: new Set(held.all.map(([q]) => q.id)), group: g?.id ?? null, into: g ? null : into });
+  const put = letGo(planOf(m), m.laid, { its: new Map(its), by: { x: dx, y: held.by.y }, hand: new Set(held.all.map(([q]) => q.id)), group: g?.id ?? null, into: g ? null : into });
   const places = Object.fromEntries([...put].map(([k, at]) => [k, cornerOf(m, m.byId.get(k) as Chat, at)]));
   return { places, tasks: g || groupOf(m, id) === into ? {} : allInto(m, id, into) };
 }

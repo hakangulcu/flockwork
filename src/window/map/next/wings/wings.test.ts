@@ -872,6 +872,23 @@ it('the map goes along with what he holds near the edge of its window, faster th
   expect(way(0, 0)).toEqual([false, 0, 0]);
 });
 
+it('a card of the group that begins to ask while he holds another one keeps its place when he lets go', () => {
+  const day = with1(['a', 'b', 'c', 'd', 'e']);
+  const m = open(day, 1440, 900);
+  rest(m);
+  byHand(m);
+  const [groups, places] = [[{ id: 'g', name: 'Payments', chats: ['a', 'b'] }], { a: { x: 900, y: 0 }, b: { x: 900, y: 300 } }];
+  put(m, day, places, groups);
+  const [b, c] = ['b', 'c'].map((id) => m.byId.get(id)) as [Chat, Chat];
+  m.held = lift(m, 'c')!;
+  const by = { x: b.x - c.x, y: b.y + 40 - c.y };
+  carry(m, m.held, by, { x: b.x, y: b.y + 40 });
+  const asks = { ...day, app: { ...day.app, chats: day.app.chats.map((q) => (q.id === 'a' ? { ...q, state: 'asked_you' as const, step: null, openRequests: [{ requestId: 'r', question: 'Who gets the last cent when 10.00 is split by three, and what do the old receipts say about it?' }] as MapChat['openRequests'] } : q)) } };
+  put(m, asks, places, groups);
+  const now = kept(dropped(m, m.held), places);
+  expect([now.a, now.b, now.c!.y > 300]).toEqual([places.a, places.b, true]);
+});
+
 // His chats by name, each a minute younger than the one before, and who leads whom.
 function with1(names: readonly string[], leads: Record<string, string> = {}): Day {
   const plain = dayOf('alone', NOW);
