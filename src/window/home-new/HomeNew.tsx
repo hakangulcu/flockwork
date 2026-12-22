@@ -15,6 +15,7 @@ import { useMerges } from '../state/merges';
 import { read, write } from '../state/sizes';
 import { CARD_LINES, LoadLines } from '../state/transcript';
 import { around, besides, fitting, homeNow, inTurn, piecesOf, shownOf, whenOf, type Beside, type HomeNow, type Out, type Piece, type Waiting } from './brought';
+import { useSession } from '../state/session';
 import './home-new.css';
 
 export interface HomeNewProps {
@@ -633,11 +634,8 @@ function Right({ beside, lines, most, any, does, onAll }: { beside: Beside; line
 /* ---------- the first start ---------- */
 
 function First({ noAccount, chooses, does }: { noAccount: string | null; chooses: boolean; does: Does }) {
-  const [text, setText] = useState('');
-  const start = () => {
-    if (text.trim()) sessionStorage.setItem('newchat:msg', JSON.stringify(text.trim())); // the dialog has it, and asks for the folder
-    does.act({ do: 'new_chat' });
-  };
+  const [text, setText] = useSession('newchat:msg', ''); // the dialog has it, and asks for the folder
+  const start = () => does.act({ do: 'new_chat' });
   return (
     <>
       <article className="hn-card" data-item="first" data-first data-line="works">
