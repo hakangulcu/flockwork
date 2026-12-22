@@ -19,7 +19,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const [words, small] = [one(m, 'type-words'), one(m, 'type-small')];
   const Z = m.Z;
   const H = half(m);
-  const vendor = (c: Chat) => C[c.vendor ?? 'ink2'];
+  const vendor = (c: Chat) => (C as unknown as Record<string, string>)[c.vendor ?? ''] ?? C.ink2;
   const lit = (...ids: string[]) => (m.joined && !ids.some((i) => m.joined!.has(i)) ? one(m, 'dim') : 1);
   const both = (a: string, b: string) => Math.min(lit(a), lit(b));
   const isOn = (id: string) => id === m.hov || id === m.sel;
@@ -525,7 +525,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
         for (const a of c[hf][sd]) {
           if (a.app < 0.9 || a.hp! < 2) continue;
           const gone = !isLive(a) && a.w! < 0.5;
-          if (!gone || (run[0] && run[0].indent !== a.indent)) end();
+          if (!gone || a.head || (run[0] && run[0].indent !== a.indent)) end();
           if (gone) run.push(a);
         }
         end();

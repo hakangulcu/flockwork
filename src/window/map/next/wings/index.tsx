@@ -1,0 +1,413 @@
+// The new map: him at the left, the chats he leads, their agents on two wings, those they lead at the right, and who talks with
+// whom. It is painted on one canvas, because places, lines and words move together. Over it lie as HTML: the sentence at the
+// top, what waits for him with its buttons, and an empty button for each thing for the keyboard and a screen reader (Reach).
+//   model.ts   what the map holds      world.ts   the state of the app as chats, agents and talks
+//   layout.ts  where each stands       paths.ts   the curves             text.ts   words and lines of words
+//   camera.ts  how one looks at it     paint.ts   draws all of it        values.css   every size, distance and time by name
+// It draws while something moves, and rests otherwise.
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type Ref } from 'react';
+import { events, type MapState } from '../../../../shared/map-data';
+import type { Id, TranscriptEvent } from '../../../../shared/protocol';
+import type { Thing } from '../../../side/thing';
+import { Reach, type Reached } from '../Reach';
+import { fit, goTo, look, pan, reveal, settle, unreveal, zoomAt, zoomTo } from './camera';
+import { layout, sized } from './layout';
+import { COLOURS, newModel, one, valuesOf, type Chat, type Model } from './model';
+import { paint, type Palette } from './paint';
+import { half } from './paths';
+import { forget } from './text';
+import { failedOnes, joinedTo, plural, readerOf, send, silentOnes, sync, topOf } from './world';
+import '../../../calm/values.css';
+import '../../../calm/parts.css';
+import './values.css';
+
+export interface WingsProps {
+  ref?: Ref<WingsHandle>;
+  app: MapState;
+  transcripts: Readonly<Record<Id, readonly TranscriptEvent[]>>;
+  project: Id;
+  offline?: boolean; // the state is old
+  opened: Thing | null; // it stays lit with all it is joined to, the rest steps back
+  sideWidth?: number; // px at the right that the side covers
+  onOpen(what: Thing): void;
+  onBlank(): void; // the empty ground was pressed
+  wants?(chat: Id): ReactNode; // the buttons for what a chat waits for; nothing: it waits for nothing
+  children?: ReactNode;
+}
+export interface WingsHandle {
+  fit(): void;
+  zoom(by: number): void;
+  show(id: Id): void; // brings a chat or an agent into view
+}
+
+const BEAT = 15_000; // ages go on by themselves
+const WHEEL = 0.01;
+
+// Another project is another map.
+export const Wings = memo(function Wings(props: WingsProps) {
+  return <OneMap key={props.project} {...props} />;
+});
+
+// What is open, by the name it has on the map; and back.
+function idOf(t: Thing | null): string | null {
+  if (!t) return null;
+  if (t.kind === 'chat') return t.id;
+  if (t.kind === 'agent') return t.agentId;
+  if (t.kind === 'talk') return t.a < t.b ? `${t.a}|${t.b}` : `${t.b}|${t.a}`;
+  return t.kind === 'team' ? `done:${t.chatId}` : t.kind;
+}
+function thingOf(m: Model, id: string): Thing | null {
+  const o = m.byId.get(id);
+  const t = m.talks.get(id);
+  if (o) return o.is === 'chat' ? { kind: 'chat', id } : { kind: 'agent', chatId: o.chat.id, agentId: id };
+  if (t) return { kind: 'talk', a: t.a.id, b: t.b.id };
+  if (id === 'you' || id === 'silent' || id === 'failed') return { kind: id };
+  if (id === 'older') return { kind: 'older', chatIds: m.older.map((c) => c.id) };
+  const c = m.byId.get(id.replace(/^done:/, ''));
+  return c?.is === 'chat' ? { kind: 'team', chatId: c.id, name: `${c.done.length} finished`, agentIds: c.done.map((a) => a.id) } : null;
+}
+
+function coloursOf(el: HTMLElement): Palette {
+  const css = getComputedStyle(el);
+  const all = Object.fromEntries(COLOURS.map((n) => [n, css.getPropertyValue(`--c-${n}`).trim()])) as Omit<Palette, 'dark'>;
+  const [r = 0, g = 0, b = 0] = (all.ground.match(/[\d.]+/g) ?? []).map(Number);
+  return { ...all, dark: r + g + b < 384 };
+}
+
+function OneMap({ ref, app, transcripts, project, offline, opened, sideWidth = 0, onOpen, onBlank, wants, children }: WingsProps) {
+  const root = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const top = useRef<HTMLDivElement>(null);
+  const reach = useRef<HTMLDivElement>(null);
+  const model = useRef<Model>(null);
+  const colours = useRef<Palette>(null);
+  const run = useRef({ frame: 0, last: 0, dragged: false, shown: false });
+  const [, drawAgain] = useReducer((n: number) => n + 1, 0);
+  const [bodies, setBodies] = useState<readonly Reached[]>([]);
+  const [free, setFree] = useState(false);
+  const askers = useRef(new Map<Id, HTMLElement>());
+
+  /* ---------- the picture ---------- */
+
+  const step = useCallback((now: number) => {
+    const [m, r, el] = [model.current!, run.current, canvas.current];
+    r.frame = 0;
+    if (!el || !m.VW) return;
+    m.dt = r.last ? Math.min(0.05, (now - r.last) / 1000) : 1 / 60;
+    r.last = now;
+    m.clock += m.dt * 1000;
+    if (matchMedia('(prefers-reduced-motion:reduce)').matches) m.alive = false;
+    const sharp = devicePixelRatio || 1;
+    const [w, h] = [Math.round(m.VW * sharp), Math.round(m.VH * sharp)];
+    if (el.width !== w || el.height !== h) [el.width, el.height] = [w, h];
+    layout(m);
+    const goes = look(m);
+    paint(m, el.getContext('2d', { alpha: false })!, colours.current!, sharp, r.dragged);
+    if (reach.current) reach.current.style.transform = `translate(${m.tx}px,${m.ty}px) scale(${m.k})`;
+    for (const [id, box] of askers.current) {
+      const c = m.byId.get(id);
+      if (c?.is !== 'chat') continue;
+      const s = m.Z * m.k;
+      box.style.width = `${(2 * half(m) - 2 * one(m, 'card-pad')) / m.Z}px`;
+      box.style.transform = `translate(${(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx}px,${(c.y + c.askY) * m.k + m.ty}px) scale(${s})`;
+      box.style.opacity = String(m.joined && !m.joined.has(id) ? 0.25 : c.vis);
+      const need = box.offsetHeight * m.Z;
+      if (Math.abs(need - c.askH) > 1) {
+        c.askH = need;
+        m.moving = true;
+      }
+    }
+    m.alive = true;
+    setFree(!m.auto);
+    if (goes || m.moving || m.still < 11) return wake();
+    r.last = 0;
+    // At rest: what the keyboard can go to stands where it is drawn.
+    const at = new Map<string, [number, number, number, number]>();
+    for (const [id, x, y, w, h] of m.hits) if (!at.has(id)) at.set(id, [x, y, w, h]);
+    const next = readerOf(m).flatMap(({ id, name }): Reached[] => {
+      const b = at.get(id);
+      return b ? [{ id, name, x: b[0], y: b[1], w: b[2], h: b[3] }] : [];
+    });
+    setBodies((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  const wake = useCallback(() => {
+    if (!run.current.frame) run.current.frame = requestAnimationFrame(step);
+  }, [step]);
+
+  useLayoutEffect(() => {
+    const css = getComputedStyle(root.current!);
+    const g = canvas.current!.getContext('2d', { alpha: false })!;
+    const measure = (s: string, f: string) => {
+      g.font = f;
+      return g.measureText(s).width;
+    };
+    model.current ??= newModel(valuesOf((n) => css.getPropertyValue(n)), measure, Date.now());
+    const paintAll = () => {
+      colours.current = coloursOf(root.current!);
+      wake();
+    };
+    paintAll();
+    const theme = new MutationObserver(paintAll);
+    theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class', 'style'] });
+    const dark = matchMedia('(prefers-color-scheme: dark)');
+    dark.addEventListener('change', paintAll);
+    const eye = new ResizeObserver(() => {
+      const [m, el] = [model.current!, root.current!];
+      if (!el.clientWidth || (m.VW === el.clientWidth && m.VH === el.clientHeight && run.current.shown)) return;
+      sized(m, el.clientWidth, el.clientHeight);
+      run.current.shown = true;
+      settle(m);
+      wake();
+    });
+    eye.observe(root.current!);
+    void document.fonts?.ready.then(() => {
+      forget();
+      wake();
+    });
+    return () => {
+      theme.disconnect();
+      eye.disconnect();
+      dark.removeEventListener('change', paintAll);
+      cancelAnimationFrame(run.current.frame);
+      run.current.frame = 0;
+    };
+  }, [wake]);
+
+  /* ---------- who is there, and what just happened ---------- */
+
+  const before = useRef<MapState | null>(null);
+  const said = useRef(transcripts);
+  said.current = transcripts;
+  const take = useCallback(() => {
+    const m = model.current!;
+    const now = Date.now();
+    const were = m.chats.length;
+    sync(m, { app, transcripts, project }, now);
+    if (were > m.chats.length) m.seen = null;
+    m.joined = joinedTo(m, m.sel);
+    if (!were !== !m.chats.length && m.VW) settle(m);
+    drawAgain();
+    wake();
+  }, [app, transcripts, project, wake]);
+  useLayoutEffect(take, [take]);
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (!document.hidden) take();
+    }, BEAT);
+    return () => clearInterval(timer);
+  }, [take]);
+  useEffect(() => {
+    const was = before.current;
+    before.current = app;
+    if (!was || was === app || offline || document.hidden || !model.current!.alive) return;
+    send(model.current!, events(was, app, Date.now(), said.current));
+    wake();
+  }, [app, offline, wake]);
+
+  // The sentence at the top left: the map steps aside for it.
+  useLayoutEffect(() => {
+    const [m, a, b] = [model.current!, top.current!.getBoundingClientRect(), root.current!.getBoundingClientRect()];
+    const [right, bottom] = [Math.round(a.right - b.left), Math.round(a.bottom - b.top)];
+    if (m.top.right === right && m.top.bottom === bottom) return;
+    m.top = { right, bottom };
+    m.step = { right: 0, below: false };
+    if (!m.alive) settle(m);
+    wake();
+  });
+
+  /* ---------- pointing, choosing, moving ---------- */
+
+  const point = useCallback(
+    (id: string | null) => {
+      if (model.current!.hov === id) return;
+      model.current!.hov = id;
+      wake();
+    },
+    [wake],
+  );
+  const call = useRef({ onOpen, onBlank });
+  call.current = { onOpen, onBlank };
+  const open = useCallback((id: string) => {
+    const t = thingOf(model.current!, id);
+    if (t) call.current.onOpen(t);
+  }, []);
+  const blank = useCallback(() => call.current.onBlank(), []);
+  // The keyboard went to something that is out of sight.
+  const pointKey = useCallback(
+    (id: string | null) => {
+      const m = model.current!;
+      const h = id && !m.auto ? m.hits.find((x) => x[0] === id) : undefined;
+      if (h) {
+        const [x, y] = [(h[1] + h[3] / 2) * m.k + m.tx, (h[2] + h[4] / 2) * m.k + m.ty];
+        if (x < 40 || y < 40 || x > m.VW - 40 || y > m.VH - 60) m.aim = [m.k, m.tx + m.VW / 2 - x, m.ty + m.VH / 2 - y];
+      }
+      point(id);
+    },
+    [point],
+  );
+
+  const sel = idOf(opened);
+  useLayoutEffect(() => {
+    const m = model.current!;
+    m.sel = sel;
+    m.joined = joinedTo(m, sel);
+    if (!sel) unreveal(m);
+    else if (sideWidth) {
+      const o = m.byId.get(sel);
+      const t = m.talks.get(sel);
+      if (o) reveal(m, o.x, o.y, o.is === 'agent' ? 170 : half(m), sideWidth);
+      else if (t) reveal(m, Math.max(t.a.x, t.b.x), (t.a.y + t.b.y) / 2, half(m), sideWidth);
+    }
+    wake();
+  }, [sel, sideWidth, wake]);
+
+  useEffect(() => {
+    const el = canvas.current!;
+    const m = model.current!;
+    let drag: { x: number; y: number; far: boolean } | null = null;
+    const spot = (e: MouseEvent): [number, number] => {
+      const r = el.getBoundingClientRect();
+      return [e.clientX - r.left, e.clientY - r.top];
+    };
+    const pick = (e: MouseEvent): string | null => {
+      const [sx, sy] = spot(e);
+      const [x, y] = [(sx - m.tx) / m.k, (sy - m.ty) / m.k];
+      return m.hits.findLast(([, hx, hy, w, h]) => x >= hx && x <= hx + w && y >= hy && y <= hy + h)?.[0] ?? null;
+    };
+    const on = <K extends keyof HTMLElementEventMap>(type: K, f: (e: HTMLElementEventMap[K]) => void) => el.addEventListener(type, f, { passive: false, signal: off.signal });
+    const off = new AbortController();
+    on('wheel', (e) => {
+      e.preventDefault();
+      if (e.ctrlKey || e.metaKey) zoomAt(m, ...spot(e), Math.exp(-e.deltaY * WHEEL));
+      else pan(m, -e.deltaX, -e.deltaY);
+      wake();
+    });
+    on('pointerdown', (e) => {
+      if (e.button) return;
+      drag = { x: e.clientX, y: e.clientY, far: false };
+      el.setPointerCapture(e.pointerId);
+    });
+    on('pointermove', (e) => {
+      if (!drag) {
+        const id = pick(e);
+        el.style.cursor = id ? 'pointer' : '';
+        return point(id);
+      }
+      const [dx, dy] = [e.clientX - drag.x, e.clientY - drag.y];
+      if (!drag.far && Math.abs(dx) + Math.abs(dy) <= 4) return;
+      drag = { x: e.clientX, y: e.clientY, far: true };
+      run.current.dragged = true;
+      el.style.cursor = 'grabbing';
+      pan(m, dx, dy);
+      wake();
+    });
+    on('pointerup', (e) => {
+      const was = drag;
+      drag = null;
+      run.current.dragged = false;
+      el.style.cursor = '';
+      if (!was || was.far) return;
+      const id = pick(e);
+      if (id) open(id);
+      else blank();
+    });
+    on('pointercancel', () => (drag = null));
+    on('pointerleave', () => point(null));
+    on('dblclick', (e) => {
+      const o = m.byId.get(pick(e) ?? '');
+      if (o) goTo(m, o.x, o.y);
+      wake();
+    });
+    return () => off.abort();
+  }, [point, open, blank, wake]);
+
+  const tools = useMemo(() => {
+    const act = (f: (m: Model) => void) => {
+      f(model.current!);
+      wake();
+    };
+    return {
+      fit: () => act(fit),
+      zoom: (by: number) => act((m) => zoomTo(m, by)),
+      show: (id: Id) => act((m) => {
+        const o = m.byId.get(id);
+        if (o && !m.auto) reveal(m, o.x, o.y, o.is === 'agent' ? 170 : half(m), 0);
+      }),
+    };
+  }, [wake]);
+  useImperativeHandle(ref, () => tools, [tools]);
+
+  /* ---------- what is HTML ---------- */
+
+  const m = model.current;
+  const say = m ? topOf(m) : null;
+  const many = (list: readonly { id: string }[], all: string) => () => open(list.length === 1 ? list[0]!.id : all);
+  const asking: [Chat, ReactNode][] = m && wants ? m.chats.flatMap((c): [Chat, ReactNode][] => (['works', 'rests'].includes(c.t.st.k) && c.asks === null ? [] : [[c, wants(c.id)]])).filter(([, x]) => x) : [];
+  if (m) for (const c of m.chats) if (c.askH && !asking.some(([x]) => x === c)) c.askH = 0;
+  return (
+    <div ref={root} className="wings" data-free={free || undefined}>
+      <canvas ref={canvas} style={{ width: '100%', height: '100%' }} aria-hidden="true" />
+      <Reach ref={reach} bodies={bodies} opened={sel} onPoint={pointKey} onOpen={open} onBack={blank} />
+      {asking.map(([c, x]) => (
+        <Ask key={c.id} id={c.id} all={askers.current} wake={wake}>
+          {x}
+        </Ask>
+      ))}
+      <div ref={top} className="wings-top" role="status">
+        <h1>{say?.title}</h1>
+        {m && say && m.chats.length > 0 && (
+          <p>
+            {say.asks ? (
+              <button className="c-link" data-is="asks" onClick={() => open(say.asks!.id)}>
+                {say.asks.text}
+              </button>
+            ) : (
+              <span>Nothing waits for you</span>
+            )}
+            {say.failed > 0 && (
+              <button className="c-link" data-is="failed" onClick={many([...failedOnes(m), ...m.chats.filter((c) => c.now.state === 'crashed')], 'failed')}>
+                {say.failed} failed
+              </button>
+            )}
+            {say.limits > 0 && <span>{plural(say.limits, 'chat')} at the limit</span>}
+            {say.silent && (
+              <button className="c-link" onClick={many(silentOnes(m), 'silent')}>
+                {say.silent}
+              </button>
+            )}
+          </p>
+        )}
+      </div>
+      <div className="wings-tools">
+        <button onClick={() => tools.zoom(0.8)} aria-label="Zoom out">
+          −
+        </button>
+        <button onClick={tools.fit}>Fit</button>
+        <button onClick={() => tools.zoom(1.25)} aria-label="Zoom in">
+          +
+        </button>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+// The buttons of one card. They lie over the canvas; the card on it keeps the room for them.
+function Ask({ id, all, wake, children }: { id: Id; all: Map<Id, HTMLElement>; wake(): void; children: ReactNode }) {
+  const el = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    all.set(id, el.current!);
+    const eye = new ResizeObserver(wake);
+    eye.observe(el.current!);
+    wake();
+    return () => {
+      eye.disconnect();
+      all.delete(id);
+    };
+  }, [id, all, wake]);
+  return (
+    <div ref={el} className="wings-ask">
+      {children}
+    </div>
+  );
+}

@@ -27,11 +27,15 @@
 .wings-top{position:absolute;left:32px;top:26px;z-index:3;max-width:560px;pointer-events:none}
 .wings-top h1{font:var(--c-top);letter-spacing:-.01em}
 .wings-top p{margin-top:3px;color:var(--c-ink2)}
-.wings-top p>*+*::before{content:"·";display:inline-block;margin:0 9px;color:var(--c-ink2)}
+.wings-top p{display:flex;flex-wrap:wrap;column-gap:22px}
+.wings-top p>*{position:relative}.wings-top p>*+*::before{content:"·";position:absolute;left:-13px;color:var(--c-ink2)}
 .wings-top button{pointer-events:auto}
 .wings-tools{position:absolute;right:28px;bottom:20px;z-index:4;display:flex;gap:2px;height:32px;color:var(--c-ink2)}
 .wings-tools button{min-width:32px;height:32px;padding:0 8px;border-radius:8px;text-align:center}.wings-tools button:hover{background:var(--c-line);color:var(--c-ink)}
 /* moved by hand: names may lie under these, so they get a ground of their own */
 :is(.wings-top,.wings-tools)::before{content:"";position:absolute;inset:-10px -16px;z-index:-1;border:1px solid var(--c-line);border-radius:14px;background:var(--c-card);opacity:0;transition:opacity .2s}
 .wings[data-free] :is(.wings-top,.wings-tools)::before{opacity:1}
-.wings-keys{position:absolute;left:0;top:0;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+/* the buttons of a card that waits for him */
+.wings-ask{position:absolute;left:0;top:0;z-index:2;transform-origin:0 0;font:var(--c-words)}.wings-ask:has(.ask-pop){z-index:7}
+.wings-ask :is(.request,.acts){margin-left:0;margin-right:0}.wings-ask .request{width:100%;margin-top:0;background:var(--c-ground);color:var(--c-ink)}.wings-ask .acts{height:28px;font:var(--c-small)}
+.wings-ask .ask-pop{background:var(--c-card);border:1px solid var(--c-edge)}
