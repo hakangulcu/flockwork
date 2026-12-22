@@ -13,6 +13,7 @@ import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import type { Adapter } from '../../src/engine/adapters/types.js';
+import { loadFollowCursor, saveFollowCursor } from '../../src/engine/outside.js';
 import { startServer } from '../../src/engine/server.js';
 import { StartedChats } from '../../src/engine/started.js';
 import { Store } from '../../src/engine/store.js';
@@ -787,5 +788,36 @@ describe('the agents of an agy chat that have ended', () => {
     } finally {
       agents.close();
     }
+  });
+});
+
+describe('what the agents of a chat outside the app bring back', () => {
+  let dir: string;
+  let store: Store;
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(os.tmpdir(), 'orch-packed-'));
+    store = new Store(dir);
+  });
+  afterEach(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('is packed after the transaction when there is much of it, and nothing of it changes', async () => {
+    const texts = Array.from({ length: 300 }, (_, n) => Array.from({ length: 3_000 }, (_, i) => ((i * 7919 + n * 104_729) % 99_991).toString(36)).join(' '));
+    store.atomic(() => texts.forEach((text, n) => store.appendTranscript('c', new Date().toISOString(), { type: 'tool_result', callId: `t${n}`, ok: true, text })));
+    const unpacked = () => Number((store.db.prepare("SELECT count(*) AS n FROM transcript WHERE json_extract(item, '$.z') IS NULL").get() as { n: number }).n);
+    expect(unpacked()).toBeGreaterThan(200);
+    await vi.waitFor(() => expect(unpacked()).toBe(0), 20_000);
+    expect(store.transcriptAfter('c', 0).map(({ item }) => item.type === 'tool_result' && item.text)).toEqual(texts);
+  });
+
+  it('is read once, also when an older version of the app ran in between', () => {
+    const cursor = { file: '/x', dev: 1, ino: 1, offset: 5, seenKeys: [], lastAt: '2026-12-22T10:00:00.000Z', inTurn: false, step: null };
+    saveFollowCursor(store, 'c', { ...cursor, agents: { a: 10, b: 20 } });
+    const older = () => JSON.parse(store.setting('follow:c')!) as { agents: Record<string, number> }; // it knows only this place
+    expect(older().agents).toEqual({ a: 10, b: 20 });
+    store.putSetting('follow:c', JSON.stringify({ ...older(), agents: { a: 50, b: 20, c: 5 } }));
+    expect(loadFollowCursor(store, 'c')?.agents).toEqual({ a: 50, b: 20, c: 5 });
   });
 });

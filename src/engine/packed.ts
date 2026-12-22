@@ -21,10 +21,10 @@ const isLong = (item: TranscriptItem): item is Result => item.type === 'tool_res
 const restOf = (item: Result): string => JSON.stringify(item.text.slice(CLEAR));
 const line = (item: Result, z: Buffer): string => JSON.stringify({ ...item, text: item.text.slice(0, CLEAR) + NEWER, z: z.toString('base64') });
 
-// A line as it is stored. later: it is very long, and stands there unpacked until this has come.
-export function packed(item: TranscriptItem): { text: string; plain: boolean; later?: Promise<string> } {
+// A line as it is stored. later: it is very long, or there is no time now, and it stands there unpacked until this has come.
+export function packed(item: TranscriptItem, now: boolean): { text: string; plain: boolean; later?: Promise<string> } {
   if (!isLong(item)) return { text: JSON.stringify(item), plain: true };
-  if (item.text.length <= AT_ONCE) return { text: line(item, brotliCompressSync(restOf(item), HOW)), plain: false };
+  if (now && item.text.length <= AT_ONCE) return { text: line(item, brotliCompressSync(restOf(item), HOW)), plain: false };
   return { text: JSON.stringify(item), plain: true, later: promisify(brotliCompress)(restOf(item), HOW).then((z) => line(item, z)) };
 }
 
