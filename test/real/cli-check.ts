@@ -178,7 +178,7 @@ async function checkFlags(cli: Cli, command: string, root: string): Promise<{ us
   const used = new Map<string, string>(cli.moreFlags.map((f) => [f, cli.sources[0]!]));
   for (const file of cli.sources)
     for (const line of fs.readFileSync(path.join(root, ADAPTERS, file), 'utf8').split('\n'))
-      if (!/^\s*\/\//.test(line)) for (const [, flag] of line.matchAll(/'(--?[a-z][a-z-]*)'/g)) if (flag !== '--version') used.set(flag!, file); // agy's help does not name that one, and it has answered
+      if (!/^\s*\/\/|File(?:Sync)?\('\//.test(line)) for (const [, flag] of line.matchAll(/'(--?[a-z][a-z-]*)'/g)) if (flag !== '--version') used.set(flag!, file); // agy's help does not name that one, and it has answered. A line that runs /bin/cp or another program by its path has flags of that one
   const gone = [...used].filter(([flag]) => !has(all, flag));
   missing.push(...gone.map(([flag, file]) => `the flag ${flag} is gone (${file} uses it)`));
   for (const [flag, values] of Object.entries(cli.values)) {
