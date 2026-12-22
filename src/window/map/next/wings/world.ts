@@ -5,7 +5,7 @@ import { asksHim, atWork, talks, teams, wordsOf, works, type MapAgent, type MapC
 import type { Chat as Protocol, Id, Message, TranscriptEvent } from '../../../../shared/protocol';
 import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Squad, type Talk, type Trip, type Wing, isSilent, one } from './model';
 import { clockOf } from '../../../calm/parts';
-import { chatSays, modelOn, nameIn, nameOf, nameParts, usedUp } from '../../../../shared/says';
+import { chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, usedUp } from '../../../../shared/says';
 import { beyondOf, farKey } from './beyond';
 import { clean } from './text';
 
@@ -160,7 +160,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
       // The same sentence as on the other pages, and before it what it said earlier.
       const line = chatSays(now1 as Protocol);
       const all = saysOf(transcripts[c.id]);
-      const says = line?.kind === 'said' && line.at ? [...all.filter((x) => x.at < Date.parse(line.at!)), { at: Date.parse(line.at), text: line.text }] : all;
+      const says = line?.kind === 'said' && line.at ? [...all.filter((x) => x.at < Date.parse(line.at!)), { at: Date.parse(line.at), text: line.asks ? lineOf(line) : line.text }] : all;
       c.says = says.length || !now1.step?.text ? says : [{ at: time(now1.step.since) ?? now, text: now1.step.text }];
       const order = orders.get(c.id);
       const typed = now1.words?.asked; // also what he wrote to it outside the app
@@ -452,7 +452,7 @@ export const lastOf = (t: Talk, c: Chat): Msg | null => (t.owed?.from === c ? t.
 /* ---------- what is joined to the one that is open ---------- */
 
 export const silentOnes = (m: Model, of?: Id): Agent[] => m.agents.filter((a) => isSilent(m, a) && (!of || a.chat.id === of)).sort((a, b) => a.last! - b.last!);
-export const failedOnes = (m: Model, of?: Id): Agent[] => m.agents.filter((a) => a.st === 'failed' && (!of || a.chat.id === of));
+export const failedOnes = (m: Model, of?: Id): Agent[] => m.agents.filter((a) => a.st === 'failed' && isPresent(a.chat.now, a.now) && (!of || a.chat.id === of));
 
 export function joinedTo(m: Model, id: string | null): Set<string> | null {
   if (!id) return null;
@@ -527,7 +527,7 @@ export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; chats: numbe
     title: m.offline ? 'Who is at work is not known' : at?.reads ? STILL_READING : work ? `${who}${agents ? ` and ${plural(agents, 'agent')}` : ''} at work` : m.chats.length ? 'Nobody is at work' : 'Nothing has started yet',
     asks: asks[0] ? { id: asks[0].id, text: waits > 1 ? `${waits} chats wait for you` : `${short(asks[0])} asks you` } : null,
     limits: held.length ? (out.size === 1 ? [...out][0]! : `${plural(held.length, 'chat')} at their limit`) : '',
-    failed: m.agents.filter((a) => a.st === 'failed').length + m.chats.filter((c) => c.now.state === 'crashed').length,
+    failed: failedOnes(m).length + m.chats.filter((c) => c.now.state === 'crashed').length,
     silent: silent.length > 1 ? `${silent.length} agents silent for more than ${one(m, 'silent')} min` : silent[0] ? `One agent silent for ${lasted(m.now - silent[0].last!)}` : null,
   };
 }
