@@ -1,5 +1,5 @@
 // The curves of the map: from a chat to its agents, from him to the leads and on to those they lead, between two that talk.
-import { calm, clamp, lerp, talkOf, wide, type Agent, type Chat, type Model, type Trip } from './model';
+import { WINGS, calm, clamp, lerp, talkOf, wide, type Agent, type Chat, type Half, type Model, type Trip } from './model';
 import { talkRoom } from './world';
 
 export type Curve = [number, number, number, number, number, number, number, number]; // of Bézier: from, two hands, to
@@ -69,6 +69,27 @@ const wingsOf = (m: Model, q: Chat): Box => {
   return [q.x - q.ext.L - 4, q.y - q.U - words, q.x + q.ext.R + 4, q.y + q.D + words];
 };
 
+// The names on its wings, above and below its own level: along that its lines go out.
+const namesOf = (m: Model, q: Chat): Box[] => {
+  if (!q.agents.length || q.open <= 0.5) return [];
+  const [l, t, r, d] = wingsOf(m, q);
+  return WINGS.filter((w) => winged(m, q, w)).flatMap((w): Box[] => {
+    const [x0, x1] = w === 'L' ? [l, q.x - half(m)] : [q.x + half(m), r];
+    return [[x0, t, x1, q.y - 8], [x0, q.y + 8, x1, d]];
+  });
+};
+// Nothing hangs on that edge of its card: no list, no chat of another project.
+const bare = (q: Chat, edge: Half): boolean => q.card[edge] <= Math.max(q.h!, q.kept) / 2 + 5;
+
+const BEHIND = 5000; // so much longer may a way be that does not run behind something
+interface Way {
+  points: Pt[];
+  cost: number;
+}
+const cuts = ([l, t, r, d]: Box, [p, q]: Pt, [u, v]: Pt): boolean => Math.min(p, u) < r && Math.max(p, u) > l && Math.min(q, v) < d && Math.max(q, v) > t;
+const met = (all: readonly Box[], p: readonly Pt[]): Box[] => p.slice(1).flatMap((q, i) => all.filter((o) => cuts(o, p[i]!, q)));
+const long = (p: readonly Pt[]): number => p.slice(1).reduce((sum, q, i) => sum + Math.abs(q[0] - p[i]![0]) + Math.abs(q[1] - p[i]![1]) + 60, 0);
+
 // Straight lines from point to point, with round corners.
 function bent(all: readonly Pt[]): Curve[] {
   const p = all.filter((q, i) => !i || Math.abs(q[0] - all[i - 1]![0]) + Math.abs(q[1] - all[i - 1]![1]) > 0.5);
@@ -89,59 +110,94 @@ function bent(all: readonly Pt[]): Curve[] {
   return out;
 }
 
-// To a chat that he moved: out at the side, along where no card stands, and in at its side. A line behind another card would come
-// out of that one and say something untrue: when the way to the side is taken it goes over or under what stands there, or in
-// from above or below.
+// To a chat that he moved. A line behind another card would come out of that one and say something untrue, and one through the
+// names of agents makes them hard to read: the line gives way. The way beside the cards stays while it meets none of them; else
+// the shortest of all that are free. To a chat that it leads no line goes out at the left: there the orders come in.
 function around(m: Model, y0: number, c: Chat, from: Chat | null): Curve[] {
+  // A card counts twice among its wings: behind it is worse than through its names.
+  const others = [...m.chats.filter((q) => q !== c && q !== from && q.vis > 0.3).flatMap((q) => (q.open > 0.5 ? [wingsOf(m, q), boxOf(m, q, 4)] : [boxOf(m, q, 4)])), ...m.bunches.map((g): Box => [g.frame.x, g.frame.y + 6, g.frame.x + 2 * half(m), g.frame.y + m.head - 10])];
+  const down = from && plumb(m, from, c, others);
+  if (down) return [down];
+  const names = [...namesOf(m, c), ...(from ? namesOf(m, from) : [])];
+  const way = beside(m, y0, c, from, others, []);
+  if (way.cost < BEHIND && !met(names, way.points).length) return bent(way.points);
+  const ways = [beside(m, y0, c, from, others, names)];
+  if (from) ways.push(...corners(m, from, c, [...others, ...names]));
+  if (c.parent !== from) ways.push(beside(m, y0, c, from, others, names, true));
+  return bent(ways.reduce((p, q) => (q.cost < p.cost ? q : p)).points);
+}
+// One stands over the other: straight from edge to edge, where there is room for what they say.
+function plumb(m: Model, a: Chat, b: Chat, others: readonly Box[]): Curve | null {
+  const [upper, lower] = a.y < b.y ? [a, b] : [b, a];
+  const [x, y0, y1] = [Math.max(a.x, b.x) - half(m) + 34, upper.y + upper.h! / 2, lower.y - lower.h! / 2];
+  const t = talkOf(m, a, b);
+  if (x > Math.min(a.x, b.x) + half(m) - 34 || y1 - y0 < Math.max(28, t ? talkRoom(m, t) * 0.9 : 0)) return null;
+  if (!bare(upper, 'dn') || !bare(lower, 'up') || met(others, [[x, y0], [x, y1]]).length) return null;
+  return a === upper ? straight(x, y0, x, y1) : straight(x, y1, x, y0);
+}
+// Around one corner: out at the lower or upper edge and in at the side, or out at the side and in at the edge, there also just
+// behind the names.
+function corners(m: Model, a: Chat, b: Chat, others: readonly Box[]): Way[] {
+  const H = half(m);
+  const [s, d] = [b.x > a.x ? 1 : -1, b.y > a.y ? 1 : -1];
+  const all = [...others, boxOf(m, a, -1), boxOf(m, b, -1)];
+  const [xa, xb, ya, yb] = [a.x + s * (H - 34), b.x - s * (H - 34), a.y + (d * a.h!) / 2, b.y - (d * b.h!) / 2];
+  const ways: Pt[][] = [];
+  if (bare(a, d > 0 ? 'dn' : 'up') && d * (b.y - ya) > 30 && s * (b.x - s * H - xa) > 30) ways.push([[xa, ya], [xa, b.y], [b.x - s * H, b.y]]);
+  if (bare(b, d > 0 ? 'up' : 'dn') && d * (yb - a.y) > 30)
+    for (const x of [xb, ...others.map(([l, , r]) => (s > 0 ? r + 13 : l - 13))]) if (Math.abs(x - b.x) <= H - 33 && s * (x - a.x) > H + 30) ways.push([[a.x + s * H, a.y], [x, a.y], [x, yb]]);
+  return ways.map((points) => ({ points, cost: long(points) + BEHIND * met(all, points).length }));
+}
+// Out at the side, along where no card stands, and in at its side. When that is taken it goes over or under what stands there,
+// or in from above or below. off: out at the side that turns away from it.
+function beside(m: Model, y0: number, c: Chat, from: Chat | null, others: readonly Box[], names: readonly Box[], off = false): Way {
   const H = half(m);
   const [mid, wide1] = from ? [from.x, H] : [m.him.x, m.v['him-r'][0]!];
   // Where both stand below each other the line goes out and in at the right.
-  const s = c.x + H < mid - wide1 ? -1 : 1;
-  const beside = s > 0 && c.x - H < mid + wide1 + 24;
+  const left = c.x + H < mid - wide1;
+  const s = left === off ? 1 : -1;
+  const same = off || (!left && c.x - H < mid + wide1 + 24);
   const a = mid + s * wide1;
-  const b = beside ? c.x + H : c.x - s * H;
-  const side = beside ? 1 : -s; // of the chat where it comes in
-  const others = [...m.chats.filter((q) => q !== c && q !== from && q.vis > 0.3).map((q) => (q.open > 0.5 ? wingsOf(m, q) : boxOf(m, q, 4))), ...m.bunches.map((g): Box => [g.frame.x, g.frame.y + 6, g.frame.x + 2 * H, g.frame.y + m.head - 10])];
-  const all = [...others, boxOf(m, c, -1), ...(from ? [boxOf(m, from, -1)] : [])];
-  const meets = ([p, q]: Pt, [u, v]: Pt): Box[] => {
-    const [x1, x2, y1, y2] = [Math.min(p, u), Math.max(p, u), Math.min(q, v), Math.max(q, v)];
-    return all.filter((o) => x1 < o[2] && x2 > o[0] && y1 < o[3] && y2 > o[1]);
-  };
-  const [lo, hi] = beside ? [Math.max(a, b) + 28, Math.max(a, b) + 140] : [Math.min(a, b) + 14, Math.max(a, b) - 14];
-  const first = beside ? lo : from ? b - s * Math.min(wide(m, 'fork'), Math.abs(b - a) * 0.8) / 2 : a + Math.min(44, (b - a) / 3);
-  const lanes = [...new Set([first, a + s * 17, ...others.flatMap(([l, , r]) => [l - 13, r + 13])].map(Math.round))].filter((x) => s * (x - a) >= 13);
+  const b = c.x + (same ? s : -s) * H;
+  const side = same ? s : -s; // of the chat where it comes in
+  const all = [...others, ...names, boxOf(m, c, -1), ...(from ? [boxOf(m, from, -1)] : [])];
+  const edge = s * Math.max(s * a, s * b);
+  const end = Math.max(s * edge, ...names.map(([l, , r]) => s * (s > 0 ? r : l))); // of the names
+  const free = (x: number) => (same ? s * (x - edge) >= 28 && s * x <= end + 140 : s * (x - a) >= 14 && s * (b - x) >= 14);
+  const first = same ? edge + s * 28 : from ? b - s * Math.min(wide(m, 'fork'), Math.abs(b - a) * 0.8) / 2 : a + Math.min(44, (b - a) / 3);
+  const lanes = [...new Set([first, a + s * 17, ...[...others, ...names].flatMap(([l, , r]) => [l - 13, r + 13])].map(Math.round))].filter((x) => s * (x - a) >= 13);
   let [way, least]: [Pt[], number] = [[], Infinity];
   const take = (p: Pt[], lane: number) => {
     // First how long it is: most ways are out by that alone.
-    let cost = Math.abs(lane - first) / 10;
-    for (let i = 1; i < p.length; i++) cost += Math.abs(p[i]![0] - p[i - 1]![0]) + Math.abs(p[i]![1] - p[i - 1]![1]) + 60;
-    for (let i = 1; i < p.length && cost < least; i++) cost += 5000 * meets(p[i - 1]!, p[i]!).length;
+    let cost = Math.abs(lane - first) / 10 + long(p);
+    for (let i = 1; i < p.length && cost < least; i++) cost += BEHIND * all.filter((o) => cuts(o, p[i - 1]!, p[i]!)).length;
     if (cost < least) [way, least] = [p, cost];
   };
-  for (const t of [first, ...lanes]) if (t === first || (t >= lo && t <= hi)) take([[a, y0], [t, y0], [t, c.y], [b, c.y]], t);
+  for (const t of [first, ...lanes]) if (t === first || free(t)) take([[a, y0], [t, y0], [t, c.y], [b, c.y]], t);
   const [top, foot] = [c.y - c.h! / 2, c.y + c.h! / 2];
-  const hit = way.slice(1).flatMap((p, i) => meets(way[i]!, p));
-  if (!hit.length) return bent(way);
-  const rows = (all: readonly Box[]) => [...new Set(all.flatMap(([, t, , d]) => [t - 8, d + 8, t - 17, d + 17]).map(Math.round))];
-  const over = (t: number, row: number, way = side, end = c.x + way * H) => take([[a, y0], [t, y0], [t, row], [end + way * 17, row], [end + way * 17, c.y], [end, c.y]], t);
-  const near = rows([[0, top, 0, foot], ...hit]);
-  for (const t of lanes) {
-    for (const row of near) over(t, row);
-    for (const [row, edge] of [[top - 17, top], [foot + 17, foot]] as const) take([[a, y0], [t, y0], [t, row], [c.x - H + 34, row], [c.x - H + 34, edge]], t);
+  const hit = met(all, way);
+  if (hit.length) {
+    const rows = (all: readonly Box[]) => [...new Set(all.flatMap(([, t, , d]) => [t - 8, d + 8, t - 17, d + 17]).map(Math.round))];
+    const over = (t: number, row: number, way = side, end = c.x + way * H) => take([[a, y0], [t, y0], [t, row], [end + way * 17, row], [end + way * 17, c.y], [end, c.y]], t);
+    const near = rows([[0, top, 0, foot], ...hit]);
+    for (const t of lanes) {
+      for (const row of near) over(t, row);
+      for (const [row, edge] of [[top - 17, top], [foot + 17, foot]] as const) take([[a, y0], [t, y0], [t, row], [c.x - H + 34, row], [c.x - H + 34, edge]], t);
+    }
+    // Still behind something: over or under whatever stands on the map, and in at either side, also where a card stands close beside.
+    if (least >= BEHIND) for (const t of [...lanes, a + s * 7].toSorted((p, q) => Math.abs(p - a) - Math.abs(q - a)).slice(0, 24)) for (const row of rows(others)) (over(t, row), over(t, row, -side));
   }
-  // Still behind something: over or under whatever stands on the map, and in at either side, also where a card stands close beside.
-  if (least >= 5000) for (const t of [...lanes, a + s * 7].toSorted((p, q) => Math.abs(p - a) - Math.abs(q - a)).slice(0, 24)) for (const row of rows(others)) (over(t, row), over(t, row, -side));
-  return bent(way);
+  return { points: way, cost: least };
 }
 
 // He put it there, or it came along with one that he put there.
 export const elsewhere = (q: Chat): boolean => q.away || (!!q.parent && elsewhere(q.parent));
 
-// The way as the app draws it, unless a card stands on it because he moved something: that one, or any other for a
+// The way as the app draws it, unless names or a card stand on it because he moved something: that card, or any other for a
 // talk and on the way to a chat that came along with one that he moved.
 function past(m: Model, way: Curve[], c: Chat, from: Chat | null, any = false): Curve[] {
   if (!m.places.size && !m.bunches.length) return way;
-  const there = m.chats.filter((q) => (any || elsewhere(c) || elsewhere(q)) && q !== c && q !== from).map((q) => boxOf(m, q, 2));
+  const there = m.chats.flatMap((q) => (q === c || q === from ? namesOf(m, q) : any || elsewhere(c) || elsewhere(q) ? [boxOf(m, q, 2), ...namesOf(m, q)] : []));
   const behind = ([x, y]: Pt) => there.some(([l, t, r, d]) => x > l && x < r && y > t && y < d);
   const meets = (s: Curve) => {
     const n = Math.min(200, Math.ceil((Math.abs(s[6] - s[0]) + Math.abs(s[7] - s[1])) / 24));
@@ -158,7 +214,7 @@ export function moved(m: Model): void {
   if (!m.places.size && !m.bunches.length) return;
   const at = [
     m.him.x, m.him.y, m.near < 0.5,
-    ...m.chats.flatMap((c) => [c.x, c.y, c.h, c.ext.L, c.ext.R, c.U, c.D, c.open > 0.5, c.vis > 0.3, c.away]),
+    ...m.chats.flatMap((c) => [c.x, c.y, c.h, c.ext.L, c.ext.R, c.U, c.D, c.open > 0.5, c.vis > 0.3, c.away, bare(c, 'up'), bare(c, 'dn')]),
     ...m.bunches.flatMap((g) => [g.frame.x, g.frame.y]),
   ].join();
   if (known.get(m)?.at !== at) known.set(m, { at, ways: new Map() });
