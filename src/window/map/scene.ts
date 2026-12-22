@@ -82,17 +82,11 @@ export function areasOf(model: Model, project: Project): AreaData[] {
   const byTask = new Map(tasks.map((t) => [t.id, area(t.id, t.status === 'suggested' ? 'offer' : 'task', t.name, t)]));
   const lone = area(`lone:${project.id}`, 'loose', 'Shared chats', null);
   const term = area(`term:${project.id}`, 'loose', 'In your terminals', null);
-  const of = new Map<Id, AreaData>();
-  // A chat that a command started stands where the one that ran the command does.
-  const place = (c: Chat, path: readonly Id[] = []): AreaData => {
-    const known = of.get(c.id);
-    if (known) return known;
-    const by = c.found === 'command' && !path.includes(c.id) ? model.chat(c.parentId) : undefined;
-    const at = by && by.projectId === project.id && model.live(by) ? place(by, [...path, c.id]) : ((c.taskId ? byTask.get(c.taskId) : null) ?? (c.found ? term : lone));
-    of.set(c.id, at);
-    return at;
-  };
-  for (const c of model.chats) if (c.projectId === project.id && model.live(c)) place(c).chats.push(c);
+  for (const c of model.chats) {
+    if (c.projectId !== project.id || !model.live(c)) continue;
+    const at = model.standsIn(c);
+    (byTask.get(at) ?? (at === 'terminals' ? term : lone)).chats.push(c);
+  }
   return [...byTask.values(), lone, term].filter((a) => a.task || a.chats.length);
 }
 export function areaOfChat(model: Model, id: Id | null): string | null {
