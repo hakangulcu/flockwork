@@ -2,6 +2,7 @@
 import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactElement, type ReactNode } from 'react';
 import type { Chat } from '../../shared/protocol';
 import { RequestButton } from '../components/AllowButton';
+import { shortName } from '../components/icons';
 import { IconButton } from '../components/parts';
 import { Model, alternateModel, freeMoveAccount, modelLimitLabel } from '../model';
 import { Asks } from './Asks';
@@ -30,7 +31,7 @@ export function Wants({ model, c, act }: { model: Model; c: Chat; act: MapActs }
     const what = c.limitModel ? modelLimitLabel(c.limitModel) : null;
     buttons.pop();
     if (alt) buttons.push(button(`Use ${alt.label}`, () => act.switchModel(c, alt.id), `Goes on with ${alt.label} on ${model.account(c.accountId).name}`));
-    if (next) buttons.push(button(`Move to ${next.name}`, () => act.move(c, next.id), `Moves this chat to ${next.name}${what ? `, where ${what} still has room` : ''}`));
+    if (next) buttons.push(button(`Move to ${shortName(next, model.accounts)}`, () => act.move(c, next.id), `Moves this chat to ${next.name}${what ? `, where ${what} still has room` : ''}`));
     if (!buttons.length) says = 'No other account free';
     buttons.push(button('Settings', () => act.rules(c), 'Choose what chats do when an account is full'));
   }

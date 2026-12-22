@@ -1,8 +1,9 @@
 // The lines of the map: each in the gaps between everything, with few bends. Pure.
 import type { Pt, Rect } from './layout';
 
-const M = 5; // lines keep this far from what they do not connect
-const STUB = 6; // straight on from an edge: less than half of the gap between two cards
+const NEAR = 5; // lines keep this far from what they do not connect: between cards,
+const FAR = 11; // and between areas, where there is room for it
+const stubOf = (m: number) => m + 1; // straight on from an edge: no more than half of the gap to the next one
 const BEND = 40;
 const CROSS = 60; // what it costs a line to cross another one, or to run on it
 
@@ -105,11 +106,12 @@ function above(l: number[], v: number): number {
   return a;
 }
 
-// The shortest line with few bends from one of `from` to one of `to` that keeps M clear of everything in `g`, in the middle
+// The shortest line with few bends from one of `from` to one of `to` that keeps `m` clear of everything in `g`, in the middle
 // of the gaps between, and that crosses few of `lines`. It looks near the ends first and further out only when it must.
 // Null when there is none.
-function orth(from: Port[], to: Port[], g: Grid, lines: Grid, world: Rect): Pt[] | null {
-  const stub = (p: Port): Pt => [p.p[0] + p.d[0] * STUB, p.p[1] + p.d[1] * STUB];
+function orth(from: Port[], to: Port[], g: Grid, lines: Grid, world: Rect, m: number): Pt[] | null {
+  const far = stubOf(m);
+  const stub = (p: Port): Pt => [p.p[0] + p.d[0] * far, p.p[1] + p.d[1] * far];
   const ss = [...from, ...to].map(stub);
   const bx = Math.min(...ss.map((p) => p[0]));
   const by = Math.min(...ss.map((p) => p[1]));
@@ -131,19 +133,19 @@ function orth(from: Port[], to: Port[], g: Grid, lines: Grid, world: Rect): Pt[]
     80,
   );
   // Near the two ends first; failing that, everywhere.
-  for (const m of [140, Infinity]) {
-    const near = grow(box, m);
-    const last = !Number.isFinite(m) || (near.x <= outer.x && near.y <= outer.y && near.x + near.w >= outer.x + outer.w && near.y + near.h >= outer.y + outer.h);
+  for (const by of [140, Infinity]) {
+    const near = grow(box, by);
+    const last = !Number.isFinite(by) || (near.x <= outer.x && near.y <= outer.y && near.x + near.w >= outer.x + outer.w && near.y + near.h >= outer.y + outer.h);
     const win = last ? outer : near;
-    const r = search(from, to, stub, g, lines, win);
+    const r = search(from, to, stub, g, lines, win, m);
     if (r || last) return r;
   }
   return null;
 }
 
-function search(from: Port[], to: Port[], stub: (p: Port) => Pt, g: Grid, lines: Grid, win: Rect): Pt[] | null {
+function search(from: Port[], to: Port[], stub: (p: Port) => Pt, g: Grid, lines: Grid, win: Rect, m: number): Pt[] | null {
   const obs: Rect[] = [];
-  g.some(win, (k) => (obs.push(grow(g.rs[k]!, M)), false));
+  g.some(win, (k) => (obs.push(grow(g.rs[k]!, m)), false));
   const edges = [...obs];
   lines.some(win, (k) => (edges.push(lines.rs[k]!), false)); // a lane on each side of every line, none on it
   const ss = [...from, ...to].map(stub);
@@ -259,9 +261,9 @@ function search(from: Port[], to: Port[], stub: (p: Port) => Pt, g: Grid, lines:
     const j = idx(s[1], ys);
     if (i < 0 || j < 0 || blocked[i * ny + j]) continue;
     const id = sid(i, j, dirOf(f.d));
-    if (STUB < cost[id]!) {
-      cost[id] = STUB;
-      push(key(STUB, i, j), id);
+    if (cost[id]! > 0) {
+      cost[id] = 0;
+      push(key(0, i, j), id);
     }
   }
   let best = Infinity;
@@ -279,7 +281,7 @@ function search(from: Port[], to: Port[], stub: (p: Port) => Pt, g: Grid, lines:
     if (f0 > key(c, i, j) + 1e-9) continue; // an old entry
     const gp = goal.get(cell);
     if (gp) {
-      const total = c + STUB + (d === dirOf([-gp.d[0], -gp.d[1]]) ? 0 : BEND);
+      const total = c + (d === dirOf([-gp.d[0], -gp.d[1]]) ? 0 : BEND);
       if (total < best) {
         best = total;
         end = s;
@@ -381,9 +383,10 @@ export function route(s: Scene, pairs: readonly Pair[]): (Pt[] | null)[] {
     const from = s.cards[a];
     const to = s.cards[b];
     if (!from || !to || from === to) return null;
-    const way = (out: Port[], into: Port[]) => orth(out, into, g, lines, s.world);
+    const way = (m: number, out: Port[], into: Port[]) => orth(out, into, g, lines, s.world, m);
+    const [out, into] = x ? [edges(from, x[0], used), edges(to, x[1], used)] : [[], []];
     // Where two areas stand too close for a line below them, it goes from side to side.
-    const pts = (x && way(edges(from, x[0], used), edges(to, x[1], used))) ?? way(ports(from, used), ports(to, used));
+    const pts = (x && (way(FAR, out, into) ?? way(NEAR, out, into))) ?? way(NEAR, ports(from, used), ports(to, used));
     if (pts) {
       draw(pts);
       for (const p of [pts[0]!, pts.at(-1)!]) used.add(at(p));
@@ -394,26 +397,25 @@ export function route(s: Scene, pairs: readonly Pair[]): (Pt[] | null)[] {
 
 /* ---------- the texts on them ---------- */
 
-export interface Label {
+export interface Label<S> {
   pts: readonly Pt[]; // the line it belongs to
-  w: number;
-  h: number;
+  sizes: readonly S[]; // the best first
   solids: readonly Rect[]; // what it may not cover
 }
-const AIR = 4; // around a text
+const AIR = 7.5; // around a text: 8 px, and what is lost where a line runs on half a pixel
 const STEP = 8;
 
-// A place on its line for every text, as near to the middle as it goes, else hanging from it: over nothing solid and over no
-// other text. Where a text has no room it is cut to a shorter one; null: there is no room at all.
-export function labels(all: readonly (Label | null)[], lines: readonly (readonly Pt[])[]): (Rect | null)[] {
+// A place on its line for every text, in the best size that has one, as near to the middle as it goes, else hanging from it:
+// over nothing solid and over no other text. Null: there is no room at all.
+export function labels<S extends { w: number; h: number }>(all: readonly Label<S>[], lines: readonly (readonly Pt[])[]): ((S & Rect) | null)[] {
   const done: Rect[] = [];
   const segments = (pts: readonly Pt[]) => pts.slice(1).map((q, i) => segRect(pts[i]!, q));
   const others = lines.map((pts) => [pts, segments(pts)] as const);
   return all.map((l) => {
-    if (!l) return null;
     const length = segments(l.pts).reduce((sum, r) => sum + r.w + r.h, 0);
     const crossed = others.flatMap(([pts, rs]) => (pts === l.pts ? [] : rs));
-    for (const w of [l.w, l.w * 0.75, l.w * 0.5].filter((v, i) => !i || v >= 120)) {
+    for (const size of l.sizes) {
+      const { w, h } = size;
       let best: Rect | null = null;
       let least = Infinity;
       let gone = 0;
@@ -424,9 +426,9 @@ export function labels(all: readonly (Label | null)[], lines: readonly (readonly
         for (let d = 0; d <= long; d += STEP) {
           const [x, y] = [p[0] + ((q[0] - p[0]) * d) / (long || 1), p[1] + ((q[1] - p[1]) * d) / (long || 1)];
           for (const side of [0, 1, -1]) {
-            const r = { x: x - w / 2 + (flat ? 0 : (side * w) / 2), y: y - l.h / 2 + (flat ? (side * l.h) / 2 : 0), w, h: l.h };
+            const r = { x: x - w / 2 + (flat ? 0 : (side * w) / 2), y: y - h / 2 + (flat ? (side * h) / 2 : 0), w, h };
             const cost = Math.abs(gone + d - length / 2) + (side ? 80 : 0);
-            if (cost >= least || done.some((o) => hits(grow(r, 2 * AIR), o)) || l.solids.some((o) => hits(grow(r, AIR), o))) continue;
+            if (cost >= least || [...done, ...l.solids].some((o) => hits(grow(r, AIR), o))) continue;
             const all = cost + CROSS * crossed.filter((o) => hits(r, grow(o, 0.5))).length;
             if (all < least) [best, least] = [r, all];
           }
@@ -435,7 +437,7 @@ export function labels(all: readonly (Label | null)[], lines: readonly (readonly
       }
       if (best) {
         done.push(best);
-        return best;
+        return { ...size, ...best };
       }
     }
     return null;

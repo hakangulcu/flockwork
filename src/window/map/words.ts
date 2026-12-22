@@ -5,6 +5,9 @@ const FONTS = {
   title: { px: 17, css: `600 17px ${SANS}` }, // of an area
   name: { px: 14, css: `600 14px ${SANS}` },
   text: { px: 14, css: `400 14px ${SANS}` }, // the largest that a line under a name gets: see --small in map.css
+  far: { px: 13, css: `400 13px ${SANS}` }, // from far: the lines, the name of an area and an account
+  farTitle: { px: 15, css: `600 15px ${SANS}` },
+  chip: { px: 12, css: `600 12px ${SANS}` },
   code: { px: 14, css: '400 14px "SF Mono",Menlo,Consolas,monospace' },
 } as const;
 export type Font = keyof typeof FONTS;

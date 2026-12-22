@@ -7,13 +7,13 @@ import { Button, Chip, Menu, type MenuItem } from '../components/parts';
 import { useOpenTrail } from '../components/TrailButton';
 import { Model, alternateModel, freeMoveAccount, taskRun, wantsTo } from '../model';
 import { AreaView } from './AreaView';
-import { FarArea, FarCard, farChat, farOf, sightOf } from './FarView';
+import { FarAreas, FarCard, farChat, farOf, type FarZoom } from './FarView';
 import { Chips, Legend, Lines, type Drawn } from './TalkLines';
 import { betweenOf, middles, placeMap, sceneOf, type Arranged, type Board, type GroupBox, type Rect } from './layout';
 import { round, route, type Scene } from './lines';
 import { isFresh, keepOrder, keepPlace, orderOf, placeOf, readUnfolded, toggled } from './places';
 import { farScene, placeFar, type FarBoard } from './projects';
-import { areasOf, farBand, linksOf, mapAreas, pairOf, ranked, stateOf, talksOf, wantOf, type AreaData, type Link, type Talk } from './scene';
+import { areasOf, farBand, linksOf, mapAreas, pairOf, ranked, signOf, stateOf, talksOf, wantOf, type AreaData, type Link, type Talk } from './scene';
 import { MARGIN, START, fit, near, reveal, step, within, type Dir, type Room, type View } from './view';
 import './map.css';
 
@@ -104,6 +104,7 @@ export function MapView(props: MapProps) {
   const mapRef = useRef<HTMLElement>(null);
   const worldRef = useRef<HTMLDivElement>(null);
   const farRef = useRef<HTMLDivElement>(null);
+  const farZoom = useRef<FarZoom>(null);
   const flyRef = useRef<SVGGElement>(null);
   const openTrail = useOpenTrail();
   // hold: what is chosen stays in view when something beside the map opens or grows, until the user moves the map.
@@ -230,6 +231,7 @@ export function MapView(props: MapProps) {
     w.toggleAttribute('data-far', far);
     w.toggleAttribute('data-small', v.scale < SMALL);
     if (far || !project) farRef.current?.style.setProperty('--k', String(1 / Math.min(1, v.scale)));
+    if (far) farZoom.current?.to(v.scale);
     if (!project) w.style.setProperty('--least', `${(LEAST_TEXT / Math.min(1, v.scale)).toFixed(1)}px`);
     w.style.transform = `translate(${v.tx}px,${v.ty}px) scale(${v.scale})`;
   };
@@ -582,11 +584,13 @@ export function MapView(props: MapProps) {
         )}
         <div className="far" ref={farRef} onClick={(e) => (e.target as Element).closest('button') && e.stopPropagation()}>
           {project && board.groups.map((g) => <Group key={g.id} g={g} />)}
-          {project
-            ? areas.map((a) => boxes.get(a.key) && <FarArea key={a.key} at={a.key} sight={sightOf(model, a, props.ready.get(a.key))} rect={boxes.get(a.key)!} slim={boxes.get(a.key)!.slim} picked={sel === `t:${a.key}` || areaOf.get(sel ?? '') === a.key} onOpen={openFar} />)
-            : bands.map(({ p, areas: list }, i) => (
-                <Band key={p.id} model={model} name={p.name} box={farBoard.bands[i]!} areas={list} showAll={showAll.has(p.id)} onGo={() => props.onGo(p.id)} onAll={() => toggleAll(p.id)} />
-              ))}
+          {project ? (
+            <FarAreas model={model} areas={areas} boxes={boxes} ready={props.ready} isPicked={(at) => sel === `t:${at}` || (!!sel && areaOf.get(sel) === at)} zoom={farZoom} from={FAR} onOpen={openFar} />
+          ) : (
+            bands.map(({ p, areas: list }, i) => (
+              <Band key={p.id} model={model} name={p.name} box={farBoard.bands[i]!} areas={list} showAll={showAll.has(p.id)} onGo={() => props.onGo(p.id)} onAll={() => toggleAll(p.id)} />
+            ))
+          )}
           {!project &&
             bands
               .flatMap((b) => b.areas)
@@ -608,7 +612,7 @@ export function MapView(props: MapProps) {
           </svg>
         </div>
       </div>
-      {project && areas.length > 0 && <Legend />}
+      {project && areas.length > 0 && <Legend signs={new Set(areas.flatMap((a) => [stateOf(model, a).is, ...a.chats.map((c) => signOf(model, c))]))} />}
       {props.toast}
       {menu && (
         <Menu
@@ -630,7 +634,7 @@ const EMPTY = { order: [], row: 0, places: {}, groupOf: {}, rooms: {}, shown: {}
 // The frame of a group, with its name.
 function Group({ g }: { g: GroupBox }) {
   return (
-    <section className="group" data-group={g.id} style={{ transform: `translate(${g.x}px,${g.y}px)`, width: g.w, height: g.h }} aria-label={g.name}>
+    <section className="frame" data-group={g.id} style={{ transform: `translate(${g.x}px,${g.y}px)`, width: g.w, height: g.h }} aria-label={g.name}>
       <header>
         <span className="same-size">
           <b>{g.name}</b>

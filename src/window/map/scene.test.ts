@@ -12,6 +12,7 @@ import type { MapActs } from './MapView';
 import { formIn, formsOf, wordsOf } from './card';
 import { placeMap } from './layout';
 import { areaText, areasOf, farBand, linksOf, mapAreas, quietAreas, saysOf, stateOf, talksOf } from './scene';
+import { showsIn, sightOf } from './sight';
 import { linesOf } from './tray';
 
 const NOW = Date.parse('2026-12-17T12:00:00Z');
@@ -114,7 +115,7 @@ describe('a card', () => {
     expect(of(3).forms.map((f) => f.agents)).toEqual(['names', 'count', null, null]);
     const many = of(14);
     expect(many.forms.map((f) => f.agents)).toEqual(['count', null, null]);
-    expect(html(many.model, many.c, many.forms[0]!.h)).toMatch(/14 agents<.*2 work, 12 done/);
+    expect(html(many.model, many.c, many.forms[0]!.h)).toMatch(/14 agents<.*>2 work, 12 done</);
     const least = html(many.model, many.c, many.forms.at(-1)!.h);
     expect(least).toContain('2 agents at work');
     expect(least).not.toContain('14 agents<');
@@ -124,6 +125,27 @@ describe('a card', () => {
   it('keeps what the user has to do for it, however little room there is', () => {
     const model = modelOf([chat('a', { state: 'crashed', agents: [agent('x'), agent('y')] })]);
     expect(html(model, model.chat('a')!, formsOf(model, model.chat('a')!, false).at(-1)!.h)).toMatch(/Restart<.*Look</s);
+  });
+});
+
+describe('an area seen from far', () => {
+  const chats = [chat('Lead', { taskId: 't1' }), chat('Coder', { taskId: 't1', state: 'working', step: { text: 'Running npm test', since: ago(3) } }), chat('Tester', { taskId: 't1', state: 'crashed' }), chat('Reader', { taskId: 't1', accountId: demo.accounts[1]!.id })];
+  const model = modelOf(chats);
+  const sight = sightOf(model, areasOf(model, project)[0]!, undefined);
+
+  it('has its state and accounts, and its chats with what they do: first those that need the user, then those at work', () => {
+    expect(sight).toMatchObject({ name: 't1', text: 'Crashed', need: 'stuck' });
+    expect(sight.accounts.map((a) => a.text.at(-1))).toEqual(['3', '1']);
+    expect(sight.chats.map((c) => [c.name, c.does, c.time])).toEqual([['Tester', expect.any(String), ''], ['Coder', 'Running npm test', '3 min'], ['Lead', 'Done', '1 h ago'], ['Reader', 'Done', '1 h ago']]);
+  });
+
+  it('has a line for each chat where they fit, else their names, and says how many have no place', () => {
+    const at = (w: number, h: number) => showsIn(sight, w, h);
+    expect(at(320, 200)).toMatchObject({ as: 'lines', does: ['beside', 'beside', 'beside', 'beside'], more: 0 });
+    expect(at(180, 300).does[1]).toBe('below'); // it would be cut beside the name
+    expect(at(320, 110)).toMatchObject({ as: 'names', more: 0 });
+    expect(at(150, 140)).toMatchObject({ as: 'names', more: 3 });
+    expect(at(60, 40)).toMatchObject({ does: [], more: 0 });
   });
 });
 
