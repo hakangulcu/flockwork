@@ -14,7 +14,7 @@ import { setImmediate as breath } from 'node:timers/promises';
 import type { Chat, Id, IsoTime, Project, RecordApart, RecordResult, Task, Trail, TrailOf, TrailRows, TrailState, TrailStep, WindowCommandBody } from '../shared/protocol.js';
 import { slug } from '../shared/slug.js';
 import { buildTrail, trailDetail } from '../shared/trail.js';
-import { hide, ownSecrets, uncut } from './hide.js';
+import { hide, leaveOut, ownSecrets, uncut } from './hide.js';
 import { plainName } from './letters.js';
 import type { Store } from './store.js';
 import { syncedBy } from './synced.js';
@@ -48,6 +48,8 @@ export const TITLED = 'titled:';
 
 /* ---------- what is in it ---------- */
 
+// background: its call had its result while it went on, and nobody saw its end.
+type Ended = TrailState | 'background';
 interface Order {
   id: string;
   kind: 'order' | 'ask' | 'tell' | 'command'; // command: a command of a chat started or went on with the other one
@@ -68,8 +70,8 @@ interface Order {
   rows: TrailRows | undefined;
   agents: { kind: string; name: string; state: TrailState; ms: number | null }[];
   files: { path: string; edits: number; added: number | null; removed: number | null }[];
-  commands: { command: string; runs: number; state: TrailState }[];
-  git: { does: string[]; command: string; runs: number; state: TrailState }[];
+  commands: { command: string; runs: number; state: Ended }[];
+  git: { does: string[]; command: string; runs: number; state: Ended }[];
 }
 interface Opened {
   at: IsoTime;
@@ -106,7 +108,38 @@ interface Past {
 
 const KINDS: Partial<Record<TrailStep['kind'], Order['kind']>> = { order: 'order', ask: 'ask', tell: 'tell', started: 'command' };
 const MERGED = /^(\S+) was merged into (.+)\.$/; // as the task's log has it
-const GIT = /\bgit\b[^|;&\n]*?\s(commit|merge|push|rebase|cherry-pick|revert|am)(?![-\w])|\bgh pr (create|merge)\b/g;
+const GIT = /(?:^|[;&|(\n{]|\b(?:then|do|else)\s)\s*(?:\w+=\S*\s+|(?:sudo|time|command|exec|env)\s+)*(?:git((?:\s+-[cC]\s+\S+|\s+--?[\w-]+(?:=\S*)?)*)\s+(commit|merge|push|rebase|cherry-pick|revert|am)|gh\s+pr\s+(create|merge))(?![-\w])([^;&|\n)]*)/g;
+// What git does in a command, for example push. Not what only stands in quotes, in a text that is handed over or behind #,
+// nor what is only tried.
+function gitDoes(command: string): string[] {
+  const inner = command.replace(/\b(?:ba|z)?sh\s+-[a-z]{0,4}c\s+(["'])/g, ';$1;'); // a command in a command
+  let bare = '';
+  let nested = ''; // the quote around it
+  for (let i = 0; i < inner.length; i++) {
+    const c = inner[i]!;
+    if (c === '\\') (bare += inner[++i] === '\n' ? ' ' : 'x');
+    else if ((c === '"' || c === "'") && inner[i - 1] === ';' && inner[i + 1] === ';') nested = c;
+    else if (c === nested) (nested = ''), (bare += ' ');
+    else if (c === '"' || c === "'") {
+      for (i++; i < inner.length && inner[i] !== c; i++) if (inner[i] === '\\' && c === '"') i++;
+      bare += 'x';
+    } else if (c === '#' && /^$|\s/.test(inner[i - 1] ?? '')) {
+      const end = inner.indexOf('\n', i);
+      i = (end < 0 ? inner.length : end) - 1;
+    } else if (inner.startsWith('<<', i) && inner[i + 2] !== '<') {
+      const word = /^<<-?\s{0,4}\\?["']?(\w{1,40})["']?/.exec(inner.slice(i, i + 60));
+      if (!word) continue;
+      const line = inner.indexOf('\n', i);
+      const end = line < 0 ? -1 : inner.slice(line).search(new RegExp(`\\n[ \\t]*${word[1]}(?=[\\n)"';]|$)`));
+      bare += ' ';
+      i += word[0].length - 1;
+      if (end >= 0) (bare += inner.slice(i + 1, line)), (i = line + end + word[1]!.length);
+      else if (line >= 0) i = inner.length;
+    } else bare += c;
+  }
+  const does = [...bare.matchAll(GIT)].flatMap((m) => (/\s(?:--dry-run|--abort|--help|-h)(?!\S)/.test(`${m[1] ?? ''}${m[4]}`) || (m[2] === 'push' && /\s-n(?!\S)/.test(m[4]!)) ? [] : [m[2] ?? `pr ${m[3]}`]));
+  return [...new Set(does)];
+}
 
 // Work in stretches of SLICE_MS.
 class Pace {
@@ -424,8 +457,12 @@ class Collector {
     const runs = s.count ?? 1;
     if (s.kind === 'agent') o.agents.push({ kind: s.agentKind ?? '', name: (s.name ?? '').replace(/^(.{70,}\s)\S*$/, '$1…'), state: s.state, ms: s.ms });
     else if (s.kind === 'file' && s.tags?.includes('change')) o.files.push({ path: s.text, edits: runs, added: s.lines?.added ?? null, removed: s.lines?.removed ?? null });
-    else if (s.kind === 'command' && s.by !== 'user') o.commands.push({ command: uncut(s.text), runs, state: s.state });
-    else if (s.kind === 'commit') o.git.push({ does: [...new Set([...s.text.matchAll(GIT)].map((x) => x[1] ?? `pr ${x[2]}`))], command: uncut(s.text), runs, state: s.state });
+    else if ((s.kind === 'command' && s.by !== 'user') || s.kind === 'commit') {
+      const does = s.kind === 'commit' ? gitDoes(s.text) : [];
+      const did = { command: uncut(s.text), runs, state: s.background && s.state === 'done' ? ('background' as const) : s.state };
+      if (does.length) o.git.push({ does, ...did });
+      else o.commands.push(did);
+    }
   }
 
   // A tell counts as done in a trail once it was read. What came of it says the turn that read it, which can be one for
@@ -605,7 +642,7 @@ function took(ms: number): string {
   if (s < 60) return `${s} s`;
   return s < 3600 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
 }
-const STATES: Record<Order['state'], string> = {
+const STATES: Record<Order['state'] | Ended, string> = {
   done: 'done',
   failed: 'failed',
   stopped: 'not done: it was stopped, or the app did not see its end',
@@ -613,6 +650,7 @@ const STATES: Record<Order['state'], string> = {
   waiting: 'waits',
   queued: 'not read yet',
   delivered: 'delivered; what came of it is not known',
+  background: 'went on in the background; its end is not known',
 };
 const tokensOf = (t: Order['tokens']): string => (t ? `${t.atLeast ? 'at least ' : ''}${t.input.toLocaleString('en')} tokens in, ${t.output.toLocaleString('en')} out` : 'tokens not reported');
 
@@ -712,18 +750,17 @@ async function write(deps: RecordDeps, ask: RecordAsk, all: Collector, got: Coll
   const mayName = (o: Order) => !somethingLeft || o.by !== 'app';
   // Nor may a text say the names of what is left out: a path holds the name of a task, a chat that of another one.
   const secrets = ownSecrets();
-  const unsaid = [
+  const unsaid = leaveOut(ask.texts && somethingLeft ? [
     ...[...left.account].map((id) => accounts.get(id)?.name),
     ...[...left.project].map((id) => projects.get(id)?.name),
     ...[...left.task].flatMap((id) => [tasks.get(id)?.name, tasks.get(id)?.branch, slug(tasks.get(id)?.name ?? '')]),
     ...deps.chats.filter((c) => left.account.has(c.accountId) || left.project.has(c.projectId) || called.get(c.id)?.label).map((c) => c.name),
-  ].filter((x): x is string => !!x && x.length >= 4);
-  const unsaidIn = ask.texts && somethingLeft && unsaid.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${[...new Set(unsaid)].sort((a, b) => b.length - a.length).map((x) => x.replace(/[\\^$.*+?()[\]{}|/]/g, '\\$&')).join('|')})(?![\\p{L}\\p{N}])`, 'giu') : null;
+  ].filter((x): x is string => !!x && x.length >= 4) : []);
   let long = new Map<string, string>(); // what one order says goes into both files
   const clean = (text: string): string => {
     const had = long.get(text);
     if (had !== undefined) return had;
-    const out = hide(unsaidIn ? text.replace(unsaidIn, '[left out]') : text, secrets);
+    const out = hide(unsaid(text), secrets);
     if (text.length > 500) long.set(text, out);
     return out;
   };
@@ -901,9 +938,11 @@ async function write(deps: RecordDeps, ask: RecordAsk, all: Collector, got: Coll
       if (up) say(`- For the order of ${clock(up.at)}: ${who(up.by)} to ${who(up.to)}`);
       say(`- On ${o.ranOn.map((r) => `${accountName(r.account)}, ${r.model ? plain(r.model) : 'model not recorded'}`).join('; then on ')}`);
       say(`- Result: ${STATES[o.state]}. ${o.ms === null ? 'Time not known' : took(o.ms)}, ${tokensOf(o.tokens)}`);
-      const failed = (list: readonly { state: TrailState }[]) => {
+      const failed = (list: readonly { state: Ended }[]) => {
         const bad = list.filter((x) => x.state === 'failed').length;
-        return bad ? ` (${n(bad)} failed)` : '';
+        const on = list.filter((x) => x.state === 'background').length;
+        const parts = [bad && `${n(bad)} failed`, on && `${n(on)} went on in the background; ${on === 1 ? 'its' : 'their'} end is not known`].filter(Boolean);
+        return parts.length ? ` (${parts.join(', ')})` : '';
       };
       const lines = (k: 'added' | 'removed') => o.files.reduce((s, f) => s + (f[k] ?? 0), 0);
       const runs = (list: readonly { runs: number }[]) => list.reduce((s, c) => s + c.runs, 0);
@@ -918,7 +957,7 @@ async function write(deps: RecordDeps, ask: RecordAsk, all: Collector, got: Coll
       if (text) {
         for (const a of o.agents) say(`- Agent ${plain(a.name || a.kind || 'without a name')}: ${STATES[a.state]}`);
         for (const f of o.files) say(`- Changed ${code(f.path)}`);
-        for (const c of [...o.commands, ...o.git]) say(`- Ran ${code(c.command)}${c.runs > 1 ? `, ${n(c.runs)} times` : ''}${c.state === 'failed' ? ', failed' : ''}`);
+        for (const c of [...o.commands, ...o.git]) say(`- Ran ${code(c.command)}${c.runs > 1 ? `, ${n(c.runs)} times` : ''}${['failed', 'background'].includes(c.state) ? `, ${STATES[c.state]}` : ''}`);
       }
       if (o.fromFile) say('- Read from the session file of a chat that ran outside the app');
       if (o.more) say('- Not all of it is here: it is too long');

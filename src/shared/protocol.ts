@@ -638,6 +638,7 @@ export interface TrailStep {
   lines?: { added: number; removed: number }; // of 'file'
   tokens?: { input: number; output: number }; // of its turns, when the CLI says
   fromFile?: boolean; // read from the session file of a chat that ran outside the app
+  background?: true; // of a command: it went on when its call had its result, so 'done' only says that it was started
   guess?: true; // of 'started': the app is not sure who started it, or for which order; `notes` say which
   why?: string; // why this chat was asked, told or opened, in the words of the one that did it
   notes?: string[]; // what the app does not know or is not sure of, and why a step failed

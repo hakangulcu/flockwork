@@ -65,6 +65,8 @@ const APP_TOOL = /__(ask|ask_many|tell|open_chat|new_task|interrupt|need_user|li
 const LOOK_COMMANDS = new Set(['cat', 'cd', 'cut', 'date', 'diff', 'du', 'echo', 'file', 'find', 'grep', 'head', 'jq', 'less', 'ls', 'nl', 'pwd', 'rg', 'sed', 'sort', 'stat', 'tail', 'test', 'tr', 'tree', 'true', 'uniq', 'wc', 'which']);
 const LOOK_GIT = /^git(?: -C \S+)? (?:status|log|diff|show|blame|grep|ls-files|rev-parse|branch(?: -[avr]+| --\S+)*$|remote -v|fetch)/;
 const GOES_THERE = /^(?:cd\s+(?:"[^"]*"|\S+?)\s*(?:;|&&|\n)\s*)+/; // where a command runs: the step in full says it
+// What the CLIs write into the result of a command that goes on by itself.
+const GOES_ON = /\bCommand (?:was moved to the background|(?:is )?running in (?:the )?background|was manually backgrounded)|\bBackground command ID\b/i;
 const COMMITS = /\bgit\b[^|;&\n]*\s(?:commit|merge|push|rebase|cherry-pick|revert|am)(?![-\w])|\bgh pr (?:create|merge)\b/;
 const RUNS_CLI = /(?:^|[\s/;&|("'])(?:claude|agy)(?:\s|$)/;
 const REFUSED = /^(?:Refused|Not sent)\b/; // the app's own words in the reply of its own tools
@@ -111,6 +113,8 @@ export function callKind(name: string, input: unknown): CallKind {
   if (SEARCHES.test(name)) return 'search';
   return name.includes('__') && ONLY_LOOKS.test(name.split('__').at(-1)!) ? 'look' : 'tool';
 }
+
+const wentOn = (c: Call): boolean => ['command', 'commit'].includes(c.kind) && !!c.end?.ok && (toolArgs(c.input).run_in_background === true || GOES_ON.test(c.end.text));
 
 export const isReading = (kind: CallKind): boolean => ['read', 'search', 'page', 'look'].includes(kind);
 
@@ -1310,7 +1314,7 @@ class Builder {
       const failed = g.some((c) => c.end && !c.end.ok);
       const state: TrailState = running ? 'working' : !end.end ? 'stopped' : end.end.ok ? 'done' : 'failed';
       const change = ['commit', 'file'].includes(first.kind) && g.some((c) => c.end?.ok);
-      const x: Partial<TrailStep> = { state, ms: running ? null : took, rows, tags: [...(change ? (['change'] as const) : []), ...(failed ? (['problem'] as const) : [])], ...(g.length > 1 ? { count: g.length } : {}), ...(kept.length < g.length ? { notes: [`Only the last ${MANY_CALLS} are shown here.`] } : {}) };
+      const x: Partial<TrailStep> = { state, ms: running ? null : took, rows, tags: [...(change ? (['change'] as const) : []), ...(failed ? (['problem'] as const) : [])], ...(g.length > 1 ? { count: g.length } : {}), ...(g.some(wentOn) ? { background: true as const } : {}), ...(kept.length < g.length ? { notes: [`Only the last ${MANY_CALLS} are shown here.`] } : {}) };
       if (first.kind === 'file') {
         const lines = { added: 0, removed: 0 };
         for (const c of g) for (const d of c.end?.diffs ?? []) for (const h of d.hunks) for (const l of h.lines) l.startsWith('+') ? lines.added++ : l.startsWith('-') ? lines.removed++ : 0;
