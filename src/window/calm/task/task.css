@@ -72,3 +72,5 @@
 [data-pages=new] .trail-l{padding-left:12px;border-right:1px solid var(--c-line)}[data-pages=new] .trail-d{padding:24px var(--c-side-pad);background:var(--c-card)}
 [data-pages=new] .trail-l>.ui-segments{background:none;gap:14px;padding:0 4px}[data-pages=new] .trail-l>.ui-segments button{padding:0;border-radius:0}[data-pages=new] .trail-l>.ui-segments button[aria-pressed=true]{background:none;color:var(--c-ink);box-shadow:0 2px var(--c-ink)}
 [data-pages=new] .trail-r.now .gist{color:var(--c-ink1)}
+/* what opens more of it, among words that open nothing */
+.c-side[data-kind=task] :is(.t-more,.t-h .s-link,.t-rests .s-link){text-decoration:underline;text-decoration-color:var(--c-edge);text-underline-offset:3px}.c-side[data-kind=task] :is(.t-more,.t-h .s-link,.t-rests .s-link):hover{text-decoration-color:currentColor}
