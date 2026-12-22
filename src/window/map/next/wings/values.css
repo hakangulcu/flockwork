@@ -42,7 +42,7 @@
 /* what lies outside the window, in the row of the tools: nothing lies on the map itself */
 .wings-edge{margin-right:6px;color:var(--c-ink1);white-space:nowrap}
 /* names may lie under these, so they stand on the ground */
-:is(.wings-top,.wings-tools)::before{content:"";position:absolute;inset:-8px -14px;z-index:-1;border-radius:14px;background:var(--c-ground);opacity:0;transition:opacity .2s}
+:is(.wings-top,.wings-tools)::before{content:"";position:absolute;inset:-8px calc(var(--spare,0px) - 14px) -8px -14px;z-index:-1;border-radius:14px;background:var(--c-ground);opacity:0;transition:opacity .2s}
 .wings[data-free] :is(.wings-top,.wings-tools)::before{opacity:1}
 /* a map larger than the window ends above its tools */
 .wings[data-free]::after{content:"";position:absolute;left:0;right:0;bottom:0;height:60px;z-index:3;pointer-events:none;background:linear-gradient(transparent,var(--c-ground) 10px)}

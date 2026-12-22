@@ -232,8 +232,14 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
 
   // The sentence at the top left: the map steps aside for it.
   useLayoutEffect(() => {
-    const [m, a, b] = [model.current!, top.current!.getBoundingClientRect(), root.current!.getBoundingClientRect()];
-    const [right, bottom] = [Math.round(a.right - b.left), Math.round(a.bottom - b.top)];
+    const [m, el, b] = [model.current!, top.current!, root.current!.getBoundingClientRect()];
+    // A box whose words wrap is as wide as it may be; the ground behind it and the map go by the words.
+    const words = document.createRange();
+    words.selectNodeContents(el.firstElementChild!);
+    const ends = [words, ...el.querySelectorAll('p > *')].map((w) => w.getBoundingClientRect().right);
+    const a = el.getBoundingClientRect();
+    const [right, bottom] = [Math.round(Math.max(...ends) - b.left), Math.round(a.bottom - b.top)];
+    el.style.setProperty('--spare', `${Math.max(0, Math.round(a.right - b.left) - right)}px`);
     if (m.top.right === right && m.top.bottom === bottom) return;
     m.top = { right, bottom };
     m.step = { right: 0, below: false };

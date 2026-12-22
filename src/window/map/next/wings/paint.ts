@@ -795,7 +795,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       const n = countOf(m, p.squad.list, p.squad.past);
       // Not "18 of 24": the engine forgets those that ended long ago, so nobody knows how many there were.
       const how = [n.work && `${n.work} at work`, n.failed && `${n.failed} failed`, n.done && `${n.done} finished`, n.stopped && `${n.stopped} stopped`].filter(Boolean);
-      while (how.length > 1 && width(m, how.join(', '), words) > wide(m, 'note-w') + 10) how.pop(); // the card has all of them
+      // Nor over the line that goes down from him.
+      const free = sg < 0 && !c.parent && m.roots.length > 1 ? x - m.him.x - one(m, 'him-r') - (m.roots.length > 3 ? 58 : wide(m, 'fork') + 14) : Infinity;
+      while (how.length > 1 && width(m, how.join(', '), words) > Math.min(free, wide(m, 'note-w') + 10)) how.pop(); // the card has all of them
       note(p.squad.key, x, y - (up ? lh - 20 * q : 0), one(m, 'type-team'), 600, C.ink, align, alpha);
       note(how.join(', '), x, y + (up ? 20 * q : lh), words, 400, C.ink2, align, alpha);
     }
