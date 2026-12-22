@@ -2207,7 +2207,8 @@ export class Engine {
         triedAccounts: new Set(), cannotRun: (a) => this.cannotRun(a), isWalled: (from, to) => !this.canAccountsMove(from, to), now: this.now(),
         requiredModel: model, currentModel: chat.model, currentEffort: chat.effort,
       });
-    for (const n of paceNews(limits, account, this.chats.values(), this.now(), (c, model) => !moves(c, model))) {
+    const others = [...this.accounts.values()].some((a) => a !== account && a.provider !== 'local' && !this.cannotRun(a));
+    for (const n of paceNews(limits, account, this.chats.values(), this.now(), others, (c, model) => !moves(c, model))) {
       if (this.readings.paces.tell(accountId, n.p)) this.notify(n.chat, n.title, n.body);
     }
   }

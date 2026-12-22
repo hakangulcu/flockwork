@@ -160,8 +160,8 @@ export class Paces {
 const NEAR = 180 * MIN; // a chat at work now is hardly still at it later than that
 
 // A notification for a limit that will cut chats at work now. stops: this chat would stop there, as no rule takes it to another
-// account. The rest hear of it in the window only.
-export function paceNews(l: AccountLimits, account: Account, chats: Iterable<Chat>, now: number, stops: (chat: Chat, model: string | null) => boolean): { p: LimitPace; chat: Chat; title: string; body: string }[] {
+// account. others: there is another account to go to. The rest hear of it in the window only.
+export function paceNews(l: AccountLimits, account: Account, chats: Iterable<Chat>, now: number, others: boolean, stops: (chat: Chat, model: string | null) => boolean): { p: LimitPace; chat: Chat; title: string; body: string }[] {
   return paceNow(l, now).flatMap((p) => {
     if (Date.parse(p.fullAt) - now > NEAR) return [];
     const cut = [...chats].filter(
@@ -172,6 +172,6 @@ export function paceNews(l: AccountLimits, account: Account, chats: Iterable<Cha
     const at = new Date(p.fullAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const who = cut.length > 1 ? `${cut[0]!.name} and ${cut.length - 1} more work` : `${cut[0]!.name} works`;
     const early = span(Date.parse(p.resetsAt) - Date.parse(p.fullAt));
-    return [{ p, chat: cut[0]!, title: `${what} will be full at ${at}`, body: `At this pace, ${early} before it resets. ${who} on it. Start new chats on another account, or move one between two turns.` }];
+    return [{ p, chat: cut[0]!, title: `${what} will be full at ${at}`, body: `At this pace, ${early} before it resets. ${who} on it.${others ? ' Start new chats on another account, or move one between two turns.' : ''}` }];
   });
 }
