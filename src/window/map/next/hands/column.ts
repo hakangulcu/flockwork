@@ -290,35 +290,60 @@ function yieldTo(p: Plan, every: readonly Node[], nodes: readonly Node[], things
   const mates = nodes.map((q, i) => (q.group ? nodes.flatMap((o, k) => (o.group === q.group ? [k] : [])) : [i]));
   const meets = things.map((t) => nodes.map((q) => t.boxes.some((b) => q.boxes.some((a) => over(a, q.x, b, 0)))));
 
-  // above[j][i]: the free one i stands above the thing j. Nobody passes another one.
-  const spread = (a: boolean[]) => {
-    for (let i = n - 1; i > 0; i--) if (a[i]) for (let k = 0; k < i; k++) if (link[k]![i]) for (const q of mates[k]!) a[q] = true;
-  };
-  const settle = (t: Thing, kept: ReadonlyMap<Id, boolean> | undefined) => {
-    const known = nodes.map((q) => kept?.get(q.id + of));
-    const a = nodes.map((q, i) => {
-      if (known[i] !== undefined) return known[i]!;
-      // Who is new, or only came back into the column, never parts the others from what they stand beside; else he comes outward.
-      if (kept && !was!.at.has(q.id)) return !known.some((k, o) => k === false && link[o]![i]) && (known.some((k, o) => k && link[i]![o]) || before0[i]!);
-      const high = (k: number) => (kept ? undefined : seen.get(nodes[k]!.id)) ?? base[k]!; // he sees where it stood until now
-      const mine = middle(mates[i]!.map((k) => move(card[k]!, 0, high(k))));
-      const its = t.cards.filter((b) => over(b, 0, card[i]!, 0, 0));
-      const d = mine - middle(its.length ? its : t.cards);
-      return Math.abs(d) < LEVEL ? before0[i]! : d < 0;
-    });
-    spread(a);
-    return a;
-  };
-  const keep = (sides: Sides) => things.forEach((t, j) => sides.set(t.key, new Map([...(sides.get(t.key) ?? []), ...nodes.map((q, i) => [q.id + of, above[j]![i]!] as const)])));
-  let above = things.map((t) => settle(t, was?.sides.get(t.key)));
-  keep(out.sides);
-
   // How far below a the middle of b has to stand at least; first: between their cards, where two that talk need more.
   const need = (a: readonly Box[], ax: number, b: readonly Box[], bx: number, first = p.gap, gap = p.gap): number => {
     let d = -Infinity;
     for (const o of a) for (const q of b) if (over(q, bx, o, ax)) d = Math.max(d, o[3] - q[1] + (o === a[0] && q === b[0] ? first : gap));
     return d;
   };
+  // Who is new takes his own place behind the others, as they stand now, and goes past what he placed only where that leaves no room.
+  // From the middle outward: each that he goes past is where he looks next. He never parts the others from what they stand beside.
+  const comes = (i: number, above: boolean[][], sides: Sides): void => {
+    const [q, up] = [nodes[i]!, before0[i]!];
+    let y = base[i]!;
+    nodes.forEach((o, k) => {
+      if (!was!.at.has(o.id) || !(up ? link[i]![k] : link[k]![i])) return;
+      const at = was!.at.get(o.id)!.y;
+      y = up ? Math.min(y, at - need(q.boxes, q.x, o.boxes, o.x)) : Math.max(y, at + need(o.boxes, o.x, q.boxes, q.x));
+    });
+    const order = things.map((_, j) => j).sort((a, b) => (up ? things[b]!.y - things[a]!.y : things[a]!.y - things[b]!.y));
+    for (const j of order) {
+      const [t, known] = [things[j]!, sides.get(things[j]!.key)];
+      if (!known) continue;
+      const [over, below] = [-need(q.boxes, q.x, t.boxes, 0), need(t.boxes, 0, q.boxes, q.x)]; // how low it may stand above it, and how high below it
+      const beside = nodes.map((o, k) => (i < k ? link[i]![k] : link[k]![i]) && known.get(o.id + of));
+      const forced = beside.some((a, k) => a === false && k < i) ? false : beside.some((a, k) => a && k > i) ? true : null;
+      const side = forced ?? (meets[j]![i] ? (up ? y < below - 0.01 : y <= over + 0.01) : up);
+      above[j]![i] = side;
+      if (side === up && meets[j]![i]) y = up ? Math.min(y, over) : Math.max(y, below);
+    }
+  };
+  // above[j][i]: the free one i stands above the thing j. Nobody passes another one.
+  const spread = (a: boolean[]) => {
+    for (let i = n - 1; i > 0; i--) if (a[i]) for (let k = 0; k < i; k++) if (link[k]![i]) for (const q of mates[k]!) a[q] = true;
+  };
+  const settle = (sides: Sides | undefined): boolean[][] => {
+    const above = things.map((t) => {
+      const known = sides?.get(t.key);
+      return nodes.map((q, i) => {
+        const side = known?.get(q.id + of);
+        if (side !== undefined) return side;
+        // He sees where it stood until now. Who only came back into the column goes by its own place there.
+        const high = (k: number) => (known ? undefined : seen.get(nodes[k]!.id)) ?? base[k]!;
+        const mine = middle(mates[i]!.map((k) => move(card[k]!, 0, high(k))));
+        const its = t.cards.filter((b) => over(b, 0, card[i]!, 0, 0));
+        const d = mine - middle(its.length ? its : t.cards);
+        return Math.abs(d) < LEVEL ? before0[i]! : d < 0;
+      });
+    });
+    nodes.forEach((q, i) => sides && was && !was.at.has(q.id) && comes(i, above, sides));
+    above.forEach(spread);
+    return above;
+  };
+  const keep = (sides: Sides) => things.forEach((t, j) => sides.set(t.key, new Map([...(sides.get(t.key) ?? []), ...nodes.map((q, i) => [q.id + of, above[j]![i]!] as const)])));
+  let above = settle(was?.sides);
+  keep(out.sides);
+
   const D = nodes.map((a, i) => nodes.map((b, k) => (link[i]![k] ? need(a.boxes, a.x, b.boxes, b.x) : -Infinity)));
   const pairs = nodes.flatMap((a, i) => nodes.flatMap((b, k) => (link[i]![k] && talk(p, a.id, b.id) ? [[i, k] as const] : [])));
   const before = nodes.map((_, k) => nodes.flatMap((_, i) => (link[i]![k] ? [i] : [])));
@@ -351,7 +376,7 @@ function yieldTo(p: Plan, every: readonly Node[], nodes: readonly Node[], things
     for (let i = n - 1; i >= 0; i--) for (const k of behind[i]!) if (high[k]!.y - D[i]![k]! < high[i]!.y) high[i] = { ...high[k]!, y: high[k]!.y - D[i]![k]! };
     const tight = nodes.findIndex((_, i) => low[i]!.y > high[i]!.y + 0.01);
     if (tight >= 0 && !turn && was?.past.size) {
-      above = things.map((t) => settle(t, was.past.get(t.key))); // as it was solved until now
+      above = settle(was.past); // as it was solved until now
       continue;
     }
     if (tight >= 0) {

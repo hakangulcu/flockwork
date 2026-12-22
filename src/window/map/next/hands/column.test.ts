@@ -151,6 +151,13 @@ it('somebody new moves nobody: he comes outermost, also beyond what he placed th
   const was = m.ys('a', 'b', 'c', 'd', 'e');
   m.set({ roots: [...m.plan.roots, card('new')] });
   expect(m.ys('a', 'b', 'c', 'd', 'e', 'new')).toEqual([...was, was[4]! + 140]);
+  // Far below there is room before the one that he placed, directly below there is none.
+  for (const [y, to] of [[600, 420], [430, 570]] as const) {
+    const n = five();
+    put(n, 'a', HALF, y);
+    n.set({ roots: [...n.plan.roots, card('new')] });
+    expect([y, n.ys('b', 'c', 'd', 'e', 'a', 'new')]).toEqual([y, [-140, 0, 140, 280, y, to]]);
+  }
   const g = mapOf(['a', 'b', 'c', 'd', 'e'].map((id) => card(id)), pay('d', 'e')).drop('pay', 1000, 0);
   const [d, e] = g.ys('d', 'e');
   g.set({ roots: [...g.plan.roots, card('new')], ...pay('new', 'd', 'e') });
