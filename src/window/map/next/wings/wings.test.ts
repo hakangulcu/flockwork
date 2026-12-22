@@ -8,7 +8,7 @@ import { look, outside, settle, show, unreveal, zoomTo } from './camera';
 import { layout, sized } from './layout';
 import { COLOURS, newModel, valuesOf, type Chat, type Model } from './model';
 import { paint, type Palette } from './paint';
-import { farKey } from './beyond';
+import { farKey, farY } from './beyond';
 import { half } from './paths';
 import { width, wrap } from './text';
 import { joinedTo, short, sync } from './world';
@@ -182,6 +182,9 @@ it.each([
   const m = open(beyond(dayOf('four', NOW), ...talks), 1720, 980);
   expect([m.far.map((f) => f.id).sort(), m.farMore]).toEqual([ids, more]);
   expect(m.chats.some((c) => c.id.startsWith('x'))).toBe(false);
+  const small = open(beyond(dayOf('four', NOW), ...talks), 1200, 700); // what lies outside is counted, these cards too
+  const seen = [...small.chats.map((c) => c.y), ...small.far.map(farY)].filter((y) => Math.abs(y * small.k + small.ty - 350) < 350).length;
+  expect(outside(small).reduce((n, e) => n + e.n, 0) + seen).toBeGreaterThanOrEqual(small.chats.length + small.far.length);
   for (const f of m.far) expect(joinedTo(m, farKey(f))).toEqual(new Set([farKey(f), f.here.id])); // "On the map" lights the line and his end of it
 });
 

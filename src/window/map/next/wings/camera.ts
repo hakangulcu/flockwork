@@ -1,6 +1,6 @@
 // How one looks at the map: at all of it, as near as it fits, until the hand takes over. A small map is shown in a closer way
 // before its words get small. The sentence at the top left stays free.
-import { farKey } from './beyond';
+import { farKey, farY } from './beyond';
 import { bend } from './calm';
 import { bounds, layout } from './layout';
 import { calm, clamp, level, mix, wide, type Look, type Model } from './model';
@@ -237,7 +237,7 @@ function follow(m: Model): void {
   else if (o) reveal(m, o.X, o.Y, half(m), covered);
   else if (t) reveal(m, Math.max(t.a.X, t.b.X), (t.a.Y + t.b.Y) / 2, half(m), covered);
   const far = m.beyond.find((f) => farKey(f) === id);
-  if (far) reveal(m, far.here.X, far.here.Y, half(m), covered);
+  if (far) reveal(m, far.here.X, farY(far), half(m), covered);
 }
 const roomOf = (m: Model) => `${m.VW} ${m.VH}`;
 // wide: half of its width on the map.
@@ -269,7 +269,7 @@ export function unreveal(m: Model): void {
 export type Edge = 'above' | 'below' | 'left' | 'right';
 export function outside(m: Model): { edge: Edge; n: number; id: string }[] {
   const out = new Map<Edge, { n: number; id: string; far: number }>();
-  for (const c of m.chats) {
+  for (const c of [...m.chats, ...m.far.map((f) => ({ id: `beyond:${farKey(f)}`, x: f.here.x, y: farY(f), h: f.h }))]) {
     const [x, y, w, h] = [c.x * m.k + m.tx, c.y * m.k + m.ty, half(m) * m.k, ((c.h ?? 0) / 2) * m.k];
     const far: [Edge, number][] = [['above', -(y + h - 40)], ['below', y - h - m.VH + 40], ['left', -(x + w - 40)], ['right', x - w - m.VW + 40]];
     const [edge, by] = far.reduce((a, b) => (b[1] > a[1] ? b : a));

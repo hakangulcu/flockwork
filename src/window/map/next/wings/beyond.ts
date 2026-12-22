@@ -12,6 +12,9 @@ const LONG_AGO = 24 * 60 * MIN; // a talk that ended before is only in Messages
 
 export const farKey = (f: Far): string => pairKey(f.here.id, f.id);
 
+// The middle of its card.
+export const farY = ({ here, below, long, h }: Far): number => here.y + (below ? 1 : -1) * (here.h! / 2 + long + h / 2);
+
 export function beyondOf(m: Model, app: MapState, all: readonly Spoken[]): void {
   const known = new Map(app.chats.map((c) => [c.id, c]));
   m.beyond = all.flatMap((t): Far[] => {

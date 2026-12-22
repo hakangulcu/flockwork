@@ -12,7 +12,7 @@ import type { Id, TranscriptEvent } from '../../../../shared/protocol';
 import type { Thing } from '../../../side/thing';
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
-import { farKey } from './beyond';
+import { farKey, farY } from './beyond';
 import { fit, goTo, look, outside, pan, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
 import { layout, sized } from './layout';
 import { COLOURS, newModel, one, valuesOf, type Chat, type Model } from './model';
@@ -377,7 +377,9 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       zoom: (by: number) => act((m) => zoomTo(m, by)),
       slide: (id: Id) => act((m) => {
         const o = m.byId.get(id);
+        const far = m.far.find((f) => id === `beyond:${farKey(f)}`);
         if (o) slideTo(m, o.x, o.y);
+        else if (far) slideTo(m, far.here.x, farY(far));
       }),
       names: () => {
         const m = model.current!;
