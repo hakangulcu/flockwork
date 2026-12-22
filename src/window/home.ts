@@ -390,10 +390,10 @@ export function whatIsLeft(model: Model): Left[] {
     const text = limitsText(a, l, model.now);
     const windows = text.parts.map((x) => ({ left: x.left, what: x.label === 'week' ? 'left this week' : 'left of its 5 hours', resets: x.resetsAt ? `resets ${weekday(x.resetsAt, model.now)}` : '', low: x.left < LOW_LEFT })).reverse();
     // Its CLI refused a turn, whatever the last numbers say.
-    const blocked = l?.blockedUntil && Date.parse(l.blockedUntil) > model.now && windows.every((w) => w.left > 0) ? `Full until ${clock(l.blockedUntil)}.` : '';
+    const blocked = l?.blockedUntil && Date.parse(l.blockedUntil) > model.now && windows.every((w) => w.left > 0) ? `Full until ${resetTime(l.blockedUntil, model.now).replace(/^at /, '')}.` : '';
     const models = Object.keys(l?.models ?? {}).filter((k) => modelIsFull(l, k, model.now)).map((k) => `${modelLimitLabel(k)} is full.`);
     const none = text.none === 'limit not known yet' ? 'Not known yet: it says so with its next turn.' : text.none ? 'It does not say how much is left.' : '';
-    return { ...of, windows, pace: paceWords(model, a).map((p) => p.says), note: [none, blocked, ...models, text.asOf ? `As of ${clock(text.asOf)}.` : ''].filter(Boolean).join(' ') };
+    return { ...of, windows, pace: paceWords(model, a).map((p) => p.says), note: [none, blocked, ...models, text.asOf ? `As of ${clock(text.asOf, model.now)}.` : ''].filter(Boolean).join(' ') };
   });
 }
 

@@ -291,12 +291,12 @@ function lastTurn(turns: TranscriptEvent[][], calls: Map<string, Call>): LastTur
   const told = (t: TranscriptEvent[]) => t.filter(({ item }) => item.type === 'user_text' && item.text !== '' && !GOES_ON.test(item.text));
   if (end.type !== 'turn_end') {
     // Without ends, one begins where somebody wrote after its last words.
-    const starts = turn.findLastIndex(({ item }, i) => item.type === 'user_text' && turn.slice(0, i).findLast((e) => works(e) || e.item.type === 'tool_result')?.item.type === 'assistant_text');
+    const starts = turn.findLastIndex(({ item }, i) => item.type === 'user_text' && !item.within && turn.slice(0, i).findLast((e) => works(e) || e.item.type === 'tool_result')?.item.type === 'assistant_text');
     if (starts > 0) turn = turn.slice(starts);
   }
   // A turn that went on with a cut one is one with it.
   const goesOn = () => {
-    const first = turn.find(({ item }) => item.type === 'user_text')?.item;
+    const first = turn.find(({ item }) => item.type === 'user_text' && !item.within)?.item;
     return first?.type !== 'user_text' || GOES_ON.test(first.text);
   };
   for (let i = at - 1; i >= 0 && goesOn(); i--) turn = [...turns[i]!, ...turn];

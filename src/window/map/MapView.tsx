@@ -3,6 +3,7 @@
 // pointer, and useArranged.ts what the user moved and grouped.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
+import { inAuto } from '../chatSettings';
 import { accColor } from '../components/icons';
 import { Menu, type MenuItem } from '../components/parts';
 import { useOpenTrail } from '../components/TrailButton';

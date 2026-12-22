@@ -36,7 +36,8 @@ import path from 'node:path';
 import readline from 'node:readline';
 import type { Account, Effort, ImageRef, LimitWindow, ModelInfo, PermissionMode, Provider, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
 import { ClaudeAppAccounts } from './claude-app-account.js';
-import { EDIT_TOOLS, QUESTION_TOOL, READER_SUBAGENT_HOOK, claudeArgs, claudeEnv, cliPermissionMode, epochToIso, findTranscript, hasTranscript, num, ownPids, startsInMode, toQuestions, toolResult, usedBy, writeMcpConfig, type Json, claudeConfigRoot } from './claude-common.js';
+import { wholeJson } from '../../shared/text.js';
+import { claudeArgs, claudeConfigRoot, claudeEnv, cliPermissionMode, EDIT_TOOLS, epochToIso, findTranscript, hasTranscript, type Json, num, ownPids, QUESTION_TOOL, READER_SUBAGENT_HOOK, startsInMode, toolResult, toQuestions, usedBy, writeMcpConfig } from './claude-common.js';
 import { runAuthCommand, startAuthPty } from './auth-pty.js';
 import { claudeOpenSessions, claudeOpenSigns, claudeOpenSince, claudeOutsideStatus, claudeRunningSessions, describeClaudeSession, listClaudeChats, readClaudePeers, readClaudeTranscript } from './claude-history.js';
 import { HookServer, statusLineOf, writeSettings } from './claude-hooks.js';
@@ -519,6 +520,7 @@ export class ClaudeChat implements ChatProcess {
   private lastReply: string | null = null; // id of the model's last reply: it comes in several messages, a block each
   private earlier: string[] = []; // results of this turn from before a message that the CLI ran after them
   private promptUuid = '';
+  private echoes = false; // this CLI says when it takes a message
   private turn = { input: null as number | null, output: null as number | null, cacheRead: null as number | null, cost: null as number | null, rejected429: false, replies: new Set<string>() };
   private readonly turnLines = new TurnLines(CLAUDE_STREAM_LINES);
   private stopping = false;
@@ -605,7 +607,18 @@ export class ClaudeChat implements ChatProcess {
       ? { behavior: 'allow', updatedInput: input ?? {} }
       : { behavior: 'deny', message: 'The user refused this in Orchestrator.' };
     this.write({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } });
+    this.askedNoMore();
+  }
+
+  private askedNoMore(): void {
     if (this.permissions.size === 0 && this.state === 'needs_permission') this.setState(this.turnOpen || this.ownTurn ? 'working' : 'idle'); // of an agent that works on after the turn
+  }
+
+  // The CLI needs no answer to this request any more: a hook of the user's own gave it, for example.
+  private withdrawn(requestId: string): void {
+    if (!this.permissions.delete(requestId)) return;
+    this.emit({ type: 'request_closed', requestId });
+    this.askedNoMore();
   }
 
   async setModel(model: string): Promise<void | 'restart'> {
@@ -660,7 +673,7 @@ export class ClaudeChat implements ChatProcess {
 
   private write(message: Json): void {
     if (this.exited || !this.child.stdin.writable) return;
-    this.child.stdin.write(JSON.stringify(message) + '\n');
+    this.child.stdin.write(wholeJson(message) + '\n');
   }
 
   private writeUser(text: string, images: PromptImage[] = []): string {
@@ -730,6 +743,8 @@ export class ClaudeChat implements ChatProcess {
         return this.onControlResponse(m.response ?? {});
       case 'control_request':
         return this.onControlRequest(m);
+      case 'control_cancel_request':
+        return this.withdrawn(String(m.request_id));
       case 'assistant':
         return this.onAssistant(m);
       case 'stream_event':
@@ -845,6 +860,7 @@ export class ClaudeChat implements ChatProcess {
   private onUser(m: Json): void {
     if (m.isReplay) {
       // The CLI has taken this message.
+      this.echoes ||= this.untaken.has(m.uuid);
       if (m.uuid !== this.promptUuid) this.unseen.push(...[this.untaken.get(m.uuid) ?? []].flat());
       this.untaken.delete(m.uuid);
       return;
@@ -869,7 +885,10 @@ export class ClaudeChat implements ChatProcess {
 
   private onSystem(m: Json): void {
     if (typeof m.permissionMode === 'string') this.mode = m.permissionMode;
-    if (m.subtype === 'compact_boundary') return this.emit({ type: 'compacted' });
+    if (m.subtype === 'compact_boundary') {
+      this.lastContextTokens = num(m.compact_metadata?.post_tokens);
+      return this.emit({ type: 'compacted', contextTokens: this.lastContextTokens });
+    }
     if (m.subtype === 'commands_changed') return this.setCommands(toCommands(m.commands));
     if (m.subtype === 'init' && Array.isArray(m.slash_commands)) {
       // Names only (some of them aliases): keep what is already known about each command, once.
@@ -916,7 +935,9 @@ export class ClaudeChat implements ChatProcess {
       if (info.rateLimitType === 'seven_day') weekly = single;
     }
     if (fiveHour || weekly) this.emit({ type: 'limits', fiveHour, weekly });
-    if (info.status === 'rejected') {
+    // Paid extra usage goes on where the plan's limit ends.
+    const paid = info.isUsingOverage === true || info.overageStatus === 'allowed' || info.overageStatus === 'allowed_warning';
+    if (info.status === 'rejected' && !paid) {
       this.limitResetsAt = epochToIso(info.resetsAt);
       this.limitType = typeof info.rateLimitType === 'string' ? info.rateLimitType : null;
     }
@@ -968,6 +989,11 @@ export class ClaudeChat implements ChatProcess {
       error = text || (Array.isArray(m.errors) ? m.errors.join('\n') : '') || `The turn ended with ${m.subtype ?? 'an error'}.`;
       this.item({ type: 'error', text: error });
     }
+    // The prompt came while the CLI went on by itself: that is over now, and the prompt runs next.
+    if (this.ownTurn && this.turnOpen && this.echoes && this.untaken.has(this.promptUuid) && !this.interrupted) {
+      this.ownTurn = false;
+      return;
+    }
     // A message written during this turn that the CLI has not taken yet runs as another CLI turn:
     // it belongs to this prompt, so its result ends it.
     // If even the prompt itself was never echoed, this CLI does not replay messages: do not wait.
@@ -1002,7 +1028,7 @@ export class ClaudeChat implements ChatProcess {
     const odd = this.turnLines.ends();
     if (!isError && !this.interrupted) this.unreadable(...odd);
     // Before turn_end, so the core knows the chat is at its limit when the turn ends.
-    if (!this.chatOptions.noLimits && (this.limitResetsAt !== undefined || this.turn.rejected429)) {
+    if (m.is_error && !this.chatOptions.noLimits && (this.limitResetsAt !== undefined || this.turn.rejected429)) {
       const parsed = parseClaudeLimit(this.limitType, text);
       const resetsAt = this.limitResetsAt ?? parsed.resetsAt;
       this.emit({ type: 'account_limit', resetsAt, ...(parsed.model ? { model: parsed.model } : {}) });

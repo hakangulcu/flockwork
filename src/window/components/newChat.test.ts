@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WindowCommandBody } from '../../shared/protocol';
-import { nameProblem } from '../../engine/letters';
+import { nameProblem, plainName } from '../../engine/letters';
 import { nameFrom, openNewChat, takeBack, type Made, type NewChatForm } from './newChat';
 
 const form: NewChatForm = {
@@ -21,6 +21,11 @@ it('names a chat after the first line of what it should do, cut between two word
   expect(nameFrom('  Fix the login.\n\nIt fails on Safari')).toBe('Fix the login');
   expect(nameFrom('a'.repeat(60))).toHaveLength(40); // what the name field takes
   expect(nameFrom(' \n ')).toBe('');
+});
+
+it.each([['Persian', 'می\u200cخواهم'], ['a keycap', '1\ufe0f\u20e3 Plan'], ['the flag of England', '\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f} cup'], ['Hindi', 'क्\u200dष']])('a name may hold %s', (_what, name) => {
+  expect([nameProblem(name), plainName(name)]).toEqual([null, name]);
+  for (const hidden of ['a\u200cb', '1\ufe0f', 'x\u{e0067}\u{e007f}', '\u200cمی']) expect(nameProblem(hidden)).not.toBeNull();
 });
 
 it('a name that the app makes is one that the engine takes, whatever the text holds', () => {

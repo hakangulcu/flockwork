@@ -1,7 +1,7 @@
 // What can be set on a chat, for the menu in its head: each setting with its choices, what a choice sends, and why it cannot
 // be changed now. Pure.
 import { permissionLabel } from '../shared/local';
-import { usedAccount, type Chat } from '../shared/protocol';
+import { usedAccount, type AppState, type Chat } from '../shared/protocol';
 import { accountText } from './accountWords';
 import { onlyAnswers } from '../shared/ranks';
 import { Model, accountBlocked, effectiveRules, isWorking, jobsText, tok } from './model';
@@ -10,6 +10,8 @@ import type { Choice } from './slash';
 // agy 1.6.0 has no mode that asks before every shell command: its strictest ("default") asks before edits, and runs the
 // commands the user's own agy permission settings allow (git add and commit ran unasked for tester E).
 export const GEMINI_ASK_FIRST = 'Gemini asks before file edits; shell commands your agy settings allow run without asking.';
+// "It runs in Auto, …", where the company's rules do not forbid that. Else nothing.
+export const inAuto = (says: string, policy: AppState['policy']): string => (policy?.noAuto ? '' : `${says} in Auto, so it does not ask you before each command.`);
 export const ACCEPT_EDITS_NOTE = 'Accept edits lets Claude Code edit files and run simple file commands inside the folder without asking; other shell commands still ask.';
 
 export interface Setting {

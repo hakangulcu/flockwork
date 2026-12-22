@@ -34,7 +34,9 @@ it('installs a command that starts the app as Node, and removes it', () => {
 it('says what to do once the app was moved, and the moved app repairs it', () => {
   installOrch(place);
   rmSync(place.binary);
-  expect(() => execFileSync(file, ['claude'], { stdio: 'pipe' })).toThrow('press Install in its Setup again');
+  expect(() => execFileSync(file, ['claude'], { stdio: 'pipe' })).toThrow('press Install in its Settings again');
+  writeFileSync(file, readFileSync(file, 'utf8').replace('Its Settings make this file and remove it.', 'Its Setup makes this file and removes it.').replace('its Settings again', 'its Setup again'));
+  expect(lookAtOrch(place).state).toBe('installed'); // from when the page had another name: nothing to do
   const moved = { ...place, folder: home };
   expect(lookAtOrch(moved).state).toBe('outdated');
   expect(installOrch(moved).state).toBe('installed');

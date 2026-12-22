@@ -3,7 +3,7 @@
 import type { ReactNode, Ref } from 'react';
 import { permissionLabel } from '../../../shared/local';
 import type { Account, Effort, Id, ModelInfo, PermissionMode } from '../../../shared/protocol';
-import { ACCEPT_EDITS_NOTE, GEMINI_ASK_FIRST } from '../../chatSettings';
+import { ACCEPT_EDITS_NOTE, GEMINI_ASK_FIRST, inAuto } from '../../chatSettings';
 import { Choose, type Option } from '../../components/choose';
 import { Actions, Button, Check, Dialog, Field, Input, MessageBar, Select, Textarea } from '../../components/parts';
 import type { Model } from '../../model';
@@ -88,6 +88,7 @@ export function NewChatForm(p: NewChatLook) {
             <Choose start menu="Where it works" label="Place" shown={p.place.shown} value={p.place.value} options={p.place.options} onChoose={p.place.choose} />
           </div>
           {!none && <p className="q-note">{p.happens}</p>}
+          {!none && p.mode === 'auto' && <p className="q-note">{inAuto('It runs', model.app.policy)}</p>}
         </Asked>
         {none ? (
           <MessageBar

@@ -116,7 +116,7 @@ function Merge(p: EndProps) {
       return <Say name={`Nothing to ${m.way} yet`} text={`${m.branch} has no work of its own.`} below={same} />;
     case 'blocked':
       return (
-        <Say waits name={`Cannot ${m.way} yet`} text={`${m.blocker!.text.replace(/^the /, 'The ')}${m.blocker!.items.length ? ':' : '.'}`} files={m.blocker!.items} note={m.blocker!.fix} below={same}>
+        <Say waits={!coder || !['working', 'starting'].includes(coder.state)} name={`Cannot ${m.way} yet`} text={`${m.blocker!.text.replace(/^the /, 'The ')}${m.blocker!.items.length ? ':' : '.'}`} files={m.blocker!.items} note={m.blocker!.fix} below={same}>
           <Button disabled={!!doing} onClick={() => act('look', { type: 'get_merge', taskId: t.id })}>
             {doing === 'look' ? 'Checking…' : 'Check again'}
           </Button>
@@ -183,7 +183,7 @@ function Merge(p: EndProps) {
             </Button>
           )}
           {!page && (
-            <RequestButton key={m.way} requestKey={`${t.id}:${m.way}:${m.at.head}:${m.at.base}`} kind="filled" disabled={!!doing} onPress={() => act(m.way, { type: push ? 'push_task' : 'merge_task', taskId: t.id, at: m.at })}>
+            <RequestButton key={m.way} requestKey={`${t.id}:${m.way}:${m.at.head}:${m.at.base}`} kind={tests?.is === 'bad' ? 'text' : 'filled'} disabled={!!doing} onPress={() => act(m.way, { type: push ? 'push_task' : 'merge_task', taskId: t.id, at: m.at })}>
               {push ? 'Push branch' : `Merge into ${m.base}`}
             </RequestButton>
           )}
@@ -206,13 +206,15 @@ function CopyBranch({ name }: { name: string }) {
 }
 
 // One sentence, and the one who wrote the code goes on.
-function SendBack({ model, run, t, coder, lead }: EndProps) {
+function SendBack({ model, run, t, coder, lead, summary, merging }: EndProps) {
   const [text, setText] = useSession(`task:back:${t.id}`, '');
   const [sending, setSending] = useState(false);
   const c = coder ?? lead;
   const who = takerOf(c, c ? model.infoOf(c) : null);
   if (!who.to) return who.why ? <p className="t-back t-quiet">{who.why}</p> : null;
   const { to } = who;
+  const name = to.name.length > 24 ? 'its chat' : to.name;
+  const fresh = !summary && merging.m?.step === 'empty'; // nothing to send back yet
   const off = !text.trim() || sending || model.offline;
   const send = () => {
     if (off) return;
@@ -233,8 +235,8 @@ function SendBack({ model, run, t, coder, lead }: EndProps) {
       <textarea
         rows={1}
         value={text}
-        aria-label={`What ${to.name} should change`}
-        placeholder={`Not right yet? Tell ${to.name.length > 24 ? 'its chat' : to.name} what to change`}
+        aria-label={`What ${to.name} should ${fresh ? 'do' : 'change'}`}
+        placeholder={fresh ? `Tell ${name} what to do` : `Not right yet? Tell ${name} what to change`}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
@@ -243,7 +245,7 @@ function SendBack({ model, run, t, coder, lead }: EndProps) {
         }}
       />
       <Button type="submit" disabled={off}>
-        {sending ? 'Sending…' : 'Send back'}
+        {sending ? 'Sending…' : fresh ? 'Send' : 'Send back'}
       </Button>
     </form>
   );

@@ -21,7 +21,8 @@ import { DEFAULT_LOCAL_CONTEXT_WINDOW, validateLocalBaseUrl } from '../../shared
 import { IN_CHAT } from '../../shared/orch.js';
 import type { Account, LocalAccountConfig, LocalLoadedModel, LocalProbeResult, ModelInfo } from '../../shared/protocol.js';
 import { ClaudeChat, CLAUDE_MISSING, STREAM_ARGS, TESTED_CLAUDE_VERSIONS } from './claude.js';
-import { READER_SUBAGENT_HOOK, claudeArgs, claudeConfigRoot, findTranscript, hasTranscript, num, type Json } from './claude-common.js';
+import { claudeArgs, claudeConfigRoot, findTranscript, hasTranscript, type Json, num, ownPids, READER_SUBAGENT_HOOK } from './claude-common.js';
+import { listClaudeChats, readClaudeTranscript } from './claude-history.js';
 import { expandHome, findCli, parseVersion, removeDir, runCommand } from './common.js';
 import { TOOL_TIMEOUT_MS, type AccountProbe, type Adapter } from './types.js';
 
@@ -600,8 +601,17 @@ export function createLocalAdapter(options: LocalAdapterOptions = {}): Adapter {
       return findTranscript(claudeConfigRoot(account, home), sessionId, cwd)?.file ?? null;
     },
 
-    async listExisting() {
-      return [];
+    // Its own folder's sessions, so that Import can bring a removed chat back. Not one that a program outside has open: the app
+    // follows no local chat, so it would not see when that one closes.
+    async listExisting(account) {
+      if (!account.configDir) return []; // else it would be ~/.claude
+      return (await listClaudeChats(account, home, ownPids)).filter((e) => !e.openElsewhere);
+    },
+
+    // Without the cost that the CLI works out, and without a place to follow it from.
+    async readTranscript(account, sessionId) {
+      const read = account.configDir ? await readClaudeTranscript(account, home, sessionId) : null;
+      return read && { ...read, costUsd: null, cursor: null };
     },
   };
 }

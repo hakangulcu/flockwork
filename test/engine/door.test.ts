@@ -235,7 +235,7 @@ it('takes the account whose folder or home the terminal has', async () => {
 });
 
 it.each<[string, Partial<OrchStart>, string]>([
-  ['an account the app does not have', { account: 'Gemini' }, 'No Claude account of the app is called "Gemini"'],
+  ['an account the app does not have', { account: 'Gemini' }, 'No Claude account of the app is called "Gemini". Settings shows their names.'],
   ['a model the account does not have', { model: 'gpt' }, 'has no model "gpt". It has: sonnet, haiku.'],
   ['an effort the model does not have', { effort: 'max' }, 'has no effort "max"'],
   ['a folder that is not a git repository', { cwd: '/usr/share' }, 'git'],
