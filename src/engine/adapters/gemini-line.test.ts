@@ -33,6 +33,7 @@ test('knows when the line is empty, and never takes a line for empty that may no
     expect(after(key, '\x15\x15\x15')).toBe('unknown');
     expect(after(key, '\x15'.repeat(21))).toBe('empty');
   }
+  expect(after('\x1b[A', '\x1b[27u', '\x1b[1;129F', '\x1b[117;5u'.repeat(21))).toBe('empty'); // as newer terminals send them, here with Num Lock
   expect(after('\x1b[I\x1b[12;40R\x1b[<0;3;4M')).toBe('empty'); // the terminal itself
 });
 

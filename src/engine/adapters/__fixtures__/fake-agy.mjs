@@ -1,8 +1,9 @@
 // A fake `agy` for tests: `acp` serves the Agent Client Protocol from a scenario file, `models` and
 // `--version` print fixed text. Every request it gets is recorded.
 // Usage: node fake-agy.mjs <scenario.json> <agy args...>
-// Scenario: { record, sessionId, configOptions, sessions?, replay?, crash?, modelsFail?, usage?, usageFail?, usageDelayMs?, promptCapabilities?, sessionCapabilities?, afterOpen?, turns: [[step, ...], ...] }
+// Scenario: { record, sessionId, configOptions, sessions?, replay?, crash?, modelsFail?, usage?, usageFail?, usageDelayMs?, refuses?, slowTo?, promptCapabilities?, sessionCapabilities?, afterOpen?, turns: [[step, ...], ...] }
 // modelsFail: `models` prints this to stderr and exits 1. usage/usageFail/usageDelayMs: for `usage --json`.
+// refuses: the value of a config option that it does not take. slowTo: one that it takes 300 ms to answer.
 // promptCapabilities and sessionCapabilities go into initialize's agentCapabilities; afterOpen: session updates sent right after session/new
 // answers (as agy sends available_commands_update).
 // A step is { update: <session update> }, { raw: <a line as it is> }, { permission: <toolCall> } (waits for the client's answer
@@ -233,9 +234,11 @@ const app = acp
     return { configOptions, ...meta };
   })
   .onRequest('session/list', () => ({ sessions: scenario.sessions ?? [] }))
-  .onRequest('session/set_config_option', ({ params }) => {
+  .onRequest('session/set_config_option', async ({ params }) => {
     record({ kind: 'request', method: 'session/set_config_option', params });
+    if (scenario.refuses === params.value) throw new acp.RequestError(-32603, `${params.value} is turned off by your organization`);
     configOptions = configOptions.map((o) => (o.id === params.configId ? { ...o, currentValue: params.value } : o));
+    if (scenario.slowTo === params.value) await new Promise((r) => setTimeout(r, 300));
     return { configOptions };
   })
   .onRequest('session/prompt', ({ params, client }) => {

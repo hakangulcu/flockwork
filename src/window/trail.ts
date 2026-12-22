@@ -39,6 +39,12 @@ export function opensAt(trail: Trail, at: string | null = trail.at): (s: TrailSt
   return (s) => trail.steps.length <= ALL_OPEN || (alone && !s.parentId) || path.has(s.id) || s.state === 'working' || s.state === 'waiting';
 }
 
+// The folds after the trail was read again. A step keeps the fold it came with, or was given: nothing folds by itself when
+// somebody is done. The lines that stand for a run of commands are no steps, and keep theirs too.
+export function foldsAfter(was: ReadonlyMap<string, boolean>, steps: readonly TrailStep[], opens: (s: TrailStep) => boolean): ReadonlyMap<string, boolean> {
+  return new Map([...was, ...steps.map((s) => [s.id, was.get(s.id) ?? opens(s)] as const)]);
+}
+
 // Commands of one worker that stand in a row, more than a few: the step that stands for them, by the id of each.
 function runsOf(steps: readonly TrailStep[]): Map<string, TrailStep> {
   const rows = new Map<string, TrailStep[]>(); // the last row of each worker

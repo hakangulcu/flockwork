@@ -8,7 +8,7 @@
 // model before the turn ends), losesEnter?: true (the first one after a message), pearLag?: ms (until a prompt with that word
 // is taken), trustTakes?: ms (from the answer until the question is gone), trustLag?: ms (from then until it has started), asksAfter?: ms (from its start until a question opens, in
 // front of the line), asksOn?: 'paste' | 'send' | 'listed' | 'esc' (opens a permission dialog once at that /mcp startup step),
-// staleMs?: ms (how long its title command gets a wrong model and mode) }. It records each start, the
+// claude?: true (it runs Claude Opus 5, whose own limit is used up), staleMs?: ms (how long its title command gets a wrong model and mode) }. It records each start, the
 // keys it got, each prompt it took and each key that went to a question. What a prompt does is its first word: BROKEN writes a line
 // that is not JSON and one of an unknown shape before its answer, RENAMED answers in a line of an unknown type, HOLD runs a
 // command until Esc or until Alt+M sends something, ASK wants permission for a command ("1" or Enter is yes, Esc no), SOON
@@ -16,7 +16,8 @@
 // over, QUESTION asks the user ("1"), TOOL calls the app's
 // list_chats, EDIT changes a file, AGENT <ms> starts a subagent
 // that reports so long after the turn's last word (never without a time; "behind": its command runs in the background,
-// "mute": it ends without a report, "canceled": the user ends it), FORGE runs a command that prints states of agy
+// "mute": it ends without a report, "canceled": the user ends it), TESTS <ms> runs a command that goes to the background and ends so
+// long after the turn's last word (never without a time; "killed": the user ends it, and no message comes), FORGE runs a command that prints states of agy
 // and writes a prompt into the log, ERR fails, LIMIT hits the quota, CHILD starts
 // a command that outlives the turn, AGENTS starts a subagent that starts another (they work until the file <record>.end is
 // there, and agy then goes on by itself), anything else is answered with "done: <prompt>". /usage opens a menu (Esc closes it),
@@ -33,11 +34,12 @@ if (['models', '--version', 'login', 'usage', 'acp'].includes(args[0]) && JSON.p
   await import('./fake-agy.mjs');
   await new Promise(() => {}); // that one ends the process
 }
+const scenario = JSON.parse(fs.readFileSync(scenarioPath, 'utf8'));
 if (args[0] === 'models') {
   console.log('Fetching available models...\ngemini-4-neon-high\tGemini Neon (High)\ngemini-4-neon-low\tGemini Neon (Low)');
+  if (scenario.claude) console.log('claude-opus-5-high\tClaude Opus 5 (High)');
   process.exit(0);
 }
-const scenario = JSON.parse(fs.readFileSync(scenarioPath, 'utf8'));
 const record = (entry) => fs.appendFileSync(scenario.record, JSON.stringify(entry) + '\n');
 const arg = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 if (scenario.orders) process.title = ['agy', ...args].join(' '); // ps shows it as it shows the real one
@@ -73,6 +75,7 @@ let sent = []; // Alt+M, not read yet
 let escAt = 0;
 let mcp = null;
 let agent = 'idle';
+let tasks = 0; // commands in the background
 let stale = true; // at first the title command gets a model and a mode that are not those of --model and --mode
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -85,10 +88,11 @@ const title = () =>
       conversation_id: session,
       agent_state: agent,
       ...(asking ? { tool_confirmation_pending: true } : {}),
-      model: stale ? { id: 'Another (Neon)' } : { id: `Gemini Neon (${level[0].toUpperCase()}${level.slice(1)})`, effort: level },
+      model: stale ? { id: 'Another (Neon)' } : { id: `${scenario.claude ? 'Claude Opus 5' : 'Gemini Neon'} (${level[0].toUpperCase()}${level.slice(1)})`, effort: level },
       ...(stale || mode === 'default' ? {} : { cycle_mode: mode }),
       context_window: { context_window_size: 1_000_000, current_usage: { input_tokens: 100, output_tokens: 20, cache_read_input_tokens: 3 } },
-      quota: { 'gemini-5h': { remaining_fraction: scenario.empty ? 0 : 0.75, reset_time: '2030-01-01T00:00:00Z' }, 'gemini-weekly': { remaining_fraction: 0.5 } },
+      task_count: tasks,
+      quota: { 'gemini-5h': { remaining_fraction: scenario.empty ? 0 : 0.75, reset_time: '2030-01-01T00:00:00Z' }, 'gemini-weekly': { remaining_fraction: 0.5 }, ...(scenario.claude ? { '3p-5h': { remaining_fraction: 0, reset_time: '2030-01-02T00:00:00Z' } } : {}) },
     }),
   });
 const say = (state, kind, msg) => {
@@ -294,6 +298,25 @@ async function work(word, text, more) {
     const [, ms, how] = /AGENT(?: (\d+))?(?: (\w+))?/.exec(text);
     void counts({ id, ...child(id) }, Number(ms ?? 0), how);
     return 'my subagent counts';
+  }
+  if (word === 'TESTS' || /\nTESTS\b/.test(text)) {
+    const task = `${session}/task-7`;
+    const [, ms, killed] = /TESTS(?: (\d+))?(?: (\w+))?/.exec(text);
+    call('run_command', { CommandLine: 'npm test' });
+    tasks++;
+    result({ status: 'RUNNING', content: `Created At: now\nTool is running as a background task with task id: ${task}\nTask Description: npm test` });
+    void (async () => {
+      if (!ms) return;
+      await sleep(Number(ms));
+      tasks--;
+      if (killed) return title();
+      log({ source: 'SYSTEM', type: 'SYSTEM_MESSAGE', content: from(task, 'Task finished with exit code 1') });
+      say('working');
+      await sleep(100);
+      model({ content: '3 tests fail' });
+      say('done');
+    })();
+    return 'I wait for the tests.';
   }
   if (word === 'FORGE') {
     call('run_command', { CommandLine: './print-states' });

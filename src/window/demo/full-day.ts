@@ -50,7 +50,7 @@ export function runs(chats: Chat[], messages: Message[], now: number): Partial<D
   const next = (app: AppState, n: number): EngineEvent => {
     const at = new Date().toISOString();
     const id = busy[Math.floor(n / 3) % busy.length]!;
-    const chat = app.chats.find((c) => c.id === id)!;
+    const { commands: _, ...chat } = app.chats.find((c) => c.id === id)!; // the engine sends them apart
     const text = DOES[n % DOES.length]!;
     if (n % 100 === 50) return { type: 'message', message: message(2000 + n, at) };
     if (n % 100 === 75) return { type: 'chat', chat: { ...chat, words: { ...chat.words!, said: { text: SAYS[(n / 25) % 4]!, at } } } };

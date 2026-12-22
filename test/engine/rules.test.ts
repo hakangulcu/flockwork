@@ -1559,6 +1559,59 @@ describe('existing chats', () => {
     expect(all.flatMap((i) => (i.type === 'tool_call' && i.subagentOf === `${sid}-10-0` ? [i.name] : []))).toEqual(['run_command', 'send_message']);
   });
 
+  it('a turn of an outside Gemini chat that failed is over, says why once, and goes on when agy does', async () => {
+    let clock = Date.now();
+    h = await startHarness({ followPollMs: 25, openElsewhereCheckMs: 30, now: () => clock });
+    const { projectId } = await h.setup({});
+    const gem = h.account('Gemini').id;
+    const file = logOf(geminiBrainDir({ configDir: null }, h.dataDir), 'live-2');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const write = (type: string, l: object) => fs.appendFileSync(file, JSON.stringify({ type, status: 'DONE', created_at: new Date(clock).toISOString(), ...l }) + '\n');
+    const prompt = (text: string) => write('USER_INPUT', { content: `<USER_REQUEST>\n${text}\n</USER_REQUEST>` });
+    const fails = async (error: string) => {
+      write('PLANNER_RESPONSE', { status: 'ERROR', error });
+      await new Promise((r) => setTimeout(r, 300)); // read on its own
+      write('ERROR_MESSAGE', { content: error });
+    };
+    prompt('hello');
+    write('PLANNER_RESPONSE', { content: 'Hi.' });
+    h.gemini.onReadTranscript = (acc, id) => readGeminiTranscript(geminiBrainDir(acc, h.dataDir), id);
+    h.gemini.onSessionFile = (acc, id) => logOf(geminiBrainDir(acc, h.dataDir), id);
+    h.gemini.existing = [{ accountId: gem, sessionId: 'live-2', cwd: h.repo, title: 'Live', model: 'gemini-neon', lastUsedAt: new Date().toISOString(), openElsewhere: true }];
+    await h.cmd({ type: 'import_chats', projectId, taskId: null, items: [{ accountId: gem, sessionId: 'live-2' }] });
+    const chatId = h.chat('Live').id;
+    const state = (is: string) => h.waitFor(() => h.chat('Live').state === is, is);
+    const lines = async () => (await h.cmd<{ item: TranscriptItem }[]>({ type: 'get_transcript', chatId, afterSeq: 0 })).flatMap(({ item }) => ('text' in item ? [`${item.type}: ${item.text}`] : []));
+
+    prompt('check it');
+    await fails('code 429: quota');
+    await state('working');
+    await new Promise((r) => setTimeout(r, 300));
+    expect(h.chat('Live')).toMatchObject({ state: 'working', step: { text: 'Thinking' } }); // agy tries again by itself at first
+    clock += 11_000;
+    await state('idle');
+    write('PLANNER_RESPONSE', { step_index: 5, tool_calls: [{ name: 'run_command', args: { CommandLine: 'ls' } }] }); // it went through after all
+    await state('working');
+    write('GENERIC', { content: 'a.ts' });
+    write('PLANNER_RESPONSE', { content: 'Checked.' });
+    await state('idle');
+    prompt('and now');
+    await fails('no network');
+    prompt('again');
+    write('PLANNER_RESPONSE', { content: 'Done.' });
+    await vi.waitFor(async () => expect(await lines()).toContain('assistant_text: Done.'), 10_000);
+    expect((await lines()).slice(2)).toEqual([
+      'user_text: check it',
+      'error: code 429: quota',
+      'tool_result: a.ts',
+      'assistant_text: Checked.',
+      'user_text: and now',
+      'error: no network',
+      'user_text: again',
+      'assistant_text: Done.',
+    ]);
+  });
+
   it('catches up across app restart without doubles, continues cleanly in-app once closed outside, and never watches closed/removed chats', async () => {
     h = await startHarness({ followPollMs: 25, openElsewhereCheckMs: 30 });
     const { projectId } = await h.setup({});

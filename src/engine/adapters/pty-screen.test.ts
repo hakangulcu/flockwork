@@ -1,6 +1,7 @@
 import { fstatSync, readdirSync, statSync } from 'node:fs';
+import type { IPty } from 'node-pty';
 import { expect, it } from 'vitest';
-import { loadPty } from './pty-screen.js';
+import { loadPty, PtyScreen } from './pty-screen.js';
 
 it.runIf(process.platform === 'darwin')('leaves no pseudo-terminal open once what ran in it has ended: the Mac has only 511 of them', async () => {
   const { spawn } = loadPty();
@@ -38,4 +39,19 @@ it('never closes the terminal of a CLI that got the number of one that has just 
   second!.write('you\r');
   await expect.poll(() => said).toContain('got you');
   others[1]!.kill();
+});
+
+it('a CLI that is made to draw all again keeps the size it was given last, also when that comes meanwhile', async () => {
+  let draw = (_: string) => {};
+  const pty = { cols: 120, rows: 36, onData: (l: typeof draw) => (draw = l), resize: (cols: number, rows: number) => Object.assign(pty, { cols, rows }) };
+  const screen = new PtyScreen(pty as unknown as IPty, () => {});
+  draw('x'.repeat(1_300_000));
+  const after = async () => (await new Promise((r) => setTimeout(r, 100)), [pty.cols, pty.rows]);
+  screen.repaint();
+  expect([[pty.cols, pty.rows], screen.size]).toEqual([[120, 35], { cols: 120, rows: 36 }]);
+  screen.resize(71, 54);
+  expect(await after()).toEqual([71, 54]);
+  screen.repaint();
+  screen.repaint(); // a second view opened
+  expect(await after()).toEqual([71, 54]);
 });

@@ -52,28 +52,36 @@ export function markAllowAt(now: number): void {
   lastApprovedAt = now;
 }
 
-// A request as it is drawn now: its text, the size of the box that shows it, how high all of it is, and how far it is scrolled.
+// A request as it is drawn now: its text, the size of the box that shows it, how high all of it is, how far it is scrolled, and
+// how much of the box is cut off over its upper and under its lower edge, by the window or by what it stands in.
 export interface Sight {
   what: string;
   width: number;
   height: number;
   full: number;
   top: number;
+  over: number;
+  under: number;
 }
 export interface ReadTo {
   at: Sight;
-  end: boolean; // its end was in sight since it is drawn like this
+  start: boolean; // it was in sight since the text is this one
+  end: boolean; // and its end, since it is also drawn like this
   turn: number; // goes up when it is drawn anew: the hold of Allow starts again
 }
 
-// Whether he can have read it to its end. What he saw of another text, or at another size, does not count: a box that gets
-// its width late, a longer command or one more fact makes it unread, unless its end is in sight as it stands now.
+// Whether he can have read it. What he saw of another text does not count, not even its end: one more fact can stand above
+// what he sees. At another size its end must be in sight again: a box can get its width late.
 export function readOn(was: ReadTo | null, at: Sight): ReadTo {
-  const inSight = at.width > 0 && at.height > 0 && at.full - at.top - at.height < 8;
-  const same = !!was && was.at.what === at.what && was.at.width === at.width && was.at.height === at.height && was.at.full === at.full;
-  if (!same) return { at, end: inSight, turn: (was?.turn ?? 0) + 1 };
-  return was.end || !inSight ? was : { ...was, end: true };
+  const shows = at.width > 0 && at.height > 0;
+  const start = shows && at.top + at.over < 8;
+  const end = shows && at.full - at.top - at.height + at.under < 8;
+  const text = !!was && was.at.what === at.what;
+  const same = text && was.at.width === at.width && was.at.height === at.height && was.at.full === at.full;
+  if (!same) return { at, start: start || (text && was.start), end, turn: (was?.turn ?? 0) + 1 };
+  return (was.start || !start) && (was.end || !end) ? was : { ...was, start: was.start || start, end: was.end || end };
 }
+export const isRead = (read: ReadTo | null): boolean => !!read?.start && read.end;
 
 // Whether the engine took an answer; run says why it did not.
 export const taken = (sent: Promise<unknown>): Promise<boolean> => sent.then(() => true, () => false);

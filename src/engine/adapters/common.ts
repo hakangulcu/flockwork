@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { hasEnded, signalGroup, watchGroup, type Leader } from './own-group.js';
 import type { ChatProcessEvent } from './types.js';
 import { shorten } from '../../shared/checks.js';
 import { IMAGE_MAX_BYTES, megabytes, type Effort } from '../../shared/protocol.js';
@@ -79,6 +80,16 @@ export function chatEnv(): NodeJS.ProcessEnv {
   return dropClaudeCodeVars({ ...process.env });
 }
 
+// The CLI's own calls to the app (hooks, MCP) never go through the user's proxy, which would get the chat's secret. Programs read
+// one name or the other. Only when there is one: with no_proxy set, Python no longer looks at the proxy in the settings of macOS.
+export function pastProxy(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if (Object.keys(env).some((name) => /^(https?|all)_proxy$/i.test(name) && env[name])) {
+    const direct = (own: string | undefined) => (own?.trim() === '*' ? own : [own, '127.0.0.1', 'localhost'].filter(Boolean).join(','));
+    [env.no_proxy, env.NO_PROXY] = [direct(env.no_proxy || env.NO_PROXY), direct(env.NO_PROXY || env.no_proxy)];
+  }
+  return env;
+}
+
 // Where a CLI is: its path as given (when it holds a slash), else on PATH, else where its own installer puts it
 // (~/.local/bin, for claude and agy). Null when it is not there or cannot be run.
 export function findCli(command: string, home: string = os.homedir(), pathEnv: string = process.env.PATH ?? ''): string | null {
@@ -121,6 +132,7 @@ export function runCommand(
       stdio: [options.input !== undefined ? 'pipe' : 'ignore', 'pipe', 'pipe'],
       detached: true,
     });
+    void watchGroup(child);
     if (options.input !== undefined) {
       child.stdin?.on('error', () => {});
       child.stdin?.end(options.input);
@@ -139,36 +151,7 @@ export function runCommand(
       if (stopping || settled) return;
       stopping = true;
       failReason = reason;
-      const pid = child.pid;
-      const kill = async () => {
-        if (!pid) return;
-        try {
-          await killTree({ pid }, 500);
-          return;
-        } catch {
-          // Fallback when `ps` is unavailable (e.g. sandbox): signal the detached group directly.
-        }
-        const sig = (s: NodeJS.Signals) => {
-          try {
-            process.kill(-pid, s);
-          } catch {
-            try {
-              process.kill(pid, s);
-            } catch {
-              // already gone
-            }
-          }
-        };
-        sig('SIGTERM');
-        for (const until = Date.now() + 500; Date.now() < until && isPidAlive(pid); ) {
-          await new Promise((r) => setTimeout(r, 20));
-        }
-        sig('SIGKILL');
-        for (const until = Date.now() + 500; Date.now() < until && isPidAlive(pid); ) {
-          await new Promise((r) => setTimeout(r, 20));
-        }
-      };
-      void kill().finally(() => {
+      void killTree(child, 500).finally(() => {
         try {
           child.stdout?.destroy();
           child.stderr?.destroy();
@@ -255,9 +238,6 @@ export function isPidAlive(pid: number): boolean {
   }
 }
 
-// A process below which nothing may stay: its pid, or the child itself.
-type Root = { pid?: number | undefined };
-
 // The CLI and everything below it. Claude Code runs each Bash command in its own process group, so the CLI's group alone
 // misses them; and once the CLI is gone its commands cannot be found any more.
 interface Tree {
@@ -290,7 +270,8 @@ function groupsNow(): Promise<string> {
 // From one `ps` listing: signals go to the CLI's group and to every group led by one of its descendants (any other
 // descendant by pid), never to a group whose leader is not the CLI or below it. What is in the CLI's group counts as below
 // it: the CLI itself, or the shell of a user's command, may have ended before what it started.
-async function processTree(root: number): Promise<Tree> {
+async function processTree(child: Leader & { pid: number }): Promise<Tree> {
+  const root = child.pid;
   const listing = await groupsNow();
   const below = new Map<number, { pid: number; pgid: number }[]>();
   const add = (parent: number, p: { pid: number; pgid: number }) => below.set(parent, [...(below.get(parent) ?? []), p]);
@@ -306,16 +287,18 @@ async function processTree(root: number): Promise<Tree> {
     for (const p of todo) for (const c of below.get(p) ?? []) if (!tree.has(c.pid)) (tree.set(c.pid, c.pgid), next.push(c.pid));
     todo = next;
   }
-  const groups = new Set([root, ...[...tree.values()].filter((g) => g === root || tree.has(g))]);
+  const groups = new Set([root, ...[...tree.values()].filter((g) => tree.has(g))]);
   const loners = [...tree].filter(([, g]) => !groups.has(g)).map(([p]) => p);
   const pids = [root, ...tree.keys()];
+  // Who was not there once gets no signal any more: the number may go to others.
+  const targets = new Set([...groups].map((g) => -g).concat(loners));
+  const send = (signal: NodeJS.Signals | 0): void => {
+    for (const t of targets) if (!(t === -root ? signalGroup(child, signal) : trySignal(t, signal))) targets.delete(t);
+  };
   return {
-    send(signal) {
-      for (const g of groups) trySignal(-g, signal);
-      for (const p of loners) trySignal(p, signal);
-    },
+    send,
     async gone(ms) {
-      for (const until = Date.now() + ms; Date.now() < until && pids.some(isPidAlive); ) await new Promise((r) => setTimeout(r, 20));
+      for (const until = Date.now() + ms; send(0), Date.now() < until && pids.some(isPidAlive); ) await new Promise((r) => setTimeout(r, 20));
     },
   };
 }
@@ -336,12 +319,14 @@ export interface Stoppable {
 export async function stopProcess(child: Stoppable, graceMs: number, interrupt?: () => Promise<unknown>): Promise<void> {
   if (!child.pid) return;
   const running = child.exitCode === null && child.signalCode === null;
+  if (running) void watchGroup(child);
+  else if (!signalGroup(child, 0)) return;
   const exited = running ? new Promise<void>((resolve) => child.once('exit', () => resolve())) : Promise.resolve();
   const within = (ms: number, what: Promise<unknown>): Promise<unknown> => {
     let timer: NodeJS.Timeout | undefined;
     return Promise.race([what, exited, new Promise((resolve) => (timer = setTimeout(resolve, ms)))]).finally(() => clearTimeout(timer));
   };
-  const tree = await processTree(child.pid);
+  const tree = await processTree(child as Stoppable & { pid: number });
   if (interrupt) await within(INTERRUPT_WAIT_MS, interrupt().catch(() => {}));
   child.stdin?.end();
   await within(graceMs, exited);
@@ -355,9 +340,10 @@ export async function stopProcess(child: Stoppable, graceMs: number, interrupt?:
 
 // Ends a CLI that does not stop, and everything below it: SIGTERM, then SIGKILL after graceMs unless all are gone. Resolves
 // when all have ended.
-export async function killTree(child: Root, graceMs = 1_000): Promise<void> {
-  if (!child.pid) return;
-  const tree = await processTree(child.pid);
+export async function killTree(child: Leader, graceMs = 1_000): Promise<void> {
+  if (!child.pid || (hasEnded(child) && !signalGroup(child, 0))) return;
+  if (!hasEnded(child)) void watchGroup(child);
+  const tree = await processTree(child as Leader & { pid: number });
   tree.send('SIGTERM');
   await tree.gone(graceMs);
   tree.send('SIGKILL');
@@ -456,11 +442,11 @@ export function runsPrint(command: string): boolean {
   return false;
 }
 
-function trySignal(target: number, signal: NodeJS.Signals): void {
+function trySignal(target: number, signal: NodeJS.Signals | 0): boolean {
   try {
-    process.kill(target, signal);
+    return process.kill(target, signal);
   } catch {
-    // already gone
+    return false; // already gone
   }
 }
 

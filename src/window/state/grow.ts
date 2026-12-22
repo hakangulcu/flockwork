@@ -10,9 +10,10 @@ export interface Zoomed {
   is: number; // all of it
 }
 
-// now: what the page is zoomed to. Something else than `was` comes from the user.
-export function zoomFor(was: Zoomed | null, now: number, width: number): Zoomed {
-  const own = !was ? now : Math.abs(now - was.is) < 0.005 ? was.own : now === 1 ? 1 : (now * was.own) / was.is;
+// now: what the page is zoomed to. Something else than `was` comes from the user, but not right after a load (fresh): then
+// the page can say 1 for a moment.
+export function zoomFor(was: Zoomed | null, now: number, width: number, fresh = false): Zoomed {
+  const own = !was ? now : fresh || Math.abs(now - was.is) < 0.005 ? was.own : now === 1 ? 1 : (now * was.own) / was.is;
   return { own, is: own * growth(width) };
 }
 
@@ -24,7 +25,7 @@ export function growWithWindow(page: { zoom(): number; setZoom(to: number): void
   let at: Zoomed | null = typeof kept === 'number' && kept > 0 ? { own: kept, is: page.zoom() } : null;
   const look = () => {
     const now = page.zoom();
-    const next = zoomFor(at, now, outerWidth);
+    const next = zoomFor(at, now, outerWidth, performance.now() < 1000);
     if (next.own !== at?.own) write(KEY, next.own);
     if (Math.abs(next.is - now) >= 0.005) page.setZoom(next.is);
     at = next;
