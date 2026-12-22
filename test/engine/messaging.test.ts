@@ -2508,6 +2508,44 @@ describe('two chats that write to each other without a word from the user', () =
   });
 });
 
+describe('the last command of a turn that is over', () => {
+  type Ran = [command: string, code: number, more?: { by?: string; refused?: true }];
+  // What the chat's card has of it after a turn with these commands.
+  const after = async (...ran: Ran[]) => {
+    const calls = ran.map(([command], i) => ({ type: 'tool_call' as const, callId: `${h.turns.length}-${i}`, name: i % 2 ? 'run_command' : 'Bash', input: i % 2 ? { CommandLine: command } : { command }, subagentOf: ran[i]![2]?.by ?? null }));
+    h.scripts.set('Chat', () => {
+      for (const [i, [, code, more]] of ran.entries()) {
+        h.proc('Chat').emit({ type: 'item', item: calls[i]! });
+        h.proc('Chat').emit({ type: 'item', item: { type: 'tool_result', callId: calls[i]!.callId, ok: !code, text: more?.refused ? 'The user refused this in Orchestrator.' : '', ...(code && !more?.refused ? { exitCode: code } : {}) } });
+      }
+      return 'done';
+    });
+    const n = h.turns.length;
+    await h.cmd({ type: 'send', chatId: h.chat('Chat').id, text: `turn ${n}` });
+    await h.waitFor(() => h.turns.length > n && !['working', 'starting'].includes(h.chat('Chat').state), 'the end of its turn');
+    return h.chat('Chat').failedCommand ?? null;
+  };
+
+  it('is told when it failed and was not run again with success, until the next message, and over a restart', async () => {
+    h = await startHarness();
+    await h.setup({ Chat: 'Claude Work' });
+    expect(await after(['npm test', 1], ['npm test', 0])).toBeNull();
+    expect(await after(['npm test', 1], ['npm test', 0, { by: 'agent' }])).toBeNull(); // an agent of its did
+    expect(await after(['ls nowhere', 2], ['npm test', 0], ['npm run lint', 1, { by: 'agent' }])).toBeNull(); // not its last one, nor its own
+    expect(await after(['rm notes.md', 1, { refused: true }])).toBeNull(); // it never ran
+    expect(await after(['cat a.log | grep -c Error', 1])).toBeNull(); // found nothing: an answer
+    expect(await after(['npm run build', 0], ['npm test', 1])).toBe('npm test');
+    const { dataDir } = h;
+    await h.close(true);
+    h = await startHarness({ dataDir });
+    expect(h.chat('Chat').failedCommand).toBe('npm test');
+    expect(await after()).toBeNull();
+    expect(await after(['true', 1])).toBe('true');
+    await h.cmd({ type: 'run_shell', chatId: h.chat('Chat').id, command: 'true' });
+    await h.waitFor(() => !h.chat('Chat').failedCommand, 'the user ran it again');
+  });
+});
+
 describe('what the user hears', () => {
   const notifies = (title: string) => h.events.filter((e) => e.type === 'notify' && e.title === title);
 

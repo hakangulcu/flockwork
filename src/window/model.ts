@@ -46,9 +46,9 @@ export const COLOR_WORDS: Record<Account['look']['color'], string> = { blue: 'Vi
 
 // How a chat shows, everywhere: its dot (a colour and a shape of its own, see .ui-sign in parts.css), one word on cards and in
 // lists, and the words of its tooltip. Four groups (working, needs you, waits for another chat, done), and what went wrong
-// or was stopped.
-export type Sign = 'offline' | 'starting' | 'working' | 'you' | 'quiet' | 'chat' | 'unread' | 'done' | 'new' | 'limit' | 'crashed' | 'stopping' | 'stopped';
-export type Shape = 'offline' | 'starting' | 'working' | 'waiting' | 'blocked' | 'unread' | 'done' | 'new' | 'limit' | 'crashed' | 'paused';
+// or was stopped. problem: it ended, but not all of it went well (Model.outcome).
+export type Sign = 'offline' | 'starting' | 'working' | 'you' | 'quiet' | 'chat' | 'unread' | 'done' | 'problem' | 'new' | 'limit' | 'crashed' | 'stopping' | 'stopped';
+export type Shape = 'offline' | 'starting' | 'working' | 'waiting' | 'blocked' | 'unread' | 'done' | 'problem' | 'new' | 'limit' | 'crashed' | 'paused';
 export const SIGNS: Record<Sign, { dot: Shape; word: string; label: string }> = {
   offline: { dot: 'offline', word: 'Not known', label: 'State not known while disconnected' },
   starting: { dot: 'starting', word: 'Starting', label: 'Starting' },
@@ -58,6 +58,7 @@ export const SIGNS: Record<Sign, { dot: Shape; word: string; label: string }> = 
   chat: { dot: 'blocked', word: 'Waits', label: 'Waits for another chat' },
   unread: { dot: 'unread', word: 'Not read', label: 'Done, not read yet' },
   done: { dot: 'done', word: 'Done', label: 'Done' },
+  problem: { dot: 'problem', word: 'Problem', label: 'Done, with a problem' },
   new: { dot: 'new', word: 'New', label: 'New: no message yet' },
   limit: { dot: 'limit', word: 'Limit', label: 'Account limit reached' },
   crashed: { dot: 'crashed', word: 'Crashed', label: 'Crashed' },
@@ -100,6 +101,7 @@ export const troubleOf = (c: Chat): string | null => (c.state === 'crashed' ? `$
 
 // The same for the agents of a chat that failed: another one makes it news again.
 const agentsFailed = (c: Chat) => (c.agents ?? []).filter((a) => a.state === 'failed');
+export const failedAgents = (chats: readonly Chat[]): number => chats.reduce((n, c) => n + agentsFailed(c).length, 0);
 const failedOf = (c: Chat): string | null => (agentsFailed(c).length ? `${c.id} ${agentsFailed(c).map((a) => a.id).join()}` : null);
 
 // The troubles the user has seen: those still there, and those of the chat they look at. The same list when nothing changed.
@@ -165,13 +167,29 @@ export const describeTool = (name: string, input: unknown): string => describe(n
 // What a permission request is for, after "wants to", and one that is no longer open.
 export const wantsTo = (tool: string): string => (tool === 'Bash' ? 'run a command' : tool === GIVE_WORK ? 'give another chat work' : tool === GO_ON ? 'go on writing to another chat' : `use ${tool}`);
 export const askedTo = (tool: string, input: unknown): string =>
-  OWN_REQUESTS.includes(tool) ? `Asked you: ${inputText(input)}` : `Asked to ${tool === 'Bash' ? 'run' : 'use'} ${inputText(input)}`;
+  OWN_REQUESTS.includes(tool) ? `Asked you: ${inputText(tool, input)}` : `Asked to ${tool === 'Bash' ? 'run' : `use ${tool}:`} ${inputText(tool, input)}`;
 
-export function inputText(input: unknown): string {
+// The tools with which a CLI itself changes a file: Claude's, then agy's. Only of these the app knows what their words mean:
+// what a tool of another server does with a "path" and a "content", its name says, and all that it gets.
+const FILE_TOOLS = new Set(['Write', 'Edit', 'MultiEdit', 'write_to_file', 'replace_file_content', 'multi_replace_file_content', 'edit_file']);
+
+// The file that a request wants to change.
+export function fileOf(tool: string, input: unknown): string | null {
+  if (!FILE_TOOLS.has(tool)) return null;
+  // Claude: file_path. agy 1.6.0: Path (or TargetFile).
   const i = (input ?? {}) as Record<string, unknown>;
-  if (typeof i.question === 'string' && Object.keys(i).length === 1) return i.question;
-  if (typeof i.command === 'string') return i.command;
-  if (typeof i.file_path === 'string') return i.file_path;
+  return [i.file_path, i.filePath, i.path, i.Path, i.TargetFile, i.AbsolutePath].find((x): x is string => typeof x === 'string') ?? null;
+}
+
+// What a request is about: the question, the command or the file, else all that the tool gets.
+export function inputText(tool: string, input: unknown): string {
+  const i = (input ?? {}) as Record<string, unknown>;
+  if (OWN_REQUESTS.includes(tool) && typeof i.question === 'string') return i.question;
+  if ((tool === 'Bash' || tool === 'run_command') && typeof i.command === 'string') return i.command;
+  return fileOf(tool, input) ?? allOf(input);
+}
+
+export function allOf(input: unknown): string {
   try {
     return JSON.stringify(input);
   } catch {
@@ -394,11 +412,11 @@ export function lineDiff(a: string, b: string): DiffRow[] {
 
 // What an ask-first Write or Edit would do to its file: a Write's first lines, an Edit's lines out and in.
 export function writePreview(tool: string, input: unknown, first = 8): { path: string | null; edit: boolean; head: DiffRow[]; rest: DiffRow[]; total: number } | null {
-  if (!/write|edit|create|replace/i.test(tool)) return null;
+  if (!FILE_TOOLS.has(tool)) return null;
+  const path = fileOf(tool, input);
   const i = (input ?? {}) as Record<string, unknown>;
   const str = (...xs: unknown[]) => xs.find((x): x is string => typeof x === 'string');
-  // Claude: file_path, old_string, new_string, content. agy 1.6.0: Path (or TargetFile), Target, Replacement, CodeContent.
-  const path = str(i.file_path, i.filePath, i.path, i.notebook_path, i.Path, i.TargetFile, i.AbsolutePath) ?? null;
+  // Claude: old_string, new_string, content. agy 1.6.0: Target, Replacement, CodeContent.
   const pairs = (Array.isArray(i.edits) ? (i.edits as Record<string, unknown>[]) : [i]).flatMap((e) => {
     const was = str(e?.old_string, e?.oldString, e?.old_text, e?.Target, e?.TargetContent);
     const now = str(e?.new_string, e?.newString, e?.new_text, e?.newText, e?.Replacement, e?.ReplacementContent);
@@ -644,6 +662,24 @@ export class Model {
     if (sign === 'chat') return this.waitsFor(c);
     if (sign === 'limit' && c.limitModel) return `${modelLimitLabel(c.limitModel)} limit`;
     return SIGNS[sign].label;
+  }
+  // What went wrong in the work of these chats (a task's, a project's, or one alone), as far as the app knows it for sure:
+  // agents that failed, and a last command that did. '' when nothing did, and as long as one of them works or needs the user:
+  // then that is what counts. What a chat writes about its work is never read. It stays until the chat gets its next message,
+  // also once the user has seen it; what was merged is settled.
+  problem(chats: readonly Chat[]): string {
+    if (chats.some((c) => isWorking(c) || this.needsYou(c))) return '';
+    const over = chats.filter((c) => ['done', 'unread'].includes(this.sign(c)) && !this.task(c.taskId)?.merged);
+    const agents = failedAgents(over);
+    const commands = [...new Set(over.flatMap((c) => c.failedCommand ?? []))];
+    const [first] = commands;
+    const ran = commands.length > 1 ? `${commands.length} commands` : first && (first.length > 32 ? `${first.slice(0, 31).trimEnd()}…` : first).replace(/\s+/g, ' ');
+    return agents || ran ? `${[agents && `${agents} ${agents === 1 ? 'agent' : 'agents'}`, ran].filter(Boolean).join(' and ')} failed` : '';
+  }
+  // How it shows with that told apart from work that ended well: the sign, its word and its words in full.
+  outcome(c: Chat): { is: Shape; word: string; label: string } {
+    const problem = this.problem([c]);
+    return problem ? { is: SIGNS.problem.dot, word: SIGNS.problem.word, label: `Done, ${problem}` } : { is: this.dot(c), word: this.word(c), label: this.label(c) };
   }
   // What it does, for a place that shows the word already.
   does(c: Chat): string {

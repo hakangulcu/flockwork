@@ -12,15 +12,19 @@ export interface ProjectTab {
   id: Id;
   name: string;
   found?: boolean; // only there while a chat is open in its folder
-  is: 'working' | 'done' | 'new' | 'offline';
+  is: 'working' | 'waiting' | 'problem' | 'done' | 'new' | 'offline';
+  says?: string; // in words, when something went wrong
   needs: number; // chats that need the user
 }
 
 export const tabsOf = (model: Model, projects: readonly Project[]): ProjectTab[] =>
   projects.map((p) => {
     const chats = model.chats.filter((c) => c.projectId === p.id && model.live(c));
-    const is = model.offline ? 'offline' : chats.some((c) => isWorking(c) && !model.needsYou(c)) ? 'working' : chats.length ? 'done' : 'new';
-    return { id: p.id, name: p.name, found: p.found, is, needs: chats.filter((c) => model.needsYou(c)).length };
+    const needs = chats.filter((c) => model.needsYou(c)).length;
+    const problem = model.problem(chats);
+    // The tick only where nothing is left to look at.
+    const is = model.offline ? 'offline' : chats.some((c) => isWorking(c) && !model.needsYou(c)) ? 'working' : needs ? 'waiting' : problem ? 'problem' : chats.length ? 'done' : 'new';
+    return { id: p.id, name: p.name, found: p.found, is, needs, ...(is === 'problem' ? { says: `Done, ${problem}` } : {}) };
   });
 
 const needText = (n: number) => `${n} ${n === 1 ? 'needs' : 'need'} you`;
@@ -159,7 +163,7 @@ export function TopBar(props: {
         })
       }
     >
-      {p && p.is !== 'new' && <Sign is={p.is} title={p.is === 'working' ? 'A chat works here' : undefined} />}
+      {p && p.is !== 'new' && <Sign is={p.is} title={p.is === 'working' ? 'A chat works here' : p.says} />}
       <span>{name}</span>
       {p && p.needs > 0 && <Count n={p.needs} />}
     </button>
