@@ -319,9 +319,11 @@ export class DemoEngine implements Connection {
       case 'ignore_called':
         this.updateChat(body.chatId, { called: this.chat(body.chatId)?.called?.filter((x) => x.sessionId !== body.sessionId) });
         return null;
-      case 'close_need':
-        this.updateChat(body.chatId, { needs: this.chat(body.chatId)?.needs?.filter((n) => n.id !== body.needId) });
+      case 'close_need': {
+        const { needs, words } = this.chat(body.chatId) ?? {};
+        this.updateChat(body.chatId, { needs: needs?.filter((n) => n.id !== body.needId), ...(words?.ends?.id === body.needId ? { words: { ...words, ends: undefined } } : {}) });
         return null;
+      }
       case 'remove_chat': {
         const c = this.chat(body.chatId) ?? this.app.removedChats.find((x) => x.id === body.chatId);
         if (!c) throw new Error('No such chat.');
