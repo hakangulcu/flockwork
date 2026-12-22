@@ -2537,7 +2537,7 @@ export class Engine {
       });
     // The accounts with room that the rules of this chat allow. Two Gemini accounts of one address have one limit.
     const elsewhere = (chat: Chat, model: string | null) => {
-      const rules = this.rulesFor(chat.projectId, chat.taskId);
+      const rules = this.rulesOf(chat);
       const own = account.provider === 'claude' ? claudeModelKey(chat.model, account.models) : null;
       const room = [...this.accounts.values()].filter((a) =>
         a !== account && a.provider !== 'local' && !this.cannotRun(a) && !accountRefusal(rules, a) && !this.readings.accountFull(a.id).full && !this.readings.modelFull(a.id, model).full &&
