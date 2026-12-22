@@ -1,6 +1,7 @@
 // Pure item list, filtering, and ranking for the Cmd+K command palette.
 // Safety rule: palette items only navigate or invoke non-approval window actions — never approve a permission.
 import type { Account, Id, Project } from '../shared/protocol';
+import { fold } from '../shared/text';
 import type { Section } from './components/Settings';
 import { Model, isWorking, type Shape } from './model';
 import { chatsText, taskSummary } from './taskFold';
@@ -170,8 +171,8 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
 const KIND_RANK: Record<PaletteKind, number> = { chat: 0, task: 1, project: 2, action: 3 };
 
 function matchScore(item: PaletteItem, query: string, words: string[]): number | null {
-  const lbl = item.label.toLowerCase();
-  const hay = `${lbl} ${item.sub.toLowerCase()} ${item.keywords.toLowerCase()}`;
+  const lbl = fold(item.label);
+  const hay = `${lbl} ${fold(item.sub)} ${fold(item.keywords)}`;
   if (!words.every((w) => hay.includes(w))) return null;
   if (lbl === query) return 0;
   if (lbl.startsWith(query)) return 1;
@@ -183,7 +184,7 @@ function matchScore(item: PaletteItem, query: string, words: string[]): number |
 }
 
 export function filterPalette(items: readonly PaletteItem[], rawQuery: string): PaletteItem[] {
-  const q = rawQuery.trim().toLowerCase();
+  const q = fold(rawQuery).trim();
   const words = q.split(/\s+/).filter(Boolean);
   if (!words.length) {
     return [...items].sort((a, b) => {

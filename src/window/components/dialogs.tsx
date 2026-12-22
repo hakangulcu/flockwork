@@ -5,6 +5,7 @@ import type { OrchestratorBridge } from '../../main/bridge';
 import type { Account, Effort, ExistingChat, Id, ImportChatFailure, ImportChatItem, ImportChatsResult, PermissionMode, Project, RepoEntry, WindowCommandBody } from '../../shared/protocol';
 import { permissionLabel } from '../../shared/local';
 import { onlyAnswers } from '../../shared/ranks';
+import { holds } from '../../shared/text';
 import { leftWords, problemOf } from '../accountWords';
 import { ACCEPT_EDITS_NOTE, GEMINI_ASK_FIRST } from '../chatSettings';
 import { Model, accountBlocked, ago, effectiveRules, isRunning, modelLabelOf, shortPath } from '../model';
@@ -415,17 +416,14 @@ export function ImportDialog({ model, projectId, run, onClose, onOpened }: {
       (accountFilter === 'all' || x.accountId === accountFilter),
   ).length;
 
-  const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+  const fits = holds(filter);
   const found =
     list === null
       ? null
       : eligible.filter((x) => {
           if (scope === 'project' && proj && x.projectId !== proj) return false;
           if (accountFilter !== 'all' && x.accountId !== accountFilter) return false;
-          if (!words.length) return true;
-          const accName = model.account(x.accountId).name;
-          const hay = `${x.title} ${x.cwd} ${x.branch ?? ''} ${accName}`.toLowerCase();
-          return words.every((w) => hay.includes(w));
+          return !fits || fits(`${x.title} ${x.cwd} ${x.branch ?? ''} ${model.account(x.accountId).name}`);
         });
 
   const selectedItems = eligible.filter((x) => selected.has(chatKey(x)));
