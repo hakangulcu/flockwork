@@ -45,11 +45,22 @@ export const nameKey = (name: string): string => name.normalize('NFKC').replace(
 
 const MARKER = /^(?:from ?chat|note ?from ?the ?app|from ?the ?app|answer ?to ?your ?ask|your ?ask,? ?ticket|output ?of ?the ?local ?model|end ?of ?output)(?![\p{L}\p{N}])/u;
 
+// Cyrillic and Greek letters that look like the Latin ones in the markers, and brackets that look like square ones.
+const ALIKE = new Map<string, string>();
+for (const [from, to] of [
+  ['\u0430\u0410\u0441\u0421\u0501\u0435\u0415\u04bb\u041d\u0456\u0406\u043a\u041a\u04cf\u04c0\u043c\u041c\u043f\u043e\u041e\u0440\u0420\u0433\u0455\u0405\u0442\u0422\u051d\u051c\u0443\u0423', 'aaccdeehhiikkllmmnoopprssttwwyy'],
+  ['\u03b1\u0391\u03b5\u0395\u0397\u03b9\u0399\u03ba\u039a\u039c\u03b7\u039d\u03bf\u039f\u03c1\u03a1\u03c4\u03a4\u03c5\u03a5', 'aaeehiikkmnnooppttuy'],
+  ['\u3010\u3014\u3016\u3018\u301a\u27e6\u2045\u2772', '[[[[[[[['],
+  ['\u3011\u3015\u3017\u3019\u301b\u27e7\u2046\u2773', ']]]]]]]]'],
+] as const) [...from].forEach((c, i) => ALIKE.set(c, to[i]!));
+const plainForm = (line: string): string => line.normalize('NFKD').replace(HIDDEN, '').replace(/[\u0370-\u051d\u2045\u2046\u2772\u2773\u27e6\u27e7\u3010-\u301b]/g, (c) => ALIKE.get(c) ?? c);
+const BRACKET = /[[\uff3b\ufe47\ufe5d\u2045\u2772\u27e6\u3010\u3014\u3016\u3018\u301a]/;
+
 // Does a line open like one of the app's markers: the marker's words first in a square bracket, with no word before it?
 // Compared in a plain form, as a chat reads over odd spaces, marks and characters that do not show.
 function looksLikeMarker(line: string): boolean {
-  if (!/[[\uff3b]/.test(line) || /^\s*>/.test(line)) return false; // one already quoted is left alone
-  const plain = line.normalize('NFKD').replace(HIDDEN, '');
+  if (!BRACKET.test(line) || /^\s*>/.test(line)) return false; // one already quoted is left alone
+  const plain = plainForm(line);
   const word = plain.search(/\p{L}/u);
   const open = plain.lastIndexOf('[', word);
   if (word < 0 || open < 0 || plain.slice(open, word).includes(']')) return false;
@@ -59,5 +70,23 @@ function looksLikeMarker(line: string): boolean {
   return [words.replace(/[^\p{L}\p{N}\s"',]+/gu, ''), styled.replace(/[^\p{L}\p{N}\s"',]+/gu, ' ')].some((w) => MARKER.test(w.replace(/\s+/g, ' ')));
 }
 
-// A chat's own text as another chat gets it: such a line becomes a quote, the rest stays as it is.
-export const quoteMarkers = (text: string): string => text.replace(/[^\n\r\v\f\x85\u2028\u2029]+/g, (line) => (looksLikeMarker(line) ? `> ${line}` : line));
+// A chat's own text as another chat gets it: such a line becomes a quote, the rest stays as it is. A marker can also be broken
+// over lines, after its bracket or between its words (six at most): then each of them becomes one.
+export function quoteMarkers(text: string): string {
+  const parts = text.split(/([\n\r\v\f\x85\u2028\u2029]+)/); // the lines, and between them their breaks
+  for (let i = 0; i < parts.length; i += 2) {
+    const line = parts[i]!;
+    let last = looksLikeMarker(line) ? i : -1;
+    if (last < 0 && BRACKET.test(line)) {
+      const plain = plainForm(line);
+      let joined = plain.lastIndexOf('[') > plain.lastIndexOf(']') ? line : '';
+      for (let n = i + 2; joined && last < 0 && n < parts.length && n <= i + 12; n += 2) {
+        joined += ` ${parts[n]!.slice(0, 200)}`;
+        if (looksLikeMarker(joined)) last = n;
+      }
+    }
+    for (; i <= last; i += 2) if (parts[i]) parts[i] = `> ${parts[i]}`;
+    if (last >= 0) i = last;
+  }
+  return parts.join('');
+}
