@@ -231,11 +231,14 @@ export interface ImportedTranscriptEntry {
   use?: Used; // of the reply that it is a part of
   peer?: PeerLine; // Claude: a message this chat sent to, or got from, another Claude chat with Claude Code's own messaging
   within?: true; // the user wrote it while the chat worked: no turn begins with it
+  starts?: string; // Claude: this chat started another one in the Claude app: the id that one has there
 }
 
 // One side of a message between two Claude chats outside the app (Claude Code's SendMessage). msgId is the same on both
 // sides. sent: `to` is the recipient's name as the sender gave it. received: `fromPid` and `fromSocket` name the sender's
 // process, `fromName` its name.
+// app: the id that the other chat has in the Claude app (claude-app.ts). A message that went through that app names no
+// process, and nothing on its two sides is the same but the text: apart is true, and msgId is that of the one side.
 export interface PeerLine {
   msgId: string;
   side: 'sent' | 'received';
@@ -243,6 +246,8 @@ export interface PeerLine {
   fromPid?: number;
   fromSocket?: string;
   fromName?: string;
+  app?: string;
+  apart?: true;
   summary: string | null;
   text: string;
 }
