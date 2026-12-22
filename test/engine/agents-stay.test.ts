@@ -1,7 +1,8 @@
 // What the agents of a chat brought back stays with it for the day: past its next message, and over a restart of the app.
 import { afterEach, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
-import { PROTOCOL_VERSION, type ChatAgent, type EngineEvent, type TranscriptItem } from '../../src/shared/protocol.js';
+import { PROTOCOL_VERSION, type Chat, type ChatAgent, type EngineEvent, type TranscriptItem } from '../../src/shared/protocol.js';
+import { AgentTree } from '../../src/engine/agents.js';
 import { startHarness, type Harness } from './harness.js';
 
 let h: Harness | undefined;
@@ -85,4 +86,31 @@ it('tells a window at each step of the chat only that its agents are as it has t
   expect(steps).toBeGreaterThan(20);
   expect(large).toBeLessThanOrEqual(1); // when the oldest left
   ws.close();
+});
+
+it('lets only those go whose day is over, also when others ended while the chat was open in a terminal', async () => {
+  let now = Date.now();
+  h = await startHarness({ now: () => now, quietCheckMs: 20 });
+  await h.setup({ Lead: 'Claude Work' });
+  h.scripts.set('Lead', (text, ctx) => {
+    const n = Number(/agent (\d)/.exec(text)![1]);
+    run(n, n + 1, (item) => ctx.emit({ type: 'item', item }));
+    return 'done';
+  });
+  const ids = () => h!.chat('Lead').agents?.map((a) => a.id).join(' ');
+  await turn('Start agent 0');
+  now += HOUR;
+  await turn('Start agent 1');
+  // As the follower tells it while the chat is open outside: it has a tree of its own.
+  const { id } = h.chat('Lead');
+  const engine = h.engine as unknown as { chats: Map<string, Chat>; endedAgents: { into(t: AgentTree, id: string): void }; tellAgents(c: Chat, t: AgentTree): void };
+  const tree = new AgentTree(() => new Date(now).toISOString());
+  engine.endedAgents.into(tree, id);
+  now += HOUR;
+  run(7, 8, (item) => tree.follow(item));
+  engine.tellAgents(engine.chats.get(id)!, tree);
+  expect(ids()).toBe('a0 a1 a7');
+  now += 22.1 * HOUR;
+  await h.waitFor(() => !ids()?.includes('a0'), 'the first leaves');
+  expect(ids()).toBe('a1 a7');
 });

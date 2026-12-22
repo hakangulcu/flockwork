@@ -3965,7 +3965,7 @@ export class Engine {
           const chat = this.chats.get(id);
           if (!chat) continue;
           const tree = this.outside.treeOf(id) ?? this.runtimes.get(id)?.agents;
-          tree?.tidy(this.iso());
+          if (tree) this.endedAgents.into(tree, id); // it may lack those that ended elsewhere
           if (tree?.shown) tree.on(chat);
           else this.endedAgents.show(chat);
           this.emit({ type: 'chat', chat: { ...chat } });

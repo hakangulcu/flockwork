@@ -400,7 +400,8 @@ export class OutsideFollower {
     entry.agy?.agents.close();
     const tree = (entry.agy ?? entry.claude)?.tree;
     const chat = this.deps.getChat(chatId);
-    if (tree?.stop() && chat) this.deps.tellAgents(chat, tree);
+    // When the app closes, they work on.
+    if (!this.deps.closing() && tree?.stop() && chat) this.deps.tellAgents(chat, tree);
   }
 
   // A turn of the app begins: what the session file gets from here on is the app's. The session may have no id yet: a new

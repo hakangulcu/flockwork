@@ -545,6 +545,28 @@ it('shows the agents of a chat in a terminal, those that ran before it was found
   expect(h.chat(name).agents!.find((x) => x.id === 'b')).toMatchObject({ result: 'The docs are built' });
 });
 
+it('takes no agent of a terminal for failed because the app was closed while it worked', async () => {
+  const dir = repo('code/app');
+  const name = 'Fix the login';
+  const chat = (...l: Record<string, unknown>[]) => write(fileOf('s-1', dir), ...l);
+  chat(said(dir, 'u1', name), calls('c-a', 'Agent', { description: 'x' }), launched('c-a'));
+  const a = agentOf('s-1', dir, 'a', { toolUseId: 'c-a' });
+  a.does(runs('a-1', 'npm run lint'));
+  await openLong('s-1', dir);
+  await start();
+  await h.waitFor(() => h.chat(name), 'the chat');
+  await saw(name, ['- > a: working, Running npm run lint']);
+  await h.close(true);
+  a.does(gave('a-1', 'ok'));
+  a.is({ finished: true });
+  chat(over('a', 'completed', 'Lint is clean'), answered('u2', 'All fine.'));
+  const later = new Date(Date.now() + 3_000).toISOString(); // the next order comes after that end
+  chat({ ...said(dir, 'u3', 'Now the docs'), timestamp: later }, { ...answered('u4', 'Done.'), timestamp: later });
+  await start();
+  await looks();
+  expect(agents(name)).not.toContain('- > a: failed');
+});
+
 it('gives an agent to the order that caused it, however late it begins: of a workflow, or called again, also before the app found the chat', async () => {
   const dir = repo('code/app');
   const name = 'Hunt the faults';
