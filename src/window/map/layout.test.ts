@@ -275,8 +275,9 @@ describe('map layout', () => {
     const times: string[] = [];
     for (const n of [100, 200, 300]) {
       const { i, msgs } = randomMap(n * 7, n);
-      // The best of some runs: the limit is for the code, not for how busy the machine is.
-      const best = (f: () => void) => Math.min(...Array.from({ length: 10 }, () => ((t) => (f(), performance.now() - t))(performance.now())));
+      // The best of some runs, in the processor's time: the limit is for the code, not for how busy the machine is.
+      const spent = () => ((t) => (t.user + t.system) / 1_000)(process.cpuUsage());
+      const best = (f: () => void) => Math.min(...Array.from({ length: 10 }, () => ((t) => (f(), spent() - t))(spent())));
       const full = best(() => lay(i, msgs));
       const board = placeMap(i, AREA);
       const more = [...msgs, msg(i.chats[3]!.id, i.chats[n - 2]!.id)];
