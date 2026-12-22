@@ -3,7 +3,7 @@
 import type { Chat, Id, Message, Project, Task } from '../../shared/protocol';
 import { gist } from '../exchanges';
 import { preview } from '../markdown';
-import { Model, asksThere, foundPlace, inputText, isQuiet, isWorking, span, wantsTo, writePreview, type Shape } from '../model';
+import { Model, asksThere, fileOf, foundPlace, inputText, isQuiet, isWorking, span, wantsTo, type Shape } from '../model';
 import { agentsText, chatsText, countsOf } from '../taskFold';
 import { formsOf, isOpen } from './card';
 import type { MapArea, MapChat } from './layout';
@@ -46,8 +46,8 @@ export function saysOf(model: Model, c: Chat, drawn = false): string {
   if (isQuiet(c)) return `Nothing new for ${span(model.now - Date.parse(c.quietSince!))}`;
   const p = model.infoOf(c).open[0];
   if (p) {
-    const path = writePreview(p.tool, p.input)?.path;
-    return `Wants to ${path ? `change ${path.split('/').at(-1)}` : p.tool === 'Bash' ? `run ${inputText(p.input)}` : wantsTo(p.tool)}`;
+    const path = fileOf(p.tool, p.input);
+    return `Wants to ${path ? `change ${path.split('/').at(-1)}` : p.tool === 'Bash' ? `run ${inputText(p.tool, p.input)}` : wantsTo(p.tool)}`;
   }
   if (asksThere(c)) return `Asks you in ${foundPlace(c, 'its')}`;
   const failed = drawn ? 0 : model.failed(c); // else its agents say it

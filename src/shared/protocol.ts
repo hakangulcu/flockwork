@@ -372,6 +372,9 @@ export interface Chat {
   // The agents its CLI runs, and the ones they started, in the order they started. Missing: none. Those that ended stay
   // until the chat gets its next message. Not kept on disk: they end with their CLI.
   agents?: ChatAgent[];
+  // Its last turn is over, and this is the last command of it: it failed, and nothing in that turn ran it again with success.
+  // Until the chat gets its next message. Null or missing: none, or the app does not know, as of what ran outside.
+  failedCommand?: string | null;
   // The command the user runs in its folder now (run_shell); null or missing = none. It ends with the app.
   shell?: { id: Id; command: string; since: IsoTime } | null;
   // How its CLI runs: 'screen': on a screen of its own, as in a terminal (open_screen); 'plain': without one. Null or
@@ -508,7 +511,8 @@ export type TranscriptItem =
   | { type: 'tool_call'; callId: string; name: string; input: unknown; subagentOf: string | null }
   // images: images the tool returned; diffs: the files an edit tool changed
   // refused: the session file says that the user refused it in the CLI
-  | { type: 'tool_result'; callId: string; ok: boolean; text: string; images?: ImageRef[]; diffs?: FileDiff[]; refused?: true }
+  // exitCode: a command ran and ended with this, which is not 0. Missing: it went well, never ran, or the CLI did not say
+  | { type: 'tool_result'; callId: string; ok: boolean; text: string; images?: ImageRef[]; diffs?: FileDiff[]; refused?: true; exitCode?: number }
   // agentId, kind: with 'started', as the CLI gives them; text: with 'done', its answer. An agent that ended can start again.
   | { type: 'subagent'; callId: string; status: 'started' | 'progress' | 'done' | 'failed'; description: string; agentId?: string; kind?: string; text?: string }
   | { type: 'permission_request'; requestId: string; tool: string; input: unknown }
