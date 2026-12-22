@@ -16,7 +16,7 @@ const [NEAR, TALKED, NAME] = [7, 24, 19]; // px between two cards, between two t
 const [ABOVE, BELOW, SIDE] = [18, 100, 32]; // px that stay free
 const ASIDE = 0.275 / NAMES; // how much of the way that he moved a card to the side is left here
 
-export const newNames = (): NamesView => ({ key: '', box: [0, 0, 0, 0], heads: new Map(), over: false });
+export const newNames = (): NamesView => ({ key: '', box: [0, 0, 0, 0], heads: new Map(), over: false, lettering: null });
 
 // Below the name stands only what he has to know.
 export function wordOf(c: Chat): [string, 'waits' | 'failed' | 'vendor'] | null {

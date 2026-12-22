@@ -23,7 +23,7 @@ const CUTS = [0.84, 0.8, 0.76, 0.72, 0.68]; // how small a map is drawn that is 
 const [ROOF, FOOT, EDGE] = [22, 88, 24]; // px that stay free below the sentence, above the lower edge, at the sides
 
 // What the map wants to show by itself: all of it if that can be read, else the part that he needs, with letters that he can read.
-function wanted(m: Model): Look {
+export function wanted(m: Model): Look {
   if (m.byName) return lookAtNames(m);
   const f = fitted(m);
   return isCut(m) ? part(m) : f;
@@ -211,6 +211,7 @@ export function settle(m: Model, soft = false): void {
   const { byName } = m;
   m.byName = null;
   for (const c of m.chats) c.kept = 0;
+  if (!soft) m.lettering = null;
   const [was, alive]: [Look, boolean] = [[m.k, m.tx, m.ty], m.alive];
   m.alive = false;
   m.rows = 0; // its size is chosen without the list
