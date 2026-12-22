@@ -5,7 +5,7 @@ import { workingAgents } from '../agents';
 import { countsOf } from '../taskFold';
 import { LINE } from './layout';
 
-export const CLUSTER = 7; // so many are a cluster
+const CLUSTER = 7; // so many are a cluster
 const LEVELS = 3; // of a tree; what is deeper is counted
 export const DOT = 12;
 const DOT_COLS = 11; // what the narrowest card has room for
@@ -66,5 +66,6 @@ export const footIn = (c: Chat, room: number): Foot | undefined => feetOf(c).fin
 
 export function countsText(agents: readonly ChatAgent[]): string {
   const { done, failed } = countsOf(agents);
+  if (done === agents.length) return done > 1 ? 'all done' : 'done';
   return [failed && `${failed} failed`, done && `${done} done`].filter(Boolean).join(', ');
 }

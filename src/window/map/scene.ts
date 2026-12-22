@@ -9,7 +9,7 @@ import type { MapArea, MapChat } from './layout';
 import { feetOf, linesOf } from './tray';
 
 const MIN = 60_000;
-export const QUIET_AFTER = 10 * MIN; // nothing for so long: an area folds, a chat outside tasks is only counted
+const QUIET_AFTER = 10 * MIN; // nothing for so long: an area folds, a chat outside tasks is only counted
 const TALK_FOR = 15 * MIN; // a line between two chats goes so long after their last message
 const MOST_TALKS = 6;
 
@@ -24,7 +24,7 @@ const WANTS = {
   limit: { is: 'limit', word: 'At its limit' },
   needs: { is: 'waiting', word: 'Needs you' },
 } as const satisfies Record<string, { is: Shape; word: string }>;
-export type Want = keyof typeof WANTS;
+type Want = keyof typeof WANTS;
 const RANK = Object.keys(WANTS) as Want[];
 
 export function wantOf(model: Model, c: Chat): Want | null {
@@ -61,7 +61,7 @@ function restsSince(model: Model, c: Chat): number | null {
   if (wantOf(model, c) || !['done', 'new', 'unread', 'stopped'].includes(model.sign(c))) return null;
   return Math.max(...[c.lastTurnAt, c.closedAt, c.createdAt].map((at) => (at ? Date.parse(at) : 0)));
 }
-export const isAtRest = (model: Model, c: Chat): boolean => model.now - (restsSince(model, c) ?? Infinity) >= QUIET_AFTER;
+const isAtRest = (model: Model, c: Chat): boolean => model.now - (restsSince(model, c) ?? Infinity) >= QUIET_AFTER;
 
 /* ---------- the areas ---------- */
 

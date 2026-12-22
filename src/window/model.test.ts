@@ -302,6 +302,18 @@ describe('the window', () => {
     expect(new Model({ ...s.app!, chats: [outsideWorking] }, {}, new Set(), NOW).infoOf(outsideWorking).doing).toBe('Running vitest');
   });
 
+  it('draws again only the cards that an event is about', () => {
+    const news = (after: ClientState) => {
+      const [was, now] = [s, after].map((x) => new Model(x.app!, x.transcripts, new Set(), NOW, x.answered)) as [Model, Model];
+      return now.chats.filter((c) => c !== was.chat(c.id) || !now.showsSame(was, c)).map((c) => c.id);
+    };
+    const message: Message = { id: 'new', from: 'c-tlead', to: 'c-tcode', kind: 'ask', text: 'x', replyTo: null, status: 'queued', reason: null, at };
+    expect(news(reduce(s, { type: 'message', message }))).toEqual(['c-tcode']);
+    expect(news(add(s, { type: 'assistant_text', text: 'x' }))).toEqual(['c-tcode']);
+    expect(news(setState(s, 'idle'))).toEqual(['c-tcode']);
+    expect(news({ ...s, app: { ...s.app! } })).toEqual([]);
+  });
+
   it('marks read a chat that finishes while its panel is open, and only while the window shows', () => {
     const done = chats.map((c) => (c.id === 'c-cli' ? { ...c, state: 'finished_unread' as const, unread: true } : c));
     expect(readNow(done, 'c-cli', true)).toEqual(['c-cli']);

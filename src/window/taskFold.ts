@@ -40,11 +40,6 @@ export function taskSummary(model: Model, chats: readonly Chat[]): TaskSummary {
   return { dot, border, needCount: needs.length, badCount: crashed.length + limited.length, working, agents, alerts };
 }
 
-// Short reason shown in a folded task's alert strip beside the chat name.
-export function alertReason(model: Model, c: Chat): string {
-  return model.infoOf(c).doing.replace(/^Needs you:\s*/i, '');
-}
-
 // Consistent chat-count label and tooltip wording across sidebar, folded cards, and project cards.
 export const chatsText = (n: number) => `${n} ${n === 1 ? 'chat' : 'chats'}`;
 export const agentsText = (n: number) => `${n} ${n === 1 ? 'agent' : 'agents'}`;

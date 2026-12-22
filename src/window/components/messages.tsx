@@ -63,7 +63,7 @@ function Title({ model, m, view }: { model: Model; m: Message; view?: string }) 
 const ROWS = 40; // drawn at once; "Show older" adds as many
 
 // What was said here, the newest first: on all projects between them, else to or from a chat of this one.
-export function saidIn(model: Model, view: string): Exchange[] {
+function saidIn(model: Model, view: string): Exchange[] {
   const proj = (id: Side) => (id === 'user' ? null : (model.named(id)?.projectId ?? null));
   return model.exchanges.filter((e) => {
     const m = (e.ask ?? e.answer)!;

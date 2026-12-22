@@ -94,14 +94,14 @@ export interface Board {
 
 export const EDGE = 40; // between the map and the edge of the window
 export const GAP = 24; // between areas
-export const PAD = 20;
+const PAD = 20;
 export const CARD_H = 64;
-export const HEAD_H = 24;
-export const TREE_Y = PAD + HEAD_H + 20;
-export const BAND_H = 32; // the last line of an area: what can be done, or what its chats write to others
+const HEAD_H = 24;
+const TREE_Y = PAD + HEAD_H + 20;
+const BAND_H = 32; // the last line of an area: what can be done, or what its chats write to others
 const TAIL = 16 + BAND_H + 16;
 const SLIM_H = 56;
-export const OFFER_H = 156;
+const OFFER_H = 156;
 const COL = 172; // about how wide a column is, with the gap after it
 const LEAST = 188; // the narrowest card
 const MOST = 4; // cards side by side in one tree; more go in a second row
@@ -110,13 +110,13 @@ const GY = 32; // from a card down to the ones it manages
 const CHAIN = 24; // the same, where they stand under each other
 const INDENT = 24;
 export const LINE = 28; // an agent
-export const TREE_HEAD = 48; // the title of an unfolded tree of agents, and the room around it
+const TREE_HEAD = 48; // the title of an unfolded tree of agents, and the room around it
 const TREE_COL = 240;
 const BUS = 12; // the line to a card comes from this far above it
 const STRETCH = 96; // an area reaches down to the one below when that is no further than this
 const DENSE = 2 * LEAST + G + 2 * PAD + GAP; // the least room for two cards side by side in an area
 const FAR_W = 290;
-export const FAR_H = 68;
+const FAR_H = 68;
 
 // Most tasks take three columns and the chats outside tasks two: one left over would stay empty.
 export const columnsOf = (width: number) => {

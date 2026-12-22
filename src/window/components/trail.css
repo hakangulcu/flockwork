@@ -41,6 +41,5 @@
 .who .trail-go{margin-left:auto}.turn .trail-go,.dim.end .trail-go{margin-left:var(--s8);font-family:var(--font)}
 .ln1.mine{position:relative}.ln1.mine .trail-go{position:absolute;right:0;top:-2px;background:var(--screen);font-family:var(--font);opacity:0}.ln1.mine:is(:hover,:focus-within) .trail-go{opacity:1}
 .ch p .trail-go{height:20px;margin:0 calc(-1*var(--s8))}
-.nb .t{position:relative}.nb .t .trail-go{position:absolute;right:-4px;top:50%;translate:0 -50%;background:var(--card);opacity:0}.node:is(:hover,:focus-within,.sel) .trail-go{opacity:1}
 .cv [data-key].here>*{animation:trail-here 2s ease-out}@keyframes trail-here{from{background:var(--pick)}}
 @media (prefers-reduced-motion:reduce){.cv [data-key].here>*{background:var(--pick)}}
