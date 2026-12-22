@@ -40,7 +40,7 @@ afterEach(async () => {
 
 const start = async (more: Parameters<typeof startHarness>[0] = {}) => {
   const accounts = ACCOUNTS.map((a) => (a.name === 'Claude Personal' ? { ...a, configDir: path.join(home, '.claude-personal') } : a));
-  h = await startHarness({ home, dataDir: path.join(home, 'data'), accounts, processes: () => (lookedAt++, processes), openElsewhereCheckMs: 20, followPollMs: 20, now: () => clock, ...more });
+  h = await startHarness({ home, dataDir: path.join(home, 'data'), accounts, processes: () => processes, openElsewhereCheckMs: 20, followPollMs: 20, now: () => clock, ...more });
 };
 const folder = (name: string) => {
   fs.mkdirSync(path.join(home, name), { recursive: true });
@@ -83,12 +83,11 @@ async function open(sid: string, cwd: string, args = '', record: Record<string, 
 }
 const chats = () => h.chats();
 const projectOf = (name: string) => h.engine.snapshot().projects.find((p) => p.id === h.chat(name)?.projectId);
-let lookedAt = 0; // how often the app has asked what runs
 // The app looks at least twice from beginning to end, also at the files that it follows.
 const looks = async () => {
-  const [from, since] = [lookedAt, Date.now()];
+  const [from, since] = [h.listings.asked, Date.now()];
   await new Promise((r) => setTimeout(r, 100));
-  await h.waitFor(() => lookedAt >= from + 4 || (lookedAt === from && Date.now() - since > 250), 'some looks'); // none when open chats do not show
+  await h.waitFor(() => h.listings.asked >= from + 4 || (h.listings.asked === from && Date.now() - since > 250), 'some looks'); // none when open chats do not show
 };
 // Also at a session that had no place in the app before.
 const newLooks = () => ((clock += 31_000), looks());
