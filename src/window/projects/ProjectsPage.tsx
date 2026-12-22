@@ -11,7 +11,7 @@ import { sameThing, type Thing } from '../side/thing';
 import { kept as same } from '../state/same';
 import { useSession } from '../state/session';
 import { moved } from '../state/tabs';
-import { columnsOf, dayOf, fitted, flat, goesOn, type Column, type Piece, type Rest, type TalkRow } from './columns';
+import { columnsOf, dayOf, fitted, flat, type Column, type Piece, type Rest, type TalkRow } from './columns';
 import { openOf, type Act, type Kept } from './kept';
 import { wingOf, type Dot } from './wing';
 import './projects.css';
@@ -327,7 +327,7 @@ const sinceOf = (at: string, now: number) => dayOf(at, now, clock).replace('Yest
 function Head({ c, now, folded, offline, act }: { c: Column; now: number; folded?: boolean; offline: boolean; act: Doing }) {
   const all = flat(c.pieces);
   const limits = all.filter((x) => x.is === 'limit').length;
-  const says = offline ? 'Not known' : goesOn(c) || (limits && !c.asks.length ? `${limits === 1 ? '1 chat' : `${limits} chats`} at ${limits === 1 ? 'its' : 'their'} limit` : '');
+  const says = offline ? 'Not known' : atWorkWords(c) || (limits && !c.asks.length ? `${limits === 1 ? '1 chat' : `${limits} chats`} at ${limits === 1 ? 'its' : 'their'} limit` : '');
   return (
     <header
       className="pj-head"
@@ -373,7 +373,7 @@ function Head({ c, now, folded, offline, act }: { c: Column; now: number; folded
 // Of one that is only a head: its question, else what goes on there, else the last word.
 function HeadSays({ c, now, offline, act }: { c: Column; now: number; offline: boolean; act: Doing }) {
   const ask = c.asks[0];
-  const works = goesOn(c);
+  const works = atWorkWords(c);
   const last = c.last;
   const failed = c.failed > 0 && <b>{c.failed} failed</b>;
   if (ask)

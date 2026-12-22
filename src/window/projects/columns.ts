@@ -274,12 +274,6 @@ export function fitted(pieces: readonly Piece[], room: number): { pieces: readon
 
 /* ---------- in words ---------- */
 
-const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
-export function goesOn({ chats, agents }: { chats: number; agents: number }): string {
-  const who = [chats && many(chats, 'chat'), agents && many(agents, 'agent')].filter(Boolean).join(' and ');
-  return who && `${who} at work`;
-}
-
 // 14:05 today, else the day.
 export function dayOf(at: IsoTime, now: number, clock: (at: IsoTime) => string): string {
   const [then, today] = [new Date(at), new Date(now)];
