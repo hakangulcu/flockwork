@@ -244,19 +244,19 @@ const Needs = memo(function Needs({ cards, room, act }: { cards: NeedCard[]; roo
   );
 });
 
-// Whether a text is cut off where it stands: until that is known it counts as cut.
+// Whether a text is cut off where it stands: until that is known it counts as cut. "See what" and "Less" put another
+// element in its place, so it is the element that is watched; one that is gone or hidden has no size and says nothing.
 function useCut(text: string) {
-  const ref = useRef<HTMLParagraphElement>(null);
+  const [el, ref] = useState<HTMLParagraphElement | null>(null);
   const [cut, setCut] = useState(true);
   useLayoutEffect(() => {
-    const el = ref.current;
     if (!el) return setCut(true);
-    const look = () => setCut(el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1);
+    const look = () => setCut(!el.clientWidth || el.scrollHeight > el.clientHeight + 1 || el.scrollWidth > el.clientWidth + 1);
     look();
     const ro = new ResizeObserver(look);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [text]);
+  }, [el, text]);
   return [ref, cut] as const;
 }
 
