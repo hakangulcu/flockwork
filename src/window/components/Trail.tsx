@@ -8,7 +8,7 @@ import { Model, askedTo, clock, shortPath, tok } from '../model';
 import { agentAnswers, buildRows, diffStats, toolName, windowRange, type Row, type ToolCall } from '../rows';
 import { callKind } from '../../shared/trail';
 import type { Connection } from '../state/client';
-import { FILTERS, STATE_DOT, STATE_WORDS, courseOf, didOf, inFolder, isPart, isRun, lineOf, opensAt, took, trailLines, verbOf, whyFailed, workText, type CourseLine, type TrailFilter, type TrailLine } from '../trail';
+import { FILTERS, STATE_DOT, STATE_WORDS, courseOf, didOf, foldsAfter, inFolder, isPart, isRun, lineOf, opensAt, took, trailLines, verbOf, whyFailed, workText, type CourseLine, type TrailFilter, type TrailLine } from '../trail';
 import { DiffView, Img, Long, type Run } from './chat';
 import { Icon } from './icons';
 import { Markdown } from './Markdown';
@@ -99,8 +99,7 @@ export function TrailView(props: { model: Model; conn: Connection; run: Run; of:
   const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(new Map());
   const { trail, error, now } = useTrail(conn, of, (next) => {
     const opens = opensAt(next, props.at);
-    // A step keeps the fold it came with, or was given: nothing folds by itself when somebody is done.
-    setFolds((was) => new Map(next.steps.map((s) => [s.id, was.get(s.id) ?? opens(s)])));
+    setFolds((was) => foldsAfter(was, next.steps, opens));
     setPicked((p) => p ?? next.at);
   });
   const box = useRef<HTMLElement>(null);
@@ -424,7 +423,8 @@ function Detail({ model, conn, run, of, trail, step, now, onHistory, onOpenChat,
       gone = true;
       clearTimeout(timer);
     };
-  }, [conn, of, rows, growing, whole]);
+    // Its state: the answer to a question comes without another line of the step.
+  }, [conn, of, rows, step.state, whole]);
 
   const part = isPart(step);
   const letter = step.kind === 'said' && step.by !== 'user'; // words of another chat
