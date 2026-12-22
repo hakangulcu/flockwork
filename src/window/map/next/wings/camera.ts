@@ -1,5 +1,6 @@
 // How one looks at the map: at all of it, as near as it fits, until the hand takes over. A small map is shown in a closer way
 // before its words get small. The sentence at the top left stays free.
+import { farKey } from './beyond';
 import { bend } from './calm';
 import { bounds, layout } from './layout';
 import { calm, clamp, level, mix, wide, type Look, type Model } from './model';
@@ -235,6 +236,8 @@ function follow(m: Model): void {
   if (o?.is === 'agent') reveal(m, o.x, o.y, 170, covered);
   else if (o) reveal(m, o.X, o.Y, half(m), covered);
   else if (t) reveal(m, Math.max(t.a.X, t.b.X), (t.a.Y + t.b.Y) / 2, half(m), covered);
+  const far = m.beyond.find((f) => farKey(f) === id);
+  if (far) reveal(m, far.here.X, far.here.Y, half(m), covered);
 }
 const roomOf = (m: Model) => `${m.VW} ${m.VH}`;
 // wide: half of its width on the map.

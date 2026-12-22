@@ -42,7 +42,7 @@ export function AgentSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing,
     return (
       <Frame s={s} thing={thing} name="This agent is no longer listed" who={who}>
         <Body thing={thing}>
-          <p className="s-none">Agents leave the list when their chat gets a new order. What it brought is in the chat.</p>
+          <p className="s-none">What it brought is in the chat.</p>
         </Body>
         {foot}
       </Frame>

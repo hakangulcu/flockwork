@@ -11,6 +11,7 @@ import { IconButton, Menu, type MenuItem } from '../../../components/parts';
 import { useOpenTrail } from '../../../components/TrailButton';
 import { ToolInput } from '../../../components/writePreview';
 import { chatItems } from '../../chatItems';
+import { nameIn } from '../../../../shared/says';
 import { overOf, type Over, type OverActs } from './state';
 import './over.css';
 
@@ -58,7 +59,7 @@ function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
   const reply = (answers: Record<string, string> | null) => says(answers ? Object.values(answers).join(', ') : 'Go on without an answer', () => acts.onReply(c.id, ask!.requestId, answers));
   if (answer !== null) return <Told>{answer}</Told>;
   return (
-    <div className="ov" data-is={tone} role="group" aria-label={`${c.name} ${SAYS[tone]}`}>
+    <div className="ov" data-is={tone} role="group" aria-label={`${nameIn(c, acts.model.task(c.taskId))} ${SAYS[tone]}`}>
       {said && <Said old>{said}</Said>}
       {word && <p className="ov-word">{word}</p>}
       {text && <p className="ov-text">{text}</p>}
@@ -123,22 +124,25 @@ function More({ acts, c }: { acts: OverActs; c: Chat }) {
   );
 }
 
-// All of what it asks for. A long one scrolls, and Allow takes a press only once he has seen its end.
+// All of what it asks for. A long one scrolls, and Allow takes a press only once he has seen its end, and only while it is in
+// sight. The map gives the card its width a frame after it was made (wings/index.tsx): before that the lines are not yet broken.
 function Whole({ onSeen, children }: { onSeen(on: boolean): void; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const look = () => {
     const el = box.current!;
-    if (el.clientHeight && el.scrollHeight - el.scrollTop - el.clientHeight < 8) onSeen(true);
+    const wide = !!el.closest<HTMLElement>('.wings-ask')?.style.width;
+    onSeen(wide && el.clientHeight > 0 && el.scrollHeight - el.scrollTop - el.clientHeight < 8);
   };
   useLayoutEffect(() => {
     look();
     const ro = new ResizeObserver(look);
     ro.observe(box.current!);
+    ro.observe(box.current!.firstElementChild!);
     return () => ro.disconnect();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="ov-whole" ref={box} tabIndex={0} role="region" aria-label="All that it asks for" onScroll={look}>
-      {children}
+      <div>{children}</div>
     </div>
   );
 }

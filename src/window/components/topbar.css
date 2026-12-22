@@ -8,6 +8,7 @@ html.electron .tb-lights{visibility:hidden} /* the Mac draws its own there */
 .tb-tabs button{display:flex;align-items:center;gap:var(--s8);flex:none;padding:2px var(--s12) 0;border-bottom:2px solid transparent;color:var(--second);white-space:nowrap;touch-action:none}
 .tb-tabs button:hover{color:var(--text)}.tb-tabs button[aria-selected=true]{border-color:var(--link);color:var(--text);font-weight:600}
 .tb-tabs button.found:not([aria-selected=true]){color:var(--faint)}.tb-tabs button.held{background:var(--hover);color:var(--text);cursor:grabbing}
+.tb-tabs button.cut:not(:focus-visible){opacity:0;pointer-events:none}
 .tb-tabs button>span:not(.tb-count){max-width:220px;overflow:hidden;text-overflow:ellipsis}
 .tb-count{flex:none;min-width:20px;padding:0 6px;border-radius:var(--r-round);background:var(--needs-tint);color:var(--needs);font-size:var(--rare);font-weight:600;line-height:20px;text-align:center}
 .tb-all{display:flex;align-items:center;flex:none}

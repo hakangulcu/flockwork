@@ -1,5 +1,6 @@
 // Where all of it stands: him, then who he leads, then whom they lead, from left to right; the agents of a chat left and right of
 // it. Each frame asks this again: it says where each wants to be and moves him a step nearer. Nobody moves until room is needed.
+import { farRoom, pick } from './beyond';
 import { brief, calmWings } from './calm';
 import { HALVES, MIN, WINGS, calm, clamp, countOf, ease, isLive, level, mix, lerp, one, talkOf, wide, type Agent, type Came, type Card, type Chat, type Half, type Model } from './model';
 import { agentCurve, at, half, winged } from './paths';
@@ -111,6 +112,7 @@ function cameOf(m: Model, c: Chat): number {
 export function layout(m: Model): void {
   m.moving = false;
   newest(m);
+  pick(m);
   for (const a of m.agents) ease(m, a, 'app', 1, 5);
   for (const c of m.chats) {
     const row = c.parent ? c.parent.kids : m.roots;
@@ -124,6 +126,7 @@ export function layout(m: Model): void {
     ease(m, c, 'h', c.t.h, 7);
     wings(m, c);
     fold(m, c);
+    farRoom(m, c);
   }
 
   if (m.held) hold(m);
@@ -186,17 +189,24 @@ function place(m: Model): void {
   });
   // His chats stand in one line, close below each other. Those they lead stand at the right, each group below the one before.
   const x = Math.max(...line.map((r) => r.ext.L), 0);
+  // Among many chats the leads do not wait for the group beside the one above: more of them are in sight.
   let [below, right] = [-Infinity, -Infinity];
+  const many = m.chats.length > one(m, 'many');
   line.forEach((q, i) => {
     const kids = led(q);
     q.broken = false;
     const s = kids.reduce((sum, o, j) => sum + (j ? o.gp! : 0) + o.sU + o.sD, 0);
+    const wing = winged(m, q, 'R');
+    const gp = i ? q.gp! : 0;
     q.X = x;
-    q.Y = i ? Math.max(below + q.gp! + q.U, kids.length ? right + q.gp! + s / 2 : -Infinity) : 0;
+    q.Y = i ? Math.max(below + gp + q.U, wing || (kids.length && !many) ? right + gp + Math.max(wing ? q.U : 0, many ? 0 : s / 2) : -Infinity) : 0;
     below = q.Y + q.D;
-    if (!kids.length) return;
-    stack(kids, q.X + reach(q), q.Y);
-    right = q.Y + s / 2;
+    if (kids.length) {
+      const y = Math.max(q.Y, right + gp + s / 2);
+      stack(kids, q.X + reach(q), y);
+      right = y + s / 2;
+    }
+    if (wing) right = Math.max(right, q.Y + q.D);
   });
   stand(m, line, (c) => {
     [c.X, c.Y] = [0, 0];
