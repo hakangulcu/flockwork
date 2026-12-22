@@ -1,5 +1,5 @@
 // The small parts of the new language, for the map, Home and All projects. Values: values.css. No state, no data of the app.
-import { useEffect, useRef, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import type { Provider } from '../../shared/protocol';
 import './values.css';
 import './parts.css';
@@ -73,36 +73,19 @@ export const Time = ({ at, children }: { at: string | number; children?: ReactNo
   </time>
 );
 
-/* ---------- the side that opens at the right ---------- */
+/* ---------- lines of a list ---------- */
 
-export function Side({ who, title, about, onShut, children }: { who?: ReactNode; title: string; about?: ReactNode; onShut(): void; children?: ReactNode }) {
-  const body = useRef<HTMLDivElement>(null);
-  useEffect(() => void body.current?.scrollTo(0, 0), [title]);
-  return (
-    <aside className="c-side" aria-label={title}>
-      <header>
-        <button className="c-shut" onClick={onShut} aria-label="Close">
-          ×
-        </button>
-        {who}
-        <h2>{title}</h2>
-        {about && <p>{about}</p>}
-      </header>
-      <div className="c-side-body" ref={body}>
-        {children}
-      </div>
-    </aside>
-  );
-}
+// 14:05 for today, "12 Dec" for what is older.
+const whenOf = (at: string | number) => (new Date(at).toDateString() === new Date().toDateString() ? clockOf(at) : new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }));
 
-// A line of a list with its time. more: what stands under it, quieter.
-export function Row({ at, by, more, onOpen, children }: { at: string | number; by?: ReactNode; more?: ReactNode; onOpen?: () => void; children: ReactNode }) {
+// A line of a list with its time. more: what stands under it, quieter. plain: it holds more than words.
+export function Row({ at, by, more, plain, onOpen, children }: { at: string | number; by?: ReactNode; more?: ReactNode; plain?: boolean; onOpen?: () => void; children: ReactNode }) {
   const inside = (
     <>
-      <Time at={at} />
+      <Time at={at}>{whenOf(at)}</Time>
       <div>
         {by}
-        <p>{children}</p>
+        {plain ? children : <p>{children}</p>}
         {more && <p className="c-more">{more}</p>}
       </div>
     </>

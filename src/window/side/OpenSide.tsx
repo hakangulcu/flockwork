@@ -1,20 +1,47 @@
-// What stands at the right of a page: one thing, near. The same frame for all: who, what, where, then its body, then what he can
-// do now. It lies over the page's right edge, so that nothing of the page moves when it opens.
-import type { ReactNode } from 'react';
-import { clampSize, type Limits } from '../state/sizes';
-import { Splitter } from '../components/Splitter';
+// What stands at the right of a page: one thing, near. It lies over the page's right edge, so that nothing of the page moves.
+import type { KeyboardEvent } from 'react';
+import { AgentSide } from './AgentSide';
+import { ChatSide } from './ChatSide';
+import { AgentsSide, OlderSide, TeamSide, YouSide } from './ListSide';
+import { TalkSide } from './TalkSide';
+import type { SideProps } from './parts';
+import { keyOf, type Thing } from './thing';
 import './side.css';
 
-export const SIDE = 700; // 80 columns of a terminal, or a good line of text
-export const sideRoom = (width: number): Limits => ({ min: Math.min(SIDE, width), max: Math.max(Math.min(SIDE, width), width - 320) });
-export const sideWide = (wanted: unknown, width: number): number => clampSize(wanted, SIDE, sideRoom(width));
-
-export function Frame({ name, width, room, onWidth, head, children }: { name: string; width: number; room: Limits; onWidth(width: number | null): void; head: ReactNode; children?: ReactNode }) {
+export function OpenSide({ thing, ...s }: SideProps & { thing: Thing | null }) {
+  if (!thing) return null;
   return (
-    <aside className="c-side" style={{ width }} aria-label={name}>
-      <Splitter edge="left" label="Width of what is open" size={width} limits={room} onSize={onWidth} />
-      <header>{head}</header>
-      {children}
-    </aside>
+    <div className="s-all" onKeyDown={leaveField}>
+      <Shown key={keyOf(thing)} s={s} thing={thing} />
+    </div>
   );
+}
+
+function Shown({ s, thing }: { s: SideProps; thing: Thing }) {
+  const c = 'chatId' in thing || thing.kind === 'chat' ? s.model.chat(thing.kind === 'chat' ? thing.id : thing.chatId) : undefined;
+  switch (thing.kind) {
+    case 'chat':
+      return c && <ChatSide s={s} thing={thing} c={c} />;
+    case 'agent':
+      return c && <AgentSide s={s} thing={thing} c={c} />;
+    case 'team':
+      return c && <TeamSide s={s} thing={thing} c={c} />;
+    case 'talk':
+      return <TalkSide s={s} thing={thing} />;
+    case 'you':
+      return <YouSide s={s} thing={thing} />;
+    case 'older':
+      return <OlderSide s={s} thing={thing} />;
+    default:
+      return <AgentsSide s={s} thing={thing} />;
+  }
+}
+
+// Esc in a field that holds words leaves only the field: they stay in it. From an empty one it goes on to App, one step back.
+function leaveField(e: KeyboardEvent) {
+  const el = e.target as HTMLElement;
+  if (e.key !== 'Escape' || e.defaultPrevented || e.nativeEvent.isComposing || !el.matches('textarea, input') || !(el as HTMLTextAreaElement).value || el.closest('.xterm')) return;
+  e.preventDefault();
+  e.stopPropagation();
+  (el.closest('.c-side')?.querySelector<HTMLElement>('.scroll') ?? el).focus({ preventScroll: true });
 }

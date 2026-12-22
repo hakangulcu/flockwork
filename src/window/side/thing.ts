@@ -39,18 +39,9 @@ export function chatsOf(model: Model, t: Thing): Chat[] {
   return ids.flatMap((id) => model.named(id) ?? []);
 }
 
-// Still there to be shown: a chat that was removed, or an agent that went with its chat's next message, is not.
-export function isThere(model: Model, t: Thing): boolean {
-  switch (t.kind) {
-    case 'chat':
-      return !!model.chat(t.id);
-    case 'talk':
-      return !!model.named(t.a) && !!model.named(t.b);
-    case 'agent':
-      return !!model.chat(t.chatId)?.agents?.some((a) => a.id === t.agentId);
-    case 'team':
-      return !!model.chat(t.chatId)?.agents?.some((a) => t.agentIds.includes(a.id));
-    default:
-      return true;
-  }
+// Still there to be shown. An agent goes with its chat's next message; what he reads of it stays (AgentSide.tsx).
+export function isThere(model: Pick<Model, 'chat' | 'named'>, t: Thing): boolean {
+  if (t.kind === 'chat') return !!model.chat(t.id);
+  if (t.kind === 'talk') return !!model.named(t.a) && !!model.named(t.b);
+  return !('chatId' in t && t.chatId) || !!model.chat(t.chatId);
 }
