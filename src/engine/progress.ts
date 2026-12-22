@@ -33,7 +33,7 @@ interface TaskState {
 
 interface ChatState {
   round: number;
-  calls: Map<string, { kind: 'file' | 'commit' | 'command' | 'tool'; command: string; text: string }>;
+  calls: Map<string, { kind: 'file' | 'commit' | 'command' | 'tool'; command: string; text: string; at: number }>;
   same: Map<string, { times: number; result: string; text: string }>;
   steps: number;
   edits: boolean; // it changed files before, so its order is no reading
@@ -45,7 +45,7 @@ export interface Stall {
 }
 
 const CHECK = /(?:^|[\s/:])(?:vitest|jest|mocha|pytest|rspec|phpunit|ctest|tsc|mypy|pyright|eslint|e2e|tests?|typecheck|lint|build|check|verify)(?=$|[\s:;&|])/;
-const NOTHING_NEW = /nothing (?:added )?to commit|no changes added|already up[ -]to[ -]date|everything up-to-date|is up to date/i;
+const COMMITTED = /^\[[^\]\n]* [0-9a-f]{7,40}\] (.+)/m; // what git says of a commit that it made: [branch 1a2b3c4] Fix it
 const COUNTS = /\b\d+ (?:passed|failed|passing|failing|errors?|warnings?)\b/g;
 
 const cut = (text: string): string => (text.length > TEXT ? `${text.slice(0, TEXT - 1)}…` : text);
@@ -73,6 +73,7 @@ export class Progress {
   constructor(
     private readonly chat: (id: Id) => Pick<Chat, 'taskId'> | undefined,
     kept: Iterable<[Id, Kept]> = [],
+    private readonly unsure: (taskId: Id, chatId: Id, since: number) => void = () => {}, // a command may have made a commit, and does not say so
   ) {
     for (const [id, last] of kept) this.task(id).last = last;
   }
@@ -143,7 +144,7 @@ export class Progress {
       const command = String(toolArgs(item.input).command ?? toolArgs(item.input).CommandLine ?? '');
       const kind = callKind(item.name, command.length > 2 * TAIL ? { command: `${command.slice(0, TAIL)}\n${command.slice(-TAIL)}` } : item.input);
       if (isReading(kind) || kind === 'agent' || kind === 'message' || kind === 'quiet') return null;
-      keep(this.of(chatId, taskId).calls, item.callId, { kind, command: plain(command), text: kind === 'file' ? editedFile(item.input) : item.name });
+      keep(this.of(chatId, taskId).calls, item.callId, { kind, command: plain(command), text: kind === 'file' ? editedFile(item.input) : item.name, at });
     } else if (item.type === 'tool_result') {
       const c = this.of(chatId, taskId);
       const call = c.calls.get(item.callId);
@@ -153,10 +154,12 @@ export class Progress {
         return made('file', (item.diffs?.[0]?.path ?? call!.text).split('/').at(-1)!);
       }
       if (!call) return null;
-      if (call.kind === 'commit' && item.ok && !NOTHING_NEW.test(item.text)) {
+      const commit = call.kind === 'commit' && item.ok && COMMITTED.exec(item.text)?.[1];
+      if (commit) {
         c.edits = true;
-        return made('commit', /^\[[^\]\n]+\] (.+)/m.exec(item.text)?.[1] ?? cut(call.command));
+        return made('commit', commit);
       }
+      if (call.kind === 'commit' && item.ok) this.unsure(taskId, chatId, call.at);
       c.steps++;
       if (!call.command) return null;
       const result = resultOf(item.ok, item.text);

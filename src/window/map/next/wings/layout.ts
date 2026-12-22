@@ -41,7 +41,7 @@ function cardOf(m: Model, c: Chat): Card {
     if (n.failed) foot.push({ text: `${n.failed} failed`, is: 'failed' });
     if (!c.listOn && n.stopped) foot.push({ text: `${n.stopped} stopped`, is: 'over' });
     const wide = foot.reduce((x, f) => x + width(m, f.text, small, f.is === 'work' ? 600 : 400) + 16, -16);
-    if (wide > room && n.work && !leads) foot[0] = { text: `${n.work} at work`, is: 'work' };
+    if (wide > room && n.work) foot[0] = { text: leads ? `${plural(leads, 'chat')}, ${plural(n.work, 'agent')}` : `${n.work} at work`, is: 'work' };
   }
   const h = 44 + nm.length * 24 * Z + ab.length * 20 * Z + (rows ? 8 + rows * 21 * Z : 0) + (c.askH ? c.askH + 12 : 0) + (foot.length ? 14 + 18 : 0) + 18;
   return { h, st, n, name: nm, about: ab, say, before, foot };
