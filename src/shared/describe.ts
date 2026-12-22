@@ -28,6 +28,7 @@ const shortPaths = (text: string): string =>
 // A tool call's arguments: agy wraps those of an MCP tool.
 export function toolArgs(input: unknown): Record<string, unknown> {
   const i = (input ?? {}) as Record<string, unknown>;
+  if (typeof i.tool_name === 'string' && i.tool_input && typeof i.tool_input === 'object') return i.tool_input as Record<string, unknown>;
   return typeof i.ToolName === 'string' && i.Arguments && typeof i.Arguments === 'object' ? (i.Arguments as Record<string, unknown>) : i;
 }
 

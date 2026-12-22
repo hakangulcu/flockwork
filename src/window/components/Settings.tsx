@@ -394,7 +394,7 @@ function Main(props: SettingsProps) {
           id: 'accounts',
           name: NAMES.accounts,
           end: (
-            <AddAccountButton onAdd={setAdding} />
+            <AddAccountButton model={model} onAdd={setAdding} />
           ),
           body: accounts,
         },

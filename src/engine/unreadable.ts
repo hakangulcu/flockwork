@@ -43,7 +43,7 @@ export class Unreadable {
     }
     if (told.size) this.log(chat, [...told]);
     if (!first) return;
-    const cli = provider === 'gemini' ? 'agy' : 'Claude Code';
+    const cli = provider === 'gemini' ? 'agy' : provider === 'grok' ? 'Grok' : 'Claude Code';
     const part = `The app could not read part of what ${cli} wrote (version ${version ?? 'unknown'}), so something may be missing`;
     const inApp = chat.found && chat.found !== 'terminal';
     this.deps.note(chat, `${part} here. ${inApp ? 'The app it is open in shows everything.' : WHERE[how]}`);
@@ -63,6 +63,6 @@ export class Unreadable {
 
   private log(chat: Chat, kinds: string[], run = this.runs.get(chat.id)!): void {
     const { provider, version } = this.deps.cli(chat);
-    this.deps.log(`${this.deps.who(chat)}: could not read lines of ${provider === 'gemini' ? 'agy' : 'claude'} ${version ?? 'of unknown version'}: ${kinds.map((k) => `${run.get(k)} (${k})`).join(', ')}`);
+    this.deps.log(`${this.deps.who(chat)}: could not read lines of ${provider === 'gemini' ? 'agy' : provider === 'grok' ? 'grok' : 'claude'} ${version ?? 'of unknown version'}: ${kinds.map((k) => `${run.get(k)} (${k})`).join(', ')}`);
   }
 }

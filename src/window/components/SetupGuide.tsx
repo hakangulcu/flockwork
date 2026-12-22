@@ -49,7 +49,7 @@ function defaultFolderFor(provider: Provider, name: string): string {
 function accountRealFolder(a: Pick<Account, 'provider' | 'configDir'>, sharing?: AccountSharingState): string {
   if (sharing?.folder) return sharing.folder;
   if (a.provider === 'local') return shortPath(a.configDir ?? '~/.claude-local');
-  return a.provider === 'claude' ? shortPath(a.configDir ?? '~/.claude') : shortPath(a.configDir ?? '~/.gemini');
+  return shortPath(a.configDir ?? `~/.${a.provider}`);
 }
 
 function appHandoverIncludes(model: Model, accountId: Id): boolean {
@@ -197,6 +197,7 @@ function sharesWords(of: ShareOf, c: AccountSharingChoices): string {
   if (c.separate) return 'Kept separate';
   const uses = [c.settings && 'settings', c.tools && 'tools', c.sessions && 'open sessions'].filter(Boolean);
   if (of.isSecondary) return uses.length ? `Uses the ${uses.join(', ').replace(/, ([^,]*)$/, ' and $1')} of the main account` : 'Uses its own settings and tools';
+  if (of.provider === 'grok') return 'Shares no files with other accounts';
   return of.provider === 'local' ? 'Has a folder of the app, shares no files' : 'The main account, others can use its settings';
 }
 
@@ -539,8 +540,8 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
                 </div>
               ))}
             </div>
-            <AddAccountButton onAdd={setAdding} />
-            {adding && <AddAccountDialog what={adding} model={model} run={run} onQueue={queueAccount} onClose={() => setAdding('')} />}
+            <AddAccountButton model={model} onAdd={setAdding} />
+            {adding && <AddAccountDialog what={adding} model={model} run={run} onQueue={adding === 'grok' ? undefined : queueAccount} onClose={() => setAdding('')} />}
           </>
         )}
 
@@ -632,7 +633,7 @@ export function SetupGuide({ model, run, onClose }: { model: Model; run: Run; on
   );
 }
 
-export const AddAccountButton = ({ onAdd }: { onAdd(what: Provider): void }) => (
+export const AddAccountButton = ({ model, onAdd }: { model: Model; onAdd(what: Provider): void }) => (
   <Choose
     menu="What to add"
     value={undefined}
@@ -641,6 +642,7 @@ export const AddAccountButton = ({ onAdd }: { onAdd(what: Provider): void }) => 
       { value: 'claude', label: 'Claude account' },
       { value: 'gemini', label: 'Gemini account' },
       { value: 'local', label: 'Local model', note: 'Ollama or a server' },
+      ...(model.app.grokOn ? [{ value: 'grok' as const, label: 'Grok account' }] : []),
     ]}
     onChoose={(what) => onAdd(what as Provider)}
   />

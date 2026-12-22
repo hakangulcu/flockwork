@@ -43,3 +43,10 @@ export function localAccountSlug(name: string): string {
   const stripped = trimmed.replace(/^local[\s-]+/i, '').trim();
   return slug(stripped || trimmed);
 }
+
+// The suffix for a new Grok account folder (~/.grok-<slug>): strips a leading "Grok ".
+export function grokAccountSlug(name: string): string {
+  const trimmed = name.trim();
+  const stripped = trimmed.replace(/^grok[\s-]+/i, '').trim();
+  return slug(stripped || trimmed);
+}
