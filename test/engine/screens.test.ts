@@ -993,13 +993,15 @@ it('a reading chat starts subagents that only read, after one refusal that names
   await answered('done: AGENT two');
   expect(refusals()).toEqual([expect.stringContaining('- "B": lately asked: "The staging relay listens on port 7"')]);
   // The same call went through, and the subagent belongs to it; the start of a subagent's own was never refused.
-  const [refused, through, nested] = calls().slice(2);
+  const [first, inFirst, refused, through, nested] = calls();
   expect([refused.refused, through.refused, nested.refused]).toEqual([expect.any(String), null, null]);
   expect([refused.by, through.by, nested.by]).toEqual([null, null, `outer-${through.id}`]);
   const started = (await items()).flatMap(({ item }) => (item.type === 'subagent' && item.status === 'started' ? [item.callId] : []));
   expect(started).toContain(through.id);
   expect(started).not.toContain(refused.id);
   expect(h.chat('A').agents).toMatchObject([
+    { callId: first.id, state: 'done' }, // those of the turn before stay for the day
+    { callId: inFirst.id, state: 'done' },
     { callId: through.id, parentId: null, name: 'look', state: 'done' },
     { callId: nested.id, parentId: `outer-${through.id}`, state: 'done' },
   ]); // the refused start is none
