@@ -40,6 +40,7 @@ interface ChatAtLimit {
   goingOn: boolean; // a move that then starts what waits in it is under way, also after a stop, until its look has ended
   told: boolean; // the user knows of a limit that the app cannot say the end of: the tries that hit it again are no news
   cutWaits: boolean; // the app told it to go on with a turn that a limit cut, and it has not yet
+  userTry: boolean; // what the user writes goes in here, whatever the readings say: the try of that has not been refused since
   brake: Brake;
 }
 
@@ -98,7 +99,7 @@ export class AtLimit {
     let c = this.all.get(chatId);
     if (!c) {
       const brake = new Brake(this.host.limitRetryMs, () => this.host.now());
-      this.all.set(chatId, (c = { state: NONE, turn: { given: [], cut: false }, hit: null, waiters: [], goingOn: false, told: false, cutWaits: false, brake }));
+      this.all.set(chatId, (c = { state: NONE, turn: { given: [], cut: false }, hit: null, waiters: [], goingOn: false, told: false, cutWaits: false, userTry: false, brake }));
     }
     return c;
   }
@@ -236,6 +237,7 @@ export class AtLimit {
     const c = this.of(chat.id);
     const { readings } = this.host;
     const model = event.model ?? null;
+    c.userTry = false;
     const resetsAt = event.resetsAt ?? readings.knownLimitReset(chat.accountId, model);
     if (c.brake.refused(chat.accountId, resetsAt)) c.told = false;
     if (model) readings.recordModelBlocked(chat.accountId, model, resetsAt);
@@ -364,6 +366,7 @@ export class AtLimit {
 
   // It is on another account now, and at no limit there. Part of the store's transaction that moves it.
   moved(chat: Chat): void {
+    this.of(chat.id).userTry = false;
     if (this.wait(chat.id)) {
       this.change(chat.id, { wait: null });
       this.of(chat.id).told = false;
@@ -1156,12 +1159,13 @@ export class AtLimit {
       if (!by) this.freshTry(chat.id);
       if (waits) c.cutWaits = cutWaits; // the cut turn that has just moved still goes on first
       const block = this.chatLimitBlock(chat);
-      const told = () => (by ? !!this.limitText(chat) : wasAtLimit);
+      const told = () => (by ? !!this.limitText(chat) : wasAtLimit || c.userTry);
       if (block.blocked && !host.atWork(r) && !r.interrupting) {
         if (this.handoverEnabled(chat)) {
           const moved = await (by && !wasStopped ? this.moveForMessage(chat, r) : this.tryLazyHandover(chat, false, wasStopped));
           const still = moved || gone() ? null : this.chatLimitBlock(chat);
-          if (still?.blocked && !told()) {
+          if (still?.blocked && !by && told()) c.userTry = true;
+          else if (still?.blocked && !told()) {
             why = wasStopped
               ? this.noRoomText(chat, this.nextReset(chat, still.model) ?? still.resetsAt, still.model)
               : this.stopAtNoLimit(chat, r, !!this.wait(chat.id)?.cut, still.resetsAt, still.model);
@@ -1177,15 +1181,16 @@ export class AtLimit {
   }
 
   // Does what is about to begin here have to wait for an account? Such a chat moves first, or stands at its limit, and all
-  // that waits in it goes with it. Not a turn of the user's own words with the rules off: that is a try.
+  // that waits in it goes with it. Not a turn of the user's own words with the rules off, or that whyNot let in: that is a try.
   holdsBack(chat: Chat, r: Runtime): boolean {
+    const hasUserTry = r.queue.some((d) => !d.restored && d.from === 'user' && !d.byApp);
+    if (hasUserTry && this.of(chat.id).userTry) return !!this.limitText(chat);
     const blocked = this.chatLimitBlock(chat);
     const begins = !this.host.atWork(r) && !r.starting && !r.interrupting && chat.state !== 'stopped' && r.queue.some((d) => !d.restored);
     if (blocked.blocked && this.handoverEnabled(chat) && begins && !chat.openElsewhere) {
       void this.lazyHandoverAndRun(chat);
       return true;
     }
-    const hasUserTry = r.queue.some((d) => !d.restored && d.from === 'user' && !d.byApp);
     if (blocked.blocked && blocked.model && !hasUserTry && !this.limitText(chat) && begins) {
       this.setLimit(chat, r, blocked.resetsAt, false, undefined, blocked.model);
       this.host.failPending(chat.id, this.limitText(chat)!);

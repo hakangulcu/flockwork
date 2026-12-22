@@ -708,6 +708,34 @@ function reads(says: Record<string, { fiveHour?: number; sonnetUntil?: string }>
   };
 }
 
+it.each([['with a reset time', FAR], ['without one', null]])('while it waits, and no account has room by what is known: what the user writes is tried, once, and nothing again before they write or a reading comes (refused %s)', async (_how, resetsAt) => {
+  await h.close();
+  await start({ limitRetryMs: 100 });
+  await h.setup({ A: 'Work', Other: 'Personal' });
+  await rule('order');
+  h.claude.silent = true;
+  looked.open();
+  reads({ Work: { fiveHour: 100 }, Personal: { fiveHour: 100 } });
+  await Promise.all([read('Work'), read('Personal')]);
+  expect(await failure(send('A', 'one'))).toMatch(/^No allowed account has limit left/);
+  h.scripts.set('A', (_p, ctx) => ('Work' in full ? (ctx.emit({ type: 'account_limit', resetsAt }), '') : 'done'));
+  for (const [i, text] of ['two', 'three'].entries()) {
+    await send('A', text);
+    await h.waitFor(() => prompts('A').length === i + 1 && h.chat('A').state === 'account_limit', 'the try, refused');
+    await wait(600); // six times as long as the app waits between its own tries
+    expect(prompts('A')).toHaveLength(i + 1);
+  }
+  full = {}; // it answers again, and no reading says so
+  for (const [i, text] of ['four', 'five'].entries()) {
+    await send('A', text);
+    await h.waitFor(() => done('A') === i + 1, 'its turn');
+    await wait();
+  }
+  expect(await tell('Other', 'A', 'some news')).toMatch(/is at its limit|No allowed account/); // only the user's word is a try
+  await wait(300);
+  expect([at('A'), prompts('A').length]).toEqual(['Work', 4]);
+});
+
 it('does not go to an account where its own model is full: not with a cut turn, which waits for the first one with room for it, and not as a new chat', async () => {
   await h.close();
   await start({ accounts: [...ACCOUNTS, { ...ACCOUNTS[1]!, name: 'Third', configDir: '~/.claude-third' }] });
