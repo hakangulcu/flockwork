@@ -139,7 +139,7 @@ describe('reduce', () => {
     const s = apply(
       start(),
       { type: 'transcript', event: ev(2) },
-      { type: 'transcript_batch', events: [ev(1), ev(2), ev(3)] },
+      { type: 'transcript_part', chatId: 'c-x', part: { events: [ev(1), ev(2), ev(3)], lead: [] } },
       { type: 'transcript', event: ev(3) },
     );
     expect(s.transcripts['c-x']!.map((e) => e.seq)).toEqual([1, 2, 3]);

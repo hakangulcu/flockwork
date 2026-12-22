@@ -54,6 +54,7 @@ export class App extends EventEmitter {
         ORCHESTRATOR_WORKTREES_DIR: worktrees,
         LOAD_CONTROL: control,
         LOAD_ROOT: ROOT,
+        ...this.folders.env,
       },
       stdio: ['ignore', log, log],
     });

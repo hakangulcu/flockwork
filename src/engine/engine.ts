@@ -150,6 +150,7 @@ import { defaultBranch, findRepos, gitPlace, inTempFolder, listBranches } from '
 import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatName, defaultImportedCard, fromFirstWords, modelKey, prepareImportTarget, resolveImportedModel } from './import.js';
 import { CalledChats } from './called.js';
 import { isRunAsk, probably, StartedChats } from './started.js';
+import { readPart } from './history.js';
 import { readTrail } from './trail.js';
 import { recordEnds, TITLED, writeRecord } from './record.js';
 import { ChatFinder, CLOSED_STAYS_MS } from './finder.js';
@@ -207,7 +208,7 @@ const jobWords = (text: string) => words(text.replace(/(?<![\p{L}\p{N}])[\p{L}\p
 const GOES_ON_MS = 2_000; // Claude goes on with what an agent brought back within a tenth of a second
 const PAST_MESSAGES_MS = 3 * 24 * 60 * 60_000; // how far back the messages between two chats outside the app are read
 // What the window may still do with a chat that the app only shows (Chat.found).
-const FOUND_MAY = new Set<WindowCommand['type']>(['open_screen', 'close_screen', 'resize_screen', 'remove_chat', 'take_over_chat', 'mark_read', 'close_need', 'get_transcript', 'ignore_called', 'stop_shell']);
+const FOUND_MAY = new Set<WindowCommand['type']>(['open_screen', 'close_screen', 'resize_screen', 'remove_chat', 'take_over_chat', 'mark_read', 'close_need', 'get_transcript', 'get_transcript_part', 'ignore_called', 'stop_shell']);
 const LEFT_TASK = 'A chat went on in its terminal, without the task';
 const foundId = (folder: string): Id => `found-${createHash('sha256').update(folder).digest('hex').slice(0, 16)}`; // one per folder
 // The folder of a found project that is gone: one of these, or one above.
@@ -2146,19 +2147,6 @@ export class Engine {
       this.log(`${this.who(chatId)} asks for permission: ${/^[\w.:-]{1,100}$/.test(item.tool) ? item.tool : 'a tool without a name'} (request ${item.requestId.slice(-8)})`);
     } else if (item.type === 'permission_closed') this.log(`${this.who(chatId)}: request ${item.requestId.slice(-8)} was answered on its screen or withdrawn`);
     this.emit({ type: 'transcript', event: this.store.appendTranscript(chatId, at, item) });
-  }
-
-  private lastTranscriptAt(chatId: Id): string | null {
-    let after = 0;
-    let last: string | null = null;
-    for (;;) {
-      const batch = this.store.transcriptAfter(chatId, after, 2000);
-      if (!batch.length) return last;
-      const tail = batch[batch.length - 1]!;
-      last = tail.at;
-      after = tail.seq;
-      if (batch.length < 2000) return last;
-    }
   }
 
   private runtime(chatId: Id): Runtime {
@@ -8363,6 +8351,8 @@ export class Engine {
       case 'get_transcript':
         this.chat(cmd.chatId);
         return this.store.transcriptAfter(cmd.chatId, cmd.afterSeq);
+      case 'get_transcript_part':
+        return readPart(this.store, this.chat(cmd.chatId), cmd.of);
       case 'get_trail':
         return readTrail(
           this.store,
@@ -8639,7 +8629,7 @@ export class Engine {
       const historyPath = target.needsBrief ? this.historyFileOf(account, existing.sessionId, existing.cwd) : null;
 
       if (back) {
-        const lastAt = transcript?.entries.length ? this.lastTranscriptAt(back.id) : null;
+        const lastAt = transcript?.entries.length ? (this.store.lastTranscriptEvents(back.id, 1)[0]?.at ?? null) : null;
         const held = loadFollowCursor(this.store, back.id);
         const fresh = filterFreshImportEntries(transcript?.entries ?? [], lastAt, held, transcript?.cursor);
         // The app may have followed a found chat past what was read just now.
