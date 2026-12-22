@@ -31,6 +31,7 @@ import { takeScreen } from './state/screens';
 import { useSeen } from './state/seen';
 import { forget, useSession } from './state/session';
 import { useFolds } from './state/folds';
+import { tabOf, type Tab } from './state/tab';
 import { LOG_HEIGHT, NARROW, NO_TREE, clampSize, logLimits, mapWidth, sideLimits, sideWidthOf, usePanelSize, useShown } from './state/sizes';
 import { fetchTranscript, heldThrough } from './state/transcript';
 import { Actions, Button, Empty, MessageBar } from './components/parts';
@@ -92,7 +93,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [width, setWidth] = useState(() => innerWidth);
   const [bodyHeight, setBodyHeight] = useState(() => innerHeight);
   const [logSize, setLogSize] = usePanelSize('log');
-  const [sideSize, setSideSize] = usePanelSize('side');
+  const [sideSize, setSideSize] = usePanelSize('panel');
   const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const toastId = useRef(0);
   const loaded = useRef(new Set<Id>());
@@ -119,13 +120,12 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   // Suggested tasks whose worktree is being made: their Start buttons wait.
   const [startingTasks, setStartingTasks] = useState<ReadonlySet<Id>>(new Set());
   const openChat = panel === 'chat' ? sel : null;
-  // A chat opens on its CLI's screen. These the user turned to messages, each until they turn it back or the window closes.
-  const [asMessages, setAsMessages] = useSession<Id[]>('chat:messages', []);
-  const term = !openChat || !asMessages.includes(openChat);
-  const showOnScreen = (id: Id, on: boolean) => setAsMessages((ids) => [...ids.filter((x) => x !== id), ...(on ? [] : [id])]);
+  // A chat opens on the tab the user chose last, at first on its CLI's screen.
+  const [chosenTab, setChosenTab] = useSession<Tab>('chat:tab', 'terminal');
+  const [withoutAgents, setWithoutAgents] = useState<Id | null>(null);
   const [waitsFor, setWaitsFor] = useState<Id | null>(null); // goes on here once it is closed where it is open, while its panel is open
   const [taking, setTaking] = useState(false);
-  // Whose agents show in place of the chat, and which of them; null: all.
+  // Whose agents show, whatever tab is chosen, and which of them; null: all.
   const [agentOf, setAgentOf] = useState<{ chatId: Id; agentId: Id | null } | null>(null);
   const looking = settings ? null : openChat; // not while Settings lie over it
   openChatRef.current = looking;
@@ -136,7 +136,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const trailOf = trail?.here === here ? trail.of : null;
   const treeOfAgents = useRef<{ shut: () => void; here: string } | null>(null); // unfolded on the map, and nothing opened since
   const closeTrail = () => setTrail((t) => t?.from ?? null);
-  const openTrail = useCallback((of: TrailOf) => leaveSettings(() => setTrail({ of, here }), 'open what happened'), [here, leaveSettings]);
+  const openTrail = useCallback((of: TrailOf, at?: string) => leaveSettings(() => setTrail({ of, here, at }), 'open what happened'), [here, leaveSettings]);
   useEffect(() => setTrail((t) => (t?.here === here ? t : null)), [here]);
   const [visible, setVisible] = useState(() => document.visibilityState !== 'hidden');
   const marking = useRef(new Set<Id>()); // mark_read sent, not yet reported back
@@ -342,7 +342,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
       .then((r) => {
         const { said } = r as TakenOver;
         if (said) say(said);
-        showOnScreen(chatId, true);
+        setChosenTab('terminal');
         openSoon(chatId);
       })
       .catch(() => {})
@@ -481,16 +481,24 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     }, 'open that agent');
   };
   // The list goes with the chat's next message: then the chat itself shows again.
-  const hasAgents = agentOf?.chatId === openChat && !!model?.chat(openChat)?.agents?.length;
+  const hasAgents = !!model?.chat(openChat)?.agents?.length;
+  const agentShows = hasAgents && agentOf?.chatId === openChat;
   useEffect(() => {
-    if (agentOf && app && !hasAgents) setAgentOf(null);
-  }, [agentOf, app, hasAgents]);
-  const agents = { agentId: hasAgents ? agentOf!.agentId : undefined, onAgent: (agentId: Id | null) => openChat && setAgentOf({ chatId: openChat, agentId }) };
-  const showAs = (t: boolean) => {
-    setAgentOf(null);
-    setPlace(null);
-    if (openChat) showOnScreen(openChat, t);
-  };
+    if (agentOf && app && !agentShows) setAgentOf(null);
+    if (chosenTab === 'agents' && app && openChat && !hasAgents) setWithoutAgents(openChat);
+    else if (withoutAgents && withoutAgents !== openChat) setWithoutAgents(null);
+  }, [agentOf, app, agentShows, chosenTab, openChat, hasAgents, withoutAgents]);
+  const tabs = {
+    tab: agentShows ? 'agents' : tabOf(chosenTab, model?.chat(openChat), withoutAgents),
+    onTab: (t: Tab) => {
+      setAgentOf(null);
+      setWithoutAgents(null);
+      setPlace(null);
+      setChosenTab(t);
+    },
+    agentId: agentShows ? agentOf!.agentId : null,
+    onAgent: (agentId: Id | null) => openChat && setAgentOf({ chatId: openChat, agentId }),
+  } as const;
   const openFull = (id: Id) => {
     leaveSettings(() => {
       open(id);
@@ -848,7 +856,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const logRoom = logLimits(bodyHeight);
   const logHeight = clampSize(logSize, LOG_HEIGHT, logRoom);
   const sideRoom = sideLimits(width, treeOpen);
-  const sideWidth = clampSize(sideSize, sideWidthOf(panel, width), sideRoom);
+  const sideWidth = clampSize(sideSize, sideWidthOf(width), sideRoom);
   const overlay = panelOpen && width <= NARROW ? sideWidth : 0;
 
   // Nothing of a project is on the map (its chats may be in done tasks): the map says what to do next.
@@ -1154,9 +1162,9 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
             onMerge={merge}
             onRemove={remove}
             goOn={goOn}
-            term={term}
-            onTerm={showAs}
-            agents={agents}
+            conn={conn}
+            {...tabs}
+            tab={placed ? 'chat' : tabs.tab}
             onApp={onApp}
             draft={draftFor && draftFor.chatId === fullChat.id ? draftFor.text : ''}
             onDrafted={() => setDraftFor(null)}
@@ -1191,9 +1199,8 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           onRemove={remove}
           goOn={goOn}
           onImport={() => setDialog('existing')}
-          term={term}
-          onTerm={showAs}
-          agents={agents}
+          conn={conn}
+          {...tabs}
           onApp={onApp}
           onFull={openFull}
           onOpenChat={open}

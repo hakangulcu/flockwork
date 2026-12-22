@@ -1,13 +1,13 @@
-// "Claude Work, Opus 5.6" in a chat's head: one menu with all that is seldom used. How it works, its memory, and what else can
+// The band on top of a chat, with its account and its model: a click opens one menu with all that is seldom used. How it works, its memory, and what else can
 // be done with it. A line with an arrow opens its choices in the same place; Escape goes back, then shuts it.
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { Chat, Id } from '../../shared/protocol';
+import { stopOf } from '../chatNow';
 import { heirsOf, keptLines, memoryOf, mergeTarget, settingsOf, type Setting } from '../chatSettings';
 import { useEscape } from '../escape';
 import { Model, isWorking, knowsParts } from '../model';
 import type { Run } from './chat';
 import { Icon, accColor } from './icons';
-import { useOpenTrail } from './TrailButton';
 
 type Page = Setting['name'] | 'fresh' | 'heir';
 
@@ -15,8 +15,6 @@ export function ChatMenu(props: {
   model: Model;
   c: Chat;
   run: Run;
-  full: boolean;
-  onFull(full: boolean): void;
   onMerge(chatId: Id, toId: Id): void;
   onRemove(chatId: Id): void;
   onUnfoldTask?(): void; // its task is folded on the map
@@ -73,14 +71,13 @@ export function ChatMenu(props: {
     e.preventDefault();
     e.stopPropagation();
   };
-  const now = `${a.name}, ${model.modelLabel(c)}`;
+  const uses = model.modelLabel(c);
   return (
     <div className="ui-drop cp-drop" ref={box}>
-      <button type="button" className="cp-cfg" aria-haspopup="menu" aria-expanded={open} aria-label={`${now}: settings of ${c.name}, and more`} title={now} onClick={() => (open ? shut(false) : setOpen(true))}>
-        <span className="ui-account" style={{ '--c': accColor(a) } as React.CSSProperties}>
-          <Icon name={a.look.icon} />
-        </span>
-        <span className="cp-now">{now}</span>
+      <button type="button" className="cp-band" style={{ '--c': accColor(a) } as React.CSSProperties} aria-haspopup="menu" aria-expanded={open} aria-label={`${a.name}, ${uses}: settings of ${c.name}, and more`} title="Account, model, memory, and what else can be done with this chat" onClick={() => (open ? shut(false) : setOpen(true))}>
+        <Icon name={a.look.icon} />
+        <b>{a.name}</b>
+        <span>{uses}</span>
         <Icon name={open ? 'up' : 'down'} />
       </button>
       {open && (
@@ -127,8 +124,7 @@ const Item = ({ line: x, value }: { line: Line; value?: string }) => (
 
 type MenuProps = Parameters<typeof ChatMenu>[0];
 
-function All({ model, c, onFull, full, onMerge, onRemove, onUnfoldTask, onPage, onShut }: MenuProps & { onPage(page: Page): void; onShut(): void }) {
-  const openTrail = useOpenTrail();
+function All({ model, c, run, onMerge, onRemove, onUnfoldTask, onPage, onShut }: MenuProps & { onPage(page: Page): void; onShut(): void }) {
   const memory = memoryOf(model, c);
   const up = model.chat(c.parentId);
   const target = mergeTarget(model, c);
@@ -138,11 +134,10 @@ function All({ model, c, onFull, full, onMerge, onRemove, onUnfoldTask, onPage, 
   };
   const lines: Line[] = [
     ...(c.found ? [] : [{ key: 'fresh', page: 'fresh' as const, label: 'Start fresh with a summary', onPick: () => onPage('fresh') }]),
-    { key: 'trail', label: 'What happened', title: 'What happened between its last order and the result', onPick: does(() => openTrail({ chatId: c.id })) },
-    { key: 'full', label: full ? 'Show beside the map' : 'Full size', title: full ? 'Beside the map (Esc)' : 'Or a double click on its card', onPick: does(() => onFull(!full)) },
     ...(onUnfoldTask ? [{ key: 'unfold', label: 'Unfold its task on the map', onPick: does(onUnfoldTask) }] : []),
     ...(target ? [{ key: `merge ${target.id}`, label: `Use ${target.name} instead`, title: `${target.name} takes over its work, and it stops`, onPick: does(() => onMerge(c.id, target.id)) }] : []),
     ...(!c.found && heirsOf(model, c) ? [{ key: 'heir', page: 'heir' as const, label: 'Hand over its chats', onPick: () => onPage('heir') }] : []),
+    ...(c.runs && !stopOf(c) && !c.found && !c.openElsewhere ? [{ key: 'end', label: 'End its CLI', title: 'It does nothing now, but its CLI still runs. It starts again when you write to it.', onPick: does(() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`).catch(() => {})) }] : []),
     {
       key: 'remove',
       label: 'Remove from the map',

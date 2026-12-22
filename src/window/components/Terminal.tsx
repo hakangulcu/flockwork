@@ -9,6 +9,7 @@ import { preview } from '../markdown';
 import { Model, askedTo, awaitsAnswer, clock, isRunning, shortPath, stepText } from '../model';
 import { buildRows, duration, mainArg, onlyLooks, todosOf, toolName, type Row, type ToolCall, type ToolItem } from '../rows';
 import { sayIn, useBeside } from '../state/live';
+import type { Tab } from '../state/tab';
 import { Composer, DiffView, FirstMessage, Folded, Img, Long, PermissionCard, QuestionCard, ShellRow, inputOf, useUnfolded, writeTo, type Run } from './chat';
 import { accColor } from './icons';
 import { Markdown } from './Markdown';
@@ -18,20 +19,11 @@ import { Transcript } from './Transcript';
 const OUT_LINES = 4;
 const SUB_CALLS = 4; // of a subagent: the last ones, until the user asks for all
 
-// The agents of the open chat: which of them shows. Undefined: the chat itself does; null: the whole tree.
-export interface AgentsView {
-  agentId: Id | null | undefined;
-  onAgent(id: Id | null): void;
-}
+export const TABS: Record<Tab, string> = { chat: 'Chat', terminal: 'Terminal', agents: 'Agents', happened: 'What happened' };
 
-// Chat, Terminal, and Agents while it has some. The arrow keys go from one to the next; Enter shows it.
-export function ViewTabs({ c, term, onTerm, agentId, onAgent }: AgentsView & { c: Chat; term: boolean; onTerm(term: boolean): void }) {
-  const on = agentId !== undefined ? 'Agents' : term ? 'Terminal' : 'Chat';
-  const tabs = [
-    { name: 'Chat', show: () => onTerm(false) },
-    { name: 'Terminal', show: () => onTerm(true) },
-    ...(c.agents?.length ? [{ name: 'Agents', show: () => onAgent(null) }] : []),
-  ];
+// Agents only while it has some. The arrow keys go from one to the next; Enter shows it.
+export function ViewTabs({ c, tab, onTab }: { c: Chat; tab: Tab; onTab(tab: Tab): void }) {
+  const tabs = (Object.keys(TABS) as Tab[]).filter((t) => t !== 'agents' || c.agents?.length);
   return (
     <div
       className="cp-tabs"
@@ -46,8 +38,9 @@ export function ViewTabs({ c, term, onTerm, agentId, onAgent }: AgentsView & { c
       }}
     >
       {tabs.map((t) => (
-        <button key={t.name} type="button" role="tab" aria-selected={t.name === on} aria-controls={`view-${c.id}`} tabIndex={t.name === on ? 0 : -1} title={t.name === 'Agents' ? 'The agents it started, and theirs' : undefined} onClick={t.show}>
-          {t.name}
+        <button key={t} type="button" role="tab" aria-selected={t === tab} aria-controls={`view-${c.id}`} tabIndex={t === tab ? 0 : -1} onClick={() => onTab(t)}>
+          {TABS[t]}
+          {t === 'agents' && <span className="n"> {c.agents!.length}</span>}
         </button>
       ))}
     </div>
@@ -187,22 +180,24 @@ export function Terminal(props: {
       }}
     >
       <Transcript rows={rows} draw={draw} empty={<FirstMessage model={model} c={c} loading={!events} />} after={(stops || c.openElsewhere) && <Working key={c.id} model={model} c={c} />} />
-      <Composer
-        term
-        model={model}
-        c={c}
-        run={run}
-        drafted={props.draft}
-        onDrafted={props.onDrafted}
-        onSay={say}
-        onApp={props.onApp}
-        placeholder={info.asks.length || c.state === 'stopped' || c.openElsewhere ? writeTo(c, info) : 'Message, / for commands, ! to run one in the shell'}
-        footer={
-          <p>
-            {[permissionLabel(c.permissionMode), [model.modelLabel(c), c.effort].filter(Boolean).join(' '), model.ctxText(c), up && `${up.name} is told what you write`].filter(Boolean).join(' · ')}
-          </p>
-        }
-      />
+      {!c.found && (
+        <Composer
+          term
+          model={model}
+          c={c}
+          run={run}
+          drafted={props.draft}
+          onDrafted={props.onDrafted}
+          onSay={say}
+          onApp={props.onApp}
+          placeholder={info.asks.length || c.state === 'stopped' || c.openElsewhere ? writeTo(c, info) : 'Message, / for commands, ! to run one in the shell'}
+          footer={
+            <p>
+              {[permissionLabel(c.permissionMode), [model.modelLabel(c), c.effort].filter(Boolean).join(' '), model.ctxText(c), up && `${up.name} is told what you write`].filter(Boolean).join(' · ')}
+            </p>
+          }
+        />
+      )}
     </div>
   );
 }

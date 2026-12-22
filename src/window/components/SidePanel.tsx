@@ -1,14 +1,15 @@
 // The right panel: one chat, one exchange between chats, one task, or the history.
 import type { Chat, Id } from '../../shared/protocol';
 import { Model } from '../model';
+import type { Connection } from '../state/client';
 import type { Limits } from '../state/sizes';
+import type { Tab } from '../state/tab';
 import type { Run } from './chat';
 import { ChatView } from './ChatView';
 import { ExchangePanel } from './messages';
 import { TaskPanel } from './TaskPanel';
 import { Splitter } from './Splitter';
 import { History, type GoOn } from './Found';
-import type { AgentsView } from './Terminal';
 import { IconButton } from './parts';
 
 export type Panel = '' | 'history' | 'chat' | 'message' | 'task';
@@ -21,6 +22,7 @@ export interface PanelProps {
   width: number;
   limits: Limits;
   onWidth(width: number | null): void;
+  conn: Connection;
   run: Run;
   draft: string; // text to put in the chat's input when its panel opens
   onDrafted(): void; // the draft is in the input: do not put it there again
@@ -28,11 +30,12 @@ export interface PanelProps {
   onMerge(chatId: Id, toId: Id): void;
   onRemove(chatId: Id): void;
   onAnswered(chatId: Id, requestId: string): void;
-  agents: AgentsView;
   goOn: GoOn;
   onImport(): void;
-  term: boolean; // a chat shows as its terminal
-  onTerm(term: boolean): void;
+  tab: Tab; // what of a chat shows
+  onTab(tab: Tab): void;
+  agentId: Id | null;
+  onAgent(id: Id | null): void;
   onApp(what: 'new' | 'resume', c: Chat): void;
   onFull(chatId: Id): void; // open the chat full size
   onOpenChat(chatId: Id): void; // open another chat (a sender's)

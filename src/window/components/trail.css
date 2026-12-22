@@ -1,6 +1,6 @@
 /* What happened: the trail of an order, over the window. Two areas: who worked on it, and the chosen step. */
 .trail{position:absolute;inset:0;z-index:30;display:flex;flex-direction:column;gap:var(--s16);padding:var(--s16) var(--s40) var(--s24);background:var(--back)}
-.trail-h{display:flex;align-items:center;gap:var(--s16);flex:none;white-space:nowrap}.trail-h h1{flex:none}.trail-h p{flex:1;padding-top:var(--s4);color:var(--second);overflow:hidden;text-overflow:ellipsis}.trail-h .ui-segments{flex:none}
+.trail-h{display:flex;align-items:center;gap:var(--s16);flex:none;white-space:nowrap}.trail-h h1{flex:0 1 auto;overflow:hidden;text-overflow:ellipsis}.trail-h>b{flex:none;padding-top:var(--s4);font-weight:500}.trail-h p{flex:1;padding-top:var(--s4);color:var(--second);overflow:hidden;text-overflow:ellipsis}.trail-h .ui-segments{flex:none}
 .trail-b{flex:1;min-height:0;display:grid;grid-template-columns:minmax(360px,40%) minmax(0,1fr);gap:var(--s24)}
 .trail-l,.trail-d{min-height:0;border-radius:var(--r-area);background:var(--area)}
 .trail-l{display:flex;flex-direction:column;overflow:hidden}.trail-l>.ui-bar{margin:var(--s12) var(--s12) 0}
@@ -36,6 +36,17 @@
 .trail-e{list-style:none;margin:var(--s8) 0 0;padding:0;font:var(--small)/24px var(--mono)}.trail-e li{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.trail-e span{color:var(--second)}
 @media (max-width:1100px){.trail{padding:var(--s16) var(--s24)}}
 @media (max-width:860px){.trail-h{flex-wrap:wrap}.trail-h p{flex-basis:100%;order:1}.trail-b{grid-template-columns:none;grid-template-rows:minmax(0,45%) minmax(0,1fr)}}
+
+/* the course of one chat's job, in its panel: when, a line from one to the next, what */
+.course{padding:var(--s8) var(--in) var(--s16)}.course ol{display:grid;grid-template-columns:auto var(--s12) minmax(0,1fr);gap:0 var(--s8);list-style:none;margin:0;padding:0}
+.course li{display:grid;grid-column:1/-1;grid-template-columns:subgrid;--dot:var(--faint)}.course li>time{padding-top:var(--s4);color:var(--second);font-size:var(--small);text-align:right}
+.course li::before{content:"";grid-column:2;grid-row:1;justify-self:center;width:8px;height:8px;margin-top:10px;border-radius:var(--r-round);background:var(--dot)}.course li>time{grid-column:1;grid-row:1}.course li>:is(button,div){grid-column:3}
+.course li:not(:last-child)::after{content:"";grid-column:2;grid-row:1;justify-self:center;width:1px;margin:22px 0 -6px;background:var(--line)}
+.course li>:is(button,div){padding:var(--s4) var(--s8) var(--s12);border-radius:var(--r-card)}.course li>button:hover{background:var(--hover)}
+.course b{display:block;font-weight:500;overflow-wrap:anywhere}.course small{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;color:var(--second);overflow-wrap:anywhere}.course small.code{font-family:var(--mono)}.course i{font-style:normal;white-space:nowrap}.course .back{margin-top:var(--s4);padding-left:var(--s8);box-shadow:inset 2px 0 var(--line);color:var(--text)}
+.course .whom{display:inline-flex;max-width:100%;vertical-align:bottom;font-weight:500}
+.course li.yours{--dot:var(--link)}.course li.bad{--dot:var(--stuck)}.course li.bad b{color:var(--stuck)}.course li.waits{--dot:var(--needs)}.course li.waits b{color:var(--needs)}.course li.works{--dot:var(--working)}
+.course>.ui-button{margin-left:calc(-1*var(--s8))}
 
 /* the ways to it */
 .dim.end .trail-go{margin-left:var(--s8);font-family:var(--font)}

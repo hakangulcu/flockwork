@@ -1,30 +1,37 @@
-// One chat, beside the map or full size: its name, the one thing to do now, Stop and Close; under it Chat, Terminal, Agents and the
-// menu with the rest. Then what the user must know now, whatever view is open, and the view.
+// One chat, beside the map or full size: the band of its account, its name and where it is, and its tabs. Then what the user must
+// know now, whatever tab is open, the tab, and the foot.
 import type { Chat, Id, WindowCommandBody } from '../../shared/protocol';
 import { LOCAL_CONTEXT_BLOCK_PCT, LOCAL_CONTEXT_WARN_PCT } from '../../shared/local';
-import { alertsOf, nowOf, stopOf } from '../chatNow';
+import { alertsOf, nowOf } from '../chatNow';
 import { Model, isWorking } from '../model';
+import type { Connection } from '../state/client';
+import type { Tab } from '../state/tab';
 import { Agents } from './Agents';
 import { RequestButton } from './AllowButton';
 import { Called, Needs, type Run } from './chat';
+import { ChatFoot } from './ChatFoot';
 import { ChatMenu } from './ChatMenu';
-import { ContinueHere, Waiting, type GoOn } from './Found';
+import { Waiting, type GoOn } from './Found';
+import { PanelHead } from './PanelHead';
 import { NoScreen, Screen, hasScreen, useFollowed } from './Screen';
 import { Talk } from './Talk';
-import { Terminal, ViewTabs, type AgentsView } from './Terminal';
+import { TABS, Terminal, ViewTabs } from './Terminal';
+import { Course } from './Trail';
 import { Button, IconButton, MessageBar } from './parts';
 
 export interface ChatViewProps {
   model: Model;
   c: Chat;
+  conn: Connection;
   run: Run;
   full: boolean;
   onFull(full: boolean): void;
   onClose(): void; // beside the map: shuts it
   place?: number; // the line to show it at, in its messages; Close goes back to the trail then
-  term: boolean; // shows as its terminal
-  onTerm(term: boolean): void;
-  agents: AgentsView;
+  tab: Tab;
+  onTab(tab: Tab): void;
+  agentId: Id | null; // which of its agents shows; null: all of them
+  onAgent(id: Id | null): void;
   goOn: GoOn;
   draft: string; // text to put in the text field once
   onDrafted(): void;
@@ -38,89 +45,71 @@ export interface ChatViewProps {
 }
 
 export function ChatView(props: ChatViewProps) {
-  const { model, c, run, full, place, onAnswered, onDrafted, draft } = props;
-  const { agentId, onAgent } = props.agents;
-  const term = props.term && place === undefined; // a screen cannot go back to a line
-  const task = model.task(c.taskId);
+  const { model, c, run, tab, full, place, onAnswered, onDrafted, draft } = props;
   const rests = useFollowed(model, c);
-  const terminal = <Terminal model={model} c={c} run={run} draft={draft} onDrafted={onDrafted} onAnswered={onAnswered} onOpenChat={props.onOpenChat} onApp={props.onApp} />;
-  const back = place === undefined ? 'Back to the map' : 'Back';
-  return (
-    <section className={full ? 'cp cv' : 'cp'} aria-label={full ? `Chat ${c.name}, full size` : `Chat ${c.name}`}>
-      <header className="cp-head">
-        <div className="cp-top">
-          <h2 title={c.name}>{c.name}</h2>
-          <span className="cp-task" title={task ? `Task: ${task.name}` : undefined}>
-            {task?.name}
-          </span>
-          <div className="cp-do">
-            <ToDo model={model} c={c} run={run} goOn={props.goOn} />
-          </div>
-          <Stop c={c} run={run} />
-          {full ? (
-            <Button title={place === undefined ? 'The chat stays open beside it (Esc)' : 'Back to what happened (Esc)'} onClick={() => props.onFull(false)}>
-              {back}
-            </Button>
-          ) : (
-            <>
-              <Button className="cp-wide" title="Esc" onClick={props.onClose}>
-                Close
-              </Button>
-              <IconButton className="cp-thin" icon="close" label="Close" onClick={props.onClose} />
-            </>
-          )}
-        </div>
-        <div className="cp-second">
-          <ViewTabs c={c} term={term} onTerm={props.onTerm} {...props.agents} />
-          <ChatMenu model={model} c={c} run={run} full={full} onFull={props.onFull} onMerge={props.onMerge} onRemove={props.onRemove} onUnfoldTask={props.onUnfoldTask} />
-        </div>
-      </header>
-      <Know model={model} c={c} run={run} goOn={props.goOn} />
-      <div className="cp-body" role="tabpanel" id={`view-${c.id}`} aria-label={agentId !== undefined ? 'Agents' : term ? 'Terminal' : 'Chat'}>
-        {agentId !== undefined ? (
-          <Agents model={model} c={c} run={run} agentId={agentId} onAgent={onAgent} />
-        ) : term && hasScreen(model, c) ? (
+  const drawn = () => <Terminal model={model} c={c} run={run} draft={draft} onDrafted={onDrafted} onAnswered={onAnswered} onOpenChat={props.onOpenChat} onApp={props.onApp} />;
+  const show = () => {
+    switch (tab) {
+      case 'chat':
+        return <Talk model={model} c={c} run={run} place={place} onOpenChat={props.onOpenChat} />;
+      case 'agents':
+        return <Agents model={model} c={c} run={run} agentId={props.agentId} onAgent={props.onAgent} />;
+      case 'happened':
+        return <Course model={model} c={c} conn={props.conn} />;
+      case 'terminal':
+        return hasScreen(model, c) ? (
           <Screen key={c.id} model={model} c={c} run={run} rests={rests} draft={draft} onDrafted={onDrafted} onAnswered={onAnswered}>
-            {terminal}
+            {drawn()}
           </Screen>
-        ) : term ? (
+        ) : (
           <>
-            {terminal}
+            {drawn()}
             <NoScreen model={model} c={c} />
           </>
+        );
+    }
+  };
+  return (
+    <section className={full ? 'cp cv' : 'cp'} aria-label={full ? `Chat ${c.name}, full size` : `Chat ${c.name}`}>
+      <ChatMenu model={model} c={c} run={run} onMerge={props.onMerge} onRemove={props.onRemove} onUnfoldTask={props.onUnfoldTask} />
+      <PanelHead
+        name={c.name}
+        where={[model.project(c.projectId)?.name, model.task(c.taskId)?.name].filter(Boolean).join(', ')}
+        below={<ViewTabs c={c} tab={tab} onTab={props.onTab} />}
+      >
+        {full ? (
+          <Button title={place === undefined ? 'The chat stays open beside it (Esc)' : 'Back to what happened (Esc)'} onClick={() => props.onFull(false)}>
+            {place === undefined ? 'Back to the map' : 'Back'}
+          </Button>
         ) : (
-          <Talk model={model} c={c} run={run} place={place} draft={draft} onDrafted={onDrafted} onAnswered={onAnswered} onOpenChat={props.onOpenChat} onApp={props.onApp} />
+          <>
+            <IconButton icon="full" label="Full size" title="Full size (or a double click on its card)" onClick={() => props.onFull(true)} />
+            <IconButton icon="close" label="Close" title="Close (Esc)" onClick={props.onClose} />
+          </>
         )}
+      </PanelHead>
+      <Know model={model} c={c} run={run} goOn={props.goOn} />
+      <div className="cp-body" role="tabpanel" id={`view-${c.id}`} aria-label={TABS[tab]}>
+        {show()}
+        <ChatFoot {...props} own={tab === 'terminal'} />
       </div>
       {props.toast}
     </section>
   );
 }
 
-// Always in the same place, greyed while there is nothing to stop: no other button ever stands under a press meant for it.
-function Stop({ c, run }: { c: Chat; run: Run }) {
-  const { off, filled } = stopOf(c);
-  return (
-    <RequestButton requestKey={`${c.id}:stop`} kind={filled ? 'filled' : 'text'} disabled={!!off} title={off ?? 'End its turn and stop it. It can be continued later.'} onPress={() => void run({ type: 'stop_chat', chatId: c.id }, `Stopped ${c.name}`)}>
-      Stop
-    </RequestButton>
-  );
-}
-
-// The one other thing to do now. Each is a button of its own: a press that began on one never does the next.
-function ToDo({ model, c, run, goOn }: { model: Model; c: Chat; run: Run; goOn: GoOn }) {
+// The one thing to do now, beside what is wrong. Each is a button of its own: a press that began on one never does the next.
+function ToDo({ model, c, run }: { model: Model; c: Chat; run: Run }) {
   const now = nowOf(model, c);
   const button = (label: string, body: WindowCommandBody, done: string, title?: string) => {
     const key = `${c.id}:${body.type}:${label}`;
     return (
-      <RequestButton key={key} requestKey={key} kind="filled" title={title} onPress={() => void run(body, done)}>
+      <RequestButton key={key} requestKey={key} small kind="filled" title={title} onPress={() => void run(body, done)}>
         {label}
       </RequestButton>
     );
   };
   switch (now?.do) {
-    case 'go_on':
-      return <ContinueHere model={model} c={c} goOn={goOn} />;
     case 'restart':
       return button('Restart', { type: 'restart_chat', chatId: c.id }, `Restarting ${c.name}`, 'Start its CLI again. The chat keeps what it knew.');
     case 'move':
@@ -141,10 +130,16 @@ function Know({ model, c, run, goOn }: { model: Model; c: Chat; run: Run; goOn: 
           key={x.key}
           tone={x.tone}
           actions={
-            x.model && (
-              <RequestButton requestKey={`${c.id}:use:${x.model.id}`} small onPress={() => void run({ type: 'set_model', chatId: c.id, model: x.model!.id, resume: true }, `Switched ${c.name} to ${x.model!.label}`)}>
-                Use {x.model.label}
-              </RequestButton>
+            (x.key === 'crashed' || x.key === 'limit') &&
+            nowOf(model, c) && (
+              <>
+                <ToDo model={model} c={c} run={run} />
+                {x.model && (
+                  <RequestButton requestKey={`${c.id}:use:${x.model.id}`} small onPress={() => void run({ type: 'set_model', chatId: c.id, model: x.model!.id, resume: true }, `Switched ${c.name} to ${x.model!.label}`)}>
+                    Use {x.model.label}
+                  </RequestButton>
+                )}
+              </>
             )
           }
         >

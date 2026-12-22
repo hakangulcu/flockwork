@@ -1,45 +1,35 @@
 // What happened between an order and its result. Left the tree of who worked on it and what each did, right the chosen step
 // in full. It lies over the window, which stays as it was beneath: closing it goes back to where the user was.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { EngineEvent, Id, Trail, TrailDetail, TrailOf, TrailStep } from '../../shared/protocol';
-import { appWords, readIncoming } from '../exchanges';
-import { preview } from '../markdown';
+import type { Chat, EngineEvent, Id, Trail, TrailDetail, TrailOf, TrailStep } from '../../shared/protocol';
+import { appWords, gist, readIncoming } from '../exchanges';
+import { firstSentence, preview } from '../markdown';
 import { Model, askedTo, clock, shortPath, tok } from '../model';
-import { buildRows, diffStats, toolName, windowRange, type Row, type ToolCall } from '../rows';
+import { agentAnswers, buildRows, diffStats, toolName, windowRange, type Row, type ToolCall } from '../rows';
 import { callKind } from '../../shared/trail';
 import type { Connection } from '../state/client';
-import { FILTERS, STATE_DOT, STATE_WORDS, didOf, inFolder, isPart, isRun, lineOf, opensAt, took, trailLines, verbOf, whyFailed, type TrailFilter, type TrailLine } from '../trail';
+import { FILTERS, STATE_DOT, STATE_WORDS, courseOf, didOf, inFolder, isPart, isRun, lineOf, opensAt, took, trailLines, verbOf, whyFailed, workText, type CourseLine, type TrailFilter, type TrailLine } from '../trail';
 import { DiffView, Img, Long, type Run } from './chat';
 import { Icon } from './icons';
 import { Markdown } from './Markdown';
 import { Who } from './messages';
 import { Actions, Button, Chip, Empty, MessageBar, Segments, Sign, Word } from './parts';
 import { Tool } from './Terminal';
+import { useOpenTrail } from './TrailButton';
 import './trail.css';
 
-/* ---------- the view ---------- */
+/* ---------- reading it ---------- */
 
-// px, as in trail.css: somebody who worked on it takes two lines, a step of theirs one.
-const heightOf = (l: TrailLine) => (isPart(l.step) ? 64 : 32);
-const OVER = 400;
-const DEEPEST = 8; // steps further in stand no further in
-const EDGE = 16; // above the first line and below the last
-const known = (s: TrailStep) => Date.parse(s.at) > 0; // a chat that never had an order has a step without a time
 const AGAIN_MS = 1_000; // the least time between two looks while the order goes on
-const FULL_MS = 3_000; // and between two looks at the chosen step in full
 
-export function TrailView(props: { model: Model; conn: Connection; run: Run; of: TrailOf; at?: string; onBack(): void; onHistory(): void; onOpenChat(id: Id, seq: number, at: string): void; onFrom(of: TrailOf, at: string): void }) {
-  const { model, conn, of, onBack } = props;
+// The trail of an order, read again after something happened in one of its chats; slower when the engine needs long for it.
+// onRead: what else changes with it.
+function useTrail(conn: Connection, of: TrailOf, onRead?: (trail: Trail) => void): { trail: Trail | null; error: string; now: number } {
   const [trail, setTrail] = useState<Trail | null>(null);
   const [error, setError] = useState('');
-  const [filter, setFilter] = useState<TrailFilter>('all');
-  const [picked, setPicked] = useState<string | null>(props.at ?? null);
-  const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(new Map());
   const [now, setNow] = useState(Date.now);
-  const box = useRef<HTMLElement>(null);
-  const tree = useRef<HTMLDivElement>(null);
-
-  // Read again after something happened in one of its chats; slower when the engine needs long for it.
+  const came = useRef(onRead);
+  came.current = onRead;
   const chats = useRef(new Set<Id>());
   useEffect(() => {
     let [gone, busy, dirty, wait] = [false, false, false, AGAIN_MS];
@@ -54,11 +44,8 @@ export function TrailView(props: { model: Model; conn: Connection; run: Run; of:
           if (gone) return;
           const next = data as Trail;
           chats.current = new Set(next.steps.map((s) => s.chatId));
-          const opens = opensAt(next, props.at);
-          // A step keeps the fold it came with, or was given: nothing folds by itself when somebody is done.
-          setFolds((was) => new Map(next.steps.map((s) => [s.id, was.get(s.id) ?? opens(s)])));
+          came.current?.(next);
           setTrail(next);
-          setPicked((p) => p ?? next.at);
           setError('');
         },
         (e: unknown) => !gone && setError(e instanceof Error ? e.message : String(e)),
@@ -85,7 +72,39 @@ export function TrailView(props: { model: Model; conn: Connection; run: Run; of:
       off();
       document.removeEventListener('visibilitychange', seen);
     };
-  }, [conn, of, props.at]);
+  }, [conn, of]);
+
+  useEffect(() => {
+    if (!trail?.live) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [trail?.live]);
+  return { trail, error, now };
+}
+
+/* ---------- the view ---------- */
+
+// px, as in trail.css: somebody who worked on it takes two lines, a step of theirs one.
+const heightOf = (l: TrailLine) => (isPart(l.step) ? 64 : 32);
+const OVER = 400;
+const DEEPEST = 8; // steps further in stand no further in
+const EDGE = 16; // above the first line and below the last
+const known = (s: TrailStep) => Date.parse(s.at) > 0; // a chat that never had an order has a step without a time
+const FULL_MS = 3_000; // the least time between two looks at the chosen step in full
+
+export function TrailView(props: { model: Model; conn: Connection; run: Run; of: TrailOf; at?: string; onBack(): void; onHistory(): void; onOpenChat(id: Id, seq: number, at: string): void; onFrom(of: TrailOf, at: string): void }) {
+  const { model, conn, of, onBack } = props;
+  const [filter, setFilter] = useState<TrailFilter>('all');
+  const [picked, setPicked] = useState<string | null>(props.at ?? null);
+  const [folds, setFolds] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const { trail, error, now } = useTrail(conn, of, (next) => {
+    const opens = opensAt(next, props.at);
+    // A step keeps the fold it came with, or was given: nothing folds by itself when somebody is done.
+    setFolds((was) => new Map(next.steps.map((s) => [s.id, was.get(s.id) ?? opens(s)])));
+    setPicked((p) => p ?? next.at);
+  });
+  const box = useRef<HTMLElement>(null);
+  const tree = useRef<HTMLDivElement>(null);
 
   // What lies beneath takes no key and no click meanwhile, and has the focus again after.
   useEffect(() => {
@@ -97,11 +116,6 @@ export function TrailView(props: { model: Model; conn: Connection; run: Run; of:
       before?.focus({ preventScroll: true });
     };
   }, []);
-  useEffect(() => {
-    if (!trail?.live) return;
-    const t = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(t);
-  }, [trail?.live]);
   const loaded = !!trail;
   useEffect(() => tree.current?.focus({ preventScroll: true }), [loaded]);
 
@@ -109,6 +123,8 @@ export function TrailView(props: { model: Model; conn: Connection; run: Run; of:
   const at = lines.findIndex((l) => l.step.id === picked);
   const step = lines[at]?.step ?? trail?.steps.find((s) => s.id === picked) ?? trail?.steps[0];
   const root = trail?.steps[0];
+  const whose = model.named('chatId' in of ? of.chatId : root?.chatId);
+  const place = whose && [model.task(whose.taskId)?.name, model.project(whose.projectId)?.name].filter(Boolean).join(', ');
   const fold = (id: string, open: boolean) => setFolds((f) => new Map(f).set(id, open));
 
   const keys = (e: React.KeyboardEvent) => {
@@ -131,7 +147,8 @@ export function TrailView(props: { model: Model; conn: Connection; run: Run; of:
   return (
     <section className="trail" ref={box} aria-label="What happened">
       <header className="trail-h">
-        <h1>What happened</h1>
+        <h1 title={whose?.name}>What happened{whose && ` in ${whose.name}`}</h1>
+        {place && <b>{place}</b>}
         <p>
           {root
             ? (known(root) ? [STATE_WORDS[root.state], took(root.ms ?? (trail!.live ? now - Date.parse(root.at) : null)), `since ${clock(root.at)}`, preview(root.text)] : (root.notes ?? [])).filter(Boolean).join(' · ')
@@ -278,6 +295,110 @@ const Lines = ({ added, removed }: { added: number; removed: number }) => (
     <span className="add">+{added}</span> <span className="del">−{removed}</span>
   </span>
 );
+
+/* ---------- the course of one chat's job, in its panel ---------- */
+
+// Its present or its last job, the newest at the bottom, where it stays while more comes.
+export function Course({ model, c, conn }: { model: Model; c: Chat; conn: Connection }) {
+  const of = useMemo(() => ({ chatId: c.id }), [c.id]);
+  const { trail, error } = useTrail(conn, of);
+  const openTrail = useOpenTrail();
+  const events = model.transcripts[c.id];
+  const answers = useMemo(() => agentAnswers(events ?? []), [events]);
+  const lines = useMemo(() => (trail ? courseOf(trail) : []), [trail]);
+  const box = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  useLayoutEffect(() => {
+    if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight;
+  });
+  if (!trail) return <div className="scroll">{error ? <Empty title="The app could not read this">{error}</Empty> : <p className="note">Reading…</p>}</div>;
+  const order = lines[0]!.step;
+  if (!known(order)) return <div className="scroll">{<Empty title="Nothing yet">{order.notes?.join(' ')}</Empty>}</div>;
+  // What came back: the answer of a chat, of the user, or of an agent.
+  const back = (s: TrailStep): string => {
+    if (s.kind === 'ask' || s.kind === 'tell' || s.kind === 'started') {
+      const m = s === order ? null : model.exchange(s.id.slice(2))?.answer;
+      return m ? gist(m) : '';
+    }
+    if (s.kind === 'agent') return firstSentence(s.rows?.agent?.map((id) => answers.get(id)).findLast(Boolean) ?? '');
+    const seq = s.kind === 'question' ? s.rows?.ranges[1]?.[0] : undefined;
+    const e = seq === undefined ? undefined : events?.find((x) => x.seq === seq)?.item;
+    return e?.type === 'question_answered' ? preview(e.text) : '';
+  };
+  return (
+    <div className="scroll course" ref={box} tabIndex={0} aria-label="What happened" onScroll={(e) => (stick.current = e.currentTarget.scrollHeight - e.currentTarget.scrollTop - e.currentTarget.clientHeight < 40)}>
+      <ol>
+        {lines.map((l) => (
+          <CourseRow key={l.step.id} model={model} l={l} first={l.step === order} back={back(l.step)} onOpen={() => openTrail(of, l.step.id)} />
+        ))}
+        {!trail.live && order.state !== 'queued' && (
+          <li className={order.state === 'failed' ? 'bad' : undefined}>
+            <time>{c.lastTurnAt && clock(c.lastTurnAt)}</time>
+            <div>
+              <b>{STATE_WORDS[order.state]}</b>
+              {took(order.ms) && <small>after {took(order.ms)}</small>}
+            </div>
+          </li>
+        )}
+      </ol>
+      <Button small title="Every chat and agent that worked on it, and each step in full" onClick={() => openTrail(of)}>
+        Open all of it
+      </Button>
+    </div>
+  );
+}
+
+function CourseRow({ model, l: { step: s, work }, first, back, onOpen }: { model: Model; l: CourseLine; first: boolean; back: string; onOpen(): void }) {
+  const users = s.by === 'user' || s.kind === 'question' || s.kind === 'permission'; // his word, also when it was no
+  const bad = !work.length && (s.kind === 'command' ? s.state === 'failed' || !users : s.state === 'failed' && !users);
+  const waits = users && s.state === 'waiting';
+  const code = !work.length && ['command', 'commit', 'permission', 'refused', 'file'].includes(s.kind);
+  const cwd = model.named(s.chatId)?.cwd;
+  const text = s.kind === 'file' ? shortPath(inFolder(s.text, cwd)) : code ? s.text : preview(s.text);
+  const said = verbOf(s);
+  const title = (): React.ReactNode => {
+    if (work.length) return null;
+    if (first) return s.by === 'user' ? 'You asked' : <><Who model={model} id={s.by} /> {s.kind === 'tell' ? 'told it' : 'asked'}</>;
+    switch (s.kind) {
+      case 'ask':
+      case 'tell':
+      case 'started':
+      case 'opened':
+      case 'interrupt':
+        return <>{upper(said)} <Who model={model} id={s.chatId} /></>;
+      case 'agent':
+        return s.name;
+      case 'said':
+        return s.by === 'user' ? 'You added' : <><Who model={model} id={s.by} /> wrote</>;
+      case 'command':
+        return s.by === 'user' ? 'You ran' : s.state === 'failed' ? 'A command failed' : 'A command failed, then worked';
+      case 'tool':
+        return 'A tool failed';
+      case 'note':
+        return null;
+      default:
+        return upper(said);
+    }
+  };
+  const under = work.length ? workText(work) : s.kind === 'agent' ? (s.state === 'working' ? (s.now ?? 'Working') : back || STATE_WORDS[s.state]) : text;
+  const time = s.kind === 'agent' || s.kind === 'ask' ? took(s.ms) : '';
+  const name = title();
+  return (
+    <li className={[work.length ? 'work' : '', bad ? 'bad' : waits ? 'waits' : s.state === 'working' ? 'works' : users ? 'yours' : ''].filter(Boolean).join(' ') || undefined}>
+      <time>{clock(s.at)}</time>
+      <button title={text} onClick={onOpen}>
+        {name && <b>{name}</b>}
+        <small className={code ? 'code' : undefined}>
+          {under}
+          {time && <i> · {time}</i>}
+        </small>
+        {back && s.kind !== 'agent' && <small className="back">{back}</small>}
+        {!back && !first && s.kind === 'ask' && <small className="back">{s.state === 'failed' ? 'It did not get there' : s.state === 'done' ? 'Answered' : 'No answer yet'}</small>}
+      </button>
+    </li>
+  );
+}
+const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /* ---------- the chosen step ---------- */
 

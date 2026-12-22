@@ -160,7 +160,8 @@ dialog.pal{width:min(600px,calc(100vw - var(--s32)));max-height:min(70vh,560px);
 @media (max-width:1280px){.status.many .jobs{display:none}}
 @media (max-width:1240px){.status .jobs{display:none}}
 @media (max-width:1160px){.status{gap:0 var(--s16)}.status .lim-long{display:none}.status .lim-short{display:inline}}
-@media (max-width:1080px){.status .asof{display:none}
+@media (max-width:1080px){.status .asof{display:none}}
+@media (max-width:999px){
   .side{position:absolute;right:0;top:0;bottom:0;z-index:8;max-width:100%;border-color:var(--back);box-shadow:-8px 0 0 var(--back)}}
 @media (max-width:960px){.status.many :is(.lim-extra,.lim-sep){display:none}}
 @media (max-width:860px){.tree{display:none}.mid,.cv{margin-left:var(--s8)}}

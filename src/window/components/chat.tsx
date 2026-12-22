@@ -157,18 +157,17 @@ function usePasted(id: Id): [Pasted[], (f: (list: Pasted[]) => Pasted[]) => void
   return [list, change];
 }
 
-// In place of the text box of a chat that the app only shows: where it runs, and what can be done.
-function OnlyShown({ model, c }: { model: Model; c: Chat }) {
+// In place of the text box of a chat that the app only shows: where it runs, and what can be done (children).
+export function OnlyShown({ model, c, children }: { model: Model; c: Chat; children?: React.ReactNode }) {
   const there = c.closedAt ? 'Continue here to write to it.' : c.found === 'command' ? 'This follows it live.' : asksThere(c) ? 'It asks you something: answer it there.' : 'Write to it there; this follows it live.';
   return (
-    <p className="say only">
-      <b>{model.whereFound(c)}.</b> {there}
-    </p>
+    <div className="say only">
+      <p>
+        <b>{model.whereFound(c)}.</b> {there}
+      </p>
+      {children}
+    </div>
   );
-}
-
-export function Composer(props: ComposerProps) {
-  return props.c.found ? <OnlyShown model={props.model} c={props.c} /> : <TextBox {...props} />;
 }
 
 interface ComposerProps {
@@ -184,7 +183,7 @@ interface ComposerProps {
   onSay?(command: string, text: string): void; // the terminal's lines; without it what a command did shows below the input
 }
 
-function TextBox(props: ComposerProps) {
+export function Composer(props: ComposerProps) {
   const { model, c, run, drafted, onDrafted, term } = props;
   const [draft, setDraft] = useSession(`composer:${c.id}`, '');
   const [images, setImages] = usePasted(c.id);
