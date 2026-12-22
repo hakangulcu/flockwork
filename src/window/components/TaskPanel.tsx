@@ -10,6 +10,7 @@ import type { Run } from './chat';
 import { RequestButton } from './AllowButton';
 import { Own } from './icons';
 import { PanelHead } from './PanelHead';
+import { RecordDialog } from './Record';
 import { MergeBox } from './MergeBox';
 import { Actions, Button, Card, IconButton, MenuButton, Sign, type MenuItem } from './parts';
 import { TrailButton } from './TrailButton';
@@ -34,6 +35,7 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
   const coder = model.chat(t.coderChatId);
   const [asking, setAsking] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [recording, setRecording] = useState(false);
   // The last entry of a done task is what Finish did with its worktree.
   const finished = t.status === 'done' ? t.log.at(-1) : undefined;
   // The code is in another worktree than the task's own (paths compared without macOS's /private prefix).
@@ -94,20 +96,26 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
   const use = useText(model, t.id);
   const progress = isOpen ? progressText(model, t.id) : null;
   const started = isOpen || t.status === 'done';
+  const record: MenuItem = { label: 'Write a record…', title: 'Who gave which work to whom, and what came of it, as two files', onPick: () => setRecording(true) };
   const items: MenuItem[] = isOpen
     ? [
         { label: 'Stop everyone', title: 'Stops every chat in this task', disabled: !running, onPick: () => void run({ type: 'stop_task', taskId: t.id }, `Stopped everyone in ${t.name}`) },
         { label: 'Finish task', title: 'Asks first, and checks that nothing would be lost', disabled: asking || !!kept, onPick: () => setAsking(true) },
         'line',
         { label: folded ? 'Unfold on the map' : 'Fold on the map', title: 'Also in the list of chats', onPick: () => onToggleFold(t.id) },
+        'line',
+        record,
       ]
-    : [];
+    : started
+      ? [record]
+      : [];
   return (
     <section className="cp" aria-label={`Task ${t.name}`}>
       <PanelHead name={t.name} where={`${{ open: 'Task', done: 'Done task', suggested: 'Suggested task', dismissed: 'Dismissed task' }[t.status]} in ${model.project(t.projectId)?.name ?? 'a removed project'}`}>
         {items.length > 0 && <MenuButton icon="more" label={`More of ${t.name}`} items={items} />}
         <IconButton icon="close" label="Close" title="Close (Esc)" onClick={onClose} />
       </PanelHead>
+      {recording && <RecordDialog of={{ taskId: t.id }} name={t.name} run={run} onClose={() => setRecording(false)} />}
       <div className="scroll tk">
         <p className="tk-what">
           {started ? (

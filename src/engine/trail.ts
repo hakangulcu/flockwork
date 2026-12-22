@@ -76,7 +76,7 @@ export interface Known {
   leftOf(task: Task): number; // chats that Finish let go, as its log says
 }
 
-function sourceOf(store: Store, { chat, task, chats, worktreesOf, leftOf }: Known): TrailSource {
+export function sourceOf(store: Store, { chat, task, chats, worktreesOf, leftOf }: Known): TrailSource {
   const { db } = store;
   let pages = pagesOf.get(store);
   if (!pages) pagesOf.set(store, (pages = new Pages()));

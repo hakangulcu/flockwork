@@ -151,6 +151,7 @@ import { annotateExistingChats, buildImportBrief, contextWindowOf, defaultChatNa
 import { CalledChats } from './called.js';
 import { isRunAsk, probably, StartedChats } from './started.js';
 import { readTrail } from './trail.js';
+import { recordEnds, TITLED, writeRecord } from './record.js';
 import { ChatFinder, CLOSED_STAYS_MS } from './finder.js';
 import { ClaudeApp } from './claude-app.js';
 import { ClosedChats } from './closed.js';
@@ -1924,7 +1925,7 @@ export class Engine {
     for (const t of this.mergeTimers) clearInterval(t);
     this.readings.shutdown();
     this.tally.shutdown();
-    const setupsStopped = Promise.all([this.stopSetups(), this.endShells(() => true, 'The app closed'), this.auth.shutdown()]); // side by side with the chats' stops: both fit the app's shutdown budget
+    const setupsStopped = Promise.all([this.stopSetups(), this.endShells(() => true, 'The app closed'), this.auth.shutdown(), recordEnds(this.store)]); // side by side with the chats' stops: both fit the app's shutdown budget
     await Promise.all(
       [...this.runtimes.entries()].map(async ([id, r]) => {
         // Open asks keep their status: the next start fails them and leaves their askers a note.
@@ -2095,7 +2096,12 @@ export class Engine {
 
   // A turn whose CLI cannot say any more that it ended. Goes in front of the note or error that tells the user.
   private endsCut(chatId: Id, cut: TurnCut): void {
-    this.transcript(chatId, { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null, cut });
+    this.transcript(chatId, { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null, cut, ...this.ranOn(chatId) });
+  }
+
+  private ranOn(chatId: Id): { ranOn?: { accountId: Id; model: string } } {
+    const chat = this.chats.get(chatId);
+    return chat ? { ranOn: { accountId: chat.accountId, model: chat.model } } : {};
   }
 
   private transcriptAt(chatId: Id, at: string, item: TranscriptItem): void {
@@ -2767,6 +2773,7 @@ export class Engine {
           costUsd: event.usage.costUsd,
           inputTokens: event.usage.inputTokens,
           outputTokens: event.usage.outputTokens,
+          ...this.ranOn(chatId),
           ...cutAs(this.atLimit.cutsTurn(chat) ? 'limit' : r.interrupting || event.error === INTERRUPTED_HERE ? 'interrupted' : r.refusalStopped ? 'stopped' : event.error ? 'error' : null),
         });
         this.tally.turn(chat, event.usage, !!event.resultText.trim() && !r.commandTurn);
@@ -7033,6 +7040,7 @@ export class Engine {
       const chat = this.createChat({ ...there, id, accountId: account.id, isCoder: false, model: '', effort: null, permissionMode: 'auto', sessionId: s.sessionId, card, openReason: null });
       this.keepLines(chat, s.sessionId, transcript, id);
       if (listed.untitled || listed.byWords) this.store.putSetting(`untitled:${chat.id}`, name);
+      if (listed.titled) this.store.putSetting(TITLED + chat.id, name);
       this.setFoundModel(chat, listed.model ?? transcript?.model ?? '');
       chat.contextTokens = transcript?.contextTokens ?? null;
       this.windowFromOthers(chat);
@@ -7155,6 +7163,7 @@ export class Engine {
     if (listed.byWords) this.titleLook.set(chat.id, this.now() + TITLE_LOOK_MS);
     const name = this.freeName(chat.projectId, defaultChatName(listed, account.provider, this.projects.get(chat.projectId), this.home), chat);
     this.store.putSetting(key, listed.byWords && chat.name === given ? name : '');
+    if (listed.titled && (chat.name === given || chat.name === name)) this.store.putSetting(TITLED + chat.id, name);
     if (chat.name !== given || name === given) return;
     chat.name = name;
     chat.card = defaultImportedCard(listed, null);
@@ -8295,6 +8304,21 @@ export class Engine {
           cmd.of,
           cmd,
         );
+      case 'write_record':
+        return writeRecord(
+          {
+            store: this.store,
+            now: () => this.now(),
+            chats: [...this.chats.values(), ...this.removed.values()],
+            tasks: [...this.tasks.values(), ...this.removedTasks.values()],
+            projects: [...this.projects.values(), ...this.removedProjects.values()],
+            accounts: [...this.accounts.values(), ...this.removedAccounts.values()],
+            separate: (id) => this.isAccountSeparate(id),
+            home: this.home,
+            signal: this.quitting.signal,
+          },
+          cmd,
+        );
       case 'get_image':
         if (!this.images) throw new Error('This engine keeps no images.');
         return this.images.read(cmd.imageId);
@@ -8573,6 +8597,7 @@ export class Engine {
         const parentId = stays && this.chats.has(back.parentId ?? '') ? back.parentId : null;
         const chat = this.bringBack(back, { name, projectId: project.id, taskId, parentId, cwd: target.cwd, openElsewhere: target.openElsewhere });
         restoredBack = { chat, prev };
+        if (item.name?.trim()) this.store.putSetting(TITLED + chat.id, name);
         if (target.isCopy) {
           chat.sessionId = null;
           chat.importedFrom = { accountId: account.id, sessionId: existing.sessionId };
@@ -8672,6 +8697,7 @@ export class Engine {
         openElsewhere: target.openElsewhere,
       });
       created = chat;
+      if (item.name?.trim()) this.store.putSetting(TITLED + chat.id, name); // the user typed it
       if (target.isCopy) {
         chat.importedFrom = { accountId: account.id, sessionId: existing.sessionId };
         this.saveChat(chat);

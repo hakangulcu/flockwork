@@ -12,6 +12,7 @@ import { ChatView } from './components/ChatView';
 import { type GoOn } from './components/Found';
 import { Log, Waiting } from './components/messages';
 import { Palette } from './components/Palette';
+import { RecordDialog } from './components/Record';
 import { SidePanel, type Panel } from './components/SidePanel';
 import { TrailView } from './components/Trail';
 import { OpenTrail } from './components/TrailButton';
@@ -84,6 +85,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [undos, setUndos] = useState<Toast[]>([]); // one per removal, newest first: each keeps its Undo for its whole time
   const [dialog, setDialog] = useSession<'' | 'new' | 'existing' | 'project' | 'first' | 'remove'>('dialog', '');
   const [removing, setRemoving] = useSession<Id | null>('removing', null); // the project that 'remove' asks about
+  const [recordOf, setRecordOf] = useState<Id | null>(null); // the project that a record is asked of
   const [engine, setEngine] = useState<EngineState | null>(null);
   const [lastRun, setLastRun] = useSession<string | null>('lastRun', null); // the last run ended without closing: until dismissed
   const [draftFor, setDraftFor] = useState<{ chatId: Id; text: string } | null>(null);
@@ -1108,6 +1110,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
         onNewTask={openNewTask}
         onNewProject={() => setDialog('project')}
         onProjectSettings={(id) => openSettings('p:' + id)}
+        onRecord={setRecordOf}
         onImport={() => setDialog('existing')}
         onHistory={openHistory}
         onPalette={() => setPaletteOpen(true)}
@@ -1312,6 +1315,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           }}
         />
       )}
+      {recordOf && model.project(recordOf) && <RecordDialog of={{ projectId: recordOf }} name={model.project(recordOf)!.name} run={run} onClose={() => setRecordOf(null)} />}
       {stoppingCover}
       {paletteOpen && (
         <Palette

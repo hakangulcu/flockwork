@@ -24,7 +24,7 @@ describe('the tabs', () => {
   ];
   const nothing = () => {};
   const tabs = (at: string | null) =>
-    [...renderToStaticMarkup(createElement(TopBar, { at, projects, onGo: nothing, onOrder: nothing, onNew: nothing, onNewTask: nothing, onNewProject: nothing, onProjectSettings: nothing, onImport: nothing, onHistory: nothing, onPalette: nothing, onSettings: nothing })).matchAll(/<button[^>]*role="tab"[^>]*aria-selected="(\w+)" tabindex="(-?\d)"[^>]*>(.*?)<\/button>/g)].map((m) => [m[3]!.replace(/<[^>]*>/g, ' ').trim().replace(/\s+/g, ' '), m[1], m[2]]);
+    [...renderToStaticMarkup(createElement(TopBar, { at, projects, onGo: nothing, onOrder: nothing, onNew: nothing, onNewTask: nothing, onNewProject: nothing, onProjectSettings: nothing, onRecord: nothing, onImport: nothing, onHistory: nothing, onPalette: nothing, onSettings: nothing })).matchAll(/<button[^>]*role="tab"[^>]*aria-selected="(\w+)" tabindex="(-?\d)"[^>]*>(.*?)<\/button>/g)].map((m) => [m[3]!.replace(/<[^>]*>/g, ' ').trim().replace(/\s+/g, ' '), m[1], m[2]]);
 
   it('mark the one that shows, and count what needs the user in each project', () => {
     expect(tabs('p1')).toEqual([['Home', 'false', '-1'], ['All projects', 'false', '-1'], ['Shop 2', 'true', '0'], ['Scripts', 'false', '-1']]);

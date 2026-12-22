@@ -13,6 +13,7 @@ import { LookLines } from './LookLines';
 import { NoAccounts } from './NoAccounts';
 import { OrchLines } from './OrchRow';
 import { FoundLines, ProjectLines, useProjectDraft } from './ProjectLines';
+import { RecordDialog } from './Record';
 import { AllowedAccounts, AllowedProviders, Instructions, LimitLines, MayPublish, StartsOn, UsedAgain, type RuleProps } from './RuleLines';
 import { AccountSharingEditor, AddAccountButton, SetupGuide } from './SetupGuide';
 import { AccountIcon, Area, Button, IconButton, MessageBar } from './parts';
@@ -410,7 +411,7 @@ function Main(props: SettingsProps) {
         },
         { id: 'look', name: NAMES.look, body: <LookLines /> },
       ]}
-      foot={<Files file={app.accountsFile} />}
+      foot={<Files file={app.accountsFile} run={run} />}
     />
   );
 }
@@ -447,10 +448,18 @@ function Projects({ model, onGo }: { model: Model; onGo(place: string): void }) 
 }
 
 // Where things are, for who edits them by hand or looks for a fault.
-function Files({ file }: { file: string | null }) {
+function Files({ file, run }: { file: string | null; run: Run }) {
   const [open, setOpen] = useSession('settings:files', false);
+  const [recording, setRecording] = useState(false);
   return (
     <div className="set-files">
+      <p className="st-more">
+        <Button type="button" onClick={() => setRecording(true)}>
+          Write a record…
+        </Button>
+        Who gave which work to whom in all projects, and what came of it, as two files
+      </p>
+      {recording && <RecordDialog of={{ all: true }} name="everything" run={run} onClose={() => setRecording(false)} />}
       <p className="st-more">
         <Button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
           Advanced
