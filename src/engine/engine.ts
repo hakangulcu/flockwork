@@ -569,6 +569,7 @@ export class Engine {
         liveChatsFor: (id) =>
           [...this.chats.values()].filter((c) => c.accountId === id && !c.found && (!c.taskId || this.tasks.get(c.taskId)?.status !== 'done')),
         stopChat: (chat, why) => this.stopChat(chat, why),
+        signsOut: (account, stopped) => this.atLimit.signsOut(account, stopped),
         abortAccountWork: (id) => this.abortAccountWork(id),
         clearAccountLimits: (id) => this.readings.forget(id),
         onSignedIn: (a) => this.dropStaleIdleProcesses(a.id),

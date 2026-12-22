@@ -116,6 +116,7 @@ export interface AccountAuthHost {
   runningChatsFor(accountId: Id): Chat[];
   liveChatsFor(accountId: Id): Chat[];
   stopChat(chat: Chat, why: string): Promise<void>;
+  signsOut(account: Account, stopped: Chat[]): void; // what waits in the chats that this is about to stop
   abortAccountWork(accountId: Id): Promise<void>;
   clearAccountLimits(accountId: Id): void;
   onSignedIn(account: Account): void;
@@ -526,6 +527,7 @@ export class AccountAuth {
     let message = '';
     try {
       const toStop = this.host.runningChatsFor(accountId);
+      this.host.signsOut(account, toStop);
       // Stop running chats AND abort/await any in-flight /usage or probe CLIs before logout runs.
       await Promise.all([
         ...toStop.map((c) => this.host.stopChat(c, `Signed out of ${account.name}.`)),

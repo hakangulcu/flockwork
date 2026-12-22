@@ -29,6 +29,7 @@ const send = (name: string, text: string) => h.cmd({ type: 'send', chatId: id(na
 const tell = (from: string, chat: string, message: string) => h.engine.toolTell(id(from), { chat, message, reason: 'test' }).then((r) => r.text, (e: Error) => e.message);
 const failure = (what: Promise<unknown>) => what.then(() => 'it worked', (e: Error) => e.message);
 const read = (name: string) => (h.engine as unknown as { readings: { refreshLimits(a: unknown): Promise<void> } }).readings.refreshLimits(h.account(name));
+const told = () => h.events.flatMap((e) => (e.type === 'notify' ? [`${e.title} | ${e.body}`] : []));
 const transcript = async (name: string) => (await h.cmd<{ item: TranscriptItem }[]>({ type: 'get_transcript', chatId: id(name), afterSeq: 0 })).map((e) => e.item);
 
 function rule(mode: 'order' | 'off', names = ACCOUNTS.map((a) => a.name)): Promise<unknown> {
@@ -377,6 +378,62 @@ it('while it waits: a limit without a reset time is forgotten by a quit, and its
   await send('A', 'go on');
   await h.waitFor(() => prompts('A').length, 'its turn');
   expect(prompts('A')).toEqual([expect.stringMatching(/^the job\n\ngo on$/)]);
+});
+
+// Without the rules, on accounts that say nothing by themselves: A's turn is cut after some work, B's before any.
+async function bothWait(resetsAt: string | null, opts: Parameters<typeof startHarness>[0] = {}): Promise<void> {
+  await h.close();
+  await start(opts);
+  if (!resetsAt) h.claude.readLimits = async () => null; // nothing says when
+  await h.setup({ A: 'Work', B: 'Work' });
+  await rule('off');
+  used = { Work: 100 };
+  full = { Work: resetsAt };
+  limited('A');
+  h.scripts.set('B', (_p, ctx) => (at('B') in full ? (ctx.emit({ type: 'account_limit', resetsAt }), '') : 'done'));
+  h.claude.silent = true;
+  await Promise.all(['A', 'B'].map((n) => send(n, 'the job')));
+  await h.waitFor(() => ['A', 'B'].every((n) => h.chat(n).state === 'account_limit') && h.turns.every((t) => t.result === ''), 'both wait');
+}
+
+it('while a cut turn waits without the rules and without a reset time: it starts nothing, and the user hears once how to go on', async () => {
+  await bothWait(null, { limitRetryMs: 100 });
+  await h.waitFor(() => prompts('B').length > 2, 'the tries of the message');
+  expect(prompts('A')).toHaveLength(1);
+  expect(told().filter((t) => t.startsWith('A '))).toEqual(['A hit the account limit | Work is at its limit.', 'A waits at its limit | Work does not say when it can work again. Work waits in A (cut off in its turn). Write to it to go on.']);
+  full = {};
+  await send('A', 'go on');
+  await h.waitFor(() => done('A'), 'it goes on');
+  expect(prompts('A')).toHaveLength(2);
+});
+
+it.each(['a reading shows it', 'it is signed in again'])('while work waits without the rules: room before the reset time is told as a reset is, and starts nothing (%s)', async (how) => {
+  await bothWait(FAR);
+  const n = told().length;
+  used = {};
+  if (how === 'a reading shows it') {
+    await wait(5); // a reading counts when it began after the rejection
+    await read('Work');
+  } else {
+    for (const signedIn of [false, true]) {
+      h.claude.probeAs.Work = { signedIn };
+      await h.cmd({ type: 'rescan_accounts' });
+    }
+  }
+  await h.waitFor(() => h.chat('A').state !== 'account_limit' && h.chat('B').state !== 'account_limit', 'the limit is off');
+  await wait();
+  expect(told().slice(n)).toEqual(['Work can work again | Work waits in A (cut off in its turn), B (1 message). Write to them to go on.']);
+  expect(h.turns).toHaveLength(2);
+});
+
+it('while it waits: a sign-out of its account that stops it names the work that is not done', async () => {
+  await bothWait(FAR);
+  const n = told().length;
+  await h.cmd({ type: 'sign_out_account', accountId: h.account('Work').id, stopRunning: true });
+  expect(['A', 'B'].map((x) => h.chat(x).state)).toEqual(['stopped', 'stopped']);
+  expect(told().slice(n)).toEqual(['Signing out of Work stopped 2 chats with work waiting | Not done yet: A (cut off in its turn), B (1 message). Sign in to Work again or move them to another account, then write to them to go on.']);
+  await wait();
+  expect(h.turns).toHaveLength(2);
 });
 
 it('while it waits: nothing goes on by itself on an account that is signed out, and at its sign-in the work does', async () => {

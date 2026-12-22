@@ -45,14 +45,13 @@
 //   the user moves it  It is at no limit there and starts nothing: what waited is as after a stop.
 //   stop               What waits starts nothing any more: messages go in front of the next one, a cut turn is not named.
 //   room               That is: a reset time passes, a reading shows it, an account is signed in. With the rules, and work that
-//                      waits, the chat goes on by itself, here or where there is room, as the brake allows. Without them:
-//                      - its reset time passes: the user hears what waits;
-//                      - a reading shows room before that: it is at no limit, and what waits stays there with no word of it;
-//                      - it has no reset time: messages are tried each limitRetryMs, a cut turn never, with no word of it.
+//                      waits, the chat goes on by itself, here or where there is room, as the brake allows. Without them it is at
+//                      no limit, starts nothing, and the user hears what waits. With no reset time and no news of room, messages
+//                      are tried each limitRetryMs; a cut turn is not: after that time the user hears once that it waits.
 //   restart            With a reset time it waits on; one that passed meanwhile starts nothing, and the user hears what waits.
 //                      Without one it is at no limit, and what waited is as after a stop.
-//   the account goes   Signed out in the app while the chat's CLI lives: it is stopped. Else it waits on, and may go on
-//                      elsewhere; here only once the account is signed in again.
+//   the account goes   Signed out in the app while the chat's CLI lives: it is stopped, and the user hears what is not done.
+//                      Else it waits on, and may go on elsewhere; here only once the account is signed in again.
 //
 // Not a state of its own:
 // - The limit that a turn hit counts from the turn's end on (Hit). Until then a message goes into the turn, and in front of

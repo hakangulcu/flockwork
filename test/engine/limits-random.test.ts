@@ -4,7 +4,8 @@
 // once by itself, once more when a reset that was named has passed, and have its cut turn go on once on each account.
 // No ask may be open then that no chat has any more.
 // Two checkouts of the engine can be compared: the same seeds must show the user and the CLIs the same things in the same
-// order, up to where one of three faults of older checkouts comes up in a run (World.differs). LIMITS_OLD is the root of the other checkout, with its node_modules; runs that differ are written to LIMITS_OUT:
+// order, up to where one of three faults of older checkouts comes up in a run (World.differs), and but for what they did not
+// tell the user (NEWS). LIMITS_OLD is the root of the other checkout, with its node_modules; runs that differ are written to LIMITS_OUT:
 //   LIMITS_OLD=/path/to/checkout LIMITS_RUNS=1000 LIMITS_SEED=1 LIMITS_OUT=/tmp npx vitest run test/engine/limits-random.test.ts
 import { writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -18,6 +19,19 @@ const first = Number(process.env.LIMITS_SEED ?? 1);
 const old = process.env.LIMITS_OLD;
 const seeds = Array.from({ length: Number(process.env.LIMITS_RUNS ?? (old ? 200 : 15)) }, (_, i) => first + i);
 
+// Work waits in a chat that starts nothing by itself: room came to light, nothing says when it does, or its account is signed out.
+const NEWS = /"type":"notify",.*"title":"([^"]* can work again|[^"]* waits at its limit|Signing out of [^"]*)"/;
+
+// The first line of `now` that `then` does not have there, or null. Only NEWS may come in addition.
+function difference(then: string[], now: string[]): number | null {
+  let i = 0;
+  for (const [n, line] of now.entries()) {
+    if (line === then[i]) i++;
+    else if (!NEWS.test(line)) return n;
+  }
+  return i < then.length ? now.length : null;
+}
+
 it('starts a chat that nobody writes to no more often than the brake says, whatever came before', async () => {
   const other: Code | null = old
     ? {
@@ -28,6 +42,7 @@ it('starts a chat that nobody writes to no more often than the brake says, whate
   const bad: string[] = [];
   let lines = 0;
   let apart = 0; // runs that are compared in part
+  let news = 0; // lines that only the new code has
   const most: number[] = []; // how many chats were started that often
   for (const seed of seeds) {
     const now = await play(HERE, seed);
@@ -41,12 +56,13 @@ it('starts a chat that nobody writes to no more often than the brake says, whate
     lines += then ? end : now.seen.length;
     if (!then) continue;
     if (now.apart !== null) apart++;
-    const at = then.seen.slice(0, end).findIndex((line, i) => line !== now.seen[i]);
-    if (at < 0 && then.apart === now.apart && (now.apart !== null || then.seen.length === end)) continue;
-    const i = at < 0 ? Math.min(end, then.apart ?? then.seen.length) : at;
-    bad.push(`seed ${seed} differs at line ${i}:\n  then: ${then.seen[i]?.slice(0, 400)}\n  now:  ${now.seen[i]?.slice(0, 400)}`);
+    const before = then.seen.slice(0, then.apart ?? then.seen.length);
+    news += end - before.length;
+    const i = difference(before, now.seen.slice(0, end));
+    if (i === null && (then.apart === null) === (now.apart === null)) continue;
+    bad.push(`seed ${seed} differs at line ${i ?? end}: ${now.seen[i ?? end]?.slice(0, 400)}`);
     if (process.env.LIMITS_OUT) for (const [name, p] of Object.entries({ then, now })) writeFileSync(path.join(process.env.LIMITS_OUT, `${seed}-${name}.txt`), [...p.seen, '', ...p.log].join('\n'));
   }
-  if (process.env.LIMITS_OUT) writeFileSync(path.join(process.env.LIMITS_OUT, `summary-${first}.txt`), `${seeds.length} runs, ${lines} lines${old ? ` compared, ${apart} runs in part` : ''}, ${bad.length} bad; chats by their starts in limitRetryMs: ${most.map((n, i) => `${i}x ${n}`).join(', ')}\n`);
+  if (process.env.LIMITS_OUT) writeFileSync(path.join(process.env.LIMITS_OUT, `summary-${first}.txt`), `${seeds.length} runs, ${lines} lines${old ? ` compared, ${news} of them news, ${apart} runs in part` : ''}, ${bad.length} bad; chats by their starts in limitRetryMs: ${most.map((n, i) => `${i}x ${n}`).join(', ')}\n`);
   expect(bad).toEqual([]);
 }, 3 * 60 * 60_000);
