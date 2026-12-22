@@ -463,12 +463,14 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   function names(bunches: readonly Bunch[]): void {
     for (const b of bunches) {
       const id = BUNCH + b.id;
-      const [on, x] = [isOn(id) || m.held?.id === id || m.held?.into === b.id, Math.min(...b.chats.map((c) => c.x - H))];
+      const own = m.held?.own?.id === b.id ? m.held.own : null; // he took one of it: the name waits where it is
+      const [on, x] = [isOn(id) || m.held?.id === id || m.held?.into === b.id, own?.x ?? Math.min(...b.chats.map((c) => c.x - H))];
       const { y, h, w } = b.frame;
       const alpha = Math.max(...b.chats.map((c) => c.vis)) * Math.max(...b.chats.map((c) => lit(c.id)));
-      // While something is held the ground it can be put on is seen.
+      // While something is held the ground it can be put on is seen, also that of its own group as long as it stays in it.
       if (m.held && m.held.id !== id && m.held.into === b.id) {
-        box(b.frame.x - 10, y, w + 20, h + 10, one(m, 'card-r'));
+        if (own) box(own.ground.x, own.ground.y, own.ground.w, own.ground.h, one(m, 'card-r'));
+        else box(b.frame.x - 10, y, w + 20, h + 10, one(m, 'card-r'));
         g.globalAlpha = 1;
         g.strokeStyle = C.edge;
         g.lineWidth = 1;
@@ -478,7 +480,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       // Never smaller than a word one can read, and high enough for the hand: he moves the group by it. Far away nothing stands beside it.
       const size = Math.max(least + 1, grown(m, small) * k);
       const top = y + m.head;
-      const others = m.chats.filter((c) => c.vis > 0.3);
+      const others = m.chats.filter((c) => c.vis > 0.3 && !(own && m.hand.has(c.id)));
       const above = Math.max(-Infinity, ...others.filter((c) => c.x + H > x && c.x - H < x + 2 * H && c.y < top).map((c) => c.y + c.h! / 2));
       if ((top - above) * k < size + 5) continue; // no room for it above the card
       // From far it may be longer than the card is wide, up to what stands next to it at that height.

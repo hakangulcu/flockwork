@@ -1,7 +1,9 @@
 // The map without a window: a canvas that only remembers which words and lines were put where.
 import { readFileSync } from 'node:fs';
 import { expect, it, vi } from 'vitest';
-import type { Message } from '../../../../shared/protocol';
+import { CHAT, arrange, type Arrange } from '../../../../shared/arranged';
+import type { Message, Project } from '../../../../shared/protocol';
+import { standOf, takeBack } from '../../arrange';
 import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-day';
 import { spread } from './calm';
 import { BUNCH, carry, dropped, frames, lift, newGroup, outOfGroup, withLed, type Arranged } from '../hands/places';
@@ -332,11 +334,8 @@ const strays = (m: Model): string[] => {
 function drag(m: Model, id: string, x: number, y: number) {
   m.held = lift(m, id)!;
   const c = m.byId.get(id) as Chat;
-  const pointer = { x: c.x + x, y: c.y + y };
-  for (let i = 0; i < 2; i++) {
-    carry(m, m.held, { x, y }, pointer); // the first time it still stands in the frame of its own group
-    rest(m);
-  }
+  carry(m, m.held, { x, y }, { x: c.x + x, y: c.y + y });
+  rest(m);
   const act = dropped(m, m.held);
   const { into } = m.held;
   m.held = null;
@@ -547,6 +546,37 @@ it('a chat leaves the group that it is in together with the one that leads it, d
   for (const act of [outOfGroup(m, kid.id), drag(m, kid.id, 700, 300).act]) expect([act?.tasks, Object.keys(act?.places ?? {})]).toEqual([{ [kid.id]: null }, [kid.id]]);
 });
 
+it('a chat stays in its group as long as the middle of its card is on the ground of that group, whose name waits there', () => {
+  let day = dayOf('stress', NOW);
+  for (let i = 0; i < 2; i++) day = newChat(day, null);
+  const m = open(day, 2324, 1300);
+  rest(m);
+  byHand(m);
+  const [a, b] = m.roots.filter((r) => !r.kids.length && !r.agents.length) as [Chat, Chat];
+  const lead = m.roots.find((c) => c.kids.length)!;
+  const kid = lead.kids[0]!;
+  put(m, day, { [a.id]: { x: 3000, y: 0 }, [b.id]: { x: 3000, y: 150 } }, [{ id: 'g', name: 'Payments', chats: [a.id, b.id] }, { id: 'h', name: 'Storage', chats: [lead.id, kid.id] }]);
+  const [low, high, side] = [b.h! / 2 + 24, a.h! / 2 + m.head + 24, half(m) + 24];
+  const drops: [Chat, number, number, string | null][] = [
+    [b, 0, 24, 'g'], [b, 0, low - 2, 'g'], [b, 0, low + 2, null],
+    [a, 0, 2 - high, 'g'], [a, 0, -2 - high, null],
+    [a, side - 2, 0, 'g'], [a, side + 2, 0, null],
+    [kid, 0, 24, 'h'], // also one that stands beside the chat that leads it
+  ];
+  for (const [c, x, y, group] of drops) {
+    const { act, into } = drag(m, c.id, x, y);
+    expect([c.name, x, y, into, act!.tasks]).toEqual([c.name, x, y, group, group ? {} : { [c.id]: null }]);
+    rest(m);
+  }
+  [m.k, m.tx, m.ty] = [1, 300 - a.x, 500 - a.y];
+  const name = () => drawn(m).words.filter((w) => w.s === 'Payments').map((w) => [Math.round(w.x0), Math.round(w.y0)]);
+  const was = name();
+  expect(was).toHaveLength(1);
+  m.held = lift(m, a.id)!;
+  carry(m, m.held, { x: 60, y: -40 }, { x: a.x + 60, y: a.y - 40 });
+  expect(name()).toEqual(was);
+});
+
 it('what he holds lies over the words beside another card, until it has settled after he let go', () => {
   const day = dayOf('stress', NOW);
   const m = open(day, 2324, 1300);
@@ -568,6 +598,28 @@ it('what he holds lies over the words beside another card, until it has settled 
   expect([under(), m.hand.size]).toEqual([false, 0]);
 });
 
+it('who goes along in his hand leaves the group with the one he took, and one Undo brings both back; one with a place of its own stays in it', () => {
+  const day = dayOf('stress', NOW);
+  const m = open(day, 2324, 1300);
+  rest(m);
+  byHand(m);
+  const lead = m.roots.find((c) => c.kids.length)!;
+  const [kid, own] = lead.kids as [Chat, Chat];
+  const chats = [lead.id, kid.id, own.id];
+  put(m, day, { [own.id]: { x: 3000, y: 0 } }, [{ id: 'g', name: 'Payments', chats }]);
+  const keys = (all: Record<string, unknown>) => Object.keys(all).map((k) => k.replace(CHAT, '')).sort();
+  for (const act of [outOfGroup(m, lead.id)!, drag(m, lead.id, 2000, 0).act!]) {
+    expect(act.tasks).toEqual({ [lead.id]: null, [kid.id]: null });
+    const project = { id: 'shop', name: 'Shop', groups: [{ id: 'g', name: 'Payments', at: null }], places: {}, inGroup: Object.fromEntries(chats.map((id) => [CHAT + id, 'g'])) } as unknown as Project;
+    const was = standOf(project, []);
+    const kept: Arrange = { places: {}, tasks: Object.fromEntries(Object.entries(act.tasks!).map(([k, g]) => [CHAT + k, g])) };
+    arrange(project, [], kept);
+    expect(keys(project.inGroup!)).toEqual([own.id]);
+    arrange(project, [], takeBack([{ was, is: standOf(project, []) }], project, [])!);
+    expect(keys(project.inGroup!)).toEqual([...chats].sort());
+  }
+});
+
 it('a chat that he put beside a group of the app keeps its place when another one leaves that group', () => {
   const day = newChat(dayOf('stress', NOW), null);
   const m = open(day, 2324, 1300);
@@ -579,7 +631,7 @@ it('a chat that he put beside a group of the app keeps its place when another on
   const c = m.roots.find((r) => !r.kids.length && !r.agents.length)!;
   const low = Math.max(...withLed(b).map((q) => q.y + q.D));
   put(m, day, kept(drag(m, c.id, b.x - c.x, low + 45 - (c.y - c.U)).act), groups);
-  const { act, into } = drag(m, a.id, 120, 60);
+  const { act, into } = drag(m, a.id, 2 * half(m), 60);
   expect([into, Object.keys(act!.places!)]).toEqual([null, [a.id]]);
   // By the menu it goes to a free place outside the frame of the group.
   const out = outOfGroup(m, a.id);

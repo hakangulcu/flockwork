@@ -24,10 +24,12 @@ export interface Held {
   id: string; // a chat, or group:<id>
   all: [c: Chat, x: number, y: number][]; // who goes along, and where each stood
   by: Spot;
-  into: Id | null; // the group it would come into
+  into: Id | null; // the group it would come into, or stay in
+  own: { id: Id; ground: Rect; x: number } | null; // its group as it was when he took it: so far it stays in it, and x: where the name begins
 }
 export const BUNCH = 'group:';
 const ROOM = 34; // px between two that he put somewhere
+const EDGE = 24; // px around a group that still count for one that he takes from it
 export const HEAD = 34; // for the name of a group, seen from near: m.head is what it has now
 
 type Box = [x0: number, y0: number, x1: number, y1: number];
@@ -144,12 +146,12 @@ export function stand(m: Model, line: readonly Chat[], lay: (c: Chat) => void): 
   }
 }
 
-// Around the cards of each group, wherever they are now: its name stands there, and what is dropped in it comes into it.
+// Around the cards of each group, wherever they are now: its name stands there, and what is dropped in it comes into it. The group
+// of a chat that he holds stays as it was.
 export function frames(m: Model): void {
   for (const g of m.bunches) {
-    const all = g.chats.filter((c) => m.held?.id !== c.id);
-    if (!all.length) continue;
-    const [x0, y0, x1, y1] = around(all.map((c) => boxOf(c, c.x, c.y)));
+    if (m.held?.own?.id === g.id) continue;
+    const [x0, y0, x1, y1] = around(g.chats.map((c) => boxOf(c, c.x, c.y)));
     g.frame = rect([x0, y0 - m.head, x1, y1]);
   }
 }
@@ -160,7 +162,16 @@ export function lift(m: Model, id: string): Held | null {
   const c = m.byId.get(id);
   const g = m.bunches.find((x) => BUNCH + x.id === id);
   const all = (c?.is === 'chat' ? withLed(c) : (g?.chats.flatMap(withLed) ?? [])).map((q): Held['all'][number] => [q, q.x, q.y]);
-  return all.length ? { id, all, by: { x: 0, y: 0 }, into: c?.is === 'chat' ? c.bunch : null } : null;
+  const own = c?.is === 'chat' ? groundOf(m, id) : null;
+  return all.length ? { id, all, by: { x: 0, y: 0 }, into: own?.id ?? null, own } : null;
+}
+// All cards of its group, also those beside the chat that leads them, with the name.
+function groundOf(m: Model, id: Id): Held['own'] {
+  const g = m.bunches.find((b) => b.all.includes(id));
+  if (!g) return null;
+  const H = half(m);
+  const [x0, y0, x1, y1] = around(m.chats.filter((c) => g.all.includes(c.id)).map((c) => [c.x - H, c.y - c.h! / 2, c.x + H, c.y + c.h! / 2]));
+  return { id: g.id, ground: rect([x0 - EDGE, y0 - m.head - EDGE, x1 + EDGE, y1 + EDGE]), x: Math.min(...g.chats.map((c) => c.x - H)) };
 }
 export function carry(m: Model, held: Held, move: Spot, pointer: Spot): void {
   held.by = move;
@@ -168,8 +179,11 @@ export function carry(m: Model, held: Held, move: Spot, pointer: Spot): void {
   if (c?.is !== 'chat') return;
   const [, x, y] = held.all.find(([q]) => q === c)!; // not where it is drawn: that comes with the next frame
   const at = { x: x + move.x - half(m), y: y + move.y - c.h! / 2, w: 2 * half(m), h: c.h! };
-  held.into = !m.joins.has(c.id) ? null : groupUnder(at, pointer, new Map(m.bunches.map((g) => [g.id, g.frame])));
+  const { own } = held;
+  const stays = own && m.bunches.some((g) => g.id === own.id) && inside(own.ground, { x: at.x + at.w / 2, y: at.y + at.h / 2 }) ? own.id : null;
+  held.into = !m.joins.has(c.id) ? null : (groupUnder(at, pointer, new Map(m.bunches.filter((g) => g.id !== own?.id).map((g) => [g.id, g.frame]))) ?? stays);
 }
+const inside = (r: Rect, p: Spot) => p.x > r.x && p.x < r.x + r.w && p.y > r.y && p.y < r.y + r.h;
 
 /* ---------- what the engine has to know ---------- */
 
@@ -194,7 +208,13 @@ function boardOf(m: Model, from: ReadonlyMap<Id, Spot>, its: Id | null) {
   return { board: { areas, groups } as unknown as Board, corner };
 }
 
-const groupOf = (m: Model, id: Id): Id | null => m.bunches.find((g) => g.all.includes(id))?.id ?? null;
+export const groupOf = (m: Model, id: Id): Id | null => m.bunches.find((g) => g.all.includes(id))?.id ?? null;
+// What he holds is what he moves: with a chat those come into a group, or leave it, that go along in his hand and are in the same one.
+function allInto(m: Model, id: Id, group: Id | null): Record<Id, Id | null> {
+  const [c, own] = [m.byId.get(id), groupOf(m, id)];
+  const along = own && c?.is === 'chat' ? led(c).flatMap(withLed).filter((q) => groupOf(m, q.id) === own) : [];
+  return Object.fromEntries([id, ...along.map((q) => q.id)].map((k) => [k, group]));
+}
 
 // Puts something down, in a group or in none. The keys are ids of chats.
 // Null: it left the map meanwhile.
@@ -209,7 +229,7 @@ function drop(m: Model, id: string, to: (b: Board) => Spot, into: Id | null, fro
   const his = new Set([id, ...m.places.keys(), ...(m.bunches.find((g) => g.id === into || BUNCH + g.id === id)?.chats.map((c) => c.id) ?? [])]);
   const places = Object.fromEntries(Object.entries(act.places ?? {}).filter(([k]) => his.has(k)).map(([k, p]) => [k, p && { x: p.x + corner.get(k)!.x / REM, y: p.y + corner.get(k)!.y / REM }]));
   // The arithmetic does not know every group that a chat leaves: not one that the app placed, nor one where it stands beside its lead.
-  const tasks = id.startsWith(BUNCH) || groupOf(m, id) === into ? {} : { [id]: into };
+  const tasks = id.startsWith(BUNCH) || groupOf(m, id) === into ? {} : allInto(m, id, into);
   return { ...act, places, tasks };
 }
 // What he held, where he let it go. The map around it is the one he saw while he held it.
@@ -225,7 +245,7 @@ export function dropped(m: Model, held: Held): Arrange | null {
 export function intoGroup(m: Model, id: Id, group: Id): Arrange | null {
   const c = m.byId.get(id);
   if (c?.is !== 'chat') return null;
-  if (!m.bunches.some((g) => g.id === group)) return { places: { [id]: cornerOf(m, c) }, tasks: { [id]: group } }; // nothing of it is here: it begins where the chat is
+  if (!m.bunches.some((g) => g.id === group)) return { places: { [id]: cornerOf(m, c) }, tasks: allInto(m, id, group) }; // nothing of it is here: it begins where the chat is
   return hold(m, id, () => drop(m, id, (b) => wayInto(b, group, id), group));
 }
 // Out of the frame of its group. One that the app placed only counts for that: it pushes nothing.
@@ -233,7 +253,7 @@ export const outOfGroup = (m: Model, id: Id): Arrange | null => hold(m, id, () =
 // A chat that stands beside the one that leads it is an area of its own for this.
 function hold<T>(m: Model, id: Id, f: () => T): T {
   const was = m.held;
-  m.held = { id, all: [], by: { x: 0, y: 0 }, into: null };
+  m.held = { id, all: [], by: { x: 0, y: 0 }, into: null, own: null };
   try {
     return f();
   } finally {
