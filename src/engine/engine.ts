@@ -6133,6 +6133,10 @@ export class Engine {
     try {
       const check = opts.anyway && task.worktreePath ? null : await this.finishStep(task, { deleteIgnored: opts.deleteIgnored, checkOnly: true });
       if (check?.blockers.length) return this.keptOpen(task, check, 'Its chats go on.');
+      // The app cannot stop what is open elsewhere, and its folder would go under its hands.
+      const elsewhere = check && task.worktreePath ? [...this.chats.values()].filter((c) => c.taskId === task.id && c.openElsewhere) : [];
+      const busy = this.busyElsewhere(task, elsewhere);
+      if (busy) return this.keptOpen(task, busy, 'Its chats go on.');
       this.finishing.add(task.id); // from here on nothing starts in it
       const setup = this.setups.get(task.id);
       if (setup) {
@@ -6148,8 +6152,8 @@ export class Engine {
       }
       await Promise.all([...this.chats.values()].filter((c) => c.taskId === task.id).map((c) => this.stopChat(c)));
       if (this.closing) throw new Error('The app is closing.');
-      // Checked again: a chat may have written something until it stopped.
-      const out = check && (await this.finishStep(task, { deleteIgnored: opts.deleteIgnored, fetched: true }));
+      // Checked again: a chat may have written something until it stopped, and one elsewhere may have gone on.
+      const out = this.busyElsewhere(task, elsewhere) ?? (check && (await this.finishStep(task, { deleteIgnored: opts.deleteIgnored, fetched: true })));
       if (out?.blockers.length) return this.keptOpen(task, out, 'Its chats were stopped; write to one to go on.');
       await this.noteMerge(task); // Finish has fetched: who waits for the merge goes on, if it is there
       const text = out?.text ?? `Finished anyway. The worktree at ${task.worktreePath} and its branch ${task.branch} stay; nothing was deleted.`;
@@ -6171,6 +6175,16 @@ export class Engine {
       this.checking.delete(task.id);
       this.finishing.delete(task.id);
     }
+  }
+
+  // What keeps the worktree while chats that are open outside the app work in it; null when none does.
+  private busyElsewhere(task: Task, chats: Chat[]): FinishOutcome | null {
+    const blockers = chats
+      .filter((c) => c.openElsewhere && c.state === 'working')
+      .map((c) => ({ text: `"${c.name}" works in it in ${this.foundIn(c)}`, items: [], fix: 'Wait until it is done, or stop it there.' }));
+    if (!blockers.length) return null;
+    const text = `Kept the worktree at ${task.worktreePath}: ${blockers.map((b) => b.text).join('; ')}. Nothing was deleted.`;
+    return { removed: false, text, warnings: [], blockers, ignored: [], checkedAt: this.iso() };
   }
 
   // One look at the task's worktree, or its removal.

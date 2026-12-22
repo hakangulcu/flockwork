@@ -156,6 +156,13 @@ it('counts a chat in the worktree of a task to that task, not as its coder, and 
   await h.waitFor(() => h.chat('Look around'), 'the chat');
   expect(h.chat('Look around')).toMatchObject({ taskId, isCoder: false });
   expect(h.engine.snapshot().tasks[0]!.coderChatId).toBeNull();
+  // Not under its hands: while it works there, the worktree stays.
+  write(fileOf('s-task', tree), said(tree, 'n1', 'Write it down'), { type: 'assistant', uuid: 'n2', message: { model: 'claude-haiku-5-5', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'Write', input: { file_path: `${tree}/a.md`, content: 'x' } }] } });
+  await h.waitFor(() => h.chat('Look around').state === 'working', 'it works');
+  expect(await h.cmd({ type: 'finish_task', taskId: taskId! })).toMatchObject({ removed: false, blockers: [{ text: '"Look around" works in it in a terminal window' }] });
+  expect([fs.existsSync(tree), h.engine.snapshot().tasks[0]!.status, h.chat('Look around').taskId]).toEqual([true, 'open', taskId]);
+  write(fileOf('s-task', tree), { type: 'user', uuid: 'n3', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } }, answered('n4', 'Done.'), { type: 'system', uuid: 'n5', subtype: 'turn_duration', durationMs: 5 });
+  await h.waitFor(() => h.chat('Look around').state === 'idle', 'it rests');
   await h.cmd({ type: 'finish_task', taskId: taskId! });
   expect(h.chat('Look around')).toMatchObject({ taskId: null, state: 'idle', openElsewhere: true });
   // Its folder is gone, and the terminal goes on in it with /clear.
