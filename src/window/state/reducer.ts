@@ -1,14 +1,18 @@
 // Applies engine events to the window's copy of the engine state. Pure: no I/O, no time.
 import type { AppState, Chat, EngineEvent, Id, Message, RuleScope, TranscriptEvent, TranscriptPart } from '../../shared/protocol';
+import { NEWEST_MESSAGES, stillWaits } from '../../shared/messages';
 import { merge, takePart, type Past } from './transcript';
 
-// The window keeps at most this many messages (the engine's snapshot size); older ones count as hidden.
-export const MESSAGE_CAP = 500;
+// The window keeps this many messages, as many as the engine's snapshot has; what "Show older" loaded stays until as many
+// newer ones came. Of what is older only what still waits stays, in front of them; the rest counts as hidden.
+export const MESSAGE_CAP = NEWEST_MESSAGES;
 
 export interface ClientState {
   app: AppState | null; // null until the first snapshot
   transcripts: Record<Id, TranscriptEvent[]>; // per chat, sorted by seq, no duplicates; lines can be missing between them
   past: Record<Id, Past>; // what counts of the lines that are not held
+  inLine: number; // so many of the last messages follow each other without a gap; those in front of them still wait
+  mostInLine: number;
   liveMessageId: Id | null; // the newest message that arrived after the snapshot
   // Permission requests the user answered, per chat, with the chat's last transcript seq at that moment:
   // an answer counts only in the turn it was given (a new process may reuse the id).
@@ -25,7 +29,7 @@ export type ClientAction =
   | { type: 'permission_answered'; chatId: Id; requestId: string } // the engine took the answer
   | { type: 'start_settled'; chatId: Id }; // a chat held as starting is shown as the engine has it
 
-export const initialState: ClientState = { app: null, transcripts: {}, past: {}, liveMessageId: null, answered: {}, held: {} };
+export const initialState: ClientState = { app: null, transcripts: {}, past: {}, inLine: 0, mostInLine: MESSAGE_CAP, liveMessageId: null, answered: {}, held: {} };
 
 function upsert<T>(list: T[], item: T, same: (a: T, b: T) => boolean): T[] {
   const i = list.findIndex((x) => same(x, item));
@@ -41,11 +45,15 @@ export const sameScope = (a: RuleScope, b: RuleScope): boolean =>
     (a.level === 'project' && b.level === 'project' && a.projectId === b.projectId) ||
     (a.level === 'task' && b.level === 'task' && a.taskId === b.taskId));
 
+// The message before which "Show older" goes on.
+export const oldestInLine = ({ app, inLine }: ClientState): Id | null => app?.messages.at(-inLine)?.id ?? null;
+
 export function reduce(state: ClientState, action: ClientAction): ClientState {
   if (action.type === 'snapshot') {
     const ids = new Set(action.state.chats.map((c) => c.id));
     const kept = <T,>(of: Record<Id, T>) => Object.fromEntries(Object.entries(of).filter(([id]) => ids.has(id)));
-    return { app: action.state, transcripts: kept(state.transcripts), past: kept(state.past), liveMessageId: null, answered: state.answered, held: {} };
+    const inLine = Math.min(action.state.messages.length, MESSAGE_CAP);
+    return { app: action.state, transcripts: kept(state.transcripts), past: kept(state.past), inLine, mostInLine: MESSAGE_CAP, liveMessageId: null, answered: state.answered, held: {} };
   }
   const app = state.app;
   if (!app) return state; // nothing to apply to before the first snapshot
@@ -148,26 +156,34 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
         return { ...state, app: { ...app, messages: app.messages.map((x) => (x.id === m.id ? m : x)) } };
       }
       // An update to a message older than the ones kept: it is already counted as hidden.
-      const oldest = app.messages[0];
+      const oldest = app.messages.at(-state.inLine);
       if (app.messagesHidden > 0 && oldest && m.at < oldest.at) return state;
       let messages = [...app.messages, m];
       let messagesHidden = app.messagesHidden;
-      if (messages.length > MESSAGE_CAP) {
-        const drop = messages.length - MESSAGE_CAP;
-        messages = messages.slice(drop);
-        messagesHidden += drop;
+      let inLine = state.inLine + 1;
+      if (inLine > state.mostInLine) {
+        inLine = state.mostInLine;
+        messages = [...messages.slice(0, -inLine).filter(stillWaits), ...messages.slice(-inLine)];
+        messagesHidden += app.messages.length + 1 - messages.length;
       }
       // One from the past of two found chats is no news.
       const past = app.messages.some((x) => Date.parse(x.at) - Date.parse(m.at) > 60_000);
-      return { ...state, app: { ...app, messages, messagesHidden }, liveMessageId: past ? state.liveMessageId : m.id };
+      return { ...state, app: { ...app, messages, messagesHidden }, inLine, liveMessageId: past ? state.liveMessageId : m.id };
     }
     case 'older_messages': {
-      const have = new Set(app.messages.map((m) => m.id));
+      if (!action.messages.length) return { ...state, app: { ...app, messagesHidden: 0 } };
+      const at = app.messages.length - state.inLine;
+      const line = app.messages.slice(at);
+      const have = new Set(line.map((m) => m.id));
       const older = action.messages.filter((m) => !have.has(m.id)).sort((a, b) => a.at.localeCompare(b.at));
-      if (!older.length) return { ...state, app: { ...app, messagesHidden: action.messages.length ? app.messagesHidden : 0 } };
+      const ids = new Set(older.map((m) => m.id));
+      const waits = app.messages.slice(0, at).filter((m) => !ids.has(m.id)); // the others take their place between the older ones
+      const messages = [...waits, ...older, ...line];
       return {
         ...state,
-        app: { ...app, messages: [...older, ...app.messages], messagesHidden: Math.max(0, app.messagesHidden - older.length) },
+        app: { ...app, messages, messagesHidden: Math.max(0, app.messagesHidden - (messages.length - app.messages.length)) },
+        inLine: older.length + line.length,
+        mostInLine: older.length + line.length + MESSAGE_CAP,
       };
     }
     case 'transcript':

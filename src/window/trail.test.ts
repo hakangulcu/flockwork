@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { TrailStep, TrailSummary } from '../shared/protocol';
-import { checkRows, courseOf, opensAt, sumLines, trailLines, workText } from './trail';
+import { checkRows, courseOf, foldsAfter, opensAt, sumLines, trailLines, workText } from './trail';
 
 const step = (id: string, parentId: string | null, x: Partial<TrailStep> = {}): TrailStep => ({ id, parentId, kind: 'command', chatId: 'c', by: 'c', text: id, state: 'done', at: '', ms: null, ...x });
 const summary: TrailSummary = { checks: [], files: [], changed: { files: 0, added: 0, removed: 0 }, problems: [], counts: { open: 0, maybe: 0, settled: 0 }, decisions: [] };
@@ -25,6 +25,9 @@ it('lists the steps that a filter finds with everybody above them, else what is 
   expect(drawn(long, 'all', new Map([['root', true]]), 'c2')).toEqual(['root *', '  g:c0', '    c2', '    bad', '    push', '  mine', '  c6']);
   expect(trailLines(long, 'all', new Map([['root', true]]))[1]!.step.text).toBe('Ran 8 commands, 1 failed');
   expect(drawn(long, 'all', new Map([['root', true], ['g:c0', true]]))).toHaveLength(12);
+  // What the user unfolded stays so when the trail is read again, also such a line, which is no step.
+  const kept = foldsAfter(new Map([['g:c0', true], ['done', true], ['busy', false]]), [...steps, step('new', 'root', { state: 'working' })], () => false);
+  expect(['g:c0', 'done', 'busy', 'new'].map((id) => kept.get(id))).toEqual([true, true, false, false]);
   // The one the user came for is unfolded down to it.
   expect(opensAt({ ...trail, at: 'failed' })(steps[1]!)).toBe(true);
 });

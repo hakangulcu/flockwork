@@ -10,7 +10,7 @@ import { callKind } from '../../shared/trail';
 import { mergeAsks, readyTasks } from '../home';
 import type { Connection } from '../state/client';
 import { useMerges } from '../state/merges';
-import { FILTERS, STATE_DOT, STATE_WORDS, courseOf, didOf, inFolder, isPart, isRun, lineOf, opensAt, took, trailLines, verbOf, when, whyFailed, wholeTask, workText, type CourseLine, type TrailFilter, type TrailLine } from '../trail';
+import { FILTERS, STATE_DOT, STATE_WORDS, courseOf, didOf, foldsAfter, inFolder, isPart, isRun, lineOf, opensAt, took, trailLines, verbOf, when, whyFailed, wholeTask, workText, type CourseLine, type TrailFilter, type TrailLine } from '../trail';
 import { DiffView, Img, Long, type Run } from './chat';
 import { useAnswers, useEnds } from './Gap';
 import { Icon } from './icons';
@@ -109,8 +109,7 @@ export function TrailView(props: { model: Model; conn: Connection; run: Run; of:
     inIt: (id) => !!taskId && model.chat(id)?.taskId === taskId,
     onRead: (next) => {
       const opens = opensAt(next, props.at);
-      // A step keeps the fold it came with, or was given: nothing folds by itself when somebody is done.
-      setFolds((was) => new Map(next.steps.map((s) => [s.id, was.get(s.id) ?? opens(s)])));
+      setFolds((was) => foldsAfter(was, next.steps, opens));
       setPicked((p) => p ?? next.at);
     },
   });
@@ -484,7 +483,8 @@ function Detail({ model, conn, run, of, trail, step, now, onHistory, onOpenChat,
       gone = true;
       clearTimeout(timer);
     };
-  }, [conn, of, rows, growing, whole]);
+    // Its state: the answer to a question comes without another line of the step.
+  }, [conn, of, rows, step.state, whole]);
 
   const part = isPart(step);
   const letter = step.kind === 'said' && step.by !== 'user'; // words of another chat
