@@ -1,0 +1,109 @@
+import { describe, expect, it } from 'vitest';
+import type { Chat, ChatWords, Message, TranscriptItem } from './protocol.js';
+import { agentsSay, chatSays, heard, isNew, lineOf, nameOf, taskSays } from './says.js';
+
+const NOW = Date.parse('2026-12-17T12:00:00Z');
+const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
+const around = { now: NOW, account: () => 'Claude Work', clock: (at: string) => at.slice(11, 16), until: (at: string) => `today at ${at.slice(11, 16)}` };
+
+// The lines of a chat, each so many minutes ago.
+const wordsOf = (...lines: [number, TranscriptItem][]): ChatWords | undefined => lines.reduce<ChatWords | undefined>((w, [min, item], i) => heard(w, item, ago(min), i + 1), undefined);
+const order = (text: string, from = 'user'): TranscriptItem => ({ type: 'user_text', text, from });
+const answer = (text: string): TranscriptItem => ({ type: 'assistant_text', text });
+const call = (callId: string, name = 'Bash', input: unknown = { command: 'npm test' }): TranscriptItem => ({ type: 'tool_call', callId, name, input, subagentOf: null });
+const result = (callId: string): TranscriptItem => ({ type: 'tool_result', callId, ok: true, text: '' });
+const chat = (more: Partial<Chat>, ...lines: [number, TranscriptItem][]): Chat => ({ id: 'c', name: 'Coder', accountId: 'a', taskId: null, parentId: null, state: 'idle', step: null, quietSince: null, openElsewhere: false, unread: false, lastTurnAt: null, limitResetsAt: null, words: wordsOf(...lines), ...more }) as Chat;
+const line = (c: Chat) => {
+  const s = chatSays(c, around);
+  return s && lineOf(s, around);
+};
+
+const ORDER = order('Sort the price list by name. Keep the filter.');
+const DONE = answer('The price list is sorted by name, and the filter still works as before.');
+const ASK = { questions: [{ question: 'Which tone do you want?', header: 'Tone', options: [], multiSelect: false }, { question: 'Who reads it?', header: 'Reader', options: [], multiSelect: false }] };
+const there = { found: 'terminal', openElsewhere: true, state: 'working', step: { text: 'Waiting for your answer in its terminal window', since: ago(6) } } as const;
+
+const CASES: [string, Chat, string | null][] = [
+  ['a question of the app, both parts of it', chat({ state: 'asked_you' }, [9, ORDER], [6, { type: 'question', requestId: 'q', ...ASK }]), 'Which tone do you want? Who reads it?'],
+  ['a question in a terminal', chat(there, [9, ORDER], [6, call('q', 'AskUserQuestion', ASK)]), 'Which tone do you want? Who reads it?'],
+  ['one that was answered there', chat({ ...there, step: null, state: 'idle' }, [9, ORDER], [6, call('q', 'AskUserQuestion', ASK)], [5, result('q')], [4, DONE]), 'The price list is sorted by name, and the filter still works as before.'],
+  ['a permission', chat({ state: 'needs_permission' }, [9, ORDER], [6, { type: 'permission_request', requestId: 'p', tool: 'Bash', input: { command: 'npm test' } }]), 'It wants to run: npm test'],
+  ['a permission in a task', chat({ state: 'needs_permission', taskId: 't' }, [6, { type: 'permission_request', requestId: 'p', tool: 'Bash', input: { command: 'npm test' } }]), 'Coder wants to run: npm test'],
+  ['a permission in a terminal', chat(there, [9, ORDER], [6, call('x')]), 'It wants to run: npm test'],
+  ['what it said that it needs', chat({ needs: [{ id: 'n', what: 'Merge the branch `prices`', mergeOf: null, at: ago(5) }] }, [9, ORDER], [6, DONE]), 'Merge the branch prices'],
+  ['no answer for long', chat({ state: 'working', quietSince: ago(12) }, [20, ORDER]), 'No answer for 12 min.'],
+  ['an error', chat({ state: 'crashed' }, [9, ORDER], [8, DONE], [6, { type: 'error', text: 'The connection was lost. Try again.' }]), 'Stopped by an error: The connection was lost. Try again.'],
+  ['an error that it got over', chat({}, [9, ORDER], [8, { type: 'error', text: 'The connection was lost.' }], [6, DONE]), 'The price list is sorted by name, and the filter still works as before.'],
+  ['a limit', chat({ state: 'account_limit', limitResetsAt: ago(-60) }, [9, ORDER]), 'Claude Work is used up until today at 13:00.'],
+  ['its last command failed', chat({ failedCommand: 'npm test' }, [9, ORDER], [6, DONE]), 'The command “npm test” failed.'],
+  ['a short word after a real answer', chat({}, [40, ORDER], [20, DONE], [9, order('ok')], [8, answer('Understood.')]), 'Its last answer, 11:40: The price list is sorted by name, and the filter still works as before.'],
+  ['a short word at the end of the same work', chat({}, [40, ORDER], [20, DONE], [19, call('x')], [18, result('x')], [8, answer('All done.')]), 'The price list is sorted by name, and the filter still works as before. (20 min ago)'],
+  ['an answer from before the newest order', chat({ state: 'working' }, [40, ORDER], [20, DONE], [2, order('Now sort it by price as well.')]), 'Its last answer, 11:40: The price list is sorted by name, and the filter still works as before.'],
+  ['at work, a moment ago', chat({ state: 'working' }, [9, ORDER], [4, answer('The filter reads the name twice, so I take that out first.')], [3, call('x')]), 'The filter reads the name twice, so I take that out first.'],
+  ['at work, long ago', chat({ state: 'working' }, [30, ORDER], [17, answer('The filter reads the name twice, so I take that out first.')], [16, call('x')]), 'The filter reads the name twice, so I take that out first. (17 min ago)'],
+  ['nothing said yet', chat({ state: 'working' }, [2, ORDER], [1, call('x')]), 'You asked: Sort the price list by name.'],
+  ['nothing but a word', chat({}, [2, order('Reply with the single word FIG.')], [1, answer('FIG')]), 'You asked: Reply with the single word FIG.'],
+  ['nothing at all', chat({}), null],
+];
+
+describe('the line under a name', () => {
+  it.each(CASES)('%s', (_what, c, text) => expect(line(c)).toBe(text));
+
+  it('says of a sentence from the middle of work that the work goes on, also when it was cut there', () => {
+    const middle = answer('The filter reads the name twice, so I take that out first.');
+    const cut: TranscriptItem = { type: 'turn_end', costUsd: null, inputTokens: null, outputTokens: null, cut: 'stopped' };
+    expect(chatSays(chat({ state: 'working' }, [9, ORDER], [4, DONE]), around)!.goesOn).toBe(true);
+    expect(chatSays(chat({}, [9, ORDER], [4, middle], [3, call('x')], [2, result('x')]), around)!.goesOn).toBe(true);
+    expect(chatSays(chat({ state: 'stopped' }, [9, ORDER], [4, middle], [3, cut]), around)!.goesOn).toBe(true);
+    expect(chatSays(chat({}, [9, ORDER], [5, call('x')], [4, DONE]), around)!.goesOn).toBeUndefined();
+  });
+});
+
+describe('the line of a task', () => {
+  const lead = chat({ id: 'lead', name: 'Lead' }, [30, ORDER], [20, answer('The coder sorts the list, and the tester checks it after that.')]);
+  const coder = chat({ id: 'coder', parentId: 'lead', state: 'working' }, [19, order('Sort it.', 'lead')], [3, answer('The filter reads the name twice, so I take that out first.')]);
+  const told = (min: number) => ({ id: 'm', from: 'lead', to: 'coder', kind: 'ask', text: '', summary: 'The coder repairs the **one** thing that the tester found.', status: 'delivered', at: ago(min) }) as Message;
+
+  it('is what waits first, else the newest that was said to the user: by the lead, or in a message', () => {
+    expect(taskSays([lead, coder], [], around)).toMatchObject({ chatId: 'lead', at: ago(20), goesOn: true });
+    expect(taskSays([lead, coder], [told(10)], around)).toMatchObject({ text: 'The coder repairs the one thing that the tester found.', at: ago(10), goesOn: true });
+    expect(taskSays([lead, coder], [told(25)], around)).toMatchObject({ chatId: 'lead', at: ago(20) });
+    const asks = { ...coder, taskId: 't', state: 'needs_permission' as const, words: heard({ ...coder.words! }, { type: 'permission_request', requestId: 'p', tool: 'Bash', input: { command: 'npm test' } }, ago(1), 9) };
+    expect(taskSays([lead, asks], [told(1)], around)).toMatchObject({ kind: 'asks', chatId: 'coder', text: 'Coder wants to run: npm test' });
+  });
+});
+
+describe('new for the user', () => {
+  const c = (more: Partial<Chat> = {}, ...lines: [number, TranscriptItem][]) => isNew([chat(more, [30, ORDER], [20, DONE], ...lines)], { now: NOW });
+
+  it('is an answer that came after they last looked or wrote, at rest, for three days', () => {
+    expect(c()).toBe(true);
+    expect(c({ lookedAt: ago(25) })).toBe(true);
+    expect(c({ lookedAt: ago(10) })).toBe(false);
+    expect(c({}, [5, order('thanks')])).toBe(false); // written in the terminal
+    expect(c({ state: 'working' })).toBe(false);
+    expect(isNew([chat({}, [4400, ORDER], [4300, DONE])], { now: NOW })).toBe(true);
+    expect(isNew([chat({}, [4400, ORDER], [4330, DONE])], { now: NOW })).toBe(false);
+  });
+
+  it('is not what they stopped, what another chat asked for, or what is merged', () => {
+    expect(c({ state: 'stopped' })).toBe(false);
+    expect(c({ stoppedAt: ago(5) })).toBe(false);
+    expect(isNew([chat({}, [30, order('Sort it.', 'lead')], [20, DONE])], { now: NOW })).toBe(false);
+    expect(isNew([chat({}, [30, ORDER], [20, DONE])], { now: NOW, merged: true })).toBe(false);
+  });
+});
+
+it('counts agents, the failed ones first, and says nothing of those from before the newest order', () => {
+  const of = (...states: string[]) => states.map((state) => ({ state, endedAt: state === 'working' ? null : ago(9) }));
+  expect(agentsSay({ agents: of('done', 'working', 'failed', 'working', 'stopped') })).toBe('5 agents: 1 failed, 2 at work, 1 done, 1 stopped');
+  expect(agentsSay({ agents: of('working') })).toBe('1 agent at work');
+  expect(agentsSay({ agents: of('done', 'done') })).toBe('2 agents done');
+  expect(agentsSay({ agents: of('done', 'done'), words: { orderAt: ago(5) } })).toBe('');
+});
+
+it('shows the whole first sentence in place of a cut-off name, until the chat gets another one', () => {
+  const words = { seq: 1, name: { of: 'Sort the price list by…', text: 'Sort the price list by name.' } };
+  expect(nameOf({ name: 'Sort the price list by…', words })).toBe('Sort the price list by name.');
+  expect(nameOf({ name: 'Prices', words })).toBe('Prices');
+});

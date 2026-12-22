@@ -1,7 +1,8 @@
 // One whole sentence out of what a chat or the user wrote: the first that tells something, without its Markdown. Every sentence
 // is in the text it came from; only signs of the Markdown, an emoji in front and a colon at its end are gone. Pure.
 
-const READ = 12_000; // of a long text: what tells something stands at its beginning
+const READ = 8_000; // of a long text: what tells something stands at its beginning
+const READ_BLOCK = 3_000; // and at the beginning of one paragraph
 const LONGEST = 600; // whole sentences up to here: in Turkish the news stands at the end. A page cuts by its lines
 const ROOM = 60; // a shorter one takes the next along, as people read them together
 const LITTLE = 25; // less than this in all, such as "The tests pass.", says too little alone: an earlier one says more
@@ -15,7 +16,7 @@ const TABLE = /^\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*$/; // the line
 const ITEM = /^\s*(?:[-*+•]|\d{1,3}[.)])\s+(?:\[[ xX]\]\s+)?/;
 
 function blocksOf(text: string): Block[] {
-  const lines = text.slice(0, READ).replace(/<!--[\s\S]*?-->|<(system-reminder)>[\s\S]*?<\/\1>/g, '').split(/\r?\n/);
+  const lines = text.slice(0, READ).replace(/<!--(?:(?!<!--)[\s\S])*?-->|<system-reminder>(?:(?!<system-reminder>)[\s\S])*?<\/system-reminder>/g, '').split(/\r?\n/);
   const out: Block[] = [];
   let open: Block | null = null;
   let fence = '';
@@ -57,14 +58,15 @@ function blocksOf(text: string): Block[] {
 export function plain(text: string): string {
   const code: string[] = [];
   return text
-    .replace(/(`+)(.+?)\1(?!`)/g, (_all, _ticks, inner: string) => `\uE000${code.push(inner.trim()) - 1}\uE001`)
-    .replace(/!\[[^\]]*\]\([^)]*\)|\[\^[^\]]+\]|\[Image #?\d*\]/g, '')
-    .replace(/\[([^\]]+)\](?:\([^()\s]*(?:\([^()]*\)[^()\s]*)*(?:\s+"[^"]*")?\)|\[[^\]]*\])/g, '$1')
+    .slice(0, READ_BLOCK)
+    .replace(/(?<!`)(`{1,3})(?!`)(.{1,600}?)(?<!`)\1(?!`)/g, (_all, _ticks, inner: string) => `\uE000${code.push(inner.trim()) - 1}\uE001`)
+    .replace(/!\[[^[\]]{0,300}\]\([^()]{0,2000}\)|\[\^[^[\]]{1,60}\]|\[Image #?\d*\]/g, '')
+    .replace(/\[([^[\]]{1,500})\](?:\([^()\s]{0,2000}(?:\([^()\s]{0,300}\)[^()\s]{0,300}){0,3}(?:\s+"[^"]{0,300}")?\)|\[[^[\]]{0,100}\])/g, '$1')
     .replace(/<((?:https?|mailto):[^>\s]+)>/g, '$1')
     .replace(/<\/?(?:br|b|i|em|strong|code|p|div|span|details|summary|sub|sup|kbd|u|a|li|ul|ol|h[1-6]|command-[a-z]+)(?:\s[^<>]*)?\/?>/gi, ' ')
-    .replace(/(\*\*\*|\*\*|~~)(?=\S)(.+?)(?<=\S)\1/g, '$2')
-    .replace(/(?<![\p{L}\p{N}*])\*(?=[^\s*])([^*]+?)(?<=\S)\*(?![\p{L}\p{N}*])/gu, '$1')
-    .replace(/(?<![\p{L}\p{N}_])(__?)(?=[^\s_])(.+?)(?<=[^\s_])\1(?![\p{L}\p{N}_])/gu, '$2')
+    .replace(/(\*\*\*|\*\*|~~)(?=\S)(.{1,600}?)(?<=\S)\1/g, '$2')
+    .replace(/(?<![\p{L}\p{N}*])\*(?=[^\s*])([^*]{1,600}?)(?<=\S)\*(?![\p{L}\p{N}*])/gu, '$1')
+    .replace(/(?<![\p{L}\p{N}_])(__?)(?=[^\s_])((?:(?![\s(]_)[^\n]){1,300}?)(?<=[^\s_])\1(?![\p{L}\p{N}_])/gu, '$2')
     .replace(/\\([\\`*_{}[\]()#+.!|<>~-])/g, '$1')
     .replace(/\uE000(\d+)\uE001/g, (_all, n: string) => code[Number(n)] ?? '')
     .replace(/\s*\((?:commits? )?(?=[a-f]*\d)[0-9a-f]{7,40}(?:(?:, and|,| and| ve) (?=[a-f]*\d)[0-9a-f]{7,40})*\)/g, '')
@@ -113,16 +115,16 @@ const NOTHING =
 const ANNOUNCES = [
   /^(?:here(?:'s| is| are| comes)|below (?:is|are)|(?:the )?(?:summary|result|results|overview|details|report)(?: is| are)?(?: below| follows?)?[:.]?$|işte |aşağıda|aşağıdaki|özet(?:le)?[:.]?$|sonuç(?:lar)?[:.]?$)/,
   /^(?:(?:ok|okay|now|next|first|then|great|good|perfect|alright|right|so|and),? )*(?:let me|let's|i'll (?:now |first |start|begin|check|look|read|run|take a|go through|have a look|verify|search|see)|i will (?:now |first |start|begin|check|look|read|run|verify|search)|i'm (?:going to|now)|i am (?:going to|now)) /,
-  /^(?:(?:tamam|peki|şimdi|önce|ilk olarak|hemen|sonra|ardından),? )+.*(?:yorum|yoruz|acağım|eceğim|ayım|eyim|alım|elim)[.!:…]*$/,
+  /^(?:(?:tamam|peki|şimdi|önce|ilk olarak|hemen|sonra|ardından),? ){1,3}.*(?:yorum|yoruz|acağım|eceğim|ayım|eyim|alım|elim)[.!:…]*$/,
   /^.{0,60}(?:bakıyorum|okuyorum|inceliyorum|başlıyorum|kontrol ediyorum|arıyorum)[.!:…]*$/,
 ];
 const ASKS_FIRST = /^(?:what|how|why|where|which|ne|neler|nasıl|neden|niye|nerede)(?:\s|$)/;
 
 function tells(sentence: string): boolean {
-  const s = lower(sentence).trim();
+  const s = lower(sentence.length > 300 ? `${sentence.slice(0, 300)}…` : sentence).trim();
   const words = wordsIn(s);
   if (words.length < 2 || words.join('').length < 8 || NOTHING.test(s) || ANNOUNCES.some((r) => r.test(s))) return false;
-  return !s.endsWith(':') || (words.length >= 4 && !ASKS_FIRST.test(s));
+  return !sentence.endsWith(':') || (words.length >= 4 && !ASKS_FIRST.test(s));
 }
 
 // Not longer than this, and never cut inside a word.

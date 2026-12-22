@@ -534,20 +534,24 @@ export class Store {
     };
   }
 
-  // What says how a chat stands, of the lines after this one, oldest first: its newest texts, questions and errors, the user's
-  // last orders, and the last lines of all kinds.
+  // What says how a chat stands, of the lines after this one, oldest first: its newest texts with all between them that is no
+  // call, the user's last orders, and the last lines of all kinds. Only the beginning of the others is read, as a result can
+  // be long.
   saidSince(chatId: Id, after: number): TranscriptEvent[] {
-    const newest = (types: string, limit: number) =>
-      `SELECT * FROM (SELECT seq, at, item FROM transcript WHERE chat_id = ?1 AND seq > ?2${types} ORDER BY seq DESC LIMIT ${limit})`;
-    const type = "json_extract(item, '$.type')";
-    const rows = this.db
-      .prepare(
-        `${newest(` AND ${type} IN ('assistant_text', 'question', 'question_answered', 'error', 'note')`, 40)}
-         UNION ${newest(` AND ${type} IN ('user_text', 'turn_end')`, 20)}
-         UNION ${newest(` AND ${type} IN ('user_text', 'turn_end') AND json_extract(item, '$.from') = 'user'`, 3)}
-         UNION ${newest('', 40)} ORDER BY seq`,
-      )
+    const orders = this.db
+      .prepare("SELECT seq FROM transcript WHERE chat_id = ? AND seq > ? AND json_extract(item, '$.type') IN ('user_text', 'turn_end') AND json_extract(item, '$.from') = 'user' ORDER BY seq DESC LIMIT 3")
       .all(chatId, after) as Row[];
+    const seqs = new Set(orders.map((r) => Number(r.seq)));
+    const heads = this.db.prepare('SELECT seq, substr(item, 1, 40) AS head FROM transcript WHERE chat_id = ? AND seq > ? ORDER BY seq DESC LIMIT 2000').iterate(chatId, after) as Iterable<Row>;
+    let n = 0;
+    let texts = 0;
+    for (const { seq, head } of heads) {
+      const type = /^\{"type":"(\w+)"/.exec(String(head))?.[1] ?? '';
+      if (n++ < 40 || !['tool_call', 'tool_result', 'thinking', 'subagent'].includes(type)) seqs.add(Number(seq));
+      if (type === 'assistant_text' && ++texts >= 15) break;
+    }
+    const one = this.db.prepare('SELECT seq, at, item FROM transcript WHERE chat_id = ? AND seq = ?');
+    const rows = [...seqs].sort((a, b) => a - b).map((seq) => one.get(chatId, seq) as Row);
     return rows.map((r) => ({ chatId, seq: Number(r.seq), at: String(r.at), item: JSON.parse(String(r.item)) as TranscriptItem }));
   }
 

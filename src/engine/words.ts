@@ -27,18 +27,16 @@ export class Words {
 
   constructor(private readonly deps: WordsDeps) {}
 
-  // After a start: what was written since the words were last kept, and the chats of a version that kept none. None of
-  // what those had said by then is new for the user: else the first day would be a wall of news.
+  // After a start: what was written since the words were last kept, and the chats of a version that kept none. Nothing that
+  // was said before the first start with this is new for the user: else the first day would be a wall of news.
   start(chats: readonly Chat[]): void {
     const { store } = this.deps;
-    const first = !store.setting(LOOKED);
-    store.atomic(() => {
-      if (first) store.putSetting(LOOKED, this.deps.iso());
-      for (const c of chats) {
-        if (first && !c.lookedAt) store.putChat(Object.assign(c, { lookedAt: this.deps.iso() }));
-        if ((c.words?.seq ?? 0) < store.lastSeq(c.id)) this.catchUp(c);
-      }
-    });
+    let from = store.setting(LOOKED);
+    if (!from) store.putSetting(LOOKED, (from = this.deps.iso()));
+    for (const c of chats) {
+      if (c.createdAt < from) c.lookedAt ??= from; // goes to the disk with whatever is kept of the chat next
+      if ((c.words?.seq ?? 0) < store.lastSeq(c.id)) this.catchUp(c);
+    }
   }
 
   // The words are read from the store soon.
