@@ -92,6 +92,14 @@ it('gives each of the largest teams its own dots, and says how many are at work 
   expect(sync.place).toBe('in your terminal');
 });
 
+it('says of a chat that rests that it ended with a question', () => {
+  const rest = col('harbor').rests[0]!;
+  const ends = { id: 'e', text: 'Shall I also rename the old ones?', at: ago(4) };
+  state = { ...state, chats: state.chats.map((c) => (c.id === rest.id ? { ...c, state: 'idle', closedAt: null, words: { ...c.words!, ends, answeredAt: ends.at, orderAt: ago(20) } } : c)) };
+  expect(col('harbor').rests.find((r) => r.id === rest.id)!.text).toBe('Ended with a question: Shall I also rename the old ones?');
+  expect(col('harbor').asks).toEqual([]); // nothing stands still for it
+});
+
 it('says what he answered until the chat speaks again', () => {
   change('Search filters', { state: 'working' });
   const c = state.chats.find((c) => c.name === 'Search filters')!;

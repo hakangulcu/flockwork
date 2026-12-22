@@ -2,7 +2,7 @@
 // or ask, each under the one that started it; on its ground those that rest. No look, no sizes. Pure. ProjectsPage.tsx draws it.
 import { atWork, asksHim, steady, talks, teams, wordsOf, works, type MapAgent, type MapState, type Talk } from '../../shared/map-data';
 import type { Chat, Id, IsoTime, Provider } from '../../shared/protocol';
-import { chatSays, failedFor, isNew, nameIn, nameParts, onlyReady } from '../../shared/says';
+import { chatSays, failedFor, isNew, lineOf, nameIn, nameParts, onlyReady } from '../../shared/says';
 import { limitWords } from '../accountWords';
 import { lasted } from '../calm/parts';
 import { countOf } from '../counts';
@@ -286,7 +286,7 @@ function pieceOf(model: Model, c: Chat, is: Is): Piece {
     account: account.name,
     place: c.found || c.openElsewhere ? `in ${foundPlace(c, 'your')}` : '',
     is,
-    text: told ? `You said: ${told.text}` : limit ? limit.says : wants ? `Wants to ${wantsTo(wants.tool)}` : wasCut(model, c) ? 'The app quit in the middle of its turn.' : !says ? (is === 'works' ? (c.step?.text ?? '') : '') : says.kind === 'you-asked' ? `${says.byChat ? 'It was asked' : 'You asked'}: ${says.text}` : says.text,
+    text: told ? `You said: ${told.text}` : limit ? limit.says : wants ? `Wants to ${wantsTo(wants.tool)}` : wasCut(model, c) ? 'The app quit in the middle of its turn.' : !says ? (is === 'works' ? (c.step?.text ?? '') : '') : says.kind === 'you-asked' ? `${says.byChat ? 'It was asked' : 'You asked'}: ${says.text}` : says.asks ? lineOf(says) : says.text,
     command: wants ? (inputText(wants.tool, wants.input).trim().split('\n')[0] ?? '') : '',
     at: told?.at ?? says?.at ?? null,
     since: is === 'quiet' ? c.quietSince : null,
@@ -321,7 +321,7 @@ function restOf(model: Model, c: Chat, ready: ReadonlyMap<Id, string>): Rest {
     id: c.id,
     name: nameOf(model, c),
     vendor: model.accountOf(c).provider,
-    text: says?.kind === 'said' && !says.goesOn && !says.old && !(c.taskId && onlyReady(says.text)) ? says.text : '', // from the middle of its work, before his last order, or only that it is ready: no result
+    text: says?.kind === 'said' && !says.goesOn && !says.old && !(c.taskId && onlyReady(says.text)) ? (says.asks ? lineOf(says) : says.text) : '', // from the middle of its work, before his last order, or only that it is ready: no result
     fresh: isNew([c], { now: model.now, merged: !!model.task(c.taskId)?.merged }),
     at: restedAt(c),
     ready: (c.isCoder && c.taskId && ready.get(c.taskId)) || '',
