@@ -181,6 +181,27 @@ it('counts a chat in the worktree of a task to that task, not as its coder, and 
   expect(h.engine.snapshot().projects).toHaveLength(1);
 });
 
+it('keeps the worktree of a closed task while a chat in no task, continued in the app, works in it', async () => {
+  await start();
+  const { taskId } = await h.setup({}, { task: true });
+  const tree = h.engine.snapshot().tasks[0]!.worktreePath!;
+  session('s-task', tree, 'Look around');
+  const cli = await open('s-task', tree);
+  await h.waitFor(() => h.chat('Look around'), 'the chat');
+  await h.cmd({ type: 'finish_task', taskId: taskId!, anyway: true });
+  cli.close();
+  await h.waitFor(() => !h.chat('Look around').openElsewhere, 'closed there');
+  let done: (() => void) | null = null;
+  h.scripts.set('Look around', () => new Promise<string>((r) => (done = () => r('done'))));
+  const chatId = h.chat('Look around').id;
+  await h.cmd({ type: 'take_over_chat', chatId });
+  await h.cmd({ type: 'send', chatId, text: 'go on' });
+  await h.waitFor(() => !!done && h.chat('Look around').state === 'working', 'it works in the app');
+  expect(await h.cmd({ type: 'finish_task', taskId: taskId! })).toMatchObject({ removed: false, blockers: [{ text: '"Look around" works in it in this app' }] });
+  expect(fs.existsSync(tree)).toBe(true);
+  done!();
+});
+
 it('keeps a closed chat for 30 minutes, brings the same one back when it is opened again, and drops its copy after 14 days', async () => {
   const dir = repo('code/app');
   session('s-1', dir, 'Fix the login');
