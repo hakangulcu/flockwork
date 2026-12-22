@@ -783,7 +783,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   function dots(c: Chat): void {
     const q = reading(m) * Z;
     const P = c.dots!;
-    const shows = near * smooth(0.6, 1, c.open);
+    const shows = near * smooth(0.6, 1, c.open) * c.inside;
     // Words that never grow into giant letters.
     const sized = (size: number) => Math.max(least, Math.min(grown(m, size) * k, size * 1.12));
     const note = (s: string, x: number, y: number, size: number, weight: number, colour: string, align: Align, alpha: number, over = 18) => {
@@ -826,7 +826,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     for (const p of c.parts) {
       if (p.goesOn || (p.there ?? 0) * c.titles! < 0.02) continue;
       const [up, sg] = [p.half === 'up', p.side === 'L' ? -1 : 1];
-      const alpha = smooth(0.24, 0.34, k) * smooth(0.6, 1, c.open) * p.there! * c.titles! * lit(...p.squad.list.map((a) => a.id));
+      const alpha = smooth(0.24, 0.34, k) * smooth(0.6, 1, c.open) * c.inside * p.there! * c.titles! * lit(...p.squad.list.map((a) => a.id));
       const align = sg > 0 ? 'left' : 'right';
       const lh = Math.max(20 * q, 16 / k);
       const y = c.y + (up ? -(p.head + 34 * Z) : p.head + 22 * Z);

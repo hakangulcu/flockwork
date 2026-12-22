@@ -1728,6 +1728,24 @@ it('beyond the left edge he is drawn at it on a line where no card is in his way
   expect(seat(m)).toBeNull();
 });
 
+it('a chat that is only counted takes its whole wing along: no name and no title of its agents stands without it, and none can be pressed', () => {
+  let seen = 0;
+  for (const [w, h] of [[1440, 900], [2324, 1189], [1440, 520]] as const)
+    for (const asks of ['n8', 'n12', 'n16', 'n20', 'n24']) {
+      const day = crowd(25, { [asks]: 9 });
+      const like = day.app.chats[4]!.agents![0]!;
+      const agents = Array.from({ length: 30 }, (_, i) => ({ ...like, id: `w${i}`, name: `Part ${i} of the price list`, kind: i % 2 ? 'reader' : 'writer', state: i % 5 ? ('working' as const) : ('failed' as const), endedAt: i % 5 ? null : new Date(NOW - 60_000 * (i + 1)).toISOString() }));
+      const m = crowded({ ...day, app: { ...day.app, chats: day.app.chats.map((c) => ({ ...c, agents: c.id === 'n1' ? agents : [] })) } } as Day, w, h);
+      const c = m.byId.get('n1') as Chat;
+      const { words } = drawn(m);
+      if (c.inside > 0.5 || c.open < 0.5) continue;
+      seen++;
+      expect(words.filter((x) => /of the price list|^(readers?|writers?)$|at work,? /i.test(x.s)).map((x) => x.s)).toEqual([]);
+      expect(m.hits.filter(([id]) => /^w\d/.test(id))).toEqual([]);
+    }
+  expect(seen).toBeGreaterThan(3);
+});
+
 /* ---------- the words on the lines ---------- */
 
 // Chats a, b, … of his, the others led by the second one; who said what to whom, and how many minutes ago.
