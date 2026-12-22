@@ -85,6 +85,10 @@ describe('chat view rows', () => {
     const end = events([...said.map((e) => e.item), call('h', 'SubagentHandback', { message: 'All fine' }, 'a1'), { type: 'subagent', callId: 'a1', status: 'done', description: 'Lead', text: 'All fine' }]);
     const ended = agentRows(end, agent('done'), new Set());
     expect(ended.answer).toBe('All fine');
+    // Its end can hold a note about the answer instead of the answer; without the call there is none to show.
+    const note = { type: 'subagent', callId: 'a1', status: 'done', description: 'Lead', text: "This agent's report was delivered to you as a message. It is not repeated here." } as TranscriptItem;
+    expect(agentRows(events([...end.slice(0, -1).map((e) => e.item), note]), agent('done'), new Set()).answer).toBe('All fine');
+    expect(agentRows(events([...said.map((e) => e.item), note]), agent('done'), new Set()).answer).toBe('');
     expect(shape(ended.rows)).toEqual([['s1', 'stopped', []], ['a2', 'stopped', [['s2', 'stopped', []]]]]);
   });
 
