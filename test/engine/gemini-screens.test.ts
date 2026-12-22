@@ -427,6 +427,9 @@ it('shows a subagent and the one it started, with what they do and answer', asyn
   expect(agents().every((a) => a.state === 'done')).toBe(true);
   expect(h.events.filter((e) => e.type === 'notify' && e.title === 'A finished')).toMatchObject([{ body: 'all done' }]);
   expect((await items()).flatMap((i) => (i.type === 'subagent' && i.status === 'done' ? [i.text] : []))).toEqual(['deep is done', 'lead is done']);
+  await send('new work');
+  await until('its answer', async () => (await said()).includes('done: new work'));
+  expect(agents()).toMatchObject([{ name: 'Lead job', state: 'done', result: 'lead is done' }, { name: 'Deep job', state: 'done', result: 'deep is done' }]);
 });
 
 it('an idle agy is ended after a while, but not with something half typed, and goes on in the same conversation', async () => {

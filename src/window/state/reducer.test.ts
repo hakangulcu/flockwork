@@ -14,6 +14,15 @@ const msg = (id: string, at: string, x: Partial<Message> = {}): Message => ({
 });
 
 describe('reduce', () => {
+  it('keeps the agents of a chat that comes without them, because they are the same', () => {
+    const s = start();
+    const chat = app(s).chats.find((c) => c.agents?.length)!;
+    const { agents, ...rest } = chat;
+    const after = (sameAgents?: true) => app(reduce(s, { type: 'chat', chat: { ...rest, unread: true }, sameAgents })).chats.find((c) => c.id === chat.id);
+    expect(after(true)).toMatchObject({ unread: true, agents });
+    expect(after()!.agents).toBeUndefined();
+  });
+
   it('ignores events until the first snapshot', () => {
     const s = reduce(initialState, { type: 'message', message: msg('x', '2026-12-17T12:00:00Z') });
     expect(s.app).toBeNull();

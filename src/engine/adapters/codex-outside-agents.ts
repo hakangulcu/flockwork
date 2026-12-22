@@ -25,6 +25,7 @@ interface Thread {
 
 export class CodexOutsideAgents {
   readonly tree = new AgentTree(() => this.at);
+  readonly lastOrder = undefined; // the tree has heard of each
   wroteMs = 0; // when one of them last wrote anything, by the time of its file
   private readonly home: string;
   private readonly threads: Thread[]; // in the order in which they were started: whoever started one comes before it

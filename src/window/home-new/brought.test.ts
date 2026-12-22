@@ -88,6 +88,14 @@ describe('several chats in one', () => {
     ]);
   });
 
+  it('a task whose lead only says that it is ready has the words of its coder, and a press reads that of the lead', () => {
+    const two = rests(rests({ ...day('asks').s, transcripts: {} as ClientState['transcripts'] }, 'h-pdf-lead', 2, 'It is ready for you.'), 'h-pdf-code', 4, 'An invoice can be loaded as PDF.');
+    const s = change(two, 'h-pdf-code', { unread: false }, { orderBy: 'chat' });
+    const p = piece(pieces(s), 't:t-pdf');
+    expect(p.out).toMatchObject({ text: 'An invoice can be loaded as PDF.', by: 'Invoice coder', at: ago(2), isNew: true, marks: ['h-pdf-lead'], thing: { kind: 'chat', id: 'h-pdf-code' } });
+    expect(p.inside).toEqual([]);
+  });
+
   it('who leads others says his own words under his name', () => {
     const { s } = day('work');
     const p = piece(pieces(change(s, 'h-design', {}, { said: { text: 'The page holds.', at: ago(0) }, answeredAt: ago(0) })), 'h-lead');
@@ -187,4 +195,20 @@ it('answers only on the card that is open, and has no Allow before its command w
   // Another one is open: then not even here.
   const first = change(s, 'h-units', { step: null, state: 'needs_permission', found: null });
   expect(draw(reduce(first, { type: 'transcript', event: { chatId: 'h-units', seq: 9, at: ago(30), item: { type: 'permission_request', requestId: 'r2', tool: 'Bash', input: { command: 'npm test' } } } })).filter((x) => x.buttons.includes('Do not allow'))).toHaveLength(1);
+});
+
+it('names who ended with a question below who waits, not among what came out, until he has seen it', () => {
+  const { s, since } = day('asks');
+  const home = (x: ClientState) => homeNow(modelOf(x), pieces(x), since);
+  expect(home(s).ended.map((x) => [x.chatId, x.text])).toEqual([
+    ['h-ends', 'Shall I also rename them in the export, which two customers read by the old names?'],
+    ['h-ends-tr', 'Eskisini silmek için onayını bekliyorum.'],
+  ]);
+  // Each alone, and both in one task that rests.
+  const task = reduce(s, { type: 'task', task: { ...s.app!.tasks.find((t) => t.id === 't-pdf')!, id: 't-two', coderChatId: null } });
+  const two = change(change(task, 'h-ends', { taskId: 't-two' }), 'h-ends-tr', { taskId: 't-two' });
+  for (const x of [s, two]) expect(besides(home(x).pieces, [], null, NOW).out.some((o) => o.thing.kind === 'chat' && o.thing.id.startsWith('h-ends'))).toBe(false);
+  const seen = change(s, 'h-ends', {}, { ends: undefined });
+  expect(home(seen).ended.map((x) => x.chatId)).toEqual(['h-ends-tr']);
+  expect(besides(home(seen).pieces, [], null, NOW).out.some((x) => x.thing.kind === 'chat' && x.thing.id === 'h-ends')).toBe(true);
 });

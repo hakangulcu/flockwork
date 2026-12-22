@@ -1,70 +1,75 @@
 # Orchestrator
 
-A Mac app that runs your Claude Code and Gemini (Antigravity) chats side by side on a live map, lets them ask each other, and keeps each task's code edits on its own git branch.
+A Mac app that shows all your Claude Code and Gemini (Antigravity) chats in one place, also those you started in a terminal. You see who started whom, who talks with whom, and what waits for you. You answer questions and allow commands in the same window. Each task has its own git worktree and its own team of chats.
 
-![Four tasks running in parallel with their own teams on separate branches, a band of shared chats in the middle that all tasks ask, and teams asking each other](docs/many-at-once.png)
+![The map of the project AI agent: you, the chats you gave work to, the coders, researchers and reviewers they lead, their agents, and the words they write to each other; two chats wait for an answer](docs/look-map.png)
 
-Several tasks run at the same time, each with its own team, branch and worktree. Shared chats read the codebase or traces once and answer every task, across projects too as your settings allow.
+*All pictures show invented data, no real chats. `npm run app -- --demo` opens the app with such data.*
 
-Teams ask each other directly when their work overlaps, instead of passing context through you. You answer when a chat needs you, and merging stays yours (pushing too, unless allowed in Settings).
+**The map** shows one project. Lines lead from you to the chats you gave work to, and on to the chats and agents that work for them. What two chats write to each other stands on the line between them. Orange is Claude, blue is Gemini, yellow waits for you, red failed.
 
-## One task, close up
+## What waits for you
 
-![Add dark mode on task/add-dark-mode: Lead on Claude Work manages Coder on Claude Personal and Reviewer on Gemini as they message each other](docs/what-it-does.png)
+![Home: five chats need you, one of them with a command to allow or deny; beside them the results and what is at work](docs/home.png)
 
-Inside a task, one coder chat writes code in the task's worktree; the lead and reviewer have edit tools off, including in their subagents.
+**Home** collects the questions, permissions, crashes and silent chats of all projects. You answer right there, or on the chat's own screen when only its CLI takes the answer. Beside them stand the results since you last looked, and what is at work.
 
-## Why several chats, and when a subagent
+## A task
 
-![Chat vs subagent: a Gemini Reviewer chat keeps context across follow-up reviews, while a subagent answers Find every use of theme.ts and ends](docs/chat-or-subagent.png)
+![The task Add dark mode, open over Home: what you asked, who works on it, the tests that passed, and Merge into main](docs/look-task.png)
 
-Several chats keep each area's context separate, work in parallel, and can use different models or accounts. A chat is for another provider, a task's coder, or a helper you will ask again, like the Gemini Reviewer after fixing button contrast.
+A task has its own branch and worktree, and one chat that writes its code. The other chats of the task read, plan and review. The task says what came out, what was checked, what went wrong and what changed. You press **Merge** or **Push**. Chats may push only if you allow it in Settings.
 
-A subagent fits a quick lookup where only the answer matters, like finding every use of `theme.ts`: it is cheaper and shows live under its chat. A new chat costs a full start, and a cold large chat re-reads its context, so chats are told to take the cheapest way that works.
+## Many agents
 
-## In the app
+![A chat with 85 agents at work in two teams; only the agents that went silent have their names](docs/look-agents.png)
 
-![Live map of AI agent in demo mode: Cut token cost and Add evals for tool calls running in parallel with nested subagents, a waiting permission, shared Trace guide and Code guide chats, and messages travelling between tasks and shared chats](docs/map-live.webp)
+The agents that a chat starts show live, with what each one does and what came out.
 
-*Demo data (`npm run app -- --demo`), not real chats.*
+## What else it does
 
-- **Isolated tasks**: shared chats read only; each task gets a git worktree with one coder, and merging is yours (pushing too, unless allowed in Settings).
-- **Several accounts side by side**: run work Claude, personal Claude, Gemini and local models (Ollama on this Mac or a server address) together, watch live limits, and move chats manually or automatically when a limit hits. **Set up accounts**, in four steps, previews every link and file before touching account folders and lets you keep any account separate. One exception: before each chat on an extra Gemini account, the app brings the safety rules, hooks, `.zshenv` and `.gitconfig` in that account's folder up to date from `~/.gemini`, also when nothing is shared. Local models only answer: Claude and Gemini chats give them work, never the other way round.
-- **One home screen**: permission requests, questions, crashes and quiet chats of all projects come first, each with its reason, and you answer right there. Below them is what is at work, and beside it what happened since you last looked.
-- **Real CLI screens**: type directly inside Claude Code or Antigravity in the app, or switch to the drawn terminal view.
-- **From your own terminal**: `orch claude` or `orch agy` opens a chat in that terminal window and on the map at once, and you type in either (install it in Settings). If you switch it on there, plain `claude` and `agy` do the same.
-- **Live settings**: set allowed accounts, defaults, effort caps and instructions per app, project or task; open chats pick up changes on their next turn.
-- **Chats you have open elsewhere**: Claude and Gemini chats in your terminals show on the map by themselves, live and read only. **Continue here** goes on with one in the app, on its real screen, in **Auto**: it does not ask before each command.
-- **Local only**: your own CLIs run as you, the engine listens on `127.0.0.1` only, and there is no telemetry.
-
-![Home on a busy day in demo mode: lines from you to the chats that wait for you, one of them asking to run a command with Allow and Deny, and beside them who else waits, what came out and what is at work](docs/home.png)
+- **Chats from your terminals** and from the Claude app show by themselves, read only: you answer them where they are open. **Continue here** goes on with one in the app. It then runs in **Auto**: it does not ask you before each command.
+- **`orch claude` or `orch agy`** opens a chat in your terminal and in the app at once. You install `orch` in **Settings > Chats**.
+- **Chats ask each other**, also across projects and accounts, as far as your settings allow. A chat that knows the code can answer for several tasks.
+- **Several accounts** of Claude and Gemini work side by side. You see what is left of each limit. You move a chat to another account by hand, or let the app do it when a limit is used up.
+- **Local models** (Ollama, or a server of yours) can answer questions of the other chats. They never give work to others.
+- **Search** (`Cmd+K`) finds chats, agents, tasks and any word in them.
 
 ## Start
 
-Needs macOS 13 or newer, Node.js 22.16+, git, and your own signed-in `claude` (tested with `2.1.352`–`2.1.354`); `agy` (`1.6.0`–`1.6.2`) is optional for Gemini.
+You need macOS 13 or newer, Node.js 22.16 or newer, git, and Claude Code, installed and signed in: `claude` (tested with `2.1.352`–`2.1.354`); `agy` (`1.6.0`–`1.6.2`) is optional, for Gemini.
+
+In a clone of this repository:
 
 ```sh
 npm install
-npm run app              # builds and opens out/Orchestrator.app; the first time it also downloads Electron (about 100 MB)
-npm run app -- --demo    # try with demo data (nothing runs, nothing spent)
+npm run app              # builds and opens the app; the first time it also downloads Electron (about 100 MB)
+npm run app -- --demo    # the same with invented data: nothing runs, nothing is spent
 ```
 
-## Limits
+On the first start the app lists the chats that are open on this Mac and offers **Set up accounts**. To update: `git pull && npm install && npm run app`.
 
-- macOS only, runs from source (no installer yet), and requires your own signed-in CLIs (never installs CLIs, stores credentials or handles billing).
-- Not a sandbox: edit tools are off for reading chats, but shell commands and your own Claude MCP servers can still change files or run git.
-- Grok and Codex are not supported.
-- Multiple accounts are meant for your own Claude and Gemini subscriptions.
+## What it does not do
+
+- It runs only on a Mac and only from source. There is no installer.
+- It does not install `claude` or `agy`, does not store passwords or tokens, and does not handle billing. The chats use your own accounts.
+- It is not a sandbox. A new chat starts in **Auto** unless you choose **Ask first**. Chats that only read have no edit tools, but their shell commands and your own MCP servers can still change files.
+- Codex and Grok are not supported. The code has groundwork for both, and it is switched off.
+- The new look cannot yet drag or group tasks on the map. **Settings > Look > Earlier look** can.
+
+## Your data
+
+Projects, chats and settings are in `~/Library/Application Support/Orchestrator`, the worktrees of tasks in `~/.orchestrator/worktrees`. The app listens only on `127.0.0.1` and has no telemetry. Your chats talk to Anthropic and Google through your own `claude` and `agy`, as they do in a terminal.
+
+**Set up accounts** shows every file and link before it writes into your account folders. One exception: before each chat on an extra Gemini account, the app brings the safety rules, hooks, `.zshenv` and `.gitconfig` in that account's folder up to date from `~/.gemini`. [Setup, accounts, data and removal](docs/setup-and-accounts.md) says what goes where and how to remove it.
 
 ## Docs
 
 - [Setup, accounts, data and removal](docs/setup-and-accounts.md)
-- [How chats, subagents, tasks and Git work](docs/chats-and-tasks.md)
+- [Screens, agents, chats from terminals, shortcuts](docs/interface.md)
+- [How chats, tasks and git work](docs/chats-and-tasks.md)
 - [A record of the work, as files](docs/record.md)
 - [Company rules: limits that only an administrator can change](docs/company-rules.md)
-- [Screens, subagents, chats open elsewhere, shell and shortcuts](docs/interface.md)
-- [The real test, for people who change the code](docs/real-test.md)
-- [The load test, for people who change the code](docs/load-test.md)
-- [Does the engine still do the same? For people who change the code](docs/same.md)
+- For people who change the code: [the real test](docs/real-test.md), [the load test](docs/load-test.md), [does the engine still do the same?](docs/same.md), [Codex, switched off](docs/codex.md)
 
 MIT licence, see [LICENSE](LICENSE).

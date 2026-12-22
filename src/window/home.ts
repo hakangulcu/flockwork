@@ -3,6 +3,7 @@
 import type { Account, Chat, Id, MergeState, Project, Task, UserQuestion } from '../shared/protocol';
 import { accountProblem, usedAccount } from '../shared/protocol';
 import { agentsAtWork } from '../shared/describe';
+import { presentAgents } from '../shared/says';
 import { workingAgents } from './agents';
 import { LOW_LEFT, Model, STILL_READING, accountIsFull, asksThere, clock, failedAgents, fileOf, foundPlace, freeMoveAccount, inputText, isQuiet, isWorking, limitsText, modelIsFull, modelLimitLabel, resetTime, span, stepText, wantsTo, type Shape } from './model';
 import { literal, textIsAll } from './literal';
@@ -356,8 +357,9 @@ export function sinceLook(model: Model, chats: readonly Chat[], since: string, r
       row('ended', problem ? 'problem' : 'done', c, problem ? `Done, ${problem}` : 'Finished', c.lastTurnAt, problem ? 'Look' : 'Open');
     }
     if (c.moved?.why === 'limit' && news(c.moved.at)) row('moved', 'moved', c, `${model.account(c.moved.fromAccountId).name} was used up, it went on in ${model.account(c.accountId).name}`, c.moved.at, null);
-    const failed = (c.agents ?? []).filter((a) => a.state === 'failed' && news(a.endedAt));
-    if (failed.length && !told.has(c.id)) row('agents', 'failed', c, `${failed.length} of ${c.agents!.length} agents failed${isWorking(c) ? ', the chat went on' : ''}`, failed.map((a) => a.endedAt!).sort().at(-1)!, 'Look');
+    const present = presentAgents(c);
+    const failed = present.filter((a) => a.state === 'failed' && news(a.endedAt));
+    if (failed.length && !told.has(c.id)) row('agents', 'failed', c, `${failed.length} of ${present.length} agents failed${isWorking(c) ? ', the chat went on' : ''}`, failed.map((a) => a.endedAt!).sort().at(-1)!, 'Look');
     const broke = c.state === 'crashed' ? (model.linesOf(c.id).findLast((e) => e.item.type === 'error')?.at ?? c.lastTurnAt) : null;
     if (news(broke)) row('crashed', 'failed', c, 'Crashed', broke, 'Look');
   }

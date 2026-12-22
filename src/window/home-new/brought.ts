@@ -11,6 +11,7 @@ import { nextThere, usedUpNow } from '../accountWords';
 import { dayOf } from '../projects/columns';
 import { readWith, type ReadWith } from '../requestAbout';
 import type { Thing } from '../side/thing';
+import { endedOf, type Ended } from './Ended';
 
 /* ---------- the parts ---------- */
 
@@ -27,6 +28,7 @@ export interface Out {
   thing: Thing;
   marks: Id[]; // the chats that he has read with it
   ready: ReadyTask | null; // its branch can be merged now
+  asks?: true; // it ended with a question: that stands in HomeNow.ended
 }
 
 export interface Waiting {
@@ -70,6 +72,7 @@ export interface HomeNow {
   asks: boolean; // the title says that somebody waits for him
   lines: string[]; // under it
   pieces: Piece[];
+  ended: Ended[]; // whose last message to him ended with a question
   folders: FoundFolder[] | null; // he has no project yet
 }
 
@@ -127,6 +130,7 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
     const name = task?.name ?? nameOf(lead);
     const project = { id: lead.projectId, name: model.project(lead.projectId)?.name ?? '' };
     const shown = chats.find((c) => c.id === says?.chatId) ?? lead;
+    const told = chats.find((c) => c.id === says?.over?.chatId); // who only said to him that it is ready
     const { provider } = model.account(lead.accountId);
     const piece: Piece = {
       key,
@@ -149,9 +153,9 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
       ready: (task && ready.get(task.id)) ?? null,
     };
     if (piece.is === 'rests') {
-      piece.out = endOf(model, piece, shown, says, opened);
+      piece.out = endOf(model, told ? { ...piece, by: nameOf(shown) } : piece, shown, says, opened, told);
       // Others of the same task that answered him too: what he has not read of them has a line of its own.
-      const others = model.offline || task?.merged ? [] : chats.filter((c) => c !== shown && isNew([c], { now: model.now }));
+      const others = model.offline || task?.merged ? [] : chats.filter((c) => c !== shown && c !== told && isNew([c], { now: model.now }));
       piece.inside.push(...others.flatMap((c) => {
         const own = chatSays(c, around);
         return own ? [endOf(model, { ...piece, key: c.id, name: nameOf(c), by: name, ready: null }, c, own, opened)] : [];
@@ -224,24 +228,25 @@ function choicesOf(model: Model, c: Chat): UserQuestion[] {
 const outOf = (chat: Chat, x: Omit<Out, 'marks' | 'ready'>): Out => ({ marks: [chat.id], ready: null, ...x });
 
 // What a piece ended with: its last words, its error, or that he stopped it.
-function endOf(model: Model, p: Pick<Piece, 'key' | 'name' | 'project' | 'taskId' | 'ready'> & { by?: string }, shown: Chat, says: Says | null, opened: ReadonlySet<string>): Out {
+function endOf(model: Model, p: Pick<Piece, 'key' | 'name' | 'project' | 'taskId' | 'ready'> & { by?: string }, shown: Chat, says: Says | null, opened: ReadonlySet<string>, told = shown): Out {
   const stopped = shown.state === 'stopped' && says?.kind !== 'failed';
   const failed = says?.kind === 'failed';
-  const at = (stopped && shown.stoppedAt) || says?.at || shown.lastTurnAt || shown.createdAt;
+  const at = (stopped && shown.stoppedAt) || says?.over?.at || says?.at || shown.lastTurnAt || shown.createdAt;
   const key = `${p.key}:${at}`;
   const merged = !!model.task(p.taskId)?.merged;
   return {
     key,
     is: failed ? 'failed' : stopped ? 'stopped' : says ? 'came' : 'made',
-    isNew: !model.offline && !opened.has(key) && isNew([shown], { now: model.now, merged }),
+    isNew: !model.offline && !opened.has(key) && isNew([told], { now: model.now, merged }),
     text: stopped ? (shown.stoppedAt ? 'You stopped it.' : 'It was stopped.') : !says ? 'It has not said anything yet.' : says.old ? lineOf({ ...says, old: undefined }) : lineOf({ ...says, before: undefined, goesOn: undefined }),
     name: p.name,
     by: p.by ?? '',
     project: p.project.name,
     at,
     thing: { kind: 'chat', id: shown.id },
-    marks: [shown.id],
+    marks: [told.id],
     ready: p.ready,
+    ...(says?.asks ? { asks: true as const } : {}),
   };
 }
 
@@ -272,7 +277,7 @@ function insideOf(model: Model, c: Chat, name: string, project: string, opened: 
     }
     const thing: Thing = { kind: 'team', chatId: c.id, name: t.name, agentIds: t.agents.map((a) => a.id) };
     const key = `${c.id}:${t.key}:${t.failed}:${t.working ? 'on' : 'over'}`;
-    if (t.failed) add(key, { is: 'failed', text: teamText(t), name: '', at: t.lastAt, thing });
+    if (agents.some((a) => a.state === 'failed')) add(key, { is: 'failed', text: teamText(t), name: '', at: t.lastAt, thing });
     else if (!t.working && t.done && goesOn) add(key, { is: 'came', text: teamText(t), name: '', at: t.lastAt, thing });
   }
   const came = out.filter((x) => x.is === 'came').sort(newest);
@@ -334,13 +339,13 @@ export function besides(pieces: readonly Piece[], cards: readonly string[], open
   const carded = new Set(cards);
   const alone = pieces.filter((p) => !carded.has(p.key));
   const also = pieces.flatMap((p) => p.waits.filter((w) => !carded.has(p.key) || w !== shownOf(p, open)).map((w) => ({ p, w }))).sort((a, b) => a.w.turn - b.w.turn);
-  const ends = alone.flatMap((p) => (p.out ? [p.out] : []));
+  const ends = alone.flatMap((p) => (p.out && !p.out.asks ? [p.out] : []));
   const seen = ends.filter((x) => !x.isNew && now - Date.parse(x.at) < SEEN_FOR).sort(newest).slice(0, SEEN);
-  const told = [...pieces.flatMap((p) => p.inside), ...ends.filter((x) => x.isNew)];
+  const told = [...pieces.flatMap((p) => p.inside.filter((x) => !x.asks)), ...ends.filter((x) => x.isNew)];
   const news = (is: Out['is']) => told.filter((x) => x.is === is && x.isNew).sort(newest);
   const out = [...news('failed'), ...news('came'), ...[...told.filter((x) => x.is === 'stopped' || !x.isNew), ...seen].sort(newest)];
   const shown = new Set(out);
-  return { also, out, work: alone.filter((p) => p.is === 'works').sort((a, b) => b.lastAt - a.lastAt), older: alone.filter((p) => p.is === 'rests' && !(p.out && shown.has(p.out))).length };
+  return { also, out, work: alone.filter((p) => p.is === 'works').sort((a, b) => b.lastAt - a.lastAt), older: alone.filter((p) => p.is === 'rests' && !(p.out && (p.out.asks || shown.has(p.out)))).length };
 }
 // Of several requests in one piece, the one that he opened, else the first.
 export const shownOf = (p: Piece, open: string | null): Waiting | undefined => p.waits.find((w) => w.key === open) ?? p.waits[0];
@@ -352,21 +357,23 @@ export const whenOf = (at: string | number, now: number): string => dayOf(new Da
 // lookedAt: when he last had the window in front.
 export function homeNow(model: Model, pieces: Piece[], lookedAt: string): HomeNow {
   const from = Math.min(model.now, Math.max(Date.parse(lookedAt), ...model.chats.map((c) => (c.words?.userAt ? Date.parse(c.words.userAt) : 0))));
-  const news = pieces.flatMap((p) => [...p.inside, ...(p.out ? [p.out] : [])]).filter((x) => x.isNew);
+  const news = pieces.flatMap((p) => [...p.inside, ...(p.out ? [p.out] : [])]).filter((x) => x.isNew && !x.asks);
+  const ended = endedOf(model);
   const at = countOf(model);
   const waiting = pieces.flatMap((p) => p.waits).filter((w) => at.waits.some((c) => c.id === w.card.id));
   return {
     offline: model.offline,
-    title: model.offline ? 'Not connected' : at.reads && !at.waits.length ? STILL_READING : titleOf(at.waits.length, waiting[0]),
+    title: model.offline ? 'Not connected' : at.reads && !at.waits.length ? STILL_READING : titleOf(at.waits.length, waiting[0], ended.length),
     asks: at.waits.length > 0,
     lines: model.offline ? ['What stands here is from before. What the chats do now is not known.'] : [at.reads ? (at.waits.length ? STILL_READING : '') : `${newsLine(news, from, model.now)} · ${atWorkWords(at) || (at.waits.length ? 'Nobody else is at work' : 'Nobody is at work')}`, ...accountLines(model), ...movedLines(model, lookedAt)].filter(Boolean),
     pieces,
+    ended,
     folders: model.ownProjects.length ? null : foundFolders(model),
   };
 }
 
-function titleOf(n: number, first: Waiting | undefined): string {
-  if (!n) return NOBODY_WAITS;
+function titleOf(n: number, first: Waiting | undefined, ended: number): string {
+  if (!n) return ended ? `${ended} ${ended === 1 ? 'chat' : 'chats'} ended with a question` : NOBODY_WAITS;
   if (n > 1) return `${n} chats need you`; // also those that failed or went silent: only a question waits for him
   return first?.card.kind === 'stuck' ? '1 chat went silent' : first?.failed ? '1 chat failed' : '1 chat waits for you';
 }
@@ -406,8 +413,11 @@ function movedLines(model: Model, lookedAt: string): string[] {
   return [...to].map(([text, n]) => `${count(n, 'chat')} ${text}`);
 }
 
-export type Answer = { text: string; at: number };
+export type Answer = { text: string; at: number; restart?: true }; // restart: no answer, he started it again
 // What he answered on a card stands there until the chat says something new. While something of it waits it does not: he may
 // not have answered that one, or his answer did not arrive.
 export const answered = (p: Piece, last: Answer | undefined): Answer | null =>
   last && !p.waits.length && (!p.saysAt || Date.parse(p.saysAt) <= last.at) ? last : null;
+
+// He has pressed Restart and the chat still stands there as before: it takes a moment, and when it fails App says why.
+export const restarts = (w: Waiting, last: Answer | undefined, now: number): boolean => w.failed && !!last?.restart && now - last.at < 10_000;

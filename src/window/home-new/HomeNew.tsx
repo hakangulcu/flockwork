@@ -15,7 +15,8 @@ import { useMerges } from '../state/merges';
 import { useDraft } from '../state/drafts';
 import { read, write } from '../state/sizes';
 import { CARD_LINES, LoadLines } from '../state/transcript';
-import { answered, around, besides, fitting, homeNow, inTurn, piecesOf, shownOf, whenOf, type Answer, type Beside, type HomeNow, type Out, type Piece, type Waiting } from './brought';
+import { type Answer, answered, around, type Beside, besides, fitting, homeNow, type HomeNow, inTurn, type Out, type Piece, piecesOf, restarts, shownOf, type Waiting, whenOf } from './brought';
+import { type Ended, EndedList } from './Ended';
 import './home-new.css';
 
 export interface HomeNewProps {
@@ -254,6 +255,11 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
       if (ok) setAnswers((x) => ({ ...x, [p.key]: { text: said, at: Date.now() } }));
       return ok;
     },
+    restart: (p, a) => {
+      setAnswers((x) => ({ ...x, [p.key]: { text: '', at: Date.now(), restart: true } }));
+      onAct(a);
+    },
+    seen: (x) => void conn.send({ type: 'close_need', chatId: x.chatId, needId: x.id }).catch(() => {}),
     // Where it stands, if it has a card; else the places are made anew around it.
     wide: (p, w) => {
       setOpen(w.key);
@@ -280,7 +286,9 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
       all: () => to.current.all(),
       act: (a) => to.current.act(a),
       answer: (p, said, a) => to.current.answer(p, said, a),
+      restart: (p, a) => to.current.restart(p, a),
       wide: (p, w) => to.current.wide(p, w),
+      seen: (x) => to.current.seen(x),
     };
   }, [minute, opened]);
 
@@ -292,6 +300,10 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
   const total = empty || (any && room.under) ? DISC + room.line + column : any ? DISC + room.line + column + room.gap + room.side : DISC + room.line + room.side;
   const x = Math.max(room.edge, Math.round((room.width - total) * 0.47));
   const mainCard = cards.find((p) => p.key === main);
+  const restartsNow = (p: Piece) => {
+    const w = shownOf(p, wanted);
+    return !!w && restarts(w, answers[p.key], model.now);
+  };
   const drawn = useLines(box, x + DISC, cards.map((p) => `${p.key} ${p.waits.some((w) => w.key === wanted)}`).join(' '), Math.round(size.h * 0.49));
   useInSight(scroller, box, opened, covered);
   const alone = cards.length === 1 && room.line > 150 ? mainCard?.order : null; // there is room for it on the line
@@ -332,13 +344,13 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
               {empty ? (
                 <First noAccount={noAccount} chooses={!!model.app.setup && !model.app.setup.completedAt} does={does} />
               ) : (
-                cards.map((p) => <Card key={p.key} p={p} open={wanted} first={p.key === main} order={!alone && p.key === main} width={room.narrow ? undefined : isWide(p) ? room.main : room.card} said={answered(p, answers[p.key])} does={does} />)
+                cards.map((p) => <Card key={p.key} p={p} open={wanted} first={p.key === main} order={!alone && p.key === main} width={room.narrow ? undefined : isWide(p) ? room.main : room.card} said={answered(p, answers[p.key])} restarting={restartsNow(p)} does={does} />)
               )}
             </section>
           )}
           {!empty && (
             <section className="hn-right" aria-label="Results" style={room.narrow ? undefined : { width: any ? room.side : room.main + (room.under ? 0 : 40), marginLeft: any ? room.gap : -room.line * 0.45, marginTop: any && room.under ? 36 : (made?.right ?? 120) }}>
-              <Right beside={beside} was={kept} keep={keep} most={Math.max(3, Math.floor((size.h - 250) / 70) - beside.also.length - beside.work.length)} any={any} does={does} />
+              <Right beside={beside} ended={home.ended} was={kept} keep={keep} most={Math.max(3, Math.floor((size.h - 250) / 70) - beside.also.length - home.ended.length - beside.work.length)} any={any} does={does} />
             </section>
           )}
         </div>
@@ -359,7 +371,9 @@ interface Does {
   all(): void;
   act(a: HomeAct): void;
   answer(p: Piece, said: string, a: HomeAct): Promise<boolean>;
+  restart(p: Piece, a: HomeAct): void;
   wide(p: Piece, w: Waiting): void;
+  seen(x: Ended): void;
 }
 
 // The arrow keys go through the things, from one to the next.
@@ -446,7 +460,7 @@ const Review = ({ ready, does }: { ready: Out['ready']; does: Does }) =>
   );
 
 // Waits for him, works, or its work ended while he is here: then its result stands in the same place.
-const Card = memo(function Card({ p, open, first, order, width, said, does }: { p: Piece; open: string | null; first: boolean; order: boolean; width: number | undefined; said: Answer | null; does: Does }) {
+const Card = memo(function Card({ p, open, first, order, width, said, restarting, does }: { p: Piece; open: string | null; first: boolean; order: boolean; width: number | undefined; said: Answer | null; restarting: boolean; does: Does }) {
   const w = shownOf(p, open);
   const wide = !!w && w.key === open;
   const large = first && !w && width !== undefined && width > 420;
@@ -470,17 +484,23 @@ const Card = memo(function Card({ p, open, first, order, width, said, does }: { 
       )}
       {said && (
         <p className="hn-his">
-          You answered: <b>{said.text}</b>
+          {said.restart ? (
+            'You restarted it.'
+          ) : (
+            <>
+              You answered: <b>{said.text}</b>
+            </>
+          )}
         </p>
       )}
       {w ? (
-        <Asks p={p} w={w} wide={wide} does={does} />
+        restarting ? <p className="hn-question">Restarting…</p> : <Asks p={p} w={w} wide={wide} does={does} />
       ) : (
         <>
           <div className="hn-words" data-works={!p.out || undefined} title={p.out ? p.out.text : p.says}>
             {p.out && !said && <Mark is={p.out.is} />}
             <Said lines={p.out ? 4 : first && large ? 3 : 2} old={p.old && !p.out}>
-              {said ? 'It goes on.' : p.out ? p.out.text : p.says}
+              {said ? (said.restart && p.is === 'rests' ? 'It is open again. Write to it to go on.' : 'It goes on.') : p.out ? p.out.text : p.says}
             </Said>
           </div>
           {p.leads && !p.out && (
@@ -573,7 +593,7 @@ function Ask({ p, w, does }: { p: Piece; w: Waiting; does: Does }) {
             </RequestButton>
           )}
           {card.can === 'restart' && (
-            <RequestButton requestKey={`${card.id}:restart`} kind="filled" title="Starts its CLI again. The chat keeps what it knew." onPress={() => does.act({ do: 'restart', chatId: card.id, name })}>
+            <RequestButton requestKey={`${card.id}:restart`} kind="filled" title="Starts its CLI again. The chat keeps what it knew." onPress={() => does.restart(p, { do: 'restart', chatId: card.id, name })}>
               Restart
             </RequestButton>
           )}
@@ -642,7 +662,7 @@ function Line({ item, mark, text, small, at, time, bold, failed, lit, cut, most 
   );
 }
 
-const Right = memo(function Right({ beside, was, keep, most, any, does }: { beside: Beside; was: Rows | null; keep(rows: Rows): void; most: number; any: boolean; does: Does }) {
+const Right = memo(function Right({ beside, ended, was, keep, most, any, does }: { beside: Beside; ended: readonly Ended[]; was: Rows | null; keep(rows: Rows): void; most: number; any: boolean; does: Does }) {
   const [held, setHeld] = useState(false);
   const [all, setAll] = useState(false);
   const { also, work, older } = beside;
@@ -664,8 +684,9 @@ const Right = memo(function Right({ beside, was, keep, most, any, does }: { besi
           </ul>
         </>
       )}
+      <EndedList list={ended} now={does.now} lit={does.opened?.kind === 'chat' ? does.opened.id : null} onOpen={(id) => does.open({ kind: 'chat', id })} onSeen={does.seen} />
       {(rows.length > 0 || older > 0) && (
-        <div data-big={!any || undefined} onMouseMove={() => setHeld(true)} onMouseLeave={() => setHeld(false)}>
+        <div data-big={(!any && !ended.length) || undefined} onMouseMove={() => setHeld(true)} onMouseLeave={() => setHeld(false)}>
           <h2>
             {any ? 'Results' : 'Latest results'} {more > 0 && <small>{more} new</small>}
           </h2>
