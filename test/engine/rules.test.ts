@@ -450,13 +450,9 @@ describe('the chat that already knows', () => {
         'It has the context, and can use subagents of its own. If it does not know, or you want fresh eyes, make the same call again: it goes through now.',
     );
     await told('Lead', 'go on');
-    for (const [n, name] of ['Desk', 'Press', ...noise.map((_, i) => `Noise ${i}`)].entries()) h.chat(name).lastTurnAt = new Date(n * 1000).toISOString();
-    // Nobody knows it, also not "Press": a port is no report. The latest ones are named.
-    const text = nudge('Lead', 'Bir port');
-    expect(text).toContain('Not started yet. These open chats may know the subject already:');
-    expect(names(text)).toEqual(['Noise 4', 'Noise 3', 'Noise 2', 'Noise 1']);
+    // Nobody knows it, also not "Press": a port is no report.
+    expect(nudge('Lead', 'Bir port')).toBeNull();
     await told('Press', 'Müşteri faturalarını İndir');
-    await told('Lead', 'go on');
     expect(names(nudge('Lead', 'müşteri listesi'))).toEqual(['Press']);
   });
 
@@ -464,7 +460,7 @@ describe('the chat that already knows', () => {
     let now = Date.now();
     h = await startHarness({ now: () => now });
     await h.setup({ Lead: 'Claude Work', Desk: 'Claude Work' });
-    h.claude.turnUsage = { contextTokens: 121_400 };
+    h.claude.turnUsage = { contextTokens: 121_400, contextWindow: 200_000 };
     await told('Desk', 'The heron lamp blinks 41 times');
     now += 61 * 60_000;
     expect(nudge('Lead', 'Count the heron blinks')).toMatch(/blinks 41 times"\. It is cold: it reads about 121k tokens again\n.*your job is small and the chat is cold, make the same call again/);
@@ -480,7 +476,35 @@ describe('the chat that already knows', () => {
     await h.setup({ Lead: 'Claude Work', Cook: 'Claude Work', Poet: 'Claude Work' });
     await told('Cook', 'Read the files about soup and report the output of the command');
     await told('Poet', 'Write a short poem about spring');
-    expect(nudge('Lead', 'Find the heron lamp and report', LONG)).toContain('These open chats may know');
+    expect(nudge('Lead', 'Find the heron lamp and report', LONG)).toBeNull();
+    // Nor does one word of a long order, which is not what the job is about.
+    expect(nudge('Lead', 'Find the heron lamp', `${LONG} Do it before spring.`)).toBeNull();
+  });
+
+  it('a chat that fits is not named while it is a coder, has three messages waiting or is nearly full, and nobody else is in its place', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Desk: 'Claude Work', Poet: 'Claude Work' });
+    await told('Desk', 'The heron lamp blinks 41 times');
+    await told('Poet', 'Write a short poem about spring');
+    const desk = h.chat('Desk');
+    const job = () => nudge('Lead', 'Count the heron blinks');
+    desk.isCoder = true;
+    expect(job()).toBeNull();
+    desk.isCoder = false;
+    Object.assign(desk, { contextTokens: 150_000, contextWindow: 200_000 });
+    expect(job()).toBeNull();
+    desk.contextTokens = 140_000;
+    // Its turn has not read the last three yet.
+    const { promise, open } = gate();
+    h.scripts.set('Desk', async () => (await promise, 'ok'));
+    for (const text of ['one', 'two', 'three', 'four']) await h.cmd({ type: 'send', chatId: desk.id, text });
+    expect(job()).toBeNull();
+    open();
+    await h.waitFor(() => desk.state === 'finished_unread' && !h.engine['store'].queuedTo(desk.id).length, 'its turn to end');
+    const turns = h.turns.length;
+    expect(names(job())).toEqual(['Desk']);
+    expect(job()).toBeNull(); // the same call again goes through
+    expect(h.turns).toHaveLength(turns); // a hint starts nothing
   });
 
   it('a short name in capitals counts in a job, other short words do not', async () => {
@@ -491,7 +515,7 @@ describe('the chat that already knows', () => {
     await told('Other', 'Do not run the tests for now');
     expect(names(nudge('Lead', 'Find which MCP server has the programme data')).sort()).toEqual(['Card', 'Job']);
     await told('Lead', 'go on');
-    expect(nudge('Lead', 'See the map for a run', 'Do NOT stop, and wait FOR THE end of the RUN.')).toContain('These open chats may know');
+    expect(nudge('Lead', 'See the map for a run', 'Do NOT stop, and wait FOR THE end of the RUN.')).toBeNull();
   });
 
   it('list_chats says what a chat with an empty card was lately asked to do', async () => {

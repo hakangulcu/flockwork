@@ -698,7 +698,7 @@ describe('engine local model behaviour', () => {
     const list78 = JSON.parse(engine.toolListChats(lead.id).text);
     const helper78 = list78.chats.find((c: { name: string }) => c.name === 'Helper');
     expect(helper78.contextPct).toBe(78);
-    expect(helper78.contextStatus).toContain('near full');
+    expect(helper78.poorChoice).toBe('nearly full');
 
     // 87% context -> refuses ask & tell from Lead, owner can still send or start fresh.
     await cmd({ type: 'send', chatId: local.id, text: 'turn 2' });

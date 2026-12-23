@@ -38,11 +38,11 @@ const askArgs = z.object({
 const TOOLS = {
   list_chats: {
     description:
-      'List the chats you may use in the Orchestrator app, across all projects: name, account, model, state, project, task, ' +
-      'what it waits for the user to do (needsUser), whether its cache is warm or cold, and its card (what it knows, what to send it, what it asks the user first), and what it was lately asked to do. Look here before you give work away: contextTokens is what a cold chat reads again for your question. Also the accounts you can open chats on, with their models, the effort levels of each, and the limit left ' +
+      'List the chats you may use in the Orchestrator app: those of your project, then of other projects the shared ones and those you wrote with. In a long list the last ones say less; chatsLeftOut: how many are not in it, and all: true lists them too. For each: name, account, model, state, project, task, ' +
+      'what it waits for the user to do (needsUser), whether its cache is warm or cold, and its card (what it knows, what to send it, what it asks the user first), and what it was lately asked to do. messagesWaiting and agentsWorking say how busy it is (left out: none), poorChoice that it is nearly full, or cold and large. Look here before you give work away: contextTokens is what a cold chat reads again for your question. Also the accounts you can open chats on, with their models, the effort levels of each, and the limit left ' +
       '("not known yet" until the account\'s CLI reports it; fullAtThisPace: a limit that will be used up before it resets, and when: give a large job to an account that can finish it), the accounts that cannot run chats now and why, ' +
       'and the tasks of your project (id, name, status, branch, whether it is merged, coder): open_chat with taskId opens a chat in one.',
-    schema: z.object({}),
+    schema: z.object({ all: z.boolean().optional().describe('Also the chats that are left out: those in tasks of other projects, and what did not fit') }),
   },
   ask: {
     description:
@@ -157,7 +157,7 @@ async function runTool(engine: Engine, chatId: string, token: string, name: stri
   try {
     switch (name as ChatTool) {
       case 'list_chats':
-        return engine.toolListChats(chatId);
+        return engine.toolListChats(chatId, args);
       case 'ask':
         return await engine.toolAsk(chatId, args, signal);
       case 'ask_many':
