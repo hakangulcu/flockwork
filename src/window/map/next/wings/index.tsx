@@ -34,7 +34,7 @@ export interface WingsProps {
   app: MapState;
   transcripts: Readonly<Record<Id, readonly TranscriptEvent[]>>;
   project: Id;
-  counts?: { asks: readonly { id: string }[]; chats: number; agents: number; reads: boolean }; // who asks him and who is at work, as all pages count it; else the map counts
+  counts?: { asks: readonly { id: string }[]; tasks?: readonly unknown[]; chats: number; agents: number; reads: boolean }; // who asks him and who is at work, as all pages count it; else the map counts
   offline?: boolean; // the state is old
   opened: Thing | null; // it stays lit with all it is joined to, the rest steps back
   sideWidth?: number; // px at the right that the side covers
@@ -581,6 +581,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const m = model.current;
   // With a chat open at the side the sentence keeps 24 px to it (values.css: it begins at 32, 600 20px).
   const say = m ? topOf(m, counts, (s) => !sideWidth || 32 + m.measure(s, font(20, 600)) + 24 <= m.VW - sideWidth) : null;
+  const offers = !!counts?.tasks?.length; // suggested tasks wait for him: `more` names them, in the place of "No question is open"
   const many = (list: readonly { id: string }[], all: string) => () => open(list.length === 1 ? list[0]!.id : all);
   const asking: [Chat, ReactNode][] = m && wants ? m.chats.map((c): [Chat, ReactNode] => [c, wants(c.id, c.folded)]).filter(([, x]) => x) : [];
   for (const [c] of asking) c.inShort = wantsInShort?.(c.id) ?? '';
@@ -598,15 +599,16 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       <div className="wings-band" data-at="foot" />
       <div ref={top} className="wings-top" role="status" data-covers>
         <h1>{say?.title}</h1>
-        {m && say && m.chats.length > 0 && (
+        {m && say && (m.chats.length > 0 || offers) && (
           <p>
             {say.asks ? (
               <button className="c-link" data-is="asks" onClick={() => open(say.asks!.id)}>
                 {say.asks.text}
               </button>
             ) : (
-              !offline && !counts?.reads && say.rest && !say.limits && <span>{NOBODY_WAITS}</span>
+              !offline && !offers && !counts?.reads && say.rest && !say.limits && <span>{NOBODY_WAITS}</span>
             )}
+            {offers && more}
             {say.failed > 0 && (
               <button className="c-link" data-is="failed" onClick={many([...failedOnes(m), ...m.chats.filter((c) => c.now.state === 'crashed')], 'failed')}>
                 {say.failed} failed
@@ -624,7 +626,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
               </button>
             )}
             <LastOut m={m} onOpen={open} />
-            {more}
+            {!offers && more}
             {m.farMore > 0 && onMessages && (
               <button className="c-link" onClick={onMessages}>
                 {m.farMore === 1 ? '1 more talk' : `${m.farMore} more talks`} with other projects

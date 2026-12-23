@@ -1,13 +1,13 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { Chat, ChatWords } from '../../shared/protocol';
+import type { Chat, ChatWords, Task } from '../../shared/protocol';
 import { makeDemo } from '../demo/data';
 import { withHomeDay, type HomeDay } from '../demo/home-days';
 import { Model } from '../model';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { passedOn } from '../trust';
-import { answered, around, besides, fitting, homeNow, inTurn, piecesOf, type Piece } from './brought';
+import { answered, around, besides, fitting, homeNow, inTurn, piecesOf, started, type Piece } from './brought';
 import { HomeNew, rowsOf } from './HomeNew';
 
 vi.mock('../state/merges', () => ({ useMerges: () => new Map() }));
@@ -56,7 +56,7 @@ describe('his chats', () => {
     expect([returns!.since, returns!.question]).toEqual(['I found them. All 214 came in through the old return form, which did not ask for a country.', 'What shall I do with the 214 returns that have no country?']);
     expect([pdf!.who, pdf!.question, pdf!.about!.place]).toEqual(['Invoice coder', 'npx playwright test tests/invoice-pdf.spec.ts --project=chromium --headed', 'In /Users/demo/.orchestrator/worktrees/invoices-as-pdf'.replace(/\/Users\/[^/]+/, '~')]);
     expect([units!.question, units!.where, units!.choices[0]!.options.map((o) => o.label)]).toEqual(['Which one is the default for a new user?', 'your terminal', ['Metric', 'What the phone is set to']]);
-    expect([slow!.is, slow!.question, slow!.card.can]).toEqual(['failed', 'The program was ended from outside, code 137.', 'restart']);
+    expect([slow!.is, slow!.question, slow!.card!.can]).toEqual(['failed', 'The program was ended from outside, code 137.', 'restart']);
   });
 });
 
@@ -195,9 +195,9 @@ describe('what stands under his name', () => {
   });
 });
 
-const drawn = (s: ClientState, since: string) => {
+const drawn = (s: ClientState, since: string, more: object = {}) => {
   const none = () => {};
-  return renderToStaticMarkup(createElement(HomeNew, { model: modelOf(s), conn: {} as never, since, noAccount: null, opened: null, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: none, onMerges: none }));
+  return renderToStaticMarkup(createElement(HomeNew, { model: modelOf(s), conn: {} as never, since, noAccount: null, opened: null, covered: 0, onOpen: none, onMap: none, onAll: none, onAct: none, onMerges: none, ...more }));
 };
 
 it('marks the card of a chat that failed, not of one that is only silent, also once he has seen it', () => {
@@ -236,4 +236,47 @@ it('names who ended with a question below who waits, not among what came out, un
   const seen = change(s, 'h-ends', {}, { ends: undefined });
   expect(home(seen).ended.map((x) => x.chatId)).toEqual(['h-ends-tr']);
   expect(besides(home(seen).pieces, [], null, NOW).out.some((x) => x.thing.kind === 'chat' && x.thing.id === 'h-ends')).toBe(true);
+});
+
+describe('a suggested task', () => {
+  const { s, since } = day('suggested');
+  const task = s.app!.tasks[0]!;
+  const add = (to: ClientState, ...list: Partial<Task>[]) => list.reduce((x, t, i) => reduce(x, { type: 'task', task: { ...task, id: `t-more${i}`, name: `More ${i}`, ...t } }), to);
+  const home = (x: ClientState) => homeNow(modelOf(x), pieces(x), since);
+  const card = (x: ClientState, more = {}) => /<article[^>]*data-item="t:t-parcel".*?<\/article>/s.exec(drawn(x, since, more))?.[0] ?? '';
+
+  it('waits for him with who suggests it and why, until he starts or dismisses it', () => {
+    expect([home(s).title, home(s).asks]).toEqual(['1 suggested task waits for you', true]);
+    const html = card(s);
+    for (const x of ['Suggested by Customers pay', 'Two faults in src/price.js: 1. Exactly 1 kg', 'on a new branch from the newest main.', '>Start<', '>Dismiss<']) expect(html).toContain(x);
+    expect(card(s, { starting: new Set(['t-parcel']) })).toContain('>Starting…<');
+    expect(card(add(s, { id: 't-parcel', name: task.name, reason: null, suggestedBy: 'gone' }))).toMatch(/>Suggested task<.*>It gave no reason\.</s);
+    for (const status of ['open', 'dismissed'] as const) {
+      const over = add(s, { id: 't-parcel', status });
+      expect([home(over).title, home(over).asks, card(over)]).toEqual(['No question is open', false, '']);
+    }
+  });
+
+  it('stands after who asks and before what failed; the first one has a card, the others a line', () => {
+    const x = add(day('asks').s, { createdAt: ago(1) }, { createdAt: ago(5), suggestedBy: 'h-pdf-lead' }, { createdAt: ago(3) });
+    const list = pieces(x);
+    const turn = inTurn(list).map((p) => p.key);
+    expect(turn.slice(0, 5)).toEqual(['t:t-pdf', 'h-units', 'h-returns', 't:t-more1', 'h-slow']);
+    expect(besides(list, turn, null, NOW).also.map(({ w }) => w.question)).toEqual(['Start the task “More 2”?', 'Start the task “More 0”?']);
+    expect([home(x).title, home(add(change(s, 'h-know', { state: 'asked_you' }), {})).title]).toEqual(['4 chats and 3 suggested tasks need you', '1 chat and 2 suggested tasks need you']);
+    // The one he presses comes into the middle.
+    expect(inTurn(list, 't:t-more0').map((p) => p.key).filter((key) => key.startsWith('t:t-more'))).toEqual(['t:t-more0']);
+  });
+
+  it('gives its place to the chat that suggested it once he started it, and that keeps a card it has', () => {
+    expect(started({ keys: ['a', 't:x', 'b'], main: 't:x' }, 't:x', 'lead')).toEqual({ keys: ['a', 'lead', 'b'], main: 'lead' });
+    expect(started({ keys: ['lead', 't:x', 'b'], main: 't:x' }, 't:x', 'lead')).toEqual({ keys: ['lead', 'b'], main: 'lead' });
+    expect(started({ keys: ['a', 't:x'], main: 'a' }, 't:x', null)).toEqual({ keys: ['a'], main: 'a' });
+  });
+
+  it('a chat that only failed is counted, but nobody asked: the title is not yellow', () => {
+    const calm = day('calm');
+    const h = homeNow(modelOf(change(calm.s, 'h-old', { state: 'crashed' })), pieces(change(calm.s, 'h-old', { state: 'crashed' })), calm.since);
+    expect([h.title, h.asks]).toEqual(['1 chat failed', false]);
+  });
 });

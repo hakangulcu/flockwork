@@ -1,17 +1,24 @@
-// Invented days for the new Home (open the window with ?home=work, asks, trust, back, calm or first): nobody's real words. What the
+// Invented days for the new Home (open the window with ?home=work, asks, trust, back, calm, suggested or first): nobody's real words. What the
 // app says of each chat comes from the lines of its transcript, as in the engine.
 import type { Account, AppState, Chat, ChatAgent, ChatWords, EngineEvent, Id, Project, Task, TranscriptItem } from '../../shared/protocol';
 import { WAITS_FOR_USER } from '../../shared/describe';
 import { heard } from '../../shared/says';
 import type { DemoData } from './data';
 
-export const HOME_DAYS = ['work', 'asks', 'trust', 'back', 'calm', 'first'] as const;
+export const HOME_DAYS = ['work', 'asks', 'trust', 'back', 'calm', 'suggested', 'first'] as const;
 export type HomeDay = (typeof HOME_DAYS)[number];
 
 const MIN = 60_000;
 const HOUR = 60;
 const PARTS = ['basket', 'search', 'refunds', 'stock', 'prices', 'mail', 'sign-in', 'invoices', 'returns', 'gift cards', 'reviews', 'delivery'];
 const FOUND = ['The basket keeps its lines when a price changes.', 'Two prices were rounded twice, both are mended.', 'Search answers in 40 ms, down from 310.', 'One order was sent twice. The cause is a retry without a key.', 'Kargo sayfası hazır, dört boyutta da denendi.', 'The refund mail goes out once, also after a restart.', 'Nothing to mend here: all 41 callers pass the currency.'];
+
+const SUGGESTS = `**Two faults** in \`src/price.js\`:
+
+1. Exactly 1 kg and 5 kg get the price of the next step, because the check is \`kg < s.upTo\` and the steps include their upper limit.
+2. Above 20 kg parts of a kilogram are dropped, although the table says "for each kilogram begun".
+
+Exactly 20 kg is right already and must stay so. The tests that are there pass, as none of them has these weights: add one for each limit, for both services and all zones.`;
 
 type Line = [minutesAgo: number, item: TranscriptItem];
 const you = (min: number, text: string): Line => [min, { type: 'user_text', text, from: 'user' }];
@@ -66,6 +73,14 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
     quiet();
     chat('h-old', 'What happens to the number of a deleted order', { accountId: 'acc-personal', lookedAt: ago(100) }, [you(130, 'What happens to the number of a deleted order?'), says(128, 'It is never used again.'), end(128)]);
     return make(90);
+  }
+
+  // A chat found a fault that it may not mend itself: all that waits is his Start.
+  if (day === 'suggested') {
+    chat('h-know', 'Read the shop and answer for it', { accountId: 'acc-personal', lookedAt: ago(9) }, [you(14, 'Read this project so well that my other chats can ask you about it.'), says(11, 'The shop has four parts. The price of a parcel comes from the weight and the zone, in price.js.'), end(11)]);
+    chat('h-parcel', 'Customers pay the wrong price for a parcel of exactly 1, 5 or 20 kg', { lookedAt: ago(1) }, [you(8, 'Customers pay the wrong price for a parcel of exactly 1, 5 or 20 kg. Find out why.'), says(3, 'I found the cause, but I cannot write the fix from this chat.'), end(3)]);
+    const { coderChatId: _none, ...of } = task('t-parcel', 'Fix the parcel price at the weight limits', '');
+    return make(2, [{ ...of, coderChatId: null, status: 'suggested', worktreePath: null, branch: null, codeBranch: null, suggestedBy: 'h-parcel', createdAt: ago(3), reason: SUGGESTS }]);
   }
 
   if (day === 'back') {
