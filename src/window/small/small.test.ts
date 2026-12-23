@@ -47,7 +47,7 @@ describe('who stands where', () => {
     expect([words(now, 'done'), words(now, 'work'), words(now, 'seen')]).toEqual(['4 finished, 3 new', '4 at work', '12 finished and seen']);
     const all = Object.values(now.rows).flat();
     expect(new Set(all.map((r) => r.key)).size).toBe(all.length);
-    expect(now.rows.done.map((r) => r.word)).toEqual(['Ready to merge', '', 'Ended with a question', 'Ready to merge']);
+    expect(now.rows.done.map((r) => r.word)).toEqual(['Ready to merge', '', 'Left a question', 'Ready to merge']);
   });
 
   it('the number is that of Home, the tabs and the Dock, whoever of them only failed, went silent or is a suggested task', () => {

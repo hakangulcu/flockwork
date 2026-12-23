@@ -137,7 +137,7 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
       const shown = news[0] ?? p.out;
       const asks = p.chats.find((id) => ended.has(id));
       const bad = shown.is === 'failed' ? FAILED : shown.is === 'stopped' ? 'Stopped' : '';
-      const left = p.ready ? `Ready to ${p.ready.push ? 'push' : 'merge'}` : asks ? 'Ended with a question' : '';
+      const left = p.ready ? `Ready to ${p.ready.push ? 'push' : 'merge'}` : asks ? 'Left a question' : '';
       const when = whenOf(shown.at, now);
       const word = left || bad;
       over.push({

@@ -252,7 +252,7 @@ const Line = memo(function Line({ r, group, single, offline, onRow, onSeen }: { 
         <button className="sw-open" title={r.title} aria-label={r.label} onClick={(e) => onRow(r, byOf(e))}>
           <span>{single ? r.name : r.project}</span>
         </button>
-        {single ? !waits && r.time && <span className="sw-with">{r.time}</span> : <span className="sw-with" data-long={r.word.length > 16 || undefined}>{beside}</span>}
+        {single ? !waits && r.time && <span className="sw-with">{r.time}</span> : <span className="sw-with">{beside}</span>}
         {r.isNew && !offline && (
           <button className="sw-seen" title="Puts it with those that you have seen. The chat gets no message." onClick={() => onSeen(r)}>
             Seen
@@ -278,8 +278,7 @@ function Waits({ size, all, shown, children }: { size: string; all: number; show
     const el = list.current!;
     el.style.maxHeight = '';
     const last = cut && el.children[shown - 1];
-    // Twice: a scroll bar that takes room makes the rows narrower, and a name may need one more line then.
-    for (let i = 0; last && i < 2; i++) el.style.maxHeight = `${last.getBoundingClientRect().bottom - el.children[0]!.getBoundingClientRect().top}px`;
+    if (last) el.style.maxHeight = `${last.getBoundingClientRect().bottom - el.children[0]!.getBoundingClientRect().top}px`;
     if (cut) count();
   }, [size, cut, shown, all]);
   return (
@@ -325,7 +324,7 @@ const LINE = 24; // "5 more"
 function useFolded(box: { current: HTMLDivElement | null }, now: Small, rows: Record<Group, Row[]>, note: string): [size: string, folded: (Folded & { heads: number }) | null] {
   const [size, setSize] = useState('');
   const [found, setFound] = useState<{ of: string; folded: Folded & { heads: number } } | null>(null);
-  const of = JSON.stringify([size, now.offline, now.single, now.needs > 0, now.reads, now.by, note, now.foot.length, !!now.rows.seen.length, !!now.rows.done.length, !!now.rows.work.length, GROUPS.slice(0, 3).map((g) => rows[g].map((r) => [r.key, r.name, !!r.word]))]);
+  const of = JSON.stringify([size, now.offline, now.single, now.needs > 0, now.reads, now.by, note, now.foot.map((x) => x.text), !!now.rows.seen.length, !!now.rows.done.length, !!now.rows.work.length, GROUPS.slice(0, 3).map((g) => rows[g].map((r) => [r.key, r.name, !!r.word]))]);
   useLayoutEffect(() => {
     const el = box.current!;
     const look = () => el.clientWidth && setSize(`${el.clientWidth} ${el.clientHeight}`);
