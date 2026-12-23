@@ -2164,6 +2164,28 @@ it('by names a talk is drawn only when both cards stand there; its line answers 
   expect([answered > 300, away > 1]).toEqual([true, true]);
 });
 
+it('where the line of a talk runs behind the card of another chat, all of that card is the card: its words and where its buttons stand', () => {
+  const day = crowd(9, { n2: 5 });
+  day.app.chats = day.app.chats.map((c) => ({ ...c, agents: [] }));
+  day.app.messages = [{ ...day.app.messages[0]!, id: 't', from: 'n0', to: 'n8' }];
+  for (const names of [false, true]) {
+    const m = crowded(day, 1440, 900);
+    if (names) fit(m);
+    rest(m);
+    m.alive = false;
+    drawn(m);
+    const [a, b, c] = ['n0', 'n8', 'n2'].map((id) => m.byId.get(id) as Chat) as [Chat, Chat, Chat];
+    // Nothing goes around it here: the two stand at both sides of the window, it is laid on the middle of their line, all others are away.
+    for (const q of m.chats) q.x -= 9000;
+    for (const [q, x] of [[a, 260], [c, 720], [b, 1180]] as const) [q.x, q.y] = [(x - m.tx) / m.k, (450 - m.ty) / m.k];
+    drawnAs(m);
+    const [H, h] = [half(m), c.h! / 2];
+    const behind = m.hits.filter(([id, x, y, w, high]) => id === 'n0|n8' && x < c.x + H && x + w > c.x - H && y < c.y + h && y + high > c.y - h);
+    const points = Array.from({ length: 41 * 41 }, (_, i) => [c.x - H + 1 + ((i % 41) / 40) * (2 * H - 2), c.y - h + 1 + (Math.floor(i / 41) / 40) * (2 * h - 2)] as const);
+    expect([names, behind.length > 0, [...new Set(points.map(([x, y]) => pressed(m, x, y)))]]).toEqual([names, true, ['n2']]);
+  }
+});
+
 it('more names can be had only where an agent at work in the window has none, and they never change the size', () => {
   const many = (n: number, works: number): Day => {
     const day = crowd(n, {});
