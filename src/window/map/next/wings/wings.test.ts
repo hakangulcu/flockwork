@@ -9,7 +9,7 @@ import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-da
 import { canName, spread } from './calm';
 import { BUNCH, carry, dropped, frames, ground, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
 import { along, moreNames, stay, stays, whole } from '../hands/view';
-import { byHand, fit, hasButtons, look, pan, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
+import { byHand, fit, hasButtons, look, pan, resized, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
 import { canAnswer, closes, isClear, outside, seat } from './edge';
 import { meets } from './beside';
 import { layout, sized } from './layout';
@@ -2115,6 +2115,66 @@ it('more names can be had only where an agent at work in the window has none, an
     rest(m);
     if (cut) expect(canName(m)).toBe(false); // there only the names of chats stand
   }
+});
+
+it('in another window a view that the app chose goes back to rest once all of the map can be read there; one that he moved stays, and Fit decides for the window as it is now', () => {
+  const [small, large] = [[1054, 739], [2324, 1189]] as const;
+  const to = (m: Model, [w, h]: readonly [number, number]) => {
+    sized(m, w, h);
+    resized(m);
+    rest(m);
+    m.alive = false;
+    drawn(m);
+  };
+  const day = crowd(9, { n8: 2 });
+  const fresh = (d: Day, [w, h]: readonly [number, number]) => crowded(d, w, h);
+  const still = fresh(day, small); // at rest all the time
+  to(still, large);
+  const whole = view(still);
+  const pressed = (d: Day) => {
+    const m = fresh(d, small);
+    expect(m.cut).toBe(true);
+    slideTo(m, outside(m)[0]!.edge);
+    rest(m);
+    return m;
+  };
+  const m = pressed(day);
+  to(m, large);
+  expect([m.cut, m.auto, outside(m), view(m)]).toEqual([false, true, [], whole]);
+  // The same with a chat open at the side, and after he shut it.
+  const side = fresh(day, small);
+  show(side, 'n1', 500);
+  rest(side);
+  expect(side.back).not.toBeNull();
+  to(side, large);
+  unreveal(side);
+  rest(side);
+  expect([side.cut, view(side)]).toEqual([false, whole]);
+  // Still too much for the larger window: what he pressed stays.
+  const many = pressed(crowd(60, { n2: 2 }));
+  const was = view(many);
+  to(many, large);
+  expect([many.cut, many.chosen, view(many)]).toEqual([true, true, was]);
+
+  for (const [from, at] of [[small, large], [large, small]] as const)
+    for (const by of ['Fit', 'a pinch', 'Fit among the names'] as const) {
+      const h = fresh(day, from);
+      if (by === 'Fit among the names') {
+        if (from === large) continue; // there are none
+        fit(h);
+        rest(h);
+      }
+      pan(h, 40, 30);
+      const his = view(h);
+      to(h, at);
+      expect([by, view(h), h.auto]).toEqual([by, his, false]);
+      h.clock += 1000;
+      if (by === 'a pinch') zoomAt(h, 500, 400, 0.2);
+      else fit(h);
+      rest(h);
+      expect([by, at[0], h.byName !== null, h.cut, h.auto]).toEqual([by, at[0], at === small, at === small, true]);
+      if (at === large) expect(view(h)).toEqual(whole);
+    }
 });
 
 /* ---------- the words on the lines ---------- */

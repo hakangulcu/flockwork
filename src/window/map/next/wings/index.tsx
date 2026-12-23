@@ -15,7 +15,7 @@ import { along, moreNames, stay, stays, whole } from '../hands/view';
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
-import { byHand, fit, forHim, goTo, hasButtons, look, pan, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
+import { byHand, fit, forHim, goTo, hasButtons, look, pan, resized, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
 import { canName } from './calm';
 import { canAnswer, closes, isClear, isCut, isLoose, outside, roof, type Edge } from './edge';
 import { layout, sized } from './layout';
@@ -238,7 +238,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       if (!el.clientWidth || (m.VW === el.clientWidth && m.VH === el.clientHeight && run.current.shown)) return;
       sized(m, el.clientWidth, el.clientHeight);
       run.current.shown = true;
-      settle(m);
+      resized(m);
       if (m.sel && covered.current) show(m, m.sel, covered.current);
       wake();
     });
