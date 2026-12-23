@@ -17,7 +17,7 @@ import { hasDot, nameOf } from './names';
 import { COLOURS, NAMES, newModel, valuesOf, type Chat, type Model, type Talk } from './model';
 import { paint, type Palette } from './paint';
 import { farKey, farY } from './beyond';
-import { at, half, leadCurves, talkCurves, type Curve } from './paths';
+import { at, half, leadCurves, ownFrom, talkCurves, type Curve } from './paths';
 import { width, wrap } from './text';
 import { recountRows } from './rows';
 import { AGAIN, clock, joinedTo, latest, short, stateOf, sync, topOf } from './world';
@@ -2938,6 +2938,15 @@ const edgeFaults = (m: Model): string[] => {
   return out;
 };
 
+// The part of his line that this chat has alone; and which of these points are drawn, and in what the side leaves free.
+const alone = (m: Model, c: Chat) => {
+  const way = leadCurves(m, c);
+  return way.slice(ownFrom(way)).flatMap((s) => Array.from({ length: 60 }, (_, i) => at(s, i / 59) as [number, number]));
+};
+const inView = (m: Model, d: ReturnType<typeof drawnAs>, side: number, points: readonly (readonly [number, number])[]) =>
+  points
+    .map(([x, y]) => [x * m.k + m.tx, y * m.k + m.ty] as const)
+    .filter(([x, y]) => x > 0 && x < m.VW - side && y > 0 && y < m.VH && d.lines.some((l) => l.points.some(([px, py]) => Math.abs(px - x) < 14 && Math.abs(py - y) < 14)));
 it('words stand only beside a part of their line that is drawn and in sight, and the open side counts as outside', () => {
   const r = random(23);
   const bad: string[] = [];
@@ -2955,17 +2964,45 @@ it('words stand only beside a part of their line that is drawn and in sight, and
         const [x0, y0, x1, y1] = [b.box[0] * m.k + m.tx, b.box[1] * m.k + m.ty, b.box[2] * m.k + m.tx, b.box[3] * m.k + m.ty];
         if (!b.rows.some((q) => d.words.some((w) => w.s === q.s && w.y0 > y0 - 5 && w.y1 < y1 + 5 && w.x0 > x0 - 40 && w.x1 < x1 + 40))) continue;
         seen++;
-        const line = known(m).lines.get(b.of === 'you' ? `you|${b.who[0]!.id}` : b.of);
         const near = 62 * m.k;
-        const drawnBeside = Array.from({ length: 201 }, (_, i) => pointAt(line!, i / 200))
-          .map(([x, y]) => [x * m.k + m.tx, y * m.k + m.ty] as const)
-          .some(([x, y]) => x > 0 && x < m.VW - side && x > x0 - near && x < x1 + near && y > y0 - near && y < y1 + near && d.lines.some((l) => l.points.some(([px, py]) => Math.abs(px - x) < 14 && Math.abs(py - y) < 14)));
+        const points = b.of === 'you' ? alone(m, b.who[0]!) : Array.from({ length: 201 }, (_, i) => pointAt(known(m).lines.get(b.of)!, i / 200));
+        const drawnBeside = inView(m, d, side, points).some(([x, y]) => x > x0 - near && x < x1 + near && y > y0 - near && y < y1 + near);
         if (!drawnBeside || x1 > m.VW - side) bad.push(`${n} ${c.id} ${b.id}: ${b.rows.map((q) => q.s).join(' ')}`);
       }
     }
   }
   expect([bad.length, bad.slice(0, 8)]).toEqual([0, []]);
   expect([seen > 200, opened > 100], `${[seen, opened]}`).toEqual([true, true]);
+});
+it('an order without words is said beside the part of the line that its chat has alone, where that is drawn and in sight, else nowhere, and never under the open side', () => {
+  const r = random(33);
+  const bad: string[] = [];
+  let [told, silent] = [0, 0];
+  for (let n = 0; n < 240; n++) {
+    const { m } = invented(r, n);
+    const hidden = (c: Chat) => !!c.order && !!c.his && !m.loud.has(c.id) && !known(m).now!.blocks.some((b) => b.id.startsWith(`you|${c.id}`));
+    drawn(m);
+    if (!m.roots.some(hidden)) continue;
+    const side = Math.round(m.VW * 0.45);
+    for (const c of m.chats) {
+      const d = openAt(m, c.id, side);
+      for (const q of m.roots.filter(hidden)) {
+        const id = `you|${q.id}`;
+        const points = inView(m, d, side, alone(m, q));
+        const there = points.length > 0 && q.inside === 1;
+        m.hov = id;
+        const says = drawnAs(m).words.filter((w) => w.s === `You to ${short(q)}`);
+        m.hov = null;
+        if (there) told++;
+        else silent++;
+        if (says.some((w) => w.x1 > m.VW - side)) bad.push(`${n} ${c.id} ${id}: under the side`);
+        if (!points.length && (says.length || m.hits.some(([h]) => h === id))) bad.push(`${n} ${c.id} ${id}: its line is not there`);
+        if (there && (says.length !== 1 || !points.some(([x, y]) => x > says[0]!.x0 - 420 && x < says[0]!.x1 + 420 && Math.abs(y - says[0]!.y0) < 220))) bad.push(`${n} ${c.id} ${id}: not said there`);
+      }
+    }
+  }
+  expect([bad.length, bad.slice(0, 8)]).toEqual([0, []]);
+  expect([told > 10, silent > 10], `${[told, silent]}`).toEqual([true, true]);
 });
 
 it('invented maps that are cut by their window: words stand whole between the bands and on nothing, name who is outside, and keep their place when he moves the map', () => {

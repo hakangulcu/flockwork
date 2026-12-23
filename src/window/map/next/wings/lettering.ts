@@ -54,7 +54,7 @@ export interface Lettering {
   rooms: Hit[]; // where the words have a room, while they are drawn
   levels: Hit[]; // the line of a lead, while no words of that talk are drawn
   tips: Map<string, { t: Talk; last: Msg; at: readonly [number, number]; level?: readonly [number, number] }>; // where a talk whose words found no place says them when he points at it; level: from where to where the line of its lead is its own to press
-  orders: Map<string, { c: Chat; at: readonly [number, number] }>; // the same for an order of his without words
+  orders: Map<string, { c: Chat; own: Line }>; // the same for an order of his without words: beside its own part of the line
 }
 // own: in a room of its own, u px along it.
 interface Place {
@@ -257,7 +257,7 @@ const isAll = (title: readonly string[], who: string, at: string): boolean => ti
 const oneRow = (m: Model, s: string, colour: Colour = 'ink3', weight = 400, y = 13): Row => ({ s, y, size: one(m, 'type-small'), weight, colour });
 
 // Words of an order stand beside this part only: beside the rest they would be read as those of another chat.
-const ownPart = (m: Model, c: Chat): Line => {
+export const ownPart = (m: Model, c: Chat): Line => {
   const way = leadCurves(m, c);
   return lineOf(`own|${c.id}`, way.slice(ownFrom(way)));
 };
@@ -645,7 +645,7 @@ function placed(m: Model, known: Known, talks: TalkLine[], look: boolean, tries:
   const orders: Lettering['orders'] = new Map();
   if (!m.byName) for (const { id, of, who: [c], line } of items) {
     if (of !== 'you' || places.has(id) || !line) continue;
-    orders.set(id, { c, at: along(line, 0.5) });
+    orders.set(id, { c, own: line });
     touch(id, line, along(line, 1));
   }
   for (const { t, lead, way } of talks) {

@@ -73,6 +73,14 @@ export function meets(line: Line, b: Box, by: number, own?: Line): boolean {
   for (let i = 0; i < x.length; i++) if (x[i]! > x0 && x[i]! < x1 && y[i]! > y0 && y[i]! < y1 && !(own && runsOn(pointsOf(own), x[i]!, y[i]!))) return true;
   return false;
 }
+// The point nearest to its middle that he sees.
+export function seenOn(line: Line, sees: (x: number, y: number) => boolean): readonly [number, number] | null {
+  const { x, y } = pointsOf(line);
+  const mid = (x.length - 1) / 2;
+  let best = -1;
+  for (let i = 0; i < x.length; i++) if (Math.abs(i - mid) < Math.abs(best - mid) && sees(x[i]!, y[i]!)) best = i;
+  return best < 0 ? null : [x[best]!, y[best]!];
+}
 // Whether a point of it that he sees belongs to these words: as near to them as they ever stand.
 export function isBeside(line: Line, b: Box, sees: (x: number, y: number) => boolean): boolean {
   const { x, y } = pointsOf(line);
