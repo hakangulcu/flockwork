@@ -42,7 +42,7 @@ function writes(task: TaskKey): FakeStep[] {
   const from = path.join(HERE, 'solutions', task);
   const files = fs.readdirSync(from, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.relative(from, path.join(f.parentPath, f.name)));
   const isTest = (f: string) => Number(f.includes('.test.'));
-  return files.sort((a, b) => isTest(a) - isTest(b) || a.localeCompare(b)).flatMap((file) => [thinks(1.5), { write: { file, text: fs.readFileSync(path.join(from, file), 'utf8') } }]);
+  return files.sort((a, b) => isTest(a) - isTest(b) || a.localeCompare(b)).flatMap((file) => [thinks(8), { write: { file, text: fs.readFileSync(path.join(from, file), 'utf8') } }]);
 }
 const commits = (words: string): FakeStep => ({ run: `git add -A && git commit -q -m "${words}"` });
 
@@ -139,7 +139,7 @@ The user says about the shipping: "${OPTIONS[0]}". Ask "Code guide" how refunds 
 Run no commands. A customer gets back what was paid for the items, and the shipping only when everything comes back.`,
         summary: 'Asks what could cost the shop money',
         reason: 'A fresh look by the other provider',
-        does: [...read('src/payments/refunds.js', 'src/payments/refunds.test.js', 'src/orders/totals.js'), thinks(3)],
+        does: [...read('src/payments/refunds.js', 'src/payments/refunds.test.js', 'src/orders/totals.js'), thinks(8)],
         says: 'I found nothing that costs the shop money: no item can be paid back twice, and the parts of the discount add up to the cent. The shipping is paid back once, with the last item.',
       }),
       ask('Small jobs', {
@@ -221,8 +221,8 @@ The page has no form yet, and its tests check its text. Ask "Code guide" what an
             message: 'What does a line of an order look like, and in which unit are its prices? The order page has to show what a customer gets back.',
             summary: 'Asks what an order line holds and in which unit prices are',
             reason: 'It has read the code of orders',
-            does: [...read('src/orders/totals.js'), thinks(2)],
-            says: 'A line has a sku, a name, a quantity and the price of one piece, in whole cents. What a customer gets back is not that price: paidPerLine takes the share of the discount off first.',
+            does: [...read('src/orders/totals.js', 'src/server.js'), thinks(1)],
+            says: 'A line has a sku, a name, a quantity and the price of one piece, in whole cents. What a customer gets back is not that price: the API also sends `paid` for each line, which is after the discount.',
           }),
           ...read('src/pages/order.js', 'src/sample.js'),
           ...writes('order-page-returns'),
@@ -237,12 +237,12 @@ The page has no form yet, and its tests check its text. Ask "Code guide" what an
 Run no commands. New is that customers choose the items they send back, and see how much they will get.`,
         summary: 'Asks whether a customer would understand the page',
         reason: 'A fresh look by the other provider',
-        does: [...read('src/pages/order.js', 'src/pages/order.test.js', 'README.md'), thinks(3)],
-        says: 'Yes, a customer would understand it: each item has its own choice, and the amount stands beside it. The words are plain, and the page says until when items can be sent back.',
+        does: [...read('src/pages/order.js', 'src/pages/order.test.js', 'README.md'), thinks(8)],
+        says: 'Yes, a customer would understand it: each item has its own choice, and one button shows what comes back. The page says in plain words when the shipping is paid back too.',
       }),
       thinks(1),
     ],
-    'On the order page, customers now pick the items they send back and see how much they will get for each. A review found the page easy to understand.',
+    'On the order page, customers now pick the items they send back and see how much they will get. A review found the page easy to understand.',
   );
 
   /* ---------- the help page ---------- */

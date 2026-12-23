@@ -18,8 +18,13 @@ export function ordersOf(scenario) {
   const orders = scenario.orders ? JSON.parse(fs.readFileSync(scenario.orders, 'utf8')) : {};
   const byPhrase = Object.values(orders).filter((o) => o.phrase);
   const phrased = (text) => {
-    const lines = byPhrase.length ? text.split('\n') : [];
-    const found = byPhrase.filter((o) => lines.some((l) => l.startsWith(o.phrase)));
+    const at = (o) => (text.startsWith(o.phrase) ? 0 : text.indexOf(`\n${o.phrase}`));
+    // A question that came in the middle of a turn says with which call it is answered; any other has the reply for its answer.
+    const answers = (o) => {
+      const [, chat, ticket] = /^[^]*?\n\n\[From the app\] This question came [^\n]*?with tell\(chat: "([^"]+)", ticket: "([^"]+)"/.exec(text.slice(at(o)).split('\n[From chat ')[0]) ?? [];
+      return ticket ? { does: [...o.does, { tell: { chat, ticket, message: o.says, summary: `${o.says.split(/[.;] /)[0]}.` } }], says: 'The question is answered.' } : o;
+    };
+    const found = byPhrase.filter((o) => at(o) >= 0).map(answers);
     return found.length > 1 ? { does: found.flatMap((o) => o.does), says: found.map((o) => o.says).join('\n') } : found[0];
   };
   return (text) => orders[/^Order ([A-Z]\d+)\./m.exec(text)?.[1]] ?? phrased(text); // in the middle of a line, a note or another order quotes one
@@ -37,6 +42,7 @@ export async function follow(order, cli, orderIn) {
   for (const step of order.does) {
     if (step.open) await call('open_chat', { reason: 'The user asked for it.', summary: `Opens ${step.open.name}`, ...step.open });
     if (step.ask) await call('ask', { ...why, ...step.ask });
+    if (step.tell) await call('tell', { ...why, ...step.tell });
     if (step.askMany) await call('ask_many', { asks: step.askMany.map((a) => ({ ...a, ...why })) });
     if (step.agents && (await cli.agents(step.agents)) === true) return 'I wait for them.'; // it says the rest when they have reported
     if (step.interrupt) await cli.tool('interrupt', step.interrupt);
