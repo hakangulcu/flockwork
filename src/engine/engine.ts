@@ -286,6 +286,7 @@ export interface ToolResult {
 export class ToolError extends Error {}
 class OpenElsewhere extends Error {} // the chat's session is open outside the app: its CLI does not start here
 
+const BASE_WENT_ON = 'The base of your project went on'; // a note that begins so is replaced by the next one
 const HELD_SENT = 'Held back while its sender answered an ask, then sent: no answer came.';
 
 interface AskArgs {
@@ -7616,6 +7617,26 @@ export class Engine {
     const coderParent = coder ? this.masterOf(coder.accountId, coder) : undefined;
     for (const id of [coder?.id, coderParent?.id]) {
       if (id && this.chats.has(id) && !waited.some((w) => w.chat.id === id)) this.newMessage({ from: 'app', to: id, kind: 'note', text: said, status: 'queued' });
+    }
+    this.tellBaseWentOn(task, said, new Set([coder?.id, coderParent?.id, ...waited.map((w) => w.chat.id)]));
+  }
+
+  // What the other chats of the project have read there is old now. They hear it with their next turn, in one note however many
+  // merges came since: it starts no turn. Who may not see the chats of the task hears neither its name nor its branch.
+  private tellBaseWentOn(task: Task, said: string, know: ReadonlySet<Id | undefined>): void {
+    const its = [...this.chats.values(), ...this.removed.values()].filter((c) => c.taskId === task.id || c.tasks?.some((t) => t.id === task.id)).map((c) => c.id);
+    const all: MessagePart[] = [
+      { about: [], text: BASE_WENT_ON },
+      { about: its, text: `: ${said.slice(0, -1)}` },
+      { about: [], text: '. Read the files on the base again before you say what is in them.' },
+    ];
+    for (const chat of this.chats.values()) {
+      if (chat.projectId !== task.projectId || chat.found || know.has(chat.id)) continue;
+      const r = this.runtimes.get(chat.id);
+      if (!chat.lastTurnAt && !r?.inTurn) continue; // it has read nothing yet
+      for (const n of this.store.messagesTo(chat.id, 'note', 'queued')) if (n.from === 'app' && n.text.startsWith(BASE_WENT_ON) && !r?.given?.includes(n.id)) this.setMessageStatus(n.id, 'dropped');
+      const parts = its.length || !this.hasWall(chat.accountId) ? this.visibleParts(chat.accountId, all) : all.filter((_, i) => i !== 1);
+      this.newMessage({ from: 'app', to: chat.id, kind: 'note', status: 'queued', text: parts.map((p) => p.text).join(''), parts });
     }
   }
 
