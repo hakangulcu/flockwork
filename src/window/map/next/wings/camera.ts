@@ -180,6 +180,13 @@ function shrink(m: Model, k: number, lay: () => void): number {
   }
   return k;
 }
+// The same without the feet that only count who finished: for these alone no map is cut. False: it cannot be read without them either.
+function bareFeet(m: Model, lay: () => void): boolean {
+  m.feet = false;
+  setScale(m, 1);
+  m.feet = !isRead(m, shrink(m, measured(m, lay), lay));
+  return !m.feet;
+}
 // All of it cannot be read: first its whole width has to fit, else its whole height, and else it is cut on both sides.
 function cutIt(m: Model, lay: () => void): void {
   m.cut = true;
@@ -211,7 +218,7 @@ export function settle(m: Model, soft = false): void {
   const [was, alive]: [Look, boolean] = [[m.k, m.tx, m.ty], m.alive];
   m.alive = false;
   m.rows = 0; // its size is chosen without the list
-  [m.cut, m.tight, m.focus] = [false, false, null];
+  [m.cut, m.tight, m.feet, m.focus] = [false, false, true, null];
   // While it opens, who stands above what he placed is found anew each time: from the places of the app, as large as they are now.
   // Else each try begins with what the map remembered before the first one.
   const from = opens(m) ? null : m.laid;
@@ -230,7 +237,7 @@ export function settle(m: Model, soft = false): void {
     if (k < 0.9 && l < 2) continue;
     anew(m);
     k = shrink(m, k, layAll);
-    if (!m.all && !isRead(m, k)) {
+    if (!m.all && !isRead(m, k) && !bareFeet(m, layAll)) {
       cutIt(m, layAll);
       break;
     }
@@ -253,13 +260,14 @@ function closer(m: Model, k: number): void {
   m.moving = m.recount = true;
   if (isTall(m)) m.tight = true;
   if (m.level < 2) return setLevel(m, m.level + 1);
-  const [cut, KF, tight, head] = asIfStill(m, () => {
+  const [cut, KF, tight, feet, head] = asIfStill(m, () => {
     const lay = () => layout(m);
-    if (m.all || isRead(m, shrink(m, k, lay))) return [false, Math.min(m.KF, steps(k)), m.tight, m.head] as const;
+    if (m.all || isRead(m, shrink(m, k, lay))) return [false, Math.min(m.KF, steps(k)), m.tight, m.feet, m.head] as const;
+    if (m.feet && bareFeet(m, lay)) return [false, m.KF, m.tight, false, m.head] as const;
     cutIt(m, lay);
-    return [true, m.KF, m.tight, m.head] as const;
+    return [true, m.KF, m.tight, true, m.head] as const;
   });
-  [m.cut, m.tight] = [cut, tight];
+  [m.cut, m.tight, m.feet] = [cut, tight, feet];
   setScale(m, KF);
   m.head = cut ? head : Math.max(m.head, headFor(m, k) * 1.02);
   if (cut) anew(m);

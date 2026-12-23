@@ -36,7 +36,7 @@ function cardOf(m: Model, c: Chat): Card {
   let rows = c.asks === null && !askH ? c.room : say.length; // buttons over the canvas bring their own words
   let foot: Card['foot'] = [];
   const step = st.k === 'silent' && !askH ? c.now.step?.text : undefined; // its buttons say it too
-  const counts = m.unfolded === c.id && !c.listOn && c.done.length + n.stopped > 0; // nothing else says it
+  const counts = (m.feet || m.unfolded === c.id) && !c.listOn && c.done.length + n.stopped > 0; // nothing else says it
   if (close || level(m, 'foot') || c.kids.length || c.big || counts || step) {
     const leads = c.kids.length;
     if (leads) foot.push({ text: `Leads ${plural(leads, 'chat')}${n.work ? ` and ${plural(n.work, 'agent')}` : ''}`, is: 'work' });

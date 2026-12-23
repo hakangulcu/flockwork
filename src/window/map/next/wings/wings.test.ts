@@ -545,6 +545,24 @@ it('a list above a card that he placed has only the rows that have room there: i
   expect(drop(-160).rows).toBe(4);
 });
 
+// Of six agents of each chat five finished; two of the chats talk.
+const fed = (his: string, led: string): Day => {
+  const day = spoken(his, led, [['s', 'd', 2, 'The total jumps on small phones']]);
+  const agents = crew(5, { work: 1 }).app.chats.find((c) => c.id === 'a')!.agents!;
+  return { ...day, app: { ...day.app, chats: day.app.chats.map((c) => ({ ...c, state: 'working' as const, agents: agents.map((a) => ({ ...a, id: c.id + a.id })) })) } };
+};
+
+it('every chat whose agents finished and that has no list counts them on its card, also in the closest way; only a map that would be cut for that goes without', () => {
+  const counted = (h: number) => {
+    const m = open(fed('ab', 'dsp'), 1440, h);
+    const words = drawn(m).words.map((w) => w.s);
+    expect(m.level).toBe(2);
+    return [m.cut, words.filter((w) => w === '5 finished').length + words.filter((w) => w === '5 agents finished').length];
+  };
+  expect(counted(760)).toEqual([false, 5]);
+  expect(counted(560)).toEqual([false, 2]); // the one that leads, and the one that shows its agents
+});
+
 it('a card that has no room for all it counts says the first part shorter, then leaves out the last ones, never who failed', () => {
   const foot = (day: Day) => {
     const m = open(day, 1440, 900);
