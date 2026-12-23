@@ -30,10 +30,13 @@ const canHave = (el: HTMLElement) => el.isConnected && !el.closest('[inert]') &&
 
 export const onNothing = (): boolean => !document.activeElement || document.activeElement === document.body;
 
-// Back to where the keys were, unless something else has them by now.
-export function focusBack(to: Element | null | undefined): void {
+// Back to where the keys were, unless something else has them by now. other: where they go when nothing had them, as after a press on
+// the map, or when that is gone.
+export function focusBack(to: Element | null | undefined, other?: () => void): void {
   setTimeout(() => {
-    if (onNothing() && to instanceof HTMLElement && canHave(to)) to.focus({ preventScroll: true });
+    if (!onNothing()) return;
+    if (to instanceof HTMLElement && to !== document.body && canHave(to)) to.focus({ preventScroll: true });
+    else other?.();
   });
 }
 

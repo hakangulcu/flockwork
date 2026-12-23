@@ -269,22 +269,23 @@ it.each([
   [6, { work: 1 }, '6 agents finished', '6 finished'],
   [6, { failed: 1, stopped: 2 }, '6 agents finished, 2 stopped', '6 finished'],
   [6, {}, '6 agents finished', '6 finished'],
-])('a small chat, %i finished and %o: they stand in the list, or with a talk below or without room in the count on the card, and never in a row beside it', (done, more, head, count) => {
-  // Beside three more chats the smaller window shows all in the closest way, and has no room for a list.
+])('a small chat, %i finished and %o: they stand in the list, or with a talk below in the count on the card where that has room, and never in a row beside it', (done, more, head, count) => {
+  // Beside three more chats the smaller window has no room for a list, and with a talk not for the count either.
   for (const [w, h, beside] of [[1440, 900, 0], [1440, 900, 3], [2324, 1189, 3]] as const)
     for (const talk of [false, true]) {
       const list = !talk && (w > 2000 || !beside);
+      const counted = !list && !(talk && beside && w < 2000);
       const m = fitted(small(done, more, talk, beside), w, h);
       for (let i = 0; i < 4; i++) {
         read(m);
         const c = m.byId.get('a') as Chat;
         const words = said(m);
         expect(rows(m)).toEqual([]);
-        expect([words.includes(head), words.includes(count)]).toEqual([list, !list]);
+        expect([words.includes(head), words.includes(count)]).toEqual([list, counted]);
         if (list && done > c.listN) expect(words).toContain(`${done - c.listN} more`);
         expect(inWing(m)).toEqual(c.agents.filter((a) => a.st === 'work' || a.st === 'failed').map((a) => a.id));
         // A press on the count, or on "2 more", is one on all of them.
-        if (!list || done > c.listN) expect(m.hits.map(([id]) => id)).toContain('done:a');
+        if (counted || (list && done > c.listN)) expect(m.hits.map(([id]) => id)).toContain('done:a');
         zoomTo(m, 1.25);
         rest(m);
       }
@@ -442,9 +443,9 @@ it('when a chat unfolds each row of its list comes once the card below has made 
 it('the rows are counted only when something changed, not in the frame in which it came, and not again in each frame while the map glides', () => {
   const m = fitted(six(), 2324, 1189);
   rest(m);
-  // Only a count tries the map without a row. Says in which frames there was one.
+  // Only a count tries the map without all that. Says in which frames there was one.
   let [rows, counts] = [m.rows, 0];
-  Object.defineProperty(m, 'rows', { get: () => rows, set: (n: number) => void (n === 0 && counts++, (rows = n)), enumerable: true, configurable: true });
+  Object.defineProperty(m, 'rows', { get: () => rows, set: (n: number) => void (n < 0 && counts++, (rows = n)), enumerable: true, configurable: true });
   const run = (day: Day, ms: number, frames: number) => {
     sync(m, { app: day.app, transcripts: {}, project: 'shop' }, NOW + ms);
     const at: number[] = [];
@@ -547,6 +548,40 @@ it('a list above a card that he placed has only the rows that have room there: i
   expect([some < 4, few <= some]).toEqual([true, true]);
   // Farther away d gives its room up: from then on c holds the middle, and the list has its room above it.
   expect(drop(-160).rows).toBe(4);
+});
+
+// Of six agents of each chat five finished, or none of chat v; two of the chats talk.
+const fed = (his: string, led: string, v = ''): Day => {
+  const day = spoken(his, led, [['s', 'd', 2, 'The total jumps on small phones']]);
+  const agents = crew(5, { work: 1 }).app.chats.find((c) => c.id === 'a')!.agents!;
+  return { ...day, app: { ...day.app, chats: day.app.chats.map((c) => ({ ...c, state: 'working' as const, agents: agents.filter((a) => c.id !== v || a.state === 'working').map((a) => ({ ...a, id: c.id + a.id })) })) } };
+};
+// Whose card counts them, whether a list stands there, and how large the map is drawn. b leads the others: it always counts.
+const countedOn = (m: Model) => ({ on: m.chats.filter((c) => c.t.foot.some((f) => /finished/.test(f.text))).map((c) => c.id).sort().join(''), list: m.chats.some((c) => c.listOn), k: m.k });
+it('in the closest way every chat counts who finished, before one of them has a list, but only where the map gets no smaller for it than 0.93: else none of the small cards does, and there is no list', () => {
+  const [roomy, tight] = [760, 640].map((h) => countedOn(open(fed('ab', 'dsp'), 1440, h)));
+  expect([roomy!.on, roomy!.list]).toEqual(['bdps', true]); // a has the list
+  expect(roomy!.k).toBeGreaterThanOrEqual(0.93);
+  expect(tight).toEqual({ on: 'b', list: false, k: expect.closeTo(0.925, 2) });
+});
+
+it.each([[720, 'b'], [740, 'bdps']])('when the agents of one more chat finish, the counts of all go or stay in one step, as the same day opens, and nothing comes back later: 1440 x %i', (h, end) => {
+  const m = open(fed('ab', 'dsp', 's'), 1440, h);
+  rest(m);
+  const seen = [countedOn(m).on];
+  m.dt = 1 / 30;
+  // 80 s; the engine says something each second.
+  for (let i = 0; i < 2400; i++) {
+    if (i % 30 === 0) sync(m, { app: fed('ab', 'dsp').app, transcripts: {}, project: 'shop' }, NOW + 5000 + (i * 1000) / 30);
+    m.clock += 1000 / 30;
+    layout(m);
+    look(m);
+    const { on } = countedOn(m);
+    if (on !== seen.at(-1)) seen.push(on);
+  }
+  expect(seen).toEqual(['bdp', end]);
+  expect(countedOn(m)).toEqual({ ...countedOn(open(fed('ab', 'dsp'), 1440, h)), k: expect.closeTo(m.k) });
+  expect(m.k).toBeGreaterThan(0.93);
 });
 
 it('a card that has no room for all it counts says the first part shorter, then leaves out the last ones, never who failed', () => {
@@ -2601,7 +2636,7 @@ it('a line that comes from a chat outside says from whom and when where one sees
     for (const { t, lead } of m.lettering!.now!.lines) {
       const out = [t.a, t.b].filter((c) => c.inside < 0.5);
       if (out.length !== 1 || (lead && !t.now)) continue;
-      const its = [...m.sayings.values()].filter(({ block: b }) => b.of === t.key && b.rows.every((q) => d.words.some((w) => w.s === q.s && seen(w))));
+      const its = [...m.sayings.values()].filter(({ block: b }) => b.of === t.key && b.rows.every((q) => d.words.some((w) => w.s === q.s && seen(w) && w.y0 > b.box[1] * m.k + m.ty && w.y1 < b.box[3] * m.k + m.ty)));
       const title = its.find(({ block: b }) => b.id === `${t.key}:edge`)?.block;
       if (title) {
         titles++;
@@ -2630,6 +2665,42 @@ it('after a drop the words of a talk stand beside its line as it is drawn, also 
     const mine = words.filter((w) => /^(Shelf 14|The new header|Crop the winter)/.test(w.s));
     expect(mine.length).toBeGreaterThan(0);
     for (const w of mine) expect([w.s, lines.some((l) => l.points.some(([x, y]) => x > w.x0 - 60 && x < w.x1 + 60 && y > w.y0 - 90 && y < w.y1 + 90))]).toEqual([w.s, true]);
+  }
+});
+
+it('the line of a talk never runs through the name of an agent or the list of those that finished; of two cards that stand over each other it goes straight from edge to edge', () => {
+  // On which side the names stand, where the other card was let go, from the middle of the first, and how many finished.
+  for (const [wing, x, done, straight] of [['L', -680, 0, false], ['R', 680, 0, false], ['L', -300, 0, true], ['R', 300, 0, true], ['R', 300, 2, false]] as const) {
+    const crewed = crew(done, { work: 2 });
+    const day = { ...crewed, app: { ...crewed.app, messages: spoken('abc', '', [['a', 'c', 3, 'Good']]).app.messages } };
+    const m = open(day, 2324, 1189);
+    const [a, c] = ['a', 'c'].map((id) => m.byId.get(id) as Chat) as [Chat, Chat];
+    for (const q of a.agents) q.side = wing;
+    put(m, day, {});
+    byHand(m);
+    put(m, day, { ...kept(drag(m, 'c', a.x + x - c.x, a.y + 460 - c.y).act), b: { x: 0, y: -900 } });
+    const { words, lines } = drawn(m);
+    expect([a.listOn, words.filter((w) => /of working$/.test(w.s)).length]).toEqual([done > 0, 2]);
+    const way = talkCurves(m, a, c);
+    expect([wing, x, faults({ words, lines, covered: [] }), way.length === 1 && way[0]![0] === way[0]![6]]).toEqual([wing, x, [], straight]);
+  }
+});
+
+it('also on a map where he moved nothing the talk of two chats goes around the names and the card of the one between them, in a large window and in a small one', () => {
+  const day = spoken('amb', 'c', [['b', 'a', 3, 'Good']]);
+  const agents = crew(2, { work: 2 }).app.chats.find((c) => c.id === 'a')!.agents!.map((a) => (a.state === 'working' ? { ...a, name: `Lines go around the names of all agents ${a.id.slice(-1)}` } : a));
+  day.app.chats = day.app.chats.map((c) => (c.id === 'm' ? { ...c, agents, state: 'working' as const } : c));
+  for (const [w, h, zoom] of [[2326, 1192, 1], [1054, 739, 1.2]] as const) {
+    const m = open(day, w, h);
+    const [a, q, b] = ['a', 'm', 'b'].map((id) => m.byId.get(id) as Chat) as [Chat, Chat, Chat];
+    for (const x of q.agents) x.side = 'L';
+    put(m, day, {});
+    settle(m);
+    zoomAt(m, w / 2, h / 2, zoom);
+    rest(m);
+    const { words, lines } = drawn(m);
+    expect([b.x === a.x, b.y < q.y && q.y < a.y, q.x > a.x, words.filter((x) => x.s.startsWith('Lines go around')).length > 0]).toEqual([true, true, true, true]);
+    expect([w, faults({ words, lines, covered: [] }), strays(m)]).toEqual([w, [], []]);
   }
 });
 
@@ -2789,12 +2860,14 @@ it('invented maps that are cut by their window: words stand whole between the ba
 
 it('near the limit of what can be read a map opens in one way only, whether the buttons of a question are measured before, while it opens or later: its letters can be read', () => {
   const busy = dayOf('stress', NOW).app.chats[1]!.agents!;
+  const over = crew(3).app.chats.find((c) => c.id === 'a')!.agents!;
   const bad: string[] = [];
   const all = { cut: 0, whole: 0 };
   for (let n = 5; n < 14; n += 2)
     for (let h = 700; h <= 1200; h += 50) {
       const day = crowd(n, { n2: 2 });
-      day.app.chats = day.app.chats.map((c, i) => ({ ...c, agents: i ? [] : busy }));
+      // Every second one has some that finished: whether these counts have room is no other answer either.
+      day.app.chats = day.app.chats.map((c, i) => ({ ...c, agents: !i ? busy : i % 2 ? over.map((a) => ({ ...a, id: c.id + a.id })) : [] }));
       const opened = [0, 1, 2].map((when) => {
         const m = open(day, 1440, h);
         const c = m.byId.get('n2') as Chat;
@@ -2805,7 +2878,7 @@ it('near the limit of what can be read a map opens in one way only, whether the 
         rest(m);
         drawn(m);
         if (m.near < 0.9) bad.push(`${n} chats, ${h}, ${when}: ${m.k.toFixed(2)} ${m.KF} ${m.near.toFixed(2)}`);
-        return [m.cut, m.k.toFixed(2)].join(' ');
+        return [m.cut, m.k.toFixed(2), countedOn(m).on].join(' ');
       });
       if (opened[0] !== opened[1]) bad.push(`${n} chats, ${h}: ${opened.join(', ')}`);
       all[opened[0]!.startsWith('true') ? 'cut' : 'whole']++;

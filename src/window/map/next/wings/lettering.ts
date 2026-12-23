@@ -142,7 +142,7 @@ function talkLines(m: Model): TalkLine[] {
     const [lead, hot] = [leadOf(t), isOn(t.key)];
     const all = talkCurves(m, a, b);
     // Among many chats an old talk between two that stand apart shows when one points at it, or at one of the two.
-    const passing = many && !t.now && !lead && (all.length > 1 || Math.abs(all[0]![0] - all[0]![2]) > 1);
+    const passing = many && !t.now && !lead && !inLine(m, a, b) && (all.length > 1 || Math.abs(all[0]![0] - all[0]![2]) > 1);
     if (passing && !hot && ![t.a.id, t.b.id].some(isOn)) continue;
     const shares = lead && newest.get(lead)! > t.last && all.length > 1 && !(t.a === lead ? t.b : t.a).away;
     out.push({ t, way: shares ? (a === lead ? all.slice(1) : all.slice(0, -1)) : all, from: shown ? a : null, hot, lead, passing });

@@ -58,7 +58,7 @@ export interface WingsHandle {
   zoom(by: number): void;
   show(id: Id): void; // brings a chat or an agent into view
   stay(): void; // he goes on looking where he looks, while the chats go elsewhere
-  focus(id: string): void; // the keyboard goes on from there, as soon as it is on the map
+  focus(what: string | Thing): void; // the keyboard goes on from there, as soon as it is on the map
   model(): Model;
   draw(): void; // something in the model is another one now
 }
@@ -360,7 +360,9 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     [point],
   );
 
-  const sel = idOf(opened?.kind === 'task' ? leadOf(app, opened.id) : opened);
+  const named = useRef<(t: Thing | null) => string | null>(idOf);
+  named.current = (t) => idOf(t?.kind === 'task' ? leadOf(app, t.id) : t);
+  const sel = named.current(opened);
   useLayoutEffect(() => {
     const m = model.current!;
     m.sel = sel;
@@ -553,7 +555,9 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       zoom: (by: number) => act((m) => zoomTo(m, by)),
       slide: (edge: Edge) => act((m) => slideTo(m, edge)),
       stay: () => act((m) => stay(m, m.VW - covered.current)),
-      focus: (id: string) => {
+      focus: (what: string | Thing) => {
+        const id = typeof what === 'string' ? what : named.current(what);
+        if (!id) return;
         awaited.current = id;
         ask({ id });
         wake();
