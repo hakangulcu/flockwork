@@ -1,0 +1,75 @@
+// What the app noticed and nobody asked him about: a task that is busy without progress, two at the same files, agents that went
+// silent. All of it goes on by itself, so it is never yellow and counts in no number: he decides whether it matters. Each line
+// goes once it is not true any more, or after he opened it. Pure.
+import { nameOf } from '../../shared/says';
+import { cutTo } from '../../shared/text';
+import type { Id, IsoTime } from '../../shared/protocol';
+import type { Model } from '../model';
+import { pairOf } from '../sameWork';
+import { isSilent, lastSign } from '../side/around';
+import type { Thing } from '../side/thing';
+import { stalledOf } from '../taskUse';
+
+export interface Noticed {
+  key: string; // of its line: one for each task, pair or chat
+  of: string[]; // what it tells of: once he opened it, it comes back only for something that is not among these
+  text: string;
+  whole: string; // the same with the whole names
+  small: string;
+  since: IsoTime;
+  lasts: boolean; // the line says for how long, else since when
+  thing: Thing; // that a press opens
+}
+
+export const NOTICED = 3; // lines that show; the rest is behind "2 more"
+const NAME = 40; // letters of a name: what the line says of it stays in sight
+
+const cut = (name: string) => (name.length > NAME ? `${cutTo(name, NAME).trimEnd()}…` : name);
+const under = (...parts: (string | undefined)[]) => parts.filter(Boolean).join(' · ');
+const projectOf = (model: Model, id: Id) => model.project(id)?.name;
+
+function busy(model: Model): Noticed[] {
+  return stalledOf(model).map(({ task, since, why }) => {
+    const text = (name: string) => `${name} is busy without progress`;
+    return { key: `busy ${task.id}`, of: [since], text: text(cut(task.name)), whole: text(task.name), small: under(why, projectOf(model, task.projectId)), since, lasts: true, thing: { kind: 'task', id: task.id } };
+  });
+}
+
+// Not of files that many tasks change: these say nothing about the work.
+function same(model: Model): Noticed[] {
+  if (model.offline) return [];
+  return (model.app.sameWork ?? []).flatMap((s) => {
+    const pair = s.usual ? null : pairOf(model, s, cut);
+    return pair ? [{ key: `same ${s.id}`, of: s.files, text: pair.text, whole: pairOf(model, s)!.text, small: under(pair.small, projectOf(model, pair.projectId)), since: s.since, lasts: false, thing: pair.thing }] : [];
+  });
+}
+
+// Two or more of one chat: a single one stands on the map only.
+function silent(model: Model): Noticed[] {
+  return model.chats.flatMap((c) => {
+    if (!model.live(c)) return [];
+    // First by its own last sign: the look at the agents below each one takes longer.
+    const signs = (c.agents ?? []).filter((a) => isSilent(a, model.now) && isSilent(a, model.now, c.agents)).map((a) => ({ id: a.id, at: lastSign(a, c.agents) }));
+    if (signs.length < 2) return [];
+    const text = `${signs.length} agents silent for more than 6 min`;
+    return [{ key: `silent ${c.id}`, of: signs.map((x) => `${x.id} ${x.at}`), text, whole: text, small: under(nameOf(c), model.task(c.taskId)?.name, projectOf(model, c.projectId)), since: signs.map((x) => x.at).sort()[0]!, lasts: true, thing: { kind: 'silent' as const, chatId: c.id } }];
+  });
+}
+
+// What is kept of a line that he opened.
+export const openedAs = (x: Pick<Noticed, 'key' | 'of'>): string => ['noticed', x.key, ...x.of].join('\n');
+
+// First the lines that show, then the rest, each in the order of the kinds: what uses up a limit now, what costs him at the
+// merge, what often ends by itself. The oldest of each kind has a place before the second one of another.
+export function noticedOf(model: Model, opened: ReadonlySet<string>): Noticed[] {
+  const seen = new Map<string, Set<string>[]>();
+  for (const x of opened) {
+    const [what, key, ...of] = x.split('\n');
+    if (what === 'noticed') seen.set(key!, [...(seen.get(key!) ?? []), new Set(of)]);
+  }
+  const isNew = (x: Noticed) => !seen.get(x.key)?.some((was) => x.of.every((y) => was.has(y)));
+  const kinds = [busy(model), same(model), silent(model)].map((of) => of.filter(isNew).sort((a, b) => a.since.localeCompare(b.since) || a.key.localeCompare(b.key)));
+  const shown = new Set([...kinds.flatMap((of) => of.slice(0, 1)), ...kinds.flatMap((of) => of.slice(1))].slice(0, NOTICED));
+  const all = kinds.flat();
+  return [...all.filter((x) => shown.has(x)), ...all.filter((x) => !shown.has(x))];
+}
