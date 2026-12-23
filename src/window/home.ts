@@ -276,10 +276,10 @@ export function quietChats(model: Model, chats: readonly Chat[]): { rows: WorkRo
 
 /* ---------- ready to merge ---------- */
 
-// Tasks whose branch may be ready, each with a key that changes whenever git could say something else about it.
+// Tasks whose branch may be ready, and that no other chat is still at, each with a key that changes whenever git could say something else about it.
 export function mergeAsks(model: Model): { taskId: Id; key: string }[] {
   return model.tasks.flatMap((t) => {
-    if (t.status !== 'open' || !t.branch || !t.worktreePath || t.merged || model.offline) return [];
+    if (t.status !== 'open' || !t.branch || !t.worktreePath || t.merged || t.waitsFor?.length || model.offline) return [];
     const own = model.chats.filter((c) => c.taskId === t.id);
     const coder = own.find((c) => c.id === t.coderChatId);
     if (!coder?.lastTurnAt || !atRest(coder) || own.some(isWorking)) return [];

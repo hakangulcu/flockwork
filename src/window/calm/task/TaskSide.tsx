@@ -183,7 +183,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
         </div>
       </Body>
       <div className="t-foot">
-        <End {...{ model, run, t, coder, lead, merging, finishing, onStep }} summary={empty ? null : (trail?.summary ?? null)} />
+        <End {...{ model, run, t, coder, lead, merging, finishing, onStep }} onChat={(id) => s.onGo({ kind: 'chat', id })} summary={empty ? null : (trail?.summary ?? null)} />
       </div>
     </>
   );
@@ -325,7 +325,7 @@ function Checked({ r, s }: { r: Read; s: SideProps }) {
 // What git says the merge brings, once there is something to merge; before that and after it, what was edited.
 function Changed({ s, t, r, merging: { m, look } }: { s: SideProps; t: Task; r: Read | null; merging: Merging }) {
   const [all, setAll] = useState(false);
-  if (t.status === 'open' && m?.step === 'ready' && m.at.base)
+  if (t.status === 'open' && (m?.step === 'ready' || m?.step === 'waits') && m.at.base)
     return (
       <Part title="Changed">
         <Changes key={`${m.at.head} ${m.at.base}`} t={t} m={m} run={s.run} openWith={s.model.app.openWith} stale={look} />

@@ -194,6 +194,7 @@ import { OnlyChatsBelow } from './only-chats-below.js';
 import { Opener, isLinked, type Programs } from './open-in.js';
 import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
 import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, pushTask, pushedLink, unsureSubmodules, type TaskBranch, type Work } from './merge.js';
+import { lookersOf } from './lookers.js';
 import { SameWorkWatch } from './overlap.js';
 import { folderTrust, leftLog, tooWide, trustText } from './trust.js';
 import { Unreadable } from './unreadable.js';
@@ -411,6 +412,7 @@ export interface Runtime {
   // nothing with it, and the teller knows. 'limit': it waits for the end of a limit, and the teller knows that.
   toldBy: Map<Id, Owed>;
   toldJobs: Map<Id, ToldJob>; // not kept over a restart
+  heard: Set<Id>; // the messages that this turn has got; those of a turn that the CLI goes on with by itself stay
   given: Id[] | null; // what this turn's prompt and the results of its calls carried; null once the model went on with it
   failed: Set<Id | null>; // messages put back by a turn that ended in an error: they start no other turn before the user writes
   shown: Set<Id>; // messages given to a turn that did nothing with them: the transcript has them already
@@ -541,6 +543,8 @@ export class Engine {
   private readonly interruptMs: number;
   private readonly goesOnMs: number;
   private readonly quietTimer: NodeJS.Timeout;
+  private looksSoon: NodeJS.Timeout | null = null; // until who is at the work of which task is read again
+  private readonly toldLookers = new Map<Id, string>(); // what the window was last told of them, as one text
   private readonly policy: Policy;
   private quietChecked: number;
   private closing = false;
@@ -1377,6 +1381,7 @@ export class Engine {
   private readonly toldAgents = new Map<Id, Chat['agents']>(); // the list of each chat as the windows have it
 
   private emit(event: EngineEvent): void {
+    if (event.type === 'chat' || event.type === 'agents' || event.type === 'message' || event.type === 'task') this.lookSoon();
     if (event.type === 'snapshot') return [event, ...this.liveNow()].forEach((e) => this.emitNow(e)); // it begins the window anew
     if (event.type !== 'chat') return this.emitNow(event);
     const { commands, ...chat } = event.chat;
@@ -2314,6 +2319,7 @@ export class Engine {
     const looked = this.sameWork.shutdown();
     this.lostEnds.shutdown();
     clearInterval(this.quietTimer);
+    clearTimeout(this.looksSoon ?? undefined);
     this.policy.stop();
     for (const t of this.mergeTimers) clearInterval(t);
     this.readings.shutdown();
@@ -2463,7 +2469,8 @@ export class Engine {
   private saveTask(task: Task): void {
     const project = this.projects.get(task.projectId);
     const left = !!project && (task.status === 'done' || task.status === 'dismissed') && leaveMap(project, this.onMap(project), task);
-    this.store.putTask(task);
+    const { waitsFor: _now, ...kept } = task;
+    this.store.putTask(kept);
     if (this.tasks.has(task.id)) this.emit({ type: 'task', task: { ...task } });
     if (left) this.saveMap(project);
   }
@@ -2614,6 +2621,7 @@ export class Engine {
         sentNow: [],
         toldBy: new Map(),
         toldJobs: new Map(),
+        heard: new Set(),
         given: null,
         failed: new Set(),
         shown: new Set(),
@@ -3985,6 +3993,7 @@ export class Engine {
     if (!id) return;
     if (!this.turnRuns(r, turn)) return this.restore(chat, [id]);
     (r.given ??= []).push(id);
+    r.heard.add(id);
     this.hasRead(this.store.getMessage(id));
   }
 
@@ -4281,6 +4290,7 @@ export class Engine {
       this.tellQuiet(chat, r);
     }
     this.sleep.look();
+    this.lookSoon(); // also what no event told
   }
 
   private tellQuiet(chat: Chat, r: Runtime): void {
@@ -5356,6 +5366,7 @@ export class Engine {
         if (!shown(n.id, true)) this.transcript(chat.id, n.from === 'app' ? { type: 'note', text: n.text } : { type: 'user_text', text: n.text, from: n.from, messageId: n.id });
       }
     }
+    r.heard = new Set([...(typed && !d.text ? r.heard : []), ...r.given]);
     this.atLimit.turnBegins(chat.id, [...r.given]);
     r.telling = null;
     const news = takesNotes ? this.rulesNews(chat, r) : null;
@@ -6419,6 +6430,7 @@ export class Engine {
       if (this.goesIn(caller.id, r)) {
         this.transcript(caller.id, { type: 'user_text', text, from: d.from, ...withId(d.messageId) });
         r.sentNow.push(d);
+        if (d.messageId) r.heard.add(d.messageId);
         r.proc!.sendNow(text);
       } else this.deliver(caller, d);
       return note;
@@ -6657,6 +6669,7 @@ export class Engine {
     if (tr.turnFor === 'chat') tr.turnFor = 'own';
     tr.userSpokeLast = false;
     tr.sentNow.push(d);
+    if (d.messageId) tr.heard.add(d.messageId);
     tr.proc!.sendNow(d.text);
     return true;
   }
@@ -7447,7 +7460,46 @@ export class Engine {
     if (busy && ['ready', 'conflict', 'blocked'].includes(state.step)) {
       return { ...state, step: 'blocked', blocker: { text: busy, items: [], fix: 'This goes on once it is done.', ask: null } };
     }
-    return state;
+    if (state.step !== 'ready') return state;
+    const { waitsFor, looked } = this.lookersOf(task);
+    return { ...state, step: waitsFor.length ? 'waits' : 'ready', waitsFor, looked };
+  }
+
+  private lookersOf(task: Task): ReturnType<typeof lookersOf> {
+    return lookersOf(task, {
+      chat: (id) => this.chats.get(id),
+      known: (id) => this.chats.get(id) ?? this.removed.get(id),
+      chats: () => this.chats.values(),
+      runtime: (id) => this.runtimes.get(id),
+      message: (id) => this.store.getMessage(id),
+      answerTo: (id) => this.store.answerTo(id),
+      sentBy: (id, from, to) => this.store.sentBetween(id, from, to),
+    });
+  }
+
+  private lookSoon(): void {
+    if (this.looksSoon || this.closing) return;
+    this.looksSoon = setTimeout(() => {
+      this.looksSoon = null;
+      try {
+        for (const t of this.tasks.values()) this.tellLookers(t);
+      } catch (err) {
+        this.log(`reading who is still at the work of a task failed: ${appError(err)}`); // the next change looks again
+      }
+    }, 100);
+    this.looksSoon.unref();
+  }
+
+  // The window hears it as a change of the task, and then asks git and lookAtMerge again.
+  private tellLookers(task: Task): void {
+    const now = task.status === 'open' && task.worktreePath && task.branch && !task.merged && !this.coderBusy(task) ? this.lookersOf(task) : null;
+    const says = now && now.waitsFor.length + now.looked.length ? JSON.stringify([now.waitsFor, now.looked].map((l) => l.map((x) => [x.chatId, x.is, x.of]))) : '';
+    if (says === (this.toldLookers.get(task.id) ?? '')) return;
+    if (says) this.toldLookers.set(task.id, says);
+    else this.toldLookers.delete(task.id);
+    if (now?.waitsFor.length) task.waitsFor = now.waitsFor.map((l) => l.chatId);
+    else delete task.waitsFor;
+    this.emit({ type: 'task', task: { ...task } });
   }
 
   // Asks git again whether the base has the task's work, as far as it is known here, and tells who has to know. True: there

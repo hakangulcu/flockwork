@@ -50,6 +50,7 @@
 .t-where{flex:1 1 300px;min-width:0;overflow-wrap:anywhere}.t-where ul{margin:4px 0;padding:0;list-style:none}.t-where .ui-button{margin-top:8px}
 .t-name{font-size:16px;line-height:23px;font-weight:600}
 .t-tests{display:flex;align-items:flex-start;gap:8px;margin:2px 0;color:var(--c-ink);text-align:left}.t-tests:not(:disabled):hover span{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--c-edge)}.t-tests[data-is=bad]{color:var(--c-failed)}
+.t-look{margin:2px 0 6px}.t-look>div{display:flex;align-items:baseline;gap:7px}.t-look>div>*{flex:none}.t-look .c-who{display:block;flex:0 1 auto;min-width:60px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.t-look .c-sign{margin-right:7px}.t-look span:not(.c-who){flex:0 1 auto}.t-look .t-word{color:var(--c-waits);font-weight:600}.t-look .s-link{margin-left:auto;padding-left:8px;font:var(--c-small)}.t-look>p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .t-do{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
 .c-side .t-foot .ui-button{height:32px;padding:0 14px;border:1px solid var(--c-edge);border-radius:var(--c-r-control);color:var(--c-ink);font:var(--c-words);font-weight:500}.c-side .t-foot .ui-button:is(.filled,.danger){border-color:transparent;color:var(--on-fill)}
 .t-back{display:flex;align-items:flex-end;gap:8px;padding:0 var(--c-side-pad) 18px}.t-end[data-waits]+.t-back{padding-top:14px}

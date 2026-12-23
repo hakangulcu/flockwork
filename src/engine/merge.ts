@@ -280,7 +280,7 @@ export async function baseOf(t: Pick<TaskBranch, 'repoPath' | 'baseBranch'>): Pr
 export async function mergeState(t: TaskBranch): Promise<MergeState> {
   const repo = t.repoPath;
   const { remote, base, baseRef } = await baseOf(t);
-  const state: MergeState = { way: remote ? 'push' : 'merge', branch: t.branch, base, at: { head: '', base: '' }, step: 'ready', commits: 0, behind: false, conflicts: [], unfinished: false, blocker: null, link: null, running: null };
+  const state: MergeState = { way: remote ? 'push' : 'merge', branch: t.branch, base, at: { head: '', base: '' }, step: 'ready', commits: 0, behind: false, conflicts: [], unfinished: false, blocker: null, link: null, running: null, waitsFor: [], looked: [] };
   const blocked = (text: string, items: string[], fix: string, ask: CoderJob | null = null): MergeState => ({ ...state, step: 'blocked', blocker: { text, items: some(items), fix, ask } });
   const all = await listWorktrees(repo);
   const own = all.find((w) => w.path === real(t.worktreePath));

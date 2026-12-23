@@ -899,6 +899,19 @@ export class Store {
       .reverse();
   }
 
+  // What a chat sent between two times, oldest first; of more than `limit` the newest. to null: up to now.
+  sentBetween(chatId: Id, from: IsoTime, to: IsoTime | null, limit = 200): Message[] {
+    return (
+      this.every(`SELECT data FROM messages WHERE ${FROM} = ? AND json_extract(data, '$.at') >= ? AND json_extract(data, '$.at') < ? ORDER BY json_extract(data, '$.at') DESC, seq DESC LIMIT ?`).all(chatId, from, to ?? '9', limit) as Row[]
+    )
+      .map((r) => parse<Message>(r)!)
+      .reverse();
+  }
+
+  answerTo(messageId: Id): Message | undefined {
+    return parse<Message>(this.every("SELECT data FROM messages WHERE json_extract(data, '$.replyTo') = ? AND kind = 'answer' ORDER BY seq LIMIT 1").get(messageId) as Row | undefined);
+  }
+
   // The newest `limit` messages to or from a chat (excluding shell output), oldest first.
   recentMessagesOf(chatId: Id, limit: number): Message[] {
     return (
