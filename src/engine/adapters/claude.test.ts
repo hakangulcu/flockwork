@@ -6,6 +6,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CLAUDE_SHARED_ITEMS, createClaudeAccountFolder } from '../accounts.js';
+import { NOTES_END } from '../../shared/own-words.js';
 import { claudeArgs, claudeEnv, encodeClaudeFolder, prepareFork, removeStagedFork } from './claude-common.js';
 import { HookServer, writeSettings } from './claude-hooks.js';
 import { BLANK, listClaudeChats, parseClaudeLines, readClaudeSessionCost, readClaudeTranscript } from './claude-history.js';
@@ -923,9 +924,16 @@ describe('claude adapter', () => {
     const folder = path.join(home, '.claude', 'projects', '-tmp-a');
     fs.mkdirSync(folder, { recursive: true });
     const plan = '/Users/me/code/shop/docs/plan-for-the-search.md say what is missing';
+    const noted = `[Note from the app] The user wrote to your chat "B", not to you.\n\n${NOTES_END}\n\n`;
     const chats: [message: string, customTitle: string, title: string][] = [
       ['Search is slow', 'Search', 'Search'], // the user typed it in Claude Code
       [plan, `${plan.slice(0, 20)}...`, 'say what is missing'],
+      [`${noted}Search is slow`, '', 'Search is slow'], // what the app put in front is no title
+      [`[Image #1] [Image #2] ${noted}Search is slow`, '', 'Search is slow'], // the CLI puts pasted images before all of it
+      ['[Image #1] Search is slow', '', 'Search is slow'],
+      [`${noted}Search is slow`, noted.slice(0, 40), 'Search is slow'], // cut from the whole prompt
+      [`[Image #1] ${noted}Search is slow`, `[Image #1] ${noted.slice(0, 20)}…`, 'Search is slow'],
+      [`${noted}Search is slow\n\n${NOTES_END}`, '', `Search is slow ${NOTES_END}`], // the first such line is the app's
       [plan, `${plan.slice(0, 20)}…`, 'say what is missing'],
       [plan, plan.slice(0, 40), 'say what is missing'],
       [plan, 'What the plan for the search still leaves out', 'What the plan for the search still leaves out'],

@@ -15,13 +15,14 @@ export interface FolderAsked {
 }
 
 const LEARN = 'Files here can run code without asking. Learn more';
+const SAYS = [LEARN, `${LEARN}: https://code.claude.com/docs/en/permissions`]; // the address where the terminal has no links
 const CONFIRM = /^enter to confirm \W esc to cancel$/i;
 const KNOWN = [
-  { title: 'Trust this folder?', says: LEARN, yes: 'Yes, I trust this folder', keys: CONFIRM },
-  { title: 'Trust this repository?', from: 'Opened from', says: LEARN, yes: 'Yes, I trust this repository', keys: CONFIRM },
+  { title: 'Trust this folder?', says: SAYS, yes: 'Yes, I trust this folder', keys: CONFIRM },
+  { title: 'Trust this repository?', from: 'Opened from', says: SAYS, yes: 'Yes, I trust this repository', keys: CONFIRM },
   {
     title: 'Accessing workspace:',
-    says: 'Do you trust the contents of this project? Antigravity CLI requires permission to read, edit, and execute files here.',
+    says: ['Do you trust the contents of this project? Antigravity CLI requires permission to read, edit, and execute files here.'],
     yes: 'Yes, I trust this folder',
     keys: /^(?:\W|up|down)*navigate \W enter confirm$/i,
   },
@@ -46,6 +47,16 @@ function isPath(rows: string[], paths: string[]): boolean {
   });
 }
 
+// The two paths of a worktree, at each place where the second can begin: on a row below these words or behind them, and a
+// path can hold them too. Without the bar, a path that stands behind them is whole, and so is the one above.
+function twoPaths(rows: string[], from: string, bar: boolean): [string[], string[]][] {
+  return rows.flatMap((row, i): [string[], string[]][] => {
+    const behind = row.startsWith(`${from} /`) && (bar || rows.length === 2) ? [row.slice(from.length + 1)] : null;
+    const second = row === from ? rows.slice(i + 1) : behind && [...behind, ...rows.slice(i + 1)];
+    return i > 0 && second?.length ? [[rows.slice(0, i), second]] : [];
+  });
+}
+
 // The question that these rows end in, in words that are known.
 export function folderAsked(rows: string[], { repo, cwd }: Pick<FolderTrust, 'repo' | 'cwd'>): FolderAsked | null {
   const lines = rows.map((r) => r.trim()).filter((r) => !RULE.test(r));
@@ -59,13 +70,15 @@ export function folderAsked(rows: string[], { repo, cwd }: Pick<FolderTrust, 're
   const yes = names.indexOf(known.yes);
   const pointed = options.flatMap((o, i) => (POINTER.test(o) ? [i] : []));
   if (yes < 0 || names[1 - yes] !== NO || pointed.length !== 1) return null;
-  const says = rest.findIndex((_, i) => rest.slice(i).join(' ') === known.says);
+  const says = rest.findIndex((_, i) => known.says.includes(rest.slice(i).join(' ')));
   if (says < 0) return null;
   let paths = rest.slice(0, says);
-  if (known.from && paths.every((p) => BAR.test(p))) paths = paths.map((p) => p.replace(BAR, '')).filter(Boolean);
-  const split = known.from ? paths.indexOf(known.from) : 0;
-  const named = known.from ? [paths.slice(0, split), paths.slice(split + 1)] : [paths];
-  if (split < 0 || !named.every((n) => n.length)) return null;
-  const other = named.find((n, i) => !isPath(n, i < named.length - 1 ? repo : cwd));
-  return { pointer: pointed[0]!, yes, other: other?.join('') ?? null };
+  const bar = !!known.from && paths.every((p) => BAR.test(p));
+  if (bar) paths = paths.map((p) => p.replace(BAR, '')).filter(Boolean);
+  const read = known.from ? twoPaths(paths, known.from, bar) : paths.length ? [[paths]] : [];
+  if (!read.length) return null;
+  const others = read.map((named) => named.findIndex((n, i) => !isPath(n, i < named.length - 1 ? repo : cwd)));
+  if (others.includes(-1)) return { pointer: pointed[0]!, yes, other: null };
+  const most = others.indexOf(Math.max(...others)); // where the repository is right, the second one is the other folder
+  return { pointer: pointed[0]!, yes, other: read[most]![others[most]!]!.join('') };
 }

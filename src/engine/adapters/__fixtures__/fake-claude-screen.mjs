@@ -725,13 +725,18 @@ async function screen() {
   const trusted = new Promise((resolve) => (begin = resolve));
   const trust = scenario.orders && scenario.trust ? trustedIn(path.join(root, 'fake-trusted.json'), process.cwd()) : null;
   if (trust ? !trust.yes : scenario.trust) {
-    const { path: named = process.cwd(), says = 'Files here can run code without asking. Learn more', asksMore, stuck } = scenario.trust;
+    const { path: named = process.cwd(), says, asksMore, stuck } = scenario.trust;
     const git = fs.statSync('.git', { throwIfNoEntry: false })?.isFile() ? /^gitdir: (.*)\/\.git\/worktrees\//.exec(fs.readFileSync('.git', 'utf8'))?.[1] : null;
     const what = git ? 'repository' : 'folder';
-    const paths = (p) => brokenAt(process.stdout.columns - 4, p);
-    const about = git ? [...paths(git), 'Opened from', ...paths(named)].map((l) => `│ ${l}`) : paths(named);
-    const option = (text, on) => `${on ? '❯' : ' '} ${text}`;
-    const lines = (at) => ['─'.repeat(process.stdout.columns), `\x1b[1mTrust this ${what}?\x1b[22m`, '', ...about, '', ...brokenAt(process.stdout.columns, says), '', option('No, exit', at === 0), option(`Yes, I trust this ${what}`, at === 1), '', 'enter to confirm · esc to cancel'];
+    const cols = process.stdout.columns;
+    // In a worktree a path that does not fit stands behind a bar, and goes on in the next row in the middle of a word.
+    const paths = git ? [git, `Opened from ${named}`] : [named];
+    const about = !git || paths.every((p) => p.length <= cols - 2) ? paths.flatMap((p) => brokenAt(cols - 2, p)) : paths.flatMap((p) => brokenAt(cols - 7, p)).map((l) => `│ ${l}`);
+    // Two texts side by side where there is room. The address stands there in a terminal without links.
+    const parts = says ? [says] : ['Files here can run code without asking.', 'Learn more: https://code.claude.com/docs/en/permissions'];
+    const whole = parts.join(' ').length <= cols - 2 ? [parts.join(' ')] : parts.flatMap((p) => brokenAt(cols - 2, p));
+    const option = (text, on) => ` ${on ? '❯' : ' '} ${text}`;
+    const lines = (at) => ['─'.repeat(cols), ` \x1b[1mTrust this ${what}?\x1b[22m`, '', ...about.map((l) => ` ${l}`), '', ...whole.map((l) => ` ${l}`), '', option('No, exit', at === 0), option(`Yes, I trust this ${what}`, at === 1), '', ' enter to confirm · esc to cancel'];
     void chooseTrust(0, 1, lines, (d) => (dialog = d), stuck).then(async (at) => {
       if (at === 0) process.exit(1);
       trust?.keep();

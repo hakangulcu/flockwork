@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { setImmediate as breath } from 'node:timers/promises';
 import { describeTool } from '../../shared/describe.js';
-import { withoutShell } from '../../shared/own-words.js';
+import { behindNotes, withoutImages, withoutShell } from '../../shared/own-words.js';
 import type { Account, ExistingChat, TranscriptItem } from '../../shared/protocol.js';
 import { parseClaudePast, readPast, withPastAgents } from './claude-past.js';
 import { EDIT_TOOLS, claudeConfigRoot, encodeClaudeFolder, findTranscript, num, toolResult, usedBy } from './claude-common.js';
@@ -354,6 +354,7 @@ async function readChat(file: string, folder?: string, asked = false): Promise<(
     let place: string | null = null;
     let entrypoint: string | null = null;
     let firstMessage: string | null = null;
+    let firstPrompt: string | null = null; // with what the app put in front
     for (const line of headLines) {
       const m = parse(line);
       if (!m || m.isSidechain) continue;
@@ -361,6 +362,7 @@ async function readChat(file: string, folder?: string, asked = false): Promise<(
       if (isPlace(m.cwd)) place = m.cwd;
       if (!entrypoint && typeof m.entrypoint === 'string') entrypoint = m.entrypoint;
       if (!firstMessage) firstMessage = userText(m);
+      if (!firstPrompt) firstPrompt = userText(m, true);
       if (cwd && entrypoint && firstMessage) break;
     }
 
@@ -385,13 +387,13 @@ async function readChat(file: string, folder?: string, asked = false): Promise<(
     if (!asked && entrypoint === 'sdk-cli' && TEMP_FOLDER.test(cwd)) return null;
 
     // The Claude app writes the beginning of the first message as a title, cut: that is none of its own. A short one without dots
-    // is: the user can have typed it.
-    const cutOff = (t: string) => (t.length >= CUT_TITLE_CHARS || /(\.\.\.|…)\s*$/.test(t)) && !!firstMessage && onlyBegins(t, firstMessage);
+    // is: the user can have typed it. A CLI cuts it from the whole prompt, with the app's notes.
+    const cutOff = (t: string) => (t.length >= CUT_TITLE_CHARS || /(\.\.\.|…)\s*$/.test(t)) && [firstMessage, firstPrompt].some((m) => m && onlyBegins(t, m));
     const own = [customTitle, aiTitle].find((t) => t && !cutOff(t));
     return {
       sessionId: path.basename(file, '.jsonl'),
       cwd,
-      title: own ?? (firstMessage ? shorten(wordsOf(firstMessage)) : UNTITLED),
+      title: own ?? (firstMessage ? shorten(wordsOf(withoutImages(firstMessage) || firstMessage)) : UNTITLED),
       own: !!own,
       first: firstMessage && firstMessage.slice(0, FIRST_CHARS),
       placed: !!place,
@@ -419,13 +421,14 @@ function parse(line: string): Json | null {
 }
 
 // What the user typed in a line or an attachment: a paste without its tag, a command with its words. Empty: nothing, the
-// text is the CLI's own. That can also stand beside the user's, as a part before it.
-function asTyped(content: unknown, of: Json): string {
+// text is the CLI's own. That can also stand beside the user's, as a part before it. whole: with the notes of the app in front.
+function asTyped(content: unknown, of: Json, whole = false): string {
   const known = of.origin?.kind === 'human' || of.entrypoint === 'sdk-cli'; // a person, or a program that may have tags of its own
   const parts: unknown[] = Array.isArray(content) ? content.map((b) => (b?.type === 'text' ? b.text : null)) : [content];
   return parts
     .map((part) => {
-      const text = typeof part === 'string' ? withoutShell(part).replace(PASTE_TAG, '').trim() : '';
+      const prompt = typeof part === 'string' ? withoutShell(part).replace(PASTE_TAG, '').trim() : '';
+      const text = whole ? prompt : behindNotes(prompt).text;
       const [, command, words] = COMMAND.exec(text) ?? [];
       if (command) return `${command} ${words ?? ''}`.trim();
       return CLI_TAG.test(text) || (!known && LIKE_CLI_TAG.test(text)) ? '' : text;
@@ -435,9 +438,9 @@ function asTyped(content: unknown, of: Json): string {
 }
 
 // The text of a real user message; tool results, compact summaries and meta lines do not count.
-function userText(m: Json): string | null {
+function userText(m: Json, whole = false): string | null {
   if (m.type !== 'user' || m.isMeta || m.isSidechain || m.isCompactSummary) return null;
-  return asTyped(m.message?.content, m) || null;
+  return asTyped(m.message?.content, m, whole) || null;
 }
 
 function shorten(text: string): string {

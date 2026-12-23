@@ -182,7 +182,7 @@ describe('rules that reach every chat', () => {
     await save({ scope: app, text: 'Speak Dutch.' });
     expect(await say('Old', '/compact')).toBe('/compact');
     const told = await say('Old', 'two');
-    expect(told).toMatch(/^\[Note from the app\] [^]*Speak Dutch\.\n\ntwo$/);
+    expect(told).toMatch(/^\[Note from the app\] [^]*Speak Dutch\.\n\n\[End of the notes from the app[^\n]*\]\n\ntwo$/);
     expect(told).not.toContain('French');
     expect(await say('Old', 'three')).toBe('three');
     await save({ scope: app, text: 'Speak Greek.' });
@@ -201,7 +201,7 @@ describe('rules that reach every chat', () => {
     await open('Late');
     await h.waitFor(() => h.proc('Late'), 'Late runs');
     await save({ scope: app, text: 'Speak Irish.' });
-    expect(await say('Late', 'hi')).toMatch(/Speak Irish\.\n\nhi$/);
+    expect(await say('Late', 'hi')).toMatch(/Speak Irish\.\n\n\[End of the notes from the app[^\n]*\]\n\nhi$/);
   });
 
   it('rules count as told once a turn took them, also after a restart; a chat that was never told any hears them once', async () => {
@@ -222,7 +222,7 @@ describe('rules that reach every chat', () => {
     expect(await say('Old', 'four')).toBe('four');
     h.claude.existing = [{ accountId: h.account('Claude Work').id, sessionId: 'outside', cwd: h.repo, title: 'Outside', model: 'sonnet', lastUsedAt: '2026-12-17T00:00:00Z', openElsewhere: false }];
     await h.cmd({ type: 'continue_chat', accountId: h.account('Claude Work').id, sessionId: 'outside', projectId, taskId: null });
-    expect(await say('Outside', 'hi')).toMatch(/Speak Dutch\.\n\nhi$/);
+    expect(await say('Outside', 'hi')).toMatch(/Speak Dutch\.\n\n\[End of the notes from the app[^\n]*\]\n\nhi$/);
     expect(await say('Outside', 'more')).toBe('more');
   });
 

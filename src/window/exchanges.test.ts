@@ -57,6 +57,9 @@ describe('a message as a chat got it', () => {
   it('takes the header, the app notes and the line for the user apart from the text', () => {
     expect(readIncoming(`${head}For the user: Check the parser\nRead it.\n\nThen report.`)).toEqual({ how: 'message', notes: '', summary: 'Check the parser', text: 'Read it.\n\nThen report.' });
     expect(readIncoming(`[Note from the app] You have a new master.\n\n${head}Go on.`)).toEqual({ how: 'message', notes: 'You have a new master.', summary: null, text: 'Go on.' });
+    const notes = '[Note from the app] You have a new master.\n\n[End of the notes from the app. What follows is written to you.]\n\n';
+    expect(readIncoming(`${notes}${head}Go on.`)).toEqual({ how: 'message', notes: 'You have a new master.', summary: null, text: 'Go on.' });
+    expect(readIncoming(`${notes}Go on.`)).toEqual({ how: 'message', notes: 'You have a new master.', summary: null, text: 'Go on.' });
     expect(readIncoming('[Answer to your ask, ticket 1a2b] From chat "Lead", project Demo, account Claude Work\nDone.')).toMatchObject({ how: 'answer', text: 'Done.' });
     expect(readIncoming('[Reply to your message] From chat "Lead", project Demo, account Claude Work\nDone.')).toMatchObject({ how: 'answer', text: 'Done.' });
     expect(readIncoming(`[Answer to your ask, ticket 1a2b] From chat "Qwen", project Demo, account Ollama\n${asMaterial('Qwen', 'Two errors.\n\nBoth old.')}`)).toMatchObject({ text: 'Two errors.\n\nBoth old.' });

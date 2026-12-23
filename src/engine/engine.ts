@@ -167,6 +167,7 @@ import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager, ringT
 import { APP_QUIT, ENDED_HERE, INTERRUPTED_HERE, OTHER_SESSION, interruptedBy, type TurnCut } from '../shared/cuts.js';
 import { OutsideReading, inFront, inHeader, known, mayGiveWork, ofCommand, passedOn } from './provenance.js';
 import { onlyAnswers } from '../shared/ranks.js';
+import { NOTE_BEGINS, NOTES_END } from '../shared/own-words.js';
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../shared/arranged.js';
 import { pastKey, scopeKey, type BriefSource, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
 import { buildInstructions, ruleLines, rulesNote } from './instructions.js';
@@ -5346,8 +5347,9 @@ export class Engine {
     // Notes about the user's messages to this chat's managed chats, and other news that is worth no turn of its own; not what
     // still waits in the queue.
     const notes = takesNotes ? this.store.messagesTo(chat.id, 'note', 'queued').filter((n) => !r.given!.includes(n.id) && !r.queue.some((q) => q.messageId === n.id)) : [];
+    let front = ''; // what the app puts before the message
     if (notes.length) {
-      text = `${notes.map((n) => `[Note from the app] ${this.noteFor(n)}`).join('\n')}\n\n${text}`;
+      front = notes.map((n) => `${NOTE_BEGINS}${this.noteFor(n)}`).join('\n');
       for (const n of notes) {
         r.given!.push(n.id);
         // From a chat: an answer that was kept for this turn.
@@ -5358,14 +5360,15 @@ export class Engine {
     r.telling = null;
     const news = takesNotes ? this.rulesNews(chat, r) : null;
     if (news) {
-      text = `[Note from the app] ${news}\n\n${text}`;
+      front = `${NOTE_BEGINS}${news}${front && `\n\n${front}`}`;
       if (!shown(r.telling)) this.transcript(chat.id, { type: 'note', text: news });
     }
     r.sendingBrief = false;
     if (brief) {
       r.sendingBrief = true;
-      text = `[Note from the app] ${brief}\n\n${text}`;
+      front = `${NOTE_BEGINS}${brief}${front && `\n\n${front}`}`;
     }
+    if (front) text = [front, ...(text || images.length ? [NOTES_END] : []), ...(text ? [text] : [])].join('\n\n');
     for (const q of all) if (q.text && !q.shell && !q.shown && !shown(q.messageId, q.restored !== undefined)) this.transcript(chat.id, { type: 'user_text', text: q.text, from: q.byApp ? 'app' : q.from, ...(q.images ? { images: q.images.refs } : {}), ...withId(q.messageId) });
     for (const id of r.given) this.hasRead(this.store.getMessage(id));
     this.updateWaiting(chat.id); // it works on something else now than the answer of a ticket
@@ -7879,7 +7882,7 @@ export class Engine {
   }
 
   // A note as the chat reads it. What the user wrote to a chat it manages is a quote there: the chat's own order stands right
-  // behind it, and it could not tell where the one ends and the other begins.
+  // behind it, and it could not tell where the one ends and the other begins. A line between them says it too (startTurn).
   private noteFor({ text, from, replyTo }: Message): string {
     const about = from === 'app' && replyTo ? this.store.getMessage(replyTo) : undefined;
     if (about?.kind !== 'user' || !text.endsWith(`: ${about.text}`)) return text;
