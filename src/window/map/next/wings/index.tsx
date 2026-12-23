@@ -11,11 +11,12 @@ import { events, type MapState } from '../../../../shared/map-data';
 import type { Id, TranscriptEvent } from '../../../../shared/protocol';
 import type { Thing } from '../../../side/thing';
 import { BUNCH, carry, lift, type Arranged, type Held } from '../hands/places';
-import { along, stay, stays, whole } from '../hands/view';
+import { along, moreNames, stay, stays, whole } from '../hands/view';
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
-import { byHand, fit, goTo, look, pan, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
+import { byHand, fit, forHim, goTo, hasButtons, look, pan, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
+import { canName } from './calm';
 import { canAnswer, closes, isClear, isCut, isLoose, outside, roof, type Edge } from './edge';
 import { layout, sized } from './layout';
 import { COLOURS, clamp, newModel, one, valuesOf, type Chat, type Model } from './model';
@@ -118,6 +119,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const [asked, ask] = useState<{ id: string } | null>(null); // where the keyboard is wanted
   const awaited = useRef<string | null>(null);
   const [free, setFree] = useState(false);
+  const [names, setNames] = useState(false); // whether more of them can be had, or fewer again
   const [edges, setEdges] = useState<ReturnType<typeof outside>>([]);
   const [, setFolds] = useState(''); // whose question is folded: then its buttons go
   const askers = useRef(new Map<Id, HTMLElement>());
@@ -149,9 +151,23 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     const goes = look(m) || carried || waits;
     paint(m, el.getContext('2d', { alpha: false })!, colours.current!, sharp, r.dragged);
     if (reach.current) reach.current.style.transform = `translate(${m.tx}px,${m.ty}px) scale(${m.k})`;
+    const close = (box: HTMLElement, id: Id, shut: boolean) => {
+      const had = shut && document.activeElement;
+      if (had instanceof HTMLElement && box.contains(had)) {
+        had.blur(); // the keyboard goes on from its card, else it went to the nearest button
+        awaited.current = id;
+        ask({ id });
+      }
+      box.toggleAttribute('data-shut', shut);
+    };
     for (const [id, box] of askers.current) {
       const c = m.byId.get(id);
       if (c?.is !== 'chat') continue;
+      if (m.byName) {
+        close(box, id, true);
+        box.style.visibility = 'hidden'; // nothing is answered there, and its height is that of the size of reading
+        continue;
+      }
       const s = m.Z * m.k;
       box.style.width = `${(2 * half(m) - 2 * one(m, 'card-pad')) / m.Z}px`;
       box.style.transform = `translate(${(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx}px,${(c.y + c.askY) * m.k + m.ty}px) scale(${s})`;
@@ -163,28 +179,19 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       // Its buttons are there only while all of it is in sight: none can be pressed at the edge, under a band, or with a key from outside.
       const [bx, by, wide] = [(c.x - half(m) + one(m, 'card-pad')) * m.k + m.tx, (c.y + c.askY) * m.k + m.ty, 2 * (half(m) - one(m, 'card-pad')) * m.k];
       const shut = !canAnswer(m, c, bx, by, bx + wide, by + high * s, covered.current);
-      const had = shut && document.activeElement;
-      if (had instanceof HTMLElement && box.contains(had)) {
-        had.blur(); // the keyboard goes on from its card, else it went to the nearest button
-        awaited.current = id;
-        ask({ id });
-      }
-      box.toggleAttribute('data-shut', shut);
+      close(box, id, shut);
       box.style.opacity = String(seen);
       // Its words go where a band begins, as those of the canvas; at the sides they stay while he moves the map.
       const [x0, x1] = [bx, bx + wide].map((x) => (closes(m) ? x : clamp(x, 0, m.VW))) as [number, number];
       const cut = !!c.shut || (isLoose(m) && !isClear(m, x0, by, x1, by + high * s, 0));
       box.style.visibility = seen < 0.02 || other || cut ? 'hidden' : '';
-      const need = high * m.Z;
-      if (!other && Math.abs(need - c[c.folded ? 'askF' : 'askH']) > 1) {
-        c[c.folded ? 'askF' : 'askH'] = need;
-        m.moving = m.recount = true;
-      }
+      if (!other) hasButtons(m, c, high * m.Z);
     }
     const named = m.naming && m.bunches.find((b) => b.id === m.naming!.id);
     if (named) m.naming!.el.style.transform = `translate(${Math.min(...named.chats.map((c) => c.x - half(m))) * m.k + m.tx - 9}px,${(named.frame.y + m.head) * m.k + m.ty - 33}px)`;
     m.alive = true;
     setFree(isLoose(m));
+    setNames(canName(m));
     root.current?.toggleAttribute('data-cut', isCut(m));
     setFolds(m.chats.flatMap((c) => (c.folded ? [c.id] : [])).join());
     // Also while something on the map still moves: with chats at work it seldom comes to rest.
@@ -298,7 +305,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     m.top = { right, bottom };
     m.step = { right: 0, below: false };
     m.recount = true;
-    if (!m.alive) settle(m);
+    if (!m.alive || (m.auto && opens(m))) settle(m);
     wake();
   });
 
@@ -342,7 +349,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       if (h) {
         const [x, y] = [(h[1] + h[3] / 2) * m.k + m.tx, (h[2] + h[4] / 2) * m.k + m.ty];
         if (x < 40 || y < roof(m, h[1] * m.k + m.tx) + 40 || x > m.VW - 40 || y > m.VH - 100) {
-          byHand(m);
+          forHim(m);
           m.aim = [m.k, m.tx + m.VW / 2 - x, m.ty + m.VH / 2 - y];
         }
       }
@@ -552,12 +559,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       model: () => model.current!,
       draw: wake,
       names: () => {
-        const m = model.current!;
-        m.names = !m.names;
-        m.auto = true;
-        settle(m);
+        act((m) => moreNames(m, m.VW - covered.current));
         drawAgain();
-        wake();
       },
       show: (id: Id) => act((m) => {
         const o = m.byId.get(id);
@@ -637,9 +640,9 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
         <button onClick={() => tools.zoom(1.25)} aria-label="Zoom in">
           +
         </button>
-        {m?.chats.some((c) => c.big) && (
+        {m && names && (
           <button className="wings-names" onClick={tools.names}>
-            {m.names ? 'Show fewer names' : 'Show all names'}
+            {m.names ? 'Show fewer names' : 'Show more names'}
           </button>
         )}
       </div>

@@ -471,7 +471,8 @@ export function lettering(m: Model): Lettering {
   return out;
 }
 function letters(m: Model): Lettering {
-  const known = (m.lettering ??= begin());
+  // By names no words stand there, he only points at the lines: the places in the size of reading wait for him.
+  const known = ((m.byName ?? m).lettering ??= begin());
   const at = numbers(m);
   const by = Math.max(farthest(at.cards, known.at.cards), farthest(at.wings, known.at.wings), farthest(at.lines, known.at.lines));
   known.at = at;
