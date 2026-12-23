@@ -25,6 +25,7 @@ import {
   RING_GO_ON,
   RING_MESSAGES,
   AGENTS_ASK,
+  NIGHT_TASKS,
   OWN_REQUESTS,
   USER_LINE,
   accountProblem,
@@ -136,7 +137,7 @@ import { Sleep } from './sleep.js';
 import { accountKey, accountOfKey, assertAccountFolder, normalizeLocalConfig, normalizedAccountKey, parseHiddenAccounts, parseRemovedAccounts, pickNewAccountLook, sameAccount, unusableAccountFolders, type AccountEntry } from './accounts.js';
 import { AccountAuth } from './account-auth.js';
 import { claudeAccountSlug, geminiAccountSlug, slug } from '../shared/slug.js';
-import { cutTo, fold } from '../shared/text.js';
+import { cutTo, fold, named } from '../shared/text.js';
 import {
   APP_VERSION,
   accountGroupOf,
@@ -165,11 +166,12 @@ import { codexFile, codexHome } from './adapters/codex-log.js';
 import { CODEX_OFF, CodexGate } from './codex-gate.js';
 import { accountRefusal, emptyRuleSet, mergeRules, type MergedRules } from './rules.js';
 import { POLICY_FILE, Policy, allowedMode, allowedModel, policyModel } from './policy.js';
-import { AGENTS_CLOSED, AGENTS_LATER, Loops, NO_MORE_AGENTS, Swarm, named, shortName } from './brakes.js';
+import { AGENTS_CLOSED, AGENTS_LATER, Loops, NO_MORE_AGENTS, Swarm, nth, shortName } from './brakes.js';
+import { Night } from './night.js';
 import { inOrder, nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager, ringTops } from './ranks.js';
 import { APP_QUIT, ENDED_HERE, INTERRUPTED_HERE, OTHER_SESSION, interruptedBy, type TurnCut } from '../shared/cuts.js';
-import { OutsideReading, inFront, inHeader, known, mayGiveWork, ofCommand, passedOn } from './provenance.js';
+import { OutsideReading, inFront, inHeader, known, mayGiveWork, ofCommand, passedOn, sinceTheUser } from './provenance.js';
 import { onlyAnswers } from '../shared/ranks.js';
 import { NOTE_BEGINS, NOTES_END } from '../shared/own-words.js';
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../shared/arranged.js';
@@ -657,6 +659,7 @@ export class Engine {
   private readonly localActive = new Map<Id, Set<Id>>();
   private readonly localQueue = new Map<Id, Id[]>();
   private readonly loops: Loops;
+  private readonly night: Night;
   private chatsCrossAccount = true;
   private setupCompletedAt: IsoTime | null = null;
   private setupOpenedAt: IsoTime | null = null;
@@ -797,6 +800,7 @@ export class Engine {
     this.setupOpenedAt = this.store.setting('setupOpenedAt') ?? null;
     this.sharingConsent = parseSharingConsent(this.store.setting('sharingConsent'));
     this.loops = new Loops(options.loopMessages);
+    this.night = new Night(this.store, () => this.iso(), (night) => this.emit({ type: 'night_mode', night }));
     this.quietMs = options.quietMs ?? QUIET_MS;
     this.quietCheckMs = options.quietCheckMs ?? QUIET_CHECK_MS;
     this.interruptMs = options.interruptMs ?? INTERRUPT_MS;
@@ -2304,6 +2308,7 @@ export class Engine {
       grokOn: this.grok.on,
       codexOn: this.codex.on,
       loopBrake: this.loopBrake,
+      night: this.night.state,
       showOpenChats: this.showOpenChats,
       ...(this.finder.reads ? { readsOpenChats: true } : {}),
       openWith: this.opener?.offered(),
@@ -2519,7 +2524,8 @@ export class Engine {
     const by = this.chats.get(m.from) ?? this.removed.get(m.from);
     const local = !!by && this.onlyAnswers(by);
     const outside = 'readOutside' in m ? m.readOutside : by?.readOutside;
-    const message = this.saveMessage({ replyTo: null, reason: null, ...m, ...(local ? { byLocal: true } : {}), ...(outside ? { readOutside: outside } : {}), id: randomUUID(), at: this.iso() });
+    const heard = outside ? null : m.heardOutside ?? sinceTheUser(by);
+    const message = this.saveMessage({ replyTo: null, reason: null, ...m, ...(local ? { byLocal: true } : {}), ...(outside ? { readOutside: outside } : {}), ...(heard ? { heardOutside: heard } : {}), id: randomUUID(), at: this.iso() });
     if (m.status === 'delivered') this.hasRead(message);
     return message;
   }
@@ -2534,9 +2540,17 @@ export class Engine {
     this.saveChat(chat);
   }
 
+  // The same, but of a chat whose order after that text came from another chat: for this one only Night mode looks at it.
+  private heard(chat: Chat | undefined, text: OutsideText): void {
+    if (!chat || chat.heardOutside) return;
+    chat.heardOutside = text;
+    this.saveChat(chat);
+  }
+
   // The chat that this message went to has it now, with what its sender had from outside.
   private hasRead(m: Message | undefined): void {
     if (m?.readOutside) this.tookIn(this.chats.get(m.to), m.from === 'user' ? m.readOutside : passedOn(m.readOutside));
+    else if (m?.heardOutside) this.heard(this.chats.get(m.to), passedOn(m.heardOutside));
   }
 
   // An ask or tell of another chat, but not what one that this chat manages tells it: that is news of the work it has.
@@ -2549,9 +2563,12 @@ export class Engine {
   // A new order begins this turn: what the chat read from outside before does not count for it. One of the user also closes the
   // requests that came of that; one of another chat leaves it as it is while the user has not answered such a request.
   // goesOn: the turn does the work of one that was cut too, with what that read.
+  // For Night mode (heardOutside) only an order of the user begins anew.
   private newOrder(chat: Chat, r: Runtime, byUser: boolean, goesOn: boolean): void {
     const open = [...r.pairs].filter(([, p]) => p.tool === OUTSIDE_WORK);
     if (open.length && !byUser) return;
+    if (byUser && !goesOn) delete chat.heardOutside;
+    else if (chat.readOutside) chat.heardOutside ??= chat.readOutside;
     if (chat.readOutside && !goesOn) chat.readOutside = null;
     if (!byUser) return;
     if (chat.givesOutsideTo) delete chat.givesOutsideTo;
@@ -5642,7 +5659,7 @@ export class Engine {
     if (rec.said && by?.readOutside) {
       reason += `\n${inFront(by.name, by.readOutside).trimEnd()}`;
       if (rec.from) this.tookIn(this.chats.get(rec.from), passedOn(by.readOutside)); // else with the message that it goes into
-    }
+    } else if (rec.said && rec.from && by?.heardOutside) this.heard(this.chats.get(rec.from), passedOn(by.heardOutside));
     if (rec.said && by && this.onlyAnswers(by)) return `${reason}\n${asMaterial(by.name, rec.said.join('\n\n'))}`;
     return rec.said ? `${reason}\nBefore that, "${this.chats.get(rec.to)?.name ?? this.removed.get(rec.to)?.name ?? rec.to}" had replied:\n${rec.said.join('\n\n')}` : reason;
   }
@@ -5949,7 +5966,11 @@ export class Engine {
     const no = this.loops.refused(caller.id, target.id);
     if (no) throw this.loopRefused(caller, target.id, no);
     const over = this.loopBrake ? this.loops.over(caller.id, target.id) : null;
-    if (over) return over.size > 2 ? RING_GO_ON : GO_ON;
+    if (over && !this.night.on) return over.size > 2 ? RING_GO_ON : GO_ON;
+    if (over) {
+      this.night.messages(over, caller.projectId);
+      this.loops.answered(over, true, false);
+    }
     if (permissionRank(caller.permissionMode) < permissionRank(target.permissionMode) && !caller.givesWorkTo?.includes(target.id)) return GIVE_WORK;
     return this.asksOutside(caller, target) ? OUTSIDE_WORK : null;
   }
@@ -5985,6 +6006,18 @@ export class Engine {
     this.loops.word(chat.id);
     if (r.swarm.no) r.swarm = new Swarm();
     this.letGoOn((who) => who.has(chat.id), { to: chat, starts });
+  }
+
+  // Only from the user's window. What a brake holds goes on; what the user said no to stays.
+  private setNight(on: boolean): void {
+    if (on === this.night.on) return;
+    this.night.turn(on, on ? this.loops.sent() : []);
+    if (on) {
+      for (const r of this.runtimes.values()) for (const [id, p] of [...r.pairs]) if (r.pairs.has(id) && (p.who || p.tool === MORE_AGENTS)) this.answerPair(r, id, true, false, 'night');
+      return;
+    }
+    this.loops.zero();
+    for (const r of this.runtimes.values()) r.swarm.zero();
   }
 
   private letGoOn(which: (who: ReadonlySet<Id>) => boolean, word?: { to: Chat; starts: boolean }): void {
@@ -6092,14 +6125,23 @@ export class Engine {
   // not. A promise: this turn has started so many that the user is asked first.
   private mayStartAgent(chat: Chat, r: Runtime, inside: boolean, gone: AbortSignal): string | null | Promise<string | null> {
     if (r.stopping || !this.chats.has(chat.id)) return AGENTS_CLOSED;
-    if (r.swarm.takes(this.now())) return null;
+    if (r.swarm.takes(this.now())) {
+      this.night.agent(chat, r.swarm, 'more');
+      return null;
+    }
     if (r.swarm.no) return NO_MORE_AGENTS;
+    if (this.night.on) {
+      r.swarm.answered(true);
+      r.swarm.takes(this.now());
+      this.night.agent(chat, r.swarm, 'brake');
+      return null;
+    }
     const { started, since } = r.swarm;
     const atWork = (chat.agents ?? []).filter((a) => a.state === 'working' && Date.parse(a.startedAt) >= since).length;
     const pair =
       [...r.pairs.values()].find((p) => p.tool === MORE_AGENTS) ??
       this.openPair(chat, { to: chat.id, tool: MORE_AGENTS }, {
-        question: `${shortName(plainName(chat.name))} is about to start its ${started + 1}th agent in this turn. Let it go on?`,
+        question: `${shortName(plainName(chat.name))} is about to start its ${nth(started + 1)} agent in this turn. Let it go on?`,
         more: [`${started} started in ${span(this.now() - since)}, ${atWork} still at work.`, `If it goes on, you are asked again after ${AGENTS_ASK} more.`],
       });
     return this.answerTo(pair, chat, { signal: gone, inside }).then((said) =>
@@ -6108,10 +6150,14 @@ export class Engine {
   }
 
   // remember: the user answered; else the request is not needed any more: one of the two chats changed its mode, the user
-  // wrote to one of them (word; starts: that starts a plain turn), or wants no such question.
-  private answerPair(r: Runtime, requestId: string, yes: boolean, remember = true, word?: { to: Chat; starts: boolean }): void {
+  // wrote to one of them (word; starts: that starts a plain turn), wants no such question, or turned Night mode on.
+  private answerPair(r: Runtime, requestId: string, yes: boolean, remember = true, by?: { to: Chat; starts: boolean } | 'night'): void {
+    const night = by === 'night';
+    const word = night ? undefined : by;
     const { from, to, tool, who, waiting, askers } = r.pairs.get(requestId)!;
     this.dropPair(r, requestId);
+    if (night && who) this.night.messages(who, from.projectId, true);
+    if (night && tool === MORE_AGENTS) this.night.agent(from, r.swarm, 'asked');
     if (who) this.loops.answered(who, yes, remember);
     else if (tool === MORE_AGENTS) r.swarm.answered(yes);
     else if (yes && remember && tool === OUTSIDE_WORK) from.givesOutsideTo = [...(from.givesOutsideTo ?? []), to];
@@ -6122,6 +6168,8 @@ export class Engine {
     const did = who ? `let ${named([...who].map(nameOf))} go on` : tool === MORE_AGENTS ? `let ${from.name} start more agents` : `let ${from.name} give ${name} work`;
     if (remember) this.transcript(from.id, { type: 'permission_closed', requestId, allow: yes });
     if (remember) this.transcript(from.id, { type: 'note', text: yes ? `You ${did}.` : `You did not ${did}.` });
+    if (night) this.transcript(from.id, { type: 'permission_closed', requestId, by });
+    if (night) this.transcript(from.id, { type: 'note', text: `Night mode ${did}.` });
     this.afterAnswer(from, r);
     const held = new Set([...waiting].map((w) => w.by));
     for (const w of [...waiting]) w.answer(yes);
@@ -6133,10 +6181,10 @@ export class Engine {
       const said =
         who
           ? yes
-            ? `${remember ? 'The user said yes' : word ? `The user wrote to ${word.to === chat ? 'you' : `"${word.to.name}"`}` : 'The user lets chats go on'}: ${this.youAnd(chat, may[0] ?? other.id, new Set(may))} may write to each other again`
+            ? `${remember ? 'The user said yes' : word ? `The user wrote to ${word.to === chat ? 'you' : `"${word.to.name}"`}` : night ? 'Night mode, which the user turned on, lets chats go on' : 'The user lets chats go on'}: ${this.youAnd(chat, may[0] ?? other.id, new Set(may))} may write to each other again`
             : `The user said no: ${this.youAnd(chat, chat === from ? to : from.id, who)} may not write to each other any more until the user writes to one of you. Finish with what you have and say where things stand`
           : tool === MORE_AGENTS
-            ? !remember ? 'You can start agents again' : yes ? 'The user said yes: you may start more agents' : 'The user said no: you may start no more agents for this. Finish with what you have and say where things stand'
+            ? night ? 'Night mode, which the user turned on, lets you start more agents' : !remember ? 'You can start agents again' : yes ? 'The user said yes: you may start more agents' : 'The user said no: you may start no more agents for this. Finish with what you have and say where things stand'
             : !remember ? `You can give "${other.name}" work now` : yes ? `The user said yes: you may give "${other.name}" work ${tool === OUTSIDE_WORK ? 'until their next order to you' : 'from now on'}` : `The user said no: you may not give "${other.name}" work`;
       const text = `${said}.${!yes ? '' : tool === MORE_AGENTS ? ' None was started meanwhile: start them now if they are still needed.' : ' Nothing was sent before: send it now if it is still needed.'}`;
       if (tool === MORE_AGENTS) r.swarm.told = `[From the app] ${text}`;
@@ -6147,7 +6195,7 @@ export class Engine {
       else this.deliver(chat, { text: `[From the app] ${text}`, from: 'user', waiter: null, messageId: null, byApp: true });
     }
     // An answer for a ring is one for every two of it that wait for one of their own.
-    if (tool === RING_GO_ON) for (const x of this.runtimes.values()) for (const p of [...x.pairs.values()]) if (p.tool === GO_ON && [...p.who!].every((id) => who!.has(id))) this.answerPair(x, p.id, yes, false);
+    if (tool === RING_GO_ON) for (const x of this.runtimes.values()) for (const p of [...x.pairs.values()]) if (p.tool === GO_ON && [...p.who!].every((id) => who!.has(id))) this.answerPair(x, p.id, yes, false, night ? by : undefined);
   }
 
   private runnableLocalAccounts(rules: MergedRules, callerAccountId?: Id): Account[] {
@@ -6464,6 +6512,7 @@ export class Engine {
       summary: args.summary,
     });
     this.loops.count(caller.id, target.id, message.id, message.at);
+    this.night.message(caller, target.id);
 
     // The target waits, directly or through a chain, on the caller: queueing would lock both.
     // End the target's waiting call now with the question; its own ask becomes a ticket.
@@ -6785,6 +6834,7 @@ export class Engine {
     if (ctxRefused) return ctxRefused;
     const message = this.newMessage({ from: caller.id, to: target.id, kind: 'tell', text: args.message, status: 'queued', reason: args.reason, summary: args.summary });
     this.loops.count(caller.id, target.id, message.id, message.at);
+    this.night.message(caller, target.id);
     const d: Delivery = { text: this.letter(caller, args.message, args.summary), from: caller.id, waiter: null, messageId: message.id };
     const waits = no && this.atLimit.keepTell(target, d);
     if (waits) {
@@ -7146,11 +7196,61 @@ export class Engine {
     // The user asked for a start and gets a suggestion: they read why.
     const reason = args.startNow && !r.userSpokeLast && caller.readOutside ? `Waits for your Start: the chat has read text from outside since you wrote (${caller.readOutside.what}). ${args.reason}` : args.reason;
     const task = this.taskRecord(project, args.name, project.baseBranch, 'suggested', caller.id, reason);
+    this.newMessage({ from: caller.id, to: 'user', kind: 'new_task', text: task.name, reason: reason, status: 'delivered' });
+    if (this.night.on) {
+      const started = await this.startByNight(caller, task);
+      if (typeof started !== 'string') {
+        return {
+          text:
+            `Night mode, which the user turned on, started the task you suggested, "${started.name}" (task id ${started.id}, branch ${started.branch}). ` +
+            'Open chats in it with open_chat and this taskId; set coder: true for the one chat that writes its code.',
+        };
+      }
+      if (!this.projects.has(project.id)) throw new ToolError('The user removed your project from the app.');
+      why = ` ${started}, so it waits for the user's Start on the map.`;
+    }
     this.tasks.set(task.id, task);
     this.saveTask(task);
-    this.newMessage({ from: caller.id, to: 'user', kind: 'new_task', text: task.name, reason: reason, status: 'delivered' });
     this.notify(caller, `${caller.name} suggests a task`, `${task.name}: ${reason}`.slice(0, 200));
     return { text: `Suggested the task "${task.name}" (id ${task.id}). The user starts it from the map.${why}` };
+  }
+
+  // Starts this suggestion as the user's Start does, in the same turn of the chat that made it: that starts no turn, so it cannot go
+  // round by itself. Once: nobody looks at it again, also not after a quit. Else a text says why it waits, as the task does. The
+  // window hears of it only then, so that nothing shows it as waiting before.
+  private async startByNight(caller: Chat, task: Task): Promise<Task | string> {
+    const at = this.iso();
+    const outside = sinceTheUser(caller);
+    if (outside) {
+      task.night = { did: 'outside', at };
+      return `Night mode did not start it: you have read text from outside (${outside.what}), and the app cannot tell whose wish the task is`;
+    }
+    let held: string | null = this.night.task() ? null : `it had started ${NIGHT_TASKS} already`;
+    const { nth } = this.night;
+    const { stoppedAt } = caller;
+    // Others can stand before it, and he can turn Night mode off or stop the chat meanwhile.
+    const now = () => {
+      const gone = !this.chats.has(caller.id) ? 'removed' : caller.state === 'stopped' || caller.stoppedAt !== stoppedAt ? 'stopped' : '';
+      return (held = this.night.nth !== nth ? 'it was turned off before its turn came' : gone && `the chat that suggested it was ${gone} before its turn came`) || null;
+    };
+    if (held) {
+      task.night = { did: 'held', at, why: held };
+      return `Night mode did not start it: ${held}`;
+    }
+    this.store.putTask({ ...task, night: { did: 'failed', at, why: 'the app was closed before that was done' } }); // what is there after a quit
+    try {
+      const run: Task = { ...task, night: { did: 'started', at }, log: [] };
+      this.taskLog(run, 'info', 'Night mode, which you turned on, started it.');
+      return await this.startTask(run, now);
+    } catch (err) {
+      if (held) {
+        task.night = { did: 'held', at, why: held };
+        return `Night mode did not start it: ${held}`;
+      }
+      const why = err instanceof Error ? err.message : String(err);
+      task.night = { did: 'failed', at, why };
+      return `Night mode could not start it (${why})`;
+    }
   }
 
   /* ---------- the user's shell commands, and text that is being written ---------- */
@@ -7314,20 +7414,25 @@ export class Engine {
   }
 
   // Makes the task's worktree and opens it. The task is saved only once its worktree exists: a failure leaves nothing half made.
-  private startTask(task: Task): Promise<Task> {
+  // held: why it must not start after all, asked once its turn has come, before anything is made.
+  private startTask(task: Task, held?: () => string | null): Promise<Task> {
     if (this.policy.broken) return Promise.reject(new Error(`Refused: ${this.policy.broken}.`));
     const run = (this.worktreeQueues.get(task.projectId) ?? Promise.resolve()).then(async () => {
       const project = this.project(task.projectId);
       this.making.add(project.id);
-      await this.endLook();
-      const made = await makeWorktree({
-        repoPath: project.repoPath,
-        projectName: project.name,
-        taskName: task.name,
-        baseBranch: task.baseBranch,
-        root: this.worktreesDir,
-        signal: this.quitting.signal,
-      }).finally(() => this.making.delete(project.id));
+      const make = () => {
+        const why = held?.();
+        if (why) throw new Error(why);
+        return makeWorktree({
+          repoPath: project.repoPath,
+          projectName: project.name,
+          taskName: task.name,
+          baseBranch: task.baseBranch,
+          root: this.worktreesDir,
+          signal: this.quitting.signal,
+        });
+      };
+      const made = await this.endLook().then(make).finally(() => this.making.delete(project.id));
       task.status = 'open';
       const suggested = this.tasks.get(task.id) ?? this.removedTasks.get(task.id);
       if (suggested) task.groupId = suggested.groupId; // the user may have put it into a group since it began to start
@@ -8987,7 +9092,8 @@ export class Engine {
         { about: old, text: `\nTexts cut with … are whole in "${from.name}"'s chat. Continue the job from here.` },
       ];
       const said = this.visibleParts(to.accountId, parts);
-      this.newMessage({ from: 'app', to: to.id, kind: 'note', status: 'queued', text: said.map((p) => p.text).join(''), parts: said, readOutside: (this.visiblePeer(to.accountId, from.id) && from.readOutside) || undefined });
+      const seen = !!this.visiblePeer(to.accountId, from.id);
+      this.newMessage({ from: 'app', to: to.id, kind: 'note', status: 'queued', text: said.map((p) => p.text).join(''), parts: said, readOutside: (seen && from.readOutside) || undefined, heardOutside: (seen && from.heardOutside) || undefined });
     }
     // A chat in a turn reads its note at once, like a message from the user; else with its next turn.
     const note = (c: Chat, all: MessagePart[]): boolean => {
@@ -9145,6 +9251,11 @@ export class Engine {
         if (!cmd.on) this.letGoOn(() => true);
         this.emit({ type: 'loop_brake', on: cmd.on });
         return null;
+      case 'set_night_mode':
+        // As with trust_project: `orch` comes without a window, and a chat has its tools only.
+        if (!from) throw new Error('Only the user can do that, in the window.');
+        this.setNight(cmd.on === true);
+        return null;
       case 'set_open_with':
         this.opener?.choose(cmd.kind, String(cmd.program));
         if (this.opener) this.emit({ type: 'open_with', openWith: this.opener.offered() });
@@ -9275,7 +9386,8 @@ export class Engine {
         this.starting.add(task.id);
         try {
           // A failure leaves it suggested, with nothing made.
-          const started = await this.startTask({ ...task, log: [...task.log] });
+          const { night: _not, ...his } = task; // the user started it after all
+          const started = await this.startTask({ ...his, log: [...task.log] });
           const by = started.suggestedBy ? this.chats.get(started.suggestedBy) : undefined;
           if (by && !this.onlyAnswers(by)) {
             // The user's Start is the go-ahead: the chat that suggested it gets a turn now to staff it.

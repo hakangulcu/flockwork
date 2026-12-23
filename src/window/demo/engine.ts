@@ -624,6 +624,15 @@ export class DemoEngine implements Connection {
       case 'set_own_screen':
         this.emit({ type: 'own_screen', provider: body.provider, on: body.on });
         return null;
+      case 'set_night_mode':
+        this.emit({ type: 'night_mode', night: { since: body.on ? now : null, asks: 0, let: this.app.night?.let ?? [] } });
+        for (const c of body.on ? this.app.chats : []) {
+          const held = (c.openRequests ?? []).filter((r) => /^pair-(?:go-on|agents)-/.test(r.requestId));
+          if (!held.length) continue;
+          for (const { requestId } of held) this.addTranscript(c.id, { type: 'permission_closed', requestId, by: 'night' });
+          this.emit({ type: 'chat', chat: { ...c, state: 'working', openRequests: c.openRequests!.filter((r) => !held.includes(r)) } });
+        }
+        return null;
       case 'set_loop_brake':
         this.emit({ type: 'loop_brake', on: body.on });
         return null;

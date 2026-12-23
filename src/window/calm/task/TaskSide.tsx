@@ -16,6 +16,7 @@ import { Button, IconButton, MenuButton, type MenuItem } from '../../components/
 import { needCards } from '../../home';
 import { saysOf } from '../../map/scene';
 import { clock, shortPath } from '../../model';
+import { notStarted } from '../../night';
 import { openLines, useLink, withOpen } from '../../openIn';
 import { Body, Frame, Named, type SideProps } from '../../side/parts';
 import type { Thing } from '../../side/thing';
@@ -84,7 +85,7 @@ function Suggested({ s, thing, t }: { s: SideProps; thing: Of; t: Task }) {
         <section>
           <h3>Why</h3>
           {by && <Named model={s.model} c={by} onGo={s.onGo} />}
-          <p>{t.reason ?? 'It gave no reason.'}</p>
+          <Reason t={t} />
         </section>
       </Body>
       {t.status === 'suggested' && (
@@ -92,7 +93,7 @@ function Suggested({ s, thing, t }: { s: SideProps; thing: Of; t: Task }) {
           <section className="t-end">
             <div className="t-where">
               <p className="t-name">Start it?</p>
-              <p className="t-quiet">It gets its own copy of the code, on a new branch from the newest {t.baseBranch}.</p>
+              <p className="t-quiet">{notStarted(t) || `It gets its own copy of the code, on a new branch from the newest ${t.baseBranch}.`}</p>
             </div>
             <div className="t-do">
               <RequestButton requestKey={`${t.id}:dismiss`} disabled={starts} onPress={() => s.tasks.onDismiss(t.id)}>
@@ -157,6 +158,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
         {!trail && !error && <p className="s-none">Reading what happened…</p>}
         <div className="t-two">
           <div>
+            {t.night?.did === 'started' && <ByNight s={s} t={t} at={t.night.at} />}
             {r && <Asked r={r} />}
             {live && <Now s={s} chats={chats} />}
             {came}
@@ -198,6 +200,30 @@ function Part({ title, end, children }: { title: string; end?: ReactNode; childr
       </div>
       {children}
     </section>
+  );
+}
+
+const Reason = ({ t }: { t: Task }) => (t.reason ? <Markdown text={t.reason} /> : <p>It gave no reason.</p>);
+
+// Night mode started it, so no order of his says what it is for: the chat that suggested it does.
+function ByNight({ s, t, at }: { s: SideProps; t: Task; at: string }) {
+  const by = s.model.named(t.suggestedBy);
+  return (
+    <Part title="Why">
+      <Long id={`${t.id}/why`} height={132}>
+        <Reason t={t} />
+      </Long>
+      <p className="t-quiet">
+        {by ? (
+          <button className="s-link" onClick={() => s.onGo({ kind: 'chat', id: by.id })}>
+            {nameOf(by)}
+          </button>
+        ) : (
+          'A chat that is gone'
+        )}{' '}
+        suggested it, and Night mode started it at {clock(at)}.
+      </p>
+    </Part>
   );
 }
 

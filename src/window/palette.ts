@@ -4,6 +4,7 @@ import type { Account, Id, Project } from '../shared/protocol';
 import { fold } from '../shared/text';
 import type { Section } from './components/Settings';
 import { Model, isWorking, type Shape } from './model';
+import { nightLine, nightOn } from './night';
 import { chatsText, taskSummary } from './taskFold';
 
 export type PaletteKind = 'chat' | 'task' | 'project' | 'action';
@@ -18,6 +19,7 @@ export type PaletteAction =
   | { type: 'new_project' }
   | { type: 'existing' }
   | { type: 'history' }
+  | { type: 'night' }
   | { type: 'search_chats'; text: string }
   | { type: 'settings'; section?: Section }
   | { type: 'project_settings' }
@@ -147,6 +149,7 @@ export function buildPaletteItems(ctx: PaletteContext): PaletteItem[] {
   act('new-project', 'New project', 'Add a repository folder', 'repo add', { type: 'new_project' });
   act('existing', 'Import chats', 'Bring in chats opened outside the app', 'existing resume', { type: 'existing' });
   act('history', 'History', 'Closed chats that were open on this Mac', 'continue resume closed', { type: 'history' });
+  act('night', nightLine(nightOn(model)), nightOn(model) ? 'The app asks again when chats go in circles' : 'Chats go on without the app\'s questions until you turn it off', 'sleep awake', { type: 'night' });
   act('settings', 'Settings', 'Accounts, limits, permissions, chats, projects and look', 'setup rules preferences options', { type: 'settings' }, '⌘,');
   const section = (at: Section, name: string, sub: string, keywords: string) => act(`settings-${at}`, `Settings: ${name}`, sub, `setup rules ${keywords}`, { type: 'settings', section: at });
   section('accounts', 'Accounts', 'Sign in and out, add one, what they share', 'cli login logout rescan');

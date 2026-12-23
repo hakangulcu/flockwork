@@ -1576,12 +1576,13 @@ class Builder {
         const known = allow !== undefined || !!c?.end?.ok;
         if (refused && c) c.told = true;
         const waits = !refused && !known && live && !closed && !c?.end;
-        this.facts.decide({ kind: refused ? 'refused' : known ? 'allowed' : waits ? 'waiting' : 'unknown', text: line(wants(item.tool, item.input)), chatId, at: e.at, step: stepId(chatId, e.seq) });
+        const night = closed?.type === 'permission_closed' && closed.by === 'night'; // no word of the user
+        if (!night) this.facts.decide({ kind: refused ? 'refused' : known ? 'allowed' : waits ? 'waiting' : 'unknown', text: line(wants(item.tool, item.input)), chatId, at: e.at, step: stepId(chatId, e.seq) });
         this.leaf({ ...at(e), owner: c?.owner ?? step.id }, 'permission', wants(item.tool, item.input), {
           tags: refused ? ['decision', 'problem'] : ['decision'],
-          state: refused ? 'failed' : known ? 'done' : waits ? 'waiting' : 'stopped',
+          state: refused ? 'failed' : known || night ? 'done' : waits ? 'waiting' : 'stopped',
           rows: { chatId, ranges: [[e.seq, e.seq], ...(c ? [[c.seq, c.last] as [number, number]] : [])], ...(c ? { calls: [c.callId] } : {}) },
-          ...(!known && (!live || closed || c?.end) ? { notes: [closed ? 'It was answered on its own screen, or its CLI took it back: the app does not know which.' : 'The app does not know the answer.'] } : {}),
+          ...(!known && (!live || closed || c?.end) ? { notes: [night ? 'Night mode let it go on.' : closed ? 'It was answered on its own screen, or its CLI took it back: the app does not know which.' : 'The app does not know the answer.'] } : {}),
         });
       } else if (item.type === 'error') this.leaf(at(e), 'error', item.text, { state: 'failed', tags: ['problem'] });
       else if (item.type === 'note' && LEFT_OUT.test(item.text)) {

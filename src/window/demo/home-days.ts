@@ -1,11 +1,11 @@
-// Invented days for the new Home (open the window with ?home=work, asks, trust, back, calm, noticed, suggested, brakes or first): nobody's real words. What the
+// Invented days for the new Home (open the window with ?home=work, asks, trust, back, calm, noticed, suggested, brakes, night, slept or first): nobody's real words. What the
 // app says of each chat comes from the lines of its transcript, as in the engine.
 import { MORE_AGENTS, RING_GO_ON, type Account, type AppState, type Chat, type ChatAgent, type ChatWords, type EngineEvent, type Id, type Project, type Task, type TranscriptItem } from '../../shared/protocol';
 import { WAITS_FOR_USER } from '../../shared/describe';
 import { heard } from '../../shared/says';
 import type { DemoData } from './data';
 
-export const HOME_DAYS = ['work', 'asks', 'trust', 'back', 'calm', 'noticed', 'suggested', 'brakes', 'first'] as const;
+export const HOME_DAYS = ['work', 'asks', 'trust', 'back', 'calm', 'noticed', 'suggested', 'brakes', 'night', 'slept', 'first'] as const;
 export type HomeDay = (typeof HOME_DAYS)[number];
 
 const MIN = 60_000;
@@ -81,6 +81,35 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
     chat('h-parcel', 'Customers pay the wrong price for a parcel of exactly 1, 5 or 20 kg', { lookedAt: ago(1) }, [you(8, 'Customers pay the wrong price for a parcel of exactly 1, 5 or 20 kg. Find out why.'), says(3, 'I found the cause, but I cannot write the fix from this chat.'), end(3)]);
     const { coderChatId: _none, ...of } = task('t-parcel', 'Fix the parcel price at the weight limits', '');
     return make(2, [{ ...of, coderChatId: null, status: 'suggested', worktreePath: null, branch: null, codeBranch: null, suggestedBy: 'h-parcel', createdAt: ago(3), reason: SUGGESTS }]);
+  }
+
+  // The morning after a night with Night mode on: it started two tasks and could not start a third, and let two chats, a ring and a
+  // turn with many agents go on. slept: it had nothing to do.
+  if (day === 'night' || day === 'slept') {
+    const since = ago(9.5 * HOUR);
+    const auto = (id: Id, name: string, over: Partial<Chat> = {}, lines: Line[] = []) => chat(id, name, { permissionMode: 'auto', ...over }, lines);
+    quiet();
+    auto('n-code', 'Coder', doing('Running npm test'), [you(11 * HOUR, 'Mend the price table, and go on until all of it is right.'), says(3, 'The third column is right now.')]);
+    auto('n-review', 'Reviewer', { accountId: 'acc-gemini', permissionMode: 'manual' }, [from(8 * HOUR, 'n-code', 'Please check the table.'), says(6, 'The third column is still not what the table names.'), end(6)]);
+    auto('n-round', 'Price rounding', { accountId: 'acc-personal', permissionMode: 'manual', ...doing('Reading round.js') }, [from(7 * HOUR, 'n-code', 'How do we round?'), says(40, 'To the even cent. I look where the others do.')]);
+    if (day === 'slept') return { ...make(9.4 * HOUR, [], { night: { since, asks: 0, let: [] } }) };
+    const started = (id: Id, name: string, min: number): Task => ({ ...task(id, name, ''), coderChatId: null, suggestedBy: 'n-code', reason: SUGGESTS, createdAt: ago(min), night: { did: 'started', at: ago(min) } });
+    const { night: _none, ...waits } = started('t-n3', 'Move the price list to its own file', 70);
+    return make(9.4 * HOUR, [
+      started('t-n1', 'Fix parcel price at weight boundaries', 6.6 * HOUR),
+      started('t-n2', 'Say the zone on the parcel label', 5 * HOUR),
+      { ...waits, status: 'suggested', worktreePath: null, branch: null, codeBranch: null, night: { did: 'failed', at: ago(70), why: 'The branch main has no commit yet.' } },
+    ], {
+      night: {
+        since,
+        asks: 5,
+        let: [
+          { id: 'l1', what: 'messages', chatIds: ['n-code', 'n-review'], projectId: 'p-shop', count: 140, asks: 2, at: ago(3) },
+          { id: 'l2', what: 'messages', chatIds: ['n-round', 'n-code', 'n-review'], projectId: 'p-shop', count: 180, asks: 2, at: ago(40) },
+          { id: 'l3', what: 'agents', chatIds: ['n-code'], projectId: 'p-shop', count: 230, asks: 1, at: ago(100) },
+        ],
+      },
+    });
   }
 
   // Everybody works and nobody asks, but the app noticed four things. The fifth, a file that every task changes, stays off Home.

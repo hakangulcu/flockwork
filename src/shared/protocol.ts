@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 64;
+export const PROTOCOL_VERSION = 65;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -286,6 +286,9 @@ export interface Task {
   merged?: { head: string; at: IsoTime } | null;
   toldMerge?: string; // the last `head` whose merge the chats heard of: it is told once, also when the mark comes back
   groupId?: Id | null; // the group it is in on the map (Project.groups)
+  // Suggested while Night mode was on: that started it, or did not, because its chat had read text from outside this Mac, or
+  // because it could not (why). Missing: Night mode had no part in it, or the user started it after all.
+  night?: { did: 'started' | 'outside' | 'failed' | 'held'; at: IsoTime; why?: string };
   // The chats that are still at its work while its coder rests (MergeState.waitsFor): it is not ready to merge. Not kept on
   // disk. Missing: none.
   waitsFor?: Id[];
@@ -497,6 +500,9 @@ export interface Chat {
   // Text from outside that it or an agent of its read, or that came with another chat's message, since the last order of the user
   // or of another chat that began a turn of it. Missing: none.
   readOutside?: OutsideText | null;
+  // Such text that it had before an order of another chat, which cleared readOutside, or that came with a message of a chat with
+  // this mark: only an order of the user clears it. Nothing that Night mode would start by itself starts on its word.
+  heardOutside?: OutsideText | null;
   givesOutsideTo?: Id[]; // the chats the user let it give work to all the same (RuleSet.askOutside), until their next order to it
   // The app's own requests (OWN_REQUESTS) on its card, still open, also between turns. askers: who waits for the answer too.
   openRequests?: { requestId: string; question: string; askers?: Id[] }[];
@@ -648,6 +654,7 @@ export interface Message {
   byApp?: boolean; // from 'user', but written by the app on the user's behalf (a Start click, or the news of a merge)
   byLocal?: boolean; // written by a chat on a local model: for other chats material to check, whatever account it is on later
   readOutside?: OutsideText; // its sender had text from outside in its work then: the chat that gets it reads that too
+  heardOutside?: OutsideText; // without it: its sender had some since the user's last order to it (Chat.heardOutside). No chat reads that
   parts?: MessagePart[]; // from 'app': what `text` is joined from, when it names or quotes several chats; missing: what replyTo says
   at: IsoTime;
 }
@@ -685,6 +692,7 @@ export const OWN_REQUESTS: readonly string[] = [GIVE_WORK, GO_ON, OUTSIDE_WORK, 
 export const LOOP_MESSAGES = 20;
 export const RING_MESSAGES = 50;
 export const AGENTS_ASK = 100;
+export const NIGHT_TASKS = 20; // the most that Night mode starts by itself each time that it is on
 
 // A message's summary as the chat that gets it reads it: the line after "[From chat …]".
 export const USER_LINE = 'For the user: ';
@@ -723,7 +731,7 @@ export type TranscriptItem =
   // about: what the user needs to decide where they read it. Missing: a request of the app itself, or from before 58.
   | { type: 'permission_request'; requestId: string; tool: string; input: unknown; about?: RequestAbout }
   | { type: 'permission_about'; requestId: string; about: RequestAbout } // in place of the one the open request came with: git has answered
-  | { type: 'permission_closed'; requestId: string; allow?: boolean } // allow: the user's answer in the app; else it was answered on the chat's own screen, or withdrawn by its CLI
+  | { type: 'permission_closed'; requestId: string; allow?: boolean; by?: 'night' } // allow: the user's answer in the app; by: Night mode let it go on; else it was answered on the chat's own screen, or withdrawn by its CLI
   // the chat asked the user (Claude: AskUserQuestion); raw is the tool input when it could not be read as questions
   | { type: 'question'; requestId: string; questions: UserQuestion[]; raw?: string }
   | { type: 'question_answered'; requestId: string; text: string } // the user's answer, or "Skipped.
@@ -1085,6 +1093,7 @@ export interface AppState {
   grokOn: boolean; // the user switched Grok on in the app's data: accounts of it can be added
   codexOn: boolean; // the user switched Codex on in the app's data: accounts of it can be added
   loopBrake: boolean; // two chats that write to each other LOOP_MESSAGES times without a word from the user wait for it, and a ring of more after RING_MESSAGES
+  night?: NightMode; // missing: it was never on
   showOpenChats: boolean; // the chats that are open on this Mac show by themselves (Chat.found)
   readsOpenChats?: boolean; // the engine has begun and reads them for the first time, which can take half a minute: more will come
   openWith?: OpenWith; // missing: nothing can be opened from here
@@ -1094,6 +1103,26 @@ export interface AppState {
   progress?: TaskProgress[];
   sameWork?: SameWork[]; // missing: none
   policy?: PolicyState | null; // the company's rules; null or missing: there are none
+}
+
+// While it is on the app's brakes ask nothing, and a task that a chat suggests starts by itself. Only the user turns it on, in the
+// window. It answers nothing else for them.
+export interface NightMode {
+  since: IsoTime | null; // null: it is off
+  asks: number; // how often the brakes would have asked the user since it was turned on the last time
+  let: LetGo[]; // what it let go on, also in the nights before: the newest rows
+  tasks?: number; // how many suggested tasks it began to start since then, also those that failed: at most NIGHT_TASKS
+}
+
+// Two chats that wrote to each other, a ring of more, or one turn that started many agents.
+export interface LetGo {
+  id: Id;
+  what: 'messages' | 'agents';
+  chatIds: Id[]; // messages: first the one that wrote last. agents: the one whose turn it was
+  projectId: Id;
+  count: number; // of the messages or agents
+  asks: number; // how often the user would have been asked about it
+  at: IsoTime; // of the last one
 }
 
 // A chat as its events tell it: the commands come by themselves, and stay as they were until then.
@@ -1123,6 +1152,7 @@ export type EngineEvent =
   | { type: 'live'; live: LiveText } // at most about ten a second per chat and kind
   | { type: 'own_screen'; provider: Provider; on: boolean }
   | { type: 'loop_brake'; on: boolean }
+  | { type: 'night_mode'; night: NightMode }
   | { type: 'show_open_chats'; on: boolean }
   | { type: 'open_chats_read' } // AppState.readsOpenChats is over
   | { type: 'open_with'; openWith: OpenWith }
@@ -1218,6 +1248,9 @@ export type WindowCommandBody =
   | { type: 'resize_screen'; chatId: Id; cols: number; rows: number; focus?: boolean }
   | { type: 'set_own_screen'; provider: Provider; on: boolean } // for its chats that start from now on
   | { type: 'set_loop_brake'; on: boolean } // off also lets go what waits for the user's word now
+  // Only the user gives it, in the window: no chat can, and neither can `orch`. on also lets go what a brake holds now, except where
+  // they said no. off: all counts of the brakes begin at zero.
+  | { type: 'set_night_mode'; on: boolean }
   | { type: 'set_open_with'; kind: 'editor' | 'terminal'; program: string } // the id of one in OpenWith
   | { type: 'set_show_open_chats'; on: boolean } // off: the found chats leave, and none is looked for
   // Runs a command in the chat's folder with the user's login shell, whatever the chat does. One at a time per chat. It

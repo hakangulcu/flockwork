@@ -2,6 +2,7 @@
 import { memo } from 'react';
 import { usedAccount, type Id } from '../../shared/protocol';
 import { AccountIcon, Button, Chip, IconButton, Sign, Word } from '../components/parts';
+import { inOneRow } from '../markdown';
 import { Model, shortPath } from '../model';
 import { chatsTitle } from '../taskFold';
 import { AgentTree } from './AgentTray';
@@ -112,7 +113,7 @@ function Offer({ model, a, box, starting, sel, act }: AreaProps) {
         </button>
         <Chip>Suggested</Chip>
       </header>
-      <p title={task.reason ?? ''}>{task.reason}</p>
+      <p title={task.reason ?? ''}>{task.reason && inOneRow(task.reason)}</p>
       <footer>
         <Button title="Make its worktree and start it" disabled={starting} onClick={() => act.startTask(task.id)}>
           {starting ? 'Starting…' : 'Start'}

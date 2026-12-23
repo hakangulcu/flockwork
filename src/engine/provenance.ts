@@ -3,7 +3,7 @@
 // nothing: it only says where the words may come from.
 // It goes by the calls that the adapters report, and by closed lists. Only what is known to bring text that others wrote marks a
 // chat: a mark that is mostly wrong is worse than none (docs/chats-and-tasks.md says what that misses).
-import type { Id, OutsideText, TranscriptItem } from '../shared/protocol.js';
+import type { Chat, Id, OutsideText, TranscriptItem } from '../shared/protocol.js';
 import { toolArgs } from '../shared/describe.js';
 import { STARTS } from './agents.js';
 
@@ -363,6 +363,9 @@ export class OutsideReading {
 const PASSED_ON = ', through another chat';
 // The same for the chat that reads a message of such a chat.
 export const passedOn = ({ what }: OutsideText): OutsideText => ({ what: what.endsWith(PASSED_ON) ? what : what + PASSED_ON });
+
+// What it has from outside since the user's own last order to it, whoever gave it orders since then.
+export const sinceTheUser = (chat: Chat | undefined): OutsideText | null => chat?.readOutside ?? chat?.heardOutside ?? null;
 
 // The app does not see the user's order, so this forbids nothing: an order of theirs may well be passed on in such a message.
 const says = ({ what }: OutsideText): string =>

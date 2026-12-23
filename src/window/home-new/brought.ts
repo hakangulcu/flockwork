@@ -8,6 +8,7 @@ import { BEHIND, chatSays, isNew, lineOf, nameOf, taskSays, type Says } from '..
 import { LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking, limitsText, resetTime } from '../model';
 import { foundFolders, fullUntil, needCards, readyTasks, type FoundFolder, type Merges, type NeedCard, type ReadyTask } from '../home';
 import { inOneRow } from '../markdown';
+import { letGoOn, morning, notStarted } from '../night';
 import { nextThere, triesAgain, usedUpNow } from '../accountWords';
 import { dayOf } from '../projects/columns';
 import { readWith, type ReadWith } from '../requestAbout';
@@ -56,6 +57,7 @@ export interface Offer {
   by: string; // "Suggested by Docs lead"
   why: string; // the reason of that chat, without the signs of Markdown
   base: string; // the branch that it starts from
+  night: string; // why Night mode did not start it
   from: string | null; // the piece of that chat: it goes on once he pressed Start
 }
 
@@ -86,6 +88,7 @@ export interface HomeNow {
   title: string;
   asks: boolean; // somebody asked him, so the title is yellow. Not for one that only failed or went silent
   lines: string[]; // under it
+  night: string; // that Night mode is on, and what it did: he can turn it off there
   pieces: Piece[];
   ended: Ended[]; // whose last message to him ended with a question
   noticed: Noticed[]; // by the app, and nobody asked: in no number
@@ -209,7 +212,7 @@ function mergedBy(model: Model): Map<Id, Task> {
 function offerOf(model: Model, t: Task, turn: number, from: string | null): Piece {
   const by = model.named(t.suggestedBy);
   const said = by ? `Suggested by ${nameOf(by)}` : 'Suggested task';
-  const offer: Offer = { taskId: t.id, by: said, why: inOneRow(t.reason ?? '') || 'It gave no reason.', base: t.baseBranch, from };
+  const offer: Offer = { taskId: t.id, by: said, why: inOneRow(t.reason ?? '') || 'It gave no reason.', base: t.baseBranch, night: notStarted(t), from };
   return {
     key: `t:${t.id}`,
     is: 'waits',
@@ -458,6 +461,7 @@ export function homeNow(model: Model, pieces: Piece[], lookedAt: string, opened:
     title: model.offline ? 'Not connected' : at.reads && !at.waits.length && !at.tasks.length ? STILL_READING : titleOf(at.waits.length, at.tasks.length, waiting[0], ended.length),
     asks: at.asks.length + at.tasks.length > 0,
     lines: model.offline ? ['What stands here is from before. What the chats do now is not known.'] : [at.reads ? (at.waits.length || at.tasks.length ? STILL_READING : '') : [newsLine(news, from, model.now, pieces), atWorkWords(at) || (at.waits.length ? 'Nobody else is at work' : 'Nobody is at work')].filter(Boolean).join(' · '), ...accountLines(model), ...movedLines(model, lookedAt)].filter(Boolean),
+    night: morning(model, lookedAt),
     pieces,
     ended,
     noticed: noticedOf(model, opened),
@@ -507,11 +511,17 @@ function movedLines(model: Model, lookedAt: string): string[] {
   return [...to].map(([text, n]) => `${count(n, 'chat')} ${text}`);
 }
 
-export type Answer = { text: string; at: number; restart?: true }; // restart: no answer, he started it again
+export type Answer = { text: string; at: number; restart?: true; night?: true }; // restart: no answer, he started it again. night: nor here, Night mode let it go on
 // What he answered on a card stands there until the chat says something new. While something of it waits it does not: he may
 // not have answered that one, or his answer did not arrive.
 export const answered = (p: Piece, last: Answer | undefined): Answer | null =>
   last && !p.waits.length && (!p.saysAt || Date.parse(p.saysAt) <= last.at) ? last : null;
+
+// The same where a brake asked him, and Night mode went on in his place.
+export function letByNight(model: Model, p: Piece): Answer | null {
+  const at = letGoOn(model, p.chatId);
+  return at === null ? null : answered(p, { text: '', at: Date.parse(at), night: true });
+}
 
 // He has pressed Restart and the chat still stands there as before: it takes a moment, and when it fails App says why.
 export const restarts = (w: Waiting, last: Answer | undefined, now: number): boolean => w.is === 'failed' && !!last?.restart && now - last.at < 10_000;

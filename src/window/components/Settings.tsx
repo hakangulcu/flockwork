@@ -351,7 +351,7 @@ function Main(props: SettingsProps) {
       <Line
         setting="set_loop_brake"
         words={`After ${LOOP_MESSAGES} messages between two chats, ask me if they go on`}
-        about={app.loopBrake ? `They wait for your answer, and so do three or more chats after ${RING_MESSAGES}. A word from you to one of them starts the count again.` : 'Chats that go in circles do so until you stop them or the account hits its limit.'}
+        about={app.night?.since ? 'Night mode is on: nobody is asked until you turn it off.' : app.loopBrake ? `They wait for your answer, and so do three or more chats after ${RING_MESSAGES}. A word from you to one of them starts the count again.` : 'Chats that go in circles do so until you stop them or the account hits its limit.'}
       >
         <Switch on={app.loopBrake} onSwitch={(on) => void run({ type: 'set_loop_brake', on }).catch(() => {})} />
       </Line>

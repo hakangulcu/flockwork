@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { Id, Task } from '../../shared/protocol';
 import { accountText } from '../accountWords';
 import { useFinish } from '../calm/task/useFinish';
+import { inOneRow } from '../markdown';
 import { Model, clock, shortPath, tok } from '../model';
 import { openLines, useLink, withOpen } from '../openIn';
 import { saysOf, signOf } from '../map/scene';
@@ -115,7 +116,7 @@ export function TaskPanel({ model, run, onClose, onOpenChat, onNewChatIn, folded
                   Suggested by <Own account={model.accountOf(by)} /> <b>{by.name}</b>.{' '}
                 </>
               )}
-              {t.reason}
+              {t.reason && inOneRow(t.reason)}
             </>
           )}
         </p>

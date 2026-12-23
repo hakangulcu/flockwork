@@ -244,7 +244,7 @@ describe('the line under the title', () => {
     const both = (x: Partial<Chat>, seen: string[] = []) => {
       const c = { ...chat, ...x };
       const m = new Model({ ...state.app!, chats: [c] }, {}, new Set(), NOW, {}, false, seen);
-      const line = renderToStaticMarkup(createElement(StatusBar, { model: m, needs: 0, status: 'open', engineNote: '', onNeeds() {}, onSetup() {}, children: null })).replace(/<[^>]*>/g, ' ');
+      const line = renderToStaticMarkup(createElement(StatusBar, { model: m, needs: 0, status: 'open', engineNote: '', onNeeds() {}, onNight() {}, onSetup() {}, children: null })).replace(/<[^>]*>/g, ' ');
       return [homeOf(m, none, ago(0)).line.split(' at work')[0], /(\S+)(?:\s+chats?)?\s+at work/.exec(line)![1]];
     };
     expect(both({})).toEqual(['One chat is', '1']);
@@ -259,7 +259,7 @@ describe('the line under the title', () => {
     const line = (limits: Partial<AccountLimits>) => {
       const l: AccountLimits = { accountId: a.id, fiveHour: null, weekly: { usedPct: 10, resetsAt: ago(-3000) }, updatedAt: ago(3), reported: true, ...limits };
       const m = new Model({ ...app!, accounts: [a], limits: [l], chats: [] }, {}, new Set(), NOW);
-      return renderToStaticMarkup(createElement(StatusBar, { model: m, needs: 0, status: 'open', engineNote: '', onNeeds() {}, onSetup() {}, children: null })).replace(/<[^>]*>/g, ' ');
+      return renderToStaticMarkup(createElement(StatusBar, { model: m, needs: 0, status: 'open', engineNote: '', onNeeds() {}, onNight() {}, onSetup() {}, children: null })).replace(/<[^>]*>/g, ' ');
     };
     expect(line({ fiveHour: { usedPct: 100, resetsAt: ago(-50) } })).toMatch(/5h\s+used up/);
     expect(line({ fiveHour: { usedPct: 100, resetsAt: ago(1) } })).toMatch(/week\s+90%/); // it has reset since

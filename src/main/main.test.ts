@@ -26,10 +26,12 @@ let opens: (d: object) => unknown;
 let serve: (r: Request) => Promise<Response>;
 let answers: Map<string, (e: object, ...args: unknown[]) => unknown>;
 let ended: () => void;
+let over: (e: object) => void; // of the engine's process
 const stop = vi.fn();
 const question = vi.fn();
 const exit = vi.fn();
 const browser = vi.fn();
+const awake: string[] = [];
 
 beforeEach(async () => {
   dir = mkdtempSync(path.join(tmpdir(), 'orch-main-'));
@@ -39,7 +41,7 @@ beforeEach(async () => {
   question.mockReset();
   exit.mockReset();
   app = emitter({ exit, setName() {}, setPath() {}, getPath: () => dir, getSystemLocale: () => 'en', requestSingleInstanceLock: () => true, whenReady: async () => {} });
-  page = emitter({ session: { flushStorageData() {} }, send() {}, getURL: () => 'app://orchestrator/index.html', setWindowOpenHandler: (f: typeof opens) => (opens = f) });
+  page = emitter({ session: { flushStorageData() {} }, send() {}, reload() {}, getURL: () => 'app://orchestrator/index.html', setWindowOpenHandler: (f: typeof opens) => (opens = f) });
   answers = new Map();
   browser.mockReset().mockResolvedValue(undefined);
   const ipcMain = emitter({ handle: (channel: string, f: () => unknown) => void answers.set(channel, f) });
@@ -47,6 +49,7 @@ beforeEach(async () => {
     app,
     ipcMain,
     powerMonitor: emitter({}),
+    powerSaveBlocker: { start: (what: string) => awake.push(what) + 6, stop: (id: number) => void awake.push(`stop ${id}`) },
     BrowserWindow: class extends EventEmitter {
       webContents = page;
       show() {}
@@ -61,7 +64,7 @@ beforeEach(async () => {
     net: { fetch: async () => new Response('<p>') },
     protocol: { registerSchemesAsPrivileged() {}, handle: (_: string, f: typeof serve) => (serve = f) },
   };
-  w.engine = { running: true, ready: Promise.resolve({ type: 'ready', port: 4567, token: 't' }), exited: new Promise(() => {}), stop };
+  w.engine = { running: true, ready: Promise.resolve({ type: 'ready', port: 4567, token: 't' }), exited: new Promise((r) => (over = r)), stop };
   vi.resetModules();
   await import('./main.js');
   await tick();
@@ -85,6 +88,26 @@ it('a quit while chats work asks first: Cancel stops nothing, and after a yes th
   ended();
   await tick();
   expect(exit).toHaveBeenCalledTimes(1);
+});
+
+it('the Mac stays awake from when the window says so until it says no, or the window or the engine is gone', async () => {
+  const ipcMain = w.electron.ipcMain as Emitter;
+  const say = (on: unknown, sender: object = page) => ipcMain.emit(CHANNELS.awake, { sender }, on);
+  say(true, {});
+  expect(awake).toEqual([]);
+  say(true);
+  say(true);
+  expect(awake).toEqual(['prevent-app-suspension']);
+  say(false);
+  say(false);
+  expect(awake).toEqual(['prevent-app-suspension', 'stop 7']);
+  say(true);
+  page.emit('render-process-gone', {}, { reason: 'crashed', exitCode: 5 });
+  expect(awake.splice(0)).toEqual(['prevent-app-suspension', 'stop 7', 'prevent-app-suspension', 'stop 9']);
+  say(true); // the window that loaded again
+  over({ code: 1, signal: null });
+  await tick();
+  expect(awake).toEqual(['prevent-app-suspension', 'stop 7']);
 });
 
 it('the page opens no window, goes to no other address, runs only its own scripts and connects only to the engine', async () => {

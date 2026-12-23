@@ -1,15 +1,17 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { AppState, Chat, ChatWords, Task } from '../../shared/protocol';
+import type { AppState, Chat, ChatWords, NightMode, PermissionMode, Task, TranscriptItem } from '../../shared/protocol';
 import { makeDemo } from '../demo/data';
 import { withHomeDay, type HomeDay } from '../demo/home-days';
 import { Model, clock } from '../model';
 import { initialState, reduce, type ClientState } from '../state/reducer';
 import { passedOn } from '../trust';
-import { answered, around, besides, fitting, homeNow, inTurn, piecesOf, started, takesMiddle, type Piece } from './brought';
+import { answered, around, besides, fitting, homeNow, inTurn, letByNight, piecesOf, started, takesMiddle, type Piece } from './brought';
 import { HomeNew, rowsOf } from './HomeNew';
 import { openedAs } from './noticed';
+import { countOf } from '../counts';
+import { notInAuto, notStarted, stillWaits } from '../night';
 
 vi.mock('../state/merges', () => ({ useMerges: () => new Map() }));
 
@@ -310,6 +312,75 @@ describe('a suggested task', () => {
     const calm = day('calm');
     const h = homeNow(modelOf(change(calm.s, 'h-old', { state: 'crashed' })), pieces(change(calm.s, 'h-old', { state: 'crashed' })), calm.since);
     expect([h.title, h.asks]).toEqual(['1 chat failed', false]);
+  });
+});
+
+describe('Night mode', () => {
+  const night = day('night');
+  const words = (x: ClientState, since = night.since, opened: string[] = []) => homeNow(modelOf(x), pieces(x), since, new Set(opened));
+  const with_ = (x: ClientState, more: Partial<AppState>): ClientState => ({ ...x, app: { ...x.app!, ...more } });
+  const of = night.s.app!.night!;
+
+  it('says in the morning what it did, from the first time he comes back, and first of what the app noticed until he opened it', () => {
+    const on = `Night mode is on since ${clock(of.since!)}.`;
+    const says = (n: Partial<NightMode>, tasks = night.s.app!.tasks) => words(with_(night.s, { night: { ...of, ...n }, tasks })).night.replace('since yesterday, ', 'since ');
+    expect(says({})).toBe(`${on} It started 2 suggested tasks. Without it, the app would also have asked you 5 times.`);
+    expect(says({ asks: 0 })).toBe(`${on} It started 2 suggested tasks.`);
+    expect(says({ asks: 1 }, [])).toBe(`${on} Without it, the app would have asked you 1 time.`);
+    expect(says({ asks: 0 }, [])).toBe(`${on} Without it, the app would have asked you nothing.`);
+    expect(says({ since: null })).toBe('');
+    expect(words(night.s, ago(20 * 60)).night).toBe(''); // he has not been away since he turned it on
+
+    const rows = words(night.s).noticed;
+    expect(rows.map((x) => [x.text, x.small, x.thing.kind])).toEqual([
+      ['Night mode started “Say the zone on the parcel label”', 'Suggested by Coder · web-shop', 'task'],
+      ['Night mode started “Fix parcel price at weight boundaries”', 'Suggested by Coder · web-shop', 'task'],
+      ['Coder started 230 agents in one turn', 'Night mode let it go on · web-shop', 'chat'],
+      ['Coder, Reviewer and Price rounding wrote each other 180 messages', 'Night mode let them go on · web-shop', 'chat'],
+      ['Coder and Reviewer wrote each other 140 messages', 'Night mode let them go on · web-shop', 'talk'],
+    ]);
+    const opened = rows.map(openedAs);
+    const after = with_(night.s, { night: { ...of, since: null }, tasks: night.s.app!.tasks.map((t) => (t.id === 't-n1' ? { ...t, status: 'done' as const } : t)) });
+    expect(words(after).noticed.map((x) => x.key)).toEqual(rows.filter((x) => x.key !== 'night t-n1').map((x) => x.key)); // also once it is off
+    expect(words(after, night.since, opened).noticed).toEqual([]);
+    const more = { ...of, let: of.let.map((x) => (x.id === 'l1' ? { ...x, count: 170, asks: 3 } : x)) };
+    expect(words(with_(night.s, { night: more }), night.since, opened).noticed.map((x) => x.key)).toEqual(['night l1']);
+  });
+
+  it('shows a task that it started as any other, and says of one that it could not start why it waits', () => {
+    const { pieces: all, title } = words(night.s);
+    expect([title, countOf(modelOf(night.s)).tasks.map((t) => t.id)]).toEqual(['1 suggested task waits for you', ['t-n3']]);
+    expect(all.flatMap((p) => p.waits.map((w) => w.offer?.night))).toEqual(['Night mode could not start it: The branch main has no commit yet.']);
+    expect(notStarted({ night: { did: 'outside', at: ago(1) } })).toBe('Night mode did not start it, because its words came from outside this Mac.');
+    expect(notStarted({ night: { did: 'held', at: ago(1), why: 'it had started 20 already' } })).toBe('Night mode did not start it: it had started 20 already.');
+  });
+
+  it('says before it goes on how many chats can stop for a permission, and what waits for him already; not what a brake holds', () => {
+    const { s } = day('brakes');
+    const chats = (...modes: [PermissionMode, Chat['state']][]) => with_(s, { tasks: [], chats: modes.map(([permissionMode, state], i) => ({ ...s.app!.chats[0]!, id: `c${i}`, name: `Chat ${i}`, agents: undefined, permissionMode, state })) });
+    const auto = (x: ClientState) => {
+      const a = notInAuto(modelOf(x));
+      return a && [a.says, a.works.map((c) => c.name).join(), a.more];
+    };
+    expect(auto(chats(['auto', 'working'], ['auto', 'idle']))).toEqual(['Every chat is in Auto.', '', 0]);
+    expect(auto(chats(['manual', 'working'], ['auto', 'working']))).toEqual(['1 chat is not in Auto and can stop for a permission. It works now: ', 'Chat 0', 0]);
+    expect(auto(chats(['manual', 'idle'], ['accept_edits', 'idle']))).toEqual(['2 chats are not in Auto and can stop for a permission.', '', 0]);
+    const seven = Array.from({ length: 7 }, (_, i): [PermissionMode, Chat['state']] => ['manual', i < 5 ? 'working' : 'idle']);
+    expect(auto(chats(...seven))).toEqual(['7 chats are not in Auto and can stop for a permission. 5 of them work now: ', 'Chat 0,Chat 1,Chat 2', 2]);
+
+    const asked = modelOf(s);
+    expect([countOf(asked).asks.length, stillWaits(asked)]).toEqual([3, '']); // three questions of the brakes
+    expect(stillWaits(modelOf(with_(s, { tasks: night.s.app!.tasks })))).toBe('1 suggested task waits for you now, and will still wait in the morning.');
+    const both = change(with_(s, { tasks: night.s.app!.tasks }), 'h-rules', { state: 'asked_you' });
+    expect(stillWaits(modelOf(both))).toBe('1 chat and 1 suggested task wait for you now, and will still wait in the morning.');
+  });
+
+  it('stands on the card of a chat that it let go on, until something comes from that', () => {
+    const { s } = day('brakes');
+    const line = (x: ClientState, seq: number, item: TranscriptItem) => reduce(x, { type: 'transcript', event: { chatId: 'b-research', seq, at: ago(0), item } });
+    const goes = line(change(s, 'b-research', { state: 'working', openRequests: [] }), 50, { type: 'permission_closed', requestId: 'pair-agents-1', by: 'night' });
+    const on = (x: ClientState) => letByNight(modelOf(x), piece(pieces(x), 'b-research'));
+    expect([on(s), on(goes)?.night, on(line(goes, 51, { type: 'assistant_text', text: 'All are read.' }))]).toEqual([null, true, null]);
   });
 });
 

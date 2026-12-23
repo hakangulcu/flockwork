@@ -88,6 +88,8 @@ export function reduce(state: ClientState, action: ClientAction): ClientState {
       return state;
     case 'own_screen':
       return { ...state, app: { ...app, ownScreen: { ...app.ownScreen, [action.provider]: action.on } } };
+    case 'night_mode':
+      return { ...state, app: { ...app, night: action.night } };
     case 'loop_brake':
       return { ...state, app: { ...app, loopBrake: action.on } };
     case 'show_open_chats':

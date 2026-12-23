@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, shell, systemPreferences } from 'electron';
+import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, shell, systemPreferences } from 'electron';
 import { appError, windowError } from '../shared/clean.js';
 import { CHANNELS, type ConnectionInfo, type EngineState, type NewBuild, type NotesOff } from './bridge.js';
 import { fingerprint, readyBuild } from './build.js';
@@ -133,6 +133,7 @@ function main() {
   const connected = new Promise<void>((resolve) => (firstConnection = resolve));
   let attempts = 0;
   let restartTimer: ReturnType<typeof setTimeout> | null = null;
+  let awake: number | null = null; // what keeps the Mac awake
   let running = 0; // chats that would stop on quit, reported by the window
   let unsaved = false; // changes in Settings that nobody saved, reported by the window
   let quitting = false; // no restarts from here on
@@ -183,6 +184,7 @@ function main() {
     void proc.exited.then(({ code, signal }) => {
       log(`engine exited (${signal ?? `code ${code}`})`);
       if (engine === proc) engine = null;
+      keepAwake(false); // no chat works any more
       if (quitting) return;
       if (otherVersion) return giveUp(otherVersion);
       if (Date.now() - startedAt > STABLE_MS) attempts = 0;
@@ -251,6 +253,13 @@ function main() {
     }
   }
 
+  function keepAwake(on: boolean) {
+    if (on === (awake !== null)) return;
+    if (awake !== null) powerSaveBlocker.stop(awake);
+    awake = on ? powerSaveBlocker.start('prevent-app-suspension') : null;
+    log(on ? 'the Mac stays awake: Night mode is on and a chat works' : 'the Mac may go to sleep again');
+  }
+
   const fromWindow = (e: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent) => !!win && e.sender === win.webContents;
 
   ipcMain.handle(CHANNELS.connection, async (e) => {
@@ -260,6 +269,10 @@ function main() {
   });
   ipcMain.on(CHANNELS.running, (e, n: unknown) => {
     if (fromWindow(e) && typeof n === 'number' && Number.isFinite(n)) running = Math.max(0, Math.floor(n));
+  });
+  // The screen may go dark. A closed lid and an empty battery end it all the same.
+  ipcMain.on(CHANNELS.awake, (e, on: unknown) => {
+    if (fromWindow(e)) keepAwake(on === true);
   });
   ipcMain.on(CHANNELS.unsaved, (e, on: unknown) => {
     if (fromWindow(e)) unsaved = on === true;
@@ -400,6 +413,7 @@ function main() {
     let reloads: number[] = [];
     win.webContents.on('render-process-gone', (_e, { reason, exitCode }) => {
       log(`the window's process ended: ${reason} (code ${exitCode})`);
+      keepAwake(false); // the window says it again once it has loaded
       if (stopping || exitNow) return;
       reloads = reloads.filter((at) => Date.now() - at < 60_000);
       if (reloads.length >= RELOADS) return log('it ended too often: a click on the Dock icon loads the window again');

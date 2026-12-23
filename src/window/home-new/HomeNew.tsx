@@ -19,9 +19,10 @@ import { useDraft } from '../state/drafts';
 import { openTerminal } from '../state/opened';
 import { read, write } from '../state/sizes';
 import { CARD_LINES, LoadLines } from '../state/transcript';
-import { type Answer, answered, around, type Asking, type Beside, besides, fitting, homeNow, type HomeNow, inTurn, type Offer, type Out, type Piece, piecesOf, restarts, shownOf, started, takesMiddle, type Waiting, whenOf } from './brought';
+import { type Answer, answered, around, type Asking, type Beside, besides, fitting, homeNow, type HomeNow, inTurn, letByNight, type Offer, type Out, type Piece, piecesOf, restarts, shownOf, started, takesMiddle, type Waiting, whenOf } from './brought';
 import { type Ended, EndedList } from './Ended';
 import { NOTICED, type Noticed, openedAs } from './noticed';
+import { LET_GO_ON } from '../night';
 import './home-new.css';
 
 export interface HomeNewProps {
@@ -370,6 +371,14 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
           <header className="hn-head" style={{ maxWidth: room.width - 64 }}>
             <h1 data-asks={home.asks || undefined}>{empty && !model.app.readsOpenChats ? 'Nobody works for you yet' : home.title}</h1>
             {empty ? <p>What should be done first?</p> : home.lines.map((l) => <p key={l}>{l}</p>)}
+            {home.night && (
+              <p>
+                {home.night}{' '}
+                <button className="c-link" onClick={() => onAct({ do: 'night_off' })}>
+                  Turn it off
+                </button>
+              </p>
+            )}
             {noAccount && !empty && (
               <p>
                 {noAccount}{' '}
@@ -394,7 +403,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
               {empty ? (
                 <First noAccount={noAccount} chooses={!!model.app.setup && !model.app.setup.completedAt} projects={model.ownProjects} does={does} />
               ) : (
-                cards.map((p) => <Card key={p.key} p={p} open={wanted} first={p.key === main} order={!alone && p.key === main} width={room.narrow ? undefined : isWide(p) ? room.main : room.card} said={answered(p, answers[p.key])} restarting={restartsNow(p)} starting={!!starting?.has(p.taskId ?? '')} does={does} />)
+                cards.map((p) => <Card key={p.key} p={p} open={wanted} first={p.key === main} order={!alone && p.key === main} width={room.narrow ? undefined : isWide(p) ? room.main : room.card} said={answered(p, answers[p.key]) ?? letByNight(model, p)} restarting={restartsNow(p)} starting={!!starting?.has(p.taskId ?? '')} does={does} />)
               )}
             </section>
           )}
@@ -542,7 +551,9 @@ const Card = memo(function Card({ p, open, first, order, width, said, restarting
       )}
       {said && (
         <p className="hn-his">
-          {said.restart ? (
+          {said.night ? (
+            LET_GO_ON
+          ) : said.restart ? (
             'You restarted it.'
           ) : (
             <>
@@ -575,7 +586,7 @@ const Card = memo(function Card({ p, open, first, order, width, said, restarting
 
 // A suggested task: it waits for his Start.
 function Suggested({ offer, wide, starting, does }: { offer: Offer; wide: boolean; starting: boolean; does: Does }) {
-  const { taskId, by, why, base } = offer;
+  const { taskId, by, why, base, night } = offer;
   const words = useRef<HTMLDivElement>(null);
   const [cut, setCut] = useState(false);
   useLayoutEffect(() => {
@@ -602,7 +613,7 @@ function Suggested({ offer, wide, starting, does }: { offer: Offer; wide: boolea
               Read all of it
             </button>
           )}
-          <p className="hn-small">It gets its own copy of the code, on a new branch from the newest {base}.</p>
+          <p className="hn-small">{night || `It gets its own copy of the code, on a new branch from the newest ${base}.`}</p>
           <div className="hn-buttons">
             <RequestButton requestKey={`${taskId}:start`} kind="filled" disabled={starting} onPress={() => does.act({ do: 'start_task', taskId })}>
               {starting ? 'Starting…' : 'Start'}
