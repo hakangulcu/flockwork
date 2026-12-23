@@ -89,7 +89,10 @@ function sentence(text: string): string {
       line = front.trim() + behind;
     }
     const says = line.split(ENDS);
-    while (says.length && onlyPlace(says[0]!)) place ||= label + says.shift()!;
+    while (says.length && onlyPlace(says[0]!)) {
+      const only = label + says.shift()!; // taken out also when there is a place already, else this never ends
+      place ||= only;
+    }
     if (!says.length) continue;
     // The next one too when the first is as short as "Yes."
     const [first = '', ...more] = says;
