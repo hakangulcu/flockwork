@@ -231,11 +231,16 @@ function beside(m: Model, y0: number, c: Chat, from: Chat | null, others: readon
 // He put it there, or it came along with one that he put there.
 export const elsewhere = (q: Chat): boolean => q.away || (!!q.parent && elsewhere(q.parent));
 
+const untouched = (m: Model): boolean => !m.places.size && !m.bunches.length;
+
 // The way as the app draws it, unless names or a card stand on it. Where he moved something the line of a lead only gives way to that
 // card, and to any other when it goes to a chat that came along with one that he moved.
 function past(m: Model, way: Curve[], c: Chat, from: Chat | null, any = false): Curve[] {
   if (m.byName) return way;
-  const all = any || (!m.places.size && !m.bunches.length) || elsewhere(c);
+  const [id, now] = [`${from?.id}|${c.id}`, known.get(m)];
+  if (now?.glides && !now.aside.has(id)) return way;
+  now?.aside.delete(id);
+  const all = any || untouched(m) || elsewhere(c);
   const there = m.chats.flatMap((q) => (q === c || q === from ? eachOf(m, q) : q.vis > 0.3 && (all || elsewhere(q)) ? [boxOf(m, q, 2), ...eachOf(m, q)] : []));
   const behind = ([x, y]: Pt) => there.some(([l, t, r, d]) => x > l && x < r && y > t && y < d);
   const meets = (s: Curve) => {
@@ -244,19 +249,23 @@ function past(m: Model, way: Curve[], c: Chat, from: Chat | null, any = false): 
     return false;
   };
   if (!there.length || !way.some(meets)) return way;
+  now?.aside.add(id);
   return from ? around(m, lineY(from), c, from) : around(m, hisY(m), c, null);
 }
 
-// A way takes looking for. It is kept until something stands elsewhere.
-const known = new WeakMap<Model, { at: string; ways: Map<string, Curve[]> }>();
+// A way takes looking for. It is kept until something stands elsewhere. glides: the app puts the cards elsewhere, and on their way
+// they only meet by chance: until they stand no other line goes aside than those that did before.
+const known = new WeakMap<Model, { at: string; ways: Map<string, Curve[]>; glides: boolean; aside: Set<string> }>();
 export function moved(m: Model): void {
+  const glides = untouched(m) && (m.chats.some((c) => c.open > 0.02 && c.open < 0.98) || [m.him, ...m.chats].some((o) => Math.abs(o.X - o.x) + Math.abs(o.Y - o.y) > 1));
   const at = [
-    !!m.byName, m.him.x, m.him.y, m.hisY, m.near < 0.5,
+    glides, !!m.byName, m.him.x, m.him.y, m.hisY, m.near < 0.5,
     ...m.chats.flatMap((c) => [c.x, c.y, c.shut?.enter, c.h, c.ext.L, c.ext.R, c.U, c.D, c.open > 0.5, c.vis > 0.3, c.away, bare(c, 'up'), bare(c, 'dn')]),
     ...m.chats.flatMap((c) => (c.open > 0.5 && !calm(m, c) ? c.agents.flatMap((a) => [a.name, !!doing(a), a.rx, a.ry, a.hp, a.app > 0.5, a.w! > 0.5, a.listed]) : [])),
     ...m.bunches.flatMap((g) => [g.frame.x, g.frame.y]),
   ].join();
-  if (known.get(m)?.at !== at) known.set(m, { at, ways: new Map() });
+  const was = known.get(m);
+  if (was?.at !== at) known.set(m, { at, ways: new Map(), glides, aside: was?.aside ?? new Set() });
 }
 function kept(m: Model, id: string, find: () => Curve[]): Curve[] {
   const ways = known.get(m)?.ways;
