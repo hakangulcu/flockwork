@@ -42,9 +42,11 @@ function words(model: Model, of: Task | Chat, s: SameWork): string {
 // of them is not in the app any more.
 export function pairOf(model: Model, s: SameWork, short = (name: string) => name): { text: string; small: string; projectId: Id; thing: Thing } | null {
   const sides = s.sides.map((x, i) => {
-    const chat = s.kind === 'folder' || (s.kind === 'main' && !i) ? model.chat(x.chatId) : undefined;
-    const task = chat ? undefined : model.task(x.taskId);
-    if (chat) return { name: `“${short(nameOf(chat))}”`, projectId: chat.projectId, thing: { kind: 'chat' as const, id: chat.id } };
+    if (s.kind === 'folder' || (s.kind === 'main' && !i)) {
+      const chat = model.chat(x.chatId);
+      return chat && { name: `“${short(nameOf(chat))}”`, projectId: chat.projectId, thing: { kind: 'chat' as const, id: chat.id } };
+    }
+    const task = model.task(x.taskId);
     return task && { name: short(task.name), projectId: task.projectId, thing: { kind: 'task' as const, id: task.id } };
   });
   const [a, b] = sides;
