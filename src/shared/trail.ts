@@ -14,7 +14,7 @@ import type { Chat, FileDiff, Id, IsoTime, Message, TaskTime, Trail, TrailDetail
 import { exitCode, failLine, onlyRuns, wentOn } from './checks.js';
 import { cutOf, type TurnCut } from './cuts.js';
 import { bareCommand, describeTool, outsideSaid, toolArgs } from './describe.js';
-import { changedIn, folderIn, isShell, ranIn } from './request.js';
+import { changedIn, folderIn, goesOn, isShell, ranIn } from './request.js';
 import { isAnswer } from './result.js';
 import { CUT_BEFORE, Facts, isDuring, isOrder, linesOf, plainPath } from './trail-summary.js';
 
@@ -132,7 +132,7 @@ export function callKind(name: string, input: unknown): CallKind {
   return name.includes('__') && ONLY_LOOKS.test(name.split('__').at(-1)!) ? 'look' : 'tool';
 }
 
-const inBackground = (c: Call): boolean => ['command', 'commit'].includes(c.kind) && !!c.end?.ok && (toolArgs(c.input).run_in_background === true || GOES_ON.test(c.end.text));
+const inBackground = (c: Call): boolean => ['command', 'commit'].includes(c.kind) && !!c.end?.ok && (goesOn(c.name, c.input) || GOES_ON.test(c.end.text));
 
 export const isReading = (kind: CallKind): boolean => ['read', 'search', 'page', 'look'].includes(kind);
 
@@ -1671,13 +1671,12 @@ class Builder {
     const step = stepId(chatId, c.seq);
     if (isShell(c.name)) {
       const command = ranIn(c.name, c.input);
-      const behind = toolArgs(c.input).run_in_background;
       const cwd = folderIn(c.name, c.input);
       return this.facts.command({
         chatId, by: chatId, agent: owner.kind === 'agent' ? owner.id : null, seq: c.seq, at: c.at, text: command, said: script(command.replace(GOES_THERE, '')), live, step, own: own || c.kind === 'look',
         ...(cwd ? { cwd } : {}),
         // A command of agy that does not say how it ended is not known to have worked.
-        end: c.end && { ms: c.end.ms, ok: c.end.ok && !exitCode(c.end.text), text: c.end.text, behind: behind === true || wentOn(c.end.text) || (c.name === 'run_command' && c.end.ok && exitCode(c.end.text) === null) },
+        end: c.end && { ms: c.end.ms, ok: c.end.ok && !exitCode(c.end.text), text: c.end.text, behind: goesOn(c.name, c.input) || wentOn(c.end.text) || (c.name === 'run_command' && c.end.ok && exitCode(c.end.text) === null) },
       }).bad;
     }
     if (/^E(?:nter|xit)Worktree$/.test(c.name)) this.facts.moves(chatId, owner.kind === 'agent' ? owner.id : null, c.seq);

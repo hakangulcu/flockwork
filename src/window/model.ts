@@ -23,7 +23,7 @@ import type {
 import { cutOf } from '../shared/cuts';
 import { WAITS_FOR_USER, agentsAtWork, describeTool as describe, span } from '../shared/describe';
 import { claudeModelKey, modelLimitLabel, modelResetsAt } from '../shared/models';
-import { changesFile, folderIn, readRequest } from '../shared/request';
+import { changesFile, folderIn, leavesSandbox, readRequest } from '../shared/request';
 import { presentAgents } from '../shared/says';
 import { workingAgents } from './agents';
 
@@ -205,7 +205,7 @@ export function underIt(tool: string, input: unknown): string[] {
 // with all the others, as inputText gives them.
 export function asksToo(tool: string, input: unknown): string[] {
   const i = (input ?? {}) as Record<string, unknown>;
-  if (tool === 'Bash') return i.dangerouslyDisableSandbox ? ['Runs outside the sandbox'] : [];
+  if (leavesSandbox(tool, input)) return ['Runs outside the sandbox'];
   const edits = Array.isArray(i.edits) ? (i.edits as (Record<string, unknown> | null)[]) : [];
   return changesFile(tool) && [i, ...edits].some((e) => e?.replace_all) ? ['Replaces every place where it finds the text'] : [];
 }

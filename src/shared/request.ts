@@ -13,6 +13,8 @@ interface Change {
 interface Tool {
   command?: string; // the field that runs
   folder?: string; // where
+  unboxed?: string; // the flag that takes it out of the CLI's sandbox: said beside every Allow (leavesSandbox)
+  behind?: string; // the flag that lets it go on after the call, and after the turn
   file?: string; // the file that it changes
   writes?: string; // all that the file holds then
   change?: Change; // one, beside the file
@@ -24,15 +26,16 @@ const CLAUDE_CHANGE: Change = { was: 'old_string', now: 'new_string', all: 'repl
 const AGY_CHANGE: Change = { was: 'Target', now: 'Replacement' };
 const TOOLS = new Map<string, Tool>([
   // Claude Code: the shapes of its session files (test/real/cli-shapes.ts), and claude-common.ts for MultiEdit.
-  ['Bash', { command: 'command', more: { description: 'string', timeout: 'number', run_in_background: 'boolean', dangerouslyDisableSandbox: 'boolean' } }],
+  ['Bash', { command: 'command', unboxed: 'dangerouslyDisableSandbox', behind: 'run_in_background', more: { description: 'string', timeout: 'number' } }],
   ['Write', { file: 'file_path', writes: 'content' }],
   ['Edit', { file: 'file_path', change: CLAUDE_CHANGE }],
   ['MultiEdit', { file: 'file_path', changes: { in: 'edits', each: CLAUDE_CHANGE } }],
-  // agy: its log (gemini-log.ts), and the fakes that write one as it does (adapters/__fixtures__). toolSummary is its reason,
-  // and Cwd the folder: request-about.ts says both.
-  ['run_command', { command: 'CommandLine', folder: 'Cwd', more: { toolSummary: 'string' } }],
-  ['write_to_file', { file: 'TargetFile', writes: 'CodeContent', more: { toolSummary: 'string' } }],
-  ['edit_file', { file: 'Path', change: AGY_CHANGE, changes: { in: 'Edits', each: AGY_CHANGE }, more: { toolSummary: 'string' } }],
+  // agy: run_command and edit_file as real calls of agy 1.6 have them, December 2026. No call seen had a Cwd; if one comes, it
+  // is taken for the folder (request-about.ts), and shown. write_to_file as the fakes have it (adapters/__fixtures__).
+  // toolSummary is its reason. The two numbers say how long agy waits for the command, and when it tells of it.
+  ['run_command', { command: 'CommandLine', folder: 'Cwd', unboxed: 'BypassSandbox', behind: 'IsDaemon', more: { toolSummary: 'string', WaitMsBeforeAsync: 'number', NotificationTimeoutSeconds: 'number' } }],
+  ['write_to_file', { file: 'TargetFile', writes: 'CodeContent' }],
+  ['edit_file', { file: 'Path', change: AGY_CHANGE, changes: { in: 'Edits', each: AGY_CHANGE } }],
   // Of these only the file is known, not how they name what they write: their input always shows whole.
   ['replace_file_content', { file: 'TargetFile' }],
   ['multi_replace_file_content', { file: 'TargetFile' }],
@@ -46,11 +49,19 @@ const textIn = (input: unknown, field: string | undefined): string | null => {
   return typeof text === 'string' && text ? text : null;
 };
 
+const flagIn = (tool: string, input: unknown, flag: 'unboxed' | 'behind'): unknown => {
+  const field = TOOLS.get(tool)?.[flag];
+  return field && fieldsOf(input)?.[field];
+};
+
 // The command that the CLI runs, or the file that it changes, whatever else the call holds. Null: none, or not known.
 export const commandIn = (tool: string, input: unknown): string | null => textIn(input, TOOLS.get(tool)?.command);
 export const fileIn = (tool: string, input: unknown): string | null => textIn(input, TOOLS.get(tool)?.file);
 // The folder that it names for its command. Who shows the command says this too: `text` does not hold it.
 export const folderIn = (tool: string, input: unknown): string | null => textIn(input, TOOLS.get(tool)?.folder);
+// Also when the flag holds something else than yes or no: then the whole input shows too.
+export const leavesSandbox = (tool: string, input: unknown): boolean => !!flagIn(tool, input, 'unboxed');
+export const goesOn = (tool: string, input: unknown): boolean => flagIn(tool, input, 'behind') === true;
 export const isShell = (tool: string): boolean => !!TOOLS.get(tool)?.command;
 export const changesFile = (tool: string): boolean => !!TOOLS.get(tool)?.file;
 
@@ -95,6 +106,7 @@ export function readRequest(tool: string, input: unknown): Reading {
   const t = TOOLS.get(tool);
   if (!t) return all;
   const more = Object.entries(t.more ?? {}).flatMap(([name, kind]) => (typeof i[name] === kind ? [name] : []));
+  for (const flag of [t.unboxed, t.behind]) if (flag && typeof i[flag] === 'boolean') more.push(flag);
   const command = commandIn(tool, i);
   if (command !== null) return only(i, [t.command!, ...(folderIn(tool, i) ? [t.folder!] : []), ...more]) ? { ...all, whole: true, text: command, command } : all;
   const file = fileIn(tool, i);

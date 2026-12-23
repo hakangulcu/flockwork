@@ -51,6 +51,11 @@ it('a request says what its command or its change does not show: that it leaves 
   const edit = { old_string: 'a', new_string: 'b' };
   const command = { command: 'npm install', description: 'Install', timeout: 1000 };
   expect(says('Bash', { ...command, dangerouslyDisableSandbox: true })).toContain('Runs outside the sandbox');
+  const agy = { CommandLine: 'npm install', toolSummary: 'Install', WaitMsBeforeAsync: 5000 }; // as every real call of agy has them
+  expect(says('run_command', agy)).toMatch(/run_command\s+npm install\s+See what/);
+  expect(says('run_command', { ...agy, BypassSandbox: true })).toMatch(/run_command\s+Runs outside the sandbox\s+npm install\s+See what/);
+  expect(says('run_command', { ...agy, BypassSandbox: 'true' })).toContain('&quot;BypassSandbox&quot;:&quot;true&quot;');
+  expect([textIsAll('run_command', agy), textIsAll('run_command', { ...agy, BypassSandbox: true })]).toEqual([true, false]);
   expect(says('Bash', { ...command, shell_as: 'root' })).toContain('&quot;shell_as&quot;:&quot;root&quot;');
   expect(says('Bash', command)).not.toMatch(/sandbox|timeout/);
   expect(says('Edit', { file_path: '/r/a.ts', ...edit, replace_all: true })).toContain('Replaces every place');

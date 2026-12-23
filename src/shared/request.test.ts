@@ -6,11 +6,12 @@ const AGY = { Target: 'a', Replacement: 'b' };
 // Each tool as its CLI calls it, with the text that stands for the request, and another name for the same thing beside it.
 const TOOLS: [string, Record<string, unknown>, string, Record<string, unknown>][] = [
   ['Bash', { command: 'npm test', description: 'Test', timeout: 1000, run_in_background: true, dangerouslyDisableSandbox: false }, 'npm test', { CommandLine: 'other' }],
-  ['run_command', { CommandLine: 'npm test', Cwd: '/r', toolSummary: 'Test' }, 'npm test', { command: 'other' }],
+  ['run_command', { CommandLine: 'npm test', toolSummary: 'Test', WaitMsBeforeAsync: 5000 }, 'npm test', { command: 'other' }],
+  ['run_command', { CommandLine: 'npm start', toolSummary: 'Start', WaitMsBeforeAsync: 500, BypassSandbox: true, NotificationTimeoutSeconds: 60, IsDaemon: true, Cwd: '/r' }, 'npm start', { command: 'other' }],
   ['Write', { file_path: '/r/a.ts', content: '' }, '/r/a.ts', { path: '/r/b.ts' }],
   ['Edit', { file_path: '/r/a.ts', ...CLAUDE, replace_all: true }, '/r/a.ts', { TargetFile: '/r/b.ts' }],
   ['MultiEdit', { file_path: '/r/a.ts', edits: [CLAUDE, { ...CLAUDE, replace_all: true }] }, '/r/a.ts', CLAUDE],
-  ['write_to_file', { TargetFile: '/r/a.ts', CodeContent: 'x', toolSummary: 'Write' }, '/r/a.ts', { path: '/r/b.ts', content: 'y' }],
+  ['write_to_file', { TargetFile: '/r/a.ts', CodeContent: 'x' }, '/r/a.ts', { path: '/r/b.ts', content: 'y' }],
   ['edit_file', { Path: '/r/a.ts', ...AGY }, '/r/a.ts', { TargetFile: '/r/b.ts' }],
   ['edit_file', { Path: '/r/a.ts', Edits: [AGY] }, '/r/a.ts', AGY],
 ];

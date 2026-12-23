@@ -93,6 +93,7 @@ describe('needs you', () => {
     // agy's: its command is all of it only in the folder that the chat works in, and with no other field.
     const agy = (input: object) => asks('run_command', input);
     expect(agy({ CommandLine: 'git push', Cwd: cwd })).toMatchObject({ word: 'Wants to run a command', text: 'git push', pending: { short: true } });
+    expect(agy({ CommandLine: 'git push', WaitMsBeforeAsync: 500, BypassSandbox: true })).toMatchObject({ text: 'git push', pending: { short: false } });
     expect(agy({ CommandLine: 'git push', Cwd: '/elsewhere' }).pending).toMatchObject({ short: false });
     expect(agy({ command: 'git status', CommandLine: 'git push' })).toMatchObject({ text: '{"command":"git status","CommandLine":"git push"}', pending: { short: false } });
     // Only a tool that the CLI has for its files changes a file; any other is called by its own name, and all that it gets can be read.

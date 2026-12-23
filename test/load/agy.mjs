@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import { agyRuns } from '../../src/engine/adapters/__fixtures__/fake-orders.mjs';
 import { callTool, Gone, sleep } from './clis.mjs';
 import { cutOff } from './work.mjs';
 
@@ -62,7 +63,7 @@ class AgyVoice {
     return { text, isError, ...more };
   }
   async command(command, run, by) {
-    return (await this.call('run_command', { CommandLine: command }, async () => ({ text: await run() }), by)).text;
+    return (await this.call('run_command', agyRuns(command), async () => ({ text: await run() }), by)).text;
   }
   tool(name, args) {
     return this.call('call_mcp_tool', { ServerName: this.server.name, ToolName: name, Arguments: args }, () => callTool(this.server, name, args, this.signal));
