@@ -132,6 +132,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     const [m, r, el] = [model.current!, run.current, canvas.current];
     r.frame = 0;
     if (!el || !m.VW) return;
+    m.side = m.VW - covered.current < 100 ? 0 : covered.current; // else the side has the whole window
     m.dt = r.last ? Math.min(0.05, (now - r.last) / 1000) : 1 / 60;
     r.last = now;
     m.clock += m.dt * 1000;

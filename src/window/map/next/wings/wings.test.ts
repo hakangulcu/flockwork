@@ -1837,6 +1837,7 @@ it('the map ends as at rest with a chat open at the side and after he answered o
   let [cards, shut, open, covered] = [0, 0, 0, 0];
   // Whole lines, the name on its card, and a question that can be answered only where all of it is clear, up to where the side begins.
   const ended = (m: Model, side: number) => {
+    m.side = side;
     m.alive = false;
     const { words } = drawn(m);
     expect(edgeFaults(m)).toEqual([]);
@@ -1853,7 +1854,7 @@ it('the map ends as at rest with a chat open at the side and after he answered o
       if (c.shut) shut++;
       if (can(side)) expect([c.id, !c.shut, bx >= 0, by >= m.top.bottom + 20, by + high <= m.VH - 92, right <= m.VW - side]).toEqual([c.id, true, true, true, true, true]);
       open += Number(can(side));
-      covered += Number(can(0) && !can(side));
+      covered += Number(isClear(m, bx, by, right, by + high, 0) && !can(side));
     }
   };
   const byHim = (m: Model) => {
@@ -2287,6 +2288,59 @@ it('in another window a view that the app chose goes back to rest once all of th
       }
       expect([outside(h), hasDot(h.byId.get('n5') as Chat)]).toEqual([[], true]);
     }
+});
+
+// The side open over the right of the window, on what he pressed, until all stands.
+const openAt = (m: Model, id: string, side: number) => {
+  m.side = side;
+  show(m, id, side);
+  rest(m);
+  m.alive = false;
+  return drawn(m);
+};
+it('a chat that opens at the side of a map that was whole: each card in what is left is whole or closed at a whole line, no word is cut, and only what is all in sight can be answered', () => {
+  let [cards, gone, answers, kept] = [0, 0, 0, 0];
+  for (const [w, h, side] of [[2324, 1189, 700], [2324, 1189, 1500], [1440, 900, 700], [1054, 739, 620]] as const)
+    for (const day of [crowd(9, { n8: 2, n5: 9 }), crowd(5, { n4: 3 }), dayOf('led', NOW), dayOf('three', NOW)])
+      for (const { id } of day.app.chats.slice(0, 9)) {
+        const m = crowded(day, w, h);
+        if (!m.byId.has(id)) continue;
+        const cut = m.cut;
+        const { words } = openAt(m, id, side);
+        const right = w - side;
+        expect([m.cut, (m.byId.get(id) as Chat).inside]).toEqual([cut, 1]);
+        if (!closes(m)) {
+          // All of them stand whole in it: nothing is closed.
+          kept++;
+          for (const c of m.chats) expect([id, c.id, (c.x - half(m)) * m.k + m.tx >= -1, (c.x + half(m)) * m.k + m.tx <= right + 1, c.shut]).toEqual([id, c.id, true, true, null]);
+          continue;
+        }
+        const chats = new Set(m.chats.map((c) => c.id));
+        const there = m.hits.filter(([q]) => chats.has(q));
+        gone += m.chats.length - there.length;
+        for (const [q, x, y, cw, ch] of there) {
+          cards++;
+          const c = m.byId.get(q) as Chat;
+          const [x0, y0, x1, y1] = [x * m.k + m.tx, y * m.k + m.ty, (x + cw) * m.k + m.tx, (y + ch) * m.k + m.ty];
+          const name = words.some((a) => a.s === c.t.name[0] && a.x0 > x0 - 1 && a.x1 < x1 + 1 && a.y0 > y0 && a.y1 < y1);
+          expect([id, q, x0 >= 0, x1 <= right, y0 >= (x0 < m.top.right + 60 ? m.top.bottom + 20 : 0), y1 <= h - 84, name]).toEqual([id, q, true, true, true, true, true]);
+        }
+        expect([id, words.filter((a) => a.s !== 'You' && (a.x0 < 0 || a.x1 > right)).map((a) => a.s)]).toEqual([id, []]);
+        for (const c of m.chats.filter((q) => q.asks !== null && !q.folded && q.askH)) {
+          const [bx, by, high] = [(c.x - half(m)) * m.k + m.tx + 20, (c.y + c.askY) * m.k + m.ty, c.askH * m.k];
+          const ok = canAnswer(m, c, bx, by, bx + 2 * half(m) * m.k - 40, by + high, side);
+          if (ok) expect([c.id, c.inside, c.shut, isWhole(m, c) || by >= m.top.bottom + 20, by + high <= h - 92]).toEqual([c.id, 1, null, true, true]);
+          answers += Number(ok);
+        }
+        // Shut again it is the map that it was.
+        m.side = 0;
+        unreveal(m);
+        rest(m);
+        m.alive = false;
+        drawn(m);
+        expect([id, m.chats.every((c) => (c.inside === 1 && !c.shut) || m.cut)]).toEqual([id, true]);
+      }
+  expect([cards > 100, gone > 50, answers > 5, kept > 1], `${[cards, gone, answers, kept]}`).toEqual([true, true, true, true]);
 });
 
 /* ---------- the words on the lines ---------- */

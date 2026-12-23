@@ -207,7 +207,7 @@ function agentsOf(m: Model, c: Chat): Box[] {
 }
 export function inSight(m: Model, b: Box, [k, tx, ty]: Look = [m.k, m.tx, m.ty]): boolean {
   const [x0, y0, x1, y1] = [b[0] * k + tx, b[1] * k + ty, b[2] * k + tx, b[3] * k + ty];
-  return y0 >= 8 && isClear(m, x0 - 8, y0, x1 + 8, y1, 0) && y1 <= m.VH - 8 && !(x0 < m.top.right + 12 && y0 < m.top.bottom + 10); // small letters stand up to 4 above it
+  return y0 >= 8 && isClear(m, x0 - 8, y0, x1 + 8, y1, m.side) && y1 <= m.VH - 8 && !(x0 < m.top.right + 12 && y0 < m.top.bottom + 10); // small letters stand up to 4 above it
 }
 
 /* ---------- the words ---------- */
@@ -479,8 +479,8 @@ function letters(m: Model): Lettering {
   const still = !m.held && !m.dropped && (!m.moving || !m.alive || by <= STILL * m.dt);
   const talks = talkLines(m);
   const news = newsOf(m, talks);
-  // Pressed Fit, or in a window of another size: what stood outside may stand inside now.
-  const window = `${m.VW} ${m.VH}`;
+  // Pressed Fit, or in a window of another size, or the side opened or shut: what stood outside may stand inside now.
+  const window = `${m.VW} ${m.VH} ${m.side}`;
   const { looked } = known;
   // One came near enough to read: the lines go around fewer words from the next frame on (paths.ts).
   const [reads, came] = [m.near >= 0.5, known.came];

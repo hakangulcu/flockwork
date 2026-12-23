@@ -5,7 +5,7 @@ import { farKey } from './beyond';
 import { foundPlace } from '../../../model';
 import { BUNCH, OLDER, howMany, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
-import { closed, closes, ends, farOut, isCut, isLoose, isSeen, rests, seat, stands } from './edge';
+import { closed, closes, ends, farOut, isCut, isLoose, isSeen, rests, rightOf, seat, stands } from './edge';
 import { HALVES, NAMES, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Talk } from './model';
 import { agentCurve, at, half, leadCurves, part, tripCurves, type Curve } from './paths';
 import { lineOf, meets, over, type Box } from './beside';
@@ -55,12 +55,12 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const unit = (y0?: number, y1 = 0) => void (whole = y0 === undefined || !loose || stands(m, Y(y0), Y(y1), onCard));
   // y: of the window. x0, x1: at the sides only where the app shows it so; by hand he sees that a word goes on.
   const shown = (y: number, z: number) => whole && (!loose || stands(m, y - z * 0.75, y, onCard));
-  const beside = (x0: number, long: number) => sides && (x0 < 4 || x0 + long > m.VW - 4);
+  const beside = (x0: number, long: number) => sides && (x0 < 4 || x0 + long > rightOf(m) - 4);
 
   /* ---------- tools ---------- */
 
   // The sentence at the top left has its own ground. Words that would be half behind it are left out; cards go under it.
-  let onCard = false;
+  let onCard: Chat | null = null;
   const behind = (x0: number, y0: number, y1: number) => !onCard && x0 < m.top.right + 12 && y0 < m.top.bottom + 6 && y1 > 0;
   function text(s: string | undefined, x: number, y: number, size: number, weight: number, colour: string, align: Align, alpha: number): void {
     if (alpha <= 0.01 || !s) return;
@@ -418,9 +418,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   /* ---------- a chat ---------- */
 
   function card(c: Chat): void {
-    onCard = true;
+    onCard = c;
     cardOf(c);
-    onCard = false;
+    onCard = null;
   }
   function cardOf(c: Chat): void {
     const alpha = c.vis * lit(c.id) * c.inside;
@@ -772,7 +772,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const x2 = x + sg * (w * (k < 0.97 ? 1.03 : 1) + 12 / Math.min(1, k));
     const fits = (t: string) => {
       const e = X(x2 + sg * width(m, t, small));
-      return !m.auto || (e > 14 && e < m.VW - 14);
+      return !m.auto || (e > 14 && e < rightOf(m) - 14);
     };
     if (quiet && u < 0.1 && (!s || !fits(s))) s = brief;
     if (before && width(m, s, small) > left) return;
