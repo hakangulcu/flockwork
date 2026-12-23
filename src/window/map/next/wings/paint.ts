@@ -918,8 +918,14 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const w = Math.max(...rows.map(([s, size, weight]) => widthAt(m, s, size, weight))) + 28;
     const h = rows.reduce((n, r) => n + r[3], 22);
     const [sx, sy] = [X(x0), Y(y0)];
-    const x = clamp(sx + 14 + w > m.VW - 8 ? sx - 14 - w : sx + 14, 8, Math.max(8, m.VW - w - 8));
-    const y = clamp(sy - h / 2, 8, Math.max(8, m.VH - h - 60));
+    const inWindow = (x: number, y: number) => [clamp(x, 8, Math.max(8, m.VW - w - 8)), clamp(y, 8, Math.max(8, m.VH - h - 60))] as const;
+    // The buttons of a card lie over all that is drawn here, so no place on such a card: at the other side, else above or below it.
+    const under = ([x, y]: readonly [number, number]) => m.chats.find((c) => (c.folded ? c.askF : c.askH) && x < X(c.x + half(m)) && x + w > X(c.x - half(m)) && y < Y(c.y + c.h! / 2) && y + h > Y(c.y - c.h! / 2));
+    const [right, left] = [inWindow(sx + 14, sy - h / 2), inWindow(sx - 14 - w, sy - h / 2)];
+    const first = sx + 14 + w > m.VW - 8 ? left : right;
+    const c = under(first);
+    const spots = c ? [first, left, inWindow(sx + 14, Y(c.y - c.h! / 2) - 14 - h), inWindow(sx + 14, Y(c.y + c.h! / 2) + 14)] : [first];
+    const [x, y] = spots.find((s) => !under(s)) ?? first;
     tipCard(x, y, w, h);
     let yy = y + 10;
     for (const [s, size, weight, high, colour] of rows) {

@@ -2245,8 +2245,12 @@ it('the words of an order stand beside the part of the line that its chat has al
         const [x, y] = own[30]!;
         if (pressed(m, x, y) === id) {
           m.hov = id;
-          if (!drawnAs(m).words.map((w) => w.s).join(' ').includes(c.order.text.slice(0, 20))) bad.push(`${n}: ${c.name} says nothing`);
-          m.hov = null;
+          c.askH = 60; // its buttons would lie on those words
+          const says = drawnAs(m).words;
+          if (!says.map((w) => w.s).join(' ').includes(c.order.text.slice(0, 20))) bad.push(`${n}: ${c.name} says nothing`);
+          const [x0, y0, x1, y1] = [(c.x - half(m)) * m.k + m.tx, (c.y - c.h! / 2) * m.k + m.ty, (c.x + half(m)) * m.k + m.tx, (c.y + c.h! / 2) * m.k + m.ty];
+          if (says.some((w) => w.s.startsWith(c.order!.text.slice(0, 10)) && w.x0 < x1 && w.x1 > x0 && w.y0 < y1 && w.y1 > y0)) bad.push(`${n}: ${c.name} says it under its buttons`);
+          [m.hov, c.askH] = [null, 0];
         } else if (!m.byId.has(pressed(m, x, y) ?? '') && !m.talks.has(pressed(m, x, y) ?? '')) bad.push(`${n}: ${c.name} can not be pointed at`);
       }
       expect(words.length).toBeGreaterThan(0);
