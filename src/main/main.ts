@@ -324,7 +324,9 @@ function main() {
   ipcMain.handle(CHANNELS.orchCommand, (e, action: unknown) => {
     if (!fromWindow(e)) throw new Error('Unknown sender');
     onlyLooks(action);
-    return (action === 'install' ? installOrch : action === 'remove' ? removeOrch : lookAtOrch)(orchPlace());
+    const command = (action === 'install' ? installOrch : action === 'remove' ? removeOrch : lookAtOrch)(orchPlace());
+    if (action !== 'look') leaveOldApp(); // one that was not as this app writes it may have been what kept that
+    return command;
   });
   ipcMain.handle(CHANNELS.shellLines, (e, action: unknown, stamp: unknown) => {
     if (!fromWindow(e)) throw new Error('Unknown sender');
