@@ -3,7 +3,7 @@
 import { farKey, farY } from './beyond';
 import { bend } from './calm';
 import { bounds, layout } from './layout';
-import { isCut, isWhole, those, type Edge } from './edge';
+import { isCut, isWhole, rests, those, type Edge } from './edge';
 import { calm, clamp, level, mix, one, wide, type Chat, type Focus, type Look, type Model, type Msg } from './model';
 import type { Id } from '../../../../shared/protocol';
 import { HEAD } from '../hands/places';
@@ -276,7 +276,7 @@ export function look(m: Model): boolean {
     if (m.auto) anew(m);
   }
   if (m.shows) follow(m);
-  if (m.auto) m.turned = false;
+  if (m.auto) m.chosen = false;
   const to = m.auto ? wanted(m) : m.aim;
   if (m.auto && to) {
     // A map that is cut is shown whole again once all of it can be read as it stands.
@@ -310,7 +310,7 @@ export function look(m: Model): boolean {
 
 export function byHand(m: Model): void {
   m.shows = null;
-  m.auto = m.turned = false;
+  m.auto = m.chosen = false;
   m.aim = null;
   m.back = null;
   m.still = 0;
@@ -386,6 +386,7 @@ function reveal(m: Model, x: number, y: number, wide: number, covered: number, h
   const dy = sy < Math.max(80, least) ? Math.max(80, least) - sy : Math.min(0, Math.max(least, m.VH - Math.max(90, high * k + 92)) - sy);
   if (Math.abs(dx) + Math.abs(dy) < 0.5) return;
   m.back ??= { auto: m.auto, look: [k, tx, ty] };
+  m.chosen = rests(m);
   m.auto = false;
   m.aim = [k, tx + dx, ty + dy];
 }
@@ -407,7 +408,7 @@ export function slideTo(m: Model, edge: Edge): void {
   const far = (of: (b: (typeof its)[number]) => number, most: (...n: number[]) => number) => most(...its.map(of)) * k;
   const page = Math.max(VH / 2, VH - 220);
   byHand(m);
-  m.turned = true;
+  m.chosen = true;
   m.swift = 0.9;
   if (edge === 'below') m.aim = [k, tx, Math.max(ty - page, VH - 120 - far((b) => b.y1, Math.max))];
   else if (edge === 'above') m.aim = [k, tx, Math.min(ty + page, m.top.bottom + 30 - far((b) => b.y0, Math.min))];

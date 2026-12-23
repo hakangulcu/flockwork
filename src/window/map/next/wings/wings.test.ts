@@ -1837,6 +1837,81 @@ it('the directions stand in one order, and what a press on one of them shows end
   expect([views > 40, answers > 0, cards > 100]).toEqual([true, true, true]);
 });
 
+it('the map ends as at rest with a chat open at the side and after he answered one, until he drags or zooms', () => {
+  const SIDE = 620;
+  let [cards, shut, open, covered] = [0, 0, 0, 0];
+  // Whole lines, the name on its card, and a question that can be answered only where all of it is clear, up to where the side begins.
+  const ended = (m: Model, side: number) => {
+    m.alive = false;
+    const { words } = drawn(m);
+    expect(edgeFaults(m)).toEqual([]);
+    for (const [id, x, y, cw, ch] of m.hits.filter(([q]) => /^n\d+$/.test(q))) {
+      cards++;
+      const c = m.byId.get(id) as Chat;
+      const [x0, y0, x1, y1] = [x * m.k + m.tx, y * m.k + m.ty, (x + cw) * m.k + m.tx, (y + ch) * m.k + m.ty];
+      expect([id, y0 >= m.top.bottom + 20, y1 <= m.VH - 84, words.some((q) => q.s === c.t!.name[0] && q.x0 > x0 - 1 && q.x1 < x1 + 1 && q.y0 > y0 && q.y1 < y1)]).toEqual([id, true, true, true]);
+    }
+    for (const c of m.chats.filter((q) => q.asks !== null && !q.folded)) {
+      const [bx, by, high] = [(c.x - half(m)) * m.k + m.tx + 20, (c.y + c.askY) * m.k + m.ty, c.askH * m.k];
+      const right = bx + 2 * half(m) * m.k - 40;
+      const can = (px: number) => canAnswer(m, c, bx, by, right, by + high, px);
+      if (c.shut) shut++;
+      if (can(side)) expect([c.id, !c.shut, bx >= 0, by >= m.top.bottom + 20, by + high <= m.VH - 92, right <= m.VW - side]).toEqual([c.id, true, true, true, true, true]);
+      open += Number(can(side));
+      covered += Number(can(0) && !can(side));
+    }
+  };
+  const byHim = (m: Model) => {
+    pan(m, 0, 37);
+    m.alive = false;
+    drawn(m);
+    expect(m.chats.every((c) => c.inside === 1 && !c.shut)).toBe(true);
+  };
+  for (const [w, h] of [[1440, 900], [1440, 520]] as const)
+    for (const asks of ['n4', 'n13', 'n19']) {
+      const day = crowd(25, { [asks]: 9, n2: 3 });
+      const at = () => {
+        const m = crowded(day, w, h);
+        expect(m.cut).toBe(true);
+        return m;
+      };
+      for (const id of ['n7', 'n20']) {
+        const m = at();
+        const before = view(m);
+        show(m, id, SIDE);
+        rest(m);
+        ended(m, SIDE);
+        unreveal(m);
+        rest(m);
+        ended(m, 0);
+        expect(view(m)).toEqual(before);
+        show(m, id, SIDE);
+        rest(m);
+        byHim(m);
+      }
+      const m = at();
+      m.alive = true;
+      const { [asks]: _, ...others } = day.transcripts;
+      sync(m, { app: { ...day.app, chats: day.app.chats.map((c) => (c.id === asks ? { ...c, state: 'working' } : c)) }, transcripts: others, project: 'shop' }, NOW + 1000);
+      (m.byId.get(asks) as Chat).askH = 0;
+      expect(m.auto).toBe(false);
+      rest(m);
+      ended(m, 0);
+      show(m, 'n12', SIDE);
+      rest(m);
+      ended(m, SIDE);
+      unreveal(m);
+      rest(m);
+      ended(m, 0);
+      byHim(m);
+      // Opened on a map that he moved, it stays as he moved it.
+      show(m, 'n1', SIDE);
+      rest(m);
+      expect(m.chats.every((c) => c.inside === 1 && !c.shut)).toBe(true);
+    }
+  expect([cards > 200, shut > 0, open > 0, covered > 0], `${[cards, shut, open, covered]}`).toEqual([true, true, true, true]);
+});
+
 /* ---------- the words on the lines ---------- */
 
 // Chats a, b, … of his, the others led by the second one; who said what to whom, and how many minutes ago.

@@ -18,7 +18,7 @@ const LAST = 20; // px between the left edge and him
 
 export const isCut = (m: Model): boolean => m.cut && !m.all;
 export const isLoose = (m: Model): boolean => !m.auto || isCut(m);
-export const rests = (m: Model): boolean => m.auto || m.turned;
+export const rests = (m: Model): boolean => m.auto || m.chosen;
 export const closes = (m: Model): boolean => rests(m) && isCut(m); // at rest as the app shows it: by hand he sees that it goes on
 const floor = (m: Model): number => (isLoose(m) ? m.VH - WORDS : Infinity);
 export const isSeen = (m: Model, x: number, y: number): boolean => x > 0 && x < m.VW && y > m.top.bottom && y < (isLoose(m) ? m.VH - MIDDLE + FADE : m.VH); // a point, at least a little of it
