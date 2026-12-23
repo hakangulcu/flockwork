@@ -318,6 +318,7 @@ export interface NamesView {
   lettering: Known | null; // of its own: only the lines, and what they say when he points at one
 }
 export type Look = [k: number, tx: number, ty: number];
+export type Gaps = [left: number, right: number, top: number, foot: number]; // px of the window
 export interface Model {
   v: Values;
   measure(text: string, font: string): number;
@@ -364,6 +365,8 @@ export interface Model {
   ty: number;
   auto: boolean;
   chosen: boolean; // the app chose this view (a press on "12 chats above", a chat open at the side, an answer, the way from the names to one of them), and he did not drag or zoom since
+  answered: Gaps | null; // he answered on a map that is cut, so it stands, until all of it can be read: what was empty beside it then (camera.ts)
+  tried: { news: string; wait: number }; // who was there when it was last looked up whether all of a map that is cut can be read, and s until the next time; 0: nothing changed
   byName: NamesView | null; // he pressed Fit on a map that is cut: he sees all of it, each card only as large as its name (names.ts)
   turned: number; // on its clock, when it is through with going there or back
   cut: boolean; // it cannot be read as a whole, so it keeps its letters and is cut at the edge
@@ -416,7 +419,7 @@ export interface Model {
 export function newModel(v: Values, measure: Model['measure'], now: number): Model {
   return {
     shows: null,
-    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, hisX: null, hisY: null, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], opened: null, mid: null, laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, side: 0, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, chosen: false, byName: null, turned: 0, cut: false, short: false, tight: false, focus: null, near: 1, aim: null, back: null,
+    v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, hisX: null, hisY: null, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], opened: null, mid: null, laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, side: 0, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, chosen: false, answered: null, tried: { news: '', wait: 0 }, byName: null, turned: 0, cut: false, short: false, tight: false, focus: null, near: 1, aim: null, back: null,
     seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, rows: 0, told: null, rowsOf: null, recount: false, fresh: false, counted: { news: '', key: '', now: -Infinity, clock: -Infinity }, lost: -Infinity, free: null, loose: 0, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, head: 34, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, keyed: false, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), lettering: null, joined: null, hits: [], gone: [],
   };
 }

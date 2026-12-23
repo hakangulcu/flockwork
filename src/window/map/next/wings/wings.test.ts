@@ -12,7 +12,7 @@ import { along, grab, moreNames, release, stay, stays, whole } from '../hands/vi
 import { byHand, fit, hasButtons, look, pan, resized, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
 import { canAnswer, closes, isClear, outside, rests, seat } from './edge';
 import { along as pointAt, meets } from './beside';
-import { layout, sized } from './layout';
+import { bounds, layout, sized } from './layout';
 import { hasDot, nameOf } from './names';
 import { COLOURS, NAMES, newModel, valuesOf, type Chat, type Model, type Talk } from './model';
 import { paint, type Palette } from './paint';
@@ -931,8 +931,7 @@ it.each(['four', 'led', 'many', 'three'] as const)('%s: a chat that he moved bri
     const later = open(day, 1440, 900);
     put(later, day, places);
     const q = later.byId.get(c.id) as Chat;
-    if (which === 'led' && x === -700) expect(corner(later, q)).toEqual({ x: to.x, y: Math.round(later.him.y + later.v['him-r'][0]! + 34) }); // the cards are larger here: it stands directly below him
-    else stands(later, q);
+    stands(later, q);
   }
 });
 
@@ -1635,6 +1634,103 @@ it('a map that is cut stays where it is while others write, and goes to the next
   settle(m);
   rest(m);
   expect(isWhole(m, m.byId.get('n2') as Chat)).toBe(true);
+});
+
+// A project whose work goes on while its map is open, each state 4 s after the one before: six chats of his, of which one asks him; he
+// answers; two of them open their coders; one comes from outside; at the end a reviewer.
+function goesOn(): Day[] {
+  const day = crowd(1, {});
+  const [like] = day.app.chats;
+  const states: Day[] = [];
+  let chats: MapChat[] = [];
+  const add = (id: string, x: Partial<MapChat> = {}) => (chats = [...chats, { ...like!, id, name: `Work of ${id}`, parentId: null, createdAt: new Date(NOW + chats.length).toISOString(), agents: [], state: 'working', ...x }]);
+  const is = (id: string, x: Partial<MapChat>) => (chats = chats.map((c) => (c.id === id ? { ...c, ...x } : c)));
+  const now = (transcripts: Day['transcripts'] = {}) => states.push({ ...day, transcripts, app: { ...day.app, chats, messages: [] } } as Day);
+  for (const id of ['guide', 'small', 'lead', 'search', 'page', 'help']) add(id);
+  now();
+  is('lead', { state: 'needs_permission' });
+  now({ lead: crowd(1, { n0: 1 }).transcripts.n0! });
+  is('lead', { state: 'working' });
+  now();
+  add('coder', { parentId: 'lead' });
+  now();
+  add('search coder', { parentId: 'search' });
+  now();
+  add('outside', { agents: dayOf('stress', NOW).app.chats[1]!.agents! });
+  now();
+  add('reviewer', { parentId: 'lead' });
+  now();
+  return states;
+}
+// As the window does it, frame by frame (index.tsx). Says how often the map was cut, or whole again.
+function plays(m: Model, states: readonly Day[], from = 0, s = 4): number {
+  let turns = 0;
+  states.forEach((day, i) => {
+    m.alive = true;
+    sync(m, { app: day.app, transcripts: day.transcripts, project: 'shop' }, NOW + (from + i) * 4000);
+    for (let n = 0; n < s * 30; n++) {
+      const { cut } = m;
+      [m.dt, m.clock] = [1 / 30, m.clock + 1000 / 30];
+      layout(m);
+      look(m);
+      for (const c of m.chats) hasButtons(m, c, c.asks === null ? 0 : c.folded ? 42 : HIGH);
+      turns += Number(m.cut !== cut);
+    }
+  });
+  return turns;
+}
+
+it.each([[2560, 1340], [2324, 1089], [1600, 900]])('a map that was open all the time shows as much as one that opens now, also after he answered, but one that he moved stays: %i x %i', (w, h) => {
+  const [first, ...more] = goesOn();
+  const m = open(first!, w, h);
+  plays(m, more.slice(0, 1));
+  const his = open(first!, w, h);
+  plays(his, more.slice(0, 3));
+  pan(his, 40, 30);
+  const at = view(his);
+  plays(his, more.slice(3), 3);
+  expect(view(his)).toEqual(at);
+
+  plays(m, more.slice(1), 1);
+  const now = open(more.at(-1)!, w, h);
+  rest(now);
+  const all = (x: Model) => x.chats.map((c) => [c.name, inWindow(x, c)] as const).filter(([, [x0, y0, x1, y1]]) => x0 < 0 || y0 < 0 || x1 > w || y1 > h).map(([name]) => name);
+  expect([now.cut, all(now)]).toEqual([false, []]);
+  expect([m.cut, all(m)]).toEqual([false, []]);
+});
+
+it('a map that is cut is whole again within two seconds after enough of its chats went, also after he answered one, and turns only once', () => {
+  for (const answers of [false, true]) {
+    const day = crowd(16, { n2: 3 });
+    const m = crowded(day, 1720, 980);
+    expect(m.cut).toBe(true);
+    const { n2: _, ...others } = day.transcripts;
+    const free = { ...day, transcripts: others, app: { ...day.app, chats: day.app.chats.map((c) => (c.id === 'n2' ? { ...c, state: 'working' as const } : c)) } };
+    if (answers) {
+      const was = view(m);
+      plays(m, [free]);
+      expect([m.cut, m.auto, view(m)]).toEqual([true, false, was]); // nothing moved when he answered
+    }
+    const few = { ...(answers ? free : day), app: { ...free.app, chats: (answers ? free : day).app.chats.slice(0, 7) } };
+    expect(crowded(few, 1720, 980).cut).toBe(false);
+    expect(plays(m, [few], 1, 2)).toBe(1);
+    expect([m.cut, m.auto, outside(m)]).toEqual([false, true, []]);
+  }
+});
+
+it('a map that stands after he answered has no empty ground at one side while chats are outside at the other one', () => {
+  const day = crowd(60, { n58: 30 });
+  const m = crowded(day, 1440, 900);
+  const chats = day.app.chats.map((c) => (c.id === 'n58' ? { ...c, state: 'working' as const } : c));
+  plays(m, [{ ...day, transcripts: {}, app: { ...day.app, chats } }]);
+  // Most of those above it, or below it, go.
+  const at = (m.byId.get('n58') as Chat).y;
+  const gone = new Set(m.chats.filter((c) => !c.parent && c.id !== 'n58' && (outside(m).some((e) => e.edge === 'below') ? c.y > at : c.y < at)).slice(0, 9).flatMap((c) => [c.id, ...c.kids.map((k) => k.id)]));
+  plays(m, [{ ...day, transcripts: {}, app: { ...day.app, chats: chats.filter((c) => !gone.has(c.id)) } }], 1);
+  const [, y0, , y1] = bounds(m);
+  const [above, below] = [y0 * m.k + m.ty - m.top.bottom - 22, m.VH - 88 - y1 * m.k - m.ty];
+  expect([m.cut, m.auto]).toEqual([true, false]);
+  expect([Math.min(above, below) < -100, Math.max(above, below) < 1], `${above} ${below}`).toEqual([true, true]);
 });
 
 it('only where height is missing one question stands open, that of who waits longest; the next one opens after it', () => {

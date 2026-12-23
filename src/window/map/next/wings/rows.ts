@@ -53,7 +53,7 @@ export function countRows(m: Model, from = m.laid): void {
 }
 
 // What came or went, and the height each card will have: this is known at once, also while the map still glides there.
-function newsOf(m: Model): string {
+export function newsOf(m: Model): string {
   const c = m.byId.get(m.unfolded ?? '');
   const last = c?.is === 'chat' ? c.done[0]?.id : '';
   return [m.VW, m.VH, m.unfolded, last, ...m.chats.map((q) => `${q.id},${Math.round(q.t.h)},${q.done.length},${q.t.n.stopped},${q.agents.length}`)].join('|');

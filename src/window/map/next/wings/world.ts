@@ -9,6 +9,7 @@ import { FAILED, SILENT, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, n
 import { hisOf, rowsOf } from '../hands/column';
 import { type Arranged, BUNCH } from '../hands/places';
 import { beyondOf, farKey } from './beyond';
+import { gaps } from './camera';
 import { clean, wrap } from './text';
 
 export interface Input {
@@ -290,9 +291,12 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
   return changed;
 }
 
-// He answered: what he looks at stays where it is until he moves the map, or fits it.
+// He answered: a map that is cut does not go to the next one by itself. What he looks at stays where it is until he moves the map, or
+// fits it, or all of it can be read (camera.ts). One that shows all goes on showing all.
 function stand(m: Model): void {
   m.opened = -Infinity; // it has found its order
+  if (!m.cut) return;
+  if (m.auto || m.back?.auto) m.answered = gaps(m);
   if (m.back) m.back.auto = false;
   if (!m.auto || !m.alive) return;
   m.chosen = true;
