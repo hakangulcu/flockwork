@@ -871,6 +871,7 @@ it('never counts a command that changes files as one that only read', () => {
   expect(kinds("sed -Ei '' s/a/b/ x", 'sed --in-place s/a/b/ x', 'cd src && sed -nEi.bak s/a/b/ x', 'sort -o a a', 'git diff --output=p', 'ls & rm -rf build', 'find . -execdir rm {} +', 'find . -ok rm {} +', 'find . -fprint out', 'find . -delete')).toEqual([]);
   const looks = ['sed -n 1,5p x', 'grep -io login x 2>&1 | sort -u', 'find . -name x -o -name y', 'git diff --stat'];
   expect(kinds(...looks)).toEqual(looks);
+  expect(callKind('run_command', { command: 'ls', CommandLine: 'rm -rf build' })).toBe('command'); // agy runs the second one
 });
 
 it('reads the trail of a real order through the engine, also once a chat of it was removed', async () => {

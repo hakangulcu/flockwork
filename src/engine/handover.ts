@@ -7,6 +7,7 @@ import type { Account, AccountLimits, Chat, Effort, Id, LimitWindow, ModelInfo, 
 import { claudeFamily, claudeModelKey, modelLimitLabel } from '../shared/models.js';
 import type { TurnCut } from '../shared/cuts.js';
 import { toolArgs } from '../shared/describe.js';
+import { changedIn, ranIn } from '../shared/request.js';
 import { EFFORTS, nearest, slashName } from './adapters/common.js';
 import { clean, type CodeFacts, type CommandFact, fileState, givesWork, type LastTurn, type Orders, withoutKeys, type WorkFacts, workOf } from './handover-facts.js';
 import { cutTo } from '../shared/text.js';
@@ -323,10 +324,12 @@ const byteLen = (text: string): number => Buffer.byteLength(text, 'utf8');
 // Enough of an output to show its beginning, without a last word that may be half a key.
 const startOf = (text: string): string => (text.length > 2_000 ? text.slice(0, 2_000).replace(/\S*$/, '') : text);
 
-function summarizeToolInput(input: unknown): string {
+function summarizeToolInput(name: string, input: unknown): string {
   if (!input || typeof input !== 'object') return '';
+  const own = ranIn(name, input) || changedIn(name, input);
+  if (own) return trim(clean(oneLine(own)), 120);
   const o = toolArgs(input);
-  for (const key of ['command', 'file_path', 'filePath', 'path', 'Path', 'TargetFile', 'CommandLine', 'AbsolutePath', 'pattern', 'query', 'chat', 'name', 'url']) {
+  for (const key of ['filePath', 'path', 'Path', 'AbsolutePath', 'pattern', 'query', 'chat', 'name', 'url']) {
     if (typeof o[key] === 'string' && o[key].trim()) return trim(clean(oneLine(o[key])), 120);
   }
   return '';
@@ -350,7 +353,7 @@ function formatTranscriptItem(item: TranscriptItem, nameOf: (id: string) => stri
     }
     case 'tool_call': {
       if (item.subagentOf) return null; // keep the main chat's own steps
-      const arg = summarizeToolInput(item.input);
+      const arg = summarizeToolInput(item.name, item.input);
       return `[Tool ${item.name}${arg ? `: ${arg}` : ''}]`;
     }
     case 'tool_result': {

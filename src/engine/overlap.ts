@@ -219,7 +219,7 @@ const mayWrite = (c: ChatNews) => c.isCoder || !!c.found || c.openElsewhere;
 
 export class SameWorkWatch {
   private steps = 0; // counts edits and looks at git, to say which came first
-  private readonly calls = new Map<Id, Map<string, unknown>>(); // by chat: the input of each edit that still runs
+  private readonly calls = new Map<Id, Map<string, { name: string; input: unknown }>>(); // by chat: each edit that still runs
   private readonly wrote = new Map<string, Wrote>(); // by whole path
   private readonly inTurn = new Map<Id, Map<string, Set<string>>>(); // what each chat at work wrote since it began, by place
   private readonly ran = new Set<Id>(); // ran a command since it began: that may have changed or committed anything
@@ -272,16 +272,16 @@ export class SameWorkWatch {
       if (item.type === 'tool_call') {
         const kind = callKind(item.name, item.input);
         if (kind === 'file') {
-          const calls = this.calls.get(chatId) ?? new Map<string, unknown>();
-          this.calls.set(chatId, calls.set(item.callId, item.input));
+          const calls = this.calls.get(chatId) ?? new Map<string, { name: string; input: unknown }>();
+          this.calls.set(chatId, calls.set(item.callId, { name: item.name, input: item.input }));
         } else if (kind === 'command' || kind === 'commit') this.ran.add(chatId);
       } else if (item.type === 'tool_result') {
         const calls = this.calls.get(chatId);
         if (!calls?.has(item.callId)) return;
-        const input = calls.get(item.callId);
+        const { name, input } = calls.get(item.callId)!;
         calls.delete(item.callId);
         const chat = item.ok && this.deps.chat(chatId);
-        if (chat) this.changed(chat, path.resolve(chat.cwd, editedFile(input, item.diffs)), at);
+        if (chat) this.changed(chat, path.resolve(chat.cwd, editedFile(name, input, item.diffs)), at);
       }
     } else if (event.type === 'chat') {
       if (!atWork(event.chat)) this.rests(event.chat);

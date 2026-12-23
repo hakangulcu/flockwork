@@ -1,5 +1,8 @@
 // What a tool call does, in a few words: on the cards, and in what chats are told about a chat that gives no sign.
 import type { OutsideText } from './protocol.js';
+import { changedIn, isShell, ranIn, toolArgs } from './request.js';
+
+export { toolArgs };
 
 const basename = (p: unknown): string => (typeof p === 'string' ? (p.split('/').pop() ?? p) : 'a file');
 const oneLine = (text: string): string => text.replace(/[\s\x85]+/g, ' ').trim();
@@ -26,27 +29,20 @@ export function bareCommand(command: string): string {
 const shortPaths = (text: string): string =>
   text.replace(/(^|[\s"'=(:])((?:~|\$\w+|\$\{\w+\})?(?:\/[^\s"'`;|&<>(),:/]+){3,}\/?)/g, (all: string, sign: string, path: string) => (path.length > 32 ? `${sign}…/${path.split('/').filter(Boolean).slice(-2).join('/')}` : all));
 
-// A tool call's arguments: agy and Grok wrap those of an MCP tool.
-export function toolArgs(input: unknown): Record<string, unknown> {
-  const i = (input ?? {}) as Record<string, unknown>;
-  if (typeof i.tool_name === 'string' && i.tool_input && typeof i.tool_input === 'object') return i.tool_input as Record<string, unknown>;
-  return typeof i.ToolName === 'string' && i.Arguments && typeof i.Arguments === 'object' ? (i.Arguments as Record<string, unknown>) : i;
-}
-
 // `line` shortens a message's summary to one line (the window also drops its Markdown signs).
 // Always one line: it stands in the app's own lines, and a command or a name can hold line breaks.
 export const describeTool = (name: string, input: unknown, line: (text: string) => string = oneLine): string => oneLine(describe(name, input, line));
 
 function describe(name: string, input: unknown, line: (text: string) => string): string {
   const i = toolArgs(input);
-  // Claude's names, then agy's.
-  if (name === 'Bash' || name === 'run_command') {
-    const command = i.command ?? i.CommandLine;
+  if (isShell(name)) {
+    const command = ranIn(name, input);
     if (name === 'Bash' && typeof i.description === 'string' && i.description.trim()) return i.description;
-    return typeof command === 'string' ? `Running ${shortPaths(bareCommand(command))}` : 'Running a command';
+    return command ? `Running ${shortPaths(bareCommand(command))}` : 'Running a command';
   }
+  // Claude's names, then agy's.
   if (name === 'Read' || name === 'view_file') return `Reading ${basename(i.file_path ?? i.AbsolutePath)}`;
-  if (['Edit', 'Write', 'MultiEdit', 'write_to_file', 'replace_file_content', 'multi_replace_file_content'].includes(name)) return `Editing ${basename(i.file_path ?? i.TargetFile)}`;
+  if (['Edit', 'Write', 'MultiEdit', 'write_to_file', 'replace_file_content', 'multi_replace_file_content'].includes(name)) return `Editing ${basename(changedIn(name, input))}`;
   if (['Grep', 'Glob', 'grep_search', 'find_by_name', 'codebase_search'].includes(name)) return 'Searching the code';
   if (name === 'Task' || name === 'Agent' || name === 'invoke_subagent') return 'Running a subagent';
   if (name === 'SubagentHandback') return 'Giving its answer';

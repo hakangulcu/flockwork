@@ -14,8 +14,9 @@ import type { Chat, FileDiff, Id, IsoTime, Message, TaskTime, Trail, TrailDetail
 import { exitCode, failLine, onlyRuns, wentOn } from './checks.js';
 import { cutOf, type TurnCut } from './cuts.js';
 import { bareCommand, describeTool, outsideSaid, toolArgs } from './describe.js';
+import { changedIn, folderIn, isShell, ranIn } from './request.js';
 import { isAnswer } from './result.js';
-import { CUT_BEFORE, Facts, isDuring, isOrder, isShell, linesOf, plainPath, shellCommand as commandOf } from './trail-summary.js';
+import { CUT_BEFORE, Facts, isDuring, isOrder, linesOf, plainPath } from './trail-summary.js';
 
 export interface TrailSource {
   chat(id: Id): Chat | undefined; // also one that is not in the app any more
@@ -113,14 +114,14 @@ function onlyLooks(command: string): boolean {
 const mayHaveCommitted = (command: string): boolean => COMMITS_FIRST.test(command.replace(/"(?:[^"\\]|\\.)*"|'[^']*'/g, '""'));
 
 // What a call wants, in one line: a command as it is.
-const wants = (name: string, input: unknown): string => commandOf(input) || describeTool(name, input);
+const wants = (name: string, input: unknown): string => ranIn(name, input) || describeTool(name, input);
 
 // What a tool call is for a trail: a change, a command, or one of the many that only read and are counted.
 export function callKind(name: string, input: unknown): CallKind {
   if (STARTS.has(name)) return 'agent';
   if (EDITS.has(name)) return 'file';
   if (isShell(name)) {
-    const command = commandOf(input);
+    const command = ranIn(name, input);
     return onlyLooks(command) ? 'look' : COMMITS.test(command) ? 'commit' : 'command';
   }
   if (APP_TOOL.test(name)) return 'message';
@@ -142,11 +143,7 @@ export function readOf(name: string, input: unknown): string {
   return name;
 }
 
-export function editedFile(input: unknown, diffs: readonly FileDiff[] = []): string {
-  const i = toolArgs(input);
-  const path = i.file_path ?? i.TargetFile ?? i.notebook_path ?? diffs[0]?.path;
-  return typeof path === 'string' && path ? path : 'a file';
-}
+export const editedFile = (name: string, input: unknown, diffs: readonly FileDiff[] = []): string => changedIn(name, input) ?? (diffs[0]?.path || 'a file');
 
 const ms = (at: IsoTime): number => Date.parse(at);
 const line = (text: string, max = 300): string => {
@@ -481,7 +478,7 @@ class Builder {
       for (const { seq: here, at, item } of (yield* this.look(m.from, to - PAGE + 1, to, PAGE)).reverse()) {
         if (item.type === 'tool_result') over.set(item.callId, ms(at));
         if (item.type !== 'tool_call' || ms(at) > ms(m.at) + NEAR_MS || (over.get(item.callId) ?? Infinity) < ms(m.at) - NEAR_MS) continue;
-        if (!(isRun(m) ? RUNS_CLI.test(commandOf(item.input)) : sends(m, item.name) && saysSame(JSON.stringify(item.input ?? ''), m))) continue;
+        if (!(isRun(m) ? RUNS_CLI.test(ranIn(item.name, item.input)) : sends(m, item.name) && saysSame(JSON.stringify(item.input ?? ''), m))) continue;
         if (by !== undefined && by !== item.subagentOf) return mark; // two that fit
         if (by === undefined) seq = here;
         by = item.subagentOf;
@@ -1255,7 +1252,7 @@ class Builder {
     let mine = 0;
     for (const m of sent) {
       yield;
-      const exact = isRun(m) ? commands.filter((c) => near(c, m) && RUNS_CLI.test(commandOf(c.input))) : senders.filter((c) => !c.told && near(c, m) && sends(m, c.name) && saysSame((c.words ??= JSON.stringify(c.input ?? '')), m));
+      const exact = isRun(m) ? commands.filter((c) => near(c, m) && RUNS_CLI.test(ranIn(c.name, c.input))) : senders.filter((c) => !c.told && near(c, m) && sends(m, c.name) && saysSame((c.words ??= JSON.stringify(c.input ?? '')), m));
       const own = exact.filter((c) => c.owner);
       const inTime = w.times.some(([a, b], i) => m.at >= a && (m.at <= b || (w.reached && i === w.times.length - 1)));
       if (!own.length && (exact.length || !inTime || theirs(m))) continue;
@@ -1289,7 +1286,7 @@ class Builder {
         owner = one.owner!;
         // What did more than start it keeps its row, and so does what only ran at the same time.
         if (!direct.length) doubt ||= 'The app does not know which command started it: it stands here by its time.';
-        else if (onlyRuns(commandOf(one.input), (words) => RUNS_CLI.test(words.join(' ')))) ran = one;
+        else if (onlyRuns(ranIn(one.name, one.input), (words) => RUNS_CLI.test(words.join(' ')))) ran = one;
       } else {
         if (named.length === 1) owner = named[0]!.id;
         doubt ||= 'The app does not know which command started it: it stands here by its time.';
@@ -1618,7 +1615,7 @@ class Builder {
         this.leaf(c, 'refused', wants(c.name, c.input), { by: 'user', state: 'failed', tags: ['decision', 'problem'], rows: { chatId, ranges: [[c.seq, c.last]], calls: [c.callId] } });
         continue;
       }
-      const alike = isReading(c.kind) ? 'reads' : c.kind === 'file' ? `f ${editedFile(c.input, c.end?.diffs)}` : c.kind === 'tool' ? `t ${c.name}` : `c ${commandOf(c.input)}`;
+      const alike = isReading(c.kind) ? 'reads' : c.kind === 'file' ? `f ${editedFile(c.name, c.input, c.end?.diffs)}` : c.kind === 'tool' ? `t ${c.name}` : `c ${ranIn(c.name, c.input)}`;
       const key = `${c.owner} ${alike}`;
       const g = groups.get(key);
       if (g) g.push(c);
@@ -1648,19 +1645,19 @@ class Builder {
       const kept = g.slice(-MANY_CALLS);
       const rows: TrailRows = { chatId: all.chatId, ranges: [[kept[0]!.seq, kept.reduce((max, c) => Math.max(max, c.last), 0)]], calls: kept.map((c) => c.callId) };
       const state: TrailState = running ? 'working' : !end.end ? 'stopped' : bad.has(end) ? 'failed' : 'done';
-      const partly = first.kind === 'commit' && !g.some((c) => c.end?.ok) && g.some((c) => c.end) && mayHaveCommitted(commandOf(first.input));
+      const partly = first.kind === 'commit' && !g.some((c) => c.end?.ok) && g.some((c) => c.end) && mayHaveCommitted(ranIn(first.name, first.input));
       const change = partly || (['commit', 'file'].includes(first.kind) && g.some((c) => c.end?.ok));
       const x: Partial<TrailStep> = { state, ms: running ? null : took, rows, tags: [...(change ? (['change'] as const) : []), ...(bad.size ? (['problem'] as const) : [])], ...(g.length > 1 ? { count: g.length } : {}), ...(g.some(inBackground) ? { background: true as const } : {}) };
       const notes = [...(kept.length < g.length ? [`Only the last ${MANY_CALLS} are shown here.`] : []), ...(end.end?.ok && bad.has(end) ? ['Its output says that it failed. The command around it ended without an error.'] : []), ...(partly ? ['It failed, but a part of it may be done: a commit, merge or push came before its end.'] : [])];
       if (notes.length) x.notes = notes;
       if (first.kind === 'file') {
         const lines = linesOf(g.flatMap((c) => c.end?.diffs ?? []));
-        this.leaf(first, 'file', editedFile(first.input, first.end?.diffs), { ...x, ms: null, ...(lines.added || lines.removed ? { lines } : {}) });
+        this.leaf(first, 'file', editedFile(first.name, first.input, first.end?.diffs), { ...x, ms: null, ...(lines.added || lines.removed ? { lines } : {}) });
       } else if (first.kind === 'tool') {
         const [, server, tool] = /^mcp__(.+?)__(.+)$/.exec(first.name) ?? [];
         this.leaf(first, 'tool', tool ? `${tool} (${server})` : first.name, x);
       } else {
-        const text = bareCommand(commandOf(first.input));
+        const text = bareCommand(ranIn(first.name, first.input));
         this.leaf(first, first.kind === 'commit' ? 'commit' : 'command', first.kind === 'commit' ? text : script(text), x);
       }
     }
@@ -1673,11 +1670,12 @@ class Builder {
     const { chatId } = owner;
     const step = stepId(chatId, c.seq);
     if (isShell(c.name)) {
-      const command = commandOf(c.input);
-      const { run_in_background: behind, Cwd } = toolArgs(c.input);
+      const command = ranIn(c.name, c.input);
+      const behind = toolArgs(c.input).run_in_background;
+      const cwd = folderIn(c.name, c.input);
       return this.facts.command({
         chatId, by: chatId, agent: owner.kind === 'agent' ? owner.id : null, seq: c.seq, at: c.at, text: command, said: script(command.replace(GOES_THERE, '')), live, step, own: own || c.kind === 'look',
-        ...(typeof Cwd === 'string' && Cwd ? { cwd: Cwd } : {}),
+        ...(cwd ? { cwd } : {}),
         // A command of agy that does not say how it ended is not known to have worked.
         end: c.end && { ms: c.end.ms, ok: c.end.ok && !exitCode(c.end.text), text: c.end.text, behind: behind === true || wentOn(c.end.text) || (c.name === 'run_command' && c.end.ok && exitCode(c.end.text) === null) },
       }).bad;
@@ -1685,7 +1683,7 @@ class Builder {
     if (/^E(?:nter|xit)Worktree$/.test(c.name)) this.facts.moves(chatId, owner.kind === 'agent' ? owner.id : null, c.seq);
     if (!c.end) return false;
     const { ok, text } = c.end;
-    const path = c.kind === 'file' ? editedFile(c.input, c.end.diffs) : '';
+    const path = c.kind === 'file' ? editedFile(c.name, c.input, c.end.diffs) : '';
     const like = path ? `f ${plainPath(path)}` : `t ${chatId} ${c.name}`;
     // What an edit was for, another one of the same file does not say.
     this.facts.try({ key: `${like} ${JSON.stringify(c.input)}`, like, other: path ? 'The file was changed later' : 'It worked later with another input', ms: c.end.ms, ok, kind: path ? 'file' : 'tool', text: path || wants(c.name, c.input), why: failLine(text), chatId, step });

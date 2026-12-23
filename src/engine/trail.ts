@@ -4,7 +4,8 @@ import type { Chat, Id, IsoTime, Message, Task, TaskTime, Trail, TrailDetail, Tr
 import { shorten } from '../shared/checks.js';
 import { ownWords, withoutNote } from '../shared/own-words.js';
 import { briefly, buildTrail, trailDetail, type TrailSource } from '../shared/trail.js';
-import { isShell, plainPath } from '../shared/trail-summary.js';
+import { isShell } from '../shared/request.js';
+import { plainPath } from '../shared/trail-summary.js';
 import { askingOf } from './lookers.js';
 import { lengthOf, unpacked } from './packed.js';
 import type { Store } from './store.js';
