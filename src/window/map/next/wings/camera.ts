@@ -3,7 +3,7 @@
 import { farKey, farY } from './beyond';
 import { bend } from './calm';
 import { bounds, layout } from './layout';
-import { isCut, isWhole, rests, those, type Edge } from './edge';
+import { isBare, isCut, isWhole, rests, those, type Edge } from './edge';
 import { calm, clamp, level, mix, one, wide, type Chat, type Focus, type Gaps, type Look, type Model, type Msg } from './model';
 import type { Id } from '../../../../shared/protocol';
 import { HEAD } from '../hands/places';
@@ -344,7 +344,8 @@ export function look(m: Model): boolean {
     const way = wayBack(m);
     if (way) goOver(m, way);
   }
-  const to = m.auto ? wanted(m) : (m.aim ?? (answered && withoutGaps(m, answered)));
+  let to = m.auto ? wanted(m) : (m.aim ?? (answered && withoutGaps(m, answered)));
+  if (m.side && !m.held && fill(m, to ?? [m.k, m.tx, m.ty])) to = m.aim;
   if (m.auto && to && !m.byName) {
     const [k] = to;
     const other = !m.cut && m.loose <= 0 && (!isRead(m, k) || (k < 0.86 && (m.level < 2 || steps(k) < m.KF || headFor(m, k) > m.head * 1.05)));
@@ -373,7 +374,7 @@ export function look(m: Model): boolean {
 export function byHand(m: Model): void {
   if (m.held) m.held.rest = false;
   m.shows = null;
-  m.auto = m.chosen = false;
+  m.auto = m.chosen = m.fills = false;
   m.aim = m.back = m.answered = null;
   m.still = 0;
 }
@@ -479,6 +480,21 @@ function follow(m: Model): void {
   else if (t) reveal(m, Math.max(t.a.X, t.b.X), (t.a.Y + t.b.Y) / 2, half(m), covered);
   const far = m.beyond.find((f) => farKey(f) === id);
   if (far) reveal(m, far.here.X, farY(far), half(m), covered);
+}
+// Beside an open side the map is never empty: with no card in sight comes what is open, else the card nearest to there. at: where he
+// looks as soon as the map stands. Says true when it moved.
+function fill(m: Model, at: Look): boolean {
+  const bare = isBare(m, at);
+  const may = m.fills || m.auto;
+  m.fills = !bare;
+  if (!bare || !may) return false;
+  const [k, tx, ty] = at;
+  const far = (c: Chat) => Math.hypot(c.X * k + tx - (m.VW - m.side) / 2, c.Y * k + ty - m.VH / 2);
+  const isHere = (id: string) => m.byId.has(id.replace(/^done:/, '')) || m.talks.has(id) || m.beyond.some((f) => farKey(f) === id);
+  const id = [m.sel, m.stands].find((x) => x && isHere(x)) ?? m.chats.filter((c) => c.vis > 0.5).reduce((a, b) => (far(b) < far(a) ? b : a)).id; // not one that is leaving
+  show(m, id, m.side);
+  follow(m);
+  return !m.auto;
 }
 // wide, high: half of its width and height on the map.
 function reveal(m: Model, x: number, y: number, wide: number, covered: number, high = 0): void {

@@ -377,6 +377,8 @@ export interface Model {
   aim: Look | null;
   back: { auto: boolean; look: Look } | null;
   shows: { id: string; covered: number } | null; // what was opened, until it stands clear of the side
+  stands: Id | null; // what is open at the side has no place on the map: the chat that stands for it, as the one that suggested a task
+  fills: boolean; // the map may move by itself when no card is in sight beside the side: until he moves it to free ground himself
   seen: [number, number, number, number] | null; // what was ever in sight since it was fitted: the map does not breathe
   step: { right: number; below: boolean }; // how it makes room for the words at the top left
   top: { right: number; bottom: number };
@@ -418,7 +420,7 @@ export interface Model {
 
 export function newModel(v: Values, measure: Model['measure'], now: number): Model {
   return {
-    shows: null,
+    shows: null, stands: null, fills: true,
     v, measure, now, him: { x: 0, y: 0, X: 0, Y: 0 }, hisX: null, hisY: null, chats: [], roots: [], agents: [], talks: new Map(), beyond: [], far: [], farMore: 0, older: [], order: [], opened: null, mid: null, laid: null, stood: new Map(), rooms: new Map(), dropped: null, places: new Map(), bunches: [], joins: new Set(), naming: null, held: null, stays: null, hand: new Set(), picked: new Set(), unfolded: null, first: null, offline: false, byId: new Map(), VW: 1400, side: 0, VH: 900, F: 0, k: 1, tx: 0, ty: 0, auto: true, chosen: false, answered: null, tried: { news: '', wait: 0 }, byName: null, turned: 0, cut: false, short: false, tight: false, focus: null, near: 1, aim: null, back: null,
     seen: null, step: { right: 0, below: false }, top: { right: 0, bottom: 0 }, rows: 0, told: null, rowsOf: null, recount: false, fresh: false, counted: { news: '', key: '', now: -Infinity, clock: -Infinity }, lost: -Infinity, free: null, loose: 0, still: 0, low: 0, swift: 0, level: 0, KF: 1, Z: 1, head: 34, alive: false, moving: false, clock: 0, dt: 0, trips: [], hov: null, keyed: false, sel: null, names: false, newest: new Map(), loud: new Set(), sayings: new Map(), lettering: null, joined: null, hits: [], gone: [],
   };

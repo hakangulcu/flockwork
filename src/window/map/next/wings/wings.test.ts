@@ -815,6 +815,62 @@ it.each([[1728, 1117], [1440, 900], [1020, 700]])('brings what was opened clear 
     }
 });
 
+it('beside an open side the map is never empty: with no card in sight comes what is open, else the nearest one, and with one in sight nothing moves', () => {
+  const SIDE = 700;
+  const seen = (m: Model) => {
+    drawn(m);
+    const at = (c: Chat) => c.x * m.k + m.tx;
+    return m.chats.filter((c) => c.inside > 0.5 && at(c) > 0 && at(c) < m.VW - SIDE).map((c) => c.id);
+  };
+  const beside = (which: Case, w = 1440, h = 900) => {
+    const m = open(dayOf(which, NOW), w, h);
+    rest(m);
+    const before = view(m);
+    m.side = SIDE; // a suggested task, or a list: nothing of it is on the map
+    rest(m);
+    return { m, before };
+  };
+  for (const [which, w, h] of [['alone', 1440, 900], ['three', 1440, 900], ['three', 1728, 1117], ['many', 1054, 739]] as const) {
+    const { m, before } = beside(which, w, h);
+    expect([which, w, seen(m).length > 0]).toEqual([which, w, true]);
+    // Shut again, it is as it was.
+    m.side = 0;
+    unreveal(m);
+    rest(m);
+    expect(view(m)).toEqual(before);
+  }
+  const { m, before } = beside('led');
+  expect([seen(m), view(m)]).toEqual([['l'], before]);
+  // The chat that suggested the open task.
+  const asked = open(dayOf('three', NOW), 1440, 900);
+  asked.stands = 'a';
+  asked.side = SIDE;
+  rest(asked);
+  expect(seen(asked)).toContain('a');
+  // He moves the map away himself: it stays, until another thing opens at the side.
+  pan(asked, -3000, 0);
+  rest(asked);
+  expect(seen(asked)).toEqual([]);
+  asked.fills = true;
+  rest(asked);
+  expect(seen(asked)).toContain('a');
+});
+
+it('the chat that is open comes back into sight when the others move it away while its side stands open', () => {
+  const day = dayOf('three', NOW);
+  const m = open(day, 1440, 900);
+  m.sel = 'c';
+  m.side = 700;
+  press(m, 'c', 700);
+  const { x, y } = corner(m, m.byId.get('c') as Chat);
+  const far = Object.fromEntries(m.chats.map((c) => [c.id, { x: corner(m, c).x + 2000, y: corner(m, c).y + 1500 }]));
+  put(m, day, far);
+  const c = m.byId.get('c') as Chat;
+  expect(corner(m, c)).toEqual({ x: x + 2000, y: y + 1500 });
+  const [left, right] = [(c.x - half(m)) * m.k + m.tx, (c.x + half(m)) * m.k + m.tx];
+  expect([left >= 23, right <= 1440 - 700 - 23]).toEqual([true, true]);
+});
+
 it('brings the card he pressed clear of the sentence at the top left', () => {
   for (const day of ['led', 'swarm'] as const) {
     const m = open(dayOf(day, NOW), 1440, 900);
