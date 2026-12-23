@@ -7,16 +7,48 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import readline from 'node:readline';
 import { WebSocket } from 'ws';
+import type { ConnectionInfo, OrchestratorBridge } from '../../src/main/bridge.js';
 import { PROTOCOL_VERSION, type AccountLimits, type AppState, type Chat, type ChatAgent, type EngineEvent, type EngineReady, type Id, type Message, type TranscriptEvent, type WindowCommandBody } from '../../src/shared/protocol.js';
 
 const DIST = path.resolve(import.meta.dirname, '../../dist');
-// The window without Electron: what its preload script would give it.
-const BRIDGE = `<script>{
+// The window without Electron: what its preload script would give it. It has the type of the real one, so that nothing the window
+// calls is missing. The page gets it as text: it uses nothing from outside itself.
+const bridge = (): OrchestratorBridge => {
   const none = () => () => {};
-  const connection = async () => { for (;;) { const r = await (await fetch('/connection')).json(); if (r) return r; await new Promise((f) => setTimeout(f, 300)); } };
-  const no = async () => { throw new Error('Not in the real test.'); };
-  window.orchestrator = { connection, setRunningCount() {}, setUnsaved() {}, notify() {}, setNeedsYou() {}, onNotesOff: none, onReader: none, lastRun: async () => null, onOpenChat: none, onEngineState: none, retryEngine() {}, useDemo() {}, pickFolder: async () => null, onNewBuild: none, orchCommand: no, shellLines: no, pathOf: () => '', restart() {} };
-}</script>`;
+  const no = async () => {
+    throw new Error('Not in the real test.');
+  };
+  return {
+    times: undefined,
+    connection: async () => {
+      for (;;) {
+        const now = (await (await fetch('/connection')).json()) as ConnectionInfo | null;
+        if (now) return now;
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      }
+    },
+    setRunningCount() {},
+    setUnsaved() {},
+    notify() {},
+    setNeedsYou() {},
+    onNotesOff: none,
+    onReader: none,
+    lastRun: async () => null,
+    onOpenChat: none,
+    onEngineState: none,
+    retryEngine() {},
+    useDemo() {},
+    pickFolder: async () => null,
+    onNewBuild: none,
+    orchCommand: no,
+    shellLines: no,
+    pathOf: () => '',
+    zoom: () => 1,
+    setZoom() {},
+    restart() {},
+  };
+};
+const BRIDGE = `<script>window.orchestrator = (${bridge})()</script>`;
 const TYPES: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
 
 export class TestApp {
