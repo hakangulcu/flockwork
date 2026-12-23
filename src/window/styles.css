@@ -1,6 +1,10 @@
 /* The screens: where things stand. How a part looks is in components/parts.css; the values come from look.css. */
 body{display:flex;flex-direction:column;overflow:hidden}
-#root,.whole{display:contents}.whole[hidden]{display:none}
+#root{display:contents}.whole{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0}
+/* Behind the small window it keeps its size (App.tsx), so all in it stays as it was, also where he had scrolled to. It stands
+   far outside: nothing of it is drawn, and a terminal that nobody sees does not draw by itself. Not content-visibility:hidden: with
+   a terminal in it the page crashes (Electron 45). */
+.whole:is([inert],[data-held]){position:fixed;top:0;left:0;flex:none}.whole[inert]{left:-30000px;visibility:hidden}
 html{scrollbar-color:var(--line) transparent}
 .note{color:var(--second);font-size:var(--small)}.err{color:var(--stuck);font-size:var(--small)}.warn{color:var(--needs);font-size:var(--small)}
 .lnk{color:var(--link)}.lnk:hover{text-decoration:underline}

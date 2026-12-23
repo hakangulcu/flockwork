@@ -78,10 +78,12 @@ export function keepPlaces(win: Win, screens: { all(): Place[]; at(p: Place): Pl
     write();
   };
   let shown: Kind | null = null;
+  let full = false; // it was in full screen before it got small
   const look = () => {
     const is = isNow();
     if (is === shown) return;
     shown = is;
+    if (is === 'whole') full = false; // he made it whole himself: it does not go back into full screen
     win.setAlwaysOnTop(is === 'small' && kept.pin);
     looks(is);
   };
@@ -116,22 +118,23 @@ export function keepPlaces(win: Win, screens: { all(): Place[]; at(p: Place): Pl
     moved = setTimeout(() => !drags && keep(), MOVED_MS); // the left edge moves it too
   });
   win.on('resize', look);
+  win.on('leave-full-screen', look); // it can come out as narrow as it was in there
 
-  let full = false; // it was in full screen before it got small
   const go = (to: Kind): void => {
+    // Beside another window in full screen it can be narrow, and shows the small page there: the whole one has no room.
     if (win.isFullScreen()) {
-      if (to === 'whole') return;
-      full = true;
+      const small = win.getBounds().width < SMALL_BELOW;
+      if (small === (to === 'small')) return;
+      full = !small;
       win.once('leave-full-screen', () => go(to));
       return win.setFullScreen(false);
     }
     if (isNow() === to) return;
+    const back = to === 'whole' && full;
     keep();
     put(to);
     keep();
-    if (to === 'small' || !full) return;
-    full = false;
-    win.setFullScreen(true);
+    if (back) win.setFullScreen(true);
   };
   return {
     go,

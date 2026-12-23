@@ -130,8 +130,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    // Without a width it is hidden, behind the small window: it stays as it was.
-    const look = () => el.clientWidth && setSize((was) => (was.w === el.clientWidth && was.h === el.clientHeight ? was : { w: el.clientWidth, h: el.clientHeight }));
+    const look = () => setSize((was) => (was.w === el.clientWidth && was.h === el.clientHeight ? was : { w: el.clientWidth, h: el.clientHeight }));
     look();
     const ro = new ResizeObserver(look);
     ro.observe(el);

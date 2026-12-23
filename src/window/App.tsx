@@ -42,6 +42,7 @@ import { passedOn, type TrustAsk } from './trust';
 import { Model, STILL_READING, awaitsAnswer, goesOnNow, isRunning, readNow, withoutProject } from './model';
 import { wholeTask } from './trail';
 import type { PaletteAction } from './palette';
+import { shutMenus } from './escape';
 import { focusBack as keysBack, keepFocus } from './focus';
 import { heldAgain, matchShortcut, turnsWindow, type Shortcut } from './shortcuts';
 import { SmallWait, SmallWindow } from './small/SmallWindow';
@@ -70,7 +71,7 @@ import { tabOf, type Tab } from './state/tab';
 import { LOG_HEIGHT, NARROW, NO_TREE, clampSize, logLimits, mapWidth, sideLimits, sideWidthOf, usePanelSize, useShown } from './state/sizes';
 import { CARD_LINES, LoadLines, PANEL_LINES, type Loader } from './state/transcript';
 import { RequestButton } from './components/AllowButton';
-import { Actions, Button, Empty, MessageBar } from './components/parts';
+import { Actions, Button, Empty, MessageBar, bringDialogsBack, putDialogsAway } from './components/parts';
 
 interface OpenTrail {
   of: TrailOf;
@@ -91,6 +92,9 @@ const NextHome = lazy(() => import('./home-new/HomeNew').then((m) => ({ default:
 const NextProjects = lazy(() => import('./projects/ProjectsPage').then((m) => ({ default: m.ProjectsPage })));
 const NextMap = lazy(() => import('./map/next/hands').then((m) => ({ default: m.MapNext })));
 const LATELY = 12 * 3600_000;
+const SETTLES_MS = 150; // the window has its size again, and the zoom that goes with it
+const OTHER_MS = 700; // it got another size than it had
+const NOT_MS = 2000; // it did not change
 const TOAST_MS = 6000; // also how long Undo works
 
 // lookedAt: when the demo's user last looked.
@@ -143,6 +147,13 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   // Below 640 points it is the small window. The whole one stays behind it as it was drawn last, and nothing there gets another size.
   const [small, setSmall] = useState(() => isSmall(innerWidth, bridge?.zoom()));
   const behind = useRef<React.ReactNode>(null);
+  const wholeSize = useRef<{ width: number; height: number } | undefined>(undefined);
+  // It keeps that size from before the window changes until it is as wide again: the browser lays the page out once before it tells
+  // of a new size, and he would lose the place where he reads.
+  const [held, setHeld] = useState(false);
+  const innerWas = useRef([0, 0]);
+  const comes = useRef(false); // he asked for it, so it comes at the size that it had
+  const [arrived, setArrived] = useState(!small); // the whole one is there, with what he came for: only then does he see what is open in it
   const keysWere = useRef<Element | null>(null); // what had the keys in the whole one, for when he comes back
   const [bodyHeight, setBodyHeight] = useState(() => innerHeight);
   const [logSize, setLogSize] = usePanelSize('log');
@@ -180,7 +191,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const [taking, setTaking] = useState(false);
   // Whose agents show, whatever tab is chosen, and which of them; null: all.
   const [agentOf, setAgentOf] = useState<{ chatId: Id; agentId: Id | null } | null>(null);
-  const looking = settings || small ? null : openChat; // not while Settings lie over it, nor behind the small window
+  const looking = settings || small || !arrived ? null : openChat; // not while Settings lie over it, nor behind the small window
   openChatRef.current = looking;
   const shownChat = useRef(openChat); // also while Settings lie over it
   shownChat.current = openChat;
@@ -272,7 +283,12 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     const r = () => {
       const is = isSmall(innerWidth, bridge?.zoom());
       const set = () => (setSmall(is), is || setWidth(innerWidth));
-      if (is && !was) keysWere.current = document.activeElement;
+      if (is && was === false) {
+        shutMenus();
+        keysWere.current = document.activeElement;
+        putDialogsAway();
+      }
+      if (was && !is && !comes.current) setHeld(false); // he drags its edge
       if (was === null || is === was) set();
       else flushSync(set); // in the first picture of the new size
       was = is;
@@ -285,10 +301,17 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     };
   }, [bridge]);
 
+  const wholeBox = useCallback((el: HTMLDivElement | null) => {
+    if (!el) return;
+    const ro = new ResizeObserver(() => el.inert || el.dataset.held || (wholeSize.current = { width: el.offsetWidth, height: el.offsetHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   // The room between the top bar and the status bar: what the Messages panel shares with the map.
   const bodyRef = useCallback((el: HTMLDivElement | null) => {
     if (!el) return;
-    const ro = new ResizeObserver(() => el.clientHeight && setBodyHeight(el.clientHeight));
+    const ro = new ResizeObserver(() => setBodyHeight(el.clientHeight));
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
@@ -509,12 +532,32 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     if (!small || !bridge) return then?.();
     next.current = then ?? null;
     if (by) pressedAway(by);
+    comes.current = true;
     bridge.setSmall(false);
   };
   const toSmall = (by?: By) => {
     if (by) pressedAway(by);
-    bridge?.setSmall(true);
+    if (small || !bridge) return;
+    comes.current = false;
+    innerWas.current = [innerWidth, innerHeight];
+    flushSync(() => setHeld(true));
+    bridge.setSmall(true);
   };
+  useEffect(() => {
+    if (small || !held) return;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const look = () => {
+      clearTimeout(t);
+      const [width, height] = innerWas.current;
+      t = setTimeout(() => ((comes.current = false), setHeld(false)), !comes.current ? NOT_MS : innerWidth === width && innerHeight === height ? SETTLES_MS : OTHER_MS);
+    };
+    look();
+    addEventListener('resize', look);
+    return () => {
+      clearTimeout(t);
+      removeEventListener('resize', look);
+    };
+  }, [small, held]);
   const wholeRef = useRef(toWhole);
   wholeRef.current = toWhole;
   useEffect(() => bridge?.onOpenChat((id) => wholeRef.current(() => openRef.current(id))), [bridge]);
@@ -522,12 +565,14 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   useLayoutEffect(() => {
     document.documentElement.toggleAttribute('data-small', small);
     windowCame();
-    if (small) return;
+    if (small) return setArrived(false);
+    bringDialogsBack();
     const then = next.current;
     next.current = null;
     if (then) then();
     else keysBack(keysWere.current);
     keysWere.current = null;
+    setArrived(true); // drawn anew before anything counts as looked at
   }, [small]);
   const turn = useRef(() => {});
   turn.current = () => (small ? toWhole() : toSmall());
@@ -543,10 +588,23 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     return () => removeEventListener('keydown', key, true);
   }, [bridge]);
   const onSmallRow = (r: Row, by: By) => {
-    for (const chatId of r.isNew ? r.marks : []) void conn.send({ type: 'mark_read', chatId }).catch(() => {});
-    const { thing } = r;
-    toWhole(() => (thing.kind === 'task' ? openTask(thing.id) : NEXT ? openThing(thing) : thing.kind === 'agent' ? open(thing.chatId) : thing.kind === 'chat' && open(thing.id)), by);
+    const thing: Thing = !NEXT && r.thing.kind === 'agent' ? { kind: 'chat', id: r.thing.chatId } : r.thing;
+    toWhole(() => {
+      opening.current = { thing, marks: r.opens };
+      if (thing.kind === 'task') openTask(thing.id);
+      else if (NEXT) openThing(thing);
+      else if (thing.kind === 'chat') open(thing.id);
+    }, by);
   };
+  // Read is only what he has in front of him: once it is open, not with the press.
+  const opening = useRef<{ thing: Thing; marks: Id[] } | null>(null);
+  useEffect(() => {
+    const o = opening.current;
+    if (small) opening.current = null;
+    if (!o || small || settings || !sameThing(NEXT ? side.shown : sel ? (sel.startsWith('t:') ? { kind: 'task', id: sel.slice(2) } : { kind: 'chat', id: sel }) : null, o.thing)) return;
+    opening.current = null;
+    for (const chatId of o.marks) if (!marking.current.has(chatId)) void conn.send({ type: 'mark_read', chatId }).catch(() => {});
+  });
   // After a dialog, the new chat arrives with the next state update: open it then.
   const openSoon = (id: Id) => setTimeout(() => openRef.current(id), 50);
 
@@ -1169,7 +1227,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   const around = (is: React.ReactNode, front?: React.ReactNode) => (
     <>
       <Behind value={small}>
-        <div className="whole" hidden={small}>
+        <div className="whole" inert={small} data-held={held || undefined} style={small || held ? wholeSize.current : undefined} ref={wholeBox}>
           {is}
         </div>
       </Behind>

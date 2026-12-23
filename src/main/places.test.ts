@@ -112,4 +112,25 @@ it('leaves full screen to get small, and goes back into it', () => {
   expect([win.full, win.at.width, win.front]).toEqual([false, 320, true]);
   places.go('whole');
   expect([win.full, win.at, win.front]).toEqual([true, WHOLE, false]);
+  // He drags the small one wide again himself: then it does not go back into full screen the next time.
+  places.go('small');
+  win.drag({ x: 500, width: 1300 });
+  win.setFullScreen(false);
+  places.go('small');
+  places.go('whole');
+  expect(win.full).toBe(false);
+});
+
+it('beside another window in full screen, where it has less than 640 points, it leaves full screen for the whole one', () => {
+  const { win, places } = open(WHOLE);
+  win.full = true;
+  win.setBounds({ x: 0, width: 500, height: 1100 });
+  expect(win.front).toBe(false);
+  places.go('whole');
+  expect([win.full, win.at, win.front]).toEqual([false, WHOLE, false]);
+  // It leaves full screen by itself, as narrow as it was there.
+  win.full = true;
+  win.setBounds({ width: 500 });
+  win.setFullScreen(false);
+  expect(win.front).toBe(true);
 });

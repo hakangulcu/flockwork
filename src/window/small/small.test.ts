@@ -78,6 +78,20 @@ describe('who stands where', () => {
     expect(Object.values(shows(fresh).rows).flat().some((r) => r.name === 'Fresh')).toBe(false);
   });
 
+  it('a row for the news of several chats of a task: a press marks only the one that opens, Seen marks all', () => {
+    const { s } = day('usual');
+    const name = 'Weight limits per country';
+    const task = s.app!.tasks.find((t) => t.name === name)!;
+    const coder = s.app!.chats.find((c) => c.id === task.coderChatId)!;
+    const other = { ...coder, id: 'other', name: 'Tester', isCoder: false, parentId: null };
+    const row = (ready: string[]) => shows(reduce(s, { type: 'chat', chat: other }), ready).rows.done.find((r) => r.name === name)!;
+    for (const ready of [[], [task.id]]) {
+      const r = row(ready);
+      expect(r.marks.toSorted()).toEqual([coder.id, 'other'].toSorted());
+      expect(r.opens).toHaveLength(1);
+    }
+  });
+
   it('what failed or was stopped does not count as finished', () => {
     const { s } = day('broken');
     expect(words(shows(s), 'seen')).toBe('8 finished and seen, 1 failed, 1 stopped');
@@ -148,6 +162,13 @@ describe('the press that changes the window', () => {
   it('a press that began too early does not end as one that counts', () => {
     const began = run(came(shut('pointer', 0), 0), 700, ['pointerdown', 'mousedown']);
     expect(run(began.was, 5000, ['pointerup', 'mouseup', 'click']).no).toEqual(['pointerup', 'mouseup', 'click']);
+  });
+  it('after a second press that was refused, the next click counts again, also when that press never came to its end', () => {
+    const second = run(came(shut('pointer', 0), 0), 100).was;
+    expect(refuses(second, { type: 'click', by: 'pointer' }, 3000).no).toBe(false);
+    expect(refuses(second, { type: 'click', by: 'key' }, 200).no).toBe(false); // Return on a button is no second press of the mouse
+    const lost = run(came(shut('pointer', 0), 0), 100, ['pointerdown', 'mousedown']).was;
+    expect(refuses(lost, { type: 'click', by: 'pointer' }, 60_000).no).toBe(false);
   });
   it('lets him write at once, and lets go when the other window does not come', () => {
     const now = came(shut('key', 0), 0);

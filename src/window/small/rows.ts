@@ -26,7 +26,8 @@ export interface Row {
   title: string; // whole, each on its own line
   label: string; // for a screen reader
   thing: Thing;
-  marks: Id[]; // the chats that he has seen with it
+  marks: Id[]; // the chats that he has seen with it, all of them: it can stand for the results of several
+  opens: Id[]; // those whose result a press on it shows
 }
 export interface FootLine {
   key: string;
@@ -93,12 +94,12 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
     return chats.some((c) => c.state === 'account_limit') && !chats.some((c) => isWorking(c) || c.state === 'starting');
   };
 
-  const row = (p: Piece, x: Pick<Row, 'key' | 'is' | 'word' | 'time' | 'thing'> & { asks?: Id; more: string[]; says: string[]; isNew?: boolean; marks?: Id[] }): Row => {
-    const { asks, more, says, isNew = false, marks = [], ...rest } = x;
+  const row = (p: Piece, x: Pick<Row, 'key' | 'is' | 'word' | 'time' | 'thing'> & { asks?: Id; more: string[]; says: string[]; isNew?: boolean; marks?: Id[]; opens?: Id[] }): Row => {
+    const { asks, more, says, isNew = false, marks = [], opens = [], ...rest } = x;
     const who = whoOf(before, p, asks);
     const vendor = who ? vendorOf(before, who) : p.vendor;
     return {
-      ...rest, isNew, marks, vendor, project: p.project.name, name: p.name,
+      ...rest, isNew, marks, opens, vendor, project: p.project.name, name: p.name,
       title: cutTo([p.project.name, p.name, ...whoseOf(before, p, who), ...more].filter(Boolean).join('\n'), LONG),
       label: [!single && p.project.name, p.name, vendor && NAMES[vendor], ...says].filter(Boolean).join(', '),
     };
@@ -147,6 +148,8 @@ export function smallOf(model: Model, before: Model, merges: Merges, opened: Rea
           key: p.key, is: shown.is, isNew: news.length > 0, word, time: word && !single ? '' : when,
           thing: p.ready ? { kind: 'task', id: p.ready.taskId } : asks && !news.length ? { kind: 'chat', id: asks } : shown.thing,
           marks: [...new Set(news.flatMap((x) => x.marks))],
+          // The side of a task shows the one result of the task, not that of each of its chats.
+          opens: (p.ready ? [p.out] : [shown]).flatMap((x) => (x.isNew ? x.marks : [])),
           more: [asks ? ended.get(asks)! : `${bad || 'Finished'} ${when === 'Yesterday' ? 'yesterday' : when}`],
           says: [bad ? bad.toLowerCase() : 'finished', news.length ? 'new' : '', left.toLowerCase(), left ? '' : when],
         }),

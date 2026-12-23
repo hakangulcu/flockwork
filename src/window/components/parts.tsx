@@ -1,12 +1,11 @@
 // The parts every screen is put together from. Their look is in parts.css, in the named values of look.css; ?parts in the
 // demo shows them all. A part takes what its HTML element takes (title, disabled, onClick, ref …) besides what is listed.
 // Beside the main button of a group stand text buttons: one `filled` per group.
-import { useCallback, useContext, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type ReactNode, type Ref } from 'react';
+import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type ReactNode, type Ref } from 'react';
 import type { Account } from '../../shared/protocol';
 import { useEscape } from '../escape';
 import { focusBack } from '../focus';
 import type { Shape } from '../model';
-import { Behind } from '../small/now';
 import { Icon, Mark, accColor, type IconName } from './icons';
 
 const cx = (...names: (string | false | null | undefined)[]) => names.filter(Boolean).join(' ');
@@ -289,6 +288,25 @@ export function Row({ lead, name, children, end, title, picked, onOpen }: { lead
   );
 }
 
+// The open dialogs, the one on top last. An open one takes all presses and keys, wherever it is drawn: while the small window
+// shows they are put away, and come back as they were, with the keys where he had them.
+const open: HTMLDialogElement[] = [];
+let away: { all: HTMLDialogElement[]; keys: Element | null; caret: [number | null, number | null] | null } | null = null;
+export function putDialogsAway(): void {
+  const keys = document.activeElement;
+  const field = keys instanceof HTMLTextAreaElement || (keys instanceof HTMLInputElement && keys.selectionStart !== null);
+  away ??= { all: open.filter((d) => d.open), keys, caret: field ? [keys.selectionStart, keys.selectionEnd] : null };
+  for (const d of away.all.toReversed()) d.close();
+}
+export function bringDialogsBack(): void {
+  const { all, keys, caret } = away ?? { all: [], keys: null, caret: null };
+  away = null;
+  for (const d of all) if (!d.open) d.showModal();
+  if (!(keys instanceof HTMLElement) || !all.at(-1)?.contains(keys)) return;
+  keys.focus({ preventScroll: true });
+  if (caret) (keys as HTMLTextAreaElement).setSelectionRange(...caret);
+}
+
 // Over the window until it is shut: with Escape, its cross, or ref.current.close(). `onClose` comes after each.
 export function Dialog({ ref, title, wide, className, onClose, children, ...rest }: Omit<ComponentPropsWithRef<'dialog'>, 'title' | 'onClose' | 'ref'> & {
   ref?: Ref<HTMLDialogElement>;
@@ -301,22 +319,18 @@ export function Dialog({ ref, title, wide, className, onClose, children, ...rest
   useImperativeHandle(ref, () => own.current!, []);
   const close = useRef(onClose);
   close.current = onClose;
-  const behind = useContext(Behind); // the small window shows: an open dialog would take all presses there
-  const away = useRef(false);
   useEffect(() => {
     const d = own.current!;
-    if (behind) (away.current = d.open), d.close();
-    else if (away.current) (away.current = false), d.showModal();
-  }, [behind]);
-  useEffect(() => {
-    const d = own.current!;
-    if (!d.open) d.showModal();
+    open.push(d);
+    if (away) away.all.push(d);
+    else if (!d.open) d.showModal();
     // Ready to be filled in: the first control below the head, not the cross in it.
     if (d.querySelector(':scope>header')) [...d.querySelectorAll<HTMLElement>(':is(input,select,textarea,button):enabled')].find((x) => !x.closest('header'))?.focus();
-    const shut = () => away.current || close.current();
+    const shut = () => d.open || away?.all.includes(d) || close.current(); // the event comes a little after, when it may be back already
     d.addEventListener('close', shut);
     return () => {
       d.removeEventListener('close', shut);
+      for (const list of [open, away?.all ?? []]) if (list.includes(d)) list.splice(list.indexOf(d), 1);
       focusBack(from.current);
     };
   }, []);
