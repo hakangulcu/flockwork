@@ -9,7 +9,7 @@ import { wanted } from './camera';
 import { closes, isClear, rests } from './edge';
 import { foldedWords } from './layout';
 import { NAMES, calm, isLive, level, mix, one, wide, type Agent, type Chat, type Colour, type Look, type Model, type Msg, type Talk } from './model';
-import { elsewhere, half, inLine, hisX, hisY, leadCurves, lineY, ownFrom, talkCurves, winged, type Curve } from './paths';
+import { elsewhere, half, inLine, hisX, hisY, lastBend, leadCurves, lineY, ownFrom, talkCurves, winged, type Curve } from './paths';
 import { width, wrap } from './text';
 import { cap, isLarge, lastOf, latest, leadOf, plural, saying, short, since, when } from './world';
 
@@ -259,7 +259,7 @@ const oneRow = (m: Model, s: string, colour: Colour = 'ink3', weight = 400, y = 
 // Words of an order stand beside this part only: beside the rest they would be read as those of another chat.
 export const ownPart = (m: Model, c: Chat): Line => {
   const way = leadCurves(m, c);
-  return lineOf(`own|${c.id}`, way.slice(ownFrom(way)));
+  return lineOf(`own|${c.id}`, way.slice(ownFrom(m, c, way)));
 };
 
 // One of the two lies outside the window: who, as one says it beside the time of a message.
@@ -320,7 +320,7 @@ function itemsOf(m: Model, known: Known, talks: readonly TalkLine[], wires: Read
   function* beforeCard(m: Model, c: Chat): Iterable<Way> {
     const [wing, y, way] = [winged(m, c, 'L'), lineY(c), leadCurves(m, c)];
     const right = wing ? c.x - c.bow.L - 14 : c.x - H - 26;
-    const [from, end] = [way[ownFrom(way)]![0], way.at(-1)!];
+    const [from, end] = [way[lastBend(way)]![0], way.at(-1)!];
     if (Math.abs(end[6] - c.x + H) > 1 || Math.abs(end[1] - y) > 1 || Math.abs(end[7] - y) > 1) return; // it comes in elsewhere
     const w = Math.min(wing ? mix(m, 228, 290) : mix(m, 240, 330), right - hisX(m) - one(m, 'him-r') - (m.roots.length > 3 ? 58 : Math.abs(y - hisY(m)) < 1 ? 40 : wide(m, 'fork') + 14), right - from - 14);
     if (w < 100) return;

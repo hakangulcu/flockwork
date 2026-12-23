@@ -106,7 +106,10 @@ export function closed(m: Model, c: Chat): [x0: number, y0: number, x1: number, 
   const all: [number, number, number, number] = [c.x - H, c.y - h, c.x + H, c.y + h];
   if (!closes(m) || m.byName) return all;
   const [x, y] = [(v: number) => (v - m.tx) / m.k, (v: number) => (v - m.ty) / m.k];
-  const [x0, y0] = [Math.max(all[0], x(SIDE)), Math.max(all[1], y(isTopped(m, c) ? m.top.bottom + OPENS : SIDE))];
+  const x0 = Math.max(all[0], x(SIDE));
+  let y0 = Math.max(all[1], y(isTopped(m, c) ? m.top.bottom + OPENS : SIDE));
+  // Its first row has no room there (paint.ts): the card opens above its name.
+  if (y0 > all[1] && !stands(m, (all[1] + 22) * m.k + m.ty, (all[1] + 33) * m.k + m.ty, c)) y0 = Math.max(y0, all[1] + 39 - 6 * m.Z);
   return [x0, y0, Math.max(x0, Math.min(all[2], x(rightOf(m) - SIDE))), Math.max(y0, c.shut?.y1 ?? Math.min(all[3], y(m.VH - SHUT)))];
 }
 
@@ -132,6 +135,8 @@ export const those = (m: Model, edge: Edge): { x0: number; y0: number; x1: numbe
 
 // Down to where the band at the top lies over what begins at x0.
 export const roof = (m: Model, x0: number): number => (isLoose(m) && isUnder(m, x0) ? m.top.bottom + BAND : 0);
+// How high something that lies on the map may begin: clear of the sentence.
+export const highest = (m: Model, x0: number): number => (isUnder(m, x0) ? m.top.bottom + OPENS : 8);
 // Whether all of a question stands where he can read and press it: not under a band, not beside the window, not under the open side.
 export function isClear(m: Model, x0: number, y0: number, x1: number, y1: number, covered: number): boolean {
   return x0 >= 0 && x1 <= m.VW - covered && y0 >= roof(m, x0) && y1 <= m.VH - (isLoose(m) ? MIDDLE : 0);

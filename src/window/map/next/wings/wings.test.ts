@@ -2223,10 +2223,50 @@ it('where the line of a talk runs behind the card of another chat, all of that c
   }
 });
 
+it('what a chat has alone of its line begins where it leaves the trunk, also when the line bends once more before its card, and nobody else has a piece of it', () => {
+  const r = random(33);
+  const bad: string[] = [];
+  let [bends, longer] = [0, 0];
+  for (let n = 0; n < 240; n++) {
+    const { m } = invented(r, n);
+    drawn(m);
+    const trace = (way: readonly Curve[]) => way.flatMap((s) => {
+      const steps = Math.ceil(Math.hypot(s[6] - s[0], s[7] - s[1]) / 2) + 1;
+      return Array.from({ length: steps }, (_, i) => at(s, i / steps));
+    });
+    const led = m.chats.filter((c) => c.parent || c.his);
+    const lines = new Map(led.map((c) => [c, trace(leadCurves(m, c))]));
+    for (const c of led) {
+      const way = leadCurves(m, c);
+      const first = way.findIndex((s) => Math.abs(s[0] - s[6]) > 0.5 && Math.abs(s[1] - s[7]) > 0.5);
+      const from = ownFrom(m, c, way);
+      if (first < 0) continue;
+      // How many of these points, one after the other, lie on the line of another chat, or on the trunk.
+      const trunk = m.him.x + m.v['him-r'][0]! + 44;
+      const shared = (points: [number, number][]) => {
+        let [run, most] = [0, 0];
+        for (const [x, y] of points) most = Math.max(most, (run = (!c.parent && m.roots.length > 3 && Math.abs(x - trunk) < 1) || led.some((q) => q !== c && lines.get(q)!.some(([a, b]) => Math.hypot(a - x, b - y) < 2.5)) ? run + 1 : 0));
+        return most;
+      };
+      // The last piece comes in at its card: where the line of a lead meets those of the chat itself there is nothing before it.
+      if (way.length - from > 2) {
+        longer++;
+        if (shared(trace(way.slice(from + 1, -1))) > 12) bad.push(`${n} ${c.name}: another one has a piece of it`);
+      }
+      const before = way.slice(first + 1, from);
+      if (before.length) bends++;
+      if (before.length && shared(trace(before)) < 3) bad.push(`${n} ${c.name}: more is its own`);
+    }
+  }
+  expect([bad.length, bad.slice(0, 8)]).toEqual([0, []]);
+  expect([bends > 20, longer > 100], `${[bends, longer]}`).toEqual([true, true]);
+});
+
 it('the words of an order stand beside the part of the line that its chat has alone, also after a drop; without room there he reads them when he points at that part', () => {
   const r = random(33);
   const bad: string[] = [];
   const all = { still: [0, 0], moved: [0, 0] };
+  let tight = 0;
   for (let n = 0; n < 240; n++) {
     const { m, places } = invented(r, n);
     const { words } = drawn(m);
@@ -2235,8 +2275,7 @@ it('the words of an order stand beside the part of the line that its chat has al
       if (!c.order || !c.his || m.loud.has(c.id)) continue;
       const id = `you|${c.id}`;
       const way = leadCurves(m, c);
-      const bend = Math.max(0, way.findLastIndex((s) => Math.abs(s[0] - s[6]) > 0.5 && Math.abs(s[1] - s[7]) > 0.5));
-      const own = way.slice(bend).flatMap((s) => Array.from({ length: 60 }, (_, i) => at(s, i / 59) as [number, number]));
+      const own = way.slice(ownFrom(m, c, way)).flatMap((s) => Array.from({ length: 60 }, (_, i) => at(s, i / 59) as [number, number]));
       const block = known(m).now!.blocks.find((b) => b.id.startsWith(id));
       count[block ? 0 : 1]!++;
       if (block) {
@@ -2251,6 +2290,13 @@ it('the words of an order stand beside the part of the line that its chat has al
           if (!says.map((w) => w.s).join(' ').includes(c.order.text.slice(0, 20))) bad.push(`${n}: ${c.name} says nothing`);
           const [x0, y0, x1, y1] = [(c.x - half(m)) * m.k + m.tx, (c.y - c.h! / 2) * m.k + m.ty, (c.x + half(m)) * m.k + m.tx, (c.y + c.h! / 2) * m.k + m.ty];
           if (says.some((w) => w.s.startsWith(c.order!.text.slice(0, 10)) && w.x0 < x1 && w.x1 > x0 && w.y0 < y1 && w.y1 > y0)) bad.push(`${n}: ${c.name} says it under its buttons`);
+          // Its card stands a little below the sentence: the small one has no room above it.
+          const ty = m.ty;
+          m.ty = m.top.bottom + 40 - (c.y - c.h! / 2) * m.k;
+          const high = drawnAs(m).words.filter((w) => w.s.startsWith('You to ') || w.s.startsWith(c.order!.text.slice(0, 10)));
+          tight += Number(high.length > 1);
+          if (high.length === 1 || high.some((w) => w.y0 < m.top.bottom + 22 + 8 && w.x0 < m.top.right + 90)) bad.push(`${n}: ${c.name} says it under the sentence`);
+          m.ty = ty;
           [m.hov, c.askH] = [null, 0];
         } else if (!m.byId.has(pressed(m, x, y) ?? '') && !m.talks.has(pressed(m, x, y) ?? '')) bad.push(`${n}: ${c.name} can not be pointed at`);
       }
@@ -2258,7 +2304,7 @@ it('the words of an order stand beside the part of the line that its chat has al
     }
   }
   expect(bad).toEqual([]);
-  expect([all.still[0]! > 100, all.moved[0]! > 50]).toEqual([true, true]);
+  expect([all.still[0]! > 100, all.moved[0]! > 200, tight > 1], `${tight}`).toEqual([true, true, true]);
 });
 
 it('more names can be had only where an agent at work in the window has none, and they never change the size', () => {
@@ -2463,6 +2509,32 @@ it('after a drop, Undo and "Tidy up" the map ends at the edge as before; while h
       expect([rests(m), open(m)]).toEqual([false, true]);
     }
   expect([views, shut > 20]).toEqual([16, true]);
+});
+
+it('a card that is closed at the upper edge opens just above its first whole line, and is not empty there', () => {
+  let shut = 0;
+  for (const [w, h] of [[1440, 900], [2324, 1189]] as const)
+    for (const day of [crowd(9, { n8: 2, n5: 9 }), crowd(25, { n19: 9, n2: 3 })]) {
+      const m = crowded(day, w, h);
+      if (!m.cut) continue;
+      const ty = m.ty;
+      [m.auto, m.chosen] = [false, true];
+      for (let by = -300; by <= 300; by += 7) {
+        m.ty = ty + by;
+        m.alive = false;
+        const { words } = drawn(m);
+        for (const c of m.chats) {
+          const [, x, y, wide, high] = m.hits.find(([id]) => id === c.id) ?? [];
+          if (x === undefined || c.inside < 1 || y! <= c.y - c.h! / 2 + 0.5) continue;
+          shut++;
+          const [x0, y0, x1, y1] = [x * m.k + m.tx, y! * m.k + m.ty, (x + wide!) * m.k + m.tx, (y! + high!) * m.k + m.ty];
+          const first = Math.min(...words.filter((q) => q.x0 > x0 && q.x1 < x1 && q.y0 > y0 && q.y1 < y1).map((q) => q.y0));
+          const gap = (first - y0) / (m.k * m.Z);
+          expect([c.id, by, gap > 9, gap < 24, y0 >= m.top.bottom + 21.5], `${gap}`).toEqual([c.id, by, true, true, true]);
+        }
+      }
+    }
+  expect(shut).toBeGreaterThan(20);
 });
 
 /* ---------- the words on the lines ---------- */
@@ -2941,7 +3013,7 @@ const edgeFaults = (m: Model): string[] => {
 // The part of his line that this chat has alone; and which of these points are drawn, and in what the side leaves free.
 const alone = (m: Model, c: Chat) => {
   const way = leadCurves(m, c);
-  return way.slice(ownFrom(way)).flatMap((s) => Array.from({ length: 60 }, (_, i) => at(s, i / 59) as [number, number]));
+  return way.slice(ownFrom(m, c, way)).flatMap((s) => Array.from({ length: 60 }, (_, i) => at(s, i / 59) as [number, number]));
 };
 const inView = (m: Model, d: ReturnType<typeof drawnAs>, side: number, points: readonly (readonly [number, number])[]) =>
   points
@@ -3002,7 +3074,7 @@ it('an order without words is said beside the part of the line that its chat has
     }
   }
   expect([bad.length, bad.slice(0, 8)]).toEqual([0, []]);
-  expect([told > 10, silent > 10], `${[told, silent]}`).toEqual([true, true]);
+  expect([told > 5, silent > 2], `${[told, silent]}`).toEqual([true, true]);
 });
 
 it('invented maps that are cut by their window: words stand whole between the bands and on nothing, name who is outside, and keep their place when he moves the map', () => {

@@ -5,7 +5,7 @@ import { farKey } from './beyond';
 import { foundPlace } from '../../../model';
 import { BUNCH, OLDER, howMany, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
-import { closed, closes, ends, farOut, isCut, isLoose, isSeen, rests, rightOf, seat, stands } from './edge';
+import { closed, closes, ends, farOut, highest, isCut, isLoose, isSeen, rests, rightOf, seat, stands } from './edge';
 import { HALVES, NAMES, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Talk } from './model';
 import { agentCurve, at, half, leadCurves, ownFrom, part, tripCurves, type Curve } from './paths';
 import { isBeside, lineOf, meets, over, seenOn, type Box } from './beside';
@@ -149,7 +149,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       if (!sets.has(key)) sets.set(key, { alpha, ways: [] });
       const failed = c.t.st.k === 'failed';
       if (failed || c.t.st.k === 'limit') {
-        const n = ownFrom(way);
+        const n = ownFrom(m, c, way);
         own.push({ alpha, way: way.slice(n), failed });
         if (n) sets.get(key)!.ways.push(way.slice(0, n));
       } else sets.get(key)!.ways.push(way);
@@ -934,7 +934,11 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const h = rows.reduce((n, r) => n + r[3], 22);
     const [sx, sy] = [X(x0), Y(y0)];
     const free = rightOf(m); // the side lies over the rest
-    const whole = (x: number, y: number) => [clamp(x, 8, Math.max(8, free - w - 8)), clamp(y, 8, Math.max(8, m.VH - h - 60))] as const;
+    const whole = (x: number, y: number) => {
+      const left = clamp(x, 8, Math.max(8, free - w - 8));
+      const least = highest(m, left);
+      return [left, clamp(y, least, Math.max(least, m.VH - h - 60))] as const;
+    };
     // The buttons of a card lie over all that is drawn here, so no place on such a card: at the other side, else above or below it.
     const under = ([x, y]: readonly [number, number]) => m.chats.find((c) => (c.folded ? c.askF : c.askH) && x < X(c.x + half(m)) && x + w > X(c.x - half(m)) && y < Y(c.y + c.h! / 2) && y + h > Y(c.y - c.h! / 2));
     const [right, left] = [whole(sx + 14, sy - h / 2), whole(sx - 14 - w, sy - h / 2)];

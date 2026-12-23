@@ -274,8 +274,48 @@ function kept(m: Model, id: string, find: () => Curve[]): Curve[] {
   return way ?? find();
 }
 
-// What a chat has alone of its line: the last bend and what follows, also of one that he moved. A line without a bend is all its own.
-export const ownFrom = (way: readonly Curve[]): number => Math.max(0, way.findLastIndex((s) => Math.abs(s[0] - s[6]) > 0.5 && Math.abs(s[1] - s[7]) > 0.5));
+const isBend = (s: Curve): boolean => Math.abs(s[0] - s[6]) > 0.5 && Math.abs(s[1] - s[7]) > 0.5;
+// Without what comes before it the line goes level to its card.
+export const lastBend = (way: readonly Curve[]): number => Math.max(0, way.findLastIndex(isBend));
+// What a chat has alone of its line begins at the bend where that leaves the trunk, or the line of another chat; so it can have more
+// bends before the card. A line without a bend is all its own.
+export function ownFrom(m: Model, c: Chat, way: readonly Curve[]): number {
+  let own = lastBend(way);
+  for (let i = own - 1; i >= 0; i--) {
+    if (!isBend(way[i]!)) continue;
+    if (way.slice(i + 1, own).some((s) => isShared(m, c, s))) break;
+    own = i;
+  }
+  return own;
+}
+// Whether this level or upright piece of its line lies on the trunk or on the line of another chat. One that only crosses it does not.
+function isShared(m: Model, c: Chat, s: Curve): boolean {
+  if (!c.parent && m.roots.length > 3 && Math.abs(s[0] - s[6]) < 1 && Math.abs(s[0] - forkX(m)) < 2) return true;
+  const n = Math.ceil(Math.hypot(s[6] - s[0], s[7] - s[1]) / 3);
+  for (const q of m.chats) {
+    if (q === c || (!q.parent && !q.his) || q.vis <= 0.3) continue;
+    const others = leadCurves(m, q).filter((o) => Math.min(o[0], o[6]) < Math.max(s[0], s[6]) + 3 && Math.max(o[0], o[6]) > Math.min(s[0], s[6]) - 3 && Math.min(o[1], o[7]) < Math.max(s[1], s[7]) + 3 && Math.max(o[1], o[7]) > Math.min(s[1], s[7]) - 3);
+    if (!others.length) continue;
+    for (let i = 0, run = 0; i <= n; i++) {
+      const p = at(s, n ? i / n : 0);
+      run = others.some((o) => lies(o, p)) ? run + 1 : 0;
+      if (run > Math.min(4, n)) return true;
+    }
+  }
+  return false;
+}
+function lies(s: Curve, [x, y]: Pt): boolean {
+  const n = isBend(s) ? 12 : 1;
+  let [a, b] = [s[0], s[1]];
+  for (let i = 1; i <= n; i++) {
+    const [p, q] = i === n ? [s[6], s[7]] : at(s, i / n);
+    const [dx, dy] = [p - a, q - b];
+    const u = clamp(((x - a) * dx + (y - b) * dy) / (dx * dx + dy * dy || 1), 0, 1);
+    if (Math.hypot(a + u * dx - x, b + u * dy - y) < 2.5) return true;
+    [a, b] = [p, q];
+  }
+  return false;
+}
 // While he slides along the left edge his lines change with each move of the map, and nobody keeps them.
 export const leadCurves = (m: Model, c: Chat): Curve[] => (m.hisX !== null && !c.parent ? lead(m, c) : kept(m, c.id, () => lead(m, c)));
 function lead(m: Model, c: Chat): Curve[] {
