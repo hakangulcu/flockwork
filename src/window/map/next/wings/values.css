@@ -38,7 +38,8 @@
 .wings-top p{overflow:clip;overflow-clip-margin:1px;display:flex;flex-wrap:wrap;column-gap:22px}
 .wings-top p>*{position:relative}.wings-top p>*+*::before{content:"·";position:absolute;left:-13px;color:var(--c-ink2)}
 .wings-top button{pointer-events:auto}
-.wings-tools{position:absolute;right:28px;bottom:20px;z-index:4;display:flex;gap:2px;height:32px;color:var(--c-ink2)}
+/* beside an open side they stand in what it leaves free (--covered: px), in two rows where one has no room */
+.wings-tools{position:absolute;right:calc(28px + var(--covered,0px));bottom:20px;z-index:4;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:2px;max-width:calc(100% - 56px - var(--covered,0px));color:var(--c-ink2)}
 .wings-tools button{min-width:32px;height:32px;padding:0 8px;border-radius:8px;text-align:center}.wings-tools button:hover{background:var(--c-hover,var(--c-line));color:var(--c-ink)}
 .wings-names{margin-left:14px}
 /* what lies outside the window, in the row of the tools: nothing lies on the map itself */

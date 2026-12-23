@@ -6,7 +6,7 @@
 //   camera.ts  how one looks at it     paint.ts   draws all of it        values.css   every size, distance and time by name
 // It draws while something moves, and rests otherwise.
 import { NOBODY_WAITS } from '../../../counts';
-import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type Ref } from 'react';
+import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { events, type MapState } from '../../../../shared/map-data';
 import type { Id, TranscriptEvent } from '../../../../shared/protocol';
 import type { Thing } from '../../../side/thing';
@@ -364,9 +364,10 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   const named = useRef<(t: Thing | null) => string | null>(idOf);
   named.current = (t) => idOf(t?.kind === 'task' ? leadOf(app, t.id) : t);
   const sel = named.current(opened);
+  const stands = (opened?.kind === 'task' && !sel && app.tasks.find((t) => t.id === opened.id)?.suggestedBy) || null;
   useLayoutEffect(() => {
     const m = model.current!;
-    m.sel = sel;
+    [m.sel, m.stands] = [sel, stands];
     // Who was pressed unfolds; the one before folds up.
     const o1 = sel ? m.byId.get(sel) : undefined;
     const chat = o1?.is === 'agent' ? o1.chat : o1;
@@ -378,8 +379,9 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     m.joined = joinedTo(m, sel);
     if (!sel) unreveal(m);
     else if (sideWidth) show(m, sel, sideWidth);
+    if (sideWidth) m.fills = true;
     wake();
-  }, [sel, sideWidth, wake]);
+  }, [sel, stands, sideWidth, wake]);
 
   useEffect(() => {
     const el = canvas.current!;
@@ -587,7 +589,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
   for (const [c] of asking) c.inShort = wantsInShort?.(c.id) ?? '';
   if (m) for (const c of m.chats) if ((c.askH || c.askF) && !asking.some(([x]) => x === c)) c.askH = c.askF = 0;
   return (
-    <div ref={root} className="wings" data-free={free || undefined}>
+    <div ref={root} className="wings" data-free={free || undefined} style={{ '--covered': `${!m || m.VW - sideWidth < 100 ? 0 : sideWidth}px` } as CSSProperties}>
       <canvas ref={canvas} style={{ width: '100%', height: '100%' }} aria-hidden="true" />
       <Reach ref={reach} bodies={bodies} asked={asked} opened={sel} onPoint={pointKey} onOpen={open} onMenu={menuAt} onBack={blank} />
       {asking.map(([c, x]) => (

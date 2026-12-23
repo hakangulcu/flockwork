@@ -2,7 +2,7 @@
 // words stand whole or not at all, a card is closed at the edge, and one that is more than half outside goes. No question can be
 // answered there. In px of the window, except where it says so.
 import { farY } from './beyond';
-import { ease, one, type Chat, type Far, type Model, type Shut } from './model';
+import { ease, one, type Chat, type Far, type Look, type Model, type Shut } from './model';
 import { elsewhere, forkX, half, leadCurves, moved, winged } from './paths';
 import { firstOf, wrap } from './text';
 
@@ -128,6 +128,13 @@ export function outside(m: Model): { edge: Edge; n: number }[] {
   const all = [...m.chats.filter((c) => c.vis > 0.5).map((c) => edgeOf(m, c)), ...far.filter((f, i) => far.findIndex((q) => q.id === f.id) === i && far.every((q) => q.id !== f.id || q.edge)).map((f) => f.edge)];
   for (const e of all) if (e) out.set(e, (out.get(e) ?? 0) + 1);
   return [...out].filter(([, n]) => n).map(([edge, n]) => ({ edge, n }));
+}
+// Whether no card at all is in sight when he looks at it so, with everybody at his place.
+export function isBare(m: Model, [k, tx, ty]: Look): boolean {
+  const chats = m.chats.filter((c) => c.vis > 0.5).map((c) => ({ ...c, x: c.X, y: c.Y }));
+  const then = { ...m, k, tx, ty, chats };
+  then.short = isShort(then);
+  return chats.length > 0 && chats.every((c) => edgeOf(then, c) !== null);
 }
 // Which chats these are, as they stand on the map.
 export const those = (m: Model, edge: Edge): { x0: number; y0: number; x1: number; y1: number }[] => [
