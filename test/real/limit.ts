@@ -24,7 +24,8 @@ export async function makeLimitedAccount(configDir: string): Promise<LimitedAcco
   fs.mkdirSync(configDir, { recursive: true });
   const env = { ANTHROPIC_BASE_URL: url, CLAUDE_CODE_OAUTH_TOKEN: 'made-up-token-for-a-local-stand-in', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' };
   fs.writeFileSync(path.join(configDir, 'settings.json'), JSON.stringify({ env }));
-  fs.writeFileSync(path.join(configDir, '.claude.json'), JSON.stringify({ hasCompletedOnboarding: true }));
+  const state = path.join(configDir, '.claude.json'); // of an earlier run in this folder: with what the user answered there
+  if (!fs.existsSync(state)) fs.writeFileSync(state, JSON.stringify({ hasCompletedOnboarding: true }));
   return { configDir, close: () => (server.closeAllConnections(), void server.close()) };
 }
 
