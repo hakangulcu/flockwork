@@ -1906,6 +1906,34 @@ describe('hand over master', () => {
     await h.waitFor(() => h.turns.some((t) => t.chat === 'Heir' && t.prompt.includes('KID-ANSWER')), 'the heir reads it');
   });
 
+  it.each(['its CLI has already', 'its running ask_many holds'])('of a master in a turn: a note that %s stays with it, as it is the one that reads it', async (where) => {
+    h = await startHarness({ askWaitMs: 5_000 });
+    await h.setup({ Old: 'Claude Work', Heir: 'Claude Work', Peer: 'Claude Personal', Slow: 'Claude Personal' });
+    const slow = gate();
+    let got = '';
+    h.scripts.set('Peer', () => new Promise<string>(() => {}));
+    h.scripts.set('Slow', () => slow.promise.then(() => 'ok'));
+    h.scripts.set('Old', async (_p, ctx) => {
+      const job = (chat: string) => ({ chat, message: 'job', reason: 'x', summary: 'x' });
+      if (where === 'its CLI has already') await ctx.call('tell', job('Peer'));
+      got = (await ctx.call('ask_many', { asks: where === 'its CLI has already' ? [job('Slow')] : [job('Peer'), job('Slow')] })).text;
+      return 'ok';
+    });
+    await say('Old', 'go');
+    await h.waitFor(() => ['Peer', 'Slow'].every((n) => h.engine.snapshot().messages.some((m) => m.to === h.chat(n).id && m.status === 'delivered')), 'both work');
+    h.proc('Peer').emit({ type: 'exit', code: 1, error: 'boom' });
+    const notes = () => h.engine.snapshot().messages.filter((m) => m.kind === 'note' && m.text.includes('"Peer" crashed'));
+    await h.waitFor(() => notes()[0], 'the note');
+    await h.cmd({ type: 'hand_over_master', fromChatId: h.chat('Old').id, toChatId: h.chat('Heir').id });
+    slow.open();
+    await h.waitFor(resultOf('Old'), 'Old ends its turn');
+    await say('Heir', 'take over');
+    await h.waitFor(resultOf('Heir'), 'Heir works');
+    expect(notes()).toMatchObject([{ to: h.chat('Old').id, status: 'delivered' }]);
+    expect([...h.proc('Old').sentNow, got].join()).toContain('"Peer" crashed');
+    expect(h.turns.find((t) => t.chat === 'Heir')!.prompt).not.toContain('"Peer" crashed');
+  });
+
   it('of a master in a turn: its asks to chats of the user stay with it, and the heir is told', async () => {
     const { slow, old, turnsOf, handOver } = await oldAsksSlow(true);
     await handOver();
@@ -3314,6 +3342,43 @@ describe('a message that waits', () => {
     const { prompt } = await h.waitFor(() => turnsOf('Lead').at(-1)?.prompt.endsWith('go on') && turnsOf('Lead').at(-1), 'Lead goes on');
     expect(prompt).toContain('Your ask to "Worker" was lost when the app closed');
     expect(once(prompt, 'the long job')).toBe(true);
+  });
+
+  it('one answer to an ask from before a quit and to a new one is read once: as the result of the call that waits for it', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Worker: 'Claude Personal' });
+    h.claude.silent = true; // Worker's CLI has the ask and gives no sign of work on it
+    h.scripts.set('Worker', never);
+    h.scripts.set('Lead', async (_p, ctx) => (await ctx.call('ask', { chat: 'Worker', message: 'count the rows' })).text);
+    await send('Lead');
+    await h.waitFor(() => turnsOf('Worker')[0], 'Worker has it');
+    await end('a quit', 'Lead');
+    h.scripts.set('Worker', () => '42 rows');
+    h.scripts.set('Lead', async (p, ctx) => (p.endsWith('again') ? (await ctx.call('ask', { chat: 'Worker', message: 'and the columns?' })).text : 'ok'));
+    await send('Lead', 'again');
+    expect(await h.waitFor(() => turnsOf('Lead')[0]?.result, 'the answer')).toBe('42 rows');
+    expect(turnsOf('Worker')[0]!.prompt).toMatch(/count the rows[^]*and the columns\?/);
+    await settle();
+    await send('Lead', 'next');
+    expect((await h.waitFor(() => turnsOf('Lead')[1], 'the next turn')).prompt).toBe('next');
+    expect(h.engine.snapshot().messages.filter((m) => m.kind === 'answer').map((m) => m.status)).toEqual(['delivered', 'delivered']);
+  });
+
+  it('an heir gets no note that it never replied to what the old master told it', async () => {
+    h = await startHarness();
+    await h.setup({ Lead: 'Claude Work', Worker: 'Claude Personal' });
+    h.scripts.set('Worker', (_p, ctx) => (ctx.emit({ type: 'works' }), never()));
+    h.scripts.set('Lead', async (_p, ctx) => (await ctx.call('tell', { chat: 'Worker', message: 'the port moved' })).text);
+    await send('Lead');
+    await h.waitFor(() => turnsOf('Lead')[0]?.result && status('the port moved')[0] === 'delivered', 'Worker read it');
+    await end('a quit', 'Lead');
+    expect(notesTo('Lead').map((m) => m.text)).toEqual([expect.stringContaining('before "Worker" had replied to your message')]);
+    await h.cmd({ type: 'hand_over_master', fromChatId: h.chat('Lead').id, toChatId: h.chat('Worker').id });
+    h.scripts.set('Worker', () => 'ok');
+    await send('Worker', 'take over');
+    const { prompt } = await h.waitFor(() => turnsOf('Worker')[0], 'Worker takes over');
+    expect(prompt).toContain('The user handed you the master role of "Lead"');
+    expect(prompt).not.toContain('had replied to your message');
   });
 
   it.each<End>(['a quit', 'an engine crash', 'a stop', 'a crash of the chat'])('what a turn was given waits again when the CLI had not begun to work on it before %s', async (how) => {
