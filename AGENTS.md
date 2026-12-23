@@ -37,7 +37,7 @@ npm run app -- --demo                                         # the app with inv
 | `src/engine/store.ts` | the database and its migrations |
 | `src/window/` | the window: `home-new/`, `projects/`, `map/next/`, `side/` are its pages, `calm/` the shared look |
 | `src/shared/says.ts`, `src/window/counts.ts` | the words for each state, and who counts as waiting or at work |
-| `src/main/`, `src/orch/` | the Electron part, and the `orch` command |
+| `src/main/`, `src/orch/` | the Electron part, and the `flockwork` command (it was called `orch` before) |
 | `test/` | tests of the whole engine; tests of one file stand beside that file |
 
 ## What must not break

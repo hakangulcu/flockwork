@@ -56,7 +56,7 @@ Only `version` is needed. What is left out has no rule.
 
 ## What happens
 
-- **Something is not allowed.** The app does not do it, and says which rule of the company says so: for you, for other chats, for `orch`, and for imported chats. A chat in a mode that is not allowed any more goes to the next one that asks more.
+- **Something is not allowed.** The app does not do it, and says which rule of the company says so: for you, for other chats, for the `flockwork` command, and for imported chats. A chat in a mode that is not allowed any more goes to the next one that asks more.
 - **The file cannot be used**, because it is broken, cannot be read, is for a newer version of the app or has a word that the app does not know. No new work starts, and every refusal says why. Turns that run go on, under the last rules that the app could read, and so do the questions that chats asked each other before.
 - **The rules change while a chat works.** Its turn goes on. Its next one starts only if the new rules allow it, also one that the CLI begins by itself or that you type on its screen. Where it needs that, the app first starts its CLI again: what is half typed there and its background tasks end then.
 - **A chat is taken from a folder with rules into a task of another project.** The rules of that folder stay with it, also when it moves to another account.
