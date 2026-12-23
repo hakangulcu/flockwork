@@ -6,12 +6,18 @@ import path from 'node:path';
 import { expect, it, onTestFinished } from 'vitest';
 import { claudeSessions } from './files.js';
 
-function read(lines: object[]) {
+const text = (lines: object[]) => lines.map((l, i) => JSON.stringify({ uuid: `u${i}`, timestamp: `${i}`, ...l })).join('\n');
+// An account's folder, whose chats work in that same folder, and the folder of their files.
+function account(): [root: string, dir: string] {
   const root = realpathSync(mkdtempSync(path.join(os.tmpdir(), 'orch-real-test-')));
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   const dir = path.join(root, 'projects', root.replace(/[^a-zA-Z0-9]/g, '-'));
   mkdirSync(dir, { recursive: true });
-  writeFileSync(path.join(dir, 's.jsonl'), lines.map((l, i) => JSON.stringify({ uuid: `u${i}`, timestamp: `${i}`, ...l })).join('\n'));
+  return [root, dir];
+}
+function read(lines: object[]) {
+  const [root, dir] = account();
+  writeFileSync(path.join(dir, 's.jsonl'), text(lines));
   const [s] = claudeSessions(root, [root], [root]);
   return { end: s!.end, wakes: s!.wakes.map((w) => [w.at, w.order]), prompts: s!.prompts.length };
 }
@@ -34,4 +40,25 @@ it('a report is a turn once, and the notice that the CLI answers by itself neith
 it('before 2.1.354 the notice itself was the report', () => {
   expect(read([...started, notice('a1'), says('waiting'), notice('a2'), says('6')])).toMatchObject({ end: 'answer', wakes: [['2', 'S4'], ['4', 'S4']] });
   expect(read([...started, notice('a1')])).toMatchObject({ end: 'cut' });
+});
+
+it('a chat that moved has only its own lines, though since 2.1.357 its file does not name the one it came from', () => {
+  const [root, dir] = account();
+  const old = [user('Order L1. Read it.'), { type: 'assistant', error: 'rate_limit', message: { model: '<synthetic>', content: [{ type: 'text', text: 'You have hit your limit' }] } }];
+  writeFileSync(path.join(dir, 'z-old.jsonl'), text(old));
+  writeFileSync(path.join(dir, 'a-new.jsonl'), text([...old, user('Order L1. Read it.'), says('A train is late.')]));
+  const all = claudeSessions(root, [root], [root]).map((s) => [s.sessionId, s.prompts.map((p) => p.at), s.end]);
+  expect(all).toEqual([['a-new', ['2'], 'answer'], ['z-old', ['0'], 'limit']]);
+});
+
+it('an agent that the user interrupted was stopped, and one whose file just ends was not', () => {
+  const [root, dir] = account();
+  const agents = path.join(dir, 's/subagents');
+  mkdirSync(agents, { recursive: true });
+  writeFileSync(path.join(dir, 's.jsonl'), text(started));
+  for (const [id, last] of [['a1', user('[Request interrupted by user]')], ['a2', user('its result')], ['a3', says('12')]] as const) {
+    writeFileSync(path.join(agents, `agent-${id}.meta.json`), JSON.stringify({ toolUseId: id, description: id }));
+    writeFileSync(path.join(agents, `agent-${id}.jsonl`), text([user('Count them.'), last]));
+  }
+  expect(claudeSessions(root, [root], [root])[0]!.agents.map((a) => [a.id, a.end])).toEqual([['a1', 'stopped'], ['a2', 'cut'], ['a3', 'answer']]);
 });

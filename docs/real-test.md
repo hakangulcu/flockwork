@@ -27,7 +27,7 @@ The accounts file names two Claude accounts and one Gemini account, by name and 
 - **An order that takes longer than 10 minutes** is given up: its chat is stopped, and the case is "not done".
 - **The limit is made up.** One Claude account is a folder inside `--dir` whose settings send its CLI to a small server of the test, which answers as at a limit. The chat then goes on under your first Claude account.
 - **The check** reads the session files that the CLIs wrote for these chats, and compares them with what a window gets from the engine: chats, subagents, messages, answers, steps, ends. Each fault has the chat, the time and the proof. "Not done" in the table means that a model did something else than it was told, or that the run was stopped: that says nothing about the app. The report also says which model answered in each chat, and names one that was not the planned one.
-- **What does not end** gets a signal, if it is a process that this run started. The report names each of these, and what still runs.
+- **What does not end** gets a signal, if it is a process that this run started. The command of the chat whose process the script kills is ended by the script at once: that CLI cannot do it any more. The report names each of these, and what still runs.
 - **Afterwards** `--dir` has `report.txt` and `report.json`. The report lists what stays on your Mac, with the commands to remove it. The test removes nothing.
 
 While it looks for the chat that runs in a plain terminal, its app also shows your other open chats of these accounts and keeps a copy of their text in `--dir`. It stops looking after these cases.

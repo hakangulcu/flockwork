@@ -135,7 +135,7 @@ Leaves     The CLIs keep the chats of the run in their folders, as always. The r
     say();
 
     /* the run */
-    const repos = makeRepos(path.join(dir, 'repos'), orders);
+    const repos = makeRepos(path.join(dir, 'repos'));
     if (mac) stopUser = await answerTrust(app);
     const own = (dir: string) => dir.startsWith(app.worktrees + path.sep) || Object.values(repos).some((r) => dir === r.path);
     const accountOf = new Map(Object.values(accounts).map((a) => [rootOf(a as Listed), a]));

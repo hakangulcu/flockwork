@@ -226,6 +226,9 @@ export class Runner {
     if (!pid) throw new Error('no process of its own was found for this chat, so none was ended');
     process.kill(pid, 'SIGKILL');
     await this.expects('killed', chat.name, 'the map says that it crashed', () => this.chat(chat.name).state === 'crashed', () => `its process ${pid} was ended, and its card says "${this.chat(chat.name).state}"`);
+    // A CLI that is killed cannot end its command, and the app finds one only below a CLI that lives: what the script did, it clears up.
+    const command = this.commandOf('K1');
+    for (const p of this.deps.processes.look()) if (p.command.includes(command)) process.kill(p.pid, 'SIGTERM');
     await this.give('K2');
   }
 
@@ -248,7 +251,7 @@ export class Runner {
     if (at) {
       const end = () => turnEndAfter(seen.rows.get(id) ?? [], at);
       await this.expects('stopped', name, 'the end of the turn', () => !!end(), () => `its master ended its turn at ${at}, and ${ENDS_MS / 1000} s later the window shows no end of it: its card says "${this.chat(name).state}"`, ENDS_MS);
-      const command = this.order('X1').does.flatMap((step) => ('run' in step ? [step.run] : []))[0]!;
+      const command = this.commandOf('X1');
       const runs = () => processes.look().find((p) => p.command.includes(command));
       if (end()) await this.expects('stopped', name, 'the end of its command', () => !runs(), () => `the window shows the end of its turn at ${end()!.at}, and process ${runs()?.pid}, the command of that turn, still runs 5 s later`, 5_000);
       say(`  The turn of "${name}" was stopped.`);
@@ -355,6 +358,10 @@ export class Runner {
 
   private order(id: string): Order {
     return this.deps.orders.find((o) => o.id === id)!;
+  }
+
+  private commandOf(id: string): string {
+    return this.order(id).does.flatMap((step) => ('run' in step ? [step.run] : []))[0]!;
   }
 
   private chat(name: string): Chat {
