@@ -4,7 +4,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { isRead, readOn, type ReadTo, type Sight } from '../allowGuard';
 import { literal } from '../literal';
-import { inputText } from '../model';
+import { answersTo, inputText, underIt } from '../model';
 import type { ReadWith } from '../requestAbout';
 import { AllowButton, lookedAt } from './AllowButton';
 import { ToolInput } from './writePreview';
@@ -16,7 +16,7 @@ export interface Asked {
   about?: ReadWith; // read with it: a change of it makes the request unread
 }
 // All that he reads of it, as one text.
-export const askedText = ({ tool, input, about }: Asked): string => [tool, inputText(tool, input), about?.place, ...(about?.facts ?? [])].join('\n');
+export const askedText = ({ tool, input, about }: Asked): string => [tool, inputText(tool, input), ...underIt(tool, input), about?.place, ...(about?.facts ?? [])].join('\n');
 
 export interface Reading {
   box(el: HTMLDivElement | null): void;
@@ -61,13 +61,18 @@ export function useRead(asked: Asked | null): Reading {
 // Whether all of it stands in its box without scrolling, also the foot of its last line. Allow takes a press only once it was in sight too.
 export const fits = ({ read }: Reading): boolean => !!read && read.at.full - read.at.height <= 1;
 
-export const About = ({ about }: { about: ReadWith }) => (
-  <div className="about literal">
+export const About = ({ about, under }: { about: ReadWith; under?: boolean }) => (
+  <div className={under ? 'about literal under' : 'about literal'}>
     {[about.place, ...about.facts].filter(Boolean).map((x) => (
       <p key={x}>{literal(x)}</p>
     ))}
   </div>
 );
+
+export function UnderIt({ tool, input }: Pick<Asked, 'tool' | 'input'>) {
+  const lines = underIt(tool, input);
+  return lines.length > 0 && <About under about={{ place: '', facts: lines }} />;
+}
 
 // The box scrolls when all of it does not fit; nothing in it folds. first: on a card it shows only its first lines and does not
 // scroll, so it is read there only when all of it fits.
@@ -78,11 +83,12 @@ export function WholeRequest({ reading, className, first, tool, input, about }: 
       <div>
         {about && <About about={about} />}
         <ToolInput tool={tool} input={input} all />
+        <UnderIt tool={tool} input={input} />
       </div>
     </div>
   );
 }
 
-export function AllowRead({ reading: { read, look }, requestKey, small, onAllow }: { reading: Reading; requestKey: string; small?: boolean; onAllow(): void }) {
-  return <AllowButton small={small} requestKey={`${requestKey} ${read?.turn ?? 0}`} disabled={!isRead(read)} onAllow={() => look() && onAllow()} />;
+export function AllowRead({ reading: { read, look }, tool, requestKey, small, onAllow }: { reading: Reading; tool: string; requestKey: string; small?: boolean; onAllow(): void }) {
+  return <AllowButton small={small} says={answersTo(tool).yes} requestKey={`${requestKey} ${read?.turn ?? 0}`} disabled={!isRead(read)} onAllow={() => look() && onAllow()} />;
 }

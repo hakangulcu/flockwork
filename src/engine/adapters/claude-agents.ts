@@ -23,6 +23,7 @@ interface Agent {
 export class ClaudeAgents {
   private readonly agents = new Map<string, Agent>(); // by the CLI's id
   private readonly calls = new Map<string, { kind: string; description: string; by: string | null }>(); // whose agent has not started yet
+  private readonly early = new Map<string, { callId: string; call?: { kind: string; description: string; by: string | null } }>(); // agents whose call came back before the CLI said that they started
   private readonly timers = new Set<NodeJS.Timeout>();
   private running: string[] = []; // what went on when the last prompt ended, as the CLI said
 
@@ -40,8 +41,15 @@ export class ClaudeAgents {
     if (a) {
       a.returned = true;
       if (a.held) this.known(id!, a, callId);
-    }
+    } else if (id) this.early.set(id, { callId, call: this.calls.get(callId) });
     this.calls.delete(callId);
+  }
+
+  // Whether this SubagentStart is of an agent that no call has announced: a workflow's.
+  uncalled(body: Json): boolean {
+    const kind = String(body.agent_type ?? '');
+    const id = String(body.agent_id);
+    return !this.agents.has(id) && !this.early.has(id) && ![...this.calls.values()].some((c) => !c.kind || c.kind === kind);
   }
 
   // SubagentStart names the agent and its type, not its call: the agent's own file does.
@@ -56,6 +64,13 @@ export class ClaudeAgents {
     }
     const a: Agent = { callId: id, by: null, kind, description: kind, returned: false, working: true, cut: 0, byUser: false, held: [] };
     this.agents.set(id, a);
+    const early = this.early.get(id);
+    if (early) {
+      this.early.delete(id);
+      if (early.call) this.calls.set(early.callId, early.call);
+      a.returned = true;
+      return this.known(id, a, early.callId);
+    }
     const session = String(body.transcript_path ?? '').replace(/\.jsonl$/, '');
     const until = Date.now() + META_MS;
     const look = () => {

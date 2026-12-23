@@ -10,6 +10,7 @@ export interface AllowButtonProps {
   place?: string | number; // row slot/index when in a list, so a shifted row resets the hold
   small?: boolean;
   disabled?: boolean; // its end was not seen yet
+  says?: string; // what it does, where no command is allowed
   onAllow(): void;
 }
 
@@ -67,9 +68,9 @@ function shutBy(el: Element, on: string): boolean {
   return here && isStray(pressed, { x, y, at: Date.now(), on });
 }
 
-export const AllowButton = ({ onAllow, ...rest }: AllowButtonProps) => (
+export const AllowButton = ({ onAllow, says = 'Allow', ...rest }: AllowButtonProps) => (
   <RequestButton kind="filled" title={rest.disabled ? 'Read it to its end first' : undefined} wait={rest.disabled ? undefined : 'Wait a moment before allowing'} onPress={onAllow} {...rest}>
-    Allow
+    {says}
   </RequestButton>
 );
 

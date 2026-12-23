@@ -2,7 +2,7 @@
 // Plain types and a few constants only: no imports, no logic. Both sides import this file.
 // Change it only on purpose, in its own commit, and bump PROTOCOL_VERSION.
 
-export const PROTOCOL_VERSION = 63;
+export const PROTOCOL_VERSION = 64;
 
 // A message can be to or from a chat that the app does not find: the id begins so, and the name that the other side gave follows.
 export const NOT_FOUND = 'not-found:';
@@ -677,8 +677,14 @@ export const GIVE_WORK = 'give_work';
 export const GO_ON = 'go_on';
 // And one: may a chat that has read text from outside give another one work? Only where a rule asks for it (RuleSet.askOutside).
 export const OUTSIDE_WORK = 'outside_work';
-export const OWN_REQUESTS: readonly string[] = [GIVE_WORK, GO_ON, OUTSIDE_WORK];
+// May three or more chats go on that wrote each other RING_MESSAGES messages without a word from the user? And may a chat start
+// its AGENTS_ASK-th agent in this turn, and as many more? The input of these two is { question, more }: lines under the question.
+export const RING_GO_ON = 'ring_go_on';
+export const MORE_AGENTS = 'more_agents';
+export const OWN_REQUESTS: readonly string[] = [GIVE_WORK, GO_ON, OUTSIDE_WORK, RING_GO_ON, MORE_AGENTS];
 export const LOOP_MESSAGES = 20;
+export const RING_MESSAGES = 50;
+export const AGENTS_ASK = 100;
 
 // A message's summary as the chat that gets it reads it: the line after "[From chat …]".
 export const USER_LINE = 'For the user: ';
@@ -1078,7 +1084,7 @@ export interface AppState {
   ownScreen: Record<Provider, boolean>; // this provider's chats that start from now on get a screen of their own
   grokOn: boolean; // the user switched Grok on in the app's data: accounts of it can be added
   codexOn: boolean; // the user switched Codex on in the app's data: accounts of it can be added
-  loopBrake: boolean; // two chats that write to each other LOOP_MESSAGES times without a word from the user wait for it
+  loopBrake: boolean; // two chats that write to each other LOOP_MESSAGES times without a word from the user wait for it, and a ring of more after RING_MESSAGES
   showOpenChats: boolean; // the chats that are open on this Mac show by themselves (Chat.found)
   readsOpenChats?: boolean; // the engine has begun and reads them for the first time, which can take half a minute: more will come
   openWith?: OpenWith; // missing: nothing can be opened from here

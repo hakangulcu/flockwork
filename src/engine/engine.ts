@@ -21,7 +21,10 @@ import {
   GO_ON,
   OUTSIDE_WORK,
   CHAT_TOOLS,
-  LOOP_MESSAGES,
+  MORE_AGENTS,
+  RING_GO_ON,
+  RING_MESSAGES,
+  AGENTS_ASK,
   OWN_REQUESTS,
   USER_LINE,
   accountProblem,
@@ -162,6 +165,7 @@ import { codexFile, codexHome } from './adapters/codex-log.js';
 import { CODEX_OFF, CodexGate } from './codex-gate.js';
 import { accountRefusal, emptyRuleSet, mergeRules, type MergedRules } from './rules.js';
 import { POLICY_FILE, Policy, allowedMode, allowedModel, policyModel } from './policy.js';
+import { AGENTS_CLOSED, AGENTS_LATER, Loops, NO_MORE_AGENTS, Swarm, named, shortName } from './brakes.js';
 import { inOrder, nameKey, nameProblem, plainName, quoteMarkers } from './letters.js';
 import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager, ringTops } from './ranks.js';
 import { APP_QUIT, ENDED_HERE, INTERRUPTED_HERE, OTHER_SESSION, interruptedBy, type TurnCut } from '../shared/cuts.js';
@@ -369,16 +373,25 @@ interface Over {
 }
 
 // A request of the app itself, on the card of `from`. GIVE_WORK: may this Ask first chat give an Auto chat work? GO_ON: may
-// these two go on writing to each other? The other chat's calls then wait on it too: one question for both. OUTSIDE_WORK: may
-// this chat, which has read text from outside, give the other one work?
+// these two go on writing to each other? The other chat's calls then wait on it too: one question for both. RING_GO_ON: the same
+// of three or more. OUTSIDE_WORK: may this chat, which has read text from outside, give the other one work? MORE_AGENTS: may this
+// chat start more agents in its turn? What waits then is the start of an agent.
 interface PairRequest {
   id: string;
   from: Chat;
-  to: Id;
-  tool: typeof GIVE_WORK | typeof GO_ON | typeof OUTSIDE_WORK;
+  to: Id; // of MORE_AGENTS: the chat itself
+  tool: typeof GIVE_WORK | typeof GO_ON | typeof RING_GO_ON | typeof OUTSIDE_WORK | typeof MORE_AGENTS;
+  who?: Set<Id>; // GO_ON and RING_GO_ON: all that may go on, or may not
   question: string;
-  waiting: Set<{ by: Runtime; answer: (said: boolean | 'later' | 'closed') => void }>; // calls that wait for the answer
+  waiting: Set<HeldCall>;
   askers: Map<Runtime, Chat>; // who hears the answer: in such a call, else as a message
+}
+
+type Said = boolean | 'later' | 'closed'; // later: not yet, and the call goes back; closed: nobody will answer
+interface HeldCall {
+  by: Runtime;
+  inside?: boolean; // of an agent of the chat: it waits on when the chat's turn ends or the user writes, as it reads neither
+  answer: (said: Said) => void;
 }
 
 export interface Runtime {
@@ -443,6 +456,7 @@ export interface Runtime {
   turnRefusals: number; // refused permission prompts in the current turn (local accounts stop after 3)
   refusalStopped: boolean; // current turn was stopped after hitting the refusal cap
   contextWarned75: boolean; // 75% local context warning already posted for the current session
+  swarm: Swarm; // the agents that its turn started
   nudged: { turn: number; knew: Map<Id, string> }; // its last nudge: in which turn, and what it has been told of which chat
   live: Map<LiveText['kind'], { text: string | (() => string); sent: string; nr: number; timer: NodeJS.Timeout | null }>; // being written now
 }
@@ -509,17 +523,17 @@ const sameToken = (mine: string, given: string): boolean => {
 };
 
 const PAIR = 'pair-'; // how the ids of the app's own requests start
-const PAIR_GO_ON = `${PAIR}go-on-`; // of those, the GO_ON ones
+const PAIR_GO_ON = `${PAIR}go-on-`; // of those, the GO_ON and RING_GO_ON ones
 const PAIR_OUTSIDE = `${PAIR}outside-`; // and the OUTSIDE_WORK ones
+const PAIR_AGENTS = `${PAIR}agents-`; // and the MORE_AGENTS ones
 // Of such a request that went away without an answer, which its chat may have been promised: for its next turn.
 const closedText = (why: string, requestId: string, question: string): string =>
-  `${why} before the user answered: "${question}" Nothing was sent${
-    requestId.startsWith(PAIR_GO_ON) ? '. If you still need it, send it again.' : requestId.startsWith(PAIR_OUTSIDE) ? ", and the request is closed. Send it again only if the user's order needs it." : ', and the request is closed. If you still need it, ask or tell that chat again: the user is asked again.'
+  `${why} before the user answered: "${question}" ${requestId.startsWith(PAIR_AGENTS) ? 'That agent was not started. If you still need it, start it again.' : 'Nothing was sent'}${
+    requestId.startsWith(PAIR_AGENTS) ? '' : requestId.startsWith(PAIR_GO_ON) ? '. If you still need it, send it again.' : requestId.startsWith(PAIR_OUTSIDE) ? ", and the request is closed. Send it again only if the user's order needs it." : ', and the request is closed. If you still need it, ask or tell that chat again: the user is asked again.'
   }`;
 // In place of the rules a chat was told last: its instructions or its context may hold others than the app has written down. Its
 // next turn then hears the ones of now, also that there are none. No rules text is just a space.
 const RULES_UNSURE = ' ';
-const pairKey = (a: Id, b: Id): string => [a, b].sort().join('|');
 
 const isAbove = (a: Effort, b: Effort): boolean => EFFORTS.indexOf(a) > EFFORTS.indexOf(b);
 // This level on this model, or the nearest one below it that the model offers; its lowest when it offers none below. Null:
@@ -639,13 +653,10 @@ export class Engine {
   private showOpenChats: boolean;
   private readonly opener: Opener | null;
   private readonly contextWindows: Record<string, number>; // by modelKey: the size of its context, as a chat of the app reported last
-  private readonly loopMessages: number;
   // Per-local-account concurrency gate: active chat ids and FIFO queue of waiting chat ids.
   private readonly localActive = new Map<Id, Set<Id>>();
   private readonly localQueue = new Map<Id, Id[]>();
-  // What two chats sent each other since the user's last word to either, or their last "go on"; no: the user said no. By
-  // pairKey. Only in memory: a quit stops every chat, and after it none goes on before the user writes.
-  private readonly loops = new Map<string, { sent: number; no: boolean }>();
+  private readonly loops: Loops;
   private chatsCrossAccount = true;
   private setupCompletedAt: IsoTime | null = null;
   private setupOpenedAt: IsoTime | null = null;
@@ -785,7 +796,7 @@ export class Engine {
     this.setupCompletedAt = this.store.setting('setupCompletedAt') ?? null;
     this.setupOpenedAt = this.store.setting('setupOpenedAt') ?? null;
     this.sharingConsent = parseSharingConsent(this.store.setting('sharingConsent'));
-    this.loopMessages = options.loopMessages ?? LOOP_MESSAGES;
+    this.loops = new Loops(options.loopMessages);
     this.quietMs = options.quietMs ?? QUIET_MS;
     this.quietCheckMs = options.quietCheckMs ?? QUIET_CHECK_MS;
     this.interruptMs = options.interruptMs ?? INTERRUPT_MS;
@@ -2654,6 +2665,7 @@ export class Engine {
         turnRefusals: 0,
         refusalStopped: false,
         contextWarned75: false,
+        swarm: new Swarm(),
         nudged: { turn: 0, knew: new Map() },
         live: new Map(),
       };
@@ -3162,6 +3174,7 @@ export class Engine {
             return null; // its work goes on
           }
         },
+        mayStartAgent: (inside, gone) => this.mayStartAgent(chat, r, inside, gone),
         folderTrust: () => this.folderTrust(chat),
         answersChat: () => r.inTurn && [...r.turnWaiters, ...r.questions, ...r.jobs.filter((j) => j.active).flatMap((j) => j.askers)].some((a) => !a.done),
         saveImage: (_claimedType, base64) => this.images?.trySave(base64) ?? null, // the type comes from the bytes
@@ -4039,7 +4052,7 @@ export class Engine {
   // stays: at the end of a turn, the CLI's requests that outlive it, as its transcript says too. Else what closes is written.
   private clearPermissions(r: Runtime, closes?: string, stays?: string[]): void {
     if (closes) this.leavePairs(r, closes);
-    for (const w of this.heldCalls(r)) w.answer('later');
+    for (const w of this.heldCalls(r)) if (!stays || !w.inside) w.answer('later');
     const chatId = [...this.runtimes].find(([, x]) => x === r)?.[0];
     for (const requestId of r.permissionRequests) {
       if (r.pairs.has(requestId) || stays?.includes(requestId)) continue;
@@ -4055,7 +4068,7 @@ export class Engine {
   }
 
   // The calls of this chat that wait for the user's answer to the app's own requests, also to one on another chat's card.
-  private heldCalls(r: Runtime): { by: Runtime; answer: (said: 'later' | 'closed') => void }[] {
+  private heldCalls(r: Runtime): HeldCall[] {
     return [...this.runtimes.values()].flatMap((x) => [...x.pairs.values()].flatMap((p) => [...p.waiting].filter((w) => w.by === r)));
   }
 
@@ -5334,6 +5347,7 @@ export class Engine {
     // A turn the CLI starts by itself goes on with what an agent of its brought back: the list stays.
     this.endedAgents.into(r.agents, chat.id); // it may have been open elsewhere since
     if (!typed || d.text) {
+      this.newWork(chat, r, all);
       r.agents.nextMessage();
       r.lastCommand.nextMessage();
     }
@@ -5411,6 +5425,14 @@ export class Engine {
       chat.state = 'idle';
       this.saveChat(chat);
     }
+  }
+
+  // The count of its agents starts again, and nobody has to answer for the ones before. Not with the user's own answer about them.
+  private newWork(chat: Chat, r: Runtime, all: Delivery[]): void {
+    if (all.some((q) => q.byApp && q.text === r.swarm.told)) return;
+    const open = [...r.pairs.values()].find((p) => p.tool === MORE_AGENTS);
+    if (open) this.answerPair(r, open.id, true, false, { to: chat, starts: true });
+    r.swarm = new Swarm();
   }
 
   // Hands a message to a chat: at once if it is free, else when its turn ends. Starts the process if needed.
@@ -5915,7 +5937,7 @@ export class Engine {
   }
 
   // An Ask first chat that gives an Auto chat work would get around the user's word: they are asked, once for the pair.
-  // Two chats that wrote to each other many times without a word from the user may go in circles: the user is asked too. Null:
+  // Chats that wrote to each other many times without a word from the user may go in circles: the user is asked too. Null:
   // the message may go out now. An answer is no work: the other chat asked for it.
   private needsWord(caller: Chat, target: Chat, tool: 'ask' | 'tell'): PairRequest['tool'] | null {
     const r = this.runtime(caller.id);
@@ -5924,9 +5946,10 @@ export class Engine {
         ? this.runtime(target.id).outgoing.some((a) => a.question && a.to === caller.id && !a.done)
         : r.during.some((x) => x.rec.from === target.id && !x.rec.done) || !!this.answering(r, target);
     if (answers) return null;
-    const loop = this.loops.get(pairKey(caller.id, target.id));
-    if (loop?.no) throw this.loopRefused(target);
-    if (this.loopBrake && loop && loop.sent >= this.loopMessages) return GO_ON;
+    const no = this.loops.refused(caller.id, target.id);
+    if (no) throw this.loopRefused(caller, target.id, no);
+    const over = this.loopBrake ? this.loops.over(caller.id, target.id) : null;
+    if (over) return over.size > 2 ? RING_GO_ON : GO_ON;
     if (permissionRank(caller.permissionMode) < permissionRank(target.permissionMode) && !caller.givesWorkTo?.includes(target.id)) return GIVE_WORK;
     return this.asksOutside(caller, target) ? OUTSIDE_WORK : null;
   }
@@ -5937,15 +5960,20 @@ export class Engine {
     return !!read && !!target && !caller.givesOutsideTo?.includes(target.id) && [caller, target].some((c) => this.rulesFor(c.projectId, c.taskId).askOutside);
   }
 
-  private loopRefused(target: Chat): ToolError {
+  private loopRefused(caller: Chat, to: Id, who: ReadonlySet<Id>): ToolError {
     return new ToolError(
-      `Refused: the user said no, you and "${target.name}" may not write to each other any more until the user writes to one of you. Do not try again: finish with what you have and say where things stand.`,
+      `Refused: the user said no, ${this.youAnd(caller, to, who)} may not write to each other any more until the user writes to one of you. Do not try again: finish with what you have and say where things stand.`,
     );
   }
 
-  private countLoop(caller: Chat, target: Chat): void {
-    const key = pairKey(caller.id, target.id);
-    this.loops.set(key, { sent: (this.loops.get(key)?.sent ?? 0) + 1, no: false });
+  // Those that a brake asked about, for one of them: it hears only the names of chats that it has written with.
+  private youAnd(caller: Chat, to: Id, who: ReadonlySet<Id>): string {
+    const others = [...new Set([to, ...who])].filter((id) => id !== caller.id);
+    const wrote = new Set(others.length > 1 ? this.store.wroteWith(caller.id) : []);
+    const known = others.filter((id) => id === to || (wrote.has(id) && !!this.visiblePeer(caller.accountId, id)));
+    const names = known.map((id) => `"${(this.chats.get(id) ?? this.removed.get(id))?.name ?? id}"`);
+    const all = ['you', ...names, ...(known.length < others.length ? ['other chats'] : [])];
+    return `${all.slice(0, -1).join(', ')} and ${all.at(-1)}`;
   }
 
   // The user said something to this chat: its pairs count from zero, and what they hold goes out. text: what they wrote, if
@@ -5954,12 +5982,13 @@ export class Engine {
     const starts = !!text && !r.inTurn && !r.interrupting && !slashName(text);
     chat.userSpokeAt = this.iso();
     if (!slashName(text)) chat.needs = []; // no model reads a command, so the chat could not ask again
-    for (const key of this.loops.keys()) if (key.split('|').includes(chat.id)) this.loops.delete(key);
-    this.letGoOn((p) => p.from.id === chat.id || p.to === chat.id, { to: chat, starts });
+    this.loops.word(chat.id);
+    if (r.swarm.no) r.swarm = new Swarm();
+    this.letGoOn((who) => who.has(chat.id), { to: chat, starts });
   }
 
-  private letGoOn(which: (p: PairRequest) => boolean, word?: { to: Chat; starts: boolean }): void {
-    for (const r of this.runtimes.values()) for (const [id, p] of [...r.pairs]) if (p.tool === GO_ON && which(p)) this.answerPair(r, id, true, false, word);
+  private letGoOn(which: (who: ReadonlySet<Id>) => boolean, word?: { to: Chat; starts: boolean }): void {
+    for (const r of this.runtimes.values()) for (const [id, p] of [...r.pairs]) if (r.pairs.has(id) && p.who && which(p.who)) this.answerPair(r, id, true, false, word);
   }
 
   // What stands beside a request: at once, and again when git has answered, while the request is open. The request itself
@@ -5985,88 +6014,140 @@ export class Engine {
   // Shows the user the request, and returns the target on a yes. The call, which runs since then, waits no longer than its
   // CLI does; the request stays open then, and the answer comes to the chat as a message.
   private async userSaysYes(caller: Chat, target: Chat, tool: PairRequest['tool'], since: number, message: string, signal?: AbortSignal): Promise<Chat> {
-    const r = this.runtime(caller.id);
-    const same = (p: PairRequest) => p.tool === tool && ((p.from.id === caller.id && p.to === target.id) || (tool === GO_ON && p.from.id === target.id && p.to === caller.id));
-    let pair = [...this.runtimes.values()].flatMap((x) => [...x.pairs.values()]).find(same);
-    if (!pair) {
-      const requestId = `${{ [GO_ON]: PAIR_GO_ON, [GIVE_WORK]: PAIR, [OUTSIDE_WORK]: PAIR_OUTSIDE }[tool]}${randomUUID()}`;
-      const [x, y] = [plainName(caller.name), plainName(target.name)];
-      const question =
-        tool === GO_ON
-          ? `${x} and ${y} have written to each other ${this.loopMessages} times without a word from you. Let them go on?`
-          : tool === OUTSIDE_WORK && caller.readOutside
-            ? mayGiveWork(x, y, caller.readOutside, cut(plainName(message)))
-            : `${x} asks before it acts, ${y} does not. Let ${x} give ${y} work?`;
-      pair = { id: requestId, from: caller, to: target.id, tool, question, waiting: new Set(), askers: new Map() };
-      r.pairs.set(requestId, pair);
-      r.permissionRequests.add(requestId);
-      caller.openRequests = [...(caller.openRequests ?? []), { requestId, question }];
-      this.transcript(caller.id, { type: 'permission_request', requestId, tool, input: { question } });
-      if (r.needsPermission) this.saveChat(caller);
-      else this.showPermission(caller, r, tool === GIVE_WORK ? undefined : question);
+    const who = tool === GO_ON || tool === RING_GO_ON ? this.loops.over(caller.id, target.id)! : undefined;
+    const same = (p: PairRequest) =>
+      p.tool === tool && (tool === RING_GO_ON ? p.who!.has(caller.id) || p.who!.has(target.id) : who ? p.who!.has(caller.id) && p.who!.has(target.id) : p.from.id === caller.id && p.to === target.id);
+    const open = [...this.runtimes.values()].flatMap((x) => [...x.pairs.values()]).find(same);
+    if (open && who) for (const id of who) open.who!.add(id); // one more came into the ring
+    const pair = open ?? this.openPair(caller, { to: target.id, tool, ...(who ? { who } : {}) }, this.questionOf(caller, target, tool, who, message));
+    const said = await this.answerTo(pair, caller, { ms: this.callWaitMs(caller) - (Date.now() - since), signal });
+    if (said === true) return this.arrives(caller, target.id); // either may have been stopped or removed meanwhile
+    if (said === 'closed') throw new ToolError(`Nothing was sent to "${target.name}": the user has not answered, and the request is closed.`);
+    if (said === false && who) throw this.loopRefused(caller, target.id, pair.who!);
+    if (said === false) throw new ToolError(`Refused: the user said no, you may not give "${target.name}" work. Do without it, or ask the user what they want.`);
+    const asked = who ? `${this.youAnd(caller, target.id, who)} may go on: you wrote to each other ${tool === GO_ON ? this.loops.most : RING_MESSAGES} times without a word from them` : `you may give "${target.name}" work`;
+    throw new ToolError(
+      `The user has not said yet whether ${asked}. Nothing was sent. Their answer comes to you as a new message: go on with other work, or end your turn and say what you wait for.`,
+    );
+  }
+
+  private questionOf(caller: Chat, target: Chat, tool: PairRequest['tool'], who: ReadonlySet<Id> | undefined, message: string): { question: string; more?: string[] } {
+    if (who) {
+      const nameOf = (id: Id) => shortName(plainName((this.chats.get(id) ?? this.removed.get(id))?.name ?? 'a chat'));
+      const names = named([...who].map(nameOf));
+      if (tool === GO_ON) return { question: `${names} have written to each other ${this.loops.most} times without a word from you. Let them go on?` };
+      const last = this.loops.last(who);
+      const m = last && this.store.getMessage(last.messageId);
+      return {
+        question: `${names} have written each other ${RING_MESSAGES} messages without a word from you. Let them go on?`,
+        more: [...(m ? [`The last one, ${this.clock(last.at)}, ${nameOf(last.from)} to ${nameOf(last.to)}: ${cut(plainName(m.summary || m.text))}`] : []), `If they go on, you are asked again after ${RING_MESSAGES} more.`],
+      };
     }
+    const [x, y] = [plainName(caller.name), plainName(target.name)];
+    return { question: tool === OUTSIDE_WORK && caller.readOutside ? mayGiveWork(x, y, caller.readOutside, cut(plainName(message))) : `${x} asks before it acts, ${y} does not. Let ${x} give ${y} work?` };
+  }
+
+  // Puts a request of the app itself on the card of this chat.
+  private openPair(chat: Chat, about: Pick<PairRequest, 'to' | 'tool' | 'who'>, input: { question: string; more?: string[] }): PairRequest {
+    const r = this.runtime(chat.id);
+    const id = `${{ [GO_ON]: PAIR_GO_ON, [RING_GO_ON]: PAIR_GO_ON, [GIVE_WORK]: PAIR, [OUTSIDE_WORK]: PAIR_OUTSIDE, [MORE_AGENTS]: PAIR_AGENTS }[about.tool]}${randomUUID()}`;
+    const { question } = input;
+    const pair: PairRequest = { id, from: chat, ...about, question, waiting: new Set(), askers: new Map() };
+    r.pairs.set(id, pair);
+    r.permissionRequests.add(id);
+    chat.openRequests = [...(chat.openRequests ?? []), { requestId: id, question }];
+    this.transcript(chat.id, { type: 'permission_request', requestId: id, tool: about.tool, input });
+    if (r.needsPermission) this.saveChat(chat);
+    else this.showPermission(chat, r, about.tool === GIVE_WORK ? undefined : question);
+    return pair;
+  }
+
+  // Waits for the user's answer to this request; `ms` is how long the call can. Without it, until one comes.
+  private answerTo(pair: PairRequest, caller: Chat, { ms, signal, inside }: { ms?: number; signal?: AbortSignal; inside?: boolean }): Promise<Said> {
+    const r = this.runtime(caller.id);
     const { waiting, askers } = pair;
     if (!askers.has(r)) {
       askers.set(r, caller);
       if (pair.from !== caller) this.keepAskers(pair);
     }
-    const said = await new Promise<boolean | 'later' | 'closed'>((resolve) => {
-      const call = {
+    return new Promise((resolve) => {
+      const call: HeldCall = {
         by: r,
-        answer: (said: boolean | 'later' | 'closed') => {
+        inside,
+        answer: (said) => {
           clearTimeout(timer);
           waiting.delete(call);
           this.syncLocalSlotForTurn(caller, r);
           resolve(said);
         },
       };
-      const timer = setTimeout(() => call.answer('later'), this.callWaitMs(caller) - (Date.now() - since));
+      const timer = ms === undefined ? undefined : setTimeout(() => call.answer('later'), ms);
       signal?.addEventListener('abort', () => call.answer('later'), { once: true });
       waiting.add(call);
       this.syncLocalSlotForTurn(caller, r);
     });
-    if (said === true) return this.arrives(caller, target.id); // either may have been stopped or removed meanwhile
-    if (said === 'closed') throw new ToolError(`Nothing was sent to "${target.name}": the user has not answered, and the request is closed.`);
-    if (said === false && tool === GO_ON) throw this.loopRefused(target);
-    if (said === false) throw new ToolError(`Refused: the user said no, you may not give "${target.name}" work. Do without it, or ask the user what they want.`);
-    const asked = tool === GO_ON ? `you and "${target.name}" may go on: you wrote to each other ${this.loopMessages} times without a word from them` : `you may give "${target.name}" work`;
-    throw new ToolError(
-      `The user has not said yet whether ${asked}. Nothing was sent. Their answer comes to you as a new message: go on with other work, or end your turn and say what you wait for.`,
+  }
+
+  // An agent of this chat is about to start, or (inside) one that another agent of it starts. Null lets it go; a text says why it may
+  // not. A promise: this turn has started so many that the user is asked first.
+  private mayStartAgent(chat: Chat, r: Runtime, inside: boolean, gone: AbortSignal): string | null | Promise<string | null> {
+    if (r.stopping || !this.chats.has(chat.id)) return AGENTS_CLOSED;
+    if (r.swarm.takes(this.now())) return null;
+    if (r.swarm.no) return NO_MORE_AGENTS;
+    const { started, since } = r.swarm;
+    const atWork = (chat.agents ?? []).filter((a) => a.state === 'working' && Date.parse(a.startedAt) >= since).length;
+    const pair =
+      [...r.pairs.values()].find((p) => p.tool === MORE_AGENTS) ??
+      this.openPair(chat, { to: chat.id, tool: MORE_AGENTS }, {
+        question: `${shortName(plainName(chat.name))} is about to start its ${started + 1}th agent in this turn. Let it go on?`,
+        more: [`${started} started in ${span(this.now() - since)}, ${atWork} still at work.`, `If it goes on, you are asked again after ${AGENTS_ASK} more.`],
+      });
+    return this.answerTo(pair, chat, { signal: gone, inside }).then((said) =>
+      said === true ? this.mayStartAgent(chat, r, inside, gone) : said === 'later' ? AGENTS_LATER : said === 'closed' ? AGENTS_CLOSED : NO_MORE_AGENTS,
     );
   }
 
   // remember: the user answered; else the request is not needed any more: one of the two chats changed its mode, the user
   // wrote to one of them (word; starts: that starts a plain turn), or wants no such question.
   private answerPair(r: Runtime, requestId: string, yes: boolean, remember = true, word?: { to: Chat; starts: boolean }): void {
-    const { from, to, tool, waiting, askers } = r.pairs.get(requestId)!;
+    const { from, to, tool, who, waiting, askers } = r.pairs.get(requestId)!;
     this.dropPair(r, requestId);
-    if (tool === GO_ON) this.loops.set(pairKey(from.id, to), { sent: 0, no: !yes });
+    if (who) this.loops.answered(who, yes, remember);
+    else if (tool === MORE_AGENTS) r.swarm.answered(yes);
     else if (yes && remember && tool === OUTSIDE_WORK) from.givesOutsideTo = [...(from.givesOutsideTo ?? []), to];
     else if (yes && remember && tool === GIVE_WORK) from.givesWorkTo = [...(from.givesWorkTo ?? []), to];
     this.saveChat(from);
-    const name = (this.chats.get(to) ?? this.removed.get(to))?.name ?? to;
-    const did = tool === GO_ON ? `let ${from.name} and ${name} go on` : `let ${from.name} give ${name} work`;
+    const nameOf = (id: Id) => (this.chats.get(id) ?? this.removed.get(id))?.name ?? id;
+    const name = nameOf(to);
+    const did = who ? `let ${named([...who].map(nameOf))} go on` : tool === MORE_AGENTS ? `let ${from.name} start more agents` : `let ${from.name} give ${name} work`;
     if (remember) this.transcript(from.id, { type: 'permission_closed', requestId, allow: yes });
     if (remember) this.transcript(from.id, { type: 'note', text: yes ? `You ${did}.` : `You did not ${did}.` });
     this.afterAnswer(from, r);
     const held = new Set([...waiting].map((w) => w.by));
-    for (const w of waiting) w.answer(yes);
+    for (const w of [...waiting]) w.answer(yes);
     for (const [asker, chat] of askers) {
       if (held.has(asker)) continue;
-      const other = chat === from ? name : from.name;
+      const other = chat === from ? { id: to, name } : from;
+      // Not those that the user said no to before, unless this yes is theirs.
+      const may = [other.id, ...(who ?? [])].filter((id) => id !== chat.id && !this.loops.refused(chat.id, id));
       const said =
-        tool === GO_ON
+        who
           ? yes
-            ? `${remember ? 'The user said yes' : word ? `The user wrote to ${word.to === chat ? 'you' : `"${word.to.name}"`}` : 'The user lets chats go on'}: you and "${other}" may write to each other again`
-            : `The user said no: you and "${other}" may not write to each other any more until the user writes to one of you. Finish with what you have and say where things stand`
-          : !remember ? `You can give "${other}" work now` : yes ? `The user said yes: you may give "${other}" work ${tool === OUTSIDE_WORK ? 'until their next order to you' : 'from now on'}` : `The user said no: you may not give "${other}" work`;
-      const text = `${said}.${yes ? ' Nothing was sent before: send it now if it is still needed.' : ''}`;
+            ? `${remember ? 'The user said yes' : word ? `The user wrote to ${word.to === chat ? 'you' : `"${word.to.name}"`}` : 'The user lets chats go on'}: ${this.youAnd(chat, may[0] ?? other.id, new Set(may))} may write to each other again`
+            : `The user said no: ${this.youAnd(chat, chat === from ? to : from.id, who)} may not write to each other any more until the user writes to one of you. Finish with what you have and say where things stand`
+          : tool === MORE_AGENTS
+            ? !remember ? 'You can start agents again' : yes ? 'The user said yes: you may start more agents' : 'The user said no: you may start no more agents for this. Finish with what you have and say where things stand'
+            : !remember ? `You can give "${other.name}" work now` : yes ? `The user said yes: you may give "${other.name}" work ${tool === OUTSIDE_WORK ? 'until their next order to you' : 'from now on'}` : `The user said no: you may not give "${other.name}" work`;
+      const text = `${said}.${!yes ? '' : tool === MORE_AGENTS ? ' None was started meanwhile: start them now if they are still needed.' : ' Nothing was sent before: send it now if it is still needed.'}`;
+      if (tool === MORE_AGENTS) r.swarm.told = `[From the app] ${text}`;
       // The turn that the user's words start has this in front. Any other words of theirs bring no turn that reads it: it
       // gets one of its own, after them, so not as 'user', which would hold back what they write meanwhile.
       if (chat === word?.to && word.starts) this.newMessage({ from: 'app', to: chat.id, kind: 'note', text, status: 'queued' });
       else if (chat === word?.to) this.deliver(chat, { text: `[From the app] ${text}`, from: chat === from ? to : from.id, waiter: null, messageId: null });
       else this.deliver(chat, { text: `[From the app] ${text}`, from: 'user', waiter: null, messageId: null, byApp: true });
     }
+    // An answer for a ring is one for every two of it that wait for one of their own.
+    if (tool === RING_GO_ON) for (const x of this.runtimes.values()) for (const p of [...x.pairs.values()]) if (p.tool === GO_ON && [...p.who!].every((id) => who!.has(id))) this.answerPair(x, p.id, yes, false);
   }
 
   private runnableLocalAccounts(rules: MergedRules, callerAccountId?: Id): Account[] {
@@ -6382,7 +6463,7 @@ export class Engine {
       reason: args.reason,
       summary: args.summary,
     });
-    this.countLoop(caller, target);
+    this.loops.count(caller.id, target.id, message.id, message.at);
 
     // The target waits, directly or through a chain, on the caller: queueing would lock both.
     // End the target's waiting call now with the question; its own ask becomes a ticket.
@@ -6703,7 +6784,7 @@ export class Engine {
     const ctxRefused = this.localContextRefusal(caller, target, 'tell', args);
     if (ctxRefused) return ctxRefused;
     const message = this.newMessage({ from: caller.id, to: target.id, kind: 'tell', text: args.message, status: 'queued', reason: args.reason, summary: args.summary });
-    this.countLoop(caller, target);
+    this.loops.count(caller.id, target.id, message.id, message.at);
     const d: Delivery = { text: this.letter(caller, args.message, args.summary), from: caller.id, waiter: null, messageId: message.id };
     const waits = no && this.atLimit.keepTell(target, d);
     if (waits) {
@@ -8051,7 +8132,7 @@ export class Engine {
   private endWaits(r: Runtime): void {
     for (const rec of [...r.outgoing]) this.ticket(rec);
     r.resumes = []; // a call on its way, or let go by this message, gets its ticket at once too (endIfAsked)
-    for (const w of this.heldCalls(r)) w.answer('later');
+    for (const w of this.heldCalls(r)) if (!w.inside) w.answer('later');
   }
 
   // The user wrote on the chat's own screen, or (null) the CLI there went on by itself: its turn counts like any other.

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
 import fs, { appendFileSync, cpSync, mkdtempSync } from 'node:fs';
 import http from 'node:http';
@@ -13,7 +13,7 @@ import { logOf } from '../../src/engine/adapters/gemini-log.js';
 import { emptyRuleSet } from '../../src/engine/rules.js';
 import { Store } from '../../src/engine/store.js';
 import { NOTES_END } from '../../src/shared/own-words.js';
-import { GIVE_WORK, GO_ON, type Chat, type Message, type TranscriptItem } from '../../src/shared/protocol.js';
+import { GIVE_WORK, GO_ON, MORE_AGENTS, RING_GO_ON, type Chat, type Message, type TranscriptItem } from '../../src/shared/protocol.js';
 import { gate, git, makeRepo, startHarness, WITH_OLLAMA, type Harness, type ToolReply, type TurnContext } from './harness.js';
 
 let h: Harness;
@@ -3023,6 +3023,180 @@ describe('two chats that write to each other without a word from the user', () =
     await h.close(true);
     h = await startHarness({ dataDir });
     expect(h.engine.snapshot().loopBrake).toBe(false);
+  });
+});
+
+// The app's own numbers: a ring asks after 50 messages, and one turn at its 100th agent.
+describe('one order that becomes too much', () => {
+  const tellAs = (from: string, chat: string, message: string) => h.engine.toolTell(h.chat(from).id, { chat, message, reason: 'r' });
+  const pause = () => new Promise((r) => setTimeout(r, 50));
+  const all = (...names: string[]) => names.flatMap(card);
+  const wrote = (names: string[]) => h.engine.snapshot().messages.filter((m) => m.kind === 'tell' && names.some((n) => h.chat(n).id === m.from)).length;
+  // Round and round, one after the other: fewer than 20 between any two. Returns the last call, which may wait.
+  const round = async (names: string[], n: number) => {
+    for (let i = 0; i < n; i++) await tellAs(names[i % names.length]!, names[(i + 1) % names.length]!, `no. ${i + 1}`);
+    // A turn that ends takes the calls back that it holds: none runs any more.
+    await h.waitFor(() => h.turns.every((t) => t.result !== null) && h.engine.snapshot().messages.every((m) => m.status !== 'queued'), 'all is read');
+  };
+  const ring = ['A', 'B', 'C'];
+  const outcome = (call: Promise<{ text: string }>) => call.then((r) => r.text, (e: Error) => e.message);
+  // The three got a No. Then each of them writes with D, fewer than 20 times, until the app asks about all four; the call that waits.
+  const noThenFour = async () => {
+    await round(ring, 50);
+    const no = outcome(tellAs('A', 'B', 'x'));
+    await h.waitFor(() => card('A').length, 'the question about the three');
+    await answer('A', false);
+    expect(await no).toContain('until the user writes to one of you');
+    for (let i = 0; i < 50; i++) await tellAs(...((i % 2 ? ['D', ring[i % 3]!] : [ring[i % 3]!, 'D']) as [string, string]), `no. ${i}`);
+    await round([], 0);
+    const held = outcome(tellAs('C', 'D', 'the 51st'));
+    await h.waitFor(() => card('C').length, 'the question about the four');
+    return held;
+  };
+
+  describe('a ring of chats', () => {
+    beforeEach(async () => {
+      h = await startHarness();
+      await h.setup({ A: 'Claude Work', B: 'Claude Personal', C: 'Claude Personal', D: 'Claude Work' });
+    });
+
+    it('stops at 50 messages with one question, whoever of them writes; a yes sends what waits and gives them another 50', async () => {
+      await round(ring, 50);
+      expect(all(...ring)).toEqual([]);
+      const held = [tellAs('C', 'A', 'Please check the table again.'), tellAs('A', 'B', 'more'), tellAs('B', 'A', 'more')];
+      await h.waitFor(() => all(...ring).length, 'the card');
+      await pause();
+      const [asked, ...more] = all(...ring);
+      expect(more).toEqual([]);
+      expect(wrote(ring)).toBe(50);
+      expect(asked).toMatchObject({ tool: RING_GO_ON, input: { question: 'C, A and B have written each other 50 messages without a word from you. Let them go on?' } });
+      expect((asked!.input as { more: string[] }).more).toEqual([expect.stringMatching(/^The last one, \d\d:\d\d, B to C: no\. 50$/), 'If they go on, you are asked again after 50 more.']);
+      await tellAs('D', 'A', 'one from beside'); // not of the ring yet, but from here on
+      await answer('C', true);
+      await Promise.all(held);
+      await round(ring, 46);
+      expect(all(...ring, 'D')).toHaveLength(1);
+      void tellAs('A', 'B', 'the 51st').catch(() => {});
+      await h.waitFor(() => all(...ring).length === 2, 'the next one');
+    });
+
+    it('a no holds for every pair of them until the user writes to one, and names only the chats that this one wrote with', async () => {
+      const five = [...ring, 'D', 'E'];
+      await h.cmd({ type: 'open_chat', projectId: h.chat('A').projectId, taskId: null, parentId: null, name: 'E', accountId: h.account('Claude Work').id, model: 'sonnet', effort: null, permissionMode: 'auto', firstMessage: null });
+      await round(five, 50);
+      const held = outcome(tellAs('A', 'B', 'again'));
+      await h.waitFor(() => card('A').length, 'the card');
+      expect((card('A')[0]!.input as { question: string }).question).toMatch(/^A, B, \w and 2 more have written each other 50 messages/);
+      await answer('A', false);
+      const no = (names: string) => `Refused: the user said no, you, ${names} and other chats may not write to each other any more until the user writes to one of you. Do not try again: finish with what you have and say where things stand.`;
+      expect(await held).toBe(no('"B", "E"'));
+      expect(await outcome(tellAs('C', 'A', 'a pair that never wrote'))).toContain('Refused: the user said no, you, ');
+      expect(all(...five)).toHaveLength(1);
+      await say('D', 'go on');
+      expect(await outcome(tellAs('C', 'A', 'again'))).toContain('Delivered');
+    });
+
+    it('a no to three of them holds also when they go on with a fourth without an answer of the user; only his own yes to all four takes it back', async () => {
+      const held = noThenFour();
+      await h.waitFor(() => card('C').length, 'the question about the four');
+      await say('D', 'hi');
+      expect(await held).toContain('Delivered');
+      expect(await outcome(tellAs('A', 'B', 'again'))).toContain('Refused: the user said no');
+      await h.close();
+      h = await startHarness();
+      await h.setup({ A: 'Claude Work', B: 'Claude Personal', C: 'Claude Personal', D: 'Claude Work' });
+      const again = noThenFour();
+      await h.waitFor(() => card('C').length, 'the question about the four');
+      await answer('C', true);
+      expect(await again).toContain('Delivered');
+      expect(await outcome(tellAs('A', 'B', 'again'))).toContain('Delivered');
+    });
+
+    it("a word of the user to one of them starts the ring's count again, and one that is held goes out", async () => {
+      await round(ring, 30);
+      await say('A', 'hi');
+      await round(ring, 27);
+      expect(all(...ring)).toEqual([]);
+      for (const n of ring) await say(n, 'hi'); // no two of them reach 20
+      await round(ring, 50);
+      expect(all(...ring)).toEqual([]);
+      const held = outcome(tellAs('B', 'C', 'held'));
+      await h.waitFor(() => card('B').length, 'the card');
+      await say('A', 'how is it going?');
+      expect(await held).toContain('Delivered');
+      expect(h.chat('B').openRequests).toEqual([]);
+    });
+  });
+
+  describe('agents of one turn', () => {
+    const work = () => h.proc('Research').options.mayStartAgent!;
+    const gone = new AbortController().signal;
+    // So many starts at the same moment; what came of each: null, it went; a text; or 'waits'.
+    const starts = (n: number, inside = false) => Array.from({ length: n }, () => Promise.resolve(work()(inside, gone)));
+    const now = (calls: Promise<string | null>[]) => Promise.all(calls.map((c) => Promise.race([c, pause().then(() => 'waits')])));
+    const count = (words: (string | null)[]) => ({ went: words.filter((w) => w === null).length, waits: words.filter((w) => w === 'waits').length });
+    let turn: ReturnType<typeof gate>;
+    beforeEach(async () => {
+      h = await startHarness();
+      await h.setup({ Research: 'Claude Work', Lead: 'Claude Personal' });
+      turn = gate();
+      h.scripts.set('Research', async (p) => (p.includes('go') ? (await turn.promise, 'done') : `heard: ${p}`));
+      await say('Research', 'go');
+      await h.waitFor(() => h.turns.length, 'its turn');
+    });
+    afterEach(() => turn.open());
+
+    it('105 open one question, at the 100th; a yes lets those that wait go, and asks again after 100 more', async () => {
+      const first = starts(80);
+      const rest = starts(25, true); // its agents start some too
+      expect([count(await now(first)), count(await now(rest))]).toEqual([{ went: 80, waits: 0 }, { went: 19, waits: 6 }]);
+      expect(card('Research')).toEqual([
+        {
+          type: 'permission_request',
+          requestId: expect.any(String),
+          tool: MORE_AGENTS,
+          input: { question: 'Research is about to start its 100th agent in this turn. Let it go on?', more: [expect.stringMatching(/^99 started in 1 second, 0 still at work\.$/), 'If it goes on, you are asked again after 100 more.'] },
+        },
+      ]);
+      expect(h.chat('Research').state).toBe('needs_permission');
+      await answer('Research', true);
+      expect(await Promise.all(rest)).toEqual(rest.map(() => null));
+      expect(count(await now(starts(94)))).toEqual({ went: 94, waits: 0 });
+      expect(count(await now(starts(3)))).toEqual({ went: 0, waits: 3 });
+      expect(card('Research').map((c) => (c.input as { question: string }).question.match(/\d+th/)![0])).toEqual(['100th', '200th']);
+    });
+
+    it('a no holds for the rest of the turn; the next order counts from zero', async () => {
+      await now(starts(99));
+      const held = starts(2);
+      await h.waitFor(() => card('Research').length, 'the card');
+      await answer('Research', false);
+      const no = 'Refused: the user said no, you may start no more agents in this turn. Those at work go on. Do not try again: finish with what you have and say where things stand.';
+      expect(await Promise.all([...held, ...starts(1)])).toEqual([no, no, no]);
+      expect(card('Research')).toHaveLength(1);
+      turn.open();
+      await h.waitFor(() => h.turns[0]!.result, 'the end of the turn');
+      h.proc('Research').emit({ type: 'typed', text: null }); // its CLI goes on with what an agent brought back: the same work
+      expect(await Promise.all(starts(1))).toEqual([no]);
+      h.proc('Research').emit({ type: 'turn_end', resultText: 'ok', usage: { inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, costUsd: 0, contextTokens: 10, contextWindow: 1000 } });
+      await tellAs('Lead', 'Research', 'something else');
+      await h.waitFor(() => h.turns.at(-1)?.prompt.includes('something else'), 'the next order');
+      expect(count(await now(starts(99)))).toEqual({ went: 99, waits: 0 });
+    });
+
+    it('what the user writes meanwhile is read at once: the start is given back, and the answer comes as a message', async () => {
+      await now(starts(99));
+      const [mine, inside] = [...starts(1), ...starts(1, true)];
+      await h.waitFor(() => card('Research').length, 'the card');
+      await say('Research', 'how is it going?');
+      expect(await mine).toBe('The user has not said yet whether you may start more agents. This one was not started. Their answer comes to you as a new message: go on with other work, or end your turn and say what you wait for.');
+      expect(await now([inside!])).toEqual(['waits']); // nobody writes to an agent
+      expect(h.chat('Research').openRequests).toHaveLength(1);
+      turn.open();
+      await h.waitFor(() => h.turns[0]!.result, 'the end of the turn');
+      await answer('Research', false);
+      expect(await inside).toContain('Refused: the user said no');
+    });
   });
 });
 

@@ -1,7 +1,7 @@
 // Settings: one page, a card for each kind, a line for each setting. An account, a project and a task have a page of their
 // own behind their line. It lies over Home or the map, which stay as they are below it.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { LOOP_MESSAGES, type Id, type Provider, type RuleScope } from '../../shared/protocol';
+import { LOOP_MESSAGES, RING_MESSAGES, type Id, type Provider, type RuleScope } from '../../shared/protocol';
 import { AccountCards, Use } from '../calm/settings/AccountCards';
 import { Model, shortPath } from '../model';
 import { useRuleDraft, type RuleDraft, type Unsaved } from '../ruleDraft';
@@ -351,7 +351,7 @@ function Main(props: SettingsProps) {
       <Line
         setting="set_loop_brake"
         words={`After ${LOOP_MESSAGES} messages between two chats, ask me if they go on`}
-        about={app.loopBrake ? 'They wait for your answer. A word from you to one of them starts the count again.' : 'Two chats that go in circles do so until you stop them or the account hits its limit.'}
+        about={app.loopBrake ? `They wait for your answer, and so do three or more chats after ${RING_MESSAGES}. A word from you to one of them starts the count again.` : 'Chats that go in circles do so until you stop them or the account hits its limit.'}
       >
         <Switch on={app.loopBrake} onSwitch={(on) => void run({ type: 'set_loop_brake', on }).catch(() => {})} />
       </Line>

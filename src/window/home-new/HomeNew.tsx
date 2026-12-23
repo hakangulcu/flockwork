@@ -11,7 +11,7 @@ import { AllowRead, WholeRequest, fits, useRead } from '../components/WholeReque
 import { cutTo } from '../../shared/text';
 import { mergeAsks, share, type Merges } from '../home';
 import type { Id, Project } from '../../shared/protocol';
-import type { Model } from '../model';
+import { answersTo, type Model } from '../model';
 import { sameThing, type Thing } from '../side/thing';
 import type { Connection } from '../state/client';
 import { useMerges } from '../state/merges';
@@ -656,19 +656,20 @@ function Ask({ p, w, does }: { p: Piece; w: Asking; does: Does }) {
   if (pending) {
     const key = `${card.id}:${pending.requestId}`;
     const all = fits(reading);
+    const says = answersTo(pending.tool);
     return (
       <div className="hn-ask">
         <WholeRequest first className="hn-whole" reading={reading} tool={pending.tool} input={pending.input} about={about} />
         <div className="hn-buttons">
           {all ? (
-            <AllowRead reading={reading} requestKey={key} onAllow={() => does.answer(p, 'Allow', { do: 'allow', chatId: card.id, requestId: pending.requestId })} />
+            <AllowRead reading={reading} tool={pending.tool} requestKey={key} onAllow={() => does.answer(p, says.yes, { do: 'allow', chatId: card.id, requestId: pending.requestId })} />
           ) : (
-            <RequestButton requestKey={`${key}:read`} kind="filled" title="All of it opens at the right, with Allow below its last line" onPress={() => does.open({ kind: 'chat', id: card.id })}>
+            <RequestButton requestKey={`${key}:read`} kind="filled" title={`All of it opens at the right, with ${says.yes} below its last line`} onPress={() => does.open({ kind: 'chat', id: card.id })}>
               Read all of it
             </RequestButton>
           )}
-          <RequestButton requestKey={key} onPress={() => does.answer(p, 'Deny', { do: 'deny', chatId: card.id, requestId: pending.requestId })}>
-            {all ? 'Deny' : 'Do not allow'}
+          <RequestButton requestKey={key} onPress={() => does.answer(p, says.no, { do: 'deny', chatId: card.id, requestId: pending.requestId })}>
+            {all || says.no !== 'Deny' ? says.no : 'Do not allow'}
           </RequestButton>
         </div>
       </div>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GIVE_WORK, GO_ON, type AppState, type Chat, type ChatAgent, type ChatState, type Message, type ModelLimit, type Project, type RequestAbout, type RuleSet, type TranscriptItem } from '../shared/protocol';
+import { GIVE_WORK, GO_ON, MORE_AGENTS, type AppState, type Chat, type ChatAgent, type ChatState, type Message, type ModelLimit, type Project, type RequestAbout, type RuleSet, type TranscriptItem } from '../shared/protocol';
 import { agentTree } from './agents';
 import { accountText } from './accountWords';
 import { boxOf } from './allProjects';
@@ -74,6 +74,7 @@ describe('open permission requests', () => {
   it.each([
     [GIVE_WORK, 'give another chat work'],
     [GO_ON, 'go on writing to another chat'],
+    [MORE_AGENTS, 'start more agents'],
   ])("keeps the app's own request %s over the turns until the engine says it is closed", (tool, wants) => {
     const pair: TranscriptItem = { type: 'permission_request', requestId: 'pair-1', tool, input: { question: 'Let X give Y work?' } };
     const openRequests = (s: ClientState, ids: string[]) => reduce(s, { type: 'chat', chat: { ...s.app!.chats.find((c) => c.id === 'c-tcode')!, openRequests: ids.map((requestId) => ({ requestId, question: 'Let X give Y work?' })) } });

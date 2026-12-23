@@ -114,6 +114,9 @@ export interface StartOptions {
   // The chat itself is about to start a subagent for this job: what to refuse that with, once, or null to let it go. Only a Claude chat
   // on a screen asks; the others have the instructions.
   nudge?(title: string, prompt: string): string | null;
+  // An agent is about to start: one of the chat's own, or (inside) one that an agent of it starts. Null lets it go, a text is why it
+  // may not; a promise: the user is asked first, and the agent waits. gone: its CLI does not wait any more. Asked by the same chats.
+  mayStartAgent?(inside: boolean, gone: AbortSignal): string | null | Promise<string | null>;
   // Does another chat wait for what the current turn says? Then no subagent may be left running when it ends: a Claude chat
   // on a screen starts them all in the foreground, and a Gemini chat there also waits for its commands in the background.
   answersChat?(): boolean;

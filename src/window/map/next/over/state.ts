@@ -6,7 +6,7 @@ import { openTerminal } from '../../../state/opened';
 import { clockOf } from '../../../calm/parts';
 import { limitWords } from '../../../accountWords';
 import { needCards } from '../../../home';
-import { Model, alternateModel, freeMoveAccount, stepText, type OpenQuestion, type Pending } from '../../../model';
+import { Model, alternateModel, answersTo, freeMoveAccount, stepText, type OpenQuestion, type Pending } from '../../../model';
 import { readWith } from '../../../requestAbout';
 import type { ChatActs } from '../../chatItems';
 import type { TrustAsk } from '../../../trust';
@@ -101,6 +101,7 @@ export function overOf(acts: OverActs, c: Chat): Over | null {
     const { requestId } = request;
     const { place, facts } = readWith(c.cwd, request);
     const no = () => acts.onAnswer(c.id, requestId, false);
+    const says = answersTo(request.tool);
     return {
       ...over,
       word: ['Bash', 'run_command'].includes(request.tool) ? '' : card.word, // a command says itself what it is
@@ -112,12 +113,12 @@ export function overOf(acts: OverActs, c: Chat): Over | null {
       of: open.length,
       notes: open.length > 1 ? [] : waits,
       presses: [
-        { is: 'allow', label: 'Allow', go: () => acts.onAnswer(c.id, requestId, true) },
-        { is: 'other', label: 'Deny', go: no },
+        { is: 'allow', label: says.yes, go: () => acts.onAnswer(c.id, requestId, true) },
+        { is: 'other', label: says.no, go: no },
       ],
       cut: [
         { is: 'main', label: 'Read all of it', go: () => acts.onOpenChat(c.id) },
-        { is: 'other', label: 'Do not allow', go: no },
+        { is: 'other', label: says.no === 'Deny' ? 'Do not allow' : says.no, go: no },
       ],
     };
   }

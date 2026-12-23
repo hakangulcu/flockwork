@@ -3,18 +3,18 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { PermissionMode } from '../../shared/protocol.js';
-import { ScreenChat } from './claude-screen.js';
+import { ScreenChat, type ScreenChatOptions } from './claude-screen.js';
 import { recorder, tempDir } from './__fixtures__/harness.js';
 
 let end: () => void;
 afterEach(() => end());
 
-function begin(permissionMode: PermissionMode = 'manual') {
+function begin(permissionMode: PermissionMode = 'manual', more: Partial<ScreenChatOptions> = {}) {
   const dir = tempDir();
   let ended: (e: { exitCode: number }) => void = () => {};
   const none = { dispose() {} };
   const pty = { pid: 999_999, cols: 80, rows: 24, write() {}, resize() {}, pause() {}, resume() {}, kill() {}, onData: () => none, onExit: (f: typeof ended) => ((ended = f), none) };
-  const chat = new ScreenChat({ pty: pty as never, sessionId: 's', resumed: false, configRoot: dir, dir, permissionMode, costSoFar: 0, stopGraceMs: 10, saveImage: () => null, commands: async () => [], onExit: () => {} });
+  const chat = new ScreenChat({ pty: pty as never, sessionId: 's', resumed: false, configRoot: dir, dir, permissionMode, costSoFar: 0, stopGraceMs: 10, saveImage: () => null, commands: async () => [], onExit: () => {}, ...more });
   end = () => ended({ exitCode: 0 });
   const { events } = recorder(chat);
   // What the CLI gets back from the hook, once it does.
@@ -35,7 +35,7 @@ function begin(permissionMode: PermissionMode = 'manual') {
   };
   const ends = () => events.flatMap((e) => (e.type === 'turn_end' ? [e.open?.map((id) => requests().indexOf(id))] : []));
   const modes = () => events.flatMap((e) => (e.type === 'settings' && e.permissionMode ? [e.permissionMode] : []));
-  return { chat, modes, hook, requests, closed, state, ends, says };
+  return { chat, events, modes, hook, requests, closed, state, ends, says };
 }
 const test = { tool_name: 'Bash', tool_input: { command: 'npm test' } };
 const agent = (id: string) => ({ agent_id: id, agent_type: 'general-purpose' });
@@ -106,4 +106,39 @@ it('a yes on the screen closes its request at once, and the end of that command 
   const second = hook('PermissionRequest', test);
   hook('PostToolUse', { ...test, tool_use_id: 't1', tool_response: 'ok' }); // of the first
   expect([state(), second, closed()]).toEqual(['needs_permission', [], [0]]);
+});
+
+it('an agent whose start the user is asked about waits, and is on nobody\'s list until then; a no refuses the call, and of a workflow, whose agents start without one, each agent', async () => {
+  const waiting: { inside: boolean; say(word: string | null): void }[] = [];
+  const { hook, events } = begin('auto', { mayStartAgent: (inside) => new Promise((say) => waiting.push({ inside, say })) });
+  const started = () => events.flatMap((e) => (e.type === 'item' && e.item.type === 'subagent' && e.item.status === 'started' ? [e.item.agentId] : []));
+  const call = (id: string, by = {}) => hook('PreToolUse', { tool_name: 'Agent', tool_input: { subagent_type: 'Explore', description: 'look' }, tool_use_id: id, ...by });
+  const calls = [call('c1'), call('c2', agent('one'))];
+  expect([calls, waiting.map((w) => w.inside), hook('PreToolUse', { ...test, tool_use_id: 't1' })]).toEqual([[[], []], [false, true], ['nothing']]);
+  waiting[0]!.say(null);
+  waiting[1]!.say('Refused: no more.');
+  await vi.waitFor(() => expect(calls).toEqual([['nothing'], [{ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'Refused: no more.' } }]]));
+  expect(hook('SubagentStart', { agent_id: 'a1', agent_type: 'Explore' })).toEqual(['nothing']); // it was asked about with its call
+  await vi.waitFor(() => expect(started()).toEqual(['a1']));
+
+  const flow = { agent_id: 'w1', agent_type: 'workflow-subagent' };
+  const start = hook('SubagentStart', flow);
+  expect([start, waiting.length, started()]).toEqual([[], 3, ['a1']]);
+  waiting[2]!.say('Refused: no more.');
+  await vi.waitFor(() => expect(start).toEqual([{ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: 'Refused: no more.' } }]));
+  expect(hook('PreToolUse', { ...test, tool_use_id: 't2', ...flow })).toEqual([{ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: 'Refused: no more.' } }]);
+});
+
+it.each([['SubagentStart', 'PostToolUse'], ['PostToolUse', 'SubagentStart']])('an agent in the background counts once, also when %s comes before %s', async (...order) => {
+  let asked = 0;
+  const { hook, events } = begin('auto', { mayStartAgent: () => (asked++, null) });
+  hook('PreToolUse', { tool_name: 'Agent', tool_input: { subagent_type: 'Explore', description: 'look' }, tool_use_id: 'c1' });
+  const bodies: Record<string, Record<string, unknown>> = {
+    SubagentStart: { agent_id: 'a1', agent_type: 'Explore' },
+    PostToolUse: { tool_name: 'Agent', tool_input: {}, tool_use_id: 'c1', tool_response: { status: 'async_launched', agentId: 'a1' } },
+  };
+  for (const event of order) hook(event, bodies[event]!);
+  const started = () => events.flatMap((e) => (e.type === 'item' && e.item.type === 'subagent' && e.item.status === 'started' ? [[e.item.agentId, e.item.callId, e.item.description]] : []));
+  await vi.waitFor(() => expect(started()).toEqual([['a1', 'c1', 'look']]));
+  expect(asked).toBe(1);
 });
