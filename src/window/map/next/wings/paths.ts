@@ -251,12 +251,13 @@ function aside(m: Model, a: Chat, b: Chat, runs: Runs): [Curve[], number] {
   return best;
 }
 function search(m: Model, y0: number, cy: number, c: Chat, from: Chat | null, runs?: Runs, far = true): [Curve[], number] {
-  // A card counts twice among its wings: behind it is worse than through its names.
+  // A card counts twice among its wings and with its dots: behind it is worse than through its names.
   const stands = (q: Chat): Box[] => {
     const card = boxOf(m, q, 4);
     if (q.open > 0.5) return runs ? [card, ...eachOf(m, q, -10)] : [wingsOf(m, q), card];
     const dots = dotsOf(m, q)[0];
-    return [...listOf(m, q), dots ? [card[0], Math.min(card[1], dots[1]), dots[2], Math.max(card[3], dots[3])] : card];
+    const both = dots && ([card[0], Math.min(card[1], dots[1]), dots[2], Math.max(card[3], dots[3])] as const);
+    return [...listOf(m, q), ...(both ? [both, card] : [card])];
   };
   const others = [...m.chats.filter((q) => q !== c && q !== from && q.vis > 0.3).flatMap(stands), ...m.bunches.map((g): Box => [g.frame.x, g.frame.y + 6, g.frame.x + 2 * half(m), g.frame.y + m.head - 10])];
   const down = from && plumb(m, from, c, others);
