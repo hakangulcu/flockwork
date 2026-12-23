@@ -3,7 +3,7 @@
 import { farKey, farY } from './beyond';
 import { bend } from './calm';
 import { bounds, layout } from './layout';
-import { isCut, isWhole, those, type Edge } from './edge';
+import { isCut, isWhole, rests, those, type Edge } from './edge';
 import { calm, clamp, level, mix, one, wide, type Chat, type Focus, type Look, type Model, type Msg } from './model';
 import type { Id } from '../../../../shared/protocol';
 import { HEAD } from '../hands/places';
@@ -295,6 +295,7 @@ export function look(m: Model): boolean {
     if (m.auto) anew(m);
   }
   if (m.shows) follow(m);
+  if (m.auto) m.chosen = false;
   if (m.clock < m.turned) m.moving = true; // a map that stands has no clock, and the next pinch waits for it
   const to = m.auto ? wanted(m) : m.aim;
   if (m.auto && to && !m.byName) {
@@ -329,10 +330,16 @@ export function look(m: Model): boolean {
 
 export function byHand(m: Model): void {
   m.shows = null;
-  m.auto = false;
+  m.auto = m.chosen = false;
   m.aim = null;
   m.back = null;
   m.still = 0;
+}
+// It is moved for him, not by him: it ends at the edge as it did before.
+export function forHim(m: Model): void {
+  const { auto, chosen } = m;
+  byHand(m);
+  m.chosen = auto || chosen;
 }
 export function pan(m: Model, dx: number, dy: number): void {
   byHand(m);
@@ -367,7 +374,7 @@ function toRead(m: Model, x: number, y: number): void {
     return [c.X, c.Y, half(m) * k, (c.h! / 2) * k] as const;
   });
   turn(m);
-  [m.byName, m.auto] = [null, false];
+  [m.byName, m.auto, m.chosen] = [null, false, true];
   m.aim = [k, clamp(sx, w + 30, m.VW - w - 30) - X * k, Math.max(m.top.bottom + ROOF + h, Math.min(sy, m.VH - 92 - h)) - Y * k];
 }
 export function zoomAt(m: Model, x: number, y: number, by: number): void {
@@ -440,6 +447,7 @@ function reveal(m: Model, x: number, y: number, wide: number, covered: number, h
   const dy = sy < Math.max(80, least) ? Math.max(80, least) - sy : Math.min(0, Math.max(least, m.VH - Math.max(90, high * k + 92)) - sy);
   if (Math.abs(dx) + Math.abs(dy) < 0.5) return;
   m.back ??= { auto: m.auto, look: [k, tx, ty] };
+  m.chosen = rests(m);
   m.auto = false;
   m.aim = [k, tx + dx, ty + dy];
 }
@@ -461,6 +469,7 @@ export function slideTo(m: Model, edge: Edge): void {
   const far = (of: (b: (typeof its)[number]) => number, most: (...n: number[]) => number) => most(...its.map(of)) * k;
   const page = Math.max(VH / 2, VH - 220);
   byHand(m);
+  m.chosen = true;
   m.swift = 0.9;
   if (edge === 'below') m.aim = [k, tx, Math.max(ty - page, VH - 120 - far((b) => b.y1, Math.max))];
   else if (edge === 'above') m.aim = [k, tx, Math.min(ty + page, m.top.bottom + 30 - far((b) => b.y0, Math.min))];

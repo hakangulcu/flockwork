@@ -5,12 +5,12 @@ import { farKey } from './beyond';
 import { foundPlace } from '../../../model';
 import { BUNCH, OLDER, howMany, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
-import { closed, ends, farOut, isCut, isLoose, isSeen, seat, stands } from './edge';
+import { closed, closes, ends, farOut, isCut, isLoose, isSeen, rests, seat, stands } from './edge';
 import { HALVES, NAMES, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Talk } from './model';
 import { agentCurve, at, half, leadCurves, part, tripCurves, type Curve } from './paths';
-import { over, type Box } from './beside';
+import { lineOf, meets, over, type Box } from './beside';
 import { hasDot, nameOf, wordOf, wordsHigh } from './names';
-import { headed, inSight, lettering, shownNow, thick, type Shown, type TalkLine } from './lettering';
+import { headed, inSight, isHidden, lettering, shownNow, thick, type Shown, type TalkLine } from './lettering';
 import { roofOf } from './rows';
 import { clean, font, grown, width, widthAt, wrap, wrapAt } from './text';
 import { foldedWords } from './layout';
@@ -48,9 +48,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
 
   ends(m);
   const you = seat(m);
-  const slid = !you || !!you.on || m.hisY !== null; // he is drawn at the edge, away from his place
+  const slid = !you || !!you.on || m.hisX !== null || m.hisY !== null; // he is drawn at the edge, away from his place
   const loose = isLoose(m);
-  const sides = m.auto && isCut(m);
+  const sides = closes(m);
   let whole = true; // words that belong together stand there all, or none of them does. In px of the map
   const unit = (y0?: number, y1 = 0) => void (whole = y0 === undefined || !loose || stands(m, Y(y0), Y(y1), onCard));
   // y: of the window. x0, x1: at the sides only where the app shows it so; by hand he sees that a word goes on.
@@ -177,7 +177,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
 
   /* ---------- 2. who works for whom: even at work, dotted when silent for long ---------- */
 
-  const hidden = (a: Agent) => a.app < 0.02 || a.hp === undefined || (a.chat.open < 0.02 && !isLive(a)) || (a.chat.open > 0.98 && !calm(m, a.chat) && a.indent && a.hp < 2);
+  const hidden = (a: Agent) => isHidden(m, a);
   function agentLine(a: Agent): void {
     if (hidden(a)) return;
     const [hot, quiet, live] = [isOn(a.id), isSilent(m, a), isLive(a)];
@@ -229,14 +229,16 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   function boxNow({ box, of, who, to }: Shown['block']): Box | null {
     if (who.every((c) => c.inside < 0.5)) return null;
     let b = box;
-    if (you?.on) {
+    if (you?.on || m.hisX !== null) {
       const R = Math.max(one(m, 'him-r') * k, 17) / k;
-      const from = you.x + R + 10 / k;
-      if (of === 'you' && to !== undefined && who[0] === you.on && from > b[0]) {
+      const from = you!.x + R + 10 / k;
+      if (of === 'you' && to !== undefined && who[0] === you!.on && from > b[0]) {
         b = [from, b[1], from + b[2] - b[0], b[3]];
         if (b[2] > to) return null;
-      } else if (over(b, [0, you.y - R, you.x + R, you.y + R], 4 / k)) return null;
+      } else if (over(b, [-Infinity, you!.y - R, you!.x + R, you!.y + R], 4 / k)) return null;
     }
+    // His lines came nearer to words that had their place before he moved the map.
+    if (his.some((l) => meets(l, b, 4))) return null;
     return inSight(m, b) ? b : null;
   }
   function letter({ block: { id, of, who, right, rows, after }, a }: Shown): void {
@@ -287,6 +289,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     m.trips = m.trips.filter((q) => m.clock - q.t0 < q.ms);
     for (const q of m.trips) {
       m.moving = true;
+      const ends = 'result' in q.path ? [q.path.result.chat] : 'order' in q.path ? [q.path.order] : 'back' in q.path ? [q.path.back] : [q.path.from, q.path.to];
+      if (ends.every((c) => c.inside < 0.5)) continue; // nor is its line there
       const u = (m.clock - q.t0) / q.ms;
       const e = u < 0.5 ? 2 * u * u : 1 - 2 * (1 - u) * (1 - u);
       const way = tripCurves(m, q.path);
@@ -842,7 +846,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   function dots(c: Chat): void {
     const q = reading(m) * Z;
     const P = c.dots!;
-    const shows = near * smooth(0.6, 1, c.open);
+    const shows = near * smooth(0.6, 1, c.open) * c.inside;
     // Words that never grow into giant letters.
     const sized = (size: number) => Math.max(least, Math.min(grown(m, size) * k, size * 1.12));
     const note = (s: string, x: number, y: number, size: number, weight: number, colour: string, align: Align, alpha: number, over = 18) => {
@@ -885,7 +889,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     for (const p of c.parts) {
       if (p.goesOn || (p.there ?? 0) * c.titles! < 0.02) continue;
       const [up, sg] = [p.half === 'up', p.side === 'L' ? -1 : 1];
-      const alpha = smooth(0.24, 0.34, k) * smooth(0.6, 1, c.open) * p.there! * c.titles! * lit(...p.squad.list.map((a) => a.id));
+      const alpha = smooth(0.24, 0.34, k) * smooth(0.6, 1, c.open) * c.inside * p.there! * c.titles! * lit(...p.squad.list.map((a) => a.id));
       const align = sg > 0 ? 'left' : 'right';
       const lh = Math.max(20 * q, 16 / k);
       const y = c.y + (up ? -(p.head + 34 * Z) : p.head + 22 * Z);
@@ -970,6 +974,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   g.lineCap = 'round';
   const letters = lettering(m);
   const said = shownNow(m, letters.blocks);
+  const his = m.hisX === null || rests(m) ? [] : m.roots.filter((c) => c.his && !m.loud.has(c.id)).map((c) => lineOf(c.id, leadCurves(m, c)));
   const there = new Map<string, Box>();
   if (near > 0) for (const { block } of said) {
     const b = boxNow(block);

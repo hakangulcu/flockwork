@@ -3,7 +3,7 @@
 // answered there. In px of the window, except where it says so.
 import { farY } from './beyond';
 import { ease, one, type Chat, type Far, type Model, type Shut } from './model';
-import { elsewhere, half, leadCurves, moved, winged } from './paths';
+import { elsewhere, forkX, half, leadCurves, moved, winged } from './paths';
 import { firstOf, wrap } from './text';
 
 // Above the lower edge: the last word, where a card is closed, the last middle of one that is still there. Below the sentence: where
@@ -18,7 +18,8 @@ const LAST = 20; // px between the left edge and him
 
 export const isCut = (m: Model): boolean => (m.byName ? m.byName.over : m.cut);
 export const isLoose = (m: Model): boolean => !m.auto || isCut(m);
-export const closes = (m: Model): boolean => m.auto && isCut(m); // at rest as the app shows it: by hand he sees that it goes on
+export const rests = (m: Model): boolean => m.auto || m.chosen;
+export const closes = (m: Model): boolean => rests(m) && isCut(m); // at rest as the app shows it: by hand he sees that it goes on
 const floor = (m: Model): number => (isLoose(m) ? m.VH - WORDS : Infinity);
 export const isSeen = (m: Model, x: number, y: number): boolean => x > 0 && x < m.VW && y > m.top.bottom && y < (isLoose(m) ? m.VH - MIDDLE + FADE : m.VH); // a point, at least a little of it
 
@@ -99,14 +100,14 @@ export const isWhole = (m: Model, c: Chat): boolean => {
   return c.inside > 0.5 && x1 - x0 > 2 * half(m) - 1 && y1 - y0 > c.h! - 1;
 };
 
-// The chats that lie outside the window, in one word for each direction, most of them first.
+// The chats that lie outside the window, in one word for each direction.
 export function outside(m: Model): { edge: Edge; n: number }[] {
-  const out = new Map<Edge, number>();
+  const out = new Map<Edge, number>([['above', 0], ['below', 0], ['left', 0], ['right', 0]]); // always in this order: a word stands where it stood before a press
   // One of another project that talks with two chats here has two cards: it is outside when both are.
   const far = (m.byName ? [] : m.far).map((f) => ({ id: f.id, edge: farEdge(m, f) }));
   const all = [...m.chats.filter((c) => c.vis > 0.5).map((c) => edgeOf(m, c)), ...far.filter((f, i) => far.findIndex((q) => q.id === f.id) === i && far.every((q) => q.id !== f.id || q.edge)).map((f) => f.edge)];
   for (const e of all) if (e) out.set(e, (out.get(e) ?? 0) + 1);
-  return [...out].map(([edge, n]) => ({ edge, n })).sort((a, b) => b.n - a.n);
+  return [...out].filter(([, n]) => n).map(([edge, n]) => ({ edge, n }));
 }
 // Which chats these are, as they stand on the map.
 export const those = (m: Model, edge: Edge): { x0: number; y0: number; x1: number; y1: number }[] => [
@@ -122,7 +123,7 @@ export function isClear(m: Model, x0: number, y0: number, x1: number, y1: number
 }
 // The buttons of a question are there only while all of it is: at the edge its first lines stand on the card alone (shutOf). y0, y1: of
 // the box that has the question and the buttons.
-export const canAnswer = (m: Model, c: Chat, x0: number, y0: number, x1: number, y1: number, covered: number): boolean => c.inside >= 0.99 && !c.shut && isClear(m, x0, y0, x1, y1, covered);
+export const canAnswer = (m: Model, c: Chat, x0: number, y0: number, x1: number, y1: number, covered: number): boolean => !m.byName && c.inside >= 0.99 && !c.shut && isClear(m, x0, y0, x1, y1, covered);
 
 /* ---------- him ---------- */
 
@@ -132,10 +133,11 @@ export interface Seat {
   on: Chat | null; // whose line he stands on at the edge; null: he stands where he belongs
 }
 // Where he is drawn, on a map that is cut; his place itself stays. Above and below he stands at that edge, as near to his place as all of
-// him is clear, and his lines start there. When his place lies beyond the left edge he slides to that edge, on the line of the one in the
+// him is clear, and his lines start there. When his place lies beyond the left edge he slides to that edge: at his own height, or when
+// the fork of his lines is outside too, on the line of the one in the
 // middle, or else of the next one of his column where no card stands in his way. Null: there is no such line.
 export function seat(m: Model): Seat | null {
-  m.hisY = null;
+  m.hisX = m.hisY = null;
   moved(m);
   const R = Math.max(one(m, 'him-r') * m.k, 17);
   const at = LAST + R;
@@ -152,6 +154,12 @@ export function seat(m: Model): Seat | null {
     m.hisY = (spots.reduce((a, b) => (Math.abs(b - y) < Math.abs(a - y) ? b : a)) - m.ty) / m.k;
     moved(m);
     return { ...own, y: m.hisY };
+  }
+  // As long as he sees where the lines fork, he stands at the edge at his own height, and all of them begin there.
+  const first = Math.min(...m.roots.filter((c) => c.vis > 0.3 && !c.away).map((c) => X(c.x - half(m))));
+  if (X(forkX(m)) > 0 && free(Y(own.y)) && first > at + R + 20) {
+    m.hisX = (at - m.tx) / m.k;
+    return { ...own, x: m.hisX };
   }
   // Its line comes from the left at its own height.
   const comes = (c: Chat) => {

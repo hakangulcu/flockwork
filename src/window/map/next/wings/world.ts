@@ -287,6 +287,7 @@ function stand(m: Model): void {
   m.opened = -Infinity; // it has found its order
   if (m.back) m.back.auto = false;
   if (!m.auto || !m.alive) return;
+  m.chosen = true;
   m.auto = false;
   m.aim = null;
 }
