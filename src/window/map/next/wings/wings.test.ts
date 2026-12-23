@@ -683,6 +683,20 @@ it('says on the card how a chat stands, in words that are true, and at the top w
   expect(again('idle', { lastTurnAt: new Date(NOW + 2000).toISOString() })).toEqual([`Finished ${clock(NOW + 2000)}`, false]);
 });
 
+it('names on the card the account whose limits a chat in the Claude app uses, not the one whose folder holds its file, and no account while nobody knows', () => {
+  const day = dayOf('three', NOW);
+  const accounts = [...day.app.accounts!, { ...day.app.accounts![0]!, id: 'p', name: 'Claude Personal' }];
+  const as = (runsOn?: string | null) => ({ app: { ...day.app, accounts, chats: day.app.chats.flatMap((c) => (c.id === 'a' ? [{ ...c, accountId: 'c', found: 'claude_app' as const, runsOn, state: 'working' as const }] : [])) }, transcripts: {} });
+  const m = open(as(), 1720, 980);
+  const names = (runsOn?: string | null) => {
+    sync(m, { ...as(runsOn), project: 'shop' }, NOW);
+    return [said(m).filter((s) => /^Claude |the Claude app/.test(s)), (m.byId.get('a') as Chat).vendor];
+  };
+  expect(names()).toEqual([['In the Claude app'], 'claude']);
+  expect(names('p')).toEqual([['Claude Personal', 'in the Claude app'], 'claude']);
+  expect(names(null)).toEqual([['In the Claude app'], 'claude']);
+});
+
 it('does not say that nothing waits while a card says that an agent failed, also one of an earlier order', () => {
   const day = crew(20, { failed: 1 });
   const app = { ...day.app, chats: day.app.chats.map((c) => (c.id === 'a' ? { ...c, agentsFrom: new Date(NOW).toISOString() } : c)) };

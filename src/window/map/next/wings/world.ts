@@ -1,8 +1,8 @@
 // Who is on the map: from the state of the app to chats, agents and talks. Whoever was there stays the same object and keeps his
 // place; who is new comes behind the others. No sizes and no drawing here.
-import { STILL_READING } from '../../../model';
+import { IN_CLAUDE_APP, STILL_READING } from '../../../model';
 import { asksHim, atWork, startsNow, talks, teams, wordsOf, works, type MapAgent, type MapChat, type MapEvent, type MapState } from '../../../../shared/map-data';
-import { OWN_REQUESTS, type Chat as Protocol, type Id, type Message, type TranscriptEvent } from '../../../../shared/protocol';
+import { OWN_REQUESTS, usedAccount, type Chat as Protocol, type Id, type Message, type TranscriptEvent } from '../../../../shared/protocol';
 import { MIN, HALVES, WINGS, countOf, isLive, type Agent, type Chat, type ChatState, type Group, type Half, type Model, type Msg, type Part, type Say, type Saying, type Squad, type Talk, type Trip, type Wing, isSilent, level, one, wide } from './model';
 import { clockOf } from '../../../calm/parts';
 import { FAILED, SILENT, chatSays, isPresent, lineOf, modelOn, nameIn, nameOf, nameParts, silentFor, usedUp } from '../../../../shared/says';
@@ -206,7 +206,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
       const had = was.get(member.id);
       const c = had?.is === 'chat' ? had : newChat(now1, m.alive ? 0 : 1);
       if (c !== had) changed = true;
-      const account = accounts.get(now1.accountId);
+      const uses = usedAccount(now1);
       const parent = member.by && member.by !== 'user' ? m.byId.get(member.by) : undefined;
       c.parent = parent?.is === 'chat' ? parent : null;
       c.his = member.by === 'user';
@@ -217,8 +217,8 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
       c.now = now1;
       c.name = called(c.id);
       c.role = nameOf(now1);
-      c.vendor = account?.provider ?? null;
-      c.account = account?.name ?? '';
+      c.vendor = accounts.get(now1.accountId)?.provider ?? null;
+      c.account = uses ? (accounts.get(uses)?.name ?? '') : IN_CLAUDE_APP.name;
       // The same sentence as on the other pages, and before it what it said earlier.
       const line = chatSays(now1 as Protocol);
       const all = saysOf(transcripts[c.id]);
