@@ -63,7 +63,7 @@ export interface TalkRow {
   a: Id;
   b: Id;
   down: boolean; // the last words went to the one that stands lower
-  who: string; // of one beyond: "to Money core, in split-bill", below a pair with both names; '' between two that stand there
+  who: string; // of one beyond: "to Money core, in Shop", below a pair with both names; '' between two that stand there
   text: string;
   at: IsoTime;
   count: number;

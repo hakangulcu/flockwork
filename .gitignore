@@ -4,9 +4,8 @@ out/
 release/
 *.log
 .DS_Store
-# private notes and plans
+# notes and drafts
 .local/
-# the prototype still uses real project names; it stays out of git until its sample data is neutral
 design/
 # Claude Code worktrees and local settings
 .claude/
