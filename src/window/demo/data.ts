@@ -28,7 +28,7 @@ import { SKEPTIC_ANSWER, SKEPTIC_ASK, SKEPTIC_SUMMARY } from './exchange';
 import { demoDiff } from './merge';
 
 const MIN = 60_000;
-const HOME = '/Users/demo';
+export const HOME = '/Users/demo';
 
 const CLAUDE_MODELS: ModelInfo[] = [
   { id: 'opus-5.5', label: 'Opus 5.5', efforts: ['low', 'medium', 'high', 'xhigh', 'max'], contextWindow: 400_000 },

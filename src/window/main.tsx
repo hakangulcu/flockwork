@@ -5,7 +5,7 @@ import { App, EngineDown } from './App';
 import { NewBuildBar, NotesOffBar } from './components/chrome';
 import { Empty } from './components/parts';
 import { withAccounts, type AccountsDay } from './demo/accounts-day';
-import { makeDemo } from './demo/data';
+import { HOME, makeDemo } from './demo/data';
 import type { Day } from './demo/days';
 import { HOME_DAYS, withHomeDay } from './demo/home-days';
 import { openTaskDay, withTaskDay } from './demo/task-days';
@@ -39,6 +39,7 @@ async function start() {
   } catch (e) {
     info = { mode: 'demo', reason: `The app could not reach the engine: ${e instanceof Error ? e.message : String(e)}` };
   }
+  if (info.mode === 'demo') tellHome(HOME); // its paths are invented, and lie in this one
   const root = createRoot(document.getElementById('root')!);
   const render = (page: React.ReactNode) =>
     root.render(

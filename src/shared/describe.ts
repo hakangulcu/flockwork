@@ -1,6 +1,6 @@
 // What a tool call does, in a few words: on the cards, and in what chats are told about a chat that gives no sign.
 import type { OutsideText } from './protocol.js';
-import { changedIn, isShell, ranIn, toolArgs } from './request.js';
+import { changedIn, changesFile, isShell, ranIn, toolArgs } from './request.js';
 
 export { toolArgs };
 
@@ -42,7 +42,7 @@ function describe(name: string, input: unknown, line: (text: string) => string):
   }
   // Claude's names, then agy's.
   if (name === 'Read' || name === 'view_file') return `Reading ${basename(i.file_path ?? i.AbsolutePath)}`;
-  if (['Edit', 'Write', 'MultiEdit', 'write_to_file', 'replace_file_content', 'multi_replace_file_content'].includes(name)) return `Editing ${basename(changedIn(name, input))}`;
+  if (changesFile(name)) return `Editing ${basename(changedIn(name, input))}`;
   if (['Grep', 'Glob', 'grep_search', 'find_by_name', 'codebase_search'].includes(name)) return 'Searching the code';
   if (name === 'Task' || name === 'Agent' || name === 'invoke_subagent') return 'Running a subagent';
   if (name === 'SubagentHandback') return 'Giving its answer';

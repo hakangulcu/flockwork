@@ -302,6 +302,13 @@ describe('what a summary may say of the work', () => {
     expect(brief.includes('Begun, and not known whether it was done')).toBe(word.startsWith('not known'));
   });
 
+  it('names a file that Gemini wrote over, and not one where that was denied', () => {
+    const write = (name: string, ok: boolean) => ['write_file', { Path: `/wt/basket/${name}`, Content: 'x', Overwrite: true }, ok ? 'ok' : 'Permission denied', { ok }] as const;
+    const brief = says(new Script().user('go').call(...write('rates.md', true)).call(...write('secret.md', false)).end());
+    expect(part(brief, 'Files:', 'Last commands')).toMatch(/Changed with the chat's edit tools:\n.*rates\.md/);
+    expect(part(brief, 'Files:', 'Last commands')).not.toContain('secret.md');
+  });
+
   it('counts the later word on a request, and does not take up what the user stopped before it began', () => {
     const s = new Script().user('ship').says('ok');
     for (const [requestId, allow] of [['r1', false], ['r2', true]] as const) s.add({ type: 'permission_request', requestId, tool: 'Bash', input: { command: 'git push' } }, { type: 'permission_closed', requestId, allow });

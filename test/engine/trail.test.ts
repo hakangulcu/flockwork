@@ -78,7 +78,7 @@ function story() {
   lines('Lead', back('4', 'A user, or null'), call('5', 'Bash', { command: 'agy -p "review the fix"' }));
   const seq = lines('Gem', user('review the fix'));
   message(`run-Gem-${seq}`, 'Lead', 'Gem', 'ask', 'review the fix');
-  lines('Gem', call('g', 'run_command', { CommandLine: 'npm test' }), back('g'), says('Looks fine'));
+  lines('Gem', call('g', 'run_command', { CommandLine: 'npm test' }), back('g'), call('h', 'write_file', { Path: '/r/notes.md', Content: 'Fine', Overwrite: true }), back('h'), says('Looks fine'));
   message(`run-Gem-${seq}-answer`, 'Gem', 'Lead', 'answer', 'Looks fine', { replyTo: `run-Gem-${seq}` });
   lines('Lead', back('5', 'Looks fine'));
   lines('Lead', call('6', 'Edit', { file_path: '/r/a.ts' }), back('6', '', true, '/r/a.ts'), call('7', 'Bash', { command: 'npm test' }), back('7', '1 failed', false), call('8', 'Edit', { file_path: '/r/a.ts' }), back('8', '', true, '/r/a.ts'), call('9', 'Bash', { command: 'npm test' }), back('9'));
@@ -99,6 +99,7 @@ it('shows one order as a tree: agents at any depth, chats that were asked or sta
     '    ask Gamma: Is null possible? [done]',
     '  started Gem: review the fix [done]',
     '    command Gem: npm test [done]',
+    '    file Gem: /r/notes.md [done change]',
     '  file Lead: /r/a.ts x2 [done change]',
     '  command Lead: npm test x2 [done problem]',
     '  permission Lead: git push [failed decision problem]',
@@ -656,6 +657,7 @@ const checked = ({ checks }: TrailSummary) => checks.map(({ kind, name, folder, 
 it.each<[string, TranscriptItem[], string[], string[]]>([
   ['a timeout settles nothing', [...bash('npm test', FAILS, false), ...bash('npm test', '> vitest run\n\nCommand did not complete within its 300s timeout and was moved to the background (ID: b1).')], ['test unknown'], ['open npm test']],
   ['a command of agy that goes on after its turn has not ended', [call('d', 'run_command', { CommandLine: 'npm test', IsDaemon: true }), back('d', 'Command exited with code 0.\n\nCommand output:\n      Tests  9 passed (9)')], ['test unknown'], []],
+  ['a file that Gemini wrote or edited counts as one of Claude does, and not where it was denied', [...bash('npm test'), call('g1', 'edit_file', { Path: '/r/a.ts', Target: 'a', Replacement: 'b' }), back('g1', 'no match', false), call('g2', 'edit_file', { Path: '/r/a.ts', Target: 'c', Replacement: 'b' }), back('g2'), call('g3', 'write_file', { Path: '/r/b.ts', Content: 'x', Overwrite: true }), back('g3'), call('g4', 'write_file', { Path: '/r/c.ts', Content: 'x' }), back('g4', 'Permission denied', false)], ['test passed, 2 files and 0 commands after it'], ['open /r/c.ts', 'maybe /r/a.ts']],
   ['the same command in another folder is another one', [...bash('cd web && npm test', FAILS, false), ...bash('cd api && npm test')], ['test in web failed', 'test in api passed'], ['open npm test']],
   ['in the same folder it settles', [...bash('cd /r/web && npm test', FAILS, false), ...bash('cd /r/web && ls'), ...bash('npm test 2>&1')], ['test in web passed'], ['settled npm test']],
   ['after a new turn the shell can stand elsewhere', [...bash('cd web && npm test'), end, user('go on'), ...bash('npm test')], ['test in ? passed', 'test in web passed'], []],
