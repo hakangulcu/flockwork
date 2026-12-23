@@ -1906,29 +1906,32 @@ describe('hand over master', () => {
     await h.waitFor(() => h.turns.some((t) => t.chat === 'Heir' && t.prompt.includes('KID-ANSWER')), 'the heir reads it');
   });
 
-  it('of a master in a turn: a note that its CLI has already stays with it, as it is the one that reads it', async () => {
-    h = await startHarness();
-    await h.setup({ Old: 'Claude Work', Heir: 'Claude Work', Peer: 'Claude Personal' });
-    const old = gate();
+  it.each(['its CLI has already', 'its running ask_many holds'])('of a master in a turn: a note that %s stays with it, as it is the one that reads it', async (where) => {
+    h = await startHarness({ askWaitMs: 5_000 });
+    await h.setup({ Old: 'Claude Work', Heir: 'Claude Work', Peer: 'Claude Personal', Slow: 'Claude Personal' });
+    const slow = gate();
+    let got = '';
     h.scripts.set('Peer', () => new Promise<string>(() => {}));
+    h.scripts.set('Slow', () => slow.promise.then(() => 'ok'));
     h.scripts.set('Old', async (_p, ctx) => {
-      await ctx.call('tell', { chat: 'Peer', message: 'job' });
-      await old.promise;
+      const job = (chat: string) => ({ chat, message: 'job', reason: 'x', summary: 'x' });
+      if (where === 'its CLI has already') await ctx.call('tell', job('Peer'));
+      got = (await ctx.call('ask_many', { asks: where === 'its CLI has already' ? [job('Slow')] : [job('Peer'), job('Slow')] })).text;
       return 'ok';
     });
     await say('Old', 'go');
-    await h.waitFor(() => h.engine.snapshot().messages.some((m) => m.text === 'job' && m.status === 'delivered'), 'Peer works');
+    await h.waitFor(() => ['Peer', 'Slow'].every((n) => h.engine.snapshot().messages.some((m) => m.to === h.chat(n).id && m.status === 'delivered')), 'both work');
     h.proc('Peer').emit({ type: 'exit', code: 1, error: 'boom' });
-    await h.waitFor(() => h.proc('Old').sentNow.some((t) => t.includes('"Peer" crashed')), 'the note goes into the turn');
+    const notes = () => h.engine.snapshot().messages.filter((m) => m.kind === 'note' && m.text.includes('"Peer" crashed'));
+    await h.waitFor(() => notes()[0], 'the note');
     await h.cmd({ type: 'hand_over_master', fromChatId: h.chat('Old').id, toChatId: h.chat('Heir').id });
-    old.open();
+    slow.open();
     await h.waitFor(resultOf('Old'), 'Old ends its turn');
     await say('Heir', 'take over');
     await h.waitFor(resultOf('Heir'), 'Heir works');
-    const note = h.engine.snapshot().messages.filter((m) => m.kind === 'note' && m.text.includes('"Peer" crashed'));
-    const read = (n: string) => [...h.turns.filter((t) => t.chat === n).map((t) => t.prompt), ...h.proc(n).sentNow].join().includes('"Peer" crashed');
-    expect(note).toMatchObject([{ to: h.chat('Old').id, status: 'delivered' }]);
-    expect([read('Old'), read('Heir')]).toEqual([true, false]);
+    expect(notes()).toMatchObject([{ to: h.chat('Old').id, status: 'delivered' }]);
+    expect([...h.proc('Old').sentNow, got].join()).toContain('"Peer" crashed');
+    expect(h.turns.find((t) => t.chat === 'Heir')!.prompt).not.toContain('"Peer" crashed');
   });
 
   it('of a master in a turn: its asks to chats of the user stay with it, and the heir is told', async () => {

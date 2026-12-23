@@ -8538,9 +8538,10 @@ export class Engine {
     }
     // Of its notes on its own asks, those on an ask that moves are replaced by the list below, and the others stay with it.
     for (const a of own.filter((x) => moves(x) || toHeir(x))) this.dropNotes({ id: a.messageId, from: from.id });
+    // What the old master's CLI has already, or gets as the result of a running call, is read there: nothing takes it back.
+    const there = new Set([...(fr.given ?? []), ...fr.sentNow.map((d) => d.messageId), ...(fr.inTurn ? fr.opened.map((a) => a.answer) : [])]);
     for (const n of this.store.messagesTo(from.id, 'note', 'queued')) {
-      // What the old master's CLI has already is read there: nothing takes it back.
-      if (own.some((a) => a.messageId === n.replyTo) || fr.given?.includes(n.id) || fr.sentNow.some((d) => d.messageId === n.id)) continue;
+      if (own.some((a) => a.messageId === n.replyTo) || there.has(n.id)) continue;
       // A note about a message to the heir itself: it already got that message, unless the note says that it did not.
       const about = n.replyTo ? this.store.getMessage(n.replyTo) : undefined;
       if (about?.to === to.id && !(about.kind === 'tell' && about.status === 'failed')) {
