@@ -56,7 +56,7 @@ export function trustedIn(file, folder) {
   return { yes: all.includes(folder), keep: () => fs.appendFileSync(file, `${folder}\n`) }; // several of them write at once
 }
 
-export const PRINT_MS = 3_000; // so long a run with -p takes, at the least
+export const PRINT_MS = 300; // so long a run with -p takes, at the least: the app may never see its process
 
 /* ---------- agy's subagents, as 1.6.1 writes them ---------- */
 

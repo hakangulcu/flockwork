@@ -2564,6 +2564,8 @@ export class Engine {
     this.words.follow(event);
     this.tookIn(this.chats.get(chatId), this.reading.follow(chatId, item));
     if (item.type === 'user_text' && item.messageId) this.hasRead(this.store.getMessage(item.messageId));
+    const chat = item.type === 'tool_call' || item.type === 'tool_result' ? this.chats.get(chatId) : undefined;
+    if (chat && !chat.openElsewhere) this.called.seen(chat, [{ at, item }]); // what comes from outside: once the follower has read it
   }
 
   private runtime(chatId: Id): Runtime {

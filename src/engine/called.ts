@@ -1,4 +1,4 @@
-// Finds the chats outside the app that a followed outside chat calls with a command, for example `agy -r <id> -p`, where
+// Finds the chats outside the app that a chat on the map calls with a command, for example `agy -r <id> -p`, where
 // the app did not see the process itself (started.ts), or writes to or hears from with Claude Code's own messaging (peers.ts).
 // - A called chat comes into the app by itself, under the chat that called it. While the user has the switch for open chats
 //   off, and for messaging, the user can add it with one click instead.
@@ -124,7 +124,7 @@ export class CalledChats {
     this.timer = null;
   }
 
-  // New lines of an outside chat.
+  // New lines of a chat, of the app or outside.
   seen(chat: Chat, entries: readonly ImportedTranscriptEntry[]): void {
     const now = this.deps.now();
     for (const { at, item } of entries) {
@@ -133,8 +133,9 @@ export class CalledChats {
         const command = input?.command ?? input?.CommandLine;
         const runs = typeof command === 'string' ? running(command) : '';
         if (typeof command !== 'string' || !RUNS_CLI.test(runs) || now - Date.parse(at) > LOOK_MS) continue;
-        const call: Ran = { command, callId: item.callId, at: Date.parse(at), to: null };
-        this.calls.set(`${chat.id} ${item.callId}`, call);
+        const key = `${chat.id} ${item.callId}`;
+        const call: Ran = this.calls.get(key) ?? { command, callId: item.callId, at: Date.parse(at), to: null }; // what ran outside while nobody looked comes twice
+        this.calls.set(key, call);
         this.found(chat, runs, call, (id) => !new RegExp(`(?:-r|--resume|--conversation|--session-id)[ =]["']?${id}`, 'i').test(runs));
       } else if (item.type === 'tool_result') {
         const call = this.calls.get(`${chat.id} ${item.callId}`);
@@ -142,7 +143,7 @@ export class CalledChats {
         if (call && behind) call.behind = true;
         else if (call) call.to = Date.parse(at);
         this.deps.started.callOver(chat, item.callId, Date.parse(at), behind);
-        if (call && RUNS_PROMPT.test(running(call.command)) && !item.text.match(IDS)) this.unnamed.push({ chat, call, checks: 0 });
+        if (call && RUNS_PROMPT.test(running(call.command)) && !item.text.match(IDS) && !this.unnamed.some((u) => u.call === call)) this.unnamed.push({ chat, call, checks: 0 });
         if (call) this.found(chat, item.text, call, (id) => !RUNS_PROMPT.test(running(call.command)) || !new RegExp(`"(?:session|conversation)_id"\\s*:\\s*"${id}"`, 'i').test(item.text));
       }
     }

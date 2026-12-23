@@ -78,7 +78,7 @@ async function screen() {
     fs.mkdirSync(path.dirname(transcript()), { recursive: true });
     fs.appendFileSync(transcript(), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
   };
-  const stageFork = (srcPath, srcId) => {
+  const stageFork = (srcPath) => {
     const copied = fs.existsSync(srcPath)
       ? fs
           .readFileSync(srcPath, 'utf8')
@@ -87,7 +87,6 @@ async function screen() {
           .map((raw) => ({ ...JSON.parse(raw), sessionId: session }))
       : [];
     pendingForkLines = [
-      { type: 'derived-from', sessionId: session, sourceSessionId: srcId },
       { type: 'session-owner', sessionId: session },
       { type: 'permission-mode', sessionId: session, permissionMode: 'default' },
       ...copied,
@@ -649,12 +648,11 @@ async function screen() {
     if (command === '/resume') return go(rest, 'resume');
     if (command === '/branch') {
       const prevPath = transcript();
-      const prevId = session;
       const nextId = randomUUID();
       return (async () => {
         await hook('SessionEnd', { reason: 'branch' });
         session = nextId;
-        stageFork(prevPath, prevId);
+        stageFork(prevPath);
         status('idle');
         await hook('SessionStart', { source: 'branch' });
       })();
@@ -706,10 +704,9 @@ async function screen() {
   }
   if (arg('--resume') && args.includes('--fork-session')) {
     const src = transcript();
-    const srcId = session;
     session = randomUUID();
     // Write the fork file late (on first turn or exit) with original uuids/timestamps, as Claude Code 2.1.353 does.
-    stageFork(src, srcId);
+    stageFork(src);
   }
   process.on('SIGTERM', () => {
     flushFork();
