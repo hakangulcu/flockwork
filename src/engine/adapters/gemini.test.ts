@@ -14,7 +14,7 @@ import { geminiSubagentIds, logOf, readGeminiTranscript, resultOf } from './gemi
 import { geminiOpenElsewhereIds, ownGeminiPids } from './gemini-presence.js';
 import { FAKE_AGY, account, imageSaver, recorder, scenario, tempDir } from './__fixtures__/harness.js';
 import { isSessionLoadError, type ChatProcess, type ChatProcessEvent, type StartOptions } from './types.js';
-import { git, makeRepo } from '../../../test/engine/harness.js';
+import { forge, git, makeRepo } from '../../../test/engine/harness.js';
 
 const MCP = { name: 'orch', url: 'http://127.0.0.1:4000/mcp/chat-2', headers: { Authorization: 'Bearer t' } };
 const select = (id: string, currentValue: string, values: string[]) => ({
@@ -207,6 +207,7 @@ describe('gemini adapter', () => {
     expect(await sent(false, worktree, takes)).toBeUndefined();
     expect(await sent(true, worktree)).toBeUndefined();
     expect(await sent(true, repo, takes)).toBeUndefined(); // its .git is inside
+    expect(await sent(true, forge(path.join(root, 'forged'), repo), takes)).toBeUndefined(); // it says itself that it is a worktree
   });
 
   it('reports slash commands and image input, sends images, and shows diffs and images of tool calls', async () => {

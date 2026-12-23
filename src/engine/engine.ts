@@ -1206,6 +1206,7 @@ export class Engine {
         }
       }
       chat.openRequests = [];
+      const asksFirst = chat.state === 'starting' && !!chat.asksTrust && !chat.runs && !chat.openElsewhere;
       // Unless an agent of its still worked and waited for an answer: that was cut.
       const between = ['waiting_for_chat', 'needs_permission'].includes(chat.state) && last?.type === 'turn_end' && !last.open?.length;
       if (chat.openElsewhere) {
@@ -1238,8 +1239,15 @@ export class Engine {
       this.endedAgents.show(chat);
       chat.quietSince = null;
       chat.stopping = false;
-      chat.runs = chat.screenWaits = null;
-      delete chat.asksTrust;
+      const project = this.projects.get(chat.projectId);
+      if (asksFirst && project && !trusts(project)) {
+        chat.state = 'starting'; // it goes on asking (asksFirst): only his Trust starts it, as before the end
+        this.runtime(chat.id);
+      } else {
+        chat.screenWaits = null;
+        delete chat.asksTrust;
+      }
+      chat.runs = null;
       // Stopped before the time was kept: what the user says from now on is after it.
       if (chat.state === 'stopped') chat.stoppedAt ??= new Date(this.now()).toISOString();
       // Chats stored before the full-size view lack these.
@@ -1270,6 +1278,7 @@ export class Engine {
     for (const chat of this.chats.values()) {
       this.settleFork(chat);
       const queue = this.waiting(chat.id);
+      if (chat.asksTrust) for (const d of queue) d.restored = false; // his Trust sends it, as before the end
       if (queue.length) this.runtime(chat.id).queue = queue;
       const passed = queue.length ? this.store.messagesPassed(chat.id) : null;
       for (const d of queue) {
@@ -2805,7 +2814,13 @@ export class Engine {
     return run().finally(over);
   }
 
+  // Its folder leads elsewhere now: his trust was in what stood there before. So the window asks him again.
+  private dropOldTrust(project: Project): void {
+    if (project.trusted && !trusts(project)) this.setTrust(project, false);
+  }
+
   private assertTrusted(project: Project): void {
+    this.dropOldTrust(project);
     if (!trusts(project)) throw new Error(`The project "${project.name}" is not trusted yet, so git may not work in it.`);
   }
 
@@ -2814,8 +2829,9 @@ export class Engine {
   private assertMayStart(chat: Chat, account: Account): void {
     const project = this.projects.get(chat.projectId);
     if (!project || startsOnScreen(this.ownScreen, account.provider, chat, project)) return;
+    this.dropOldTrust(project);
     if (!trusts(project)) throw new NotTrusted();
-    if (!reaches(project, chat.cwd)) throw new Error(`its folder ${chat.cwd} is in no project that you trust. Add it as a project of its own, and go on with the chat there.`);
+    if (!reaches(project, chat.cwd)) throw new Error(`your trust in "${project.name}" does not reach the folder ${chat.cwd}, which is not of its repository. Add it as a project of its own, and go on with the chat there.`);
   }
 
   private asksFirst(chat: Chat, r: Runtime): void {
@@ -2829,7 +2845,7 @@ export class Engine {
   // What the app may answer when this chat's CLI asks about its folder.
   private folderTrust(chat: Chat): FolderTrust | null {
     const project = this.projects.get(chat.projectId);
-    if (project?.trusted && project.trusted.folder !== real(project.repoPath)) this.setTrust(project, false); // that was another folder
+    if (project) this.dropOldTrust(project);
     return folderTrust(chat, project, this.tasks.values(), this.home, this.worktreesDir);
   }
 
