@@ -34,7 +34,7 @@ it.each<[string, Partial<Chat>, [waits: number, chats: number, agents: number]]>
   const model = new Model({ ...app, chats: [plain(over)] }, {});
   const c = countOf(model);
   expect([c.waits.length, c.chats, c.agents]).toEqual(counted);
-  expect(countOf(new Model({ ...app, chats: [plain(over)] }, {}, new Set(), Date.now(), undefined, true))).toEqual({ waits: [], asks: [], chats: 0, agents: 0, reads: false }); // not connected
+  expect(countOf(new Model({ ...app, chats: [plain(over)] }, {}, new Set(), Date.now(), undefined, true))).toEqual({ waits: [], asks: [], tasks: [], chats: 0, agents: 0, reads: false }); // not connected
 });
 
 it('says them in one way', () => {
@@ -46,26 +46,29 @@ it.each([
   ['a day on which seven chats of three projects ask for his trust', (now: number) => withHomeDay(makeDemo(now), 'trust', now), 3],
 ] as const)('the tabs, the bottom line, Home, All projects and the maps say the same numbers of %s', (_, dayOf, asking) => {
   const now = Date.now();
-  const { app: day, transcripts } = dayOf(now).events.reduce(reduce, initialState);
-  const model = new Model(day!, transcripts, new Set(), now);
+  const { app: read, transcripts } = dayOf(now).events.reduce(reduce, initialState);
+  const suggested = { ...app.tasks.find((t) => t.status === 'suggested')!, projectId: read!.projects[0]!.id };
+  const day = { ...read!, tasks: [...read!.tasks.filter((t) => t.status !== 'suggested'), suggested] };
+  const model = new Model(day, transcripts, new Set(), now);
   const { waits, chats, agents } = countOf(model);
+  const needs = waits.length + 1; // and the suggested task
   expect([waits.length > 1, chats > 1, agents > 1]).toEqual([true, true, true]);
   if (asking) expect(waits.length).toBe(asking);
 
-  const bar = renderToStaticMarkup(createElement(StatusBar, { model, needs: waits.length, status: 'open', engineNote: '', onNeeds() {}, onSetup() {}, children: null })).replace(/<[^>]*>/g, '');
-  expect(bar).toContain(`${chats} chats at work${waits.length} need you`);
+  const bar = renderToStaticMarkup(createElement(StatusBar, { model, needs, status: 'open', engineNote: '', onNeeds() {}, onSetup() {}, children: null })).replace(/<[^>]*>/g, '');
+  expect(bar).toContain(`${chats} chats at work${needs} need you`);
   const home = homeNow(model, piecesOf(model), new Date(now).toISOString());
-  expect([home.title, home.lines[0]]).toEqual([`${waits.length} chats need you`, expect.stringContaining(atWorkWords({ chats, agents }))]);
+  expect([home.title, home.lines[0]]).toEqual([`${waits.length} chats and 1 suggested task need you`, expect.stringContaining(atWorkWords({ chats, agents }))]);
 
   const tabs = tabsOf(model, model.projects);
   const columns = columnsOf(model, new Map());
   const heads = model.projects.map((p) => {
     const m = newModel(valuesOf(() => '1'), () => 0, now);
-    sync(m, { app: day!, transcripts, project: p.id }, now);
-    return topOf(m, countOf(model, model.chats.filter((c) => c.projectId === p.id)));
+    sync(m, { app: day, transcripts, project: p.id }, now);
+    return topOf(m, countOf(model, p.id));
   });
   const sum = (list: number[]) => list.reduce((n, x) => n + x, 0);
-  expect(sum(tabs.map((t) => t.needs))).toBe(waits.length);
+  expect(sum(tabs.map((t) => t.needs))).toBe(needs);
   expect(columns.map((c) => c.waits)).toEqual(tabs.map((t) => t.needs));
   expect([sum(columns.map((c) => c.chats)), sum(columns.map((c) => c.agents))]).toEqual([chats, agents]);
   expect(heads.map((h) => Number(/^\d+/.exec(h.title)?.[0] ?? 0))).toEqual(columns.map((c) => c.chats));

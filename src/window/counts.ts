@@ -1,12 +1,13 @@
 // How many need him, and how many chats and agents are at work. The one place that counts them: the tabs, the bottom line,
 // Home, All projects and the map all say these numbers.
-import type { Chat } from '../shared/protocol';
+import type { Chat, Id, Task } from '../shared/protocol';
 import { isWorking, type Model } from './model';
 import { NEXT } from './state/pages';
 
 export interface Counts {
   waits: Chat[]; // all who need him: who asks, failed or went silent
   asks: Chat[]; // of these, who asks. Only they "wait for you"
+  tasks: Task[]; // the suggested ones, the oldest first: each stands still until he presses Start or Dismiss
   chats: number; // at work. One that waits for him is counted there, not here
   agents: number; // at work, whatever their chat does
   reads: boolean; // the first look at the open chats goes on: what is not found yet does not count as nobody
@@ -16,18 +17,26 @@ export interface Counts {
 // word. The earlier Home lists it with the others.
 export const waitsForHim = (model: Model, c: Chat): boolean => model.needsYou(c) && !(NEXT && c.state === 'account_limit');
 
-export function countOf(model: Model, chats: readonly Chat[] = model.chats): Counts {
-  if (model.offline) return { waits: [], asks: [], chats: 0, agents: 0, reads: false }; // not known
-  const live = chats.filter((c) => model.live(c));
+// project: of that one alone; else of all.
+export function countOf(model: Model, project?: Id): Counts {
+  if (model.offline) return { waits: [], asks: [], tasks: [], chats: 0, agents: 0, reads: false }; // not known
+  const here = (x: { projectId: Id }) => project === undefined || x.projectId === project;
+  const live = model.chats.filter((c) => here(c) && model.live(c));
   return {
     waits: live.filter((c) => waitsForHim(model, c)),
     asks: live.filter((c) => waitsForHim(model, c) && (model.waitsForYou(c) || !!c.needs?.length)),
+    // The earlier Home does not show them, so there they do not count either.
+    tasks: NEXT ? model.tasks.filter((t) => here(t) && t.status === 'suggested').sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)) : [],
     chats: live.filter((c) => isWorking(c) && !waitsForHim(model, c)).length,
     agents: live.reduce((n, c) => n + (c.agents ?? []).filter((a) => a.state === 'working').length, 0),
     reads: !!model.app.readsOpenChats,
   };
 }
 
+// What the tabs, the bottom line and the Dock say: chats and suggested tasks together.
+export const needsHim = ({ waits, tasks }: Pick<Counts, 'waits' | 'tasks'>): number => waits.length + tasks.length;
+
+export const suggestedWait = (n: number): string => `${n} suggested ${n === 1 ? 'task waits' : 'tasks wait'} for you`;
 // Not "nobody waits for you": a chat at its limit does, in a way.
 export const NOBODY_WAITS = 'No question is open';
 

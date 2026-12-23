@@ -1,12 +1,13 @@
 // What stands on the new Home, worked out from the model alone: each piece of work that he gave (a task, or a chat with those it
 // started), who of it waits for him, what it does or brought, and what stands under his name. Home.tsx draws it. Pure.
-import { atWorkWords, countOf, NOBODY_WAITS } from '../counts';
-import type { Chat, ChatAgent, Id, IsoTime, Provider, TranscriptItem, UserQuestion } from '../../shared/protocol';
+import { atWorkWords, countOf, NOBODY_WAITS, suggestedWait } from '../counts';
+import type { Chat, ChatAgent, Id, IsoTime, Provider, Task, TranscriptItem, UserQuestion } from '../../shared/protocol';
 import { toolArgs } from '../../shared/describe';
 import { startsNow, teams, type Team } from '../../shared/map-data';
 import { BEHIND, chatSays, isNew, lineOf, nameOf, taskSays, type Says } from '../../shared/says';
 import { LOW_LEFT, Model, STILL_READING, asksThere, clock, foundPlace, isWorking, limitsText, resetTime } from '../model';
 import { foundFolders, fullUntil, needCards, readyTasks, type FoundFolder, type Merges, type NeedCard, type ReadyTask } from '../home';
+import { inOneRow } from '../markdown';
 import { nextThere, triesAgain, usedUpNow } from '../accountWords';
 import { dayOf } from '../projects/columns';
 import { readWith, type ReadWith } from '../requestAbout';
@@ -32,10 +33,9 @@ export interface Out {
   asks?: true; // it ended with a question: that stands in HomeNow.ended
 }
 
-export interface Waiting {
+interface AnyWaiting {
   key: string; // of this request: another one of the same chat has another key
   turn: number; // first what one press lets go on, and what holds up the most (needCards)
-  card: NeedCard;
   who: string; // the chat, where the piece has another name; ''
   is: 'waits' | 'failed' | 'silent'; // yellow, red, and grey: one without a sign may only be slow
   since: string; // what it said before it asked; ''
@@ -46,6 +46,18 @@ export interface Waiting {
   where: string; // "your terminal" when it can be answered only there; ''
 }
 
+export type Asking = AnyWaiting & { card: NeedCard; offer: null }; // a chat
+export type Waiting = Asking | (AnyWaiting & { card: null; offer: Offer }); // or a suggested task
+
+// A task that a chat suggested: it stands still until he presses Start or Dismiss.
+export interface Offer {
+  taskId: Id;
+  by: string; // "Suggested by Docs lead"
+  why: string; // the reason of that chat, without the signs of Markdown
+  base: string; // the branch that it starts from
+  from: string | null; // the piece of that chat: it goes on once he pressed Start
+}
+
 export interface Piece {
   key: string; // "t:…" of a task, else the id of its first chat
   is: 'waits' | 'works' | 'rests';
@@ -54,7 +66,7 @@ export interface Piece {
   project: { id: Id; name: string };
   vendor: Provider | null;
   account: string;
-  chatId: Id; // that is opened with it: whose words these are, or its first one
+  chatId: Id; // that is opened with it: whose words these are, or its first one. '': of a suggested task
   taskId: Id | null;
   waits: Waiting[];
   says: string;
@@ -71,7 +83,7 @@ export interface Piece {
 export interface HomeNow {
   offline: boolean;
   title: string;
-  asks: boolean; // the title says that somebody waits for him
+  asks: boolean; // somebody asked him, so the title is yellow. Not for one that only failed or went silent
   lines: string[]; // under it
   pieces: Piece[];
   ended: Ended[]; // whose last message to him ended with a question
@@ -122,7 +134,13 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
   const cardOf = new Map(cards.map((c) => [c.id, c]));
   const ready = new Map(readyTasks(model, merges).map((r) => [r.taskId, r]));
   const around = { now: model.now, clock, account: (id: Id) => model.account(id).name, until: (iso: string) => resetTime(iso, model.now).replace(/^at /, '') };
-  return [...groups(model, new Set(cardOf.keys()), alone)].map(([key, chats]) => {
+  const all = groups(model, new Set(cardOf.keys()), alone);
+  const keyOf = new Map([...all].flatMap(([key, chats]) => chats.map((c) => [c.id, key])));
+  // After who asks him, before who failed or went silent.
+  const { tasks } = countOf(model);
+  const asking = cards.filter((c) => c.kind === 'permission' || c.kind === 'question').length;
+  const offers = tasks.map((t, i) => offerOf(model, t, asking - 1 + (i + 1) / (tasks.length + 1), keyOf.get(t.suggestedBy ?? '') ?? null));
+  const pieces = [...all].map(([key, chats]) => {
     const task = key.startsWith('t:') ? model.task(key.slice(2)) : undefined;
     const lead = chats.find((c) => !c.parentId) ?? chats[0]!;
     const waits = cards.filter((x) => chats.some((c) => c.id === x.id)).map((x) => ({ ...waitingOf(model, model.chat(x.id)!, x, !!task), turn: cards.indexOf(x) }));
@@ -168,6 +186,34 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
     }
     return piece;
   });
+  return [...pieces, ...offers];
+}
+
+function offerOf(model: Model, t: Task, turn: number, from: string | null): Piece {
+  const by = model.named(t.suggestedBy);
+  const said = by ? `Suggested by ${nameOf(by)}` : 'Suggested task';
+  const offer: Offer = { taskId: t.id, by: said, why: inOneRow(t.reason ?? '') || 'It gave no reason.', base: t.baseBranch, from };
+  return {
+    key: `t:${t.id}`,
+    is: 'waits',
+    failed: false,
+    name: t.name,
+    project: { id: t.projectId, name: model.project(t.projectId)?.name ?? '' },
+    vendor: by ? model.account(by.accountId).provider : null,
+    account: by ? model.accountOf(by).name : '',
+    chatId: '',
+    taskId: t.id,
+    waits: [{ key: `t:${t.id}`, turn, card: null, offer, who: '', is: 'waits', since: '', at: t.createdAt, question: `Start the task “${t.name}”?`, choices: [], about: null, where: '' }],
+    says: '',
+    saysAt: null,
+    old: false,
+    order: null,
+    leads: '',
+    out: null,
+    inside: [],
+    lastAt: Date.parse(t.createdAt),
+    ready: null,
+  };
 }
 
 // Not when it says the same as the name above it.
@@ -189,7 +235,7 @@ function leadsOf(chats: readonly Chat[], lead: Chat): string {
 
 /* ---------- who waits for him ---------- */
 
-function waitingOf(model: Model, c: Chat, card: NeedCard, inTask: boolean): Omit<Waiting, 'turn'> {
+function waitingOf(model: Model, c: Chat, card: NeedCard, inTask: boolean): Omit<Asking, 'turn'> {
   const says = chatSays(c, { now: model.now, clock });
   const { said, orderAt = '' } = c.words ?? {};
   const there = asksThere(c) || ((!!c.found || c.openElsewhere) && !card.pending && !card.ask && card.kind === 'question');
@@ -202,6 +248,7 @@ function waitingOf(model: Model, c: Chat, card: NeedCard, inTask: boolean): Omit
   return {
     key: `${c.id}:${card.pending?.requestId ?? card.ask?.requestId ?? c.words?.asks?.id ?? card.kind}`,
     card,
+    offer: null,
     who: inTask ? nameOf(c) : '',
     is: card.kind === 'crashed' ? 'failed' : card.kind === 'stuck' ? 'silent' : 'waits',
     since: said && !said.weak && said.at >= orderAt && said.text !== question ? said.text : '',
@@ -308,8 +355,11 @@ const newest = (a: { at: string; key: string }, b: { at: string; key: string }) 
 /* ---------- where each stands ---------- */
 
 // Who has a card, in this order: who waits, as the app counts them, then who spoke last. first: the one that he chose to answer.
+// Of suggested tasks only the first one: the others stand at the right.
 export function inTurn(pieces: readonly Piece[], first: string | null = null): Piece[] {
-  const waits = pieces.filter((p) => p.is === 'waits').sort((a, b) => Number(has(b, first)) - Number(has(a, first)) || a.waits[0]!.turn - b.waits[0]!.turn);
+  const all = pieces.filter((p) => p.is === 'waits').sort((a, b) => Number(has(b, first)) - Number(has(a, first)) || a.waits[0]!.turn - b.waits[0]!.turn);
+  const offer = all.find((p) => p.waits[0]!.offer);
+  const waits = all.filter((p) => !p.waits[0]!.offer || p === offer);
   return [...waits, ...pieces.filter((p) => p.is === 'works').sort((a, b) => b.lastAt - a.lastAt)];
 }
 const has = (p: Piece, request: string | null) => p.waits.some((w) => w.key === request);
@@ -321,6 +371,14 @@ export function fitting(turn: readonly Piece[], heights: readonly number[], gap:
   const sum = () => heights.slice(0, n).reduce((all, h) => all + h + gap, -gap);
   while (n > 1 && sum() > room) n--;
   return turn.slice(0, n);
+}
+
+// He started the suggested task that has a card: the chat that suggested it goes on now, and takes that place. It keeps its own
+// card if it has one already.
+export function started(places: { keys: string[]; main: string }, task: string, by: string | null): { keys: string[]; main: string } {
+  const to = by && !places.keys.includes(by) ? [by] : [];
+  const keys = places.keys.flatMap((key) => (key === task ? to : [key]));
+  return { keys, main: places.main === task ? (by ?? keys[0] ?? '') : places.main };
 }
 
 // The first one in the middle, the next ones below and above it in turn.
@@ -366,19 +424,20 @@ export function homeNow(model: Model, pieces: Piece[], lookedAt: string): HomeNo
   const news = pieces.flatMap((p) => [...p.inside, ...(p.out ? [p.out] : [])]).filter((x) => x.isNew && !x.asks);
   const ended = endedOf(model);
   const at = countOf(model);
-  const waiting = pieces.flatMap((p) => p.waits).filter((w) => at.waits.some((c) => c.id === w.card.id));
+  const waiting = pieces.flatMap((p) => p.waits).filter((w) => at.waits.some((c) => c.id === w.card?.id));
   return {
     offline: model.offline,
-    title: model.offline ? 'Not connected' : at.reads && !at.waits.length ? STILL_READING : titleOf(at.waits.length, waiting[0], ended.length),
-    asks: at.waits.length > 0,
-    lines: model.offline ? ['What stands here is from before. What the chats do now is not known.'] : [at.reads ? (at.waits.length ? STILL_READING : '') : `${newsLine(news, from, model.now)} · ${atWorkWords(at) || (at.waits.length ? 'Nobody else is at work' : 'Nobody is at work')}`, ...accountLines(model), ...movedLines(model, lookedAt)].filter(Boolean),
+    title: model.offline ? 'Not connected' : at.reads && !at.waits.length && !at.tasks.length ? STILL_READING : titleOf(at.waits.length, at.tasks.length, waiting[0], ended.length),
+    asks: at.asks.length + at.tasks.length > 0,
+    lines: model.offline ? ['What stands here is from before. What the chats do now is not known.'] : [at.reads ? (at.waits.length || at.tasks.length ? STILL_READING : '') : `${newsLine(news, from, model.now)} · ${atWorkWords(at) || (at.waits.length ? 'Nobody else is at work' : 'Nobody is at work')}`, ...accountLines(model), ...movedLines(model, lookedAt)].filter(Boolean),
     pieces,
     ended,
     folders: model.ownProjects.length ? null : foundFolders(model),
   };
 }
 
-function titleOf(n: number, first: Waiting | undefined, ended: number): string {
+function titleOf(n: number, tasks: number, first: Waiting | undefined, ended: number): string {
+  if (tasks) return n ? `${count(n, 'chat')} and ${count(tasks, 'suggested task')} need you` : suggestedWait(tasks);
   if (!n) return ended ? `${ended} ${ended === 1 ? 'chat' : 'chats'} ended with a question` : NOBODY_WAITS;
   if (n > 1) return `${n} chats need you`; // also those that failed or went silent: only a question waits for him
   return first?.is === 'silent' ? '1 chat went silent' : first?.is === 'failed' ? '1 chat failed' : '1 chat waits for you';

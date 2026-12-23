@@ -1,5 +1,5 @@
 // The bar at the top: a tab for Home, for all projects and for each of them, the two things to start, and one menu for the rest.
-import { countOf } from '../counts';
+import { countOf, needsHim } from '../counts';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Id, Project } from '../../shared/protocol';
 import type { Model } from '../model';
@@ -17,13 +17,13 @@ export interface ProjectTab {
   found?: boolean; // only there while a chat is open in its folder
   is: 'working' | 'waiting' | 'problem' | 'done' | 'new' | 'offline';
   says?: string; // in words, when something went wrong
-  needs: number; // chats that need the user
+  needs: number; // chats that need the user, and suggested tasks
 }
 
 export const tabsOf = (model: Model, projects: readonly Project[]): ProjectTab[] =>
   projects.map((p) => {
     const chats = model.chats.filter((c) => c.projectId === p.id && model.live(c));
-    const needs = countOf(model, chats).waits.length;
+    const needs = needsHim(countOf(model, p.id));
     const problem = model.problem(chats);
     // The tick only where nothing is left to look at.
     const is = model.offline ? 'offline' : chats.some((c) => model.atWork(c)) ? 'working' : needs ? 'waiting' : problem ? 'problem' : chats.length ? 'done' : 'new';

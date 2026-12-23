@@ -44,7 +44,8 @@
 .hn-card[data-line=waits]{border-color:var(--c-waits-edge)}.hn-card[data-line=waits] .c-time{color:var(--c-waits)}
 .hn-card[data-line=waits][data-open]{border-width:1.6px;padding:20px 26px 24px;background:linear-gradient(var(--c-waits-tint) 0 0),var(--c-card)}.hn-card[data-open] .c-time{font-weight:600}
 .hn-what{margin-top:4px!important;color:var(--c-waits);font-weight:500}.hn-what[data-is=failed]{color:var(--c-failed)}.hn-what[data-is=silent]{color:var(--c-ink1)}
-.hn-since{margin-top:8px!important;color:var(--c-ink1)}
+.hn-what[data-line]{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hn-since{margin-top:8px!important;color:var(--c-ink1)}.hn-since .c-said{color:inherit}
 .hn-question{margin-top:6px!important;color:var(--c-ink);font:var(--c-words);font-weight:500;overflow-wrap:anywhere}.hn-card[data-line=waits][data-open] .hn-question{margin-top:16px!important;font:600 20px/28px var(--c-font)}
 .hn-command{margin-top:6px!important;font:13px/20px var(--mono);overflow-wrap:anywhere}
 .hn-choices{margin:10px 0 4px;padding-left:22px;color:var(--c-ink1)}.hn-choices li{padding:3px 0 3px 4px}.hn-choices li::marker{color:var(--c-waits);font-weight:600}.hn-choices small{display:block;font:var(--c-small);color:var(--c-ink2)}

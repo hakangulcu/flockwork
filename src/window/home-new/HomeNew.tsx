@@ -9,6 +9,7 @@ import { QuestionCard } from '../components/chat';
 import type { HomeAct } from '../components/Home';
 import { AllowRead, WholeRequest, fits, useRead } from '../components/WholeRequest';
 import { mergeAsks, share, type Merges } from '../home';
+import type { Id } from '../../shared/protocol';
 import type { Model } from '../model';
 import { sameThing, type Thing } from '../side/thing';
 import type { Connection } from '../state/client';
@@ -16,7 +17,7 @@ import { useMerges } from '../state/merges';
 import { useDraft } from '../state/drafts';
 import { read, write } from '../state/sizes';
 import { CARD_LINES, LoadLines } from '../state/transcript';
-import { type Answer, answered, around, type Beside, besides, fitting, homeNow, type HomeNow, inTurn, type Out, type Piece, piecesOf, restarts, shownOf, type Waiting, whenOf } from './brought';
+import { type Answer, answered, around, type Asking, type Beside, besides, fitting, homeNow, type HomeNow, inTurn, type Offer, type Out, type Piece, piecesOf, restarts, shownOf, started, type Waiting, whenOf } from './brought';
 import { type Ended, EndedList } from './Ended';
 import './home-new.css';
 
@@ -32,6 +33,7 @@ export interface HomeNewProps {
   onAll(): void;
   onAct(a: HomeAct): void | Promise<boolean>; // of an answer: whether the engine took it
   onMerges(known: Merges): void;
+  starting?: ReadonlySet<Id>; // suggested tasks that he started, until the engine answers
   children?: ReactNode; // what lies over it: messages of the app
 }
 
@@ -115,7 +117,7 @@ function roomOf(size: number, covered: number): Room {
 
 /* ---------- the page ---------- */
 
-export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen, onMap, onAll, onAct, onMerges, children }: HomeNewProps) {
+export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen, onMap, onAll, onAct, onMerges, starting, children }: HomeNewProps) {
   const merges = useMerges(conn, useMemo(() => mergeAsks(model), [model]), !model.offline, since);
   useEffect(() => void (merges.size && onMerges(merges)), [merges, onMerges]);
   const [seen, markOpened] = useOpened();
@@ -205,8 +207,17 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
     shows.current = null;
   });
 
+  // The cards of suggested tasks, each with the piece of the chat that suggested it.
+  const offers = useRef<ReadonlyMap<string, string | null>>(new Map());
+  useLayoutEffect(() => {
+    const was = offers.current;
+    offers.current = new Map(home.pieces.flatMap((p) => p.waits.flatMap((w) => (w.offer ? [[p.key, w.offer.from] as const] : []))));
+    const gone = places?.keys.find((key) => was.has(key) && !offers.current.has(key) && model.task(key.slice(2))?.status === 'open');
+    if (gone) setPlaces({ ...places!, ...started(places!, gone, was.get(gone)!) });
+  });
+
   const { load } = useContext(LoadLines);
-  const there = home.pieces.flatMap((p) => p.waits.flatMap((w) => (w.where && !w.choices.length ? [w.card.id] : []))).join(' ');
+  const there = home.pieces.flatMap((p) => p.waits.flatMap((w) => (w.card && w.where && !w.choices.length ? [w.card.id] : []))).join(' ');
   useEffect(() => {
     for (const id of there.split(' ').filter(Boolean)) if (!model.linesOf(id).length) load(id, { before: null, limit: CARD_LINES }).catch(() => {});
   }, [there, load]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -345,7 +356,7 @@ export function HomeNew({ model, conn, since, noAccount, opened, covered, onOpen
               {empty ? (
                 <First noAccount={noAccount} chooses={!!model.app.setup && !model.app.setup.completedAt} does={does} />
               ) : (
-                cards.map((p) => <Card key={p.key} p={p} open={wanted} first={p.key === main} order={!alone && p.key === main} width={room.narrow ? undefined : isWide(p) ? room.main : room.card} said={answered(p, answers[p.key])} restarting={restartsNow(p)} does={does} />)
+                cards.map((p) => <Card key={p.key} p={p} open={wanted} first={p.key === main} order={!alone && p.key === main} width={room.narrow ? undefined : isWide(p) ? room.main : room.card} said={answered(p, answers[p.key])} restarting={restartsNow(p)} starting={!!starting?.has(p.taskId ?? '')} does={does} />)
               )}
             </section>
           )}
@@ -461,21 +472,21 @@ const Review = ({ ready, does }: { ready: Out['ready']; does: Does }) =>
   );
 
 // Waits for him, works, or its work ended while he is here: then its result stands in the same place.
-const Card = memo(function Card({ p, open, first, order, width, said, restarting, does }: { p: Piece; open: string | null; first: boolean; order: boolean; width: number | undefined; said: Answer | null; restarting: boolean; does: Does }) {
+const Card = memo(function Card({ p, open, first, order, width, said, restarting, starting, does }: { p: Piece; open: string | null; first: boolean; order: boolean; width: number | undefined; said: Answer | null; restarting: boolean; starting: boolean; does: Does }) {
   const w = shownOf(p, open);
   const wide = !!w && w.key === open;
   const large = first && !w && width !== undefined && width > 420;
-  const chat: Thing = w ? { kind: 'chat', id: w.card.id } : (p.out?.thing ?? { kind: 'chat', id: p.chatId });
+  const thing: Thing = w ? (w.offer ? { kind: 'task', id: w.offer.taskId } : { kind: 'chat', id: w.card.id }) : (p.out?.thing ?? { kind: 'chat', id: p.chatId });
   const at = w ? w.at : said ? new Date(said.at).toISOString() : p.out ? p.out.at : p.saysAt;
-  const time = !at ? null : p.out && !w && !said ? (p.out.waits ? 'Waits' : whenOf(at, does.now)) : wide && w.is === 'waits' && ageOf(at, does.now) !== 'Now' ? `asked ${ageOf(at, does.now)}` : ageOf(at, does.now);
+  const time = !at ? null : p.out && !w && !said ? (p.out.waits ? 'Waits' : whenOf(at, does.now)) : wide && w.card && w.is === 'waits' && ageOf(at, does.now) !== 'Now' ? `asked ${ageOf(at, does.now)}` : ageOf(at, does.now);
   return (
-    <article className="hn-card" style={{ width }} data-item={p.key} data-first={first || undefined} data-line={w ? w.is : p.failed ? 'failed' : p.is} data-open={wide || undefined} data-large={large || undefined} data-lit={sameThing(chat, does.opened) || undefined}>
+    <article className="hn-card" style={{ width }} data-item={p.key} data-first={first || undefined} data-line={w ? w.is : p.failed ? 'failed' : p.is} data-open={wide || undefined} data-large={large || undefined} data-lit={sameThing(thing, does.opened) || undefined}>
       <div className="hn-top">
-        <Who vendor={p.vendor}>{p.account}</Who>
+        {p.account && <Who vendor={p.vendor}>{p.account}</Who>}
         <ProjectName p={p} does={does} />
         {at && <Time at={at}>{time}</Time>}
       </div>
-      <button className="hn-open" title={w && !wide ? 'Answer it here' : undefined} onClick={() => (w && !wide ? does.wide(p, w) : !w && p.out ? does.result(p.out) : does.open(chat))}>
+      <button className="hn-open" title={w?.card && !wide ? 'Answer it here' : undefined} onClick={() => (w && !wide ? does.wide(p, w) : !w && p.out ? does.result(p.out) : does.open(thing))}>
         <span className="c-name">{p.name}</span>
       </button>
       {order && !said && p.order && (
@@ -495,7 +506,7 @@ const Card = memo(function Card({ p, open, first, order, width, said, restarting
         </p>
       )}
       {w ? (
-        restarting ? <p className="hn-question">Restarting…</p> : <Asks p={p} w={w} wide={wide} does={does} />
+        w.offer ? <Suggested offer={w.offer} wide={wide} starting={starting} does={does} /> : restarting ? <p className="hn-question">Restarting…</p> : <Asks p={p} w={w} wide={wide} does={does} />
       ) : (
         <>
           <div className="hn-words" data-works={!p.out || undefined} title={p.out ? p.out.text : p.says}>
@@ -516,7 +527,51 @@ const Card = memo(function Card({ p, open, first, order, width, said, restarting
   );
 });
 
-function Asks({ p, w, wide, does }: { p: Piece; w: Waiting; wide: boolean; does: Does }) {
+// A suggested task: it waits for his Start.
+function Suggested({ offer, wide, starting, does }: { offer: Offer; wide: boolean; starting: boolean; does: Does }) {
+  const { taskId, by, why, base } = offer;
+  const words = useRef<HTMLDivElement>(null);
+  const [cut, setCut] = useState(false);
+  useLayoutEffect(() => {
+    const el = words.current?.firstElementChild;
+    if (!el) return;
+    const look = () => setCut(el.scrollHeight > el.clientHeight + 1);
+    look();
+    const ro = new ResizeObserver(look);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [why, wide]);
+  return (
+    <>
+      <p className="hn-what" data-line title={by}>
+        {by}
+      </p>
+      <div className="hn-since" ref={words}>
+        <Said lines={wide ? 4 : 2}>{why}</Said>
+      </div>
+      {wide && (
+        <>
+          {cut && (
+            <button className="c-link hn-more" onClick={() => does.open({ kind: 'task', id: taskId })}>
+              Read all of it
+            </button>
+          )}
+          <p className="hn-small">It gets its own copy of the code, on a new branch from the newest {base}.</p>
+          <div className="hn-buttons">
+            <RequestButton requestKey={`${taskId}:start`} kind="filled" disabled={starting} onPress={() => does.act({ do: 'start_task', taskId })}>
+              {starting ? 'Starting…' : 'Start'}
+            </RequestButton>
+            <RequestButton requestKey={`${taskId}:dismiss`} disabled={starting} onPress={() => does.act({ do: 'dismiss_task', taskId })}>
+              Dismiss
+            </RequestButton>
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+function Asks({ p, w, wide, does }: { p: Piece; w: Asking; wide: boolean; does: Does }) {
   const { card } = w;
   // A question says itself what it is.
   const what = card.kind === 'question' || card.trust ? w.who && `${w.who} asks` : w.who ? `${w.who} ${card.word[0]!.toLowerCase()}${card.word.slice(1)}` : card.word;
@@ -541,7 +596,7 @@ function Asks({ p, w, wide, does }: { p: Piece; w: Waiting; wide: boolean; does:
 }
 
 // The way to answer it.
-function Ask({ p, w, does }: { p: Piece; w: Waiting; does: Does }) {
+function Ask({ p, w, does }: { p: Piece; w: Asking; does: Does }) {
   const { card, question } = w;
   const { ask, pending } = card;
   const about = w.about ?? undefined;
@@ -684,7 +739,7 @@ const Right = memo(function Right({ beside, ended, was, keep, most, any, does }:
           <h2>Also {also.length === 1 ? 'needs' : 'need'} you</h2>
           <ul>
             {also.map(({ p, w }) => (
-              <Line key={w.key} item={`also:${w.key}`} mark={<i className="hn-dot" data-is={w.is} />} text={w.question} small={small(p)} at={w.at} time={w.at ? lasted(does.now - Date.parse(w.at)) : ''} bold onOpen={() => does.wide(p, w)} />
+              <Line key={w.key} item={`also:${w.key}`} mark={<i className="hn-dot" data-is={w.is} />} text={w.question} small={w.offer ? [w.offer.by, p.project.name].filter(Boolean).join(' · ') : small(p)} at={w.at} time={w.at ? lasted(does.now - Date.parse(w.at)) : ''} bold onOpen={() => does.wide(p, w)} />
             ))}
           </ul>
         </>

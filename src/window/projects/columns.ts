@@ -5,7 +5,7 @@ import type { Chat, Id, IsoTime, Provider } from '../../shared/protocol';
 import { BEHIND, chatSays, failedFor, isNew, lineOf, nameIn, nameParts, onlyReady } from '../../shared/says';
 import { limitWords } from '../accountWords';
 import { lasted } from '../calm/parts';
-import { countOf } from '../counts';
+import { countOf, needsHim } from '../counts';
 import { foundPlace, inputText, stepText, wantsTo, type Model } from '../model';
 import { upTo, type Dot } from './wing';
 
@@ -86,7 +86,7 @@ export interface Column {
   name: string;
   found: boolean;
   asks: { chatId: Id; name: string; text: string }[]; // the one that holds up most others first, then the oldest
-  waits: number; // for him, as the tab of the project counts them: also what failed or went silent and he has not seen
+  waits: number; // for him, as the tab of the project counts them: also what failed or went silent and he has not seen, and suggested tasks
   chats: number; // at work
   agents: number;
   failed: number;
@@ -245,8 +245,8 @@ function letterOf(model: Model, from: Piece, to: Id, until: IsoTime): Letter | n
 }
 
 function atWorkIn(model: Model, project: Id): { waits: number; chats: number; agents: number } {
-  const { waits, chats, agents } = countOf(model, model.chats.filter((c) => c.projectId === project));
-  return { waits: waits.length, chats, agents };
+  const at = countOf(model, project);
+  return { waits: needsHim(at), chats: at.chats, agents: at.agents };
 }
 
 function isOf(model: Model, c: Chat): Is {
