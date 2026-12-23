@@ -8,7 +8,7 @@ import { useMerges } from '../state/merges';
 import { useSession } from '../state/session';
 import { MOST_NEEDS, counted, foldedText, holdRows, homeOf, inWords, mergeAsks, placeCards, readyText, share, type FoundFolder, type HomeState, type Left, type Merges, type NeedCard, type ReadyTask, type SinceRow, type Slots, type WorkRow } from '../home';
 import { ALLOW_HOLD_MS } from '../allowGuard';
-import { IN_CLAUDE_APP, Model, STILL_READING, clock, shortPath } from '../model';
+import { IN_CLAUDE_APP, Model, STILL_READING, answersTo, clock, shortPath } from '../model';
 import { aboutOf } from '../requestAbout';
 import { AllowButton, RequestButton } from './AllowButton';
 import { QuestionCard } from './chat';
@@ -299,12 +299,12 @@ const Need = memo(function Need({ card: c, place, wide, tall, onWide, act }: { c
       {answers && (
         <>
           {wide ? (
-            <AllowRead reading={reading} requestKey={`${key} ${place}`} onAllow={() => act({ do: 'allow', chatId: c.id, requestId: p.requestId })} />
+            <AllowRead reading={reading} tool={p.tool} requestKey={`${key} ${place}`} onAllow={() => act({ do: 'allow', chatId: c.id, requestId: p.requestId })} />
           ) : (
-            <AllowButton requestKey={`${key} ${askedText(asked!)}`} place={place} onAllow={() => act({ do: 'allow', chatId: c.id, requestId: p.requestId })} />
+            <AllowButton says={answersTo(p.tool).yes} requestKey={`${key} ${askedText(asked!)}`} place={place} onAllow={() => act({ do: 'allow', chatId: c.id, requestId: p.requestId })} />
           )}
           <RequestButton requestKey={key!} place={place} onPress={() => act({ do: 'deny', chatId: c.id, requestId: p.requestId })}>
-            Deny
+            {answersTo(p.tool).no}
           </RequestButton>
         </>
       )}

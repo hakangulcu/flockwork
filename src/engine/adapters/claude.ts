@@ -137,6 +137,7 @@ export function createClaudeAdapter(options: ClaudeAdapterOptions = {}): Adapter
         stopGraceMs: options.stopGraceMs ?? 1_000,
         saveImage: o.saveImage,
         nudge: o.nudge,
+        mayStartAgent: o.mayStartAgent,
         answersChat: o.answersChat,
         folderTrust: o.folderTrust,
         commands: () => {

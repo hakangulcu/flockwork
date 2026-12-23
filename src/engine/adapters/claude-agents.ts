@@ -44,6 +44,12 @@ export class ClaudeAgents {
     this.calls.delete(callId);
   }
 
+  // Whether this SubagentStart is of an agent that no call has announced: a workflow's.
+  uncalled(body: Json): boolean {
+    const kind = String(body.agent_type ?? '');
+    return !this.agents.has(String(body.agent_id)) && ![...this.calls.values()].some((c) => !c.kind || c.kind === kind);
+  }
+
   // SubagentStart names the agent and its type, not its call: the agent's own file does.
   started(body: Json): void {
     const id = String(body.agent_id);

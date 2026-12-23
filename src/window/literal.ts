@@ -1,5 +1,5 @@
 import { OWN_REQUESTS } from '../shared/protocol';
-import { asksToo } from './model';
+import { asksToo, underIt } from './model';
 
 // A command as it really is, for a place where the user allows it: what cannot be seen (a control sign, a space that is no
 // plain one) or turns the reading direction is written out, so nothing hides or stands elsewhere than where it runs.
@@ -10,4 +10,4 @@ export const literal = (text: string): string => text.replace(HIDDEN, (c) => `âŸ
 
 // Whether the text of a request (inputText) is all that it asks for. Of any other tool more is to be seen: its name, or what
 // it writes.
-export const textIsAll = (tool: string, input: unknown): boolean => OWN_REQUESTS.includes(tool) || (tool === 'Bash' && !asksToo(tool, input).length) || tool === 'run_command';
+export const textIsAll = (tool: string, input: unknown): boolean => (OWN_REQUESTS.includes(tool) && !underIt(tool, input).length) || (tool === 'Bash' && !asksToo(tool, input).length) || tool === 'run_command';

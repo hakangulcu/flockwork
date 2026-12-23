@@ -1,7 +1,7 @@
 // What can be done with a chat, in the menu of its card.
 import type { Chat, TrailOf } from '../../shared/protocol';
 import type { MenuItem } from '../components/parts';
-import { alternateModel, freeMoveAccount, wantsTo } from '../model';
+import { alternateModel, answersTo, freeMoveAccount, wantsTo } from '../model';
 import { inAuto } from '../chatSettings';
 import { NEXT } from '../state/pages';
 import type { MapProps } from './MapView';
@@ -15,7 +15,7 @@ export function chatItems(p: ChatActs, c: Chat, openTrail: (of: TrailOf) => void
   const asks = (!c.found && p.model.infoOf(c).open[0]) || null;
   const items: (MenuItem | false | null | undefined)[] = [
     { label: 'Open', onPick: () => p.onOpenChat(c.id) },
-    asks && { label: 'Deny', title: `Wants to ${wantsTo(asks.tool)}`, onPick: () => p.onAnswer(c.id, asks.requestId, false) },
+    asks && { label: answersTo(asks.tool).no, title: `Wants to ${wantsTo(asks.tool)}`, onPick: () => p.onAnswer(c.id, asks.requestId, false) },
     { label: 'Full size', title: NEXT ? undefined : 'Or a double click on its card', onPick: () => p.onFullChat(c.id) },
     { label: 'What happened', title: 'What happened in its task, or, outside a task, between its last order and the result', onPick: () => openTrail({ chatId: c.id }) },
     !!c.agents?.length && { label: 'Its agents', onPick: () => p.onOpenAgent(c.id, null) },

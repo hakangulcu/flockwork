@@ -24,9 +24,11 @@ export interface HookCall {
   onDropped(then: () => void): void; // the CLI does not wait for the answer any more
 }
 
-// A permission request is held until somebody answers it, here or on the screen.
+// A permission request is held until somebody answers it, here or on the screen; so is the start of an agent that the user is
+// asked about: the CLI waits for these hooks too before the agent begins.
 const HELD_S = 24 * 60 * 60;
-const EVENTS = ['SessionEnd', 'UserPromptSubmit', 'Stop', 'StopFailure', 'MessageDisplay', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'SubagentStart', 'SubagentStop'];
+const EVENTS = ['SessionEnd', 'UserPromptSubmit', 'Stop', 'StopFailure', 'MessageDisplay', 'PostToolUse', 'PostToolUseFailure', 'SubagentStop'];
+const HELD = ['PermissionRequest', 'PreToolUse', 'SubagentStart'];
 
 export class HookServer {
   private readonly chats = new Map<string, (call: HookCall) => void>();
@@ -99,8 +101,7 @@ export function writeSettings(dir: string, url: string, secret: string, ownStatu
     hooks: {
       SessionStart: [{ hooks: [{ type: 'command', command: post('hook') }] }], // the CLI runs no http hook this early
       ...Object.fromEntries(EVENTS.map((e) => [e, [{ hooks: [hook] }]])),
-      ...(readOnly ? { SubagentStart: [{ hooks: [hook, READER_SUBAGENT_HOOK] }] } : {}),
-      PermissionRequest: [{ hooks: [{ ...hook, timeout: HELD_S }] }],
+      ...Object.fromEntries(HELD.map((e) => [e, [{ hooks: [{ ...hook, timeout: HELD_S }, ...(readOnly && e === 'SubagentStart' ? [READER_SUBAGENT_HOOK] : [])] }]])),
     },
   };
   return file('settings.json', JSON.stringify(settings));

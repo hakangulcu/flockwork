@@ -1,11 +1,11 @@
-// Invented days for the new Home (open the window with ?home=work, asks, trust, back, calm, noticed, suggested or first): nobody's real words. What the
+// Invented days for the new Home (open the window with ?home=work, asks, trust, back, calm, noticed, suggested, brakes or first): nobody's real words. What the
 // app says of each chat comes from the lines of its transcript, as in the engine.
-import type { Account, AppState, Chat, ChatAgent, ChatWords, EngineEvent, Id, Project, Task, TranscriptItem } from '../../shared/protocol';
+import { MORE_AGENTS, RING_GO_ON, type Account, type AppState, type Chat, type ChatAgent, type ChatWords, type EngineEvent, type Id, type Project, type Task, type TranscriptItem } from '../../shared/protocol';
 import { WAITS_FOR_USER } from '../../shared/describe';
 import { heard } from '../../shared/says';
 import type { DemoData } from './data';
 
-export const HOME_DAYS = ['work', 'asks', 'trust', 'back', 'calm', 'noticed', 'suggested', 'first'] as const;
+export const HOME_DAYS = ['work', 'asks', 'trust', 'back', 'calm', 'noticed', 'suggested', 'brakes', 'first'] as const;
 export type HomeDay = (typeof HOME_DAYS)[number];
 
 const MIN = 60_000;
@@ -125,6 +125,18 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
   chat('h-deleted', 'What happens to the number of a deleted order', { state: 'finished_unread', unread: true }, [you(66, 'What happens to the number of a deleted order?'), says(19, 'It is never used again.'), end(19)]);
   quiet();
   if (day === 'work') return make(57);
+  // The two questions of the app's brakes, and one with names that are too long for them.
+  if (day === 'brakes') {
+    const asks = (id: Id, min: number, tool: string, question: string, more: string[]): [Partial<Chat>, Line] => [{ state: 'needs_permission', openRequests: [{ requestId: id, question }] }, [min, { type: 'permission_request', requestId: id, tool, input: { question, more } }]];
+    const long = 'Go through all the delivery prices of the last three years and say which of them never changed';
+    const [agents, more] = asks('pair-agents-1', 3, MORE_AGENTS, 'Research is about to start its 100th agent in this turn. Let it go on?', ['99 started in 12 min, 31 still at work.', 'If it goes on, you are asked again after 100 more.']);
+    const [ring, last] = asks('pair-go-on-1', 2, RING_GO_ON, 'Coder, Reviewer and Price rounding have written each other 50 messages without a word from you. Let them go on?', ['The last one, 14:20, Reviewer to Coder: Please check the table again.', 'If they go on, you are asked again after 50 more.']);
+    const [two, long1] = asks('pair-go-on-2', 1, RING_GO_ON, `${long.slice(0, 39)}…, ${long.slice(0, 39)}…, Reviewer and 2 more have written each other 50 messages without a word from you. Let them go on?`, [`The last one, 14:31, ${long.slice(0, 39)}… to Reviewer: ${'I read all of them again and the third column is still not the one that the table names. '.repeat(2).slice(0, 99)}…`, 'If they go on, you are asked again after 50 more.']);
+    chat('b-research', 'Research', agents, [you(40, 'Read all the open source shops there are, and say how they round.'), says(4, 'Forty of them are read.'), more]);
+    chat('b-coder', 'Coder', { accountId: 'acc-gemini', ...ring }, [you(55, 'Mend the price table.'), says(3, 'The table is changed again.'), last]);
+    chat('b-long', long, { accountId: 'acc-personal', ...two }, [you(50, `${long}.`), says(2, 'Most of them did.'), long1]);
+    return make(57);
+  }
   // Seven chats of three projects that he has not trusted yet: one question for each project.
   if (day === 'trust') {
     const asking = (min: number, name?: string): Partial<Chat> => ({ state: 'working', runs: 'screen', asksTrust: { since: ago(min), first: !!name }, ...(name ? { screenWaits: `Trust the project ${name}?` } : {}) });

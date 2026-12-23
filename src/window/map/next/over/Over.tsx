@@ -106,7 +106,7 @@ function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
         <div className="ov-acts" data-answers={(ask && all) || undefined}>
           {(all || !cut.length ? presses : cut).map((p) =>
             p.is === 'allow' ? (
-              <AllowRead key={p.label} reading={reading} requestKey={key} onAllow={() => says(p.label, p.go)} />
+              <AllowRead key={p.label} reading={reading} tool={pending!.tool} requestKey={key} onAllow={() => says(p.label, p.go)} />
             ) : (
               <RequestButton key={p.label} requestKey={`${key}:${p.label}`} kind={p.filled && 'filled'} title={p.title} onPress={p.is === 'other' && (pending || ask) ? () => says(p.label, p.go) : p.go}>
                 {p.label}

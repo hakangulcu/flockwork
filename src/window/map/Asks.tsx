@@ -8,7 +8,7 @@ import { useCut } from '../components/useCut';
 import { AllowRead, WholeRequest, askedText, useRead, type Reading } from '../components/WholeRequest';
 import { useEscape } from '../escape';
 import { textIsAll } from '../literal';
-import { saysMore, wantsTo, type Pending } from '../model';
+import { answersTo, saysMore, wantsTo, type Pending } from '../model';
 import { readWith, type ReadWith } from '../requestAbout';
 import { Acts } from './Wants';
 import { requestOf } from './card';
@@ -34,7 +34,7 @@ export function Asks({ id, cwd, p, of, onMore, onAnswer }: { id: string; cwd: st
   const reading = useRead(open || over ? asked : null);
   const deny = (
     <RequestButton small key="deny" requestKey={key} onPress={() => onAnswer(false)}>
-      Deny
+      {answersTo(p.tool).no}
     </RequestButton>
   );
   const see = (
@@ -49,14 +49,14 @@ export function Asks({ id, cwd, p, of, onMore, onAnswer }: { id: string; cwd: st
           {path ? <bdi>{text}</bdi> : text}
         </code>
       </button>
-      <Acts buttons={[whole ? <AllowButton small key="allow" requestKey={`${key} ${askedText(asked)}`} onAllow={() => onAnswer(true)} /> : see, deny]} onMore={onMore}>
+      <Acts buttons={[whole ? <AllowButton small key="allow" says={answersTo(p.tool).yes} requestKey={`${key} ${askedText(asked)}`} onAllow={() => onAnswer(true)} /> : see, deny]} onMore={onMore}>
         {of > 1 && <span className="none">1 of {of}</span>}
       </Acts>
       {(open || over) && (
         <AllOfIt p={p} about={asked.about} of={of} reading={reading}>
           {open && !whole && (
             <Actions>
-              <AllowRead small reading={reading} requestKey={key} onAllow={() => onAnswer(true)} />
+              <AllowRead small reading={reading} tool={p.tool} requestKey={key} onAllow={() => onAnswer(true)} />
               {deny}
             </Actions>
           )}

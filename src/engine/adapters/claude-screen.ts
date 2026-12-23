@@ -46,7 +46,7 @@ import { ASKS_FIRST, BACKGROUND, CliScreen, INTERRUPTED, TRUST, Tail, paste, pla
 import { capText, parseLine, realPath, slashName } from './common.js';
 import type { FolderTrust } from './folder-question.js';
 import type { StartAsks } from './start-screen.js';
-import { type ChatAtRest, type ChatProcess, type PromptImage, TOOL_TIMEOUT_MS } from './types.js';
+import { type ChatAtRest, type ChatProcess, type PromptImage, type StartOptions, TOOL_TIMEOUT_MS } from './types.js';
 import { CLAUDE_FILE_LINES, TurnLines, failedOn } from './unreadable.js';
 
 export const SCREEN_ENV = { CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS: String(TOOL_TIMEOUT_MS), CLAUDE_CODE_DISABLE_AGENT_VIEW: '1', CLAUDE_CODE_FORK_SUBAGENT: '0', COLORTERM: 'truecolor' };
@@ -105,6 +105,7 @@ export interface ScreenChatOptions {
   stopGraceMs: number;
   saveImage: (mimeType: string, base64: string) => ImageRef | null;
   nudge?: (title: string, prompt: string) => string | null; // see StartOptions
+  mayStartAgent?: StartOptions['mayStartAgent']; // the same
   answersChat?: () => boolean; // the same
   folderTrust?: () => FolderTrust | null; // the same
   commands: () => Promise<SlashCommand[]>; // asked once the CLI has started: the user trusts the folder by then
@@ -152,6 +153,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   private readonly peers = new Set<string>(); // messages of other Claude chats that show already
   // PreToolUse calls held while the app types, so that no permission can open; with the answer to each.
   private readonly tools = new Map<HookCall, Json | undefined>();
+  private readonly starts = new Set<HookCall>(); // of agents that the user is asked about first
+  private readonly refused = new Map<string, string>(); // agents of a workflow that run all the same, and why they may do nothing
   private toolAt = 0; // when the last one was let go
   private readonly edits = new Map<string, { name: string; input: Json }>(); // edit tool calls waiting for their result
   private readonly agents = new ClaudeAgents((item) => this.item(item));
@@ -558,24 +561,26 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     if (this.learns) return void this.learns.then(() => this.onHook(call)); // the CLI waits, so all stays in order
     const { event, body } = call;
     const back = event === 'UserPromptSubmit' && this.gaveBack(String(body.prompt ?? ''));
+    let answers: true | void = undefined; // it does so itself
     try {
-      this.heard(call);
+      answers = this.heard(call);
     } finally {
-      if (event !== 'PreToolUse' && event !== 'PermissionRequest') call.reply(back ? { decision: 'block', reason: GIVEN_BACK } : undefined);
+      if (!answers && event !== 'PreToolUse' && event !== 'PermissionRequest') call.reply(back ? { decision: 'block', reason: GIVEN_BACK } : undefined);
     }
   }
 
-  private heard(call: HookCall): void {
+  private heard(call: HookCall): true | void {
     const { event, body } = call;
     const main = !body.agent_id;
     const startsAgent = body.tool_name === 'Agent' || body.tool_name === 'Task';
     const nudge = event === 'PreToolUse' && startsAgent && main && !this.exited ? (this.options.nudge?.(String(body.tool_input?.description ?? ''), String(body.tool_input?.prompt ?? '')) ?? null) : null;
     if (event === 'PreToolUse' && !this.exited) {
-      // Without a decision the call goes on as it would, also to a question. The CLI starts agents in the background otherwise.
-      const answer = nudge !== null ? { permissionDecision: 'deny', permissionDecisionReason: nudge } : startsAgent && this.options.answersChat?.() ? { updatedInput: { ...body.tool_input, run_in_background: false } } : null;
-      this.tools.set(call, answer ? { hookSpecificOutput: { hookEventName: event, ...answer } } : undefined);
-      if (this.held === null) this.letGo(call);
-      else this.after(HOLD_MS, () => this.letGo(call));
+      const no = nudge ?? this.refused.get(String(body.agent_id)) ?? null;
+      if (no !== null || !startsAgent) this.answerTool(call, no);
+      else this.asksToStart(call, !main, (why) => {
+        if (why === null) this.agents.called(String(body.tool_use_id), body.tool_input, main ? null : String(body.agent_id));
+        this.answerTool(call, why);
+      });
     }
     if (this.exited) return;
     this.alive();
@@ -594,7 +599,6 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       case 'MessageDisplay':
         return main ? this.onWords(body) : undefined;
       case 'PreToolUse':
-        if (startsAgent && nudge === null) this.agents.called(callId, body.tool_input, main ? null : String(body.agent_id));
         if (main) this.modelWorks();
         else this.agents.report(String(body.agent_id), (subagentOf) => ({ type: 'tool_call', callId, name: String(body.tool_name), input: body.tool_input, subagentOf }));
         return;
@@ -607,7 +611,13 @@ export class ScreenChat extends CliScreen implements ChatProcess {
       case 'PermissionRequest':
         return this.onRequest(call);
       case 'SubagentStart':
-        return this.agents.started(body);
+        if (!this.agents.uncalled(body)) return this.agents.started(body);
+        this.asksToStart(call, true, (why) => {
+          if (why === null) this.agents.started(body);
+          else this.refused.set(String(body.agent_id), why); // the CLI starts it all the same: it reads why, and none of its calls goes through
+          call.reply(why === null ? undefined : { hookSpecificOutput: { hookEventName: event, additionalContext: why } });
+        });
+        return true;
       case 'SubagentStop':
         this.closeRequests((r) => r.agent === String(body.agent_id));
         return this.agents.stopped(body);
@@ -625,6 +635,25 @@ export class ScreenChat extends CliScreen implements ChatProcess {
         return this.ends('', error, body.error === 'rate_limit' && !isClaudeThrottle(error));
       }
     }
+  }
+
+  // A tool goes on as it would, also to a question, or it is refused. The CLI starts agents in the background otherwise.
+  private answerTool(call: HookCall, refused: string | null): void {
+    const { tool_name: tool, tool_input: input } = call.body;
+    const answer = refused !== null ? { permissionDecision: 'deny', permissionDecisionReason: refused } : (tool === 'Agent' || tool === 'Task') && this.options.answersChat?.() ? { updatedInput: { ...input, run_in_background: false } } : null;
+    this.tools.set(call, answer ? { hookSpecificOutput: { hookEventName: 'PreToolUse', ...answer } } : undefined);
+    if (this.held === null) this.letGo(call);
+    else this.after(HOLD_MS, () => this.letGo(call));
+  }
+
+  // `then` hears whether the agent may start: null, or why not. Until then the CLI waits.
+  private asksToStart(call: HookCall, inside: boolean, then: (why: string | null) => void): void {
+    const gone = new AbortController();
+    const may = this.options.mayStartAgent?.(inside, gone.signal) ?? null;
+    if (may === null || typeof may === 'string') return then(may);
+    this.starts.add(call);
+    call.onDropped(() => gone.abort());
+    void may.then((why) => void (this.starts.delete(call) && then(why)));
   }
 
   // The session can change on the screen: /clear starts a new one, /resume or /branch goes to another.
@@ -1206,7 +1235,8 @@ export class ScreenChat extends CliScreen implements ChatProcess {
     this.agents.close();
     this.tail?.close();
     ownPids.delete(this.pty.pid);
-    for (const call of [...this.tools.keys(), ...[...this.requests.values()].map((r) => r.call)]) call.reply();
+    for (const call of [...this.starts, ...this.tools.keys(), ...[...this.requests.values()].map((r) => r.call)]) call.reply();
+    this.starts.clear();
     this.requests.clear();
     this.options.onExit();
   }

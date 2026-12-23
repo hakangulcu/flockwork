@@ -9,7 +9,7 @@ import { preview } from '../markdown';
 import { answerTo } from '../chatNow';
 import { inAuto } from '../chatSettings';
 import { useEscape } from '../escape';
-import { Model, asksThere, inputText, shortPath, wantsTo, writePreview, type ChatInfo } from '../model';
+import { Model, answersTo, asksThere, inputText, shortPath, wantsTo, writePreview, type ChatInfo } from '../model';
 import { diffStats, fold, type Row, type ToolCall } from '../rows';
 import { appCommand, commandsOf, type Answer, type Choice } from '../slash';
 import { useBeside } from '../state/live';
@@ -23,7 +23,7 @@ import { ForWhom, Why } from './RequestAbout';
 import { ToolInput } from './writePreview';
 import { useCut } from './useCut';
 import { aboutOf, type ReadWith } from '../requestAbout';
-import { About, AllowRead, WholeRequest, askedText, useRead } from './WholeRequest';
+import { About, AllowRead, UnderIt, WholeRequest, askedText, useRead } from './WholeRequest';
 import { Actions, Button, Chip, IconButton, Input, MessageBar, Textarea } from './parts';
 import './chat.css';
 
@@ -590,6 +590,7 @@ export const PermissionCard = (props: PermissionProps) => <Permission key={props
 function Permission({ requestId, tool, input, model, about, read, of = 1, whole: at1, onAnswer }: PermissionProps) {
   const [all, setAll] = useState(!!at1);
   const asked = { tool, input, about: about ? aboutOf(about) : read };
+  const says = answersTo(tool);
   const [box, cut] = useCut<HTMLDivElement>(askedText(asked));
   const whole = !cut && !writePreview(tool, input)?.rest.length;
   const reading = useRead(all ? asked : null);
@@ -613,21 +614,22 @@ function Permission({ requestId, tool, input, model, about, read, of = 1, whole:
         <div className={cut ? 'req short cut' : 'req short'} ref={box}>
           {asked.about && <About about={asked.about} />}
           <ToolInput tool={tool} input={input} />
+          <UnderIt tool={tool} input={input} />
         </div>
       )}
       {about && <ForWhom about={about} name={(id) => model?.chat(id)?.name ?? 'a chat that is gone'} />}
       <Actions>
         {all ? (
-          <AllowRead reading={reading} requestKey={requestId} onAllow={() => onAnswer(true)} />
+          <AllowRead reading={reading} tool={tool} requestKey={requestId} onAllow={() => onAnswer(true)} />
         ) : whole ? (
-          <AllowButton requestKey={`${requestId} ${askedText(asked)}`} onAllow={() => onAnswer(true)} />
+          <AllowButton says={says.yes} requestKey={`${requestId} ${askedText(asked)}`} onAllow={() => onAnswer(true)} />
         ) : (
-          <Button kind="filled" aria-expanded={false} title="All that it asks for, and Allow or Deny" onClick={() => open(true)}>
+          <Button kind="filled" aria-expanded={false} title={`All that it asks for, and ${says.yes} or ${says.no}`} onClick={() => open(true)}>
             See what
           </Button>
         )}
         <RequestButton requestKey={requestId} onPress={() => onAnswer(false)}>
-          Deny
+          {says.no}
         </RequestButton>
         {all && !at1 && <Button onClick={() => open(false)}>Less</Button>}
       </Actions>

@@ -27,7 +27,7 @@ import { presentAgents } from '../shared/says';
 import { workingAgents } from './agents';
 
 export { modelLimitLabel };
-import { GIVE_WORK, GO_ON, NO_PLACE, OUTSIDE_WORK, OWN_REQUESTS, accountProblem, usedAccount } from '../shared/protocol';
+import { GIVE_WORK, GO_ON, MORE_AGENTS, NO_PLACE, RING_GO_ON, OUTSIDE_WORK, OWN_REQUESTS, accountProblem, usedAccount } from '../shared/protocol';
 import { exchanges, type Exchange } from './exchanges';
 import { preview } from './markdown';
 import { BEHIND, FAILED, SILENT, failedFor, silentFor } from '../shared/says';
@@ -182,7 +182,9 @@ export const describeTool = (name: string, input: unknown): string => describe(n
 export const STILL_READING = 'Still reading the chats on this Mac';
 
 // What a permission request is for, after "wants to", and one that is no longer open.
-export const wantsTo = (tool: string): string => (tool === 'Bash' ? 'run a command' : tool === GIVE_WORK || tool === OUTSIDE_WORK ? 'give another chat work' : tool === GO_ON ? 'go on writing to another chat' : `use ${tool}`);
+export const wantsTo = (tool: string): string => (tool === 'Bash' ? 'run a command' : tool === GIVE_WORK || tool === OUTSIDE_WORK ? 'give another chat work' : tool === GO_ON ? 'go on writing to another chat' : tool === RING_GO_ON ? 'go on writing to other chats' : tool === MORE_AGENTS ? 'start more agents' : `use ${tool}`);
+// What the two buttons under it say.
+export const answersTo = (tool: string): { yes: string; no: string } => (tool === GO_ON || tool === RING_GO_ON ? { yes: 'Go on', no: 'No more messages' } : tool === MORE_AGENTS ? { yes: 'Go on', no: 'No more agents' } : { yes: 'Allow', no: 'Deny' });
 export const askedTo = (tool: string, input: unknown): string =>
   OWN_REQUESTS.includes(tool) ? `Asked you: ${inputText(tool, input)}` : `Asked to ${tool === 'Bash' ? 'run' : `use ${tool}:`} ${inputText(tool, input)}`;
 
@@ -204,6 +206,12 @@ export function inputText(tool: string, input: unknown): string {
   if (OWN_REQUESTS.includes(tool) && typeof i.question === 'string') return i.question;
   if ((tool === 'Bash' || tool === 'run_command') && typeof i.command === 'string') return i.command;
   return fileOf(tool, input) ?? allOf(input);
+}
+
+// What stands under the question of the app itself.
+export function underIt(tool: string, input: unknown): string[] {
+  const { more } = (input ?? {}) as { more?: unknown };
+  return OWN_REQUESTS.includes(tool) && Array.isArray(more) ? more.filter((x): x is string => typeof x === 'string') : [];
 }
 
 // What else a request asks for that its command or its change does not show, in words where the app knows it.
