@@ -281,6 +281,7 @@ require('readline').createInterface({ input: process.stdin }).on('line', (line) 
       await cmd({ type: 'set_own_screen', provider: 'claude', on: false });
       await until('the account', () => log().includes('CLI version'));
       const project = await cmd({ type: 'create_project', name: 'Demo', repoPath: makeRepo(root).repo, baseBranch: 'main' });
+      await cmd({ type: 'trust_project', projectId: project.id, on: true });
       const said = 'Our plan for spring:\nsell the "Zebra" unit to Alba, ve maaşını düşür';
       const chat = await cmd({
         type: 'open_chat', projectId: project.id, taskId: null, parentId: null, name: 'Helper', accountId: accounts[0]!.id, model: 'sonnet', effort: null, permissionMode: 'manual', firstMessage: said,

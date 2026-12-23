@@ -86,6 +86,7 @@ export interface StartOptions {
   cwd: string;
   // Main repository checkout path when `cwd` is a task worktree (used to carry over gitignored repo settings).
   repoPath?: string;
+  trusted?: boolean; // the user trusts the project: what its files name may run
   model: string;
   effort: Effort | null;
   permissionMode: PermissionMode;

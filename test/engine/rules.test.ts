@@ -2009,6 +2009,7 @@ describe('account models', () => {
     await cmd({ type: 'set_own_screen', provider: 'claude', on: false });
     await cmd({ type: 'set_own_screen', provider: 'gemini', on: false });
     const project = await cmd<{ id: string }>({ type: 'create_project', name: 'Demo', repoPath: repo, baseBranch: 'main' });
+    await liveEngine.handleCommand({ id: 't', type: 'trust_project', projectId: project.id, on: true }, {} as never);
     const account = (name: string) => liveEngine.snapshot().accounts.find((a) => a.name === name)!;
     const chat = (id: string) => liveEngine.snapshot().chats.find((c) => c.id === id)!;
     const waitFor = async <T>(fn: () => T | undefined | null | false, what: string | (() => string), timeoutMs = 45_000): Promise<T> => {

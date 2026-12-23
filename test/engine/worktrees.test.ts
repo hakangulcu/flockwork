@@ -1,6 +1,6 @@
 // Worktrees on real git repositories, without an engine: what counts as landed, time limits, copies and names.
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -43,6 +43,16 @@ function land(how: Merge, where: 'origin' | 'local', after?: (dir: string) => vo
   after?.(dir);
   if (where === 'origin') git(dir, 'push', '-q', 'origin', 'HEAD:main', ':task/x');
 }
+
+it('other users of the Mac cannot read the worktrees, also where the folder of all of them is there already', async () => {
+  const all = path.join(root, 'wt');
+  const mode = () => (statSync(all).mode & 0o777).toString(8);
+  await make('x');
+  expect(mode()).toBe('700');
+  chmodSync(all, 0o755);
+  await make('y');
+  expect(mode()).toBe('700');
+});
 
 describe('what has landed', () => {
   for (const where of ['origin', 'local'] as const) {

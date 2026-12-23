@@ -202,17 +202,19 @@ import { ShellOutput, runShell, shellLetter, type ShellRun } from './shell.js';
 import { abortMerge, mergeChanges, mergeDiff, mergeState, mergeTask, mergedWork, mergedWorks, holds, pushTask, pushedLink, unsureSubmodules, type TaskBranch, type Work } from './merge.js';
 import { lookedOf, lookersOf, type LookSource } from './lookers.js';
 import { SameWorkWatch } from './overlap.js';
-import { folderTrust, leftLog, tooWide, trustText } from './trust.js';
+import { folderTrust, leftLog, reaches, tooWide, trustText, trusts } from './trust.js';
 import { Unreadable } from './unreadable.js';
 import { Words } from './words.js';
 import {
   baseBranchProblem,
   branchNameProblem,
   canReopen,
+  closeToOthers,
   copyIntoWorktree,
   copyProblem,
   findCode,
   finishWorktree,
+  gitWorksOnlyWhere,
   inside,
   listWorktrees,
   makeWorktree,
@@ -290,6 +292,7 @@ export interface ToolResult {
 }
 
 export class ToolError extends Error {}
+class NotTrusted extends Error {} // the user has not trusted its project, and its CLI would not ask
 class OpenElsewhere extends Error {} // the chat's session is open outside the app: its CLI does not start here
 
 const BASE_WENT_ON = 'The base of your project went on'; // a note that begins so is replaced by the next one
@@ -600,6 +603,7 @@ export class Engine {
   private readonly rules = new Map<string, RuleSet>();
   private readonly runtimes = new Map<Id, Runtime>();
   private readonly worktreesDir: string;
+  private readonly gitUnguarded: () => void;
   private readonly home: string;
   private readonly images: ImageStore | null;
   private readonly worktreeQueues = new Map<Id, Promise<unknown>>(); // worktrees are made one at a time per project: free names stay free
@@ -683,6 +687,8 @@ export class Engine {
       this.held.fails();
     };
     this.worktreesDir = options.worktreesDir ?? worktreesRoot();
+    closeToOthers(this.worktreesDir);
+    this.gitUnguarded = gitWorksOnlyWhere((folder) => [...this.projects.values()].some((p) => reaches(p, folder)));
     this.home = options.home ?? os.homedir();
     this.images = options.imagesDir ? new ImageStore(options.imagesDir) : null;
     this.saveAccount = options.saveAccount ?? (() => {});
@@ -2376,6 +2382,7 @@ export class Engine {
       }),
     );
     await Promise.all([setupsStopped, looked]);
+    this.gitUnguarded();
   }
 
   // The promise's value, or undefined when it takes longer than `ms`.
@@ -2742,7 +2749,8 @@ export class Engine {
       if (on && chat.asksTrust) {
         const was = chat.asksTrust;
         this.setWaits(chat, r, { type: 'waits', why: null }); // its adapter answers now
-        r.answers = was;
+        if (r.proc) r.answers = was;
+        else this.ensureProcess(chat); // it asked before its CLI (asksFirst)
       } else if (!on && r.answers) {
         chat.asksTrust = r.answers; // taken back before its adapter looked: that has nothing new to say, and the question stands there still
         this.setWaits(chat, r, { type: 'waits', why: null, trust: { of: 'project' } });
@@ -2785,6 +2793,36 @@ export class Engine {
       c.screenWaits = says;
       this.saveChat(c);
     });
+  }
+
+  // Runs what lets git work in the project, or says why not. What has begun goes on to its end, also when he takes his trust back
+  // or removes the project meanwhile.
+  private async inTrusted<T>(project: Project, run: () => Promise<T>): Promise<T> {
+    this.assertTrusted(project);
+    const was = { ...project };
+    const over = gitWorksOnlyWhere((folder) => reaches(was, folder));
+    return run().finally(over);
+  }
+
+  private assertTrusted(project: Project): void {
+    if (!trusts(project)) throw new Error(`The project "${project.name}" is not trusted yet, so git may not work in it.`);
+  }
+
+  // Without a screen no CLI asks whether its folder is trusted: it reads what is there, and runs it. So the app asks first, with
+  // the question and at the places of the chats on a screen, and setTrust starts the chat.
+  private assertMayStart(chat: Chat, account: Account): void {
+    const project = this.projects.get(chat.projectId);
+    if (!project || startsOnScreen(this.ownScreen, account.provider, chat, project)) return;
+    if (!trusts(project)) throw new NotTrusted();
+    if (!reaches(project, chat.cwd)) throw new Error(`its folder ${chat.cwd} is in no project that you trust. Add it as a project of its own, and go on with the chat there.`);
+  }
+
+  private asksFirst(chat: Chat, r: Runtime): void {
+    r.starting = false;
+    r.startPromise = null;
+    if (!chat.asksTrust) this.log(`${this.who(chat.id, chat)} waits until project ${short(chat.projectId)} is trusted: its CLI has no screen to ask on`);
+    chat.state = 'starting';
+    this.setWaits(chat, r, { type: 'waits', why: null, trust: { of: 'project' } });
   }
 
   // What the app may answer when this chat's CLI asks about its folder.
@@ -3103,6 +3141,7 @@ export class Engine {
       const turn = this.inLine();
       if (turn) await turn;
       if (r.startGen !== gen) throw new Error('Stopped before it started.');
+      this.assertMayStart(chat, account);
       const blocked = this.cannotRun(account) ?? this.rulesFor(chat.projectId, chat.taskId).closed?.[account.provider];
       if (blocked) throw new Error(blocked);
       if (chat.sessionId) await this.assertRanHere(chat);
@@ -3164,12 +3203,14 @@ export class Engine {
         if (r.startGen !== gen) throw new Error('Stopped before it started.');
         if (why) throw new Error(`${why}.`);
       }
+      this.assertMayStart(chat, account); // again after the waits
       Object.assign(runs, { model: chat.model, effort: chat.effort, permissionMode: chat.permissionMode });
       const forbids = this.policy.starting(chat);
       const start = adapter.start({
         account,
         cwd: chat.cwd,
         repoPath: this.projects.get(chat.projectId)?.repoPath,
+        trusted: [...this.projects.values()].some((p) => p.id === chat.projectId && trusts(p)),
         ...runs,
         readOnly: !chat.isCoder,
         ...(this.policy.on ? { forbids } : {}),
@@ -3252,6 +3293,7 @@ export class Engine {
       },
       (err: unknown) => {
         if (r.startGen !== gen) return;
+        if (err instanceof NotTrusted) return this.asksFirst(chat, r);
         r.starting = false;
         r.startPromise = null;
         if (err instanceof OpenElsewhere) {
@@ -7228,7 +7270,8 @@ export class Engine {
       task.night = { did: 'outside', at };
       return `Night mode did not start it: you have read text from outside (${outside.what}), and the app cannot tell whose wish the task is`;
     }
-    let held: string | null = this.night.task() ? null : `it had started ${NIGHT_TASKS} already`;
+    const project = this.projects.get(task.projectId);
+    let held: string | null = project && !trusts(project) ? `the project "${project.name}" is not trusted yet` : this.night.task() ? null : `it had started ${NIGHT_TASKS} already`;
     const { nth } = this.night;
     const { stoppedAt } = caller;
     // Others can stand before it, and he can turn Night mode off or stop the chat meanwhile.
@@ -7435,7 +7478,7 @@ export class Engine {
           signal: this.quitting.signal,
         });
       };
-      const made = await this.endLook().then(make).finally(() => this.making.delete(project.id));
+      const made = await this.inTrusted(project, () => this.endLook().then(make)).finally(() => this.making.delete(project.id));
       task.status = 'open';
       const suggested = this.tasks.get(task.id) ?? this.removedTasks.get(task.id);
       if (suggested) task.groupId = suggested.groupId; // the user may have put it into a group since it began to start
@@ -7606,18 +7649,22 @@ export class Engine {
   private async finishStep(task: Task, opts: Pick<FinishSpec, 'deleteIgnored' | 'checkOnly' | 'fetched'>): Promise<FinishOutcome> {
     await this.codeChecks.get(task.id);
     const project = this.project(task.projectId);
-    if (!task.worktreePath) return { removed: false, text: 'The task had no worktree.', warnings: [], blockers: [], ignored: [], checkedAt: this.iso() };
+    const { worktreePath } = task;
+    if (!worktreePath) return { removed: false, text: 'The task had no worktree.', warnings: [], blockers: [], ignored: [], checkedAt: this.iso() };
+    this.assertTrusted(project);
     await this.endLook();
-    const out = await finishWorktree({
-      repoPath: project.repoPath,
-      worktreePath: task.worktreePath,
-      baseBranch: task.baseBranch,
-      codeWorktreePath: task.codeWorktreePath,
-      branch: task.branch,
-      signal: this.quitting.signal,
-      inUse: () => this.workingIn(task),
-      ...opts,
-    });
+    const out = await this.inTrusted(project, () =>
+      finishWorktree({
+        repoPath: project.repoPath,
+        worktreePath,
+        baseBranch: task.baseBranch,
+        codeWorktreePath: task.codeWorktreePath,
+        branch: task.branch,
+        signal: this.quitting.signal,
+        inUse: () => this.workingIn(task),
+        ...opts,
+      }),
+    );
     if (this.closing) throw new Error('The app is closing.');
     this.task(task.id); // throws when its project was removed during the check
     for (const w of out.warnings) this.taskLog(task, 'warning', w);
@@ -7707,6 +7754,7 @@ export class Engine {
 
   private async lookAtMerge(task: Task): Promise<MergeState> {
     this.branchOf(task); // throws when it has none
+    this.assertTrusted(this.project(task.projectId));
     await this.codeChecks.get(task.id);
     const state = await mergeState(this.branchOf(task));
     state.running = this.landing.get(task.id)?.what ?? null;
@@ -7774,7 +7822,7 @@ export class Engine {
   // Asks git again whether the base has the task's work, as far as it is known here, and tells who has to know. True: there
   // is work of its own that the base does not have. Throws when `signal` ends it.
   private async noteMerge(task: Task, signal?: AbortSignal, found?: Work): Promise<boolean> {
-    if (task.status !== 'open' || !task.worktreePath || !task.branch) return false;
+    if (task.status !== 'open' || !task.worktreePath || !task.branch || !trusts(this.project(task.projectId))) return false;
     const branch = this.branchOf(task);
     const { work, merged } = found ?? (await mergedWork(branch, signal));
     const { merged: was, toldMerge } = task;
@@ -7858,7 +7906,7 @@ export class Engine {
   // One that is ended leaves nothing behind: the next look takes it up.
   private async lookAtBases(signal: AbortSignal): Promise<void> {
     const repos = new Map<Id, string>(); // several projects may be in one repository
-    for (const p of this.projects.values()) repos.set(p.id, await this.repoOf(p.repoPath));
+    for (const p of this.projects.values()) if (trusts(p)) repos.set(p.id, await this.repoOf(p.repoPath));
     const groups = new Map<string, Task[]>();
     for (const t of this.tasks.values()) {
       if (t.status !== 'open' || !t.worktreePath || !t.branch || !repos.has(t.projectId)) continue;
@@ -7934,6 +7982,8 @@ export class Engine {
   private async land(task: Task, what: 'merge' | 'push', run: (branch: TaskBranch, signal: AbortSignal) => Promise<string | null>): Promise<MergeState> {
     this.assertNotFinishing(task);
     const branch = this.branchOf(task);
+    const project = this.project(task.projectId);
+    this.assertTrusted(project);
     const other = what === 'merge' && [...this.tasks.values()].find((t) => t.projectId === task.projectId && this.landing.get(t.id)?.what === 'merge');
     if (other) throw new Error(`Task "${other.name}" is being merged: wait until that is done.`);
     const stop = new AbortController();
@@ -7944,7 +7994,7 @@ export class Engine {
     try {
       await this.endLook();
       stop.signal.throwIfAborted();
-      said = await run(branch, stop.signal);
+      said = await this.inTrusted(project, () => run(branch, stop.signal));
     } catch (err) {
       failure = err instanceof Error ? err : new Error(String(err));
     } finally {

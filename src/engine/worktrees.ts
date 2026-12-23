@@ -4,7 +4,7 @@
 
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { closeSync, constants, cpSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync, type Stats } from 'node:fs';
+import { chmodSync, closeSync, constants, cpSync, createReadStream, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync, type Stats } from 'node:fs';
 import { copyFile, lstat, mkdir, readdir, rm, symlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -27,6 +27,15 @@ const OUTPUT_GRACE_MS = 500;
 
 export function worktreesRoot(env: NodeJS.ProcessEnv = process.env): string {
   return env.ORCHESTRATOR_WORKTREES_DIR || path.join(os.homedir(), '.orchestrator', 'worktrees');
+}
+
+// The other users of the Mac cannot read what is in it. A disk that knows no such rights leaves it as it is.
+export function closeToOthers(root: string): void {
+  try {
+    if (statSync(root).mode & 0o077) chmodSync(root, 0o700);
+  } catch {
+    // not there yet, or not the user's
+  }
 }
 
 interface GitResult {
@@ -55,8 +64,26 @@ export const withoutLogins = (text: string): string => text.replace(/([a-z][\w+.
 let unanswered = 0;
 export const gitUnanswered = (): number => unanswered;
 
+// Git runs programs that a repository names: hooks, filters, a file watcher, the command that reaches its remote. So each engine
+// says in which folders the user lets it (trust.ts). In any other one git is asked only for what it reads out of its own files
+// (READS), and reaches no remote for that: it would by itself, for a commit that is not here. Returns what takes it back.
+const trusting = new Set<(folder: string) => boolean>();
+let guarded = false; // from the first engine on, also when none is left
+export function gitWorksOnlyWhere(trusted: (folder: string) => boolean): () => void {
+  guarded = true;
+  trusting.add(trusted);
+  return () => void trusting.delete(trusted);
+}
+const READS = ['--version', 'check-ref-format', 'rev-parse', 'symbolic-ref', 'for-each-ref', 'remote', 'config --get', 'worktree list'].map((r) => r.split(' '));
+const NO_REMOTE = { GIT_ALLOW_PROTOCOL: '', GIT_NO_LAZY_FETCH: '1' }; // an older git knows only the first, which is enough
+
 // Runs git in its own process group. At its limit it ends with everything it started (ssh, hooks, filters).
 export function git(cwd: string, args: string[], { limitMs = GIT_LIMITS.read, signal, env, input, outlive, mayEnd }: GitOptions = {}): Promise<GitResult> {
+  const trusted = !guarded || [...trusting].some((t) => t(cwd));
+  if (!trusted && !READS.some((r) => r.every((word, i) => args[i] === word))) {
+    unanswered++;
+    return Promise.resolve({ ok: false, out: '', raw: '', err: 'its project is not trusted yet', timedOut: false });
+  }
   return new Promise((resolve) => {
     const dir = outlive ? mkdtempSync(path.join(os.tmpdir(), 'orchestrator-git-')) : null;
     const file = dir ? openSync(path.join(dir, 'out'), 'w') : null;
@@ -64,7 +91,7 @@ export function git(cwd: string, args: string[], { limitMs = GIT_LIMITS.read, si
       cwd,
       detached: true,
       stdio: [input === undefined ? 'ignore' : 'pipe', file ?? 'pipe', file ?? 'pipe'],
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_PROGRESS_DELAY: '1000000', ...env },
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GIT_PROGRESS_DELAY: '1000000', ...env, ...(trusted ? {} : NO_REMOTE) },
     });
     const out: Buffer[] = [];
     const err: Buffer[] = [];
@@ -349,7 +376,10 @@ async function makeNext(spec: WorktreeSpec): Promise<MadeWorktree> {
   const startRef = startPoint === base ? `refs/heads/${base}` : `refs/remotes/${startPoint}`;
   const startSha = (await git(repo, ['rev-parse', '--verify', '--end-of-options', `${startRef}^{commit}`])).out;
 
-  const dir = path.join(spec.root ?? worktreesRoot(), slug(spec.projectName));
+  const root = spec.root ?? worktreesRoot();
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  closeToOthers(root);
+  const dir = path.join(root, slug(spec.projectName));
   mkdirSync(dir, { recursive: true });
   const name = slug(spec.taskName);
   // Git keeps no branch "task" beside "task/…" ones.

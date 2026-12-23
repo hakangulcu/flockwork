@@ -3,6 +3,7 @@
 // chats of all providers, one moved, removed, stopped, at its limit, found in a terminal; orders on their way, an open
 // permission, long results, a task of each kind, places, groups, rules, a hidden and a separate account.
 // After a change of the schema that has gone out, add a store of that version.
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -92,9 +93,20 @@ it('after an update all of it is there and says the same, what waited goes on on
   await h!.close(true);
   expect(stored()).toEqual(first);
 
+  // Their folder is a worktree of the project's repository, as the app makes it.
+  const { cwd } = Object.values(old.chats).map((r) => r.data as { name: string; cwd: string }).find((c) => c.name === 'Gem')!;
+  const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', '-C', path.join(dataDir, 'git/repo'), ...args]);
+  git('init', '-q');
+  git('commit', '-q', '--allow-empty', '-m', 'one');
+  git('worktree', 'add', '-q', '--detach', cwd);
+
   await start();
   const gem = h!.chat('Gem');
   await h!.cmd({ type: 'send', chatId: gem.id, text: 'go on' });
+  // It ran before the app asked this of a chat without a screen: he is asked once, and then it goes on.
+  await h!.waitFor(() => gem.screenWaits === 'Trust the project Demo?', 'the question');
+  expect(h!.gemini.started).toEqual([]);
+  await h!.trust(gem.projectId);
   await h!.waitFor(() => h!.turns.some((t) => t.chat === 'Gem' && t.prompt.includes('go on') && t.result !== null), 'Gem went on');
   await h!.waitFor(() => h!.chats().every((c) => c.state !== 'working' && c.state !== 'starting'), 'all at rest');
   const read = h!.turns.filter((t) => t.chat === 'Gem').map((t) => t.prompt).join('\n');

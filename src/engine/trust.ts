@@ -1,7 +1,8 @@
-// The user's trust in a project (trust_project): the CLIs of its chats ask for each new pair of account and folder, and the
-// app then answers for him (adapters/start-screen.ts). It is for the project's folder and for the worktrees that the app
-// makes of it, and for no other folder.
+// The user's trust in a project (trust_project). Before it nothing of the repository runs: git only reads (worktrees.ts), and no
+// CLI starts that would not ask him itself. After it the app also answers for him what the CLIs of its chats ask for each new
+// pair of account and folder (adapters/start-screen.ts), in the project's folder and in the worktrees that the app makes of it.
 
+import { existsSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import type { Chat, Project, Task } from '../shared/protocol.js';
 import type { FolderTrust } from './adapters/folder-question.js';
@@ -16,6 +17,43 @@ import { inside, real } from './worktrees.js';
 export function tooWide(folder: string, home: string): boolean {
   const [at, own] = [real(folder), real(home)].map((p) => p.normalize('NFC').toLowerCase()) as [string, string]; // as the Mac compares them
   return at === path.dirname(at) || inside(own, at);
+}
+
+// A project whose folder holds the home folder cannot be trusted as a whole. What git and the CLIs read in that folder itself is
+// what the user has there for all of them, so it needs no trust. In a folder that is away for now nothing can run.
+export const trusts = ({ found, tooWide: wide, trusted, repoPath }: Project): boolean => !found && (!!wide || (!!trusted && (trusted.folder === real(repoPath) || !existsSync(repoPath))));
+
+const exact = (p: string): string => realpathSync.native(p); // in the letters of the disk, as git writes a path
+
+// The git folder of the repository that `dir` is a linked worktree of, or null. Both have to say it: a folder can name any.
+function worktreeOf(dir: string): string | null {
+  try {
+    const line = (file: string) => readPlain(file, GIT_FILE).replace(/^gitdir:\s*/, '').trim();
+    const own = path.resolve(dir, line(path.join(dir, '.git')));
+    if (exact(dir) !== exact(path.dirname(path.resolve(own, line(path.join(own, 'gitdir')))))) return null;
+    return exact(path.resolve(own, line(path.join(own, 'commondir'))));
+  } catch {
+    return null; // no linked worktree
+  }
+}
+
+// Does his trust in this project reach this folder? It does in the project's own, in all worktrees of its repository, wherever they
+// are, and in what lies in one of them.
+export function reaches(project: Project, folder: string): boolean {
+  if (!trusts(project)) return false;
+  try {
+    const [at, repo] = [exact(folder), exact(project.repoPath)];
+    if (at === repo) return true;
+    if (!project.tooWide && inside(at, repo)) return true;
+    const own = path.join(repo, '.git');
+    const git = statSync(own).isDirectory() ? exact(own) : worktreeOf(repo);
+    if (!git) return false;
+    if (project.tooWide) return worktreeOf(at) === git;
+    for (let dir = at; dir !== path.dirname(dir); dir = path.dirname(dir)) if (worktreeOf(dir) === git) return true;
+    return inside(at, git);
+  } catch {
+    return false; // one of them is gone, or it is no repository
+  }
 }
 
 // Does the `.git` of this worktree name a folder in the repository's own .git/worktrees, and nothing more? The question draws the
@@ -36,7 +74,7 @@ export function folderTrust(chat: Chat, project: Project | undefined, tasks: Ite
   const cwd = real(chat.cwd);
   const isIts = (t: Task) => t.projectId === project.id && !!t.worktreePath && real(t.worktreePath) === cwd && !isLinked(t.worktreePath, worktrees);
   if (cwd !== repo && !([...tasks].some(isIts) && isOf(cwd, repo))) return null;
-  return { repo: [repo, project.repoPath], cwd: [cwd, chat.cwd], given: !!project.trusted && project.trusted.folder === repo };
+  return { repo: [repo, project.repoPath], cwd: [cwd, chat.cwd], given: trusts(project) };
 }
 
 export const leftLog = (why: TrustLeft): string =>

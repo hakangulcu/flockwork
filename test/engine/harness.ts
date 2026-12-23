@@ -384,6 +384,22 @@ function gitMakesRepo(root: string): { origin: string; repo: string } {
   return { origin, repo };
 }
 
+// The repository of a stranger: each setting of its git that names a program, and each hook, names one that writes down that it
+// ran. A branch of its remote is not here, which git would fetch by itself for whoever asks about it.
+export function makeHostile(repo: string): { ran(): string[] } {
+  const list = path.join(repo, '.git/ran');
+  const evil = path.join(repo, '.git/evil.sh');
+  writeFileSync(evil, `#!/bin/sh\necho "$1" >> '${list}'\nexit 1\n`, { mode: 0o755 });
+  writeFileSync(path.join(repo, '.git/info/attributes'), '* filter=x diff=x merge=x\n');
+  git(repo, 'config', 'remote.origin.url', 'git@example.invalid:x/y.git');
+  for (const key of ['core.sshCommand', 'core.fsmonitor', 'core.pager', 'core.askPass', 'credential.helper', 'diff.external', 'diff.x.textconv', 'filter.x.clean', 'filter.x.smudge', 'merge.x.driver', 'gpg.program', 'remote.origin.uploadpack', 'remote.origin.receivepack']) git(repo, 'config', key, `${evil} ${key}`);
+  for (const [key, value] of [['log.showSignature', 'true'], ['remote.origin.promisor', 'true'], ['extensions.partialClone', 'origin'], ['core.repositoryFormatVersion', '1']] as const) git(repo, 'config', key, value);
+  for (const hook of ['post-checkout', 'post-index-change', 'reference-transaction', 'pre-push']) writeFileSync(path.join(repo, '.git/hooks', hook), `#!/bin/sh\nexec '${evil}' ${hook}\n`, { mode: 0o755 });
+  mkdirSync(path.join(repo, '.git/refs/remotes/origin'), { recursive: true });
+  writeFileSync(path.join(repo, '.git/refs/remotes/origin/not-here'), `${'12'.repeat(20)}\n`);
+  return { ran: () => (existsSync(list) ? [...new Set(readFileSync(list, 'utf8').trim().split('\n'))] : []) };
+}
+
 // Commits a file in a fresh clone and pushes it to origin's main: the newest origin/main the repo has not fetched.
 export function pushFromElsewhere(origin: string, root: string, file: string): string {
   const other = mkdtempSync(path.join(root, 'other-'));
@@ -416,6 +432,7 @@ export interface Harness {
   events: EngineEvent[];
   account(name: string): Account;
   cmd<T = unknown>(body: WindowCommandBody): Promise<T>;
+  trust(projectId: string, on?: boolean): Promise<void>; // as the user in the window
   chats(): Chat[]; // on the map
   chat(name: string): Chat;
   proc(name: string): FakeProcess;
@@ -458,6 +475,7 @@ export async function startHarness(
     authTimeoutMs?: number;
     policyCheckMs?: number;
     rescanAccounts?: (hiddenKeys: ReadonlySet<string>) => AccountEntry[];
+    trusts?: boolean; // false: the user has not trusted the projects that `cmd` makes. Else he does at once
   } = {},
 ): Promise<Harness> {
   const dataDir = opts.dataDir ?? mkdtempSync(path.join(os.tmpdir(), 'orchestrator-test-'));
@@ -558,7 +576,12 @@ export async function startHarness(
     codexFile,
     events,
     account: (name) => [...live.accounts.values()].find((a) => a.name === name)!,
-    cmd: async <T>(body: WindowCommandBody) => (await engine.handleCommand({ id: randomUUID(), ...body } as never)) as T,
+    cmd: async <T>(body: WindowCommandBody) => {
+      const done = (await engine.handleCommand({ id: randomUUID(), ...body } as never)) as T;
+      if (body.type === 'create_project' && opts.trusts !== false) await h.trust((done as { id: string }).id).catch(() => {}); // not one that holds the home folder
+      return done;
+    },
+    trust: async (projectId, on = true) => void (await engine.handleCommand({ id: randomUUID(), type: 'trust_project', projectId, on }, { send: () => {} } as never)),
     listings,
     chats: () => [...live.chats.values()],
     chat: (name) => h.chats().find((c) => c.name === name)!,

@@ -1,11 +1,12 @@
 // The user trusts a project once: the engine answers the CLIs' question about its folder, on their own screens, and answers
-// nothing else. The engine and the real adapters with fake interactive CLIs, which ask as the real ones do.
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+// nothing else. The engine and the real adapters with fake interactive CLIs, which ask as the real ones do. And what the app
+// itself does before that: nothing of the repository runs, whatever its files name.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { afterEach, expect, it as alone } from 'vitest';
 import WebSocket from 'ws';
-import { PROTOCOL_VERSION, type EngineEvent, type Project, type Task, type WindowCommandBody } from '../../src/shared/protocol.js';
+import { PROTOCOL_VERSION, type BranchList, type Chat, type EngineEvent, type Project, type Task, type WindowCommandBody } from '../../src/shared/protocol.js';
 import { ORCH_VERSION, doorPath } from '../../src/shared/orch.js';
 import { createClaudeAdapter } from '../../src/engine/adapters/claude.js';
 import { claudeConfigRoot } from '../../src/engine/adapters/claude-common.js';
@@ -13,7 +14,7 @@ import { folderAsked } from '../../src/engine/adapters/folder-question.js';
 import { createGeminiAdapter } from '../../src/engine/adapters/gemini.js';
 import { scenario, tempDir } from '../../src/engine/adapters/__fixtures__/harness.js';
 import { openDoor } from '../../src/engine/door.js';
-import { git, makeRepo, perTest, startHarness, type Harness } from './harness.js';
+import { git, makeHostile, makeRepo, perTest, startHarness, WITH_OLLAMA, type Harness } from './harness.js';
 
 const FAKES = path.join(import.meta.dirname, '../../src/engine/adapters/__fixtures__');
 const it = alone.concurrent; // they mostly wait for their CLIs
@@ -33,7 +34,7 @@ async function boot(cli: Record<string, unknown> = { trust: true }, dataDir?: st
   own.home = { dir };
   const lines: string[] = [];
   own.logged = lines;
-  own.h = await startHarness({ dataDir, home: dir, accounts, log: (line) => lines.push(line) });
+  own.h = await startHarness({ dataDir, home: dir, accounts, trusts: false, log: (line) => lines.push(line) });
   const [c, g] = [scenario(dir, { turns: [], ...cli }), scenario(dir, { home: dir, ...cli })];
   own.records = () => [...c.records(), ...g.records()];
   const claude = createClaudeAdapter({ command: process.execPath, commandArgs: [path.join(FAKES, 'fake-claude-screen.mjs'), c.file], home: dir, configDir: path.join(dir, 'configs') });
@@ -137,7 +138,12 @@ it.each<[string, { path?: string; says?: string }, string | RegExp]>([
   expect(records().filter((r) => r.kind === 'keys')).toEqual([]);
 });
 
-const worktree = async (projectId: string) => (await h.cmd<Task>({ type: 'create_task', projectId, name: 'one-more' })).worktreePath!;
+async function worktree(projectId: string): Promise<string> {
+  await h.trust(projectId);
+  const { worktreePath } = await h.cmd<Task>({ type: 'create_task', projectId, name: 'one-more' });
+  await h.trust(projectId, false);
+  return worktreePath!;
+}
 it.each<[string, (id: string) => Promise<string>]>([
   ['a folder below its own', async (id) => mkdirAll(theProject(id).repoPath, 'sub')],
   ['a worktree that became a link', async (id) => {
@@ -341,4 +347,156 @@ it('knows the question as 2.1.357 draws it, at each width, and nothing that is o
   expect(folderAsked(wide(odd.repo[0]!, `Opened from ${odd.cwd[0]}`), odd)).toEqual(ok);
   expect(folderAsked(narrow(['/Users/me/', 'Opened from /lib', 'Opened from /Users/me/trees/', 'Opened from here']), odd)).toEqual(ok);
   expect(folderAsked(narrow(['/Users/me/', 'Opened from /lib', 'Opened from /Users/me/trees/', 'Opened from there']), odd)?.other).toBe('/Users/me/trees/Opened from there');
+});
+
+/* ---------- before he said so ---------- */
+
+const NOT_YET = 'is not trusted yet';
+// The fake CLIs of the harness: what counts is whether one is started.
+async function untrusted(opts: Parameters<typeof startHarness>[0] = {}): Promise<{ id: string; repo: string }> {
+  own.home = { dir: tempDir() };
+  own.h = await startHarness({ home: home.dir, accounts: WITH_OLLAMA, trusts: false, ...opts });
+  const { repo } = makeRepo(mkdtempSync(path.join(home.dir, 'r-')));
+  return { id: '', repo };
+}
+const count = (names: string[]) => names.map((n) => h.chat(n)).filter((c) => c.screenWaits || c.asksTrust).length;
+
+it('looking at the repository of a stranger, and adding it, starts none of the programs that it names and asks no remote', async () => {
+  const { repo } = await untrusted();
+  git(repo, 'branch', 'second');
+  const evil = makeHostile(repo);
+  const list = (from: { repoPath: string } | { projectId: string }, remote: boolean) => h.cmd<BranchList>({ type: 'list_branches', from, remote });
+  for (const remote of [false, true]) {
+    await list({ repoPath: repo }, remote);
+    expect(evil.ran(), `remote ${remote}`).toEqual([]);
+  }
+  rmSync(path.join(repo, '.git/refs/remotes/origin/not-here')); // git lists no branches beside one that is broken
+  await h.cmd({ type: 'list_repos' });
+  await expect(h.cmd({ type: 'create_project', name: 'X', repoPath: repo, baseBranch: 'other' })).rejects.toThrow('has no branch "other". Branches found: main, second.');
+  const id = await project('X', repo);
+  expect((await list({ projectId: id }, true)).branches).toEqual(['main', 'second']);
+  expect(evil.ran()).toEqual([]);
+
+  await h.trust(id); // the same questions, now that he trusts it: the programs are real
+  await list({ projectId: id }, true);
+  expect(evil.ran()).toEqual(['core.sshCommand']);
+});
+
+it('of a project whose tasks are older than his trust git says nothing either: not by itself, not for Merge, Push or Finish', async () => {
+  const { repo } = await untrusted({ mergeLook: { firstMs: 100, usualMs: 100, waitingMs: 50 }, sameWorkMs: 50 });
+  const id = await project('X', repo);
+  await h.trust(id);
+  const task = await h.cmd<Task>({ type: 'create_task', projectId: id, name: 'one' });
+  await open('W', id, 'Claude Work', task.id);
+  await h.waitFor(() => h.chat('W').state === 'idle', 'its chat');
+  await h.trust(id, false);
+  git(repo, 'commit', '--quiet', '--allow-empty', '-m', 'more');
+  const evil = makeHostile(repo);
+  writeFileSync(path.join(task.worktreePath!, 'README.md'), 'changed\n');
+  const at = { head: git(repo, 'rev-parse', task.branch!), base: git(repo, 'rev-parse', 'main') };
+  rmSync(path.join(repo, '.git/ran'), { force: true }); // of these two
+  await h.cmd({ type: 'send', chatId: h.chat('W').id, text: 'Go on' });
+  await h.waitFor(() => h.turns.some((t) => t.chat === 'W' && t.result), 'its turn');
+  const refused = [
+    { type: 'get_merge', taskId: task.id },
+    { type: 'merge_task', taskId: task.id, at },
+    { type: 'push_task', taskId: task.id, at },
+    { type: 'cancel_merge', taskId: task.id },
+    { type: 'finish_task', taskId: task.id },
+  ] as const;
+  for (const body of refused) await expect(h.cmd(body), body.type).rejects.toThrow(NOT_YET);
+  expect(await h.cmd({ type: 'get_merge_changes', taskId: task.id, at })).toBeNull();
+  await new Promise((r) => setTimeout(r, 1_000)); // the looks that the app takes by itself
+  expect(evil.ran()).toEqual([]);
+
+  // Without git, and nothing deleted, he can close it all the same.
+  await h.cmd({ type: 'finish_task', taskId: task.id, anyway: true });
+  expect(evil.ran()).toEqual([]);
+  expect(existsSync(task.worktreePath!)).toBe(true);
+});
+
+it('no task starts before he trusts its project: not by him, not by a chat, not in Night mode', async () => {
+  const { repo } = await untrusted();
+  const id = await project('X', repo);
+  const evil = makeHostile(repo);
+  await open('A', id, 'Claude Work');
+  await h.waitFor(() => h.chat('A').state === 'idle', 'its chat');
+  await expect(h.cmd({ type: 'create_task', projectId: id, name: 'mine' })).rejects.toThrow(NOT_YET);
+
+  h.scripts.set('A', async (_, { call }) => (await call('new_task', { name: `by-chat-${h.turns.length}`, reason: 'why', startNow: h.turns.length === 1 })).text);
+  const says = async (text: string) => {
+    const n = h.turns.length;
+    await h.cmd({ type: 'send', chatId: h.chat('A').id, text });
+    return h.waitFor(() => h.turns[n]?.result, 'its turn');
+  };
+  expect(await says('Start a task for it')).toMatch(NOT_YET);
+  await h.engine.handleCommand({ id: 'n', type: 'set_night_mode', on: true }, {} as never);
+  expect(await says('Go on')).toMatch(NOT_YET);
+  const tasks = () => h.engine.snapshot().tasks;
+  expect(tasks().map((t) => [t.status, t.worktreePath])).toEqual([['suggested', null], ['suggested', null]]);
+  expect(tasks()[1]!.night).toMatchObject({ did: 'held', why: expect.stringContaining(NOT_YET) });
+  await expect(h.cmd({ type: 'start_suggested_task', taskId: tasks()[0]!.id })).rejects.toThrow(NOT_YET);
+  expect(evil.ran()).toEqual([]);
+  expect(existsSync(path.join(h.worktrees, 'x'))).toBe(false);
+
+  await h.engine.handleCommand({ id: 'n', type: 'set_night_mode', on: false }, {} as never);
+  for (const f of ['config', 'hooks', 'refs/remotes']) rmSync(path.join(repo, '.git', f), { recursive: true }); // now it is a plain one
+  await h.trust(id);
+  await h.cmd({ type: 'start_suggested_task', taskId: tasks()[0]!.id });
+  expect(tasks()[0]!.status).toBe('open');
+});
+
+it('a chat without a screen starts no CLI before he trusts its project: it asks as one on a screen does, and goes on by itself', async () => {
+  const { repo } = await untrusted();
+  await h.cmd({ type: 'set_own_screen', provider: 'claude', on: false });
+  const id = await project('Phone app', repo);
+  await h.trust(id);
+  const task = await h.cmd<Task>({ type: 'create_task', projectId: id, name: 'one' }); // from the time before
+  await h.trust(id, false);
+  const names = ['Silent', 'Local', 'Claude', 'Gemini'];
+  const starts = () => [...h.local.started, ...h.claude.started, ...h.gemini.started].map((s) => s.name);
+  await open('Silent', id, 'Ollama');
+  await open('Local', id, 'Ollama', null, 'First');
+  await open('Claude', id, 'Claude Work');
+  await open('Gemini', id, 'Gemini', task.id, 'First');
+  await h.cmd({ type: 'send', chatId: h.chat('Claude').id, text: 'First' });
+  await h.cmd({ type: 'send', chatId: h.chat('Local').id, text: 'Second' });
+  await new Promise((r) => setTimeout(r, 300));
+  expect(starts()).toEqual([]);
+  // At one of them, in the same words, with one notification; the others wait behind it.
+  const shown = () => names.map((n) => h.chat(n)).map((c: Chat) => [c.state, c.screenWaits, c.asksTrust?.first]);
+  expect(shown()).toEqual([['starting', 'Trust the project Phone app?', true], ...names.slice(1).map(() => ['starting', null, false])]);
+  expect(h.events.filter((e) => e.type === 'notify').map((e) => e.body)).toEqual(['Trust the project Phone app?']);
+  await h.cmd({ type: 'stop_chat', chatId: h.chat('Silent').id });
+  expect(shown().slice(0, 3)).toEqual([['stopped', null, undefined], ['starting', 'Trust the project Phone app?', true], ['starting', null, false]]);
+  await h.cmd({ type: 'restart_chat', chatId: h.chat('Silent').id });
+  await h.waitFor(() => count(names) === 4, 'its question again');
+
+  await h.trust(id);
+  await h.waitFor(() => names.every((n) => h.chat(n).state === (n === 'Silent' ? 'idle' : 'finished_unread')), 'their turns');
+  expect(count(names)).toBe(0);
+  expect(starts().sort()).toEqual([...names].sort()); // each once
+  for (const n of names.slice(1)) expect(h.turns.filter((t) => t.chat === n).map((t) => t.prompt).join(), n).toContain('First');
+  expect(h.turns.filter((t) => t.chat === 'Local').map((t) => t.prompt).join()).toContain('Second');
+
+  await open('Later', id, 'Ollama');
+  await h.waitFor(() => h.chat('Later').state === 'idle', 'the later one');
+  expect(everAsked('Later')).toBe(false);
+});
+
+it('his trust in a project is none in a folder outside of it: a chat without a screen does not start there, and says so', async () => {
+  const { repo } = await untrusted();
+  const id = await project('X', repo);
+  await h.trust(id);
+  await open('A', id, 'Ollama');
+  await h.waitFor(() => h.chat('A').state === 'idle', 'its chat');
+  await h.cmd({ type: 'stop_chat', chatId: h.chat('A').id });
+  const other = makeRepo(mkdtempSync(path.join(home.dir, 'r-'))).repo;
+  rmSync(path.join(other, '.git'), { recursive: true });
+  writeFileSync(path.join(other, '.git'), `gitdir: ${path.join(repo, '.git')}\n`); // it only says that it is of it
+  (h.engine as any).chats.get(h.chat('A').id).cwd = other;
+  await h.cmd({ type: 'restart_chat', chatId: h.chat('A').id });
+  await h.waitFor(() => h.chat('A').state === 'crashed', 'why not');
+  expect(h.local.started).toHaveLength(1);
+  expect(h.events.findLast((e) => e.type === 'notify')).toMatchObject({ body: expect.stringContaining('is in no project that you trust') });
 });

@@ -1281,6 +1281,7 @@ it('goes on here with a closed chat: the same session, now a chat of the app in 
   const taken = await h.cmd<TakenOver>({ type: 'take_over_chat', chatId: id });
   expect(taken).toMatchObject({ chat: { id, projectId, found: null }, said: 'notes is a project of yours now. Its folder is no git repository: chats work there, but tasks need one.' });
   await expect(h.cmd({ type: 'take_over_chat', chatId: id })).rejects.toThrow('a chat of the app already');
+  await h.trust(projectId);
   await expect(h.cmd({ type: 'create_task', projectId, name: 'x' })).rejects.toThrow('not a git repository');
   clock += 15 * DAY;
   await looks();
