@@ -7,11 +7,17 @@ export const NOTES_END = '[End of the notes from the app. What follows is writte
 const SHELL = /^\s*<bash-(input|stdout|stderr)>[^]*?(?:<\/bash-\1>|$)/;
 const PASTE = /(?:^|\n)[^\S\n]*<pasted_content id="([^"\n]*)">\n?([^]*?)(?:\n?[^\S\n]*<\/pasted_content(?: id="\1")?>|$)/g; // a long text can be cut before its end
 
-// A prompt as the app gave it to the chat: what it put in front, and the message itself.
+// A prompt as the app gave it to the chat: what it put in front, and the message itself. The first such line is the app's: what
+// it quotes in a note cannot hold one, and the message can. A CLI puts the marks of pasted images before all of it: they are
+// the message's. With images alone nothing stands behind the line.
+const IMAGES = /^(?:\[Image #\d+\]\s*)+/;
+const APPS_LINE = new RegExp(`\n\n${NOTES_END.replace(/[[\].]/g, '\\$&')}(?:\n\n|$)`);
+export const withoutImages = (text: string): string => text.replace(IMAGES, '');
 export function behindNotes(prompt: string): { notes: string; text: string } {
-  const line = `\n\n${NOTES_END}`; // the last one when only images follow
-  const at = !prompt.startsWith(NOTE_BEGINS) ? -1 : prompt.endsWith(line) ? prompt.length - line.length : prompt.indexOf(`${line}\n\n`);
-  return at < 0 ? { notes: '', text: prompt } : { notes: prompt.slice(0, at), text: prompt.slice(at + line.length).replace(/^\n\n/, '') };
+  const all = withoutImages(prompt);
+  const line = all.startsWith(NOTE_BEGINS) ? APPS_LINE.exec(all) : null;
+  if (!line) return { notes: '', text: prompt };
+  return { notes: all.slice(0, line.index), text: prompt.slice(0, prompt.length - all.length) + all.slice(line.index + line[0].length) };
 }
 
 export function withoutShell(text: string): string {

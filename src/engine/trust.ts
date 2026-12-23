@@ -8,6 +8,7 @@ import type { FolderTrust } from './adapters/folder-question.js';
 import { TRUST } from './adapters/cli-screen.js';
 import type { AsksTrust, TrustLeft } from './adapters/start-screen.js';
 import { isLinked } from './open-in.js';
+import { GIT_FILE, readPlain } from './plain-file.js';
 import { shown } from './request-facts.js';
 import { inside, real } from './worktrees.js';
 
@@ -17,13 +18,24 @@ export function tooWide(folder: string, home: string): boolean {
   return at === path.dirname(at) || inside(own, at);
 }
 
+// Does the `.git` of this worktree name a folder in the repository's own .git/worktrees, and nothing more? The question draws the
+// repository from it, and a path with a line break, or one that breaks at a space, can look like another there.
+function isOf(worktree: string, repo: string): boolean {
+  try {
+    const at = /^gitdir: ((?:\.\.\/)*(?!\.\.)(?!.*\/\.\.\/)[^\r\n]+)\n?$/.exec(readPlain(path.join(worktree, '.git'), GIT_FILE))?.[1];
+    return !!at && path.dirname(path.resolve(worktree, at)).normalize('NFC') === path.join(repo, '.git', 'worktrees').normalize('NFC');
+  } catch {
+    return false; // none there, or a folder
+  }
+}
+
 // Null: the app does not answer for this chat, whatever the user says of the project.
 export function folderTrust(chat: Chat, project: Project | undefined, tasks: Iterable<Task>, home: string, worktrees: string): FolderTrust | null {
   if (!project || project.found || tooWide(project.repoPath, home)) return null;
   const repo = real(project.repoPath);
   const cwd = real(chat.cwd);
   const isIts = (t: Task) => t.projectId === project.id && !!t.worktreePath && real(t.worktreePath) === cwd && !isLinked(t.worktreePath, worktrees);
-  if (cwd !== repo && ![...tasks].some(isIts)) return null;
+  if (cwd !== repo && !([...tasks].some(isIts) && isOf(cwd, repo))) return null;
   return { repo: [repo, project.repoPath], cwd: [cwd, chat.cwd], given: !!project.trusted && project.trusted.folder === repo };
 }
 

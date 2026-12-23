@@ -1,6 +1,6 @@
 // The user trusts a project once: the engine answers the CLIs' question about its folder, on their own screens, and answers
 // nothing else. The engine and the real adapters with fake interactive CLIs, which ask as the real ones do.
-import { mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
 import { afterEach, expect, it as alone } from 'vitest';
@@ -144,6 +144,11 @@ it.each<[string, (id: string) => Promise<string>]>([
     const at = await worktree(id);
     renameSync(at, `${at}-moved`);
     symlinkSync(`${at}-moved`, at);
+    return at;
+  }],
+  ['a worktree that belongs to another repository', async (id) => {
+    const [at, others] = [await worktree(id), await worktree(await project('Web'))];
+    writeFileSync(path.join(at, '.git'), readFileSync(path.join(others, '.git')));
     return at;
   }],
   ["a worktree of another project's task", async () => {
