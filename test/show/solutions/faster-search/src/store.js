@@ -1,6 +1,7 @@
 import { ShopError } from './errors.js';
 
 // Everything the shop knows, in memory. Records are never changed in place: save a changed copy instead.
+// So every change of an order, a customer or an item passes through a save function here.
 export function createStore() {
   const orders = new Map();
   const customers = new Map();
