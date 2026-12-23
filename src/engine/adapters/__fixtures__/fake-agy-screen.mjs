@@ -27,7 +27,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { agyAgents, follow, ordersOf, PRINT_MS, shell, spent, trustedIn } from './fake-orders.mjs';
+import { agyAgents, follow, ordersOf, PRINT_MS, shell, spent, trustedIn, worksIn } from './fake-orders.mjs';
 
 const [scenarioPath, ...args] = process.argv.slice(2);
 if (['models', '--version', 'login', 'usage', 'acp'].includes(args[0]) && JSON.parse(fs.readFileSync(scenarioPath, 'utf8')).orders) {
@@ -120,6 +120,7 @@ async function run(text) {
   session ||= randomUUID();
   holds();
   input(text);
+  if (scenario.orders) worksIn(path.join(process.env.HOME, '.gemini/antigravity-cli'), session);
   let ended;
   const stopped = new Promise((resolve) => (ended = resolve));
   let next;

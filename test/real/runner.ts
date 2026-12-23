@@ -349,10 +349,10 @@ export class Runner {
 
   // The chats of this Mac that are open outside the app show only while a case needs it.
   private async whileFinding(work: () => Promise<void>): Promise<void> {
-    const { link, seen } = this.deps;
-    this.finding++;
+    const { link } = this.deps;
     try {
-      if (!seen.finding) await link.send({ type: 'set_show_open_chats', on: true });
+      // By the count, not by what the window heard: the "off" of the case before can still be on its way.
+      if (!this.finding++) await link.send({ type: 'set_show_open_chats', on: true });
       await work();
     } finally {
       if (!--this.finding) await link.send({ type: 'set_show_open_chats', on: false }).catch((err: unknown) => this.deps.say(`  The app still looks for open chats: ${messageOf(err)}`));

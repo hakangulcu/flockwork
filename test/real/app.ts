@@ -103,7 +103,6 @@ export class Seen {
   chats = new Map<Id, Chat>();
   messages = new Map<Id, Message>();
   limits = new Map<Id, AccountLimits>();
-  finding = false; // the chats outside the app show
   readonly sessions = new Map<Id, { sessionId: string; accountId: Id }[]>(); // of each chat, one after the other
   readonly agents = new Map<Id, Map<Id, SeenAgent>>();
   readonly twice: { chatId: Id; agent: ChatAgent; at: string }[] = []; // one agent two times in one list
@@ -113,7 +112,6 @@ export class Seen {
   event(e: EngineEvent): void {
     if (e.type === 'snapshot') {
       this.chats = new Map([...e.state.removedChats, ...e.state.chats].map((c) => [c.id, c])); // an outside chat leaves the map, not this list
-      this.finding = e.state.showOpenChats;
       this.messages = new Map(e.state.messages.map((m) => [m.id, m]));
       for (const l of e.state.limits) this.limits.set(l.accountId, l);
       for (const c of e.state.chats) this.chat(c);
@@ -124,8 +122,7 @@ export class Seen {
     } else if (e.type === 'agents') {
       const c = this.chats.get(e.chatId);
       if (c) this.event({ type: 'chat', chat: { ...c, agents: [...new Map([...(c.agents ?? []), ...e.agents].map((a) => [a.id, a])).values()] } });
-    } else if (e.type === 'show_open_chats') this.finding = e.on;
-    else if (e.type === 'message') this.messages.set(e.message.id, e.message);
+    } else if (e.type === 'message') this.messages.set(e.message.id, e.message);
     else if (e.type === 'limits') this.limits.set(e.limits.accountId, e.limits);
     else if (e.type === 'transcript') {
       const { chatId, item } = e.event;

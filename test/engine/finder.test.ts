@@ -1914,7 +1914,8 @@ it('finds a run that a chat of the app started and that was over before the app 
   const { cwd, id } = h.chat('Own');
   h.scripts.set('Own', async (_p, ctx) => {
     ctx.emit({ type: 'item', item: { type: 'tool_call', callId: 'k1', name: 'Bash', input: { command: 'claude -p "Say the word compass"' }, subagentOf: null } });
-    session('77777777-2222-4333-8444-555555555555', cwd, 'Say the word compass');
+    // A CLI can write its times to the second: agy does.
+    write(fileOf('77777777-2222-4333-8444-555555555555', cwd), { ...said(cwd, 'u1', 'Say the word compass'), timestamp: new Date().toISOString().replace(/\.\d+/, '') }, answered('a1', 'Done.'));
     ctx.emit({ type: 'item', item: { type: 'tool_result', callId: 'k1', ok: true, text: 'Done.' } });
     return 'Done.';
   });
