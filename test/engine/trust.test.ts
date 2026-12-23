@@ -298,3 +298,42 @@ it('reads the question only as a whole: every path to its end, and one pointer',
   expect(folderAsked(claude(at.repo, at.cwd, ['  No, exit', '  Yes, I trust this repository']), at)).toBeNull();
   expect(folderAsked([...claude(at.repo, at.cwd), 'and one more thing'], at)).toBeNull();
 });
+
+it('knows the question as 2.1.357 draws it, at each width, and nothing that is only like it', () => {
+  const address = 'Learn more: https://code.claude.com/docs/en/permissions';
+  const runs = 'Files here can run code without asking.';
+  const end = (what: string) => [' ❯ No, exit', `   Yes, I trust this ${what}`, ' enter to confirm · esc to cancel'];
+  const ok = { pointer: 0, yes: 1, other: null };
+  const lib = '/Users/me/run/repos/lib';
+  const folder = (at = lib, more = address) => [' Trust this folder?', ` ${at}`, ` ${runs}`, ` ${more}`, ...end('folder')];
+  const own = { repo: [lib], cwd: [lib] };
+  expect(folderAsked(folder(), own)).toEqual(ok);
+  expect(folderAsked(folder(`${lib}2`), own)?.other).toBe(`${lib}2`);
+  for (const more of ['Learn more: https://code.claude.com/docs/en/permission', `${address}/mcp`, 'Learn more: https://example.com', `${address} It starts hooks too.`]) expect(folderAsked(folder(lib, more), own), more).toBeNull();
+
+  const run = '/Users/me/orchestrator-real-test-3';
+  const narrow = (rows: string[], bar = '│ ') => [' Trust this repository?', ...rows.map((r) => ` ${bar}${r}`), ` ${runs}`, ' Learn more', ...end('repository')];
+  const broken = [`${run}/repos/li`, 'b', 'Opened from /Users/me/orchestrator-real-tes', 't-3/worktrees/small-library/one-more-function'];
+  const small = { repo: [`${run}/repos/lib`], cwd: [`${run}/worktrees/small-library/one-more-function`] };
+  expect(folderAsked(narrow(broken), small)).toEqual(ok);
+  expect(folderAsked(narrow(broken, ''), small)).toBeNull(); // a path that breaks has the bar
+  expect(folderAsked(narrow([...broken, '-2']), small)?.other).toBe(`${small.cwd[0]}-2`);
+  expect(folderAsked(narrow(broken.slice(0, 3)), small)?.other).toBe('/Users/me/orchestrator-real-tes');
+  expect(folderAsked(narrow([broken[0]!, ...broken.slice(2)]), small)?.other).toBe(`${run}/repos/li`);
+
+  const tree = '/Users/me/run/worktrees/small-library/one-more-function';
+  const wide = (repo: string, ...from: string[]) => [' Trust this repository?', ` ${repo}`, ...from.map((r) => ` ${r}`), ` ${runs} ${address}`, ...end('repository')];
+  const at = { repo: [lib], cwd: [tree] };
+  expect(folderAsked(wide(lib, `Opened from ${tree}`), at)).toEqual(ok);
+  expect(folderAsked(wide(lib, `Opened from ${tree}-2`), at)?.other).toBe(`${tree}-2`);
+  expect(folderAsked(wide(lib, `Opened from ${tree} and its hooks`), at)?.other).toBeTruthy();
+  expect(folderAsked(wide(tree, `Opened from ${lib}`), at)?.other).toBe(tree); // each in its own place
+  expect(folderAsked(wide(lib, `Opened by ${tree}`), at)).toBeNull();
+  expect(folderAsked(wide(lib, tree), at)).toBeNull();
+
+  // A folder can have these words in its name, also where a row begins.
+  const odd = { repo: ['/Users/me/Opened from /lib'], cwd: ['/Users/me/trees/Opened from here'] };
+  expect(folderAsked(wide(odd.repo[0]!, `Opened from ${odd.cwd[0]}`), odd)).toEqual(ok);
+  expect(folderAsked(narrow(['/Users/me/', 'Opened from /lib', 'Opened from /Users/me/trees/', 'Opened from here']), odd)).toEqual(ok);
+  expect(folderAsked(narrow(['/Users/me/', 'Opened from /lib', 'Opened from /Users/me/trees/', 'Opened from there']), odd)?.other).toBe('/Users/me/trees/Opened from there');
+});
