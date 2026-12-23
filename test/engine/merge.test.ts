@@ -672,6 +672,41 @@ describe('while other chats are still at the work', () => {
     expect((await look()).waitsFor.map((l) => l.chatId)).not.toContain(h.chat('Reviewer').id);
   });
 
+  it('tells every chat of the project that had a turn, in one note that starts none and names nothing across a wall', async () => {
+    await team();
+    await open('Apart', { account: 'Claude Personal' });
+    await open('New');
+    for (const name of ['Coder', 'Boss', 'Reviewer', 'Apart']) {
+      h.scripts.set(name, () => 'ok');
+      await send(name);
+      await rests(name);
+    }
+    await h.waitFor(() => !h.engine.snapshot().tasks.some((x) => x.waitsFor), 'nobody is at it');
+    await h.cmd({ type: 'set_chats_cross_account', on: false });
+    const turns = h.turns.length;
+    const merges = async (of: Id) => {
+      const m = await h.cmd<MergeState>({ type: 'merge_task', taskId: of, at: (await h.cmd<MergeState>({ type: 'get_merge', taskId: of })).at });
+      expect(m.step).toBe('landed');
+    };
+    await merges(id);
+    const second = await h.cmd<Task>({ type: 'create_task', projectId, name: 'second' });
+    await open('Coder 2', { taskId: second.id, coder: true });
+    commit(second.worktreePath!, 'second.txt');
+    await merges(second.id);
+    expect(h.turns).toHaveLength(turns);
+
+    const unread = (name: string) => h.engine.snapshot().messages.filter((m) => m.to === h.chat(name).id && m.from === 'app' && m.status === 'queued').map((m) => m.text);
+    const again = 'Read the files on the base again before you say what is in them.';
+    const news = `The base of your project went on: ${second.branch} was merged into main. ${again}`;
+    expect(unread('Reviewer')).toEqual([news]);
+    expect(unread('Apart')).toEqual([`The base of your project went on. ${again}`]);
+    expect(unread('New')).toEqual([]);
+    expect(unread('Boss')).toEqual([`${task().branch} was merged into main.`, news]); // its own task, and then the other one
+    await send('Reviewer', 'And now?');
+    await h.waitFor(() => h.turns.length > turns, 'its next turn');
+    expect(h.turns.at(-1)!.prompt).toContain(`[Note from the app] ${news}`);
+  });
+
   it('does not count a question that waits since before a restart', async () => {
     await team({ askWaitMs: 100 });
     h.scripts.set('Reviewer', () => new Promise(() => {}));
