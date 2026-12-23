@@ -159,7 +159,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
   );
   // Suggested tasks whose worktree is being made: their Start buttons wait.
   const [startingTasks, setStartingTasks] = useState<ReadonlySet<Id>>(new Set());
-  const side = useSide(client.app, hidden, page === 'home' ? 'home' : (view ?? 'all'), width);
+  const side = useSide(client.app, hidden, page === 'home' ? 'home' : (view ?? 'all'), width, (t) => page === 'map' && view !== 'all' && nextMap.current?.focus(t));
   const openChat = NEXT ? (side.shown?.kind === 'chat' ? side.shown.id : null) : panel === 'chat' ? sel : null;
   // A chat opens on the tab the user chose last, at first on its CLI's screen.
   const [chosenTab, setChosenTab] = useSession<Tab>('chat:tab', 'terminal');

@@ -8,16 +8,16 @@ import { standOf, takeBack } from '../../arrange';
 import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-day';
 import { canName, spread } from './calm';
 import { BUNCH, carry, dropped, frames, ground, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
-import { along, moreNames, stay, stays, whole } from '../hands/view';
+import { along, grab, moreNames, release, stay, stays, whole } from '../hands/view';
 import { byHand, fit, hasButtons, look, pan, resized, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
-import { canAnswer, closes, isClear, outside, seat } from './edge';
-import { meets } from './beside';
+import { canAnswer, closes, isClear, outside, rests, seat } from './edge';
+import { along as pointAt, meets } from './beside';
 import { layout, sized } from './layout';
 import { hasDot, nameOf } from './names';
 import { COLOURS, NAMES, newModel, valuesOf, type Chat, type Model, type Talk } from './model';
 import { paint, type Palette } from './paint';
 import { farKey, farY } from './beyond';
-import { at, half, leadCurves, talkCurves, type Curve } from './paths';
+import { agentCurve, at, half, leadCurves, ownFrom, talkCurves, type Curve } from './paths';
 import { width, wrap } from './text';
 import { recountRows } from './rows';
 import { AGAIN, clock, joinedTo, latest, short, stateOf, sync, topOf } from './world';
@@ -269,22 +269,23 @@ it.each([
   [6, { work: 1 }, '6 agents finished', '6 finished'],
   [6, { failed: 1, stopped: 2 }, '6 agents finished, 2 stopped', '6 finished'],
   [6, {}, '6 agents finished', '6 finished'],
-])('a small chat, %i finished and %o: they stand in the list, or with a talk below or without room in the count on the card, and never in a row beside it', (done, more, head, count) => {
-  // Beside three more chats the smaller window shows all in the closest way, and has no room for a list.
+])('a small chat, %i finished and %o: they stand in the list, or with a talk below in the count on the card where that has room, and never in a row beside it', (done, more, head, count) => {
+  // Beside three more chats the smaller window has no room for a list, and with a talk not for the count either.
   for (const [w, h, beside] of [[1440, 900, 0], [1440, 900, 3], [2324, 1189, 3]] as const)
     for (const talk of [false, true]) {
       const list = !talk && (w > 2000 || !beside);
+      const counted = !list && !(talk && beside && w < 2000);
       const m = fitted(small(done, more, talk, beside), w, h);
       for (let i = 0; i < 4; i++) {
         read(m);
         const c = m.byId.get('a') as Chat;
         const words = said(m);
         expect(rows(m)).toEqual([]);
-        expect([words.includes(head), words.includes(count)]).toEqual([list, !list]);
+        expect([words.includes(head), words.includes(count)]).toEqual([list, counted]);
         if (list && done > c.listN) expect(words).toContain(`${done - c.listN} more`);
         expect(inWing(m)).toEqual(c.agents.filter((a) => a.st === 'work' || a.st === 'failed').map((a) => a.id));
         // A press on the count, or on "2 more", is one on all of them.
-        if (!list || done > c.listN) expect(m.hits.map(([id]) => id)).toContain('done:a');
+        if (counted || (list && done > c.listN)) expect(m.hits.map(([id]) => id)).toContain('done:a');
         zoomTo(m, 1.25);
         rest(m);
       }
@@ -442,9 +443,9 @@ it('when a chat unfolds each row of its list comes once the card below has made 
 it('the rows are counted only when something changed, not in the frame in which it came, and not again in each frame while the map glides', () => {
   const m = fitted(six(), 2324, 1189);
   rest(m);
-  // Only a count tries the map without a row. Says in which frames there was one.
+  // Only a count tries the map without all that. Says in which frames there was one.
   let [rows, counts] = [m.rows, 0];
-  Object.defineProperty(m, 'rows', { get: () => rows, set: (n: number) => void (n === 0 && counts++, (rows = n)), enumerable: true, configurable: true });
+  Object.defineProperty(m, 'rows', { get: () => rows, set: (n: number) => void (n < 0 && counts++, (rows = n)), enumerable: true, configurable: true });
   const run = (day: Day, ms: number, frames: number) => {
     sync(m, { app: day.app, transcripts: {}, project: 'shop' }, NOW + ms);
     const at: number[] = [];
@@ -547,6 +548,40 @@ it('a list above a card that he placed has only the rows that have room there: i
   expect([some < 4, few <= some]).toEqual([true, true]);
   // Farther away d gives its room up: from then on c holds the middle, and the list has its room above it.
   expect(drop(-160).rows).toBe(4);
+});
+
+// Of six agents of each chat five finished, or none of chat v; two of the chats talk.
+const fed = (his: string, led: string, v = ''): Day => {
+  const day = spoken(his, led, [['s', 'd', 2, 'The total jumps on small phones']]);
+  const agents = crew(5, { work: 1 }).app.chats.find((c) => c.id === 'a')!.agents!;
+  return { ...day, app: { ...day.app, chats: day.app.chats.map((c) => ({ ...c, state: 'working' as const, agents: agents.filter((a) => c.id !== v || a.state === 'working').map((a) => ({ ...a, id: c.id + a.id })) })) } };
+};
+// Whose card counts them, whether a list stands there, and how large the map is drawn. b leads the others: it always counts.
+const countedOn = (m: Model) => ({ on: m.chats.filter((c) => c.t.foot.some((f) => /finished/.test(f.text))).map((c) => c.id).sort().join(''), list: m.chats.some((c) => c.listOn), k: m.k });
+it('in the closest way every chat counts who finished, before one of them has a list, but only where the map gets no smaller for it than 0.93: else none of the small cards does, and there is no list', () => {
+  const [roomy, tight] = [760, 640].map((h) => countedOn(open(fed('ab', 'dsp'), 1440, h)));
+  expect([roomy!.on, roomy!.list]).toEqual(['bdps', true]); // a has the list
+  expect(roomy!.k).toBeGreaterThanOrEqual(0.93);
+  expect(tight).toEqual({ on: 'b', list: false, k: expect.closeTo(0.925, 2) });
+});
+
+it.each([[720, 'b'], [740, 'bdps']])('when the agents of one more chat finish, the counts of all go or stay in one step, as the same day opens, and nothing comes back later: 1440 x %i', (h, end) => {
+  const m = open(fed('ab', 'dsp', 's'), 1440, h);
+  rest(m);
+  const seen = [countedOn(m).on];
+  m.dt = 1 / 30;
+  // 80 s; the engine says something each second.
+  for (let i = 0; i < 2400; i++) {
+    if (i % 30 === 0) sync(m, { app: fed('ab', 'dsp').app, transcripts: {}, project: 'shop' }, NOW + 5000 + (i * 1000) / 30);
+    m.clock += 1000 / 30;
+    layout(m);
+    look(m);
+    const { on } = countedOn(m);
+    if (on !== seen.at(-1)) seen.push(on);
+  }
+  expect(seen).toEqual(['bdp', end]);
+  expect(countedOn(m)).toEqual({ ...countedOn(open(fed('ab', 'dsp'), 1440, h)), k: expect.closeTo(m.k) });
+  expect(m.k).toBeGreaterThan(0.93);
 });
 
 it('a card that has no room for all it counts says the first part shorter, then leaves out the last ones, never who failed', () => {
@@ -1837,6 +1872,7 @@ it('the map ends as at rest with a chat open at the side and after he answered o
   let [cards, shut, open, covered] = [0, 0, 0, 0];
   // Whole lines, the name on its card, and a question that can be answered only where all of it is clear, up to where the side begins.
   const ended = (m: Model, side: number) => {
+    m.side = side;
     m.alive = false;
     const { words } = drawn(m);
     expect(edgeFaults(m)).toEqual([]);
@@ -1853,7 +1889,7 @@ it('the map ends as at rest with a chat open at the side and after he answered o
       if (c.shut) shut++;
       if (can(side)) expect([c.id, !c.shut, bx >= 0, by >= m.top.bottom + 20, by + high <= m.VH - 92, right <= m.VW - side]).toEqual([c.id, true, true, true, true, true]);
       open += Number(can(side));
-      covered += Number(can(0) && !can(side));
+      covered += Number(isClear(m, bx, by, right, by + high, 0) && !can(side));
     }
   };
   const byHim = (m: Model) => {
@@ -2106,6 +2142,7 @@ it('chats whose names begin the same way are told apart: by names, in the size o
     expect([said(chats[i]!), said(chats[i]!).endsWith(end)]).toEqual([expect.anything(), true]);
     expect([short(chats[i]!), short(chats[i]!).endsWith(end)]).toEqual([expect.anything(), true]);
   }
+  expect([short(chats[1]!), short(chats[2]!)]).toEqual(['Fault hunt: find it in the importer', 'Fault hunt: reproduce']); // as the card writes it
   expect([said(chats[0]!), said(chats[5]!), short(chats[5]!)]).toEqual(['Fault hunt', 'Print', 'Print']); // that one is alone with its name
   fit(m);
   rest(m);
@@ -2184,6 +2221,91 @@ it('where the line of a talk runs behind the card of another chat, all of that c
     const points = Array.from({ length: 41 * 41 }, (_, i) => [c.x - H + 1 + ((i % 41) / 40) * (2 * H - 2), c.y - h + 1 + (Math.floor(i / 41) / 40) * (2 * h - 2)] as const);
     expect([names, behind.length > 0, [...new Set(points.map(([x, y]) => pressed(m, x, y)))]]).toEqual([names, true, ['n2']]);
   }
+});
+
+it('what a chat has alone of its line begins where it leaves the trunk, also when the line bends once more before its card, and nobody else has a piece of it', () => {
+  const r = random(33);
+  const bad: string[] = [];
+  let [bends, longer] = [0, 0];
+  for (let n = 0; n < 240; n++) {
+    const { m } = invented(r, n);
+    drawn(m);
+    const trace = (way: readonly Curve[]) => way.flatMap((s) => {
+      const steps = Math.ceil(Math.hypot(s[6] - s[0], s[7] - s[1]) / 2) + 1;
+      return Array.from({ length: steps }, (_, i) => at(s, i / steps));
+    });
+    const led = m.chats.filter((c) => c.parent || c.his);
+    const lines = new Map(led.map((c) => [c, trace(leadCurves(m, c))]));
+    const talks = [...m.talks.values()].filter((t) => t.a.parent !== t.b && t.b.parent !== t.a).map((t) => trace(talkCurves(m, t.a, t.b)));
+    for (const c of led) {
+      const way = leadCurves(m, c);
+      const first = way.findIndex((s) => Math.abs(s[0] - s[6]) > 0.5 && Math.abs(s[1] - s[7]) > 0.5);
+      const from = ownFrom(m, c, way);
+      if (first < 0) continue;
+      // How many of these points, one after the other, lie on the line of another chat, or on the trunk.
+      const trunk = m.him.x + m.v['him-r'][0]! + 44;
+      const shared = (points: [number, number][]) => {
+        let [run, most] = [0, 0];
+        for (const [x, y] of points) most = Math.max(most, (run = (!c.parent && m.roots.length > 3 && Math.abs(x - trunk) < 1) || [...led.filter((q) => q !== c).map((q) => lines.get(q)!), ...talks].some((l) => l.some(([a, b]) => Math.hypot(a - x, b - y) < 2.5)) ? run + 1 : 0));
+        return most;
+      };
+      // The last piece comes in at its card: where the line of a lead meets those of the chat itself there is nothing before it.
+      if (way.length - from > 2) {
+        longer++;
+        if (shared(trace(way.slice(from + 1, -1))) > 12) bad.push(`${n} ${c.name}: another one has a piece of it`);
+      }
+      const before = way.slice(first + 1, from);
+      if (before.length) bends++;
+      if (before.length && shared(trace(before)) < 3) bad.push(`${n} ${c.name}: more is its own`);
+    }
+  }
+  expect([bad.length, bad.slice(0, 8)]).toEqual([0, []]);
+  expect([bends > 20, longer > 100], `${[bends, longer]}`).toEqual([true, true]);
+});
+
+it('the words of an order stand beside the part of the line that its chat has alone, also after a drop; without room there he reads them when he points at that part', () => {
+  const r = random(33);
+  const bad: string[] = [];
+  const all = { still: [0, 0], moved: [0, 0] };
+  let tight = 0;
+  for (let n = 0; n < 240; n++) {
+    const { m, places } = invented(r, n);
+    const { words } = drawn(m);
+    const count = all[Object.keys(places).length ? 'moved' : 'still'];
+    for (const c of m.roots) {
+      if (!c.order || !c.his || m.loud.has(c.id)) continue;
+      const id = `you|${c.id}`;
+      const way = leadCurves(m, c);
+      const own = way.slice(ownFrom(m, c, way)).flatMap((s) => Array.from({ length: 60 }, (_, i) => at(s, i / 59) as [number, number]));
+      const block = known(m).now!.blocks.find((b) => b.id.startsWith(id));
+      count[block ? 0 : 1]!++;
+      if (block) {
+        const [x0, y0, x1, y1] = block.box;
+        if (Math.min(...own.map(([x, y]) => Math.hypot(Math.max(x0 - x, 0, x - x1), Math.max(y0 - y, 0, y - y1)))) > 24) bad.push(`${n}: ${c.name}`);
+      } else if (m.near > 0.9 && c.inside > 0.5) {
+        const [x, y] = own[30]!;
+        if (pressed(m, x, y) === id) {
+          m.hov = id;
+          c.askH = 60; // its buttons would lie on those words
+          const says = drawnAs(m).words;
+          if (!says.map((w) => w.s).join(' ').includes(c.order.text.slice(0, 20))) bad.push(`${n}: ${c.name} says nothing`);
+          const [x0, y0, x1, y1] = [(c.x - half(m)) * m.k + m.tx, (c.y - c.h! / 2) * m.k + m.ty, (c.x + half(m)) * m.k + m.tx, (c.y + c.h! / 2) * m.k + m.ty];
+          if (says.some((w) => w.s.startsWith(c.order!.text.slice(0, 10)) && w.x0 < x1 && w.x1 > x0 && w.y0 < y1 && w.y1 > y0)) bad.push(`${n}: ${c.name} says it under its buttons`);
+          // Its card stands a little below the sentence: the small one has no room above it.
+          const ty = m.ty;
+          m.ty = m.top.bottom + 40 - (c.y - c.h! / 2) * m.k;
+          const high = drawnAs(m).words.filter((w) => w.s.startsWith('You to ') || w.s.startsWith(c.order!.text.slice(0, 10)));
+          tight += Number(high.length > 1);
+          if (high.length === 1 || high.some((w) => w.y0 < m.top.bottom + 22 + 8 && w.x0 < m.top.right + 90)) bad.push(`${n}: ${c.name} says it under the sentence`);
+          m.ty = ty;
+          [m.hov, c.askH] = [null, 0];
+        } else if (!m.byId.has(pressed(m, x, y) ?? '') && !m.talks.has(pressed(m, x, y) ?? '')) bad.push(`${n}: ${c.name} can not be pointed at`);
+      }
+      expect(words.length).toBeGreaterThan(0);
+    }
+  }
+  expect(bad).toEqual([]);
+  expect([all.still[0]! > 100, all.moved[0]! > 200, tight > 1], `${tight}`).toEqual([true, true, true]);
 });
 
 it('more names can be had only where an agent at work in the window has none, and they never change the size', () => {
@@ -2287,6 +2409,138 @@ it('in another window a view that the app chose goes back to rest once all of th
       }
       expect([outside(h), hasDot(h.byId.get('n5') as Chat)]).toEqual([[], true]);
     }
+});
+
+// The side open over the right of the window, on what he pressed, until all stands.
+const openAt = (m: Model, id: string, side: number) => {
+  m.side = side;
+  show(m, id, side);
+  rest(m);
+  m.alive = false;
+  return drawn(m);
+};
+it('a chat that opens at the side of a map that was whole: each card in what is left is whole or closed at a whole line, no word is cut, and only what is all in sight can be answered', () => {
+  let [cards, gone, answers, kept] = [0, 0, 0, 0];
+  for (const [w, h, side] of [[2324, 1189, 700], [2324, 1189, 1500], [1440, 900, 700], [1054, 739, 620]] as const)
+    for (const day of [crowd(9, { n8: 2, n5: 9 }), crowd(5, { n4: 3 }), dayOf('led', NOW), dayOf('three', NOW)])
+      for (const { id } of day.app.chats.slice(0, 9)) {
+        const m = crowded(day, w, h);
+        if (!m.byId.has(id)) continue;
+        const cut = m.cut;
+        const { words } = openAt(m, id, side);
+        const right = w - side;
+        expect([m.cut, (m.byId.get(id) as Chat).inside]).toEqual([cut, 1]);
+        if (!closes(m)) {
+          // All of them stand whole in it: nothing is closed.
+          kept++;
+          for (const c of m.chats) expect([id, c.id, (c.x - half(m)) * m.k + m.tx >= -1, (c.x + half(m)) * m.k + m.tx <= right + 1, c.shut]).toEqual([id, c.id, true, true, null]);
+          continue;
+        }
+        const chats = new Set(m.chats.map((c) => c.id));
+        const there = m.hits.filter(([q]) => chats.has(q));
+        gone += m.chats.length - there.length;
+        for (const [q, x, y, cw, ch] of there) {
+          cards++;
+          const c = m.byId.get(q) as Chat;
+          const [x0, y0, x1, y1] = [x * m.k + m.tx, y * m.k + m.ty, (x + cw) * m.k + m.tx, (y + ch) * m.k + m.ty];
+          const name = words.some((a) => a.s === c.t.name[0] && a.x0 > x0 - 1 && a.x1 < x1 + 1 && a.y0 > y0 && a.y1 < y1);
+          expect([id, q, x0 >= 0, x1 <= right, y0 >= (x0 < m.top.right + 60 ? m.top.bottom + 20 : 0), y1 <= h - 84, name]).toEqual([id, q, true, true, true, true, true]);
+        }
+        expect([id, words.filter((a) => a.s !== 'You' && (a.x0 < 0 || a.x1 > right)).map((a) => a.s)]).toEqual([id, []]);
+        for (const c of m.chats.filter((q) => q.asks !== null && !q.folded && q.askH)) {
+          const [bx, by, high] = [(c.x - half(m)) * m.k + m.tx + 20, (c.y + c.askY) * m.k + m.ty, c.askH * m.k];
+          const ok = canAnswer(m, c, bx, by, bx + 2 * half(m) * m.k - 40, by + high, side);
+          if (ok) expect([c.id, c.inside, c.shut, isWhole(m, c) || by >= m.top.bottom + 20, by + high <= h - 92]).toEqual([c.id, 1, null, true, true]);
+          answers += Number(ok);
+        }
+        // Shut again it is the map that it was.
+        m.side = 0;
+        unreveal(m);
+        rest(m);
+        m.alive = false;
+        drawn(m);
+        expect([id, m.chats.every((c) => (c.inside === 1 && !c.shut) || m.cut)]).toEqual([id, true]);
+      }
+  expect([cards > 100, gone > 50, answers > 5, kept > 1], `${[cards, gone, answers, kept]}`).toEqual([true, true, true, true]);
+});
+
+it('after a drop, Undo and "Tidy up" the map ends at the edge as before; while he holds the card, and once he moved the map himself, he sees that it goes on', () => {
+  let [views, shut] = [0, 0];
+  const open = (m: Model) => (drawn(m), m.chats.every((c) => c.inside === 1 && !c.shut));
+  const ended = (m: Model) => {
+    m.alive = false;
+    drawn(m);
+    views++;
+    shut += m.chats.filter((c) => c.shut || c.inside < 1).length;
+    expect([rests(m), edgeFaults(m)]).toEqual([true, []]);
+    for (const [id, , y, , ch] of m.hits.filter(([q]) => /^n\d+$/.test(q))) expect([id, y * m.k + m.ty >= m.top.bottom + 20, (y + ch) * m.k + m.ty <= m.VH - 84]).toEqual([id, true, true]);
+  };
+  for (const [w, h] of [[1440, 900], [1054, 739]] as const)
+    for (const [day, id] of [[crowd(9, { n8: 2, n5: 9 }), 'n8'], [crowd(25, { n19: 9, n2: 3 }), 'n19']] as const) {
+      const m = crowded(day, w, h);
+      expect(m.cut).toBe(true);
+      const hold = (x: number, y: number) => {
+        grab(m, id);
+        const c = m.byId.get(id) as Chat;
+        carry(m, m.held!, { x, y }, { x: c.x + x, y: c.y + y });
+        rest(m);
+        m.alive = false;
+        expect(open(m)).toBe(true);
+      };
+      hold(60, -240);
+      const act = dropped(m, m.held!);
+      release(m);
+      put(m, day, kept(act));
+      ended(m);
+      put(m, day, {}); // Undo
+      ended(m);
+      put(m, day, kept(act));
+      stay(m, w); // "Tidy up"
+      put(m, day, {});
+      ended(m);
+      hold(0, 90); // and Escape puts it back
+      release(m);
+      rest(m);
+      ended(m);
+      hold(0, 90);
+      pan(m, 0, 12);
+      release(m);
+      rest(m);
+      m.alive = false;
+      expect([rests(m), open(m)]).toEqual([false, true]);
+    }
+  expect([views, shut > 20]).toEqual([16, true]);
+});
+
+it('a card that is closed at the upper edge opens just above its first whole line, and is not empty there', () => {
+  let [shut, ends] = [0, 0];
+  const high1: string[] = [];
+  for (const [w, h] of [[1440, 900], [2324, 1189]] as const)
+    for (const day of [crowd(9, { n8: 2, n5: 9 }), crowd(25, { n19: 9, n2: 3 }), dayOf('stress', NOW), invented(random(5), 0, WINDOWS, 'ghijkl').day]) {
+      const m = crowded(day, w, h);
+      if (!m.cut) continue;
+      const ty = m.ty;
+      [m.auto, m.chosen] = [false, true];
+      for (let by = -300; by <= 300; by += 14) {
+        m.ty = ty + by;
+        m.alive = false;
+        const { words } = drawn(m);
+        for (const c of m.chats) {
+          const [, x, y, wide, high] = m.hits.find(([id]) => id === c.id) ?? [];
+          if (x === undefined || c.inside < 1 || y! <= c.y - c.h! / 2 + 0.5) continue;
+          shut++;
+          const [x0, y0, x1, y1] = [x * m.k + m.tx, y! * m.k + m.ty, (x + wide!) * m.k + m.tx, (y! + high!) * m.k + m.ty];
+          const first = Math.min(...words.filter((q) => q.x0 > x0 && q.x1 < x1 && q.y0 > y0 && q.y1 < y1).map((q) => q.y0));
+          const gap = (first - y0) / (m.k * m.Z);
+          expect([c.id, by, gap > 9, gap < 24, y0 >= m.top.bottom + 21.5], `${gap}`).toEqual([c.id, by, true, true, true]);
+          // No line begins or ends beside it higher than that, or hangs in the air above it.
+          const ways = [...m.chats.filter((q) => (q.parent ?? c) === c || q === c).filter((q) => q.parent || q.his).map((q) => leadCurves(m, q)), ...[...m.talks.values()].filter((t) => t.a === c || t.b === c).map((t) => talkCurves(m, t.a, t.b)), ...c.agents.map((a) => [agentCurve(m, a)])];
+          for (const [ex, ey] of ways.flatMap((l) => [l[0]!.slice(0, 2), l.at(-1)!.slice(6)]) as [number, number][]) if (Math.abs(ex - c.x) <= half(m) + 1 && Math.abs(ey - c.y) <= c.h! / 2 + 1) (ends++, ey < y! - 0.5 && high1.push(`${c.id} ${by} ${Math.round(y! - ey)} ${Math.round(ex - c.x)}`));
+        }
+      }
+    }
+  expect([high1.length, high1.slice(0, 12)]).toEqual([0, []]);
+  expect([shut > 20, ends > 40], `${[shut, ends]}`).toEqual([true, true]);
 });
 
 /* ---------- the words on the lines ---------- */
@@ -2566,7 +2820,7 @@ it('a line that comes from a chat outside says from whom and when where one sees
     for (const { t, lead } of m.lettering!.now!.lines) {
       const out = [t.a, t.b].filter((c) => c.inside < 0.5);
       if (out.length !== 1 || (lead && !t.now)) continue;
-      const its = [...m.sayings.values()].filter(({ block: b }) => b.of === t.key && b.rows.every((q) => d.words.some((w) => w.s === q.s && seen(w))));
+      const its = [...m.sayings.values()].filter(({ block: b }) => b.of === t.key && b.rows.every((q) => d.words.some((w) => w.s === q.s && seen(w) && w.y0 > b.box[1] * m.k + m.ty && w.y1 < b.box[3] * m.k + m.ty)));
       const title = its.find(({ block: b }) => b.id === `${t.key}:edge`)?.block;
       if (title) {
         titles++;
@@ -2596,6 +2850,82 @@ it('after a drop the words of a talk stand beside its line as it is drawn, also 
     expect(mine.length).toBeGreaterThan(0);
     for (const w of mine) expect([w.s, lines.some((l) => l.points.some(([x, y]) => x > w.x0 - 60 && x < w.x1 + 60 && y > w.y0 - 90 && y < w.y1 + 90))]).toEqual([w.s, true]);
   }
+});
+
+it('the line of a talk never runs through the name of an agent or the list of those that finished; of two cards that stand over each other it goes straight from edge to edge', () => {
+  // On which side the names stand, where the other card was let go, from the middle of the first, and how many finished.
+  for (const [wing, x, done, straight] of [['L', -680, 0, false], ['R', 680, 0, false], ['L', -300, 0, true], ['R', 300, 0, true], ['R', 300, 2, false]] as const) {
+    const crewed = crew(done, { work: 2 });
+    const day = { ...crewed, app: { ...crewed.app, messages: spoken('abc', '', [['a', 'c', 3, 'Good']]).app.messages } };
+    const m = open(day, 2324, 1189);
+    const [a, c] = ['a', 'c'].map((id) => m.byId.get(id) as Chat) as [Chat, Chat];
+    for (const q of a.agents) q.side = wing;
+    put(m, day, {});
+    byHand(m);
+    put(m, day, { ...kept(drag(m, 'c', a.x + x - c.x, a.y + 460 - c.y).act), b: { x: 0, y: -900 } });
+    const { words, lines } = drawn(m);
+    expect([a.listOn, words.filter((w) => /of working$/.test(w.s)).length]).toEqual([done > 0, 2]);
+    const way = talkCurves(m, a, c);
+    expect([wing, x, faults({ words, lines, covered: [] }), way.length === 1 && way[0]![0] === way[0]![6]]).toEqual([wing, x, [], straight]);
+  }
+});
+
+it('also on a map where he moved nothing the talk of two chats goes around the names and the card of the one between them, in a large window and in a small one', () => {
+  const day = spoken('amb', 'c', [['b', 'a', 3, 'Good']]);
+  const agents = crew(2, { work: 2 }).app.chats.find((c) => c.id === 'a')!.agents!.map((a) => (a.state === 'working' ? { ...a, name: `Lines go around the names of all agents ${a.id.slice(-1)}` } : a));
+  day.app.chats = day.app.chats.map((c) => (c.id === 'm' ? { ...c, agents, state: 'working' as const } : c));
+  for (const [w, h, zoom] of [[2326, 1192, 1], [1054, 739, 1.2]] as const) {
+    const m = open(day, w, h);
+    const [a, q, b] = ['a', 'm', 'b'].map((id) => m.byId.get(id) as Chat) as [Chat, Chat, Chat];
+    for (const x of q.agents) x.side = 'L';
+    put(m, day, {});
+    settle(m);
+    zoomAt(m, w / 2, h / 2, zoom);
+    rest(m);
+    const { words, lines } = drawn(m);
+    expect([b.x === a.x, b.y < q.y && q.y < a.y, q.x > a.x, words.filter((x) => x.s.startsWith('Lines go around')).length > 0]).toEqual([true, true, true, true]);
+    expect([w, faults({ words, lines, covered: [] }), strays(m)]).toEqual([w, [], []]);
+  }
+});
+
+// Pairs of a talk and another line that lie on each other, or side by side closer than 11, for more than 24. The line of a talk with
+// one's own lead is the line of that lead.
+const together = (m: Model, less = 11): string[] => {
+  const led = m.chats.filter((c) => (c.parent || c.his) && c.vis > 0.3).map((c) => [c.parent ? `${c.parent.id}>${c.id}` : `you>${c.id}`, leadCurves(m, c)] as const);
+  const said = [...m.talks.values()].filter((t) => t.a.parent !== t.b && t.b.parent !== t.a).map((t) => [t.key, talkCurves(m, t.a, t.b)] as const);
+  const points = (way: readonly Curve[]) => way.flatMap((s) => {
+    const n = Math.max(1, Math.ceil((Math.abs(s[6] - s[0]) + Math.abs(s[7] - s[1])) / 4));
+    return Array.from({ length: n }, (_, i) => [...at(s, i / n), ...at(s, (i + 1) / n)] as const);
+  });
+  const all = [...led, ...said].map(([id, way]) => [id, points(way)] as const);
+  return all.slice(led.length).flatMap(([id, mine], i) => all.slice(0, led.length + i).flatMap(([other, its]) => {
+    let long = 0;
+    for (const [x0, y0, x1, y1] of mine) {
+      const [d, x, y] = [Math.hypot(x1 - x0, y1 - y0) || 1, (x0 + x1) / 2, (y0 + y1) / 2];
+      if (its.some(([p, q, r, s]) => Math.abs((x1 - x0) * (s - q) - (y1 - y0) * (r - p)) < 0.3 * d * Math.hypot(r - p, s - q) && Math.hypot(x - (p + r) / 2, y - (q + s) / 2) < Math.max(less, 3.5))) long += d;
+    }
+    return long > 24 ? [`${id} on ${other}`] : [];
+  }));
+};
+
+it('two talks beside each other never run on one line, nor on the line of a lead or of him, and who writes last changes none of their ways', () => {
+  const day = spoken('zolrm', '', [['z', 'm', 4, 'The refund needs the rounded price'], ['r', 'o', 2, 'Which tables are moved?']]);
+  const agents = crew(7, { work: 6 }).app.chats.find((c) => c.id === 'a')!.agents!;
+  day.app.chats = day.app.chats.map((c) => (c.id === 'l' ? { ...c, agents, state: 'working' as const } : c)).concat('udfx'.split('').map((id) => ({ ...day.app.chats[0]!, id, name: `Work on ${id}`, parentId: 'l' })));
+  for (const [w, h] of [[2324, 1189], [1440, 900]] as const)
+    for (const places of [{}, { o: { x: 600, y: -380 } }] as Places[]) {
+      const m = open(day, w, h);
+      put(m, day, places);
+      rest(m);
+      drawn(m);
+      const ways = () => [...m.talks.values()].map((t) => [t.key, talkCurves(m, t.a, t.b)] as const).sort((p, q) => (p[0] < q[0] ? -1 : 1));
+      const was = ways();
+      expect([w, Object.keys(places), together(m), strays(m)]).toEqual([w, Object.keys(places), [], []]);
+      const answered = spoken('zolrm', '', [['z', 'm', 4, 'The refund needs the rounded price'], ['r', 'o', 2, 'Which tables are moved?'], ['m', 'z', 1, 'Good']]);
+      put(m, { ...day, app: { ...day.app, messages: answered.app.messages } }, places);
+      rest(m);
+      expect(ways()).toEqual(was);
+    }
 });
 
 it('after a drop the words stand where he sees them if there is room, and moving the map leaves them there', () => {
@@ -2653,7 +2983,7 @@ it('a new message takes no place that other words have, and an open question has
   for (const [id, place] of was) if (id !== 'a|s' && !place.form) expect([id, placesNow(m).get(id)]).toEqual([id, place]);
   // The oldest of these talks has only room for its number, unless it is a question that waits.
   const last = (waits: boolean) => {
-    const all: Said[] = [['r', 'a', 1, TOLD[0]!], ['r', 'b', 1.5, TOLD[3]!], ['v', 'p', 2, TOLD[3]!], waits ? ['a', 'p', 2.5, TOLD[3]!, 'waits'] : ['a', 'p', 2.5, TOLD[3]!]];
+    const all: Said[] = [['r', 'a', 1, TOLD[0]!], ['a', 'v', 1.1, TOLD[2]!], ['s', 'p', 1.2, TOLD[3]!], ['r', 'b', 1.5, TOLD[3]!], ['v', 'p', 2, TOLD[3]!], waits ? ['a', 'p', 2.5, TOLD[3]!, 'waits'] : ['a', 'p', 2.5, TOLD[3]!]];
     const q = open(spoken('ab', 'dsprv', all), 2324, 1189);
     drawn(q);
     return q.lettering!.places.get('a|p')?.form;
@@ -2726,6 +3056,73 @@ const edgeFaults = (m: Model): string[] => {
   return out;
 };
 
+// The part of his line that this chat has alone; and which of these points are drawn, and in what the side leaves free.
+const alone = (m: Model, c: Chat) => {
+  const way = leadCurves(m, c);
+  return way.slice(ownFrom(m, c, way)).flatMap((s) => Array.from({ length: 60 }, (_, i) => at(s, i / 59) as [number, number]));
+};
+const inView = (m: Model, d: ReturnType<typeof drawnAs>, side: number, points: readonly (readonly [number, number])[]) =>
+  points
+    .map(([x, y]) => [x * m.k + m.tx, y * m.k + m.ty] as const)
+    .filter(([x, y]) => x > 0 && x < m.VW - side && y > 0 && y < m.VH && d.lines.some((l) => l.points.some(([px, py]) => Math.abs(px - x) < 14 && Math.abs(py - y) < 14)));
+it('words stand only beside a part of their line that is drawn and in sight, and the open side counts as outside', () => {
+  const r = random(23);
+  const bad: string[] = [];
+  let [seen, opened] = [0, 0];
+  for (let n = 0; n < 90; n++) {
+    const { m } = invented(r, n, WINDOWS, n % 3 === 0 ? 'ghijkl' : '');
+    const side = Math.round(m.VW * 0.45);
+    for (const c of m.chats.filter((_, i) => i % 4 === n % 4)) {
+      m.auto = true;
+      m.back = null;
+      settle(m);
+      const d = openAt(m, c.id, side);
+      opened++;
+      for (const { block: b } of m.sayings.values()) {
+        const [x0, y0, x1, y1] = [b.box[0] * m.k + m.tx, b.box[1] * m.k + m.ty, b.box[2] * m.k + m.tx, b.box[3] * m.k + m.ty];
+        if (!b.rows.some((q) => d.words.some((w) => w.s === q.s && w.y0 > y0 - 5 && w.y1 < y1 + 5 && w.x0 > x0 - 40 && w.x1 < x1 + 40))) continue;
+        seen++;
+        const near = 62 * m.k;
+        const points = b.of === 'you' ? alone(m, b.who[0]!) : Array.from({ length: 201 }, (_, i) => pointAt(known(m).lines.get(b.of)!, i / 200));
+        const drawnBeside = inView(m, d, side, points).some(([x, y]) => x > x0 - near && x < x1 + near && y > y0 - near && y < y1 + near);
+        if (!drawnBeside || x1 > m.VW - side) bad.push(`${n} ${c.id} ${b.id}: ${b.rows.map((q) => q.s).join(' ')}`);
+      }
+    }
+  }
+  expect([bad.length, bad.slice(0, 8)]).toEqual([0, []]);
+  expect([seen > 200, opened > 100], `${[seen, opened]}`).toEqual([true, true]);
+});
+it('an order without words is said beside the part of the line that its chat has alone, where that is drawn and in sight, else nowhere, and never under the open side', () => {
+  const r = random(33);
+  const bad: string[] = [];
+  let [told, silent] = [0, 0];
+  for (let n = 0; n < 240; n++) {
+    const { m } = invented(r, n);
+    const hidden = (c: Chat) => !!c.order && !!c.his && !m.loud.has(c.id) && !known(m).now!.blocks.some((b) => b.id.startsWith(`you|${c.id}`));
+    drawn(m);
+    if (!m.roots.some(hidden)) continue;
+    const side = Math.round(m.VW * 0.45);
+    for (const c of m.chats) {
+      const d = openAt(m, c.id, side);
+      for (const q of m.roots.filter(hidden)) {
+        const id = `you|${q.id}`;
+        const points = inView(m, d, side, alone(m, q));
+        const there = points.length > 0 && q.inside === 1;
+        m.hov = id;
+        const says = drawnAs(m).words.filter((w) => w.s === `You to ${short(q)}`);
+        m.hov = null;
+        if (there) told++;
+        else silent++;
+        if (says.some((w) => w.x1 > m.VW - side)) bad.push(`${n} ${c.id} ${id}: under the side`);
+        if (!points.length && (says.length || m.hits.some(([h]) => h === id))) bad.push(`${n} ${c.id} ${id}: its line is not there`);
+        if (there && (says.length !== 1 || !points.some(([x, y]) => x > says[0]!.x0 - 420 && x < says[0]!.x1 + 420 && Math.abs(y - says[0]!.y0) < 220))) bad.push(`${n} ${c.id} ${id}: not said there`);
+      }
+    }
+  }
+  expect([bad.length, bad.slice(0, 8)]).toEqual([0, []]);
+  expect([told > 5, silent > 2], `${[told, silent]}`).toEqual([true, true]);
+});
+
 it('invented maps that are cut by their window: words stand whole between the bands and on nothing, name who is outside, and keep their place when he moves the map', () => {
   const r = random(17);
   const bad: string[] = [];
@@ -2754,12 +3151,14 @@ it('invented maps that are cut by their window: words stand whole between the ba
 
 it('near the limit of what can be read a map opens in one way only, whether the buttons of a question are measured before, while it opens or later: its letters can be read', () => {
   const busy = dayOf('stress', NOW).app.chats[1]!.agents!;
+  const over = crew(3).app.chats.find((c) => c.id === 'a')!.agents!;
   const bad: string[] = [];
   const all = { cut: 0, whole: 0 };
   for (let n = 5; n < 14; n += 2)
     for (let h = 700; h <= 1200; h += 50) {
       const day = crowd(n, { n2: 2 });
-      day.app.chats = day.app.chats.map((c, i) => ({ ...c, agents: i ? [] : busy }));
+      // Every second one has some that finished: whether these counts have room is no other answer either.
+      day.app.chats = day.app.chats.map((c, i) => ({ ...c, agents: !i ? busy : i % 2 ? over.map((a) => ({ ...a, id: c.id + a.id })) : [] }));
       const opened = [0, 1, 2].map((when) => {
         const m = open(day, 1440, h);
         const c = m.byId.get('n2') as Chat;
@@ -2770,7 +3169,7 @@ it('near the limit of what can be read a map opens in one way only, whether the 
         rest(m);
         drawn(m);
         if (m.near < 0.9) bad.push(`${n} chats, ${h}, ${when}: ${m.k.toFixed(2)} ${m.KF} ${m.near.toFixed(2)}`);
-        return [m.cut, m.k.toFixed(2)].join(' ');
+        return [m.cut, m.k.toFixed(2), countedOn(m).on].join(' ');
       });
       if (opened[0] !== opened[1]) bad.push(`${n} chats, ${h}: ${opened.join(', ')}`);
       all[opened[0]!.startsWith('true') ? 'cut' : 'whole']++;

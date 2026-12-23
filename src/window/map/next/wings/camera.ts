@@ -216,7 +216,7 @@ export function settle(m: Model, soft = false): void {
   if (!soft) m.lettering = null;
   const [was, alive]: [Look, boolean] = [[m.k, m.tx, m.ty], m.alive];
   m.alive = false;
-  m.rows = 0; // its size is chosen without the list
+  m.rows = -1; // its size is chosen without the list and the counts
   [m.cut, m.tight, m.focus] = [false, false, null];
   // While it opens, who stands above what he placed is found anew each time: from the places of the app, as large as they are now.
   // Else each try begins with what the map remembered before the first one.
@@ -279,6 +279,7 @@ function closer(m: Model, k: number): void {
   if (m.level < 2 && k < 0.9) return setLevel(m, m.level + 1);
   const [cut, KF, tight, head] = asIfStill(m, () => {
     const lay = () => layout(m);
+    m.rows = -1;
     if (isRead(m, shrink(m, k, lay))) return [false, Math.min(m.KF, steps(k)), m.tight, m.head] as const;
     cutIt(m, lay);
     return [true, m.KF, m.tight, m.head] as const;
@@ -343,6 +344,7 @@ export function look(m: Model): boolean {
 }
 
 export function byHand(m: Model): void {
+  if (m.held) m.held.rest = false;
   m.shows = null;
   m.auto = m.chosen = false;
   m.aim = null;

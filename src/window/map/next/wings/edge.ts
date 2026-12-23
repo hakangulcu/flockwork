@@ -17,15 +17,29 @@ const SIDE = 6; // px at the left and the right where a card is closed
 const LAST = 20; // px between the left edge and him
 
 export const isCut = (m: Model): boolean => (m.byName ? m.byName.over : m.cut);
-export const isLoose = (m: Model): boolean => !m.auto || isCut(m);
+export const isLoose = (m: Model): boolean => !m.auto || isCut(m) || m.short;
 export const rests = (m: Model): boolean => m.auto || m.chosen;
-export const closes = (m: Model): boolean => rests(m) && isCut(m); // at rest as the app shows it: by hand he sees that it goes on
+export const closes = (m: Model): boolean => rests(m) && (isCut(m) || m.short); // at rest as the app shows it: by hand he sees that it goes on
+export const rightOf = (m: Model): number => m.VW - m.side; // the side counts as outside
+// Whether the band at the top lies over what begins at x0: over the whole width of a map that is cut, else beside the sentence.
+const isUnder = (m: Model, x0: number): boolean => isCut(m) || x0 < m.top.right + 90;
+export const isTopped = (m: Model, c: Chat): boolean => isUnder(m, (c.x - half(m)) * m.k + m.tx);
+function isShort(m: Model): boolean {
+  if (!rests(m) || isCut(m) || (m.auto && !m.side)) return false;
+  return m.chats.some((c) => {
+    if (c.vis < 0.5) return false;
+    const [x, y, H, h] = [c.x * m.k + m.tx, c.y * m.k + m.ty, half(m) * m.k, (c.h! / 2) * m.k];
+    if (x - H < -0.5 || x + H > rightOf(m) + 0.5) return true;
+    return !m.auto && (y + h > m.VH - SHUT + 0.5 || (y - h < m.top.bottom + OPENS - 0.5 && isTopped(m, c)));
+  });
+}
 const floor = (m: Model): number => (isLoose(m) ? m.VH - WORDS : Infinity);
-export const isSeen = (m: Model, x: number, y: number): boolean => x > 0 && x < m.VW && y > m.top.bottom && y < (isLoose(m) ? m.VH - MIDDLE + FADE : m.VH); // a point, at least a little of it
+export const isSeen = (m: Model, x: number, y: number): boolean => x > 0 && x < rightOf(m) && y > (isUnder(m, x) ? m.top.bottom : 0) && y < (isLoose(m) ? m.VH - MIDDLE + FADE : m.VH); // a point, at least a little of it
 
 // Whether words that belong together stand there: y0 their upper edge, y1 the line they stand on.
-export const stands = (m: Model, y0: number, y1: number, onCard = false): boolean =>
-  onCard && closes(m) ? y1 <= m.VH - ENDS && y0 >= m.top.bottom + BEGINS : y1 <= floor(m) && (!isCut(m) || y0 >= m.top.bottom + FIRST);
+// card: they stand on it.
+export const stands = (m: Model, y0: number, y1: number, card: Chat | null = null): boolean =>
+  card && closes(m) ? y1 <= m.VH - ENDS && y0 >= (isTopped(m, card) ? m.top.bottom : -HIGHEST) + BEGINS : y1 <= floor(m) && (!isCut(m) || y0 >= m.top.bottom + FIRST);
 
 export type Edge = 'above' | 'below' | 'left' | 'right';
 interface Body {
@@ -39,10 +53,10 @@ function beyondEdge(m: Model, { x, y, h }: Body, first: number, last: number): E
   const [mid, X, H] = [y * m.k + m.ty, x * m.k + m.tx, half(m) * m.k];
   const top = mid - (h / 2) * m.k;
   if (mid > m.VH - MIDDLE || (closes(m) && top + last * m.k > m.VH - ENDS)) return 'below';
-  const head = isCut(m) || X - H < m.top.right + 16 ? m.top.bottom : -HIGHEST;
+  const head = (closes(m) ? isUnder(m, X - H) : isCut(m) || X - H < m.top.right + 16) ? m.top.bottom : -HIGHEST;
   if (mid < head + HIGHEST || (closes(m) && top + first * m.k < head + BEGINS)) return 'above';
   const over = closes(m) ? (one(m, 'card-pad') - 4) * m.k - H : 0;
-  return X + over < 0 ? 'left' : X - over > m.VW ? 'right' : null;
+  return X + over < 0 ? 'left' : X - over > rightOf(m) ? 'right' : null;
 }
 // first, last: how far below its upper edge its name begins, and the last line of it stands, as paint.ts draws them.
 function edgeOf(m: Model, c: Chat): Edge | null {
@@ -59,10 +73,13 @@ export const farOut = (m: Model, f: Far): boolean => closes(m) && farEdge(m, f) 
 
 // At rest nobody stands there with a piece of his card.
 export function ends(m: Model): void {
+  m.short = isShort(m);
   for (const c of m.chats) {
     const out = (closes(m) || (!!m.byName && !m.hand.has(c.id))) && edgeOf(m, c) !== null;
     ease(m, c, 'inside', out ? 0 : 1, 13);
     c.shut = out ? null : shutOf(m, c);
+    const y0 = out ? -Infinity : closed(m, c)[1];
+    c.opens = y0 > c.y - (c.h ?? 0) / 2 + 0.5 ? y0 : null;
   }
 }
 // It shows as many lines as have room, and never an empty foot. Its buttons and what it counts are not there then: of its question or
@@ -91,8 +108,11 @@ export function closed(m: Model, c: Chat): [x0: number, y0: number, x1: number, 
   const all: [number, number, number, number] = [c.x - H, c.y - h, c.x + H, c.y + h];
   if (!closes(m) || m.byName) return all;
   const [x, y] = [(v: number) => (v - m.tx) / m.k, (v: number) => (v - m.ty) / m.k];
-  const [x0, y0] = [Math.max(all[0], x(SIDE)), Math.max(all[1], y(m.top.bottom + OPENS))];
-  return [x0, y0, Math.max(x0, Math.min(all[2], x(m.VW - SIDE))), Math.max(y0, c.shut?.y1 ?? Math.min(all[3], y(m.VH - SHUT)))];
+  const x0 = Math.max(all[0], x(SIDE));
+  let y0 = Math.max(all[1], y(isTopped(m, c) ? m.top.bottom + OPENS : SIDE));
+  // Its first row has no room there (paint.ts): the card opens above its name.
+  if (y0 > all[1] && !stands(m, (all[1] + 22) * m.k + m.ty, (all[1] + 33) * m.k + m.ty, c)) y0 = Math.max(y0, all[1] + 39 - 6 * m.Z);
+  return [x0, y0, Math.max(x0, Math.min(all[2], x(rightOf(m) - SIDE))), Math.max(y0, c.shut?.y1 ?? Math.min(all[3], y(m.VH - SHUT)))];
 }
 
 export const isWhole = (m: Model, c: Chat): boolean => {
@@ -115,8 +135,10 @@ export const those = (m: Model, edge: Edge): { x0: number; y0: number; x1: numbe
   ...(m.byName ? [] : m.far).filter((f) => farEdge(m, f) === edge).map((f) => ({ x0: f.here.x - half(m), y0: farY(f) - f.h / 2, x1: f.here.x + half(m), y1: farY(f) + f.h / 2 })),
 ];
 
-// Down to where the band at the top lies over what begins at x0: over the whole width of a map that is cut, else beside the sentence.
-export const roof = (m: Model, x0: number): number => (isLoose(m) && (isCut(m) || x0 < m.top.right + 90) ? m.top.bottom + BAND : 0);
+// Down to where the band at the top lies over what begins at x0.
+export const roof = (m: Model, x0: number): number => (isLoose(m) && isUnder(m, x0) ? m.top.bottom + BAND : 0);
+// How high something that lies on the map may begin: clear of the sentence.
+export const highest = (m: Model, x0: number): number => (isUnder(m, x0) ? m.top.bottom + OPENS : 8);
 // Whether all of a question stands where he can read and press it: not under a band, not beside the window, not under the open side.
 export function isClear(m: Model, x0: number, y0: number, x1: number, y1: number, covered: number): boolean {
   return x0 >= 0 && x1 <= m.VW - covered && y0 >= roof(m, x0) && y1 <= m.VH - (isLoose(m) ? MIDDLE : 0);

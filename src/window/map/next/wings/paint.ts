@@ -5,12 +5,12 @@ import { farKey } from './beyond';
 import { foundPlace } from '../../../model';
 import { BUNCH, OLDER, howMany, type Bunch } from '../hands/places';
 import { bend, reading } from './calm';
-import { closed, closes, ends, farOut, isCut, isLoose, isSeen, rests, seat, stands } from './edge';
+import { closed, closes, ends, farOut, highest, isCut, isLoose, isSeen, rests, rightOf, seat, stands } from './edge';
 import { HALVES, NAMES, WINGS, calm, clamp, countOf, isLive, isSilent, lerp, mix, one, smooth, wide, type Agent, type Chat, type Colour, type Far, type Model, type Msg, type Talk } from './model';
-import { agentCurve, at, half, leadCurves, part, tripCurves, type Curve } from './paths';
-import { lineOf, meets, over, type Box } from './beside';
+import { agentCurve, at, half, leadCurves, ownFrom, part, tripCurves, type Curve } from './paths';
+import { isBeside, lineOf, meets, over, seenOn, type Box } from './beside';
 import { hasDot, nameOf, wordOf, wordsHigh } from './names';
-import { headed, inSight, isHidden, lettering, shownNow, thick, type Shown, type TalkLine } from './lettering';
+import { headed, inSight, isHidden, lettering, ownPart, shownNow, thick, type Shown, type TalkLine } from './lettering';
 import { roofOf } from './rows';
 import { clean, font, grown, width, widthAt, wrap, wrapAt } from './text';
 import { foldedWords } from './layout';
@@ -55,12 +55,12 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const unit = (y0?: number, y1 = 0) => void (whole = y0 === undefined || !loose || stands(m, Y(y0), Y(y1), onCard));
   // y: of the window. x0, x1: at the sides only where the app shows it so; by hand he sees that a word goes on.
   const shown = (y: number, z: number) => whole && (!loose || stands(m, y - z * 0.75, y, onCard));
-  const beside = (x0: number, long: number) => sides && (x0 < 4 || x0 + long > m.VW - 4);
+  const beside = (x0: number, long: number) => sides && (x0 < 4 || x0 + long > rightOf(m) - 4);
 
   /* ---------- tools ---------- */
 
   // The sentence at the top left has its own ground. Words that would be half behind it are left out; cards go under it.
-  let onCard = false;
+  let onCard: Chat | null = null;
   const behind = (x0: number, y0: number, y1: number) => !onCard && x0 < m.top.right + 12 && y0 < m.top.bottom + 6 && y1 > 0;
   function text(s: string | undefined, x: number, y: number, size: number, weight: number, colour: string, align: Align, alpha: number): void {
     if (alpha <= 0.01 || !s) return;
@@ -144,16 +144,12 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
       if ((!c.parent && !c.his) || m.loud.has(c.id)) continue; // a talk now is the line itself
       const from = c.parent?.id ?? 'you';
       const way = leadCurves(m, c);
-      // It goes with his place, and with a card that is not drawn where the line would begin or end in sight.
-      const [[sx, sy], [ex, ey]] = [way[0]!, way.at(-1)!.slice(6) as [number, number]];
-      const there = (!c.parent && you?.on !== null) || isSeen(m, X(ex), Y(ey)) ? c.inside : 1;
-      const alpha = c.vis * both(c.id, from) * Math.min(there, c.parent && isSeen(m, X(sx), Y(sy)) ? c.parent.inside : 1);
+      const alpha = c.vis * both(c.id, from) * isThere(c, way);
       const key = from + alpha.toFixed(2);
       if (!sets.has(key)) sets.set(key, { alpha, ways: [] });
       const failed = c.t.st.k === 'failed';
       if (failed || c.t.st.k === 'limit') {
-        // Its own part is the last bend and what follows, also of one that he moved. A line without a bend is all its own.
-        const n = Math.max(0, way.findLastIndex((s) => Math.abs(s[0] - s[6]) > 0.5 && Math.abs(s[1] - s[7]) > 0.5));
+        const n = ownFrom(m, c, way);
         own.push({ alpha, way: way.slice(n), failed });
         if (n) sets.get(key)!.ways.push(way.slice(0, n));
       } else sets.get(key)!.ways.push(way);
@@ -219,6 +215,23 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     g.closePath();
     g.fill();
   }
+  // The line to who works for him or for another chat goes with his place, and with a card that is not drawn where the line would
+  // begin or end in sight.
+  function isThere(c: Chat, way: readonly Curve[]): number {
+    const [[sx, sy], [ex, ey]] = [way[0]!, way.at(-1)!.slice(6) as [number, number]];
+    const end = (!c.parent && you?.on !== null) || isSeen(m, X(ex), Y(ey)) ? c.inside : 1;
+    return Math.min(end, c.parent && isSeen(m, X(sx), Y(sy)) ? c.parent.inside : 1);
+  }
+  const inWindow = (x: number, y: number): boolean => isSeen(m, X(x), Y(y));
+  // Whether the line of such words is drawn, and he sees the part of it at which they stand.
+  function hasLine({ of, who, box: b }: Shown['block']): boolean {
+    const [c] = who;
+    const line = of === 'you' ? ownPart(m, c) : m.lettering!.lines.get(of);
+    if (!line) return true;
+    const led = of === 'you' ? c : leds.get(of);
+    if (led && isThere(led, line.way) < 0.5) return false;
+    return isBeside(line, b, inWindow);
+  }
   const sees = m.byName ? Math.min : Math.max; // by names no words say who the other one is: both have to stand there
   function talkLine({ t, way, from, hot, lead }: TalkLine): void {
     const alpha = (inHand(t.a.id, t.b.id) ? 1 : lit(t.key)) * Math.min(t.a.vis, t.b.vis) * sees(t.a.inside, t.b.inside);
@@ -226,7 +239,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   }
   // Words on a line, whole or not at all: not at the edge of the window, nor under a band or behind the sentence, and not where both
   // who talk are outside. His order on the line on which he stands at the edge begins beside him.
-  function boxNow({ box, of, who, to }: Shown['block']): Box | null {
+  function boxNow(block: Shown['block']): Box | null {
+    const { box, of, who, to } = block;
     if (who.every((c) => c.inside < 0.5)) return null;
     let b = box;
     if (you?.on || m.hisX !== null) {
@@ -239,7 +253,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     }
     // His lines came nearer to words that had their place before he moved the map.
     if (his.some((l) => meets(l, b, 4))) return null;
-    return inSight(m, b) ? b : null;
+    return inSight(m, b) && hasLine(block) ? b : null;
   }
   function letter({ block: { id, of, who, right, rows, after }, a }: Shown): void {
     const b = there.get(id);
@@ -418,9 +432,9 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   /* ---------- a chat ---------- */
 
   function card(c: Chat): void {
-    onCard = true;
+    onCard = c;
     cardOf(c);
-    onCard = false;
+    onCard = null;
   }
   function cardOf(c: Chat): void {
     const alpha = c.vis * lit(c.id) * c.inside;
@@ -772,7 +786,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     const x2 = x + sg * (w * (k < 0.97 ? 1.03 : 1) + 12 / Math.min(1, k));
     const fits = (t: string) => {
       const e = X(x2 + sg * width(m, t, small));
-      return !m.auto || (e > 14 && e < m.VW - 14);
+      return !m.auto || (e > 14 && e < rightOf(m) - 14);
     };
     if (quiet && u < 0.1 && (!s || !fits(s))) s = brief;
     if (before && width(m, s, small) > left) return;
@@ -910,17 +924,28 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   /* ---------- what one points at says more, on the spot, and nothing moves for it ---------- */
 
   // The words of a talk that have no place beside its line, or not all of them.
-  function tipOf({ t, last, at: [x0, y0] }: { t: Talk; last: Msg; at: readonly [number, number] }): void {
+  function tipOf(head: string, says: string, foot: string, [x0, y0]: readonly [number, number]): void {
     const rows = [
-      ...wrapAt(m, `${short(last.from)} to ${short(last.to)}`, 14, 500, 340, 2).map((s) => [s, 14, 500, 19, C.ink] as const),
-      ...wrapAt(m, last.text, 14, 400, 340, 5).map((s) => [s, 14, 400, 20, C.ink2] as const),
-      [`${plural(t.count, 'message')}, ${t.owed ? since(m, t, last) : `the last at ${when(m, last.at)}`}`, 13, 400, 18, C.ink3] as const,
+      ...wrapAt(m, head, 14, 500, 340, 2).map((s) => [s, 14, 500, 19, C.ink] as const),
+      ...wrapAt(m, says, 14, 400, 340, 5).map((s) => [s, 14, 400, 20, C.ink2] as const),
+      [foot, 13, 400, 18, C.ink3] as const,
     ];
     const w = Math.max(...rows.map(([s, size, weight]) => widthAt(m, s, size, weight))) + 28;
     const h = rows.reduce((n, r) => n + r[3], 22);
     const [sx, sy] = [X(x0), Y(y0)];
-    const x = clamp(sx + 14 + w > m.VW - 8 ? sx - 14 - w : sx + 14, 8, Math.max(8, m.VW - w - 8));
-    const y = clamp(sy - h / 2, 8, Math.max(8, m.VH - h - 60));
+    const free = rightOf(m); // the side lies over the rest
+    const whole = (x: number, y: number) => {
+      const left = clamp(x, 8, Math.max(8, free - w - 8));
+      const least = highest(m, left);
+      return [left, clamp(y, least, Math.max(least, m.VH - h - 60))] as const;
+    };
+    // The buttons of a card lie over all that is drawn here, so no place on such a card: at the other side, else above or below it.
+    const under = ([x, y]: readonly [number, number]) => m.chats.find((c) => (c.folded ? c.askF : c.askH) && x < X(c.x + half(m)) && x + w > X(c.x - half(m)) && y < Y(c.y + c.h! / 2) && y + h > Y(c.y - c.h! / 2));
+    const [right, left] = [whole(sx + 14, sy - h / 2), whole(sx - 14 - w, sy - h / 2)];
+    const first = sx + 14 + w > free - 8 ? left : right;
+    const c = under(first);
+    const spots = c ? [first, left, whole(sx + 14, Y(c.y - c.h! / 2) - 14 - h), whole(sx + 14, Y(c.y + c.h! / 2) + 14)] : [first];
+    const [x, y] = spots.find((s) => !under(s)) ?? first;
     tipCard(x, y, w, h);
     let yy = y + 10;
     for (const [s, size, weight, high, colour] of rows) {
@@ -944,7 +969,13 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   }
   function tip(): void {
     const talk = m.hov ? letters.tips.get(m.hov) : undefined;
-    if (talk && !dragged && !said.some(({ block: b }) => b.of === m.hov && b.newest && b.whole && reads(b))) return tipOf(talk);
+    if (talk && !dragged && !said.some(({ block: b }) => b.of === m.hov && b.newest && b.whole && reads(b))) {
+      const { t, last, at } = talk;
+      return tipOf(`${short(last.from)} to ${short(last.to)}`, last.text, `${plural(t.count, 'message')}, ${t.owed ? since(m, t, last) : `the last at ${when(m, last.at)}`}`, at);
+    }
+    const order = m.hov ? letters.orders.get(m.hov) : undefined;
+    const orderSpot = orderAt.get(m.hov ?? '');
+    if (order?.c.order && orderSpot && !dragged) return tipOf(`You to ${short(order.c)}`, order.c.order.text, when(m, order.c.order.at), orderSpot);
     const a = m.hov ? m.byId.get(m.hov) : undefined;
     if (a?.is !== 'agent' || a.app < 0.5 || dragged || hidden(a)) return;
     const result = a.now.result ? clean(a.now.result) : '';
@@ -975,6 +1006,8 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   const letters = lettering(m);
   const said = shownNow(m, letters.blocks);
   const his = m.hisX === null || rests(m) ? [] : m.roots.filter((c) => c.his && !m.loud.has(c.id)).map((c) => lineOf(c.id, leadCurves(m, c)));
+  // Talks that have no line of their own: who of the two is led by the other one.
+  const leds = new Map(letters.lines.flatMap(({ t, lead, hot }) => (lead && !t.now && !hot ? [[t.key, t.a === lead ? t.b : t.a] as const] : [])));
   const there = new Map<string, Box>();
   if (near > 0) for (const { block } of said) {
     const b = boxNow(block);
@@ -983,7 +1016,13 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   // What he can not read he can not press; the line itself he can.
   const reads = ({ id, after }: Shown['block']): boolean => near >= 0.5 && there.has(id) && (!after || there.has(after));
   const read = new Set(said.filter(({ block }) => reads(block)).map(({ block }) => block.of));
-  const lost = new Set(letters.lines.filter(({ t }) => sees(t.a.inside, t.b.inside) < 0.5).map(({ t }) => t.key));
+  const lost = new Set(letters.lines.filter(({ t }) => sees(t.a.inside, t.b.inside) < 0.5 || (leds.has(t.key) && isThere(leds.get(t.key)!, leadCurves(m, leds.get(t.key)!)) < 0.5)).map(({ t }) => t.key));
+  const orderAt = new Map<string, readonly [number, number]>();
+  for (const [id, { c, own }] of letters.orders) {
+    const spot = c.inside >= 0.5 && isThere(c, leadCurves(m, c)) >= 0.5 ? seenOn(own, inWindow) : null;
+    if (spot) orderAt.set(id, spot);
+    else lost.add(id);
+  }
   const layer = (hand: boolean): void => {
     onTop = hand;
     const of = <T,>(all: readonly T[], ids: (o: T) => (string | undefined)[]): readonly T[] => (m.hand.size ? all.filter((o) => ids(o).every((id) => id !== undefined && m.hand.has(id)) === hand) : all);

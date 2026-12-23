@@ -62,10 +62,15 @@ const time = (iso: string | null | undefined): number | null => (iso ? Date.pars
 export function parts(c: Chat): [name: string, about: string] {
   return c.name === c.role && !c.twin ? nameParts(c.name) : [c.name, ''];
 }
+// As the user wrote it: nameParts() begins the second part with a capital letter, because there it stands alone.
+const inTwo = (name: string): [first: string, about: string] => {
+  const [first, about] = nameParts(name);
+  return [first, about && name.slice(first.length + 2)];
+};
 // The lines of its name. Where they have no room for all of a name that begins like another one, its first part gives way.
 export function nameLines(c: Chat, name: string, lay: (s: string) => string[]): string[] {
   const all = lay(name);
-  const [first, about] = nameParts(c.name);
+  const [first, about] = inTwo(c.name);
   return c.twin && about && all.at(-1)!.endsWith('…') ? lay(`${upTo(first, 12)}: ${about}`) : all;
 }
 // What he typed can come with tags of the CLI around it.
@@ -77,7 +82,7 @@ const upTo = (n: string, most: number): string => {
 // by: who says it. To one of the same task its task is no news. A long name of a task is cut, not whose chat it is.
 export function short(c: Chat, by?: Chat): string {
   if (c.name === c.role) {
-    const [first, about] = nameParts(c.name);
+    const [first, about] = inTwo(c.name);
     return !c.twin || !about ? upTo(first, 28) : c.name.length <= 28 ? c.name : `${upTo(first, Math.max(12, 26 - about.length))}: ${upTo(about, 28)}`;
   }
   const role = upTo(c.role, 28);
@@ -242,7 +247,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
     // Who leaves meanwhile leaves his hand too; the rest stays in it.
     const { id } = m.held;
     m.held.all = m.held.all.filter(([c]) => m.byId.get(c.id) === c);
-    if (!m.held.all.length || (!id.startsWith(BUNCH) && !m.byId.has(id))) m.held = null;
+    if (!m.held.all.length || (!id.startsWith(BUNCH) && !m.byId.has(id))) [m.chosen, m.held] = [m.chosen || m.held.rest, null];
   }
   m.joins = arranged?.joins ?? m.joins;
   for (const id of m.picked) if (!m.byId.has(id)) m.picked = new Set([...m.picked].filter((x) => m.byId.has(x)));
@@ -336,7 +341,7 @@ const OPENS = 1500; // ms in which it is still opening: what comes later has no 
 // A map at rest draws nothing, so its own clock stands: the time since it opened counts too.
 export const opens = (m: Model): boolean => m.opened === null || (m.now - m.opened < OPENS && m.clock < OPENS);
 const tree = (c: Chat): Chat[] => [c, ...c.kids.flatMap(tree)];
-const stands = (m: Model, id: string) => m.byId.has(id) || m.talks.has(id) || m.far.some((f) => farKey(f) === id.replace(/^beyond:/, '')) || id === 'you' || id === 'older' || id.startsWith('done:') || m.bunches.some((g) => BUNCH + g.id === id);
+const stands = (m: Model, id: string) => m.byId.has(id) || m.talks.has(id) || m.far.some((f) => farKey(f) === id.replace(/^beyond:/, '')) || id === 'you' || id === 'older' || id.startsWith('done:') || m.bunches.some((g) => BUNCH + g.id === id) || (id.startsWith('you|') && m.byId.has(id.slice(4)));
 
 function newChat(now: MapChat, vis: number): Chat {
   const born = Date.parse(now.createdAt);
@@ -344,7 +349,7 @@ function newChat(now: MapChat, vis: number): Chat {
     is: 'chat', id: now.id, now, name: now.name, role: now.name, twin: false, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, ends: [], says: [], order: null, asks: null, since: 0, inShort: '', folded: false, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
     up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, low: { L: 0, R: 0 }, brief: { L: false, R: false },
     away: false, bunch: null, led: [], t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], end: '', foot: [] },
-    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, read: null, inside: 1, shut: null, kept: 0, askH: 0, askF: 0, askY: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
+    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, read: null, inside: 1, shut: null, opens: null, kept: 0, askH: 0, askF: 0, askY: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
   };
 }
 
@@ -685,7 +690,7 @@ export function overWords(m: Model, c: Chat, what = ''): string[] {
   return [done && `${what ? plural(done, what) : done} finished`, stopped && `${stopped} stopped`, c.now.agentsMore && `${c.now.agentsMore} more ended`].filter((x): x is string => !!x);
 }
 // at: who asks him and who is at work, as all pages count it (counts.ts). What failed stands beside it, and is counted only there.
-export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; chats: number; agents: number; reads: boolean }): Top {
+export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; chats: number; agents: number; reads: boolean }, fits: (title: string) => boolean = () => true): Top {
   const work = at?.chats ?? m.chats.filter((c) => c.works).length;
   const agents = at?.agents ?? countOf(m, m.agents).work;
   const asks = askers(m);
@@ -696,8 +701,9 @@ export function topOf(m: Model, at?: { asks: readonly { id: Id }[]; chats: numbe
   const held = m.chats.filter((c) => c.now.state === 'account_limit');
   const out = new Set(held.map((c) => `${modelOn(c.now.limitModel, c.account)} ${untilThen(m, c)}`));
   const who = work < m.chats.length ? `${work} of ${plural(m.chats.length, 'chat')}` : plural(work, 'chat');
+  const title = `${who} and ${plural(agents, 'agent')} at work`;
   return {
-    title: m.offline ? 'Who is at work is not known' : at?.reads ? STILL_READING : work ? `${who}${agents ? ` and ${plural(agents, 'agent')}` : ''} at work` : m.chats.length ? 'Nobody is at work' : 'Nothing has started yet',
+    title: m.offline ? 'Who is at work is not known' : at?.reads ? STILL_READING : work ? agents && fits(title) ? title : `${who} at work` : m.chats.length ? 'Nobody is at work' : 'Nothing has started yet',
     asks: asks[0] ? { id: asks[0].id, text: waits > 1 ? `${waits} chats wait for you` : `${short(asks[0])} asks you` } : null,
     limits: held.length ? (out.size === 1 ? [...out][0]! : `${plural(held.length, 'chat')} at their limit`) : '',
     failed: failedOnes(m).length + crashed,
