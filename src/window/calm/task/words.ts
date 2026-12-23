@@ -1,8 +1,10 @@
 // What a task says of itself, for the one who judges it: the claim about its tests, and what happened on the way. Pure.
-import type { Chat, TrailStep, TrailSummary, Trail } from '../../../shared/protocol';
-import { onlyReady } from '../../../shared/says';
+import { span } from '../../../shared/describe';
+import type { Chat, Id, MergeLook, MergeState, TrailStep, TrailSummary, Trail } from '../../../shared/protocol';
+import { chatSays, nameOf, onlyReady, silentFor } from '../../../shared/says';
+import { workingAgents } from '../../agents';
 import { answerTo } from '../../chatNow';
-import type { ChatInfo } from '../../model';
+import { awaitsAnswer, clock, isQuiet, resetTime, stepText, type ChatInfo, type Model } from '../../model';
 import { checkRows, noTest, type CheckRow } from '../../trail';
 
 export type Is = 'good' | 'bad' | 'open' | 'unknown' | 'waits'; // open: nothing proves it. unknown: it ran, and nobody can say how it ended
@@ -55,6 +57,66 @@ export function wayOf({ steps, summary }: Pick<Trail, 'steps' | 'summary'>): Way
     else out.push({ key: step.id, step, agents: step.kind === 'agent' ? [step] : [], ...(is ? { is } : {}) });
   }
   return out;
+}
+
+/* ---------- who else is at it ---------- */
+
+export const stillAt = (n: number): string => (n === 1 ? '1 chat still works on this' : `${n} chats still work on this`);
+
+export interface LookRow {
+  id: Id;
+  chat: Chat | undefined; // also one that is closed
+  says: string;
+  under: string;
+  asks: boolean; // it waits for him
+}
+const SHOWN = 2;
+
+// While chats are at it, those; afterwards the ones that were asked.
+export function lookRows(model: Model, m: MergeState, coderId: Id | null): { rows: LookRow[]; more: number } {
+  const all = m.step === 'waits' ? m.waitsFor : m.step === 'ready' ? m.looked : [];
+  return { rows: all.slice(0, SHOWN).map((l) => lookRow(model, l, coderId)), more: Math.max(0, all.length - SHOWN) };
+}
+
+function lookRow(model: Model, l: MergeLook, coderId: Id | null): LookRow {
+  const c = model.named(l.chatId);
+  const row = (says: string, under = l.text, asks = false): LookRow => ({ id: l.chatId, chat: c, says, under, asks });
+  if (c && ['asked', 'reads', 'agents', 'works'].includes(l.is) && (awaitsAnswer(c) || c.screenWaits)) return row('waits for you', chatSays(c)?.text ?? '', true);
+  switch (l.is) {
+    case 'asked':
+      return row(`was asked at ${clock(l.at)}`);
+    case 'reads': {
+      const by = l.of === coderId ? undefined : model.named(l.of ?? null);
+      return row(by ? `reads the answer of ${nameOf(by)}` : "reads the coder's answer");
+    }
+    case 'agents': {
+      const n = c ? workingAgents(c).length : 0;
+      return row(n ? `has ${n} ${n === 1 ? 'agent' : 'agents'} at work` : 'is at work');
+    }
+    case 'works':
+      return row('is at work', (c && stepText(c)) ?? '');
+    case 'answered':
+      return row(`answered at ${clock(l.at)}`);
+    case 'silent':
+      return row('ended its turn without an answer', '');
+    case 'stopped':
+    case 'failed':
+      return row(`${l.is} before it answered`, '');
+    case 'limit':
+      return row(`is at its limit${c?.limitResetsAt && !c.limitGuess ? ` until ${resetTime(c.limitResetsAt, model.now).replace(/^at /, '')}` : ''} and has not answered`);
+    case 'elsewhere':
+      return row('is open outside the app and has not answered');
+  }
+}
+
+// Why no button stands there, and what he can do about one that gives no sign.
+export function comesBack(model: Model, m: MergeState): string {
+  if (m.step !== 'waits') return '';
+  const one = m.waitsFor.length === 1;
+  const silent = m.waitsFor.flatMap((l) => model.chat(l.chatId) ?? []).find((c) => isQuiet(c) && !awaitsAnswer(c));
+  const hangs = silent && silentFor(span(model.now - Date.parse(silent.quietSince!)));
+  if (hangs && one) return `${hangs}. If it hangs, open it and press Stop: then you can ${m.way}.`;
+  return `The ${m.way} button comes back by itself when ${one ? 'it is' : 'they are'} done.${hangs ? ` ${nameOf(silent)}: ${hangs.toLowerCase()}. If it hangs, open it and press Stop.` : ''}`;
 }
 
 // Who leads a task: the oldest chat that no other of its chats leads. By age, not by what it does now: what he writes must not

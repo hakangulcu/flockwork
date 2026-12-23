@@ -122,7 +122,7 @@ export class DemoEngine implements Connection {
   private merge(taskId: Id): MergeState {
     const t = this.app.tasks.find((k) => k.id === taskId);
     if (!t?.branch) throw new Error('No such task, or it has no branch.');
-    const shared = { branch: t.branch, at: { head: 'a1', base: 'b2' }, commits: demoChanges(t.branch).commitCount, behind: false, conflicts: [], unfinished: false, blocker: null, link: null, running: null };
+    const shared = { branch: t.branch, at: { head: 'a1', base: 'b2' }, commits: demoChanges(t.branch).commitCount, behind: false, conflicts: [], unfinished: false, blocker: null, link: null, running: null, waitsFor: [], looked: [] };
     const first: MergeState =
       t.projectId === 'p-docs'
         ? { ...shared, way: 'push', base: 'origin/main', step: 'ready' }

@@ -1,10 +1,11 @@
 // The trail of an order (shared/trail.ts), read from the store: only short parts of a transcript, found with an index.
 import { setImmediate as breath } from 'node:timers/promises';
-import type { Chat, Id, Message, Task, TaskTime, Trail, TrailDetail, TrailOf, TrailRows, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
+import type { Chat, Id, IsoTime, Message, Task, TaskTime, Trail, TrailDetail, TrailOf, TrailRows, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
 import { shorten } from '../shared/checks.js';
 import { ownWords, withoutNote } from '../shared/own-words.js';
 import { briefly, buildTrail, trailDetail, type TrailSource } from '../shared/trail.js';
 import { isShell, plainPath } from '../shared/trail-summary.js';
+import { askingOf } from './lookers.js';
 import { lengthOf, unpacked } from './packed.js';
 import type { Store } from './store.js';
 
@@ -17,6 +18,7 @@ const SLICE_MS = 12; // of work before the engine may do something else
 const READ_CHARS = 1_000_000; // of lines read at once
 const PAGE = 100;
 const PAGES = 400;
+const ASKED = 500; // messages of one chat, where a question about a task is looked for
 const KEPT_CHARS = 24_000_000; // of all pages kept
 const LONG = 600; // what a trail needs of a long text
 const LAST = 400; // and of what a command printed also the end, and what lies between that says how a test or a build went
@@ -76,6 +78,9 @@ export function timesIn(chat: Chat, task: (id: Id) => Task | undefined): TaskTim
   const made = task(chat.taskId)?.createdAt ?? chat.createdAt;
   return [{ id: chat.taskId, from: chat.importedFrom && chat.createdAt > made ? chat.createdAt : made }];
 }
+// When a chat first came to rest in a task. No line ends a turn that ran outside the app: then its last one counts.
+export const firstRest = (store: Store, chat: Chat, task: Task, taskOf: (id: Id) => Task | undefined): IsoTime | null =>
+  store.firstEnd(chat.id, timesIn(chat, taskOf).find((t) => t.id === task.id)?.from ?? task.createdAt) ?? chat.lastTurnAt;
 export const inside = (folder: string, path: string): boolean => plainPath(path) === plainPath(folder) || plainPath(path).startsWith(`${plainPath(folder)}/`);
 
 // What the engine has in memory: also chats that it removed.
@@ -118,6 +123,11 @@ export function sourceOf(store: Store, { chat, task, chats, worktreesOf, leftOf 
     }
     return out;
   };
+  // What others were asked about the work of a task, up to its merge: who asked may stand outside the task.
+  const askedOf = (t: Task): Message[] => {
+    const asking = askingOf(t, { chat, chats, firstRest: (c) => firstRest(store, c, t, task), answered: (id, since) => store.answeredBy(id, since) });
+    return (asking?.leads ?? []).flatMap((id) => store.asksOf(id, asking!.since, t.merged?.at ?? null, ASKED).filter(asking!.counts)).sort((a, b) => a.at.localeCompare(b.at));
+  };
   return {
     chat,
     task: (id) => {
@@ -133,7 +143,7 @@ export function sourceOf(store: Store, { chat, task, chats, worktreesOf, leftOf 
         if (its.length) times.set(c.id, its);
         left += its.filter((x) => x.to).length;
       }
-      return { chats: [...times.keys()], folders, times, ...((t.status === 'done' && !folders.length) || leftOf(t) > left ? { unsure: true as const } : {}) };
+      return { chats: [...times.keys()], folders, times, asked: askedOf(t), ...((t.status === 'done' && !folders.length) || leftOf(t) > left ? { unsure: true as const } : {}) };
     },
     near: (folders) => [...chats()].filter((c) => folders.some((f) => inside(f, c.cwd))).map((c) => c.id),
     message: (id) => message(byId.get(id)),

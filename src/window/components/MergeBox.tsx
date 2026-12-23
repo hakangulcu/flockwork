@@ -1,9 +1,12 @@
 // The step before Finish in the task panel: brings the task's branch into its base, or pushes it when the project has a
 // remote. What it shows is read from git again whenever the task or its coder changes, or the window gets the focus.
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { Chat, CoderJob, FileDiff, MergeChanges, MergeFile, MergeState, OpenWith, Task, WindowCommandBody } from '../../shared/protocol';
+import type { Chat, CoderJob, FileDiff, Id, MergeChanges, MergeFile, MergeState, OpenWith, Task, WindowCommandBody } from '../../shared/protocol';
 import { fileLine, type OpenLine } from '../openIn';
+import type { Model } from '../model';
 import type { SameWorkLine } from '../sameWork';
+import { nameOf } from '../../shared/says';
+import { comesBack, lookRows, stillAt } from '../calm/task/words';
 import { baseGone, useMerge } from '../calm/task/useMerge';
 import { DiffView } from './chat';
 import { RequestButton } from './AllowButton';
@@ -16,7 +19,7 @@ export const ASK: Record<CoderJob, string> = { commit: 'Ask the coder to commit'
 
 // same: who else changed the same files, to know before the button is pressed.
 // onFinish: the task can be closed from here, the main thing to do once its work is in.
-export function MergeBox({ t, coder, run, same, openWith, onFinish }: { t: Task; coder: Chat | undefined; run: Run; same: readonly SameWorkLine[]; openWith?: OpenWith; onFinish?(): void }) {
+export function MergeBox({ model, t, coder, run, same, openWith, onFinish, onChat }: { model: Model; t: Task; coder: Chat | undefined; run: Run; same: readonly SameWorkLine[]; openWith?: OpenWith; onFinish?(): void; onChat(id: Id): void }) {
   const { m, error, doing, cancelling, changed, look, act, cancel } = useMerge(t, coder, run);
   const ask = (job: CoderJob, label = ASK[job]) => (
     <RequestButton key={`ask ${job}`} requestKey={`${t.id}:ask:${job}`} kind="filled" disabled={!!doing || !coder} title={coder ? `Sends "${coder.name}" a message from you` : 'Open a coder chat in this task first'} onPress={() => act('ask', { type: 'ask_coder', taskId: t.id, job }, `Asked ${coder?.name}`)}>
@@ -79,15 +82,17 @@ export function MergeBox({ t, coder, run, same, openWith, onFinish }: { t: Task;
           )}
         </Box>
       );
+    case 'waits':
     case 'ready':
     case 'pushed': {
+      const { rows, more } = lookRows(model, m, t.coderChatId);
       const push = m.way === 'push';
       const conflicts = push && m.conflicts.length > 0;
       const gone = baseGone(t, m);
       return (
         <Box
           same={same}
-          title={m.step === 'pushed' ? 'Pushed, in review' : `Ready to ${m.way}`}
+          title={m.step === 'pushed' ? 'Pushed, in review' : m.step === 'waits' ? stillAt(m.waitsFor.length) : `Ready to ${m.way}`}
           text={
             m.step === 'pushed'
               ? `All of ${m.branch} is on the remote. The chats stay open for changes; push again after them.`
@@ -100,18 +105,30 @@ export function MergeBox({ t, coder, run, same, openWith, onFinish }: { t: Task;
           filesTitle={`It conflicts with ${m.base} in:`}
           after={
             <>
+              {rows.map((r) => (
+                <p key={r.id} title={r.under || undefined}>
+                  <b>{r.chat ? nameOf(r.chat) : 'A closed chat'}</b> {r.says}{' '}
+                  {model.chat(r.id) && (
+                    <Button small onClick={() => onChat(r.id)}>
+                      Open the chat
+                    </Button>
+                  )}
+                </p>
+              ))}
+              {more > 0 && <p>and {more} more</p>}
+              {m.step === 'waits' && <p className="note">{comesBack(model, m)}</p>}
               {gone && <p>{gone}</p>}
               {push && (m.step === 'pushed' || m.link) && <Copy text={m.link ?? m.branch} note={m.link ? 'Open this page to start the pull request:' : 'Start the pull request from this branch:'} />}
             </>
           }
-          below={m.step === 'ready' && !gone && <Changes key={`${m.at.head} ${m.at.base}`} t={t} m={m} run={run} openWith={openWith} stale={look} />}
+          below={(m.step === 'ready' || m.step === 'waits') && !gone && <Changes key={`${m.at.head} ${m.at.base}`} t={t} m={m} run={run} openWith={openWith} stale={look} />}
         >
-          {m.step === 'ready' && (
+          {m.step === 'ready' && !t.waitsFor?.length && (
             <RequestButton key={m.way} requestKey={`${t.id}:${m.way}:${m.at.head}:${m.at.base}`} kind="filled" disabled={!!doing} onPress={() => act(m.way, { type: push ? 'push_task' : 'merge_task', taskId: t.id, at: m.at })}>
               {push ? 'Push branch' : `Merge into ${m.base}`}
             </RequestButton>
           )}
-          {conflicts && ask('merge')}
+          {conflicts && m.step !== 'waits' && ask('merge')}
         </Box>
       );
     }

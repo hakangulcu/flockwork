@@ -20,7 +20,8 @@ import { CUT_BEFORE, Facts, isDuring, isOrder, isShell, linesOf, plainPath, shel
 export interface TrailSource {
   chat(id: Id): Chat | undefined; // also one that is not in the app any more
   // All chats that it has or had, and where its code is or was. times: when each was in it; missing: always. unsure: some may be missing.
-  task(id: Id): { chats: Id[]; folders: string[]; times?: ReadonlyMap<Id, readonly TaskTime[]>; unsure?: true } | undefined;
+  // asked: what others were asked about its work, also by a chat outside the task.
+  task(id: Id): { chats: Id[]; folders: string[]; times?: ReadonlyMap<Id, readonly TaskTime[]>; asked?: Message[]; unsure?: true } | undefined;
   near(folders: readonly string[]): Id[]; // the chats that work in one of these folders
   message(id: Id): Message | undefined;
   answerTo(id: Id): Message | undefined;
@@ -651,7 +652,15 @@ class Builder {
       const alone: Root = message ? { chatId: e.chatId, row: null, message, far: true } : { chatId: e.chatId, row: e, message: null };
       if (!this.steps.has(orderId(alone))) yield* this.root(alone);
     }
-    const last = [...this.steps.values()].filter((s) => (chatId ? isOrder(s) && s.chatId === chatId : !s.parentId));
+    const top = [...this.steps.values()];
+    if (!only) {
+      for (const message of task.asked ?? []) {
+        if (this.steps.has(`m:${message.id}`) || this.left <= 0) continue;
+        this.looks = MAX_LOOKS;
+        yield* this.root({ chatId: message.to, row: null, message, far: true });
+      }
+    }
+    const last = top.filter((s) => (chatId ? isOrder(s) && s.chatId === chatId : !s.parentId));
     return yield* this.whole(last.reduce<TrailStep | null>((a, b) => (a && a.at >= b.at ? a : b), null)?.id ?? null);
   }
 

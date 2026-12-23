@@ -1,7 +1,7 @@
 // The end of a task, in the foot of its side: where it stands, the claim about its tests, the one button that is next, and a
 // field to send it back with a sentence. All of it stays in one place while what is above it scrolls.
 import { useState, type ReactNode } from 'react';
-import type { Chat, CoderJob, Task, TrailSummary } from '../../../shared/protocol';
+import type { Chat, CoderJob, Id, Task, TrailSummary } from '../../../shared/protocol';
 import { RequestButton } from '../../components/AllowButton';
 import type { Run } from '../../components/chat';
 import { useCopy } from '../../components/Markdown';
@@ -10,11 +10,12 @@ import { Button } from '../../components/parts';
 import type { Model } from '../../model';
 import { sameWorkOf } from '../../sameWork';
 import { sendDraft, useDraft } from '../../state/drafts';
+import { Lookers } from './Lookers';
 import { Mark } from './Mark';
 import { MergeButton } from './MergeButton';
 import type { Finishing } from './useFinish';
 import { baseGone, hasMerge, type Merging } from './useMerge';
-import { takerOf, testsOf } from './words';
+import { stillAt, takerOf, testsOf } from './words';
 
 export interface EndProps {
   model: Model;
@@ -26,6 +27,7 @@ export interface EndProps {
   finishing: Finishing;
   summary: TrailSummary | null;
   onStep(step: string): void;
+  onChat(id: Id): void;
 }
 
 export function End(p: EndProps) {
@@ -83,7 +85,7 @@ const FinishButton = ({ finishing, filled }: EndProps & { filled?: boolean }) =>
 );
 
 function Merge(p: EndProps) {
-  const { model, t, coder, summary, merging, onStep } = p;
+  const { model, t, coder, summary, merging, onStep, onChat } = p;
   const { m, error, doing, cancelling, changed, act, cancel } = merging;
   if (!m) return <Say name={error ? 'The app cannot say where its branch stands' : 'Reading its branch…'} text={error || undefined} />;
   const running = doing === 'merge' || doing === 'push' ? doing : m.running;
@@ -150,8 +152,10 @@ function Merge(p: EndProps) {
           <FinishButton {...p} filled />
         </Say>
       );
+    case 'waits':
     case 'ready':
     case 'pushed': {
+      const waits = m.step === 'waits'; // no button at all: another one would lie under his pointer when Merge comes back
       const conflicts = push && m.conflicts.length > 0;
       const page = push && m.step === 'pushed';
       const gone = baseGone(t, m);
@@ -162,9 +166,10 @@ function Merge(p: EndProps) {
           : `${commits}.${m.behind ? ` ${m.base} went on since: a merge commit joins both, and no check here has seen that.` : ''}`;
       return (
         <Say
-          name={page ? 'Pushed, in review' : `Ready to ${m.way}`}
+          name={page ? 'Pushed, in review' : waits ? stillAt(m.waitsFor.length) : `Ready to ${m.way}`}
           text={
             <>
+              <Lookers model={model} m={m} coderId={t.coderChatId} onChat={onChat} />
               {claim}
               <p className="t-quiet">{says}</p>
               {gone && <p>{gone}</p>}
@@ -180,14 +185,14 @@ function Merge(p: EndProps) {
             </>
           }
         >
-          {conflicts && ask('merge', undefined, true)}
+          {conflicts && !waits && ask('merge', undefined, true)}
           {page && <FinishButton {...p} />}
           {page && m.link && (
             <Button kind="filled" title={m.link} onClick={() => void p.run({ type: 'open_in', of: { taskId: t.id }, what: 'github' }).catch(() => {})}>
               Open the pull request
             </Button>
           )}
-          {!page && (
+          {!page && !waits && (
             <MergeButton key={m.way} t={t} m={m} quiet={tests?.is === 'bad'} merging={merging} />
           )}
         </Say>
@@ -223,6 +228,7 @@ function Back({ model, run, t, summary, merging, to }: EndProps & { to: Chat }) 
   const [sending, setSending] = useState(false);
   const name = to.name.length > 24 ? 'its chat' : to.name;
   const fresh = !summary && merging.m?.step === 'empty'; // nothing to send back yet
+  const inBase = !!t.merged || merging.m?.step === 'landed'; // the task stays open for more
   const off = !text.trim() || sending || model.offline;
   const send = () => {
     if (off) return;
@@ -244,7 +250,7 @@ function Back({ model, run, t, summary, merging, to }: EndProps & { to: Chat }) 
         rows={1}
         value={text}
         aria-label={`What ${to.name} should ${fresh ? 'do' : 'change'}`}
-        placeholder={fresh ? `Tell ${name} what to do` : `Not right yet? Tell ${name} what to change`}
+        placeholder={fresh ? `Tell ${name} what to do` : inBase ? `More to change? Tell ${name} what` : `Not right yet? Tell ${name} what to change`}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
           if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return;
@@ -253,7 +259,7 @@ function Back({ model, run, t, summary, merging, to }: EndProps & { to: Chat }) 
         }}
       />
       <Button type="submit" disabled={off} title={`To ${to.name}`}>
-        <span className="t-to">{sending ? 'Sending…' : `${fresh ? 'Send' : 'Send back'} to ${to.name}`}</span>
+        <span className="t-to">{sending ? 'Sending…' : `${fresh || inBase ? 'Send' : 'Send back'} to ${to.name}`}</span>
       </Button>
     </form>
   );
