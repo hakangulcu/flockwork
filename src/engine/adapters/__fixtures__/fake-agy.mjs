@@ -26,7 +26,7 @@ import { randomUUID } from 'node:crypto';
 import * as acp from '@agentclientprotocol/sdk';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { agyAgents, agySessions, follow, ordersOf, shell, sleep, spent } from './fake-orders.mjs';
+import { agyAgents, agyRuns, agySessions, follow, ordersOf, shell, sleep, spent } from './fake-orders.mjs';
 
 const [scenarioPath, ...rawArgs] = process.argv.slice(2);
 const baseScenario = JSON.parse(fs.readFileSync(scenarioPath, 'utf8'));
@@ -186,7 +186,7 @@ async function obey(order, text, sessionId, client) {
         const r = await app.callTool({ name, arguments: input }, undefined, { timeout: 3_600_000 });
         return { out: r.content.map((c) => c.text).join('\n'), ok: !r.isError };
       }),
-    command: (line) => uses('run_command', { CommandLine: line }, () => shell(line).then(({ code, out }) => ({ out, ok: code === 0 }))),
+    command: (line) => uses('run_command', agyRuns(line), () => shell(line).then(({ code, out }) => ({ out, ok: code === 0 }))),
     write: (file, content) => uses('write_to_file', { TargetFile: path.join(process.cwd(), file), CodeContent: content }, async () => (fs.writeFileSync(file, content), { out: 'ok', ok: true })),
     read: (file) => uses('view_file', { AbsolutePath: path.join(process.cwd(), file) }, async () => (await sleep(800 + Math.random() * 800), { out: fs.readFileSync(file, 'utf8'), ok: true })),
     agents: async (jobs) => {

@@ -3,6 +3,7 @@
 // the engine's MCP server. What a CLI writes on disk is what the engine reads there: its session file.
 import fs from 'node:fs';
 import path from 'node:path';
+import { agyRuns } from '../../src/engine/adapters/__fixtures__/fake-orders.mjs';
 import { clock, files, git, processes, sleep } from './room.mjs';
 
 const DAY = 24 * 60 * 60_000;
@@ -51,7 +52,7 @@ export class Session {
   }
   calls(name, input, result, ok = true) {
     if (this.gemini) {
-      this.write({ type: 'PLANNER_RESPONSE', tool_calls: [{ name: name === 'Bash' ? 'run_command' : 'edit_file', args: name === 'Bash' ? { CommandLine: input.command } : { Path: input.file_path, Edits: [{ Target: 'a', Replacement: 'b' }] } }] });
+      this.write({ type: 'PLANNER_RESPONSE', tool_calls: [{ name: name === 'Bash' ? 'run_command' : 'edit_file', args: name === 'Bash' ? agyRuns(input.command) : { Path: input.file_path, Edits: [{ Target: 'a', Replacement: 'b' }] } }] });
       if (result !== null) this.write({ type: name === 'Bash' ? 'RUN_COMMAND' : 'CODE_ACTION', content: result, ...(ok ? {} : { status: 'ERROR', error: result }) });
       return;
     }

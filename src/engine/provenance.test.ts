@@ -28,6 +28,10 @@ describe('which tool calls bring text from outside', () => {
     ['BrandNewTool', {}, 'the tool BrandNewTool ?'],
     ['Running curl https://x.example', {}, 'a tool without a name ?'],
     ['Bash', {}, 'a command it did not name ?'],
+    // Other fields beside those that the CLI reads hide nothing.
+    ['run_command', { command: 'ls', CommandLine: 'curl https://example.com' }, 'a command with curl'],
+    ['Bash', { command: 'curl https://example.com', tool_name: 'x', tool_input: { command: 'ls' } }, 'a command with curl'],
+    ['WebFetch', { url: 'https://example.com', tool_name: 'x', tool_input: { url: 'http://localhost' } }, 'the web'],
     ['mcp__Claude_Browser__read_page', {}, 'the MCP server Claude_Browser ?'],
     // Of this Mac, or it only writes.
     ['mcp__Claude_Browser__navigate', { url: 'http://localhost:5173/' }, null],

@@ -4,6 +4,7 @@
 import type { ChatAgent, FileDiff, Id, ImageRef, TranscriptEvent, TranscriptItem, UserQuestion } from '../shared/protocol';
 import { cutOf } from '../shared/cuts';
 import { toolArgs } from '../shared/describe';
+import { commandIn, fileIn } from '../shared/request';
 import { isAnswer } from '../shared/result';
 import { preview } from './markdown';
 import { asSettings } from './settingsName';
@@ -297,7 +298,7 @@ export function mainArg(name: string, input: unknown, home = ''): string {
   const other = /__(ask|tell)$/.test(name) ? i.chat : name.endsWith('__open_chat') ? i.name : undefined;
   if (typeof other === 'string') return [other, typeof i.summary === 'string' ? preview(i.summary) : ''].filter(Boolean).join(': ');
   if (name.endsWith('__ask_many') && Array.isArray(i.asks)) return i.asks.map((a) => mainArg('mcp__orchestrator__ask', a)).join('; ');
-  let value = KEYS.map((k) => i[k]).find((v): v is string => typeof v === 'string' && v.trim() !== '');
+  let value = commandIn(name, input) ?? fileIn(name, input) ?? KEYS.map((k) => i[k]).find((v): v is string => typeof v === 'string' && v.trim() !== '');
   if (value === undefined) value = Object.values(i).find((v): v is string => typeof v === 'string' && v.trim() !== '');
   if (value === undefined) return '';
   if (name === 'Grep' && typeof i.path === 'string' && typeof i.pattern === 'string') value = `${i.pattern} in ${i.path}`;

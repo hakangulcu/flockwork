@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { cutOf, type TurnCut } from '../shared/cuts.js';
 import { describeTool, toolArgs } from '../shared/describe.js';
 import type { Id, IsoTime, Message, TranscriptEvent, TranscriptItem } from '../shared/protocol.js';
+import { changedIn, ranIn } from '../shared/request.js';
 import { callKind, isReading, type CallKind } from '../shared/trail.js';
 import { hide, ownSecrets } from './hide.js';
 import { lengthOf, unpacked } from './packed.js';
@@ -199,16 +200,7 @@ const SHOWN_STEPS = 6;
 
 type Call = { seq: number; name: string; input: unknown; by: string | null; result?: Extract<TranscriptItem, { type: 'tool_result' }> };
 
-const commandOf = (input: unknown): string => {
-  const i = toolArgs(input);
-  const c = i.command ?? i.CommandLine;
-  return typeof c === 'string' ? c.trim() : '';
-};
-const fileOf = (input: unknown): string | null => {
-  const i = toolArgs(input);
-  const f = [i.file_path, i.notebook_path, i.filePath, i.path, i.Path, i.TargetFile, i.AbsolutePath].find((x) => typeof x === 'string' && x);
-  return typeof f === 'string' ? f : null;
-};
+const commandOf = (c: Call): string => ranIn(c.name, c.input);
 // The end of a long output, from the start of a word: half a key would not be known as one.
 const LONG = 30_000;
 const endOf = (text: string): string => (text.length > LONG ? text.slice(-LONG).replace(/^\S*/, '') : text);
@@ -304,8 +296,8 @@ function lastTurn(turns: TranscriptEvent[][], calls: Map<string, Call>): LastTur
   const own = mine.filter((c) => !c.by && callKind(c.name, c.input) !== 'quiet');
   const agents = new Map<string, { what: string; done: boolean }>();
   for (const { item } of turn) if (item.type === 'subagent') agents.set(item.callId, { what: flat(item.description) || agents.get(item.callId)?.what || 'without a name', done: item.status === 'done' });
-  const step = (c: Call) => clean(flat(commandOf(c.input) ? `Running ${commandOf(c.input)}` : describeTool(c.name, c.input)));
-  const ok = (c: Call) => (commandOf(c.input) ? outcome(commandOf(c.input), callKind(c.name, c.input), c.result).ok : c.result ? c.result.ok : null);
+  const step = (c: Call) => clean(flat(commandOf(c) ? `Running ${commandOf(c)}` : describeTool(c.name, c.input)));
+  const ok = (c: Call) => (commandOf(c) ? outcome(commandOf(c), callKind(c.name, c.input), c.result).ok : c.result ? c.result.ok : null);
   const word = (c: Call) => (ok(c) === null ? 'not known whether it worked' : ok(c) ? 'done' : 'failed');
   const after = turns.slice(at + 1).flatMap((t) => {
     const cut = t.at(-1)!.item;
@@ -361,7 +353,7 @@ export function workOf(events: TranscriptEvent[]): WorkFacts {
     else if (item.type === 'tool_result') {
       const c = calls.get(item.callId);
       if (c) c.result = item;
-      const edited = item.diffs?.map((d) => d.path) ?? (c && callKind(c.name, c.input) === 'file' ? [fileOf(c.input)] : []);
+      const edited = item.diffs?.map((d) => d.path) ?? (c && callKind(c.name, c.input) === 'file' ? [changedIn(c.name, c.input)] : []);
       for (const f of item.ok ? edited : []) {
         if (!f) continue;
         files.delete(f);
@@ -392,7 +384,7 @@ export function workOf(events: TranscriptEvent[]): WorkFacts {
   for (const c of calls.values()) {
     const kind = callKind(c.name, c.input);
     if (kind !== 'command' && kind !== 'commit') continue;
-    const command = commandOf(c.input);
+    const command = commandOf(c);
     const check = kind === 'command' && CHECK.test(command);
     const { end, said } = outcome(command, kind, c.result);
     commands.push({ seq: c.seq, command: flat(command), by: c.by ? 'agent' : 'chat', check, end, said, stale: false });

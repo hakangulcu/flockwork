@@ -14,6 +14,9 @@ import path from 'node:path';
 const why = { reason: 'the order says so', summary: 'Does a step of its order' };
 export const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// The arguments of agy's run_command, as every real call of agy 1.6 has them (December 2026).
+export const agyRuns = (line) => ({ CommandLine: line, toolSummary: 'Runs a command', WaitMsBeforeAsync: 5000 });
+
 export function ordersOf(scenario) {
   const orders = scenario.orders ? JSON.parse(fs.readFileSync(scenario.orders, 'utf8')) : {};
   const byPhrase = Object.values(orders).filter((o) => o.phrase);

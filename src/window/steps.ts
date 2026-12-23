@@ -81,7 +81,7 @@ function oneCall(t: ToolCall): string {
   if (t.name === 'Bash' || t.name === 'run_command') return `Ran ${mainArg(t.name, t.input)}`;
   switch (callKind(t.name, t.input)) {
     case 'file':
-      return `Changed ${base(editedFile(t.input, t.diffs))}`;
+      return `Changed ${base(editedFile(t.name, t.input, t.diffs))}`;
     case 'read':
       return `Read ${base(readOf(t.name, t.input))}`;
     case 'search':
@@ -106,7 +106,7 @@ function counted(calls: readonly ToolCall[]): string {
     images += t.images.length;
     const kind = callKind(t.name, t.input);
     if (t.name === 'Bash' || t.name === 'run_command') commands++;
-    else if (kind === 'file' || t.diffs.length) changed.add(editedFile(t.input, t.diffs));
+    else if (kind === 'file' || t.diffs.length) changed.add(editedFile(t.name, t.input, t.diffs));
     else if (kind === 'read') read.add(readOf(t.name, t.input));
     else if (kind === 'search') searches++;
     else if (kind === 'page') pages++;

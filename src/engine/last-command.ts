@@ -1,7 +1,7 @@
 // The last command that a chat itself ran since its last message, built from the items its adapter sends: whether it failed,
 // and was not run again with success since. Only what its CLI said for sure counts: a command that was refused never ran.
 import type { TranscriptItem } from '../shared/protocol.js';
-import { commandOf } from './started.js';
+import { ranIn } from '../shared/request.js';
 
 const SHELLS = new Set(['Bash', 'run_command']); // Claude's, then agy's
 
@@ -51,7 +51,7 @@ export class LastCommand {
 
   follow(item: TranscriptItem): void {
     if (item.type === 'tool_call' && SHELLS.has(item.name)) {
-      const command = commandOf(item.input)?.trim();
+      const command = ranIn(item.name, item.input);
       if (!command) return;
       this.ran.set(item.callId, command);
       if (!item.subagentOf) this.last = { callId: item.callId, command, failed: false };

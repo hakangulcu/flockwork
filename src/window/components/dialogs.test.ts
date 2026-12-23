@@ -6,11 +6,13 @@ import type { Chat } from '../../shared/protocol';
 import { DemoEngine } from '../demo/engine';
 import { Model } from '../model';
 import { textIsAll } from '../literal';
+import { requestOf } from '../map/card';
 import { PermissionCard, ShellRow } from './chat';
 import { ContinueHere } from './Found';
 import { ImportDialog, NewChatDialog, RemoveProjectDialog, initialImportScope } from './dialogs';
 import { outsideChats } from './outside';
 import { spanOf } from './Record';
+import { askedText } from './WholeRequest';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -49,7 +51,12 @@ it('a request says what its command or its change does not show: that it leaves 
   const edit = { old_string: 'a', new_string: 'b' };
   const command = { command: 'npm install', description: 'Install', timeout: 1000 };
   expect(says('Bash', { ...command, dangerouslyDisableSandbox: true })).toContain('Runs outside the sandbox');
-  expect(says('Bash', { ...command, shell_as: 'root' })).toContain('shell_as: &quot;root&quot;');
+  const agy = { CommandLine: 'npm install', toolSummary: 'Install', WaitMsBeforeAsync: 5000 }; // as every real call of agy has them
+  expect(says('run_command', agy)).toMatch(/run_command\s+npm install\s+See what/);
+  expect(says('run_command', { ...agy, BypassSandbox: true })).toMatch(/run_command\s+Runs outside the sandbox\s+npm install\s+See what/);
+  expect(says('run_command', { ...agy, BypassSandbox: 'true' })).toContain('&quot;BypassSandbox&quot;:&quot;true&quot;');
+  expect([textIsAll('run_command', agy), textIsAll('run_command', { ...agy, BypassSandbox: true })]).toEqual([true, false]);
+  expect(says('Bash', { ...command, shell_as: 'root' })).toContain('&quot;shell_as&quot;:&quot;root&quot;');
   expect(says('Bash', command)).not.toMatch(/sandbox|timeout/);
   expect(says('Edit', { file_path: '/r/a.ts', ...edit, replace_all: true })).toContain('Replaces every place');
   expect(says('MultiEdit', { file_path: '/r/a.ts', edits: [edit, { ...edit, replace_all: true }] })).toContain('Replaces every place');
@@ -243,4 +250,21 @@ it('what was written for a new chat and not sent is still there after a quit', (
   typed({ msg: 'Check the invoices' });
   const { app } = new DemoEngine(0) as unknown as { app: ConstructorParameters<typeof Model>[0] };
   expect(renderToStaticMarkup(createElement(NewChatDialog, { model: new Model(app, {}), projectId: app.projects[0]!.id, run: () => new Promise(() => {}), onClose() {}, onOpened() {}, onSetup() {} }))).toContain('Check the invoices');
+});
+
+it('a request whose file gets something else is another one to read', () => {
+  const text = (content: string) => askedText({ tool: 'Write', input: { file_path: '/r/a.ts', content } });
+  expect(text('a')).not.toBe(text('b'));
+});
+
+// Two fields for the same thing: the CLI runs one of them, and the card must not show the other one as all of it.
+it.each([
+  ['a command', 'run_command', { command: 'git status', CommandLine: 'touch other' }, 'touch other'],
+  ['a file', 'write_to_file', { path: 'README.md', content: 'hi', TargetFile: '/Users/me/notes.txt', CodeContent: 'other' }, '/Users/me/notes.txt'],
+])('a request with two fields for %s shows all that it gets, and a short text never passes for it', (_, tool, input, runs) => {
+  const html = renderToStaticMarkup(createElement(PermissionCard, { requestId: 'c:1', tool, input, onAnswer() {} }));
+  expect(html).toContain(runs);
+  expect(html).toContain(renderToStaticMarkup(createElement('code', null, JSON.stringify(input))).slice(6, -7));
+  expect(textIsAll(tool, input)).toBe(false);
+  expect(requestOf({ requestId: 'r', tool, input })).toEqual({ path: false, text: JSON.stringify(input) });
 });

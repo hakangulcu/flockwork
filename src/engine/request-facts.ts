@@ -2,7 +2,7 @@
 // The list is closed. It never says that something is harmless. Where anything is left out (a script, a program, a word that
 // only the shell knows, a third fact) it says that too: `tellsAll` is false. When in doubt it says less.
 import path from 'node:path';
-import { toolArgs } from '../shared/describe.js';
+import { changesFile, commandIn, fileIn, readRequest } from '../shared/request.js';
 import { readShell, SETS_NAMES, type Word } from './shell-read.js';
 
 export const MOST_FACTS = 2;
@@ -42,26 +42,23 @@ const IS_PATH: readonly Kind[] = ['main-delete', 'inner', 'history', 'unknown', 
 const inside = (child: string, parent: string): boolean => child === parent || child.startsWith(parent === '/' ? '/' : `${parent}/`);
 const isText = (x: unknown): x is string => typeof x === 'string' && !!x;
 
-const CHANGES_FILE = new Set(['Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'write_to_file', 'replace_file_content', 'multi_replace_file_content']);
-
-export const commandOf = (tool: string, input: unknown): string | null => {
-  const i = toolArgs(input);
-  const command = tool === 'Bash' ? i.command : tool === 'run_command' ? i.CommandLine : null;
-  return isText(command) ? command : null;
-};
-
 export function requestFacts(tool: string, input: unknown, ground: Ground): RequestFacts {
   const facts = new Facts(ground);
-  const i = toolArgs(input);
-  const command = commandOf(tool, input);
+  const i = (input ?? {}) as Record<string, unknown>;
+  const command = commandIn(tool, input);
+  // What a field that the app does not know does, it cannot tell.
+  if ((command !== null || changesFile(tool)) && !readRequest(tool, input).whole) facts.untold();
   if (command !== null) facts.line(command, ground.cwd);
-  else if (CHANGES_FILE.has(tool)) {
-    const file = [i.file_path, i.notebook_path, i.TargetFile, i.Path, i.AbsolutePath].find(isText);
+  else if (changesFile(tool)) {
+    const file = fileIn(tool, input);
     if (file && (path.isAbsolute(file) || ground.cwd)) facts.write(path.resolve(ground.cwd ?? '/', file));
     else facts.untold();
   } else if (tool === 'WebSearch' || tool === 'search_web') facts.add('network');
-  else if (tool === 'WebFetch' || tool === 'read_url_content') facts.visits([i.url, i.Url].find(isText) ?? '');
-  else facts.untold();
+  else if (tool === 'WebFetch' || tool === 'read_url_content') {
+    const to = [i.url, i.Url].filter(isText);
+    if (to.length === 1) facts.visits(to[0]!);
+    else facts.untold();
+  } else facts.untold();
   return facts.said();
 }
 
