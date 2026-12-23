@@ -84,6 +84,7 @@ export function Screen(props: {
   draft: string;
   onDrafted(): void;
   onAnswered(chatId: Id, requestId: string): void;
+  mayTakeKeys?(): boolean; // no: he has not turned to it himself
   children: React.ReactNode;
 }) {
   const { model, c, run } = props;
@@ -108,7 +109,9 @@ export function Screen(props: {
   const opens = useRef(true);
   const from = useRef(document.activeElement);
   useEffect(() => void (opens.current = false), []);
-  const takesKeys = useCallback(() => opens.current || mayTakeKeys(document.activeElement, from.current), []);
+  const may = useRef(props.mayTakeKeys);
+  may.current = props.mayTakeKeys;
+  const takesKeys = useCallback(() => (may.current?.() ?? true) && (opens.current || mayTakeKeys(document.activeElement, from.current)), []);
   return (
     <>
       <AsksTrust model={model} c={c} run={run} beside />

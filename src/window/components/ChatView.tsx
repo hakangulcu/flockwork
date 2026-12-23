@@ -2,7 +2,7 @@
 // know now, whatever tab is open, the tab, and the foot.
 import type { Chat, Id, WindowCommandBody } from '../../shared/protocol';
 import { LOCAL_CONTEXT_BLOCK_PCT, LOCAL_CONTEXT_WARN_PCT } from '../../shared/local';
-import { alertsOf, nowOf } from '../chatNow';
+import { OPEN_TERMINAL, alertsOf, nowOf } from '../chatNow';
 import { Model, isWorking } from '../model';
 import { sameWorkOf } from '../sameWork';
 import type { Connection } from '../state/client';
@@ -90,7 +90,7 @@ export function ChatView(props: ChatViewProps) {
           </>
         )}
       </PanelHead>
-      <Know model={model} c={c} run={run} goOn={props.goOn} />
+      <Know model={model} c={c} run={run} goOn={props.goOn} inTerminal={tab === 'terminal'} onTerminal={() => props.onTab('terminal')} />
       {!(tab === 'terminal' && hasScreen(model, c)) && <AsksTrust model={model} c={c} run={run} />}
       <div className="cp-body" role="tabpanel" id={`view-${c.id}`} aria-label={TABS[tab]}>
         {show()}
@@ -124,16 +124,22 @@ function ToDo({ model, c, run }: { model: Model; c: Chat; run: Run }) {
   }
 }
 
-// What the user must know now: nothing of it hides in the menu, and nothing stands here on a usual day.
-export function Know({ model, c, run, goOn }: { model: Model; c: Chat; run: Run; goOn: GoOn }) {
+// What the user must know now: nothing of it hides in the menu, and nothing stands here on a usual day. inTerminal: that shows,
+// and what waits there stands under it (doingNow).
+export function Know({ model, c, run, goOn, inTerminal, onTerminal }: { model: Model; c: Chat; run: Run; goOn: GoOn; inTerminal: boolean; onTerminal(): void }) {
+  const alerts = alertsOf(model, c).filter((x) => !(inTerminal && x.key === 'screen'));
   return (
     <div className="cp-know">
-      {alertsOf(model, c).map((x) => (
+      {alerts.map((x) => (
         <MessageBar
           key={x.key}
           tone={x.tone}
           actions={
-            (x.key === 'crashed' || x.key === 'limit') &&
+            x.key === 'screen' ? (
+              <RequestButton requestKey={`${c.id}:terminal`} small kind="filled" onPress={onTerminal}>
+                {OPEN_TERMINAL}
+              </RequestButton>
+            ) : (x.key === 'crashed' || x.key === 'limit') &&
             nowOf(model, c) && (
               <>
                 <ToDo model={model} c={c} run={run} />

@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import type { Chat, TranscriptItem } from '../../../../shared/protocol';
 import { stateDay, type StateDay } from '../../../demo/map-states';
 import { Model } from '../../../model';
+import { wantsTerminal } from '../../../state/opened';
 import { overChat } from './Over';
 import { overOf, stillTold, type OverActs, type Told } from './state';
 
@@ -77,6 +78,16 @@ it('one chat of a project asks for his trust in all of it, with the folder whole
   sight.whole = false;
   expect(html('s', true)).toBe('<div class="ov" data-is="asks"><p class="ov-text ov-folded">Trust the project Shop?</p></div>');
   expect(html('u')).toBe('');
+});
+
+it('a chat whose CLI asks in its terminal says so, and its button leads into that', () => {
+  const day = stateDay('asks', NOW);
+  day.app.chats = day.app.chats.map((c): Chat => (c.id === 's' ? { ...c, state: 'starting', step: null, screenWaits: 'It has not started yet.' } : c));
+  const { did, over } = actsOf(day);
+  expect(over('s')).toMatchObject({ tone: 'asks', word: 'Waits in its terminal', text: 'It has not started yet.' });
+  press(over('s'), 'Open its terminal');
+  expect(did.mock.calls).toEqual([['onOpenChat', 's']]);
+  expect([wantsTerminal('s'), wantsTerminal('s')]).toEqual([true, false]); // the keys go there once
 });
 
 it('a chat at its limit says what is used up until when, and that it goes on by itself only where the rules let it', () => {

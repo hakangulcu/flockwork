@@ -1,14 +1,17 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import type { AppState, Chat, ChatAgent, Message, PartOf, TranscriptEvent } from '../../shared/protocol';
 import { Model } from '../model';
+import { composerOf, setDraft } from '../state/drafts';
 import { aroundOf, isSilent, standsOf } from './around';
+import { ChatSide } from './ChatSide';
 import { TeamSide } from './ListSide';
 import { countOf, lettersOf, lineOf } from './letters';
 import type { SideProps } from './parts';
 import { back, begin, further, shownOf, still } from './path';
 import { projectOf, type Thing } from './thing';
+import { UNTURNED, turnOf } from './turn';
 
 const NOW = Date.parse('2026-12-22T14:00:00Z');
 const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
@@ -97,4 +100,39 @@ test('the line under the title of a team says only what the title does not say',
   expect(under('18 finished', over)).toBe('8 finished · 1 stopped');
   expect(under('2 agents', [...some(1, 'working'), ...some(1, 'done')])).toBe('1 at work · 1 finished');
   expect(under('Fault hunt, find', over)).toBe('9 agents · 8 finished · 1 stopped');
+});
+
+test('a side turns to the terminal while the chat waits there, not while he writes to it, and back only after the last of several questions', () => {
+  const go = (steps: [number, waits: boolean, writes?: boolean][], from = UNTURNED) => {
+    let t = from;
+    return steps.map(([now, waits, writes = false]) => (t = turnOf(t, { waits, writes, now })).by);
+  };
+  // Four menus in a row, with half a second and more between them.
+  expect(go([[0, false], [100, true], [900, false], [1_500, true], [3_000, false], [4_900, true], [5_000, false], [6_000, true], [6_100, false], [7_900, false], [8_000, false]])).toEqual([null, 'app', 'app', 'app', 'app', 'app', 'app', 'app', 'app', 'app', null]);
+  // One comes while he types; with his Enter the words are gone, and the side turns only now.
+  expect(go([[100, true, true], [5_000, true, true], [6_000, true]])).toEqual([null, null, 'app']);
+  // He turned it himself: it stays so, also at the next question.
+  expect(go([[100, true], [500, false], [1_000, true], [5_000, false]], { by: 'him', at: 0 })).toEqual(['him', 'him', 'him', null]);
+});
+
+test('a side that waits in its terminal says so once, and names the tab', () => {
+  vi.stubGlobal('document', { activeElement: null });
+  vi.stubGlobal('ResizeObserver', class {});
+  const says = 'It has not started yet. It may ask something first; your message goes in after that.';
+  const c = chat('waits', { state: 'starting', runs: 'screen', accountId: 'acc', cwd: '/x', screenWaits: says });
+  const accounts = [{ id: 'acc', name: 'Work', provider: 'claude', look: { color: 'blue', icon: 'person' }, models: [] }] as unknown as AppState['accounts'];
+  const drawn = () => {
+    const s = { model: modelOf({ chats: [c], accounts, ownScreen: { claude: true, gemini: true } as AppState['ownScreen'] }), room: [300, 900], width: 460, draft: null, tasks: {} } as unknown as SideProps;
+    const html = renderToStaticMarkup(createElement(ChatSide, { s, thing: { kind: 'chat', id: c.id }, c }));
+    return { text: html.replace(/ (?:title|aria-label)="[^"]*"/g, '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' '), face: /aria-pressed="true"[^>]*>(Chat|Terminal)/.exec(html)?.[1] };
+  };
+  const terminal = drawn();
+  expect([terminal.face, terminal.text.split(says).length - 1]).toEqual(['Terminal', 1]);
+  expect(terminal.text).toContain(`Waits for you here. ${says}`);
+  setDraft(composerOf(c.id), 'half a sen');
+  const written = drawn();
+  setDraft(composerOf(c.id), null);
+  expect([written.face, written.text.split(says).length - 1]).toEqual(['Chat', 1]);
+  expect(written.text).toMatch(/Open its terminal .*Waits in its terminal /);
+  vi.unstubAllGlobals();
 });

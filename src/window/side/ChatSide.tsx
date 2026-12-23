@@ -11,12 +11,14 @@ import { Screen, hasScreen, useFollowed } from '../components/Screen';
 import { IconButton } from '../components/parts';
 import { AsksTrust } from '../components/Trust';
 import { ago } from '../model';
-import { openedByHim } from '../state/opened';
+import { writesTo } from '../state/drafts';
+import { openedByHim, wantsTerminal } from '../state/opened';
 import { useSession } from '../state/session';
 import { aroundOf, placeOf } from './around';
 import { Frame, OnAccount, Words, type SideProps } from './parts';
 import { lineIn } from './places';
 import type { Thing } from './thing';
+import { UNTURNED, turnOf } from './turn';
 
 type Face = 'chat' | 'terminal';
 
@@ -24,11 +26,24 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
   const { model, run } = s;
   const [chosen, setChosen] = useSession<Face>('side:face', 'chat'); // what he chose last holds for the next chat
   const screen = hasScreen(model, c);
-  // One that asks for his trust opens on its screen: there he sees what it asks. Until he turns it.
-  const [shown, setShown] = useState({ id: c.id, asks: !!c.asksTrust });
-  if (shown.id !== c.id) setShown({ id: c.id, asks: !!c.asksTrust });
-  const face: Face = screen && thing.seq === undefined ? (shown.asks ? 'terminal' : chosen) : 'chat';
+  // One that waits in its terminal shows that by itself (turn.ts), but does not get the keys with it: his next Enter would answer
+  // a question that he has not read. They go there when he turns to it, or presses "Open its terminal".
+  const waits = screen && !!(c.screenWaits || c.asksTrust);
   const both = s.whole && screen;
+  const draft = s.draft?.chatId === c.id ? s.draft.text : '';
+  const [, draw] = useState(0);
+  const state = useRef({ id: c.id, turn: UNTURNED, keys: false }); // keys: he gave them to the terminal
+  const look = () => {
+    if (state.current.id !== c.id || (both && state.current.turn.by === 'app')) state.current = { id: c.id, turn: UNTURNED, keys: false };
+    const now = state.current;
+    const { by } = now.turn;
+    now.turn = turnOf(now.turn, { waits, writes: both || thing.seq !== undefined || !!draft || writesTo(c.id), now: Date.now() });
+    if (!by && now.turn.by) now.keys = false;
+    return now.turn.by !== by;
+  };
+  look();
+  const { by } = state.current.turn;
+  const face: Face = screen && thing.seq === undefined ? (by === 'app' ? 'terminal' : chosen) : 'chat';
   // The terminal starts when he turns to it, and then goes on behind the conversation.
   const [met, setMet] = useState(false);
   const terminal = screen && (met || both || face === 'terminal');
@@ -40,17 +55,45 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
   const turn = (to: Face) => {
     if (to === 'terminal') openedByHim(c.id);
     setChosen(to);
-    setShown({ id: c.id, asks: false });
+    Object.assign(state.current, { turn: { by: waits || by ? 'him' : null, at: Date.now() }, keys: to === 'terminal' });
+    keysTo.current = to;
+    draw((n) => n + 1);
     if (thing.seq !== undefined) s.onGo({ kind: 'chat', id: c.id });
   };
 
-  // The face that he turned to has the keys, except when it opened with this chat: then its own field takes them.
+  // To answer there: what he chose for the next chat stays, and the side goes back after it.
+  const toTerminal = () => {
+    openedByHim(c.id);
+    if (both) return box.current!.querySelector<HTMLElement>('.xterm-helper-textarea')?.focus({ preventScroll: true });
+    Object.assign(state.current, { turn: { by: 'app', at: Date.now() }, keys: true });
+    keysTo.current = 'terminal';
+    draw((n) => n + 1);
+    if (thing.seq !== undefined) s.onGo({ kind: 'chat', id: c.id });
+  };
+  useEffect(() => {
+    const again = () => {
+      if (wantsTerminal(c.id)) toTerminal();
+      else if (look()) draw((n) => n + 1);
+    };
+    again();
+    if (!waits && !by) return;
+    const timer = setInterval(again, 250);
+    return () => clearInterval(timer);
+  });
+
+  // The face that he turned to has the keys, except when it opened with this chat: then its own field takes them. When it turned by
+  // itself, only what had them here and is hidden now gives them on: beside the terminal, not into it.
+  const keysTo = useRef<Face | null>(null);
   const was = useRef(face);
   useLayoutEffect(() => {
-    if (was.current === face) return;
+    const turned = was.current !== face;
     was.current = face;
-    box.current?.querySelector<HTMLElement>(face === 'terminal' ? '.xterm-helper-textarea' : '.say textarea')?.focus({ preventScroll: true });
-  }, [face]);
+    const byHim = keysTo.current === face;
+    keysTo.current = null;
+    const at = document.activeElement;
+    if (!byHim && (!turned || both || !(!at || at === document.body || box.current!.contains(at)))) return;
+    box.current!.querySelector<HTMLElement>(face === 'chat' ? '.say textarea' : byHim ? '.xterm-helper-textarea' : '.s-term')?.focus({ preventScroll: true });
+  });
 
   // Cmd+T turns it, also from inside the CLI: the one key that the window takes from it.
   const flip = useRef(() => {});
@@ -71,8 +114,8 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
     return () => removeEventListener('keydown', key, true);
   }, [screen]);
 
+  const asks = waits || by === 'app'; // nothing of the app's goes into its line, and no key by itself
   const own = face === 'terminal' && !both; // the terminal has the questions and the prompt itself
-  const draft = s.draft?.chatId === c.id ? s.draft.text : '';
   return (
     <Frame
       s={s}
@@ -98,13 +141,13 @@ export function ChatSide({ s, thing, c }: { s: SideProps; thing: Extract<Thing, 
           <Conversation key={thing.seq ?? ''} model={model} c={c} run={run} place={thing.seq} mem={lineIn({ kind: 'chat', id: c.id })} onGo={s.onGo} />
         </div>
         {terminal && (
-          <div className="s-term" hidden={!own && !both} aria-label={`The terminal of ${nameOf(c)}`}>
-            <Screen model={model} c={c} run={run} rests={rests} draft={own ? draft : ''} onDrafted={s.onDrafted} onAnswered={s.onAnswered}>
+          <div className="s-term" tabIndex={-1} hidden={!own && !both} aria-label={`The terminal of ${nameOf(c)}`} onKeyDownCapture={() => (state.current.turn = { ...state.current.turn, at: Date.now() })}>
+            <Screen model={model} c={c} run={run} rests={rests} draft={own && !asks ? draft : ''} onDrafted={s.onDrafted} onAnswered={s.onAnswered} mayTakeKeys={() => state.current.keys || !asks}>
               <p className="s-none">What it said and did stands in the chat.</p>
             </Screen>
           </div>
         )}
-        <Know model={model} c={c} run={run} goOn={s.goOn} />
+        <Know model={model} c={c} run={run} goOn={s.goOn} inTerminal={own} onTerminal={toTerminal} />
         <AskedThere {...{ s, c }} />
         {!own && !both && c.asksTrust && (
           <div className="s-asks">
