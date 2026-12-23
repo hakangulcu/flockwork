@@ -7,7 +7,7 @@ import { agentCurve, at, half, moved, winged } from './paths';
 import { frames, stand, talkRooms } from '../hands/places';
 import { layNames } from './names';
 import { width, wrap } from './text';
-import { AGAIN, askers, when, doneIn, newest, parts, plural, stateOf } from './world';
+import { AGAIN, askers, when, doneIn, nameLines, newest, parts, plural, stateOf } from './world';
 
 /* ---------- a card and its words ---------- */
 
@@ -20,7 +20,8 @@ function cardOf(m: Model, c: Chat): Card {
   const most = level(m, 'say');
   const lines = (i: number) => (c.says[i] ? whole(m, c.says[i].text, room) : []);
   const [name, about] = parts(c);
-  let nm = wrap(m, name, one(m, 'type-name'), 600, room, 4);
+  const named = (most: number) => nameLines(c, name, (s) => wrap(m, s, one(m, 'type-name'), 600, room, most));
+  let nm = named(4);
   let ab = about && c.asks === null ? wrap(m, about, size, 400, room, m.level < 2 ? 2 : 1) : [];
   const last = c.says.length - 1;
   const close = brisk(m, c);
@@ -66,9 +67,9 @@ function cardOf(m: Model, c: Chat): Card {
     () => (ab = ab.length ? wrap(m, about, size, 400, room, 1) : ab),
     () => (end = ''),
     () => (ab = []),
-    () => (nm = wrap(m, name, one(m, 'type-name'), 600, room, 2)),
+    () => (nm = named(2)),
     () => rows > most && ([rows, say] = [most, say.length > most ? wrap(m, say.join(' '), size, 400, room, most) : say]),
-    () => (nm = wrap(m, name, one(m, 'type-name'), 600, room, 1)),
+    () => (nm = named(1)),
   ];
   for (const go of less) if (high() > one(m, 'card-h') * Z) go();
   return { h: high(), st, n, name: nm, about: ab, say, end, foot };

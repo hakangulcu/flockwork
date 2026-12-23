@@ -73,6 +73,7 @@ export function meets(line: Line, b: Box, by: number, own?: Line): boolean {
   for (let i = 0; i < x.length; i++) if (x[i]! > x0 && x[i]! < x1 && y[i]! > y0 && y[i]! < y1 && !(own && runsOn(pointsOf(own), x[i]!, y[i]!))) return true;
   return false;
 }
+export const longOf = (line: Line): number => pointsOf(line).far.at(-1)!;
 export function along(line: Line, u: number): [x: number, y: number] {
   const { x, y, far } = pointsOf(line);
   const to = u * far[far.length - 1]!;

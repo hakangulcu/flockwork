@@ -9,11 +9,12 @@ import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-da
 import { canName, spread } from './calm';
 import { BUNCH, carry, dropped, frames, ground, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
 import { along, moreNames, stay, stays, whole } from '../hands/view';
-import { byHand, fit, hasButtons, look, pan, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
+import { byHand, fit, hasButtons, look, pan, resized, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
 import { canAnswer, closes, isClear, outside, seat } from './edge';
 import { meets } from './beside';
 import { layout, sized } from './layout';
-import { COLOURS, newModel, valuesOf, type Chat, type Model, type Talk } from './model';
+import { hasDot, nameOf } from './names';
+import { COLOURS, NAMES, newModel, valuesOf, type Chat, type Model, type Talk } from './model';
 import { paint, type Palette } from './paint';
 import { farKey, farY } from './beyond';
 import { at, half, leadCurves, talkCurves, type Curve } from './paths';
@@ -58,6 +59,7 @@ function drawnAs(m: Model) {
   const covered: string[] = [];
   let card: [number, number, number, number] | null = null;
   const lines: { colour: string; points: [number, number][] }[] = [];
+  const dots: [x: number, y: number, r: number, colour: string][] = [];
   let path: [number, number][] = [];
   const g = {
     font: '',
@@ -75,6 +77,7 @@ function drawnAs(m: Model) {
         path.push([u ** 3 * x0 + 3 * u * u * t * a + 3 * u * t * t * c + t ** 3 * x, u ** 3 * y0 + 3 * u * u * t * b + 3 * u * t * t * d + t ** 3 * y]);
       }
     },
+    arc: (x: number, y: number, r: number) => dots.push([x, y, r, g.fillStyle]),
     roundRect: (x: number, y: number, w: number, h: number) => (card = [x, y, x + w, y + h]),
     fill() {
       if (card && g.fillStyle === 'card') for (const a of words) if (a.x0 < card[2] && a.x1 > card[0] && a.y0 < card[3] && a.y1 > card[1]) covered.push(a.s);
@@ -94,7 +97,7 @@ function drawnAs(m: Model) {
   };
   const all = new Proxy(g, { get: (o, key) => (key in o ? o[key as keyof typeof o] : () => {}), set: (o, key, v) => Reflect.set(o, key, v) });
   paint(m, all as unknown as CanvasRenderingContext2D, colours, 1, false);
-  return { words, lines, covered };
+  return { words, lines, covered, dots };
 }
 
 const DAYS: Case[] = ['swarm', 'alone', 'four', 'many', 'led', 'rest', 'three', 'stress'];
@@ -1540,6 +1543,7 @@ it('by names a card that he put above his group stays above it, and the name of 
     const seen = words.filter((q) => ['Payments', 'Storage'].includes(q.s));
     expect(seen.length).toBeGreaterThan(0);
     for (const word of seen) {
+      expect(words.find((q) => q.y1 > word.y0 && q.y0 < word.y1 && Math.abs(q.x0 - word.x1 - 12) < 2)?.s).toMatch(/^2 chats/);
       expect(word.size).toBeGreaterThanOrEqual(12);
       expect(lines.filter((l) => l.points.some(([x, y]) => x > word.x0 && x < word.x1 && y > word.y0 + 1 && y < word.y1 - 1)).map((l) => l.colour)).toEqual([]);
       expect(m.hits.find(([q]) => q === BUNCH + (word.s === 'Payments' ? 'g' : 'h'))![4] * m.k).toBeGreaterThanOrEqual(24);
@@ -1943,20 +1947,25 @@ it('the map ends as at rest with a chat open at the side and after he answered o
 const cardsOf = (m: Model) => m.chats.map((c) => [c.x - half(m), c.y - c.h! / 2, c.x + half(m), c.y + c.h! / 2] as const);
 it.each([[1440, 900], [2324, 1189]])('Fit shows all 25 chats by their whole names and what he has to know, and no card lies on another one: %i x %i', (w, h) => {
   const day = crowd(25, { n2: 2, n19: 30 });
-  const names = ['Move orders to Postgres', 'Tidy the release script', 'Test the search on a slow network'];
-  day.app.chats = day.app.chats.map((c, i) => (names[i % 5] ? { ...c, name: names[i % 5]! } : c));
+  const names = ['Move orders to Postgres', 'Tidy the release script', 'Fault hunt: write the failing tests', 'Fault hunt: read them'];
+  day.app.chats = day.app.chats.map((c, i) => ({ ...c, ...(names[i % 5] && { name: names[i % 5]! }), ...(c.state !== 'needs_permission' && { state: i % 3 ? ('idle' as const) : ('working' as const) }) }));
   const m = crowded(day, w, h);
   put(m, day, { n5: { x: 400, y: 0 }, n9: { x: -500, y: 300 } });
   expect(m.cut).toBe(true);
   fit(m);
   rest(m);
   m.alive = false;
-  const { words } = drawn(m);
+  const { words, dots } = drawn(m);
   expect([outside(m), twice(words), words.filter((q) => q.size < 12 || q.y0 < m.top.bottom + 18 - 1 || q.y1 > h - 100).map((q) => q.s)]).toEqual([[], [], []]);
   for (const c of m.chats) {
     const own = words.filter((q) => q.x0 > (c.x - half(m)) * m.k + m.tx && q.x1 < (c.x + half(m)) * m.k + m.tx && Math.abs((q.y0 + q.y1) / 2 - c.y * m.k - m.ty) < (c.h! / 2) * m.k).map((q) => q.s);
     expect(own.join(' ')).toBe([c.name, c.asks !== null ? 'asks you' : c.agents.length ? '3 at work' : ''].filter(Boolean).join(' '));
   }
+  // A dot at the right of the name says who is at work.
+  const [x1, y0] = [(c: Chat) => (c.x + half(m)) * m.k + m.tx, (c: Chat) => (c.y - c.h! / 2) * m.k + m.ty];
+  const dotted = m.chats.filter((c) => dots.some(([x, y, r, colour]) => colour === 'ink' && x + r < x1(c) && x > x1(c) - 20 && y - r > y0(c) && y < y0(c) + 20));
+  expect(dotted).toEqual(m.chats.filter((c) => c.t.st.text === 'At work'));
+  expect([dotted.length > 3, dotted.length < 20]).toEqual([true, true]);
   const cards = cardsOf(m);
   expect(cards.flatMap((a, i) => cards.slice(i + 1).filter((b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]))).toEqual([]);
   const ys = m.roots.map((c) => c.y);
@@ -2120,6 +2129,98 @@ it('a card let go in the view by names: on a group it is in it, on free ground i
   expect(spots()).toEqual(before);
 });
 
+it('chats whose names begin the same way are told apart: by names, in the size of reading and where others speak of them', () => {
+  const names = ['Fault hunt', 'Fault hunt: find it in the importer', 'Fault hunt: reproduce', 'Compare the tables of the old shop: orders', 'Compare the tables of the old shop: refunds', 'Print: one page'];
+  const day = crowd(12, { n1: 5, n2: 30, n3: 3, n4: 2 });
+  day.app.chats = day.app.chats.map((c, i) => ({ ...c, name: names[i] ?? c.name }));
+  const m = crowded(day, 1440, 700);
+  const chats = names.map((name) => m.chats.find((c) => c.name === name)!);
+  const said = (c: Chat) => c.t.name.join(' ');
+  expect(new Set(chats.map(said)).size).toBe(names.length);
+  for (const [i, end] of [[1, 'importer'], [2, 'reproduce'], [3, 'rders'], [4, 'efunds']] as const) {
+    expect([said(chats[i]!), said(chats[i]!).endsWith(end)]).toEqual([expect.anything(), true]);
+    expect([short(chats[i]!), short(chats[i]!).endsWith(end)]).toEqual([expect.anything(), true]);
+  }
+  expect([said(chats[0]!), said(chats[5]!), short(chats[5]!)]).toEqual(['Fault hunt', 'Print', 'Print']); // that one is alone with its name
+  fit(m);
+  rest(m);
+  expect(new Set(chats.map((c) => nameOf(m, c).join(' '))).size).toBe(names.length);
+  expect(nameOf(m, chats[5]!)).toEqual(['Print: one page']);
+});
+
+it('red is only the last bend of the line to a chat that failed, also when he moved it, by names and in the size of reading', () => {
+  const day = crowd(9, {});
+  day.app.chats = day.app.chats.map((c) => ({ ...c, parentId: null, ...(c.id === 'n2' && { state: 'crashed' as const }) }));
+  const m = crowded(day, 1440, 700);
+  const c = m.byId.get('n2') as Chat;
+  const red = () => drawn(m).lines.filter((l) => l.colour === 'failed').flatMap((l) => l.points.map(([, y]) => Math.abs(y - c.y * m.k - m.ty)));
+  for (const places of [{}, { n2: { x: 0, y: 900 } }] as Places[]) {
+    put(m, day, places);
+    for (const names of [false, true]) {
+      if (names) fit(m);
+      rest(m);
+      byHand(m);
+      m.ty = 350 - c.y * m.k;
+      const far = red();
+      expect([names, c.away, far.length > 0, Math.max(...far) <= 24 / Math.min(1, m.byName ? NAMES : 1)]).toEqual([names, !!places.n2, true, true]);
+      [m.byName, m.auto] = [null, true];
+      rest(m);
+    }
+  }
+});
+
+it('by names a talk is drawn only when both cards stand there; its line answers from one card to the other, also in the size of reading', () => {
+  const day = crowd(25, {});
+  const like = day.app.messages[0]!;
+  day.app.messages = [...day.app.messages, ...[['n1', 'n3'], ['n5', 'n22'], ['n9', 'n18'], ['n0', 'n24']].map(([from, to], i) => ({ ...like, id: `t${i}`, from: from!, to: to!, at: new Date(NOW - (i + 1) * 60_000).toISOString() }))];
+  let [answered, away] = [0, 0];
+  for (const [h, names] of [[900, false], [900, true], [520, true]] as const) {
+    const m = crowded(day, 1440, h);
+    if (names) fit(m);
+    rest(m);
+    m.alive = false;
+    drawn(m);
+    for (const { t } of known(m).now!.lines) {
+      const line = known(m).lines.get(t.key);
+      if (!line) continue;
+      const least = names ? Math.min(t.a.inside, t.b.inside) : Math.max(t.a.inside, t.b.inside);
+      if (least < 0.5) {
+        away++;
+        expect([t.key, m.hits.some(([id]) => id === t.key)]).toEqual([t.key, false]);
+        continue;
+      }
+      // What lies over the line answers for itself.
+      const { way } = line;
+      const free = way.flatMap((s) => Array.from({ length: 60 }, (_, i) => at(s, i / 60) as [number, number])).filter(([x, y]) => [way[0]!.slice(0, 2), way.at(-1)!.slice(6)].every(([a, b]) => Math.hypot(x - a!, y - b!) > 12 / (names ? NAMES : 1)));
+      expect([names, t.key, free.filter(([x, y]) => pressed(m, x, y) === undefined)]).toEqual([names, t.key, []]);
+      answered += free.length;
+    }
+  }
+  expect([answered > 300, away > 1]).toEqual([true, true]);
+});
+
+it('where the line of a talk runs behind the card of another chat, all of that card is the card: its words and where its buttons stand', () => {
+  const day = crowd(9, { n2: 5 });
+  day.app.chats = day.app.chats.map((c) => ({ ...c, agents: [] }));
+  day.app.messages = [{ ...day.app.messages[0]!, id: 't', from: 'n0', to: 'n8' }];
+  for (const names of [false, true]) {
+    const m = crowded(day, 1440, 900);
+    if (names) fit(m);
+    rest(m);
+    m.alive = false;
+    drawn(m);
+    const [a, b, c] = ['n0', 'n8', 'n2'].map((id) => m.byId.get(id) as Chat) as [Chat, Chat, Chat];
+    // Nothing goes around it here: the two stand at both sides of the window, it is laid on the middle of their line, all others are away.
+    for (const q of m.chats) q.x -= 9000;
+    for (const [q, x] of [[a, 260], [c, 720], [b, 1180]] as const) [q.x, q.y] = [(x - m.tx) / m.k, (450 - m.ty) / m.k];
+    drawnAs(m);
+    const [H, h] = [half(m), c.h! / 2];
+    const behind = m.hits.filter(([id, x, y, w, high]) => id === 'n0|n8' && x < c.x + H && x + w > c.x - H && y < c.y + h && y + high > c.y - h);
+    const points = Array.from({ length: 41 * 41 }, (_, i) => [c.x - H + 1 + ((i % 41) / 40) * (2 * H - 2), c.y - h + 1 + (Math.floor(i / 41) / 40) * (2 * h - 2)] as const);
+    expect([names, behind.length > 0, [...new Set(points.map(([x, y]) => pressed(m, x, y)))]]).toEqual([names, true, ['n2']]);
+  }
+});
+
 it('more names can be had only where an agent at work in the window has none, and they never change the size', () => {
   const many = (n: number, works: number): Day => {
     const day = crowd(n, {});
@@ -2152,6 +2253,77 @@ it('more names can be had only where an agent at work in the window has none, an
   }
 });
 
+it('in another window a view that the app chose goes back to rest once all of the map can be read there; one that he moved stays, and Fit decides for the window as it is now', () => {
+  const [small, large] = [[1054, 739], [2324, 1189]] as const;
+  const to = (m: Model, [w, h]: readonly [number, number]) => {
+    sized(m, w, h);
+    resized(m);
+    rest(m);
+    m.alive = false;
+    drawn(m);
+  };
+  const day = crowd(9, { n8: 2 });
+  // Two that begin alike, so each stands there with its whole name, in two lines, and a dot behind the name of one at work.
+  const names: Record<string, string> = { n4: 'Fault hunt: find what is slow', n5: 'Fault hunt: write the tests first' };
+  day.app.chats = day.app.chats.map((c) => ({ ...c, name: names[c.id] ?? c.name, ...(c.id === 'n5' ? { state: 'working' as const } : {}) }));
+  const fresh = (d: Day, [w, h]: readonly [number, number]) => crowded(d, w, h);
+  const still = fresh(day, small); // at rest all the time
+  to(still, large);
+  const whole = view(still);
+  const pressed = (d: Day) => {
+    const m = fresh(d, small);
+    expect(m.cut).toBe(true);
+    slideTo(m, outside(m)[0]!.edge);
+    rest(m);
+    return m;
+  };
+  const m = pressed(day);
+  to(m, large);
+  expect([m.cut, m.auto, outside(m), view(m)]).toEqual([false, true, [], whole]);
+  // The same with a chat open at the side, and after he shut it.
+  const side = fresh(day, small);
+  show(side, 'n1', 500);
+  rest(side);
+  expect(side.back).not.toBeNull();
+  to(side, large);
+  unreveal(side);
+  rest(side);
+  expect([side.cut, view(side)]).toEqual([false, whole]);
+  // Still too much for the larger window: what he pressed stays.
+  const many = pressed(crowd(60, { n2: 2 }));
+  const was = view(many);
+  to(many, large);
+  expect([many.cut, many.chosen, view(many)]).toEqual([true, true, was]);
+
+  for (const [from, at] of [[small, large], [large, small]] as const)
+    for (const by of ['Fit', 'a pinch', 'Fit among the names'] as const) {
+      const h = fresh(day, from);
+      if (by === 'Fit among the names') {
+        if (from === large) continue; // there are none
+        fit(h);
+        rest(h);
+      }
+      pan(h, 40, 30);
+      const his = view(h);
+      to(h, at);
+      expect([by, view(h), h.auto]).toEqual([by, his, false]);
+      h.clock += 1000;
+      if (by === 'a pinch') zoomAt(h, 500, 400, 0.2);
+      else fit(h);
+      rest(h);
+      expect([by, at[0], h.byName !== null, h.cut, h.auto]).toEqual([by, at[0], at === small, at === small, true]);
+      if (at === large) expect(view(h)).toEqual(whole);
+      h.alive = false;
+      const { words } = drawn(h);
+      for (const id in names) {
+        const c = h.byId.get(id) as Chat;
+        const lines = at === large ? c.t.name : nameOf(h, c);
+        expect([by, id, lines.join(' '), lines.length > 1 || at === large, lines.filter((l) => !words.some((q) => q.s === l))]).toEqual([by, id, names[id], true, []]);
+      }
+      expect([outside(h), hasDot(h.byId.get('n5') as Chat)]).toEqual([[], true]);
+    }
+});
+
 /* ---------- the words on the lines ---------- */
 
 // Chats a, b, … of his, the others led by the second one; who said what to whom, and how many minutes ago.
@@ -2166,7 +2338,7 @@ const spoken = (his: string, led: string, said: readonly Said[]): Day => {
   const messages = said.map(([from, to, min, text, asks], i): Message => ({ id: `m${i}`, from, to, kind: from === 'user' ? 'user' : asks ? 'ask' : 'tell', text, replyTo: null, status: 'delivered', reason: null, at: at(min) })).sort((x, y) => (x.at < y.at ? -1 : 1));
   return { ...day, app: { ...day.app, tasks: [], chats, messages }, transcripts: {} };
 };
-const faults = (d: ReturnType<typeof drawnAs>): string[] => [
+const faults = (d: Omit<ReturnType<typeof drawnAs>, 'dots'>): string[] => [
   ...d.covered.map((s) => `${s} under a card`),
   ...twice(d.words),
   ...d.lines.flatMap((l) => d.words.filter((w) => w.s !== 'You' && l.points.some(([x, y]) => x > w.x0 && x < w.x1 && y > w.y0 + 1 && y < w.y1 - 1)).map((w) => `${w.s} on a line`)),
@@ -2272,7 +2444,7 @@ const mute = (m: Model): string[] => {
   const { words } = drawn(m);
   const inside = (x: number, y: number) => [x * m.k + m.tx, y * m.k + m.ty].every((v, i) => v > 30 && v < (i ? m.VH : m.VW) - 30);
   const reads = (all: Word[], t: Talk) => all.map((w) => w.s).join(' ').includes(latest(t)!.text);
-  const at = [...known(m).now!.tips.values()].filter(({ t }) => Math.max(t.a.inside, t.b.inside) >= 0.5 && (known(m).lines.get(t.key)?.way ?? []).some((s) => inside(...middle(s))) && !reads(words, t));
+  const at = [...known(m).now!.tips.values()].filter(({ t }) => (m.byName ? Math.min : Math.max)(t.a.inside, t.b.inside) >= 0.5 && (known(m).lines.get(t.key)?.way ?? []).some((s) => inside(...middle(s))) && !reads(words, t));
   const out = known(m).now!.blocks.filter((b) => b.of !== 'you' && !words.some((w) => w.s === b.rows[0]!.s)).flatMap((b) => {
     const [x, y] = [(b.box[0] + b.box[2]) / 2, (b.box[1] + b.box[3]) / 2];
     const line = known(m).lines.get(b.of);

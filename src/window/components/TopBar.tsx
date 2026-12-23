@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Id, Project } from '../../shared/protocol';
 import type { Model } from '../model';
 import { moved } from '../state/tabs';
+import { keepInSight } from './openTab';
 import { Button, IconButton, Menu, MenuButton, Sign, type MenuItem } from './parts';
 import './topbar.css';
 import { projectItems } from '../calm/find/ThingMenus';
@@ -67,6 +68,10 @@ export function TopBar(props: {
   const now = useRef(props);
   now.current = props;
 
+  const follows = useRef(true); // the row keeps the open tab in sight
+  const bring = useRef(() => {});
+  bring.current = () => list.current!.querySelector(held ? `[data-tab="${CSS.escape(held)}"]` : '[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+
   const names = projects.map((p) => p.name + p.needs).join('\n');
   useLayoutEffect(() => {
     const el = list.current!;
@@ -79,17 +84,12 @@ export function TopBar(props: {
       setCut(out.map((t) => t.dataset.tab ?? t.textContent).join('\n'));
     };
     look();
-    const ro = new ResizeObserver(look);
-    ro.observe(el);
-    el.addEventListener('scroll', look, { passive: true });
-    return () => {
-      ro.disconnect();
-      el.removeEventListener('scroll', look);
-    };
+    return keepInSight(el, follows, () => bring.current(), look);
   }, [names]);
   const order = projects.map((p) => p.id).join();
   useLayoutEffect(() => {
-    list.current!.querySelector(held ? `[data-tab="${CSS.escape(held)}"]` : '[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    follows.current = true;
+    bring.current();
   }, [at, over, order, held]);
 
   // To the place of the one beside it, as long as that is one of the same kind.
