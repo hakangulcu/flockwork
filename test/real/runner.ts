@@ -151,29 +151,10 @@ export class Runner {
     return [...this.terminals].map((t) => t.pid);
   }
 
-  // Every chat of the run, also one whose CLI is still starting, and again until none works. What the app cannot stop, a
-  // signal ends.
   private async stopAll(): Promise<void> {
-    const { seen, link, processes, app } = this.deps;
     this.closeTerminals();
-    const own = () => [...seen.chats.values()].filter((c) => !c.found);
-    const errors = new Map<Id, string>();
-    const stop = (c: Chat) =>
-      Promise.race([
-        link.send({ type: 'stop_chat', chatId: c.id }).then(
-          () => void errors.delete(c.id),
-          (err: unknown) => void errors.set(c.id, messageOf(err)),
-        ),
-        nap(5_000),
-      ]);
-    const works = () => own().filter((c) => c.runs || c.stopping || !['stopped', 'crashed'].includes(c.state));
-    let left = own();
-    for (const until = Date.now() + (this.deps.stopMs ?? STOP_MS); (left.length || this.opening) && Date.now() < until && !this.engineGone; left = works()) {
-      await Promise.all(left.map(stop));
-      await nap(300);
-    }
-    if (!this.engineGone) for (const c of left) this.notStopped.push(`"${c.name}" (${c.state}): ${errors.get(c.id) ?? 'the app did not say why'}`);
-    const { forced } = await processes.end(left.length ? 0 : 8_000, app.engine?.pid);
+    const { notStopped, forced } = await stopChats(this.deps, () => this.opening, () => this.engineGone);
+    this.notStopped.push(...notStopped);
     this.forced.push(...forced);
   }
 
@@ -568,6 +549,30 @@ export class Runner {
     }
     return null;
   }
+}
+
+// Every chat of the run, also one whose CLI is still starting, and again until none works. What the app cannot stop, a
+// signal ends. opening: chats that the app was asked for and has not given yet.
+export async function stopChats({ seen, link, processes, app, stopMs = STOP_MS }: Pick<RunnerDeps, 'seen' | 'link' | 'processes' | 'app' | 'stopMs'>, opening: () => number, engineGone: () => boolean): Promise<{ notStopped: string[]; forced: string[] }> {
+  const own = () => [...seen.chats.values()].filter((c) => !c.found);
+  const errors = new Map<Id, string>();
+  const stop = (c: Chat) =>
+    Promise.race([
+      link.send({ type: 'stop_chat', chatId: c.id }).then(
+        () => void errors.delete(c.id),
+        (err: unknown) => void errors.set(c.id, messageOf(err)),
+      ),
+      nap(5_000),
+    ]);
+  const works = () => own().filter((c) => c.runs || c.stopping || !['stopped', 'crashed'].includes(c.state));
+  let left = own();
+  for (const until = Date.now() + stopMs; (left.length || opening()) && Date.now() < until && !engineGone(); left = works()) {
+    await Promise.all(left.map(stop));
+    await nap(300);
+  }
+  const notStopped = engineGone() ? [] : left.map((c) => `"${c.name}" (${c.state}): ${errors.get(c.id) ?? 'the app did not say why'}`);
+  const { forced } = await processes.end(left.length ? 0 : 8_000, app.engine?.pid);
+  return { notStopped, forced };
 }
 
 export const messageOf = (err: unknown): string => (err instanceof Error ? err.message : String(err));

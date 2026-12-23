@@ -7,7 +7,7 @@ import readline from 'node:readline/promises';
 import { parseArgs } from 'node:util';
 import { inTempFolder } from '../../src/engine/repos.js';
 import { Store } from '../../src/engine/store.js';
-import type { Account, AccountLimits, AppState, Chat } from '../../src/shared/protocol.js';
+import type { Account, AccountLimits, AppState, Chat, LocalAccountConfig } from '../../src/shared/protocol.js';
 import { openWindow, Seen, TestApp, WindowLink } from './app.js';
 import { Brake, turnsIn } from './brake.js';
 import { check, type Truth } from './check.js';
@@ -17,7 +17,7 @@ import { makeLimitedAccount } from './limit.js';
 import { CASES, CHATS, modelName, ordersOf, type Setting, type Slot } from './plan.js';
 import { Processes } from './processes.js';
 import { makeRepos } from './repos.js';
-import { caseTable, faultLine, leftOnDisk, localTime, modelsOf, modelTable, number, results, table, total } from './report.js';
+import { accountTable, caseTable, faultLine, leftOnDisk, localTime, modelsOf, modelTable, results } from './report.js';
 import { messageOf, Runner } from './runner.js';
 
 const USAGE = `npm run real-test -- --accounts <file> --dir <folder> [--turns 100] [--points 10]
@@ -31,28 +31,29 @@ npm run real-test -- --fake --dir <folder>
 --points    the most points of each account's limits, more than at the start
 --fake      with the fake CLIs of the test suite: no account, no quota`;
 
-const WORKS: Chat['state'][] = ['working', 'starting', 'waiting_for_chat', 'needs_permission', 'asked_you'];
-const nap = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+export const WORKS: Chat['state'][] = ['working', 'starting', 'waiting_for_chat', 'needs_permission', 'asked_you'];
+export const nap = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const say = (line = '') => console.log(line);
-interface Listed {
+export interface Listed {
   name: string;
-  provider: 'claude' | 'gemini';
+  provider: 'claude' | 'gemini' | 'local';
   configDir: string | null;
+  local?: LocalAccountConfig;
 }
-const LOOKS = { claude1: { color: 'blue', icon: 'briefcase' }, claude2: { color: 'orange', icon: 'person' }, gemini: { color: 'green', icon: 'star' }, limited: { color: 'purple', icon: 'circle' } } as const;
+export const LOOKS = { claude1: { color: 'blue', icon: 'briefcase' }, claude2: { color: 'orange', icon: 'person' }, gemini: { color: 'green', icon: 'star' }, limited: { color: 'purple', icon: 'circle' } } as const;
 
 // Two Claude accounts and a Gemini one, from the user's file. Names and folders only.
-function accountsIn(file: string, home: string): Record<Exclude<Slot, 'limited'>, Listed> {
+export function accountsIn(file: string, home: string): Record<Exclude<Slot, 'limited'>, Listed> {
   const all = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<Listed>[];
   const folder = (dir: string | null | undefined) => (dir ? path.resolve(dir.replace(/^~(?=\/|$)/, home)) : null);
-  const good = (Array.isArray(all) ? all : []).flatMap((a) => (typeof a?.name === 'string' && a.provider ? [{ name: a.name, provider: a.provider, configDir: folder(a.configDir) }] : []));
+  const good = (Array.isArray(all) ? all : []).flatMap((a): Listed[] => (typeof a?.name === 'string' && a.provider ? [{ name: a.name, provider: a.provider, configDir: folder(a.configDir) }] : []));
   const [claude1, claude2] = good.filter((a) => a.provider === 'claude');
   const gemini = good.find((a) => a.provider === 'gemini');
   if (!claude1 || !claude2 || !gemini) throw new Error(`${file} must name two Claude accounts and one Gemini account: two of the cases need them.`);
   return { claude1, claude2, gemini };
 }
 
-const shares = (l: AccountLimits | undefined): string => (l ? `5 hours ${l.fiveHour ? `${l.fiveHour.usedPct}%` : 'unknown'}, week ${l.weekly ? `${l.weekly.usedPct}%` : 'unknown'}` : 'unknown');
+export const shares = (l: AccountLimits | undefined): string => (l ? `5 hours ${l.fiveHour ? `${l.fiveHour.usedPct}%` : 'unknown'}, week ${l.weekly ? `${l.weekly.usedPct}%` : 'unknown'}` : 'unknown');
 
 export async function main(argv: string[]): Promise<number> {
   const { values } = parseArgs({ args: argv, options: { accounts: { type: 'string' }, dir: { type: 'string' }, turns: { type: 'string', default: '100' }, points: { type: 'string', default: '10' }, fake: { type: 'boolean', default: false }, help: { type: 'boolean' } } });
@@ -70,11 +71,7 @@ export async function main(argv: string[]): Promise<number> {
   if (inTempFolder(dir, home)) throw new Error(`${dir} is a temporary folder: the app shows no outside chats that work in one. Name a folder in your home.`);
   const listed = accountsIn(mac?.accountsFile ?? path.resolve(values.accounts!), home);
 
-  // As a terminal of the user's has it: nothing of a CLI that runs this script, and no key that would be charged.
-  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|ANTHROPIC|AGY|GEMINI|ANTIGRAVITY|ORCHESTRATOR)/.test(k)));
-  if (mac) Object.assign(env, { HOME: home, PATH: `${mac.bin}${path.delimiter}${env.PATH}`, SHELL: '/bin/sh' });
-  Object.assign(process.env, { PATH: env.PATH }); // the terminal's `claude` is looked up here
-
+  const env = terminalEnv(mac);
   const limited = await makeLimitedAccount(path.join(dir, 'limited-account'));
   const app = new TestApp(dir, env);
   const seen = new Seen();
@@ -97,7 +94,7 @@ export async function main(argv: string[]): Promise<number> {
     fs.writeFileSync(path.join(app.dataDir, 'accounts.json'), JSON.stringify(Object.entries(slots).map(([slot, a]) => ({ ...a, look: LOOKS[slot as Slot] })), null, 2));
     await app.start();
     const first = await link.connect();
-    const rootOf = (a: Pick<Listed, 'provider' | 'configDir'>) => (a.provider === 'claude' ? claudeRoot(a.configDir, home) : geminiRoot(a.configDir, home));
+    const rootOf = (a: Pick<Listed, 'provider' | 'configDir'>) => rootIn(a, home);
     const accounts = await usable(link, seen, first, slots, rootOf);
     const models = { claude: cheapest(accounts.claude1, /haiku/i), gemini: cheapest(accounts.gemini, /helium/i) };
     const names = Object.fromEntries(Object.entries(accounts).map(([slot, a]) => [slot, a.name])) as Record<Slot, string>;
@@ -130,11 +127,7 @@ Your app   This test does not write to a running Orchestrator. But that one look
            "Show the chats that are open on this Mac" off in it for the time, or quit it, before you type yes.
 Leaves     The CLIs keep the chats of the run in their folders, as always. The report lists them, with the command to remove them.
 `);
-    const ask = readline.createInterface({ input: process.stdin, output: process.stdout });
-    ask.on('SIGINT', interrupted);
-    const yes = await Promise.race([ask.question('Type yes to start: '), new Promise<string>((resolve) => ask.once('close', () => resolve('')))]);
-    ask.close();
-    if (yes.trim().toLowerCase() !== 'yes') {
+    if (!(await typedYes(interrupted))) {
       say(`\nNot started. ${dir} can be removed.`);
       return 1;
     }
@@ -180,12 +173,6 @@ Leaves     The CLIs keep the chats of the run in their folders, as always. The r
 
     /* the report */
     const cases = results(orders, truth, faults, runner.failed, runner.times);
-    const spent = real.map((a) => {
-      const its = truth.sessions.filter((s) => s.root === rootOf(a as Listed));
-      const t = total(its.flatMap((s) => s.spent.map((x) => x.tokens)));
-      const agents = its.reduce((n, s) => n + s.agents.length, 0);
-      return [a.name, number(its.filter((s) => s.prompts.length).length), number(its.flatMap((s) => [...s.prompts, ...s.wakes]).length), number(agents), number(t.fresh), number(t.cached), number(t.out), `${began.get(a.id)} -> ${shares(seen.limits.get(a.id))}`];
-    });
     const nameOf = (s: FileSession) => [...seen.sessions].flatMap(([id, had]) => (had.some((h) => h.sessionId === s.sessionId) ? (seen.chats.get(id)?.name ?? []) : []))[0] ?? `session ${s.sessionId}`;
     const answered = truth.sessions.filter((s) => s.spent.length).map((s) => modelsOf(s, nameOf(s), planned[s.provider]));
     const ended = [
@@ -198,7 +185,7 @@ Leaves     The CLIs keep the chats of the run in their folders, as always. The r
     const report = [
       `Real test${mac ? ' with fake CLIs' : ''}, ${localTime(new Date().toISOString())} (local time)${runner.halted ? `\nIT WAS STOPPED. ${runner.halted}` : ''}`,
       caseTable(cases),
-      table([['Account', 'Chats', 'Turns', 'Subagents', 'Tokens read', 'Read again', 'Written', 'Limits used'], ...spent]),
+      accountTable(real.map((a) => ({ name: a.name, sessions: truth.sessions.filter((s) => s.root === rootOf(a as Listed)), limits: `${began.get(a.id)} -> ${shares(seen.limits.get(a.id))}` }))),
       faults.length ? `FAULTS: ${faults.length}\n${faults.map(faultLine).join('\n')}` : 'No faults: the app showed what the files say.',
       modelTable(answered),
       `Trust was pressed ${seen.trusts.size} times, for ${Object.keys(repos).length} projects.`,
@@ -217,48 +204,68 @@ Leaves     The CLIs keep the chats of the run in their folders, as always. The r
   }
 }
 
-// The four accounts, once their CLIs have told of models and limits. Any other that the app found leaves its list.
-async function usable(link: WindowLink, seen: Seen, first: AppState, slots: Record<Slot, Listed>, rootOf: (a: Listed) => string): Promise<Record<Slot, Account>> {
+// As a terminal of the user's has it: nothing of a CLI that runs this script, and no key that would be charged.
+export function terminalEnv(mac: FakeMac | null): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(CLAUDE|ANTHROPIC|AGY|GEMINI|ANTIGRAVITY|ORCHESTRATOR)/.test(k)));
+  if (mac) Object.assign(env, { HOME: mac.home, PATH: `${mac.bin}${path.delimiter}${env.PATH}`, SHELL: '/bin/sh' });
+  Object.assign(process.env, { PATH: env.PATH }); // the terminal's `claude` is looked up here
+  return env;
+}
+
+export async function typedYes(interrupted: () => void): Promise<boolean> {
+  const ask = readline.createInterface({ input: process.stdin, output: process.stdout });
+  ask.on('SIGINT', interrupted);
+  const yes = await Promise.race([ask.question('Type yes to start: '), new Promise<string>((resolve) => ask.once('close', () => resolve('')))]);
+  ask.close();
+  return yes.trim().toLowerCase() === 'yes';
+}
+
+// Where the CLI of an account keeps its chats. A local model runs in Claude's, with a folder of its own.
+export const rootIn = (a: Pick<Listed, 'provider' | 'configDir'>, home: string): string => (a.provider === 'gemini' ? geminiRoot(a.configDir, home) : claudeRoot(a.configDir, home));
+
+// These accounts, once their CLIs have told of models and limits. Any other that the app found leaves its list.
+export async function usable<S extends string>(link: WindowLink, seen: Seen, first: AppState, slots: Record<S, Listed>, rootOf: (a: Listed) => string): Promise<Record<S, Account>> {
   let all = first.accounts;
   link.on((e) => {
     if (e.type === 'account') all = all.map((a) => (a.id === e.account.id ? e.account : a));
   });
   const real = (dir: string) => (fs.existsSync(dir) ? fs.realpathSync(dir) : dir);
-  const mine = (slot: Slot) => all.find((a) => a.provider === slots[slot].provider && real(rootOf(a as Listed)) === real(rootOf(slots[slot])));
-  const keys = Object.keys(slots) as Slot[];
+  const mine = (slot: S) => all.find((a) => a.provider === slots[slot].provider && real(rootOf(a as Listed)) === real(rootOf(slots[slot])));
+  const keys = Object.keys(slots) as S[];
   const ids = new Set(keys.map((k) => mine(k)?.id));
   for (const a of all) if (!ids.has(a.id)) await link.send({ type: 'remove_account', accountId: a.id });
-  const lacks = (k: Slot): string | null => {
+  const lacks = (k: S): string | null => {
     const a = mine(k);
     if (!a) return 'the app does not know it';
     if (a.installed === false) return 'its CLI is not installed';
     if (a.signedIn === false) return 'it is not signed in';
     if (k === 'limited') return a.signedIn === null ? 'its CLI did not answer' : null;
     if (!a.models.length) return 'its CLI did not say which models it has';
+    if (a.provider === 'local') return null; // it has no limits
     const l = seen.limits.get(a.id);
     return l?.fiveHour || l?.weekly ? null : 'its limits are not known, so the brake could not hold it';
   };
   for (let i = 0; i < 300 && keys.some(lacks); i++) await nap(200);
   const bad = keys.filter(lacks);
   if (bad.length) throw new Error(`It cannot start:\n${bad.map((k) => `  ${slots[k].name}: ${lacks(k)}`).join('\n')}`);
-  return Object.fromEntries(keys.map((k) => [k, mine(k)!])) as Record<Slot, Account>;
+  return Object.fromEntries(keys.map((k) => [k, mine(k)!])) as Record<S, Account>;
 }
 
-function cheapest(account: Account, name: RegExp): { id: string; effort: 'low' | null } {
+export function cheapest(account: Account, name: RegExp): { id: string; effort: 'low' | null } {
   const model = account.models.find((m) => name.test(m.id) || name.test(m.label));
   if (!model) throw new Error(`${account.name} has no model called ${name.source}: ${account.models.map((m) => m.id).join(', ')}`);
   return { id: model.id, effort: model.efforts.includes('low') ? 'low' : null };
 }
 
 // Nothing works any more, and what a command brought back has its place.
-async function settled(seen: Seen): Promise<void> {
+export async function settled(seen: Seen): Promise<void> {
   const busy = () => [...seen.chats.values()].some((c) => !c.found && ['working', 'starting', 'waiting_for_chat'].includes(c.state)) || [...seen.messages.values()].some((m) => m.kind === 'ask' && m.status === 'delivered');
   for (let i = 0; i < 100 && busy(); i++) await nap(200);
   await nap(2_000);
 }
 
 // The sessions of this run: Claude's by the folders it worked in; agy's by what the window and the commands' output name.
-function readSessions(roots: string[], repos: string[], chats: Chat[], seen: Seen): FileSession[] {
+export function readSessions(roots: string[], repos: string[], chats: Chat[], seen: Seen): FileSession[] {
   const folders = [...new Set([...repos, ...chats.map((c) => c.cwd)])];
   const claude = roots.filter((r) => !r.endsWith('antigravity-cli'));
   const sessions = claude.flatMap((r) => claudeSessions(r, folders, claude));
