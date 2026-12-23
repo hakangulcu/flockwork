@@ -37,6 +37,15 @@ it('says what came out, not where it lies: a row of only a place is skipped, and
     ['Root: /Users/me/shop/worktrees/web-shop/returns (I did not run the tests.)', 'I did not run the tests.'],
     [`**File:** \`${lib}/data/left-out.json\`\n\nIt holds 14 orders.`, 'It holds 14 orders.'],
     [`# Report\n\nFile: ${lib}/data/left-out.json`, 'File: left-out.json'],
+    // A row that is only bold is a heading, unless it says how it ended.
+    [`All paths are under ${lib}.\n\n**Stock and orders**\nEvery order takes its items at once.`, 'Every order takes its items at once.'],
+    ['**Prices:**\n\nEvery price is in cents.', 'Every price is in cents.'],
+    ['**Prices** (`src/pages/price.js`)\n- Every price is in cents.', 'Every price is in cents.'],
+    ['**Prices** (`src/pages/price.js`)', 'Prices (src/pages/price.js)'],
+    ['**Prices** (12/14)\n\nMore below.', 'Prices (12/14)'],
+    ['**All 12 tests pass.**\n\nMore below.', 'All 12 tests pass.'],
+    ['**Verdict: approve**\n\nMore below.', 'approve'],
+    ['**Blocked**\n\nMore below.', 'Blocked'],
     // Any other word, and it stays.
     [`Fixed: ${lib}/a.ts\n\nMore below.`, 'Fixed: a.ts'],
     [`Fixed (${lib}/a.ts)\n\nMore below.`, 'Fixed (a.ts)'],
