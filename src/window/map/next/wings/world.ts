@@ -349,7 +349,7 @@ function newChat(now: MapChat, vis: number): Chat {
     is: 'chat', id: now.id, now, name: now.name, role: now.name, twin: false, vendor: null, account: '', parent: null, by: null, his: true, kids: [], born, ends: [], says: [], order: null, asks: null, since: 0, inShort: '', folded: false, works: false, restarted: null, last: born, agents: [], done: [], past: [], teams: [], groups: [],
     up: { L: [], R: [] }, dn: { L: [], R: [] }, teamed: false, big: false, squads: [], parts: [], dotStep: 0, low: { L: 0, R: 0 }, brief: { L: false, R: false },
     away: false, bunch: null, led: [], t: { h: 0, st: { k: 'rests', text: '' }, n: { work: 0, done: 0, stopped: 0, failed: 0 }, name: [], about: [], say: [], end: '', foot: [] },
-    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, read: null, inside: 1, shut: null, kept: 0, askH: 0, askF: 0, askY: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
+    open: 0, foldW: 0, foldH: 0, x: NaN, y: NaN, X: 0, Y: 0, vis, read: null, inside: 1, shut: null, opens: null, kept: 0, askH: 0, askF: 0, askY: 0, U: 0, D: 0, card: { up: 0, dn: 0 }, wing: { up: 0, dn: 0 }, ext: { L: 0, R: 0 }, bow: { L: 0, R: 0 }, lev: { L: 0, R: 0 }, lone: false, listOn: false, listN: 0, roomKey: '', room: 0, headW: 0, words: '', fresh: 1, list: [], rows: new Map(),
   };
 }
 

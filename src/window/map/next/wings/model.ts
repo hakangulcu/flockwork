@@ -185,6 +185,7 @@ export interface Chat {
   read: { x: number; y: number } | null; // where it stands in the size of reading, for the view by names
   inside: number; // 0: more than half of it lies outside a window that cuts the map, so that it is only counted
   shut: Shut | null; // how its card is closed at the lower edge of the window
+  opens: number | null; // where it begins when it is closed at the upper edge
   h?: number;
   kept: number; // the room its card had while it asked
   askH: number; // px of the map that the buttons of its question take

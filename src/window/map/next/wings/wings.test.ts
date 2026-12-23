@@ -17,7 +17,7 @@ import { hasDot, nameOf } from './names';
 import { COLOURS, NAMES, newModel, valuesOf, type Chat, type Model, type Talk } from './model';
 import { paint, type Palette } from './paint';
 import { farKey, farY } from './beyond';
-import { at, half, leadCurves, ownFrom, talkCurves, type Curve } from './paths';
+import { agentCurve, at, half, leadCurves, ownFrom, talkCurves, type Curve } from './paths';
 import { width, wrap } from './text';
 import { recountRows } from './rows';
 import { AGAIN, clock, joinedTo, latest, short, stateOf, sync, topOf } from './world';
@@ -2236,6 +2236,7 @@ it('what a chat has alone of its line begins where it leaves the trunk, also whe
     });
     const led = m.chats.filter((c) => c.parent || c.his);
     const lines = new Map(led.map((c) => [c, trace(leadCurves(m, c))]));
+    const talks = [...m.talks.values()].filter((t) => t.a.parent !== t.b && t.b.parent !== t.a).map((t) => trace(talkCurves(m, t.a, t.b)));
     for (const c of led) {
       const way = leadCurves(m, c);
       const first = way.findIndex((s) => Math.abs(s[0] - s[6]) > 0.5 && Math.abs(s[1] - s[7]) > 0.5);
@@ -2245,7 +2246,7 @@ it('what a chat has alone of its line begins where it leaves the trunk, also whe
       const trunk = m.him.x + m.v['him-r'][0]! + 44;
       const shared = (points: [number, number][]) => {
         let [run, most] = [0, 0];
-        for (const [x, y] of points) most = Math.max(most, (run = (!c.parent && m.roots.length > 3 && Math.abs(x - trunk) < 1) || led.some((q) => q !== c && lines.get(q)!.some(([a, b]) => Math.hypot(a - x, b - y) < 2.5)) ? run + 1 : 0));
+        for (const [x, y] of points) most = Math.max(most, (run = (!c.parent && m.roots.length > 3 && Math.abs(x - trunk) < 1) || [...led.filter((q) => q !== c).map((q) => lines.get(q)!), ...talks].some((l) => l.some(([a, b]) => Math.hypot(a - x, b - y) < 2.5)) ? run + 1 : 0));
         return most;
       };
       // The last piece comes in at its card: where the line of a lead meets those of the chat itself there is nothing before it.
@@ -2512,14 +2513,15 @@ it('after a drop, Undo and "Tidy up" the map ends at the edge as before; while h
 });
 
 it('a card that is closed at the upper edge opens just above its first whole line, and is not empty there', () => {
-  let shut = 0;
+  let [shut, ends] = [0, 0];
+  const high1: string[] = [];
   for (const [w, h] of [[1440, 900], [2324, 1189]] as const)
-    for (const day of [crowd(9, { n8: 2, n5: 9 }), crowd(25, { n19: 9, n2: 3 })]) {
+    for (const day of [crowd(9, { n8: 2, n5: 9 }), crowd(25, { n19: 9, n2: 3 }), dayOf('stress', NOW), invented(random(5), 0, WINDOWS, 'ghijkl').day]) {
       const m = crowded(day, w, h);
       if (!m.cut) continue;
       const ty = m.ty;
       [m.auto, m.chosen] = [false, true];
-      for (let by = -300; by <= 300; by += 7) {
+      for (let by = -300; by <= 300; by += 14) {
         m.ty = ty + by;
         m.alive = false;
         const { words } = drawn(m);
@@ -2531,10 +2533,14 @@ it('a card that is closed at the upper edge opens just above its first whole lin
           const first = Math.min(...words.filter((q) => q.x0 > x0 && q.x1 < x1 && q.y0 > y0 && q.y1 < y1).map((q) => q.y0));
           const gap = (first - y0) / (m.k * m.Z);
           expect([c.id, by, gap > 9, gap < 24, y0 >= m.top.bottom + 21.5], `${gap}`).toEqual([c.id, by, true, true, true]);
+          // No line begins or ends beside it higher than that, or hangs in the air above it.
+          const ways = [...m.chats.filter((q) => (q.parent ?? c) === c || q === c).filter((q) => q.parent || q.his).map((q) => leadCurves(m, q)), ...[...m.talks.values()].filter((t) => t.a === c || t.b === c).map((t) => talkCurves(m, t.a, t.b)), ...c.agents.map((a) => [agentCurve(m, a)])];
+          for (const [ex, ey] of ways.flatMap((l) => [l[0]!.slice(0, 2), l.at(-1)!.slice(6)]) as [number, number][]) if (Math.abs(ex - c.x) <= half(m) + 1 && Math.abs(ey - c.y) <= c.h! / 2 + 1) (ends++, ey < y! - 0.5 && high1.push(`${c.id} ${by} ${Math.round(y! - ey)} ${Math.round(ex - c.x)}`));
         }
       }
     }
-  expect(shut).toBeGreaterThan(20);
+  expect([high1.length, high1.slice(0, 12)]).toEqual([0, []]);
+  expect([shut > 20, ends > 40], `${[shut, ends]}`).toEqual([true, true]);
 });
 
 /* ---------- the words on the lines ---------- */

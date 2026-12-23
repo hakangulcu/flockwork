@@ -26,6 +26,8 @@ export const hisY = (m: Model): number => m.hisY ?? m.him.y;
 export const forkX = (m: Model, x = hisX(m)): number => x + m.v['him-r'][0]! + (m.roots.length > 3 ? 44 : 0);
 // Where a line comes in: the middle of its card, or higher when that is closed at the edge of the window.
 export const lineY = (c: Chat): number => c.shut?.enter ?? c.y;
+// Its upper edge, as it is seen: a line that comes from above ends there, and none begins beside it higher than that.
+const upperOf = (c: Chat): number => c.opens ?? c.y - c.h! / 2;
 export const winged = (m: Model, c: Chat, side: 'L' | 'R'): boolean => c.ext[side] > half(m) + 5;
 // How far behind the middle of a chat the ground of those it leads begins. To one alone the line does not bend, so it stands closer.
 export function reach(m: Model, q: Chat): number {
@@ -37,7 +39,7 @@ export function agentCurve(m: Model, a: Agent): Curve {
   if (a.up && a.chat.open > 0.5 && !calm(m, a.chat)) return [a.up.x, a.up.y, a.up.x + 2 * a.sg, lerp(a.up.y, a.y, 0.8), lerp(a.up.x, a.x, 0.2), a.y, a.x, a.y];
   const c = a.chat;
   const h = c.h ?? 0;
-  const [x0, y0] = [c.x + lerp(half(m), a.sg * half(m), c.open), Math.min(c.y + clamp((a.y - c.y) * 0.12, -h * 0.36, h * 0.36), c.shut?.enter ?? Infinity)];
+  const [x0, y0] = [c.x + lerp(half(m), a.sg * half(m), c.open), clamp(c.y + clamp((a.y - c.y) * 0.12, -h * 0.36, h * 0.36), (c.opens ?? -Infinity) + 8, c.shut?.enter ?? Infinity)];
   const d = a.x - x0;
   return [x0, y0, x0 + d * 0.62, y0, a.x - d * 0.55, a.y, a.x, a.y];
 }
@@ -208,7 +210,7 @@ function lies(all: Runs | undefined, p: readonly Pt[]): number {
 // towards the other one, or below when both stand at one height.
 function level(c: Chat, to: Chat, off: number): number {
   const down = Math.abs(lineY(to) - lineY(c)) < 40 || lineY(to) > lineY(c);
-  return clamp(lineY(c) + (down ? off : -off), c.y - c.h! / 2 + 8, Math.max(lineY(c), (c.shut?.y1 ?? c.y + c.h! / 2) - 8));
+  return clamp(lineY(c) + (down ? off : -off), Math.min(lineY(c), upperOf(c) + 8), Math.max(lineY(c), (c.shut?.y1 ?? c.y + c.h! / 2) - 8));
 }
 const OFF = [[20, 20], [33, 20], [20, 33], [33, 33], [0, 20], [20, 0], [0, 0]] as const; // the first that is free
 
@@ -279,7 +281,7 @@ function plumb(m: Model, a: Chat, b: Chat, others: readonly Box[]): Curve | null
   const t = talkOf(m, a, b);
   if (x > Math.min(a.x, b.x) + half(m) - 34 || y1 - y0 < Math.max(28, t ? talkRoom(m, t) * 0.9 : 0)) return null;
   if (!bare(upper, 'dn') || !bare(lower, 'up') || met(others, [[x, y0], [x, y1]]).length) return null;
-  return a === upper ? straight(x, y0, x, y1) : straight(x, y1, x, y0);
+  return a === upper ? straight(x, y0, x, upperOf(b)) : straight(x, upperOf(a), x, y0);
 }
 // Around one corner: out at the lower or upper edge and in at the side, or out at the side and in at the edge, there also just
 // behind the names.
@@ -287,7 +289,7 @@ function corners(m: Model, a: Chat, b: Chat, y0: number, y1: number, others: rea
   const H = half(m);
   const [s, d] = [b.x > a.x ? 1 : -1, b.y > a.y ? 1 : -1];
   const all = [...others, boxOf(m, a, -1), boxOf(m, b, -1)];
-  const [xa, xb, ya, yb] = [a.x + s * (H - 34), b.x - s * (H - 34), a.y + (d * a.h!) / 2, b.y - (d * b.h!) / 2];
+  const [xa, xb, ya, yb] = [a.x + s * (H - 34), b.x - s * (H - 34), d > 0 ? a.y + a.h! / 2 : upperOf(a), d > 0 ? upperOf(b) : b.y + b.h! / 2];
   const ways: Pt[][] = [];
   if (bare(a, d > 0 ? 'dn' : 'up') && d * (y1 - ya) > 30 && s * (b.x - s * H - xa) > 30) ways.push([[xa, ya], [xa, y1], [b.x - s * H, y1]]);
   if (bare(b, d > 0 ? 'up' : 'dn') && d * (yb - y0) > 30)
@@ -334,7 +336,7 @@ function beside(m: Model, y0: number, cy: number, c: Chat, from: Chat | null, ot
   const near = rows([[0, top, 0, foot], ...hit]);
   for (const t of lanes) {
     for (const row of near) over(t, row);
-    for (const [row, edge] of [[top - 17, top], [foot + 17, foot]] as const) take([[a, y0], [t, y0], [t, row], [c.x - H + 34, row], [c.x - H + 34, edge]], t);
+    for (const [row, edge] of [[top - 17, upperOf(c)], [foot + 17, foot]] as const) take([[a, y0], [t, y0], [t, row], [c.x - H + 34, row], [c.x - H + 34, edge]], t);
   }
   // Still behind something: over or under whatever stands on the map, and in at either side, also where a card stands close beside.
   if (far && least >= (runs ? LIES : BEHIND)) for (const t of [...lanes, a + s * 7].toSorted((p, q) => Math.abs(p - a) - Math.abs(q - a)).slice(0, 24)) for (const row of rows(others)) (over(t, row), over(t, row, -side));
@@ -375,7 +377,7 @@ export function moved(m: Model): void {
   const glides = untouched(m) && (m.chats.some((c) => c.open > 0.02 && c.open < 0.98) || [m.him, ...m.chats].some((o) => Math.abs(o.X - o.x) + Math.abs(o.Y - o.y) > 1));
   const at = [
     glides, !!m.byName, m.him.x, m.him.y, m.hisY, m.near < 0.5,
-    ...m.chats.flatMap((c) => [c.x, c.y, c.shut?.enter, c.h, c.ext.L, c.ext.R, c.U, c.D, c.open > 0.5, c.vis > 0.3, c.away, bare(c, 'up'), bare(c, 'dn')]),
+    ...m.chats.flatMap((c) => [c.x, c.y, c.shut?.enter, c.opens, c.h, c.ext.L, c.ext.R, c.U, c.D, c.open > 0.5, c.vis > 0.3, c.away, bare(c, 'up'), bare(c, 'dn')]),
     ...m.chats.flatMap((c) => (c.open > 0.5 && !calm(m, c) ? c.agents.flatMap((a) => [a.name, !!doing(a), a.rx, a.ry, a.hp, a.app > 0.5, a.w! > 0.5, a.listed]) : [])),
     ...m.chats.flatMap((c) => (c.open > 0.5 && calm(m, c) ? c.parts.flatMap((p) => [p.head, p.len, p.list.some((a) => a.app > 0.5 && !a.listed)]) : [])),
     ...m.bunches.flatMap((g) => [g.frame.x, g.frame.y]),
@@ -396,7 +398,16 @@ const isBend = (s: Curve): boolean => Math.abs(s[0] - s[6]) > 0.5 && Math.abs(s[
 export const lastBend = (way: readonly Curve[]): number => Math.max(0, way.findLastIndex(isBend));
 // What a chat has alone of its line begins at the bend where that leaves the trunk, or the line of another chat; so it can have more
 // bends before the card. A line without a bend is all its own.
+const owns = new WeakMap<readonly Curve[], number>(); // as long as the way itself is kept
 export function ownFrom(m: Model, c: Chat, way: readonly Curve[]): number {
+  let own = m.hisX === null ? owns.get(way) : undefined;
+  if (own === undefined) {
+    own = findOwn(m, c, way);
+    if (m.hisX === null) owns.set(way, own);
+  }
+  return own;
+}
+function findOwn(m: Model, c: Chat, way: readonly Curve[]): number {
   let own = lastBend(way);
   for (let i = own - 1; i >= 0; i--) {
     if (!isBend(way[i]!)) continue;
@@ -415,13 +426,13 @@ function isShared(m: Model, c: Chat, s: Curve): boolean {
     if (!others.length) continue;
     for (let i = 0, run = 0; i <= n; i++) {
       const p = at(s, n ? i / n : 0);
-      run = others.some((o) => lies(o, p)) ? run + 1 : 0;
+      run = others.some((o) => touches(o, p)) ? run + 1 : 0;
       if (run > Math.min(4, n)) return true;
     }
   }
   return false;
 }
-function lies(s: Curve, [x, y]: Pt): boolean {
+function touches(s: Curve, [x, y]: Pt): boolean {
   const n = isBend(s) ? 12 : 1;
   let [a, b] = [s[0], s[1]];
   for (let i = 1; i <= n; i++) {
@@ -488,9 +499,8 @@ function talk(m: Model, a: Chat, b: Chat, runs: Runs): Curve[] {
 }
 function direct(m: Model, a: Chat, b: Chat, off: readonly [number, number]): Curve[] {
   if (inLine(m, a, b)) {
-    const d = b.y > a.y ? 1 : -1;
     const x = a.x - half(m) + 34;
-    return [straight(x, a.y + (d * a.h!) / 2, x, b.y - (d * b.h!) / 2)];
+    return [b.y > a.y ? straight(x, a.y + a.h! / 2, x, upperOf(b)) : straight(x, upperOf(a), x, b.y + b.h! / 2)];
   }
   const row = a.parent === b.parent ? (a.parent ? a.parent.kids : m.roots) : [];
   return betweenTwo(m, a, b, Math.abs(row.indexOf(a) - row.indexOf(b)), off);

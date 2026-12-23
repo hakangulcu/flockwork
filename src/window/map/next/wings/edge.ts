@@ -78,6 +78,8 @@ export function ends(m: Model): void {
     const out = (closes(m) || (!!m.byName && !m.hand.has(c.id))) && edgeOf(m, c) !== null;
     ease(m, c, 'inside', out ? 0 : 1, 13);
     c.shut = out ? null : shutOf(m, c);
+    const y0 = out ? -Infinity : closed(m, c)[1];
+    c.opens = y0 > c.y - (c.h ?? 0) / 2 + 0.5 ? y0 : null;
   }
 }
 // It shows as many lines as have room, and never an empty foot. Its buttons and what it counts are not there then: of its question or
