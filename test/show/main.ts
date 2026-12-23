@@ -165,6 +165,7 @@ Leaves     The CLIs keep the chats of the run in their folders, as always. The r
     const processes = new Processes(() => [app.engine?.pid, ...(conductor?.terminalPids ?? [])]);
     const began = new Map(real.map((a) => [a.id, shares(seen.limits.get(a.id))]));
     conductor = new Conductor({ app, link, seen, brake, processes, accounts, models, repos, env, afterRestart: async () => void (mac && (stopUser = await answerTrust(app))), say });
+    if (mac) stopUser = await answerTrust(app); // until the engine starts again
     app.onLost = () => void conductor?.lost(`${app.dataDir}/logs/real-test.log`);
     await conductor.run();
     await settled(seen);

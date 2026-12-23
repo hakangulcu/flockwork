@@ -810,6 +810,7 @@ try {
     return outcome(p).then(() => p);
   };
   const projects = [await run({ type: 'create_project', name: 'Demo', repoPath: dir('code/demo'), baseBranch: 'main' }), await run({ type: 'create_project', name: 'Solo', repoPath: dir('code/solo'), baseBranch: 'main' })];
+  for (const p of projects) await run({ type: 'trust_project', projectId: p.id, on: true });
   const tasks = [];
   for (const [i, name] of ['fix', 'grow'].entries()) tasks.push(await run({ type: 'create_task', projectId: projects[i].id, name }));
   const open = (name, account, more = {}) =>

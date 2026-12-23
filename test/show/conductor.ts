@@ -6,7 +6,7 @@ import { promisify } from 'node:util';
 import { loadPty } from '../../src/engine/adapters/pty-screen.js';
 import { Store } from '../../src/engine/store.js';
 import type { Account, AppState, Chat, Id, MergeState, Project, RuleSet, Task, TranscriptItem } from '../../src/shared/protocol.js';
-import type { Seen, TestApp, WindowLink } from '../real/app.js';
+import { trustOf, type Seen, type TestApp, type WindowLink } from '../real/app.js';
 import { BrakeHit, type Brake } from '../real/brake.js';
 import type { Processes } from '../real/processes.js';
 import type { Repo } from '../real/repos.js';
@@ -157,6 +157,7 @@ export class Conductor implements Facts {
     await link.send({ type: 'set_rules', rules });
     const projects = {} as Record<RepoKey, Project>;
     for (const key of Object.keys(PROJECTS) as RepoKey[]) projects[key] = await link.send<Project>({ type: 'create_project', name: PROJECTS[key], repoPath: repos[key].path, baseBranch: 'main' });
+    for (const repo of new Set(Object.values(TASKS).map((t) => t.repo))) await trustOf(link, this.deps.seen, projects[repo], accounts.claude1.id, models.claude, () => this.halted, () => say(`Press Trust for "${projects[repo].name}" in the window at ${this.deps.app.url}: its tasks need it.`));
     for (const [key, { repo, name }] of Object.entries(TASKS) as [TaskKey, (typeof TASKS)[TaskKey]][]) {
       const task = await link.send<Task>({ type: 'create_task', projectId: projects[repo].id, name });
       this.tasks.set(key, task);

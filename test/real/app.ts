@@ -8,7 +8,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { WebSocket } from 'ws';
 import type { ConnectionInfo, OrchestratorBridge } from '../../src/main/bridge.js';
-import { PROTOCOL_VERSION, type AccountLimits, type AppState, type Chat, type ChatAgent, type EngineEvent, type EngineReady, type Id, type Message, type TranscriptEvent, type WindowCommandBody } from '../../src/shared/protocol.js';
+import { PROTOCOL_VERSION, type AccountLimits, type AppState, type Chat, type ChatAgent, type EngineEvent, type EngineReady, type Id, type Message, type Project, type TranscriptEvent, type WindowCommandBody } from '../../src/shared/protocol.js';
 
 const DIST = path.resolve(import.meta.dirname, '../../dist');
 // The window without Electron: what its preload script would give it. It has the type of the real one, so that nothing the window
@@ -249,6 +249,14 @@ export class WindowLink {
   close(): void {
     this.socket?.close();
   }
+}
+
+// The user's trust in a project, before a task of it can start. A chat with no order asks him for it, and leaves when he has given it.
+export async function trustOf(link: WindowLink, seen: Seen, project: Project, accountId: Id, model: { id: string; effort: Chat['effort'] }, stopped: () => unknown, says: () => void): Promise<void> {
+  const chat = await link.send<Chat>({ type: 'open_chat', projectId: project.id, taskId: null, parentId: null, name: 'Trust', accountId, model: model.id, effort: model.effort, permissionMode: 'manual', firstMessage: null });
+  says();
+  while (![...seen.trusts].some((t) => t.startsWith(`${project.id} `)) && !stopped()) await new Promise((r) => setTimeout(r, 100));
+  await link.send({ type: 'remove_chat', chatId: chat.id });
 }
 
 // What a window that opens now gets: the state, every message, and the transcripts of the chats that `ours` names.
