@@ -49,7 +49,7 @@ export function countRows(m: Model, from = m.laid): void {
 function newsOf(m: Model): string {
   const c = m.byId.get(m.unfolded ?? '');
   const last = c?.is === 'chat' ? c.done[0]?.id : '';
-  return [m.VW, m.VH, m.all, m.unfolded, last, ...m.chats.map((q) => `${q.id},${Math.round(q.t.h)},${q.done.length},${q.agents.length}`)].join('|');
+  return [m.VW, m.VH, m.unfolded, last, ...m.chats.map((q) => `${q.id},${Math.round(q.t.h)},${q.done.length},${q.agents.length}`)].join('|');
 }
 // And where it all stands: this is another one in each frame while the map glides.
 function keyOf(m: Model): string {
@@ -70,6 +70,7 @@ function due(m: Model): boolean {
 
 // While the day goes on. A row that has no room any more goes at the next count; one comes back a minute later at the earliest.
 export function recountRows(m: Model): void {
+  if (m.byName) return;
   if (m.rowsOf === m.unfolded && !due(m)) return;
   m.recount = false;
   note(m);

@@ -5,6 +5,10 @@ import { half } from './paths';
 import { grown, wrapAt } from './text';
 import { when, doing, lasted, why } from './world';
 
+// Whether he can ask for more names, or for fewer again: an agent at work stands in the window as a dot without its name.
+export const canName = (m: Model): boolean =>
+  !m.byName && m.chats.some((c) => c.big && c.open > 0.5 && c.inside > 0.5 && (m.names || c.agents.some((a) => a.st === 'work' && a.app > 0.5 && !a.named)));
+
 // Words keep the size of reading when one comes nearer.
 export const reading = (m: Model): number => Math.min(1, 1.12 / m.k);
 // How far a dot stands inside the bow, at its height.
@@ -195,6 +199,7 @@ export function calmWings(m: Model, c: Chat): void {
         }
         for (const a of p.list) {
           const o = at1.get(a);
+          a.named = !!o;
           if (o) {
             a.note = o.note;
             if (slim || (a.na ?? 0) < 0.04) a.ny = o.p;
