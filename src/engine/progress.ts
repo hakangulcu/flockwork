@@ -5,7 +5,7 @@
 // that reads or looks something up is never the reason, and neither is a command that takes long.
 import { createHash } from 'node:crypto';
 import type { Chat, EngineEvent, Id, ProgressKind, TaskProgress, TranscriptEvent } from '../shared/protocol.js';
-import { toolArgs } from '../shared/describe.js';
+import { ranIn } from '../shared/request.js';
 import { callKind, editedFile, isReading } from '../shared/trail.js';
 
 export const STALL_MS = 30 * 60_000; // busy for so long without progress
@@ -141,10 +141,11 @@ export class Progress {
     } else if (item.type === 'permission_closed') {
       if (item.allow !== undefined) return made('decision', item.allow ? 'You allowed what it asked for' : 'You did not allow what it asked for');
     } else if (item.type === 'tool_call') {
-      const command = String(toolArgs(item.input).command ?? toolArgs(item.input).CommandLine ?? '');
-      const kind = callKind(item.name, command.length > 2 * TAIL ? { command: `${command.slice(0, TAIL)}\n${command.slice(-TAIL)}` } : item.input);
+      const command = ranIn(item.name, item.input);
+      const ends = `${command.slice(0, TAIL)}\n${command.slice(-TAIL)}`;
+      const kind = callKind(item.name, command.length > 2 * TAIL ? { [item.name === 'run_command' ? 'CommandLine' : 'command']: ends } : item.input);
       if (isReading(kind) || kind === 'agent' || kind === 'message' || kind === 'quiet') return null;
-      keep(this.of(chatId, taskId).calls, item.callId, { kind, command: plain(command), text: kind === 'file' ? editedFile(item.input) : item.name, at });
+      keep(this.of(chatId, taskId).calls, item.callId, { kind, command: plain(command), text: kind === 'file' ? editedFile(item.name, item.input) : item.name, at });
     } else if (item.type === 'tool_result') {
       const c = this.of(chatId, taskId);
       const call = c.calls.get(item.callId);

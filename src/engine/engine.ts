@@ -173,6 +173,7 @@ import { ONLY_ANSWERS, ORDER_DROPPED, asMaterial, managerAbove, noManager, ringT
 import { APP_QUIT, ENDED_HERE, INTERRUPTED_HERE, OTHER_SESSION, interruptedBy, type TurnCut } from '../shared/cuts.js';
 import { OutsideReading, inFront, inHeader, known, mayGiveWork, ofCommand, passedOn, sinceTheUser } from './provenance.js';
 import { onlyAnswers } from '../shared/ranks.js';
+import { fileIn } from '../shared/request.js';
 import { NOTE_BEGINS, NOTES_END } from '../shared/own-words.js';
 import { arrange, leaveMap, makeGroup, removeGroup, renameGroup, tidy } from '../shared/arranged.js';
 import { pastKey, scopeKey, type BriefSource, type ChatHandoff, type ChatPid, type ForkHandoff, type Store } from './store.js';
@@ -3425,7 +3426,7 @@ export class Engine {
           this.notify(chat, `${chat.name} asked you`, first);
         } else if (event.item.type === 'tool_call' && chat.taskId && EDIT_TOOL.test(event.item.name)) {
           const input = (event.item.input ?? {}) as Record<string, unknown>;
-          const file = [input.file_path, input.notebook_path, input.filePath, input.path, input.Path, input.TargetFile, input.AbsolutePath].find(
+          const file = fileIn(event.item.name, input) ?? [input.file_path, input.notebook_path, input.filePath, input.path, input.Path, input.TargetFile, input.AbsolutePath].find(
             (x): x is string => typeof x === 'string' && x.length > 0,
           );
           if (file) r.edited.push(file);

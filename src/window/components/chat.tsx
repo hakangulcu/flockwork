@@ -3,6 +3,7 @@
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ImageCache } from '../state/images';
 import { IMAGE_MAX_BYTES, imageTypeOf, megabytes, type Chat, type FileDiff, type Id, type ImageRef, type ImportChatsResult, type RequestAbout, type TranscriptEvent, type UserQuestion, type WindowCommandBody } from '../../shared/protocol';
+import { readRequest } from '../../shared/request';
 import { fold as foldLetters } from '../../shared/text';
 import { appWords, readIncoming, senderOf } from '../exchanges';
 import { preview } from '../markdown';
@@ -22,7 +23,7 @@ import { Markdown } from './Markdown';
 import { ForWhom, Why } from './RequestAbout';
 import { ToolInput } from './writePreview';
 import { useCut } from './useCut';
-import { aboutOf, type ReadWith } from '../requestAbout';
+import { aboutIt, type ReadWith } from '../requestAbout';
 import { About, AllowRead, UnderIt, WholeRequest, askedText, useRead } from './WholeRequest';
 import { Actions, Button, Chip, IconButton, Input, MessageBar, Textarea } from './parts';
 import './chat.css';
@@ -589,7 +590,7 @@ export const PermissionCard = (props: PermissionProps) => <Permission key={props
 // takes a press once the user has seen its end. The buttons stay in view while the text scrolls.
 function Permission({ requestId, tool, input, model, about, read, of = 1, whole: at1, onAnswer }: PermissionProps) {
   const [all, setAll] = useState(!!at1);
-  const asked = { tool, input, about: about ? aboutOf(about) : read };
+  const asked = { tool, input, about: aboutIt({ tool, input, about }) ?? read };
   const says = answersTo(tool);
   const [box, cut] = useCut<HTMLDivElement>(askedText(asked));
   const whole = !cut && !writePreview(tool, input)?.rest.length;
@@ -901,10 +902,10 @@ export function Long({ id, height, children }: { id: string; height: number; chi
   );
 }
 
-// A tool call's input as the user reads it: the command, else all of it.
+// A tool call's input as the user reads it: the command, when that is all that matters of it, else all of it.
 export function inputOf(t: ToolCall): string {
-  const i = t.input as Record<string, unknown> | null;
-  if (i && typeof i === 'object' && typeof i.command === 'string') return i.command;
+  const { command } = readRequest(t.name, t.input);
+  if (command !== null) return command;
   try {
     return JSON.stringify(t.input, null, 2) ?? '';
   } catch {

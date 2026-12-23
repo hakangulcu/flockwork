@@ -6,7 +6,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { Readable, Writable } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import * as acp from '@agentclientprotocol/sdk';
-import type { Effort, FileDiff, ImageRef, PermissionMode, Provider, SlashCommand, TranscriptItem } from '../../shared/protocol.js';
+import { OWN_REQUESTS, type Effort, type FileDiff, type ImageRef, type PermissionMode, type Provider, type SlashCommand, type TranscriptItem } from '../../shared/protocol.js';
 import type { AcpAside, AcpProgram } from './acp.js';
 import { EventHub, StderrTail, imageNote, killTree, nearest, parseLine, slashName, stopProcess } from './common.js';
 import { lineDiff } from './diff.js';
@@ -81,6 +81,7 @@ export class AcpChat implements ChatProcess {
   private steered: Queued[] = []; // the same, of what went by a steering call of the vendor's own
   private readonly kinds = new Map<string, string>(); // tool call id -> its kind
   private readonly names = new Map<string, string>(); // tool call id -> its tool's name
+  private readonly inputs = new Map<string, unknown>(); // tool call id -> what it gets, until it ends
   private refusalSaid = false; // this turn's chat knows why a tool was refused
   private commandRuns = false; // a slash command's prompt is open
   private openPrompts = 0; // session/prompt requests without an answer; the turn ends with the last
@@ -595,7 +596,7 @@ export class AcpChat implements ChatProcess {
     return new Promise((resolve) => {
       this.permissions.set(requestId, { options: params.options, resolve });
       this.setState('needs_permission'); // first: a listener that answers at once must find the chat waiting
-      this.item({ type: 'permission_request', requestId, tool: this.toolName(tool), input: tool.rawInput ?? null });
+      this.item({ type: 'permission_request', requestId, tool: this.toolName(tool), input: tool.rawInput ?? this.inputs.get(tool.toolCallId) ?? null });
     });
   }
 
@@ -636,6 +637,7 @@ export class AcpChat implements ChatProcess {
     }
     if (typeof u.toolCallId === 'string' && typeof u.kind === 'string') this.kinds.set(u.toolCallId, u.kind);
     if (typeof u.toolCallId === 'string' && u.name && typeof u.name === 'string') this.names.set(u.toolCallId, u.name);
+    if (typeof u.toolCallId === 'string' && u.rawInput != null) this.inputs.set(u.toolCallId, u.rawInput);
     switch (u.sessionUpdate) {
       case 'agent_message_chunk':
         return this.appendText('assistant_text', u.messageId ?? '', u.content);
@@ -696,7 +698,9 @@ export class AcpChat implements ChatProcess {
   // MCP tools get the same name shape as in Claude (mcp__<server>__<tool>), so the app's tools read alike.
   private toolName(tool: Json): string {
     const mcp = this.mcpOf(tool);
-    return mcp ? `mcp__${mcp.server}__${mcp.tool}` : (this.nameOf(tool) ?? String(tool.title ?? 'tool'));
+    if (mcp) return `mcp__${mcp.server}__${mcp.tool}`;
+    // A title can hold anything: it never passes for a request of the app itself.
+    return this.nameOf(tool) ?? (OWN_REQUESTS.includes(tool.title) ? 'a tool without a name' : String(tool.title ?? 'tool'));
   }
 
   private mcpOf(tool: Json): { server: string; tool: string } | null {
@@ -750,6 +754,7 @@ export class AcpChat implements ChatProcess {
   private toolResult(u: Json): void {
     if (this.toolResults.has(u.toolCallId)) return;
     this.toolResults.add(u.toolCallId);
+    this.inputs.delete(u.toolCallId);
     const extras = this.toolExtras.get(u.toolCallId);
     this.toolExtras.delete(u.toolCallId);
     let text = contentText(u.content) || (typeof u.rawOutput === 'string' ? u.rawOutput : u.rawOutput != null ? JSON.stringify(u.rawOutput) : '');

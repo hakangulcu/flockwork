@@ -36,6 +36,7 @@ const CASES: [string, Chat, string | null][] = [
   ['one that was answered there', chat({ ...there, step: null, state: 'idle' }, [9, ORDER], [6, call('q', 'AskUserQuestion', ASK)], [5, result('q')], [4, DONE]), 'The price list is sorted by name, and the filter still works as before.'],
   ['a permission', chat({ state: 'needs_permission' }, [9, ORDER], [6, { type: 'permission_request', requestId: 'p', tool: 'Bash', input: { command: 'npm test' } }]), 'It wants to run: npm test'],
   ['a permission in a task', chat({ state: 'needs_permission', taskId: 't' }, [6, { type: 'permission_request', requestId: 'p', tool: 'Bash', input: { command: 'npm test' } }]), 'Coder wants to run: npm test'],
+  ['a permission that no short text can stand for', chat({ state: 'needs_permission' }, [9, ORDER], [6, { type: 'permission_request', requestId: 'p', tool: 'run_command', input: { command: 'npm test', CommandLine: 'make' } }]), 'It wants to use run_command.'],
   ['a permission in a terminal', chat(there, [9, ORDER], [6, call('x')]), 'It wants to run: npm test'],
   ['what it said that it needs', chat({ needs: [{ id: 'n', what: 'Merge the branch `prices`', mergeOf: null, at: ago(5) }] }, [9, ORDER], [6, DONE]), 'Merge the branch prices'],
   ['no answer for long', chat({ state: 'working', quietSince: ago(12) }, [20, ORDER]), 'Silent for 12 min.'],

@@ -2192,6 +2192,10 @@ describe('permission requests', () => {
     expect(await later()).toMatchObject({ facts: ['Discards changes that are not committed: README.md'], tellsAll: true });
     expect(about(`cd "${h.repo}" && npm run migrate`, { description: 'Run the migration' })).toMatchObject({ place: 'Demo, main folder', branch: 'main', why: { text: 'Run the migration', from: 'call' }, facts: ['Runs in the main folder of Demo'], tellsAll: false });
     expect(about('cd /tmp && ls', {}, { byAgent: true })).toMatchObject({ place: expect.stringMatching(/^Outside the project: .*tmp$/), branch: null, why: null, order: null });
+    // agy names the folder with its command. In a call of Claude such a field means nothing.
+    item({ type: 'permission_request', requestId: 'agy', tool: 'run_command', input: { CommandLine: 'ls', Cwd: h.repo } });
+    expect(items().at(-1)).toMatchObject({ about: { place: 'Demo, main folder', folder: h.repo } });
+    expect(about('ls', { Cwd: h.repo })).toMatchObject({ place: 'Demo · fix-import', tellsAll: false });
     // Not certain where: never the chat's own folder.
     expect(about('cd "$ROOT" && node wipe.js')).toMatchObject({ place: 'Starts in Demo · fix-import; the app cannot tell in which folder it goes on', branch: null });
     expect(about(`ls; cd ${h.repo}; node wipe.js`).place).toBe('Starts in Demo · fix-import; goes on in Demo, main folder');

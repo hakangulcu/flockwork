@@ -221,7 +221,7 @@ Every Claude or Gemini chat that you have open in a terminal, and every Claude C
 
 - **Counts and badges.** Home, the tabs, the bottom line and the Dock icon count the same chats: every one waiting for your answer, as well as chats that failed, were cut off by a quit or gave no sign, until you open them. A suggested task counts too, until you start or dismiss it; the earlier look does not count it.
 - **`need_user`.** A chat that cannot continue without you calls `need_user` — also during a turn started by another chat — showing what it waits for on its card and triggering a notification. Writing to the chat (not a `/command`), stopping it or pressing **Done** in its view clears the need.
-- **In the sidebar and on the map.** **Needs you** above the sidebar's list shows only these chats. On the map, a command that fits on the chat's card can be allowed there. Any other request has **See what**, which opens all of it over the map, as on Home, with **Allow** and **Deny** at its end. Pointing at the command shows it too.
+- **In the sidebar and on the map.** **Needs you** above the sidebar's list shows only these chats. On the map, a command that fits on the chat's card can be allowed there. The command that shows is the one that the CLI runs; a request with a field that the app does not know, or with two for the same thing, shows all that it holds instead. Any other request has **See what**, which opens all of it over the map, as on Home, with **Allow** and **Deny** at its end. Pointing at the command shows it too.
 
 ## Search in all chats
 

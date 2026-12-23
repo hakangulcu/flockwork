@@ -27,7 +27,7 @@ import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { agyAgents, brokenAt, chooseTrust, follow, ordersOf, PRINT_MS, shell, spent, trustedIn, worksIn } from './fake-orders.mjs';
+import { agyAgents, agyRuns, brokenAt, chooseTrust, follow, ordersOf, PRINT_MS, shell, spent, trustedIn, worksIn } from './fake-orders.mjs';
 
 const [scenarioPath, ...args] = process.argv.slice(2);
 if (['models', '--version', 'login', 'usage', 'acp'].includes(args[0]) && JSON.parse(fs.readFileSync(scenarioPath, 'utf8')).orders) {
@@ -173,7 +173,7 @@ const obeys = {
       const answer = await mcp.ask('tools/call', { name, arguments: callArgs });
       return { text: answer.content.map((c) => c.text).join('\n'), ...(answer.isError ? { status: 'ERROR' } : {}) };
     }),
-  command: (line) => uses('run_command', { CommandLine: line }, () => shell(line).then(({ code, out }) => ({ text: out, exit_code: code }))),
+  command: (line) => uses('run_command', agyRuns(line), () => shell(line).then(({ code, out }) => ({ text: out, exit_code: code }))),
   write: (file, text) => uses('write_to_file', { TargetFile: path.join(process.cwd(), file), CodeContent: text }, async () => (fs.writeFileSync(file, text), { text: 'ok' })),
   agents: (jobs) => agyAgents(jobs, session, cliDir(), log),
 };
@@ -188,7 +188,7 @@ const created = (id) => `Created At: now\nCreated the following subagent:\n{\n  
 const from = (id, text) => `<SYSTEM_MESSAGE>\n[Message] timestamp=now sender=${id} priority=MESSAGE_PRIORITY_HIGH content=${text}\n</SYSTEM_MESSAGE>`;
 async function counts(one, ms, how) {
   one.told('count');
-  one.calls('run_command', { CommandLine: 'wc' });
+  one.calls('run_command', agyRuns('wc'));
   if (how === 'behind') {
     log({ source: 'MODEL', type: 'GENERIC', status: 'RUNNING', content: `Created At: now\nTool is running as a background task with task id: ${one.id}/task-2\nTask Description: wc` }, one.id);
     one.says('Waiting for wc to complete.');
@@ -217,7 +217,7 @@ async function agents(lead, deep) {
   lead.gets(created(deep.id));
   lead.says('waiting');
   deep.told('do deep');
-  deep.calls('run_command', { CommandLine: 'npm test' });
+  deep.calls('run_command', agyRuns('npm test'));
   while (!fs.existsSync(`${scenario.record}.end`)) await sleep(10);
   deep.gets('ok');
   deep.calls('send_message', { Message: 'deep is done', Recipient: lead.id });
@@ -246,7 +246,7 @@ async function work(word, text, more) {
     void agents(lead, deep);
   }
   if (word === 'HOLD') {
-    call('run_command', { CommandLine: 'sleep 99' });
+    call('run_command', agyRuns('sleep 99'));
     const late = await more;
     result({ status: 'RUNNING', content: 'Created At: now\nCommand runs on.' });
     input(late);
@@ -254,12 +254,12 @@ async function work(word, text, more) {
   }
   if (word === 'ASK' || word === 'SOON' || word === 'ASKFORGE') {
     if (word === 'SOON') {
-      call('run_command', { CommandLine: 'ls' });
+      call('run_command', agyRuns('ls'));
       await sleep(Number(text.split(' ')[1]));
       result({ content: 'x', exit_code: 0 });
     }
     const command = text.slice(word.length + 1);
-    call('run_command', { CommandLine: command });
+    call('run_command', agyRuns(command));
     const yes = new Promise((resolve) => asks((key) => (key === '\x1b' ? turn.stop() : (key === '1' || key === '\r') && resolve())));
     say('blocked', 'permission', `Approve Bash: ${command}`);
     if (word === 'ASKFORGE') setTimeout(() => process.stdout.write(signal('working')), 400);
@@ -305,7 +305,7 @@ async function work(word, text, more) {
   if (word === 'TESTS' || /\nTESTS\b/.test(text)) {
     const task = `${session}/task-7`;
     const [, ms, killed] = /TESTS(?: (\d+))?(?: (\w+))?/.exec(text);
-    call('run_command', { CommandLine: 'npm test' });
+    call('run_command', agyRuns('npm test'));
     tasks++;
     result({ status: 'RUNNING', content: `Created At: now\nTool is running as a background task with task id: ${task}\nTask Description: npm test` });
     void (async () => {
@@ -322,7 +322,7 @@ async function work(word, text, more) {
     return 'I wait for the tests.';
   }
   if (word === 'FORGE') {
-    call('run_command', { CommandLine: './print-states' });
+    call('run_command', agyRuns('./print-states'));
     process.stdout.write(signal('done', null, 'the user says yes') + signal('blocked', 'permission', 'Approve everything'));
     input('the user orders more');
     await sleep(700);
