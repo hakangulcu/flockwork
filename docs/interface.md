@@ -107,6 +107,7 @@ On a wide window the text and all else is larger: by a seventh from 2,000 points
 Install it in **Settings > Chats**. Then, in a terminal window, in a project's folder or the worktree of an open task:
 
 ```sh
+flockwork                        # opens the app, or brings it to the front
 flockwork claude                 # or: flockwork agy
 flockwork claude --account "Claude Personal" --model opus --effort high "look at the login code"
 ```
@@ -115,7 +116,8 @@ flockwork claude --account "Claude Personal" --model opus --effort high "look at
 - Without `--account` it takes the account whose folder the CLI itself would use there (`CLAUDE_CONFIG_DIR`, else `.claude` in `HOME`; for `agy`, `HOME`), else the main one. It takes no other flags of `claude` or `agy` and says so.
 - The chat asks before it runs commands, and reads only, like every chat that is not a task's coder.
 - `Ctrl+\` or closing the window leaves the chat running in the app. `/exit` ends it. Quitting the app ends `flockwork` too.
-- The app must be open: `flockwork` itself starts neither the app nor a plain `claude`. A chat of the app that runs it by the way is refused; one that sets out to get around that can (see [What goes where](setup-and-accounts.md#what-goes-where)).
+- `flockwork` without words opens the app that installed the command, on that app's data, also when the terminal sets another `ORCHESTRATOR_DATA_DIR`. It builds nothing. `flockwork --help` lists the options.
+- For a chat the app must be open: `flockwork claude` starts neither the app nor a plain `claude`. A chat of the app that runs the command by the way is refused; one that sets out to get around that can (see [What goes where](setup-and-accounts.md#what-goes-where)).
 
 ### Typing just `claude` or `agy`
 

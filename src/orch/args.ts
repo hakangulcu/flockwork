@@ -3,10 +3,11 @@ import type { OrchCli, OrchStart } from '../shared/orch.js';
 
 export const USAGE = `Runs Claude Code or Antigravity here and in the Flockwork app at the same time.
 
+  flockwork         opens the app, or brings it to the front
   flockwork claude [--account <name>] [--model <name>] [--effort <level>] [first message]
   flockwork agy    [--account <name>] [--model <name>] [--effort <level>] [first message]
 
-Run it in the folder of a project, while the app is open.
+Start a chat in the folder of a project, while the app is open.
 Ctrl+\\ or closing the window leaves the chat running in the app.`;
 
 export type Args = Pick<OrchStart, 'cli' | 'account' | 'model' | 'effort' | 'message'>;

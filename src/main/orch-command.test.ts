@@ -26,14 +26,19 @@ it('installs a command that starts the app as Node, and removes it', () => {
   expect(installOrch(place)).toEqual({ file, state: 'installed', problem: null });
   expect(statSync(file).mode & 0o777).toBe(0o755);
   const { ORCHESTRATOR_DATA_DIR: _, ...env } = process.env;
+  const other = { ...env, ORCHESTRATOR_DATA_DIR: '/other' };
+  expect(execFileSync(file, ['claude'], { encoding: 'utf8', env: other })).toContain('1|/other|');
+  expect(execFileSync(file, [], { encoding: 'utf8', env: other })).toContain(`1|${place.dataDir}|`); // it opens the user's own app
   expect(execFileSync(file, ['claude', "it's  $HOME"], { encoding: 'utf8', env })).toBe(`1|${place.dataDir}|${place.folder}/dist/orch/main.js claude it's  $HOME\n`);
   expect(removeOrch(place)).toEqual({ file, state: 'none', problem: null });
   expect(existsSync(file)).toBe(false);
 });
 
-it('says what to do once the app was moved, and the moved app repairs it', () => {
+it('says what to do once the app was deleted or moved, and the moved app repairs it', () => {
   installOrch(place);
   rmSync(place.binary);
+  expect(() => execFileSync(file, ['claude'], { stdio: 'pipe' })).toThrow(`Run \`npm run open\` in ${place.folder}`);
+  rmSync(place.folder, { recursive: true });
   expect(() => execFileSync(file, ['claude'], { stdio: 'pipe' })).toThrow('press Install in its Settings again');
   const moved = { ...place, folder: home };
   expect(lookAtOrch(moved).state).toBe('outdated');
