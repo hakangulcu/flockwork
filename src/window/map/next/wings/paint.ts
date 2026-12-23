@@ -63,10 +63,14 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
   // The sentence at the top left has its own ground. Words that would be half behind it are left out; cards go under it.
   let onCard: Chat | null = null;
   const behind = (x0: number, y0: number, y1: number) => !onCard && x0 < m.top.right + 12 && y0 < m.top.bottom + 6 && y1 > 0;
+  // px of the window: letters stay as large as one can read them, however small the map is
+  function drawn(size: number): number {
+    const z = grown(m, size) * k;
+    return z < least && k > 0.5 ? least : z;
+  }
   function text(s: string | undefined, x: number, y: number, size: number, weight: number, colour: string, align: Align, alpha: number): void {
     if (alpha <= 0.01 || !s) return;
-    let z = grown(m, size) * k;
-    if (z < least && k > 0.5) z = least;
+    const z = drawn(size);
     if (!shown(Y(y), z)) return;
     g.globalAlpha = Math.min(1, alpha);
     g.font = font(z, weight);
@@ -484,7 +488,7 @@ export function paint(m: Model, g: CanvasRenderingContext2D, C: Palette, sharp: 
     text(c.account, L + 20, yy, small, 500, vendor(c), 'left', a);
     // Where it runs when that is outside the app, unless that stands in place of an account nobody knows, and for whom it works.
     const by = c.parent ? short(c.parent, c) : c.by;
-    const x1 = L + 28 + width(m, c.account, small, 500);
+    const x1 = L + 28 + widthAt(m, c.account, drawn(small), 500) / k;
     // A long time does not lie on the account; the card says it below.
     const st = width(m, t.st.text, small, 600) > R - x1 ? wrap(m, t.st.short ?? t.st.text, small, 600, R - x1, 1)[0]! : t.st.text;
     const place = usedAccount(c.now) && (c.now.found || c.now.openElsewhere) ? `in ${foundPlace(c.now as Parameters<typeof foundPlace>[0], 'your')}` : '';
