@@ -20,7 +20,7 @@ import { CUT_BEFORE, Facts, isDuring, isOrder, isShell, linesOf, plainPath, shel
 export interface TrailSource {
   chat(id: Id): Chat | undefined; // also one that is not in the app any more
   // All chats that it has or had, and where its code is or was. times: when each was in it; missing: always. unsure: some may be missing.
-  // asked: what others were asked about its code while its coder rested, also by a chat outside the task.
+  // asked: what others were asked about its work, also by a chat outside the task.
   task(id: Id): { chats: Id[]; folders: string[]; times?: ReadonlyMap<Id, readonly TaskTime[]>; asked?: Message[]; unsure?: true } | undefined;
   near(folders: readonly string[]): Id[]; // the chats that work in one of these folders
   message(id: Id): Message | undefined;

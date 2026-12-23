@@ -4,4 +4,16 @@ import type { Id } from '../../shared/protocol';
 
 const opened = new Set<Id>();
 export const openedByHim = (id: Id): void => void opened.add(id);
+
+// He pressed "Open its terminal" on a card: the side of that chat shows its terminal, and the keys go there. Once, and only while
+// that press is fresh: later the keys would go to a question that he has not read.
+let toTerminal: { id: Id; at: number } | null = null;
+export const openTerminal = (id: Id): void => void (toTerminal = { id, at: Date.now() });
+export function wantsTerminal(id: Id): boolean {
+  if (toTerminal?.id !== id) return false;
+  const { at } = toTerminal;
+  toTerminal = null;
+  return Date.now() - at < 2_000;
+}
+
 export const isOpened = (id: Id): boolean => opened.has(id);

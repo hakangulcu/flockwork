@@ -48,7 +48,7 @@ button.k-line:hover,button.k-line:hover b{color:var(--c-ink)}button.k-line:hover
 /* ---------- the foot ---------- */
 .s-chat .cp-know{width:100%;max-width:calc(var(--line-w) + 2*var(--in));max-height:32vh;margin:0 auto}
 .k-foot{display:flex;flex-direction:column;min-height:0;width:100%;max-width:calc(var(--line-w) + 2*var(--in));margin:0 auto;padding:0 var(--in) 20px}
-.s-chat .k-now{flex:none;order:0;height:38px;padding:0;border:0;gap:10px;font:var(--c-small);color:var(--c-ink2)}.k-now>i{flex:none}.k-now>small{color:var(--c-ink3)}
+.s-chat .k-now{flex:none;order:0;height:38px;padding:0;border:0;gap:10px;font:var(--c-small);color:var(--c-ink2)}.k-now>i{flex:none}.k-now>small{color:var(--c-ink3)}.k-now>.t-word{flex:none;color:var(--c-waits);font-weight:600}
 .s-chat .k-now .ui-button{height:26px;margin:0;padding:0 8px;border:0;box-shadow:none;color:var(--c-ink2);font:var(--c-small);font-weight:500}.s-chat .k-now .ui-button:first-of-type{margin-left:auto}.s-chat .k-now .ui-button:hover{color:var(--c-ink);background:var(--hover)}.s-chat .k-now .ui-button:last-child{margin-right:-8px}
 .s-chat .k-now .ui-button.danger{background:none;color:var(--c-failed)}
 .s-chat .say{padding:0}.s-chat .say:not(.term)>*{max-width:none}.s-chat .cmds{left:0;right:0}

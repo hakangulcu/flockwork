@@ -6,6 +6,7 @@ import { createPortal } from 'react-dom';
 import { Said } from '../../../calm/parts';
 import type { Chat, Id } from '../../../../shared/protocol';
 import { RequestButton } from '../../../components/AllowButton';
+import { IN_TERMINAL } from '../../../chatNow';
 import { IconButton, Menu, type MenuItem } from '../../../components/parts';
 import { useOpenTrail } from '../../../components/TrailButton';
 import { Trust } from '../../../components/Trust';
@@ -90,7 +91,7 @@ function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
   return (
     <div className="ov" data-is={tone} role="group" aria-label={`${nameIn(c, acts.model.task(c.taskId))} ${SAYS[tone]}`}>
       {said && <Said old lines={1}>{said}</Said>}
-      {word && <p className="ov-word">{word}</p>}
+      {word && <p className={word === IN_TERMINAL ? 'ov-word ov-waits' : 'ov-word'}>{word}</p>}
       {text && (
         <p className={ask ? 'ov-text ov-question' : c.screenWaits ? 'ov-text ov-all' : 'ov-text'} ref={question} title={unread ? text : undefined}>
           {text}
@@ -107,7 +108,7 @@ function State({ c, over, acts }: { c: Chat; over: Over; acts: OverActs }) {
             p.is === 'allow' ? (
               <AllowRead key={p.label} reading={reading} requestKey={key} onAllow={() => says(p.label, p.go)} />
             ) : (
-              <RequestButton key={p.label} requestKey={`${key}:${p.label}`} title={p.title} onPress={p.is === 'other' && (pending || ask) ? () => says(p.label, p.go) : p.go}>
+              <RequestButton key={p.label} requestKey={`${key}:${p.label}`} kind={p.filled && 'filled'} title={p.title} onPress={p.is === 'other' && (pending || ask) ? () => says(p.label, p.go) : p.go}>
                 {p.label}
               </RequestButton>
             ),

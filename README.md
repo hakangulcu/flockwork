@@ -12,7 +12,7 @@ A Mac app that shows all your Claude Code and Gemini (Antigravity) chats in one 
 
 ![Home: five chats need you, one of them with a command to allow or deny; beside them the results and what is at work](docs/home.png)
 
-**Home** collects the questions, permissions, crashes and silent chats of all projects. You answer right there, or on the chat's own screen when only its CLI takes the answer. Beside them stand the results since you last looked, and what is at work.
+**Home** collects the questions, permissions, suggested tasks, crashes and silent chats of all projects. You answer right there, or on the chat's own screen when only its CLI takes the answer. Beside them stand the results since you last looked, and what is at work.
 
 ## A task
 
@@ -55,7 +55,7 @@ On the first start the app lists the chats that are open on this Mac and offers 
 - It does not install `claude` or `agy`, does not store passwords or tokens, and does not handle billing. The chats use your own accounts.
 - It is not a sandbox. A new chat starts in **Auto** unless you choose **Ask first**. Chats that only read have no edit tools, but their shell commands and your own MCP servers can still change files.
 - Codex and Grok are not supported. The code has groundwork for both, and it is switched off.
-- The new map cannot fold areas and does not show an empty group. **Start** and **Dismiss** of a suggested task are in the task's side, not on the map. **Settings > Look > Earlier look** has all of these.
+- The new map cannot fold areas and does not show an empty group. **Start** and **Dismiss** of a suggested task are on Home and in the task's side, not on the map. **Settings > Look > Earlier look** has all of these.
 
 ## Your data
 

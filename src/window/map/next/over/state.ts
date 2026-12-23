@@ -1,6 +1,8 @@
 // What stands on the card of a chat that does not simply work or rest: it asks him, is at its limit, failed, is stuck or was
 // stopped. The words, and what each button does. Pure; Over.tsx draws it.
 import type { Chat, Id } from '../../../../shared/protocol';
+import { IN_TERMINAL, OPEN_TERMINAL, asksInTerminal } from '../../../chatNow';
+import { openTerminal } from '../../../state/opened';
 import { clockOf } from '../../../calm/parts';
 import { limitWords } from '../../../accountWords';
 import { needCards } from '../../../home';
@@ -18,6 +20,7 @@ export type OverActs = ChatActs & {
 
 export interface Press {
   is: 'allow' | 'main' | 'other';
+  filled?: true;
   label: string;
   title?: string;
   go(): void | Promise<boolean>; // false: the engine did not take it
@@ -78,7 +81,7 @@ export function foldedOf({ model }: OverActs, c: Chat): string {
   if (!card) return '';
   const about = card.pending?.input as { description?: unknown } | undefined;
   const what = typeof about?.description === 'string' && about.description.trim() ? about.description : card.text;
-  return clean([!card.ask && !card.trust && card.word, what].filter(Boolean).join(': '));
+  return clean([!card.ask && !card.trust && (card.kind === 'permission' && !card.pending && asksInTerminal(c) ? IN_TERMINAL : card.word), what].filter(Boolean).join(': '));
 }
 
 export function overOf(acts: OverActs, c: Chat): Over | null {
@@ -124,6 +127,7 @@ export function overOf(acts: OverActs, c: Chat): Over | null {
     const short = shortAnswers(card.ask).map(({ label }): Press => ({ is: 'other', label, go: () => acts.onReply(c.id, requestId, { [questions[0]!.question]: label }) }));
     return { ...over, key: requestId, word: '', ask: card.ask, of: asks.length, notes: asks.length > 1 ? [] : waits, presses: short.length ? short : [all], cut: [all] };
   }
+  if (card.kind === 'permission' && asksInTerminal(c)) return { ...over, word: IN_TERMINAL, notes: waits, presses: [{ is: 'main', filled: true, label: OPEN_TERMINAL, go: () => (openTerminal(c.id), acts.onOpenChat(c.id)) }] };
   if (card.trust) return { ...over, key: card.trust.key, word: '', text: '', trust: card.trust };
   const look: Press = { is: 'main', label: ours && card.kind === 'question' ? 'Answer' : 'See what it asks', go: () => acts.onOpenChat(c.id) };
   switch (card.kind) {

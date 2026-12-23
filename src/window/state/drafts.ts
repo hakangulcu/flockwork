@@ -106,8 +106,12 @@ export function useDraft<T>(key: string, initial: T): [T, (next: T | ((prev: T) 
   return [(value ?? initial) as T, set];
 }
 
+export const composerOf = (chatId: Id): string => `composer:${chatId}`;
 // His own words to a question. By what it asks, not by its number: a chat that went on after a restart asks anew.
 export const ownWords = (chatId: Id, questions: readonly Pick<UserQuestion, 'question'>[]): string => `own:${chatId}:${questions.map((q) => q.question).join('\n')}`;
+
+// Do words of his stand in the field of this chat, or in his own answer to what it asks?
+export const writesTo = (chatId: Id): boolean => !isEmpty(valueOf(composerOf(chatId))) || [...shown].some(([key, value]) => key.startsWith(`own:${chatId}:`) && !isEmpty(value));
 
 // Once, as the window opens. A draft of a chat that is gone waits here too, and nothing offers it.
 for (const key of namesOf(PREFIX)) if (stored(key.slice(PREFIX.length)) === null) write(key, null);

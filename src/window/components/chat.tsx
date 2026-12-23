@@ -13,7 +13,7 @@ import { Model, asksThere, inputText, shortPath, wantsTo, writePreview, type Cha
 import { diffStats, fold, type Row, type ToolCall } from '../rows';
 import { appCommand, commandsOf, type Answer, type Choice } from '../slash';
 import { useBeside } from '../state/live';
-import { ownWords, sendDraft, useDraft } from '../state/drafts';
+import { composerOf, ownWords, sendDraft, useDraft } from '../state/drafts';
 import { LoadLines, present } from '../state/transcript';
 import { Icon, Mark, accColor } from './icons';
 import { ALLOW_HOLD_MS } from '../allowGuard';
@@ -191,7 +191,7 @@ interface ComposerProps {
 
 export function Composer(props: ComposerProps) {
   const { model, c, run, drafted, onDrafted, term } = props;
-  const [draft, setDraft] = useDraft(`composer:${c.id}`, '');
+  const [draft, setDraft] = useDraft(composerOf(c.id), '');
   const [images, setImages] = usePasted(c.id);
   const [{ note, good }, setSaid] = useState({ note: '', good: false });
   const setNote = (text: string, ok = false) => setSaid({ note: text, good: ok });

@@ -661,6 +661,99 @@ describe('while other chats are still at the work', () => {
     expect([step, waits, last![1]]).toEqual(['ready', [], how]);
   });
 
+  // While Reviewer checks: no button, no merge, and both again once it is at an end.
+  async function holdsUntil(end: () => unknown, looked: string[][] = [['Reviewer', 'answered']]) {
+    expect(await said()).toEqual(['waits', [['Reviewer', 'asked']], []]);
+    await told('Reviewer');
+    expect(await h.cmd({ type: 'merge_task', taskId: id, at: (await look()).at })).toMatchObject({ step: 'waits' });
+    expect(task().merged).toBeFalsy();
+    await end();
+    await told();
+    expect(await said()).toEqual(['ready', [], looked]);
+  }
+  const later: [what: string, happens: () => unknown][] = [
+    ['the coder answers a question of the user', async () => {
+      h.scripts.set('Coder', () => 'It is in work.txt.');
+      await send('Coder', 'Which file was it?');
+      await h.waitFor(() => h.turns.filter((x) => x.chat === 'Coder' && x.result).length > 1, 'the coder answered him');
+      await rests('Coder');
+    }],
+    ['the resting coder is stopped', () => h.cmd({ type: 'stop_chat', chatId: h.chat('Coder').id })],
+    ['the one that asked is stopped', () => h.cmd({ type: 'stop_chat', chatId: h.chat('Boss').id })],
+    ['the one that asked crashes', async () => {
+      h.proc('Boss').emit({ type: 'exit', code: 1, error: 'boom' });
+      await h.waitFor(() => h.chat('Boss').state === 'crashed', 'Boss crashed');
+    }],
+    ['the one that asked is removed', () => h.cmd({ type: 'remove_chat', chatId: h.chat('Boss').id })],
+  ];
+  it.each(later)('goes on to count a check when %s, until it ends', async (_what, happens) => {
+    const holds = await asked();
+    await happens();
+    await holdsUntil(() => holds.open());
+  });
+
+  it('ends with Stop on the chat that was asked, also when the one that asked is gone', async () => {
+    await asked();
+    await h.cmd({ type: 'remove_chat', chatId: h.chat('Boss').id });
+    await holdsUntil(() => h.cmd({ type: 'stop_chat', chatId: h.chat('Reviewer').id }), [['Reviewer', 'stopped']]);
+  });
+
+  it('counts the reading of an answer for which the coder itself was asked something', async () => {
+    await team({ askWaitMs: 300 });
+    const [checks, reads] = [gate(), gate()];
+    h.scripts.set('Reviewer', async (_p, ctx) => {
+      await ctx.call('ask', { chat: 'Coder', message: 'Why so?' });
+      await checks.promise;
+      return 'Wrong.';
+    });
+    h.scripts.set('Boss', async (prompt, ctx) => {
+      if (prompt !== 'go') return reads.promise.then(() => 'ok');
+      await ctx.call('ask', { chat: 'Coder', message: 'Fix it' });
+      return (await ctx.call('ask', { chat: 'Reviewer', message: 'Check the fix' })).text;
+    });
+    await send('Boss');
+    await h.waitFor(() => h.turns.filter((x) => x.chat === 'Coder' && x.result).length > 1 && h.turns.some((x) => x.chat === 'Boss' && x.result), 'the reviewer has its answer, and Boss its ticket');
+    await rests('Coder');
+    await told('Reviewer');
+    checks.open();
+    await h.waitFor(() => h.turns.filter((x) => x.chat === 'Boss').length > 1, 'Boss reads');
+    expect((await said()).slice(0, 2)).toEqual(['waits', [['Boss', 'reads']]]);
+    reads.open();
+    await told();
+    expect(await said()).toEqual(['ready', [], [['Reviewer', 'answered']]]);
+  });
+
+  it('counts the question of a chat of the task that only waits on its ticket', async () => {
+    await team({ askWaitMs: 200 });
+    await send('Coder');
+    await rests('Coder');
+    await open('Planner', { taskId: id });
+    const holds = gate();
+    h.scripts.set('Reviewer', () => holds.promise.then(() => 'It is right.'));
+    h.scripts.set('Planner', async (prompt, ctx) => (prompt === 'go' ? (await ctx.call('ask', { chat: 'Reviewer', message: 'Check the fix' })).text : 'ok'));
+    await send('Planner');
+    await h.waitFor(() => h.chat('Planner').state === 'waiting_for_chat' && h.turns.some((x) => x.chat === 'Planner' && x.result), 'Planner rests on its ticket');
+    await holdsUntil(() => holds.open());
+  });
+
+  it('says of a lead that waits for a chat of another task that it is at work, not that it reads', async () => {
+    await team();
+    const other = await h.cmd<Task>({ type: 'create_task', projectId, name: 'other' });
+    await open('Stranger', { taskId: other.id });
+    const holds = gate();
+    h.scripts.set('Stranger', () => holds.promise.then(() => 'ok'));
+    h.scripts.set('Boss', async (_p, ctx) => {
+      await ctx.call('ask', { chat: 'Coder', message: 'Fix it' });
+      return (await ctx.call('ask', { chat: 'Stranger', message: 'And this?' })).text;
+    });
+    await send('Boss');
+    await h.waitFor(() => h.turns.some((x) => x.chat === 'Stranger'), 'the other task goes on');
+    expect(await said()).toEqual(['waits', [['Boss', 'works']], []]);
+    holds.open();
+    await told();
+    expect((await look()).step).toBe('ready');
+  });
+
   it('holds on while that chat waits for him or gives no sign, and Stop ends it', async () => {
     await asked({ quietMs: 400, quietCheckMs: 50 });
     await h.waitFor(() => h.chat('Reviewer').quietSince, 'it is silent');

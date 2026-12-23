@@ -32,7 +32,7 @@ export function ChatFoot({ own, ...props }: ChatFootProps & { own: boolean }) {
   return (
     <>
       {!own && !c.found && <Asks {...props} />}
-      <Now model={model} c={c} run={run} />
+      <Now model={model} c={c} run={run} own={own} />
       {c.found || c.openElsewhere ? (
         <OnlyShown model={model} c={c}>
           {c.found && <ContinueHere model={model} c={c} goOn={props.goOn} />}
@@ -59,8 +59,9 @@ export function Asks({ model, c, run, onAnswered, whole }: ChatFootProps & { who
 }
 
 // Always one line high: the real terminal above keeps its size when a turn begins or ends.
-function Now({ model, c, run }: { model: Model; c: Chat; run: Run }) {
-  const { text, since } = doingNow(model, c);
+function Now({ model, c, run, own }: { model: Model; c: Chat; run: Run; own: boolean }) {
+  const { word = '', text: rest, since } = doingNow(model, c, own);
+  const text = `${word} ${rest}`.trim();
   const stop = stopOf(c);
   return (
     <div className="cp-now">
