@@ -117,7 +117,7 @@ Accounts   ${real.map((a) => `${a.name}: ${CHATS.filter((c) => accounts[c.slot].
 Turns      about ${turns}, with those that a report of a subagent wakes; ${most.turns} at the most
            A chat that starts no subagents, or opens no chat, though it has to, gets its order once more
 Brake      at ${most.turns} turns, or when an account has used ${most.points} points more of a limit than now, by whatever: all chats stop.
-           The Gemini chats take about 2 points of the 5-hour limit
+           The Gemini chats take about 2 points of the 5-hour limit, and are told to run no command, as agy may ask before one
 Time       ${mac ? 'about a minute' : 'about 6 to 9 minutes, most of it waiting on purpose, so that the map can be watched'}
 Cases      ${Object.values(CASES).join('\n           ')}
 

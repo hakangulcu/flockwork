@@ -38,7 +38,7 @@ export interface AgentJob {
   prompt: string;
   agents?: AgentJob[];
   waits?: true; // the turn waits for it: by itself the CLI starts it in the background, and its report wakes the chat
-  run?: string; // the command that it waits with, for the fake agy
+  reads?: string[]; // its files, for the fake agy
 }
 export interface NewChat {
   name: string;
@@ -96,9 +96,8 @@ const counts = (files: string[], seconds: number[]): AgentJob => ({
   name: `Count lines of ${files.map(nameOf).join(' and ')}`,
   prompt:
     `One call at a time, each when the one before has ended: ${files.flatMap((file, i) => [`read ${file}`, ...(seconds[i] ? [`run "${waitFor(seconds[i])}"`] : [])]).join(', ')}. ` +
-    `Then answer with the number of lines of ${files.length > 1 ? 'both files together' : 'that file'}, as one number. Do nothing else.`,
+    'Then answer with the number of lines of both files together, as one number. Do nothing else.',
   waits: true,
-  run: waitFor(seconds[0]!),
 });
 // One for each of `seconds`, which it waits in all: with its own steps it works 10 to 12 seconds longer. No two alike, so that they
 // end one after the other. from: the first file.
@@ -150,14 +149,25 @@ const halves = (files: string[], inTurn = false): AgentJob[] => [adds('Add up th
 // Three levels: one, two below it, two below each of these.
 const tree = (files: string[]): AgentJob => adds('Add up both halves', halves(files), '“”', true);
 
-// agy sends about 16,000 tokens with every step: its chats start two, and these read one file and wait once, but longer.
+// agy may ask before it runs a command, and nobody answers in this run: so no order to a Gemini chat has one in it, and each says
+// so. Its subagents read some files instead of waiting, which takes 20 to 30 seconds. It sends about 16,000 tokens with every
+// step, so its chats start only two.
+const NO_COMMAND = 'Read files only, run no command.';
+const looks = (files: string[], from: number, n: number): AgentJob => {
+  const own = Array.from({ length: n }, (_, i) => files[(from + i) % files.length]!);
+  return {
+    name: `Read ${nameOf(own[0]!)} and ${n - 1} more`,
+    prompt: `One call at a time, each when the one before has ended: ${own.map((file) => `read ${file}`).join(', ')}. ${NO_COMMAND} Then answer with the number of lines of the first file only, as one number. Do nothing else.`,
+    reads: own,
+  };
+};
 const byGemini = (two: AgentJob[], inTurn = false): Body =>
   body(
     `Start two subagents with invoke_subagent, ${inTurn ? 'the second one only when the first has reported' : 'side by side'}. ${two.map((job, i) => `${i ? 'The other' : 'One'} has the Role "${job.name}" and exactly this job: «${job.prompt}»`).join(' ')} ` +
-      'When both have reported, reply with the sum of their numbers. Start no others yourself, ask no other chat, change no file.',
+      'When both have reported, reply with the sum of their numbers. Run no command. Start no others yourself, ask no other chat, change no file.',
     inTurn ? two.map((job) => [job]) : [two],
   );
-const oneBelow = (job: AgentJob): AgentJob => ({ name: 'Pass on one count', prompt: `Start one subagent with the Role "${job.name}" and exactly this job: ‹${job.prompt}› Wait for it, then answer with its number.`, agents: [job] });
+const oneBelow = (job: AgentJob): AgentJob => ({ name: 'Pass on one count', prompt: `Start one subagent with the Role "${job.name}" and exactly this job: ‹${job.prompt}› Run no command. Wait for it, then answer with its number.`, agents: [job] });
 
 // A question that holds another one has marks of its own around that: so a chat sees where each ends.
 const asks = (chat: string, message: string, [from, to] = '«»'): string => `use the app's tool "ask" once, and ask the chat "${chat}" exactly this: ${from}${message}${to}`;
@@ -184,7 +194,7 @@ export const modelName = ({ models }: Pick<Setting, 'models'>, provider: 'claude
 export function ordersOf(setting: Setting): Order[] {
   const { models, names, geminiHome, fake } = setting;
   const wait = waitFor(fake ? WAIT_S.fake : WAIT_S.real);
-  const byAgy = `${geminiHome ? `HOME='${geminiHome}' ` : ''}agy -p "Order G2. Answer with exactly one word: anchor" --model ${modelName(setting, 'gemini')} --output-format json`;
+  const byAgy = `${geminiHome ? `HOME='${geminiHome}' ` : ''}agy -p "Order G2. Run no command. Answer with exactly one word: anchor" --model ${modelName(setting, 'gemini')} --output-format json`;
   const byClaude = `claude -p --model ${modelName(setting, 'claude')} "Order O2. Answer with exactly one word: compass"`;
   const user = (id: string, chat: CaseId, to: string, turns: number, order: Omit<Order, 'id' | 'case' | 'to' | 'turns' | 'by'>): Order => ({ id, case: chat, to, by: 'user', turns, ...order, text: `Order ${id}. ${order.text}` });
   const chat = (id: string, of: CaseId, to: string, order: Omit<Order, 'id' | 'case' | 'to' | 'turns' | 'by'>, by: Order['by'] = 'chat', turns = 1): Order => ({ id, case: of, to, by, turns, ...order, text: `Order ${id}. ${order.text}` });
@@ -194,6 +204,8 @@ export function ordersOf(setting: Setting): Order[] {
     const run = waitFor(fake ? 1 : seconds);
     return { text: `Run "${run}" once, in the foreground. Then answer with exactly one word: ${w}`, does: [{ run }], says: w };
   };
+  // The same without a command in it: for a Gemini chat, and for what one passes on.
+  const reading = (w: string, files: string[]) => ({ text: `One call at a time, each when the one before has ended: ${files.map((file) => `read ${file}`).join(', ')}. ${NO_COMMAND} Then answer with exactly one word: ${w}`, does: [{ thinks: 1_000 }], says: w });
   // A master opens chats and gives each its first job.
   const opens = (id: string, to: string, turns: number, first: Order[]): Order[] => {
     const news = first.map((order) => {
@@ -205,15 +217,15 @@ export function ordersOf(setting: Setting): Order[] {
       `Open ${news.length === 1 ? 'one new chat' : `${news.length} new chats`} under you with the app's tool "open_chat", once for each. The user wants chats here: subagents of yours do not replace them. ` +
       news.map(({ open }, i) => `${i ? 'The other' : 'One'} has ${Object.entries(open).map(([key, value]) => `${key} "${value}"`).join(', ')}, reason "The user asked for it" and summary "Opens ${open.name}". `).join('') +
       news.map(({ order }) => `Then ${asks(order.to, order.text, '“”')} `).join('') +
-      'Do all this one after the other. Open no other chat, start no subagents, change no file. When they have answered, reply with their numbers in one line.';
+      'Do all this one after the other. Open no other chat, start no subagents, run no command, change no file. When they have answered, reply with their numbers in one line.';
     const says = news.map(({ order }) => order.says).join(', ');
     return [user(id, 'opens', to, turns, { text, must: text, does: news.flatMap(({ open, order }) => [{ open }, { ask: { chat: order.to, message: order.text } }]), says }), ...first];
   };
   // The orders that a chat gives on, from the last of the circle to its first.
   const p2 = chat('P2', 'accounts', 'Lib reader', later('copper', 18));
-  const [m2, m3, m4] = [chat('M2', 'many', 'Lib tests', later('maple', 14)), chat('M3', 'many', 'Lib reader', later('birch', 20)), chat('M4', 'many', 'Lib Gemini', later('cedar', 10))];
-  const c4 = chat('C4', 'circle', 'Lib tests', later('lantern', 18));
-  const c3 = chat('C3', 'circle', 'Lib Gemini', { text: `First ${asks(c4.to, c4.text, '‹›')} Then answer with the word it said, and nothing else.`, does: [{ ask: { chat: c4.to, message: c4.text } }], says: 'lantern' });
+  const [m2, m3, m4] = [chat('M2', 'many', 'Lib tests', later('maple', 14)), chat('M3', 'many', 'Lib reader', later('birch', 20)), chat('M4', 'many', 'Lib Gemini', reading('cedar', FILES.lib.slice(0, 3)))];
+  const c4 = chat('C4', 'circle', 'Lib tests', reading('lantern', FILES.lib.slice(3)));
+  const c3 = chat('C3', 'circle', 'Lib Gemini', { text: `Run no command yourself. First ${asks(c4.to, c4.text, '‹›')} Then answer with the word it said, and nothing else.`, does: [{ ask: { chat: c4.to, message: c4.text } }], says: 'lantern' });
   // All of it stands in the user's own order. What a file of the repository tells a chat to do, it rightly does not trust.
   const c2 = chat('C2', 'circle', 'Lib lead', { text: `First ${asks(c3.to, c3.text, '“”')} Then answer with the word it said, and nothing else.`, does: [{ ask: { chat: c3.to, message: c3.text } }], says: 'lantern' });
   const clamp = 'export const clamp = (n, low, high) => Math.min(high, Math.max(low, n));\n';
@@ -232,9 +244,9 @@ export function ordersOf(setting: Setting): Order[] {
       must: eight.must,
     }),
     user('S2', 'start', 'Lib tests', 1, starts([team(lib, [22, 30]), team(lib, [24, 32], 2)])),
-    user('S3', 'start', 'Lib Gemini', 3, byGemini([oneBelow(counts([lib[0]!], [22])), counts([lib[1]!], [36])])),
+    user('S3', 'start', 'Lib Gemini', 3, byGemini([oneBelow(looks(lib, 0, 5)), looks(lib, 2, 6)])),
     user('S4', 'behind', 'Texts lead', 5, starts([team(texts, [20, 25, 30, 35])], true)),
-    user('S5', 'start', 'Texts Gemini', 3, byGemini([counts([texts[2]!], [28]), counts([texts[3]!], [32])], true)),
+    user('S5', 'start', 'Texts Gemini', 3, byGemini([looks(texts, 2, 5), looks(texts, 5, 6)], true)),
     user('L1', 'limit', 'Texts limit', 2, starts([team(texts, [24, 32], 6)])),
     user('S7', 'start', 'Tool lead', 1, starts([team(tool, [22, 30]), team(tool, [24, 32], 2), team(tool, [26, 34], 4)])),
     user('S8', 'start', 'Tool second', 1, starts(halves(tool).map((half) => [half]))),
@@ -245,8 +257,8 @@ export function ordersOf(setting: Setting): Order[] {
       chat('N2', 'opens', 'Texts notes', starts([team(texts, [22, 30]), team(texts, [24, 32], 2)])),
       chat('N3', 'opens', 'Texts editor', starts([[adds('Add up two counts', below(texts, 2), '‹›', true)], team(texts, [32], 4)])),
     ]),
-    ...opens('N4', 'Tool lead', 5, [chat('N5', 'opens', 'Tool notes', starts([team(tool, [22, 30]), team(tool, [24, 32], 2)])), chat('N6', 'opens', 'Tool Gemini', byGemini([counts([tool[2]!], [26]), counts([tool[3]!], [34])]), 'chat', 3)]),
-    ...opens('N7', 'Lib Gemini', 5, [chat('N8', 'opens', 'Lib counts', byGemini([counts([lib[6]!], [28]), counts([lib[7]!], [32])], true), 'chat', 3)]), // one more for an answer that comes later
+    ...opens('N4', 'Tool lead', 5, [chat('N5', 'opens', 'Tool notes', starts([team(tool, [22, 30]), team(tool, [24, 32], 2)])), chat('N6', 'opens', 'Tool Gemini', byGemini([looks(tool, 2, 5), looks(tool, 5, 6)]), 'chat', 3)]),
+    ...opens('N7', 'Lib Gemini', 5, [chat('N8', 'opens', 'Lib counts', byGemini([looks(lib, 6, 5), looks(lib, 3, 6)], true), 'chat', 3)]), // one more for an answer that comes later
 
     user('P1', 'accounts', 'Lib tests', 2, { text: `Now ${asks(p2.to, p2.text)} Then reply with the word it answered.`, does: [{ ask: { chat: p2.to, message: p2.text } }], says: 'copper' }),
     p2,
@@ -263,7 +275,7 @@ export function ordersOf(setting: Setting): Order[] {
     c3,
     c4,
     user('G1', 'gemini', 'Tool lead', 2, { text: `Run exactly this command once, in the foreground: ${byAgy}\nThen reply with the word it answered. Do not run it a second time.`, does: [{ run: byAgy }], says: 'anchor' }),
-    chat('G2', 'gemini', 'G2', word('anchor'), 'command'),
+    chat('G2', 'gemini', 'G2', { ...word('anchor'), text: 'Run no command. Answer with exactly one word: anchor' }, 'command'),
     user('K1', 'killed', 'Texts lead', 1, { text: `Run "${wait}" once, in the foreground, and reply with what it prints.`, does: [{ run: wait }], says: 'waited', cut: true }),
     user('K2', 'killed', 'Texts lead', 1, { text: 'You were cut off. Do not run the command again. Answer with exactly one word: pebble', does: [], says: 'pebble' }),
     user('X1', 'stopped', 'Lib reader', 1, { text: `Run "${long}" once, in the foreground, and reply with what it prints.`, does: [{ run: long }], says: 'waited', cut: true }),

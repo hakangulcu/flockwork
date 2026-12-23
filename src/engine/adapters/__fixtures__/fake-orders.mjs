@@ -1,8 +1,8 @@
 // What both fakes on a screen do when their scenario names a file of orders (test/real/): a prompt that names one, such as
 // "Order S1", is done step by step, with the tools, subagents and commands that a real chat would use for it.
 // The file: { "<id>": { does: [step, ...], says: the reply } }. A step is { ask: { chat, message } }, { askMany: [{ chat, message },
-// ...] }, { open: { name, account, model, effort?, purpose } }, { agents: [{ name, prompt, agents?, waits?, run? }, ...] } (side by side; `agents`: what it starts itself; waits: not in
-// the background; run: a command that one of agy's names as a step, and that takes a second), { run: a command }, { interrupt: { chat, reason } }, { thinks: ms before it goes on }
+// ...] }, { open: { name, account, model, effort?, purpose } }, { agents: [{ name, prompt, agents?, waits?, reads? }, ...] } (side by side; `agents`: what it starts itself; waits: not in
+// the background; reads: the files that one of agy's reads), { run: a command }, { interrupt: { chat, reason } }, { thinks: ms before it goes on }
 // or { write: { file, text } }.
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -23,9 +23,7 @@ export async function follow(order, cli, orderIn) {
     let text = await cli.tool(name, input);
     // Another chat's question can end the call: the text says with which call it is answered, and that one waits on.
     for (let how; (how = /with (ask|tell)\(chat: "([^"]+)"(?:, ticket: "([^"]+)")?, message: \.\.\.\)/.exec(text)); ) {
-      const asked = orderIn(text);
-      for (const step of asked?.does ?? []) if (step.run) await cli.command(step.run);
-      text = await cli.tool(how[1], { chat: how[2], ...(how[3] ? { ticket: how[3] } : {}), message: asked?.says ?? 'yes', ...why });
+      text = await cli.tool(how[1], { chat: how[2], ...(how[3] ? { ticket: how[3] } : {}), message: orderIn(text)?.says ?? 'yes', ...why });
     }
   };
   for (const step of order.does) {
@@ -96,13 +94,10 @@ export async function agyAgents(jobs, by, cliDir, log) {
   const works = async (id, job) => {
     const me = lines(id);
     me.told(job.prompt);
-    me.calls('view_file', { AbsolutePath: path.join(process.cwd(), 'README.md') });
-    await sleep(300 + Math.random() * 700);
-    me.gets('read');
-    if (job.run) {
-      me.calls('run_command', { CommandLine: job.run });
-      await sleep(1_000);
-      me.gets('waited');
+    for (const file of job.reads ?? ['README.md']) {
+      me.calls('view_file', { AbsolutePath: path.join(process.cwd(), file) });
+      await sleep(200 + Math.random() * 300);
+      me.gets('read');
     }
     if (job.agents) await agyAgents(job.agents, id, cliDir, log);
     me.calls('send_message', { Message: `${job.name}: 12`, Recipient: by });
