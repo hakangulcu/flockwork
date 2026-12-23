@@ -33,3 +33,22 @@ export function managerAbove(chat: Chat, chats: ReadonlyMap<Id, Chat>, mayManage
   }
   return null;
 }
+
+// In older versions a hand-over to a chat two or more levels down left chats that manage each other, or one that manages
+// itself. Of each such ring the chat that belongs on top: the heir. It stood below the others, so it was made last.
+// chats: in the order they were made.
+export function ringTops(chats: readonly Chat[]): Chat[] {
+  const byId = new Map(chats.map((c) => [c.id, c]));
+  const age = new Map(chats.map((c, i) => [c, i]));
+  const seen = new Set<Chat>();
+  return chats.flatMap((chat) => {
+    const line: Chat[] = [];
+    let at: Chat | undefined = chat;
+    for (; at && !seen.has(at); at = byId.get(at.parentId ?? '')) {
+      seen.add(at);
+      line.push(at);
+    }
+    const ring = at && line.includes(at) ? line.slice(line.indexOf(at)) : [];
+    return ring.length ? [ring.reduce((a, b) => (age.get(b)! > age.get(a)! ? b : a))] : [];
+  });
+}
