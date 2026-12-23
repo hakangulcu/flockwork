@@ -21,6 +21,7 @@ const tick = () => new Promise((r) => setTimeout(r, 20));
 
 let dir: string;
 let page: Emitter;
+let front: boolean[]; // whether the window stays in front of others, each time that it is said
 let app: Emitter;
 let opens: (d: object) => unknown;
 let serve: (r: Request) => Promise<Response>;
@@ -50,6 +51,7 @@ beforeEach(async () => {
   page = emitter({ session: { flushStorageData() {} }, send() {}, reload() {}, getURL: () => 'app://orchestrator/index.html', setWindowOpenHandler: (f: typeof opens) => (opens = f) });
   answers = new Map();
   browser.mockReset().mockResolvedValue(undefined);
+  front = [];
   const ipcMain = emitter({ handle: (channel: string, f: () => unknown) => void answers.set(channel, f) });
   w.electron = {
     app,
@@ -60,6 +62,12 @@ beforeEach(async () => {
       webContents = page;
       show() {}
       isVisible = () => true;
+      isFullScreen = () => false;
+      at = { x: 0, y: 0, width: 1440, height: 900 };
+      getBounds = () => this.at;
+      setBounds = (to: typeof this.at) => ((this.at = to), this.emit('resize'));
+      setAlwaysOnTop = (on: boolean) => front.push(on);
+      setWindowButtonPosition() {}
       async loadURL() {}
     },
     Notification: { isSupported: () => false },
@@ -67,6 +75,7 @@ beforeEach(async () => {
     shell: { openExternal: browser },
     nativeTheme: { shouldUseDarkColors: false },
     systemPreferences: { getUserDefault: () => false },
+    screen: { getAllDisplays: () => [{ workArea: { x: 0, y: 0, width: 1800, height: 1100 } }], getDisplayMatching: () => ({ workArea: { x: 0, y: 0, width: 1800, height: 1100 } }) },
     net: { fetch: async () => new Response('<p>') },
     protocol: { registerSchemesAsPrivileged() {}, handle: (_: string, f: typeof serve) => (serve = f) },
   };
@@ -141,4 +150,19 @@ it('of the pages outside the app only the two official ones open, each by its na
   await open('claude');
   await open('antigravity');
   expect(browser.mock.calls.map(([url]) => new URL(url as string).origin)).toEqual(['https://code.claude.com', 'https://antigravity.google']);
+});
+
+it('only the page itself makes the window small and sets the pin, and the whole one is never in front', () => {
+  const ipcMain = w.electron.ipcMain as Emitter;
+  const say = (channel: string, on: unknown, sender: object = page) => ipcMain.emit(channel, { sender }, on);
+  say(CHANNELS.small, true, {});
+  expect(front).toEqual([false]);
+  say(CHANNELS.small, true);
+  expect(front.at(-1)).toBe(true);
+  say(CHANNELS.pin, false, {});
+  expect([front.at(-1), answers.get(CHANNELS.pin)!({ sender: page })]).toEqual([true, true]);
+  say(CHANNELS.small, false);
+  expect(front.at(-1)).toBe(false);
+  say(CHANNELS.pin, true);
+  expect(front.at(-1)).toBe(false);
 });

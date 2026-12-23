@@ -17,6 +17,10 @@ export function zoomFor(was: Zoomed | null, now: number, width: number, fresh = 
   return { own, is: own * growth(width) };
 }
 
+// How wide the window is. The browser tells its outer size a moment after the inner one: until they agree, the inner one is right.
+// Else a window that gets wide at once is drawn twice, and a CLI's screen in it gets two new sizes.
+export const wideNow = (inner: number, zoom: number, outer: number): number => (Math.abs(inner * zoom - outer) < 4 ? outer : Math.round(inner * zoom));
+
 const KEY = 'zoom:own';
 
 // A zoom changes the inner size of the window, never the outer one, and tells the page as a new size does.
@@ -25,7 +29,7 @@ export function growWithWindow(page: { zoom(): number; setZoom(to: number): void
   let at: Zoomed | null = typeof kept === 'number' && kept > 0 ? { own: kept, is: page.zoom() } : null;
   const look = () => {
     const now = page.zoom();
-    const next = zoomFor(at, now, outerWidth, performance.now() < 1000);
+    const next = zoomFor(at, now, wideNow(innerWidth, now, outerWidth), performance.now() < 1000);
     if (next.own !== at?.own) write(KEY, next.own);
     if (Math.abs(next.is - now) >= 0.005) page.setZoom(next.is);
     at = next;

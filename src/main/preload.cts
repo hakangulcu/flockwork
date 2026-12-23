@@ -25,6 +25,8 @@ const CH = {
   orchCommand: 'orchestrator:orch-command',
   shellLines: 'orchestrator:shell-lines',
   zoomed: 'orchestrator:zoomed',
+  small: 'orchestrator:small',
+  pin: 'orchestrator:pin',
 };
 
 const listen = <T,>(channel: string, listener: (value: T) => void) => {
@@ -70,6 +72,12 @@ const bridge: OrchestratorBridge = {
   setZoom: (to) => {
     webFrame.setZoomFactor(to);
     ipcRenderer.send(CH.zoomed, to);
+  },
+  setSmall: (on) => ipcRenderer.send(CH.small, on === true),
+  setPin: (on) => ipcRenderer.send(CH.pin, on === true),
+  onPin: (listener) => {
+    void (ipcRenderer.invoke(CH.pin) as Promise<boolean>).then(listener);
+    return listen<boolean>(CH.pin, listener);
   },
   restart: () => ipcRenderer.send(CH.restart),
 };

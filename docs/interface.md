@@ -37,6 +37,17 @@ Home, All projects, the map of a project and what opens at the right are new, an
 
 The new map cannot do these yet; the earlier look has them: areas of tasks and folding them; an empty group; **Start** and **Dismiss** of a suggested task on the map (they are on Home and in the task's side). Cards are moved, and several of them chosen, with the mouse only; the menu of a card, with **Move into group…** and **Take out of the group**, also works from the keyboard. A chat within a task that another chat leads can be moved, but it is in a group only together with its task.
 
+## The small window
+
+`⌘B`, or the button at the right of the top bar, makes the window small: it stands beside your editor and says who needs you, what is finished and what is at work, in which project, and whose model it is. `⌘B` again, or its button at the top right, brings the whole window back as it was. A window that you drag narrower than 640 points is the small one too.
+
+- **From the top**: who needs you, with the same number as on Home, the tabs and the Dock; what is finished and new to you, or still to be merged, pushed or answered; what is at work; and, in one line, what else ended in the last seven days. Each piece of work stands in one place only. In a low window those at work become one sentence, then the older results fold; who needs you never folds. Press a head to open or fold it.
+- **It only shows.** Nothing is allowed, answered, started or merged there. A press on a row brings the whole window, with that chat or task open at the right; a second press right after it does nothing. **Seen**, where you point at a new result, puts it with those that you have seen, and the chat gets no message. While you point into the window no row moves.
+- **What you see there does not count as looked at**: results stay new, and Home counts from when you last had the whole window. The screen of a CLI behind it keeps its size.
+- **Its place.** The small and the whole window each keep their position and size, also over a restart. The first time the small one stands at the right edge of the screen, and so it does when its place is on a screen that is gone. It stays in front of other windows while it is small; the pin turns that off.
+- At its foot stand accounts that are used up or nearly so, and that Night mode is on. While the app is not connected, it says so and shows what was.
+- `⌘N`, `⌘K`, `⌘J`, `⌘F`, `⌘,` and `⌘1` to `⌘9` bring the whole window first.
+
 ## Home, the map and the top bar
 
 The window opens where you left it, also after you quit the app: on the same page, with the chat or task that was open at the right. The first time, and when that project, chat or task is gone, it opens on **Home**. No CLI starts by that: where the screen of a chat was open, it says **Press to go on**, and your first press or key in it starts the CLI.
@@ -224,7 +235,7 @@ The index is made in the background after an update, in some seconds; until then
 
 ## Keyboard shortcuts
 
-They are never captured inside text fields, dialogs or a CLI's own screen.
+They are never captured inside text fields, dialogs or a CLI's own screen, except `Cmd+B`, which works everywhere.
 
 | Shortcut | Action |
 |:--|:--|
@@ -232,6 +243,7 @@ They are never captured inside text fields, dialogs or a CLI's own screen.
 | `Cmd+1` / `Cmd+2` | Home / All projects |
 | `Cmd+3`–`9` | Show one project, in the order of the tabs |
 | `Cmd+J` | Jump to the next chat or suggested task needing you |
+| `Cmd+B` | The [small window](#the-small-window) beside your editor, and back to the whole one |
 | `Cmd+F` | Find a chat in the sidebar |
 | `Cmd+N` | Open **New chat**; `Return` in it starts the chat |
 | `Cmd+,` | Open **Settings** |

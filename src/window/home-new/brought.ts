@@ -71,6 +71,7 @@ export interface Piece {
   account: string;
   chatId: Id; // that is opened with it: whose words these are, or its first one. '': of a suggested task
   taskId: Id | null;
+  chats: Id[]; // all that belong to it, the one that leads first
   waits: Waiting[];
   says: string;
   saysAt: IsoTime | null;
@@ -168,6 +169,7 @@ export function piecesOf(model: Model, merges: Merges = new Map(), opened: Reado
       account: model.accountOf(lead).name,
       chatId: shown.id,
       taskId: task?.id ?? null,
+      chats: [lead, ...chats.filter((c) => c !== lead)].map((c) => c.id),
       waits,
       says: says ? lineOf(says, around) : startsNow(shown) ? 'Starting' : 'It has not said anything yet.',
       saysAt: says?.at ?? null,
@@ -223,6 +225,7 @@ function offerOf(model: Model, t: Task, turn: number, from: string | null): Piec
     account: by ? model.accountOf(by).name : '',
     chatId: '',
     taskId: t.id,
+    chats: [],
     waits: [{ key: `t:${t.id}`, turn, card: null, offer, who: '', is: 'waits', since: '', at: t.createdAt, question: `Start the task “${t.name}”?`, choices: [], about: null, where: '' }],
     says: '',
     saysAt: null,
@@ -420,7 +423,7 @@ export function around<T>(list: readonly T[]): T[] {
 }
 
 const SEEN = 8; // results that he knows, from the last seven days
-const SEEN_FOR = 7 * DAY;
+export const SEEN_FOR = 7 * DAY;
 
 export interface Beside {
   also: { p: Piece; w: Waiting }[]; // who waits and has no card, or waits for more than his card shows
@@ -460,7 +463,7 @@ export function homeNow(model: Model, pieces: Piece[], lookedAt: string, opened:
     offline: model.offline,
     title: model.offline ? 'Not connected' : at.reads && !at.waits.length && !at.tasks.length ? STILL_READING : titleOf(at.waits.length, at.tasks.length, waiting[0], ended.length),
     asks: at.asks.length + at.tasks.length > 0,
-    lines: model.offline ? ['What stands here is from before. What the chats do now is not known.'] : [at.reads ? (at.waits.length || at.tasks.length ? STILL_READING : '') : [newsLine(news, from, model.now, pieces), atWorkWords(at) || (at.waits.length ? 'Nobody else is at work' : 'Nobody is at work')].filter(Boolean).join(' · '), ...accountLines(model), ...movedLines(model, lookedAt)].filter(Boolean),
+    lines: model.offline ? ['What stands here is from before. What the chats do now is not known.'] : [at.reads ? (at.waits.length || at.tasks.length ? STILL_READING : '') : [newsLine(news, from, model.now, pieces), atWorkWords(at) || (at.waits.length ? 'Nobody else is at work' : 'Nobody is at work')].filter(Boolean).join(' · '), ...lowAccounts(model).map((x) => x.says), ...movedLines(model, lookedAt)].filter(Boolean),
     night: morning(model, lookedAt),
     pieces,
     ended,
@@ -487,16 +490,20 @@ function newsLine(news: readonly Out[], from: number, now: number, pieces: reado
   return news.every((x) => Date.parse(x.at) >= from) ? `${failed === n ? `${n} failed` : count(n, 'result')} since ${since}${but}` : failed === n ? `${n} failed` : `${count(n, 'new result')}${but}`;
 }
 
-function accountLines(model: Model): string[] {
+// The accounts that are used up or nearly so. says: the sentence; short: the same on a narrow line.
+export function lowAccounts(model: Model): { id: Id; vendor: Provider; says: string; short: string }[] {
   return model.accounts.flatMap((a) => {
     if (a.provider === 'local' || !model.usableAccounts.includes(a)) return [];
     const out = usedUpNow(model, a);
     if (out) {
       const held = model.chats.some((c) => c.state === 'account_limit' && c.accountId === a.id && model.live(c));
-      return [`${a.name} is ${out}.${held ? ` ${nextThere(model, !!fullUntil(model, a), undefined, triesAgain(model, a))}` : ''}`];
+      const says = `${a.name} is ${out}.${held ? ` ${nextThere(model, !!fullUntil(model, a), undefined, triesAgain(model, a))}` : ''}`;
+      return [{ id: a.id, vendor: a.provider, says, short: `${a.name}: ${out}` }];
     }
     const low = limitsText(a, model.limits(a.id), model.now).parts.filter((w) => w.left < LOW_LEFT && (!w.resetsAt || Date.parse(w.resetsAt) > model.now)).sort((x, y) => x.left - y.left)[0];
-    return low ? [`${a.name} has ${low.left}% left of its ${low.label === 'week' ? 'week' : '5 hours'}${low.resetsAt ? `, until ${resetTime(low.resetsAt, model.now).replace(/^at /, '')}` : ''}.`] : [];
+    if (!low) return [];
+    const of = `its ${low.label === 'week' ? 'week' : '5 hours'}`;
+    return [{ id: a.id, vendor: a.provider, short: `${a.name}: ${low.left}% of ${of} left`, says: `${a.name} has ${low.left}% left of ${of}${low.resetsAt ? `, until ${resetTime(low.resetsAt, model.now).replace(/^at /, '')}` : ''}.` }];
   });
 }
 

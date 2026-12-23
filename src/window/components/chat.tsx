@@ -600,7 +600,7 @@ function Permission({ requestId, tool, input, model, about, read, of = 1, whole:
     card.current?.focus({ preventScroll: true }); // the button that was pressed goes
     setAll(on);
   };
-  useEscape(all && !at1, card, () => setAll(false)); // back to the short card only
+  useEscape(all && !at1, card, () => setAll(false), true); // back to the short card only
   return (
     <div className="permit" ref={card} tabIndex={-1} role="group" aria-label={`Asks you: wants to ${wantsTo(tool)}`}>
       <div className="ask-top">

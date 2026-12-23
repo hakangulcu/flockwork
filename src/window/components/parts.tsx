@@ -288,6 +288,25 @@ export function Row({ lead, name, children, end, title, picked, onOpen }: { lead
   );
 }
 
+// The open dialogs, the one on top last. An open one takes all presses and keys, wherever it is drawn: while the small window
+// shows they are put away, and come back as they were, with the keys where he had them.
+const open: HTMLDialogElement[] = [];
+let away: { all: HTMLDialogElement[]; keys: Element | null; caret: [number | null, number | null] | null } | null = null;
+export function putDialogsAway(): void {
+  const keys = document.activeElement;
+  const field = keys instanceof HTMLTextAreaElement || (keys instanceof HTMLInputElement && keys.selectionStart !== null);
+  away ??= { all: open.filter((d) => d.open), keys, caret: field ? [keys.selectionStart, keys.selectionEnd] : null };
+  for (const d of away.all.toReversed()) d.close();
+}
+export function bringDialogsBack(): void {
+  const { all, keys, caret } = away ?? { all: [], keys: null, caret: null };
+  away = null;
+  for (const d of all) if (!d.open) d.showModal();
+  if (!(keys instanceof HTMLElement) || !all.at(-1)?.contains(keys)) return;
+  keys.focus({ preventScroll: true });
+  if (caret) (keys as HTMLTextAreaElement).setSelectionRange(...caret);
+}
+
 // Over the window until it is shut: with Escape, its cross, or ref.current.close(). `onClose` comes after each.
 export function Dialog({ ref, title, wide, className, onClose, children, ...rest }: Omit<ComponentPropsWithRef<'dialog'>, 'title' | 'onClose' | 'ref'> & {
   ref?: Ref<HTMLDialogElement>;
@@ -302,13 +321,16 @@ export function Dialog({ ref, title, wide, className, onClose, children, ...rest
   close.current = onClose;
   useEffect(() => {
     const d = own.current!;
-    if (!d.open) d.showModal();
+    open.push(d);
+    if (away) away.all.push(d);
+    else if (!d.open) d.showModal();
     // Ready to be filled in: the first control below the head, not the cross in it.
     if (d.querySelector(':scope>header')) [...d.querySelectorAll<HTMLElement>(':is(input,select,textarea,button):enabled')].find((x) => !x.closest('header'))?.focus();
-    const shut = () => close.current();
+    const shut = () => d.open || away?.all.includes(d) || close.current(); // the event comes a little after, when it may be back already
     d.addEventListener('close', shut);
     return () => {
       d.removeEventListener('close', shut);
+      for (const list of [open, away?.all ?? []]) if (list.includes(d)) list.splice(list.indexOf(d), 1);
       focusBack(from.current);
     };
   }, []);
