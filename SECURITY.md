@@ -7,7 +7,7 @@ Flockwork starts coding agents that run commands on your Mac with your rights. I
 **What counts**, for example:
 
 - A command runs that the user did not allow, or did not see whole beside **Allow**.
-- A project gets trusted without the user.
+- A project gets trusted without the user, or something of its repository runs before that.
 - A page, a file or another program on the Mac reaches the engine's local port, or answers in the user's name.
 - Text from outside passes as the user's own word.
 - A password, a token or a chat ends up in a log, in a file that others can read, or outside the Mac.
