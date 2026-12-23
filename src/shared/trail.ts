@@ -14,6 +14,7 @@ import type { Chat, FileDiff, Id, IsoTime, Message, TaskTime, Trail, TrailDetail
 import { exitCode, failLine, onlyRuns, wentOn } from './checks.js';
 import { cutOf, type TurnCut } from './cuts.js';
 import { bareCommand, describeTool, outsideSaid, toolArgs } from './describe.js';
+import { isAnswer } from './result.js';
 import { CUT_BEFORE, Facts, isDuring, isOrder, isShell, linesOf, plainPath, shellCommand as commandOf } from './trail-summary.js';
 
 export interface TrailSource {
@@ -1807,10 +1808,10 @@ export function* trailDetail(src: TrailSource, rows: TrailRows, whole = false): 
         break;
       case 'tool_result':
         if (calls.has(item.callId)) add(e);
-        else if (agent?.has(item.callId) && out.answer === null && !/^Async agent launched/.test(item.text)) out.answer = item.text;
+        else if (agent?.has(item.callId) && out.answer === null && isAnswer(item.text)) out.answer = item.text;
         break;
       case 'subagent':
-        if (agent?.has(item.callId) && item.status === 'done' && item.text) out.answer = item.text;
+        if (agent?.has(item.callId) && item.status === 'done' && item.text && isAnswer(item.text)) out.answer = item.text;
         break;
       case 'user_text':
         if (agent) break;
