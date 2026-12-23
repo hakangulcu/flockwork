@@ -4,10 +4,11 @@
 import { opendirSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { NO_PLACE, type Chat, type Message, type Project, type RequestAbout, type Task, type TranscriptEvent } from '../shared/protocol.js';
+import { commandIn, folderIn } from '../shared/request.js';
 import type { RequestCall } from './adapters/types.js';
 import { GIT_FILE, isNotPlain, readPlain } from './plain-file.js';
 import { PRIVATE_FOLDERS } from './repos.js';
-import { commandOf, folderAfter, requestFacts, shown, type Disk, type Ground } from './request-facts.js';
+import { folderAfter, requestFacts, shown, type Disk, type Ground } from './request-facts.js';
 import { git } from './worktrees.js';
 
 export const EVENTS_READ = 1_000; // of the chat's transcript, the last ones
@@ -54,7 +55,7 @@ export function aboutRequest(asked: Asked): { about: RequestAbout; more: Promise
   const words = { why: whyOf(a), order: orderOf(a), waits: a.waits };
   const look = (): RequestAbout => {
     const { facts, tellsAll, folders } = requestFacts(a.tool, a.input, ground);
-    return { ...placeOf(folders, commandOf(a.tool, a.input) === null ? chat.cwd : ground.cwd, a, disk), ...words, facts, tellsAll: tellsAll && !disk.gaveUp };
+    return { ...placeOf(folders, commandIn(a.tool, a.input) === null ? chat.cwd : ground.cwd, a, disk), ...words, facts, tellsAll: tellsAll && !disk.gaveUp };
   };
   const about = look();
   return { about, more: disk.asks() ? disk.answer().then(look) : null };
@@ -62,8 +63,8 @@ export function aboutRequest(asked: Asked): { about: RequestAbout; more: Promise
 
 // The folder the request runs in, where that is certain: a shell of a chat stays where an earlier command went.
 function folderNow({ chat, tool, input, call, events, home }: Asked, disk: Looks): string | null {
-  const said = call.cwd ?? (commandOf(tool, input) !== null ? (input as Record<string, unknown>).Cwd : undefined);
-  if (typeof said === 'string' && said) return path.resolve(chat.cwd, said);
+  const said = call.cwd ?? folderIn(tool, input);
+  if (said) return path.resolve(chat.cwd, said);
   if (events.length >= EVENTS_READ) return null;
   let at: string | null = chat.cwd;
   const own = disk.real(chat.cwd);
@@ -71,8 +72,8 @@ function folderNow({ chat, tool, input, call, events, home }: Asked, disk: Looks
   const ran = new Set(events.flatMap(({ item }) => (item.type === 'tool_result' && item.ok ? [item.callId] : [])));
   events.forEach(({ item }, n) => {
     if (item.type !== 'tool_call' || item.subagentOf) return;
-    const command = commandOf(item.name, item.input);
-    if (!command || !/\b(?:cd|pushd|popd|source|eval)\b|^[ \t]*\. /m.test(command) || (n === last && command === commandOf(tool, input))) return;
+    const command = commandIn(item.name, item.input);
+    if (!command || !/\b(?:cd|pushd|popd|source|eval)\b|^[ \t]*\. /m.test(command) || (n === last && command === commandIn(tool, input))) return;
     if (disk.late()) return void (at = null);
     // Where it goes on after a command that went elsewhere depends on how that ended.
     const after = folderAfter(command, at, home, disk);
@@ -113,7 +114,7 @@ function nameOf(folder: string, { chat, project, projects, tasks, home }: Asked,
 // Why, in the chat's own words. What an agent of it asks for has nothing to do with what the chat wrote last.
 function whyOf({ input, tool, call, events }: Asked): RequestAbout['why'] {
   const i = (input ?? {}) as Record<string, unknown>;
-  const said = i.toolSummary ?? (tool === 'Bash' ? i.description : null); // agy's, and Claude's
+  const said = tool === 'Bash' ? i.description : i.toolSummary; // Claude's, and agy's
   if (typeof said === 'string' && said.trim()) return { text: oneLine(said), from: 'call' };
   if (call.byAgent) return null;
   const turn = events.slice(events.findLastIndex(({ item }) => item.type === 'turn_end' || item.type === 'user_text') + 1);

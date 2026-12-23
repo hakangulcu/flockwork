@@ -9,6 +9,7 @@
 //   transcript, so none is there twice: not when a conversation goes on ten times, and not after a restart.
 import { promises as fs } from 'node:fs';
 import type { Chat, Id, IsoTime, Message, TranscriptEvent } from '../shared/protocol.js';
+import { ranIn } from '../shared/request.js';
 import { runsPrint, type Process } from './adapters/common.js';
 import type { OpenSession } from './adapters/types.js';
 import { loadFollowCursor } from './outside.js';
@@ -125,7 +126,7 @@ export class StartedChats {
       const over = new Set(items.flatMap(({ item }) => (item.type === 'tool_result' && !runsBehind(beginningOf(item)) ? [item.callId] : [])));
       const end = Date.parse(items.at(-1)?.at ?? '');
       return items.filter(({ at }) => end - Date.parse(at) <= CALL_MS).flatMap(({ at, item }) => {
-        const command = item.type === 'tool_call' && !over.has(item.callId) && commandOf(item.input);
+        const command = item.type === 'tool_call' && !over.has(item.callId) && ranIn(item.name, item.input);
         return command ? [{ by, callId: item.callId, command, text: plain(command), at: Date.parse(at) }] : [];
       });
     });
@@ -352,7 +353,7 @@ export class StartedChats {
     }
     for (const { at, item } of events) {
       if (item.type !== 'tool_call' || over.has(item.callId) || Date.parse(at) > run.from + 1_500) continue; // ps gives the start to the second
-      const command = commandOf(item.input);
+      const command = ranIn(item.name, item.input);
       if (!command) continue;
       const [text, shell] = [plain(command), run.shell ?? ''];
       if (run.callId ? item.callId === run.callId : sameCommand(shell, text)) agents.add(item.subagentOf);
@@ -368,12 +369,6 @@ export class StartedChats {
 
 // What the app says where a command names the chat and may not have run it.
 export const probably = (by: string): string => `Probably started by "${by}": a command of that chat names this one.`;
-
-export function commandOf(input: unknown): string | null {
-  const { command, CommandLine } = (input ?? {}) as Record<string, unknown>;
-  const text = command ?? CommandLine;
-  return typeof text === 'string' ? text : null;
-}
 
 // The command that a shell of a CLI runs, without what the CLI puts around it.
 const commandIn = (shell: string): string => (/\beval (.*?)(?: \\?< ?\/dev\/null[^<]*)?$/s.exec(shell) ?? /^\S*sh (?:-\w+ )*-\w*c (.*)$/s.exec(shell))?.[1] ?? shell;

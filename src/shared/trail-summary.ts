@@ -3,7 +3,7 @@
 // only where that is certain. Everything else says what the app does not know.
 import type { FileDiff, Id, IsoTime, TaskTime, TrailKind, TrailState, TrailStep, TrailSummary, TranscriptEvent } from './protocol.js';
 import { HOOKED, endsOf, failLine, readCommand, wentOn, type End, type Reading, type Step } from './checks.js';
-import { toolArgs } from './describe.js';
+import { changedIn, isShell, ranIn } from './request.js';
 import type { TrailSource } from './trail.js';
 
 const LISTED = 200; // of one part; their number is always whole
@@ -49,12 +49,6 @@ interface Tried {
 }
 
 export const plainPath = (p: string): string => p.replace(/^\/private(?=\/)/, '').replace(/(?<=.)\/+$/, '');
-export const isShell = (name: string): boolean => name === 'Bash' || name === 'run_command';
-export const shellCommand = (input: unknown): string => {
-  const { command, CommandLine } = toolArgs(input);
-  const c = command ?? CommandLine;
-  return typeof c === 'string' ? c.trim() : '';
-};
 // Of a very long one only the start is kept (engine/trail.ts, and sanitizeValue for a chat outside).
 const isCut = (command: string): boolean => /…(?: \(\d+\))?$/.test(command);
 export const linesOf = (diffs: readonly FileDiff[]): { added: number; removed: number } => {
@@ -224,7 +218,7 @@ export class Facts {
         at = page.at(-1)!.seq + 1;
         for (const { item } of page) {
           if (item.type === 'tool_call' && !item.subagentOf && item.name === 'Bash') {
-            const command = shellCommand(item.input);
+            const command = ranIn(item.name, item.input);
             if (/\b(?:cd|pushd|popd)\b/.test(command) && readCommand(command, isCut(command)).leaves?.length !== 0) away = true;
           } else if (item.type === 'tool_result' && away) {
             const said = SHELL_AT.exec(item.text)?.[1];
@@ -338,13 +332,12 @@ export class Facts {
       const take = ({ at, item }: TranscriptEvent) => {
         const ms = Date.parse(at);
         if (item.type === 'tool_call') {
-          const i = toolArgs(item.input);
-          const path = i.file_path ?? i.TargetFile ?? i.notebook_path;
-          const command = isShell(item.name) && shellCommand(item.input);
+          const path = changedIn(item.name, item.input);
+          const command = isShell(item.name) && ranIn(item.name, item.input);
           if (command) {
             const { steps } = readCommand(command, isCut(command));
             if (isCut(command) || steps.some((s) => s.changes)) calls.set(item.callId, { path: '', change: true, command: true });
-          } else if (typeof path === 'string' && /edit|write|replace/i.test(item.name)) calls.set(item.callId, { path: go(home, path) ?? path, change: true, command: false });
+          } else if (path && /edit|write|replace/i.test(item.name)) calls.set(item.callId, { path: go(home, path) ?? path, change: true, command: false });
           if (calls.get(item.callId)?.command && ms > since) out.commands.push(ms);
         } else if (item.type === 'tool_result' && item.ok && ms > since) {
           const c = calls.get(item.callId);

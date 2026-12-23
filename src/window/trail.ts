@@ -203,7 +203,7 @@ export function didOf(calls: readonly ToolCall[]): Did {
   for (const t of calls) {
     const kind = callKind(t.name, t.input);
     if (kind === 'file') {
-      const path = editedFile(t.input, t.diffs);
+      const path = editedFile(t.name, t.input, t.diffs);
       files.set(path, [...(files.get(path) ?? []), t]);
     } else if (kind === 'command' || kind === 'commit') did.commands.push(t);
     else if (isReading(kind)) {

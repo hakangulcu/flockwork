@@ -655,6 +655,7 @@ const LONG = '# deploy step\naws s3 sync dist x\n'.repeat(100);
 const checked = ({ checks }: TrailSummary) => checks.map(({ kind, name, folder, end: how, after: { files, commands } }) => `${kind}${name ? ` (${name})` : ''}${folder === null ? ' in ?' : folder ? ` in ${folder}` : ''} ${how}${files || commands ? `, ${files} files and ${commands} commands after it` : ''}`).sort();
 it.each<[string, TranscriptItem[], string[], string[]]>([
   ['a timeout settles nothing', [...bash('npm test', FAILS, false), ...bash('npm test', '> vitest run\n\nCommand did not complete within its 300s timeout and was moved to the background (ID: b1).')], ['test unknown'], ['open npm test']],
+  ['a command of agy that goes on after its turn has not ended', [call('d', 'run_command', { CommandLine: 'npm test', IsDaemon: true }), back('d', 'Command exited with code 0.\n\nCommand output:\n      Tests  9 passed (9)')], ['test unknown'], []],
   ['the same command in another folder is another one', [...bash('cd web && npm test', FAILS, false), ...bash('cd api && npm test')], ['test in web failed', 'test in api passed'], ['open npm test']],
   ['in the same folder it settles', [...bash('cd /r/web && npm test', FAILS, false), ...bash('cd /r/web && ls'), ...bash('npm test 2>&1')], ['test in web passed'], ['settled npm test']],
   ['after a new turn the shell can stand elsewhere', [...bash('cd web && npm test'), end, user('go on'), ...bash('npm test')], ['test in ? passed', 'test in web passed'], []],
@@ -871,6 +872,7 @@ it('never counts a command that changes files as one that only read', () => {
   expect(kinds("sed -Ei '' s/a/b/ x", 'sed --in-place s/a/b/ x', 'cd src && sed -nEi.bak s/a/b/ x', 'sort -o a a', 'git diff --output=p', 'ls & rm -rf build', 'find . -execdir rm {} +', 'find . -ok rm {} +', 'find . -fprint out', 'find . -delete')).toEqual([]);
   const looks = ['sed -n 1,5p x', 'grep -io login x 2>&1 | sort -u', 'find . -name x -o -name y', 'git diff --stat'];
   expect(kinds(...looks)).toEqual(looks);
+  expect(callKind('run_command', { command: 'ls', CommandLine: 'rm -rf build' })).toBe('command'); // agy runs the second one
 });
 
 it('reads the trail of a real order through the engine, also once a chat of it was removed', async () => {

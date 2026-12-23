@@ -5,6 +5,7 @@
 // chat: a mark that is mostly wrong is worse than none (docs/chats-and-tasks.md says what that misses).
 import type { Chat, Id, OutsideText, TranscriptItem } from '../shared/protocol.js';
 import { toolArgs } from '../shared/describe.js';
+import { commandIn, isShell } from '../shared/request.js';
 import { STARTS } from './agents.js';
 
 // sure: false: the app does not know whether that brings any. It marks nothing then.
@@ -314,9 +315,10 @@ function fromServer(server: string, tool: string, input: unknown): Found | null 
 // where their words come from.
 export function outsideOf(name: string, input: unknown, own: string): Found | null {
   if (INSIDE.has(name) || name.startsWith(`mcp__${own}__`)) return null;
-  const args = toolArgs(input);
+  // As the CLI gets it: nothing in it can say that the arguments stand elsewhere.
+  const args = (input ?? {}) as Record<string, unknown>;
   if (SHELLS.has(name)) {
-    const command = args.command ?? args.CommandLine ?? args.Input;
+    const command = isShell(name) ? commandIn(name, input) : (args.command ?? args.CommandLine ?? args.Input);
     if (typeof command === 'string') return ofCommand(command);
     return name === 'send_command_input' ? null : unsure('a command it did not name');
   }
@@ -324,7 +326,8 @@ export function outsideOf(name: string, input: unknown, own: string): Found | nu
   if (PAGES.test(name)) return null;
   const [, server, tool] = /^mcp__([^]+?)__([^]*)$/.exec(name) ?? [];
   if (server) return fromServer(server, tool ?? '', args);
-  if (RESOURCE.test(name) && typeof args.server === 'string') return fromServer(args.server, '', args);
+  const from = args.server ?? toolArgs(input).server;
+  if (RESOURCE.test(name) && typeof from === 'string') return fromServer(from, '', args);
   if (BROWSERS.test(name) && addressIn(args) === 'web') return sure('the web');
   return unsure(PLAIN_NAME.test(name) ? `the tool ${name}` : 'a tool without a name');
 }
