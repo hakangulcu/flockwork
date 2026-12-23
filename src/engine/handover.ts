@@ -638,7 +638,7 @@ export function buildHandoverBrief(input: HandoverBriefInput, nameOf: (id: strin
       ? `was started fresh on ${toAccount.name}`
       : `was moved from ${fromAccount.name} to ${toAccount.name}${input.why === 'limit' ? ` (${fromAccount.name} hit its account limit)` : ' by the user'} and starts on a fresh session`;
   const header = [
-    `Summary made by Orchestrator: this chat ("${chat.name}") ${moved}.`,
+    `Summary made by Flockwork: this chat ("${chat.name}") ${moved}.`,
     'You are this chat now, and go on with its work. All of this is from the app\'s records. Where it quotes the previous model (its last words, lines marked [Assistant]), check it before you rely on it.',
   ];
   if (midway(work.last)) header.push('Its last turn was cut in the middle. What comes after this summary says what to do now: where that is to go on, go on from the cut, and do nothing twice.');

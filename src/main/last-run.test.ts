@@ -24,7 +24,7 @@ describe('how the last run ended', () => {
     expect(start(beside).notice).toBeNull();
     expect(lines).toEqual([]);
     const second = start();
-    expect(second.notice).toBe('Orchestrator ended without closing at about 20:36.');
+    expect(second.notice).toBe('Flockwork ended without closing at about 20:36.');
     expect(lines).toEqual([expect.stringMatching(/^the last run ended without closing: it last gave a sign at 2026-12-21 20:36:00\.000 /)]);
     second.end('quit by the user');
     expect(lines.slice(1)).toEqual(['app ended: quit by the user']);
@@ -33,6 +33,6 @@ describe('how the last run ended', () => {
 
     vi.clearAllTimers();
     vi.setSystemTime(new Date(2026, 11, 23, 9, 0));
-    expect(start().notice).toBe('Orchestrator ended without closing on 21 December at about 22:05.');
+    expect(start().notice).toBe('Flockwork ended without closing on 21 December at about 22:05.');
   });
 });

@@ -194,7 +194,7 @@ Every Claude or Gemini chat that you have open in a terminal, and every Claude C
 
 ## Importing outside chats
 
-**Import** lists your outside Claude and Gemini chats across all accounts, starting with those from the current project's repository and worktrees. An account whose chats could not be read is named, with **Try again**. Sessions created by Orchestrator and subagent files are left out of the list; **Show removed app chats** adds the chats that you removed, those on a local model too. A chat that is new here runs in **Auto**, so it does not ask you before each command; one on a local model starts in **Ask first**, and a removed one keeps its mode.
+**Import** lists your outside Claude and Gemini chats across all accounts, starting with those from the current project's repository and worktrees. An account whose chats could not be read is named, with **Try again**. Sessions created by Flockwork and subagent files are left out of the list; **Show removed app chats** adds the chats that you removed, those on a local model too. A chat that is new here runs in **Auto**, so it does not ask you before each command; one on a local model starts in **Ask first**, and a removed one keeps its mode.
 
 - Each chat goes to the project of its folder, unless you choose another one; where a folder belongs to no project, you are asked.
 - Pick one or several chats and place them in **Shared** or an open task: each joins the map with its recent messages and a card built from its title, branch and recent prompts.

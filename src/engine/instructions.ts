@@ -120,7 +120,7 @@ export function rulesNote(i: Ruled): string {
 // A chat on a local model has none of the app's tools and a small context: it hears how to answer, and what it may change.
 function localLines(i: InstructionsInput, where: string): string[] {
   return [
-    `You are "${i.chat.name}", one of several chats the same user runs side by side in an app called Orchestrator (${where}).`,
+    `You are "${i.chat.name}", one of several chats the same user runs side by side in an app called Flockwork (${where}).`,
     'You get a job from the user, or in a message that starts with [From chat ...] from another chat on the user\'s behalf. Do it yourself and report. ' +
       'You give no work to other chats, and start no other AI tool from the shell.',
     'The reply you end your turn with is your answer: the app sends it to whoever asked. ' +
@@ -141,7 +141,7 @@ export function buildInstructions(i: InstructionsInput): string {
   ].join(', ');
   const local = onlyAnswers(i.account);
   const lines = local ? localLines(i, where) : [
-    `You are "${i.chat.name}", one of several chats the same user runs side by side in an app called Orchestrator (${where}).`,
+    `You are "${i.chat.name}", one of several chats the same user runs side by side in an app called Flockwork (${where}).`,
     i.parent ? `"${i.parent.name}" opened you and manages this job.` : '',
     `The app's tools, from its MCP server "orchestrator", are ${CHAT_TOOLS.join(', ')}. ${i.isolated ? 'Other chats on your account' : 'Other chats, on any account or provider,'} are reachable only through them: ` +
       'list_chats shows them and your project\'s tasks, ask gets an answer back, ask_many asks several chats at the same time, tell sends without waiting (the reply of the turn that reads it comes back as a message), interrupt ends the turn of a chat you manage that is stuck, open_chat opens a chat under you, new_task suggests a task to the user, need_user shows the user what you wait for. ' +

@@ -67,13 +67,15 @@ fi
 
 export const quoted = (s: string): string => `'${s.replaceAll("'", "'\\''")}'`;
 
+const appLine = (binary: string): string => `app=${quoted(binary)}`;
+
 function fileText({ binary, folder, dataDir }: OrchPlace): string {
   return `#!/bin/sh
 ${MARK} Its Settings make this file and remove it.
-app=${quoted(binary)}
+${appLine(binary)}
 cli=${quoted(path.join(folder, 'dist', 'orch', 'main.js'))}
 if [ ! -x "$app" ] || [ ! -f "$cli" ]; then
-  echo "Orchestrator is not where it was when you installed orch. Start the app from its new folder and press Install in its Settings again." >&2
+  echo "Flockwork is not where it was when you installed orch. Start the app from its new folder and press Install in its Settings again." >&2
   exit 1
 fi
 [ -n "$ORCHESTRATOR_DATA_DIR" ] || ORCHESTRATOR_DATA_DIR=${quoted(dataDir)}
@@ -82,8 +84,12 @@ ${INSTEAD}ELECTRON_RUN_AS_NODE=1 exec "$app" "$cli" "$@"
 `;
 }
 
-// One from when the Settings page was called Setup differs in that word only: no reason to install it again.
-const current = (text: string): string => text.replace('Its Setup makes this file and removes it.', 'Its Settings make this file and remove it.').replace('in its Setup again', 'in its Settings again');
+// One from when the Settings page or the app had another name differs in that word only: no reason to install it again.
+const current = (text: string): string =>
+  text
+    .replace('Its Setup makes this file and removes it.', 'Its Settings make this file and remove it.')
+    .replace('in its Setup again', 'in its Settings again')
+    .replace('echo "Orchestrator is not where', 'echo "Flockwork is not where');
 
 const isWritableDir = (dir: string): boolean => {
   try {
@@ -164,6 +170,16 @@ export function installOrch(place: OrchPlace): OrchCommand {
     renameSync(next, file);
   }
   return lookAtOrch(place);
+}
+
+// Writes our file anew when only the place of the app differs in it. True: no file of ours needs the app at `old` any more.
+export function followApp(place: OrchPlace, old: string): boolean {
+  const { file, state } = lookAtOrch(place);
+  const text = (file && state === 'outdated' && found(file)?.ours) || '';
+  if (!text.includes(old)) return true;
+  if (current(text).replace(/^app=.*$/m, () => appLine(place.binary)) !== fileText(place)) return false;
+  installOrch(place);
+  return true;
 }
 
 export function removeOrch(place: OrchPlace): OrchCommand {

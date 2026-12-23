@@ -961,7 +961,7 @@ export function AddLocalAccountForm({ model, run, onClose }: { model: Model; run
         <Input type="number" min={1} max={64} value={maxConcurrent} onChange={(e) => setMaxConcurrent(e.target.value)} />
       </Field>
       <p className="note w">
-        Runs through Claude Code in its own folder without sign-in (<code>{folder}</code>). No API keys are carried or stored, and Orchestrator never starts Ollama or downloads models.
+        Runs through Claude Code in its own folder without sign-in (<code>{folder}</code>). No API keys are carried or stored, and Flockwork never starts Ollama or downloads models.
       </p>
       {error && (
         <p className="err w" role="alert">
@@ -1161,7 +1161,7 @@ export function SignOutDialog({ a, model, run, onClose }: { a: Account; model: M
     <Dialog ref={ref} className="sure" title={`Sign out of ${a.name}?`} onClose={onClose}>
       <div>
         <p>
-          This runs <code>{cli} logout</code> for <code>{folder}</code> and signs out the CLI in every terminal on this Mac, not only in Orchestrator. Its folder, its settings and its chats stay.
+          This runs <code>{cli} logout</code> for <code>{folder}</code> and signs out the CLI in every terminal on this Mac, not only in Flockwork. Its folder, its settings and its chats stay.
         </p>
         {sharedGemini.length > 0 && (
           <p className="err" role="status">
@@ -1199,7 +1199,7 @@ export function RemoveAccountDialog({ a, model, run, onClose }: { a: Account; mo
     setBusy(true);
     setError('');
     try {
-      await run({ type: 'remove_account', accountId: a.id }, `Removed ${a.name} from Orchestrator`);
+      await run({ type: 'remove_account', accountId: a.id }, `Removed ${a.name} from Flockwork`);
       ref.current?.close();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -1217,7 +1217,7 @@ export function RemoveAccountDialog({ a, model, run, onClose }: { a: Account; mo
           </p>
         ) : (
           <p>
-            It leaves Orchestrator, and Settings can add it back. Its folder (<code>{folder}</code>), sessions and CLI sign-in stay untouched on this Mac.
+            It leaves Flockwork, and Settings can add it back. Its folder (<code>{folder}</code>), sessions and CLI sign-in stay untouched on this Mac.
           </p>
         )}
         {error && (

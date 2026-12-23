@@ -1,4 +1,4 @@
-Summary made by Orchestrator: this chat ("Shipping") was moved from Gemini to Claude Personal (Gemini hit its account limit) and starts on a fresh session.
+Summary made by Flockwork: this chat ("Shipping") was moved from Gemini to Claude Personal (Gemini hit its account limit) and starts on a fresh session.
 You are this chat now, and go on with its work. All of this is from the app's records. Where it quotes the previous model (its last words, lines marked [Assistant]), check it before you rely on it.
 Its last turn was cut in the middle. What comes after this summary says what to do now: where that is to go on, go on from the cut, and do nothing twice.
 The full earlier session history can be read on disk at: /home/u/.gemini/antigravity-cli/brain/s2/log.jsonl (only since the chat last started with a summary like this one)

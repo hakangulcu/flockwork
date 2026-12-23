@@ -418,7 +418,7 @@ export async function openDoor(options: DoorOptions): Promise<Door | null> {
         if (soon) clearTimeout(soon);
         rmSync(places, { force: true });
         server.close(() => resolve());
-        for (const finish of [...visits]) finish({ type: 'end', ok: false, text: 'Orchestrator closed, and its chats stopped. You can go on with this one in the app.' });
+        for (const finish of [...visits]) finish({ type: 'end', ok: false, text: 'Flockwork closed, and its chats stopped. You can go on with this one in the app.' });
       }),
   };
 }

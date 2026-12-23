@@ -1,4 +1,4 @@
-# Orchestrator
+# Flockwork
 
 A Mac app that shows all your Claude Code and Gemini (Antigravity) chats in one place, also those you started in a terminal. You see who started whom, who talks with whom, and what waits for you. You answer questions and allow commands in the same window. Each task has its own git worktree and its own team of chats.
 
@@ -48,7 +48,7 @@ npm run app              # builds and opens the app; the first time it also down
 npm run app -- --demo    # the same with invented data: nothing runs, nothing is spent
 ```
 
-On the first start the app lists the chats that are open on this Mac and offers **Set up accounts**. To update: `git pull && npm install && npm run app`.
+On the first start the app lists the chats that are open on this Mac and offers **Set up accounts**. To update: `git pull && npm install && npm run open`. It builds the app, opens it and ends; if the app was open, press **Restart** in its window.
 
 ## What it does not do
 
@@ -60,7 +60,7 @@ On the first start the app lists the chats that are open on this Mac and offers 
 
 ## Your data
 
-Projects, chats and settings are in `~/Library/Application Support/Orchestrator`, the worktrees of tasks in `~/.orchestrator/worktrees`. The app listens only on `127.0.0.1` and has no telemetry. Your chats talk to Anthropic and Google through your own `claude` and `agy`, as they do in a terminal.
+Projects, chats and settings are in `~/Library/Application Support/Orchestrator`, the worktrees of tasks in `~/.orchestrator/worktrees`: both folders have the app's earlier name. The app listens only on `127.0.0.1` and has no telemetry. Your chats talk to Anthropic and Google through your own `claude` and `agy`, as they do in a terminal.
 
 **Set up accounts** shows every file and link before it writes into your account folders. One exception: before each chat on an extra Gemini account, the app brings the safety rules, hooks, `.zshenv` and `.gitconfig` in that account's folder up to date from `~/.gemini`. [Setup, accounts, data and removal](docs/setup-and-accounts.md) says what goes where and how to remove it.
 

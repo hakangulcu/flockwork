@@ -210,7 +210,7 @@ describe('codex adapter', () => {
     const rec = recorder(chat);
     chat.prompt('Go');
     await rec.waitFor(ended);
-    expect(answers()).toEqual([{ decision: 'decline' }, { permissions: {}, scope: 'turn' }, { action: 'decline', content: null, _meta: null }, { answers: {} }, { code: -32601, message: 'Orchestrator does not answer attestation/generate.' }]);
+    expect(answers()).toEqual([{ decision: 'decline' }, { permissions: {}, scope: 'turn' }, { action: 'decline', content: null, _meta: null }, { answers: {} }, { code: -32601, message: 'Flockwork does not answer attestation/generate.' }]);
     expect(items(rec.events).filter((i) => i.type === 'permission_request' || i.type === 'question')).toEqual([]);
     expect(items(rec.events).filter((i) => i.type === 'error')).toHaveLength(3);
     expect(rec.events).toContainEqual({ type: 'unreadable', lines: [{ type: 'attestation/generate', why: 'a request that the app does not know' }] });

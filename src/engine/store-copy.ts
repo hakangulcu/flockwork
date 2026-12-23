@@ -13,7 +13,7 @@ export const copyThere = (dataDir: string, form: number): string | null => (exis
 
 // What the user reads when he starts an older version again; `copy`: what that one can open. No single quote: it stands in SQL.
 export const newerData = (copy: string | null): string =>
-  'A newer version of Orchestrator has changed your data, so this one leaves it alone. Start the newer one again, in the folder of its code: git checkout main && git pull && npm install && npm run app.' +
+  'A newer version of Flockwork has changed your data, so this one leaves it alone. Start the newer one again, in the folder of its code: git checkout main && git pull && npm install && npm run app.' +
   (copy ? ` Or go back to your data from before the update, if ${copy} is still there: docs/setup-and-accounts.md of the newer version says how.` : '');
 
 // Its path. Throws when there is none, and says why. Nobody may write to the database meanwhile.

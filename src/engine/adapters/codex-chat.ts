@@ -646,7 +646,7 @@ export class CodexChat implements ChatProcess {
         this.client.reply(id, { action: 'decline', content: null, _meta: null });
         return this.item({ type: 'error', text: `The MCP server "${p.serverName}" asked something that the app cannot show, and got a no: ${capText(str(p.message) || str(p.title), 500)}` });
     }
-    this.client.refuse(id, `Orchestrator does not answer ${method}.`);
+    this.client.refuse(id, `Flockwork does not answer ${method}.`);
     this.unreadable({ ...failedOn(method, null), why: 'a request that the app does not know' });
   }
 

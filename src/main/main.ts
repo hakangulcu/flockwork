@@ -7,12 +7,14 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BrowserWindow, Notification, app, dialog, ipcMain, nativeTheme, net, powerMonitor, powerSaveBlocker, protocol, shell, systemPreferences } from 'electron';
 import { appError, windowError } from '../shared/clean.js';
+import { dataDirOf } from '../shared/orch.js';
 import { CHANNELS, type ConnectionInfo, type EngineState, type NewBuild, type NotesOff } from './bridge.js';
 import { fingerprint, readyBuild } from './build.js';
 import { OtherVersion, launchEngine, type EngineProcess } from './engine.js';
 import { startRun } from './last-run.js';
 import { openLog } from './log.js';
-import { installOrch, lookAtOrch, removeOrch } from './orch-command.js';
+import { appOf, oldApp, passOn, removeOldApp } from './old-app.js';
+import { followApp, installOrch, lookAtOrch, removeOrch } from './orch-command.js';
 import { addressOf } from './pages.js';
 import { quitQuestion } from './quit.js';
 import { addLines, lookAtLines, removeLines } from './shell-lines.js';
@@ -31,12 +33,12 @@ const RESTARTS = 4; // attempts before the window says the engine failed
 const BACKOFF_MS = [1000, 2000, 4000, 8000];
 const STABLE_MS = 30_000; // an engine that ran this long gets a fresh set of attempts
 const RELOADS = 3; // a minute, when the window's process dies; then the next click on the Dock icon loads it
-// Orchestrator.app (scripts/mac-app.mjs), or the stock Electron, whose notifications macOS refuses.
-const ownApp = path.basename(path.resolve(process.execPath, '../../..')) === 'Orchestrator.app';
+const ownApp = appOf(process.execPath); // made by scripts/mac-app.mjs
+const OLD_APP_MS = 60_000; // how often to look whether the app under its earlier name still runs
 const STARTING_PAGE =
   'data:text/html;charset=utf-8,' +
   encodeURIComponent(
-    '<!doctype html><meta name="color-scheme" content="light dark"><title>Orchestrator</title>' +
+    '<!doctype html><meta name="color-scheme" content="light dark"><title>Flockwork</title>' +
       '<body style="margin:0;height:100vh;display:flex;align-items:center;justify-content:center;font:13px -apple-system,system-ui,sans-serif;color:GrayText;-webkit-app-region:drag">' +
       'Starting the engine…</body>',
   );
@@ -60,16 +62,19 @@ const csp = (connection: ConnectionInfo) =>
   ].join('; ');
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'app', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
-app.setName('Orchestrator');
+app.setName('Flockwork');
 
-// One app per data folder: Electron keeps its own files next to the engine's data (the default folder
-// is the same for both), so an app on another ORCHESTRATOR_DATA_DIR runs beside this one.
-if (process.env.ORCHESTRATOR_DATA_DIR) app.setPath('userData', path.resolve(process.env.ORCHESTRATOR_DATA_DIR));
+// One app per data folder: Electron keeps its own files next to the engine's data, so an app on another
+// ORCHESTRATOR_DATA_DIR runs beside this one. Set before anything uses it: by itself Electron takes a folder with the
+// app's name, and the user's data stays in the one that has the earlier name.
+app.setPath('userData', dataDirOf(process.env));
 const write = openLog(path.join(app.getPath('userData'), 'logs')); // only the one app of a data folder writes
 const log = (line: string) => write(`[app] ${line}`);
 // Where the open app runs from, for a second start to read. Not there: an app that has no Restart button.
 const folderFile = path.join(app.getPath('userData'), 'app-folder');
-if (!app.requestSingleInstanceLock({ folder })) {
+if (passOn({ binary: process.execPath, folder, args: sameArgs })) {
+  app.exit(0); // the new app opens, and takes the lock
+} else if (!app.requestSingleInstanceLock({ folder })) {
   console.error(alreadyOpen());
   app.quit(); // one app, one engine
 } else {
@@ -99,7 +104,7 @@ function alreadyOpen(): string {
         : openFolder
           ? [`, from ${openFolder}`, `To use the one in ${folder}, quit the open app (Cmd+Q) and start again.`]
           : ['', 'To use a version you just built, quit the open app (Cmd+Q) and start again.'];
-  return `Orchestrator is already open${from}. Its window is in front now. ${next}\nTo run another beside it, give it its own ORCHESTRATOR_DATA_DIR.`;
+  return `Flockwork is already open${from}. Its window is in front now. ${next}\nTo run another beside it, give it its own ORCHESTRATOR_DATA_DIR.`;
 }
 
 // The commit of the checkout; the build in it can be older.
@@ -301,6 +306,17 @@ function main() {
     if (win?.isVisible()) await shell.openExternal(address); // a test's window is hidden: no browser
   });
   const orchPlace = () => ({ home: app.getPath('home'), pathEnv: process.env.PATH ?? '', binary: process.execPath, folder, dataDir: app.getPath('userData') });
+  // The app under its earlier name goes once nothing needs it: no `orch` of ours starts it, and nothing runs from it.
+  function leaveOldApp() {
+    if (ownApp !== 'new' || forceDemo || devUrl || !existsSync(oldApp(folder))) return;
+    try {
+      if (!followApp(orchPlace(), oldApp(folder))) return log('the app under its earlier name stays: the orch command starts it, and is not as this app would write it');
+      if (removeOldApp(folder)) log('the app under its earlier name is gone');
+      else setTimeout(leaveOldApp, OLD_APP_MS);
+    } catch (e) {
+      log(`the app under its earlier name stays: ${appError(e)}`);
+    }
+  }
   // The demo looks at this Mac, but never writes to it.
   const onlyLooks = (action: unknown) => {
     if (forceDemo && !['look', 'preview'].includes(String(action))) throw new Error('This is the demo: it changes nothing on this Mac. Start the app without --demo for this.');
@@ -390,7 +406,7 @@ function main() {
       minWidth: 640,
       minHeight: 480,
       show: false,
-      title: 'Orchestrator',
+      title: 'Flockwork',
       titleBarStyle: 'hiddenInset',
       trafficLightPosition: { x: 24, y: 22 },
       backgroundColor: nativeTheme.shouldUseDarkColors ? '#16181d' : '#e9ecf1',
@@ -539,5 +555,6 @@ function main() {
     });
     createWindow();
     void start();
+    leaveOldApp();
   });
 }

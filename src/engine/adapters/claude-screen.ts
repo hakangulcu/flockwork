@@ -236,7 +236,7 @@ export class ScreenChat extends CliScreen implements ChatProcess {
   }
 
   answerPermission(requestId: string, allow: boolean): void {
-    this.answer(requestId, allow ? { behavior: 'allow' } : { behavior: 'deny', message: 'The user refused this in Orchestrator.' });
+    this.answer(requestId, allow ? { behavior: 'allow' } : { behavior: 'deny', message: 'The user refused this in Flockwork.' });
   }
 
   answerQuestion(requestId: string, answers: Record<string, string> | null, note?: string): void {

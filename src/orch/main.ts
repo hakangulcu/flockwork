@@ -128,7 +128,7 @@ function run(args: Args, instead: boolean): void {
   let patience = instead ? within(COULD_MS) : undefined;
   socket.on('error', () => {}); // 'close' follows
   socket.on('close', () =>
-    end(connected ? 'Lost the connection to Orchestrator. If the chat was open, it is in the app.' : `Orchestrator is not open. Start it, or run \`${args.cli}\` as usual.`, false),
+    end(connected ? 'Lost the connection to Flockwork. If the chat was open, it is in the app.' : `Flockwork is not open. Start it, or run \`${args.cli}\` as usual.`, false),
   );
 
   const open = (about: string): void => {
