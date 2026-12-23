@@ -169,7 +169,7 @@ it.each<[string, (id: string) => Promise<string>]>([
   await asks('A');
   await new Promise((r) => setTimeout(r, 2_500)); // longer than the app takes to answer
   expect(records().filter((r) => ['keys', 'trusted'].includes(r.kind))).toEqual([]);
-  expect(h.chat('A').screenWaits).toContain('on its screen whether you trust this folder');
+  expect(h.chat('A').screenWaits).toContain('in its terminal whether you trust this folder');
 });
 
 it('a trust that he takes back before the app has answered leaves the question where it was', async () => {
@@ -219,10 +219,10 @@ it.each(['Work', 'Gemini'])('once the user has pressed a key on its screen, the 
   await Promise.all([asks('A'), asks('B')]);
   await h.cmd({ type: 'type_screen', chatId: h.chat('A').id, data: '\x1b[B' });
   await h.waitFor(() => !h.chat('A').asksTrust, 'as today');
-  expect(h.chat('A').screenWaits).toContain('on its screen whether you trust this folder');
+  expect(h.chat('A').screenWaits).toContain('in its terminal whether you trust this folder');
   await press(id);
   await started('B');
-  await h.waitFor(() => h.chat('A').screenWaits?.endsWith('You typed on its screen, so the answer is yours.'), 'the reason');
+  await h.waitFor(() => h.chat('A').screenWaits?.endsWith('You typed in its terminal, so the answer is yours.'), 'the reason');
   expect(records().filter((r) => r.kind === 'trusted')).toHaveLength(1);
 });
 

@@ -1,7 +1,7 @@
 // A fake interactive `claude` for tests: runs in a pseudo-terminal, fires the hooks of --settings, and writes a transcript
 // and its entry in <config>/sessions, in the order the real one does (2.1.352).
 // Usage: node fake-claude-screen.mjs <scenario.json> <claude args...>
-// Scenario: { record, trust?: true (asks first, as 2.1.357 does: "No, exit" is chosen, arrows move, Enter confirms; in a worktree it names the repository too) or { path?: another folder that it names, says?: other words, asksMore?: true (another question after it), stuck?: true (no arrow moves its pointer) }, fails?: true (it ends before it has started), noHooks?: true, slowHook?: ms before a prompt's hook (its answer can block the prompt),
+// Scenario: { record, trust?: true (asks first, as 2.1.357 does: "No, exit" is chosen, arrows move, Enter confirms; in a worktree it names the repository too) or { path?: another folder that it names, says?: other words, asksMore?: true (another question after it), stuck?: true (no arrow moves its pointer) }, menus?: names of MENUS (what 2.1.357 asks a new account before it starts, one after the other; each is recorded as it is drawn), slowStart?: ms (then its MCP servers take so long, under a spinner and its empty line), fails?: true (it ends before it has started), noHooks?: true, slowHook?: ms before a prompt's hook (its answer can block the prompt),
 // losesEnter?: true (the first one after a paste) or 'turn' (the first one during a turn), keepsLate?: true (it keeps a message that comes during a turn to
 // itself, and fires its hook only after the turn, as 2.1.357 does with one that comes just as a turn begins), slowKeys?: ms until it looks at a key, asksAfter?: ms from a PreToolUse's
 // answer to the question on the screen; the app hears of it as much later, running?: tasks that outlive every turn, asksAccount?: { option?: other words for
@@ -28,6 +28,14 @@ import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { brokenAt, chooseTrust, follow, ordersOf, PRINT_MS, shell, sleep, trustedIn } from './fake-orders.mjs';
+
+// Title, words, options (none: only Enter goes on) and the last line, as 2.1.357 draws them.
+const MENUS = {
+  notes: ['Security notes:', 'Claude can make mistakes. You should always review its answers.', [], 'Press Enter to continue…'],
+  chrome: ['Claude in Chrome extension detected', 'Claude will use your Chrome browser by default.', ['No, keep browser tools off', 'Yes, use my browser'], 'enter to confirm · esc to keep browser tools off'],
+  mcp: ['New MCP server found in .mcp.json: tools', 'MCP servers may run code.', ['Use this MCP server', 'Continue without it'], 'enter to confirm · esc to cancel'],
+  compact: ['Autocompact now defaults to 400k tokens', 'You can change it at any time with /autocompact.', ['Apply (all models)', 'Keep 1M'], 'enter to confirm · esc to close'],
+};
 
 const [scenarioPath, ...args] = process.argv.slice(2);
 const isOrder = /^Order [A-Z]\d+\b/.test(args.at(-1) ?? '') || !!ordersOf(JSON.parse(fs.readFileSync(scenarioPath, 'utf8')))(args.at(-1) ?? '');
@@ -773,6 +781,17 @@ async function screen() {
     for (const k of all.match(/\x1b\[200~[\s\S]*?\x1b\[201~|[\s\S]/gu) ?? []) void (scenario.slowKeys ? setTimeout(() => key(k), scenario.slowKeys) : key(k));
   });
   await trusted;
+  for (const name of scenario.menus ?? []) {
+    const [title, words, options, keys] = MENUS[name];
+    const lines = (at) => ['─'.repeat(process.stdout.columns), ` ${title}`, '', ` ${words}`, '', ...options.map((o, i) => ` ${i === at ? '❯' : ' '} ${o}`), '', ` ${keys}`];
+    const chosen = chooseTrust(0, options.length - 1, lines, (d) => (dialog = d));
+    record({ kind: 'menu', name, at: Date.now() });
+    await chosen;
+    dialog = null;
+    process.stdout.write('\x1b[2J\x1b[H');
+  }
+  for (const end = Date.now() + (scenario.slowStart ?? 0), rule = '─'.repeat(process.stdout.columns); Date.now() < end; await sleep(80))
+    process.stdout.write(`\x1b[H${['✻✶✳'[Math.floor(Date.now() / 80) % 3] + ' Connecting 14 MCP servers…', '', rule, '❯ Try "fix lint errors"', rule, '  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt'].join('\r\n')}`);
   if (scenario.fails) {
     process.stdout.write('\x1b]0;claude\x07\x1b[31mError:\x1b[0m\x1b[1Cits\x1b[1Csettings\x08s\x07 are broken\r\n');
     process.exit(1);

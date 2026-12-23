@@ -8977,7 +8977,7 @@ export class Engine {
         // `orch`, the only other one that gives commands, comes without a window, and a chat has its tools only.
         if (!from) throw new Error('Only the user can say that, in the window.');
         const project = this.ownProject(cmd.projectId);
-        if (cmd.on === true && this.sized(project).tooWide) throw new Error(`"${project.name}" holds your home folder, so it cannot be trusted as a whole. Answer each chat on its screen.`);
+        if (cmd.on === true && this.sized(project).tooWide) throw new Error(`"${project.name}" holds your home folder, so it cannot be trusted as a whole. Answer each chat in its terminal.`);
         this.setTrust(project, cmd.on === true);
         return null;
       }

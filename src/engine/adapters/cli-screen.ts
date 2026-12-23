@@ -12,7 +12,7 @@ import type { FolderTrust } from './folder-question.js';
 import { leaderEnded } from './own-group.js';
 import { PtyScreen } from './pty-screen.js';
 import { CLICK, keysOf } from './screen-keys.js';
-import { StartScreen, type AsksTrust } from './start-screen.js';
+import { StartScreen, type AsksTrust, type StartAsks } from './start-screen.js';
 import type { ChatProcessEvent, PromptImage } from './types.js';
 import { NOT_JSON, type UnreadableLine } from './unreadable.js';
 
@@ -21,10 +21,10 @@ type Json = Record<string, any>;
 const LATE_MS = 10_000; // a message the app gave up on can still be taken within this
 const TYPING_MS = 1_500; // the user pressed a key this recently: the app types nothing
 
-export const ASKS_FIRST = 'It has not started yet. It may ask something first, such as whether you trust this folder: look at its screen.';
+export const ASKS_FIRST = 'It has not started yet. It may ask something first; your message goes in after that.';
 // Why it cannot be started again now (restartNeeds).
 export const BACKGROUND = 'A command still runs in its background, and would end too. Let it end, or stop the chat and write to it again.';
-export const TRUST = 'It asks on its screen whether you trust this folder, and starts once you have answered there.';
+export const TRUST = 'It asks in its terminal whether you trust this folder, and starts once you have answered there.';
 export { INTERRUPTED_HERE as INTERRUPTED } from '../../shared/cuts.js';
 
 // As the app types it: without colours, and no text can end its own paste.
@@ -148,7 +148,7 @@ export abstract class CliScreen {
     this.start = new StartScreen({
       size: () => this.screen.size,
       asks: () => this.asksFirst(),
-      onTrust: (asks) => this.onTrust(asks),
+      onAsks: (asks) => this.onAsks(asks),
       folder,
       press: (key) => this.pty.write(key),
       onAnswer: () => this.emit({ type: 'folder_answered' }),
@@ -280,8 +280,8 @@ export abstract class CliScreen {
 
   /* ---------- the process ---------- */
 
-  // The question whether the user trusts the folder stands on its screen for him to answer, or no more.
-  protected abstract onTrust(asks: AsksTrust | null): void;
+  // A question from before its start, such as whether the user trusts the folder, stands on its screen for him to answer, or no more.
+  protected abstract onAsks(asks: StartAsks | null): void;
 
   // Does the CLI say itself, and not only on its screen, that it asks something before it starts?
   protected asksFirst(): boolean {

@@ -3,7 +3,8 @@
 //
 // One of these questions the app answers itself: whether the folder is trusted, when the user trusts the project
 // (trust_project). It does so once for each start, and only when it is sure of the question, of the folder and of the line
-// that the pointer stands on (folder-question.ts), and the user has pressed no key there. All else is the user's.
+// that the pointer stands on (folder-question.ts), and the user has pressed no key there. All else is the user's: of that the
+// app only says that something waits there, once it is sure of it (waitsForKey).
 
 import { folderAsked, type FolderTrust } from './folder-question.js';
 import { DrawnRows } from './pty-screen.js';
@@ -23,6 +24,21 @@ const asksTrust = (lines: string[]): boolean => {
 // A line without the pointer of a menu, which moves with the user's arrows.
 const bare = (line: string): string => line.replace(/[\s❯›>●○•\u2500-\u257f]+/g, '');
 
+// Does what stands there wait for a key? Only its last words say so: "enter to confirm" or "Press Enter to continue", or another
+// hint with Enter or Esc under a line that a pointer stands on. The CLI's own empty line has a pointer and a hint too, but
+// between them is the edge of its box, and "esc to interrupt" stops what runs. What only takes long draws none of these.
+const EDGE = /^[\s\u2500-\u259f]+$/;
+const GOES_ON = /^(?:press )?enter to (?:confirm|continue)\b/i;
+const HINT = /^(?:press )?(?:enter|esc(?:ape)?)\b(?!.*\binterrupt\b)/i;
+const POINTED = /^[❯›>]\s+\S/;
+export function waitsForKey(rows: string[]): boolean {
+  const all = rows.map((r) => r.replace(/^[\s│┃|]+|[\s│┃|]+$/g, ''));
+  const below = all.slice(all.findLastIndex((r) => EDGE.test(r)) + 1, all.findLastIndex(Boolean) + 1);
+  const last = below.slice(below.lastIndexOf('') + 1).slice(-4); // a narrow screen breaks the hint
+  const hints = [...last, last.join(' ')].flatMap((l) => l.split(/\s+[·•|]\s+/));
+  return hints.some((h) => GOES_ON.test(h)) || (hints.some((h) => HINT.test(h)) && below.some((r) => POINTED.test(r)));
+}
+
 // Why the app left it to the user, who trusts the project: it names another folder, its words are not known, he pressed a key
 // there, or it stood there still after the answer.
 export type TrustLeft = 'folder' | 'words' | 'typed' | 'stays';
@@ -31,10 +47,13 @@ export type TrustLeft = 'folder' | 'words' | 'typed' | 'stays';
 // the screen. left: the same, although he trusts the project.
 export type AsksTrust = { of: 'project' } | { of: 'screen' } | { of: 'left'; why: TrustLeft; folder?: string };
 
+// cli: another question of the CLI's own, which the app does not know.
+export type StartAsks = AsksTrust | { of: 'cli' };
+
 export interface StartCli {
   size(): { cols: number; rows: number };
   asks(): boolean; // it says that it asks something
-  onTrust(asks: AsksTrust | null): void; // null: none stands there, or the app is about to answer it
+  onAsks(asks: StartAsks | null): void; // null: none stands there, or the app is about to answer it
   folder?(): FolderTrust | null; // null: the app may not answer for this folder
   press(key: string): void;
   onAnswer(): void; // the app answered it
@@ -45,7 +64,9 @@ export class StartScreen {
   private readonly timer: NodeJS.Timeout;
   private trustAt = 0; // when the question about the folder last stood there
   private open = false; // that question
-  private told: AsksTrust | null = null;
+  private told: StartAsks | null = null;
+  private keyFrom = 0; // since when another question stands there
+  private keyAt = 0; // and when it last did
   private pressed = false; // the user pressed a key
   private known = new Set<string>(); // what stood there then
   private closed = false;
@@ -68,7 +89,12 @@ export class StartScreen {
     return this.open;
   }
 
-  // May the app still answer such a question, now or once the user trusts the project? Then onTrust says who does.
+  // Did a question stand there so shortly ago? What the CLI does after the answer takes its own time.
+  askedWithin(ms: number): boolean {
+    return Date.now() - Math.max(this.trustAt, this.keyAt) < ms;
+  }
+
+  // May the app still answer such a question, now or once the user trusts the project? Then onAsks says who does.
   get mayAnswer(): boolean {
     return !this.over && !!this.cli.folder?.();
   }
@@ -122,13 +148,26 @@ export class StartScreen {
     if (trust && !this.open) this.openedAt = this.seenAt = now;
     if (!trust && this.answeredAt) this.went = true; // one that stands there from now on is another
     this.open = trust;
-    const asks = trust ? this.answer(now) : null;
+    const asks = trust ? this.answer(now) : this.another(now);
     if (asks?.of === this.told?.of) return;
     this.told = asks;
-    this.cli.onTrust(asks);
+    this.cli.onAsks(asks);
   }
 
-  private answer(now: number): AsksTrust | null {
+  // One after the other is one wait for the user.
+  private another(now: number): StartAsks | null {
+    const there = waitsForKey(this.rows.rows);
+    if (!there) this.keyFrom = 0;
+    else {
+      this.keyFrom ||= now;
+      this.keyAt = now;
+    }
+    const waits = this.told?.of === 'cli' ? now - this.keyAt < GONE_MS : there && now - this.keyFrom >= DRAWN_MS;
+    return waits ? { of: 'cli' } : null;
+  }
+
+  private answer(now: number): StartAsks | null {
+    this.keyFrom = 0;
     if (this.answeredAt && !this.went) {
       if (now - this.answeredAt < TAKES_MS) return null;
       this.went = true;

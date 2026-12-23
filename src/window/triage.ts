@@ -2,6 +2,7 @@
 import type { Chat } from '../shared/protocol';
 import { Model, asksThere, foundPlace, wantsTo } from './model';
 import { FAILED } from '../shared/says';
+import { IN_TERMINAL } from './chatNow';
 import { asSettings } from './settingsName';
 
 // Full-text details for a chat that needs the user, never ellipsized.
@@ -38,7 +39,7 @@ export function needsDetail(model: Model, c: Chat): {
     return { headline: 'Asked you', body: ask.raw ?? 'Open the chat to answer.', pending: null, questions: [] };
   }
   if (asksThere(c)) return { headline: 'Asks you something', body: `Answer it in ${foundPlace(c, 'its')}.`, pending: null, questions: [] };
-  if (c.screenWaits) return { headline: 'Waiting on its screen', body: asSettings(c.screenWaits), pending: null, questions: [] };
+  if (c.screenWaits) return { headline: IN_TERMINAL, body: asSettings(c.screenWaits), pending: null, questions: [] };
   if (c.needs?.length) {
     return {
       headline: 'Needs you',

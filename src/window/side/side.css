@@ -69,7 +69,7 @@
 .s-asks{grid-row:3;grid-column:1;padding:0 var(--in) 10px}
 .s-write{grid-row:4;grid-column:1;display:flex;flex-direction:column;min-height:0;max-height:62vh}
 .s-said[data-led] [data-key].here>*{animation:s-here 2.4s ease-out}@keyframes s-here{0%,40%{background:var(--pick);box-shadow:0 0 0 6px var(--pick);border-radius:4px}}
-.s-term>.screen-box,.s-term>.screen{margin:0}.s-term>.ui-bar{margin:16px var(--in)}.s-term>.s-none{padding:0 var(--in)}
+.s-term:focus{outline:none}.s-term>.screen-box,.s-term>.screen{margin:0}.s-term>.ui-bar{margin:16px var(--in)}.s-term>.s-none{padding:0 var(--in)}
 .c-side .ui-bar{border-radius:8px}
 
 @media (prefers-reduced-motion:reduce){.c-side{animation:none}}

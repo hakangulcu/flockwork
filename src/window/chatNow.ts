@@ -50,6 +50,11 @@ export interface Alert {
   model?: ModelInfo; // go on with this one, beside the thing to do now
 }
 
+// A chat whose CLI asks something in its terminal. Whether its project is trusted has words of its own (Trust.tsx).
+export const IN_TERMINAL = 'Waits in its terminal';
+export const OPEN_TERMINAL = 'Open its terminal';
+export const asksInTerminal = (c: Chat): c is Chat & { screenWaits: string } => !!c.screenWaits && !c.asksTrust;
+
 const ended = (s: string) => (/[.?!…]$/.test(s) ? s : `${s}.`);
 
 export function alertsOf(model: Model, c: Chat): Alert[] {
@@ -72,15 +77,17 @@ export function alertsOf(model: Model, c: Chat): Alert[] {
       ...(other && now?.do === 'move' ? { model: other } : {}),
     });
   }
-  if (c.screenWaits && !c.asksTrust) out.push({ key: 'screen', tone: 'needs', text: asSettings(c.screenWaits) });
+  if (asksInTerminal(c)) out.push({ key: 'screen', tone: 'needs', text: asSettings(c.screenWaits) });
   const cut = /Cut off when the app quit[^·]*/.exec(model.infoOf(c).doing);
   if (cut) out.push({ key: 'cut', tone: 'needs', text: ended(cut[0]) });
   return out;
 }
 
-// What it does now, or how it rests, above the text field.
-export function doingNow(model: Model, c: Chat): { text: string; since: string | null } {
+// What it does now, or how it rests, above the text field. own: its terminal shows, and the bar with what it waits for does not:
+// then the line says it, after `word`.
+export function doingNow(model: Model, c: Chat, own = false): { word?: string; text: string; since: string | null } {
   if (model.offline) return { text: model.label(c), since: null };
+  if (asksInTerminal(c)) return own ? { word: 'Waits for you here.', text: asSettings(c.screenWaits), since: null } : { text: IN_TERMINAL, since: null };
   const waits = /^(\d+) messages? waits?/.exec(model.infoOf(c).doing);
   if (waits) return { text: `${waits[0]} for its next turn`, since: null };
   if (c.asksTrust) return { text: BEHIND, since: null }; // the question stands above it (Trust.tsx)
