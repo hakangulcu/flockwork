@@ -24,10 +24,12 @@ let page: Emitter;
 let app: Emitter;
 let opens: (d: object) => unknown;
 let serve: (r: Request) => Promise<Response>;
+let answers: Map<string, (e: object, ...args: unknown[]) => unknown>;
 let ended: () => void;
 const stop = vi.fn();
 const question = vi.fn();
 const exit = vi.fn();
+const browser = vi.fn();
 
 beforeEach(async () => {
   dir = mkdtempSync(path.join(tmpdir(), 'orch-main-'));
@@ -38,7 +40,9 @@ beforeEach(async () => {
   exit.mockReset();
   app = emitter({ exit, setName() {}, setPath() {}, getPath: () => dir, getSystemLocale: () => 'en', requestSingleInstanceLock: () => true, whenReady: async () => {} });
   page = emitter({ session: { flushStorageData() {} }, send() {}, getURL: () => 'app://orchestrator/index.html', setWindowOpenHandler: (f: typeof opens) => (opens = f) });
-  const ipcMain = emitter({ handle() {} });
+  answers = new Map();
+  browser.mockReset().mockResolvedValue(undefined);
+  const ipcMain = emitter({ handle: (channel: string, f: () => unknown) => void answers.set(channel, f) });
   w.electron = {
     app,
     ipcMain,
@@ -46,10 +50,12 @@ beforeEach(async () => {
     BrowserWindow: class extends EventEmitter {
       webContents = page;
       show() {}
+      isVisible = () => true;
       async loadURL() {}
     },
     Notification: { isSupported: () => false },
     dialog: { showMessageBox: question },
+    shell: { openExternal: browser },
     nativeTheme: { shouldUseDarkColors: false },
     systemPreferences: { getUserDefault: () => false },
     net: { fetch: async () => new Response('<p>') },
@@ -88,4 +94,14 @@ it('the page opens no window, goes to no other address, runs only its own script
   expect(preventDefault).toHaveBeenCalled();
   const rules = (await serve(new Request('app://orchestrator/index.html'))).headers.get('Content-Security-Policy')?.split('; ');
   expect(rules).toEqual(expect.arrayContaining(["default-src 'self'", "script-src 'self'", 'connect-src ws://127.0.0.1:4567']));
+});
+
+it('of the pages outside the app only the two official ones open, each by its name: no address comes from the window', async () => {
+  const open = async (which: unknown, sender: object = page) => answers.get('orchestrator:open-page')!({ sender }, which);
+  for (const which of ['https://evil.test', 'file:///etc/passwd', 'constructor', '', undefined, ['claude']]) await expect(open(which)).rejects.toThrow('not a page');
+  await expect(open('claude', {})).rejects.toThrow('Unknown sender');
+  expect(browser).not.toHaveBeenCalled();
+  await open('claude');
+  await open('antigravity');
+  expect(browser.mock.calls.map(([url]) => new URL(url as string).origin)).toEqual(['https://code.claude.com', 'https://antigravity.google']);
 });

@@ -884,6 +884,7 @@ export function NewProjectDialog({ bridge, run, onClose, onCreated, onOpen }: {
   // A folder chosen outside the list joins it on top, so the list always shows what is selected.
   const other = repoPath && repos && !repos.some((r) => r.path === repoPath);
   const listed = other ? [{ path: repoPath, name: folderName(repoPath), lastUsedAt: null, projectId: null, before: null }, ...repos] : (repos ?? []);
+  const none = !!repos && !listed.length; // nothing to find or to choose: only the folder picker helps
 
   const choose = (path: string, known = repos) => {
     const entry = (p: string) => known?.find((r) => r.path === p);
@@ -930,30 +931,33 @@ export function NewProjectDialog({ bridge, run, onClose, onCreated, onOpen }: {
           void submit();
         }}
       >
-        <div className="repos w">
-          <FilterList
-            items={listed}
-            idOf={(r) => r.path}
-            textOf={(r) => `${r.name} ${shortPath(r.path)}`}
-            label="Repositories on this Mac"
-            placeholder="Find a repository"
-            selected={repoPath}
-            onChoose={(r, byKey) => (byKey && r.path === repoPath ? void submit() : choose(r.path))}
-            row={(r) => (
-              <>
-                <strong>{r.name}</strong>
-                <span>
-                  <code title={r.path}>{shortPath(r.path)}</code>
-                  {r.lastUsedAt && <i>{ago(r.lastUsedAt, Date.now())}</i>}
-                  {r.projectId && <Chip small>Already added</Chip>}
-                </span>
-              </>
-            )}
-          >
-            {!repos && <p className="note">Looking for your repositories…</p>}
-            {repos && !listed.length && <p className="note">No git repositories were found in the usual places on this Mac. Choose the folder yourself.</p>}
-          </FilterList>
-        </div>
+        {none ? (
+          <p className="note w">No git repositories were found in the usual places on this Mac. Choose the folder yourself.</p>
+        ) : (
+          <div className="repos w">
+            <FilterList
+              items={listed}
+              idOf={(r) => r.path}
+              textOf={(r) => `${r.name} ${shortPath(r.path)}`}
+              label="Repositories on this Mac"
+              placeholder="Find a repository"
+              selected={repoPath}
+              onChoose={(r, byKey) => (byKey && r.path === repoPath ? void submit() : choose(r.path))}
+              row={(r) => (
+                <>
+                  <strong>{r.name}</strong>
+                  <span>
+                    <code title={r.path}>{shortPath(r.path)}</code>
+                    {r.lastUsedAt && <i>{ago(r.lastUsedAt, Date.now())}</i>}
+                    {r.projectId && <Chip small>Already added</Chip>}
+                  </span>
+                </>
+              )}
+            >
+              {!repos && <p className="note">Looking for your repositories…</p>}
+            </FilterList>
+          </div>
+        )}
         {!bridge && (
           <Field className="w">
             Another folder
@@ -976,7 +980,7 @@ export function NewProjectDialog({ bridge, run, onClose, onCreated, onOpen }: {
         )}
         {error && <p className="err">{error}</p>}
         <Actions end className="w">
-          {bridge && (
+          {bridge && !none && (
             <Button type="button" className="at-start" onClick={() => void pickFolder()}>
               Another folder…
             </Button>
@@ -984,9 +988,15 @@ export function NewProjectDialog({ bridge, run, onClose, onCreated, onOpen }: {
           <Button type="button" onClick={() => ref.current?.close()}>
             Cancel
           </Button>
-          <Button kind="filled" disabled={busy || !repoPath || !baseBranch}>
-            Add project
-          </Button>
+          {bridge && none ? (
+            <Button key="choose" type="button" kind="filled" autoFocus onClick={() => void pickFolder()}>
+              Choose the folder…
+            </Button>
+          ) : (
+            <Button kind="filled" disabled={busy || !repoPath || !baseBranch}>
+              Add project
+            </Button>
+          )}
         </Actions>
       </form>
     </Dialog>

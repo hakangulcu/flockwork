@@ -4,7 +4,7 @@ import { withAccounts, type AccountsDay } from '../../demo/accounts-day';
 import { makeDemo } from '../../demo/data';
 import { DemoEngine } from '../../demo/engine';
 import { Model } from '../../model';
-import { firstStep, isNew } from './first';
+import { beforeNewChat, firstStep, isNew } from './first';
 import { useWords } from './use';
 
 const app = (day: AccountsDay | null, empty = false) => {
@@ -45,4 +45,14 @@ it('the first steps go from the account to the folder, and make room as soon as 
   expect(at(null)).toEqual(['project', true]);
   expect(at('new-project', false)).toEqual(['chat', false]);
   expect(at('out', false)).toEqual(['signin', false]); // its chats still show
+});
+
+it('New chat asks for a folder only once an account can run it; before that it names the step that is missing', () => {
+  const first = (day: AccountsDay | null, empty: boolean, offline = false) => {
+    return beforeNewChat(new Model(app(day, empty), {}, new Set(), Date.now(), {}, offline));
+  };
+  expect([first('none', true), first('none', false)]).toEqual(['install', 'install']); // also where there are projects
+  expect([first('out', true), first('out', false)]).toEqual(['signin', 'signin']);
+  expect([first(null, true), first(null, false)]).toEqual(['project', 'chat']);
+  expect(first('out', false, true)).toBe('chat'); // the engine is gone: nobody knows who is signed in
 });
