@@ -8,9 +8,9 @@ import { standOf, takeBack } from '../../arrange';
 import { come, dayOf, newChat, type Case, type Day } from '../../../demo/next-day';
 import { canName, spread } from './calm';
 import { BUNCH, carry, dropped, frames, ground, lift, newGroup, outOfGroup, withLed, wordsFor, type Arranged } from '../hands/places';
-import { along, moreNames, stay, stays, whole } from '../hands/view';
+import { along, grab, moreNames, release, stay, stays, whole } from '../hands/view';
 import { byHand, fit, hasButtons, look, pan, resized, settle, show, slideTo, unreveal, zoomAt, zoomTo } from './camera';
-import { canAnswer, closes, isClear, outside, seat } from './edge';
+import { canAnswer, closes, isClear, outside, rests, seat } from './edge';
 import { along as pointAt, meets } from './beside';
 import { layout, sized } from './layout';
 import { hasDot, nameOf } from './names';
@@ -2341,6 +2341,54 @@ it('a chat that opens at the side of a map that was whole: each card in what is 
         expect([id, m.chats.every((c) => (c.inside === 1 && !c.shut) || m.cut)]).toEqual([id, true]);
       }
   expect([cards > 100, gone > 50, answers > 5, kept > 1], `${[cards, gone, answers, kept]}`).toEqual([true, true, true, true]);
+});
+
+it('after a drop, Undo and "Tidy up" the map ends at the edge as before; while he holds the card, and once he moved the map himself, he sees that it goes on', () => {
+  let [views, shut] = [0, 0];
+  const open = (m: Model) => (drawn(m), m.chats.every((c) => c.inside === 1 && !c.shut));
+  const ended = (m: Model) => {
+    m.alive = false;
+    drawn(m);
+    views++;
+    shut += m.chats.filter((c) => c.shut || c.inside < 1).length;
+    expect([rests(m), edgeFaults(m)]).toEqual([true, []]);
+    for (const [id, , y, , ch] of m.hits.filter(([q]) => /^n\d+$/.test(q))) expect([id, y * m.k + m.ty >= m.top.bottom + 20, (y + ch) * m.k + m.ty <= m.VH - 84]).toEqual([id, true, true]);
+  };
+  for (const [w, h] of [[1440, 900], [1054, 739]] as const)
+    for (const [day, id] of [[crowd(9, { n8: 2, n5: 9 }), 'n8'], [crowd(25, { n19: 9, n2: 3 }), 'n19']] as const) {
+      const m = crowded(day, w, h);
+      expect(m.cut).toBe(true);
+      const hold = (x: number, y: number) => {
+        grab(m, id);
+        const c = m.byId.get(id) as Chat;
+        carry(m, m.held!, { x, y }, { x: c.x + x, y: c.y + y });
+        rest(m);
+        m.alive = false;
+        expect(open(m)).toBe(true);
+      };
+      hold(60, -240);
+      const act = dropped(m, m.held!);
+      release(m);
+      put(m, day, kept(act));
+      ended(m);
+      put(m, day, {}); // Undo
+      ended(m);
+      put(m, day, kept(act));
+      stay(m, w); // "Tidy up"
+      put(m, day, {});
+      ended(m);
+      hold(0, 90); // and Escape puts it back
+      release(m);
+      rest(m);
+      ended(m);
+      hold(0, 90);
+      pan(m, 0, 12);
+      release(m);
+      rest(m);
+      m.alive = false;
+      expect([rests(m), open(m)]).toEqual([false, true]);
+    }
+  expect([views, shut > 20]).toEqual([16, true]);
 });
 
 /* ---------- the words on the lines ---------- */

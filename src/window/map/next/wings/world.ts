@@ -242,7 +242,7 @@ export function sync(m: Model, { app, transcripts, project, offline = false, kee
     // Who leaves meanwhile leaves his hand too; the rest stays in it.
     const { id } = m.held;
     m.held.all = m.held.all.filter(([c]) => m.byId.get(c.id) === c);
-    if (!m.held.all.length || (!id.startsWith(BUNCH) && !m.byId.has(id))) m.held = null;
+    if (!m.held.all.length || (!id.startsWith(BUNCH) && !m.byId.has(id))) [m.chosen, m.held] = [m.chosen || m.held.rest, null];
   }
   m.joins = arranged?.joins ?? m.joins;
   for (const id of m.picked) if (!m.byId.has(id)) m.picked = new Set([...m.picked].filter((x) => m.byId.has(x)));

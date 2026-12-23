@@ -10,8 +10,8 @@ import { memo, useCallback, useEffect, useImperativeHandle, useLayoutEffect, use
 import { events, type MapState } from '../../../../shared/map-data';
 import type { Id, TranscriptEvent } from '../../../../shared/protocol';
 import type { Thing } from '../../../side/thing';
-import { BUNCH, carry, lift, type Arranged, type Held } from '../hands/places';
-import { along, moreNames, stay, stays, whole } from '../hands/view';
+import { BUNCH, carry, type Arranged, type Held } from '../hands/places';
+import { along, grab, moreNames, release, stay, stays, whole } from '../hands/view';
 import { LastOut } from '../over/LastOut';
 import { Reach, type Reached } from '../Reach';
 import { farKey, farY } from './beyond';
@@ -386,7 +386,7 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
     // Nothing he does to the page while he holds something may lose it: Escape puts it back, and so does whatever ends the drag.
     const letGo = () => {
       drag = null;
-      m.held = null;
+      release(m);
       run.current.dragged = false;
       el.style.cursor = '';
       wake();
@@ -452,9 +452,8 @@ function OneMap({ ref, app, transcripts, project, counts, offline, opened, sideW
       if (!drag.far && Math.abs(dx) + Math.abs(dy) <= 4) return;
       if (!drag.far) {
         el.setPointerCapture(e.pointerId);
-        if (drag.id && call.current.onDrop && !m.offline) m.held = lift(m, drag.id);
+        if (drag.id && call.current.onDrop && !m.offline) grab(m, drag.id);
         if (m.held) {
-          byHand(m);
           m.opened = -Infinity; // what he moves something in has found its order
           m.dropped = null;
           drag.holds = true;

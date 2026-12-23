@@ -343,6 +343,7 @@ export function look(m: Model): boolean {
 }
 
 export function byHand(m: Model): void {
+  if (m.held) m.held.rest = false;
   m.shows = null;
   m.auto = m.chosen = false;
   m.aim = null;

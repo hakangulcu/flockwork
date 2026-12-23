@@ -28,6 +28,7 @@ export interface Held {
   all: [c: Chat, x: number, y: number][]; // who goes along, and where each stood
   by: Spot;
   into: Id | null; // the group it would come into, or stay in
+  rest: boolean; // the app chose the view in which he took it, and he did not move the map since
   own: { id: Id; ground: Rect; x: number } | null; // its group as it was when he took it: so far it stays in it, and x: where the name begins
 }
 export const BUNCH = 'group:';
@@ -115,7 +116,7 @@ export function lift(m: Model, id: string): Held | null {
   const g = m.bunches.find((x) => BUNCH + x.id === id);
   const all = (c?.is === 'chat' ? withLed(c) : (g?.chats.flatMap(withLed) ?? [])).map((q): Held['all'][number] => [q, q.x, q.y]);
   const own = c?.is === 'chat' ? groundOf(m, id) : null;
-  return all.length ? { id, all, by: { x: 0, y: 0 }, into: own?.id ?? null, own } : null;
+  return all.length ? { id, all, by: { x: 0, y: 0 }, into: own?.id ?? null, rest: false, own } : null;
 }
 // All cards of its group, also those beside the chat that leads them, with the name.
 function groundOf(m: Model, id: Id): Held['own'] {

@@ -1,15 +1,30 @@
 // How the window goes along with his hands: near its edge the map moves on under what he holds, and when all goes back into the
 // order of the app he does not lose his place.
 import type { Spot } from '../../arrange';
-import { anew, forHim, pan } from '../wings/camera';
-import { isCut, roof } from '../wings/edge';
+import { anew, byHand, forHim } from '../wings/camera';
+import { isCut, rests, roof } from '../wings/edge';
 import type { Chat, Model } from '../wings/model';
 import { half } from '../wings/paths';
+import { lift } from './places';
 
 const NEAR = 48; // px from the edge of the window
 const EDGE = 24; // px that what has to be whole stands inside the edge
 const TOOLS = 68; // px at the lower edge: the map fades out above its tools
 const FASTEST = 900; // px a second, at the edge itself and outside it
+
+// He moves a card and not the map: while he holds it he sees all that goes on beyond the edges, and after it the map ends there as before.
+export function grab(m: Model, id: string): void {
+  const held = lift(m, id);
+  if (!held) return;
+  const rest = rests(m);
+  byHand(m);
+  m.held = { ...held, rest }; // until he moves the map (byHand)
+}
+export function release(m: Model): void {
+  const rest = m.held?.rest;
+  m.held = null;
+  if (rest) m.chosen = true;
+}
 
 // at: the pointer, in px of the window; wide: as much of it as nothing covers. Says true while the map goes along. It ends when the
 // outermost of the other cards stands NEAR inside that edge: farther out there is nothing to carry it to.
@@ -24,7 +39,7 @@ export function along(m: Model, at: Spot, wide: number): boolean {
   const [H, xs, ys] = [half(m), others.map((c) => c.x), (d: number) => others.map((c) => c.y + (d * c.h!) / 2)];
   const [x, y] = [go(at.x, wide, m.tx, Math.min(...xs) - H, Math.max(...xs) + H), go(at.y, m.VH, m.ty, Math.min(...ys(-1)), Math.max(...ys(1)))];
   if (!x && !y) return false;
-  pan(m, x, y);
+  [m.tx, m.ty] = [m.tx + x, m.ty + y];
   return true;
 }
 
