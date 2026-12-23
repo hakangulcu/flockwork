@@ -11,8 +11,8 @@
 // orders?: a file (fake-orders.mjs): a prompt that names one of its orders does that; it also runs without --settings, as in a
 // terminal of the user's, takes the prompt that ends its command line, also with -p, and asks for trust once per folder and
 // account. Its subagents go to the background, and each report is a turn of its own, unless the call or the app's hook says
-// run_in_background: false. From version 2.1.354 on a report is a line of its own, and a notice that nobody answers follows
-// its turn; before, that notice was the report. An account whose settings.json names an ANTHROPIC_BASE_URL is at its limit when that says so.
+// run_in_background: false. The last call of each is SubagentHandback, with its report. From version 2.1.354 on a report is a
+// line of its own, and a notice that nobody answers follows its turn; before, that notice was the report. An account whose settings.json names an ANTHROPIC_BASE_URL is at its limit when that says so.
 // What a prompt does is its first word: BROKEN writes a line that is not JSON and one of an unknown shape before its answer, CRON plans a prompt for later, CD <folder> leaves its shell there, RENAMED answers in a line of an
 // unknown type, HOLD works until Esc, MUTE does so without a word, RUN does so with a command that
 // needs no permission, ASK wants permission for a command (any key but Esc is yes, on the screen), SOON does so after 600 ms, QUESTION asks the user ("1" on the screen), LIMIT hits the account's limit once, ERR ends in an API error, CHILD
@@ -358,7 +358,7 @@ async function screen() {
     await uses('Read', { file_path: path.join(process.cwd(), 'README.md') }, async () => (await sleep(300 + Math.random() * 700), { text: 'read' }), me);
     if (job.agents) await startAgents(job.agents, { ...me, depth: meta.spawnDepth });
     const text = `${job.name}: 12`;
-    speaks([{ type: 'text', text }], me);
+    await uses('SubagentHandback', { message: text }, async () => ({ text: 'Handed over.' }), me);
     await hook('SubagentStop', { ...me, last_assistant_message: text });
     keep({ ...meta, finished: true });
     return { text };

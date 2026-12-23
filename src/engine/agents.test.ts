@@ -8,6 +8,7 @@ import { ClaudeOutsideAgents, type End } from './adapters/claude-outside-agents.
 import { GeminiAgents } from './adapters/gemini-agents.js';
 import { logOf } from './adapters/gemini-log.js';
 import { AgentTree } from './agents.js';
+import { BLANK, parseClaudeLines } from './adapters/claude-history.js';
 import { presentAgents } from '../shared/says.js';
 
 const call = (callId: string, name: string, input: object, subagentOf: string | null = null): TranscriptItem => ({ type: 'tool_call', callId, name, input, subagentOf });
@@ -109,6 +110,16 @@ it('says what an agent brought back in one line, when it last did something, and
     expect(cut.state).toBe('stopped');
     expect(cut.result).toBeUndefined();
   }
+});
+
+it('says what an agent reported, and never the note about it that the call has, whichever of them comes first', () => {
+  const note = { type: 'tool_result', callId: 'c1', ok: true, text: `\nThis agent's report was delivered to you as a message from "a" (its SubagentHandback call).` } as const;
+  const done = { type: 'subagent', callId: 'c1', status: 'done', description: '' } as const;
+  const begin = [call('c1', 'Agent', { description: 'top' }), started('c1', 'a')];
+  const result = (...items: TranscriptItem[]) => tree(...begin, ...items).shown![0]!.result;
+  expect(result(note, { ...done, text: 'All fine.' })).toBe('All fine.');
+  expect(result({ ...done, text: 'All fine.' }, note)).toBe('All fine.');
+  expect([result(note, done), result(done, note)]).toEqual([undefined, undefined]);
 });
 
 it('tells the windows only of the agents that changed, however many there are, and of the whole chat when some left', () => {
@@ -395,6 +406,37 @@ describe('an agent is at work only while its CLI says so', () => {
     chat(4, over('p', 'completed'));
     ({ offsets } = await o.look(0, offsets, null));
     expect(end(o, 'p')).toMatchObject({ state: 'done', result: 'All tests pass.' });
+  });
+
+  it('Claude outside the app: the call that waited has a note about the report, which stands in the file of the agent', async () => {
+    const { line, says, user, uses, gave, does, about, chat, first, end } = outside();
+    const note = (from = '') => `\n\nThis agent's report was delivered to you as a message${from} (its SubagentHandback call). Read it there; it is not repeated here.`;
+    chat(30, user('Go'));
+    const ends = { named: note(' from "named"'), plain: note(), silent: note(), lost: note(), older: 'Two of the parser tests fail. The rest is fine.' };
+    for (const id of Object.keys(ends)) {
+      chat(29, uses(`c-${id}`, 'Agent', { description: id }));
+      about(id, 28, { toolUseId: `c-${id}` });
+      if (id !== 'lost') does(id, 28, user('look'));
+    }
+    const o = first();
+    const { offsets } = await o.look(0, undefined, null);
+    for (const id of ['named', 'plain']) does(id, 10, uses(`h-${id}`, 'SubagentHandback', { message: `The ${id} fault is in the parser. All tests pass.` }));
+    does('silent', 10, says('I look at it now.'));
+    does('older', 10, says(ends.older));
+    for (const [id, text] of Object.entries(ends)) {
+      const l = gave(`c-${id}`, text);
+      chat(9, l);
+      o.heard([], parseClaudeLines([line(9, l)], BLANK, 'append').entries);
+    }
+    const { entries } = await o.look(0, offsets, null);
+    const again = first(); // the app starts again
+    await again.look(0, undefined, null);
+    const reports = { named: 'The named fault is in the parser.', plain: 'The plain fault is in the parser.', silent: undefined, lost: undefined, older: 'Two of the parser tests fail.' };
+    for (const tree of [o, again]) expect(Object.fromEntries(Object.keys(ends).map((id) => [id, end(tree, id)?.result]))).toEqual(reports);
+    expect(o.tree.shown!.map((a) => a.state)).toEqual(Object.keys(ends).map(() => 'done'));
+    // The windows show what stands in the transcript.
+    const texts = Object.fromEntries(entries.flatMap(({ item }) => (item.type === 'subagent' && item.status === 'done' ? [[item.callId, item.text]] : [])));
+    expect(texts).toEqual({ 'c-named': 'The named fault is in the parser. All tests pass.', 'c-plain': 'The plain fault is in the parser. All tests pass.', 'c-silent': undefined, 'c-lost': undefined, 'c-older': ends.older });
   });
 
   const agy = () => {

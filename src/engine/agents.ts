@@ -5,7 +5,7 @@
 import type { Chat, ChatAgent, EngineEvent, TranscriptItem } from '../shared/protocol.js';
 import { describeTool } from '../shared/describe.js';
 import { cutByUser } from '../shared/cuts.js';
-import { resultLine } from '../shared/result.js';
+import { isAnswer, resultLine } from '../shared/result.js';
 
 // The calls that start an agent: Claude's, then agy's.
 export const STARTS = new Set(['Agent', 'Task', 'invoke_subagent']);
@@ -100,7 +100,7 @@ export class AgentTree {
         const cut = cutByUser(item.text);
         this.ended(started, cut ? 'stopped' : 'failed', cut ? '' : item.text);
         changed = true;
-      } else if (started && WAITED.has(this.starts.get(item.callId)?.name ?? '') && item.text && !item.text.startsWith('Async agent launched')) {
+      } else if (started && WAITED.has(this.starts.get(item.callId)?.name ?? '') && item.text && isAnswer(item.text)) {
         if (started.state === 'working') this.said.set(started.id, this.said.get(started.id) || item.text);
         else if (!started.result) changed = !!this.set(started, { result: sure(() => resultLine(item.text)) });
       }

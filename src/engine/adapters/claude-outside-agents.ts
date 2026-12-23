@@ -13,6 +13,7 @@ import type { AgentRun, TranscriptItem } from '../../shared/protocol.js';
 import { AgentTree, KEPT } from '../agents.js';
 import { cutByUser, INTERRUPTED_THERE } from '../../shared/cuts.js';
 import { agentsAtWork } from '../../shared/describe.js';
+import { isAnswer } from '../../shared/result.js';
 import { modelOf, runOf } from './claude-agent-files.js';
 import { BLANK, claudeSinceOrder, isOrder, parseClaudeLines, TRANSCRIPT_MAX_BYTES, type ClaudeParseState } from './claude-history.js';
 import { endLine, notified } from './claude-past.js';
@@ -59,6 +60,7 @@ interface Agent {
   parse: ClaudeParseState;
   last: number; // the time of the last line that was read; 0: none was
   words: string; // the last it said
+  report: string; // what it handed over
   hands: boolean; // it has the tool with which it hands over its report
   behind: Set<string>; // its own commands in the background, since it last handed one over
   over: Set<string>; // those of them that ended
@@ -281,6 +283,7 @@ export class ClaudeOutsideAgents {
       parse: BLANK,
       last: 0,
       words: '',
+      report: '',
       hands: false,
       behind: new Set(),
       over: new Set(),
@@ -337,7 +340,7 @@ export class ClaudeOutsideAgents {
         if (stopped) a.over.add(stopped);
       }
       if (item.type === 'tool_call' && item.name === HANDS_OVER) {
-        a.words = String((item.input as Json | null)?.message ?? a.words);
+        a.words = a.report = String((item.input as Json | null)?.message ?? a.words);
         a.behind.clear();
       }
     }
@@ -463,6 +466,7 @@ export class ClaudeOutsideAgents {
     a.works = false;
     a.parse = BLANK;
     a.behind.clear();
+    if (!isAnswer(end.text)) end.text = a.report;
     const item = endLine(a.callId, end);
     this.tree.follow(item);
     this.news.changed = true;
