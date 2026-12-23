@@ -182,7 +182,7 @@ async function run(seed: number): Promise<string[]> {
       .replace(/\[Before it had every answer it waited for\][^]*?\[Then, its final reply\]/g, '')
       .replace(/Before that, "[^"]*" had replied:[^]*/g, '')
       .split('\n')
-      .filter((l) => !/^- "|^The user asked|^Its last report|^\[Note from the app\] (Your ask|You crashed|The user stopped|Your message)/.test(l))
+      .filter((l) => !/^- "|^The user asked|^Its last report|^\[Note from the app\] (Your ask|You crashed|The user stopped|Your message|The app closed before)/.test(l))
       .join('\n');
   for (const m of all) {
     const to = nameOf(m.to);
