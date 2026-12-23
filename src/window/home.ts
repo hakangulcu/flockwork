@@ -133,7 +133,7 @@ function cardOf(model: Model, c: Chat, kind: Kind, held: number): NeedCard {
       const p = info.open[0];
       if (!p && c.screenWaits) {
         const trust = trustAsk(model, c);
-        return { ...card, word: 'Waits in its terminal', text: asSettings(c.screenWaits), trust, screen: !trust, open: 'See what it asks' };
+        return { ...card, word: trust ? 'Asks you' : 'Waits in its terminal', text: asSettings(c.screenWaits), trust, screen: !trust, open: 'See what it asks' };
       }
       if (!p) return { ...card, word: 'Wants your permission', text: 'Open it to see for what.' };
       const said = literal(inputText(p.tool, p.input));

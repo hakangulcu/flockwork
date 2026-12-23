@@ -15,6 +15,7 @@ import { inShort, overChat } from '../over/Over';
 import { lastSaid, type OverActs } from '../over/state';
 import { Wings, type WingsHandle, type WingsProps } from '../wings';
 import { Loose } from './Loose';
+import { taskAsk } from '../../../trust';
 import { Ready } from './Ready';
 import { leadOf, menuOf, type MenuOf } from './menu';
 import { useHands } from './useHands';
@@ -62,7 +63,7 @@ export function MapNext({ ref, acts, run, conn, since, shows, onMerges, onUndoab
     return (
       <>
         {over}
-        <Ready key={t.id} t={t} coder={model.chat(t.coderChatId)} said={over ? '' : lastSaid(model, id)} run={run} conn={conn} onTask={acts.onPickTask} />
+        <Ready key={t.id} t={t} coder={model.chat(t.coderChatId)} said={over ? '' : lastSaid(model, id)} run={run} may={!taskAsk(model, model.project(t.projectId))} conn={conn} onTask={acts.onPickTask} />
       </>
     );
   };

@@ -71,7 +71,7 @@ it('offers the push of a task whose base is gone on the remote, and says so', ()
   const m: MergeState = { way: 'push', branch: 'task/b', base: 'origin/task/a', at: { head: 'h', base: '' }, step: 'ready', commits: 2, behind: false, conflicts: [], unfinished: false, blocker: null, link: null, running: null, waitsFor: [], looked: [] };
   merging.m = m;
   const run = async () => {};
-  const end = { model: { app: { tasks: [t], chats: [] } }, run, t, merging, finishing: {}, summary: null } as unknown as EndProps;
+  const end = { model: { app: { tasks: [t], chats: [] }, project() {} }, run, t, merging, finishing: {}, summary: null } as unknown as EndProps;
   for (const box of [createElement(End, end), createElement(MergeBox, { model: end.model, t, coder: undefined, run, same: [], onChat: () => {} })]) {
     const html = renderToStaticMarkup(box);
     expect(html).toContain('task/a is gone on origin; it may have been merged.');

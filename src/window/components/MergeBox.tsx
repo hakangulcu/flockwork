@@ -5,6 +5,8 @@ import type { Chat, CoderJob, FileDiff, Id, MergeChanges, MergeFile, MergeState,
 import { fileLine, type OpenLine } from '../openIn';
 import type { Model } from '../model';
 import type { SameWorkLine } from '../sameWork';
+import { taskAsk } from '../trust';
+import { TaskTrust } from './Trust';
 import { nameOf } from '../../shared/says';
 import { comesBack, lookRows, stillAt } from '../calm/task/words';
 import { baseGone, useMerge } from '../calm/task/useMerge';
@@ -13,14 +15,15 @@ import { RequestButton } from './AllowButton';
 import { useCopy } from './Markdown';
 import { Actions, Button, Card, Sign } from './parts';
 
-type Run = (body: WindowCommandBody, done?: string) => Promise<unknown>;
+type Run = (body: WindowCommandBody, done?: string | false) => Promise<unknown>;
 
 export const ASK: Record<CoderJob, string> = { commit: 'Ask the coder to commit', merge: 'Let the coder resolve it', pull: 'Let the coder merge them' };
 
 // same: who else changed the same files, to know before the button is pressed.
 // onFinish: the task can be closed from here, the main thing to do once its work is in.
 export function MergeBox({ model, t, coder, run, same, openWith, onFinish, onChat }: { model: Model; t: Task; coder: Chat | undefined; run: Run; same: readonly SameWorkLine[]; openWith?: OpenWith; onFinish?(): void; onChat(id: Id): void }) {
-  const { m, error, doing, cancelling, changed, look, act, cancel } = useMerge(t, coder, run);
+  const trust = taskAsk(model, model.project(t.projectId));
+  const { m, error, doing, cancelling, changed, look, act, cancel } = useMerge(t, coder, run, !trust);
   const ask = (job: CoderJob, label = ASK[job]) => (
     <RequestButton key={`ask ${job}`} requestKey={`${t.id}:ask:${job}`} kind="filled" disabled={!!doing || !coder} title={coder ? `Sends "${coder.name}" a message from you` : 'Open a coder chat in this task first'} onPress={() => act('ask', { type: 'ask_coder', taskId: t.id, job }, `Asked ${coder?.name}`)}>
       {label}
@@ -32,6 +35,7 @@ export function MergeBox({ model, t, coder, run, same, openWith, onFinish, onCha
     </Button>
   );
 
+  if (!m && trust) return <TaskTrust ask={trust} run={run} />;
   if (!m) return error ? <p className="note">{error}</p> : null;
   const running = doing === 'merge' || doing === 'push' ? doing : m.running;
   const commits = `${m.commits} commit${m.commits === 1 ? '' : 's'}`;

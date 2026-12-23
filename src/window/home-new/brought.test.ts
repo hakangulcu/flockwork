@@ -44,13 +44,13 @@ describe('his chats', () => {
   it('puts his trust in a project before all other questions, and says of the chats behind it that they wait', () => {
     const { s } = day('trust');
     const asked = change(s, 'h-rules', { state: 'asked_you', lastTurnAt: ago(50) });
-    expect(inTurn(pieces(asked)).filter((p) => p.is === 'waits').map((p) => p.key)).toEqual(['t-greeting', 't-orders', 't-scale', 'h-rules']);
+    expect(inTurn(pieces(asked)).filter((p) => p.is === 'waits').map((p) => p.key)).toEqual(['t-greeting', 't-orders', 't:t-five', 'h-rules']);
     const behind = piece(pieces(s), 't-tests');
     expect([behind.is, behind.out]).toEqual(['rests', expect.objectContaining({ text: 'Starts once you trust the project.', waits: true, isNew: false })]);
     // He removed the one that asks: until Undo is over it is hidden, and the next one asks.
     const hidden = new Set(['t-greeting']);
     const left = piecesOf(new Model(passedOn(s.app!, hidden), s.transcripts, hidden, NOW));
-    expect(inTurn(left).flatMap((p) => p.waits.map((w) => `${p.key}: ${w.question}`))).toEqual(['t-tests: Trust the project help-bot?', 't-orders: Trust the project web-shop?', 't-scale: Trust the project recipe-box?']);
+    expect(inTurn(left).flatMap((p) => p.waits.map((w) => `${p.key}: ${w.question}`))).toEqual(['t-tests: Trust the project help-bot?', 't-orders: Trust the project web-shop?', 't:t-five: Trust the project recipe-box?']);
   });
 
   it('says the whole question, what one can choose in his terminal, and what broke', () => {

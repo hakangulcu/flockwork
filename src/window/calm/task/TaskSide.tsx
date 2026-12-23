@@ -24,6 +24,7 @@ import { chatUrgency } from '../../taskFold';
 import { progressText, useText } from '../../taskUse';
 import { checkRows, inFolder, noTest, took } from '../../trail';
 import { Said, Card } from '../parts';
+import { taskAsk } from '../../trust';
 import { End } from './End';
 import { Mark } from './Mark';
 import { More, Proof, useDetail, type Read } from './Proof';
@@ -129,7 +130,7 @@ function Work({ s, thing, t, chats, coder, conn, finishing }: Work & { conn: Sid
   const { trail: read, error } = useTrail(conn, of, { inIt });
   const old = !!read && (!!error || model.offline); // it may have gone on since: nothing in it is certain now
   const trail = useMemo(() => (read && old ? { ...read, summary: { ...read.summary, partial: true as const } } : read), [read, old]);
-  const merging = useMerge(t, coder, run);
+  const merging = useMerge(t, coder, run, !taskAsk(model, model.project(t.projectId)));
   const openTrail = useOpenTrail();
   const onStep = (step?: string) => openTrail(of, step || undefined);
   const r: Read | null = trail && { conn, run, of, trail, onStep };

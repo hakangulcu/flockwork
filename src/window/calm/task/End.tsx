@@ -7,9 +7,11 @@ import type { Run } from '../../components/chat';
 import { useCopy } from '../../components/Markdown';
 import { ASK } from '../../components/MergeBox';
 import { Button } from '../../components/parts';
+import { TaskTrust } from '../../components/Trust';
 import type { Model } from '../../model';
 import { sameWorkOf } from '../../sameWork';
 import { sendDraft, useDraft } from '../../state/drafts';
+import { taskAsk } from '../../trust';
 import { Lookers } from './Lookers';
 import { Mark } from './Mark';
 import { MergeButton } from './MergeButton';
@@ -87,6 +89,8 @@ const FinishButton = ({ finishing, filled }: EndProps & { filled?: boolean }) =>
 function Merge(p: EndProps) {
   const { model, t, coder, summary, merging, onStep, onChat } = p;
   const { m, error, doing, cancelling, changed, act, cancel } = merging;
+  const trust = !m && taskAsk(model, model.project(t.projectId));
+  if (trust) return <TaskTrust ask={trust} run={p.run} />;
   if (!m) return <Say name={error ? 'The app cannot say where its branch stands' : 'Reading its branch…'} text={error || undefined} />;
   const running = doing === 'merge' || doing === 'push' ? doing : m.running;
   const push = m.way === 'push';

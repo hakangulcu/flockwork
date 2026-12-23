@@ -10,3 +10,5 @@
 .hn-card .trust{margin-top:16px}.hn-card .trust h3{font:600 20px/28px var(--c-font)}
 .trust-panel.k-ask{flex:none;margin:0}.trust-panel .trust h3{font:600 17px/25px var(--c-font)}.trust-acts{display:flex;margin-top:14px}
 .s-term>.trust-panel.k-ask{margin:14px var(--in) 10px}
+/* below a task */
+.t-end>.trust{flex:1 1 300px;min-width:0}.t-end>.trust h3{color:var(--c-ink)}

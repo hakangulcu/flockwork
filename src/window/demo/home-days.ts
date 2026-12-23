@@ -33,6 +33,8 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
   const project = (id: Id, name: string): Project => ({ id, name, repoPath: `/Users/demo/code/${name}`, baseBranch: 'main', setupCommand: null, copyFiles: [] });
   const projects = [project('p-shop', 'web-shop'), project('p-bot', 'help-bot'), project('p-recipes', 'recipe-box')];
   const base = snap.state.chats[0]!;
+  const mac: Account = { ...snap.state.accounts[0]!, id: 'acc-mac', name: 'Ollama', provider: 'local', configDir: '~/.claude-local-ollama', plan: null, signedIn: null, models: [{ id: 'qwen3.5:4b', label: 'qwen3.5:4b', efforts: [], contextWindow: 32_768 }], local: { kind: 'ollama', baseUrl: 'http://127.0.0.1:11434', defaultModel: 'qwen3.5:4b', contextWindow: 32_768, maxConcurrent: 1 }, localStatus: { reachable: true } as Account['localStatus'] };
+  const accounts = day === 'trust' ? [...snap.state.accounts, mac] : snap.state.accounts;
   const events: EngineEvent[] = [];
   const chats: Chat[] = [];
   const chat = (id: Id, name: string, x: Partial<Chat>, lines: Line[] = []): Chat => {
@@ -43,7 +45,7 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
     });
     const accountId = x.accountId ?? 'acc-work';
     const c: Chat = {
-      ...base, id, name, accountId, projectId: 'p-shop', taskId: null, parentId: null, isCoder: false, sessionId: `demo-${id}`, model: snap.state.accounts.find((a) => a.id === accountId)!.models[0]!.id,
+      ...base, id, name, accountId, projectId: 'p-shop', taskId: null, parentId: null, isCoder: false, sessionId: `demo-${id}`, model: accounts.find((a) => a.id === accountId)!.models[0]!.id,
       cwd: projects.find((p) => p.id === (x.projectId ?? 'p-shop'))!.repoPath, state: 'idle', waitingFor: null, step: null, agents: undefined, warmUntil: null, unread: false, openRequests: undefined, needs: undefined,
       createdAt: ago((lines[0]?.[0] ?? 10) + 5), lastTurnAt: ago(lines.at(-1)?.[0] ?? 5), words, ...x,
     };
@@ -166,17 +168,19 @@ export function withHomeDay(data: DemoData, day: HomeDay, now = Date.now()): Dem
     chat('b-long', long, { accountId: 'acc-personal', ...two }, [you(50, `${long}.`), says(2, 'Most of them did.'), long1]);
     return make(57);
   }
-  // Seven chats of three projects that he has not trusted yet: one question for each project.
+  // Seven chats of three projects that he has not trusted yet: one question for each project. That of web-shop stands on the
+  // screen of its CLI; those of the others the app asks itself, for a local model and for a Gemini chat in a task.
   if (day === 'trust') {
     const asking = (min: number, name?: string): Partial<Chat> => ({ state: 'working', runs: 'screen', asksTrust: { since: ago(min), first: !!name }, ...(name ? { screenWaits: `Trust the project ${name}?` } : {}) });
     chat('t-orders', 'Move orders to Postgres', { accountId: 'acc-personal', ...asking(4, 'web-shop') }, [you(4, 'Move the orders to Postgres.')]);
     chat('t-release', 'Release text for 2.4', asking(3), [you(3, 'Write the release text for 2.4.')]);
     chat('t-tables', 'Compare the old and the new tables', { accountId: 'acc-gemini', ...asking(2) }, [you(2, 'Compare the old and the new tables.')]);
-    chat('t-greeting', 'New greeting', { projectId: 'p-bot', ...asking(9, 'help-bot') }, [you(9, 'Write a new greeting.')]);
+    const unseen = { state: 'starting', runs: null } as const;
+    chat('t-greeting', 'New greeting', { projectId: 'p-bot', accountId: mac.id, ...asking(9, 'help-bot'), ...unseen }, [you(9, 'Write a new greeting.')]);
     chat('t-tests', 'Why are the tests slow', { projectId: 'p-bot', accountId: 'acc-personal', ...asking(8) }, [you(8, 'Find out why the tests are slow.')]);
     chat('t-logs', 'Shorter logs', { projectId: 'p-bot', ...asking(7) }, [you(7, 'Make the logs shorter.')]);
-    chat('t-scale', 'Scale a recipe to five people', { projectId: 'p-recipes', ...asking(1, 'recipe-box') }, [you(1, 'Scale the recipes to five people.')]);
-    return make(57);
+    chat('t-scale', 'Scale a recipe to five people', { projectId: 'p-recipes', taskId: 't-five', isCoder: true, accountId: 'acc-gemini', ...asking(1, 'recipe-box'), ...unseen }, [you(1, 'Scale the recipes to five people.')]);
+    return make(57, [{ ...task('t-five', 'Recipes for five', 't-scale'), projectId: 'p-recipes' }], { accounts });
   }
 
   const waits: Line = [6, { type: 'question', requestId: 'q-returns', questions: [{ question: 'What shall I do with the 214 returns that have no country?', header: 'Returns', multiSelect: false, options: [{ label: 'Fill in the country of the order they belong to', description: 'The report is then complete' }, { label: 'Leave them out, and say so under the report', description: '' }] }] }];

@@ -37,7 +37,8 @@ import { readyTasks, type Merges } from './home';
 import { beneath, whatShuts, type Spot } from './state/back';
 import { useLookedAt } from './state/look-back';
 import { preview } from './markdown';
-import { passedOn, type TrustAsk } from './trust';
+import { askBefore, passedOn, type TrustAsk } from './trust';
+import { TrustDialog } from './components/Trust';
 import { Model, STILL_READING, awaitsAnswer, goesOnNow, isRunning, readNow, withoutProject } from './model';
 import { wholeTask } from './trail';
 import type { PaletteAction } from './palette';
@@ -198,22 +199,32 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
     toastTimer.current = setTimeout(() => setToast(null), TOAST_MS);
   }, []);
 
+  const [trusting, setTrusting] = useState<{ ask: TrustAsk; said(yes: boolean): void } | null>(null); // a command waits for his trust in its project
+  const trusts = useRef<Promise<boolean> | null>(null);
+
   // Every command goes through here: errors show as a toast, a success text if given.
   const run = useCallback(
-    (body: WindowCommandBody, done?: string | false) => {
+    async (body: WindowCommandBody, done?: string | false): Promise<unknown> => {
+      const ask = latest.current && askBefore(latest.current, body);
       const c = body.type === 'answer_question' ? latest.current?.chat(body.chatId) : undefined;
       const questions = body.type === 'answer_question' && c && latest.current!.infoOf(c).asks.find((q) => q.requestId === body.requestId)?.questions;
-      return conn.send(body).then(
-        (data) => {
-          if (questions) forgetDrafts(ownWords(c!.id, questions));
-          if (done) say(done);
-          return data;
-        },
-        (e: unknown) => {
-          if (done !== false) say(e instanceof Error ? e.message : String(e));
-          throw e;
-        },
-      );
+      try {
+        if (ask) {
+          trusts.current ??= new Promise<boolean>((said) => setTrusting({ ask, said })).finally(() => {
+            trusts.current = null;
+            setTrusting(null);
+          });
+          if (!(await trusts.current)) throw new Error(`Nothing was done: ${ask.name} is not trusted.`);
+          await conn.send({ type: 'trust_project', projectId: ask.projectId, on: true });
+        }
+        const data = await conn.send(body);
+        if (questions) forgetDrafts(ownWords(c!.id, questions));
+        if (done) say(done);
+        return data;
+      } catch (e) {
+        if (done !== false) say(e instanceof Error ? e.message : String(e));
+        throw e;
+      }
     },
     [conn, say],
   );
@@ -1714,6 +1725,7 @@ export function App({ conn, demo, bridge, lookedAt }: { conn: Connection; demo: 
           }}
         />
       )}
+      {trusting && <TrustDialog ask={trusting.ask} onSaid={trusting.said} />}
       {dialog === 'night' && <NightDialog model={model} onTurn={turnNight} onOpenChat={open} onClose={() => setDialog('')} />}
       {recordOf && model.project(recordOf) && <RecordDialog of={{ projectId: recordOf }} name={model.project(recordOf)!.name} run={run} onClose={() => setRecordOf(null)} />}
       {stoppingCover}

@@ -51,7 +51,9 @@ export class DemoEngine implements Connection {
     // What each chat said last, as the engine keeps it, for the days that do not write it themselves.
     if (this.state.app) {
       const chats = this.state.app.chats.map((c) => (c.words ? c : { ...c, words: (this.state.transcripts[c.id] ?? []).reduce<Chat['words']>((w, e) => heard(w, e.item, e.at, e.seq), undefined) }));
-      this.state = { ...this.state, app: { ...this.state.app, chats } };
+      // He has trusted its projects, but for those that ask it in the day.
+      const projects = this.state.app.projects.map((p) => (p.found || p.trusted || chats.some((c) => c.projectId === p.id && c.asksTrust) ? p : { ...p, trusted: { at: '2026-12-01T09:00:00.000Z', folder: p.repoPath } }));
+      this.state = { ...this.state, app: { ...this.state.app, projects, chats } };
     }
     if (empty) {
       const app = this.state.app!;
@@ -436,7 +438,9 @@ export class DemoEngine implements Connection {
       }
       case 'get_merge': {
         const t = this.app.tasks.find((k) => k.id === body.taskId);
+        const p = this.app.projects.find((x) => x.id === t?.projectId);
         if (t && t.status !== 'open') throw new Error(`Task "${t.name}" is not open.`); // as the engine does
+        if (p && !p.trusted) throw new Error(`The project "${p.name}" is not trusted yet, so git may not work in it.`);
         return this.merge(body.taskId);
       }
       case 'get_merge_changes':
